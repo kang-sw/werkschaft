@@ -1,8 +1,11 @@
 package wsdoc
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,7 +30,7 @@ func ProjectTreeEnv(root string, env []string) (string, error) {
 
 	var b strings.Builder
 	ignored := gitIgnoreMatcher(env, root)
-	renderAIDocs(&b, aiDocs, ignored)
+	renderAIDocs(&b, root, aiDocs, ignored)
 	b.WriteString("\n\n")
 	if isDir(filepath.Join(aiDocs, "tickets")) {
 		if err := renderTickets(&b, root); err != nil {
@@ -69,61 +72,125 @@ func ReadInfraForPackage(name, namespace string) (string, error) {
 	return pb.Body, nil
 }
 
-func renderAIDocs(b *strings.Builder, aiDocs string, ignored func(string) bool) {
+// Test seams: every git spawn of the project-tree walk and every directory
+// listing of sortedEntries go through these.
+var (
+	projectTreeGitCommand = gitCommand
+	readDirEntries        = os.ReadDir
+)
+
+type treeNode struct {
+	name     string
+	path     string
+	isDir    bool
+	dropped  bool
+	children []*treeNode
+}
+
+// renderAIDocs walks ai-docs breadth-first by depth so each depth level costs
+// one batched ignore check; ignored directories are never listed. The output
+// is rendered depth-first in sortedEntries order.
+func renderAIDocs(b *strings.Builder, repoRoot, aiDocs string, ignored func([]string) map[string]bool) {
 	b.WriteString("ai-docs/\n")
-	entries := sortedEntries(aiDocs)
-	for _, entry := range entries {
+
+	var level []*treeNode
+	for _, entry := range sortedEntries(aiDocs) {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".") || name == "tickets" {
 			continue
 		}
-		path := filepath.Join(aiDocs, name)
-		if ignored(path) {
-			continue
+		level = append(level, &treeNode{name: name, path: filepath.Join(aiDocs, name), isDir: entry.IsDir()})
+	}
+	top := level
+
+	for len(level) > 0 {
+		rels := make([]string, 0, len(level))
+		relOf := make([]string, len(level))
+		for i, n := range level {
+			rel, err := filepath.Rel(repoRoot, n.path)
+			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			relOf[i] = filepath.ToSlash(rel)
+			rels = append(rels, relOf[i])
 		}
-		if entry.IsDir() {
-			fmt.Fprintf(b, "  %s/\n", name)
-			renderDirTree(b, path, 2, ignored)
-		} else {
-			fmt.Fprintf(b, "  %s\n", name)
+		var hidden map[string]bool
+		if len(rels) > 0 {
+			hidden = ignored(rels)
+		}
+
+		var next []*treeNode
+		for i, n := range level {
+			if relOf[i] != "" && hidden[relOf[i]] {
+				n.dropped = true
+				continue
+			}
+			if !n.isDir {
+				continue
+			}
+			for _, entry := range sortedEntries(n.path) {
+				child := &treeNode{name: entry.Name(), path: filepath.Join(n.path, entry.Name()), isDir: entry.IsDir()}
+				n.children = append(n.children, child)
+				next = append(next, child)
+			}
+		}
+		level = next
+	}
+
+	var render func(nodes []*treeNode, indent int)
+	render = func(nodes []*treeNode, indent int) {
+		prefix := strings.Repeat("  ", indent)
+		for _, n := range nodes {
+			if n.dropped {
+				continue
+			}
+			if n.isDir {
+				fmt.Fprintf(b, "%s%s/\n", prefix, n.name)
+				render(n.children, indent+1)
+			} else {
+				fmt.Fprintf(b, "%s%s\n", prefix, n.name)
+			}
 		}
 	}
+	render(top, 1)
 }
 
-func renderDirTree(b *strings.Builder, root string, indent int, ignored func(string) bool) {
-	prefix := strings.Repeat("  ", indent)
-	for _, entry := range sortedEntries(root) {
-		path := filepath.Join(root, entry.Name())
-		if ignored(path) {
-			continue
-		}
-		if entry.IsDir() {
-			fmt.Fprintf(b, "%s%s/\n", prefix, entry.Name())
-			renderDirTree(b, path, indent+1, ignored)
-		} else {
-			fmt.Fprintf(b, "%s%s\n", prefix, entry.Name())
-		}
+// gitIgnoreMatcher returns a batch ignore check over root-relative slash paths.
+// One `check-ignore -z --stdin` runs per call (exit 0: parse the ignored set;
+// exit 1: nothing ignored). Any other failure falls back to per-path probes
+// over that call's candidates only; a failed probe counts as not ignored.
+func gitIgnoreMatcher(env []string, repoRoot string) func([]string) map[string]bool {
+	if err := projectTreeGitCommand(env, repoRoot, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
+		return func([]string) map[string]bool { return nil }
 	}
-}
-
-func gitIgnoreMatcher(env []string, repoRoot string) func(string) bool {
-	if err := gitCommand(env, repoRoot, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
-		return func(string) bool { return false }
-	}
-	cache := map[string]bool{}
-	return func(path string) bool {
-		rel, err := filepath.Rel(repoRoot, path)
-		if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
-			return false
+	return func(paths []string) map[string]bool {
+		if len(paths) == 0 {
+			return nil
 		}
-		rel = filepath.ToSlash(rel)
-		if ignored, ok := cache[rel]; ok {
-			return ignored
+		cmd := projectTreeGitCommand(env, repoRoot, "check-ignore", "-z", "--stdin")
+		cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		err := cmd.Run()
+		set := map[string]bool{}
+		if err == nil {
+			for _, p := range strings.Split(stdout.String(), "\x00") {
+				if p != "" {
+					set[p] = true
+				}
+			}
+			return set
 		}
-		err = gitCommand(env, repoRoot, "check-ignore", "-q", "--", rel).Run()
-		ignored := err == nil
-		cache[rel] = ignored
-		return ignored
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return set
+		}
+		for _, rel := range paths {
+			if projectTreeGitCommand(env, repoRoot, "check-ignore", "-q", "--", rel).Run() == nil {
+				set[rel] = true
+			}
+		}
+		return set
 	}
 }
 
@@ -300,7 +367,7 @@ func renderTicketsLabel(key string, byStem map[string]TicketInfo, placeholders m
 }
 
 func sortedEntries(root string) []os.DirEntry {
-	entries, err := os.ReadDir(root)
+	entries, err := readDirEntries(root)
 	if err != nil {
 		return nil
 	}

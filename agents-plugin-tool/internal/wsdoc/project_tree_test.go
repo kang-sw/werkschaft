@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -330,5 +331,246 @@ func TestReadInfraExecLockedSetup(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("bundled setup missing %q", want)
 		}
+	}
+}
+
+// legacyRenderAIDocs is the pre-batching per-path algorithm, kept as the
+// byte-parity oracle for renderAIDocs.
+func legacyRenderAIDocs(env []string, root string) string {
+	aiDocs := filepath.Join(root, "ai-docs")
+	ignored := legacyGitIgnoreMatcher(env, root)
+	var b strings.Builder
+	b.WriteString("ai-docs/\n")
+	for _, entry := range legacySortedEntries(aiDocs) {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || name == "tickets" {
+			continue
+		}
+		path := filepath.Join(aiDocs, name)
+		if ignored(path) {
+			continue
+		}
+		if entry.IsDir() {
+			b.WriteString("  " + name + "/\n")
+			legacyRenderDirTree(&b, path, 2, ignored)
+		} else {
+			b.WriteString("  " + name + "\n")
+		}
+	}
+	return b.String()
+}
+
+func legacyRenderDirTree(b *strings.Builder, root string, indent int, ignored func(string) bool) {
+	prefix := strings.Repeat("  ", indent)
+	for _, entry := range legacySortedEntries(root) {
+		path := filepath.Join(root, entry.Name())
+		if ignored(path) {
+			continue
+		}
+		if entry.IsDir() {
+			b.WriteString(prefix + entry.Name() + "/\n")
+			legacyRenderDirTree(b, path, indent+1, ignored)
+		} else {
+			b.WriteString(prefix + entry.Name() + "\n")
+		}
+	}
+}
+
+func legacySortedEntries(root string) []os.DirEntry {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].IsDir() != entries[j].IsDir() {
+			return entries[i].IsDir()
+		}
+		return entries[i].Name() < entries[j].Name()
+	})
+	return entries
+}
+
+func legacyGitIgnoreMatcher(env []string, repoRoot string) func(string) bool {
+	if err := gitCommand(env, repoRoot, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
+		return func(string) bool { return false }
+	}
+	cache := map[string]bool{}
+	return func(path string) bool {
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+			return false
+		}
+		rel = filepath.ToSlash(rel)
+		if ignored, ok := cache[rel]; ok {
+			return ignored
+		}
+		err = gitCommand(env, repoRoot, "check-ignore", "-q", "--", rel).Run()
+		ignored := err == nil
+		cache[rel] = ignored
+		return ignored
+	}
+}
+
+func requireGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+}
+
+// spawnRecorder wraps the project-tree seams and restores them on cleanup.
+type spawnRecorder struct {
+	checkIgnoreBatch int
+	checkIgnoreProbe int
+	revParse         int
+	reads            []string
+}
+
+func recordProjectTreeSeams(t *testing.T) *spawnRecorder {
+	t.Helper()
+	rec := &spawnRecorder{}
+	origGit, origRead := projectTreeGitCommand, readDirEntries
+	t.Cleanup(func() { projectTreeGitCommand, readDirEntries = origGit, origRead })
+	projectTreeGitCommand = func(env []string, root string, args ...string) *exec.Cmd {
+		switch {
+		case len(args) > 0 && args[0] == "rev-parse":
+			rec.revParse++
+		case len(args) > 0 && args[0] == "check-ignore" && len(args) > 1 && args[1] == "-z":
+			rec.checkIgnoreBatch++
+		case len(args) > 0 && args[0] == "check-ignore":
+			rec.checkIgnoreProbe++
+		}
+		return origGit(env, root, args...)
+	}
+	readDirEntries = func(p string) ([]os.DirEntry, error) {
+		rec.reads = append(rec.reads, filepath.ToSlash(p))
+		return origRead(p)
+	}
+	return rec
+}
+
+func renderNew(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	renderAIDocs(&b, root, filepath.Join(root, "ai-docs"), gitIgnoreMatcher(nil, root))
+	return b.String()
+}
+
+func TestProjectTreeBatchedIgnoreParityAndBoundedSpawns(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	runGit(t, root, "init")
+	mustWrite(t, root, ".gitignore", "*.log\nai-docs/gen/\n")
+	mustWrite(t, root, "ai-docs/_index.md", "# i\n")
+	mustWrite(t, root, "ai-docs/top.log", "x\n")
+	for _, f := range []string{"a.md", "b.md", "c.log", "d.md"} {
+		mustWrite(t, root, "ai-docs/l1/"+f, "x\n")
+		mustWrite(t, root, "ai-docs/l1/l2/"+f, "x\n")
+		mustWrite(t, root, "ai-docs/l1/l2/l3/"+f, "x\n")
+		mustWrite(t, root, "ai-docs/l1/l2/l3/l4/"+f, "x\n")
+	}
+	mustWrite(t, root, "ai-docs/gen/deep/er/file.md", "x\n")
+	mustWrite(t, root, "ai-docs/gen/top.md", "x\n")
+	mustWrite(t, root, "ai-docs/allign/a.log", "x\n")
+	mustWrite(t, root, "ai-docs/allign/b.log", "x\n")
+	if err := os.MkdirAll(filepath.Join(root, "ai-docs", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := legacyRenderAIDocs(nil, root)
+	rec := recordProjectTreeSeams(t)
+	got := renderNew(t, root)
+	if got != want {
+		t.Fatalf("output differs from legacy oracle\n got:\n%s\nwant:\n%s", got, want)
+	}
+	for _, s := range []string{"gen", "top.log", "c.log", "allign/a.log"} {
+		if strings.Contains(got, s) {
+			t.Fatalf("ignored %q rendered\n%s", s, got)
+		}
+	}
+	for _, s := range []string{"  empty/\n", "  allign/\n", "        d.md\n"} {
+		if !strings.Contains(got, s) {
+			t.Fatalf("missing %q\n%s", s, got)
+		}
+	}
+	// Non-empty depth levels: ai-docs/*, l1/*, l2/*, l3/*, l4/*, allign/* = 5 levels.
+	if rec.revParse != 1 || rec.checkIgnoreBatch < 1 || rec.checkIgnoreBatch > 5 || rec.checkIgnoreProbe != 0 {
+		t.Fatalf("spawns: %+v", rec)
+	}
+	for _, p := range rec.reads {
+		if strings.Contains(p, "/ai-docs/gen") {
+			t.Fatalf("ignored directory listed: %s", p)
+		}
+	}
+}
+
+func TestProjectTreeBatchedIgnoreNothingIgnoredAndZeroCandidates(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	runGit(t, root, "init")
+	mustWrite(t, root, "ai-docs/_index.md", "# i\n")
+	mustWrite(t, root, "ai-docs/sub/a.md", "x\n")
+	want := legacyRenderAIDocs(nil, root)
+	rec := recordProjectTreeSeams(t)
+	if got := renderNew(t, root); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if rec.checkIgnoreBatch != 2 || rec.checkIgnoreProbe != 0 {
+		t.Fatalf("spawns: %+v", rec)
+	}
+
+	// Zero candidates: empty ai-docs spawns no check-ignore at all.
+	empty := t.TempDir()
+	runGit(t, empty, "init")
+	mustWrite(t, empty, "ai-docs/tickets/todo/x.md", "x\n")
+	rec2 := recordProjectTreeSeams(t)
+	if got := renderNew(t, empty); got != "ai-docs/\n" {
+		t.Fatalf("got %q", got)
+	}
+	if rec2.checkIgnoreBatch != 0 || rec2.checkIgnoreProbe != 0 {
+		t.Fatalf("spawns: %+v", rec2)
+	}
+}
+
+func TestProjectTreeBatchedIgnoreFallsBackPerPathOnFatal(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	runGit(t, root, "init")
+	mustWrite(t, root, ".gitignore", "*.log\n")
+	mustWrite(t, root, "ai-docs/sub/x.md", "x\n")
+	mustWrite(t, root, "ai-docs/other/gen.log", "x\n")
+	mustWrite(t, root, "ai-docs/other/keep.md", "x\n")
+	// A gitlink at ai-docs/sub makes `check-ignore ai-docs/sub/x.md` fatal (exit 128).
+	runGit(t, root, "update-index", "--add", "--cacheinfo", "160000,4b825dc642cb6eb9a060e54bf8d69288fbee4904,ai-docs/sub")
+
+	want := legacyRenderAIDocs(nil, root)
+	rec := recordProjectTreeSeams(t)
+	got := renderNew(t, root)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if strings.Contains(got, "gen.log") || !strings.Contains(got, "x.md") || !strings.Contains(got, "keep.md") {
+		t.Fatalf("unexpected render:\n%s", got)
+	}
+	if rec.checkIgnoreBatch != 2 || rec.checkIgnoreProbe != 3 {
+		t.Fatalf("want depth-2 batch to fall back to 3 probes, got %+v", rec)
+	}
+}
+
+func TestProjectTreeBatchedIgnoreNonGitDirectory(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	mustWrite(t, root, ".gitignore", "*.log\n")
+	mustWrite(t, root, "ai-docs/a.log", "x\n")
+	mustWrite(t, root, "ai-docs/sub/b.md", "x\n")
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	want := legacyRenderAIDocs(nil, root)
+	rec := recordProjectTreeSeams(t)
+	got := renderNew(t, root)
+	if got != want || !strings.Contains(got, "a.log") {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if rec.checkIgnoreBatch != 0 || rec.checkIgnoreProbe != 0 {
+		t.Fatalf("spawns: %+v", rec)
 	}
 }
