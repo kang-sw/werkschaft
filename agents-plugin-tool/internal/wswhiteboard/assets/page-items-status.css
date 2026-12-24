@@ -1,0 +1,207 @@
+/* browser-local hold toggle and parked ask appearance (pill.js) */
+.wb-hold-toggle { opacity: .78; transition: opacity .12s, background-color .15s, color .15s; }
+.wb-hold-toggle:hover { opacity: 1; }
+.wb-hold-toggle:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.arow > .wb-hold-toggle, .ckrow > .wb-hold-toggle { margin-top: 6px; margin-right: 2px; flex: none; background: transparent; color: var(--wb-muted-fg); }
+.item-actions > .wb-hold-toggle { background: transparent; color: var(--wb-muted-fg); }
+.wb-hold-toggle[aria-pressed="true"] { opacity: 1; background: color-mix(in srgb, var(--wb-policy) 20%, var(--wb-muted)); color: var(--wb-accent-policy); }
+.card.policy.wb-held .cbar { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.card.policy.wb-held .cbar .wb-hold-toggle { background: color-mix(in srgb, var(--wb-policy) 20%, var(--wb-card)); color: var(--wb-accent-policy); }
+.card.policy.wb-held .cbody { opacity: .66; transition: opacity .15s; }
+.card.policy.wb-held:is(:hover, :focus-within) .cbody { opacity: 1; }
+.arow.wb-held, .ckrow.wb-held { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--wb-policy) 48%, var(--wb-muted-fg)); }
+.arow.wb-held .atext, .ckrow.wb-held .atext { opacity: .62; transition: opacity .15s; }
+.arow.wb-held:is(:hover, :focus-within) .atext, .ckrow.wb-held:is(:hover, :focus-within) .atext { opacity: 1; }
+/* an open row's .atext has no box, so its bands carry the held dim.
+   Name the real child classes so hover/focus invalidation stays scoped. */
+:is(.arow, .ckrow).wb-held .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: .62; transition: opacity .15s; }
+:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: 1; }
+
+/* acknowledgement rows: a filled class tag leads each row */
+.acks { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
+.arow { display: flex; flex-wrap: wrap; align-items: flex-start; padding-right: 8px; }
+.arow > .note-toggle { margin-top: 6px; flex: none; }
+.ack { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 7px 10px; align-items: flex-start; cursor: pointer; line-height: 21px; }
+.ack > :not(.atext) { flex: none; }
+.ack .tag { display: inline-block; line-height: 15px; vertical-align: 1px; }
+.ack .head > :not(.title) { margin-right: 6px; }
+.arow + .arow { border-top: 1px solid var(--wb-muted); }
+.ack input { margin: 4px 0 0; accent-color: var(--wb-primary); }
+.ack .id { font-size: 12px; font-weight: 700; color: var(--wb-muted-fg); }
+.tag { font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; }
+.tag.technical { background: var(--wb-technical); color: var(--wb-on-technical); }
+.tag.announced { background: var(--wb-announced); color: var(--wb-on-announced); }
+
+.ack .atext { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; line-height: 1.5; padding-top: 1px; overflow-wrap: anywhere; }
+.ack .head .title { font-weight: 600; }
+.ack .why { font-size: 12px; color: var(--wb-muted-fg); }
+
+/* check list: the ack list's recessed surface, right under the recap, with a
+   header and progress count in place of class tags; each row is answered on
+   its own (ok box, no x, or a note), and an answered row is locked and stamped */
+.checks { margin: 8px 10px 0; border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
+.checks:last-child { margin-bottom: 10px; }
+details.settled .checks { margin: 0 0 6px; }
+.chead { display: flex; align-items: center; gap: 6px; padding: 6px 10px 3px; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.chead .i { width: 12px; height: 12px; }
+.chead .prog { margin-left: auto; font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; font-size: 11.5px; font-weight: 700; }
+.ckrow { display: flex; flex-wrap: wrap; align-items: flex-start; padding-right: 8px; }
+.ckrow + .ckrow { border-top: 1px solid var(--wb-muted); }
+.ckrow > .btn.mini { margin-top: 6px; flex: none; }
+.ckrow > .btn.mini + .btn.mini { margin-left: 2px; }
+.ck { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 7px 10px; align-items: flex-start; line-height: 21px; }
+label.ck { cursor: pointer; }
+.ck > :not(.atext) { flex: none; }
+.ck input { margin: 4px 0 0; accent-color: var(--wb-primary); }
+.ck input:disabled { opacity: 1; accent-color: var(--wb-ck-ok); }
+.ck .atext { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; line-height: 1.5; padding-top: 1px; overflow-wrap: anywhere; }
+.ck .head > :not(.title) { margin-right: 6px; }
+.ck .id { font-size: 12px; font-weight: 700; color: var(--wb-muted-fg); }
+.ck .title { font-weight: 600; }
+.ck .why { font-size: 12px; color: var(--wb-muted-fg); }
+.ck .ans { font-size: 12.5px; color: var(--wb-muted-fg); }
+.ck .amark { font-size: 10.5px; font-weight: 700; line-height: 1.5; padding: 0 7px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--wb-accent-assumed) 18%, transparent); color: color-mix(in srgb, var(--wb-accent-assumed) 75%, var(--wb-muted-fg)); }
+.ckrow.done .title, .ckrow.no .title { font-weight: 500; color: var(--wb-muted-fg); }
+.cbox { flex: none; width: 13px; height: 13px; margin: 4px 0 0; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; background: var(--wb-ck-no); color: #fff; }
+.cbox .i { width: 10px; height: 10px; stroke-width: 2.4; }
+.ckrow .stamp { font-size: 10.5px; font-weight: 800; letter-spacing: .05em; padding: 0 7px; border-radius: 999px; line-height: 16px; align-self: center; }
+.ckrow.done .stamp { color: var(--wb-ck-ok); background: color-mix(in srgb, var(--wb-ck-ok) 16%, transparent); }
+.ckrow.no .stamp { color: var(--wb-ck-no); background: color-mix(in srgb, var(--wb-ck-no) 14%, transparent); }
+/* the user's words on a "no", quoted under the row */
+.ckrow .said { flex-basis: 100%; margin: 1px 0 0; padding: 3px 9px; font-size: 12.5px; color: var(--wb-muted-fg); border-left: 2px solid var(--wb-ck-no); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--wb-ck-no) 6%, transparent); }
+/* the no toggle beside the pen: pressed stages "no" */
+.no-toggle { background: transparent; color: var(--wb-muted-fg); opacity: .8; }
+.no-toggle:hover { opacity: 1; }
+.no-toggle[aria-pressed="true"] { background: var(--wb-ck-no); color: #fff; opacity: 1; }
+.ckrow[data-no] .ck input { accent-color: var(--wb-muted-fg); opacity: .45; }
+/* a row holding a staged answer or note */
+.ckrow.staged { box-shadow: inset 3px 0 0 var(--wb-primary); }
+
+/* Open ack and check rows (the item-N anchor) are two tiers, like the policy
+   card: box, title and controls, then the rationale and links across the text
+   and control columns. The label and .atext are display: contents, so the
+   bands carry the padding that keeps the whole row a click target. */
+:is(.arow, .ckrow)[id^="item-"] { display: grid; grid-template-columns: auto minmax(0, 1fr) fit-content(50%); align-items: start; }
+:is(.arow, .ckrow)[id^="item-"] > label,
+:is(.arow, .ckrow)[id^="item-"] .atext { display: contents; }
+:is(.arow, .ckrow)[id^="item-"] > label::before { content: ""; grid-area: 1 / 1 / 3 / 2; align-self: stretch; }
+:is(.arow, .ckrow)[id^="item-"] > label > input { grid-area: 1 / 1; margin: 11px 0 0 10px; }
+:is(.arow, .ckrow)[id^="item-"] .atext > .head { grid-area: 1 / 2; min-width: 0; padding: 8px 10px 0 8px; }
+:is(.arow, .ckrow)[id^="item-"] .item-body { grid-area: 2 / 2 / 3 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 0 0 7px 8px; }
+:is(.arow, .ckrow)[id^="item-"] > .item-actions { grid-area: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
+.item-actions > .btn.mini { flex: none; }
+:is(.arow, .ckrow)[id^="item-"] > .bpc-pill-slot { grid-area: 3 / 1 / 4 / -1; }
+/* settled: collapsed tonal chip */
+details.settled { font-size: 13px; }
+details.settled > summary, details.more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); }
+details.settled > summary::-webkit-details-marker, details.more > summary::-webkit-details-marker { display: none; }
+details.settled[open] > summary { margin-bottom: 4px; }
+.tbar details.settled > summary { background: rgb(127 127 127 / .28); color: inherit; }
+details.more { margin: 2px 0 0 4px; }
+details.more > summary { padding: 0 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--wb-muted); }
+details.more[open] > summary { margin-bottom: 2px; }
+.srow { padding: 2px 4px; }
+.srow .id { font-size: 12px; color: var(--wb-muted-fg); }
+.srow .stext > .id, .srow .stext > .amark { margin-right: 6px; }
+/* assumed: the lead's reading, settled like an answer; a small pill so it separates from the ID and text, not a role fill */
+.srow .amark { display: inline-block; vertical-align: baseline; font-size: 10.5px; font-weight: 700; line-height: 1.5; padding: 0 7px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--wb-accent-assumed) 18%, transparent); color: color-mix(in srgb, var(--wb-accent-assumed) 75%, var(--wb-muted-fg)); }
+.srow .stext > b { font-weight: 600; }
+.srow .stext { display: block; overflow-wrap: anywhere; }
+/* an assumed row keeps a pen: the user can still veto or comment through a note */
+.srow[data-id] { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 4px; }
+.srow[data-id] > .stext, .srow[data-id] > details.sx { flex: 1; min-width: 0; }
+.srow .note-toggle { background: transparent; color: var(--wb-muted-fg); opacity: .7; flex: none; }
+.srow .note-toggle:hover { opacity: 1; }
+.srow .ans { color: var(--wb-muted-fg); }
+/* a settled row with more to show: the compact text is a summary with a small
+   disclosure caret, and the body is the original item, options static */
+details.sx > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 4px; border-radius: 4px; }
+details.sx > summary::-webkit-details-marker { display: none; }
+details.sx > summary:hover { background: var(--wb-wash); }
+details.sx > summary::before { content: ""; flex: none; align-self: center; width: 0; height: 0; border-left: 5px solid var(--wb-muted-fg); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s; }
+details.sx[open] > summary::before { transform: rotate(90deg); }
+details.sx > summary > .stext { flex: 1; min-width: 0; }
+.sbody { margin: 4px 0 6px 13px; padding: 6px 0 2px 10px; border-left: 2px solid var(--wb-muted); }
+.opt.static { cursor: default; }
+.opt.static:hover { background: var(--wb-opt); box-shadow: var(--wb-shadow); }
+.opt.static.picked, .opt.static.picked:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-accent-policy) 40%, transparent); font-weight: 500; }
+.opt.static:not(.picked) { opacity: .75; }
+.srow.void .stext > b { font-weight: 400; text-decoration: line-through; color: var(--wb-muted-fg); }
+
+/* Unified history question rows. Useful rich fields keep their natural
+   height; the existing sx/item disclosure key and correction controls remain. */
+.wb-hitem { --wb-haccent: var(--wb-primary); margin: 2px 0; }
+.wb-hitem.policy { --wb-haccent: var(--wb-accent-policy); }
+.wb-hitem.announced { --wb-haccent: var(--wb-ck-ok); }
+.wb-hitem.wb-hassumed { --wb-haccent: var(--wb-accent-assumed); }
+.wb-hitem.void { --wb-haccent: var(--wb-muted-fg); }
+.wb-hitem .wb-htext { display: grid; grid-template-columns: var(--h-av, 18px) var(--h-time, 38px) minmax(0, 1fr) minmax(0, auto); align-items: start; gap: 0 var(--h-gap, 8px); width: 100%; line-height: 20px; }
+.wb-hitem details.sx > summary { position: relative; display: block; }
+.wb-hitem details.sx > summary::before { position: absolute; left: -11px; top: 6px; }
+.wb-hitem .wb-hmark { grid-column: 1; grid-row: 1; }
+.wb-hitem .wb-htime { grid-column: 2; grid-row: 1; }
+.wb-htime { color: var(--wb-muted-fg); font: 10px/20px var(--wb-mono); white-space: nowrap; }
+.wb-hunknown { font: 9px/1.2 var(--wb-sans); width: var(--h-time, 38px); white-space: normal; padding-top: 3px; }
+.wb-hmark { display: inline-flex; justify-content: center; align-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: color-mix(in srgb, var(--wb-haccent) 12%, transparent); color: var(--wb-haccent); font-size: 10px; font-weight: 700; }
+.wb-hmain { min-width: 0; overflow-wrap: anywhere; }
+.wb-hmain .id, .wb-hclass, .wb-hreask { margin-right: 6px; color: var(--wb-muted-fg); }
+.wb-hclass, .wb-hreask { font-size: 10px; font-weight: 500; }
+.wb-hmain > b, .wb-hmain > a { font-weight: 500; color: var(--wb-fg); }
+.wb-hmain > a { text-decoration: none; }
+.wb-hmain > a:hover { text-decoration: underline; }
+.wb-hitem.void .wb-hmain > b { text-decoration: line-through; color: var(--wb-muted-fg); }
+.wb-hstatus:has(.pick) { background: none; padding: 0; }
+/* The complete answer belongs to the disclosure, not a multiline chip. */
+.wb-hstatus { display: block; min-width: 0; max-width: 10em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0; line-height: 20px; font-size: 10.5px; font-weight: 500; color: var(--wb-haccent); }
+.wb-hstatus .pick { display: inline; white-space: nowrap; background: none; box-shadow: none; padding: 0; margin: 0; font-size: inherit; font-weight: inherit; }
+.wb-hstatus .pick .k { margin-right: 4px; }
+.wb-hitem .sbody { margin-left: calc(var(--h-av, 18px) / 2); padding-left: calc(var(--h-av, 18px) / 2 + var(--h-gap, 8px)); border-left: 1px solid color-mix(in srgb, var(--wb-haccent) 35%, transparent); }
+.wb-hitem .quote { margin: 7px 0 0; padding-left: 9px; border-left: 2px solid var(--wb-haccent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-hanswer-at { margin-top: 6px; color: var(--wb-muted-fg); font-size: 10px; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .wb-hitem .wb-htext { grid-template-columns: minmax(0, 1fr) minmax(0, auto); position: relative; padding-left: 26px; line-height: 22px; }
+  .wb-hitem .wb-htime { grid-column: 1 / -1; max-width: none; line-height: inherit; padding-top: 0; }
+  .wb-hmark { position: absolute; left: 0; top: 0; }
+  .wb-hmain { display: inline; }
+  .wb-hitem .sbody { margin-left: 29px; padding-left: 10px; }
+}
+
+
+
+/* Comment-only status in settled rows, history, and reopened questions. */
+.cmchip { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border: 1px dashed color-mix(in srgb, var(--wb-primary) 60%, transparent); border-radius: 999px; color: var(--wb-primary); font-size: 10.5px; font-weight: 700; line-height: 16px; white-space: nowrap; vertical-align: 1px; }
+.cmchip .i { width: 11px; height: 11px; }
+.cmturn { margin-left: 5px; font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); white-space: nowrap; }
+.cmafter { margin-left: 6px; font-size: 10.5px; color: var(--wb-muted-fg); text-decoration: none; white-space: nowrap; }
+.cmafter:hover { color: var(--wb-primary); text-decoration: underline; }
+.wb-hstatus:has(.cmchip) { max-width: none; overflow: visible; }
+.wb-hitem.commented { --wb-haccent: var(--wb-primary); }
+.cmquote { grid-column: 3 / -1; grid-row: 2; margin: 3px 0 2px; padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--wb-primary) 60%, transparent); font-size: 12.5px; line-height: 18px; color: var(--wb-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .cmquote { grid-column: 1 / -1; grid-row: 3; } }
+.cmnopick { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 2px; padding: 1px 8px; border-radius: 6px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 11.5px; }
+.cmnopick .i { width: 12px; height: 12px; }
+.opts.cm-none .opt.static { opacity: .72; }
+.srow.commented .stext > .cmchip, .srow.commented .stext > span > .cmchip { margin-right: 2px; }
+.srow.commented .stext > span[title] { margin-right: 6px; }
+.srow.commented .quote.cmq { display: block; margin: 3px 0 1px 30px; padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--wb-primary) 60%, transparent); color: var(--wb-fg); font-size: 12.5px; }
+.cmprev { display: flex; flex-direction: column; gap: 1px; margin: 0 0 8px; padding: 5px 9px; border-left: 2px solid color-mix(in srgb, var(--wb-primary) 60%, transparent); border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); color: var(--wb-fg); text-decoration: none; font-size: 12.5px; }
+.cmprev .lbl { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; color: var(--wb-primary); }
+.cmprev .lbl .i { width: 11px; height: 11px; }
+
+
+/* Related agents share the dependency popover; the strip never grows a row. */
+.wbag .dbtn { width: auto; gap: 3px; }
+.wbag .bd { position: static; font-variant-numeric: tabular-nums; }
+.wbag .bd.wb-ag-muted { color: var(--wb-muted-fg); background: transparent; }
+.wbag .dbtn.wb-ag-warn, .wbag [data-agent-status="failed"] .st { color: var(--wb-warn); }
+.wbag-history summary { cursor: pointer; padding: 5px 6px; color: var(--wb-muted-fg); font-size: 11.5px; }
+.wb-agent-strip { display: flex; flex-wrap: nowrap; gap: 8px; height: 26px; align-items: center; overflow: hidden; white-space: nowrap; padding: 0 12px; background: var(--wb-wash); }
+.wb-agent-strip a { flex: none; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; color: var(--wb-primary); font-size: 11.5px; text-decoration: none; }
+.wb-agent-strip a[data-agent-status="failed"] { color: var(--wb-warn); }
+
+.tbar .wbag-lead { min-width: min(100%, 128px); }
+
+/* Related topic references use the shared compact dependency control. */
+.wb-topic-refs .pop { border: 0; }
+.wb-topic-refs .pop::before { border: 0; }
+.wb-topic-refs .wb-topic-ref-role { padding: 1px 6px; border-radius: 999px; background: var(--wb-wash); color: var(--wb-muted-fg); }
