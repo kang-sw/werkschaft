@@ -150,6 +150,8 @@ type Server struct {
 	transcript              TranscriptHost
 	studio                  StudioHost
 	convHistoryListed       bool
+	curlHost                CurlHost
+	curlAccessReader        CurlAccessReader
 	computerUse             ComputerUseHost
 	computerUseListed       bool
 	extChat                 ExtChatHost

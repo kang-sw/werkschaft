@@ -44,6 +44,7 @@ type codeSurfaceKey struct {
 	CatalogHash                                                                       string
 	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
 	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
+	CurlAccessLive                                                                    bool
 	ComputerUseLive                                                                   bool
 	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
@@ -171,6 +172,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey:    stableCodeModeKey(ck),
+		CurlAccessLive:  s.curlAccessRefusal(curlTool) == "",
 		ComputerUseLive: s.computerUseAccessRefusal(computerUseTool) == "",
 		WebResearch:     s.webResearchListed.Load(),
 		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
@@ -222,6 +224,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
+			continue
+		}
+		if name == curlTool && !sk.CurlAccessLive {
 			continue
 		}
 		if name == computerUseTool && !sk.ComputerUseLive {

@@ -152,6 +152,10 @@ type ServerOptions struct {
 	DashboardControlAccess bool
 	ComputerUseAccess      bool
 	ComputerUse            ComputerUseHost
+	// CurlHost and CurlAccessReader are independent trusted daemon/runner seams.
+	// Discovery and execution read live access, never a hello snapshot.
+	CurlHost         CurlHost
+	CurlAccessReader CurlAccessReader
 	// Conv is the dashboard daemon's conversation history search/read/reveal
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
@@ -409,6 +413,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.ephemeralPool = opts.EphemeralPool
 	s.extChat = opts.ExtChat
 	s.computerUse = opts.ComputerUse
+	s.curlHost, s.curlAccessReader = opts.CurlHost, opts.CurlAccessReader
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.connectionCwd = opts.ConnectionCwd
 	s.cron = opts.Cron
