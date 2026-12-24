@@ -466,17 +466,7 @@
       "registered_at": "2026-12-24T04:49:26Z"
     },
     "261224-feat-session-curl-access-toggle-and-ws-curl": {
-      "registered_at": "2026-12-24T06:15:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T08:05:06Z",
-        "impl": {
-          "branch": "impl/develop/aorta-sandy-motor"
-        }
-      }
+      "registered_at": "2026-12-24T06:15:26Z"
     },
     "261224-feat-weekly-usage-probe-daily-burn-rate": {
       "registered_at": "2026-12-24T07:23:12Z"
