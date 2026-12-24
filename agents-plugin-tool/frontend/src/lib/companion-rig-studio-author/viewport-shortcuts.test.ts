@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
+import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
+import { createSelectionController } from "./selection-controller.ts";
+import type { StudioBridge } from "./bridge.ts";
 
 const { readAssetSource } = createRequire(import.meta.url)(
   "../../../../internal/wsdashboard/testdata/asset-source.cjs",
 ) as { readAssetSource(pkg: string, name: string): string };
-import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
-import { createSelectionController } from "./selection-controller.ts";
-import type { StudioBridge } from "./bridge.ts";
 
 function fixture() {
   let handler: (event: KeyboardEvent) => void = () => {};

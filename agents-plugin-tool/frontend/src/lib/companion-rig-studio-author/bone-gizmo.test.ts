@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import vm from "node:vm";
-
-const { readAssetSource } = createRequire(import.meta.url)(
-  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
-) as { readAssetSource(pkg: string, name: string): string };
 import { eulerXYZ, multiply, inverse, rotate, toVrm0 } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { isHumanoidBone } from "../companion-clip-v2/validate.ts";
@@ -14,6 +10,10 @@ import { HUMANOID_BONES, discoverHumanoidBones, mirrorBone, mirrorPose, copyPose
   resetPose, normalizedBoneRotation, localBoneQuaternion } from "./bone-gizmo.ts";
 import type { GizmoBinding } from "./gizmo.ts";
 import type { BoneGizmoEdit, HumanoidPose } from "./bone-gizmo.ts";
+
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 
 function near(actual: readonly number[], expected: readonly number[], epsilon = 1e-8) {
   assert.equal(actual.length, expected.length);
