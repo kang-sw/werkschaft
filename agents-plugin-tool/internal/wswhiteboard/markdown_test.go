@@ -154,7 +154,7 @@ func TestMarkdownItemFieldCannotPoseAsAControl(t *testing.T) {
 		wantNone(t, field, `data-opt="z"`, "data-id", "data-topic", `aria-pressed="true"`, "<textarea", "<button", "<label")
 	}
 	for _, name := range []string{"form.js", "pill.js"} {
-		js, err := embeddedAsset(name)
+		js, err := readPageSource(embeddedAsset, name)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -47,7 +47,7 @@ func TestPillTitleDefersToTheDashboard(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := readPageSource(embeddedAsset, "pill.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestPillCountsAnsweredCheckRows(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := readPageSource(embeddedAsset, "pill.js")
 	if err != nil {
 		t.Fatal(err)
 	}

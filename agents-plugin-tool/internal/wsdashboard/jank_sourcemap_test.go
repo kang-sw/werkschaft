@@ -197,7 +197,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 	}
 
 	expected := []string{
-		"confirm.js", "answers.js", "form.js", "code.js", "pill.js", "wb/rail.js",
+		"confirm.js", "answers.js", "form.js", "code.js", "pill.js", "pill-ui.js", "wb/rail.js",
 		"stream.js", "stream-payload.js", "stream-lazy.js", "stream-navigation-init.js", "stream-view.js", "stream-view-owner.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "ws-input.js",
@@ -230,6 +230,9 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		}
 		if r.File == "stream-view.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-view-owner.js") {
 			t.Fatal("stream-view-owner.js must immediately follow stream-view.js")
+		}
+		if r.File == "pill.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "pill-ui.js") {
+			t.Fatal("pill-ui.js must immediately follow pill.js")
 		}
 	}
 	units := utf16.Encode([]rune(frameBody))
@@ -275,6 +278,11 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 	cardsFirstLine := lines[cardsRange.StartLine-1]
 	if !strings.HasPrefix(cardsFirstLine, "/*") && !strings.Contains(cardsFirstLine, "use strict") && !strings.Contains(string(a.data.CardsScript), cardsFirstLine) {
 		t.Fatalf("unexpected cards.js start line %q at line %d", cardsFirstLine, cardsRange.StartLine)
+	}
+	pillRange := byName["pill.js"]
+	pillUIRange := byName["pill-ui.js"]
+	if pillUIRange.StartChar != pillRange.EndChar || pillUIRange.StartLine != pillRange.EndLine+1 {
+		t.Fatalf("noncontiguous pill ranges: %+v, %+v", pillRange, pillUIRange)
 	}
 	svRange := byName["stream-view.js"]
 	svOwnerRange := byName["stream-view-owner.js"]

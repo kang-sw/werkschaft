@@ -148,7 +148,7 @@ post-write-read	internal/wsdashboard/assets/dashboard-board-gesture.js	flush	ada
 post-write-read	internal/wswhiteboard/assets/layout-phase.js	lpBundle	adapter	Legacy bridge forwards post-write-read jobs whose calling symbols are checked separately	remove when the legacy post-write-read bridge is retired
 post-write-read	internal/wswhiteboard/assets/stream-range.js	rangeApply.promise	adapter	A lazy history page restores its reader's place from rows measurable only after insertion; one post-write read per landed page, its scroll move queued to the trailing write round	remove when page heights are known before insertion so the read pass can place the page exactly
 read-phase-unresolved	internal/wswhiteboard/assets/pill.js	notifyBulkHold	debt	Existing unclassified read-callback helper in notifyBulkHold	migrate this component to the document scheduler in follow-up work
-read-phase-unresolved	internal/wswhiteboard/assets/pill.js	setup	debt	Existing unclassified read-callback helper in setup	migrate this component to the document scheduler in follow-up work
+read-phase-unresolved	internal/wswhiteboard/assets/pill-ui.js	setup	debt	Existing unclassified read-callback helper in setup	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-board-virtual.js	virtualMarkExemptDirty	debt	Existing read-callback mutation path in virtualMarkExemptDirty	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-composer-status.js	agApplyCompact	debt	Existing read-callback mutation path in agApplyCompact	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-composer-status.js	agMeasure	debt	Existing read-callback mutation path in agMeasure	migrate this component to the document scheduler in follow-up work
@@ -169,7 +169,7 @@ read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopR
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopScrim	debt	Existing read-callback mutation path in railPopScrim	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-shell-bridge.js	shFrameInit.inline	debt	Existing read-callback mutation path in shFrameInit.inline	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-workspace-admission.js	wsAdmissionRestore.measure.apply	debt	Existing read-callback mutation path in wsAdmissionRestore.measure.apply	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wswhiteboard/assets/pill.js	setup.rebuildPositions	debt	Existing read-callback mutation path in setup.rebuildPositions	migrate this component to the document scheduler in follow-up work
+read-phase-write	internal/wswhiteboard/assets/pill-ui.js	setup.rebuildPositions	debt	Existing read-callback mutation path in setup.rebuildPositions	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wswhiteboard/assets/stream-view.js	viewKit.watch	debt	Existing read-callback mutation path in viewKit.watch	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/board-audit.ts	mount	debt	Existing raw scroll registration in mount	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/companion-scene/controller.ts	mount.bind	debt	Existing raw scroll registration in mount.bind	migrate this component to the document scheduler in follow-up work
@@ -224,8 +224,8 @@ scroll-listener	internal/wsdashboard/assets/tracker-mount.js	installTrackerLease
 scroll-listener	internal/wsdashboard/assets/webcard-native.js	wire	debt	Existing raw scroll registration in wire	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/board-popup-composer-ui.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wswhiteboard/assets/pill.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wswhiteboard/assets/pill.js	setup.st.refresh	debt	Existing raw scroll registration in setup.st.refresh	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/pill-ui.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/pill-ui.js	setup.st.refresh	debt	Existing raw scroll registration in setup.st.refresh	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/rail.js	install	adapter	Passive rail scroll adapter records intent and queues a coalesced document scheduler read	permanent designated adapter
 scroll-listener	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/topic-close.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work

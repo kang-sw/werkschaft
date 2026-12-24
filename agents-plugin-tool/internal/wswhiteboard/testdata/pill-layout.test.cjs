@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const prelude = fs.readFileSync(path.join(__dirname, '../pill_segments_test.go'), 'utf8').match(/const pillSegPrelude = `([\s\S]*?)\n`/)[1];
-const source = fs.readFileSync(path.join(__dirname, '../assets/pill.js'), 'utf8');
+const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs');
+const source = readAssetSource('wswhiteboard', 'pill.js');
 const c = vm.createContext({console, setTimeout() { throw Error('scroll must not arm a timer'); }});
 vm.runInContext(prelude + `
 var audit = [], listeners = {}, animations = [];

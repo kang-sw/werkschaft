@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
-const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
+const asset = name => name === 'pill.js' ? readAssetSource('wswhiteboard', name) : fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
 const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'), 'utf8');
 
 (async () => {

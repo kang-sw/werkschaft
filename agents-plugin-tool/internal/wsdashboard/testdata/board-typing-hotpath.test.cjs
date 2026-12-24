@@ -1,7 +1,8 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-const source = name => fs.readFileSync(path.join(__dirname, "../../wswhiteboard/assets", name), "utf8");
+const { readAssetSource } = require("./asset-source.cjs");
+const source = name => readAssetSource("wswhiteboard", name);
 
 test("pill skips prose input and nonempty edits but tracks answer transitions", () => {
   const src = source("pill.js"), notes = new Map(), handlers = new Map();

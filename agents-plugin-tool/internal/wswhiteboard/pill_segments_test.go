@@ -199,7 +199,7 @@ process.stdout.write(bad.join("\n"));`
 
 // Keep the VM page's global methods aligned with the real document installer.
 func pillWithScheduler() ([]byte, error) {
-	pill, err := assetFS.ReadFile("assets/pill.js")
+	pill, err := readPageSource(embeddedAsset, "pill.js")
 	if err != nil {
 		return nil, err
 	}
