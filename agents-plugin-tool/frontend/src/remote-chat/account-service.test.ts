@@ -74,7 +74,10 @@ test("a self-issued grant for the local daemon's own host row is ignored", async
   const f = await accountFixture(); await f.service.acceptPairing(f.candidate);
   const local: HostRecord = { host_id: "host-one", host_name: "This PC", relay_url: "", is_local: true, status: "local", last_seq: 0, updated_at: "old" };
   await f.hosts.putHost(local); f.setGrants([await f.grant()]);
+  const grantReads = () => f.calls.filter((c) => c.url.pathname.endsWith("/grants")).length;
+  const before = grantReads();
   await f.service.sync(f.account_id);
+  assert.equal(grantReads(), before + 1, "the grant was fetched, so the is_local guard ran");
   assert.deepEqual(await f.hosts.getHost("host-one"), local);
   assert.deepEqual(f.changed, []);
   assert.equal(await f.accounts.getGrant(f.account_id, "host-one"), undefined);

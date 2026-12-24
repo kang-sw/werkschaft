@@ -3,7 +3,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { waitUntil } from "../../../internal/wstestutil/js/testwait.mjs";
 import { mountDesktopDrawer, mountMobilePwa } from "../remote-chat.ts";
-import { DISCOVERY_BURST_DELAYS_MS } from "./account-runtime.ts";
+import { DISCOVERY_BURST_DELAYS_MS, DISCOVERY_REFRESH_MIN_MS } from "./account-runtime.ts";
 import { accountFixture, b64 } from "./account-service-fixture.test.ts";
 import { LocalDaemonHostAdapter } from "./adapters.ts";
 import type { AccountStatusView } from "./adapters-account.ts";
@@ -57,17 +57,17 @@ function statusView(af: Fixture, { state = "member", hostApprover = true, device
 
 /** The local daemon's loopback API: account status plus `pair/create`. */
 function localDaemon(view: () => AccountStatusView, uri: string, pair?: () => Response) {
-  const bodies: unknown[] = [];
+  const bodies: unknown[] = []; const status = { calls: 0 };
   const fetch: typeof globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
-    if (url.pathname === "/api/remote/serve/account/status") return Response.json(view());
+    if (url.pathname === "/api/remote/serve/account/status") { status.calls++; return Response.json(view()); }
     if (url.pathname === "/api/remote/pair/create") {
       bodies.push(JSON.parse(String(init.body)));
       return pair?.() ?? Response.json({ pair_uri: uri, pairing_code: "pair-code", qr_svg: "", expires_at: "", account_pairing: { scope: "account", approver: false } });
     }
     assert.fail(url.href);
   };
-  return { adapter: new LocalDaemonHostAdapter("host-one", { baseURL: "http://127.0.0.1:7777", fetch }), bodies };
+  return { adapter: new LocalDaemonHostAdapter("host-one", { baseURL: "http://127.0.0.1:7777", fetch }), bodies, status };
 }
 
 const localRow: HostRecord = { host_id: "host-one", host_name: "Office PC", relay_url: "", is_local: true, status: "local", last_seq: 0, updated_at: "old" };
@@ -185,8 +185,29 @@ test("the offer needs an active approver host, an active device, account members
   }
   assert.equal((await enrollment(t, { pinned: true })).node.hidden, true, "already enrolled");
   const s = await setup(t);
-  const pwa = mount(t, s, "mobile"); pwa.view.openTab("addressbook");
+  const pwaLocal = localDaemon(() => statusView(s.af), s.relay.uri);
+  const pwa = mount(t, s, "mobile", { localAdapter: pwaLocal.adapter }); pwa.view.openTab("addressbook");
+  const desktop = mount(t, s, "desktop"); desktop.view.openTab("addressbook");
+  // Causal barrier: the Desktop offer resolved after the PWA mount opened its Address Book.
+  await waitUntil("Desktop resolves its offer", () => visible(find(desktop.element, ".rc-enroll-banner")));
+  assert.ok(s.local.status.calls > 0);
+  assert.equal(pwaLocal.status.calls, 0, "the PWA mount never asks its local daemon for account status");
   assert.equal(visible(find(pwa.element, ".rc-enroll-banner")), false, "PWA never offers Desktop enrollment");
+});
+
+test("reopening a kept-mounted Desktop drawer re-syncs accounts; hiding it does not", async (t) => {
+  const realNow = Date.now; let offset = 0;
+  Date.now = () => realNow() + offset; t.after(() => { Date.now = realNow; });
+  const s = await setup(t, { pinned: true });
+  const desktop = mount(t, s, "desktop");
+  const grants = () => s.af.calls.filter((c) => c.url.pathname.endsWith("/grants")).length;
+  await waitUntil("mount sync reads grants", () => grants() > 0);
+  await s.broker.idle();
+  const before = grants();
+  offset += DISCOVERY_REFRESH_MIN_MS;
+  desktop.view.setVisible(false); desktop.view.setVisible(true);
+  await waitUntil("drawer-open sync reads grants", () => grants() > before);
+  assert.equal(grants(), before + 1, "hiding the drawer does not sync");
 });
 
 test("enrollment errors: 409 unavailable, a host-scope downgrade, and a record without the account", async (t) => {
@@ -223,5 +244,20 @@ test("successful enrollment runs the bounded burst and destroy cancels its retri
   await f.timers.scheduled(DISCOVERY_BURST_DELAYS_MS[1]!);
   f.e.destroy();
   assert.equal(f.timers.pending.size, 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test("enrollment setVisible: hiding cancels burst retries, reopening past the throttle syncs again", async (t) => {
+  const f = await enrollment(t, {}, async (_uri, options) => ({ ...localRow, is_local: false, status: "paired", account_id: await options.accountService!.acceptPairing(f.af.candidate) }));
+  const grants = () => f.af.calls.filter((c) => c.url.pathname.endsWith("/grants")).length;
+  find(f.node, ".rc-primary").click();
+  await waitUntil("enrolled", () => f.node.dataset.state === "done");
+  await f.timers.scheduled(DISCOVERY_BURST_DELAYS_MS[0]!);
+  f.e.setVisible(false);
+  assert.equal(f.timers.pending.size, 0, "hidden drawer keeps no burst retry");
+  const before = grants();
+  f.e.setVisible(true); assert.equal(grants(), before, "reopen inside the throttle window reuses the burst sync");
+  f.e.setVisible(false); f.timers.advance(DISCOVERY_REFRESH_MIN_MS); f.e.setVisible(true);
+  await waitUntil("reopen syncs the pinned account", () => grants() > before);
   assert.deepEqual(f.errors, []);
 });
