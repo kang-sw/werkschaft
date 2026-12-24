@@ -98,6 +98,7 @@ async function open(t, pre, opts) {
   page.on('pageerror', e => errs.push(e.message));
   await page.route('http://fx.test/', r => r.fulfill({ contentType: 'text/html', body: html }));
   const mount = async (afterReloadPre) => {
+    await page.addScriptTag({ content: require('./scheduler-source.cjs')() });
     await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.addScriptTag({ content: read('mention.js') });
     await page.addScriptTag({ content: read('hold-confirm.js') });

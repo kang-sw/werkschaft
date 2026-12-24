@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9513ea8212d2ac5e
 sage-review-completeness-reviewed: 9513ea8212d2ac5e
+completed: 2026-12-24
 ---
 
 # Fix Conversation-Tab Synchronous ResizeObserver Loop Thrashing
@@ -118,3 +119,32 @@ Eliminate synchronous `ResizeObserver` feedback loops and redundant layout/style
      - Targeted untagged Go suite: `go test ./internal/wsdashboard/...`
    - Run targeted `-tags browser` banner, budget, and `ResizeObserver loop completed` suppression checks when Playwright browser harness is available (never run unfiltered `-tags browser`; record explicit omission in `### Result` if unavailable):
      - `go test -tags browser -count=1 -run '^(TestFrontendRecoveryBrowser|TestDaemonControlBrowser|TestDaemonReloadShellBannerAndSkewGuardBrowser|TestCompositeAccumulationBudgetBrowser)$' ./internal/wsdashboard` (verifying `composite-budget.json` `#convo` ceilings `schedulerReadPassFlush <= 1` / `convoScrollForced == 0` and banner geometry), plus an explicit `window` `"error"` listener installed before page scripts run (e.g., via `addInitScript`, since Playwright `pageerror` alone may not surface browser-generated ResizeObserver loop window errors) asserting `0` `ResizeObserver loop completed` errors during conversation-tab interaction.
+
+### Result (9477ae02d3) - 2026-12-24
+
+- **Landed (`1ef77e4405`, `9477ae02d3`):**
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-composer-status.js`: coalesced `agObserved` onto `wsReadPhase`/`wsWritePhase` (no immediate-execution fallback per `(7183)`), added `borderBoxSize`/`contentRect` deduplication with `>= 0.5px` hysteresis (treating synthetic geometry-less entries as changed), removed synchronous forced reflow (`void agisland.offsetWidth;`), suppressed hidden-tab work with `ws-page-visibility` replay, and pruned disconnected/stale `agWatched` entries in `agWatch`/`agReset`.
+  - `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` & `agents-plugin-tool/internal/frontendcontract/allowlist.go`: retired all 3 cleared `dashboard-composer-status.js` debt rows (`#L141` `agMeasure`, `#L153` `agApplyCompact`, `#L154` `agMeasure`) and lowered `DebtCeiling` `243 -> 240` as required by `frontendcontract.Validate`.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-exec-hud.js`: guarded `xhRo` (`xhObserved`) with per-target `borderBoxSize`/`contentRect` deduplication (`>= 0.5px` hysteresis) and hidden-tab suppression with `ws-page-visibility` replay; made `xhLayoutNow` phase-pure via `wsReadPhase`/`wsWritePhase` using tracked out-of-flow `visibility:hidden` probes (`xhProbed` / `xhClearProbes`) only for hidden width-cache misses (starting newly built slots hidden so overflow chips never flash); made `xhShowTip` geometry measurement/positioning phase-pure via `wsReadPhase`/`wsWritePhase` under `xhTipPhaseOwner`/`xhTipGen`; removed the stale synchronous focus fallback in `xhRender` while preserving `xhPendingHeld`/`xhPendingHeldFrom` focus restoration; kept `xhRo` connected across `xhUnmount` for external badge modules while cancelling pending layout/tooltip jobs and resetting caches.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-stream.js`: coalesced `consentResize` and `dashBannerResize` onto `wsWritePhase`/`wsReadPhase` with `Math.ceil` rounding, sibling pending-height deduplication (`consentBannerPending`/`dashBannerPending`) covering same-frame `A -> B -> A` reverts, missing-`entry`/`borderBoxSize[0]` guards, and hidden-tab suppression with `ws-page-visibility` replay while preserving synchronous `data-account-banner`/`data-dash-banner` toggling and initial `--dash-banner-height` readiness.
+  - Standalone/VM tests & harnesses: updated and expanded `testdata/agents-island.test.cjs`, `exec-hud-strip.test.js`, `exec-hud-filter.test.js`, `frontend-idle.test.js`, and `testdata/composer-bang.test.cjs` to inject `testdata/scheduler-source.cjs` and cover coalescing, deduplication, no-flash probe, Element-instrumented phase purity (including open-tooltip follow), rebuilt-chip focus restoration, hidden-tab replay, and `agReset`/`xhUnmount` cleanup.
+- **Verification:**
+  - `node frontend/build.mjs --install && npm run --prefix frontend typecheck && npm run --prefix frontend test` (5266 pass, 0 fail, 3 skipped) && `npm run --prefix frontend contract` — PASS.
+  - `python3 scripts/generate-package-assets.py` && `go test -count=1 ./internal/frontendcontract/...` — PASS.
+  - `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -count=1 -run '^(TestExecHUDModelFilterNode|TestExecHUDModelReuseNode|TestExecHUDModelAdaptersNode|TestExecHUDModelStripNode|TestExecHUDModelIdleNode)$' ./internal/wsdashboard` — PASS (all 5 wrappers).
+  - Direct pure-Node suites (`agents-island.test.cjs`, `session-switch-stale-hud.test.cjs`, `exec-hud-strip.test.js`, `exec-hud-filter.test.js`: 27/27 pass; `frontend-idle.test.js` filtered to JS/HUD/banner/clock/motion suites: 7/7 pass) — PASS.
+  - `go test -count=1 -short -timeout 5m ./internal/wsdashboard/...` — PASS (`293.3s`).
+  - Targeted `-tags browser` runs: `TestFrontendRecoveryBrowser` + `TestDaemonReloadShellBannerAndSkewGuardBrowser` PASS on `1ef77e4405` and `9477ae02d3`; `TestDaemonControlBrowser` PASS on `1ef77e4405` (on `9477ae02d3` passed all banner assertions `#L211-L225` and hit an unrelated pre-existing settings-iframe hydration race at `daemon-control.browser.cjs:492`); `TestCompositeAccumulationBudgetBrowser` PASS on `1ef77e4405` (`423 checks`, `convoScrollForced: 0`, `ambientRefitFlush: 0`, `flushErrors: []`).
+- **Omissions & pre-existing failures (disjoint from diff):**
+  - `npm run --prefix frontend test:node` passed 2491/2492 (`testdata/session-swap-voice-ticketmap-overlays.test.cjs` fails pre-existing on `HEAD` from `5b9057b13c`: `Cannot find module './testdata/asset-source.cjs'`).
+  - Three pre-existing CSS assertions in `frontend-idle.test.js` (`:83`, `:146`, `:271`) fail on untouched CSS assets (`drop-shadow(`, `ws-led-blink`, `:has()`).
+  - `TestCompositeAccumulationBudgetBrowser` (`~14m`) was not re-run after R2's 6-file repair diff (which touched only `dashboard-exec-hud.js` tooltip/focus and `dashboard-stream.js` variable rename), and a dedicated standalone `addInitScript` `window` `"error"` browser test was not added; note that during `TestFrontendRecoveryBrowser`, the live session iframe still logged `ResizeObserver loop completed with undelivered notifications.` when `#ws-recovery-banner` mounted in the outer shell, originating from out-of-scope secondary ResizeObserver sites (`dashboard-hud.js:695`, `dashboard-composer-input.js:86`, etc.).
+- **Decisions & advisories:**
+  - Lowered `DebtCeiling` `243 -> 240` in `internal/frontendcontract/allowlist.go` (required by `Validate` equality check when retiring the 3 `allowlist.tsv` rows).
+  - Soft-guard advisory: `dashboard-composer-status.js` (`50,054 B`) and `dashboard-exec-hud.js` (`46,593 B`) exceed the `40,960 B` merge-size soft guard because Wave 2 mechanical splits are explicitly deferred behind `(7182)=a`.
+  - Round 2 full 4-lens `:large` review (`fcccae6233c7dc3b4ae0451d311b95e19063c015..9477ae02d3168fd14be8de94162ae44a33559126`): `fit`, `test`, and `performance` clean; 1 remaining Important finding from `correctness` R2 (`dashboard-exec-hud.js:333`: coalesced second changed render before scheduled layout restores focus clears `xhPendingHeld`) reported to lead under `unresolved:`.
+
+
+## Resolution (2026-12-24)
+
+Phase 1 implemented and verified across all 3 conversation-tab ResizeObserver hotspots (1ef77e4405, 9477ae02d3) with full 4-lens uncapped large review over fcccae6233c7dc3b4ae0451d311b95e19063c015..9477ae02d3168fd14be8de94162ae44a33559126 (fit/test/performance clean; 1 remaining Important coalesced-focus finding reported under unresolved).

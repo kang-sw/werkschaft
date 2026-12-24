@@ -326,6 +326,7 @@ test('exec HUD 1-second tick skips layout when elapsed digit length is unchanged
     xhVis: [], xhSlots: [], xhJobs: [job], xhGroup: group, xhMore: {}, xhAgg: {},
     xhTip: null, xhPeekEl: null, XH_MAX_CHIPS: 3,
     xoModel: { size: 1 }, xhStrip: null, xhSlotById: Object.create(null), xhPeekSince: null,
+    xhPendingHeld: null, xhPendingHeldFrom: null, xhTipFollowPending: false,
     xhVisible() { ctx.xhStrip = strip; return [job]; },
     xhChipSig: (j) => j.id + ':running:' + j.started_at,
     xhChipExpanded() {},
@@ -376,17 +377,150 @@ test('explicit state attributes sync across consent banner, settings popover, au
   };
 
   // 1. Account consent banner -> :root[data-account-banner]
+  const schedulerSource = require('./testdata/scheduler-source.cjs');
   const streamJs = readAssetSource('wsdashboard', 'dashboard-stream.js');
   const consentFn = streamJs.match(/\n  function setConsentBannerHidden\([\s\S]*?\n  \}/)[0];
-  const root = Object.assign(makeAttrs(), { style: { setProperty() {}, removeProperty() {} } });
-  const consentBanner = { hidden: true };
-  const consentCtx = { root, consentBanner, consentResize: null };
+  class BannerEl {
+    constructor(h) { this._h = h; this.hidden = true; }
+    get offsetHeight() { return this._h; }
+    set offsetHeight(v) { this._h = v; }
+    getBoundingClientRect() { return { height: this._h }; }
+  }
+  const styleProps = new Map();
+  let styleWriteCount = 0;
+  const root = Object.assign(makeAttrs(), {
+    style: {
+      setProperty(k, v) { styleWriteCount++; styleProps.set(k, v); },
+      removeProperty(k) { styleProps.delete(k); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; }
+    }
+  });
+  const consentBanner = new BannerEl(42);
+  const consentROs = [];
+  class BannerResizeObserver {
+    constructor(cb) { this.cb = cb; this.disconnected = 0; consentROs.push(this); }
+    observe() {}
+    disconnect() { this.disconnected++; }
+  }
+  const consentWin = {
+    Element: BannerEl,
+    HTMLElement: BannerEl,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    wsLayoutPhaseAssert: 'record'
+  };
+  const consentCtx = {
+    window: consentWin, root, consentBanner, consentResize: null,
+    consentBannerHeight: '', consentBannerPending: '', consentBannerDirty: false, consentPhaseOwner: {},
+    doc: { hidden: false },
+    ResizeObserver: BannerResizeObserver
+  };
   vm.createContext(consentCtx);
+  vm.runInContext(schedulerSource(), consentCtx);
   vm.runInContext(consentFn, consentCtx);
+  // Sanity-check that BannerEl prototype instrumentation catches write-phase geometry reads.
+  consentCtx.wsWritePhase(() => { void consentBanner.offsetHeight; }, { owner: {}, key: 'sanity' });
+  consentCtx.wsLayoutFlush();
+  assert.ok(consentWin.wsLayoutScheduler.violations.length > 0, 'instrumented BannerEl catches write-phase reads');
+  consentWin.wsLayoutScheduler.violations.length = 0;
   consentCtx.setConsentBannerHidden(false);
   assert.equal(root.hasAttribute('data-account-banner'), true);
+  // Burst / unrounded / identical / missing-entry observer callbacks coalesce onto wsWritePhase.
+  const cRo = consentROs[0];
+  cRo.cb([]);
+  cRo.cb([{}]);
+  cRo.cb([{ borderBoxSize: [] }]);
+  assert.equal(styleWriteCount, 0, 'missing entry/borderBoxSize[0] writes nothing without throwing');
+  cRo.cb([{ borderBoxSize: [{ blockSize: 41.2 }] }]);
+  cRo.cb([{ borderBoxSize: [{ blockSize: 41.8 }] }]);
+  assert.equal(styleWriteCount, 0, 'banner height write defers to wsWritePhase');
+  consentCtx.wsLayoutFlush();
+  assert.equal(styleProps.get('--account-banner-height'), '42px', 'banner height rounds with Math.ceil');
+  assert.equal(styleWriteCount, 1, 'burst callbacks coalesce to a single write');
+  // Identical rounded height writes nothing.
+  cRo.cb([{ borderBoxSize: [{ blockSize: 41.3 }] }]);
+  consentCtx.wsLayoutFlush();
+  assert.equal(styleWriteCount, 1, 'identical rounded banner height performs zero redundant writes');
+  // Same-frame A -> B -> A oscillation cancels the stale B write and performs zero DOM writes.
+  cRo.cb([{ borderBoxSize: [{ blockSize: 60 }] }]);
+  cRo.cb([{ borderBoxSize: [{ blockSize: 42 }] }]);
+  consentCtx.wsLayoutFlush();
+  assert.equal(styleProps.get('--account-banner-height'), '42px', 'same-frame revert keeps 42px');
+  assert.equal(styleWriteCount, 1, 'same-frame A->B->A revert performs zero redundant writes');
+  // Hidden tab suppresses ResizeObserver work and marks dirty.
+  consentCtx.doc.hidden = true;
+  cRo.cb([{ borderBoxSize: [{ blockSize: 60 }] }]);
+  assert.equal(consentWin.wsLayoutScheduler.pending().writes, 0, 'hidden tab queues no consent banner write');
+  assert.equal(consentCtx.consentBannerDirty, true, 'hidden tab marks consent banner dirty');
+  consentCtx.doc.hidden = false;
   consentCtx.setConsentBannerHidden(true);
   assert.equal(root.hasAttribute('data-account-banner'), false);
+  assert.equal(cRo.disconnected, 1, 'hiding disconnects consentResize');
+  assert.deepEqual(Array.from(consentWin.wsLayoutScheduler.violations), [], 'zero phase violations on consent banner');
+
+  // 1b. Dash banner ResizeObserver coalesces, deduplicates, guards hidden tabs, and preserves initial height.
+  const dashFn = streamJs.match(/\n  var dashBannerResize[\s\S]*?\n  function clearBanner\(/)[0].replace(/\n  function clearBanner\($/, '');
+  const dashProps = new Map();
+  let dashWriteCount = 0;
+  const dashRoot = Object.assign(makeAttrs(), {
+    style: {
+      setProperty(k, v) { dashWriteCount++; dashProps.set(k, v); },
+      removeProperty(k) { dashProps.delete(k); },
+      getPropertyValue(k) { return dashProps.get(k) || ''; }
+    }
+  });
+  const dashEl = new BannerEl(36);
+  dashEl.hidden = false;
+  const dashROs = [];
+  class DashRO {
+    constructor(cb) { this.cb = cb; this.disconnected = 0; dashROs.push(this); }
+    observe() {}
+    disconnect() { this.disconnected++; }
+  }
+  const dashListeners = Object.create(null);
+  const dashDoc = {
+    hidden: false,
+    addEventListener(k, f) { (dashListeners[k] ||= []).push(f); }
+  };
+  const dashWin = { Element: BannerEl, HTMLElement: BannerEl, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, wsLayoutPhaseAssert: 'record' };
+  const dashCtx = {
+    window: dashWin, doc: dashDoc, root: dashRoot, $: (id) => (id === 'dash-banner' ? dashEl : null),
+    consentBanner: new BannerEl(0),
+    consentBannerHeight: '', consentBannerPending: '', consentBannerDirty: false, consentPhaseOwner: {},
+    ResizeObserver: DashRO
+  };
+  vm.createContext(dashCtx);
+  vm.runInContext(schedulerSource(), dashCtx);
+  vm.runInContext(dashFn, dashCtx);
+  dashCtx.setDashBannerSpace(true);
+  assert.equal(dashProps.get('--dash-banner-height'), '36px', 'initial banner height ready immediately');
+  assert.equal(dashWriteCount, 1);
+  const dRo = dashROs[0];
+  // Identical height from observer produces zero writes.
+  dRo.cb([{ borderBoxSize: [{ blockSize: 35.4 }] }]);
+  dashCtx.wsLayoutFlush();
+  assert.equal(dashWriteCount, 1, 'identical rounded dash banner height writes nothing');
+  // Burst updates coalesce to a single write on flush.
+  dRo.cb([{ borderBoxSize: [{ blockSize: 44.1 }] }]);
+  dRo.cb([{ borderBoxSize: [{ blockSize: 48.2 }] }]);
+  assert.equal(dashWriteCount, 1, 'dash banner RO defers to wsWritePhase');
+  dashCtx.wsLayoutFlush();
+  assert.equal(dashProps.get('--dash-banner-height'), '49px');
+  assert.equal(dashWriteCount, 2, 'dash banner burst coalesces to 1 write');
+  // Hidden tab suppresses RO and replays once on ws-page-visibility restore.
+  dashDoc.hidden = true;
+  dashEl.offsetHeight = 58;
+  dRo.cb([{ borderBoxSize: [{ blockSize: 58 }] }]);
+  assert.equal(dashWin.wsLayoutScheduler.pending().writes, 0, 'hidden tab suppresses dash banner RO');
+  dashDoc.hidden = false;
+  (dashListeners['ws-page-visibility'] || []).forEach((f) => f());
+  dashCtx.wsLayoutFlush();
+  assert.equal(dashProps.get('--dash-banner-height'), '58px', 'visibility restore resyncs dash banner height');
+  assert.equal(dashWriteCount, 3);
+  dashCtx.setDashBannerSpace(false);
+  assert.equal(dRo.disconnected, 1, 'hiding disconnects dashBannerResize');
+  assert.equal(dashRoot.hasAttribute('data-dash-banner'), false);
+  assert.deepEqual(Array.from(dashWin.wsLayoutScheduler.violations), [], 'zero phase violations on dash banner');
 
   // 2. Settings popover -> :root[data-settings-open]
   const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
