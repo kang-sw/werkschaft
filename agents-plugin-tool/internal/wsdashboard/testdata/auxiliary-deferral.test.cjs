@@ -1,10 +1,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
-const path = require('node:path');
 const { readAssetSource } = require('./asset-source.cjs');
-const read = name => name === 'dashboard-composer-exec' ? readAssetSource('wsdashboard', name + '.js') : fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const read = name => readAssetSource('wsdashboard', name + '.js');
 function fixture() {
  const frames=[], idle=[], timers=[];
  const c=vm.createContext({window:{},doc:{hidden:false,addEventListener(){}},root:{hasAttribute(){return false}},

@@ -297,7 +297,7 @@ test('exec HUD 1-second tick skips layout when elapsed digit length is unchanged
   const css = read(dashboard, 'dashboard-exec-hud.css');
   assert.match(css, /^\.xel\s*\{[^}]*font-variant-numeric:\s*tabular-nums;/m);
 
-  const js = read(dashboard, 'dashboard-exec-hud.js');
+  const js = readAssetSource('wsdashboard', 'dashboard-exec-hud.js');
   const fmtFn = js.match(/\n  function xhFmtElapsed\([\s\S]*?\n  \}/)[0];
   const renderFn = js.match(/\n  function xhRender\([\s\S]*?\n  \}/)[0];
   const tickFn = js.match(/\n  function xhTickText\([\s\S]*?\n  \}/)[0];
