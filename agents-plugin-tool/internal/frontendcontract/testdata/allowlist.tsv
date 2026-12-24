@@ -126,12 +126,12 @@ raf	internal/wswhiteboard/assets/form.js	buildSoon	debt	Existing frame acquisiti
 raf	internal/wswhiteboard/assets/form.js	grow	debt	Existing frame acquisition in grow	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/layout-phase.js	wsLayoutInstance.cancelFrame	adapter	Per-document frame acquisition and cancellation adapter	permanent designated adapter
 raf	internal/wswhiteboard/assets/layout-phase.js	wsLayoutInstance.schedule	adapter	Per-document frame acquisition and cancellation adapter	permanent designated adapter
-raf	internal/wswhiteboard/assets/stream-navigation.js	scheduleSlice	debt	Existing frame acquisition in scheduleSlice	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-navigation.js	scheduleSlice.run	debt	Existing frame acquisition in scheduleSlice.run	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-view.js	viewKit.start.s.jump	debt	Existing frame acquisition in viewKit.start.s.jump	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-view.js	viewKit.start.s.jump.frame	debt	Existing frame acquisition in viewKit.start.s.jump.frame	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream.js	admitted	debt	Existing frame acquisition in admitted	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream.js	resume	debt	Existing frame acquisition in resume	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-navigation-init.js	scheduleSlice	debt	Existing frame acquisition in scheduleSlice	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-navigation-init.js	scheduleSlice.run	debt	Existing frame acquisition in scheduleSlice.run	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.start.s.jump	debt	Existing frame acquisition in viewKit.start.s.jump	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.start.s.jump.frame	debt	Existing frame acquisition in viewKit.start.s.jump.frame	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-payload.js	admitted	debt	Existing frame acquisition in admitted	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-payload.js	resume	debt	Existing frame acquisition in resume	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/topic-reply-bar.js	TopicReplyController.prototype._syncTextAndGrow	debt	Existing frame acquisition in TopicReplyController.prototype._syncTextAndGrow	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/viewer.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	frontend/src/lib/layout-scheduler.ts	layoutSchedulerFor.readPhase	adapter	Typed bridge forwards caller callbacks to the document scheduler	permanent designated adapter
@@ -227,7 +227,7 @@ scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scr
 scroll-listener	internal/wswhiteboard/assets/pill.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/pill.js	setup.st.refresh	debt	Existing raw scroll registration in setup.st.refresh	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/rail.js	install	adapter	Passive rail scroll adapter records intent and queues a coalesced document scheduler read	permanent designated adapter
-scroll-listener	internal/wswhiteboard/assets/stream-view.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/topic-close.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/board-audit.ts	mount.place	debt	Existing synchronous scroll geometry path in mount.place	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/companion-stage-window.ts	mount.onScroll	debt	Existing synchronous scroll geometry path in mount.onScroll	migrate this component to the document scheduler in follow-up work
@@ -262,6 +262,6 @@ scroll-listener-read	internal/wsdashboard/assets/files.js	create.shows	debt	Exis
 scroll-listener-read	internal/wsdashboard/assets/mention.js	anchor	debt	Existing synchronous scroll geometry path in anchor	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/mention.js	attach.place	debt	Existing synchronous scroll geometry path in attach.place	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/deps.js	close	debt	Existing synchronous scroll geometry path in close	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.intent	debt	Existing synchronous scroll geometry path in viewKit.owner.intent	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.scrolled	debt	Existing synchronous scroll geometry path in viewKit.owner.scrolled	migrate this component to the document scheduler in follow-up work
+scroll-listener-read	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner.intent	debt	Existing synchronous scroll geometry path in viewKit.owner.intent	migrate this component to the document scheduler in follow-up work
+scroll-listener-read	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner.scrolled	debt	Existing synchronous scroll geometry path in viewKit.owner.scrolled	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/topic-close.js	dismiss	debt	Existing synchronous scroll geometry path in dismiss	migrate this component to the document scheduler in follow-up work
