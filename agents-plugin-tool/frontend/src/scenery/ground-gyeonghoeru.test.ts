@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildGyeonghoeruMesh, createGyeonghoeruGround, gyeonghoeruCamera, stageToScene,
-  GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_VIEWS,
+  GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_VIEWS, GYEONGHOERU_DEFAULT_VIEW,
 } from './ground-gyeonghoeru.ts';
 import { SITE } from './ground-gyeonghoeru-pavilion.ts';
+import { MAT, MeshBuilder, VERTEX_FLOATS } from './ground-gyeonghoeru-mesh.ts';
+import { WOODS_CENTRE, WOODS_RINGS, paintedWoods } from './ground-gyeonghoeru-woods.ts';
 import { createDefaultGroundRegistry } from './ground-registry.ts';
 import { createSkyBase } from './sky-base.ts';
 import { buildCamera } from './math-utils.ts';
@@ -160,7 +162,7 @@ test('reduced motion holds time at zero and ignores pointer steering', () => {
     const frozen = uniformValues(calls, 'uTime');
     assert.ok(frozen.length > 0 && frozen.every(v => v === 0));
     const eyes = calls.filter(c => c.name === 'uniform3f' && (c.args[0] as { name?: string } | null)?.name === 'uEye');
-    const rest = gyeonghoeruCamera(GYEONGHOERU_VIEWS['1']!, 826, 480).eye;
+    const rest = gyeonghoeruCamera(GYEONGHOERU_VIEWS[GYEONGHOERU_DEFAULT_VIEW]!, 826, 480).eye;
     assert.deepEqual(eyes.at(-1)!.args.slice(1), rest);
     calls.length = 0;
     ground.renderFrame!(camera(), sky.view, frameInput({ elapsed: 7.5 }));
@@ -196,4 +198,26 @@ test('dispose deletes every GL object once and later frames draw nothing', () =>
   }
   assert.equal(ground.renderFrame!(camera(), sky.view, frameInput()).drawCalls, 0);
   sky.dispose();
+});
+
+test('painted woodland bands stand beyond the walls, face the pond and run a continuous arc', () => {
+  const m = new MeshBuilder();
+  paintedWoods(m);
+  const F = VERTEX_FLOATS, v = m.v, n = m.vertexCount;
+  assert.equal(m.triangleCount, WOODS_RINGS.length * 240 * 2);
+  const [cx, cz] = WOODS_CENTRE;
+  let lastArc = -1, lastRing = -1;
+  for (let i = 0; i < n; i++) {
+    const o = i * F, x = v[o]!, z = v[o + 2]!, nx = v[o + 3]!, nz = v[o + 5]!;
+    assert.equal(v[o + 9], MAT.leaf);
+    assert.equal(v[o + 8], 3, 'crown kind 3 marks a painted band');
+    assert.equal(v[o + 13], 0, 'bands never sway');
+    // outside every wall line, and facing inward toward the pond
+    assert.ok(z > SITE.walls.north || x < SITE.walls.west || x > SITE.walls.east || z < SITE.pond.z0, `vertex ${i} inside the walls`);
+    assert.ok(nx * (cx - x) + nz * (cz - z) > 0, `vertex ${i} faces away from the pond`);
+    const ring = v[o + 12]!, arc = v[o + 10]!;
+    if (ring !== lastRing) { lastRing = ring; lastArc = -1; }
+    assert.ok(arc >= lastArc, 'arc length never runs backward along a band');
+    lastArc = arc;
+  }
 });

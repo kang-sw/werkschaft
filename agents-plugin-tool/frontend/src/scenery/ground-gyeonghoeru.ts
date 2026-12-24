@@ -21,6 +21,8 @@ import type { MeshData, V3 } from './ground-gyeonghoeru-mesh.ts';
 import { buildArchitecture, SITE } from './ground-gyeonghoeru-pavilion.ts';
 import { buildFlora, framingBranch } from './ground-gyeonghoeru-flora.ts';
 import * as S from './ground-gyeonghoeru-shaders.ts';
+import * as SW from './ground-gyeonghoeru-shaders-water.ts';
+import * as SF from './ground-gyeonghoeru-shaders-far.ts';
 import type {
   EnvironmentState, GroundAdapter, GroundCameraDefaults, GroundFrameInput, GroundRenderStats, QualityId,
   SkyBaseGroundView, SkyCameraState, SkyEnvironmentFrame,
@@ -33,6 +35,8 @@ export const GYEONGHOERU_SCENE_YAW_DEG = 82;
 export const GYEONGHOERU_PRECIP_COUNT = 1600;
 /** Reflection texture scale per quality tier. */
 export const GYEONGHOERU_REFLECTION_SCALE: Readonly<Record<QualityId, number>> = { lite: 0.33, balanced: 0.5, high: 0.75 };
+/** Multisampling of the reflection target per quality tier, clamped to the context's MAX_SAMPLES. */
+export const GYEONGHOERU_REFLECTION_SAMPLES: Readonly<Record<QualityId, number>> = { lite: 0, balanced: 4, high: 4 };
 /** Every view is framed for this wide-panel aspect; taller panels keep most of its horizontal field. */
 const REF_ASPECT = 826 / 480;
 const TALL_KEEP = 0.68;
@@ -66,7 +70,7 @@ export const GYEONGHOERU_VIEWS: Readonly<Record<string, GyeonghoeruView>> = Obje
   '4': { pos: [-106, 3.0, -2], heading: 84, pitch: 3, fov: 42, focus: 100, tallPitch: -1, branch: 'left' },
   '5': { pos: [-100, 14, -90], heading: 44, pitch: -2, fov: 42, focus: 135, tallPitch: 1 },
 });
-export const GYEONGHOERU_DEFAULT_VIEW = '1';
+export const GYEONGHOERU_DEFAULT_VIEW = '2';
 
 export interface GyeonghoeruOptions {
   /** A view key of GYEONGHOERU_VIEWS or a custom view. */
@@ -129,13 +133,14 @@ function resolveView(view: GyeonghoeruOptions['view']): GyeonghoeruView {
   return GYEONGHOERU_VIEWS[view ?? GYEONGHOERU_DEFAULT_VIEW] ?? GYEONGHOERU_VIEWS[GYEONGHOERU_DEFAULT_VIEW]!;
 }
 
-/** The whole scene mesh: architecture, flora with every view kept clear, and each view's framing branch. */
-export function buildGyeonghoeruMesh(seed = 20261224, views: readonly GyeonghoeruView[] = Object.values(GYEONGHOERU_VIEWS)): MeshData {
+/** The whole scene mesh: architecture, flora with every view kept clear, and the framing branch of each `framed` view. */
+export function buildGyeonghoeruMesh(seed = 20261224, views: readonly GyeonghoeruView[] = Object.values(GYEONGHOERU_VIEWS),
+  framed: readonly GyeonghoeruView[] = views): MeshData {
   const m = new MeshBuilder();
   buildArchitecture(m);
   buildFlora(m, views.map(v => v.pos), seed);
   const r = rng(seed ^ 0x5eed);
-  for (const v of views) {
+  for (const v of framed) {
     if (!v.branch) continue;
     const cam = gyeonghoeruCamera(v, 826, 480);
     // enters just outside the top corner and reaches about a third of the way in
@@ -251,7 +256,11 @@ interface Resources {
   solid: Program; leaf: Program; water: Program; sky: Program; precip: Program;
   sceneVao: WebGLVertexArrayObject; waterVao: WebGLVertexArrayObject; skyVao: WebGLVertexArrayObject; emptyVao: WebGLVertexArrayObject;
   solidCount: number; leafCount: number; triangles: number;
-  refl: { tex: WebGLTexture; depth: WebGLRenderbuffer; fbo: WebGLFramebuffer; w: number; h: number };
+  refl: {
+    tex: WebGLTexture; depth: WebGLRenderbuffer; fbo: WebGLFramebuffer; w: number; h: number;
+    /** Multisampled colour and depth resolved into tex by a blit while samples > 0. */
+    msFbo: WebGLFramebuffer; msColor: WebGLRenderbuffer; msDepth: WebGLRenderbuffer; samples: number;
+  };
 }
 
 const REFL_UNIT = 11;
@@ -261,9 +270,9 @@ function buildResources(gl: WebGL2RenderingContext, mesh: MeshData): Resources {
   try {
     const solid = kit.program(S.SCENE_VERT, S.SOLID_FRAG);
     const leaf = kit.program(S.SCENE_VERT, S.LEAF_FRAG);
-    const water = kit.program(S.WATER_VERT, S.WATER_FRAG);
-    const sky = kit.program(S.SKY_VERT, S.SKY_FRAG);
-    const precip = kit.program(S.PRECIP_VERT, S.PRECIP_FRAG);
+    const water = kit.program(SW.WATER_VERT, SW.WATER_FRAG);
+    const sky = kit.program(SF.SKY_VERT, SF.SKY_FRAG);
+    const precip = kit.program(SW.PRECIP_VERT, SW.PRECIP_FRAG);
     const sceneVao = kit.vao();
     kit.buffer(gl.ARRAY_BUFFER, mesh.verts);
     const stride = 14 * 4;
@@ -287,7 +296,8 @@ function buildResources(gl: WebGL2RenderingContext, mesh: MeshData): Resources {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
     const emptyVao = kit.vao();
     gl.bindVertexArray(null);
-    const refl = { tex: kit.texture(), depth: kit.renderbuffer(), fbo: kit.framebuffer(), w: 0, h: 0 };
+    const refl = { tex: kit.texture(), depth: kit.renderbuffer(), fbo: kit.framebuffer(), w: 0, h: 0,
+      msFbo: kit.framebuffer(), msColor: kit.renderbuffer(), msDepth: kit.renderbuffer(), samples: -1 };
     return { kit, solid, leaf, water, sky, precip, sceneVao, waterVao, skyVao, emptyVao,
       solidCount: mesh.solidCount, leafCount: mesh.leafCount, triangles: mesh.triangles, refl };
   } catch (error) {
@@ -296,9 +306,22 @@ function buildResources(gl: WebGL2RenderingContext, mesh: MeshData): Resources {
   }
 }
 
-function ensureReflection(gl: WebGL2RenderingContext, refl: Resources['refl'], w: number, h: number) {
-  if (refl.w === w && refl.h === h) return;
-  refl.w = w; refl.h = h;
+function ensureReflection(gl: WebGL2RenderingContext, refl: Resources['refl'], w: number, h: number, want: number) {
+  const max = want > 0 ? Number(gl.getParameter(gl.MAX_SAMPLES)) || 0 : 0;
+  const samples = Math.max(0, Math.min(want, max));
+  if (refl.w === w && refl.h === h && refl.samples === samples) return;
+  refl.w = w; refl.h = h; refl.samples = samples;
+  if (samples > 0) {
+    gl.bindRenderbuffer(gl.RENDERBUFFER, refl.msColor);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, refl.msDepth);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, refl.msFbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, refl.msColor);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, refl.msDepth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
   const active = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
   gl.activeTexture(gl.TEXTURE0 + REFL_UNIT);
   gl.bindTexture(gl.TEXTURE_2D, refl.tex);
@@ -329,7 +352,7 @@ export function stageToScene(d: readonly number[], yawDeg = GYEONGHOERU_SCENE_YA
 export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: GyeonghoeruOptions = {}): GroundAdapter {
   let context = gl;
   const view = resolveView(options.view);
-  const mesh = buildGyeonghoeruMesh(options.seed, Object.values(GYEONGHOERU_VIEWS).concat(Object.values(GYEONGHOERU_VIEWS).includes(view) ? [] : [view]));
+  const mesh = buildGyeonghoeruMesh(options.seed, Object.values(GYEONGHOERU_VIEWS).concat(Object.values(GYEONGHOERU_VIEWS).includes(view) ? [] : [view]), [view]);
   let res: Resources | null = buildResources(context, mesh);
   let quality: QualityId = 'balanced';
   let disposed = false, lost = false;
@@ -388,7 +411,7 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     cam = gyeonghoeruCamera(view, w, h, reduced ? 0 : camera.yaw ?? 0, reduced ? 0 : camera.pitch ?? 0, reduced ? 0 : camera.eye?.[1] ?? 0, cam);
     const scale = GYEONGHOERU_REFLECTION_SCALE[quality];
     const rw = Math.max(1, Math.round(w * scale)), rh = Math.max(1, Math.round(h * scale));
-    ensureReflection(g, r.refl, rw, rh);
+    ensureReflection(g, r.refl, rw, rh, GYEONGHOERU_REFLECTION_SAMPLES[quality]);
 
     g.disable(g.BLEND);
     g.disable(g.CULL_FACE);
@@ -398,7 +421,7 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     g.depthFunc(g.LEQUAL);
 
     // reflection: the scene and the far hills mirrored in the water plane
-    g.bindFramebuffer(g.FRAMEBUFFER, r.refl.fbo);
+    g.bindFramebuffer(g.FRAMEBUFFER, r.refl.samples > 0 ? r.refl.msFbo : r.refl.fbo);
     g.viewport(0, 0, rw, rh);
     g.clearColor(0, 0, 0, 1);
     g.clearDepth(1);
@@ -421,6 +444,11 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     };
     scene(true, rw, rh);
     far(true, rw, rh);
+    if (r.refl.samples > 0) {
+      g.bindFramebuffer(g.READ_FRAMEBUFFER, r.refl.msFbo);
+      g.bindFramebuffer(g.DRAW_FRAMEBUFFER, r.refl.fbo);
+      g.blitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, g.COLOR_BUFFER_BIT, g.NEAREST);
+    }
     let drawCalls = r.leafCount > 0 ? 3 : 2;
 
     // screen
