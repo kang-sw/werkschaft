@@ -523,3 +523,180 @@ func TestDashboardTierRoutingDescriptions(t *testing.T) {
 		t.Fatalf("description missing from JSON: %s", encoded)
 	}
 }
+
+// tierViewBundle is the view's bundle name.
+func tierViewBundle(t *testing.T, view dashboardTierView, name string) dashboardTierBundle {
+	t.Helper()
+	for _, b := range view.Bundles {
+		if b.Name == name {
+			return b
+		}
+	}
+	t.Fatalf("no bundle %q in view", name)
+	return dashboardTierBundle{}
+}
+
+const dashboardTierBundleFirstDraft = `{
+	"nodes": {"dyn": {"*": "@caller.*", "small": "@lead.small"}},
+	"bundles": {
+		"mix": {"slots": {"small": {"harness": "codex", "model": "mix-small"}, "large": {"harness": "claude", "model": "mix-large"}}},
+		"solo": {"harness": "codex", "model": "solo-m", "effort": "high"}
+	}
+}`
+
+// Every bundle carries a bundle-first preview for an agent launched from
+// it: a multi-slot bundle stays on its defined slots and falls back to the
+// harness for empty ones; a single-slot bundle stays on itself at every
+// size. The preview is independent of the simulated launch bundles, and
+// without them the main traces stay harness-only.
+func TestDashboardTierRoutingViewBundleFirstPreview(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingView(rsrc, opts, json.RawMessage(dashboardTierBundleFirstDraft), "claude", nil)
+	if err != nil || view.Error != "" {
+		t.Fatalf("view: %v %q", err, view.Error)
+	}
+	if view.CallerBundle != "" || view.LeadBundle != "" {
+		t.Fatalf("no simulated bundles expected: %q %q", view.CallerBundle, view.LeadBundle)
+	}
+	mix := tierViewBundle(t, view, "mix")
+	if len(mix.Dynamic) != len(wsconfig.TierSizes) {
+		t.Fatalf("mix dynamic = %+v", mix.Dynamic)
+	}
+	for i, size := range wsconfig.TierSizes {
+		d := mix.Dynamic[i]
+		hit := size == "small" || size == "large"
+		if d.Size != size || d.BundleHit != hit || d.Route.Token != "@caller."+size || d.Route.Error != "" {
+			t.Fatalf("mix %s = %+v", size, d)
+		}
+		if hit {
+			if d.Route.Bundle != "mix" || d.Route.Model != "mix-"+size || d.Route.BundleFallback != "" || d.Route.Trace != "@caller."+size+" -> mix:"+size+" [@caller]" {
+				t.Fatalf("mix %s hit route = %+v", size, d.Route)
+			}
+			continue
+		}
+		if d.Route.Bundle != "" || d.Route.Harness != "claude" || d.Route.Resolved != size || d.Route.BundleFallback != "mix" || d.Route.Trace != "@caller."+size+" -> claude."+size+" [@caller]" {
+			t.Fatalf("mix %s fallback route = %+v", size, d.Route)
+		}
+	}
+	solo := tierViewBundle(t, view, "solo")
+	for i, size := range wsconfig.TierSizes {
+		d := solo.Dynamic[i]
+		if d.Size != size || !d.BundleHit || d.Route.Bundle != "solo" || d.Route.Model != "solo-m" || d.Route.Effort != "high" || d.Route.Trace != "@caller."+size+" -> solo [@caller]" {
+			t.Fatalf("solo %s = %+v", size, d)
+		}
+	}
+	// No simulated bundle: dynamic edges name the harness and every trace
+	// is harness-only, with no bundle fallback recorded.
+	dyn := tierViewNode(t, view, "dyn")
+	for _, edge := range dyn.Edges {
+		if edge.To != "claude" {
+			t.Fatalf("harness-only edge = %+v", edge)
+		}
+	}
+	for _, r := range dyn.Routes {
+		if r.Bundle != "" || r.BundleFallback != "" || r.Harness != "claude" {
+			t.Fatalf("harness-only route = %+v", r)
+		}
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"caller_bundle"`) || strings.Contains(string(encoded), `"lead_bundle"`) || strings.Contains(string(encoded), `"bundle_fallback":""`) {
+		t.Fatalf("harness-only view must omit the simulation fields: %s", encoded)
+	}
+}
+
+// Optional simulated launch bundles route the main traces bundle-first:
+// @caller through the caller bundle, @lead through the lead bundle, each
+// falling back to its harness where the bundle has no slot. A dynamic edge
+// points at its bundle only when the bundle keeps every size it carries.
+func TestDashboardTierRoutingViewSimulatedLaunchBundles(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	draft := json.RawMessage(dashboardTierBundleFirstDraft)
+	view, err := dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft,
+		wsconfig.TierContext{CallerHarness: "claude", LeadHarness: "codex", CallerBundle: " MIX ", LeadBundle: "solo"}, nil)
+	if err != nil || view.Error != "" {
+		t.Fatalf("view: %v %q", err, view.Error)
+	}
+	if view.CallerBundle != "mix" || view.LeadBundle != "solo" || view.Harness != "claude" || view.LeadHarness != "codex" {
+		t.Fatalf("simulation context = %q %q %q %q", view.Harness, view.CallerBundle, view.LeadHarness, view.LeadBundle)
+	}
+	dyn := tierViewNode(t, view, "dyn")
+	for _, edge := range dyn.Edges {
+		switch edge.Selector {
+		case "*":
+			if edge.Kind != "@caller" || edge.To != "claude" {
+				t.Fatalf("partial multi-slot bundle keeps the harness edge: %+v", edge)
+			}
+		case "small":
+			if edge.Kind != "@lead" || edge.To != "solo" {
+				t.Fatalf("single-slot lead bundle edge: %+v", edge)
+			}
+		}
+	}
+	small := tierViewRoute(t, dyn, "small")
+	if small.Bundle != "solo" || small.Model != "solo-m" || small.BundleFallback != "" || !strings.Contains(small.Trace, "solo [@lead]") {
+		t.Fatalf("@lead.small via solo = %+v", small)
+	}
+	large := tierViewRoute(t, dyn, "large")
+	if large.Bundle != "mix" || large.Model != "mix-large" || large.Resolved != "large" || !strings.Contains(large.Trace, "mix:large [@caller]") {
+		t.Fatalf("@caller.large via mix = %+v", large)
+	}
+	medium := tierViewRoute(t, dyn, "medium")
+	if medium.Bundle != "" || medium.Harness != "claude" || medium.BundleFallback != "mix" || !strings.Contains(medium.Trace, "claude.medium [@caller]") {
+		t.Fatalf("@caller.medium falls back = %+v", medium)
+	}
+
+	// With no lead context the lead side is the caller side, bundle
+	// included: @lead.small stays on a single-slot caller bundle, and every
+	// dynamic edge points at it.
+	view, err = dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft, wsconfig.TierContext{CallerHarness: "claude", CallerBundle: "solo"}, nil)
+	if err != nil || view.Error != "" || view.LeadBundle != "solo" || view.LeadHarness != "claude" {
+		t.Fatalf("mirrored lead: %v %q %+v", err, view.Error, view)
+	}
+	dyn = tierViewNode(t, view, "dyn")
+	for _, edge := range dyn.Edges {
+		if edge.To != "solo" {
+			t.Fatalf("single-slot bundle edge = %+v", edge)
+		}
+	}
+	for _, r := range dyn.Routes {
+		if r.Bundle != "solo" || r.Resolved != r.Size {
+			t.Fatalf("stay-on-self route = %+v", r)
+		}
+	}
+
+	// A deleted or renamed bundle is no error: routes fall back to the
+	// harness and name the skipped bundle.
+	view, err = dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft, wsconfig.TierContext{CallerHarness: "claude", CallerBundle: "gone", LeadBundle: "gone"}, nil)
+	if err != nil || view.Error != "" || view.CallerBundle != "gone" {
+		t.Fatalf("deleted bundle: %v %q %q", err, view.Error, view.CallerBundle)
+	}
+	dyn = tierViewNode(t, view, "dyn")
+	for _, edge := range dyn.Edges {
+		if edge.To != "claude" {
+			t.Fatalf("deleted bundle edge = %+v", edge)
+		}
+	}
+	for _, r := range dyn.Routes {
+		if r.Error != "" || r.Bundle != "" || r.Harness != "claude" || r.BundleFallback != "gone" {
+			t.Fatalf("deleted bundle route = %+v", r)
+		}
+	}
+
+	// Blank simulated bundles are exactly the harness-only view.
+	base, err := dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, draft, "claude", "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft, wsconfig.TierContext{CallerHarness: "claude", LeadHarness: "codex"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(base)
+	b, _ := json.Marshal(blank)
+	if string(a) != string(b) {
+		t.Fatalf("blank bundles changed the view:\n%s\n%s", a, b)
+	}
+}
