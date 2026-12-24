@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "f3711192d08bd52d884d3bf76a1f358cc4eaad78fdfdf15f7b1a49710160c700",
+  "brief_sha256": "c242c149c73cc83a98d0e02dbce7f65c667d2ae2ad727c548a9e36c8faf45d04",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -42,6 +42,7 @@
     "conv.workspace": "c0b2d099fc33b467568ed53f76d81281bdb4f10dbf5065a31c86c9d564888b9e",
     "convention.read": "23f1f3cc4a9772ea6ca574c411a9a3e65435c41271ef5989c1da9bf32caaba02",
     "cron": "c17bfbba695a6ff654b9e42c5a03bc9d048dfaa423bf3e65fea57133357727a4",
+    "curl": "32e911036a03a9e6f7506f364a24e0991dced072a036f6e427ef996088659bc9",
     "daemon.curl": "c6828888d7386eb7b0e23fbe2a1184a780124c76aae280586f0d68c1c6b55703",
     "daemon.dom": "cb9f4153a64e588db83b40507bb81ec82b8ba86e5510ed9b13375e8c9c690d1e",
     "daemon.highlight": "7d929e740c398c591456cf5a5e594dc4de53db25c6a5c80dac99f655c6d59fae",
@@ -224,6 +225,7 @@
     "conv.workspace": "6d47e743f0e84d8ba9645ee5ea6224b7adfa4ff94f23249e8aae97f31904c769",
     "convention.read": "c0b00ff8f2c32180a154de74203745131ded943bf0e03b53fb5692caa85fa07e",
     "cron": "42c3eda00460d30f576bb5902acb186dba4844fac723002a78a7f8382a307cb1",
+    "curl": "2c5ac8193b08980a339a2c74b7d591f4af456ea9eddbae2b42a9e4675b19e002",
     "daemon.curl": "e04c54d8dd9e455ade2ad9a9f4d5cad512c2703601772ab1e09b1270924fde07",
     "daemon.dom": "dc0ba90785e3d93c2e9cf4fa2a8bb732e72ec8459874460c439855cf7ddd493d",
     "daemon.highlight": "ebd3e24c00cc45f9598998804b8a780939e4036a91c003ac6a0b964816df55dc",
@@ -406,6 +408,7 @@
     "conv.workspace": "Record\u003cstring, unknown\u003e",
     "convention.read": "string",
     "cron": "{ id: string; next_at: string } | { ok: boolean } | { id: string; name: string; expr: string; tz: string; next_at: string; last_at: string | null; pending: boolean; dropped: number; at?: string }[]",
+    "curl": "Record\u003cstring, unknown\u003e",
     "daemon.curl": "Record\u003cstring, unknown\u003e",
     "daemon.dom": "Record\u003cstring, unknown\u003e",
     "daemon.highlight": "Record\u003cstring, unknown\u003e",

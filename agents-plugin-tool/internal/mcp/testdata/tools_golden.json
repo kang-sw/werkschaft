@@ -6806,5 +6806,105 @@
       "type": "object"
     },
     "name": "transcript.read"
+  },
+  {
+    "description": "Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            {
+              "items": {},
+              "type": "array"
+            }
+          ],
+          "description": "UTF-8 or JSON."
+        },
+        "domain": {
+          "description": "HTTPS host or openrouter alias.",
+          "type": "string"
+        },
+        "extract_base64_path": {
+          "description": "JSON path; needs output_path.",
+          "type": "string"
+        },
+        "files": {
+          "description": "100 MiB raw; see ws/doc.",
+          "items": {
+            "properties": {
+              "as": {
+                "enum": [
+                  "multipart",
+                  "data_url",
+                  "base64"
+                ],
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "mime": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "placeholder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "as"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "No managed Authorization.",
+          "type": "object"
+        },
+        "method": {
+          "description": "Default GET.",
+          "type": "string"
+        },
+        "output_path": {
+          "description": "Atomic raw/decoded file.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Verbatim domain path.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        },
+        "timeout_sec": {
+          "description": "Seconds; 0/default 30.",
+          "maximum": 300,
+          "minimum": 0,
+          "type": "number"
+        },
+        "url": {
+          "description": "HTTP(S); or domain+path.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "curl"
   }
 ]

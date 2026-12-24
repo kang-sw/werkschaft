@@ -20,12 +20,20 @@
   z-index: var(--z-popovers);
   right: 8px;
   bottom: 48px;
+  display: flex;
+  flex-direction: column;
   width: min(600px, calc(100vw - 16px));
-  max-height: calc(100dvh - 56px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  max-height: calc(100dvh - 48px - var(--toph, 36px) - var(--topgap, 12px));
+  overflow: hidden;
   border-radius: 10px;
   box-shadow: var(--wb-shadow-hi);
+}
+.d-sc-popover > .d-session-controls {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .lmenu-controls:empty { display: none; }
 .composer .cfoot { container: session-footer / inline-size; }

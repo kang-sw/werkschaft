@@ -346,6 +346,13 @@ func verifyMutationDestination(file *os.File, prior fs.FileInfo, protection File
 // A scoped mutation publishes a complete new file in the pinned parent.
 // Hard links to the previous entry continue to refer to the previous inode.
 func (t *mutationTarget) commitReplacement(ctx context.Context, prior fileSnapshot, data []byte, protection FileProtection, beforeWrite func(*os.File)) error {
+	return t.commitReplacementStream(ctx, prior, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, protection, beforeWrite, nil)
+}
+
+func (t *mutationTarget) commitReplacementStream(ctx context.Context, prior fileSnapshot, fill func(io.Writer) error, protection FileProtection, beforeWrite func(*os.File), beforePublish func() (FileProtection, func(), error)) error {
 	if err := t.createParents(); err != nil {
 		return err
 	}
@@ -393,14 +400,39 @@ func (t *mutationTarget) commitReplacement(ctx context.Context, prior fileSnapsh
 	if beforeWrite != nil {
 		beforeWrite(tmp)
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if err := fill(tmp); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if beforePublish != nil {
+		fresh, release, err := beforePublish()
+		if release != nil {
+			defer release()
+		}
+		if err != nil {
+			return err
+		}
+		protection = fresh
+	}
 	if err := t.checkParent(); err != nil {
 		return err
+	}
+	if beforePublish != nil && protection != nil {
+		if err := protection.CheckPath(t.path); err != nil {
+			return err
+		}
+		if err := t.checkProtectedParent(protection); err != nil {
+			return err
+		}
+		info, err := tmp.Stat()
+		if err != nil {
+			return err
+		}
+		if err := protection.CheckOpened(tmp, info); err != nil {
+			return err
+		}
 	}
 	if permissions != nil {
 		if err := permissions.verify(tmp, nil); err != nil {

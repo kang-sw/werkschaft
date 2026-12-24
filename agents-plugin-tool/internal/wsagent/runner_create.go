@@ -159,7 +159,9 @@ type LeadOptions struct {
 	ConvHistoryAccess bool
 	// ComputerUseAccess opts only a new top-level lead into desktop control.
 	ComputerUseAccess bool
-	ExtChatAccess     []string
+	// CurlAccess opts only a new top-level interactive lead into HTTP access.
+	CurlAccess    bool
+	ExtChatAccess []string
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
 	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
 	// defaults to true for non-companion hosted leads; explicit false turns it

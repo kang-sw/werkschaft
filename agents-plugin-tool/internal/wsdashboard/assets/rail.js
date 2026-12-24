@@ -97,6 +97,7 @@
     } else if (f.mode) body.permission_mode = String(f.mode);
     if (f.dashboardControl === true) body.dashboard_control_access = true;
     if (f.computerUseAccess === true) body.computer_use_access = true;
+    if (f.curlAccess === true) body.curl_access = true;
     if (f.whiteboardSidecar === true && f.whiteboardFirst === true) body.whiteboard_sidecar = true;
     if (typeof f.userMessagePreRouter === "boolean") body.user_message_pre_router = f.userMessagePreRouter;
     if (f && typeof f.workflowMode === "string" && f.workflowMode) body.workflow_mode = f.workflowMode;

@@ -471,6 +471,8 @@ type SupportHarness struct {
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// CurlAccess is the live top-level lead HTTP access opt-in.
+	CurlAccess bool `json:"curl_access,omitempty"`
 	// HarnessSwitch advertises whether this harness can participate in
 	// cross-harness session switching (non-durable lead backend). Additive T0.
 	HarnessSwitch bool `json:"harness_switch,omitempty"`
@@ -500,6 +502,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.WhiteboardSidecar = h.Lead
 		h.UserMessagePreRouter = h.Lead
 		h.WorkflowMode = h.Lead
+		h.CurlAccess = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities
