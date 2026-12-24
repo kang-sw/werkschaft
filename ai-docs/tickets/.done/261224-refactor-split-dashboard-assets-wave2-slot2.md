@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 52339682281b92f7
 sage-review-completeness-reviewed: 52339682281b92f7
+completed: 2026-12-24
 ---
 
 # Split Wave 2 `pages.go` Serial Slot 2 Dashboard Assets (`dashboard-ticketmap-graph.js`, `dashboard-leads.js`, `tracker-wiki.js`) `<= 30 KiB`
@@ -114,6 +115,17 @@ Under Owner decisions `(6927)=a` (Bucket A production-first 2-wave split, expand
    - Update `testdata/tracker-scroll.test.cjs:6-11,156,158` (`wkClips` at `L452`, `wkFramePlace` at `L455`, `wkFrameRead` at `L459` all move to Part 2) so both `L156` and `fn()` read via `readAssetSource('wsdashboard', file)` (or read `tracker-wiki-card.js`).
 
 Out of scope: `cards-gallery-global.js` (deferred behind active `261224-feat-ext-chat-ui-polish-and-mail-docked-header`), `capsules.js`, `dashboard-frames.js`, `dashboard-settings*.{js,css}`, `companion/default-pack/state-machine.js`, `allowlist.tsv`, `harness_name_scan_test.go`, `pages_script_map.go`, and `.gitattributes`.
+
+### Result (4738a59c) - 2026-12-24
+
+- Mechanically split the 3 Wave 2 `pages.go` serial Slot 2 classic-JS assets verbatim into 6 LF-only fragments `<= 30,720 B` each (`cmp` and SHA-256 byte-identical on `""` concatenation against base `c15bd6672ceb7c967e6d1db4fbcdc6e0167ba6d3`):
+  - `dashboard-ticketmap-graph.js` (`29,161 B`, `LF=613`, `CR=0`) + `dashboard-ticketmap-graph-render.js` (`28,289 B`, `LF=622`, `CR=0`) = `57,450 B` (SHA-256 `089aa213bcfe9ea7462cec9bd8913231fc50b361e6d8f82ccaafbd92bd5a5694`)
+  - `dashboard-leads.js` (`27,987 B`, `LF=577`, `CR=0`) + `dashboard-leads-quota.js` (`29,392 B`, `LF=585`, `CR=0`) = `57,379 B` (SHA-256 `1c48d9f69f2656965448b745a1ff11759ab3e10d3d39d4d23a20ed75da62e5ef`)
+  - `tracker-wiki.js` (`28,371 B`, `LF=366`, `CR=0`) + `tracker-wiki-card.js` (`28,539 B`, `LF=390`, `CR=0`) = `56,910 B` (SHA-256 `c23e47f745ef171da83b0b3b6a492de18ceac2b4a718ee0691ecd71511325355`)
+- Aligned `pages.go` (`dashboardScriptFiles`, `trackerScriptFiles`), `asset_source_test.go`, `ticketmap_assets_test.go`, `auth_refresh_ui_test.go:255-256` and `workflow_mode_banner_test.go:288-289` (sequential Goja loading per `(7090)`, leaving `pages_script_map.go` unchanged), `testdata/asset-source.cjs`, `testdata/ticketmap-date.test.cjs`, `testdata/harness-switch-env.cjs` (with `readAssetSource` hoisted ahead of line 12), `testdata/tracker-scroll.test.cjs`, `frontend-compact-agent-state.test.js`, `frontend-companion-choice.test.js`, `frontend-approval.test.js`, and `ai-docs/ref/tracker-mockup/index.html:88`.
+- Forbidden paths diff (`cards-gallery-global.js`, `cards_test.go`, `jank_sourcemap_test.go`, `allowlist.tsv`, `harness_name_scan_test.go`, `pages_script_map.go`, `.gitattributes`) is empty.
+- Verification: `gofmt` & `go vet ./internal/wsdashboard` OK; targeted `wsdashboard` (`7.119s`), `-short` `TestDashboard|TestTracker|TestLead|TestTicketMap|TestAuthRefresh|TestWorkflowModeBanner|TestAssemble|TestPages|TestScript|TestFrontend` (`31.983s`), `frontendcontract` (`10.832s`), `wsagent` `TestCommonCodeHasNoHarnessNameBranch` (`3.769s`), `wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` (`5.277s`), and 9 pure-Node test suites (incl. 47/47 `frontend-companion-choice` + `frontend-harness-switch`) passed. Pre-existing `frontend-approval.test.js:123` (`ReferenceError: authRefreshDraw is not defined`; 5 pass / 1 fail) reproduced identically on base `c15bd6672ceb7c967e6d1db4fbcdc6e0167ba6d3` and left untouched. Unfiltered `go test ./internal/wsdashboard` hit lock/240s timeouts (stopped at `TestCompanionStudioSyncAutoCatalogAndRejections/v1_catalog`, which passes alone in `0.20s`).
+- Review (`full`, clamped to `medium` tier; 4 fresh read-only lenses): `correctness`, `fit` (2 minor comment-only notes), `test`, and `performance` all returned `clean` with zero `escalation:` signals and recorded clean review receipts over `c15bd6672ceb7c967e6d1db4fbcdc6e0167ba6d3..4738a59cf43f97a0f0eac959bc65142335ac0cb1`.
 
 ## Verification
 
