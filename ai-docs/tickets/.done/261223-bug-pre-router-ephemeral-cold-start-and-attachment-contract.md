@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9e1974ca767e6a39
 sage-review-completeness-reviewed: 9e1974ca767e6a39
+completed: 2026-12-24
 ---
 
 # Pre-router ephemeral cold-start and attachment-direct contract
@@ -174,4 +175,35 @@ The plan is complete only when the following verification boundary passes:
    - Verify an enabled session initializes prewarming, a warm slot remains available through the 10-minute idle TTL, and at most one extra ephemeral `agy` process is retired cleanly after the TTL.
 
 4. Run the applicable frontend and Go contract gates required by the linked manuals, recording exact commands and evidence. Do not run an unfiltered browser sweep for this ticket; any browser check is targeted to a named repro or contract.
+
+### Result (45941087b4) - 2026-12-24
+
+The pre-router now shares one 300-second caller budget across queueing, startup and classification. A pool-owned launch has its own 300-second limit and can serve the next caller after cancellation. The request-local override preserves the shared pool's 120-second default. Toggle-on and enabled-session initialization start background warming under a 10-minute idle TTL. The composer uses one eligibility decision for the routing header and watchdog. Eligible sends get 305 seconds. Attachments go directly to the Lead with the ordinary 30-second watchdog. All 11 locale hints describe this behavior.
+
+**Office PC acceptance passed 5/5.** Office Main ran isolated real AGY on native Windows 11 at `origin/impl/develop/woozy-voice-acre` commit `45941087b44781811464a90390b2f305ee3d91e5` and reported zero defects and clean teardown.
+
+1. Enabling the pre-router returned HTTP 200 in 1.3 ms. Background prewarming started PID 3288 in about 15 ms.
+2. All three classifications succeeded on `agy` / `gemini-4-hydrogen` / `low` within 300 seconds. Cold message 1 took 3,995 ms end to end and warm messages 2 and 3 took 2,652 ms and 2,039 ms. Corresponding durations from `GET /api/ephemeral/calls` were 2,237 ms, 2,595 ms and 1,981 ms.
+3. The three messages shared one process. The only observed PID was 3288.
+4. A 1×1 PNG sent with `X-WS-Router: 1` went directly to the Lead in 2.3 ms (HTTP 200). The ephemeral call count stayed at 3 and diagnostics recorded `http_input_ineligible: 1`. The inbox retained the attachment and `imageNums: [1]`.
+5. Enabled-session initialization returned HTTP 201 in 144.7 ms and prewarmed PID 22360. Warm message A took 1,954 ms with 0 ms queued. The process was present at 308.8, 510.1 and 603.0 seconds and had retired by 618.5 seconds with `remaining_pids=[]` and `state_dirs=0`.
+
+**Local verification** passed on the reviewed code with zero warnings. The focused race runs passed 163 agent tests and 39 dashboard/inbox tests, including asset assembly. The opt-in real CLI probe skipped locally. Both timing tests, Windows amd64 cross-compilation, vet, locale parity, frontend contracts and both static guards passed. The frontend build produced 99 bundles. Frontend verification passed 7,662 tests with six optional skips. All 44 direct Node cases and 16 targeted browser-tagged tests passed. Commands ran from `agents-plugin-tool/` with a temporary output directory for the Windows binary and the configured Playwright environment for the browser run.
+
+```sh
+go test -v -race -parallel 8 -count=1 -run '^Test(Ephemeral|Router|UserMessagePreRouter|SetUserMessagePreRouter|PreRouter|WhiteboardRouter|AgyHandshake|AgyEphemeral|ACP.*(Startup|Budget)|Agy.*(Startup|Budget)|.*InvalidateHarness)' ./internal/wsagent
+go test -v -race -parallel 8 -count=1 -run '^Test(DashboardAssetSourceAssembly|Router|PreRouter|EphemeralCalls)' ./internal/wsdashboard ./internal/wsinbox
+go test -tags timing -timeout 15m -v -count=1 -run '^TestEphemeralPool(WarmTurnFasterThanColdRunOneShot|ReadyBudgetDoesNotConsumeInference)$' ./internal/wsagent
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$out/wsagent.test.exe" ./internal/wsagent
+go test -v -count=1 ./internal/frontendcontract/... ./internal/wsi18n
+go test -v -count=1 -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil
+go vet ./internal/wsagent ./internal/wsdashboard ./internal/wsi18n
+node frontend/build.mjs --install
+python3 scripts/generate-package-assets.py --check
+npm run --prefix frontend verify
+(cd internal/wsdashboard && node --test testdata/composer-outbox-resilience.test.cjs testdata/steer-outbox.test.cjs)
+go test -tags browser -v -count=1 -run '^Test(RouterStackBrowser|SessionControlsBrowser|ComposerOutboxCancel|ComposerAttachBrowser|ComposerOutboxLeavesOnDelivery|ComposerOutboxPersistsImmediateSend|ComposerOutboxStructuredContent|ComposerBoardIncarnation|ComposerRestoredAnswerIncarnation|ComposerOutcomesToast|ConversationSendRearmsBottomFollow|SlashPickerListsAndPicks|InsightsComposerCommand|SlashCommandRestoresAsSelection|UserMessageComposerSendsBrowserOffset|ComposerCarriesWebPicks)$' ./internal/wsdashboard
+```
+
+**Full review** cleared `6280597fbac47d0e5f149b6c78775ae89d124cd6..45941087b44781811464a90390b2f305ee3d91e5` in round 1. Independent large correctness, fit, test and performance reviewers recorded four clean receipts with zero Critical or Important findings. Three minor test coverage notes remain. The fast fake handshake does not independently exercise the extended timeout at the request boundary. The shutdown test can release the backend before observing cancellation. The two watchdog suites run separately from `npm run verify`.
 
