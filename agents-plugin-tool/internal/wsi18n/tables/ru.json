@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "Аккаунтов: {0} · квот: {1}",
   "js.usage.balance": "Баланс",
   "js.usage.baseline": "пунктир — идеальный расход, а не прогноз",
+  "js.usage.burn_budget": "устойчиво {0} до сброса",
+  "js.usage.burn_rate": "расход {0} за последние {1}",
   "js.usage.cancel": "Отмена",
   "js.usage.chart": "{0}: наблюдаемое накопленное использование; {1}",
   "js.usage.close": "Закрыть использование тарифа",

@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} comptes · {1} quotas",
   "js.usage.balance": "Solde",
   "js.usage.baseline": "la ligne pointillée est la consommation idéale, pas une prévision",
+  "js.usage.burn_budget": "soutenable {0} jusqu'à la réinitialisation",
+  "js.usage.burn_rate": "consommation {0} sur les {1} dernières",
   "js.usage.cancel": "Annuler",
   "js.usage.chart": "{0} : utilisation cumulée observée ; {1}",
   "js.usage.close": "Fermer l’utilisation du forfait",

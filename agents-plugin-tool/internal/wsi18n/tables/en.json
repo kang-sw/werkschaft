@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} accounts · {1} buckets",
   "js.usage.balance": "Balance",
   "js.usage.baseline": "dashed baseline is ideal burn, not prediction",
+  "js.usage.burn_budget": "sustainable {0} until reset",
+  "js.usage.burn_rate": "burn {0} over last {1}",
   "js.usage.cancel": "Cancel",
   "js.usage.chart": "{0} observed cumulative usage; {1}",
   "js.usage.close": "Close plan usage",

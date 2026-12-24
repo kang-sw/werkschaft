@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} cuentas · {1} cupos",
   "js.usage.balance": "Saldo",
   "js.usage.baseline": "la línea discontinua es el consumo ideal, no una predicción",
+  "js.usage.burn_budget": "sostenible {0} hasta el reinicio",
+  "js.usage.burn_rate": "consumo {0} en las últimas {1}",
   "js.usage.cancel": "Cancelar",
   "js.usage.chart": "{0}: uso acumulado observado; {1}",
   "js.usage.close": "Cerrar uso del plan",

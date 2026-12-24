@@ -11,6 +11,7 @@
       unknownReset: "js.usage.unknownreset", noRecent5h: "js.usage.norecent5h", noRecentWeekly: "js.usage.norecentweekly",
       lastReading: "js.usage.lastreading", idealTitle: "js.usage.idealtitle",
       nowTitle: "js.usage.nowtitle", now: "js.usage.now", estimatedTitle: "js.usage.estimatedtitle",
+      burnRate: "js.usage.burn_rate", burnBudget: "js.usage.burn_budget",
       interval: "js.usage.interval", stale: "js.usage.stale",
       resets: "js.usage.resets", unknown: "js.usage.unknown", notLoggedIn: "js.usage.notloggedin",
       ideal: "js.usage.ideal", estimated: "js.usage.estimated",
@@ -195,6 +196,7 @@
               at,
               w.resetsAt || 0
             );
+            if (kind === "seven_day") parts.push(noRecent ? "" : burnText(burnValue(w)), noRecent ? "" : burnState(w, at), noRecent ? "" : w.dailyBurnWindowMs);
           });
           if (entry.harness === "werk_openai" && entry.werk) parts.push("wkl");
         }
@@ -298,6 +300,15 @@
               var comparison = delta === null ? "—" : signedDelta(delta);
               column.appendChild(el("span", "usage-pace" + (delta > 0 ? " over" : delta < 0 ? " under" : ""), comparison));
               column.title = name + " " + label(kind) + ": " + Math.round(w.percent) + "%; " + (delta === null ? "pace unavailable" : "pace " + comparison + " (percentage points)") + "; " + age(at, now);
+              var burn = kind === "seven_day" ? burnValue(w) : null;
+              if (burn !== null) {
+                var bState = burnState(w, at), bv = el("span", "usage-burn-v", burnText(burn));
+                var bEl = el("span", "usage-burn" + (bState ? " " + bState : ""));
+                bEl.appendChild(bv); column.appendChild(bEl);
+                var restDays = burnRestDays(w, at);
+                column.title += "; " + t("burnRate", burnText(burn), burnWindowText(w.dailyBurnWindowMs));
+                if (restDays > 0) column.title += "; " + t("burnBudget", (Math.max(0, 100 - w.percent) / restDays).toFixed(1) + "%/d");
+              }
             }
             column.setAttribute("aria-label", column.title);
             columns.appendChild(column); hasStale = hasStale || old;

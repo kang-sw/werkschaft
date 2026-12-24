@@ -35,6 +35,7 @@
 .shell-bottom .usage-number { font-size: 10.5px; line-height: 1; }
 .shell-bottom .usage-key, .shell-bottom .usage-percent { line-height: 1; }
 .shell-bottom .usage-pace { font-size: 9.5px; line-height: 1; }
+.shell-bottom .usage-burn { font-size: 9.5px; line-height: 1; }
 .shell-bottom .usage-mini svg { width: 14px; height: 14px; }
 .shell-bottom.bu .usage-toggle { width: 24px; padding: 0; justify-content: center; }
 .shell-bottom.bu .usage-toggle > :not(.usage-mini) { display: none; }
@@ -47,7 +48,12 @@
 .usage-pace { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; }
 .usage-pace.under { color: var(--wb-ok); }
 .usage-pace.over { color: var(--wb-fail); }
-.usage-stale, .usage-stale .usage-pace { color: var(--wb-muted-fg); }
+.usage-burn { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--wb-muted-fg); }
+.usage-burn-v { display: inline-block; }
+.usage-burn.under { color: var(--wb-ok); }
+.usage-burn.over { color: var(--wb-fail); }
+.tcen .usage-burn { display: none; }
+.usage-stale, .usage-stale .usage-pace, .usage-stale .usage-burn { color: var(--wb-muted-fg); }
 .usage-empty, .usage-meta, .usage-plan, .usage-status { color: var(--wb-muted-fg); }
 
 /* ---- Unified 2-chart popover (.rpop.usage-pop) ---- */
