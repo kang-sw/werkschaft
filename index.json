@@ -482,7 +482,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T08:00:23Z"
+        "touched_at": "2026-12-24T08:00:53Z",
+        "impl": {
+          "branch": "impl/develop/pulse-wok-bunt"
+        }
       }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
