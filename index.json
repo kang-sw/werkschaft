@@ -577,19 +577,6 @@
         }
       }
     },
-    "261224-refactor-split-mcp-core-wave2-batch2": {
-      "registered_at": "2026-12-24T00:38:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:18:51Z",
-        "impl": {
-          "branch": "impl/develop/level-thumb-late"
-        }
-      }
-    },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
       "registered_at": "2026-12-24T01:02:11Z",
       "lease": {
