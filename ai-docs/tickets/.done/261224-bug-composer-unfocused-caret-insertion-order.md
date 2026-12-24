@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 77e8f7dfbb9f10d3
 sage-review-completeness-reviewed: 77e8f7dfbb9f10d3
+completed: 2026-12-24
 ---
 
 # Fix unfocused composer caret tracking and insertion order across external badges and captures
@@ -100,3 +101,23 @@ When the main dashboard composer has ever been focused (or cleared after sending
     4. Existing `capsules.test.cjs`, `composer-inline.test.cjs`, `composer-md-ime-undo.test.cjs`, and `chat-wb-card-staged-empty.test.cjs` (all under `testdata/`) pass without regression.
     5. **(7321) Update the existing browser assertion** `testdata/composer-inline.browser.cjs:75-83` ("unfocused answer clicks append in click order despite a stale caret", introduced by `678e0dc673`): under (7276) a caret the user explicitly placed at `0` before blurring is a valid saved caret, so `(52)`/`(53)` land sequentially at that caret. Rewrite the case to assert the unified contract and add the cleared/sent-composer end-append case; run `go test -tags browser -run TestComposerInlineBrowser ./internal/wsdashboard/` (`capsules_browser_test.go:34`).
   - Run fast frontend verification gate from `agents-plugin-tool/` (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python scripts/generate-package-assets.py --check`, relevant `go test ./internal/frontendcontract/... ./internal/wsdashboard/...`).
+
+### Result (5298afd352) - 2026-12-24
+
+- **Landed** (`66d8f6935c` fix and `5298afd352` review repair, range `8547f3e9eb..5298afd352`):
+  - Every external composer insertion now follows the saved caret and advances it past the inserted item. The editor uses the live caret when focused, the saved caret when blurred, and the end when no caret has been remembered.
+  - `capsules-render.js` `insertGeneric`: `preserveCaret` now means only "do not focus". A remembered caret is kept only for explicit-offset `preserveCaret` inserts (`kept = focused ? offsets() : s.selection`, gated on `seenCaret`). Caret advancement is decoupled from `field.focus()`.
+  - `capsules.js`: the selection starts at the end of the initial value. The `value` setter clears `seenCaret` when the value is set to `''` and tracks the end while no caret is remembered. This single reset covers send, exec, pickers, drafts-store and session-reset clears, so no per-site edits were needed.
+  - `dashboard-composer.js` `putChip` and `dashboard-composer-selections.js` `putSelectionCapsule` drop the forced blurred end-append (this reverses `678e0dc673`). Each takes an optional trailing `at`, used only by restore.
+  - `dashboard-composer-restore.js` `restoreHeld` passes an explicit end offset when the composer is blurred, so blurred restore placement is unchanged. It passes `undefined` when focused, so a focused restore now follows `chipOrder` at the live caret and advances it. This is a deliberate behavior change under (7276). Restored bundles always pass the end offset.
+  - Untouched: compact-host studio concatenation (`dashboard-composer-images.js:517`), the ext-chat composer, the whiteboard popup and the topic-reply-bar.
+- **Tests:**
+  - New `testdata/capsules-caret-cases.cjs` (cases 1-6, hooked from `capsules.test.cjs`) drives real `WsCapsules` editors. On base HEAD, case 1 fails with the inserts in reverse order at index 0.
+  - `testdata/composer-inline.browser.cjs` is rewritten per (7321). It checks that (52)/(53) land in order at saved caret 0, that the focused click caret is answer end + 1, and that a cleared composer does not split `next draft `.
+- **Verification at `5298afd352`:**
+  - Node suites `capsules`, `composer-inline`, `composer-md-ime-undo` and `chat-wb-card-staged-empty` all exit 0.
+  - Browser tests (durable Playwright env) all PASS: `TestInlineCapsulesBrowserWrapping`, `TestComposerInlineBrowser`, `TestComposerCaptureBrowser`, `TestOutboxBubbleInlineHydrationParityNode`, `TestInlineCapsulesRealDashboardBrowser`, `TestSelectionCapsuleBrowser`.
+  - `go test ./internal/wsdashboard -timeout 25m` ok (1002 s; the default 10m timeout is too short for this package). `go test ./internal/frontendcontract` ok.
+  - `generate-package-assets.py --check` exits 0. `npm run --prefix frontend verify` exits 0 (fail 0, 0 warnings).
+- **Review:** full, four `:large` lenses over two rounds. Round 2 covered `8547f3e9eb..5298afd352`: correctness, fit and performance clean; test clean with 4 open Minors, all test coverage, none blocking.
+- **File sizes:** `capsules.js` 27466 B, `capsules-render.js` 19611 B, `dashboard-composer-selections.js` 28269 B, `dashboard-composer-restore.js` 17038 B. `dashboard-composer.js` is 31766 B; it was already over the 30720 B soft limit before this change and shrank from 31905 B.
