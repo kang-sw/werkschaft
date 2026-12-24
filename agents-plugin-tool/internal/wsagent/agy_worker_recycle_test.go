@@ -394,6 +394,61 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 	recycleCompleteTurn(t, h, shardHost, id, holder2)
 }
 
+func TestAgyWorkerMCPRecycleSupersededLabelVoidsInsteadOfParking(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		inflight bool
+	}{
+		{name: "idle", inflight: false},
+		{name: "in-flight call", inflight: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+			id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+			rec := h.record(id)
+			entry := recycleEntryOf(h.runner, rec.MCPToken)
+			if entry == nil {
+				t.Fatal("no entry before superseded-core stop")
+			}
+			capTok := rec.Capability
+			var release func()
+			if tc.inflight {
+				release = entry.admit(id)
+				if release == nil {
+					t.Fatal("could not admit the in-flight call")
+				}
+			}
+
+			c := h.runner.conv(id)
+			var stopErr error
+			if !c.do(func() {
+				stopErr = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
+			}) {
+				t.Fatal("conversation loop ended before superseded-core stop")
+			}
+			if stopErr != nil {
+				t.Fatalf("superseded-core stop: %v", stopErr)
+			}
+			if entry.state == mcpAdmitParked {
+				t.Fatal("superseded-core stop parked the MCP entry")
+			}
+			if !recycleClosed(entry.void) {
+				t.Fatal("superseded-core stop deferred terminal MCP voiding")
+			}
+			if _, _, err := h.runner.tokenHolder(capTok); err == nil {
+				t.Fatal("superseded-core stop left the capability resolvable")
+			}
+			if release != nil {
+				release()
+			}
+			recycleAssertTerminalVoid(t, h, id, entry)
+		})
+	}
+}
+
 func TestAgyWorkerMCPRecycleTerminalTeardowns(t *testing.T) {
 	t.Parallel()
 
