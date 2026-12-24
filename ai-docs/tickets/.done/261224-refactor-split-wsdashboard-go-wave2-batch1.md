@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 37f5c5cabdf163fa
 sage-review-completeness-reviewed: 37f5c5cabdf163fa
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsdashboard` Go Files (`composer_exec.go`, `sse.go`, `pageview_inbox.go`) `<= 30 KiB`
@@ -85,3 +86,30 @@ Verification:
 3. `(cd agents-plugin-tool && go test -race -count=1 -run 'ComposerExec|Composer|SSE|Stream|Broker|Region|Inbox|Held|Selection|PageView|Hydrat' ./internal/wsdashboard)` (run via `ws/exec.locked`)
 4. `(cd agents-plugin-tool && go test -count=1 -timeout 15m ./internal/wsdashboard)` (run via `ws/exec.locked`)
 5. Confirm `gofmt -l` is clean and `wc -c <= 30,720` on all 6 files (`composer_exec.go`, `composer_exec_run.go`, `sse.go`, `sse_stream.go`, `pageview_inbox.go`, `pageview_inbox_parse.go`).
+
+### Result (e1fd8d3180) - 2026-12-24
+
+Split the 3 target files verbatim into 6 cohesive same-package Go files under `agents-plugin-tool/internal/wsdashboard/`, keeping leading doc comments attached, trimming unused imports, preserving LF-only line endings, and leaving all excluded files (`pages.go`, `asset_source_test.go`, `assets/`, `.gitattributes`, `allowlist.tsv`, historical SHA fixtures) untouched:
+
+- `composer_exec.go`: `25,966 B` (`667 L`, LF-only, `<= 30,720 B`)
+- `composer_exec_run.go`: `26,604 B` (`807 L`, LF-only, `<= 30,720 B`)
+- `sse.go`: `20,311 B` (`582 L`, LF-only, `<= 30,720 B`)
+- `sse_stream.go`: `27,034 B` (`880 L`, LF-only, `<= 30,720 B`)
+- `pageview_inbox.go`: `27,414 B` (`763 L`, LF-only, `<= 30,720 B`)
+- `pageview_inbox_parse.go`: `19,686 B` (`591 L`, LF-only, `<= 30,720 B`)
+
+Verification:
+- `gofmt -l` on all 6 files: clean (0 output); Python byte-for-byte verbatim body check + LF-only + `<= 30,720 B`: PASS
+- `env -u WS_MCP_NAMESPACE go vet ./internal/wsdashboard`: exit 0
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsdashboard`: exit 0
+- `env -u WS_MCP_NAMESPACE go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent`: PASS (`3.444s`)
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 -run 'ComposerExec|Composer|SSE|Stream|Broker|Region|Inbox|Held|Selection|PageView|Hydrat' ./internal/wsdashboard`: PASS (`395.115s`)
+- `env -u WS_MCP_NAMESPACE go test -count=1 -timeout 15m ./internal/wsdashboard`: timed out at `902.303s` (at `TestAlertCommandCompletionWakeWindow`; `TestTreeRowsStreams` and `TestUserAlarmSSERevision` cancelled by `t.Deadline()` clamping inside `streamTestContext`). Reran those 3 in isolation: PASS (`21.555s`). Reran full suite with `-timeout 30m`: PASS (`1240.321s`).
+
+Review (`pre_review: full`, range `d593496c5a299abf4e2ef8cb02ce155fc6025019..e1fd8d3180e582cfa937bb255376ecf937663c80`, all 4 independent `read-only` lenses clamped `:large` -> `:medium` by caller tier cap):
+- `correctness` (`id:culturesmashupblasphemedeed`): clean
+- `fit` (`id:revolverditzyunwovenmarried`): clean (1 minor out-of-scope follow-up: prose/comment citations to `sse.go` for `Daemon.stream` now in `sse_stream.go` at `ai-docs/manuals/ws-mcp.md:1252`, `ai-docs/manuals/release-compatibility.md:211`, `pages.go:759`, `tracker_routes.go:106`, `assets/dashboard-session-swap.js:357`)
+- `test` (`id:agonydeceptionexuberantmortally`): clean (also notes `companion_away.go:157`, `pages.go:24`, `assets/dashboard-stream.js:357`)
+- `performance` (`id:catcherpastelfinalizecrook`): clean (receipt recorded via `ws/review.receipt`)
+
+No `escalation:` lines emitted by any reviewer.
