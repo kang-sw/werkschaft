@@ -496,7 +496,14 @@
       "registered_at": "2026-12-24T01:03:06Z"
     },
     "261224-refactor-split-core-stores-docs-xml-mail-wave2": {
-      "registered_at": "2026-12-24T01:02:18Z"
+      "registered_at": "2026-12-24T01:02:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T01:42:49Z"
+      }
     },
     "261224-refactor-split-dashboard-assets-wave2-slot2": {
       "registered_at": "2026-12-24T00:52:32Z"
