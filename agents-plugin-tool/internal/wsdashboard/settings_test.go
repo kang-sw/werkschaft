@@ -50,7 +50,7 @@ func TestSettingsVersionFooterStyleKeepsNoticeAndVersionInline(t *testing.T) {
 }
 
 func TestSettingsModalFlexHeightChainAndNonShrinkingCards(t *testing.T) {
-	css := mustAsset(t, "dashboard-settings.css")
+	css := mustAsset(t, "dashboard-settings.css") + "\n" + mustAsset(t, "dashboard-settings-sections.css")
 	for _, want := range []string{
 		":root[data-settings-modal] .dbody {\n  display: flex;\n  flex: 1 1 0;\n  min-height: 0;",
 		".scontent {\n  flex: 1 1 0;\n  min-width: 0;\n  min-height: 0;",
@@ -66,7 +66,7 @@ func TestSettingsModalFlexHeightChainAndNonShrinkingCards(t *testing.T) {
 }
 
 func TestSettingsTierHarnessGridThreePlusTwo(t *testing.T) {
-	css := mustAsset(t, "dashboard-settings.css")
+	css := mustAsset(t, "dashboard-settings.css") + "\n" + mustAsset(t, "dashboard-settings-sections.css")
 	for _, want := range []string{
 		".tier-htabs {\n  display: grid;\n  grid-template-columns: repeat(4, minmax(0, 1fr));",
 		"@media (min-width: 681px) {",
@@ -138,7 +138,7 @@ func TestTierRoutingOptionADestinationTokensAndColumnBudget(t *testing.T) {
 			}
 		}
 	}
-	graph := mustAsset(t, "dashboard-settings-tiers-graph.js")
+	graph := mustAsset(t, "dashboard-settings-tiers-graph-layout.js") + "\n" + mustAsset(t, "dashboard-settings-tiers-graph.js")
 	for _, want := range []string{"minmax(248px, 1fr)", "(plan.max + 1) * 248 + plan.max * 34 + 28"} {
 		if !strings.Contains(graph, want) {
 			t.Errorf("Option A column budget lacks %q", want)
@@ -187,7 +187,7 @@ func TestTierRoutingBundleAssetAssembly(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css", "dashboard-settings-tiers-bundle.css"}
-	script := []string{"dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal-controls.js", "dashboard-settings-tiers-bundle-modal-render.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers-state.js", "dashboard-settings-tiers-actions.js", "dashboard-settings-tiers.js"}
+	script := []string{"dashboard-settings-combobox.js", "dashboard-settings-tiers-model-reach.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph-layout.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal-controls.js", "dashboard-settings-tiers-bundle-modal-render.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector-helpers.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers-state.js", "dashboard-settings-tiers-actions.js", "dashboard-settings-tiers.js"}
 	for _, assembly := range []struct {
 		name   string
 		source string

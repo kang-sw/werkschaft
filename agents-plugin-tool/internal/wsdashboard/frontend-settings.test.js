@@ -1253,7 +1253,7 @@ test("settings combobox degrades gracefully when /support/choices fails", async 
 });
 
 test("settings stage caps width at 1280px and centers cleanly at wide and ultrawide viewports", () => {
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   const stageBlock = css.match(/\.stage\s*\{([^}]*)\}/);
   assert.ok(stageBlock, "expected .stage rule in dashboard-settings.css");
   assert.match(stageBlock[1], /width:\s*100%/);
@@ -2979,7 +2979,7 @@ test("bundle effort options refresh after model and provider changes without dro
   vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
   await win.WsSettingsCombobox.loadChoices();
   win.wsT = k => k;
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal-controls", "bundle-modal-render", "bundle-modal"]) {
+  for (const name of ["model-reach", "model", "graph-layout", "graph", "bundle-ops", "bundle-modal-controls", "bundle-modal-render", "bundle-modal"]) {
     vm.runInContext(read("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const slot = {harness: "werk", model: "a", provider: "openai", effort: "max"};

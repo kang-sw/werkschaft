@@ -100,7 +100,7 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal(fetchCalls, 1);
   assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-old"]);
 
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+  for (const name of ["model-reach", "model", "graph-layout", "graph", "bundle-ops", "bundle-modal"]) {
     vm.runInContext(readAsset("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const controls = win.WsTierBundleModal.buildSlotControls(
