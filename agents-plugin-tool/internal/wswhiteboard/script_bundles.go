@@ -36,17 +36,15 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 	}, nil
 }
 
-func answerScriptParts(answers string, popupParts []ScriptFragment, reply string) []ScriptFragment {
-	out := make([]ScriptFragment, 0, len(popupParts)+4)
+func answerScriptParts(answers string, popupParts, replyParts []ScriptFragment) []ScriptFragment {
+	out := make([]ScriptFragment, 0, len(popupParts)+len(replyParts)+3)
 	out = append(out,
 		ScriptFragment{File: "answers.js", Body: answers},
 		ScriptFragment{Body: "\n;\n"},
 	)
 	out = append(out, popupParts...)
-	out = append(out,
-		ScriptFragment{Body: "\n;\n"},
-		ScriptFragment{File: "topic-reply-bar.js", Body: reply},
-	)
+	out = append(out, ScriptFragment{Body: "\n;\n"})
+	out = append(out, replyParts...)
 	return out
 }
 
@@ -161,9 +159,13 @@ func embeddedAnswerParts() ([]ScriptFragment, error) {
 		}
 		popupParts = append(popupParts, ScriptFragment{File: file, Body: string(body)})
 	}
-	reply, err := embeddedAsset("topic-reply-bar.js")
-	if err != nil {
-		return nil, err
+	replyParts := make([]ScriptFragment, 0, len(topicReplyBarFiles))
+	for _, file := range topicReplyBarFiles {
+		body, err := embeddedAsset(file)
+		if err != nil {
+			return nil, err
+		}
+		replyParts = append(replyParts, ScriptFragment{File: file, Body: string(body)})
 	}
-	return answerScriptParts(string(answers), popupParts, string(reply)), nil
+	return answerScriptParts(string(answers), popupParts, replyParts), nil
 }

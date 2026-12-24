@@ -10,10 +10,7 @@ const vm = require("node:vm");
 const { readAssetSource } = require("./asset-source.cjs");
 
 const BPC_SRC = readAssetSource("wswhiteboard", "board-popup-composer.js");
-const TREPLY_SRC = fs.readFileSync(
-  path.join(__dirname, "..", "..", "wswhiteboard", "assets", "topic-reply-bar.js"),
-  "utf8"
-);
+const TREPLY_SRC = readAssetSource("wswhiteboard", "topic-reply-bar.js");
 const REFS_SRC = fs.readFileSync(
   path.join(__dirname, "..", "assets", "dashboard-composer-references.js"),
   "utf8"
