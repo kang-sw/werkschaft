@@ -1,10 +1,9 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function node(tag = "div") {
   const handlers = new Map();
@@ -95,7 +94,7 @@ async function mountStudio(options = {}) {
     window, document, fetch, URL, location, URLSearchParams, AbortController,
     setTimeout: () => 1, clearTimeout() {}, console
   });
-  const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), context, { filename: file });
+  const load = file => vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   for (const file of [
     "dashboard-companion-vrm-variants.js",
     "dashboard-companion-vrm-pose-beats.js",

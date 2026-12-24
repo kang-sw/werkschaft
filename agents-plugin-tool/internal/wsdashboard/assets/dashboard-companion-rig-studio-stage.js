@@ -6,10 +6,8 @@
   // lapel pin), C.vrmIk and C.vrmClip. Renders on demand: 1 frame per edit;
   // rAF only during playback, gizmo drag or camera orbit/damping.
 
-  const DEG = Math.PI / 180;
   const BASE_FOV = 26;
   const SLOT_ASPECT = 240 / 280;
-  const ZERO_EULER = Object.freeze([0, 0, 0]);
   const POSE_BONES = [
     "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
     ...["left", "right"].flatMap(side => [
@@ -149,6 +147,47 @@
       onGizmoDrag: opts.onGizmoDrag,
       onGizmoDragState: opts.onGizmoDragState
     });
+    const pb = C.rigStudioStagePlayback.createPlayback({
+      get vrm() { return vrm; }, set vrm(v) { vrm = v; },
+      get runtime() { return runtime; }, set runtime(v) { runtime = v; },
+      get scene() { return scene; }, set scene(v) { scene = v; },
+      get camera() { return camera; }, set camera(v) { camera = v; },
+      get renderer() { return renderer; }, set renderer(v) { renderer = v; },
+      get studioLighting() { return studioLighting; }, set studioLighting(v) { studioLighting = v; },
+      get props() { return props; }, set props(v) { props = v; },
+      get badge() { return badge; }, set badge(v) { badge = v; },
+      get lookTarget() { return lookTarget; }, set lookTarget(v) { lookTarget = v; },
+      get onionRoot() { return onionRoot; }, set onionRoot(v) { onionRoot = v; },
+      get isVrm0() { return isVrm0; }, set isVrm0(v) { isVrm0 = v; },
+      get mixer() { return mixer; }, set mixer(v) { mixer = v; },
+      get activeVrmaAction() { return activeVrmaAction; }, set activeVrmaAction(v) { activeVrmaAction = v; },
+      get activeVrmaClip() { return activeVrmaClip; }, set activeVrmaClip(v) { activeVrmaClip = v; },
+      get activeVrmaLoop() { return activeVrmaLoop; }, set activeVrmaLoop(v) { activeVrmaLoop = v; },
+      get vrmLoadToken() { return vrmLoadToken; }, set vrmLoadToken(v) { vrmLoadToken = v; },
+      get vrmaLoadToken() { return vrmaLoadToken; }, set vrmaLoadToken(v) { vrmaLoadToken = v; },
+      get clipPreview() { return clipPreview; }, set clipPreview(v) { clipPreview = v; },
+      get authorAsset() { return authorAsset; }, set authorAsset(v) { authorAsset = v; },
+      get framing() { return framing; }, set framing(v) { framing = v; },
+      get calibFrames() { return calibFrames; }, set calibFrames(v) { calibFrames = v; },
+      get calibPasses() { return calibPasses; }, set calibPasses(v) { calibPasses = v; },
+      get bustAnchors() { return bustAnchors; }, set bustAnchors(v) { bustAnchors = v; },
+      get armChains() { return armChains; }, set armChains(v) { armChains = v; },
+      get calibration() { return calibration; }, set calibration(v) { calibration = v; },
+      get activePropId() { return activePropId; }, set activePropId(v) { activePropId = v; },
+      get slotPx() { return slotPx; }, set slotPx(v) { slotPx = v; },
+      get currentSample() { return currentSample; }, set currentSample(v) { currentSample = v; },
+      get currentKeyframe() { return currentKeyframe; }, set currentKeyframe(v) { currentKeyframe = v; },
+      get playingKind() { return playingKind; }, set playingKind(v) { playingKind = v; },
+      get clipEditable() { return clipEditable; }, set clipEditable(v) { clipEditable = v; },
+      get liveRenderGuarded() { return liveRenderGuarded; }, set liveRenderGuarded(v) { liveRenderGuarded = v; },
+      get disposed() { return disposed; }, set disposed(v) { disposed = v; },
+      get restHips() { return restHips; }, set restHips(v) { restHips = v; },
+      BASE_FOV, POSE_BONES, pip, spawns, gizmoCtrl, previewExpressions,
+      exprAvailable, exprMap, restRotations, scratchVec, scratchHandL, scratchHandR,
+      rigCtx, rigCtxHeadPos, poseTargets, tetherPoolData, lastTethers,
+      init, resetCamera, captureVrmRestPose, boneWorld, boneWorldInto,
+      syncGizmoPositions, syncGizmoAttachment, requestRender, markActive
+    });
 
     function requestRender() {
       if (disposed) return;
@@ -254,14 +293,6 @@
       else requestRender();
     }
 
-    function stopVrmaAction(clear = true) {
-      if (activeVrmaAction) {
-        try { activeVrmaAction.stop(); } catch (_) {}
-        if (clear) activeVrmaAction = null;
-      }
-      if (clear) activeVrmaClip = null;
-    }
-
     function resize(entry) {
       if (!renderer || !camera || !viewportEl) return;
       const cr = entry?.contentRect;
@@ -278,251 +309,13 @@
       requestRender();
     }
 
-    function disposeVrmOnly() {
-      clipPreview?.dispose();
-      clipPreview = null;
-      vrmaLoadToken++;
-      stopVrmaAction(true);
-      if (mixer && vrm) { try { mixer.stopAllAction(); mixer.uncacheRoot(vrm.scene); } catch (_) {} }
-      mixer = null;
-      badge?.detach();
-      if (vrm && scene) { try { scene.remove(vrm.scene); runtime?.VRMUtils?.deepDispose?.(vrm.scene); } catch (_) {} }
-      vrm = null;
-      onionRoot?.dispatchEvent({ type: "onion-reset" });
-      exprAvailable.clear();
-    }
-
-    function collectExpressions(loaded, manifestExprMap) {
-      exprAvailable.clear();
-      for (const k of Object.keys(exprMap)) delete exprMap[k];
-      if (manifestExprMap && typeof manifestExprMap === "object") Object.assign(exprMap, manifestExprMap);
-      const mgr = loaded?.expressionManager;
-      if (!mgr) return;
-      for (const ex of mgr.expressions || []) if (ex?.expressionName) exprAvailable.add(ex.expressionName);
-      if (mgr.presetExpressionMap) for (const k of Object.keys(mgr.presetExpressionMap)) exprAvailable.add(k);
-      if (mgr.customExpressionMap) for (const k of Object.keys(mgr.customExpressionMap)) exprAvailable.add(k);
-    }
-
-    function computeBustFraming(loaded, remeasure = true) {
-      const { THREE } = runtime;
-      loaded.scene.updateMatrixWorld(true);
-      if (remeasure || !bustAnchors) bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, renderer) || C.vrmStudio.measureBust(THREE, loaded);
-      const anchors = bustAnchors;
-      const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: slotPx / 280, fov: BASE_FOV });
-      framing = {
-        ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: anchors.headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy, keyboardCrop: fr.keyboardCrop, silhouetteTopY: anchors.topY, avatarSinkY: 0
-      };
-      calibFrames = 6; calibPasses = 0;
-      pip?.updateFraming(framing, slotPx);
-      resetCamera(true);
-    }
-
-    function getHumanoidFramingPoints() {
-      if (!vrm || !runtime) return {};
-      vrm.scene.updateMatrixWorld(true);
-      const points = {};
-      for (const name of ["hips", "chest", "head", "leftHand", "rightHand"]) {
-        const point = boneWorld(name);
-        if (point) points[name] = point.slice();
-      }
-      const box = new runtime.THREE.Box3().setFromObject(vrm.scene);
-      if (!box.isEmpty()) {
-        points.min = [box.min.x, box.min.y, box.min.z];
-        points.max = [box.max.x, box.max.y, box.max.z];
-      }
-      return points;
-    }
-
     function getCameraState() {
       return cameras?.state() || { preset: "reset", position: [0, 0, 0], target: [0, 0, 0] };
     }
     function setCameraView(view) { cameras?.view(view); }
     function resetCamera(replaceSaved = false) {
       cameras?.reset(replaceSaved);
-      layoutProps();
-    }
-
-    function layoutProps() {
-      if (!props || !camera) return;
-      const referenceCamera = pip?.getCamera?.() || camera;
-      props.layoutProp(framing, referenceCamera, { accentHex: "#7aa2ff" });
-      props.setCalibration(calibration);
-      studioLighting?.attachPropEnvironment(props.getPropObjects());
-      updatePropVisibility();
-    }
-
-    function enforceSelectorPropMask(objs) {
-      if (!objs) return;
-      const both = activePropId === "both";
-      for (const o of objs) {
-        // Clip-owned props keep clip-driven visibility (shown or explicitly
-        // hidden) across every selector mode; the mask only governs
-        // props no clip currently owns.
-        if (o.userData?.wsClipOwned === true) continue;
-        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || both;
-        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || both;
-      }
-    }
-
-    function updatePropVisibility() {
-      if (!props) return;
-      const objs = props.getPropObjects();
-      if (activePropId !== "none") {
-        const both = activePropId === "both", held = activePropId === "smartphone" || both, lit = activePropId === "laptop" || both;
-        props.updateVisuals({
-          dt: 1, accentHex: "#7aa2ff", immediateOffset: true,
-          targetOffset: { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
-          phoneTarget: held
-            ? { x: framing.centerX - 0.14, y: framing.chestY + framing.bustSpan * 0.18, z: framing.headZ + 0.34, rx: -18 * DEG, ry: 22 * DEG, rz: 4 * DEG }
-            : { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG },
-          targetPhoneGlow: held ? 0.28 : 0.1, targetBuzzRingAlpha: 0,
-          targetGlow: lit ? 0.2 : 0.08, emblemTarget: lit ? 0.92 : 0.7
-        });
-      }
-      enforceSelectorPropMask(objs);
-      syncGizmoPositions();
-      markActive();
-    }
-
-    async function loadVrm(modelUrl, manifestExprMap, packCalibration) {
-      spawns?.reset();
-      const token = ++vrmLoadToken;
-      await init();
-      if (disposed || token !== vrmLoadToken) return null;
-      const resp = await fetch(modelUrl, { credentials: "same-origin" });
-      if (!resp.ok) throw new Error("Failed to fetch VRM asset (" + resp.status + ")");
-      const buf = await resp.arrayBuffer();
-      if (disposed || token !== vrmLoadToken) return null;
-
-      const { GLTFLoader, VRMLoaderPlugin, VRMAnimationLoaderPlugin, VRMUtils, THREE } = runtime;
-      const loader = new GLTFLoader();
-      loader.register(p => new VRMLoaderPlugin(p));
-      loader.register(p => new VRMAnimationLoaderPlugin(p));
-      const gltf = await loader.parseAsync(buf.slice(0), "");
-      if (disposed || token !== vrmLoadToken) {
-        try { VRMUtils?.deepDispose?.(gltf?.userData?.vrm?.scene || gltf?.scene); } catch (_) {}
-        return null;
-      }
-      const loaded = gltf.userData?.vrm;
-      if (!loaded) throw new Error("Invalid VRM payload");
-
-      VRMUtils.removeUnnecessaryVertices(gltf.scene);
-      VRMUtils.combineSkeletons(gltf.scene);
-      VRMUtils.rotateVRM0(loaded);
-
-      disposeVrmOnly();
-      loaded.scene.traverse(o => { if (o && o.isSkinnedMesh) o.frustumCulled = false; });
-      scene.add(loaded.scene);
-      vrm = loaded;
-      isVrm0 = String(loaded.meta?.metaVersion ?? "") === "0";
-      if (loaded.lookAt && lookTarget) loaded.lookAt.target = lookTarget;
-      mixer = new THREE.AnimationMixer(loaded.scene);
-      collectExpressions(loaded, manifestExprMap);
-      calibration = packCalibration && typeof packCalibration === "object" ? packCalibration : { props: {} };
-
-      // Measure the same typing pose as the dashboard, then restore the edit pose.
-      applyNeutralRestPose(C.vrmStudio.typingFramingTargets?.());
-      computeBustFraming(loaded);
-      applyNeutralRestPose();
-      captureVrmRestPose();
-      if (C.vrmIk) {
-        armChains = {
-          left: C.vrmIk.measureArmChain(loaded, "left", THREE),
-          right: C.vrmIk.measureArmChain(loaded, "right", THREE)
-        };
-      }
-      badge?.attach(loaded, calibration);
-      studioLighting?.attachPropEnvironment(badge?.getPropObjects());
-      if (currentSample) applyClipSample(currentSample, currentKeyframe);
-      markActive();
-      return {
-        isVrm0,
-        metaVersion: String(loaded.meta?.metaVersion ?? "1"),
-        name: String(loaded.meta?.name ?? loaded.meta?.title ?? ""),
-        bones: POSE_BONES.filter(name => loaded.humanoid?.getNormalizedBoneNode(name)).sort(),
-        chains: armChains,
-        expressions: Array.from(exprAvailable).sort()
-      };
-    }
-
-    async function loadVrmaBuffer(arrayBuffer, loop) {
-      if (!vrm || !runtime || !mixer) return null;
-      const token = ++vrmaLoadToken;
-      const curVrm = vrm, curMixer = mixer;
-      const { GLTFLoader, VRMAnimationLoaderPlugin, createVRMAnimationClip, THREE } = runtime;
-      const loader = new GLTFLoader();
-      loader.register(p => new VRMAnimationLoaderPlugin(p));
-      const gltf = await loader.parseAsync(arrayBuffer.slice(0), "");
-      if (disposed || token !== vrmaLoadToken || vrm !== curVrm || mixer !== curMixer) return null;
-      const anims = gltf.userData?.vrmAnimations;
-      if (!anims || !anims.length) throw new Error("No VRMC_vrm_animation tracks in file");
-      const clip = createVRMAnimationClip(anims[0], vrm);
-      stopVrmaAction(false);
-      clearClipPreview();
-      activeVrmaClip = clip;
-      activeVrmaLoop = loop !== false;
-      activeVrmaAction = mixer.clipAction(clip);
-      activeVrmaAction.reset();
-      activeVrmaAction.setLoop?.(activeVrmaLoop ? THREE.LoopRepeat : THREE.LoopOnce, activeVrmaLoop ? Infinity : 1);
-      activeVrmaAction.clampWhenFinished = !activeVrmaLoop;
-      activeVrmaAction.paused = false;
-      activeVrmaAction.play();
-      mixer.update(0);
-      vrm.update(0);
-      playingKind = "vrma";
-      syncGizmoAttachment();
-      return { duration_s: Number((clip.duration || 1).toFixed(2)) };
-    }
-
-    function setVrmaLoop(loop) {
-      activeVrmaLoop = !!loop;
-      if (!activeVrmaAction || !runtime?.THREE) return;
-      const { THREE } = runtime;
-      activeVrmaAction.setLoop?.(activeVrmaLoop ? THREE.LoopRepeat : THREE.LoopOnce, activeVrmaLoop ? Infinity : 1);
-      activeVrmaAction.clampWhenFinished = !activeVrmaLoop;
-      if (activeVrmaLoop && activeVrmaAction.paused) {
-        activeVrmaAction.paused = false;
-        activeVrmaAction.play?.();
-      }
-      markActive();
-    }
-
-    function stopVrma() {
-      vrmaLoadToken++;
-      stopVrmaAction(true);
-      playingKind = "clip";
-      syncGizmoAttachment();
-    }
-
-    function applyPoseRotations(targets) {
-      const conjSign = isVrm0 ? -1 : 1;
-      for (let i = 0; i < POSE_BONES.length; i++) {
-        const bone = POSE_BONES[i];
-        const node = vrm.humanoid?.getNormalizedBoneNode(bone);
-        if (!node) continue;
-        const t = targets[bone] || ZERO_EULER;
-        node.rotation.set(conjSign * t[0], t[1], conjSign * t[2], "XYZ");
-      }
-    }
-
-    function applyNeutralRestPose(base = C.rigStudioPreview?.neutralTargets() || {}) {
-      if (!vrm?.humanoid) return;
-      applyPoseRotations(base);
-      vrm.update(0);
-      vrm.scene.updateMatrixWorld(true);
-    }
-
-    function updateRigContext() {
-      const headNode = vrm?.humanoid?.getNormalizedBoneNode("head");
-      if (headNode && scratchVec.head) {
-        headNode.getWorldPosition(scratchVec.head);
-        rigCtxHeadPos[0] = scratchVec.head.x; rigCtxHeadPos[1] = scratchVec.head.y; rigCtxHeadPos[2] = scratchVec.head.z;
-      } else {
-        rigCtxHeadPos[0] = framing.centerX; rigCtxHeadPos[1] = framing.headY; rigCtxHeadPos[2] = framing.headZ;
-      }
-      rigCtx.vrm = vrm; rigCtx.THREE = runtime?.THREE || null; rigCtx.camera = camera; rigCtx.chains = armChains;
-      return rigCtx;
+      pb.layoutProps();
     }
 
     function captureVrmRestPose() {
@@ -532,122 +325,6 @@
         if (node?.quaternion?.toArray) restRotations.set(name, node.quaternion.toArray());
       }
       restHips = vrm.humanoid?.getNormalizedBoneNode("hips")?.position.toArray?.();
-    }
-
-    function applyClipV2(asset, total, dt = 0) {
-      // Preview rigs capture their base when created. Recompiling a draft must
-      // start from this VRM's rest snapshot, never the preceding draft's pose.
-      if (asset !== authorAsset && vrm) {
-        for (const [name, value] of restRotations) vrm.humanoid?.getNormalizedBoneNode(name)?.quaternion.fromArray(value);
-        if (restHips) vrm.humanoid?.getNormalizedBoneNode("hips")?.position.fromArray(restHips);
-        vrm.scene.updateMatrixWorld(true);
-      }
-      authorAsset = asset;
-      currentSample = null;
-      currentKeyframe = null;
-      lastTethers.length = 0;
-      if (clipEditable) { clipEditable = false; syncGizmoAttachment(false); }
-      if (!vrm || !runtime || !asset) return;
-      const hadPreview = !!clipPreview;
-      if (!clipPreview) {
-        clipPreview = C.rigStudioPreview?.createClip({
-          vrm, THREE: runtime.THREE, scene, camera, lookTarget,
-          getProps: () => props?.getPropObjects(),
-          getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
-          phoneScale: () => props?.getPhoneScale?.(),
-          propPoint: rigCtx.getPropAnchorWorld,
-          framing: () => framing,
-          expressionMap: exprMap, expressions: previewExpressions
-        });
-        if (clipPreview && liveRenderGuarded) clipPreview.setReplayIsolation?.(true);
-      }
-      if (!hadPreview && clipPreview) updatePropVisibility();
-      clipPreview?.sample(asset, total, dt);
-      if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
-      // Preserve clip-owned transforms; enforce selector visibility mask.
-      if (activePropId === "none") updatePropVisibility();
-      else enforceSelectorPropMask(props?.getPropObjects());
-      requestRender();
-    }
-
-    function clearClipPreview() {
-      authorAsset = null;
-      if (!clipPreview) return;
-      clipPreview.dispose();
-      clipPreview = null;
-      updatePropVisibility();
-    }
-
-    function applyClipSample(sample, keyframe, editable) {
-      clearClipPreview();
-      currentSample = sample || null;
-      currentKeyframe = keyframe || null;
-      if (editable !== undefined && !!editable !== clipEditable) {
-        clipEditable = !!editable;
-        if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
-      }
-      if (!vrm || !runtime || !sample || playingKind === "vrma") return;
-      // Seed the relaxed base into pooled poseTargets (no GC).
-      const base = C.rigStudioPreview?.neutralTargets() || {};
-      for (let i = 0; i < POSE_BONES.length; i++) {
-        const bone = POSE_BONES[i];
-        const src = base[bone] || ZERO_EULER;
-        const dst = poseTargets[bone];
-        dst[0] = src[0];
-        dst[1] = src[1];
-        dst[2] = src[2];
-      }
-
-      const ctx = updateRigContext();
-      const res = C.vrmClip?.applySampleToTargets?.(sample, poseTargets, 1, ctx);
-      applyPoseRotations(poseTargets);
-
-      // Apply gaze / lookAt target.
-      if (lookTarget) {
-        const yaw = res && Number.isFinite(res.eyeYaw) ? res.eyeYaw : ((sample.head?.yaw_deg || 0) * DEG * 0.45);
-        const pitch = res && Number.isFinite(res.eyePitch) ? -res.eyePitch : ((sample.head?.pitch_deg || 0) * DEG * 0.45);
-        const dist = 1.4;
-        lookTarget.position.set(
-          ctx.headPos[0] + Math.sin(yaw) * dist,
-          ctx.headPos[1] - Math.sin(pitch) * dist,
-          ctx.headPos[2] + Math.cos(yaw) * dist
-        );
-      }
-
-      previewExpressions?.(vrm, res?.expressionTargets || sample.expression || null);
-      vrm.update(0);
-      vrm.scene.updateMatrixWorld(true);
-
-      // Target Attach tether endpoints (pooled).
-      lastTethers.length = 0;
-      if (sample.target_attach && C.vrmIk) {
-        const handL = boneWorldInto("leftHand", scratchHandL);
-        const handR = boneWorldInto("rightHand", scratchHandR);
-        let tIdx = 0;
-        for (const slot in sample.target_attach) {
-          if (!Object.hasOwn(sample.target_attach, slot)) continue;
-          const origin = (slot === "gaze" || slot === "head")
-            ? ctx.headPos
-            : (slot === "hand_l" ? handL : (slot === "hand_r" ? handR : null));
-          if (!origin) continue;
-          const resolved = C.vrmIk.resolveTargetAttach(sample.target_attach[slot], ctx);
-          if (!resolved) continue;
-          let entry = tetherPoolData[tIdx];
-          if (!entry) {
-            entry = { slot: "", space: "", from: [0, 0, 0], to: [0, 0, 0] };
-            tetherPoolData[tIdx] = entry;
-          }
-          entry.slot = slot;
-          entry.space = resolved.space;
-          entry.from[0] = origin[0]; entry.from[1] = origin[1]; entry.from[2] = origin[2];
-          entry.to[0] = resolved.x; entry.to[1] = resolved.y; entry.to[2] = resolved.z;
-          lastTethers.push(entry);
-          tIdx++;
-        }
-      }
-
-      if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoPositions();
-      requestRender();
     }
 
     function boneWorldInto(name, out) {
@@ -731,13 +408,13 @@
             if (++calibPasses <= 2) calibFrames = 4;
           } else if (C.vrmStudio.calibrateBustHeadroom(framing, pip.getCamera(), probe, calibPasses)) {
             calibPasses++; calibFrames = 2;
-            layoutProps();
+            pb.layoutProps();
           }
           if (calibFrames === 0 && framing.keyboardCrop) {
             const sink = C.vrmCoLeadProps.solveBustSink(framing);
             vrm.scene.position.y += framing.avatarSinkY - sink;
             framing.avatarSinkY = sink;
-            layoutProps();
+            pb.layoutProps();
             badge?.fitDockedClearance?.(pip.getCamera(), props?.getCoLeadState?.().laptopTopViewportPct);
           }
         }
@@ -808,12 +485,12 @@
       getAuthorHipsPosition: gizmoCtrl.getAuthorHipsPosition,
       getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,
       ...gizmoCtrl.authorMethods(),
-      loadVrm,
-      loadVrmaBuffer,
-      setVrmaLoop,
-      stopVrma,
-      applyClipSample,
-      applyClipV2,
+      loadVrm: pb.loadVrm,
+      loadVrmaBuffer: pb.loadVrmaBuffer,
+      setVrmaLoop: pb.setVrmaLoop,
+      stopVrma: pb.stopVrma,
+      applyClipSample: pb.applyClipSample,
+      applyClipV2: pb.applyClipV2,
       setClipEditable(flag) {
         const next = !!flag;
         if (next === clipEditable) return;
@@ -822,7 +499,7 @@
       },
       setSide(side) { activeSide = side === "left" ? "left" : "right"; syncGizmoAttachment(); },
       setSlot(px) { slotPx = Number(px) || 240;
-        if (vrm) { vrm.scene.position.y += framing.avatarSinkY || 0; computeBustFraming(vrm, false); }
+        if (vrm) { vrm.scene.position.y += framing.avatarSinkY || 0; pb.computeBustFraming(vrm, false); }
         else pip?.setSlot(slotPx, framing);
         markActive(); },
       setTheme(next) {
@@ -835,7 +512,7 @@
       setPipCollapsed(flag) { pipCollapsed = !!flag; pip?.setCollapsed(pipCollapsed); markActive(); },
       setProp(propId) {
         activePropId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
-        updatePropVisibility();
+        pb.updatePropVisibility();
         syncGizmoAttachment();
       },
       setCalibrationProp(propId) {
@@ -887,7 +564,7 @@
         return quadRequested;
       },
       isQuadView() { return cameras ? cameras.enabled() : quadRequested; },
-      getHumanoidFramingPoints,
+      getHumanoidFramingPoints: pb.getHumanoidFramingPoints,
       setGridVisible(on) { gridVisible = !!on; if (grid) grid.visible = gridVisible; requestRender(); },
       isGridVisible() { return gridVisible; },
       resize,
@@ -936,7 +613,7 @@
         document.removeEventListener("visibilitychange", onVisibilityChange);
         cameras?.dispose();
         gizmoCtrl.dispose();
-        disposeVrmOnly();
+        pb.disposeVrmOnly();
         props?.dispose?.();
         badge?.dispose();
         studioLighting?.dispose?.();

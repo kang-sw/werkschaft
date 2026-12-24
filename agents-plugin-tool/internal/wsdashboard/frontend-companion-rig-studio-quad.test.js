@@ -1,8 +1,7 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 class Element {
   constructor(doc) {
@@ -52,7 +51,7 @@ async function fixture() {
   const C = { rigStudioPreview: { syncLegacyGizmoPositions() {} } };
   const context = vm.createContext({ window: { WsCompanion: C }, document: doc, performance: { now: () => 0 } });
   for (const name of ["pip", "stage-gizmos", "stage-quad"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-" + name + ".js"), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-" + name + ".js"), context);
   }
   let quad, currentTc, renderRequests = 0;
   const gizmos = C.rigStudioStageGizmos.createController({

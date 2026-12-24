@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 821266d9cfa109c7
 sage-review-completeness-reviewed: 821266d9cfa109c7
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Companion Rig Studio JS (`rig-studio`, `rig-studio-stage`, `rig-studio-stage-gizmos`)
@@ -144,3 +145,21 @@ Shared dual-axis VRM files (`dashboard-companion-vrm-clip-rig.js`, `dashboard-co
    - Run all 12 Node `.test.js` suites and both frontend `.test.ts` suites:
      - `node --test agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-{author-handles,gizmos-pivot,history,joint-dots,limb-handles,pip,replay,save,stage,v2}.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-clip-v2-runtime.test.js`
      - `node --test agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/bone-gizmo.test.ts agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/viewport-shortcuts.test.ts`
+
+### Result (2a81dcbf) - 2026-12-24
+
+- **Landed commits (`7b639017d1..2a81dcbf63`):**
+  - `2e2b99cc`: Registered the 3 ordered `[sibling, parent]` pairs in `agents-plugin-tool/internal/wsdashboard/testdata/asset-source.cjs` (preserving existing `dashboard-settings.css` and `wswhiteboardFragments` entries) and migrated the 14 planned direct JS/TS test readers (12 Node `.test.js` + 2 frontend `.test.ts`) to `readAssetSource("wsdashboard", ...)`.
+  - `2732cb2b`: Mechanically split `dashboard-companion-rig-studio-stage-gizmos.js` (`21,930 B`) and extracted standalone IIFE `dashboard-companion-rig-studio-stage-gizmos-input.js` (`16,834 B`, `C.rigStudioStageGizmosInput`), registered before its parent in `companion_rig_studio.go`.
+  - `db254926`: Mechanically split `dashboard-companion-rig-studio-stage.js` (`27,636 B`) and extracted standalone IIFE `dashboard-companion-rig-studio-stage-playback.js` (`17,355 B`, `C.rigStudioStagePlayback`), registered before its parent in `companion_rig_studio.go` while retaining `createStage`, `scheduleLoop` (`allowlist.tsv:61`), `loop` (`allowlist.tsv:60`), `vrm`/`runtime`/`captureVrmRestPose`, and `return { init, ... }` in `stage.js`.
+  - `8bcdf376`: Mechanically split `dashboard-companion-rig-studio.js` (`20,520 B`) and extracted standalone IIFE `dashboard-companion-rig-studio-pack.js` (`20,593 B`, `C._rigStudio.mountPack(S)`), registered before its parent in `companion_rig_studio.go` while retaining UI bindings, `keydown`..`window.WsRigStudio`, and the desktop titlebar IIFE (`WsDesktopTitlebarInset.set(`) in `rig-studio.js`.
+  - `2a81dcbf`: Round 1 review repair — migrated a 15th dynamic-filename direct reader (`agents-plugin-tool/internal/wsdashboard/frontend-companion-rig-studio-quad.test.js`) to `readAssetSource("wsdashboard", ...)` and moved `const { readAssetSource } = createRequire(...)` below static ESM import declarations in `bone-gizmo.test.ts` and `viewport-shortcuts.test.ts`.
+- **Verification:**
+  - File budgets & EOL: all 6 split `.js` files strictly `<= 30,720 B` (`16,834` / `21,930` / `17,355` / `27,636` / `20,593` / `20,520` B), `CR=0` (`git ls-files --eol` `i/lf w/lf`), and passed `node --check` individually, joined with `"\n;\n"`, and joined with `""`.
+  - Forbidden-file check: `git diff --name-only 7b639017d1..2a81dcbf63` confirmed zero edits to `pages.go`, `script_bundles.go`, `companion-rig-studio.tmpl`, `dashboard-companion-vrm-*.js`, `companion/default-pack/state-machine.js`, `allowlist.tsv`, `titlebar_test.go`, and `.gitattributes`.
+  - Go checks: `go vet ./internal/wsdashboard` (pass), `go test -count=1 -run 'TestCompanionRigStudio|TestDashboardAssetSource|TestDesktopTitlebarArchitecture' ./internal/wsdashboard` (pass), `go test -count=1 ./internal/frontendcontract` (pass), `go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent` (pass), `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil` (pass).
+  - Frontend TS checks: `npm --prefix agents-plugin-tool/frontend run test` (`5198/5198` pass), `node --test bone-gizmo.test.ts viewport-shortcuts.test.ts` (`13/13` pass on `2a81dcbf`), `npm --prefix agents-plugin-tool/frontend run typecheck` (exit 0 on `2a81dcbf`).
+  - Node suites: 10 migrated suites (`73/73` pass) + `frontend-companion-rig-studio-quad.test.js` (`10/10` pass on `2a81dcbf`) + focused `gizmos-pivot` (`2/2` pass) + focused `clip-v2-runtime` (`1/1` pass). Three pre-existing failures (`frontend-companion-clip-v2-runtime.test.js:341`, `frontend-companion-rig-studio-gizmos-pivot.test.js:393,545`) were independently reproduced on base HEAD `7b639017d1` with identical failure output.
+- **Review:** Full 4-lens `:large` review (`review_scope: full`, `review_covered: 7b639017d1b481f71c0cf3805e23d523dd808270..2a81dcbf63c10ba80957be0defd793259beaca87`): Round 1 `fit` clean (1 minor, fixed in `2a81dcbf`), `performance` clean, `correctness` & `test` flagged missed quad reader (fixed in `2a81dcbf`); Round 2 fresh `:large` `correctness` and `test` both clean with authenticated read-only receipts at `2a81dcbf63`.
+- **Decisions:** Added `frontend-companion-rig-studio-quad.test.js` as a 15th migrated test reader because its dynamic filename loop (`"dashboard-companion-rig-studio-" + name + ".js"`) loaded `stage-gizmos.js` directly without `stage-gizmos-input.js` (`2a81dcbf`).
+
