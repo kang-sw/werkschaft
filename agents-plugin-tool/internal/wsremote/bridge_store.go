@@ -121,6 +121,8 @@ type BridgeStore struct {
 	pushPrefs           map[string]devicePushPrefsState
 	capabilitiesChanged func()
 	watermarks          map[string]uint64
+	sealer              *wssecret.Sealer // PurposeBridge, set once at open
+	lookup              *wssecret.Sealer // PurposeBridgeLookup, set once at open
 	reads               atomic.Int64
 	writes              atomic.Int64
 	opens               atomic.Int64
@@ -149,13 +151,24 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 		peerFeatures:   map[string][]string{},
 		watermarks:     map[string]uint64{},
 	}
-	s.opens.Add(1)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	// Unopenable sealed data needs operator action; the guidance names the bridge.
+	defer func() { err = wssecret.RecoveryError("wsremote: remote bridge "+path, err) }()
+	fresh, err := bridgeFileAbsent(path)
 	if err != nil {
 		return nil, err
 	}
-	err = errors.Join(restrictBridgeFiles(path), file.Close())
-	if err != nil {
+	if fresh {
+		// A fresh bridge seals its host key at once; an unusable keyring
+		// fails here, before the file exists.
+		if err = s.readySecrets(0); err != nil {
+			return nil, err
+		}
+		s.opens.Add(1)
+		if err = createPrivateFile(path); err != nil {
+			return nil, err
+		}
+	}
+	if err = restrictBridgeFiles(path); err != nil {
 		return nil, err
 	}
 	s.opens.Add(1)
@@ -174,38 +187,59 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	if err != nil {
 		return nil, err
 	}
-	for _, stmt := range []string{
-		"PRAGMA busy_timeout=5000", "PRAGMA locking_mode=EXCLUSIVE",
-		"PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-	} {
-		s.writes.Add(1)
-		if _, err = s.conn.ExecContext(context.Background(), stmt); err != nil {
-			return nil, err
-		}
+	if err = s.execPragmas("PRAGMA busy_timeout=5000", "PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		return nil, err
 	}
 	var version int
 	s.reads.Add(1)
 	if err = s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	if version > 1 {
+	if version > bridgeSchemaVersion {
 		return nil, fmt.Errorf("wsremote: unsupported bridge schema %d", version)
 	}
-	if version == 0 {
-		if err = s.delta(func(tx *sql.Tx) error {
-			_, e := tx.Exec(bridgeSchema)
-			return e
-		}); err != nil {
+	// Key readiness precedes every write, including the journal-mode switch
+	// of a store not yet in WAL, so an unusable keyring leaves it as found.
+	if err = s.readySecrets(version); err != nil {
+		return nil, err
+	}
+	if version == bridgeSchemaVersion {
+		if err = s.checkBridgeKey(); err != nil {
 			return nil, err
 		}
 	}
-	// This table is additive and must also be created when opening a v1 store
-	// created by an older binary. Keep user_version and bridge_serve unchanged.
-	if err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema + meshBindingSchema + bridgeCapabilitiesSchema + bridgePushPrefsSchema)
-		return e
-	}); err != nil {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err = createPrivateFile(path + suffix); err != nil {
+			return nil, err
+		}
+	}
+	if err = s.execPragmas("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL"); err != nil {
 		return nil, err
+	}
+	if err = s.checkpointBridge(); err != nil {
+		return nil, err
+	}
+	if version == 1 {
+		// Zero the plaintext cells the migration replaces.
+		if err = s.execPragmas("PRAGMA secure_delete=ON"); err != nil {
+			return nil, err
+		}
+	}
+	if err = s.upgradeBridge(version); err != nil {
+		return nil, err
+	}
+	if version == 1 {
+		// Rebuild the file so free space from earlier plaintext rewrites does
+		// not keep secrets the migration no longer stores.
+		if err = s.execPragmas("VACUUM"); err != nil {
+			return nil, err
+		}
+	}
+	if version < bridgeSchemaVersion {
+		// The v2 header and sealed rows land in the main file, not the WAL.
+		if err = s.checkpointBridge(); err != nil {
+			return nil, err
+		}
 	}
 	if err = s.restoreBridge(); err != nil {
 		return nil, err
@@ -254,8 +288,18 @@ CREATE TABLE IF NOT EXISTS bridge_devices (
  public_key BLOB NOT NULL, slot_token TEXT NOT NULL, push_json TEXT NOT NULL,
  paired_at TEXT NOT NULL, last_seen_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bridge_watermarks (key TEXT PRIMARY KEY, seq TEXT NOT NULL);
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 `
+
+func (s *BridgeStore) execPragmas(stmts ...string) error {
+	for _, stmt := range stmts {
+		s.writes.Add(1)
+		if _, err := s.conn.ExecContext(context.Background(), stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 const bridgeCFDeploySchema = `
 CREATE TABLE IF NOT EXISTS bridge_cf_deploy (
@@ -276,16 +320,26 @@ func (s *BridgeStore) restoreBridge() error {
 	}
 	s.reads.Add(1)
 	var created string
+	var private, token, pending []byte
 	err := s.conn.QueryRowContext(ctx, "SELECT host_id,host_name,public_key,private_key,created_at FROM bridge_host WHERE singleton=1").Scan(
-		&s.host.HostID, &s.host.HostName, &s.host.PublicKey, &s.host.PrivateKey, &created)
+		&s.host.HostID, &s.host.HostName, &s.host.PublicKey, &private, &created)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if s.host.PrivateKey, err = s.openBlob("bridge_host", "private_key", bridgeSingletonRow, private); err != nil {
 		return err
 	}
 	s.host.CreatedAt = parseStamp(created)
 	s.reads.Add(1)
 	err = s.conn.QueryRowContext(ctx, "SELECT transport_kind,relay_url,host_id,host_token,pending_host_token FROM bridge_serve WHERE singleton=1").Scan(
-		&s.serve.TransportKind, &s.serve.RelayURL, &s.serve.HostID, &s.serve.HostToken, &s.serve.PendingHostToken)
+		&s.serve.TransportKind, &s.serve.RelayURL, &s.serve.HostID, &token, &pending)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if s.serve.HostToken, err = s.openText("bridge_serve", "host_token", bridgeSingletonRow, token); err != nil {
+		return err
+	}
+	if s.serve.PendingHostToken, err = s.openText("bridge_serve", "pending_host_token", bridgeSingletonRow, pending); err != nil {
 		return err
 	}
 	s.reads.Add(1)
@@ -305,12 +359,20 @@ func (s *BridgeStore) restoreBridge() error {
 	}
 	for rows.Next() {
 		var d PairedDevice
-		var push, paired, seen string
-		if err = rows.Scan(&d.DeviceID, &d.SlotID, &d.Label, &d.Kind, &d.PublicKey, &d.SlotToken, &push, &paired, &seen); err != nil {
+		var slotToken, sealedPush []byte
+		var paired, seen string
+		if err = rows.Scan(&d.DeviceID, &d.SlotID, &d.Label, &d.Kind, &d.PublicKey, &slotToken, &sealedPush, &paired, &seen); err != nil {
+			break
+		}
+		if d.SlotToken, err = s.openText("bridge_devices", "slot_token", d.DeviceID, slotToken); err != nil {
+			break
+		}
+		var push []byte
+		if push, err = s.openBlob("bridge_devices", "push_json", d.DeviceID, sealedPush); err != nil {
 			break
 		}
 		var p persistedDevicePush
-		if err = json.Unmarshal([]byte(push), &p); err != nil {
+		if err = json.Unmarshal(push, &p); err != nil {
 			break
 		}
 		d.Push = p.record()
@@ -353,10 +415,14 @@ func (s *BridgeStore) createHost() error {
 		PublicKey: key.PublicKey().Bytes(), PrivateKey: key.Bytes(), CreatedAt: s.opts.Now()}
 	c := ServeConfig{TransportKind: TransportLocalOnly, HostID: h.HostID}
 	err = s.delta(func(tx *sql.Tx) error {
-		if _, e := tx.Exec("INSERT INTO bridge_host VALUES(1,?,?,?,?,?)", h.HostID, h.HostName, h.PublicKey, h.PrivateKey, stamp(h.CreatedAt)); e != nil {
+		private, e := s.sealBlob("bridge_host", "private_key", bridgeSingletonRow, h.PrivateKey)
+		if e != nil {
 			return e
 		}
-		return writeBridgeConfig(tx, c)
+		if _, e = tx.Exec("INSERT INTO bridge_host VALUES(1,?,?,?,?,?)", h.HostID, h.HostName, h.PublicKey, private, stamp(h.CreatedAt)); e != nil {
+			return e
+		}
+		return s.writeBridgeConfig(tx, c)
 	})
 	if err == nil {
 		s.host, s.serve = h, c
@@ -507,11 +573,19 @@ func validateBridgeConfig(c ServeConfig) error {
 	}
 }
 
-func writeBridgeConfig(tx *sql.Tx, c ServeConfig) error {
-	_, err := tx.Exec(`INSERT INTO bridge_serve VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+func (s *BridgeStore) writeBridgeConfig(tx *sql.Tx, c ServeConfig) error {
+	token, err := s.sealText("bridge_serve", "host_token", bridgeSingletonRow, c.HostToken)
+	if err != nil {
+		return err
+	}
+	pending, err := s.sealText("bridge_serve", "pending_host_token", bridgeSingletonRow, c.PendingHostToken)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO bridge_serve VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
  transport_kind=excluded.transport_kind,relay_url=excluded.relay_url,host_id=excluded.host_id,
  host_token=excluded.host_token,pending_host_token=excluded.pending_host_token`,
-		c.TransportKind, c.RelayURL, c.HostID, c.HostToken, c.PendingHostToken)
+		c.TransportKind, c.RelayURL, c.HostID, token, pending)
 	return err
 }
 
@@ -539,7 +613,7 @@ func (s *BridgeStore) setConfigLocked(c ServeConfig) error {
 		m.CFOwnedDevices = false
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		if err := writeBridgeConfig(tx, c); err != nil {
+		if err := s.writeBridgeConfig(tx, c); err != nil {
 			return err
 		}
 		if m != s.cfDeploy {
@@ -598,7 +672,7 @@ func (s *BridgeStore) PromotePendingHostToken(kind TransportKind, relayURL strin
 		m.CFOwnedDevices = false
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		if err := writeBridgeConfig(tx, c); err != nil {
+		if err := s.writeBridgeConfig(tx, c); err != nil {
 			return err
 		}
 		return writeCFDeployMetadata(tx, m)
@@ -636,7 +710,7 @@ func (s *BridgeStore) DisconnectServeConfig() error {
 		return nil
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		if err := writeBridgeConfig(tx, next); err != nil {
+		if err := s.writeBridgeConfig(tx, next); err != nil {
 			return err
 		}
 		if m == (CFDeployMetadata{}) {
@@ -671,7 +745,7 @@ func (s *BridgeStore) ResetAfterCFTeardown(purgeServe bool) error {
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
 		if next != s.serve {
-			if err := writeBridgeConfig(tx, next); err != nil {
+			if err := s.writeBridgeConfig(tx, next); err != nil {
 				return err
 			}
 		}
@@ -762,10 +836,18 @@ func (s *BridgeStore) UpsertDevice(d PairedDevice) error {
 		return err
 	}
 	err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(`INSERT INTO bridge_devices VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
+		slotToken, e := s.sealText("bridge_devices", "slot_token", d.DeviceID, d.SlotToken)
+		if e != nil {
+			return e
+		}
+		sealedPush, e := s.sealText("bridge_devices", "push_json", d.DeviceID, string(push))
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec(`INSERT INTO bridge_devices VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
  slot_id=excluded.slot_id,label=excluded.label,kind=excluded.kind,public_key=excluded.public_key,
  slot_token=excluded.slot_token,push_json=excluded.push_json,paired_at=excluded.paired_at,last_seen_at=excluded.last_seen_at`,
-			d.DeviceID, d.SlotID, d.Label, d.Kind, d.PublicKey, d.SlotToken, string(push), stamp(d.PairedAt), stamp(d.LastSeenAt))
+			d.DeviceID, d.SlotID, d.Label, d.Kind, d.PublicKey, slotToken, sealedPush, stamp(d.PairedAt), stamp(d.LastSeenAt))
 		return e
 	})
 	if err == nil {

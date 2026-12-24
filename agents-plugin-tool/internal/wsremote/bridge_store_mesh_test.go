@@ -230,12 +230,12 @@ func TestBridgeStoreMeshIgnoresForeignPauseOnLoad(t *testing.T) {
 }
 func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
-	// The fixture uses the pre-mesh schema and positional writer unchanged.
+	// The fixture is a true v1 store: the pre-mesh schema and positional writer.
 	old, err := sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = old.Exec(bridgeSchema); err != nil {
+	if _, err = old.Exec(bridgeV1Schema(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = old.Exec("INSERT INTO bridge_host VALUES(1,?,?,?,?,?)", "host-legacy", "Legacy", bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32), "2026-12-06T00:00:00Z"); err != nil {
@@ -290,9 +290,11 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer old.Close()
+	// The upgrade sealed the store at v2, which v1 binaries refuse to open
+	// (their `version > 1` guard); the legacy table shapes stay unchanged.
 	var version int
-	if err = old.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
-		t.Fatal("older schema reader refused")
+	if err = old.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion || version <= 1 {
+		t.Fatalf("upgraded version=%d err=%v, want %d so v1 binaries refuse it", version, err, bridgeSchemaVersion)
 	}
 	for name, ddl := range schemas {
 		var got string
@@ -300,7 +302,8 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 			t.Fatal("legacy table shape changed")
 		}
 	}
-	// The old six-column serve writer neither reads nor removes mesh rows.
+	// A positional six-column serve write (empty tokens encode absence) neither
+	// reads nor removes mesh rows.
 	if _, err = old.Exec("INSERT OR REPLACE INTO bridge_serve VALUES(1,?,?,?,?,?)", TransportLocalOnly, "", "host-legacy", "", ""); err != nil {
 		t.Fatal(err)
 	}

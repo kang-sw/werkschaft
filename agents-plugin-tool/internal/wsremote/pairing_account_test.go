@@ -19,6 +19,32 @@ import (
 	"github.com/kang-sw/devenv/internal/wsremoterelay"
 )
 
+// pairingScopeRows counts rows stored under code's digest key and under the
+// plaintext code, which must never be persisted.
+func pairingScopeRows(t *testing.T, s *BridgeStore, code string) (digest, plain int) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_pairing_scope WHERE code=?", s.pairingKey(code)).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM bridge_pairing_scope WHERE code=?", code).Scan(&plain); err != nil {
+		t.Fatal(err)
+	}
+	return digest, plain
+}
+
+// assertPairingScopeDeleted checks that both RAM and the row, keyed by the
+// code's digest, are gone.
+func assertPairingScopeDeleted(t *testing.T, s *BridgeStore, code, what string) {
+	t.Helper()
+	s.mu.RLock()
+	_, ok := s.pairingScopes[s.pairingKey(code)]
+	s.mu.RUnlock()
+	if digest, plain := pairingScopeRows(t, s, code); ok || digest != 0 || plain != 0 {
+		t.Fatalf("%s retained: ram=%t digest rows=%d plaintext rows=%d", what, ok, digest, plain)
+	}
+}
+
 type accountPairFixture struct {
 	store   *BridgeStore
 	manager *AccountManager
@@ -151,9 +177,7 @@ func TestAccountPairingScopeDefaultsAndApproval(t *testing.T) {
 	if err = account.VerifySignature(a.ApproverPrivate.Public().(ed25519.PublicKey), acct.DeviceCert); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := f.store.pairingScopes[result.PairingCode]; ok {
-		t.Fatal("completed pairing choice retained")
-	}
+	assertPairingScopeDeleted(t, f.store, result.PairingCode, "completed pairing choice")
 	result = f.create(t)
 	if result.AccountPairing == nil || *result.AccountPairing != (PairingScope{"account", false}) {
 		t.Fatal("secondary device defaulted to approver")
@@ -290,9 +314,7 @@ func TestAccountPairingRevokedDeviceRefused(t *testing.T) {
 	if err != nil || !ok || pair.Status != "rejected" {
 		t.Fatal("revoked pairing was not rejected")
 	}
-	if _, ok := f.store.pairingScopes[result.PairingCode]; ok {
-		t.Fatal("rejected choice retained")
-	}
+	assertPairingScopeDeleted(t, f.store, result.PairingCode, "rejected choice")
 }
 func TestAccountPairingUnavailable(t *testing.T) {
 	f := newPairingFixture(t, testBridgeStore(t), nil)
@@ -344,9 +366,12 @@ func TestAccountPairingScopeRecoveryAndExpiry(t *testing.T) {
 			client, extra, priv := accountPairClient(t, 0x65)
 			result := f.create(t)
 			f.redeem(t, result, client, &extra)
+			if digest, plain := pairingScopeRows(t, f.store, result.PairingCode); digest != 1 || plain != 0 {
+				t.Fatalf("pairing scope row: digest=%d plaintext=%d", digest, plain)
+			}
 			if missing {
-				// Simulate a v1 store made by an older daemon: the additive table did
-				// not exist, and an old pending code must recover with least privilege.
+				// Simulate a store whose additive table is missing: the reopen recreates
+				// it, and an old pending code must recover with least privilege.
 				if _, err := f.store.conn.ExecContext(context.Background(), "DROP TABLE bridge_pairing_scope"); err != nil {
 					t.Fatal(err)
 				}
@@ -367,7 +392,7 @@ func TestAccountPairingScopeRecoveryAndExpiry(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = reopened.Close() })
 			var version int
-			if err = reopened.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+			if err = reopened.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion {
 				t.Fatal("pairing scope changed schema version")
 			}
 			f.store = reopened
@@ -402,6 +427,7 @@ func TestAccountPairingScopeRecoveryAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := f.store.Counters()
+	assertPairingScopeDeleted(t, f.store, result.PairingCode, "expired choice") // direct SQL, not counted
 	if after.SQLWrites != before.SQLWrites+1 || after.SQLReads != before.SQLReads || after.FileOpens != before.FileOpens {
 		t.Fatal("expiry did not use one delta commit")
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -143,64 +144,81 @@ func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
 	}
 }
 
+// bridgeV1Schema is the core schema exactly as v1 (0.56.x) binaries create it.
+func bridgeV1Schema(t testing.TB) string {
+	t.Helper()
+	v1 := strings.Replace(bridgeSchema, "PRAGMA user_version=2;", "PRAGMA user_version=1;", 1)
+	if v1 == bridgeSchema {
+		t.Fatal("bridgeSchema no longer sets user_version 2")
+	}
+	return v1
+}
+
 func TestBridgeStoreV1UpgradeAddsCFTableForLegacyWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
 	db, err := sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(bridgeSchema); err != nil {
+	if _, err = db.Exec(bridgeV1Schema(t)); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{DefaultHostName: "legacy"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := store.CFDeployMetadata(); got != (CFDeployMetadata{}) {
-		t.Fatalf("legacy store unexpectedly restored metadata: %+v", got)
-	}
-	if err = store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// This is the exact six-value positional write used by v1 binaries.
-	db, err = sql.Open("sqlite", wssqlite.FileURI(path))
-	if err != nil {
+	// A v1 binary's host row and its exact six-value positional serve write,
+	// both made before the first upgrade.
+	private := bytes.Repeat([]byte{7}, 32)
+	if _, err = db.Exec("INSERT INTO bridge_host VALUES(1,?,?,?,?,?)", "legacy-host", "legacy", bytes.Repeat([]byte{1}, 32), private, "2026-12-06T00:00:00Z"); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
 	_, err = db.Exec(`INSERT INTO bridge_serve VALUES(1,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
  transport_kind=excluded.transport_kind,relay_url=excluded.relay_url,host_id=excluded.host_id,
  host_token=excluded.host_token,pending_host_token=excluded.pending_host_token`,
 		TransportLocalOnly, "", "legacy-host", "", "legacy-pending")
-	if err != nil {
+	if err = errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if got := store.ServeConfig(); got.PendingHostToken != "legacy-pending" {
-		t.Fatalf("legacy positional write did not survive reopen: %+v", got)
-	}
-	if err = store.Close(); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		store, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := store.CFDeployMetadata(); got != (CFDeployMetadata{}) {
+			_ = store.Close()
+			t.Fatalf("legacy store unexpectedly restored metadata: %+v", got)
+		}
+		got, host := store.ServeConfig(), store.HostIdentity()
+		if err = store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got.PendingHostToken != "legacy-pending" || got.HostID != "legacy-host" {
+			t.Fatalf("open %d: legacy positional write did not survive the upgrade", i)
+		}
+		if host.HostID != "legacy-host" || !bytes.Equal(host.PrivateKey, private) {
+			t.Fatalf("open %d: legacy host key did not survive the upgrade", i)
+		}
 	}
 	var version int
 	db, err = sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer db.Close()
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 1 {
-		t.Fatalf("schema version changed during additive upgrade: %d", version)
+	if version != bridgeSchemaVersion {
+		t.Fatalf("schema version after the v1 upgrade: %d", version)
+	}
+	var pending, sealedKey []byte
+	if err = db.QueryRow("SELECT pending_host_token FROM bridge_serve WHERE singleton=1").Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow("SELECT private_key FROM bridge_host WHERE singleton=1").Scan(&sealedKey); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(pending, []byte("legacy-pending")) || bytes.Contains(sealedKey, private) {
+		t.Fatal("upgrade left a plaintext secret in its column")
 	}
 	var count int
 	if err = db.QueryRow("SELECT count(*) FROM bridge_cf_deploy").Scan(&count); err != nil {
@@ -209,7 +227,6 @@ func TestBridgeStoreV1UpgradeAddsCFTableForLegacyWriter(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("empty metadata table has %d rows", count)
 	}
-	_ = db.Close()
 }
 
 func TestBridgeStoreCFMetadataPromotionDisconnectAndReset(t *testing.T) {
@@ -477,7 +494,8 @@ func TestBridgeStoreMailboxSidecarUntouched(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("bridge touched remote-mailbox.sqlite")
 	}
-	for _, path := range []string{mailPath, filepath.Join(dir, BridgeDBName)} {
+	// The mailbox keeps version 1; only the bridge sidecar is sealed at 2.
+	for path, want := range map[string]int{mailPath: 1, filepath.Join(dir, BridgeDBName): bridgeSchemaVersion} {
 		db, e := sql.Open("sqlite", wssqlite.FileURI(path))
 		if e != nil {
 			t.Fatal(e)
@@ -485,7 +503,7 @@ func TestBridgeStoreMailboxSidecarUntouched(t *testing.T) {
 		var version int
 		e = db.QueryRow("PRAGMA user_version").Scan(&version)
 		closeErr := db.Close()
-		if e != nil || closeErr != nil || version != 1 {
+		if e != nil || closeErr != nil || version != want {
 			t.Fatalf("sidecar schema: version=%d query=%v close=%v", version, e, closeErr)
 		}
 	}

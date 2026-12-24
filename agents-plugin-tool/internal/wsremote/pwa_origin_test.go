@@ -93,11 +93,15 @@ func TestBridgeStorePWAOriginPersistenceAndDowngrade(t *testing.T) {
 			t.Fatal("unchanged write or memory read touched SQL")
 		}
 		var version int
-		if err := s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		if err := s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion {
 			t.Fatal("schema version", version, err)
 		}
+		// A positional six-column serve writer replaces only its own row.
 		c := s.ServeConfig()
-		if _, err := s.conn.ExecContext(context.Background(), "INSERT OR REPLACE INTO bridge_serve VALUES(1,?,?,?,?,?)", c.TransportKind, c.RelayURL, c.HostID, c.HostToken, c.PendingHostToken); err != nil {
+		if c.HostToken != "" || c.PendingHostToken != "" {
+			t.Fatal("fixture expects a local-only serve row without tokens")
+		}
+		if _, err := s.conn.ExecContext(context.Background(), "INSERT OR REPLACE INTO bridge_serve VALUES(1,?,?,?,?,?)", c.TransportKind, c.RelayURL, c.HostID, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Close(); err != nil {
