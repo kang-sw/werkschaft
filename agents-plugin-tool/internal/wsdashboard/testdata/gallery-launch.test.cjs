@@ -671,6 +671,36 @@ test('weather adapter preserves units, solar local clocks and precipitation defa
   assert.equal(adaptState({weather:'storm'}).weather,'thunderstorm');
   assert.equal(adaptState({source:'disabled'}),null);
 });
+test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice validation', () => {
+  const w = require('../assets/gal-launch-weather.js'), dec = new Date(Date.UTC(2026,11,24,3)), jul = new Date(Date.UTC(2026,6,1,12));
+  assert.equal(w.utcOffsetMin('America/New_York', dec), -300); assert.equal(w.utcOffsetMin('America/New_York', jul), -240);
+  assert.equal(w.utcOffsetMin('Australia/Sydney', dec), 660); assert.equal(w.utcOffsetMin('Asia/Seoul', jul), 540);
+  assert.equal(w.utcOffsetMin('Not/AZone', dec), undefined);
+  // Published Dec 24 times (city-local): Seoul 07:43-17:20, Reykjavik 11:22-15:30, Sydney 05:42-20:05.
+  for (const [id, rise, set] of [['seoul',7+43/60,17+20/60],['reykjavik',11+22/60,15.5],['sydney',5+42/60,20+5/60]]) {
+    const c = w.CITIES.find(x => x.id === id), s = w.sunWindow(c.lat, c.lon, dec, w.utcOffsetMin(c.tz, dec));
+    assert.ok(Math.abs(s.sunriseHour-rise) <= 10/60, id+' sunrise '+s.sunriseHour); assert.ok(Math.abs(s.sunsetHour-set) <= 10/60, id+' sunset '+s.sunsetHour);
+  }
+  const june = w.sunWindow(64.1466, -21.9426, new Date(Date.UTC(2026,5,21,12)), 0);
+  assert.ok(june.sunriseHour > 0 && june.sunriseHour < june.sunsetHour && june.sunsetHour < 24, 'kept inside the runtime-blend window');
+  const feed = {wmoCode:61,coverage:.9,windSpeed:12,sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',style:'painterly'};
+  assert.equal(w.localize(feed,'here','auto',dec), feed, 'current location + auto keeps the live payload');
+  assert.equal(w.localize(null,'here','auto',dec), null);
+  assert.deepEqual(w.localize(feed,'here','snow',dec), {style:'painterly',sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',weather:'snow'});
+  const ny = w.localize(feed,'new-york','auto',dec);
+  assert.equal(ny.weather,'clear'); assert.equal(ny.utcOffsetMin,-300); assert.ok(!('wmoCode' in ny) && !('season' in ny) && !('coverage' in ny));
+  assert.equal(w.localize(null,'sydney','storm',dec).weather,'thunderstorm'); assert.equal(w.localize(null,'sydney','auto',dec).season,'summer');
+  assert.equal(w.localize(feed,'tokyo','cloudy',dec).weather,'overcast');
+  const store = {}, writes = [];
+  global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
+  assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto');
+  store['ws.gallery.sceneryCity.v1'] = 'atlantis'; store['ws.gallery.sceneryWeather.v1'] = 'hail';
+  assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto', 'unknown stored values fall back');
+  w.placePreference('city','reykjavik'); w.placePreference('weather','fog'); w.placePreference('city','../x');
+  assert.deepEqual(writes, [['ws.gallery.sceneryCity.v1','reykjavik'],['ws.gallery.sceneryWeather.v1','fog']]);
+  assert.equal(w.placePreference('city'), 'reykjavik'); assert.equal(w.placePreference('weather'), 'fog');
+  delete global.localStorage;
+});
 test('weather bridge is lazy, plus-only and driven by visibility and config events', async () => {
   let calls = [], channels = [], state = {enabled:false,source:'disabled'};
   function wire(w) {
@@ -821,6 +851,45 @@ test('framed ground picker follows shell actions, persists the choice and publis
   assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
   assert.equal(last().groundId,'pasture');
   find('gl-scenery-toggle').click(); assert.equal(find('gl-scenery-ground').hidden,true);
+  ui.destroy(); delete global.localStorage;
+});
+
+test('framed city badge follows shell actions, persists city and weather and sends localized gallery weather',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], store={};
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v;}};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
+  const weather=()=>sends.filter(s=>s[0]==='weather').map(s=>s[1].weather);
+  assert.equal(find('gl-scenery-city').hidden,true,'the badge hides while scenery is off');
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  const badge=find('gl-scenery-place'), menu=find('gl-scenery-citymenu');
+  assert.equal(find('gl-scenery-city').hidden,false); assert.equal(badge.getAttribute('data-scenery-menu'),'city');
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>'); assert.equal(item('city','here').getAttribute('aria-checked'),'true'); assert.equal(item('weather','auto').getAttribute('aria-checked'),'true');
+  assert.equal(menu.children.length,2,'city and weather sections');
+  action({action:'ground-menu',menu:'city'}); assert.equal(menu.hidden,false); assert.equal(find('gl-scenery-menu').hidden,true);
+  action({action:'ground-menu',menu:'ground'}); assert.equal(menu.hidden,true,'opening the ground menu closes the city menu');
+  action({action:'ground-menu',menu:'city'}); action({action:'ground-menu',open:false}); assert.equal(menu.hidden,true,'a menu-less close closes every menu');
+  action({action:'ground',menu:'city',ground:'atlantis'}); assert.equal(store['ws.gallery.sceneryCity.v1'],undefined,'unknown cities are ignored');
+  const before=weather().length;
+  action({action:'ground',menu:'city',ground:'reykjavik'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryCity.v1'],'reykjavik'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik>'); assert.equal(menu.hidden,true);
+  let last=weather().at(-1); assert.ok(weather().length>before,'a city choice re-sends the gallery weather');
+  assert.equal(last.weather,'clear'); assert.equal(last.utcOffsetMin,0); assert.ok(last.sunriseHour>0 && last.sunriseHour<last.sunsetHour && last.sunsetHour<24);
+  action({action:'ground',menu:'weather',ground:'storm'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryWeather.v1'],'storm'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm>');
+  assert.match(badge.getAttribute('aria-label'),/^<js\.pins\.launch\.scenery\.city\.pick>: /);
+  last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(item('weather','storm').getAttribute('aria-checked'),'true');
+  action({action:'ground',menu:'city',ground:'here'}); action({action:'ground',menu:'weather',ground:'auto'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>');
   ui.destroy(); delete global.localStorage;
 });
 

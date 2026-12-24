@@ -48,9 +48,15 @@
 .gal-plus .gl-scenery-pill:hover, .gal-plus .gl-weather-hint:hover { background: var(--wb-wash); }
 .gal-plus .gl-weather-hint { width: 26px; padding: 0; }
 .gal-plus .gl-scenery-ground { position: relative; flex: none; display: inline-flex; }
-.gal-plus .gl-scenery-ground[hidden], .gal-plus .gl-scenery-menu[hidden] { display: none; }
-.gal-plus .gl-scenery-pick::after { content: ""; width: 4px; height: 4px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .7; transform: rotate(45deg); transition: transform .15s; }
-.gal-plus .gl-scenery-pick[aria-expanded="true"]::after { margin-top: 2px; transform: rotate(-135deg); }
+.gal-plus .gl-scenery-ground[hidden], .gal-plus .gl-scenery-menu[hidden], .gal-plus .gl-scenery-city[hidden], .gal-plus .gl-scenery-citymenu[hidden] { display: none; }
+.gal-plus .gl-scenery-city { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 3; display: inline-flex; padding: 3px; border-radius: 999px; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow); opacity: .72; transition: opacity .2s; }
+.gal-plus .gl-scenery-city:hover, .gal-plus .gl-scenery-city:focus-within { opacity: 1; }
+.gal-plus .gl-scenery-citymenu { position: absolute; left: 0; bottom: calc(100% + 9px); z-index: 3; display: flex; gap: 4px; max-height: 70cqh; overflow: auto; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--wb-card) 94%, transparent); box-shadow: var(--wb-shadow-hi); }
+[data-theme="light"] .gal-plus .gl-scenery-citymenu { background: color-mix(in srgb, var(--wb-card) 97%, transparent); }
+.gal-plus .gl-scenery-group { display: flex; flex-direction: column; gap: 2px; min-width: 104px; }
+.gal-plus .gl-scenery-head { padding: 7px 10px 5px; color: var(--wb-muted-fg); font: 600 10.5px/1 var(--wb-sans); white-space: nowrap; }
+.gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after { content: ""; width: 4px; height: 4px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .7; transform: rotate(45deg); transition: transform .15s; }
+.gal-plus .gl-scenery-pick[aria-expanded="true"]::after, .gal-plus .gl-scenery-place[aria-expanded="true"]::after { margin-top: 2px; transform: rotate(-135deg); }
 .gal-plus .gl-scenery-menu { position: absolute; right: 0; bottom: calc(100% + 9px); z-index: 3; display: flex; flex-direction: column; gap: 2px; min-width: 128px; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--wb-card) 94%, transparent); box-shadow: var(--wb-shadow-hi); }
 [data-theme="light"] .gal-plus .gl-scenery-menu { background: color-mix(in srgb, var(--wb-card) 97%, transparent); }
 .gal-plus .gl-scenery-item { display: flex; align-items: center; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-fg); font: 500 12px/1 var(--wb-sans); text-align: left; white-space: nowrap; cursor: pointer; }
@@ -79,7 +85,7 @@
   .gal-plus .gl-scope-note { font-size: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar, .gal-plus .gl-scenery-pick::after { transition: none; }
+  .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar, .gal-plus .gl-scenery-city, .gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after { transition: none; }
 }
 
 /* Same-document glass above the frame; lifts to --z-popovers under data-fpopover when unyielded (disjoint iframe popovers), while overlapping popovers and modals hide the portal. */

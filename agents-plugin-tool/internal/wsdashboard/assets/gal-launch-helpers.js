@@ -429,11 +429,12 @@
     ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원"},
     en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture"}
   };
-  function sceneryText(doc, t, key) {
+  function sceneryText(doc, t, key, extra) {
     var v = t ? t(key) : "";
     if (v && v !== key) return v;
     var r = doc && doc.documentElement, lang = String((r && r.getAttribute && (r.getAttribute("data-lang") || r.getAttribute("lang"))) || "").toLowerCase().slice(0, 2);
-    return (SCENERY_TEXT[lang] || SCENERY_TEXT.en)[key] || key;
+    var dict = extra || SCENERY_TEXT;
+    return (dict[lang] || dict.en)[key] || key;
   }
   // Reads (value == null) or stores the chosen ground id; unknown ids read as the default.
   function groundPreference(value) {
@@ -445,16 +446,27 @@
     } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
   }
   // Button-only menu: the shell portal mirror forwards button clicks, never native selects.
-  function groundPicker(doc, t, idp, onPick) {
-    var C = "gl-scenery-", id = (idp || "gal") + "-scenery-menu", value = null, open = false;
-    var label = sceneryText(doc, t, "js.pins.launch.scenery.pick"), el = mk(doc, "div", C + "ground");
-    var trig = mkBtn(doc, C + "pill " + C + "pick", label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id});
-    var menu = mk(doc, "div", C + "menu", null, {id: id, role: "menu", "aria-label": label});
+  // The trigger carries data-scenery-menu=<menu>; each item carries data-menu=<section> and
+  // data-<section>=<id>. spec = {name, label, wrap, trig, menu, sections:[{name, title, ids, text}]};
+  // without spec this is the ground menu.
+  function groundPicker(doc, t, idp, onPick, spec) {
+    var C = "gl-scenery-";
+    spec = spec || {name: "ground", label: sceneryText(doc, t, "js.pins.launch.scenery.pick"), wrap: C + "ground", trig: C + "pick", menu: C + "menu", suffix: "menu",
+      sections: [{name: "ground", ids: SCENERY_GROUNDS, text: function (g) { return sceneryText(doc, t, "js.pins.launch.scenery.ground." + g); }}]};
+    var id = (idp || "gal") + "-scenery-" + (spec.suffix || spec.name + "-menu"), values = {}, open = false, items = [], first = spec.sections[0].name;
+    var el = mk(doc, "div", spec.wrap);
+    var trig = mkBtn(doc, C + "pill " + spec.trig, spec.label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id, "data-scenery-menu": spec.name});
+    var menu = mk(doc, "div", spec.menu, null, {id: id, role: "menu", "aria-label": spec.label});
     menu.hidden = true;
-    var items = SCENERY_GROUNDS.map(function (g) {
-      var b = mkBtn(doc, C + "item", sceneryText(doc, t, "js.pins.launch.scenery.ground." + g), {role: "menuitemradio", "data-ground": g, "aria-checked": "false"});
-      b.addEventListener("click", function () { onPick(g); });
-      menu.appendChild(b); return b;
+    spec.sections.forEach(function (s) {
+      var box = menu;
+      if (s.title) { box = mk(doc, "div", C + "group", null, {role: "group", "aria-label": s.title}); box.appendChild(mk(doc, "span", C + "head", s.title, {"aria-hidden": "true"})); menu.appendChild(box); }
+      s.ids.forEach(function (g) {
+        var attrs = {role: "menuitemradio", "data-menu": s.name, "aria-checked": "false"}; attrs["data-" + s.name] = g;
+        var b = mkBtn(doc, C + "item", s.text(g), attrs);
+        b.addEventListener("click", function () { onPick(g, s.name); });
+        box.appendChild(b); items.push(b);
+      });
     });
     el.appendChild(trig); el.appendChild(menu);
     function outside(e) { if (!el.contains(e.target)) setOpen(false); }
@@ -464,11 +476,15 @@
       doc[v ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true);
     }
     // Idempotent: attribute writes would wake the launcher's MutationObserver.
-    function setValue(g) {
-      if (g === value || SCENERY_GROUNDS.indexOf(g) < 0) return;
-      value = g;
-      items.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-ground") === g)); });
+    function setValue(g, section) {
+      section = section || first;
+      var mine = items.filter(function (b) { return b.getAttribute("data-menu") === section; });
+      if (g === values[section] || !mine.some(function (b) { return b.getAttribute("data-" + section) === g; })) return;
+      values[section] = g;
+      mine.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-" + section) === g)); });
     }
+    // A dynamic trigger shows the current choice; its accessible name keeps the menu purpose.
+    function setLabel(text) { if (trig.textContent !== text) { trig.textContent = text; trig.setAttribute("aria-label", spec.label + ": " + text); } }
     trig.addEventListener("click", function () {
       setOpen(!open);
       if (open) (items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0]).focus();
@@ -481,9 +497,9 @@
         e.preventDefault(); items[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n].focus();
       }
     });
-    setValue(SCENERY_GROUNDS[0]);
-    return {el: el, setOpen: setOpen, isOpen: function () { return open; }, setValue: setValue,
-      value: function () { return value; }, dispose: function () { setOpen(false); }};
+    spec.sections.forEach(function (s) { setValue(s.ids[0], s.name); });
+    return {el: el, setOpen: setOpen, isOpen: function () { return open; }, setValue: setValue, setLabel: setLabel,
+      value: function (section) { return values[section || first]; }, dispose: function () { setOpen(false); }};
   }
 
   var helpers = {

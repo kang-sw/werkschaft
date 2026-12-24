@@ -110,17 +110,22 @@ test('a ground change remounts once on a fresh canvas clone while the same groun
   f.manager.dispose();
 });
 
-test('portal forwards ground picker buttons and Escape as session actions',async()=>{
+test('portal forwards ground and city picker buttons and Escape as session actions',async()=>{
   const f=fixture(), actions=[];
   f.publish('board-gallery',{},{},{action:a=>actions.push(a)}); await f.manager.ensureMounted(); f.resolveReady();
-  const portal=f.portal(), btn=(cls,attrs={})=>{const el=new El('button'); el.className=cls; Object.assign(el.attrs,attrs); el.closest=sel=>sel==='button, a'?el:sel==='.gl-scenery-ground'?el:null; el.matches=()=>false; return el;};
+  const portal=f.portal(), btn=(cls,attrs={})=>{const el=new El('button'); el.className=cls; Object.assign(el.attrs,attrs); el.closest=sel=>sel==='button, a'?el:sel==='.gl-scenery-ground, .gl-scenery-city'?el:null; el.matches=()=>false; return el;};
   const fire=(name,target,e={})=>portal.listeners[name].forEach(fn=>fn({target,preventDefault(){},stopPropagation(){},...e}));
   portal.contains=()=>true;
-  fire('click',btn('gl-scenery-pill gl-scenery-pick'));
-  fire('click',btn('gl-scenery-item',{'data-ground':'pasture'}));
-  fire('keydown',btn('gl-scenery-item',{'data-ground':'meadow'}),{key:'Escape'});
-  assert.deepEqual(actions.map(({action,ground,open})=>({action,ground,open})),[
-    {action:'ground-menu',ground:undefined,open:undefined},{action:'ground',ground:'pasture',open:undefined},{action:'ground-menu',ground:undefined,open:false}]);
+  fire('click',btn('gl-scenery-pill gl-scenery-pick',{'data-scenery-menu':'ground'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'pasture'}));
+  fire('click',btn('gl-scenery-pill gl-scenery-place',{'data-scenery-menu':'city'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'city','data-city':'reykjavik'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'weather','data-weather':'snow'}));
+  fire('keydown',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'meadow'}),{key:'Escape'});
+  assert.deepEqual(actions.map(({action,menu,ground,open})=>({action,menu,ground,open})),[
+    {action:'ground-menu',menu:'ground',ground:undefined,open:undefined},{action:'ground',menu:'ground',ground:'pasture',open:undefined},
+    {action:'ground-menu',menu:'city',ground:undefined,open:undefined},{action:'ground',menu:'city',ground:'reykjavik',open:undefined},
+    {action:'ground',menu:'weather',ground:'snow',open:undefined},{action:'ground-menu',menu:undefined,ground:undefined,open:false}]);
   f.manager.dispose();
 });
 
@@ -316,7 +321,8 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
   assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'eval'}}),null);
   const act=payload=>message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload});
   assert.ok(act({action:'ground-menu'})); assert.ok(act({action:'ground-menu',open:false})); assert.ok(act({action:'ground',ground:'pasture'}));
-  for (const bad of [{action:'ground-menu',open:'false'},{action:'ground'},{action:'ground',ground:['pasture']},{action:'ground',ground:'../x'},{action:'ground',ground:'a'.repeat(33)}])
+  assert.ok(act({action:'ground-menu',menu:'city'})); assert.ok(act({action:'ground',menu:'city',ground:'los-angeles'})); assert.ok(act({action:'ground',menu:'weather',ground:'storm'}));
+  for (const bad of [{action:'ground-menu',open:'false'},{action:'ground'},{action:'ground-menu',menu:'tool'},{action:'ground',menu:['city'],ground:'seoul'},{action:'ground',ground:['pasture']},{action:'ground',ground:'../x'},{action:'ground',ground:'a'.repeat(33)}])
     assert.equal(act(bad),null,JSON.stringify(bad));
   const rect={left:0,top:0,width:10,height:10}, present=extra=>message({wsShell:'scenery',rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect,clip:rect,theme:'dark',
     dockHtml:'',barHtml:'',dropHtml:'',webValue:'',filesValue:'',dragging:false,dropOver:false,chipAbove:false,launch:false,activate:false,...extra}});

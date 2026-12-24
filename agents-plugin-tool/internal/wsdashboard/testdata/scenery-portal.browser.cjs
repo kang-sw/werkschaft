@@ -338,7 +338,7 @@ async function shellRun(browser, render) {
     await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
     await tab.waitForFunction(n => WsSceneryManager.getDiagnostics().mountCount === n+1, before.mountCount); await live(tab);
     assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryGround.v1')),'pasture');
-    assert.equal(await page.locator('#bgal .gl-scenery-item[aria-checked="true"]').getAttribute('data-ground'),'pasture');
+    assert.equal(await page.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'),'pasture');
     assert.equal(await portal.locator('.gl-scenery-menu').isHidden(),true,'choosing closes the mirrored menu');
     assert.equal(await portal.locator('canvas').evaluate((el,old) => el===old,oldCanvas),false,'a ground change remounts on a fresh canvas');
     const sc = await tab.evaluate(() => window.__sc);
@@ -349,6 +349,25 @@ async function shellRun(browser, render) {
     await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
     assert.equal((await diag(tab)).mountCount,before.mountCount+1,'re-choosing the mounted ground keeps the renderer');
     console.log('ok - portal ground picker persists pasture and remounts once ('+render+')');
+
+    // The city badge sits above the dock's left edge and round-trips the same way;
+    // the frame sends the localized gallery weather to the shell.
+    const badge = await portal.locator('.gl-scenery-city').boundingBox(), dockBox = await portal.locator('.gl-dock').boundingBox();
+    assert.ok(Math.abs(badge.x-dockBox.x) < 1 && badge.y+badge.height <= dockBox.y, 'badge above the dock left: '+JSON.stringify({badge,dockBox}));
+    await tab.evaluate(() => { window.__wx = []; addEventListener('message', e => { const d = e.data; if (d && d.wsShell === 'scenery' && d.op === 'weather') window.__wx.push(d.payload && d.payload.weather); }); });
+    await portal.locator('.gl-scenery-place').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-place').getAttribute('aria-expanded')==='true');
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-city="reykjavik"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='clear' && w.utcOffsetMin===0 && w.sunriseHour<w.sunsetHour));
+    await portal.locator('.gl-scenery-place').click();
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-weather="snow"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='snow' && w.utcOffsetMin===0));
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryCity.v1')),'reykjavik');
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryWeather.v1')),'snow');
+    assert.equal(await page.locator('#bgal [data-weather][aria-checked="true"]').getAttribute('data-weather'),'snow');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'a city or weather choice never remounts');
+    console.log('ok - portal city badge forwards city and weather and sends localized gallery weather ('+render+')');
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
 }
@@ -387,8 +406,11 @@ async function standaloneRun(browser, render) {
       const c=document.querySelector('#bgal .gal-plus canvas');
       return c && c!==old && (+c.__wsSceneryStats?.frames || 0) >= 3;
     }, localCanvas);
+    await local.locator('#bgal .gl-scenery-place').click(); await local.locator('#bgal [data-city="tokyo"]').click();
+    await local.locator('#bgal .gl-scenery-citymenu').waitFor({state:'hidden'});
     await local.reload(); await showLauncher(local);
-    assert.equal(await local.locator('#bgal .gl-scenery-item[aria-checked="true"]').getAttribute('data-ground'),'pasture','the choice survives a reload');
+    assert.equal(await local.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'),'pasture','the choice survives a reload');
+    assert.equal(await local.locator('#bgal [data-city][aria-checked="true"]').getAttribute('data-city'),'tokyo','the city survives a reload');
     await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
     console.log('ok - standalone ground picker: keyboard, outside close, remount and reload persistence ('+render+')');
     console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF ('+render+')');

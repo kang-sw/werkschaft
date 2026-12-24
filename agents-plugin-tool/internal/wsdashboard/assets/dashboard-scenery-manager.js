@@ -313,8 +313,8 @@
         if (el.classList.contains("gl-scenery-toggle")) action({action:"toggle"});
         else if (el.classList.contains("gl-scenery-reseed")) action({action:"reseed"});
         else if (el.classList.contains("gl-weather-hint")) action({action:"weather-hint"});
-        else if (el.classList.contains("gl-scenery-pick")) action({action:"ground-menu"});
-        else if (el.hasAttribute("data-ground")) action({action:"ground", ground:el.getAttribute("data-ground")});
+        else if (el.hasAttribute("data-scenery-menu")) action({action:"ground-menu", menu:el.getAttribute("data-scenery-menu")});
+        else if (el.hasAttribute("data-menu")) action({action:"ground", menu:el.getAttribute("data-menu"), ground:el.getAttribute("data-" + el.getAttribute("data-menu"))});
         else if (el.classList.contains("gl-target-btn")) action({action:"target", target:el.getAttribute("data-target")});
         else if (el.classList.contains("gl-go")) action({action:"form-submit", form:formOf(el)});
         else if (el.hasAttribute("data-tool")) action({action:"launch", tool:el.getAttribute("data-tool")});
@@ -329,7 +329,7 @@
           action({action:e.key === "Enter" ? "form-submit" : "form-cancel", form:formOf(e.target), value:e.target.value});
         } else if (e.target.matches(".gl-target-btn") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
           e.preventDefault(); action({action:"target", target:e.target.getAttribute("data-target") === "global" ? "session" : "global"});
-        } else if (e.key === "Escape" && e.target.closest(".gl-scenery-ground")) { e.preventDefault(); action({action:"ground-menu", open:false}); }
+        } else if (e.key === "Escape" && e.target.closest(".gl-scenery-ground, .gl-scenery-city")) { e.preventDefault(); action({action:"ground-menu", open:false}); }
       });
       portal.addEventListener("dragover", function () { if (selected) setDrag(true,selected.slotId,selected.rid); });
 
