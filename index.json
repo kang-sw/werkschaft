@@ -525,17 +525,7 @@
       "registered_at": "2026-12-24T02:20:02Z"
     },
     "261224-refactor-split-config-registry-wsconfig-ringstore-wave2": {
-      "registered_at": "2026-12-24T01:03:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T02:38:58Z",
-        "impl": {
-          "branch": "impl/develop/rival-tusk-ogle"
-        }
-      }
+      "registered_at": "2026-12-24T01:03:06Z"
     },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
       "registered_at": "2026-12-24T01:41:43Z",
