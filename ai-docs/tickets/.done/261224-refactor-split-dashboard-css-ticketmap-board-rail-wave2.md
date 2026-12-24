@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 43e34025181aa0b4
 sage-review-completeness-reviewed: 43e34025181aa0b4
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard CSS Group A (`dashboard-ticketmap.css`, `dashboard-board.css`, `dashboard-rail.css`)
@@ -122,6 +123,31 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
    - Migrate raw JS/Node readers to `readAssetSource('wsdashboard', ...)`: `frontend-idle.test.js:17`, `stage-fill.test.js:60,61`, `usage-render-perf.test.js:145,166`, `testdata/panelcard.test.cjs:17`, `testdata/loaf-hotfix.test.cjs:19` (rail 2-fragment concat, NOT full bundle), `testdata/rail-worktree-header.test.cjs:9`, `testdata/rail-worktree-toggle.test.cjs:11`.
    - Migrate raw browser/whiteboard fixtures to `readAssetSource('wsdashboard', ...)` (or ordered 2-fragment concat preserving overlays/replacements): `testdata/board-audit.browser.cjs:12`, `testdata/board-scroll-p1-fixes.browser.cjs:35`, `testdata/board-scroll-stability.browser.cjs:28`, `testdata/board-scroll-update-boundary-fixture.cjs:79` (preserve source-overlay), `testdata/board-snap-deck-0512.browser.cjs:156,158`, `testdata/board-viewport-live-blank.browser.cjs:53`, `testdata/indicator-compositing.browser.cjs:62-63` (add `dashboard-rail-tree.css` for `.hb.perm::after`), `testdata/note-typing.browser.cjs:24` (match/replace both rail fragments), `internal/wswhiteboard/testdata/dogfood-browser.test.cjs:28`, `internal/wswhiteboard/testdata/topic-header-hover.cjs:15`. (Skip static display string `testdata/dialog-layout.browser.cjs:71`.)
 
+### Result (f789f2ad81) - 2026-12-24
+
+- **What landed (T0 transparent, code commit `f789f2ad81242934aadbfe4c08d72ba9a8d651f7`, base `a6e2d2f2caa475e689e889266827879b7b0cf2fb`):**
+  - Verbatim LF-only split of all 3 stylesheets into 6 balanced fragments (`<= 30,720 B` each, `CR=0`, exact `cmp` + SHA-256 zero-separator parity):
+    - `dashboard-ticketmap.css` (`25,786 B`, `L1..264`) + `dashboard-ticketmap-focus.css` (`28,651 B`, `L265..560`) = `54,437 B` (`sha256: c3837735333f77b73ea83e83dce8f19df98221cca8011baf7d6e19171dcb8b65`)
+    - `dashboard-board.css` (`25,386 B`, `L1..258`) + `dashboard-board-controls.css` (`26,756 B`, `L259..484`) = `52,142 B` (`sha256: cfd67626212b58415883ef8eaa9df09b9507b351f6a62e94ab5508c4d7e0cbc6`)
+    - `dashboard-rail.css` (`28,498 B`, `L1..345`) + `dashboard-rail-tree.css` (`21,443 B`, `L346..616`) = `49,941 B` (`sha256: 22eb7717f2d150c233d1110bb0b66a41660de1701337d750cd3c9d967499f78e`)
+  - Updated `pages.go` (`dashboardStyleFiles`), `asset_source_test.go`, `css_animation_invariant_test.go:29` (`.rail .hb.perm::after` key -> `dashboard-rail-tree.css`), `ticketmap_assets_test.go`, `rail_kid_busy_test.go`, `orbit_css_test.go`, `rail_actions_browser_test.go`, `wswhiteboard/panel_header_rows_browser_test.go`, `testdata/asset-source.cjs:39`, `testdata/css-layers.test.cjs` and `testdata/rail-horizontal-scroll.test.cjs` per `(7071)`, and all listed JS/Node/browser/`wswhiteboard` direct readers (preserving isolated 2-fragment concat in `loaf-hotfix.test.cjs`, overlay-aware `DASHBOARD_BOARD_PARTS` in `board-scroll-update-boundary-fixture.cjs`, and baseline replace array in `note-typing.browser.cjs`).
+  - Guarded files untouched (`git diff --exit-code`): `.gitattributes`, `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv`, `agents-plugin-tool/internal/wsagent/harness_name_scan_test.go`, `agents-plugin-tool/internal/wsdashboard/pages_script_map.go`.
+- **Verification:**
+  - `cmp`, `shasum -a 256`, `wc -c <= 30720`, `CR=0`: pass for all 3 pairs / 6 files.
+  - `gofmt -l` (8 edited Go files): clean; `go vet ./internal/wsdashboard ./internal/wswhiteboard`: pass.
+  - Targeted Go tests (`TestDashboardAssetSourceAssembly|TestCSSInfiniteAnimationBudget|TestCSSInfiniteAnimationBudgetRejectsRegressions|TestTicketMap|TestRailKidBusy|TestRailMarkupKidBusy|TestRailSubagentIconCSSContract|TestOrbitCSS|TestRailHarnessIcon|TestRailUnreadAttentionCSS|TestRailSelectedNeonOutlineCSS|TestDevAssets|TestCSSClassesDoNotCollideAcrossModules|TestAuditCSSUsesAuPrefix`): `ok internal/wsdashboard 26.660s`.
+  - Full short Go suite (`go test -short -count=1 ./internal/wsdashboard` via `ws/exec.locked`): `ok internal/wsdashboard 230.207s`. (Earlier non-short `exec_clerical-marbling-corrode` timed out at `600s` exit `124` with no output.)
+  - `go test -count=1 ./internal/frontendcontract`: `ok 6.645s`; `TestCommonCodeHasNoHarnessNameBranch`: `ok 3.364s`; `TestTestwaitRatchet|TestWindowsTestStaticGuards`: `ok 4.943s`.
+  - `go test -tags browser -c -o /dev/null ./internal/wsdashboard && go test -tags browser -c -o /dev/null ./internal/wswhiteboard`: exit 0.
+  - Node tests: `testdata/board-anchor.test.cjs`, `testdata/html-preview-zoom.test.cjs`, `testdata/overview-preview-shape.test.cjs`, `testdata/loaf-hotfix.test.cjs` pass; CSS subtests in `stage-fill.test.js` and `testdata/panelcard.test.cjs` pass (`3/3`). Pre-existing unrelated failures verified unchanged on `a6e2d2f2ca`: `testdata/css-layers.test.cjs` (3/6 fail; `:has(` `114 > 58`), `testdata/rail-horizontal-scroll.test.cjs` (2/3 pass; per-file `< 40960 B` now passes, `:has(` `3 != 1`), `testdata/rail-worktree-header.test.cjs` (2/4 fail on `flex`), `testdata/rail-worktree-toggle.test.cjs` (pre-existing `margin-left: 0;` at `dashboard-rail.css:177`), `frontend-idle.test.js` (7/10 pass, 3 pre-existing), `usage-render-perf.test.js` (6/8 pass, 2 pre-existing), `stage-fill.test.js:100` (pre-existing missing `shCompanionEntrySend`), `testdata/panelcard.test.cjs` (9/12 fail on pre-existing missing `window.wsReadPhase`).
+  - Playwright browser tests omitted (not executed in this run; `//go:build browser` binaries compiled cleanly).
+- **Review (`full`, 4 independent `read-only` lenses clamped to `:medium` matching worker tier):**
+  - `correctness`: clean (`eeb30fdd-01-findings.md`, receipt recorded)
+  - `fit`: clean, 2 minor notes (`4d28318f-01-findings.md`, receipt recorded)
+  - `test`: clean (`4e772f70-01-findings.md`, receipt recorded)
+  - `performance`: clean (`d98dcbba-01-findings.md`, receipt recorded)
+  - Escalations: none.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, and verbatim `""`-concatenation parity** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -138,3 +164,8 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
    - Clean expected-pass suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test stage-fill.test.js testdata/panelcard.test.cjs testdata/board-anchor.test.cjs testdata/html-preview-zoom.test.cjs testdata/overview-preview-shape.test.cjs testdata/loaf-hotfix.test.cjs testdata/rail-worktree-toggle.test.cjs)`
    - Pre-existing unrelated HEAD-failing suites (run and confirm zero new failures vs pre-split `HEAD` — only the documented pre-existing drift on untouched files): `testdata/css-layers.test.cjs` (selector + `SMALL`/`BIG_MAX` subtests pass; `:has(` count unchanged at `113 > 58`), `testdata/rail-horizontal-scroll.test.cjs` (selector + per-file `< 40960` subtests pass; `:has(` count unchanged at `3 != 1`), `testdata/rail-worktree-header.test.cjs` (pre-existing `flex` drift at `L172,174`), `frontend-idle.test.js` (3 pre-existing failures on untouched CSS/voice files: `drop-shadow()`, stepped voice LED, `:has(` count, per Wave 1 `4811751c7d40`), `usage-render-perf.test.js` (2 pre-existing failures on untouched files: `backdrop-filter` in untouched CSS + `railVirtualRow` in untouched `dashboard-rail-popovers.js`, per Wave 1 `4811751c7d40`).
    - Opt-in Playwright browser tests (`indicator-compositing.browser.cjs`, `note-typing.browser.cjs`, `board-*.browser.cjs`, `wswhiteboard/testdata/dogfood-browser.test.cjs`, `wswhiteboard/testdata/topic-header-hover.cjs` via `TestPanelHeaderRowsBrowser`, `TestRailActionsBrowser`): run under `ws/exec.locked` with Playwright env if configured, or record explicit omission.
+
+
+## Resolution (2026-12-24)
+
+Split dashboard-ticketmap.css, dashboard-board.css, and dashboard-rail.css verbatim into 6 LF-only <= 30,720 B fragments with T0 byte parity, all loaders/readers migrated, 4-lens read-only review receipts clean on f789f2ad81242934aadbfe4c08d72ba9a8d651f7, and Go/Node verification passing (pre-existing drift documented).
