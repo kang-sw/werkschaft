@@ -568,14 +568,14 @@
     "261224-refactor-split-dashboard-mention-cardslead-iife-wave2": {
       "registered_at": "2026-12-24T01:45:13Z"
     },
-    "261224-refactor-split-dashboard-settings-tiers-and-css": {
-      "registered_at": "2026-12-24T01:02:52Z"
-    },
     "261224-refactor-split-dashboard-standalone-dualaxis-iife-wave2": {
       "registered_at": "2026-12-24T02:20:13Z"
     },
     "261224-refactor-split-dashboard-usage-bundle-wave2": {
       "registered_at": "2026-12-24T01:45:19Z"
+    },
+    "261224-refactor-split-dashboard-voice-onboarding-iife-wave2": {
+      "registered_at": "2026-12-24T02:54:19Z"
     },
     "261224-refactor-split-frontend-ts-wave2-batch3a": {
       "registered_at": "2026-12-24T01:33:59Z",
@@ -589,15 +589,6 @@
           "branch": "impl/develop/crux-polka-rinse"
         }
       }
-    },
-    "261224-refactor-split-wsagent-create-tools-startup-wave2": {
-      "registered_at": "2026-12-24T01:02:11Z"
-    },
-    "261224-refactor-split-wsagent-ops-ephemeral-record-wave2": {
-      "registered_at": "2026-12-24T01:02:58Z"
-    },
-    "261224-refactor-split-wswhiteboard-css-slot2": {
-      "registered_at": "2026-12-24T01:45:25Z"
     },
     "261224-refactor-split-wswhiteboard-pill-js-slot4": {
       "registered_at": "2026-12-24T01:45:44Z"
