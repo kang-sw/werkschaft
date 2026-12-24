@@ -480,17 +480,7 @@
       }
     },
     "261224-feat-desktop-v2-account-device-registration-and-addressbook": {
-      "registered_at": "2026-12-24T12:02:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T12:41:50Z",
-        "impl": {
-          "branch": "impl/develop/boil-aging-nappy"
-        }
-      }
+      "registered_at": "2026-12-24T12:02:59Z"
     },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
       "registered_at": "2026-12-24T11:49:52Z"
