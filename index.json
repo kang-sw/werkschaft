@@ -515,6 +515,9 @@
         }
       }
     },
+    "261224-feat-bundle-caller-and-lead-tier-routing": {
+      "registered_at": "2026-12-24T06:34:51Z"
+    },
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
       "registered_at": "2026-12-24T04:49:22Z",
       "lease": {
