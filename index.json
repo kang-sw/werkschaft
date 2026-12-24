@@ -491,19 +491,6 @@
     "261224-refactor-split-dashboard-settings-tiers-and-css": {
       "registered_at": "2026-12-24T01:02:52Z"
     },
-    "261224-refactor-split-frontend-ts-wave2-batch1": {
-      "registered_at": "2026-12-24T00:01:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T00:53:53Z",
-        "impl": {
-          "branch": "impl/develop/trout-those-drool"
-        }
-      }
-    },
     "261224-refactor-split-frontend-ts-wave2-batch2": {
       "registered_at": "2026-12-24T00:39:08Z",
       "lease": {
@@ -598,7 +585,14 @@
       }
     },
     "261224-refactor-split-wswhiteboard-assets-slot1": {
-      "registered_at": "2026-12-24T00:39:14Z"
+      "registered_at": "2026-12-24T00:39:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T01:21:27Z"
+      }
     },
     "261224-refactor-split-wswhiteboard-go-wave2": {
       "registered_at": "2026-12-24T01:02:05Z"
