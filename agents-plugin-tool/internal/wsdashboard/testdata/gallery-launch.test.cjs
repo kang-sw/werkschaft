@@ -850,6 +850,10 @@ test('framed ground picker follows shell actions, persists the choice and publis
   assert.equal(find('gl-scenery-menu').hidden,true,'choosing closes the menu');
   assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
   assert.equal(last().groundId,'pasture');
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['meadow','pasture','gyeonghoeru'],'menu order follows the registry ids');
+  action({action:'ground-menu'}); action({action:'ground',ground:'gyeonghoeru'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gyeonghoeru']); assert.equal(last().groundId,'gyeonghoeru');
+  assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'true'); assert.equal(item('pasture').getAttribute('aria-checked'),'false');
   find('gl-scenery-toggle').click(); assert.equal(find('gl-scenery-ground').hidden,true);
   ui.destroy(); delete global.localStorage;
 });
@@ -926,7 +930,9 @@ test('local ground picker reads the saved ground, opens by keyboard and remounts
   assert.equal(pick.getAttribute('aria-controls'), menu.getAttribute('id'));
   pick.fire('click'); assert.equal(menu.hidden, false); assert.equal(El.focused, item('pasture'), 'opening focuses the checked item');
   global.document.activeElement = El.focused;
-  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'));
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gyeonghoeru'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'), 'ArrowDown wraps past the last ground');
   delete global.document.activeElement;
   s.find('gl-scenery-ground').fire('keydown', {key:'Escape'}); assert.equal(menu.hidden, true); assert.equal(El.focused, pick);
   assert.equal(pick.getAttribute('aria-expanded'), 'false');
@@ -935,6 +941,15 @@ test('local ground picker reads the saved ground, opens by keyboard and remounts
   assert.equal(s.mounts.length, 2); assert.equal(s.mounts[1].groundId, 'meadow'); assert.equal(s.counts()[1], 1, 'the old renderer is disposed once');
   assert.equal(s.mounts[1].host, s.mounts[0].host, 'the remount reuses the background host');
   s.ui.destroy();
+});
+
+test('ground fallback labels cover every picker ground in ko and en', () => {
+  const H = require('../assets/gal-launch-helpers.js'), doc = lang => ({documentElement: {getAttribute: a => a === 'lang' ? lang : null}});
+  assert.deepEqual(H.SCENERY_GROUNDS, ['meadow', 'pasture', 'gyeonghoeru']);
+  const want = {ko: ['알프스 호수', '초원', '경회루'], en: ['Alpine lake', 'Pasture', 'Gyeonghoeru']};
+  for (const lang of ['ko', 'en'])
+    assert.deepEqual(H.SCENERY_GROUNDS.map(g => H.sceneryText(doc(lang), k => k, 'js.pins.launch.scenery.ground.' + g)), want[lang], lang);
+  assert.equal(H.sceneryText(doc('ko'), () => '경회루 (t)', 'js.pins.launch.scenery.ground.gyeonghoeru'), '경회루 (t)', 'a real translation wins');
 });
 
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {
