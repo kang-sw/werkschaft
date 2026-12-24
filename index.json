@@ -450,9 +450,6 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
-    "261224-bug-superseded-core-holder-tenant-drain-and-turn-recycle": {
-      "registered_at": "2026-12-24T12:46:17Z"
-    },
     "261224-feat-at-rest-secret-envelope-encryption": {
       "registered_at": "2026-12-24T13:33:38Z",
       "lease": {
@@ -511,7 +508,14 @@
       }
     },
     "261224-feat-whiteboard-executor-rich-visual-prompt-and-wsview-recipes": {
-      "registered_at": "2026-12-24T14:17:53Z"
+      "registered_at": "2026-12-24T14:17:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T14:46:08Z"
+      }
     },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
