@@ -35,7 +35,7 @@ test("guide assets load next to the daemon bridge in the shared bundle", () => {
 });
 
 test("guide modules stay within the 1,000-line budget", () => {
-  for (const [name, src] of [["dashboard-daemon-guide.js", guideJS], ["dashboard-daemon-guide.css", guideCSS], ["dashboard-daemon-bridge.js", read("dashboard-daemon-bridge.js")]]) {
+  for (const [name, src] of [["dashboard-daemon-guide.js", guideJS], ["dashboard-daemon-guide.css", guideCSS], ["dashboard-daemon-bridge-frame.js", read("dashboard-daemon-bridge-frame.js")], ["dashboard-daemon-bridge.js", read("dashboard-daemon-bridge.js")]]) {
     assert.ok(src.split("\n").length < 1000, name + " exceeds 1,000 lines");
   }
 });
@@ -118,7 +118,7 @@ test("the settings page exposes the same ref resolver", () => {
 });
 
 function bridgeHarness() {
-  const bridge = read("dashboard-daemon-bridge.js");
+  const bridge = readAssetSource("wsdashboard", "dashboard-daemon-bridge.js");
   const state = { cameraKey: false, cameraLayer: false };
   const calls = { settings: [], search: 0, rail: 0, open: [] };
   const replies = [];

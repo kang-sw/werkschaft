@@ -324,7 +324,7 @@ ai-docs/tickets/.dropped/
   agents, plugin packaging, helper commands, MCP tooling, and dev-environment
   templates. Tickets and manuals here describe the workflow system itself;
   downstream application material belongs in downstream projects. Sole distributed
-  package: `agents-plugin-wsflow/` (`wsflow@0.56.1`), with conservative defaults
+  package: `agents-plugin-wsflow/` (`wsflow@0.57.0`), with conservative defaults
   and an agentless standalone environment. Hosted Werkschaft explicitly enables
   agent and exec capabilities. Native
   MCP/tooling source: `agents-plugin-tool/`. Retired Claude source material:
@@ -386,4 +386,4 @@ ai-docs/tickets/.dropped/
      `## Project Orientation` section or the `repo` note layer; a procedure
      goes in `ai-docs/manuals/`; process goes in skills. -->
 
-<!-- Template Version: v0053 -->
+<!-- Template Version: v0054 -->

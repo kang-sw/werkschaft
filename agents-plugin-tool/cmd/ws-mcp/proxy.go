@@ -850,6 +850,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		opts.Live = d
 		opts.Companion = d
 		opts.DaemonControl = d
+		opts.CurlHost = d
 		opts.Conv = d
 		opts.ExtChat = d
 	}
@@ -891,6 +892,9 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved
 	opts.DashboardControlAccess = hello.DashboardControlAccess
 	opts.ComputerUseAccess = hello.ComputerUseAccess
+	if reader, ok := h.agents.(mcp.CurlAccessReader); ok {
+		opts.CurlAccessReader = reader
+	}
 	if host, ok := h.agents.(mcp.ComputerUseHost); ok {
 		opts.ComputerUse = host
 	}

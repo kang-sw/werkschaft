@@ -18,7 +18,7 @@ const CHOICES = {
   harnesses: [
     {
       harness: 'claude', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
       models: [{ id: 'claude-opus-4-7' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }],
       efforts: ['low', 'medium', 'high', 'max'],
       permission_modes: ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
@@ -26,7 +26,7 @@ const CHOICES = {
     },
     {
       harness: 'codex', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
       models: [{ id: 'gpt-5.4' }, { id: 'gpt-5.4-mini' }],
       efforts: ['low', 'medium', 'high', 'xhigh'],
       permission_modes: ['read-only', 'workspace-write', 'danger-full-access'],
@@ -34,7 +34,7 @@ const CHOICES = {
     },
     {
       harness: 'agy', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
       models: [{ id: 'gemini-3-pro' }],
       efforts: ['low', 'high'],
       permission_modes: ['auto'],
@@ -42,7 +42,7 @@ const CHOICES = {
     },
     {
       harness: 'werk', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
       model_providers: ['openrouter', 'openai'],
       models: [{ id: 'vendor/fast', provider: 'openrouter' }, { id: 'gpt-5.4', provider: 'openai', display_name: 'GPT-5.4' }],
       efforts: [],
@@ -124,6 +124,7 @@ async function runUnifiedControlsFlow(browser, base) {
     await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
     await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
     await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
+    await modal.locator('[data-surface="new"] [data-control="curlAccess"]:not([disabled])').click();
   }
 
   let modal = await openModal();
@@ -164,7 +165,8 @@ async function runUnifiedControlsFlow(browser, base) {
   await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
   await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
   await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '4 / 5');
+  await modal.locator('[data-surface="new"] [data-control="curlAccess"]:not([disabled])').click();
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
   assert.equal(posts.length, 0, 'draft edits never POST');
 
   // Capability loss during launch reports the change and sends no creation.
@@ -182,13 +184,13 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
   assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0, 'closing disposes draft controls');
   modal = await openModal();
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'userMessagePreRouter']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess', 'userMessagePreRouter']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets OFF on fresh draft');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 6');
   await selectGrants(modal);
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '4 / 5');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
   await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').click();
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('.pmseg [data-level="workdir-write"]').click();
@@ -205,6 +207,7 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(body.dashboard_control_access, true);
   assert.equal(body.conv_history_access, true);
   assert.equal(body.computer_use_access, true);
+  assert.equal(body.curl_access, true);
   assert.deepEqual(body.ext_chat_access, ['mock-chat']);
   assert.equal(body.permission_level, 'workdir-write');
   assert.equal(body.user_message_pre_router, true, 'pre-router selection sent on permission creation');
@@ -214,6 +217,7 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(stored.whiteboardSidecar, true);
   assert.equal(stored.userMessagePreRouter, true, 'pre-router remembered after successful 201');
   assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
+  assert.equal(JSON.stringify(stored).includes('curl'), false, 'curlAccess never persists');
 
   // Modes persist across reopen; high-impact permissions always reset OFF.
   await page.goto(base + '/');
@@ -223,11 +227,11 @@ async function runUnifiedControlsFlow(browser, base) {
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
   await waitChecked('whiteboardSidecar', true);
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets after creation');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 6');
   await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').click();
   assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false);
   assert.equal(await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').getAttribute('aria-checked'), 'true', 'restored pre-router stays ON with whiteboard-only OFF');
@@ -247,6 +251,7 @@ async function runUnifiedControlsFlow(browser, base) {
     h.whiteboard_sidecar = false;
     h.dashboard_control = false;
     h.computer_use_access = false;
+    h.curl_access = false;
     h.user_message_pre_router = false;
   }
   const posts2 = [];
@@ -278,7 +283,7 @@ async function runUnifiedControlsFlow(browser, base) {
   const modal2 = page2.locator('.rpop.ns-modal:not([hidden])');
   await modal2.waitFor();
   await modal2.locator('[data-harness="claude"]:not([disabled])').waitFor();
-  for (const key of ['dashboardControl', 'computerUse']) {
+  for (const key of ['dashboardControl', 'computerUse', 'curlAccess']) {
     await modal2.locator('[data-surface="new"] [data-control="' + key + '"]').waitFor({ state: 'visible' });
     await page2.waitForFunction(key => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]')?.disabled === true, key);
   }
@@ -294,7 +299,7 @@ async function runUnifiedControlsFlow(browser, base) {
   const plain = posts2[0].body;
   assert.equal(plain.whiteboard_first, true);
   assert.equal(plain.conv_history_access, true);
-  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring']) {
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring']) {
     assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
   }
   assert.deepEqual(errors2, [], 'unsupported flags page errors');

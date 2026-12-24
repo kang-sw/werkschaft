@@ -36,6 +36,9 @@ export interface BrokerOptions {
   newId?: () => string;
 }
 
+/** `keptLocal`: the pairing named the local daemon, so the local host row and adapter were kept. */
+export type RegisterPairedHostResult = { keptLocal: boolean };
+
 export interface ConversationView extends ConversationRecord {
   section: "active" | "archived_stopped";
   read_only: boolean;
@@ -244,12 +247,15 @@ export class RemoteChatBroker {
     if (convId) this.markConversationRead(convId);
   }
 
-  async registerPairedHost(host: HostRecord, adapter: HostAdapter): Promise<void> {
+  async registerPairedHost(host: HostRecord, adapter: HostAdapter): Promise<RegisterPairedHostResult> {
     if (host.host_id !== adapter.hostId || host.is_local || adapter.isLocal || host.status !== "paired") throw new Error("Invalid paired host");
-    await this.enqueue(async () => { await this.store.putHost(host); });
-    await this.addAdapter(adapter);
-    adapter.connect();
+    const keptLocal = await this.enqueue(async () => {
+      if ((await this.store.getHost(host.host_id))?.is_local) return true;
+      await this.store.putHost(host); return false;
+    });
+    if (!keptLocal) { await this.addAdapter(adapter); adapter.connect(); }
     if (host.account_id) void this.accounts.sync(host.account_id).catch(error => this.emit({ type: "error", error }));
+    return { keptLocal };
   }
 
   reloadFromStore(): Promise<void> {

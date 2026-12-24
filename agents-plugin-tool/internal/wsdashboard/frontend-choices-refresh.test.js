@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { createFakeDOM, readAsset, readLocale, tick } = require("./frontend-fake-dom.testutil.js");
 const { installModelPicker } = require("./testdata/model-picker-fixture.cjs");
 const { makeEnv } = require("./new-session-fixture.cjs");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and bundle modal subscribers", async () => {
   const { doc, FakeElement } = createFakeDOM();
@@ -491,7 +492,7 @@ test("New Session invalidates closed cache and live-reloads open modal on accoun
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lpCtx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lpCtx);
   assert.equal((docListeners["ws-account-changed"] || []).length, 1);
   for (const fn of docListeners["ws-account-changed"]) fn({});
   assert.equal(syncCalls, 1);
@@ -722,7 +723,7 @@ test("Tracker and lead choices discard reversed pre-account-change responses", (
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lead);
   lead.startReplacement = () => lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
   lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
   assert.equal(leadRequests.length, 1);
@@ -769,7 +770,7 @@ test("Lead manual reload discards a stale reply after a policy change without an
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lead);
   const request = lead.beginLeadChoices();
   lead.leadChoices((...args) => { doneCalls.push(args); }, null, () => true, null, request);
   assert.equal(requests.length, 1);

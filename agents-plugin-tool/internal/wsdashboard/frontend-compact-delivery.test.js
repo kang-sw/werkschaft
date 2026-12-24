@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 
 test("delivery rules stay compact, preset scoped, and use only inline masks", () => {
@@ -22,7 +23,7 @@ test("delivery rules stay compact, preset scoped, and use only inline masks", ()
 });
 
 test("compact boot escapes CSS strings and writes exactly two labels; other frames write none", () => {
-  const src = read("dashboard-shell-bridge.js");
+  const src = readAssetSource("wsdashboard", "dashboard-shell-bridge.js");
   const fragment = src.slice(src.indexOf("  // Locale changes reload"), src.indexOf("  // shFrameInit wires"));
   assert.ok(fragment.includes('wsT("js.cm.delivery.read")'));
   for (const compact of [true, false]) {

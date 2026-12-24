@@ -34,8 +34,14 @@ type dashboardTierView struct {
 	Bare []dashboardTierBare `json:"bare,omitempty"`
 	// Harness is the caller harness the traces resolve for: the slot a node
 	// with no pointer of its own falls through to.
-	LeadHarness       string   `json:"lead_harness"`
-	Harness           string   `json:"harness"`
+	LeadHarness string `json:"lead_harness"`
+	Harness     string `json:"harness"`
+	// CallerBundle and LeadBundle are the optional simulated launch bundles
+	// the traces' explicit @caller and @lead targets try first (bundle-first
+	// routing); blank means harness-only traces. A name no longer defined in
+	// the graph is kept here and its routes fall back to the harness.
+	CallerBundle      string   `json:"caller_bundle,omitempty"`
+	LeadBundle        string   `json:"lead_bundle,omitempty"`
 	Harnesses         []string `json:"harnesses"`
 	DisabledHarnesses []string `json:"disabled_harnesses"`
 	Sizes             []string `json:"sizes"`
@@ -132,6 +138,7 @@ type dashboardTierRoute struct {
 	Effort              string             `json:"effort,omitempty"`
 	CallerSink          bool               `json:"caller_sink,omitempty"`
 	CallerFallthrough   bool               `json:"caller_fallthrough,omitempty"`
+	BundleFallback      string             `json:"bundle_fallback,omitempty"`
 	BindingError        string             `json:"binding_error,omitempty"`
 	Unavailable         string             `json:"unavailable,omitempty"`
 	AvailabilityUnknown string             `json:"availability_unknown,omitempty"`
@@ -161,6 +168,22 @@ type dashboardTierBundle struct {
 	Routes              []dashboardTierRoute           `json:"routes"`
 	Inbound             []string                       `json:"inbound"`
 	Route               dashboardTierRoute             `json:"route"`
+	// Dynamic previews bundle-first routing for an agent launched from this
+	// bundle: per size, whether its explicit @caller/@lead targets stay on
+	// the bundle (a multi-slot bundle's defined slot, or a single-slot
+	// bundle at every size) or fall back to the harness. @lead resolves the
+	// same way for a root lead launched from the bundle.
+	Dynamic []dashboardTierDynamic `json:"dynamic,omitempty"`
+}
+
+// dashboardTierDynamic is one size of a bundle's bundle-first preview:
+// Route is @caller.<size> resolved with the bundle as the caller's launch
+// bundle, BundleHit whether it stayed on the bundle (else Route is the
+// harness fallback and carries BundleFallback).
+type dashboardTierDynamic struct {
+	Size      string             `json:"size"`
+	BundleHit bool               `json:"bundle_hit"`
+	Route     dashboardTierRoute `json:"route"`
 }
 
 // dashboardTierRoutingView builds the view for draft (nil: the stored value)
@@ -191,6 +214,18 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 
 // dashboardTierRoutingScopedViewForLead also simulates a distinct root harness.
 func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
+	return dashboardTierRoutingScopedViewIn(rsrc, opts, scope, draft, wsconfig.TierContext{CallerHarness: harness, LeadHarness: leadHarness}, available, registries...)
+}
+
+// dashboardTierRoutingScopedViewIn is the view whose traces resolve in sim:
+// its caller harness (normalized as above), an optional root harness, and
+// optional caller and lead launch bundles that explicit @caller/@lead
+// targets try first (wsconfig.TierGraph.ResolveIn). Blank bundles give the
+// harness-only traces. With neither a lead harness nor a lead bundle, the
+// lead side is the caller side, bundle included, as TierContext defines it.
+func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, sim wsconfig.TierContext, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
+	harness, leadHarness := sim.CallerHarness, sim.LeadHarness
+	callerBundle, leadBundle := wsconfig.TierBundleSlug(sim.CallerBundle), wsconfig.TierBundleSlug(sim.LeadBundle)
 	path, err := dashboardTierRoutingPath(opts, scope)
 	if err != nil {
 		return dashboardTierView{}, err
@@ -225,8 +260,12 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 	}
 	if leadHarness == "" {
 		leadHarness = harness
+		if leadBundle == "" {
+			leadBundle = callerBundle
+		}
 	}
-	view := dashboardTierView{LeadHarness: leadHarness, Scope: scope, Path: path, Harness: harness, Harnesses: shown, DisabledHarnesses: disabled, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	ctx := wsconfig.TierContext{CallerHarness: harness, LeadHarness: leadHarness, CallerBundle: callerBundle, LeadBundle: leadBundle}
+	view := dashboardTierView{CallerBundle: callerBundle, LeadBundle: leadBundle, LeadHarness: leadHarness, Scope: scope, Path: path, Harness: harness, Harnesses: shown, DisabledHarnesses: disabled, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
 	policy := wsconfig.LoadHarnessPolicy(opts)
 	type availability struct {
 		why   string
@@ -396,11 +435,20 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 			}
 			edge := dashboardTierEdge{Selector: selector, Target: target}
 			edge.Kind, edge.To, edge.Size = tierTargetShape(target)
+			// A dynamic edge names its side's harness, or the side's launch
+			// bundle when bundle-first routing keeps every size it carries
+			// on that bundle.
 			if edge.Kind == "@caller" {
 				edge.To = harness
+				if graph.ContextBundleKeeps(callerBundle, edge.Size) {
+					edge.To = callerBundle
+				}
 			}
 			if edge.Kind == "@lead" {
 				edge.To = leadHarness
+				if graph.ContextBundleKeeps(leadBundle, edge.Size) {
+					edge.To = leadBundle
+				}
 			}
 			// The graph's own target selection classifies the edge: a packaged
 			// parent edge stays on its group node even beside a same-named
@@ -443,9 +491,9 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 				var res wsconfig.TierResolution
 				var err error
 				if node.Name == wsconfig.DecisionTierRole {
-					res, err = graph.ResolveDecision(harness, leadHarness)
+					res, err = graph.ResolveDecisionIn(ctx)
 				} else {
-					res, err = graph.ResolveNode(node.Name, size, harness, leadHarness)
+					res, err = graph.ResolveNodeIn(node.Name, size, ctx)
 				}
 				route := dashboardTierRouteOf(res, err, resolver, node.Name+":"+size, size, check, unknown)
 				node.SingleRoute = &route
@@ -454,7 +502,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		for _, size := range wsconfig.TierSizes {
 			// A node card resolves the node itself: the token name:size would
 			// select a legacy bundle that shares a group's name.
-			res, err := graph.ResolveNode(view.Nodes[i].Name, size, harness, leadHarness)
+			res, err := graph.ResolveNodeIn(view.Nodes[i].Name, size, ctx)
 			view.Nodes[i].Routes = append(view.Nodes[i].Routes, dashboardTierRouteOf(res, err, resolver, view.Nodes[i].Name+":"+size, size, check, unknown))
 		}
 	}
@@ -464,10 +512,11 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		if bundle.Slots != nil {
 			b.Mode = "multi"
 		} else {
-			b.Route = dashboardTierResolve(g, resolver, name, "", harness, check, unknown, leadHarness)
+			b.Route = dashboardTierResolve(g, resolver, name, "", ctx, check, unknown)
 		}
 		for _, size := range wsconfig.TierSizes {
-			b.Routes = append(b.Routes, dashboardTierResolve(g, resolver, name+":"+size, size, harness, check, unknown, leadHarness))
+			b.Routes = append(b.Routes, dashboardTierResolve(g, resolver, name+":"+size, size, ctx, check, unknown))
+			b.Dynamic = append(b.Dynamic, dashboardTierDynamicOf(g, resolver, name, size, harness, check, unknown))
 		}
 		return b
 	}
@@ -524,7 +573,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 				_, bundle := bundles[name]
 				row.Dangling = (kind == "node" || kind == "bundle") && !bundle && (!knownNodes[name] || wsconfig.MissingGuardedTierTarget(name, routing))
 			}
-			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown, leadHarness)
+			row.Route = dashboardTierResolve(graph, resolver, size, size, ctx, check, unknown)
 			view.Bare = append(view.Bare, row)
 		}
 	}
@@ -582,14 +631,24 @@ func tierNodeDepth(nodes []dashboardTierNode, index map[string]int, i int, seen 
 	return depth
 }
 
-// dashboardTierResolve resolves token as agent.spawn does for a caller on
-// harness, with the binding it would launch: none when check reports that
+// dashboardTierResolve resolves token as agent.spawn does for a caller in
+// ctx, with the binding it would launch: none when check reports that
 // the terminal harness cannot launch now, which agent.spawn checks before
 // the harness's tier slot. A harness check cannot answer yet keeps its
 // binding and carries unknown's note.
-func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, token, size, harness string, check func(string) (string, bool), unknown func(string) string, leadHarnesses ...string) dashboardTierRoute {
-	res, err := graph.Resolve(token, harness, leadHarnesses...)
+func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, token, size string, ctx wsconfig.TierContext, check func(string) (string, bool), unknown func(string) string) dashboardTierRoute {
+	res, err := graph.ResolveIn(token, ctx)
 	return dashboardTierRouteOf(res, err, resolver, token, size, check, unknown)
+}
+
+// dashboardTierDynamicOf is bundle's bundle-first preview at size: the
+// explicit @caller.<size> terminal for a caller on harness launched from
+// bundle (wsconfig.TierGraph.ResolveDynamicIn); @lead with the bundle as the
+// root lead's launch bundle resolves identically.
+func dashboardTierDynamicOf(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, bundle, size, harness string, check func(string) (string, bool), unknown func(string) string) dashboardTierDynamic {
+	res, err := graph.ResolveDynamicIn("@caller", size, wsconfig.TierContext{CallerHarness: harness, CallerBundle: bundle})
+	route := dashboardTierRouteOf(res, err, resolver, "@caller."+size, size, check, unknown)
+	return dashboardTierDynamic{Size: size, BundleHit: err == nil && res.Bundle != "", Route: route}
 }
 
 // dashboardTierRouteOf is dashboardTierResolve's route for a resolution
@@ -601,7 +660,7 @@ func dashboardTierRouteOf(res wsconfig.TierResolution, err error, resolver *wsag
 		return route
 	}
 	route.Trace, route.Hops, route.Harness, route.Resolved, route.Bundle = res.Trace(), res.Hops, wsagent.TierRuntimeHarness(res.Harness), res.Size, res.Bundle
-	route.CallerFallthrough, route.CallerSink = res.CallerFallthrough, res.CallerSink
+	route.CallerFallthrough, route.CallerSink, route.BundleFallback = res.CallerFallthrough, res.CallerSink, res.BundleFallback
 	why, known := check(route.Harness)
 	if why != "" {
 		route.Unavailable, route.BindingError = why, why

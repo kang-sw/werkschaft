@@ -399,6 +399,51 @@
     return st.mode === "concrete" ? concreteRows(host, node, selector, st) : st.mode === "tier" ? tierRow(host, node, selector, st) : [];
   }
 
+  // An explicit @caller or @lead target resolves through the launching
+  // bundle first. The view's per-bundle preview (bundle.dynamic, resolved by
+  // the backend) says which sizes stay on each bundle and which fall back to
+  // the harness; the implicit caller sink stays harness-only and shows none.
+  function bundleFirst(host, node) {
+    const dynamic = (node.edges || []).some(function (e) { return e.kind === "@caller" || e.kind === "@lead"; });
+    if (!dynamic) return [];
+    const title = say("js.settings.tier_routing.dynamic.bundle_first.title", "Bundle first");
+    const sect = el("section", "tr-dyn-bundles");
+    sect.dataset.tierBundleFirst = "1";
+    sect.setAttribute("aria-label", title);
+    sect.append(el("div", "sect-lbl", title), el("p", "hint tr-dyn-hint", say("js.settings.tier_routing.dynamic.bundle_first.hint", "An agent launched from a bundle resolves @caller and @lead through that bundle first. A size without a slot falls back to the harness.")));
+    const stays = say("js.settings.tier_routing.dynamic.bundle_first.stays", "On bundle");
+    const fallback = say("js.settings.tier_routing.dynamic.bundle_first.fallback", "Harness fallback");
+    function group(kind, label, entries) {
+      const grp = el("span", "tr-dyn-grp " + (kind === "stays" ? "on" : "fall"));
+      grp.dataset.tierBundleFirst = kind;
+      grp.append(el("span", "tr-dyn-lbl", label));
+      entries.forEach(function (d) {
+        const hops = (d.route && d.route.hops) || [];
+        const to = hops.length ? hops[hops.length - 1].to : "";
+        const text = M.sh(d.size) + " → " + (d.bundle_hit ? [to, M.bindText(d.route)].filter(Boolean).join(" · ") : fallback);
+        const sz = el("span", "sz tier-sz");
+        sz.dataset.size = d.size;
+        const ico = G.tierIcon(d.size, "", text);
+        ico.setAttribute("role", "img");
+        sz.append(ico);
+        grp.append(sz);
+      });
+      return grp;
+    }
+    M.visibleBundles(host.S.view.bundles).forEach(function (b) {
+      const rows = b.dynamic || [];
+      if (!rows.length) return;
+      const row = el("div", "tr-dyn-row");
+      row.dataset.tierBundleFirstRow = b.name;
+      row.append(el("code", "tr-dyn-name", b.name));
+      const hit = rows.filter(function (d) { return d.bundle_hit; });
+      const miss = rows.filter(function (d) { return !d.bundle_hit; });
+      if (hit.length) row.append(group("stays", stays, hit));
+      if (miss.length) row.append(group("fallback", fallback, miss));
+      sect.append(row);
+    });
+    return [sect];
+  }
 
   window.WsTierInspectorHelpers = {
     SCOPE_HINT_ID,
@@ -406,6 +451,6 @@
     beginCollect: function () { const outer = collecting, owned = []; collecting = owned; return { outer: outer, owned: owned }; },
     endCollect: function (box, tok) { collecting = tok.outer; if (tok.owned.length) panelDisposers.set(box, tok.owned); },
     disposePanel,
-    ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows
+    ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows, bundleFirst
   };
 })();

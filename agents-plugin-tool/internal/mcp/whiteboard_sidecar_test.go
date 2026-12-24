@@ -92,6 +92,14 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference missing grammar")
 	}
+	recipes, err := wsdoc.ReadConvention("ws-view-recipes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewsAt, recipesAt := strings.Index(body, strings.TrimSpace(views)), strings.Index(body, strings.TrimSpace(recipes))
+	if recipesAt < 0 || recipesAt < viewsAt {
+		t.Fatalf("executor board reference lacks recipes after ws-view (view@%d recipes@%d)", viewsAt, recipesAt)
+	}
 	mcpResearchText(t, w.update("plan", executeCommands), false)
 	prompt := map[string]any{"session_key": w.key, "prompt": "Read the plan.", "format": "json"}
 	nested := startExecuteRPC(t, context.Background(), w.Server, whiteboardExploreTool, prompt)

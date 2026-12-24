@@ -72,8 +72,8 @@ func TestBootstrapTemplateDeclaresNoReviewPolicy(t *testing.T) {
 			t.Fatalf("%s: read template: %v", pkg, err)
 		}
 		source := string(raw)
-		if !strings.Contains(source, "<!-- Template Version: v0053 -->") {
-			t.Errorf("%s: template must carry v0053", pkg)
+		if !strings.Contains(source, "<!-- Template Version: v0054 -->") {
+			t.Errorf("%s: template must carry v0054", pkg)
 		}
 		for label, body := range map[string]string{
 			"as shipped":        source,

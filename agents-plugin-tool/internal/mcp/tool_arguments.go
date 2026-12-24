@@ -311,3 +311,70 @@ func toolArgumentSchema(name string, arguments map[string]any) (map[string]any, 
 	properties, _ := schema["properties"].(map[string]any)
 	return schema, properties
 }
+
+// curlSchemaValueError enforces the new HTTP tool's nested object contract.
+// Other tools retain their existing handler-guided validation behavior.
+func curlSchemaValueError(value any, schema map[string]any) string {
+	if len(schema) == 0 {
+		return ""
+	}
+	if alternatives, ok := schema["anyOf"].([]any); ok {
+		for _, candidate := range alternatives {
+			if curlSchemaValueError(value, catalogSchemaMap(candidate)) == "" {
+				return ""
+			}
+		}
+		return "value does not match schema alternatives"
+	}
+	if why := doSchemaValueError(value, schema); why != "" {
+		return why
+	}
+	if object, ok := value.(map[string]any); ok {
+		properties := catalogSchemaMap(schema["properties"])
+		for _, key := range schemaStringList(schema["required"]) {
+			if _, present := object[key]; !present {
+				return "missing required: " + key
+			}
+		}
+		for key, item := range object {
+			child, declared := properties[key]
+			if !declared {
+				if additional, typed := schema["additionalProperties"].(map[string]any); typed {
+					child = additional
+				} else if schemaClosed(schema) {
+					return "unknown property: " + key
+				} else {
+					continue
+				}
+			}
+			if why := curlSchemaValueError(item, catalogSchemaMap(child)); why != "" {
+				return key + ": " + why
+			}
+		}
+	}
+	if array, ok := value.([]any); ok {
+		if items := catalogSchemaMap(schema["items"]); items != nil {
+			for i, item := range array {
+				if why := curlSchemaValueError(item, items); why != "" {
+					return fmt.Sprintf("item %d: %s", i, why)
+				}
+			}
+		}
+	}
+	if n, ok := value.(float64); ok {
+		if min, present := schema["minimum"].(float64); present && n < min {
+			return fmt.Sprintf("must be at least %v", min)
+		}
+		if max, present := schema["maximum"].(float64); present && n > max {
+			return fmt.Sprintf("must be at most %v", max)
+		}
+		// Generated numeric bounds may retain integer types.
+		if min, present := schema["minimum"].(int); present && n < float64(min) {
+			return fmt.Sprintf("must be at least %v", min)
+		}
+		if max, present := schema["maximum"].(int); present && n > float64(max) {
+			return fmt.Sprintf("must be at most %v", max)
+		}
+	}
+	return ""
+}

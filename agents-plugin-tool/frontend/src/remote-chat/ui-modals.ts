@@ -54,6 +54,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     }
     return { card, signal: controller.signal, cleanups, run, action, error };
   }
+  /** A pairing link for this daemon itself keeps the local connection; say so instead of closing silently. */
+  function selfPaired(title: string) {
+    close(); result.notice(title, t("이 링크는 지금 사용 중인 이 PC 자신을 가리킵니다. 로컬 연결을 그대로 유지했습니다."));
+  }
   const result = {
     close,
     pair() {
@@ -81,7 +85,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const host = await redeemPairingURI(uri.value.trim(), { accountService: broker.accounts, deviceLabel: label.value.trim(), deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
         const adapter = new RemoteRelayHostAdapter(host, { persistHost: (record, expected, current) => broker.store.putHostProgress(record, expected, current) });
-        await broker.registerPairedHost(host, adapter);
+        if ((await broker.registerPairedHost(host, adapter)).keptLocal) { selfPaired(t("PC 추가")); return; }
         options.onPairSuccess?.(host); close();
       }, "rc-primary");
       view.card.append(el(doc, "p", "rc-modal-notice", t("Serve에서 발급한 HTTPS 페어링 링크 또는 ws-pair://v1 URI를 붙여넣으세요. 루프백 HTTP 링크도 지원합니다.")), uri, label, video, scan, file, connect);
@@ -108,7 +112,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         const record = await redeemPairingURI(payload, { accountService: broker.accounts, deviceLabel: "", deviceKind: options.capabilities?.deviceKind ?? (mode === "mobile" ? "pwa" : "desktop"), signal: view.signal });
         view.signal.throwIfAborted();
         const adapter = new RemoteRelayHostAdapter(record, { persistHost: (value, expected, current) => broker.store.putHostProgress(value, expected, current) });
-        await broker.registerPairedHost(record, adapter);
+        if ((await broker.registerPairedHost(record, adapter)).keptLocal) { selfPaired(t("PC 페어링 확인")); return; }
         options.onPairSuccess?.(record); close();
       }, "rc-primary"), button(doc, t("취소"), close));
       view.card.append(actions);

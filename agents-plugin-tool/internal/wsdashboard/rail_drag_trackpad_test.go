@@ -9,10 +9,15 @@ func TestRailDragTrackpadRelease(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := dashboardTestAsset("assets/dashboard-rail-interactions.js")
+	drag, err := dashboardTestAsset("assets/dashboard-rail-interactions-drag.js")
 	if err != nil {
 		t.Fatal(err)
 	}
+	inter, err := dashboardTestAsset("assets/dashboard-rail-interactions.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(append([]byte(nil), drag...), inter...)
 	js := whiteboardBridgeFunctions(t, string(data), "rdMove", "rdEnd")
 	runNode(t, "rail trackpad release", `
 var assert = require('assert'), timers = new Map(), next = 0, rdrag, drops = 0, releases = 0, overs = 0, rdragged = false, RD_SLOP = 5;

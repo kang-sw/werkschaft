@@ -16,7 +16,7 @@ const LEVELS = ['read-only', 'workdir-write', 'full'];
 const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true,
-    whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+    whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true,
     user_message_pre_router: true,
     models: [{ id: 'claude-opus-4-7' }], efforts: ['low', 'high'],
     permission_modes: ['auto', 'plan'], permission_levels: LEVELS
@@ -84,8 +84,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       if (p === '/agents/livesession/settings' && m === 'POST') {
         const body = req.postDataJSON();
         posts.push({ path: p, body });
-        for (const key of ['whiteboard_sidecar', 'conv_history_access', 'ext_chat_access', 'computer_use_access']) {
-          if (key in body) S.state[key] = body[key];
+        for (const key of ['whiteboard_sidecar', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_access']) {
+          if (key in body) {
+            if (key === 'curl_access' && !body[key]) delete S.state.curl_access;
+            else S.state[key] = body[key];
+          }
         }
         return route.fulfill({ json: S.state });
       }
@@ -338,7 +341,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await preCard.getAttribute('aria-checked'), 'false', 'pre-router starts OFF');
     assert.equal(await composer.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0,
       'legacy reserved slot stays unrendered');
-    assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 5$/);
+    assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 6$/);
     // Default all-off state: hidden hints/rows must not render, and the
     // desktop 600px panel and narrow collapsed panel are unobstructed.
     await assertHiddenHonored(composer, 'composer all-off desktop');
@@ -479,12 +482,20 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await waitChecked(frame, 'composer', 'computerUse', true);
     await waitChecked(page, 'rail', 'computerUse', true);
 
+    const curlResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
+    await rail.locator('[data-control="curlAccess"]').click();
+    assert.deepEqual((await curlResp).request().postDataJSON(), { curl_access: true });
+    await waitChecked(frame, 'composer', 'curlAccess', true);
+    await waitChecked(page, 'rail', 'curlAccess', true);
+    assert.equal(await composer.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
+    assert.equal(await rail.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
+
     const hireResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/hiring');
     await activate(hiring);
     assert.deepEqual((await hireResp).request().postDataJSON(), { enabled: true });
     await waitChecked(page, 'rail', 'hiring', true);
     await waitChecked(frame, 'composer', 'hiring', true);
-    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '5 / 5');
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 6');
 
     // All four restart-sensitive permissions show the uniform badge and Stop now.
     for (const surface of [composer, rail]) {
@@ -559,7 +570,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.deepEqual((await sidecarResp).request().postDataJSON(), { whiteboard_sidecar: true });
     await waitChecked(frame, 'composer', 'whiteboardSidecar', true);
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
-    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '5 / 5');
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 6');
     await closeRail(railPop);
 
     // Capture Korean dark desktop composer popover + trigger with dot and count.
@@ -571,7 +582,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.ok(enabledTrigger.dotWidth > 0 && enabledTrigger.dotHeight > 0, 'trigger dot is visible while whiteboard-only is ON');
     assert.equal(enabledTrigger.countHidden, false);
     assert.notEqual(enabledTrigger.countDisplay, 'none');
-    assert.equal(enabledTrigger.countText, '권한 5');
+    assert.equal(enabledTrigger.countText, '권한 6');
     assert.ok(enabledTrigger.countWidth > 0 && enabledTrigger.countHeight > 0, 'trigger permission count is visible');
     if (shots) {
       await page.screenshot({ path: out('composer-desktop-ko-dark.png') });
@@ -653,22 +664,70 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await frame.waitForFunction(() => {
       const panel = document.querySelector('#session-controls-popover');
       const r = panel && panel.getBoundingClientRect();
-      return !!r && r.left >= 0 && r.right <= innerWidth + 1;
+      return !!r && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 36;
     });
     await waitFrames(frame, 2);
     await assertHiddenHonored(composer, 'composer narrow');
     await assertPanelUnobstructed(composer, 'composer narrow');
+    const narrowFit = await composer.evaluate(el => {
+      const pop = el.parentElement;
+      const pr = pop.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const gridTop = document.getElementById('grid')?.getBoundingClientRect().top ?? 0;
+      return {
+        top: r.top, bottom: r.bottom, height: r.height,
+        popTop: pr.top, popBottom: pr.bottom, gridTop,
+        scrollHeight: el.scrollHeight, clientHeight: el.clientHeight
+      };
+    });
+    assert.ok(narrowFit.top >= narrowFit.gridTop - 1, `composer narrow top ${narrowFit.top} must clear #grid top ${narrowFit.gridTop}`);
+    assert.ok(narrowFit.bottom <= narrowFit.popBottom + 1, `composer narrow panel bottom ${narrowFit.bottom} must fit inside popover ${narrowFit.popBottom}`);
     const narrowTrigger = await triggerState(trigger);
     assert.equal(narrowTrigger.wbonly, '0');
     assert.equal(narrowTrigger.dotDisplay, 'none');
     assert.equal(narrowTrigger.countHidden, false);
-    assert.equal(narrowTrigger.countText, '권한 5');
+    assert.equal(narrowTrigger.countText, '권한 6');
     assert.ok(narrowTrigger.footerWidth <= 360, `narrow footer width ${narrowTrigger.footerWidth} should be <= 360`);
     assert.equal(narrowTrigger.countDisplay, 'none', 'trigger count hides at <=360 footer width');
     if (shots) {
       await page.screenshot({ path: out('composer-narrow-ko-dark.png') });
       await frame.locator('#session-controls-popover').screenshot({ path: out('composer-narrow-panel-ko-dark.png') });
     }
+    // Short narrow viewport forces internal scrolling while preserving top chrome clearance and reachable bottom controls.
+    await page.setViewportSize({ width: 390, height: 480 });
+    await frame.waitForFunction(() => {
+      const panel = document.querySelector('#session-controls-popover [data-surface="composer"]');
+      const r = panel && panel.getBoundingClientRect();
+      return innerHeight < 480 && !!r && r.top >= 36 && r.bottom <= innerHeight + 1;
+    });
+    await waitFrames(frame, 2);
+    await assertHiddenHonored(composer, 'composer short narrow');
+    await assertPanelUnobstructed(composer, 'composer short narrow');
+    const shortScroll = await composer.evaluate(el => {
+      const curlRow = el.querySelector('[data-control="curlAccess"]');
+      const hireRow = el.querySelector('[data-control="hiring"]');
+      el.scrollTop = el.scrollHeight;
+      const afterScrollTop = el.scrollTop;
+      const box = el.getBoundingClientRect();
+      const hireRect = hireRow.getBoundingClientRect();
+      const curlRect = curlRow.getBoundingClientRect();
+      el.scrollTop = 0;
+      return {
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        afterScrollTop,
+        boxTop: box.top,
+        boxBottom: box.bottom,
+        hireBottom: hireRect.bottom,
+        hireTop: hireRect.top,
+        curlHeight: curlRect.height
+      };
+    });
+    assert.ok(shortScroll.scrollHeight > shortScroll.clientHeight, `composer short narrow must scroll (${shortScroll.scrollHeight} <= ${shortScroll.clientHeight})`);
+    assert.ok(shortScroll.afterScrollTop > 0, 'composer short narrow must scroll vertically');
+    assert.ok(shortScroll.curlHeight > 0, 'curlAccess stays rendered inside scrollable panel');
+    assert.ok(shortScroll.hireTop >= shortScroll.boxTop - 1 && shortScroll.hireBottom <= shortScroll.boxBottom + 1,
+      `scrolling composer short narrow must bring hiring into view ${JSON.stringify(shortScroll)}`);
     // A wider narrow viewport puts the real footer above 360px; the count returns with positive geometry.
     await page.setViewportSize({ width: 480, height: 844 });
     await frame.waitForFunction(() => {

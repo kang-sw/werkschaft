@@ -48,9 +48,12 @@
       return false;
     }
     if (inlineEditor()) {
-      chipOrder.forEach(function (id) { if (!inlineRows("answer").some(function (r) { return r.key === id; })) putChip(chips[id]); });
+      // Held returns rehydrate as a block: blurred answers and every bundle append
+      // at the end, unlike live board clicks that follow the saved caret.
+      var restoreFocused = doc.activeElement === ctext || doc.activeElement === inlineEditor().editor;
+      chipOrder.forEach(function (id) { if (!inlineRows("answer").some(function (r) { return r.key === id; })) putChip(chips[id], undefined, restoreFocused ? undefined : ctext.value.length); });
       syncInlineTopics();
-      bselections.forEach(function (s) { if (!inlineRows("mention").some(function (r) { return r.key === s.key; })) putSelectionCapsule(s, false); });
+      bselections.forEach(function (s) { if (!inlineRows("mention").some(function (r) { return r.key === s.key; })) putSelectionCapsule(s, false, false, ctext.value.length); });
       bmentions.forEach(function (m) { inlineEditor().insertCapsule("mention", { label: "[" + m.topic + "] " + m.text.replace(/\s+/g, " ").slice(0, 38), anchor: "[mention:" + m.topic + "]", plain: "[" + m.topic + "] " + m.text, mention: m }); });
       bmentions = [];
       wpicks.forEach(function (p) { inlineEditor().insertCapsule("pick", { label: p.selector, anchor: "[pick:" + p.selector + "]", plain: p.selector + " " + (p.text || ""), pick: p }); });

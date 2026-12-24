@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const read = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
-const bridge = read('dashboard-shell-bridge.js');
+const bridge = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
 function block(src, start, end) { return src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start))); }
 function event(extra = {}) {
   return { code: 'Space', key: ' ', shiftKey: true, target: { closest: () => null },
@@ -75,7 +76,7 @@ test('doc relay admits visible current frames and rejects hidden/pending frames'
   const f = {getAttribute:()=> 'key', getClientRects:()=>[{}]};
   const ctx = vm.createContext({ window:{addEventListener:(_,fn)=>listener=fn},
     convoFrame:()=>false, docFrame:()=>f, shHidden:false, companionShortcut:()=>calls++ });
-  const src = read('dashboard-frames.js');
+  const src = readAssetSource('wsdashboard', 'dashboard-frames.js');
   vm.runInContext(block(src, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
   const msg = {data:{docKey:'key', wbDoc:'companion'}};
   listener(msg); assert.equal(calls, 1);
@@ -189,7 +190,7 @@ test('nested mini Escape transport requires current visible frame identity and u
   });
   const convo = read('dashboard-conversation-frames.js');
   vm.runInContext(block(convo, '  function convoFrameAllowed(m)', '  function convoBandDrop'), ctx);
-  const receiver = read('dashboard-frames.js');
+  const receiver = readAssetSource('wsdashboard', 'dashboard-frames.js');
   vm.runInContext(block(receiver, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
   const msg = {source:child, data:{docKey:'key', wbDoc:'escape'}};
   assert.equal(ctx.convoFrameAllowed(msg.data), true);

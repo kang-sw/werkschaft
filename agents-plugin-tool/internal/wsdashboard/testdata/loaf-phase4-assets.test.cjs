@@ -2,12 +2,12 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {readAssetSource}=require('./asset-source.cjs');
 test('phase4 classic assets keep valid syntax, LF bytes and ticket size budgets',()=>{
   const assets={
-    wsdashboard:['dashboard-conv-navigation.js','dashboard-conv-rich-render.js','dashboard-conv-closed.js','dashboard-board.js','dashboard-session-reset.js',
+    wsdashboard:['dashboard-conv-navigation-history.js','dashboard-conv-navigation.js','dashboard-conv-rich-render.js','dashboard-conv-closed.js','dashboard-board-swap.js','dashboard-board.js','dashboard-session-reset.js',
       'dashboard-lifecycle.js','cards-mount.js','md-editor.js','ws-input-helpers.js','ws-input.js','dashboard-composer-keyboard.js',
-      'dashboard-jank-core.js','dashboard-jank-ingest.js','dashboard-jank.js','capsules-helpers.js','capsules-render.js','capsules.js','dashboard-composer-exec.js'],
+      'dashboard-jank-core.js','dashboard-jank-ingest.js','dashboard-jank.js','capsules-helpers.js','capsules-render.js','capsules.js','dashboard-composer-exec.js','dashboard-composer-exec-model.js'],
     wswhiteboard:['stream.js','stream-payload.js','stream-lazy.js','stream-hydrate.js','stream-navigation.js','stream-navigation-init.js','board-popup-composer.js','board-popup-composer-ui.js','board-popup-composer-lifecycle.js','board-popup-composer-position.js']
   };
-  const grandfathered=new Set(['dashboard-composer-exec.js']);
+  const grandfathered=new Set([]);
   for(const [pkg,files]of Object.entries(assets))for(const file of files){
     const bytes=fs.readFileSync(path.join(__dirname,'../..',pkg,'assets',file));
     assert.ok(!bytes.includes(13),file+' has CR bytes');

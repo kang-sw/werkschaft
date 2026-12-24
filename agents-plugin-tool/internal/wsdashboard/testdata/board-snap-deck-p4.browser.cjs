@@ -240,7 +240,7 @@ function buildBootstrapScript(opts = {}) {
   const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
-  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',
@@ -248,9 +248,9 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
     'dashboard-stream-input.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
 
-  const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
+  const answerFns = (readAsset(WSD, 'dashboard.js') + readAsset(WSD, 'dashboard-layout-answers.js')).match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 
   return [

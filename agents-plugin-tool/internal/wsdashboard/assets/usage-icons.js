@@ -11,6 +11,7 @@
       unknownReset: "js.usage.unknownreset", noRecent5h: "js.usage.norecent5h", noRecentWeekly: "js.usage.norecentweekly",
       lastReading: "js.usage.lastreading", idealTitle: "js.usage.idealtitle",
       nowTitle: "js.usage.nowtitle", now: "js.usage.now", estimatedTitle: "js.usage.estimatedtitle",
+      burnRate: "js.usage.burn_rate", burnBudget: "js.usage.burn_budget",
       interval: "js.usage.interval", stale: "js.usage.stale",
       resets: "js.usage.resets", unknown: "js.usage.unknown", notLoggedIn: "js.usage.notloggedin",
       ideal: "js.usage.ideal", estimated: "js.usage.estimated",
@@ -94,6 +95,15 @@
     };
     function t(key) { return window.wsT.apply(null, [keys[key]].concat(Array.prototype.slice.call(arguments, 1))); }
     function locale() { return (window.wsI18n && window.wsI18n.lang) || "en"; }
+    // Shared by the footer column tooltip and the popover 7D number cell: rate over window, plus budget when the reset is ahead.
+    function burnTitle(w, at) {
+      var v = burnValue(w);
+      if (v === null) return "";
+      var parts = [t("burnRate", burnText(v), burnWindowText(w.dailyBurnWindowMs))];
+      var restDays = burnRestDays(w, at);
+      if (restDays > 0) parts.push(t("burnBudget", (Math.max(0, 100 - w.percent) / restDays).toFixed(1) + "%/d"));
+      return parts.join("; ");
+    }
     function windowLabel(kind) { return t(kind === "five_hour" ? "fiveHour" : "weekly"); }
     function noRecentLabel(kind) { return t(kind === "five_hour" ? "noRecent5h" : "noRecentWeekly"); }
     function observedAge(at, now) { return at ? t("age", Math.max(0, Math.floor((now - at) / 60000))) : t("unavailable"); }
@@ -195,6 +205,7 @@
               at,
               w.resetsAt || 0
             );
+            if (kind === "seven_day") parts.push(noRecent ? "" : burnText(burnValue(w)), noRecent ? "" : burnState(w, at), noRecent ? "" : w.dailyBurnWindowMs);
           });
           if (entry.harness === "werk_openai" && entry.werk) parts.push("wkl");
         }
@@ -298,6 +309,13 @@
               var comparison = delta === null ? "—" : signedDelta(delta);
               column.appendChild(el("span", "usage-pace" + (delta > 0 ? " over" : delta < 0 ? " under" : ""), comparison));
               column.title = name + " " + label(kind) + ": " + Math.round(w.percent) + "%; " + (delta === null ? "pace unavailable" : "pace " + comparison + " (percentage points)") + "; " + age(at, now);
+              var burn = kind === "seven_day" ? burnValue(w) : null;
+              if (burn !== null) {
+                var bState = burnState(w, at), bv = el("span", "usage-burn-v", burnText(burn));
+                var bEl = el("span", "usage-burn" + (bState ? " " + bState : ""));
+                bEl.appendChild(bv); column.appendChild(bEl);
+                column.title += "; " + burnTitle(w, at);
+              }
             }
             column.setAttribute("aria-label", column.title);
             columns.appendChild(column); hasStale = hasStale || old;

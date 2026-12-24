@@ -29,18 +29,20 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	type call struct {
-		draft   string
-		harness string
-		lead    string
+		draft        string
+		harness      string
+		lead         string
+		callerBundle string
+		leadBundle   string
 	}
 	var calls []call
 	var scopes []wsconfig.Scope
 	backend := &ConfigBackend{Catalog: catalog, Options: wsconfig.Options{
 		CacheHome: filepath.Join(t.TempDir(), "cache"), ConfigHome: filepath.Join(t.TempDir(), "global"),
-	}, TierRouting: func(_ wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error) {
-		calls = append(calls, call{string(draft), harness, leadHarness})
+	}, TierRouting: func(_ wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, sim wsconfig.TierContext) (any, error) {
+		calls = append(calls, call{string(draft), sim.CallerHarness, sim.LeadHarness, sim.CallerBundle, sim.LeadBundle})
 		scopes = append(scopes, scope)
-		return map[string]any{"harness": harness, "draft": draft != nil}, nil
+		return map[string]any{"harness": sim.CallerHarness, "draft": draft != nil}, nil
 	}}
 	d := authFixture(t)
 	d.config = backend
@@ -49,7 +51,7 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	own := "http://127.0.0.1:43210"
 
 	got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?harness=codex&lead_harness=claude", "", "")
-	if got.Code != 200 || !strings.Contains(got.Body.String(), `"harness":"codex"`) || len(calls) != 1 || calls[0] != (call{"", "codex", "claude"}) {
+	if got.Code != 200 || !strings.Contains(got.Body.String(), `"harness":"codex"`) || len(calls) != 1 || calls[0] != (call{"", "codex", "claude", "", ""}) {
 		t.Fatalf("GET = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
 	preview := `{"harness":"pi","lead_harness":"codex","value":{"nodes":{"mine":{}}}}`
@@ -59,7 +61,7 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 		}
 	}
 	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", preview, own)
-	if got.Code != 200 || len(calls) != 2 || calls[1] != (call{`{"nodes":{"mine":{}}}`, "pi", "codex"}) {
+	if got.Code != 200 || len(calls) != 2 || calls[1] != (call{`{"nodes":{"mine":{}}}`, "pi", "codex", "", ""}) {
 		t.Fatalf("preview = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
 	for _, body := range []string{`{"harness":"pi"}`, `{"value":{},"extra":1}`} {
@@ -84,6 +86,16 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 		if got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?scope="+scope, "", ""); got.Code == 200 {
 			t.Errorf("scope %s GET = %d %s", scope, got.Code, got.Body)
 		}
+	}
+	// Optional simulated launch bundles reach the hook from the query and
+	// the preview body alike; the UI sends neither.
+	got = settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?harness=codex&caller_bundle=mix&lead_bundle=solo", "", "")
+	if got.Code != 200 || calls[len(calls)-1] != (call{"", "codex", "", "mix", "solo"}) {
+		t.Fatalf("bundle GET = %d %s, calls %+v", got.Code, got.Body, calls)
+	}
+	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", `{"harness":"pi","caller_bundle":"mix","lead_bundle":"solo","value":{}}`, own)
+	if got.Code != 200 || calls[len(calls)-1] != (call{`{}`, "pi", "", "mix", "solo"}) {
+		t.Fatalf("bundle preview = %d %s, calls %+v", got.Code, got.Body, calls)
 	}
 	calls, scopes = calls[:2], scopes[:2]
 	if got := settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing", preview, own); got.Code != 405 {

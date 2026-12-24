@@ -4,9 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createHarness } = require('./convo-scroll-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 const source = file => fs.readFileSync(path.join(__dirname, '../assets', file), 'utf8');
 function fn(file, name) {
-  const match = source(file).match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+  const src = file === 'dashboard-conv-navigation.js' ? readAssetSource('wsdashboard', file) : source(file);
+  const match = src.match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
   assert.ok(match, name);
   return match[0];
 }

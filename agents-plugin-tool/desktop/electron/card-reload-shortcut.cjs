@@ -11,13 +11,21 @@ const DASHBOARD_CHILD_PATH = /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/se
 const attachedNative = new WeakSet();
 const attachedDashboard = new WeakSet();
 
+// Plain CmdOrCtrl+R only.
 function isCardReloadShortcut(input, platform = process.platform) {
-  if (!input || input.type !== 'keyDown' || input.isAutoRepeat) return false;
-  if (String(input.key || '').toLowerCase() !== 'r') return false;
-  if (platform === 'darwin') {
-    return input.meta === true && !input.control && !input.shift && !input.alt;
-  }
-  return input.control === true && !input.meta && !input.shift && !input.alt;
+  return isReloadShortcut(input, platform) === 'reload';
+}
+
+// CmdOrCtrl+R ('reload') or CmdOrCtrl+Shift+R ('force-reload'), else null.
+function isReloadShortcut(input, platform = process.platform) {
+  if (!input || input.type !== 'keyDown' || input.isAutoRepeat) return null;
+  if (String(input.key || '').toLowerCase() !== 'r') return null;
+  if (input.alt) return null;
+  const mod = platform === 'darwin'
+    ? input.meta === true && !input.control
+    : input.control === true && !input.meta;
+  if (!mod) return null;
+  return input.shift ? 'force-reload' : 'reload';
 }
 
 function isDestroyed(thing) {
@@ -122,9 +130,20 @@ function attachNativeCardReload(contents, { platform = process.platform, allowed
   return true;
 }
 
-function attachDashboardCardReload(contents, { platform = process.platform, getPin = () => null } = {}) {
+// While the dashboard is unhealthy (unresponsive, crashed, failed, or off the
+// Dashboard destination), CmdOrCtrl+R / CmdOrCtrl+Shift+R go to the main-process
+// recovery path instead; preventDefault also suppresses the native
+// CmdOrCtrl+Shift+R menu accelerator so the reload is delivered once.
+function attachDashboardCardReload(contents, { platform = process.platform, getPin = () => null,
+  isUnhealthy = () => false, onUnhealthyReload } = {}) {
   if (!contents || typeof contents.on !== 'function' || attachedDashboard.has(contents)) return false;
   contents.on('before-input-event', (event, input) => {
+    const kind = isReloadShortcut(input, platform);
+    if (kind && typeof onUnhealthyReload === 'function' && unhealthy(isUnhealthy)) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      try { onUnhealthyReload(kind); } catch {}
+      return;
+    }
     if (!isCardReloadShortcut(input, platform)) return;
     const pin = typeof getPin === 'function' ? getPin() : getPin;
     if (!shouldInterceptSubframeReload(contents, pin)) return;
@@ -136,8 +155,13 @@ function attachDashboardCardReload(contents, { platform = process.platform, getP
   return true;
 }
 
+function unhealthy(isUnhealthy) {
+  try { return typeof isUnhealthy === 'function' && !!isUnhealthy(); } catch { return false; }
+}
+
 module.exports = {
   isCardReloadShortcut,
+  isReloadShortcut,
   isDashboardFrameChild,
   shouldInterceptSubframeReload,
   attachNativeCardReload,

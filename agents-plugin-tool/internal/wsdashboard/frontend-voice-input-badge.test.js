@@ -11,8 +11,8 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const assetsDir = path.join(__dirname, 'assets');
 const read = name => fs.readFileSync(path.join(assetsDir, name), 'utf8');
-const voicePttJS = read('dashboard-voice-ptt.js');
-const voiceJS = read('dashboard-voice.js');
+const voicePttJS = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
+const voiceJS = readAssetSource('wsdashboard', 'dashboard-voice.js');
 const composerJS = read('dashboard-composer.js');
 
 // extract returns one two-space-indented top-level function of a fragment.
@@ -235,7 +235,7 @@ test('non-composer voice fields commit through the span controller and never mar
   assert.equal(env.ctext.value, 'field text');
   assert.deepEqual(env.marks, []);
   for (const name of ['dashboard-voice-field.js', 'dashboard-voice-ptt.js']) {
-    assert.doesNotMatch(read(name), /WsComposer|setVoiceInput/, name + ' stays composer-agnostic');
+    assert.doesNotMatch(readAssetSource('wsdashboard', name), /WsComposer|setVoiceInput/, name + ' stays composer-agnostic');
   }
 });
 
@@ -696,7 +696,7 @@ test('CSS, i18n, and size invariants', () => {
     'dashboard-drafts-recovery.js',
   ];
   let draftBytes = 0;
-  for (const name of draftFragments.concat('dashboard-voice.js')) {
+  for (const name of draftFragments.concat('dashboard-voice.js', 'dashboard-voice-controller.js')) {
     const bytes = fs.statSync(path.join(assetsDir, name)).size;
     if (draftFragments.includes(name)) draftBytes += bytes;
     assert.ok(bytes < 40960, name + ' ' + bytes + ' bytes stays under 40 KiB');
@@ -704,7 +704,9 @@ test('CSS, i18n, and size invariants', () => {
   // 261215-feat-composer-binary-file-drop-and-local-path-attach (4329)
   // The combined draft fragments retain the original 136810-byte ceiling.
   assert.ok(draftBytes <= 136810, 'draft fragments exceed the 136810-byte baseline at ' + draftBytes + ' bytes');
-  assert.ok(read('dashboard-voice.js').split('\n').length < 1019);
+  for (const name of ['dashboard-voice.js', 'dashboard-voice-controller.js']) {
+    assert.ok(read(name).split('\n').length < 1019, name + ' line count');
+  }
 });
 
 test('derived voice sources union, dismissal and new dictation preserve inline pin', () => {

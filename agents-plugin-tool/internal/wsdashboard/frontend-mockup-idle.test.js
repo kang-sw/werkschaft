@@ -1,10 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
-const path = require('node:path');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
-const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'), 'utf8');
+const source = readAssetSource('wsdashboard', 'dashboard-frames.js');
 
 test('mockup documents suspend outside viewport, on collapse and on page hide, then resume', () => {
   let callback, mutation;
@@ -118,8 +116,8 @@ test('page-hide mockup suspension preserves only in-flight replacement frames', 
 });
 
 test('held mockup replacement survives visibility and IO suspension before real reveal', () => {
-  const framesSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'), 'utf8');
-  const stagingSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board-staging.js'), 'utf8');
+  const framesSource = readAssetSource('wsdashboard', 'dashboard-frames.js');
+  const stagingSource = readAssetSource('wsdashboard', 'dashboard-board-staging.js');
   const classes = new Map();
   function makeNode(tag, mockup = true) {
     const attrs = new Map();

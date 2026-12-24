@@ -90,8 +90,8 @@ func TestConvoGalleryAssets(t *testing.T) {
 	if i, g := slices.Index(dashboardStyleFiles, "dashboard-convo-gallery.css"), slices.Index(dashboardStyleFiles, "dashboard-gallery-global.css"); i < 0 || i != g+1 {
 		t.Errorf("dashboard-convo-gallery.css must load right after dashboard-gallery-global.css (at %d, global at %d)", i, g)
 	}
-	if i, d := slices.Index(dashboardScriptFiles, "dashboard-convo-glue.js"), slices.Index(dashboardScriptFiles, "dashboard.js"); i < 0 || i != d+1 {
-		t.Errorf("dashboard-convo-glue.js must follow dashboard.js (at %d, dashboard.js at %d)", i, d)
+	if d, l, i := slices.Index(dashboardScriptFiles, "dashboard.js"), slices.Index(dashboardScriptFiles, "dashboard-layout-answers.js"), slices.Index(dashboardScriptFiles, "dashboard-convo-glue.js"); d < 0 || l != d+1 || i != d+2 {
+		t.Errorf("dashboard.js, dashboard-layout-answers.js and dashboard-convo-glue.js must load contiguously (dashboard.js at %d, layout-answers at %d, convo-glue at %d)", d, l, i)
 	}
 	css := mustAsset(t, "dashboard-convo-gallery.css")
 	if len(css) >= 40960 || strings.Contains(css, ":has(") || strings.Contains(css, "will-change") {

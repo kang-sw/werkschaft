@@ -70,8 +70,15 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
   }, point);
   async function endpoint(locator, label) {
     let point = null;
+    // Center tier segments are pointer-enabled only while their card is
+    // hovered, so park the real pointer on the card's left margin first.
+    const strip = await locator.evaluate(el => !!el.closest('.tstrip'));
     await waitUntil(label + ' endpoint is centered and hit-testable', async () => {
       await centerInGraph(locator);
+      if (strip) {
+        const host = await locator.locator('xpath=../..').boundingBox();
+        if (host) await page.mouse.move(host.x + 8, host.y + host.height / 2);
+      }
       const box = await locator.boundingBox();
       if (!box) return { ok: false, detail: 'no bounding box' };
       const whole = await locator.evaluate(el => el.matches('.node, .term'));
@@ -638,7 +645,7 @@ async function checkFloatingInspectors(ctx) {
 
 
 async function checkVisualGraph(ctx) {
-  const { page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot } = ctx;
+  const { page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot, drag } = ctx;
   const initial = await view();
   const fixture = JSON.parse(JSON.stringify(initial.stored));
   // Four depth columns, several user groups, explicit lead/caller routes and
@@ -694,8 +701,9 @@ async function checkVisualGraph(ctx) {
     assert.equal(await reviewPins.count(), 4, 'review renders the four-tooth output comb');
     const reviewXlarge = card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge]');
     assert.equal(await reviewXlarge.count(), 1);
-    assert.match(await reviewXlarge.getAttribute('title'), /XL.*@caller/);
+    assert.equal(await reviewXlarge.getAttribute('title'), null, 'teeth carry no native title');
     assert.equal(await card.locator('[data-node=review] .opins:not(.single) .pin[data-selector=xlarge].on').count(), 1, 'review xlarge tooth is mapped');
+    await checkToothHitboxes({ page, card, drag, closePanel });
     const decision = card.locator('[data-node=decision]');
     assert.equal(await decision.locator('.pin[data-pin-tier="single"]').count(), 1, 'decision renders one single output pin');
     assert.equal(await decision.locator('.opins.single .pin[data-pin-tier="single"]').count(), 1);
@@ -747,7 +755,8 @@ async function checkVisualGraph(ctx) {
       assert.match(text, /dynamic|@caller|@lead/i, text);
       assert.doesNotMatch(text, /(?:codex|claude|agy|pi-rpc|werk)\.(?:\*|small|medium|large|xlarge)|gpt-|gemini-|sonnet|opus|haiku/i);
     };
-    await card.locator('[data-node=humanic]').hover();
+    // The card margin (not its center tier segments) carries whole-card focus.
+    await card.locator('[data-node=humanic]').hover({ position: { x: 8, y: 10 } });
     const tip = card.locator('.tr-tip.on');
     await tip.waitFor();
     await neutral(tip);
@@ -867,8 +876,69 @@ async function checkVisualGraph(ctx) {
   }
 }
 
+// checkToothHitboxes pins the (7477) pointer contract on review's
+// {'*': 'critique:*', xlarge: '@caller.medium'} fixture: side teeth stay
+// mounted geometric anchors that never win a hit test (at rest or while
+// dragging), a card-side tooth click selects the card, center segments carry
+// single-tier hover focus, and segment drags snap to the matching teeth.
+async function checkToothHitboxes(ctx) {
+  const { page, card, drag, closePanel } = ctx;
+  const review = card.locator('[data-node=review]');
+  const seg = tier => review.locator('.tstrip.src .tseg[data-tier-grab=' + tier + ']');
+  const teeth = async (sel, label) => {
+    const rows = await card.evaluate((root, s) => Array.from(root.querySelectorAll(s)).map(el => {
+      const r = el.getBoundingClientRect(), g = el.closest('.gscroll'), gr = g && g.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const seen = r.width > 0 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && (!gr || (x > gr.left && x < gr.right && y > gr.top && y < gr.bottom));
+      const hit = seen ? el.ownerDocument.elementFromPoint(x, y) : null;
+      return { pe: getComputedStyle(el).pointerEvents, seen, tooth: !!(hit && hit.closest('.pin, .ipin, .port')) };
+    }), sel);
+    assert.ok(rows.length && rows.some(r => r.seen), label + ' are mounted and in view');
+    assert.ok(rows.every(r => r.pe === 'none' && !r.tooth), label + ' never win a hit test: ' + JSON.stringify(rows));
+  };
+  await review.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
+  await teeth('.opins .pin', 'resting outgoing teeth');
+  await teeth('.ipins .ipin.pin', 'resting incoming teeth');
+  const tooth = review.locator('[data-pin-out=xlarge]');
+  const inner = await tooth.evaluate(el => {
+    const r = el.getBoundingClientRect(), hit = el.ownerDocument.elementFromPoint(r.left + 2, r.top + r.height / 2);
+    const node = hit && hit.closest('[data-node]');
+    return { node: node ? node.dataset.node : '', tooth: !!(hit && hit.closest('.pin')) };
+  });
+  assert.deepEqual(inner, { node: 'review', tooth: false }, 'the card-side half of a tooth hits its card');
+  const box = await tooth.boundingBox();
+  await page.mouse.click(box.x + 2, box.y + box.height / 2);
+  await card.locator('[data-tier-inspector]').waitFor();
+  assert.equal(await review.evaluate(el => el.classList.contains('sel')), true, 'card-side tooth click selects the card');
+  await closePanel();
+  const lit = () => card.evaluate(root => Array.from(root.querySelectorAll('.wire.lit')).map(w => w.dataset.lane || ''));
+  const host = await review.boundingBox();
+  await page.mouse.move(host.x + 8, host.y + host.height / 2);
+  await seg('xlarge').hover();
+  await waitUntil('xlarge segment lights only its tier wires', async () => {
+    const lanes = await lit();
+    return lanes.length && lanes.every(k => k.startsWith('review>') && k.endsWith('>xlarge')) ? true : { ok: false, detail: JSON.stringify(lanes) };
+  });
+  await seg('small').hover();
+  await waitUntil('small segment without its own lane lights no wire', async () => {
+    const lanes = await lit();
+    return lanes.length === 0 ? true : { ok: false, detail: JSON.stringify(lanes) };
+  });
+  const near = (a, b, label) => assert.ok(Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1, label + ': ' + JSON.stringify([a, b]));
+  await drag(seg('xlarge'), card.locator('[data-id="h:codex"] .tstrip.drop .tseg[data-drop-tier=large]'), { cancel: true, hold: async () => {
+    await teeth('.tr-card.dragging .ipins .ipin.pin', 'dragging incoming teeth');
+    const snap = await card.evaluate(root => {
+      const c = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+      const n = root.querySelector('.rubber-path').getAttribute('d').match(/-?[\d.]+/g).map(Number);
+      return { start: n.slice(0, 2), end: n.slice(-2), from: c(root.querySelector('[data-node=review] [data-pin-out=xlarge]')), to: c(root.querySelector('[data-id="h:codex"] [data-pin-in=large]')) };
+    });
+    near(snap.start, snap.from, 'segment drag starts at the xlarge output tooth');
+    near(snap.end, snap.to, 'exact drop segment snaps to the large input tooth');
+  } });
+}
+
 async function checkDynamicRouting(ctx) {
-  const { page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID } = ctx;
+  const { page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID, shot } = ctx;
   const SIZES = ['small', 'medium', 'large', 'xlarge'];
   const plain = value => JSON.parse(JSON.stringify(value));
   const traceOf = (v, name, size) => v.nodes.find(n => n.name === name).routes.find(r => r.size === size).trace;
@@ -945,6 +1015,36 @@ async function checkDynamicRouting(ctx) {
     assert.match(await panel.locator('[data-via="@caller"]').first().textContent(), /@caller/);
     assert.doesNotMatch(await panel.locator('.tlines').textContent(), /codex\.|claude\.|gpt-|sonnet/);
 
+    // Bundle-first preview: an explicit @caller target lists, per bundle,
+    // the sizes that stay on it and the ones that fall back to the harness,
+    // straight from the backend view's bundles[].dynamic.
+    const bundleFirst = panel.locator('section[data-tier-bundle-first="1"]');
+    await bundleFirst.waitFor({ state: 'visible' });
+    assert.match(await bundleFirst.locator('.tr-dyn-hint').textContent(), /bundle/i);
+    const dynSizes = async (bundle, kind) => bundleFirst.locator('[data-tier-bundle-first-row="' + bundle + '"] [data-tier-bundle-first="' + kind + '"] [data-size]')
+      .evaluateAll(els => els.map(el => el.dataset.size));
+    // Earlier steps edit cost-saver's slots, so expectations follow the
+    // stored definitions; pi-fast-mix (small and large only) is untouched.
+    const storedBundles = (await view('global')).stored.bundles;
+    const definedSizes = name => storedBundles[name].slots ? SIZES.filter(s => storedBundles[name].slots[s]) : SIZES;
+    for (const name of ['cost-saver', 'pi-fast-mix', 'opus-max']) {
+      assert.deepEqual(await dynSizes(name, 'stays'), definedSizes(name), name + ' keeps its defined slots');
+      assert.deepEqual(await dynSizes(name, 'fallback'), SIZES.filter(s => !definedSizes(name).includes(s)), name + ' empty slots fall back to the harness');
+    }
+    assert.deepEqual(await dynSizes('pi-fast-mix', 'fallback'), ['medium', 'xlarge'], 'multi-slot bundle with empty slots falls back for them');
+    assert.deepEqual(await dynSizes('opus-max', 'stays'), SIZES, 'single-slot bundle stays on itself at every size');
+    assert.equal(await bundleFirst.locator('[data-tier-bundle-first-row="opus-max"] [data-tier-bundle-first="fallback"]').count(), 0);
+    assert.match(await bundleFirst.locator('[data-tier-bundle-first-row="pi-fast-mix"] [data-tier-bundle-first="stays"] [data-size=small] [data-tier-icon]').getAttribute('title'), /pi-fast-mix:small.*gpt-5\.6-luna/);
+    const piFallback = bundleFirst.locator('[data-tier-bundle-first-row="pi-fast-mix"] [data-tier-bundle-first="fallback"]');
+    assert.match(await piFallback.textContent(), /harness/i);
+    assert.doesNotMatch(await piFallback.evaluate(el => el.innerText + ' ' + Array.from(el.querySelectorAll('[title]')).map(x => x.title).join(' ')), /codex|claude|agy|werk/i, 'fallback rows stay harness-neutral');
+    const dynView = await view('project');
+    const piMix = dynView.bundles.find(b => b.name === 'pi-fast-mix');
+    assert.deepEqual(piMix.dynamic.map(d => [d.size, d.bundle_hit]), [['small', true], ['medium', false], ['large', true], ['xlarge', false]]);
+    assert.ok(piMix.dynamic.filter(d => !d.bundle_hit).every(d => d.route.bundle_fallback === 'pi-fast-mix'), JSON.stringify(piMix.dynamic));
+    assert.match(await panel.locator('.prow select').first().locator('option[value="lead:@lead"]').textContent(), /Root lead bundle or harness/);
+    if (shot('x')) await panel.screenshot({ path: shot('inspector-bundle-first.png'), animations: 'disabled' });
+
     const defaultTarget = () => panel.locator('.prow select').first();
     const primaryCallerInput = await defaultTarget().elementHandle();
     await defaultTarget().selectOption('lead:@lead');
@@ -955,6 +1055,7 @@ async function checkDynamicRouting(ctx) {
     const smallExceptionInput = await (await pickTier('small')).elementHandle();
     await smallExceptionInput.selectOption('caller:@caller');
     await smallExceptionInput.waitForElementState('hidden');
+    assert.match(await panel.locator('option[value="caller:@caller"]').first().textContent(), /Caller bundle or harness/);
     assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
     await card.locator('.wire.explicit-lead').first().waitFor({ state: 'attached' });
@@ -968,7 +1069,7 @@ async function checkDynamicRouting(ctx) {
     const bareSmallInput = await row('small').locator('select').elementHandle();
     await row('small').locator('select').selectOption('@caller.medium');
     await bareSmallInput.waitForElementState('hidden');
-    await drag(row('large').locator('[data-port]'), card.locator('[data-id="@lead"]'));
+    await drag(row('large').locator('.bn'), card.locator('[data-id="@lead"]'));
     await save();
     proj = await view('project', 'codex', 'claude');
     assert.equal(proj.stored.nodes.implementer['*'], '@lead.large');
@@ -978,7 +1079,7 @@ async function checkDynamicRouting(ctx) {
     assert.match(traceOf(proj, 'implementer', 'large'), /claude.large \[@lead\]/);
     assert.match(traceOf(proj, 'implementer', 'small'), /codex.small \[@caller\]/);
 
-    const exception = () => card.locator('[data-node=implementer] .pin[data-selector=small]');
+    const exception = () => card.locator('[data-node=implementer] .tstrip.src .tseg[data-tier-grab=small]');
     await drag(exception(), card.locator('[data-id="@lead"]'));
     await save();
     assert.equal((await view('project')).stored.nodes.implementer.small, '@lead.*', 'ring drag retains its selector');

@@ -10,7 +10,7 @@ const assetsDir = path.resolve(__dirname, "../assets");
 const adapterOnlySource = readAssetSource("wsdashboard", "dashboard-conv-motion.js");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
   adapterOnlySource;
-const dashboardSource = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
+const dashboardSource = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 
 function makeCanvasCtx(log) {
   const grad = { addColorStop() {} };

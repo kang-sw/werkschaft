@@ -171,28 +171,30 @@ test('doomed is the pure collection decision', () => {
   assert.deepEqual(lkg.doomed(stages, [entry('daemon-b', '1.0.0', 1)], { runningVersion: '0.50.3' }), ['daemon-a'], 'the whole core must match');
 });
 
-test('0.56 daemon-minor-floor admits 0.56.0-dev and locks out 0.55.x in eligible and LKG fallback', async (t) => {
-  const root = tmp(t, 'werkschaft-floor-056-');
+// One dev-bump minor boundary: the floor admits the new minor's dev and
+// release versions, refuses every prior-minor candidate in eligible() and the
+// LKG fallback, and falls back to a recorded new-minor stage.
+async function assertMinorFloorBoundary(t, b) {
+  const root = tmp(t, `werkschaft-floor-${b.tag}-`);
   const dashboard = path.join(root, 'dashboard');
   const stages = path.join(root, 'daemon-stages');
   fs.mkdirSync(dashboard, { recursive: true });
-  fs.writeFileSync(path.join(dashboard, 'daemon-minor-floor'), '0.56\n');
+  fs.writeFileSync(path.join(dashboard, 'daemon-minor-floor'), `${b.floor}\n`);
 
   const floor = lkg.Floor.read(dashboard);
-  assert.deepEqual(floor, lkg.Floor.at(0, 56));
-  assert.equal(lkg.Floor.label(floor), '0.56');
-  assert.equal(lkg.Floor.admits(floor, '0.56.0-dev'), true);
-  assert.equal(lkg.Floor.admits(floor, '0.56.0'), true);
-  assert.equal(lkg.Floor.admits(floor, '0.55.8-dev'), false);
-  assert.equal(lkg.Floor.admits(floor, '0.55.7'), false);
-  assert.equal(lkg.Floor.admits(floor, '0.55.0'), false);
+  assert.deepEqual(floor, lkg.Floor.at(...b.floorParts));
+  assert.equal(lkg.Floor.label(floor), b.floor);
+  for (const v of b.admitted) assert.equal(lkg.Floor.admits(floor, v), true, `${b.floor} admits ${v}`);
+  for (const v of b.refused) assert.equal(lkg.Floor.admits(floor, v), false, `${b.floor} refuses ${v}`);
 
   let nowMs = 1_700_000_000_000;
   const store = new lkg.LkgStore(stages, { now: () => nowMs });
-  store.record({ stage: 'daemon-557', version: '0.55.7', binary_sha256: shaOf('1') });
-  nowMs += 1000;
-  store.record({ stage: 'daemon-558', version: '0.55.8-dev', binary_sha256: shaOf('2') });
+  b.priorStages.forEach(([stage, version], i) => {
+    if (i > 0) nowMs += 1000;
+    store.record({ stage, version, binary_sha256: shaOf(String(i + 1)) });
+  });
   assert.deepEqual(lkg.eligible(store.entries(), floor), []);
+  const newestPrior = b.priorStages[b.priorStages.length - 1][1];
 
   const logs = [];
   await assert.rejects(
@@ -200,24 +202,24 @@ test('0.56 daemon-minor-floor admits 0.56.0-dev and locks out 0.55.x in eligible
       log: (msg) => logs.push(msg),
       floor: () => lkg.Floor.read(dashboard),
       recorded: () => store.entries(),
-      reopen: () => { throw new Error('unexpected reopen of 0.55.x stage'); },
-      launchKept: () => { throw new Error('unexpected launch of 0.55.x stage'); },
+      reopen: () => { throw new Error(`unexpected reopen of ${b.priorWildcard} stage`); },
+      launchKept: () => { throw new Error(`unexpected launch of ${b.priorWildcard} stage`); },
       settle: () => null,
       collect: async () => [],
     }, START_FAILED, createDiagnostics(START_FAILED), null, 'launch-failed'),
     (error) => {
       assert.equal(error.diagnostics.lkg, LkgState.BLOCKED);
       assert.equal(error.diagnostics.floorBlocked, true);
-      assert.equal(error.diagnostics.minorFloor, '0.56');
-      assert.equal(error.diagnostics.lkgVersion, '0.55.8-dev');
+      assert.equal(error.diagnostics.minorFloor, b.floor);
+      assert.equal(error.diagnostics.lkgVersion, newestPrior);
       return true;
     },
   );
-  assert.ok(logs.some((msg) => msg.includes('v0.55.8-dev is blocked by daemon-minor-floor (0.56)')));
+  assert.ok(logs.some((msg) => msg.includes(`v${newestPrior} is blocked by daemon-minor-floor (${b.floor})`)));
 
   nowMs += 1000;
-  store.record({ stage: 'daemon-560', version: '0.56.0-dev', binary_sha256: shaOf('3') });
-  assert.deepEqual(lkg.eligible(store.entries(), floor).map((e) => e.stage), ['daemon-560']);
+  store.record({ stage: b.devStage, version: b.devVersion, binary_sha256: shaOf(String(b.priorStages.length + 1)) });
+  assert.deepEqual(lkg.eligible(store.entries(), floor).map((e) => e.stage), [b.devStage]);
 
   const reopened = [];
   const launched = [];
@@ -233,14 +235,42 @@ test('0.56 daemon-minor-floor admits 0.56.0-dev and locks out 0.55.x in eligible
       launched.push(pkg.stage);
       return { exitCode: 0 };
     },
-    settle: async () => ({ version: '0.56.0-dev' }),
+    settle: async () => ({ version: b.devVersion }),
     collect: async () => [],
   }, START_FAILED, createDiagnostics(START_FAILED), 'daemon-new', 'launch-failed');
 
-  assert.deepEqual(reopened, ['daemon-560']);
-  assert.deepEqual(launched, ['daemon-560']);
-  assert.equal(res.lkgEntry.stage, 'daemon-560');
-  assert.equal(res.daemon.version, '0.56.0-dev');
+  assert.deepEqual(reopened, [b.devStage]);
+  assert.deepEqual(launched, [b.devStage]);
+  assert.equal(res.lkgEntry.stage, b.devStage);
+  assert.equal(res.daemon.version, b.devVersion);
   assert.equal(res.fallback.lkg, LkgState.RUNNING);
-  assert.equal(res.fallback.minorFloor, '0.56');
+  assert.equal(res.fallback.minorFloor, b.floor);
+}
+
+test('0.56 daemon-minor-floor admits 0.56.0-dev and locks out 0.55.x in eligible and LKG fallback', async (t) => {
+  await assertMinorFloorBoundary(t, {
+    tag: '056',
+    floor: '0.56',
+    floorParts: [0, 56],
+    admitted: ['0.56.0-dev', '0.56.0'],
+    refused: ['0.55.8-dev', '0.55.7', '0.55.0'],
+    priorWildcard: '0.55.x',
+    priorStages: [['daemon-557', '0.55.7'], ['daemon-558', '0.55.8-dev']],
+    devStage: 'daemon-560',
+    devVersion: '0.56.0-dev',
+  });
+});
+
+test('0.57 daemon-minor-floor admits 0.57.0-dev and locks out 0.56.x in eligible and LKG fallback', async (t) => {
+  await assertMinorFloorBoundary(t, {
+    tag: '057',
+    floor: '0.57',
+    floorParts: [0, 57],
+    admitted: ['0.57.0-dev', '0.57.0'],
+    refused: ['0.56.3-dev', '0.56.2', '0.56.0'],
+    priorWildcard: '0.56.x',
+    priorStages: [['daemon-562', '0.56.2'], ['daemon-563', '0.56.3-dev']],
+    devStage: 'daemon-570',
+    devVersion: '0.57.0-dev',
+  });
 });

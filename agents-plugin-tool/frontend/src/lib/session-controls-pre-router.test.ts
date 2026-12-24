@@ -39,7 +39,7 @@ function baseState(over: Partial<PanelState> = {}): PanelState {
     capable: true, whiteboardOnly: false, revision: 1, whiteboardSidecar: false,
     sidecarSupported: true, sidecarBusy: false, userMessagePreRouter: false,
     preRouterSupported: true, dashboardSupported: true, dashboardControl: false,
-    computerSupported: true, computerUse: false, readOnly: false, convHistory: false,
+    computerSupported: true, computerUse: false, curlSupported: true, curlAccess: false, readOnly: false, convHistory: false,
     extChat: [], plugins: [], hiring: false, hiringDisabled: false, hiringReason: '',
     safeStop: false, pending: [], busy: false, notice: '', ...over,
   };
@@ -126,7 +126,7 @@ test('draft defaults pre-router off, gates capability, validates and blocks Clau
 
   const selections = {
     whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: true,
-    dashboardControl: false, convHistory: false, extChat: [], computerUse: false, hiring: false,
+    dashboardControl: false, convHistory: false, extChat: [], computerUse: false, curlAccess: false, hiring: false,
   };
   const modern = { lead: true, available: true, approval_capabilities: {}, user_message_pre_router: true };
   assert.equal(draft.validate(selections, modern, [], '', undefined), '');
@@ -479,7 +479,7 @@ test('live session-controls pre-router toggle drives composer X-WS-Router marker
   await flush();
 
   const inputSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-input.js', import.meta.url), 'utf8');
-  const deliverySrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-delivery.js', import.meta.url), 'utf8');
+  const deliverySrc = require('../../../internal/wsdashboard/testdata/asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
   const outboxSection = deliverySrc.match(/\n  \/\/ --- outbox [^]*?\n  function outboxSync\([^]*?\n  \}\n/)?.[0];
   assert.ok(outboxSection, 'outbox section must exist');
   const animSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-animation.js', import.meta.url), 'utf8');

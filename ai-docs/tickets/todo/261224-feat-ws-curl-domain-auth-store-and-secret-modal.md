@@ -3,6 +3,7 @@ title: "0.57 ws/curl 도메인·슬롯별 범용 인증 저장소 및 에이전�
 blocked-by: [261224-feat-at-rest-secret-envelope-encryption, 261224-feat-session-curl-access-toggle-and-ws-curl]
 related:
   261224-feat-openrouter-shared-key-fallback-pi-and-voice: sibling 0.56.x OpenRouter credential consumer
+  261224-feat-forge-github-gitlab-builtin-extension: built-in GitHub/GitLab panel consuming this 0.57 shared auth store per (7302)=a
 ---
 
 # General-Purpose Per-Domain/Slot Auth Store and Async Agent Secret Registration Modal for `ws/curl` (0.57)
@@ -26,8 +27,14 @@ Verified baseline facts informing this design:
 
 - **(7262)=a:** Dedicated encrypted store file reusing Track 2's OS-backed hybrid AES-256-GCM envelope encryption module — keep per-domain/slot HTTP auth profiles in a separate encrypted file rather than merging into the LLM provider credentials file (isolates blast radius from LLM provider/account slots, keeps Track 2 migration simple, enables T0 extension on `0.57.0`).
   - *Rejected:* `(7262)` b merging HTTP auth into a v2 section of `credentials.json`.
-- **(7263)=a:** v1 core 5 auth methods & injection scope — (1) Bearer header, (2) custom Header (name + optional prefix), (3) Basic (username/password), (4) Query parameter (with mandatory automatic URL redaction/masking in logs, errors, and audit), and (5) OAuth2 `client_credentials` (machine-to-machine token acquisition, in-memory token caching, and automatic refresh). Interactive browser OAuth (Authorization Code + PKCE / Device Flow with encrypted `refresh_token` rotation) and request-body (Body) credential injection are explicitly deferred to v2.
-  - *Rejected:* `(7263)` b interactive OAuth in v1; `(7263)` c static 4 only without `client_credentials`.
+- **(7263)=a:** v1 core 5 auth methods & injection scope — (1) Bearer header, (2) custom Header (name + optional prefix), (3) Basic (username/password), (4) Query parameter (with mandatory automatic URL redaction/masking in logs, errors, and audit), and (5) OAuth2 `client_credentials` (machine-to-machine token acquisition, in-memory token caching, and automatic refresh). Request-body (Body) credential injection remains explicitly deferred to v2. *(Interactive browser OAuth — Authorization Code + PKCE and Device Flow with encrypted `refresh_token` rotation — was originally deferred to v2 here and subsequently pulled forward into v1 by `(7302)=a` below.)*
+  - *Rejected:* `(7263)` c static 4 only without `client_credentials`.
+- **(7302)=a:** Shared `0.57` auth store 4 alignment seams & v1 interactive OAuth promotion for built-in Forge (`261224-feat-forge-github-gitlab-builtin-extension`) — pull interactive browser OAuth (`oauth2_device` for GitHub Device Flow and `oauth2_pkce` for GitLab PKCE with encrypted `refresh_token` rotation) forward from v2 into v1 alongside PAT fallback, and include four foundational seams upfront so built-in extensions never create a second credential store or require schema re-migration:
+  1. **Encrypted token union:** Support `oauth2_device` and `oauth2_pkce` (`access_token`, `refresh_token`, `expires_at`, `scopes`, `token_endpoint`) in the Track 2 AES-256-GCM envelope schema from day one.
+  2. **`git_host` ↔ `api_host` mapping:** Support canonical host mapping and profile binding (`github.com` → `api.github.com`, GHE `<host>` → `<host>/api/v3`, GitLab `<host>` → `<host>/api/v4`).
+  3. **Internal Go consumer API + direct user sign-in entry point:** Expose a daemon-internal Go consumer seam (`Resolve` / `RoundTripper`, decoupled from per-session `ws/curl` toggles while preserving zero raw-secret exposure to LLM context) and share the user-initiated sign-in / PAT registration modal entry point across Forge/settings and lead-proposed async cards.
+  4. **Consistent token scrubbing & `fs_denied` boundary:** Extend `wsredact` consistently for `PRIVATE-TOKEN`, `ghp_`, `gho_`, and `github_pat_`; respect `fs_denied.go:144-154` (`~/.config/gh` block — never silently scrape CLI credentials from disk; allow only explicit user-initiated import if offered).
+  - *Rejected:* `(7302)` b PAT-only Forge v1 deferring `Sign in with...` to v2; `(7302)` c `Sign in with...` only without PAT/self-hosted support.
 - **(7264)=a:** Async secret registration request card + prefilled modal UX, restricted to top-level leads only — the lead proposes only a non-secret recipe (target host/path, slot name, optional alias, auth method, injection field, reason); the call returns pending immediately and displays a dashboard notification card (same async pattern as `session.call_user` / `session.request_hire`) to avoid MCP timeouts and typing interruption during 1–5 minute key issuance; clicking opens a prefilled modal displaying an unforgeable target host/path and injection location where the user enters the secret directly into the `0.57` encrypted store, waking the lead via mailbox with safe metadata only (saved/cancelled status, domain, slot, auth method). Confused-deputy invariant: agents can never read, delete, or silently change an existing slot's secret, target host/path, or injection location; any request modifying an existing slot's host/path or injection location must display a prominent red diff warning and force explicit user re-confirmation (or secret re-entry).
   - *Rejected:* `(7264)` b synchronous modal wait; `(7264)` c allowing delegated child workers to invoke secret registration.
 - **(7265)=a:** Per-slot visibility tier & per-session `ws/curl` slot selection — classify each stored slot as either `default-shared` (low-risk shared slots such as OpenRouter, automatically usable when `ws/curl` is enabled on a session) or explicit per-session grant (sensitive slots such as GitHub, Jira, internal prod, requiring explicit selection in Session Controls for that session).
@@ -44,8 +51,7 @@ Verified baseline facts informing this design:
   - Keep blocking the Werkschaft daemon's own loopback port (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1`, `0.0.0.0`, `::`, `localhost` matching `d.Endpoint().Port`) across dial and proxy paths while allowing other localhost dev servers and internal LAN targets.
   - Preserve caller auth-header collision rejection, unconfigured-slot fail-closed behavior, `PermissionReadOnly` refusal, and workspace / `fs_denied` file boundaries.
 - **Deferred to v2 (explicitly out of scope):**
-  - Interactive browser OAuth flows (Authorization Code + PKCE, Device Flow, and encrypted `refresh_token` rotation).
-  - Request-body (Body) credential injection.
+  - Request-body (Body) credential injection. *(Interactive browser OAuth — `oauth2_device` / `oauth2_pkce` with encrypted `refresh_token` rotation — was promoted into v1 per `(7302)=a`.)*
 - **Zero external crypto dependencies / no CGo:** Reuse Track 2's OS-backed hybrid AES-256-GCM envelope encryption module (`crypto/*` stdlib + existing `golang.org/x/sys/windows`). Keep decrypted/master key material cached in bounded process memory after startup/load (no repeated disk reads, DPAPI calls, or KDF derivations on hot request paths), protect the store file with owner-only permissions (`CREATE_NEW` + owner-only `SecurityDescriptor` on Windows, `0600` on POSIX), and preserve Track 2's threat model (offline backup/cloud-sync/disk-theft protection, not defense against a malicious process running under the same OS user).
 - **Schema & visual deferral:** Detailed MCP tool names/arguments/event wire schemas and dashboard modal / Session Controls visual design (`/lead-mockup`) will be finalized during `0.57` `ready/` promotion. Do NOT treat unconfirmed parameter names or storage layouts as settled contracts here.
 - **Implementation Conventions manuals to follow at promotion/implementation time (per `AGENTS.md`):**
@@ -77,16 +83,18 @@ Verified baseline facts informing this design:
 
 #### Intended Behavior
 
-1. **Dedicated Encrypted Per-Domain/Slot Auth Store (`(7262)=a`, `(7263)=a`, `(7265)=a`):**
+1. **Dedicated Encrypted Per-Domain/Slot Auth Store (`(7262)=a`, `(7263)=a`, `(7265)=a`, `(7302)=a`):**
    - Persist per-`(domain, slot, optional alias)` HTTP auth profiles in a dedicated encrypted store file separate from `credentials.json`, reusing Track 2's OS-backed hybrid AES-256-GCM envelope encryption module with zero external dependencies and zero CGo.
-   - Store non-secret profile metadata (target host/path scope, slot name, optional alias, auth method, injection field/name/prefix, visibility tier: `default-shared` vs explicit per-session grant) alongside envelope-encrypted secret material.
-   - Support all 5 v1 auth methods:
+   - Store non-secret profile metadata (target host/path scope, optional `git_host` ↔ `api_host` mapping, slot name, optional alias, auth method, injection field/name/prefix, visibility tier: `default-shared` vs explicit per-session grant) alongside envelope-encrypted secret material.
+   - Support all v1 auth methods:
      1. Bearer header (`Authorization: Bearer <secret>`).
      2. Custom header (configured header name + optional prefix).
      3. Basic auth (username/password).
      4. Query parameter (injected at request time with mandatory automatic URL redaction/masking in logs, errors, and audit entries).
      5. OAuth2 `client_credentials` (machine-to-machine token acquisition against a configured token endpoint, bounded in-memory token caching, and automatic refresh prior to expiry/on expiry without exposing client secrets or tokens).
-   - Keep owner-only file permissions (`CREATE_NEW` + owner-only `SecurityDescriptor` on Windows, `0600` on POSIX), atomic write-and-replace semantics, bounded in-memory caching after load, and fail-closed diagnostics on corrupt/wrong-machine envelopes (never silently clobbering encrypted data).
+     6. Interactive OAuth2 `oauth2_device` (GitHub Device Flow) and `oauth2_pkce` (GitLab Authorization Code + PKCE) with envelope-encrypted `access_token`, `refresh_token` rotation, `expires_at`, `scopes`, and `token_endpoint` (`(7302)=a`).
+   - Expose a daemon-internal Go consumer API (`Resolve` / `RoundTripper`, decoupled from per-session `ws/curl` toggles while keeping raw secrets out of LLM context) and a direct user-initiated sign-in / PAT modal entry point for built-in consumers such as Forge (`(7302)=a`).
+   - Keep owner-only file permissions (`CREATE_NEW` + owner-only `SecurityDescriptor` on Windows, `0600` on POSIX), atomic write-and-replace semantics, bounded in-memory caching after load, fail-closed diagnostics on corrupt/wrong-machine envelopes (never silently clobbering encrypted data), consistent `wsredact` scrubbing (`PRIVATE-TOKEN`, `ghp_`, `gho_`, `github_pat_`), and strict `fs_denied.go` compliance (never silently scraping `~/.config/gh`).
 2. **`ws/curl` Multi-Slot Resolution & Per-Session Visibility Isolation (`(7265)=a`):**
    - Generalize the extensible managed-domain registry seam from `261224-feat-session-curl-access-toggle-and-ws-curl` to resolve stored `(domain, slot, optional alias)` profiles for the active session.
    - When `curl_access` is enabled on a session:
@@ -100,12 +108,11 @@ Verified baseline facts informing this design:
    - Enforce the confused-deputy invariant: agents can never read, delete, or silently alter an existing slot's secret, target host/path, or injection location. Any request attempting to change an existing slot's host/path or injection location must display a prominent **red diff warning** and require explicit user re-confirmation (or secret re-entry).
    - Upon user completion or cancellation, wake the originating top-level lead via mailbox with safe metadata only (saved/cancelled status, domain, slot, auth method — zero secret values).
 4. **Deferred to v2 (Explicitly Excluded):**
-   - Interactive browser OAuth (Authorization Code + PKCE, Device Flow, and encrypted `refresh_token` rotation).
-   - Request-body (Body) credential injection.
+   - Request-body (Body) credential injection. *(Interactive browser OAuth `oauth2_device` / `oauth2_pkce` was promoted into v1 per `(7302)=a`.)*
 5. **Verification Expectations:**
    - **Encryption & store lifecycle:** AES-256-GCM envelope round-trip via Track 2 helper (zero CGo / zero new deps), separation from `credentials.json`, owner-only permissions, and fail-closed corrupt/wrong-key handling without overwriting existing data.
-   - **All 5 v1 auth methods:** Bearer header, custom Header (with and without prefix), Basic auth, Query parameter injection, and OAuth2 `client_credentials` token acquisition, in-memory cache reuse, and automatic refresh.
-   - **Redaction & non-leakage:** Query-parameter URL redaction/masking in returned errors, logs, and audit entries; suppression of raw secrets and OAuth2 `client_credentials` client secrets/access tokens across tool outputs, audit envelopes, logs, and mailbox wakeups.
+   - **All v1 auth methods & Forge seams (`(7263)=a`, `(7302)=a`):** Bearer header, custom Header (with and without prefix), Basic auth, Query parameter injection, OAuth2 `client_credentials` token acquisition/cache/refresh, `oauth2_device` / `oauth2_pkce` envelope storage + `refresh_token` rotation, `git_host` ↔ `api_host` mapping, and internal Go consumer `Resolve`/`RoundTripper` decoupled from per-session `ws/curl` toggles.
+   - **Redaction & non-leakage:** Query-parameter URL redaction/masking in returned errors, logs, and audit entries; `wsredact` scrubbing for `PRIVATE-TOKEN`, `ghp_`, `gho_`, `github_pat_`, and OAuth2 secrets/tokens across tool outputs, audit envelopes, logs, and mailbox wakeups; zero silent reads of `~/.config/gh`.
    - **Host/redirect guardrails:** Exact host/path injection matching; zero credential forwarding across redirects (3xx refusal via `http.ErrUseLastResponse` or stripped hop); daemon-self-port block preserved while other localhost/LAN targets remain reachable; caller auth-header collision rejection.
    - **Confused-deputy & red-diff guard:** Agents cannot read, delete, or silently mutate existing slots; modifying an existing slot's target host/path or injection location triggers the prominent red diff warning and blocks save without explicit user re-confirmation (or secret re-entry).
    - **Top-level-lead-only gate:** Delegated child workers are refused on secret registration requests (and on Session Controls slot-grant mutation).

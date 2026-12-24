@@ -32,7 +32,7 @@ func TestConversationSendRearmsBottomFollow(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	scrollSrc := mustAsset(t, "dashboard-convo-scroll.js")
+	scrollSrc := mustAsset(t, "dashboard-convo-scroll-core.js") + mustAsset(t, "dashboard-convo-scroll.js")
 	fns := strings.Join([]string{
 		oneLineDashboardFunc(t, scrollSrc, "followConvo"),
 		composerFunc(t, src, "submitCommand"),

@@ -1,9 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const fs = require('node:fs');
-const path = require('node:path');
-const delivery = fs.readFileSync(path.join(__dirname, 'assets/dashboard-composer-delivery.js'), 'utf8');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
+const delivery = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const gate = delivery.slice(delivery.indexOf('  var studioSendPending'), delivery.indexOf('  function sendMessageNow('));
 function fixture(studio) {
   let sends = 0, imports = 0, rejectImport, resolveImport, timeout;

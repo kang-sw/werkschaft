@@ -9,11 +9,11 @@ const { readAssetSource } = require('./asset-source.cjs');
 const gallerySrc = fs.readFileSync(path.join(__dirname, '../assets/gallery.js'), 'utf8');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const panelSrc = fs.readFileSync(path.join(__dirname, '../assets/panelcard.js'), 'utf8');
-const framesSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-frames.js'), 'utf8');
+const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
 const boardSrc = [
   'dashboard-board.js',
   'dashboard-board-mount.js',
-].map(f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const boardCssSrc = readAssetSource('wsdashboard', 'dashboard-board.css');
 
 function makeClassList(el) {

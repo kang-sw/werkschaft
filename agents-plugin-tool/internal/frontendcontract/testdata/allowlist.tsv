@@ -75,7 +75,7 @@ raf	internal/wsdashboard/assets/dashboard-daemon-guide.js	schedule	debt	Existing
 raf	internal/wsdashboard/assets/dashboard-frame-cap.js	frameCapSchedule	debt	Existing frame acquisition in frameCapSchedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	cvRO	debt	Existing frame acquisition in cvRO	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-frames.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-frames-nav.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	scheduleMockupSync	debt	Existing frame acquisition in scheduleMockupSync	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-hud.js	hudScheduleConnectors	debt	Existing frame acquisition in hudScheduleConnectors	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-ide-shell.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work

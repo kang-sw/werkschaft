@@ -14,6 +14,7 @@ var conventionFS embed.FS
 var conventionCanonicalNames = []string{
 	"ticket-conventions",
 	"ws-view",
+	"ws-view-recipes",
 	"ws-companion-anim-clip",
 }
 

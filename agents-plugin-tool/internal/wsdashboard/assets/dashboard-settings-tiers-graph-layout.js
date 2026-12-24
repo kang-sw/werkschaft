@@ -486,7 +486,6 @@
       pin.dataset.pinTier = "single";
       pin.dataset.pinOwner = "n:" + node.name;
       pin.dataset.port = "1";
-      pin.title = tr("js.settings.tier_routing.drop.port");
       wrap.append(pin);
       return wrap;
     }
@@ -506,15 +505,10 @@
       pin.dataset.pinTier = tier;
       pin.dataset.pinOwner = "n:" + node.name;
       pin.dataset.port = "1";
-      if (mapped) {
-        pin.title = M.sh(tier) + " → " + directTargetText(node, edge, view);
-        const disabled = edgeDisabled(view, node, edge);
-        if (disabled) {
-          pin.classList.add("tr-disabled");
-          pin.dataset.tierDisabled = disabledTarget(disabled) || disabled;
-        }
-      } else {
-        pin.title = M.sh(tier) + " — " + tr("js.settings.tier_routing.drop.port");
+      const disabled = mapped && edgeDisabled(view, node, edge);
+      if (disabled) {
+        pin.classList.add("tr-disabled");
+        pin.dataset.tierDisabled = disabledTarget(disabled) || disabled;
       }
       wrap.append(pin);
     });
@@ -530,7 +524,6 @@
       pin.dataset.pinIo = "in";
       pin.dataset.pinTier = "single";
       pin.dataset.pinOwner = owner;
-      pin.title = tr("js.settings.tier_routing.drop.port");
       wrap.append(pin);
       return wrap;
     }
@@ -545,7 +538,6 @@
       pin.dataset.pinTier = tier;
       pin.dataset.pinOwner = owner;
       if (opts.slotPrefix) pin.dataset.dropSlot = opts.slotPrefix + ":" + tier;
-      pin.title = TIER_LABELS[tier] || tier;
       wrap.append(pin);
     });
     return wrap;

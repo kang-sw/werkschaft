@@ -148,7 +148,7 @@ function fixture({ rows = [], cap = 1000, top = 0, client = 400, rowHeight = 200
   vm.runInContext(fs.readFileSync(path.join(assets, "generated", "conv-date-separator-classic.mjs"), "utf8"), ctx);
   ctx.convo = pane;
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-conversation.js"), ctx);
-  const nav = source("dashboard-conv-navigation.js");
+  const nav = readAssetSource("wsdashboard", "dashboard-conv-navigation.js");
   vm.runInContext(nav.slice(nav.indexOf("  var histBefore ="), nav.indexOf("  // --- #entry=")), ctx);
   win.wsResidencyLedger.configure({ convoEntries: cap });
   const cache = win.wsResidencyLedger.createByteCache("conversation", { name: "conversation-entries", droppable: true });

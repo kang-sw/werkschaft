@@ -29,6 +29,18 @@ const DASHBOARD_CORE_PARTS = [
   'dashboard-status.css',
   'dashboard-user-alert.css',
 ];
+const DASHBOARD_JS_HEAD_PARTS = [
+  'dashboard.js',
+  'dashboard-layout-answers.js',
+];
+// Split board core and frame fragments (pages.go order); an overlay predating the split has the single file.
+const BOARD_CORE_PARTS = {
+  'dashboard-board.js': ['dashboard-board-swap.js', 'dashboard-board.js'],
+  'dashboard-board-staging.js': ['dashboard-board-staging-keep.js', 'dashboard-board-staging.js'],
+  'dashboard-board-stub.js': ['dashboard-board-stub.js', 'dashboard-board-stub-fill.js'],
+  'dashboard-board-gesture.js': ['dashboard-board-gesture.js', 'dashboard-board-gesture-frame.js'],
+  'dashboard-frames.js': ['dashboard-frames.js', 'dashboard-frames-nav.js', 'dashboard-frames-remount.js'],
+};
 const DASHBOARD_BOARD_PARTS = [
   'dashboard-board.css',
   'dashboard-board-controls.css',
@@ -46,10 +58,31 @@ const read = (dir, name) => {
     }
     return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
   }
+  if (dir === WSD && name === 'dashboard.js') {
+    if (overlayDir) {
+      if (DASHBOARD_JS_HEAD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
   if (dir === WSD && name === 'dashboard-board.css') {
     if (overlayDir) {
       if (DASHBOARD_BOARD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
         return DASHBOARD_BOARD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSD && BOARD_CORE_PARTS[name]) {
+    const parts = BOARD_CORE_PARTS[name];
+    if (overlayDir) {
+      if (parts.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return parts.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
       }
       const single = path.join(overlayDir, name);
       if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');

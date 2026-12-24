@@ -372,6 +372,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.UserMessagePreRouter = lead.UserMessagePreRouter
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
+		rec.CurlAccess = rec.Parent == nil && lead.CurlAccess
 		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
@@ -379,6 +380,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.WhiteboardOnly = false
 			rec.UserMessagePreRouter = false
 			rec.ConvHistoryAccess = false
+			rec.CurlAccess = false
 			rec.ComputerUseAccess = false
 			rec.DashboardControlAccess = false
 			if lead.CompanionRole == CompanionRoleMiniAssistant && lead.miniCwd != root {
@@ -416,6 +418,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		spawn.apply(&rec)
 		if rec.RootLeadHarness == "" && rec.Parent != nil {
 			rec.RootLeadHarness = r.RootLeadHarness(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
+		}
+		// Parent here is the spawner's own record, so the live-first walk
+		// starts one level up from the child: the copy is the root's current
+		// bundle, kept only for a later detached-ancestry read.
+		if rec.RootLeadTierBundle == "" && rec.Parent != nil {
+			rec.RootLeadTierBundle = r.RootLeadTierBundle(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
 		}
 	}
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {

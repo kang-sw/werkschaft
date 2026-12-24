@@ -354,7 +354,7 @@ test('folder drop legacy detection yields to declared capabilities', () => {
 });
 
 test('secondary declaration preserves voice routing and enabled audio bridges', () => {
-  const PTT = read('dashboard-voice-ptt.js');
+  const PTT = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
   for (const declared of [false, true]) {
     const win = fakeWindow({ werkschaftSecondary: true, __wsVoiceNativeNoAuto: true,
       werkschaftAudioDuck: { duck() {}, heartbeat() {}, restore() {} },

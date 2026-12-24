@@ -68,4 +68,12 @@ export const accountEnglish: Record<string, string> = {
   "다른 승인 서버에서 이 PC를 해제해야 완전히 나갈 수 있습니다.": "An approver server must revoke this PC before it can leave completely.",
   "확인 문구가 일치하지 않습니다.": "The confirmation text does not match.",
   "요청에 실패했습니다": "Request failed",
+  "이 PC를 계정 디바이스로 등록": "Register this PC as an account device",
+  "한 번 등록하면 같은 계정의 모든 서버가 주소록에 자동으로 나타납니다.": "Register once and every server in this account appears in the Address book automatically.",
+  "계정 디바이스로 등록하는 중…": "Registering as an account device…",
+  "데스크톱": "Desktop",
+  "계정 디바이스 등록을 확인하지 못했습니다. 다시 시도하세요.": "Could not confirm the account device registration. Try again.",
+  "이 PC가 계정 디바이스로 등록되었습니다. 같은 계정의 서버가 주소록에 곧 나타납니다.": "This PC is now an account device. Servers in this account will appear in the Address book shortly.",
+  "지금은 이 PC를 계정 기기로 페어링할 수 없습니다. PC 추가로 페어링하세요.": "This PC cannot pair as an account device right now. Use Add PC to pair instead.",
+  "이 링크는 지금 사용 중인 이 PC 자신을 가리킵니다. 로컬 연결을 그대로 유지했습니다.": "This link points to this PC itself. The local connection was kept.",
 };

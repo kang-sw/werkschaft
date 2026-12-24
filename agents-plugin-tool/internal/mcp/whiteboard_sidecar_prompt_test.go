@@ -17,6 +17,11 @@ import (
 
 func checkSidecarText(t *testing.T, source, text string, citation bool) {
 	t.Helper()
+	for _, recipe := range []string{"xml recipe", "# View recipes"} {
+		if strings.Contains(text, recipe) {
+			t.Errorf("%s leaked recipe text %q", source, recipe)
+		}
+	}
 	for _, raw := range []string{"wb:", "whiteboard.update", "whiteboard.query", "whiteboard_update", "whiteboard_query", "<ws:view", "Whiteboard XML Quick-Card", lineDiscussionNoCounter} {
 		if at := strings.Index(text, raw); at >= 0 {
 			t.Errorf("%s retained %q near %q", source, raw, text[max(0, at-35):min(len(text), at+60)])
@@ -451,12 +456,20 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"`## Issues`",
 		"max 4096 bytes",
 		"no machine-status JSON",
+		"Visual-first mapping, real data only:",
+		"`v:chart` (Vega-Lite, inline `data.values`) paired with `v:metric`",
+		"-> `v:mermaid`",
+		"fold hashes, line citations, and deep provenance into `<v:deep>`",
+		"Live state panel = compact current snapshot",
+		"prune completed/superseded items",
+		"Never fabricate numbers or placeholder metrics",
+		"with sparse data, compact prose or a short Markdown table is the honest fallback",
 	} {
 		if !strings.Contains(string(executor), want) {
 			t.Errorf("shipped executor prompt lost %q", want)
 		}
 	}
-	for _, stale := range []string{"only a plain JSON object", `{"k":"done"`, `"failed: <concise reason>"`, "Use fast `wb:reply` for simple confirmations"} {
+	for _, stale := range []string{"only a plain JSON object", `{"k":"done"`, `"failed: <concise reason>"`, "Use fast `wb:reply` for simple confirmations", "Sparse data: brief prose/table, no invented values/forced diagrams"} {
 		if strings.Contains(string(executor), stale) {
 			t.Errorf("shipped executor prompt retained strict-report wording %q", stale)
 		}

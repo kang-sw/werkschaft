@@ -268,7 +268,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     assert.equal((await panState()).panning, false, 'sub-threshold background click does not enter pan mode');
     assert.equal(await panel.count(), 0, 'sub-threshold background click still closes the floating inspector');
     console.log('pan: native scrollLeft drag, pointerup/cancel/lost capture cleanup, foreground exclusions, click suppression');
-    const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot });
+    const visualTruncations = await checkVisualGraph({ page, frame, card, origin, view, theme, openSettings, openEditor, closePanel, captureComparison, shot, drag });
     const roleHelp = card.locator('.node.kind-role[data-single-source]').first();
     const roleTip = card.locator('.tr-tip');
     await roleHelp.hover();
@@ -285,8 +285,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     assert.equal(geometry.pointerEvents, 'none');
     const helpText = await roleTip.locator('.tt-desc').textContent();
     assert.ok(helpText.trim());
-    await roleHelp.locator('[data-port]').first().hover();
-    assert.equal(await roleTip.isVisible(), false);
+    assert.equal(await roleHelp.locator('[data-port]').first().evaluate(el => getComputedStyle(el).pointerEvents), 'none', 'single output tooth is not a hover target');
     await roleHelp.click();
     assert.equal(await roleTip.isVisible(), false);
     assert.equal(await card.locator('aside.insp .playbook-description').textContent(), helpText);
@@ -557,7 +556,12 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     const row = size => card.locator(`[data-bare=${size}]`);
     await waitPreview(() => row('small').locator('select').selectOption('codex.medium'));
     await waitUntil('bare small row shows codex.medium', async () => (await row('small').locator('select').inputValue()) === 'codex.medium');
-    await drag(row('large').locator('[data-port]'), card.locator('[data-drop="harness:codex:small"]'));
+    await row('large').scrollIntoViewIfNeeded();
+    assert.deepEqual(await row('large').locator('.port').evaluate(el => {
+      const r = el.getBoundingClientRect(), hit = el.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return [getComputedStyle(el).pointerEvents, !!(hit && hit.closest('.port'))];
+    }), ['none', false], 'bare port stays a mounted anchor that never wins a hit test');
+    await drag(row('large').locator('.bn'), card.locator('[data-drop="harness:codex:small"]'));
     await waitUntil('bare large row shows codex.small', async () => (await row('large').locator('select').inputValue()) === 'codex.small');
     assert.equal(await row('large').locator('select').inputValue(), 'codex.small', 'a port drag onto a size chip pins the bare size');
     assert.equal(await row('small').locator('select').inputValue(), 'codex.medium');
@@ -571,7 +575,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
 
-    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID });
+    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID, shot });
 
     // 5. Staged reset to global: undoable, committed by Save.
     await waitPreview(() => card.locator('[data-tier-reset=project]').click());

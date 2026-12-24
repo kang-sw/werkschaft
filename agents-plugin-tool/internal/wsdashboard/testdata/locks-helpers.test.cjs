@@ -1705,7 +1705,7 @@ test('conversation Locks relay requires activation and routes to lkToggle', () =
   });
   const convo = fs.readFileSync(path.join(assets,'dashboard-conversation-frames.js'),'utf8');
   vm.runInContext(extractBlock(convo,/  function convoFrameAllowed\(m\)/,/  function convoBandDrop/),c);
-  const receiver = fs.readFileSync(path.join(assets,'dashboard-frames.js'),'utf8');
+  const receiver = readAssetSource('wsdashboard','dashboard-frames.js');
   const start = receiver.indexOf('  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)');
   const end = receiver.indexOf('  // A swap re-creates a changed topic',start);
   assert.ok(start >= 0 && end > start);

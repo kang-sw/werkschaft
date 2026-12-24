@@ -28,6 +28,13 @@ func TestDashboardReplacementLifetimeWiring(t *testing.T) {
 			t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
 			t.Setenv("WS_MCP_CONFIG_MANIFESTS", writeProxyTestManifest(t, true))
 			t.Setenv("WS_MCP_NO_DASHBOARD", "")
+			// Derive fixtures from the binary version so minor bumps do not
+			// trip the prior-minor cutover check (ErrCutoverHoldersActive).
+			verParts := strings.SplitN(version, ".", 3)
+			if len(verParts) < 3 {
+				t.Fatalf("unexpected version %q", version)
+			}
+			currentMinor := verParts[0] + "." + verParts[1]
 			dir, err := wsdashboard.Dir("")
 			if err != nil {
 				t.Fatal(err)
@@ -35,11 +42,11 @@ func TestDashboardReplacementLifetimeWiring(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, wsdashboard.MinorFloorFile), []byte("0.56\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, wsdashboard.MinorFloorFile), []byte(currentMinor+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			var shutdowns atomic.Int32
-			oldVersion := "0.56.0-alpha"
+			oldVersion := currentMinor + ".0-alpha"
 			if entry == "LAN swap" {
 				oldVersion = version
 			}

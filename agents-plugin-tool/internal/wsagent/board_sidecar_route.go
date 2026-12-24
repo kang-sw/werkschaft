@@ -30,21 +30,23 @@ func (rec Record) BoardSidecarFor(board, child string) bool {
 
 type boardSidecarRoute struct {
 	tier, root, spawner string
-	bundle              bundleOrigin
+	// rootBundle is the root-lead bundle stamp (Record.RootLeadTierBundle).
+	rootBundle string
+	bundle     bundleOrigin
 }
 
 func (t *harnessTarget) applyTier(rec *Record) {
 	rec.Tier, rec.TierBundle, rec.TierBundleTier = "", "", ""
 	if route := t.sidecar; route != nil {
 		rec.Tier, rec.TierBundle, rec.TierBundleTier = route.tier, route.bundle.slug, route.bundle.slot
-		rec.RootLeadHarness, rec.SpawnerBackend = route.root, route.spawner
+		rec.RootLeadHarness, rec.RootLeadTierBundle, rec.SpawnerBackend = route.root, route.rootBundle, route.spawner
 	}
 }
 
 // Use the same role/overlay walk, dynamic bundle resolution and authenticated
 // spawner as AgentSpawnPlaybook. An unchanged route needs no profile reload.
 func (r *Runner) boardSidecarTarget(caller AgentCaller, rec Record, resolve func(func(string) (string, error)) error) (*harnessTarget, error) {
-	route := &boardSidecarRoute{root: r.RootLeadHarness(caller), spawner: caller.VerifiedBackend}
+	route := &boardSidecarRoute{root: r.RootLeadHarness(caller), rootBundle: r.RootLeadTierBundle(caller), spawner: caller.VerifiedBackend}
 	var harness string
 	var mapping wsconfig.AgentTier
 	err := resolve(func(tier string) (string, error) {
@@ -65,6 +67,8 @@ func (r *Runner) boardSidecarTarget(caller AgentCaller, rec Record, resolve func
 	if profile == "" {
 		return nil, ErrHarnessUnsupported
 	}
+	// The root-lead bundle stamp is a detached-ancestry fallback only (the
+	// live root record wins), so a stale stamp alone never forces a reload.
 	unchanged := func() bool {
 		return rec.Backend == harness && rec.Profile == profile && rec.Tier == route.tier &&
 			rec.TierBundle == route.bundle.slug && rec.TierBundleTier == route.bundle.slot &&

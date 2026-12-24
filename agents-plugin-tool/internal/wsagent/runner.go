@@ -207,6 +207,10 @@ type Runner struct {
 	archiveAdoptMu  sync.Mutex
 	parkedWatchMu   sync.Mutex // serializes watch registration with synchronous archive detach
 
+	// supersededInertOnce logs once that the holder host cannot report
+	// superseded holders (superseded_core.go).
+	supersededInertOnce sync.Once
+
 	childMailScope string // immutable prefix derived from the runner directory
 	childMailRetry childMailCleanup
 

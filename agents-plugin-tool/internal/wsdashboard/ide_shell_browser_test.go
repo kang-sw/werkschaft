@@ -11,7 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestIdeShellPhase2BottomBarJS verifies botFit, live botWatch resizing and
+// TestIdeShellPhase2BottomBarJS verifies botFit, live botWatch resizing
+// (including the two-stage burn-span hiding before the .bu collapse) and
 // upward viewport-clamped popover placement for #shell-bottom anchors.
 func TestIdeShellPhase2BottomBarJS(t *testing.T) {
 	if testing.Short() {
@@ -65,6 +66,38 @@ var roundBar = makeBar(400, 401, { left: 1000, right: 1260, width: 260 }, { left
 check("botFit ignores 1px scroll/client rounding noise", [R.botFit(roundBar), roundBar.classList.contains("bu")], [0, false]);
 var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left: 860, right: 1260, width: 400 });
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
+check("botFit collapse without burn spans applies .bu-base with .bu", [tightBar.classList.contains("bu-base"), wideBar.classList.contains("bu-base")], [true, false]);
+
+// Weekly burn spans: .bu-base alone (return 0) when only the base pill fits, then .bu (return 1).
+function makeBurnBar(fullW, baseW) {
+  var classes = new Set(), rightW = 0;
+  var btn = { getBoundingClientRect: function () {
+    var w = classes.has("bu") ? 24 : classes.has("bu-base") ? baseW : fullW;
+    return { left: 1260 - w, right: 1260, width: w };
+  } };
+  var right = {
+    getBoundingClientRect: function () { return { left: 1260 - rightW, right: 1260, width: rightW }; },
+    querySelector: function (sel) { return sel === ".usage-toggle" ? btn : null; }
+  };
+  return {
+    resize: function (w) { rightW = right.clientWidth = right.scrollWidth = w; return this; },
+    classList: {
+      add: function (c) { classes.add(c); },
+      remove: function (c) { classes.delete(c); },
+      contains: function (c) { return classes.has(c); }
+    },
+    querySelector: function (sel) {
+      if (sel.indexOf("bot-right") >= 0) return right;
+      return sel === ".usage-burn" ? {} : null;
+    }
+  };
+}
+function burnFit(bar) { return [R.botFit(bar), bar.classList.contains("bu-base"), bar.classList.contains("bu")]; }
+var burnBar = makeBurnBar(300, 200);
+check("botFit keeps burn spans when the full pill fits", burnFit(burnBar.resize(400)), [0, false, false]);
+check("botFit hides burn spans only when the base pill fits", burnFit(burnBar.resize(250)), [0, true, false]);
+check("botFit collapses to .bu with .bu-base when the base pill overflows", burnFit(burnBar.resize(150)), [1, true, true]);
+check("botFit restores the full pill after widening", burnFit(burnBar.resize(400)), [0, false, false]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
 var m = POP_JS.match(/function railPopPlace\(phased\) \{[\s\S]*?\n  \}/);
@@ -164,6 +197,105 @@ const {readAssetSource} = require('./testdata/asset-source.cjs');
     await fits(false);
     await page.evaluate(() => { document.querySelector('.usage-harness').textContent = 'Usage '.repeat(12); });
     await fits(true);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+`)
+	})
+	t.Run("botWatchBurn", func(t *testing.T) {
+		wstestutil.RequirePlaywright(t)
+		runNode(t, "bottom bar burn-span stage 1 before .bu", `
+const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../wstestutil/js/testwait.cjs');
+const {readAssetSource} = require('./testdata/asset-source.cjs');
+const col = (key, num, pace, burn) => '<span class="usage-column"><span class="usage-current"><span class="usage-key">' + key +
+  '</span><span class="usage-number">' + num + '</span></span><span class="usage-pace">' + pace + '</span>' +
+  (burn ? '<span class="usage-burn over"><span class="usage-burn-v">' + burn + '</span></span>' : '') + '</span>';
+const group = burn => '<span class="usage-harness"><span class="usage-mark">C</span><span class="usage-columns">' +
+  col('5h', '20%', '+3%') + col('wk', '40%', '-2%', burn) + '</span></span>';
+(async () => {
+  const browser = await chromium.launch({headless: true,
+    ...(process.env.WS_CHROMIUM_EXECUTABLE ? {executablePath: process.env.WS_CHROMIUM_EXECUTABLE} : {})});
+  try {
+    const page = await browser.newPage({viewport: {width: 1400, height: 400}});
+    applyDefaultTimeouts(page);
+    await page.setContent('<!doctype html><div class="shell-bottom">' +
+      '<div class="bot-left"><span>Settings</span></div><div class="bot-center"></div>' +
+      '<div id="slot-bot-right" class="bot-right"><span>Locks</span><button class="usage-toggle">' +
+      '<span class="usage-mini">%</span>' + group('12.3%/d') + group('104.5%/d') + '</button></div></div>');
+    for (const file of ['dashboard-ide-shell.css', 'usage.css']) {
+      await page.addStyleTag({content: readAssetSource('wsdashboard', file)});
+    }
+    await page.addScriptTag({content: readAssetSource('wswhiteboard', 'layout-phase.js')});
+    await page.addScriptTag({content: readAssetSource('wsdashboard', 'rail.js')});
+    await page.evaluate(() => window.WsRail.botWatch(document.querySelector('.shell-bottom'), window));
+    // Stage (hidden burn spans, .bu) with the base pill unclipped on one line.
+    const stage = (hide, compact) => page.waitForFunction(([hide, compact]) => {
+      const bar = document.querySelector('.shell-bottom');
+      const button = bar.querySelector('.usage-toggle');
+      const right = button.parentElement;
+      const rbox = right.getBoundingClientRect(), pill = button.getBoundingClientRect();
+      const burns = [...button.querySelectorAll('.usage-burn')];
+      const values = [...button.querySelectorAll('.usage-burn-v')];
+      const paces = [...button.querySelectorAll('.usage-pace')];
+      const shown = el => getComputedStyle(el).visibility === 'visible';
+      const inside = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.left >= pill.left - 0.5 && b.right <= pill.right + 0.5; };
+      const burnOk = hide ?
+        burns.every(el => !shown(el) && el.getBoundingClientRect().width === 0) :
+        burns.every(el => shown(el) && inside(el));
+      const baseOk = compact || (paces.every(el => shown(el) && inside(el)) &&
+        new Set(paces.map(el => Math.round(el.getBoundingClientRect().top))).size === 1);
+      return bar.classList.contains('bu-base') === hide && bar.classList.contains('bu') === compact &&
+        burnOk && baseOk && values.every(el => el.getBoundingClientRect().width > 0) &&
+        pill.height <= 20.5 && right.scrollWidth <= right.clientWidth + 1 &&
+        pill.left >= rbox.left - 0.5 && pill.right <= rbox.right + 0.5;
+    }, [hide, compact]);
+    // The room box grows 1:1 with the viewport while the left cell keeps its
+    // max-content width; re-measure in case a media query moved it.
+    const roomTo = async target => {
+      for (let i = 0; i < 3; i++) {
+        const {room, vw} = await page.evaluate(() => ({
+          room: document.querySelector('.bot-usage-room').getBoundingClientRect().width,
+          vw: window.innerWidth,
+        }));
+        if (Math.abs(room - target) <= 1) return;
+        await page.setViewportSize({width: Math.round(vw + target - room), height: 400});
+      }
+    };
+    await stage(false, false);
+    const need = await page.evaluate(() => {
+      const button = document.querySelector('.usage-toggle');
+      const locks = button.parentElement.firstElementChild.getBoundingClientRect().width;
+      const burn = [...button.querySelectorAll('.usage-burn-v')].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+      const full = button.getBoundingClientRect().width + 6 + locks;
+      return {full, base: full - burn, burn};
+    });
+    if (!(need.burn > 40)) throw new Error('burn spans too narrow for a stage-1 band: ' + JSON.stringify(need));
+    const mid = (need.full + need.base) / 2;
+    await roomTo(mid);
+    await stage(true, false);
+    // Stage 1 must not oscillate: count class flips across rendered frames
+    // (a causal frame barrier, not a sleep).
+    const flips = await page.evaluate(() => new Promise(resolve => {
+      const bar = document.querySelector('.shell-bottom');
+      const seen = [];
+      const mo = new MutationObserver(recs => recs.forEach(rec => seen.push(rec.oldValue + ' -> ' + bar.className)));
+      mo.observe(bar, {attributes: true, attributeFilter: ['class'], attributeOldValue: true});
+      let frames = 0;
+      const tick = () => {
+        if (++frames < 12) { requestAnimationFrame(tick); return; }
+        mo.disconnect();
+        resolve(seen);
+      };
+      requestAnimationFrame(tick);
+    }));
+    if (flips.length) throw new Error('stage 1 oscillated: ' + JSON.stringify(flips));
+    await stage(true, false);
+    await roomTo(need.base - 30);
+    await stage(true, true);
+    await roomTo(mid);
+    await stage(true, false);
+    await page.setViewportSize({width: 1400, height: 400});
+    await stage(false, false);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `)

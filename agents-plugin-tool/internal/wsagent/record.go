@@ -39,6 +39,12 @@ type Record struct {
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`
+	// RootLeadTierBundle is the detached-ancestry copy of the root lead's
+	// TierBundle, stamped at spawn. It is never read while the root lead's
+	// record is reachable in memory: that record's current TierBundle wins,
+	// so a cleared root binding reaches every descendant at once
+	// (Runner.RootLeadTierBundle). Additive top-level recovery state (T0).
+	RootLeadTierBundle string `json:"root_lead_tier_bundle,omitempty"`
 
 	// ParentWorkflowMode is the deny-only workflow restriction captured
 	// from the spawning MCP caller (its connection's workflow mode): a
@@ -135,6 +141,8 @@ type Record struct {
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	// ComputerUseAccess is the live top-level lead desktop-control opt-in.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// CurlAccess is the live top-level lead HTTP access opt-in.
+	CurlAccess bool `json:"curl_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session

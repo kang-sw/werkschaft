@@ -1,0 +1,480 @@
+  // docFrame resolves through frameWins (contentWindow -> board frame),
+  // indexed again by every board swap and on any miss: a frame that moved
+  // without Element.moveBefore (a pin, a reorder) took a new window, and a
+  // message from a window that is no board frame finds none either way.
+  var frameWins = new WeakMap();
+  function indexFrames(scope) {
+    if (!scope || scope.nodeType !== 1) { frameWins = new WeakMap(); scope = doc; }
+    q("iframe.doc-frame", scope).forEach(function (f) {
+      if (typeof virtualStats !== "undefined") virtualStats.frameIndexes++;
+      if (f.contentWindow) frameWins.set(f.contentWindow, f);
+    });
+  }
+  function docFrame(win) {
+    if (!win || typeof win !== "object") return undefined;
+    var f = frameWins.get(win);
+    if (f && f.contentWindow === win && (inBoard(f) || convoFrame(f))) return f;
+    indexFrames();
+    f = frameWins.get(win);
+    return f && (inBoard(f) || convoFrame(f)) ? f : undefined;
+  }
+  // Only existing board items, stream entries, stable panels and topic anchors
+  // may be navigated. Topic chips never materialize unloaded closed topics.
+  function boardJump(id, opts, attempt) {
+    if (!attempt) {
+      cancelBoardJump();
+      if (typeof paletteCancel === "function") paletteCancel();
+      attempt = { pages: 0, cancelled: false, controller: typeof AbortController === "function" ? new AbortController() : null };
+      boardJump.attempt = attempt;
+    }
+    if (attempt.cancelled || boardJump.attempt !== attempt) return;
+    if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate && !gate(function () { boardJump(id, opts, attempt); }, { cancel: function () { attempt.cancelled = true; } })) return true;
+    if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
+    // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
+    var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };
+    if (grid && !tabShown("board") && !held($(id))) setTab("board");
+    // Hydration can reconcile the viewport. Keep the destination mounted
+    // until history navigation has selected its owning card.
+    var jumpBatch = BoardViewport.beginUpdate("board-jump");
+    try {
+      var isTopic = id.indexOf("topic-") === 0;
+      var quiet = !!(opts && opts.quiet), lopts = quiet ? { quiet: true } : undefined;
+      var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
+      if (typeof virtualHydrateForTarget === "function") {
+        virtualHydrateForTarget(id);
+        if (alternate !== id) virtualHydrateForTarget(alternate);
+      }
+      var target = null, unfoldTopic = window.WsCards && window.WsCards.unfoldTopic;
+      if (!isTopic && window.wbHistory) {
+        boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
+        if (!target && typeof virtualHydrateLazyTopics === "function" && virtualHydrateLazyTopics()) {
+          boardBoxes().some(function (b) { target = window.wbHistory.loadTarget(b, id, unfoldTopic, false, lopts) || (alternate !== id && window.wbHistory.loadTarget(b, alternate, unfoldTopic, false, lopts)); return !!target; });
+        }
+      }
+      var loaded = !!target;
+      // A target in history the page has not fetched yet jumps once its topic
+      // arrives (a second miss starts no further wait: its fetch fills nothing).
+      var waiting = !target && !isTopic && window.wbHistory && window.wbHistory.loading &&
+        [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
+      if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id, opts, attempt); }); return true; }
+      if (!target) target = $(id) || (alternate !== id && $(alternate));
+      // A target in a stub's body jumps once the stubs fill.
+      var stubs = !target && typeof boardStubWait === "function" && boardStubWait(attempt);
+      if (stubs) { stubs.then(function (n) {
+        try { if (n) boardJump(id, opts, attempt); }
+        finally { if (attempt.stubPending) attempt.stubPending--; if (typeof virtualReclaim === "function") virtualReclaim(); }
+      }); return true; }
+      if (!target && !isTopic) {
+        var more = boardQ("button.closed-more[data-closed-next]")[0];
+        // A cancelled loader still owns its disabled cursor until fetch/batch
+        // cleanup finishes. Wait for that owner before retrying the latest jump.
+        if (more && more.disabled && more.wbClosedLoad) {
+          more.wbClosedLoad.then(function () { boardJump(id, opts, attempt); });
+          return true;
+        }
+        // Ten pages bound both network work and retained archive DOM per jump.
+        var pending = more && !more.disabled && attempt.pages < 10 && (++attempt.pages, loadClosed(more, attempt));
+        if (pending && pending.then) {
+          pending.then(function (loadedMore) { if (loadedMore) boardJump(id, opts, attempt); });
+          return true;
+        }
+      }
+      if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
+      if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
+      function reveal() {
+        if (attempt.cancelled || boardJump.attempt !== attempt) return;
+        if (unfoldTopic) unfoldTopic(target);
+        // A paired reply card opens like a <details>, except for its reply band
+        // (#eR): reaching the answer does not unfold the card it answers.
+        for (var p = target; p && inBoard(p); p = p.parentNode) {
+          if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
+          else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+        }
+        if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
+        var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
+        // loadTarget has already navigated to an exact history target.
+        if (!loaded && card === target) { anchor.select(card, { smooth: false }); return; }
+        if (!loaded && w && w.navigate) w.navigate(target, { behavior: "instant" });
+        else if (!loaded && window.WsCards && window.WsCards.activate) window.WsCards.activate(target);
+        // History targets were anchored by the loader; never scroll their clip.
+        if (!target.closest(".wb-history")) {
+          if (!loaded && (!w || !w.navigate)) {
+            if (card) anchor.select(card, { smooth: false });
+            if (window.WsBoardScroll && window.WsBoardScroll.owns($("bcol"))) {
+              var navCol = $("bcol");
+              window.WsBoardScroll.jump(navCol.scrollTop + target.getBoundingClientRect().top - navCol.getBoundingClientRect().top, { behavior: "instant", knownTop: navCol.scrollTop });
+            } else target.scrollIntoView({ block: "start", behavior: "instant" });
+            if (card && anchor.land) anchor.land(target);
+          }
+        }
+      }
+      var targetTopic = !isTopic && target.closest && target.closest("section.topic[data-topic]");
+      if ((isTopic || (targetTopic && targetTopic.hasAttribute && targetTopic.hasAttribute("data-state-filtered"))) && window.WsCards && window.WsCards.revealTopic) {
+        if (!isTopic) loaded = false;
+        window.WsCards.revealTopic(target, reveal);
+      } else reveal();
+      return target;
+    } finally { BoardViewport.commitUpdate(jumpBatch); }
+  }
+  function cancelBoardJump() {
+    var attempt = boardJump.attempt;
+    if (!attempt) return;
+    attempt.cancelled = true;
+    if (attempt.controller) attempt.controller.abort();
+    boardJump.attempt = null;
+  }
+  function captureBoardHistory() {
+    return window.wbHistory ? boardBoxes().reduce(function (all, b) { return all.concat(window.wbHistory.capture(b)); }, []) : null;
+  }
+  // Native fragments also need to materialize paged panels and open folds.
+  // The board's own in-page link handler (form.js) defers to this one while
+  // wbBoardJump is set, so a pending update applies and a folded topic
+  // unfolds before the target is measured.
+  function boardLinkClick(e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (e.defaultPrevented || !a || !inBoard(a) || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var href = a.getAttribute("href") || "";
+    if (href.charAt(0) !== "#") return;
+    if (a.hasAttribute("data-wb-nav") && a.hasAttribute("data-wb-topic")) {
+      var selection = window.getSelection && window.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      e.preventDefault();
+      effectJump(a.getAttribute("data-wb-topic"), a.getAttribute("data-wb-nav"));
+      return;
+    }
+    if (!boardJump(href.slice(1))) return;
+    e.preventDefault();
+    try { window.history.replaceState(null, "", href); } catch (x) {}
+  }
+  doc.addEventListener("click", boardLinkClick);
+  window.wbBoardJump = boardJump;
+  onSessionReset(cancelBoardJump);
+  onSessionBoot(watchMockupFrames);
+  window.addEventListener("pagehide", cancelBoardJump);
+  window.addEventListener("popstate", cancelBoardJump);
+  doc.addEventListener("close", cancelBoardJump, true);
+  doc.addEventListener("visibilitychange", function () { if (doc.hidden) cancelBoardJump(); });
+  doc.addEventListener("wbhistoryload", function (e) {
+    var el = e.detail && e.detail.root;
+    if (!el || !inBoard(el)) return;
+    watchBoard(el);
+    restoreOpen(el);
+    mountFrames(el);
+    fmtTimes(el);
+    sweepOutImgs(el);
+    if (window.wbBindBoard) window.wbBindBoard(el);
+    if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(el);
+    if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
+    mermaid([el]);
+    math([el]);
+  });
+  window.addEventListener("hashchange", function () { boardJump(location.hash.slice(1)); });
+  if (location.hash) boardJump(location.hash.slice(1));
+  function str(v) { return typeof v === "string" ? v : ""; }
+  function num(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
+  function frameLink(m) {
+    var kind = str(m.kind), href = str(m.href);
+    if (kind === "url") { if (!/^https?:\/\//i.test(href)) return null; }
+    else if (kind === "attachment") { if (!/^\/s\/[a-z0-9]{1,64}\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp|txt)$/.test(href)) return null; }
+    else if (kind === "file") { if (!/^\/[^\/\\\x00-\x20\x7f][^\\\x00-\x20\x7f]*$/.test(href)) href = ""; }
+    else return null;
+    var a = doc.createElement("a");
+    a.setAttribute("data-wl", kind);
+    if (href) a.setAttribute("href", href);
+    if (str(m.rel)) a.setAttribute("data-rel", str(m.rel));
+    if (str(m.abs)) a.setAttribute("data-abs", str(m.abs));
+    if (kind === "file" && m.img === true) a.setAttribute("data-img", "");
+    return a;
+  }
+  // relayHref is the URL the host fetches for a frame's image request
+  // ({wbDoc: "img"}): href itself, only when it is on list, the frame
+  // element's own data-relay (wswhiteboard framedDoc, which the body's markup
+  // cannot reach), and only as this session's image route for an image file
+  // name with no other query part than a trailing version (&v=, which the
+  // served page adds and the route ignores); "" otherwise.
+  function relayHref(list, href) {
+    var pre = "/s/" + rid + "/image?path=", path, name;
+    if (!rid || !href || typeof href !== "string" || (" " + list + " ").indexOf(" " + href + " ") < 0) return "";
+    if (/^\/s\/[a-z0-9]{1,64}\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp)$/.test(href)) return href;
+    name = href.replace(/&v=[0-9a-z.]+$/, "");
+    if (name.indexOf(pre) !== 0 || /[\s&#]/.test(name)) return "";
+    try { path = decodeURIComponent(name.slice(pre.length).replace(/\+/g, " ")); } catch (x) { return ""; }
+    return /\.(avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(path) ? href : "";
+  }
+  // relayImage answers a topic-body frame's image request: the frame's
+  // opaque origin cannot load the protected image route, so this same-origin
+  // page fetches its file images, in-root and outside-root (the latter
+  // served only for a loopback viewer), then posts their bytes as a
+  // Blob to the frame. This is a security boundary between
+  // a body's scripts and this page's origin, and it stays narrow: only a
+  // message from one of this page's own body frames (docFrame), only a URL
+  // relayHref allows for that frame, only an answer that is an image, and
+  // only back to the frame that asked. It is never a generic fetch relay. A
+  // failed fetch (a LAN viewer's outside-root image, a missing file) answers
+  // nothing, and the frame keeps the path text.
+  function relayImage(f, m) {
+    var href = relayHref(f.getAttribute("data-relay") || "", m.href), id = m.id;
+    if (!href || typeof id !== "number" || !window.fetch) return;
+    // A frame asks again when the host asks for its height, in case its
+    // first request went out before this listener; each frame element
+    // fetches each of its requests once.
+    var asked = f.wbRelayAsked || (f.wbRelayAsked = {});
+    if (asked[id]) return;
+    asked[id] = true;
+    fetch(href, { credentials: "same-origin", redirect: "error" }).then(function (r) {
+      var type = (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      return r.ok && /^image\/[a-z0-9.+-]+$/.test(type) ? r.blob() : null;
+    }).then(function (b) {
+      if (b) postDoc(f, { wbDoc: "img", id: id, blob: b });
+    }, function () {});
+  }
+  // A frame's height lands in the next frame callback, with every other
+  // height reported meanwhile (applyFrameHeights): one host layout for a
+  // board's worth of frames rather than one per message. The height it
+  // eases from is its set height (style.height), 0 when it has none, as the
+  // stylesheet's iframe.doc-frame starts it, so nothing reads layout.
+  var frameSizes = new Map(), frameSizeFrame = 0;
+  function frameInOverviewPreview(f) {
+    return !!(f && window.WsOverview && window.WsOverview.inPreview && window.WsOverview.inPreview(f));
+  }
+  function queueFrameHeight(f, h) {
+    if (shHidden) return;
+    frameSizes.set(f, h);
+    if (!frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
+  }
+  function applyFrameHeights() {
+    if (shHidden) { frameSizes.clear(); frameSizeFrame = 0; return; }
+    var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "applyFrameHeights") : null;
+    var jCount = 0, update = null, kept = null;
+    try {
+    var batch = frameSizes;
+    frameSizes = new Map();
+    frameSizeFrame = 0;
+    // Every height applies at once, under one capture per actual scroller,
+    // including old frames and independent pinned columns. A frame's srcdoc
+    // never changes, so its height reports are the rendering of content the
+    // board already admitted (late images, fonts, a narrower column), never
+    // a pending external change: staging holds those as whole sections.
+    // Holding a visible frame's height left a swapped-in frame at 0 px, a
+    // blank card, until it fully left the view.
+    batch.forEach(function (h, f) {
+      if (f.isConnected === false) { batch.delete(f); return; }
+      if (Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) >= 1) f.wbKeep = false;
+    });
+    if (batch.size && typeof BoardScroll !== "undefined") update = BoardScroll.beginUpdate("frames");
+    convoFrameHeights(batch);
+    kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
+    batch.forEach(function (h, f) {
+      var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
+      f.style.height = to + "px";
+      if (typeof virtualSyncPendingFrame === "function") {
+        var pt = f.closest && f.closest("section.topic[data-wb-pending-frame]");
+        if (pt) virtualSyncPendingFrame(pt);
+      }
+      var wbUnmounted = !!f.wbUnmounted;
+      if (wbUnmounted) f.wbUnmounted = false;
+      // A frame the bands mounted (wbFirst, mountFrame) resizes its topic
+      // by the bands' doing once, when its first height changes it.
+      if (f.wbFirst) {
+        f.wbFirst = false;
+        if (Math.abs(to - from) >= 1) f.wbLanded = true;
+      }
+      // The first height a frame of a moving board swap reports eases
+      // from the height the frame stood at (board motion, slideBoard).
+      if (f.wbGrow) {
+        f.wbGrow = false;
+        var suppressGrow = wbUnmounted || (typeof boardReturnTimer !== "undefined" && !!boardReturnTimer);
+        // Resolve before the batch writes, through boardKeep's shared lookup.
+        // A capture:false keep here used to re-read layout after each height.
+        var s = !suppressGrow && kept && kept.scroller && kept.scroller(f);
+        if (s && !s.wbScrollOwner && f.animate && Math.abs(to - from) >= 1) f.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 200, easing: "ease-out" });
+      }
+      // A frame rendered before a theme switch (a board swap on a stream
+      // opened earlier) takes the current theme when it first reports.
+      postTheme(f);
+    });
+    if (kept) kept.h.apply();
+    if (update) BoardScroll.applyGeometryDelta("frames");
+    jCount = batch.size;
+    } finally {
+      if (kept && kept.h.end) kept.h.end();
+      if (update) BoardScroll.commitUpdate(update);
+      batch.forEach(function (_, f) { boardLandingMeasured(f); });
+      if (window.WsPanelCard) batch.forEach(function (_, f) { window.WsPanelCard.frameLifecycle(f, false); });
+      if (jTok) WsJank.end(jTok, { count: jCount });
+    }
+  }
+  // One bounded scalar snapshot travels with the panel's own frame or
+  // placeholder. It cannot address another document or survive its owner.
+  function restoreFrameViews(f) {
+    f.wbViewRevision = (f.wbViewRevision || 0) + 1;
+    postDoc(f, { wbDoc: "view-restore", generation: f.wbMeasureGen,
+      revision: f.wbViewRevision, rows: f.wbViewState || [] });
+  }
+  function frameViewNotice(f) {
+    f.wbViewReset = false;
+    if (!doc.hidden && !shHidden && window.WsToast) window.WsToast.show(
+      doc.documentElement.lang === "ko" ? "업데이트로 일부 보기 선택이 초기화되었습니다." :
+        "Some view choices were reset after this update.", { duration: 2600 });
+  }
+  function receiveFrameViews(f, m) {
+    if (!f.isConnected || !f.wbMeasureGen || !f.hasAttribute("data-srcdoc") ||
+        f.hasAttribute("data-mockup-src") || !/^entry:e[1-9][0-9]*$/.test(m.docKey) ||
+        m.docKey !== "entry:" + f.getAttribute("data-entry") || !f.closest(".entry-panel")) return;
+    if (m.wbDoc === "view-ready") {
+      if (!f.wbViewRevision) restoreFrameViews(f);
+      return;
+    }
+    if (m.wbDoc === "diagram-ready") {
+      // A replacement that removed the last view has no compiler to reply.
+      if (f.wbViewRevision || !f.wbViewState) return;
+      f.wbViewState = null;
+      f.wbViewReset = true;
+    } else {
+      if (!f.wbViewRevision || m.generation !== f.wbMeasureGen || m.revision !== f.wbViewRevision ||
+          !Array.isArray(m.rows) || m.rows.length > 32) return;
+      var rows = [];
+      for (var i = 0; i < m.rows.length; i++) {
+        var row = m.rows[i];
+        if (!Array.isArray(row) || row.length !== 6) return;
+        var copy = [];
+        for (var j = 0; j < row.length; j++) {
+          if (typeof row[j] !== "string" || row[j].length > 128) return;
+          copy.push(row[j]);
+        }
+        if (!/^(tab|set|toggle|node|scene|beat)$/.test(copy[2])) return;
+        rows.push(copy);
+      }
+      if (m.reset === true && f.wbViewState) f.wbViewReset = true;
+      f.wbViewState = rows.length ? rows : null;
+    }
+    // The visible document is still interactive during both promotion paints.
+    // Superseded pending frames cannot send changes back to their predecessor.
+    var next = f.wbOut && f.nextElementSibling;
+    if (next && next.wbNext && next.wbOld === f && next.hasAttribute("data-srcdoc")) {
+      next.wbViewState = f.wbViewState;
+      if (next.wbViewRevision) restoreFrameViews(next);
+    }
+    if (f.wbViewReset && !f.wbNext && !f.wbOut) frameViewNotice(f);
+  }
+  window.wbCardFindFrame = { post: postDoc };
+  window.addEventListener("message", function (e) {
+    var f = docFrame(e.source), m = e.data;
+    if (!f || !m || typeof m !== "object") return;
+    var key = f.getAttribute("data-doc-key");
+    if (!key || m.docKey !== key || f.getAttribute("data-doc") !== key) return;
+    if (convoFrame(f) && !convoFrameAllowed(m)) return;
+    if (m.wbDoc === "view-state" || m.wbDoc === "view-ready" || (m.wbDoc === "diagram-ready" && f.wbViewState)) {
+      receiveFrameViews(f, m);
+    } else if (m.wbDoc === "act") {
+      if (!convoFrame(f) || !Boolean(navigator.userActivation && navigator.userActivation.isActive === true) ||
+          !validWsActMessage(m)) return;
+      dispatchWsAct({ action: m.action, params: m.params, label: m.label.trim(), rid: rid });
+    } else if (m.wbDoc === "height") {
+      var h = num(m.height);
+      // A pending frame (frameGraft) keeps the old frame's height: once
+      // shown it is asked for its height again.
+      if (f.wbNext) { postTheme(f); return; }
+      if (h >= 0 && h < 100000) queueFrameHeight(f, h);
+      else postTheme(f);
+    } else if (m.wbDoc === "mermaid-error") {
+      var panel = f.closest(".entry-panel"), entry = f.getAttribute("data-entry");
+      if (!panel || !/^p[1-9][0-9]*$/.test(panel.id) || !/^e[1-9][0-9]*$/.test(entry || "") || typeof m.error !== "string") return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/mermaid-error", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ panel: panel.id, entry: entry, error: m.error.split("\n")[0].slice(0, 240) })
+      }).catch(function () {});
+    } else if (m.wbDoc === "render-error") {
+      var renderPanel = f.closest(".entry-panel"), renderEntry = f.getAttribute("data-entry");
+      if (!rid || !renderPanel || !/^p[1-9][0-9]{0,15}$/.test(renderPanel.id) || !/^e[1-9][0-9]{0,15}$/.test(renderEntry || "")) return;
+      if (typeof m.error !== "string" || !Number.isInteger(m.view) || m.view < 1 || m.view > 1000000) return;
+      var reason = m.error.slice(0, 240).split(/[\r\n\u0085\u2028\u2029]/, 1)[0].trim();
+      if (!reason) return;
+      var report = { panel: renderPanel.id, entry: renderEntry, kind: m.kind, view: m.view, error: reason };
+      if (m.kind === "chart") {
+        if (!Number.isInteger(m.chart) || m.chart < 1 || m.chart > 1000000) return;
+        report.chart = m.chart;
+      } else if (m.kind !== "view" || "chart" in m) return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/render-error", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report)
+      }).catch(function () {});
+    } else if (m.wbDoc === "jump") {
+      if (typeof m.topic === "string") effectJump(m.topic, str(m.id));
+      else boardJump(str(m.id));
+    } else if (m.wbDoc === "link") {
+      var a = frameLink(m);
+      if (!a) return;
+      a.wsPreviewOrigin = f.closest("section.topic[data-topic]");
+      // A body frame reports a plain click and a keyboard activation alike:
+      // a localhost page opens its web card on either, but only while the
+      // user is acting (a click in a frame activates this page too), so a
+      // body's script cannot open one by posting alone; otherwise its menu
+      // offers the card.
+      var act = navigator.userActivation;
+      if (webLink(a) && act && act.isActive) { window.WsWeb.open({ url: a.href }); return; }
+      // In the desktop app a frame's Cmd/Ctrl+click on a file link (mod)
+      // previews it, under the same user-activation gate.
+      if (m.mod === true && act && act.isActive && desktopPreview(a)) return;
+      var r = f.getBoundingClientRect();
+      openLinkMenu(a, r.left + num(m.x), r.top + num(m.y));
+    } else if (m.wbDoc === "img") {
+      relayImage(f, m);
+    } else if (m.wbDoc === "sel") {
+      if (typeof m.text !== "string" || f.wbNext || !inBoard(f)) return;
+      if (cchips) frameMention(f, m.text, num(m.x), num(m.y));
+      if (window.WsBoardSelection) window.WsBoardSelection.report(f, m.text);
+    } else if (m.wbDoc === "frontend-dump") {
+      var da = navigator.userActivation;
+      if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        doc.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", ctrlKey: true, bubbles: true, cancelable: true }));
+    } else if (m.wbDoc === "escape") {
+      var ea = navigator.userActivation;
+      if ((!ea || ea.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        window.WsMiniFrameEmitter?.escape?.();
+    } else if (m.wbDoc === "command-modal" || m.wbDoc === "search" || m.wbDoc === "ctrl-space") {
+      var sa = navigator.userActivation;
+      if ((!sa || sa.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        shCommandMessage({ key: m.wbDoc === "command-modal" ? "command-modal" : m.wbDoc, mode: m.mode, shortcut: m.shortcut });
+    } else if (m.wbDoc === "companion") {
+      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) companionShortcut();
+    } else if (m.wbDoc === "locks") {
+      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) lkToggle();
+    } else if (m.wbDoc === "rail") {
+      railKey();
+    } else if (m.wbDoc === "overview" || m.wbDoc === "git" || m.wbDoc === "ticketmap" || m.wbDoc === "files") {
+      var oa = navigator.userActivation;
+      if (!shHidden && (!oa || oa.isActive)) runGlobalShortcut(m.wbDoc);
+    } else if (m.wbDoc === "find-open") {
+      var fa = navigator.userActivation;
+      if ((!fa || fa.isActive) && window.wbCardFind && window.wbCardFind.openFor) window.wbCardFind.openFor(f);
+    } else if (m.wbDoc === "find-res") {
+      if (window.wbCardFind && window.wbCardFind.onFrameResult) window.wbCardFind.onFrameResult(f, num(m.seq), num(m.count));
+    } else if (m.wbDoc === "find-scroll") {
+      if (window.wbCardFind && window.wbCardFind.onFrameScroll) window.wbCardFind.onFrameScroll(f, num(m.seq), num(m.top), num(m.height));
+    } else if (m.wbDoc === "hover") {
+      if (window.wbCardFind && window.wbCardFind.setHoveredFrame) window.wbCardFind.setHoveredFrame(m.on ? f : null, f);
+    } else if (m.wbDoc === "wheel") {
+      var wdy = num(m.dy), wdx = num(m.dx), wmode = num(m.mode);
+      if (Math.abs(wdy) > Math.abs(wdx)) {
+        var wheelCol = $("bcol");
+        // Forwarded board intent bypasses native inner-scroller filtering.
+        if (wheelCol && wheelCol.contains(f)) BoardScroll.input({ type: "wheel", target: wheelCol, deltaY: wdy, deltaX: wdx });
+      }
+      var gal = window.WsCards && window.WsCards.gallery && window.WsCards.gallery();
+      if (gal && gal.contains(f)) {
+        if (window.WsCards.onFrameWheel) window.WsCards.onFrameWheel(f, wdy, wdx, wmode);
+      } else if (window.WsCards && window.WsCards.onFrameWheel) {
+        window.WsCards.onFrameWheel(f, wdy, wdx, wmode);
+      }
+    } else if (m.wbDoc === "middleclick") {
+      var ma = navigator.userActivation, col = $("bcol");
+      if (shHidden || !col || !col.contains(f)) return;
+      if (f.closest && f.closest("[data-max], .bgal")) return;
+      if (root.hasAttribute("data-board-max")) return;
+      if (doc.querySelector("#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open")) return;
+      if (ma && !ma.isActive) return;
+      if (window.WsOverview && window.WsOverview.toggle) window.WsOverview.toggle();
+    }
+  });

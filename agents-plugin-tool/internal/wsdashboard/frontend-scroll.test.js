@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
-const source = fs.readFileSync(__dirname + '/assets/dashboard.js', 'utf8');
+const source = ['dashboard.js', 'dashboard-layout-answers.js'].map(f => fs.readFileSync(__dirname + '/assets/' + f, 'utf8')).join('');
 
 test('scroll restoration coalesces read phase, keeps owners, and yields to input', () => {
   const frames = [], events = {}, order = [];
@@ -50,7 +50,7 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
   };
   vm.createContext(context);
   const convCore = readAssetSource('wsdashboard', 'dashboard-conversation.js');
-  const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
+  const conversation = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
   vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);

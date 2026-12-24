@@ -27,7 +27,7 @@ type closedSummary struct {
 	// The identifier alone supports privacy masking after the full record cools.
 	privacySessionID                      string
 	nativeDiscardedAt                     string
-	rootLeadHarness                       string
+	rootLeadHarness, rootLeadTierBundle   string
 	awaitingReport, settledInterruptError bool
 	state                                 State
 	wsKey, companionRole, holderID        string
@@ -62,11 +62,11 @@ func (s closedSummary) record() Record {
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
-		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
+		CurlAccess: st.CurlAccess, ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs, LastTurnStartedAt: st.LastTurnStartedAt,
 		InjectedPromptBytes: st.InjectedPromptBytes,
-		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
+		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness, RootLeadTierBundle: s.rootLeadTierBundle,
 		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo, historicalAssociation: s.historical, retiredHistory: s.retiredHistory}
 }
 
@@ -177,7 +177,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
 		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo, historical: rec.historicalAssociation, historicalMailPending: historicalMailPending, holderStopped: holderStopped, retiredHistory: rec.retiredHistory,
 		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: hydrated, rev: rev}
-	s.rootLeadHarness = rec.RootLeadHarness
+	s.rootLeadHarness, s.rootLeadTierBundle = rec.RootLeadHarness, rec.RootLeadTierBundle
 	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""

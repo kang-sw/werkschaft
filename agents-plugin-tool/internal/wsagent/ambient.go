@@ -110,6 +110,7 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
 	ambient = ambientWithDirective(ambient, c.computerUseAmbient())
+	ambient = ambientWithDirective(ambient, c.curlAccessAmbient())
 	if c.rec.CompanionRole == companionRoleRigStudio && c.r.opts.CompanionStudioContext != nil {
 		ambient = ambientWithDirective(ambient, c.r.opts.CompanionStudioContext(c.rec.ReplyID))
 	}

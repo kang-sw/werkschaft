@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import vm from "node:vm";
 import * as mod from "./computer-use.ts";
 import type { ComputerUseState } from "./computer-use.ts";
@@ -197,7 +198,7 @@ test("picker hides reserved local command from children even if harness advertis
 });
 
 test("trailing slash and bang prompts bypass local actions when sent as Computer Use text", () => {
-  const delivery = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-composer-delivery.js", import.meta.url), "utf8");
+  const delivery = createRequire(import.meta.url)("../../internal/wsdashboard/testdata/asset-source.cjs").readAssetSource("wsdashboard", "dashboard-composer-delivery.js");
   const body = delivery.slice(delivery.indexOf("  function sendMessageNow(opts)"), delivery.indexOf('    var win = typeof window', delivery.indexOf("  function sendMessageNow(opts)")));
   for (const prompt of ["/sleep", "/computer-use another", "!echo hello"]) {
     const ctx = vm.createContext({

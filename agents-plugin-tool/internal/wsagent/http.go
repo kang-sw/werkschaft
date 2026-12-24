@@ -203,6 +203,7 @@ type settingsRequest struct {
 	ExtChatAccess *[]string `json:"ext_chat_access"`
 	// ComputerUseAccess toggles desktop control independently from permission intent.
 	ComputerUseAccess      *bool `json:"computer_use_access"`
+	CurlAccess             *bool `json:"curl_access"`
 	ConvHistoryAccess      *bool `json:"conv_history_access"`
 	DashboardControlAccess *bool `json:"dashboard_control_access"`
 }
@@ -228,6 +229,7 @@ type leadRequest struct {
 	PluginIsolation        string   `json:"plugin_isolation"`
 	ExtChatAccess          []string `json:"ext_chat_access"`
 	ComputerUseAccess      bool     `json:"computer_use_access"`
+	CurlAccess             bool     `json:"curl_access"`
 	ConvHistoryAccess      bool     `json:"conv_history_access"`
 	DashboardControlAccess bool     `json:"dashboard_control_access"`
 	WhiteboardFirst        *bool    `json:"whiteboard_first,omitempty"`
@@ -336,7 +338,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "tier_bundle", "tier_bundle_tier") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "curl_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
 		sidecar, err := body.sidecarEnabled()
@@ -355,7 +357,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
-		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode}
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -514,7 +516,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/permission":
 		var body settingsRequest
-		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access") {
+		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "curl_access", "ext_chat_access", "dashboard_control_access") {
 			return
 		}
 		level, ack, err := body.selection()
@@ -533,6 +535,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && r.IsChild(id) && (body.Model != nil || body.Effort != nil || body.DashboardControlAccess != nil) {
 			err = &requestError{status: http.StatusForbidden, msg: "child session model and effort are fixed at spawn"}
+		}
+		if err == nil && body.CurlAccess != nil {
+			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
+				err = &requestError{status: http.StatusForbidden, msg: "curl_access applies to top-level lead sessions only"}
+			}
 		}
 		if err == nil && r.IsChild(id) && body.ComputerUseAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "computer_use_access applies to top-level lead sessions only"}
@@ -576,6 +583,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 						}
 					}
 				}
+				if body.CurlAccess != nil {
+					if err := c.setCurlAccess(*body.CurlAccess); err != nil {
+						return err
+					}
+				}
 				if body.ComputerUseAccess != nil {
 					if err := c.setComputerUseAccess(*body.ComputerUseAccess); err != nil {
 						return err
@@ -609,6 +621,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		if !decode(w, req, &body) {
 			return
 		}
+		if body.CurlAccess != nil {
+			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
+				writeAnswer(w, 0, nil, &requestError{status: http.StatusForbidden, msg: "curl_access applies to top-level lead sessions only"})
+				return
+			}
+		}
 		if body.present() {
 			writeAnswer(w, 0, nil, badRequest("permission selection requires settings/permission"))
 			return
@@ -617,7 +635,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			// Rotation owns a single settings transaction. Never commit
 			// unrelated changes before finding that the session is busy.
 			if body.Model != nil || body.Effort != nil || body.PermissionMode != nil || body.ExtChatAccess != nil ||
-				body.ComputerUseAccess != nil || body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
+				body.CurlAccess != nil || body.ComputerUseAccess != nil || body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
 				writeAnswer(w, 0, nil, badRequest("change whiteboard_sidecar separately"))
 				return
 			}
@@ -694,6 +712,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && body.ExtChatAccess != nil {
 			st, err = r.SetExtChatAccess(id, *body.ExtChatAccess)
+		}
+		if err == nil && body.CurlAccess != nil {
+			st, err = r.SetCurlAccess(id, *body.CurlAccess)
 		}
 		if err == nil && body.ComputerUseAccess != nil {
 			st, err = r.SetComputerUseAccess(id, *body.ComputerUseAccess)
