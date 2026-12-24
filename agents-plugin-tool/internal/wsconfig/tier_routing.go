@@ -533,7 +533,7 @@ func (g *TierGraph) validate() error {
 	}
 	for _, name := range names {
 		for _, size := range TierSizes {
-			if _, err := g.walkMode(name, size, "", "", tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walkMode(name, size, TierContext{}, tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
 				return err
 			}
 		}
@@ -584,8 +584,10 @@ func (g *TierGraph) BareTokens() []string {
 
 // resolveBare follows Bare for a bare size: ok is false when nothing
 // re-points it (the caller falls through to its own harness). A re-pointed size
-// on an invalid Bare refuses rather than launching on the wrong harness.
-func (g *TierGraph) resolveBare(raw, size, callerHarness, leadHarness string, runtime bool) (res TierResolution, ok bool, err error) {
+// on an invalid Bare refuses rather than launching on the wrong harness. An
+// @caller/@lead route resolves in ctx (bundle-first); a bundle route's caller
+// sink stays on ctx.CallerHarness.
+func (g *TierGraph) resolveBare(raw, size string, ctx TierContext, runtime bool) (res TierResolution, ok bool, err error) {
 	pointer, via := g.routing.Bare[size], "exact"
 	if pointer == "" {
 		pointer, via = g.routing.Bare[tierSelectorAll], "default"
@@ -606,12 +608,12 @@ func (g *TierGraph) resolveBare(raw, size, callerHarness, leadHarness string, ru
 		next = target.size
 	}
 	if target.kind == tierTargetDynamic {
-		err := g.resolveDynamic(&res, raw, target, next, callerHarness, leadHarness, runtime)
+		err := g.resolveDynamic(&res, raw, target, next, ctx, runtime)
 		return res, true, err
 	}
 	if target.kind != tierTargetHarness {
 		res.Hops = []TierHop{{From: raw, To: pointer, Via: via}}
-		err := g.resolveBundle(&res, target, next, callerHarness)
+		err := g.resolveBundle(&res, target, next, ctx.CallerHarness)
 		return res, true, err
 	}
 	res.Hops = []TierHop{{From: raw, To: target.name + "." + next, Via: via}}

@@ -279,7 +279,7 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 		Model:              mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
 		Tier: size, TierBundle: bundle.slug, TierBundleTier: bundle.slot,
 		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
-		spawnerBackend: lead.Backend, rootLeadHarness: lead.Backend,
+		spawnerBackend: lead.Backend, rootLeadHarness: lead.Backend, rootLeadTierBundle: lead.TierBundle,
 		policyKey: lead.WSKey, Label: label,
 	}, nil
 }

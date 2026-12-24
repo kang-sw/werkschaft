@@ -77,7 +77,7 @@ func (g *TierGraph) walkFailures() map[string]bool {
 	out := map[string]bool{}
 	for _, name := range sortedKeys(g.nodes) {
 		for _, size := range TierSizes {
-			if _, err := g.walkMode(name, size, "", "", tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
+			if _, err := g.walkMode(name, size, TierContext{}, tierWalkValidation); err != nil && !errors.Is(err, errTierTargetMissing) {
 				out[name+":"+size] = true
 			}
 		}
@@ -174,20 +174,23 @@ func (g *TierGraph) PointerSelectsBundle(name, selector string) bool {
 }
 
 // ResolveNode resolves node name at size as a node, even when a legacy bundle
-// shares its name (where the token name:size would select the bundle).
+// shares its name (where the token name:size would select the bundle), with
+// no bundle context: ResolveNodeIn with blank caller and lead bundles.
 func (g *TierGraph) ResolveNode(name, size, callerHarness string, leadHarnesses ...string) (TierResolution, error) {
+	return g.ResolveNodeIn(name, size, harnessTierContext(callerHarness, leadHarnesses))
+}
+
+// ResolveNodeIn is ResolveNode in ctx: @caller/@lead terminals on the walk
+// are bundle-first per ResolveIn.
+func (g *TierGraph) ResolveNodeIn(name, size string, ctx TierContext) (TierResolution, error) {
 	token, canonical := name+":"+size, NormalizedTier(size)
 	if _, shadowed := g.bundles[name]; !shadowed || g.nodes[name] == nil || canonical == "" {
-		return g.Resolve(token, callerHarness, leadHarnesses...)
+		return g.ResolveIn(token, ctx)
 	}
 	if err := g.Err(); err != nil {
 		return TierResolution{Token: token}, err
 	}
-	leadHarness := ""
-	if len(leadHarnesses) > 0 {
-		leadHarness = leadHarnesses[0]
-	}
-	return g.walk(name, canonical, callerHarness, leadHarness)
+	return g.walk(name, canonical, ctx)
 }
 
 func (g *TierGraph) validateTarget(target tierTarget, bare, packaged bool) error {

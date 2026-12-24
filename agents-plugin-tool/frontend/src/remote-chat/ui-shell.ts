@@ -1,6 +1,6 @@
 import { installZoomGuard } from "./ui-zoom-guard.ts";
 import { dismissConversationNotifications } from "./notifications.ts";
-import { watchAccountDiscovery } from "./account-runtime.ts";
+import { createAccountEnrollment } from "./ui-account-enroll.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
 import { createMeshNotices } from "./ui-mesh-controls.ts";
@@ -146,7 +146,8 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const serveDot = el(doc, "span", "rc-serve-dot"); serveDot.hidden = true;
   const serve = capabilities.serve ? createServe(root, resolvedOptions, t, run, (status) => { serveDot.hidden = status.connection_state !== "connected"; }) : undefined;
   const settings = el(doc, "div", "rc-settings");
-  scroller.append(listPane, directory.element, settings); if (serve) scroller.append(serve.sidebarElement);
+  const enroll = createAccountEnrollment({ doc, t, broker, report, visible, local: capabilities.deviceKind === "desktop" ? options.localAdapter : undefined });
+  scroller.append(listPane, enroll.element, directory.element, settings); if (serve) scroller.append(serve.sidebarElement);
   const navButtons = new Map<string, HTMLButtonElement>();
   const mobileNav = new Map<string, HTMLButtonElement>();
   function nav(label: string, glyph: RemoteIcon, group: HTMLElement, action: () => void) {
@@ -233,17 +234,14 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   backupCard.append(el(doc, "p", "rc-diag", t("비밀키와 토큰은 백업에 포함되지 않습니다. 새 기기에서는 PC를 다시 페어링하세요.")),
     button(doc, t("백업/가져오기"), () => modals.backup()));
   if (capabilities.deviceKind === "pwa") nav("백업/가져오기", "backup", railBottom, () => modals.backup());
-  // Account approval lives in Settings (mobile) and behind a rail button (tablet hides Settings); both hide until an account is pinned.
-  let approver: ReturnType<typeof createAccountApprover> | undefined;
-  if (capabilities.deviceKind === "pwa") {
-    const approverCard = settingsCard(t("계정 · 서버와 기기 관리")); approverCard.hidden = true;
-    const approverRail = nav("계정 · 서버와 기기 관리", "lock", railBottom, () => {
-      const panel = createAccountApprover({ doc, t, accounts: broker.accounts, run });
-      modals.panel(t("계정 · 서버와 기기 관리"), panel.element, () => panel.destroy()); run(panel.refresh);
-    }); approverRail.hidden = true;
-    approver = createAccountApprover({ doc, t, accounts: broker.accounts, run, onAccounts: (count) => { approverCard.hidden = approverRail.hidden = !count; } });
-    approverCard.append(approver.element); run(approver.refresh);
-  }
+  // Account approval lives in Settings (mobile) and behind a rail button (tablet and Desktop hide Settings); both hide until an account is pinned.
+  const approverCard = settingsCard(t("계정 · 서버와 기기 관리")); approverCard.hidden = true;
+  const approverRail = nav("계정 · 서버와 기기 관리", "lock", railBottom, () => {
+    const panel = createAccountApprover({ doc, t, accounts: broker.accounts, run });
+    modals.panel(t("계정 · 서버와 기기 관리"), panel.element, () => panel.destroy()); run(panel.refresh);
+  }); approverRail.hidden = true;
+  const approver = createAccountApprover({ doc, t, accounts: broker.accounts, run, onAccounts: (count) => { approverCard.hidden = approverRail.hidden = !count; } });
+  approverCard.append(approver.element); run(approver.refresh);
   if (options.swRegistrationError && capabilities.deviceKind === "pwa") {
     const inline = el(doc, "div", "rc-sw-notice rc-tablet-sw-notice");
     inline.append(el(doc, "span", "", swNoticeText), iconButton(doc, "close", t("닫기"), () => { inline.hidden = true; }));
@@ -262,13 +260,13 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     if (layout === "mobile" && resetPane) shell.dataset.pane = "list";
     setText(title, t(tab === "chats" ? "채팅" : tab === "addressbook" ? "주소록" : tab === "settings" ? "설정" : "Serve"));
     newRoom.hidden = tab !== "chats"; backup.hidden = tab !== "addressbook"; addPC.hidden = tab !== "addressbook"; refresh.hidden = tab !== "serve";
-    listPane.hidden = tab !== "chats"; directory.element.hidden = tab !== "addressbook"; settings.hidden = tab !== "settings";
+    listPane.hidden = tab !== "chats"; directory.element.hidden = tab !== "addressbook"; enroll.setActive(tab === "addressbook"); settings.hidden = tab !== "settings";
     chat.element.hidden = tab === "serve";
     if (serve) {
       serve.element.hidden = serve.sidebarElement.hidden = tab !== "serve"; serve.setVisible(visible && tab === "serve");
       if (changed && tab === "serve") run(serve.refresh);
     }
-    if (changed && tab === "settings" && approver) run(approver.refresh);
+    if (changed && tab === "settings") run(approver.refresh);
     navButtons.forEach((btn, key) => btn.setAttribute("aria-pressed", String(key === tab)));
     mobileNav.forEach((btn, key) => btn.setAttribute("aria-pressed", String(key === tab)));
     syncActive();
@@ -336,13 +334,12 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     }
     if (change.type === "host" && change.host.last_seq === 0) gaps.delete(change.host.host_id);
     // The first account host reveals the approver entry points without a reload.
-    if (change.type === "host" && change.host.account_id && approver && !approver.count()) run(approver.refresh);
+    if (change.type === "host" && change.host.account_id && !approver.count()) run(approver.refresh);
     if (change.type === "reload") run(() => loadMessages(true));
     if (change.type === "error") report(change.error);
     if (change.type === "adapter" && change.event.type === "error") report(change.event.message ?? change.event.code);
     queueRender();
   });
-  const stopAccounts = watchAccountDiscovery(broker, doc, report);
   const retryForwarding = () => run(() => broker.retryForwarding());
   const resumeForwarding = () => { if (!doc.hidden) retryForwarding(); };
   doc.addEventListener("visibilitychange", resumeForwarding);
@@ -412,7 +409,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   run(async () => { await broker.ready; await loadMessages(); syncActive(); options.onUnreadChange?.(broker.getTotalUnreadCount()); await refreshPush(); await serve?.refresh(); });
   return { mode, get layout() { return layout; }, element, broker, setRailDragState, moveRailPointer, dropRailPointer, openTab,
     setVisible(value: boolean) {
-      visible = value; serve?.setVisible(visible && tab === "serve"); syncActive();
+      visible = value; serve?.setVisible(visible && tab === "serve"); enroll.setVisible(value); syncActive();
     },
     refreshServe: async () => { await serve?.refresh(); },
     openApprovals() { if (!destroyed) attachmentUI.approvals.open(); },
@@ -433,8 +430,8 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       chat.destroy();
       doc.removeEventListener("visibilitychange", resumeForwarding);
       for (const event of ["online", "pageshow", "focus"]) doc.defaultView?.removeEventListener(event, retryForwarding);
-      stopAccounts(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
-      modals.close(); attachmentUI.destroy(); serve?.destroy(); approver?.destroy(); broker.setActiveConversation(); root.remove();
+      enroll.destroy(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
+      modals.close(); attachmentUI.destroy(); serve?.destroy(); approver.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
     },
   };

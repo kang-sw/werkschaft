@@ -8,7 +8,7 @@ const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { between } = require('./between.cjs');
 const { heldFilesSource } = require('./composer-files-harness.cjs');
 
-const source = name => (name === 'dashboard-drafts' || name === 'rail') ? readAssetSource('wsdashboard', name + '.js') :
+const source = name => (name === 'dashboard-drafts' || name === 'rail' || name === 'dashboard-composer-delivery' || name === 'dashboard-composer-status') ? readAssetSource('wsdashboard', name + '.js') :
   fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const fn = (source, name) => {
   const start = source.indexOf('  function ' + name + '(');

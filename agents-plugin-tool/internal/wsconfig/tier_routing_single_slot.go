@@ -108,16 +108,25 @@ func singleSlotPriorRelevant(routing TierRouting) bool {
 	return false
 }
 
-// ResolveDecision resolves the shared lightweight decision role for a caller.
-// Only an explicit stored decision "*" is used, at the nominal small size,
-// regardless of a coincident alias or bundle named decision; every other
-// stored selector is ignored. Without an explicit "*", the caller's harness
-// lightweight default (see tinyDefaultTier) is returned as a concrete
-// TierResolution with Model/Effort and no bundle, or, when the harness has no
-// such default, the graph's small fallback. A malformed graph is refused
-// rather than silently defaulted, and an explicit route that fails to resolve
-// returns its error without retrying another harness or default.
+// ResolveDecision resolves the decision role with no bundle context:
+// ResolveDecisionIn with blank caller and lead bundles.
 func (g *TierGraph) ResolveDecision(callerHarness, leadHarness string) (TierResolution, error) {
+	return g.ResolveDecisionIn(harnessTierContext(callerHarness, []string{leadHarness}))
+}
+
+// ResolveDecisionIn resolves the shared lightweight decision role for a
+// caller in ctx. Only an explicit stored decision "*" is used, at the nominal
+// small size, regardless of a coincident alias or bundle named decision;
+// every other stored selector is ignored. An explicit route's @caller/@lead
+// terminals are bundle-first per ResolveIn. Without an explicit "*", the
+// caller's harness lightweight default (see tinyDefaultTier) is returned as
+// a concrete TierResolution with Model/Effort and no bundle, or, when the
+// harness has no such default, the graph's small fallback; both key on
+// ctx.CallerHarness alone. A malformed graph is refused rather than silently
+// defaulted, and an explicit route that fails to resolve returns its error
+// without retrying another harness or default.
+func (g *TierGraph) ResolveDecisionIn(ctx TierContext) (TierResolution, error) {
+	callerHarness := ctx.CallerHarness
 	size := SingleSlotNominalTier(DecisionTierRole)
 	token := DecisionTierRole + ":" + size
 	if g == nil {
@@ -131,10 +140,10 @@ func (g *TierGraph) ResolveDecision(callerHarness, leadHarness string) (TierReso
 		explicit = strings.TrimSpace(pointers[tierSelectorAll])
 	}
 	if explicit != "" {
-		return g.walkMode(DecisionTierRole, size, callerHarness, leadHarness, tierWalkDecisionEntry)
+		return g.walkMode(DecisionTierRole, size, ctx, tierWalkDecisionEntry)
 	}
 	if tier, ok := tinyDefaultTier(callerHarness); ok {
 		return TierResolution{Token: token, Harness: tier.Backend, Size: size, Model: tier.Model, Effort: tier.Effort}, nil
 	}
-	return g.Resolve(size, callerHarness, leadHarness)
+	return g.ResolveIn(size, ctx)
 }

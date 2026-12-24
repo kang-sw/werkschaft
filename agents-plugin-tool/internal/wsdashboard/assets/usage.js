@@ -67,6 +67,15 @@
     var elapsed = Math.max(0, Math.min(1, (at - (w.resetsAt - duration)) / duration));
     return Math.round(w.percent - elapsed * 100);
   }
+  function burnValue(w) { return w && w.kind === "seven_day" && typeof w.dailyBurnPct === "number" && isFinite(w.dailyBurnPct) ? Math.max(0, w.dailyBurnPct) : null; }
+  function burnText(v) { return v === null ? "" : v.toFixed(1) + "%/d"; }
+  function burnRestDays(w, at) { return w.resetsAt ? (w.resetsAt - at) / 86400000 : 0; }
+  function burnState(w, at) {
+    var v = burnValue(w), restDays = burnRestDays(w, at);
+    if (v === null || !(restDays > 0)) return "";
+    return v * restDays > Math.max(0, 100 - w.percent) ? "over" : "under";
+  }
+  function burnWindowText(ms) { return (ms / 3600000).toFixed(1).replace(/\.0$/, "") + "h"; }
   function signedDelta(n) { return (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n) + "%"; }
   function remainText(ms) {
     var m = Math.max(0, Math.round(ms / 60000));

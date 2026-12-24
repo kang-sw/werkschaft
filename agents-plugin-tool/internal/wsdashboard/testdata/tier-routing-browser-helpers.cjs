@@ -868,7 +868,7 @@ async function checkVisualGraph(ctx) {
 }
 
 async function checkDynamicRouting(ctx) {
-  const { page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID } = ctx;
+  const { page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID, shot } = ctx;
   const SIZES = ['small', 'medium', 'large', 'xlarge'];
   const plain = value => JSON.parse(JSON.stringify(value));
   const traceOf = (v, name, size) => v.nodes.find(n => n.name === name).routes.find(r => r.size === size).trace;
@@ -945,6 +945,36 @@ async function checkDynamicRouting(ctx) {
     assert.match(await panel.locator('[data-via="@caller"]').first().textContent(), /@caller/);
     assert.doesNotMatch(await panel.locator('.tlines').textContent(), /codex\.|claude\.|gpt-|sonnet/);
 
+    // Bundle-first preview: an explicit @caller target lists, per bundle,
+    // the sizes that stay on it and the ones that fall back to the harness,
+    // straight from the backend view's bundles[].dynamic.
+    const bundleFirst = panel.locator('section[data-tier-bundle-first="1"]');
+    await bundleFirst.waitFor({ state: 'visible' });
+    assert.match(await bundleFirst.locator('.tr-dyn-hint').textContent(), /bundle/i);
+    const dynSizes = async (bundle, kind) => bundleFirst.locator('[data-tier-bundle-first-row="' + bundle + '"] [data-tier-bundle-first="' + kind + '"] [data-size]')
+      .evaluateAll(els => els.map(el => el.dataset.size));
+    // Earlier steps edit cost-saver's slots, so expectations follow the
+    // stored definitions; pi-fast-mix (small and large only) is untouched.
+    const storedBundles = (await view('global')).stored.bundles;
+    const definedSizes = name => storedBundles[name].slots ? SIZES.filter(s => storedBundles[name].slots[s]) : SIZES;
+    for (const name of ['cost-saver', 'pi-fast-mix', 'opus-max']) {
+      assert.deepEqual(await dynSizes(name, 'stays'), definedSizes(name), name + ' keeps its defined slots');
+      assert.deepEqual(await dynSizes(name, 'fallback'), SIZES.filter(s => !definedSizes(name).includes(s)), name + ' empty slots fall back to the harness');
+    }
+    assert.deepEqual(await dynSizes('pi-fast-mix', 'fallback'), ['medium', 'xlarge'], 'multi-slot bundle with empty slots falls back for them');
+    assert.deepEqual(await dynSizes('opus-max', 'stays'), SIZES, 'single-slot bundle stays on itself at every size');
+    assert.equal(await bundleFirst.locator('[data-tier-bundle-first-row="opus-max"] [data-tier-bundle-first="fallback"]').count(), 0);
+    assert.match(await bundleFirst.locator('[data-tier-bundle-first-row="pi-fast-mix"] [data-tier-bundle-first="stays"] [data-size=small] [data-tier-icon]').getAttribute('title'), /pi-fast-mix:small.*gpt-5\.6-luna/);
+    const piFallback = bundleFirst.locator('[data-tier-bundle-first-row="pi-fast-mix"] [data-tier-bundle-first="fallback"]');
+    assert.match(await piFallback.textContent(), /harness/i);
+    assert.doesNotMatch(await piFallback.evaluate(el => el.innerText + ' ' + Array.from(el.querySelectorAll('[title]')).map(x => x.title).join(' ')), /codex|claude|agy|werk/i, 'fallback rows stay harness-neutral');
+    const dynView = await view('project');
+    const piMix = dynView.bundles.find(b => b.name === 'pi-fast-mix');
+    assert.deepEqual(piMix.dynamic.map(d => [d.size, d.bundle_hit]), [['small', true], ['medium', false], ['large', true], ['xlarge', false]]);
+    assert.ok(piMix.dynamic.filter(d => !d.bundle_hit).every(d => d.route.bundle_fallback === 'pi-fast-mix'), JSON.stringify(piMix.dynamic));
+    assert.match(await panel.locator('.prow select').first().locator('option[value="lead:@lead"]').textContent(), /Root lead bundle or harness/);
+    if (shot('x')) await panel.screenshot({ path: shot('inspector-bundle-first.png'), animations: 'disabled' });
+
     const defaultTarget = () => panel.locator('.prow select').first();
     const primaryCallerInput = await defaultTarget().elementHandle();
     await defaultTarget().selectOption('lead:@lead');
@@ -955,6 +985,7 @@ async function checkDynamicRouting(ctx) {
     const smallExceptionInput = await (await pickTier('small')).elementHandle();
     await smallExceptionInput.selectOption('caller:@caller');
     await smallExceptionInput.waitForElementState('hidden');
+    assert.match(await panel.locator('option[value="caller:@caller"]').first().textContent(), /Caller bundle or harness/);
     assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
     await card.locator('.wire.explicit-lead').first().waitFor({ state: 'attached' });

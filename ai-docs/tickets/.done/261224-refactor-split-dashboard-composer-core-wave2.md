@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f05ca1b7e4d80f18
 sage-review-completeness-reviewed: f05ca1b7e4d80f18
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Composer Core Fragments (`delivery`, `exec`, `selections`, `status`)
@@ -145,6 +146,30 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-bo
    - Migrate the 2 frontend TS tests (`frontend/src/computer-use.test.ts:200`, `frontend/src/lib/session-controls-pre-router.test.ts:482`) via `createRequire(import.meta.url)` to `readAssetSource("wsdashboard", "dashboard-composer-delivery.js")`.
    - Migrate all 18 direct Node/browser/LoAF readers listed in `## Affected Files` (`frontend-voice.test.js`, `frontend-composer-send-entry.test.js`, `frontend-companion-rig-studio-composer.test.js`, `frontend-compact-agent-state.test.js`, `exec-hud-{reuse,strip}.test.js`, `frontend-voice-shared-inputs.test.js`, `testdata/{steer-outbox,convo-steer-all,draft-swap,draft-merge,whiteboard-only,composer-bang,textfiles-harness,loaf-phase4-assets,loaf-phase4-attribution}.*`, `testdata/{board-snap-deck-0512,selection-capture}.browser.cjs`).
 
+### Result (6ba046300d) - 2026-12-24
+
+- **Landed:** the 4 composer core fragments were split verbatim at base `806e952fb9` into 9 LF-only files, each `<= 30,720 B`:
+  - delivery: `send` 28,480 B + `delivery` 27,599 B
+  - exec: `exec` 29,641 B + `exec-model` 26,609 B
+  - selections: `selections-scope` 2,922 B + `selections` 28,068 B + `selections-frames` 12,943 B
+  - status: `status` 26,539 B + `status-actions` 23,515 B
+- **Registrations:** the new files are listed adjacently in `pages.go` `dashboardScriptFiles` and `asset_source_test.go`, and 4 logical keys were added to `testdata/asset-source.cjs`.
+- **Status seam:** the split uses the `L527/L528` seam found at HEAD, not this ticket's `L451/L452`. Commit `1ef77e4405` grew `dashboard-composer-status.js` to 1,044 lines / 50,054 B before this work started.
+- **Readers:** all 20 listed raw readers were migrated to `readAssetSource`. Two extensionless readers missing from `## Affected Files` were also migrated:
+  - `testdata/session-swap-cancel-fallback.test.cjs` reads `hasWindowCapture`, now in `send.js`, and `interruptTurn`, now in `status-actions.js`.
+  - `testdata/auxiliary-deferral.test.cjs` reads `dashboard-composer-exec`.
+- **Imports:** unused `fs`/`path` imports were removed from `frontend-composer-send-entry.test.js` and `frontend-companion-rig-studio-composer.test.js`.
+- **Verification:**
+  - `cmp` parity is exact for all 4 concatenations against `806e952fb9`.
+  - The guard diff over `.gitattributes`, `allowlist.tsv`, `harness_name_scan_test.go` and `preview_region_asset{,_test}.go` is empty.
+  - Focused Go tests passed: `TestDashboardAssetSource`, `TestAssembleDashboardScriptsUTF16SourceMap`, `TestScriptLineStartMetadata` and `TestReadWithCaptureSerialization`.
+  - `./internal/frontendcontract`, `TestCommonCodeHasNoHarnessNameBranch`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
+  - Full `go test -timeout 40m ./internal/wsdashboard` passed in 970s (4263 PASS, 8 SKIP). The default 600s timeout is too short for this package on the Home Mac.
+  - `node --test` over 26 files: 358 pass, 0 fail, 19 skip. Frontend TS: 21/21.
+  - Browser tests `TestSelectionCaptureBrowser`, `TestComposerExecBrowser`, `TestComposerExecHistoryBoundaryBrowser` and `TestComposerExecHistoryFallbackBrowser` passed.
+  - `TestBoardSnapDeck0512Browser` (`desktopShell is not defined`), `TestComposerExecJobsRetryBrowser` and `TestComposerExecSharedModelHistoryBrowser` (`TimeoutError`) fail the same way on base `806e952fb9`, so they predate this change.
+- **Review:** the lead chose `lite`. `code-review-lite` and `code-review-performance:medium` were both clean over `806e952fb9..6ba046300d`, with no escalation.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, verbatim `cmp` parity, syntax, and untouched-file guards** against `PRE_SPLIT_SHA`:
@@ -161,3 +186,8 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-bo
    - Pure-Node suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-voice.test.js frontend-voice-input-badge.test.js frontend-voice-shared-inputs.test.js frontend-composer-send-entry.test.js frontend-companion-rig-studio-composer.test.js frontend-compact-agent-state.test.js exec-hud-reuse.test.js exec-hud-strip.test.js testdata/steer-outbox.test.cjs testdata/convo-steer-all.test.cjs testdata/draft-swap.test.cjs testdata/draft-merge.test.cjs testdata/whiteboard-only.test.cjs testdata/textfiles.test.cjs testdata/textrefs.test.cjs testdata/composer-usercmd-v2.test.cjs testdata/composer-outbox-resilience.test.cjs testdata/session-switch-stale-hud.test.cjs testdata/session-commands.test.cjs testdata/wbupdate-virtualstore-perf.test.cjs testdata/loaf-phase4-assets.test.cjs testdata/loaf-phase4-attribution.test.cjs)`
    - Frontend TS tests (`agents-plugin-tool/frontend/package.json:8`): `(cd agents-plugin-tool/frontend && node --test src/computer-use.test.ts src/lib/session-controls-pre-router.test.ts)`
    - Opt-in Playwright browser tests (`testdata/board-snap-deck-0512.browser.cjs`, `testdata/selection-capture.browser.cjs`, `testdata/composer-bang.test.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit opt-in omission.
+
+
+## Resolution (2026-12-24)
+
+9 verbatim <=30 KiB fragments landed (6ba046300d); lite review clean

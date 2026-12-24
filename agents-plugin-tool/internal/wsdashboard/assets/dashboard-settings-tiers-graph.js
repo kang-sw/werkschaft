@@ -184,7 +184,9 @@
     lead.dataset.tierDynamicTerminal = "@lead";
     lead.tabIndex = 0;
     const lh = el("div", "th");
-    lh.append(el("b", "tn", tr("js.settings.tier_routing.dynamic.lead")), el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
+    const leadName = el("b", "tn", tr("js.settings.tier_routing.dynamic.lead"));
+    leadName.title = leadName.textContent;
+    lh.append(leadName, el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
     lead.append(inputPins("@lead", { slotPrefix: "@lead", dest: "lead", view: view }), lh,
       el("span", "tsub", tr("js.settings.tier_routing.dynamic.lead_sub")), tierStrip("drop", "@lead"));
     col.append(lead);

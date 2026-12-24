@@ -15,7 +15,7 @@ func TestSettingsTierRoutingWorkspaceOptions(t *testing.T) {
 	d := authFixture(t)
 	d.config = settingsTestBackend(t)
 	roots := []string{settingsTestWorkspace(t, d), settingsTestWorkspace(t, d)}
-	d.config.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, _, _ string) (any, error) {
+	d.config.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, _ wsconfig.TierContext) (any, error) {
 		if opts.ProjectRoot == "" || opts.RepoRoot != "" || scope != wsconfig.ScopeProject {
 			t.Fatalf("wrong resolved tier options: %+v %s", opts, scope)
 		}
@@ -63,7 +63,7 @@ func TestSettingsTierRoutingWorkspaceOptions(t *testing.T) {
 		}
 	}
 	// A backend rejecting a supported scope still uses the shared HTTP shape.
-	d.config.TierRouting = func(wsconfig.Options, wsconfig.Scope, json.RawMessage, string, string) (any, error) {
+	d.config.TierRouting = func(wsconfig.Options, wsconfig.Scope, json.RawMessage, wsconfig.TierContext) (any, error) {
 		return nil, wsconfigservice.ErrScope
 	}
 	if got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing", "", ""); got.Code != 409 || !strings.Contains(got.Body.String(), "scope_unsupported") {

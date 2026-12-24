@@ -73,6 +73,17 @@ function readAssetSource(pkg, name) {
     "dashboard-scenery-manager.js": ["dashboard-scenery-shell.js", "dashboard-scenery-manager.js"],
     "dashboard-shell-bridge.js": ["dashboard-shell-shortcuts.js", "dashboard-shell-bridge.js"],
   });
+  Object.assign(fragments, {
+    "dashboard-composer-delivery.js": ["dashboard-composer-send.js", "dashboard-composer-delivery.js"],
+    "dashboard-composer-exec.js": ["dashboard-composer-exec.js", "dashboard-composer-exec-model.js"],
+    "dashboard-composer-selections.js": ["dashboard-composer-selections-scope.js", "dashboard-composer-selections.js", "dashboard-composer-selections-frames.js"],
+    "dashboard-composer-status.js": ["dashboard-composer-status.js", "dashboard-composer-status-actions.js"],
+    "dashboard-composer-ucmd.js": ["dashboard-composer-ucmd.js", "dashboard-composer-ucmd-render.js"],
+    "dashboard-composer-ucmd-card.js": ["dashboard-composer-ucmd-card.js", "dashboard-composer-ucmd-card-drawer.js"],
+    "dashboard-bg-exec-monitor.js": ["dashboard-bg-exec-monitor-state.js", "dashboard-bg-exec-monitor.js"],
+    "dashboard-exec-hud.js": ["dashboard-exec-hud.js", "dashboard-exec-hud-render.js"],
+    "dashboard-exec-hud-peek.js": ["dashboard-exec-hud-peek.js", "dashboard-exec-hud-peek-output.js"],
+  });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {
     'page-stream.css': ['page-stream.css', 'page-stream-paired.css'],

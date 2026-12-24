@@ -26,7 +26,7 @@
     if (!field || field.wsc) return field && field.wsc;
     var editor = doc.createElement("div");
     var s = {
-      text: field.value, ranges: [], selection: [0, 0], seenCaret: false, programmaticFocus: false,
+      text: field.value, ranges: [], selection: [field.value.length, field.value.length], seenCaret: false, programmaticFocus: false,
       composing: false, nextKey: 0, revealFrame: 0, mounted: false, pinEl: null, onPinRemove: null,
       detached: false, caretMemo: null, api: null
     };
@@ -167,7 +167,9 @@
       });
     }
     Object.defineProperties(field, {
-      value: { configurable: true, get: function () { return s.text; }, set: function (v) { var before = valid(s.text, s.ranges); v = String(v); s.ranges = shifted(s.text, v, s.ranges); s.text = v; render(); changed(before); } },
+      // Clearing (send, reset, draft swap) forgets the old caret; without a
+      // remembered caret the saved one tracks the end, as a native textarea's does.
+      value: { configurable: true, get: function () { return s.text; }, set: function (v) { var before = valid(s.text, s.ranges); v = String(v); s.ranges = shifted(s.text, v, s.ranges); s.text = v; if (!v) s.seenCaret = false; if (!s.seenCaret) s.selection = [v.length, v.length]; render(); changed(before); } },
       selectionStart: { configurable: true, get: function () { return offsets()[0]; } },
       selectionEnd: { configurable: true, get: function () { return offsets()[1]; } }
     });

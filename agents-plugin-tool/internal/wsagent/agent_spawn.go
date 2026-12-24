@@ -234,6 +234,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		claimWidth:               claimWidth,
 		spawnerBackend:           caller.VerifiedBackend,
 		rootLeadHarness:          r.RootLeadHarness(caller),
+		rootLeadTierBundle:       r.RootLeadTierBundle(caller),
 		parentWorkflowMode:       effectiveParentWorkflowMode(caller),
 		policyKey:                caller.PolicyKey,
 		inlinePlaybook:           inline,

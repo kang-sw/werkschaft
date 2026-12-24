@@ -179,6 +179,16 @@
   gap: 6px;
   overflow: hidden;
 }
+/* Stage 1 (rail.js botWatch -> .bu-base) hides the weekly m.n%/d burn spans
+   in place. Each outer span collapses to zero width and keeps its 2.5px row
+   gap, so the pill loses exactly the inner .usage-burn-v widths, which keep
+   their natural inline size for ResizeObserver. overflow: clip also keeps
+   the hidden text out of #slot-bot-right's scroll width (botFit's botOver). */
+.shell-bottom.bu-base .bot-right .usage-burn {
+  max-width: 0;
+  overflow: clip;
+  visibility: hidden;
+}
 /* Keep the label parts at their natural widths for ResizeObserver while
    the mini trigger alone paints and takes up space in the right track. */
 .shell-bottom.bu .bot-right .usage-toggle {

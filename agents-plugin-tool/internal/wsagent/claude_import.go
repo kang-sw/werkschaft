@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsclaudeimport"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -127,10 +128,13 @@ func (r *Runner) prepareImportLaunch(raw json.RawMessage) (ImportLaunch, error) 
 }
 
 // ImportSummaryTarget resolves the compaction-summary tier without touching live
-// rotation state. Unsupported routes fall back to the launch tuple.
+// rotation state. Unsupported routes fall back to the launch tuple. The
+// imported lead is its own root lead, so both sides resolve bundle-first
+// through its launch bundle, as its compaction will once it is created.
 func (r *Runner) ImportSummaryTarget(l ImportLaunch) AcquireSpec {
 	rec := Record{Root: l.Root, Backend: l.Harness, Lead: true}
-	target, _, ok := r.summaryTargetResolver(r.supervisorConfig(rec), l.Harness)(l.Harness, "")
+	tierCtx := wsconfig.TierContext{CallerHarness: l.Harness, LeadHarness: l.Harness, CallerBundle: l.options.TierBundle, LeadBundle: l.options.TierBundle}
+	target, _, ok := r.summaryTargetResolver(r.supervisorConfig(rec), tierCtx)(l.Harness, "")
 	if ok {
 		target.SystemPrompt = ""
 		return target

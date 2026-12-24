@@ -250,7 +250,7 @@ func (r *Runner) superviseTick(now time.Time) *sync.WaitGroup {
 			candidate.cfg = r.supervisorConfig(candidate.rec)
 			candidate.caller = r.supervisorCallerHarness(candidate.rec, w)
 			candidate.spec, candidate.tier, err = r.supervisorTarget(candidate.cfg, w.Pool, stages.Triage,
-				candidate.caller, r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: candidate.rec.ReplyID}, Harness: candidate.caller}))
+				r.supervisorTierContext(candidate.rec.ReplyID, candidate.caller))
 			if err != nil {
 				if turn, ok := candidate.c.superviseGate(r.supervisorGateNow(now), candidate.pol); ok {
 					r.logSupervisor(candidate.rec, "triage check failed: %v", err)
@@ -511,8 +511,8 @@ func (b *supervisorBatch) triage(candidate supervisorCandidate, turn int64) {
 		return
 	default:
 	}
-	spec, tier, err := r.supervisorTarget(candidate.cfg, b.w.Pool, b.stages.Alert, candidate.caller,
-		r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: snap.rec.ReplyID}, Harness: candidate.caller}))
+	spec, tier, err := r.supervisorTarget(candidate.cfg, b.w.Pool, b.stages.Alert,
+		r.supervisorTierContext(snap.rec.ReplyID, candidate.caller))
 	if err != nil {
 		r.logSupervisor(snap.rec, "alert check failed: %v", err)
 		return
@@ -680,7 +680,7 @@ type supervisorReply struct {
 // whose registration rules out automated supervisor calls, and runs one
 // schema-checked one-shot call.
 func (r *Runner) supervisorStage(ctx context.Context, pool SupervisorPool, cfg wsconfig.Options, stage SupervisorStage, role, sessionReplyID, caller, prompt string, timeout time.Duration) (supervisorReply, error) {
-	spec, routedTier, err := r.supervisorTarget(cfg, pool, stage, caller, r.RootLeadHarness(AgentCaller{Parent: ParentRef{ReplyID: sessionReplyID}, Harness: caller}))
+	spec, routedTier, err := r.supervisorTarget(cfg, pool, stage, r.supervisorTierContext(sessionReplyID, caller))
 	if err != nil {
 		return supervisorReply{}, err
 	}
@@ -710,9 +710,19 @@ func executeSupervisorStage(ctx context.Context, pool SupervisorPool, spec Acqui
 	return reply, nil
 }
 
+// supervisorTierContext is the bundle-first context a supervised session's
+// stage roles resolve in: caller is supervisorCallerHarness, and the
+// session's own launch bundle pairs only when its record's backend is
+// caller (Runner.LaunchTierBundle), so a child watched on its parent's
+// harness resolves @caller harness-only. The root lead side is live-first.
+func (r *Runner) supervisorTierContext(sessionReplyID, caller string) wsconfig.TierContext {
+	return r.TierContext(AgentCaller{Parent: ParentRef{ReplyID: sessionReplyID}, Harness: caller})
+}
+
 // supervisorTarget is a stage's acquire spec and routed tier label through the
-// runner's routing graph, as companion tiers resolve.
-func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, caller string, leadHarness ...string) (AcquireSpec, string, error) {
+// runner's routing graph in tierCtx (bundle-first, as config.resolve_agent
+// previews it), as companion tiers resolve.
+func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, stage SupervisorStage, tierCtx wsconfig.TierContext) (AcquireSpec, string, error) {
 	if stage.Role == "" {
 		return AcquireSpec{}, "", errors.New("stage role is not declared")
 	}
@@ -724,7 +734,7 @@ func (r *Runner) supervisorTarget(cfg wsconfig.Options, pool SupervisorPool, sta
 	if err != nil {
 		return AcquireSpec{}, "", err
 	}
-	routed, err := graph.Resolve(stage.Role+":"+size, caller, leadHarness...)
+	routed, err := graph.ResolveIn(stage.Role+":"+size, tierCtx)
 	if err != nil {
 		return AcquireSpec{}, "", err
 	}

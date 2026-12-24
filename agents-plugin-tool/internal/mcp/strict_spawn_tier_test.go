@@ -63,7 +63,8 @@ func TestResolveAgentDirectLeadTierAndStrictInspection(t *testing.T) {
 		if !ok || model != "claude-"+size || compat != "claude."+size {
 			t.Fatalf("direct render %s: %s %s %v", size, model, compat, ok)
 		}
-		text := f.s.withRecommendedRenderBindingFor("path", "codex", "@lead."+size, opts, f.leadKey, "claude")
+		// An explicit lead harness is simulation context: harness-only on both sides.
+		text := f.s.withRecommendedRenderBindingIn("path", "codex", "@lead."+size, opts, f.leadKey, wsconfig.TierContext{CallerHarness: f.s.playbookHarness(), LeadHarness: "claude"})
 		if !strings.Contains(text, "recommended-model: claude-"+size) || !strings.Contains(text, "recommended-tier: claude."+size) {
 			t.Fatalf("direct render recommendation: %s", text)
 		}
@@ -122,7 +123,7 @@ func TestStrictRenderRecommendationsRespectSessionAndNativeMode(t *testing.T) {
 	if err := f.s.sessions.deleteOverride(f.leadKey, wsconfig.ItemAgentRejectBareSpawnTier); err != nil {
 		t.Fatal(err)
 	}
-	text := f.s.withRecommendedRenderBindingFor("path", "", "small", f.s.configOptions(), f.leadKey)
+	text := f.s.withRecommendedRenderBindingIn("path", "", "small", f.s.configOptions(), f.leadKey, f.s.tierContext(f.s.playbookHarness(), f.leadKey))
 	if !strings.Contains(text, "recommended-tier: @lead.small") {
 		t.Fatalf("unknown harness recommendation: %s", text)
 	}

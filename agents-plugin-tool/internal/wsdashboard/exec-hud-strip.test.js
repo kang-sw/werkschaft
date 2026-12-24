@@ -12,12 +12,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const assets = path.join(__dirname, 'assets');
 const schedulerSource = require('./testdata/scheduler-source.cjs');
-const hudSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud.js'), 'utf8');
-const peekSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud-peek.js'), 'utf8');
-const ownerSrc = fs.readFileSync(path.join(assets, 'dashboard-composer-exec.js'), 'utf8');
+const hudSrc = readAssetSource('wsdashboard', 'dashboard-exec-hud.js');
+const peekSrc = readAssetSource('wsdashboard', 'dashboard-exec-hud-peek.js');
+const ownerSrc = readAssetSource('wsdashboard', 'dashboard-composer-exec.js');
 const modelSrc = fs.readFileSync(path.join(assets, 'generated', 'exec-hud-model-classic.mjs'), 'utf8');
 
 function fn(src, name) {

@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
-const statusSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-status.js"), "utf8");
+const statusSrc = readAssetSource("wsdashboard", "dashboard-composer-status.js");
 const inputSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-input.js"), "utf8");
 const actionsSrc = fs.readFileSync(path.join(assetsDir, "dashboard-actions.js"), "utf8");
 const convoCss = readAssetSource("wsdashboard", "dashboard-composer.css");
@@ -184,7 +184,7 @@ test("CSS, template, input, and delegated action contracts for #convo-steer-all-
   assert.match(actionsSrc, /t\.closest\("#convo-steer-all-btn"\)[\s\S]*steerAllHeld\(u\)/);
 });
 
-const deliverySrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-delivery.js"), "utf8");
+const deliverySrc = readAssetSource("wsdashboard", "dashboard-composer-delivery.js");
 function flushHarness() {
   const calls = [], warnings = [], resets = [];
   const ctx = {
