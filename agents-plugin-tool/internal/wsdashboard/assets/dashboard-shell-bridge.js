@@ -342,7 +342,7 @@
           }
           break;
         case "scenery": if (on) shSceneryMessage(ent,m); break;
-        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; ent.toastOverlap = m.toastOverlap === true; if (on) shLayout(ent); break;
+        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; ent.popoverOverlap = typeof m.popoverOverlap === "boolean" ? m.popoverOverlap : ent.popover; ent.toastOverlap = m.toastOverlap === true; if (on) shLayout(ent); break;
         case "scroll": ent.y = m.y; if (on) shScroll(ent); break;
         case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
         case "theme":
@@ -439,10 +439,10 @@
     var shOwners = new Map();
     var shHosts = new Map();
     var SH_DIM_OVERLAY_SEL = ".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden]), .ssu-back.open";
-    var SH_POPOVER_SEL = ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])";
+    var SH_POPOVER_SEL = ".rpop:not([hidden]), .wcam-layer, .lmenu, .lmenu-tooltip:not([hidden]), .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])";
     var SH_SCENERY_SEL = ".gal-plus[data-scenery]";
-    var SH_OWNER_SEL = "dialog, .tk-iwin-back, .gwin-back, .wbv, .wsv-fullscreen, .bc-scrim, .d-tm-back, .au-scrim, .ssu-back, .rpop, .wcam-layer, .lmenu, .tk-drawer, #ec-add-popover, .bgpop, .xpeek, .bpc-pop, .icapsule-pop, .gal-plus";
-    var SH_HOST_SEL = "#composer, .rpop, dialog, .up-pinned, .up-token-view";
+    var SH_OWNER_SEL = "dialog, .tk-iwin-back, .gwin-back, .wbv, .wsv-fullscreen, .bc-scrim, .d-tm-back, .au-scrim, .ssu-back, .rpop, .wcam-layer, .lmenu, .lmenu-tooltip, .tk-drawer, #ec-add-popover, .bgpop, .xpeek, .bpc-pop, .icapsule-pop, .gal-plus";
+    var SH_HOST_SEL = "#composer, .rpop, .lmenu, dialog, .up-pinned, .up-token-view";
     var SH_WATCH_SEL = SH_OWNER_SEL + ", " + SH_HOST_SEL;
     function send(kind, m) {
       if (typeof compact !== "undefined" && compact) return;
@@ -605,48 +605,54 @@
       });
       return Math.round(a * 100) / 100;
     }
-    function toastOverlap() {
+    function shRects(el, allowStub) {
+      if (!el || el.closest?.("[hidden]") || !el.getClientRects) return null;
+      for (var raw = el.getClientRects(), out = null, stub = false, i = 0, r; i < raw.length; i++) {
+        if ((r = raw[i]) && r.right > r.left && r.bottom > r.top) (out || (out = [])).push(r);
+        else if (allowStub && r && typeof r.left !== "number") stub = true;
+      }
+      return out || (stub ? [] : null);
+    }
+    function shOverlap(a, b) {
+      for (var i = 0; i < a.length; i++) for (var j = 0; j < b.length; j++) {
+        if (a[i].left < b[j].right && a[i].right > b[j].left && a[i].top < b[j].bottom && a[i].bottom > b[j].top) return true;
+      }
+      return false;
+    }
+    var geoOn = false, geoPend = false, geoMO = null, geoRO = null, geoEls = [], geoEpoch = 0;
+    function onGeoScroll() {
+      if (shHidden || !geoOn || geoPend) return;
+      geoPend = true;
+      wsWritePhase(function () { geoPend = false; if (geoOn) queue(); });
+    }
+    function shGeoWatch(pops, scenic) {
+      var next = pops && pops.length && scenic && scenic.length ? pops.concat(scenic) : [];
+      if (next.length && geoOn && next.length === geoEls.length && next.every(function (el, i) { return el === geoEls[i]; })) return;
+      geoMO?.disconnect?.(); geoRO?.disconnect?.(); geoMO = geoRO = null; geoEls = next;
+      if (!next.length) {
+        geoPend = false;
+        if (geoOn) { geoOn = false; doc.removeEventListener?.("scroll", onGeoScroll, true); }
+        return;
+      }
+      if (!geoOn) { geoOn = true; doc.addEventListener?.("scroll", onGeoScroll, { capture: true, passive: true }); }
+      if (window.MutationObserver) { geoMO = new MutationObserver(queue); next.forEach(function (el) { geoMO.observe(el, { attributes: true, attributeFilter: ["style"] }); }); }
+      if (window.ResizeObserver) { geoRO = new ResizeObserver(queue); next.forEach(function (el) { geoRO.observe(el); }); }
+    }
+    function toastOverlap(anyOverlap) {
       bindToastObserver();
-      var host = toastRoot;
-      if (!host || !host.querySelectorAll) return false;
-      var toasts = host.querySelectorAll(".wstoast");
-      if (!toasts.length) return false;
-      var scenic = null;
-      function overlaps(a, b) {
-        return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      }
-      for (var i = 0; i < toasts.length; i++) {
-        var toastRects = toasts[i].getClientRects ? toasts[i].getClientRects() : [];
-        for (var j = 0; j < toastRects.length; j++) {
-          if (!scenic) {
-            scenic = [];
-            shPruneOwners();
-            shOwners.forEach(function (rec) { if (shIsScenery(rec.el)) scenic.push(rec.el); });
-          }
-          for (var k = 0; k < scenic.length; k++) {
-            var galleryRects = scenic[k].getClientRects ? scenic[k].getClientRects() : [];
-            for (var l = 0; l < galleryRects.length; l++) {
-              if (overlaps(toastRects[j], galleryRects[l])) return true;
-            }
-          }
-        }
-      }
+      var toasts = toastRoot && toastRoot.querySelectorAll ? toastRoot.querySelectorAll(".wstoast") : [];
+      for (var i = 0, r; i < toasts.length; i++) if ((r = shRects(toasts[i])) && anyOverlap(r)) return true;
       return false;
     }
     function post() {
       queued = null;
       if (shHidden) return;
       shPruneOwners();
-      // Board/root mutations only need the open-overlay state. Re-measure
-      // the mirrored header when it changes, resizes, or right-end handle
-      // widths (--drhw/--tkhw) change.
+      // Re-measure the mirrored header when it or handle widths change.
       var handlesKey = (root.style && typeof root.style.getPropertyValue === "function")
         ? ((root.style.getPropertyValue("--drhw") || "") + "|" + (root.style.getPropertyValue("--tkhw") || ""))
         : "";
-      if (handlesKey !== lastHandlesKey) {
-        lastHandlesKey = handlesKey;
-        headDirty = true;
-      }
+      if (handlesKey !== lastHandlesKey) { lastHandlesKey = handlesKey; headDirty = true; }
       if (headDirty) {
         headDirty = false;
         var top = doc.querySelector(".dwrap > .top"), h = region("head"), qs = $("qsslot");
@@ -663,23 +669,30 @@
           top: top.offsetHeight
         } : null;
       }
-      // A link menu, open tracker drawer or frozen window overlay's local z-index cannot outrank the
-      // shell header or rail either; lift its frame through the same layer as
-      // the other popovers. The read-only hover card (rail.js, .shp) is a
-      // tooltip and never lifts.
-      // While lifted for a popover the page drops its own background
-      // (data-lifted, dashboard-shell.css), so the shell's header and rail
-      // stay visible under the raised frame instead of going blank.
-      var popover = false;
+      var popEls = [], popRects = [], scenicEls = null, scenicRects = null, popover = false;
+      function anyOverlap(rects) {
+        if (!scenicRects) {
+          scenicEls = []; scenicRects = [];
+          shOwners.forEach(function (rec) {
+            if (!shIsScenery(rec.el)) return;
+            var r = shRects(rec.el);
+            if (r) { scenicEls.push(rec.el); scenicRects.push(r); }
+          });
+        }
+        return scenicRects.some(function (sr) { return shOverlap(rects, sr); });
+      }
       shOwners.forEach(function (rec) {
-        if (!popover && shIsPopover(rec.el) && rec.el.getClientRects().length > 0) popover = true;
+        if (!shIsPopover(rec.el)) return;
+        var r = shRects(rec.el, true);
+        if (r) { popover = true; if (r.length) { popEls.push(rec.el); popRects.push(r); } }
       });
-      var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, toastOverlap: toastOverlap() };
-      // The reads above run in the read phase, this write in the write phase.
+      var popoverOverlap = popRects.some(anyOverlap), epoch = geoEpoch;
+      var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, popoverOverlap: popoverOverlap, toastOverlap: toastOverlap(anyOverlap) };
       wsWritePhase(function () {
         if (root.hasAttribute("data-lifted") !== popover) {
           if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
         }
+        if (!shHidden && epoch === geoEpoch) shGeoWatch(popEls, scenicEls);
       });
       if (head) send("head", head);
       send("layout", layout);
@@ -690,6 +703,8 @@
     function phasePost() { if (queued === -1) post(); }
     if (typeof onSessionReset === "function") onSessionReset(function () {
       if (queued === -1) queued = null;
+      geoEpoch++;
+      shGeoWatch(null, null);
       shResetOwners();
     });
     function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = (wsReadPhase(phasePost), -1); }
@@ -760,6 +775,7 @@
     function hideFrameNow() {
       shHidden = true;
       if (window.WsWebNative) window.WsWebNative.frameHidden(true);
+      shGeoWatch(null, null);
       if (queued) { if (queued > 0) cancelAnimationFrame(queued); queued = null; }
       syncPageVisibility();
       // Doc frames stay mounted while the shell caches this page (they are

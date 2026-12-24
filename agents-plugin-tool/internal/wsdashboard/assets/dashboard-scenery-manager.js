@@ -162,7 +162,8 @@
       }
     }
     function shSceneryYield(ent) {
-      var shellYield = !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap));
+      var popoverYield = ent && (typeof ent.popoverOverlap === "boolean" ? ent.popoverOverlap : ent.popover);
+      var shellYield = !!(ent && (ent.dim > 0 || popoverYield || ent.toastOverlap));
       if (overlaySignal) overlaySignal.setShell(shellYield);
       var manager = window.WsSceneryManager;
       if (manager && typeof manager.setOverlayYield === "function") {

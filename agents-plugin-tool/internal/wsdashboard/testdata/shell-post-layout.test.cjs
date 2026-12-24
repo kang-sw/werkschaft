@@ -7,7 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-shell-b
 const init = source.match(/\n  function shFrameInit\(\) \{[\s\S]*?\n  \}\n  \/\/ shShellInit/)[0];
 const c = vm.createContext({console});
 vm.runInContext(`
-var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], listeners = {}, attrs = {};
+var reads = [], writes = [], posts = [], frames = new Map(), seq = 0, observers = [], resizeObservers = [], listeners = {}, docListeners = [], attrs = {};
 var queries = [], docNodes = [], toastNodes = [], shHidden = false, shTrackerRev = null, sessionResetHooks = [], lastLayoutState = null;
 var toastRoot = {querySelectorAll: function (sel) { return sel === ".wstoast" ? toastNodes : []; }};
 var header = {innerHTML: "head", offsetHeight: 40};
@@ -28,7 +28,12 @@ function MutationObserver(fn) {
   this.disconnect = function () { this.disconnected = true; };
   observers.push(this);
 }
-function ResizeObserver(fn) { this.observe = function () {}; }
+function ResizeObserver(fn) {
+  this.fn = fn; this.nodes = []; this.disconnected = false;
+  this.observe = function (n) { if (!this.disconnected) this.nodes.push(n); };
+  this.disconnect = function () { this.disconnected = true; };
+  resizeObservers.push(this);
+}
 function onSessionReset(fn) { if (typeof fn === "function") sessionResetHooks.push(fn); }
 function matchesSimple(el, part) {
   part = part.trim();
@@ -118,7 +123,17 @@ function fireAttr(el, name) {
 }
 var window = {innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0,
   WsShell: {alpha: function () { return .5; }}, addEventListener: function (k, fn) { (listeners[k] = listeners[k] || []).push(fn); }};
-var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, querySelectorAll: function (sel) { return q(sel); }, addEventListener: function () {}};
+var doc = {
+  body: {}, title: "title",
+  getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; },
+  querySelector: function () { return header; },
+  querySelectorAll: function (sel) { return q(sel); },
+  addEventListener: function (k, fn, opts) { docListeners.push({type: k, fn: fn, opts: opts, capture: opts === true || !!(opts && opts.capture)}); },
+  removeEventListener: function (k, fn, opts) {
+    var cap = opts === true || !!(opts && opts.capture);
+    docListeners = docListeners.filter(function (l) { return !(l.type === k && l.fn === fn && l.capture === cap); });
+  }
+};
 var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
@@ -225,6 +240,7 @@ assert.equal(toastObserverOptions.subtree, true);
 // cached; toast overlap parity covers lazy toasts, hidden toasts and data-scenery changes.
 {
   const wrapper = vmake('div', ['gallery-wrap']);
+  c.sceneryWrapper = wrapper;
   const portal = vmake('div', ['gal-plus'], {'data-scenery': '', hidden: ''});
   portal._read = 'gal';
   portal._rects = [{left: 150, top: 150, right: 250, bottom: 250}];
@@ -271,6 +287,8 @@ assert.equal(toastObserverOptions.subtree, true);
   assert.deepEqual(Array.from(c.reads), ['late-toast', 'late-gal'], 'late toast additions trigger layout');
   assert.equal(run('lastLayoutState.toastOverlap'), true, 'late toast overlap is reported');
   run('toastNodes = []; reads = [];');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [c.sceneryWrapper]}]); run('flush();');
+  run('reads = []; posts = []; queries = [];');
 }
 
 // Overlay parity for every selector family through cached candidates and scoped
@@ -693,6 +711,268 @@ for (const mode of ['absent', false, true]) {
     assert.equal(entry(true), false, 'a repeated obsolete message has no effect');
     assert.equal(entry(false), false, 'float false clears it');
   }
+}
+
+// Overlap-aware popover reporting, geometry edge cases, .lmenu-tooltip, and bounded
+// geometry re-measure trigger ((7202), (7204), (7205)).
+{
+  function withClosest(el) {
+    el.closest = function (sel) {
+      for (var cur = el; cur; cur = cur.parentNode) {
+        if (cur.matches && cur.matches(sel)) return cur;
+      }
+      return null;
+    };
+    return el;
+  }
+  function activeScrollListeners() {
+    return Array.from(c.docListeners).filter(l => l.type === 'scroll');
+  }
+  function activeStyleObservers() {
+    return c.observers.filter(o => !o.disconnected && o.nodes.some(([, opts]) => opts && opts.attributes && opts.attributeFilter && opts.attributeFilter.includes('style') && opts.attributeFilter.length === 1));
+  }
+  function activeGeoResizeObservers() {
+    return c.resizeObservers.filter(o => !o.disconnected && o.nodes.some(n => n !== c.header));
+  }
+  function fireDocScroll() {
+    Array.from(c.docListeners).filter(l => l.type === 'scroll').forEach(l => l.fn({type: 'scroll'}));
+  }
+
+  // Start clean with no scenery and no popovers: bounded trigger is inactive.
+  assert.equal(activeScrollListeners().length, 0, 'no scroll listener without popover+scenery');
+  assert.equal(activeStyleObservers().length, 0, 'no style observer without popover+scenery');
+  assert.equal(activeGeoResizeObservers().length, 0, 'no geo ResizeObserver without popover+scenery');
+
+  const galWrap = vmake('div', ['gallery-wrap']);
+  const gal = withClosest(vmake('div', ['gal-plus'], {'data-scenery': ''}));
+  gal._read = 'gal';
+  gal._rects = [{left: 600, top: 100, right: 1100, bottom: 700}];
+  childOf(galWrap, gal);
+  bodyChildObserver.fn([{addedNodes: [galWrap], removedNodes: []}]); run('flush();');
+  assert.equal(activeScrollListeners().length, 0, 'scenery alone activates no scroll listener');
+
+  // (a) Non-overlapping popover keeps popover:true + data-lifted while popoverOverlap:false.
+  const bpc = withClosest(vmake('div', ['bpc-pop'], {hidden: ''}));
+  bpc._read = 'bpc';
+  bpc._rects = [{left: 40, top: 120, right: 420, bottom: 340}];
+  bodyChildObserver.fn([{addedNodes: [bpc], removedNodes: []}]); run('flush();');
+  assert.equal(activeScrollListeners().length, 0, 'hidden popover activates no geo trigger');
+
+  run('reads = []; posts = [];');
+  call('setAttr(__a0, "hidden", null)', bpc); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'non-overlapping .bpc-pop keeps popover:true');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'non-overlapping .bpc-pop reports popoverOverlap:false');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'data-lifted remains set');
+  assert.equal(activeScrollListeners().length, 1, 'coexisting popover+scenery attaches one capturing scroll listener');
+  assert.equal(activeScrollListeners()[0].capture, true, 'scroll listener is capturing');
+  assert.equal(activeScrollListeners()[0].opts && activeScrollListeners()[0].opts.passive, true, 'scroll listener is passive');
+  assert.equal(activeStyleObservers().length, 1, 'coexisting popover+scenery attaches one style observer');
+  assert.equal(activeGeoResizeObservers().length, 1, 'coexisting popover+scenery attaches one ResizeObserver');
+
+  // (e) Scroll + .bpc-pop rAF reposition: disjoint -> overlapping -> disjoint.
+  // Rapid scrolls coalesce into one write-phase handoff; measuring runs in the next
+  // wsReadPhase after Frame 1's rAF reposition updates .bpc-pop coordinates.
+  run('posts = []; reads = [];');
+  fireDocScroll(); fireDocScroll(); fireDocScroll();
+  assert.equal(c.frames.size, 1, 'rapid scrolls coalesce into one frame');
+  // Simulate .bpc-pop rAF reposition onto scenery before Frame 2's read phase.
+  bpc._rects = [{left: 550, top: 120, right: 850, bottom: 340}];
+  run('flush();'); // Frame 1 write phase queues Frame 2 read phase
+  assert.equal(c.frames.size, 1, 'post-reposition read queued for next frame');
+  run('flush();'); // Frame 2 read phase measures updated geometry
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'scroll reposition onto scenery flips popoverOverlap to true');
+  // Scroll back off scenery -> overlapping -> disjoint.
+  run('posts = []; reads = [];');
+  fireDocScroll();
+  bpc._rects = [{left: 40, top: 120, right: 420, bottom: 340}];
+  run('flush(); flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'scroll reposition off scenery flips popoverOverlap back to false');
+
+  // Direct style mutation on open popover re-measures in both directions.
+  bpc._rects = [{left: 580, top: 120, right: 880, bottom: 340}];
+  call('fireAttr(__a0, "style")', bpc); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'style mutation onto scenery sets popoverOverlap:true');
+  bpc._rects = [{left: 40, top: 120, right: 420, bottom: 340}];
+  call('fireAttr(__a0, "style")', bpc); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'style mutation off scenery clears popoverOverlap');
+
+  // ResizeObserver callback on popover or scenery re-measures in both directions.
+  const geoRO = activeGeoResizeObservers()[0];
+  gal._rects = [{left: 350, top: 100, right: 1100, bottom: 700}];
+  geoRO.fn([]); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'scenery resize into popover sets popoverOverlap:true');
+  gal._rects = [{left: 600, top: 100, right: 1100, bottom: 700}];
+  geoRO.fn([]); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'scenery resize away clears popoverOverlap');
+
+  // (c) Two simultaneous popovers (one disjoint, one overlapping): closing the
+  // overlapping one clears popoverOverlap while keeping popover:true.
+  const pop2 = withClosest(vmake('div', ['icapsule-pop'], {hidden: ''}));
+  pop2._read = 'pop2';
+  pop2._rects = [{left: 650, top: 150, right: 820, bottom: 260}];
+  bodyChildObserver.fn([{addedNodes: [pop2], removedNodes: []}]); run('flush();');
+  call('setAttr(__a0, "hidden", null)', pop2); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true);
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'second overlapping popover yields scenery');
+  call('setAttr(__a0, "hidden", "")', pop2); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'disjoint first popover still keeps popover:true');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'closing overlapping popover releases yield immediately');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [pop2]}]); run('flush();');
+
+  // (e) Teardown when popover closes: all listeners/observers detach cleanly.
+  call('setAttr(__a0, "hidden", "")', bpc); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false);
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  assert.equal(activeScrollListeners().length, 0, 'closing popover detaches scroll listener');
+  assert.equal(activeStyleObservers().length, 0, 'closing popover disconnects style observer');
+  assert.equal(activeGeoResizeObservers().length, 0, 'closing popover disconnects geo ResizeObserver');
+  run('reads = []; posts = [];');
+  fireDocScroll();
+  assert.equal(c.frames.size, 0, 'scroll after teardown schedules zero frames');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [bpc]}]); run('flush();');
+
+  // (d) Zero-area rects, multi-fragment rects, hidden ancestors, and .shp exclusion.
+  const zeroPop = withClosest(vmake('div', ['rpop'], {}));
+  zeroPop._read = 'zero';
+  zeroPop._rects = [{left: 650, top: 150, right: 650, bottom: 260}, {left: 650, top: 150, right: 800, bottom: 150}];
+  bodyChildObserver.fn([{addedNodes: [zeroPop], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'zero-area rects do not count as visible popover');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'zero-area rects do not overlap');
+  // Multi-fragment rect: first fragment disjoint, second fragment overlapping.
+  zeroPop._rects = [{left: 10, top: 10, right: 100, bottom: 80}, {left: 620, top: 120, right: 700, bottom: 200}];
+  rootObserver.fn([]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true);
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'second overlapping fragment triggers popoverOverlap');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [zeroPop]}]); run('flush();');
+
+  // Hidden ancestor on popover is ignored with zero rect reads.
+  const hiddenHost = vmake('div', ['hidden-ancestor'], {hidden: ''});
+  const nestedPop = withClosest(vmake('div', ['rpop'], {}));
+  nestedPop._read = 'hidden-pop';
+  nestedPop._rects = [{left: 650, top: 150, right: 800, bottom: 260}];
+  childOf(hiddenHost, nestedPop);
+  run('reads = [];');
+  bodyChildObserver.fn([{addedNodes: [hiddenHost], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'popover under hidden ancestor is ignored');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  assert.deepEqual(Array.from(c.reads), [], 'popover under hidden ancestor is never measured');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [hiddenHost]}]); run('flush();');
+
+  // .rpop.shp hover card positioned over scenery is excluded and never measured.
+  const shpOver = withClosest(vmake('div', ['rpop', 'shp'], {}));
+  shpOver._read = 'shp-over';
+  shpOver._rects = [{left: 650, top: 150, right: 800, bottom: 260}];
+  run('reads = [];');
+  bodyChildObserver.fn([{addedNodes: [shpOver], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, '.rpop.shp over scenery never lifts');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, '.rpop.shp over scenery never overlaps');
+  assert.deepEqual(Array.from(c.reads), [], '.rpop.shp over scenery is never measured');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [shpOver]}]); run('flush();');
+
+  // (d) Fixed .lmenu-tooltip inside an open non-overlapping .lmenu ((7205)):
+  // toggling hidden queues a fresh layout post; late insertion directly into .lmenu
+  // is discovered via .lmenu in SH_HOST_SEL with zero document queries.
+  const lmenu = withClosest(vmake('div', ['lmenu'], {}));
+  lmenu._read = 'lmenu';
+  lmenu._rects = [{left: 40, top: 80, right: 260, bottom: 300}];
+  const tipWrap = vmake('span', ['lmenu-tip'], {});
+  const tip = withClosest(vmake('span', ['lmenu-tooltip'], {hidden: ''}));
+  tip._read = 'lmenu-tip';
+  tip._rects = [{left: 580, top: 110, right: 816, bottom: 180}];
+  childOf(tipWrap, tip);
+  childOf(lmenu, tipWrap);
+  run('posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [lmenu], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true);
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'hidden .lmenu-tooltip inside disjoint .lmenu does not overlap');
+  // Unhiding .lmenu-tooltip queues a fresh layout post and reports overlap.
+  run('posts = []; queries = [];');
+  call('setAttr(__a0, "hidden", null)', tip);
+  assert.equal(c.frames.size, 1, 'unhiding .lmenu-tooltip schedules a layout pass');
+  run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'visible fixed .lmenu-tooltip overlapping scenery sets popoverOverlap:true');
+  assert.deepEqual(Array.from(c.queries), [], 'toggling .lmenu-tooltip performs zero document sweeps');
+  // Re-hiding clears overlap.
+  call('setAttr(__a0, "hidden", "")', tip); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 're-hiding .lmenu-tooltip clears popoverOverlap');
+  // Late-inserted .lmenu-tooltip appended to the already-open .lmenu via host observer.
+  const lmenuHostObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === lmenu && opts && opts.childList && !opts.subtree));
+  assert.ok(lmenuHostObserver, '.lmenu gets a direct child-list host observer');
+  const lateTip = withClosest(vmake('span', ['lmenu-tooltip'], {}));
+  lateTip._read = 'late-tip';
+  lateTip._rects = [{left: 620, top: 120, right: 840, bottom: 190}];
+  childOf(lmenu, lateTip);
+  run('posts = []; queries = [];');
+  lmenuHostObserver.fn([{addedNodes: [lateTip], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'late-inserted visible .lmenu-tooltip reports overlap');
+  assert.deepEqual(Array.from(c.queries), [], 'late .lmenu-tooltip discovery performs zero document sweeps');
+  lmenuHostObserver.fn([{addedNodes: [], removedNodes: [lateTip]}]); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'removing late .lmenu-tooltip clears overlap');
+
+  // (e) Removing data-scenery while popover stays open detaches geo trigger cleanly.
+  assert.equal(activeScrollListeners().length, 1, 'geo trigger still active while .lmenu and scenery coexist');
+  call('__a0.removeAttribute("data-scenery"); fireAttr(__a0, "data-scenery")', gal); run('flush();');
+  assert.equal(activeScrollListeners().length, 0, 'removing data-scenery detaches scroll listener');
+  assert.equal(activeStyleObservers().length, 0, 'removing data-scenery disconnects style observer');
+  assert.equal(activeGeoResizeObservers().length, 0, 'removing data-scenery disconnects geo ResizeObserver');
+  // Restore data-scenery -> re-attaches; then hideFrameNow -> detaches cleanly.
+  call('__a0.setAttribute("data-scenery", ""); fireAttr(__a0, "data-scenery")', gal); run('flush();');
+  assert.equal(activeScrollListeners().length, 1, 'restoring data-scenery re-attaches scroll listener');
+  // (d) dim > 0 modal alongside non-overlapping .lmenu reports dim:0.5.
+  const dlg = vmake('dialog', [], {open: ''});
+  dlg._modal = true;
+  bodyChildObserver.fn([{addedNodes: [dlg], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), 0.5, 'modal dialog reports dim:0.5 alongside disjoint popover');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [dlg]}]); run('flush();');
+
+  // hideFrameNow detaches active geo trigger cleanly.
+  run('window.WsWebNative = null; function syncPageVisibility() {} function pauseDocFrames() {} window.wsHideFrame();');
+  assert.equal(activeScrollListeners().length, 0, 'hideFrameNow detaches scroll listener');
+  assert.equal(activeStyleObservers().length, 0, 'hideFrameNow disconnects style observer');
+  assert.equal(activeGeoResizeObservers().length, 0, 'hideFrameNow disconnects geo ResizeObserver');
+  run('shHidden = false;');
+  rootObserver.fn([]); run('flush();');
+  assert.equal(activeScrollListeners().length, 1, 'showing frame again re-attaches geo trigger');
+
+  // Hidden ancestor on scenery ignores scenery and detaches geo trigger.
+  call('setAttr(__a0, "hidden", "")', galWrap);
+  rootObserver.fn([]); run('flush();');
+  assert.equal(activeScrollListeners().length, 0, 'scenery under hidden ancestor detaches geo trigger');
+  call('setAttr(__a0, "hidden", null)', galWrap);
+  rootObserver.fn([]); run('flush();');
+  assert.equal(activeScrollListeners().length, 1);
+
+  // onSessionReset detaches active geo trigger cleanly.
+  call('sessionResetHooks.forEach(function (fn) { fn(); })');
+  assert.equal(activeScrollListeners().length, 0, 'onSessionReset detaches scroll listener');
+  assert.equal(activeStyleObservers().length, 0, 'onSessionReset disconnects style observer');
+  assert.equal(activeGeoResizeObservers().length, 0, 'onSessionReset disconnects geo ResizeObserver');
+}
+
+// (f) Host-side case "layout" handler fails safe when popoverOverlap is omitted ((7204))
+// and preserves explicit boolean popoverOverlap otherwise.
+{
+  const layoutCase = source.match(/case "layout":[^\n]+/);
+  assert.ok(layoutCase, 'host layout message handler present in dashboard-shell-bridge.js');
+  const seen = [];
+  const runCase = (m) => {
+    const ent = {};
+    const ctx = vm.createContext({ ent, m, on: true, shLayout: (e) => seen.push({ ...e }) });
+    vm.runInContext(`switch ("layout") { ${layoutCase[0]} }`, ctx);
+    return ent;
+  };
+  const explicitFalse = runCase({ pincol: false, dim: 0, popover: true, popoverOverlap: false, toastOverlap: false });
+  assert.equal(explicitFalse.popover, true);
+  assert.equal(explicitFalse.popoverOverlap, false, 'explicit popoverOverlap:false is preserved');
+  const explicitTrue = runCase({ pincol: false, dim: 0, popover: true, popoverOverlap: true, toastOverlap: false });
+  assert.equal(explicitTrue.popoverOverlap, true);
+  const legacyOmitted = runCase({ pincol: false, dim: 0, popover: true });
+  assert.equal(legacyOmitted.popover, true);
+  assert.equal(legacyOmitted.popoverOverlap, true, 'omitted popoverOverlap on popover:true fails safe to true');
+  const legacyClosed = runCase({ pincol: false, dim: 0, popover: false });
+  assert.equal(legacyClosed.popoverOverlap, false, 'omitted popoverOverlap on popover:false stays false');
+  assert.equal(seen.length, 4);
 }
 
 console.log('shell post layout: cached header, cached overlay candidates, scoped wrappers, lazy toasts, session reset and churn passed');
