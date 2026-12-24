@@ -18,6 +18,9 @@
   // marks them stopping until the answer, whichever list lands meanwhile).
   var xhStrip = null, xhNow = 0, xhPeekSince = null, xhTipKind = "", xhStopReq = Object.create(null);
   var xhTip = null, xhTipFor = "", xhRo = null, xhDismissed = Object.create(null), xhDismissKey = "ws.xhud.dismissed." + rid, xhHidden = 0, xhActive = "";
+  var xhPhaseOwner = {}, xhLayoutGen = 0, xhDirtyHidden = false, xhPendingHeld = null, xhTipFollowPending = false, xhProbed = [];
+  var xhRoSizes = typeof WeakMap === "function" ? new WeakMap() : null;
+  var xhMoreW = 0, xhMoreWKey = "", xhAggW = 0, xhCompactW = 0, xhAggWKey = "", xhAggBuiltKey = "", xhLastDecision = "";
   var XH_PIN_MS = 10000, XH_FADE_MS = 12000, XH_NARROW_PX = 320, XH_GAP = 6, XH_MAX_CHIPS = 12;
   // xhBuilt: the job lifetimes whose chip has entered (the enter motion plays
   // once); xhFoldSeen: the fold's drawn values (xhFoldKey).
@@ -133,6 +136,7 @@
   function xhWorst(w) { return w === "fail" ? ["fail", "×"] : w === "warn" ? ["warn", "?"] : null; }
   function xhBuildChip(j) {
     var slot = xhEl("span", "xslot");
+    slot.hidden = true;
     slot.setAttribute("data-xid", j.id);
     var st = xhSt(j), ended = xhEnded(j), head = xhCmdHead(j.command);
     var b = xhEl("button", "xchip" + (ended ? " ended" : "") + (xhBuilt[j.id] ? "" : " enter"));
@@ -198,11 +202,71 @@
     xhAgg.setAttribute("aria-haspopup", "dialog");
     xhBindGroup(xhGroup);
     if (window.ResizeObserver) {
-      xhRo = new ResizeObserver(function () { xhLayout(); });
+      xhRo = new ResizeObserver(xhObserved);
       [((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), $("ibadge"), $("sbadge"), $("bgbadge"), $("monbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge")].forEach(function (n) { if (n) xhRo.observe(n); });
     }
-    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { xhLayout(); });
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { xhResetWidths(); xhLayout(); });
     return xhGroup;
+  }
+  function xhPageHidden() {
+    return (typeof shHidden !== "undefined" && shHidden) || (typeof docHidden === "function" ? docHidden() : !!(doc && doc.hidden));
+  }
+  function xhEntryBox(e) {
+    if (!e) return null;
+    var bbs = e.borderBoxSize;
+    if (bbs) {
+      var b = Array.isArray(bbs) || bbs.length ? bbs[0] : bbs;
+      if (b && typeof b.inlineSize === "number" && typeof b.blockSize === "number") return { w: b.inlineSize, h: b.blockSize };
+    }
+    var cr = e.contentRect;
+    if (cr && typeof cr.width === "number" && typeof cr.height === "number") return { w: cr.width, h: cr.height };
+    return null;
+  }
+  function xhObserved(entries) {
+    if (!xhGroup || !xhMore || xhAbsent) return;
+    if (xhPageHidden()) { xhDirtyHidden = true; return; }
+    if (!entries || !entries.length) return;
+    var changed = false;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i], t = e && e.target;
+      if (!t || t.isConnected === false) continue;
+      var box = xhEntryBox(e);
+      if (!box) { changed = true; if (xhRoSizes) xhRoSizes.delete(t); continue; }
+      var prev = xhRoSizes ? xhRoSizes.get(t) : null;
+      if (!prev || Math.abs(box.w - prev.w) >= 0.5 || Math.abs(box.h - prev.h) >= 0.5) {
+        changed = true;
+        if (xhRoSizes) xhRoSizes.set(t, box);
+      }
+    }
+    if (!changed) return;
+    if ((!xhStrip || !xhStrip.total) && !xhVis.length && !xhHidden && xhGroup.hidden) return;
+    xhLayout();
+  }
+  function xhResetWidths() {
+    for (var i = 0; i < xhSlots.length; i++) xhSlots[i].w = 0;
+    xhMoreW = xhAggW = xhCompactW = 0;
+    xhMoreWKey = xhAggWKey = "";
+  }
+  function xhProbeOn(el) {
+    if (!el || !el.style) return;
+    if (xhProbed.indexOf(el) < 0) xhProbed.push(el);
+    el.style.position = "fixed";
+    el.style.left = "0";
+    el.style.top = "0";
+    el.style.visibility = "hidden";
+    el.style.pointerEvents = "none";
+    el.hidden = false;
+  }
+  function xhProbeOff(el) {
+    if (!el || !el.style) return;
+    el.style.position = "";
+    el.style.left = "";
+    el.style.top = "";
+    el.style.visibility = "";
+    el.style.pointerEvents = "";
+  }
+  function xhClearProbes() {
+    while (xhProbed.length) xhProbeOff(xhProbed.pop());
   }
   // A chip is rebuilt only when what it draws or reads out changed: its state,
   // label, state text (exit code, signal, a user stop), queue place with its
@@ -263,13 +327,14 @@
       if (cur !== xhMore) g.insertBefore(xhMore, cur);
       if (xhMore.nextSibling !== xhAgg) g.insertBefore(xhAgg, xhMore.nextSibling);
       xhChipExpanded();
+      xhPendingHeld = held;
+      xhTipFollowPending = true;
       xhLayout();
       if (held !== null && !g.contains(doc.activeElement)) {
         var back = (held && g.querySelector('.xchip[data-xid="' + held + '"], [data-xkind="' + held + '"]')) || null;
         if (!back || back.hidden || !back.getClientRects().length) back = xhButtons()[0];
         if (back) back.focus();
       }
-      xhTipFollow();
     } else {
       xhChipExpanded();
       if (xhTickText()) xhLayout();
@@ -306,7 +371,12 @@
     var resized = false;
     q("[data-xsince]", xhGroup).forEach(function (n) {
       var next = xhFmtElapsed(Date.now() - Number(n.getAttribute("data-xsince")));
-      if (n.textContent.length !== next.length) resized = true;
+      if (n.textContent.length !== next.length) {
+        resized = true;
+        var chip = n.closest && n.closest("[data-xid]");
+        var slot = chip && xhSlotById[chip.getAttribute("data-xid")];
+        if (slot) slot.w = 0;
+      }
       if (n.textContent !== next) n.textContent = next;
     });
     // The peek's clock is one known node (its tabs carry none): never a walk of the panel.
@@ -329,18 +399,11 @@
     var next = xhStrip ? xhStrip.nextDeadline : 0;
     if (next) xhFadeTimer = setTimeout(function () { xhFadeTimer = 0; xhRender(false); }, Math.min(Math.max(0, next - now) + 30, 30000));
   }
-  // layout decides how many chips fit in what is left of the strip. The
-  // interrupt badge's slot is reserved even while it is hidden (visibility), and
-  // the subagent, background and monitor badges are counted first; the group
-  // gets the remainder: all chips, then chips and +N, then one aggregate
-  // chip, then the aggregate's node alone, then nothing.
+  // layout decides how many chips fit in what is left of the strip.
   function xhLayout() {
     if (!xhGroup || !xhMore) return;
-    // A fold or fade can hide the chip that holds the keyboard: focus moves to
-    // what stands for it instead of falling to the page.
-    var held = xhGroup.contains(doc.activeElement) ? doc.activeElement : null;
+    if (xhPageHidden()) { xhDirtyHidden = true; return; }
     xhLayoutNow();
-    if (held && (held.closest("[hidden]") || !held.getClientRects().length)) xhFocusStrip("");
   }
   // foldTarget: the visible stand-in for chips that folded away.
   function xhFoldTarget() {
@@ -349,92 +412,187 @@
     if (xhAgg && !xhAgg.hidden) return xhAgg;
     return xhButtons()[0] || null;
   }
-  // xhLayoutNow fits the strip in one write phase, one read phase and one write
-  // phase (ai-docs/manuals/performance.md, Frontend Minimal Updates): the first
-  // puts every element in the state it is measured in (all chips, +N at its
-  // widest, the aggregate at full width), the read takes one width snapshot of
-  // all of them (the aggregate's compact width is its node plus the chip's own
-  // left padding and border, so it needs no probe), and the last writes the
-  // decision. +N and the aggregate are never hidden and shown again within one
-  // pass: an element that holds the keyboard loses it the moment it is
-  // display:none and a measurement flushes style. Each is set once, at the
-  // decision.
+  // xhLayoutNow schedules a phase-pure layout pass (wsReadPhase -> wsWritePhase,
+  // with an out-of-flow visibility:hidden probe write phase only on width cache
+  // misses) so ResizeObserver callbacks never force synchronous reflows or flash
+  // overflow chips.
   function xhLayoutNow() {
-    var list = xhVis, st = xhStrip, all = st ? st.total : list.length, quiet = !all, i;
-    xhSlots.forEach(function (s) { s.el.hidden = false; });
+    var list = xhVis, st = xhStrip, all = st ? st.total : list.length, quiet = !all;
+    var gen = typeof xhLayoutGen === "number" ? ++xhLayoutGen : 1;
+    var owner = typeof xhPhaseOwner !== "undefined" ? xhPhaseOwner : xhLayoutNow;
     if (quiet && !xhHidden) {
-      xhMore.hidden = true;
-      xhShown = [];
-      xhFoldN = 0;
-      xhFoldSet(null);
-      xhAgg.classList.remove("compact");
-      xhAgg.hidden = true;
-      xhGroup.hidden = true;
-      xhGroup.classList.remove("fresh");
+      wsWritePhase(function () {
+        if (typeof xhLayoutGen === "number" && gen !== xhLayoutGen) return;
+        if (typeof xhClearProbes === "function") xhClearProbes();
+        xhMore.hidden = true;
+        xhShown = [];
+        xhFoldN = 0;
+        xhFoldSet(null);
+        xhAgg.classList.remove("compact");
+        xhAgg.hidden = true;
+        xhGroup.hidden = true;
+        xhGroup.classList.remove("fresh");
+        xhLastDecision = "empty";
+        xhPendingHeld = null;
+        if (xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
+      }, { owner: owner, key: "layout", gen: gen });
       return;
     }
-    xhGroup.hidden = false;
-    xhAgg.textContent = "";
-    if (quiet) {
-      xhMore.hidden = true;
-      xhAgg.className = "xchip xagg quiet";
-      var qn = xhEl("span", "xnode");
-      qn.appendChild(xhEl("span", "xemb", ">_"));
-      xhAgg.appendChild(qn);
-      xhAgg.appendChild(xhEl("span", "xst mute", wsT("js.xhud.agg.ended", String(xhHidden))));
-      xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(xhHidden)));
-      xhShown = [];
-      // The tooltip's few rows, not the history: the count is xhFoldN.
-      xhFoldN = xhHidden;
-      xhFoldSet(xhFoldKey(xhNow, 0));
+    var attn = quiet ? null : xhWorst(st.worst), lead = quiet ? null : (st.lead || list[0]);
+    var moreKey = quiet ? "" : "+" + all;
+    var aggKey = quiet ? "q:" + xhHidden : "a:" + all + "|" + (attn ? attn[0] : "") + "|" + (lead ? lead.id + ":" + (typeof xhSt === "function" ? xhSt(lead) : "") + ":" + (lead.origin || "") : "");
+    var uncachedSlots = [], probeSlots = [], needMore = !quiet && (!(xhMoreW > 0) || xhMoreWKey !== moreKey);
+    var needAgg = !(xhAggW > 0) || xhAggWKey !== aggKey;
+    if (!quiet) {
+      for (var u = 0; u < xhSlots.length; u++) {
+        if (!(xhSlots[u].w > 0)) {
+          uncachedSlots.push(xhSlots[u]);
+          if (xhGroup.hidden || xhSlots[u].el.hidden) probeSlots.push(xhSlots[u]);
+        }
+      }
+    }
+    var needProbe = probeSlots.length > 0 || needMore || needAgg;
+    function buildAgg() {
+      if (xhAggBuiltKey === aggKey) return;
+      xhAggBuiltKey = aggKey;
+      xhAgg.textContent = "";
+      if (quiet) {
+        xhAgg.className = "xchip xagg quiet";
+        var qn = xhEl("span", "xnode");
+        qn.appendChild(xhEl("span", "xemb", ">_"));
+        xhAgg.appendChild(qn);
+        xhAgg.appendChild(xhEl("span", "xst mute", wsT("js.xhud.agg.ended", String(xhHidden))));
+        xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(xhHidden)));
+      } else {
+        xhAgg.className = "xchip xagg";
+        xhAgg.appendChild(xhNode(lead));
+        xhAgg.appendChild(xhEl("span", "xn", String(all)));
+        if (attn) xhAgg.appendChild(xhEl("span", "xst " + attn[0], attn[1]));
+        xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(all)));
+      }
+    }
+    function runRead(probed) {
+      wsReadPhase(function () {
+        if (typeof xhLayoutGen === "number" && gen !== xhLayoutGen) return;
+        if (probed || uncachedSlots.length) {
+          for (var j = 0; j < uncachedSlots.length; j++) {
+            var sw = uncachedSlots[j].el.offsetWidth;
+            if (sw > 0) uncachedSlots[j].w = sw;
+          }
+        }
+        if (probed) {
+          if (needMore) {
+            var mw0 = xhMore.offsetWidth;
+            if (mw0 > 0) { xhMoreW = mw0; xhMoreWKey = moreKey; }
+          }
+          if (needAgg) {
+            var aw0 = xhAgg.offsetWidth;
+            if (aw0 > 0) {
+              var node = xhAgg.firstChild, ast = window.getComputedStyle(xhAgg);
+              xhAggW = aw0;
+              xhCompactW = (node ? node.offsetWidth : 0) + (parseFloat(ast.paddingLeft) || 0) + (parseFloat(ast.borderLeftWidth) || 0) + (parseFloat(ast.borderRightWidth) || 0);
+              xhAggWKey = aggKey;
+            }
+          }
+        }
+        var cb = ((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), ib = $("ibadge"), sib = 0, cnt = 0;
+        [$("bgbadge"), $("monbadge"), $("sbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge")].forEach(function (x) { if (x && !x.hidden) { sib += Math.max(x.offsetWidth, x.scrollWidth); cnt++; } });
+        var avail = (cb ? cb.clientWidth : composer.clientWidth) - (ib ? ib.offsetWidth + 8 : 0) - sib - cnt * XH_GAP;
+        var narrow = composer.clientWidth <= XH_NARROW_PX;
+        var mw = quiet ? 0 : (xhMoreW || 0), aggW = xhAggW || 0, compactW = xhCompactW || 0;
+        var n = 0;
+        if (!quiet) {
+          n = xhSlots.length;
+          var total = function (k) { var sum = 0; for (var i = 0; i < k; i++) sum += (xhSlots[i].w || 0) + (i ? XH_GAP : 0); if (k < all) sum += (k ? XH_GAP : 0) + mw; return sum; };
+          while (n > 1 && total(n) > avail) n--;
+          if (n === 1 && total(1) > avail) n = 0;
+          if (narrow) n = 0;
+        }
+        var foldN = quiet ? xhHidden : all - n;
+        var aggCompact = n === 0 && aggW > avail;
+        var hideGroup = aggCompact && compactW > avail;
+        var decision = (quiet ? "q" : "a") + "|" + n + "|" + foldN + "|" + aggKey + "|" + (aggCompact ? 1 : 0) + "|" + (hideGroup ? 1 : 0);
+        wsWritePhase(function () {
+          if (typeof xhLayoutGen === "number" && gen !== xhLayoutGen) return;
+          var held = xhGroup.contains && xhGroup.contains(doc.activeElement) ? doc.activeElement : null;
+          var hadProbes = !!(probed || (typeof xhProbed !== "undefined" && xhProbed.length));
+          if (hadProbes && typeof xhClearProbes === "function") xhClearProbes();
+          var fold = foldN ? xhFoldKey(xhNow, quiet ? 0 : n) : null;
+          var foldMark = fold ? fold.key[1] : "";
+          var fullDecision = decision + "|" + foldMark;
+          if (!hadProbes && fullDecision === xhLastDecision && xhAggBuiltKey === aggKey && !xhGroup.classList.contains("fresh")) {
+            xhShown = quiet ? [] : list.slice(0, n);
+            xhFoldN = foldN;
+            xhFoldSet(fold);
+            xhPendingHeld = null;
+            if (xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
+            return;
+          }
+          xhLastDecision = fullDecision;
+          buildAgg();
+          if (quiet) {
+            xhShown = [];
+            xhFoldN = xhHidden;
+            xhFoldSet(fold);
+            xhMore.hidden = true;
+            xhAgg.hidden = hideGroup;
+            xhGroup.hidden = hideGroup;
+          } else {
+            xhShown = list.slice(0, n);
+            xhFoldN = foldN;
+            xhFoldSet(fold);
+            xhSlots.forEach(function (s, k) { s.el.hidden = k >= n; });
+            xhMore.hidden = n === 0 || !foldN;
+            xhAgg.hidden = n !== 0 || hideGroup;
+            xhGroup.hidden = hideGroup;
+            if (n > 0 && foldN) xhMoreDraw(foldMark);
+          }
+          if (aggCompact) xhAgg.classList.add("compact"); else xhAgg.classList.remove("compact");
+          xhGroup.classList.remove("fresh");
+          xhRove();
+          if (xhTipFollowPending) {
+            xhTipFollowPending = false;
+            if (typeof xhTipFollow === "function") xhTipFollow();
+          } else if (xhTip && !xhTip.hidden) {
+            if (xhTipKind === "job") {
+              var hs = xhSlotById[xhTipFor];
+              if (!hs || hs.el.hidden || xhGroup.hidden) xhHideTip();
+            } else if ((xhTipKind === "more" && xhMore.hidden) || (xhTipKind === "agg" && xhAgg.hidden) || xhGroup.hidden) {
+              xhHideTip();
+            }
+          }
+          if (held && (held.hidden || held.isConnected === false || (held.closest && held.closest("[hidden]")))) {
+            if (typeof xhFocusStrip === "function") xhFocusStrip("");
+          } else if (xhPendingHeld !== null && xhGroup.contains && !xhGroup.contains(doc.activeElement)) {
+            var back = (xhPendingHeld && xhGroup.querySelector('.xchip[data-xid="' + xhPendingHeld + '"], [data-xkind="' + xhPendingHeld + '"]')) || null;
+            if (!back || back.hidden || (back.closest && back.closest("[hidden]"))) back = typeof xhButtons === "function" ? xhButtons()[0] : null;
+            if (back && back.focus) back.focus();
+          }
+          xhPendingHeld = null;
+        }, { owner: owner, key: "write", gen: gen });
+      }, { owner: owner, key: "read", gen: gen });
+    }
+    if (needProbe) {
+      wsWritePhase(function () {
+        if (typeof xhLayoutGen === "number" && gen !== xhLayoutGen) return;
+        if (xhGroup.hidden && typeof xhProbeOn === "function") xhProbeOn(xhGroup);
+        if (needAgg) {
+          buildAgg();
+          xhAgg.classList.remove("compact");
+          if (typeof xhProbeOn === "function") xhProbeOn(xhAgg); else xhAgg.hidden = false;
+        }
+        if (needMore) {
+          xhMore.textContent = moreKey;
+          if (typeof xhProbeOn === "function") xhProbeOn(xhMore); else xhMore.hidden = false;
+        }
+        for (var p = 0; p < probeSlots.length; p++) {
+          if (typeof xhProbeOn === "function") xhProbeOn(probeSlots[p].el); else probeSlots[p].el.hidden = false;
+        }
+        runRead(true);
+      }, { owner: owner, key: "prep", gen: gen });
     } else {
-      // +N is measured as it will be drawn: the widest count it can show (all
-      // jobs, three digits included) with the corner badge a failure adds.
-      xhMore.hidden = false;
-      xhMore.textContent = "+" + all;
-      var attn = xhWorst(st.worst), lead = st.lead || list[0];
-      xhAgg.className = "xchip xagg";
-      xhAgg.appendChild(xhNode(lead));
-      xhAgg.appendChild(xhEl("span", "xn", String(all)));
-      if (attn) xhAgg.appendChild(xhEl("span", "xst " + attn[0], attn[1]));
-      xhAgg.setAttribute("aria-label", wsT("js.xhud.agg.aria", String(all)));
+      runRead(false);
     }
-    xhAgg.hidden = false;
-    // Read phase: the one width snapshot.
-    var cb = ((composer.parentNode && composer.parentNode.querySelector(".cbadges")) || composer.querySelector(".cbadges")), ib = $("ibadge"), sib = 0, cnt = 0;
-    [$("bgbadge"), $("monbadge"), $("sbadge"), $("hbadge"), $("cronbadge"), $("ucmdbadge")].forEach(function (x) { if (x && !x.hidden) { sib += Math.max(x.offsetWidth, x.scrollWidth); cnt++; } });
-    var avail = (cb ? cb.clientWidth : composer.clientWidth) - (ib ? ib.offsetWidth + 8 : 0) - sib - cnt * XH_GAP;
-    var w = xhSlots.map(function (s) { return s.el.offsetWidth; });
-    var mw = quiet ? 0 : xhMore.offsetWidth, narrow = composer.clientWidth <= XH_NARROW_PX;
-    var aggW = xhAgg.offsetWidth, node = xhAgg.firstChild, ast = window.getComputedStyle(xhAgg);
-    var compactW = (node ? node.offsetWidth : 0) + (parseFloat(ast.paddingLeft) || 0) + (parseFloat(ast.borderLeftWidth) || 0) + (parseFloat(ast.borderRightWidth) || 0);
-    var n = 0;
-    if (!quiet) {
-      n = xhSlots.length;
-      var total = function (k) { var sum = 0; for (i = 0; i < k; i++) sum += w[i] + (i ? XH_GAP : 0); if (k < all) sum += (k ? XH_GAP : 0) + mw; return sum; };
-      while (n > 1 && total(n) > avail) n--;
-      if (n === 1 && total(1) > avail) n = 0;
-      if (narrow) n = 0;
-    }
-    // Write phase: the decision. When the aggregate stands alone it is the last
-    // resort: if it does not fit the remainder it shrinks to its node, and with
-    // no room at all the group hides (the chips stay reachable once the strip
-    // widens).
-    if (!quiet) {
-      xhShown = list.slice(0, n);
-      xhFoldN = all - n;
-      xhFoldSet(xhFoldN ? xhFoldKey(xhNow, n) : null);
-      xhSlots.forEach(function (s, k) { s.el.hidden = k >= n; });
-      xhMore.hidden = n === 0 || !xhFoldN;
-      xhAgg.hidden = n !== 0;
-      if (n > 0 && xhFoldN) xhMoreDraw(xhFoldSeen[1]);
-    }
-    if (n === 0 && aggW > avail) {
-      xhAgg.classList.add("compact");
-      if (compactW > avail) { xhAgg.hidden = true; xhGroup.hidden = true; }
-    }
-    xhGroup.classList.remove("fresh");
-    xhRove();
   }
   // foldKey: what the fold draws at the drawn count n, as plain values
   // compared one by one: the folded rows' corner mark (the model's failure and
@@ -676,6 +834,16 @@
   function xhUnmount() {
     clearInterval(xhTick); clearTimeout(xhFadeTimer);
     xhTick = xhFadeTimer = 0;
+    xhLayoutGen++;
+    xhDirtyHidden = false;
+    xhPendingHeld = null;
+    xhTipFollowPending = false;
+    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(xhPhaseOwner);
+    xhClearProbes();
+    xhResetWidths();
+    xhAggBuiltKey = "";
+    xhLastDecision = "";
+    if (xhRoSizes) xhRoSizes = new WeakMap();
     xhHideTip();
     xhSlots = []; xhSlotById = Object.create(null); xhVis = []; xhSig = ""; xhStrip = null;
     xhShown = []; xhFolded = []; xhFoldN = 0; xhFoldSeen = null;
@@ -683,6 +851,11 @@
     xhStopReq = Object.create(null);
     if (xhGroup) { xhGroup.hidden = true; xhGroup.textContent = ""; }
     xhPeekDestroy();
+  }
+  if (doc && doc.addEventListener) {
+    doc.addEventListener("ws-page-visibility", function () {
+      if (!xhPageHidden() && xhDirtyHidden) { xhDirtyHidden = false; if (xhGroup && !xhAbsent) xhLayout(); }
+    });
   }
   // execWake is the stream's `execjobs` event: the revision moved (or the
   // stream just connected), so read the changes, coalesced to one in flight and

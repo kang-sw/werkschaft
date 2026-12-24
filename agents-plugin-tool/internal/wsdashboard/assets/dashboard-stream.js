@@ -1,19 +1,42 @@
   // --- stream ----------------------------------------------------------------
   const consentBanner = doc.querySelector("[data-openai-consent]");
   let consentPrompt = 0, consentLocal = false, dismissedConsentPrompt = 0;
-  let consentResize;
+  let consentResize, consentBannerHeight = "", consentBannerDirty = false;
+  const consentPhaseOwner = {};
 
   function setConsentBannerHidden(hidden) {
     consentBanner.hidden = hidden;
     if (hidden) {
       root.removeAttribute("data-account-banner");
       consentResize?.disconnect();
+      consentBannerDirty = false;
+      consentBannerHeight = "";
+      consentPhaseOwner.pending = "";
+      if (typeof window !== "undefined" && window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) {
+        window.wsLayoutScheduler.cancelOwner(consentPhaseOwner);
+      }
       root.style.removeProperty("--account-banner-height");
     } else {
       root.setAttribute("data-account-banner", "");
       if (typeof ResizeObserver === "function") {
-        consentResize ||= new ResizeObserver(([entry]) => {
-          if (!consentBanner.hidden) root.style.setProperty("--account-banner-height", entry.borderBoxSize[0].blockSize + "px");
+        consentResize ||= new ResizeObserver((entries) => {
+          if (consentBanner.hidden) return;
+          const pageHidden = (typeof shHidden !== "undefined" && shHidden) || (typeof docHidden === "function" ? docHidden() : !!(typeof doc !== "undefined" && doc && doc.hidden));
+          if (pageHidden) { consentBannerDirty = true; return; }
+          const entry = entries && entries[0];
+          const bbs = entry && entry.borderBoxSize;
+          const box = bbs && (Array.isArray(bbs) || bbs.length ? bbs[0] : bbs);
+          const rawH = box && typeof box.blockSize === "number" ? box.blockSize : (entry && entry.contentRect && typeof entry.contentRect.height === "number" ? entry.contentRect.height : 0);
+          if (!(rawH > 0)) return;
+          const next = Math.ceil(rawH) + "px";
+          if (next === (consentPhaseOwner.pending || consentBannerHeight)) return;
+          consentPhaseOwner.pending = next;
+          wsWritePhase(() => {
+            consentPhaseOwner.pending = "";
+            if (consentBanner.hidden || next === consentBannerHeight) return;
+            consentBannerHeight = next;
+            root.style.setProperty("--account-banner-height", next);
+          }, { owner: consentPhaseOwner, key: "height" });
         });
         consentResize.observe(consentBanner, {box: "border-box"});
       }
@@ -229,31 +252,108 @@
     window.WsToast.show(wsTn("js.toast.newnotes", n), { kind: "summary", onClick: function () { if (tkApi) tkApi.openNotify(store); } });
   }
 
-  var dashBannerResize = null;
+  var dashBannerResize = null, dashBannerHeight = "", dashBannerDirty = false, dashBannerPhaseOwner = {};
   function setDashBannerSpace(shown) {
     var b = $("dash-banner");
     if (!b || !root || typeof root.setAttribute !== "function") return;
     if (!shown) {
       root.removeAttribute("data-dash-banner");
       if (dashBannerResize) dashBannerResize.disconnect();
+      dashBannerDirty = false;
+      dashBannerHeight = "";
+      dashBannerPhaseOwner.pending = "";
+      if (typeof window !== "undefined" && window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) {
+        window.wsLayoutScheduler.cancelOwner(dashBannerPhaseOwner);
+      }
       if (root.style && root.style.removeProperty) root.style.removeProperty("--dash-banner-height");
       return;
     }
     root.setAttribute("data-dash-banner", "");
-    function syncHeight(h) {
-      if (b.hidden || !root.style || !root.style.setProperty) return;
-      if (h > 0) root.style.setProperty("--dash-banner-height", Math.ceil(h) + "px");
+    function applyHeight(h) {
+      if (b.hidden || !root.style || !root.style.setProperty || !(h > 0)) return;
+      var next = Math.ceil(h) + "px";
+      if (next === dashBannerHeight) return;
+      dashBannerHeight = next;
+      dashBannerPhaseOwner.pending = "";
+      root.style.setProperty("--dash-banner-height", next);
     }
-    if (b.offsetHeight) syncHeight(b.offsetHeight);
+    if (b.offsetHeight) applyHeight(b.offsetHeight);
     if (typeof ResizeObserver === "function") {
       dashBannerResize = dashBannerResize || new ResizeObserver(function (entries) {
+        if (b.hidden) return;
+        var pageHidden = (typeof shHidden !== "undefined" && shHidden) || (typeof docHidden === "function" ? docHidden() : !!(typeof doc !== "undefined" && doc && doc.hidden));
+        if (pageHidden) { dashBannerDirty = true; return; }
         var entry = entries && entries[0];
-        if (!entry || b.hidden) return;
-        var h = entry.borderBoxSize && entry.borderBoxSize[0] ? entry.borderBoxSize[0].blockSize : b.offsetHeight;
-        syncHeight(h);
+        if (!entry) return;
+        var bbs = entry.borderBoxSize;
+        var box = bbs && (Array.isArray(bbs) || bbs.length ? bbs[0] : bbs);
+        var rawH = box && typeof box.blockSize === "number" ? box.blockSize : (entry.contentRect && typeof entry.contentRect.height === "number" ? entry.contentRect.height : 0);
+        if (rawH > 0) {
+          var next = Math.ceil(rawH) + "px";
+          if (next === (dashBannerPhaseOwner.pending || dashBannerHeight)) return;
+          dashBannerPhaseOwner.pending = next;
+          wsWritePhase(function () {
+            dashBannerPhaseOwner.pending = "";
+            if (b.hidden || next === dashBannerHeight) return;
+            dashBannerHeight = next;
+            if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next);
+          }, { owner: dashBannerPhaseOwner, key: "height" });
+        } else {
+          wsReadPhase(function () {
+            if (b.hidden) return;
+            var h = b.offsetHeight || 0;
+            if (!(h > 0)) return;
+            var next2 = Math.ceil(h) + "px";
+            if (next2 === (dashBannerPhaseOwner.pending || dashBannerHeight)) return;
+            dashBannerPhaseOwner.pending = next2;
+            wsWritePhase(function () {
+              dashBannerPhaseOwner.pending = "";
+              if (b.hidden || next2 === dashBannerHeight) return;
+              dashBannerHeight = next2;
+              if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next2);
+            }, { owner: dashBannerPhaseOwner, key: "height" });
+          }, { owner: dashBannerPhaseOwner, key: "resync" });
+        }
       });
       dashBannerResize.observe(b, { box: "border-box" });
     }
+  }
+  if (doc && doc.addEventListener) {
+    doc.addEventListener("ws-page-visibility", function () {
+      var pageHidden = (typeof shHidden !== "undefined" && shHidden) || (typeof docHidden === "function" ? docHidden() : !!doc.hidden);
+      if (pageHidden) return;
+      if (consentBannerDirty && consentBanner && !consentBanner.hidden) {
+        consentBannerDirty = false;
+        wsReadPhase(function () {
+          if (consentBanner.hidden) return;
+          var h = consentBanner.offsetHeight || (consentBanner.getBoundingClientRect ? consentBanner.getBoundingClientRect().height : 0);
+          var next = h > 0 ? Math.ceil(h) + "px" : "";
+          if (!next || next === consentBannerHeight) return;
+          wsWritePhase(function () {
+            if (consentBanner.hidden || next === consentBannerHeight) return;
+            consentBannerHeight = next;
+            root.style.setProperty("--account-banner-height", next);
+          }, { owner: consentPhaseOwner, key: "height" });
+        }, { owner: consentPhaseOwner, key: "resync" });
+      }
+      if (dashBannerDirty) {
+        var b = $("dash-banner");
+        dashBannerDirty = false;
+        if (b && !b.hidden) {
+          wsReadPhase(function () {
+            if (b.hidden) return;
+            var h = b.offsetHeight || (b.getBoundingClientRect ? b.getBoundingClientRect().height : 0);
+            var next = h > 0 ? Math.ceil(h) + "px" : "";
+            if (!next || next === dashBannerHeight) return;
+            wsWritePhase(function () {
+              if (b.hidden || next === dashBannerHeight) return;
+              dashBannerHeight = next;
+              if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next);
+            }, { owner: dashBannerPhaseOwner, key: "height" });
+          }, { owner: dashBannerPhaseOwner, key: "resync" });
+        }
+      }
+    });
   }
   function clearBanner() {
     var b = $("dash-banner");

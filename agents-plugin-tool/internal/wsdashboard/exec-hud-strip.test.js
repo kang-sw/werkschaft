@@ -14,6 +14,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const assets = path.join(__dirname, 'assets');
+const schedulerSource = require('./testdata/scheduler-source.cjs');
 const hudSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud.js'), 'utf8');
 const peekSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud-peek.js'), 'utf8');
 const ownerSrc = fs.readFileSync(path.join(assets, 'dashboard-composer-exec.js'), 'utf8');
@@ -122,15 +123,43 @@ function harness(opts = {}) {
   composer.appendChild(wrap);
   doc.body.appendChild(composer);
   composer.clientWidth = opts.width || 2000;
-  const layouts = { n: 0 };
+  const layouts = { n: 0 }, roInstances = [];
+  const docListeners = Object.create(null);
+  doc.addEventListener = (k, f) => { (docListeners[k] ||= []).push(f); };
+  doc.dispatch = (k) => { (docListeners[k] || []).forEach((f) => f()); };
+  class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = 0;
+      roInstances.push(this);
+    }
+    observe(el) { if (!this.observed.includes(el)) this.observed.push(el); }
+    unobserve(el) { const i = this.observed.indexOf(el); if (i >= 0) this.observed.splice(i, 1); }
+    disconnect() { this.disconnected++; this.observed.length = 0; }
+  }
+  const rafQueue = [];
+  let nextRaf = 1;
+  const win = {
+    getComputedStyle() { layouts.n++; return { paddingLeft: '0', borderLeftWidth: '0', borderRightWidth: '0' }; },
+    addEventListener() {},
+    requestAnimationFrame(fn) { const id = nextRaf++; rafQueue.push({ id, fn }); return id; },
+    cancelAnimationFrame(id) { const i = rafQueue.findIndex((x) => x.id === id); if (i >= 0) rafQueue.splice(i, 1); },
+    WsToast: { show(text) { toasts.push(text); } },
+    ResizeObserver: FakeResizeObserver,
+    wsLayoutPhaseAssert: opts.phaseAssert || 'record'
+  };
+  if (opts.phaseAssert) {
+    win.Element = El;
+    win.document = doc;
+  }
   class FakeDate extends Date { static now() { return clock.now; } }
   const ctx = {
-    Date: FakeDate, doc, composer, rid: 's1', cexecEnabled: true,
-    window: {
-      getComputedStyle() { layouts.n++; return {}; },
-      addEventListener() {},
-      WsToast: { show(text) { toasts.push(text); } }
-    },
+    Date: FakeDate, doc, document: doc, composer, rid: 's1', cexecEnabled: true,
+    window: win,
+    ResizeObserver: FakeResizeObserver,
+    requestAnimationFrame: (fn) => win.requestAnimationFrame(fn),
+    cancelAnimationFrame: (id) => win.cancelAnimationFrame(id),
     wsT: (k, ...a) => [k, ...a].join(' '),
     $: () => null,
     q: (sel, root) => (root ? root.querySelectorAll(sel) : []),
@@ -144,6 +173,7 @@ function harness(opts = {}) {
     histDropPending() {}, histRetire() {}, bangHistOnModel() {}, histReschedule() {}, xoWanted: () => true
   };
   vm.createContext(ctx);
+  vm.runInContext(schedulerSource(), ctx);
   vm.runInContext(modelSrc, ctx);
   ctx.XHM = ctx.window.WsExecHudModel;
   ctx.xoModel = ctx.XHM.createModel({ scope: 'owner', now: () => clock.now });
@@ -160,13 +190,25 @@ function harness(opts = {}) {
     vm.runInContext(fn(ownerSrc, 'xoSettle'), ctx);
   }
   let cursor = 0;
+  function flushFrames(maxRounds = 8) {
+    let rounds = 0;
+    while (rounds < maxRounds) {
+      const p = win.wsLayoutScheduler.pending();
+      if (!p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame) break;
+      rafQueue.length = 0;
+      ctx.wsLayoutFlush();
+      rounds++;
+    }
+    return rounds;
+  }
   const h = {
-    ctx, doc, clock, layouts, timers, toasts, opened, posts, resets,
+    ctx, doc, win, clock, layouts, timers, toasts, opened, posts, resets, roInstances, rafQueue, flushFrames,
     // list: one owner read answered and settled the way the owner does it.
     list(upserts, removed = [], reset = false, status = 200) {
       const m = ctx.xoModel, tok = m.issueList();
       const u = m.applyList(tok, status, status === 200 ? Object.assign({ cursor: 'c' + (++cursor), reset, upserts, removed, can_control: true }, AGG) : null);
       ctx.xoSettle(m, u, { hud: true });
+      if (!opts.manualFlush) flushFrames();
       return u;
     },
     chips: () => ctx.xhSlots.map((s) => s.el),
@@ -441,4 +483,84 @@ test('exec HUD strip: a stop in flight holds across 304, unchanged rows, reads a
   assert.equal(h.toasts.length, 1, 'the current stop failure is shown');
   assert.ok(h.toasts[0].includes('current command'));
   assert.equal(m().isStopping('run0'), false);
+});
+
+// --- ResizeObserver coalescing, quiescence, no-flash, phase-purity, hidden & unmount ---
+test('exec HUD strip: ResizeObserver bursts coalesce, deduplicate jitter, quiesce with zero flash and zero phase violations', () => {
+  const h = harness({ width: 500, manualFlush: true, phaseAssert: 'record' }), { ctx, doc, win } = h;
+  const cbadges = doc.createElement('div');
+  cbadges.className = 'cbadges';
+  cbadges.clientWidth = 500;
+  ctx.composer.appendChild(cbadges);
+  // Seed 8 running jobs; probe frame must never expose overflow slots visibly.
+  h.list(Array.from({ length: 8 }, (_, i) => running(i)), [], true);
+  assert.equal(ctx.xhSlots.length, 8);
+  // Frame 1: probe write phase (every probed element is out-of-flow visibility:hidden).
+  ctx.wsLayoutFlush();
+  const visibleExposedDuringProbe = ctx.xhSlots.filter((s) => !s.el.hidden && s.el.style.visibility !== 'hidden');
+  assert.equal(visibleExposedDuringProbe.length, 0, 'probe frame never exposes overflow slots visibly');
+  // Frame 2: read + final apply write phase.
+  ctx.wsLayoutFlush();
+  assert.equal(ctx.xhShown.length, 4, 'fits 4 chips at 500px');
+  assert.equal(ctx.xhSlots.filter((s) => !s.el.hidden).length, 4, 'only fitted slots remain unhidden');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'initial probe+layout emits zero phase violations');
+
+  const ro = h.roInstances[0];
+  assert.ok(ro, 'ResizeObserver created');
+  // Seed initial observer box for cbadges.
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 500, blockSize: 24 }] }]);
+  h.flushFrames();
+
+  // Identical and sub-pixel-jitter notifications schedule zero frames and zero DOM work.
+  const aggChildrenBefore = ctx.xhAgg.children.slice();
+  const layoutsBefore = h.layouts.n;
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 500, blockSize: 24 }] }]);
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 500.3, blockSize: 23.8 }] }]);
+  assert.equal(win.wsLayoutScheduler.pending().reads, 0, 'sub-pixel/identical RO queues no read');
+  assert.equal(win.wsLayoutScheduler.pending().writes, 0, 'sub-pixel/identical RO queues no write');
+  assert.equal(h.layouts.n, layoutsBefore);
+
+  // Single external resize burst (380px -> 370px -> 360px) coalesces to 1 read+write pass,
+  // never unhides overflow slots, and quiesces with zero further observer-driven passes.
+  cbadges.clientWidth = 360;
+  ctx.composer.clientWidth = 360;
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 380, blockSize: 24 }] }]);
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 370, blockSize: 24 }] }]);
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 360, blockSize: 24 }] }]);
+  assert.equal(win.wsLayoutScheduler.pending().reads, 1, 'burst resizes coalesce to 1 read job');
+  const rounds = h.flushFrames();
+  assert.equal(rounds, 1, 'steady-state cached resize completes in 1 frame pass');
+  assert.equal(ctx.xhShown.length, 3, 'narrower strip folds to 3 chips');
+  assert.equal(ctx.xhSlots.filter((s) => !s.el.hidden).length, 3, 'overflow slots stay hidden');
+  assert.deepEqual(ctx.xhAgg.children, aggChildrenBefore, 'steady-state resize does not rebuild xhAgg');
+  // Quiescence: post-layout RO echo with same dimensions queues nothing.
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 360, blockSize: 24 }] }]);
+  assert.equal(win.wsLayoutScheduler.pending().reads, 0, 'quiescence: zero further observer passes');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'steady-state resize emits zero phase violations');
+
+  // Hidden-tab suppression: RO while hidden does zero work and replays once on show.
+  doc.hidden = true;
+  cbadges.clientWidth = 500;
+  ctx.composer.clientWidth = 500;
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 500, blockSize: 24 }] }]);
+  assert.equal(win.wsLayoutScheduler.pending().reads, 0, 'hidden tab queues zero work');
+  doc.hidden = false;
+  doc.dispatch('ws-page-visibility');
+  assert.equal(win.wsLayoutScheduler.pending().reads, 1, 'visibility restore queues one resync pass');
+  h.flushFrames();
+  assert.equal(ctx.xhShown.length, 4, 'visibility restore resyncs strip width');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'visibility restore emits zero phase violations');
+
+  // xhUnmount cancels pending layout work WITHOUT disconnecting xhRo or dropping external badges.
+  const extBadge = doc.createElement('button');
+  ctx.xhRo.observe(extBadge);
+  cbadges.clientWidth = 260;
+  ctx.composer.clientWidth = 260;
+  ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: 260, blockSize: 24 }] }]);
+  assert.equal(win.wsLayoutScheduler.pending().reads, 1);
+  ctx.xhUnmount();
+  assert.equal(win.wsLayoutScheduler.pending().reads, 0, 'xhUnmount cancels pending read job');
+  assert.equal(win.wsLayoutScheduler.pending().writes, 0, 'xhUnmount cancels pending write job');
+  assert.equal(ro.disconnected, 0, 'xhUnmount keeps xhRo connected');
+  assert.ok(ro.observed.includes(extBadge), 'xhUnmount preserves external badge observation');
 });

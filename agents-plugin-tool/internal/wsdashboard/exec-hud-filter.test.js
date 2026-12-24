@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const assets = path.join(__dirname, 'assets');
+const schedulerSource = require('./testdata/scheduler-source.cjs');
 const hudSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud.js'), 'utf8');
 const peekSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud-peek.js'), 'utf8');
 // The adapters read the job list through the owner model (WsExecHudModel, the
@@ -80,7 +81,13 @@ function createHarness(initial = {}) {
     xhPk: Object.assign({ open: false, id: '' }, initial.pk || {}),
     composer,
     doc: { hidden: false },
-    window: { getComputedStyle: () => ({ paddingLeft: '0', borderLeftWidth: '0', borderRightWidth: '0' }) },
+    window: {
+      getComputedStyle: () => ({ paddingLeft: '0', borderLeftWidth: '0', borderRightWidth: '0' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {}
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
     $: () => null,
     wsT: (k, a) => (a === undefined ? k : k + ':' + a),
     xhEl: (tag, cls, text) => { const n = makeNode(tag, cls); if (text != null) n.textContent = text; return n; },
@@ -94,12 +101,21 @@ function createHarness(initial = {}) {
     clearTimeout(id) { timers.timeouts.delete(id); }
   };
   vm.createContext(ctx);
+  vm.runInContext(schedulerSource(), ctx);
   vm.runInContext(modelSrc, ctx);
   ctx.XHM = ctx.window.WsExecHudModel;
   ctx.xoModel = seedModel(ctx.XHM, initial);
   ctx.xhStrip = null;
   ctx.xhNow = 0;
   ctx.xhFoldN = 0;
+  ctx.xhMoreW = 0;
+  ctx.xhMoreWKey = '';
+  ctx.xhAggW = 0;
+  ctx.xhCompactW = 0;
+  ctx.xhAggWKey = '';
+  ctx.xhAggBuiltKey = '';
+  ctx.xhLastDecision = '';
+  ctx.xhPendingHeld = null;
   ctx.XH_MAX_CHIPS = 12;
   vm.runInContext(helpersBlock + '\n' + scheduleBlock + '\n' + layoutNowBlock + '\n' + peekJobsBlock, ctx);
   return { ctx, timers };
@@ -207,6 +223,7 @@ test('xhLayoutNow hides the strip when no user job is running or needs attention
   });
   ctx.xhVis = ctx.xhVisible(now);
   ctx.xhLayoutNow();
+  ctx.wsLayoutFlush();
   assert.equal(ctx.xhGroup.hidden, true, 'no quiet pill');
   assert.equal(ctx.xhFolded.length, 0);
 });
