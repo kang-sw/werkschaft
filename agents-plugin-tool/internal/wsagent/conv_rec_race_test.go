@@ -18,7 +18,10 @@ import (
 // read must go through c.record(). Each test parks the actor at a start
 // barrier, then overlaps a burst of actor-side Class C reads with a burst of
 // outside-actor writes. A bare c.rec copy at any exercised site reports a
-// DATA RACE under -race; under the fixed code every run passes.
+// DATA RACE under -race with high probability, not certainty: detection
+// depends on scheduling (revert proof in commit 913bb7013e: 5/5 processes
+// for compaction_events.go:302, first iteration for compaction.go:109 and
+// compaction_events.go:234). Under the fixed code every run passes.
 
 // convRecRaceWrites is the default outside-actor write burst size. The actor
 // keeps repeating its step until the burst ends, so the two always overlap.
