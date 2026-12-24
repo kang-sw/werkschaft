@@ -533,7 +533,14 @@
       "registered_at": "2026-12-24T02:20:07Z"
     },
     "261224-refactor-split-dashboard-css-ticketmap-board-rail-wave2": {
-      "registered_at": "2026-12-24T01:41:50Z"
+      "registered_at": "2026-12-24T01:41:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T03:05:11Z"
+      }
     },
     "261224-refactor-split-dashboard-files-preview-wave2": {
       "registered_at": "2026-12-24T01:45:26Z"
