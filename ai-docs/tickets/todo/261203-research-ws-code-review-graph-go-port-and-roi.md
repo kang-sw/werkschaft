@@ -1,5 +1,7 @@
 ---
 title: "code-review-graph 포크·Go 네이티브 포팅·리뷰/탐색 ROI 리서치"
+related:
+  261225-epic-optimistic-layered-treesitter-symbol-grep: derived implementation epic
 ---
 
 # Code-Review-Graph Fork, Go-Native Port, and Review/Explore ROI Research
@@ -168,9 +170,215 @@ Actual local symbol chain (vanilla browser JS IIFE + `Object.assign` + factory +
 
 ---
 
+## Prior Art Audit: `cargo-brief` and `cargo-debrief`
+
+### `cargo-brief` (LSP-backed Rust API/symbol CLI)
+
+Operational lessons (rejecting LSP-as-default):
+
+- LSP `initialize` does not mean ready: it needs `workDoneProgress` completion plus a 5 s settle window (`src/lsp/daemon.rs:284-289`) with a 10 s fallback.
+- Canonical-root keying spawns 1 daemon + 1 LSP + 1 recursive watcher per worktree.
+- The daemon is single-threaded behind `flock` with no cancellation.
+- `blast-radius` BFS is unbounded (`src/lsp/query.rs:547-634`).
+- macOS sandboxes blocked Unix sockets and `$TMPDIR`, forcing FIFO + `flock` with stale-byte/EINTR races.
+
+LLM output-formatting lessons (adopted in the `fs.grep` format below):
+
+- Doc comments are 84% of lines on `tokio`: `1,123 -> 183` lines with `--no-docs`.
+- Boilerplate collapse: `120 -> 8 + ~18` lines on `bytes`.
+- Raw Tree-sitter S-expressions failed agents (`260323-feat-code-subcommand`).
+- Leaf-name matching beats full-path glob anchoring (`Camera*`: 0 vs 24 hits).
+- `@file` header grouping (`src/code.rs:713-748`); `-::member` continuation (`src/search.rs:684-699, 1235-1273`); compact `;` / `{ .. }` signatures (`src/render.rs:1397-1564`); complete `header_total` counts and `// TIP:` hints (`src/search.rs:288-302, 399-430, 706-713`).
+
+### `cargo-debrief` (`master @ 5556581`)
+
+- Vector-only semantic RAG: `tree-sitter 0.26` Rust/C++ chunker + `nomic-embed-text-v1.5` + in-memory `hnsw_rs`. No LSP, SQLite, BM25, or call graph.
+- C/C++ chunker blind spots (`src/chunker/cpp.rs`): skips `#if`/`#ifdef`; sees macro-generated declarations only as `preproc_call`; misses `enum_specifier`, prototypes, `typedef`, `using`, `extern "C" {}`; `template_argument_list` is a `next_sibling`; `has_error()`/`ERROR` is unchecked and silently yields partial trees.
+- `.git.is_dir()` trap breaks worktrees and submodules (`.git` is a file there).
+- `git status --porcelain` without `-z -uall` misses files inside new untracked subdirectories and special filenames.
+- Per-root incremental `git diff` + dirty SHA-256 cut 7+ min C++ rebuilds.
+- Transitive dependency pre-indexing exploded to 354 packages / ~207K chunks / ~24 h CPU.
+- Neural embedding cost: ~14-18 chunks/s (`wgpu`), ~5.3-5.5 chunks/s (`ort-cpu`), 26 GB OOM when unbatched, ~110 MB per 26K chunks, and a `burn` `seq>=512` NaN -> `DistCosine` 1.0 saturation bug.
+
+---
+
+## Go-Native Optimistic Layered Tree-sitter + SQLite Spike (`(01)=b`)
+
+Source: scratchpad spike report `ts-spike/results/REPORT.md` (2026-12-24, Apple M3 Max, 16 cores, 128 GiB). Scratchpad only; devenv was read through `git --no-optional-locks` (`ls-tree`, `cat-file --batch`, `status`, `grep`) plus 70 direct reads of untracked files.
+
+### Toolchain and binary size (`CGO_ENABLED=0`, `-trimpath`)
+
+- go1.26.2 darwin/arm64, git 2.50.1, `gotreesitter v0.59.0`, `modernc.org/sqlite v1.30.2` (SQLite 3.46.0, FTS5). 35 transitive modules, 61 non-std packages linked.
+
+| Binary | Size |
+|---|---|
+| baseline: Go + modernc sqlite only | 8.56 MB |
+| + gotreesitter default (all grammars), darwin/arm64 | 40.08 MB |
+| + `-tags grammar_set_core`, darwin/arm64 | 33.10 MB |
+| core, `windows/amd64` (`PE32+ executable (console) x86-64`) | 33.93 MB |
+| default, `windows/amd64` | 40.83 MB |
+
+- Core grammar set adds ~24.5 MB; `cpp` alone is a 10.8 MB blob (load 40.6 ms). Core set loads go, js, ts, tsx, c, cpp, rust, python, java.
+- First parse in a fresh process costs ~87 ms for a 150-byte `.cpp` (lazy grammar init): a daemon pays once, a per-query CLI every call.
+- `FactProgram` returns **0 defs for C, C++ and Rust** (Tagger works via inferred tags queries but reported 1 def on a 3-declaration C++ sample). C/C++ therefore needs a custom extractor (built in the spike as `spike/extractc.go`).
+- Windows was cross-compiled only, never executed.
+
+### Cold / warm / second-worktree metrics (extract-v2, 16 workers)
+
+| | rocksdb | imgui | devenv |
+|---|---|---|---|
+| supported / tracked files | 1435 / 2371 | 96 / 300 | 11032 / 16950 |
+| LoC | 1,036,700 | 107,136 | 3,310,201 |
+| cold total | 1862 ms | 506 ms | 7650 ms |
+| peak RSS cold | 704 MB | 281 MB | 790 MB |
+| symbol rows | 61,077 | 5,483 | 361,033 |
+| DB size | 28.9 MB | 2.6 MB | 121.2 MB |
+| warm no-op total | 292 ms (git status 206) | 115 ms | 363 ms |
+| working-tree file opens | 0 | 0 | 70 (dirty untracked only) |
+
+- devenv SQLite write is 68% of cold time (5194 ms), driven by FTS5 trigram maintenance and 361k rows, of which **156,457 are JS `property/t2` rows** from `pair-alias` / `member-assign` heuristics, many from vendored/minified assets (`katex.min.js`, `xterm.js`, generated `.mjs`); no vendor exclusion was applied.
+- Clean tracked files come from `git ls-tree -r HEAD` + one `git cat-file --batch` stream (rocksdb: 0 opens vs 1435 for a naive walk).
+- **Worktree #2 (rocksdb)**: `.git` is a regular file; `--git-common-dir` identical to the main worktree. Attach = **397 ms** (103 MB RSS), **1430/1430 (100%) clean blobs reused**, 0 re-parses, 0 working-tree opens for clean files, 7 dirty files re-parsed (838 dirty syms). `git status --porcelain=v1 -z -uall` listed untracked `new_a.cc`/`new_b.cc` individually. Dirty overlay isolation verified (4 probe symbols resolve in wt2 with `source=dirty`, 0 hits in main). Incremental (1 file modified): 398/329/306 ms; floor ~300 ms = `git status` ~130-150 ms + whole-file re-parse ~120 ms (no tree edit reuse, no watcher). devenv second worktree was not created.
+
+### Parse health (`has_error` files)
+
+| language | has_error files |
+|---|---|
+| devenv Go | 0.01% (1/7804) |
+| devenv TS | 0.09% (1/1151) |
+| devenv JS | 3.1% (64/2072; mostly build-time-concatenated IIFE fragments, not parser bugs) |
+| rocksdb C++ | 17.5% (250/1430) |
+| imgui C++ | 67.4% (64/95) |
+
+- Dominant C++ error causes: `PRIu64` format macros, attribute/statement-like macros, `IMGUI_API`-style export macros swallowing declarations.
+- Macro parse shapes: `struct IMGUI_API ImDrawList {}` misparses cleanly as a function; `IMGUI_API bool Begin(...)` becomes a declaration containing `ERROR(bool)`; `TEST_F(A,B){}` becomes a function named `TEST_F`; `DEFINE_bool(...)` becomes a call expression.
+- `imgui.cpp` (18,918 lines, 1.0 MB) parses in 115-119 ms; Q10 recall over 532 regex-found `ImGui::X(` definitions: **532/532 name, 529/532 exact line** (3 shifted by macro lines without semicolon). All 529 are Tier 2 because the whole file sits inside `#ifndef IMGUI_DISABLE`.
+
+### Three-tier recall and latency (17 grounded point queries)
+
+- Ground truth in Tier-1 top-5: **8/17** (3/11 C/C++, 5/6 Go/TS/JS).
+- In Tier-1 ∪ Tier-2 top-5: **15/17**. With Tier 3 (`git grep` text fallback): **17/17**.
+- Raw `grep -w` returns 1-4312 hits per query, median **310**.
+- **0 silent 0-result traps**: every empty Tier-1 result emitted the `0 confirmed AST matches … +N possible candidates, +M simple string matches` notice plus `has_error` counts.
+- Tier 2 rescued 7 of 8 C/C++ Tier-1 misses; unrescued: Q7 header `IMGUI_API bool Begin(...)` (no symbol at all in a 630-ERROR file) and Q5b `DEFINE_int64(num,…)` (Tier 3 only). Q15 `BoardScroll.pin` is Tier-1 rank 10 (qualified name is just `pin`; needs IIFE-return/global-alias binding).
+- v2 SQL latency: **0.1-14.7 ms** (Tier 1 + Tier 2). Tier 3 `git grep`: 25-80 ms on C++ repos, 410-590 ms on devenv. Whole 17-case bench: 12.25 s (v2) vs 209.28 s (v1).
+- Caveat: 1-2 ground-truth lines per query, 17 queries; not a statistical recall estimate.
+
+### Defects found and fixed
+
+1. **FTS5 join order**: `s.rowid IN (SELECT rowid FROM sym_fts …)` drove the join from `worktree_files`; Tier 1 for `pin` took 11,979 ms (Q12 4,749 ms). Forcing FTS-first `CROSS JOIN` -> **7.9 ms** with the same 741 hits.
+2. **`reference_declarator`**: tree-sitter-cpp gives it no `declarator` field, so every `T& f()` definition was dropped. Fix: rocksdb **+1,363 symbols** (59,714 -> 61,077); imgui.cpp exact-line recall 523 -> 529 of 532. Parser version bumped to `gotreesitter@v0.59.0+extract-v2` and content-addressed re-index worked.
+3. **File-wrapping guard counterfactual**: imgui wraps whole files in `#ifndef IMGUI_DISABLE`, so only 338 Tier-1 symbols vs 5,145 Tier-2. 1,626 Tier-2 rows have that guard as sole reason and 316 more add only a specifier/prototype tag: **+1,942 would be Tier 1** under a "file-wrapping config guard (>~90% of file)" exemption. rocksdb: `preproc` is the largest Tier-2 reason (14,852).
+
+### Honest limitations
+
+- No devenv second worktree; DB tested per-repo, not as one cross-repo global file (schema keyed by `common_dir` + `worktree_id`).
+- Incremental refresh re-parses the whole file and re-runs `git status` each time (no watcher, no tree edit reuse).
+- No vendored/minified exclusion applied; single machine (M3 Max); Windows never executed.
+- `grammar_subset` probe output was not saved (unverified); metric glitches (`slowest_files[].bytes`, `cache_hit_rate`) do not affect conclusions.
+
+---
+
+## Agreed Special `fs.grep` Schema & Output Format Spec (`(07)=a`, `(23)=a`)
+
+### Additive typed `fs.grep` parameters (T0, zero URL micro-language)
+
+- `symbol_kind?: "any" | "function" | "method" | "type" | "variable" | "macro"` (or array of those)
+- optional `match_in?: "name" | "signature" | "comment" | "all"` (defaults to `"name"` when `symbol_kind` is set)
+- Default `limit: 20` in `symbol_kind` mode (vs `100` in raw text grep)
+
+### `text` output format (default even in `ws/do`)
+
+Compact language-agnostic YAML frontmatter (`--- ... ---`, immune to 4 KiB tail truncation) + `@relative/path` grouping + 1-based `start-end` line spans (feeding 2-stage `fs.read(path, start_line, end_line)`) + `-::member` suffix continuation + body-elided signatures without doc bloat + language-neutral `[meta]` tags.
+
+```text
+---
+query: "CompactRange"
+symbol_kind: [function, method]
+counts: {confirmed: 49, exact: 12, candidates: 33, text: 1163}
+showing: "1..4 (confirmed)"
+next_offset: 4
+tip: "fs.read(path, start, end) for body; drop symbol_kind for raw text"
+---
+@db/db_impl/db_impl_compaction_flush.cc
+  1211-1268  Status DBImpl::CompactRange(const CompactRangeOptions& options, ColumnFamilyHandle* cf, ...);
+  1270-1312  -::CompactRange(const CompactRangeOptions& options, const Slice* begin, const Slice* end);
+@include/rocksdb/db.h
+  2146-2150  virtual Status DB::CompactRange(const CompactRangeOptions& options, ...) = 0;  [decl 5L doc:14L]
+@db/db_impl/db_impl.h
+   698-702   Status DBImpl::CompactRange(...) override;  [decl 5L]
+```
+
+```text
+---
+query: "ImRect"
+symbol_kind: [type]
+counts: {confirmed: 0, candidates: 9, text: 383}
+showing: "1..2 (candidates)"
+parse_errors: {files: 64, total: 1978, note: "export/preproc macros"}
+tip: 'fs.read("imgui_internal.h", 630, 668); symbol_kind=["method"] pattern="ImRect"'
+---
+@imgui_internal.h
+   630-668   struct ImRect { .. }  [macro-type 39L doc:2L +18 methods]
+   670-671   -::Contains(const ImVec2& p) const;  [parent-ctx]
+```
+
+### `format: "json"` interned tabular schema
+
+~83 B/row, -65% vs ~237 B/row object-per-symbol, vs ~81 B/row pure columnar:
+
+```json
+{
+  "counts": { "confirmed": 49, "exact": 12, "candidates": 33, "text": 1163 },
+  "files": ["db/db_impl/db_impl_compaction_flush.cc", "include/rocksdb/db.h"],
+  "cols": ["fi", "s", "e", "k", "t", "qname", "sig"],
+  "rows": [
+    [0, 1211, 1268, "method", 1, "DBImpl::CompactRange", "Status DBImpl::CompactRange(...)"],
+    [1, 2146, 2150, "method", 1, "DB::CompactRange", "virtual Status DB::CompactRange(...) = 0"]
+  ],
+  "meta": { "1": { "decl": true, "doc_lines": 14 } },
+  "next_offset": 2,
+  "notes": []
+}
+```
+
+---
+
+### Verified Packaging Evidence: Release-Stripped Deltas and External Grammar Blobs
+
+Measured darwin/arm64, `CGO_ENABLED=0`, `odvcencio/gotreesitter v0.59.0`, with `-ldflags="-s -w"` matching `agents-plugin-tool/scripts/build-release-assets.sh:9,56-60`.
+
+- `agents-plugin-tool/go.mod:19` already depends on `modernc.org/sqlite v1.30.2`, so SQLite adds 0 MiB incremental cost to `ws-mcp` (sqlite-only baseline: 5.67 MiB stripped / 8.56 MiB unstripped).
+- The earlier +24.5 MiB spike delta was unstripped (`-trimpath` without `-s -w`) and embedded Core100 (100 languages, not 9).
+
+| Build mode (over sqlite-only, `-s -w`) | Stripped size | Delta | Unstripped |
+|---|---|---|---|
+| `grammar_set_core` (Core100, 8.69 MiB blobs embedded) | 25.54 MiB | +19.87 MiB | 33.10 MiB |
+| default (all 206, 15.59 MiB blobs embedded) | 32.50 MiB | +26.83 MiB | 40.08 MiB |
+| `grammar_blobs_external` (206 registered, 0 embedded) | 16.78 MiB | +11.11 MiB | 24.35 MiB |
+| `grammar_blobs_external` + `grammar_subset` (9 core, 0 embedded) | 13.16 MiB | +7.49 MiB | 19.51 MiB |
+| `grammar_subset` (9 core, 0.99 MiB blobs embedded) | 14.16 MiB | +8.49 MiB | 20.50 MiB |
+
+External `.bin` blob pack sizes (already gzip+gob compressed inside `GTSBLOB`/`GTSVER1` envelopes):
+
+| Pack | Raw | tar.gz |
+|---|---|---|
+| 9 core (go, typescript, tsx, javascript, c, cpp, rust, python, java) | 0.99 MiB | 0.90 MiB |
+| Core100 (100 languages) | 8.69 MiB | 7.52 MiB |
+| All 206 languages | 15.59 MiB | 13.54 MiB |
+
+Verified external-blob and managed-asset facts:
+
+- Self-hosted immutable GitHub Release asset precedent: `kang-sw/werkschaft` tag `companion-assets-v1` (`agents-plugin-tool/internal/wsdashboard/companion_pack_official_test.go:19-50`; marketplace embedded SHA-256 at `companion_pack_source_routes.go:29`). It is never attached to every `ws-mcp` release, which preserves the `ws-canary.yml:498` 33-asset guard.
+- Reference managed downloader: `agents-plugin-tool/internal/wscomputeruse/install.go` (embedded SHA-256 table `embeddedDigests:22-26`, HTTPS-only + redirect validation, streaming SHA-256 to staging + atomic `publishVerified` rename, cache-hit re-hash with zero network calls, optional HTTPS mirror URL and local-path airgap override per `ai-docs/manuals/gotto-hando-windows.md:15-37`).
+- Runtime trap: `grammars.XLanguage()` panics on a missing/corrupt blob AND poisons its `sync.Once` cache (`grammars/runtime/embedded_loader.go:270-285`). Use the errors-as-values `grammarruntime.LoadLanguage(name, data)` (`:227`) or `RegisterCatalog` after verifying the local SHA-256, so `ws-mcp` starts with zero blocking and degrades to Tier 3 while downloading or offline.
+- Blob format and Go external scanners are tightly coupled to the pinned `go.mod` gotreesitter version (`BlobRuntimeVersion = 2`, `language_blob_version_header.go:22`); the grammar pack tag MUST be version-pinned (e.g. `grammar-assets-gotreesitter-v0.59.0`) and never mutated in place.
+- Lean-binary optimization for Slice 1: importing `grammars/runtime` directly (`blob_source.go:1-2`) without the aggregate `grammars` catalog drops `registry_builtin_gen`/linguist/highlight_queries/fact tables; Slice 1 should measure `grammars/runtime`-only + a curated scanner subset vs all-206 scanners.
+
 ## Outcome Ledger
 
 ### Verified Findings
+
 
 - `tirth8205/code-review-graph` (`v2.4.0`, MIT, 33,021 stars) is a ~70k+ LOC Python `>=3.10` codebase (`parser.py` 25,166 LOC, `graph.py` 6,034 LOC, 30 MCP tools) depending on `tree-sitter-language-pack`, `networkx`, `watchdog`, `fastmcp`, and optional `sentence-transformers`/`igraph`/`jedi`/`ollama`.
 - Upstream CRG's core blast-radius engine runs in pure SQLite (temp frontier/best-score tables), graph queries are SQL, search is SQLite `FTS5`/BM25, and flows are in-memory BFS; `networkx`/`igraph` are only used for secondary analytics (betweenness bridges, SCC cycles, Leiden communities).
@@ -181,26 +389,48 @@ Actual local symbol chain (vanilla browser JS IIFE + `Object.assign` + factory +
 - `wsflow` is Apache-2.0 (`agents-plugin-wsflow/.codex-plugin/plugin.json:9`); additive read-only code-graph MCP tools qualify as **T0** compatibility (`ai-docs/manuals/release-compatibility.md:55-79`).
 - Local review-escape cases (`BoardScroll.keep` and `BoardScroll.pin`) traverse vanilla IIFE definitions, `Object.assign`, factory wrappers, `window.*` globals, local variable aliases (`var w = window.wbHistory`), and non-call property reads (`!o.pin`) across `dashboard-board-gesture.js`, `stream-view.js`, `stream-panels.js`, `dashboard-conv-navigation.js`, and `dashboard-frames.js`.
 - Upstream CRG (`parser.py:16236-16274,21288-21326,23252-23294`, `graph.py:2102-2140`) reduces `window.wbHistory.keep(target)` to bare `keep` with no cross-file alias tracking (`confidence_tier=AMBIGUOUS`, confidence `0.4` on collisions) and emits no generic property-read edge for `!o.pin` (`parser.py:17950-18041`). `gotreesitter` `FactProgram` (`docs/api-guide.md:287-292`) and `Tagger` (`tagger.go:2-30,55-85`) likewise emit no property-read fact and no cross-file alias resolution.
+- **`cargo-brief` prior art:** LSP readiness needs `workDoneProgress` + a 5 s settle window (`src/lsp/daemon.rs:284-289`) with a 10 s fallback; per-worktree daemon + LSP + recursive watcher; single-threaded `flock` without cancellation; unbounded `blast-radius` BFS (`src/lsp/query.rs:547-634`); macOS sandbox blocks Unix sockets/`$TMPDIR`. Formatting lessons: docs are 84% of `tokio` lines (`1,123 -> 183`), boilerplate collapse (`120 -> 8 + ~18`), raw S-expressions failed agents, leaf-name matching beats path anchoring (`Camera*` 0 vs 24), `@file` grouping, `-::member`, compact signatures, `header_total` counts and `// TIP:` hints.
+- **`cargo-debrief` prior art (`master @ 5556581`):** vector-only RAG with C/C++ pre-preprocessor blind spots and unchecked `has_error()`; `.git.is_dir()` breaks worktrees/submodules; `git status --porcelain` without `-z -uall` misses untracked-subdir files; transitive dep indexing reached 354 packages / ~207K chunks / ~24 h CPU; neural embeddings cost 14-18 chunks/s (`wgpu`) / 5.3-5.5 (`ort-cpu`), 26 GB OOM unbatched, `burn` `seq>=512` NaN bug.
+- **`(01)=b` spike (`gotreesitter v0.59.0` + `modernc.org/sqlite v1.30.2`):** pure-Go `CGO_ENABLED=0` build works (core grammar set: darwin 33.10 MB, `windows/amd64` PE32+ 33.93 MB; +24.5 MB over the 8.56 MB baseline; `cpp` blob alone 10.8 MB). `FactProgram` yields 0 defs for C/C++/Rust, so a custom extractor is required.
+- **Spike cold/warm/WT2:** rocksdb 1.04M LoC cold 1862 ms / 704 MB RSS; devenv 3.31M LoC cold 7650 ms / 790 MB RSS; warm no-op 115-363 ms (mostly `git status`); WT2 attach 397 ms with 1430/1430 clean blob reuse, 0 re-parses and 0 working-tree opens for clean files; incremental floor ~300 ms.
+- **Parse health:** `has_error` files Go 0.01%, TS 0.09%, JS 3.1%, rocksdb C++ 17.5%, imgui C++ 67.4%. Q10 `imgui.cpp`: 532/532 name recall, 529/532 exact-line.
+- **Recall:** 17 grounded queries -> 8/17 Tier-1 top-5, 15/17 Tier-1 ∪ Tier-2, 17/17 with Tier 3, vs median 310 raw `grep -w` hits; 0 silent 0-result traps; v2 SQL latency 0.1-14.7 ms.
+- **Defects fixed in-spike:** FTS5 join order 11,979 ms -> 7.9 ms via FTS-first `CROSS JOIN`; `reference_declarator` fix +1,363 rocksdb symbols; a file-wrapping `#ifndef IMGUI_DISABLE` guard exemption would promote +1,942 imgui symbols to Tier 1; 156,457 of devenv's 361,033 rows are JS vendor/property heuristics bloat.
+- **Limitations:** no devenv second worktree, no cross-repo global DB test, no watcher/tree-edit reuse, no vendor exclusion, Windows cross-compiled only, 17-query ground truth is small.
 
 ### Confirmed Decisions
 
-- None yet. Discussion remains open for full ROI evaluation (owner requested capturing all current context into this research ticket and committing it).
+Owner-confirmed (whiteboard decision IDs):
+
+- `(01)=b`: proceed with a bounded Go-native optimistic layered Tree-sitter + SQLite core (spike executed; results above) rather than dogfooding upstream CRG first.
+- `(06)=a`: parser engine is `gotreesitter` (pure Go, `CGO_ENABLED=0`) with a custom extractor and mandatory three-tier degradation (Tier 1 confirmed AST, Tier 2 optimistic candidates, Tier 3 text fallback). Grammar delivery is superseded by `(24)=b`: external blobs with a one-time self-hosted download replace embedded `-tags grammar_set_core`.
+- `(07)=a`: ship kind-filtered symbol search as additive typed `fs.grep` parameters (`symbol_kind`, `match_in`; Go/TS first, C/C++ as optimistic candidates behind it) with always-on degradation notices; central `blob_oid`-keyed multi-worktree DB adopted as validated.
+- `(22)=a`: epic placement and board-level slicing as `261225-epic-optimistic-layered-treesitter-symbol-grep` linked to this research ticket.
+- `(23)=a`: the `fs.grep` text/JSON output format specified above (YAML frontmatter + `@file` grouping + `start-end` spans + `-::member` continuation; interned tabular JSON).
+- `(24)=b`: external gotreesitter grammar blobs (`-tags grammar_blobs_external`, 0 embedded `.bin` blobs in `ws-mcp`). Version-pinned immutable grammar packs live on our own `kang-sw/werkschaft` GitHub Release tag (e.g. `grammar-assets-gotreesitter-v0.59.0`); the daemon downloads once over HTTPS with embedded SHA-256 verification and atomic staging rename into the machine-shared cache `<CacheBase>/grammars/gotreesitter-v<ver>/` (honoring `$WS_CACHE_HOME`), with an optional HTTPS mirror URL and local directory override for corporate/airgapped hosts. Blobs load via `grammarruntime.LoadLanguage(name, data)`; Tier 3 (`git grep`) with explicit `index_status` metadata covers downloading/offline. Supersedes embedding `grammar_set_core`.
+- `(25)=ok`: central immutable `blob_oid` SQLite DB at `~/.cache/ws@<repo>/code-index.sqlite` (separate from `ext-cache.sqlite` and `indexer/index.db`; chosen over `.git/.wscache/`), cold-parse workers capped at `min(4, NumCPU)`.
+- `(26)=ok`: epic stem/placement `todo/261225-epic-optimistic-layered-treesitter-symbol-grep`, this ticket promoted `idea/` -> `todo/`, T0 transparent compatibility (additive `fs.grep` args, additive regenerable index DB).
 
 ### Proposals
 
-- *(Non-authoritative)* Avoid direct Python fork/bundling and avoid a 1:1 Go port of upstream CRG.
-- *(Non-authoritative)* If code-graph bundling proves positive ROI, implement a lean Go-native core (~2.1k–3.15k prod Go LOC; ~3.1k–4.65k LOC with tests) inside `ws-mcp` using `gotreesitter` (`FactProgram` + `Tagger`) + existing `modernc.org/sqlite` (WAL + FTS5) + on-demand git-diff incremental indexing + 3–4 T0 MCP tools (`code.impact`, `code.query`, `code.search`, `code.index`), optionally sharing parsed file entries across pooled worktrees by git blob hash.
-- *(Non-authoritative)* Validate real-world review/explore ROI before committing full build-out — either via a short external dogfooding trial of upstream CRG or a bounded Phase 1 Go spike running `FactProgram` against `devenv` (Go + TS + vanilla JS) and measuring accuracy, token savings, and Windows AV file-touch cost.
+- *(Non-authoritative)* Later `code.outline` / `code.impact` tools layered on the same index once symbol grep proves out.
+- *(Non-authoritative)* JS global-alias binding (IIFE return / `window.*` alias resolution) so `BoardScroll.pin` ranks top-5 instead of Tier-1 rank 10; deferred behind the Go/TS-first slices.
+- *(Non-authoritative)* Optional opt-in LSP enrichment for users who explicitly want semantic precision, never as the default indexing path.
 
 ### Open Questions
 
-- **Direction / ROI gate (whiteboard `(01)`):** Should we (a) dogfood upstream CRG locally first to measure real token/recall lift over `git diff` + `rg` + review checklists, (b) jump straight into a bounded Go-native MVP spike (~3.1k–4.65k LOC), (c) keep as research backlog, or (d) defer/drop?
-- **Review-escape recall vs alternatives (`rg` / `gopls` / `tsc` / checklist):** Given verified blind spots on vanilla IIFE/window-global JS aliasing (`confidence=0.4 AMBIGUOUS` bare-name fallback) and non-call property reads (`!o.pin` missed completely), what fraction of actual review escapes occur in Go/TS (high graph value) vs dynamic vanilla JS (better served by `rg` contract-audit checklists + TS migration)? Also confirm upstream `scoped_resolver.py` at a pinned SHA if needed.
-- **`FactProgram` precision on real repos:** On `devenv` (Go + TypeScript), how accurate are `FactProgram`'s call/import edges before adding custom receiver/path-alias resolvers (+500–1,500 LOC swing)?
-- **Binary size strategy:** Embed a core subset via `grammar_subset_<lang>` (exact 10-language blob sum pending verification at a pinned commit) vs zero-embed `grammar_blobs_external` lazy loading (+~300 LOC distribution/cache logic)?
-- **Worktree storage model:** Per-worktree `graph.sqlite` vs clone-shared git-blob-hash parse cache (+~250–400 LOC) to minimize Windows AV file touches across pooled worktrees?
-- **Windows AV baseline (`performance.md`):** Measured file-touch count and wall-clock latency for cold build, on-demand incremental update, and query under Windows Defender.
+`(24)`, `(25)`, `(26)` are resolved (see Confirmed Decisions). Remaining, to be scoped in Slice 1 child tickets:
+
+- Compiled scanner allowlist: Core9 / curated ~15-20 languages vs Core100, and the measured size of a `grammars/runtime`-only import.
+- Native Windows V3 execution timing: Defender file-op count and latency baseline per `ai-docs/manuals/performance.md` (spike was cross-compiled only).
 
 ### Rejected Alternatives
 
-- None formally settled yet (awaiting owner confirmation on whiteboard `(01)`).
+- Python `code-review-graph` fork / subprocess / MCP bundling (no Python runtime in Werkschaft, per-worktree unshared DBs, AV/process-spawn cost).
+- LSP-as-default per-worktree indexing (`cargo-brief` readiness, daemon-per-worktree, `flock` and sandbox problems).
+- URL query micro-language inside `kind`.
+- Hard `explore` gating on `fs.read`.
+- Object-per-symbol JSON (~237 B/row vs ~83 B/row interned tabular).
+- Language-specific `//` / `#` text headers (YAML frontmatter is language-agnostic).
+- Neural embeddings / HNSW in the core index (`cargo-debrief` cost and failure modes).
+- Embedding Core100 (+8.69 MiB) or all-206 (+15.59 MiB) `.bin` blobs into every `ws-mcp` binary; third-party external download URLs; panicking `grammars.XLanguage()` in external-blob mode.
