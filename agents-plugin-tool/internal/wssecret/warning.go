@@ -52,11 +52,3 @@ func (k *Keyring) logDegraded() {
 	}
 	_, _ = fmt.Fprintln(w, msg)
 }
-
-// resetWarningForTest clears the log-once state and writer.
-func resetWarningForTest() {
-	warnState.mu.Lock()
-	warnState.logged = false
-	warnState.w = nil
-	warnState.mu.Unlock()
-}

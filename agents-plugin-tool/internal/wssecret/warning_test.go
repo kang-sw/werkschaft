@@ -24,6 +24,14 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
+// resetWarningForTest clears the log-once state and writer.
+func resetWarningForTest() {
+	warnState.mu.Lock()
+	warnState.logged = false
+	warnState.w = nil
+	warnState.mu.Unlock()
+}
+
 func saltOnlyForWarning() Protector {
 	return MachineProtector(ProtectorMachineID, func() string { return "" })
 }
