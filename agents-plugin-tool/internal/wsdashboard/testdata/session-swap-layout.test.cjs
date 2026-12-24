@@ -217,7 +217,7 @@ test('nearTop uses planned pin/restore, starts at most one request, and never re
     const firstEntryMatch = conversation.match(/^  function firstEntryEl\([^\n]*\{[\s\S]*?^  \}/m);
     assert.ok(firstEntryMatch, 'firstEntryEl');
     vm.runInContext(firstEntryMatch[0], c);
-    const navigation = asset('dashboard-conv-navigation.js');
+    const navigation = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
     vm.runInContext(navigation.slice(navigation.indexOf('  var histBefore ='), navigation.indexOf('  // --- #entry=')), c);
     c.wsWritePhase(() => w.write('boot-apply'));
     c.nearTop(); c.nearTop(); c.nearTop();

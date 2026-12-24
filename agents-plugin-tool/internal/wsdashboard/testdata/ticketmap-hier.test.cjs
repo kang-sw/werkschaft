@@ -14,7 +14,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const drawer = fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'dashboard-drawer.js'), 'utf8');
-const viewb = fs.readFileSync(path.resolve(__dirname, '..', 'assets', 'dashboard-ticketmap-viewb.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const viewb = readAssetSource('wsdashboard', 'dashboard-ticketmap-viewb.js');
 function section(text, start, end) {
   const i = text.indexOf(start), j = text.indexOf(end, i + start.length);
   if (i < 0 || j < 0) throw new Error('missing section ' + start);

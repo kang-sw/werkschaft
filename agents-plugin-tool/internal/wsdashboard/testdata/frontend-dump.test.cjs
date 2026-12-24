@@ -876,7 +876,7 @@ for (const scenario of [
 });
 
 test('board dump relay requires active user activation and a visible current frame', () => {
-  const source = read('dashboard-frames.js');
+  const source = readAssetSource('wsdashboard', 'dashboard-frames.js');
   const start = source.indexOf('  window.addEventListener("message",');
   const end = source.indexOf('\n  // A swap', start);
   assert.ok(start >= 0 && end > start);

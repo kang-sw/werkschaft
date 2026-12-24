@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
 
 function harness({standalone = false, frames = false} = {}) {
   const messages = [], events = [], toasts = [], reset = [], boots = [], timers = new Map();
@@ -66,7 +67,7 @@ function harness({standalone = false, frames = false} = {}) {
       inBoard: f => f.scope === 'board',
       q: selector => selector === 'iframe.doc-frame' ? [frame] : [],
     });
-    vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + read('dashboard-frames.js'), context);
+    vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + readAssetSource('wsdashboard', 'dashboard-frames.js'), context);
   }
   const relay = (overrides = {}, envelope = {}) => {
     // Structured cloning creates recipient-realm plain objects in a browser.

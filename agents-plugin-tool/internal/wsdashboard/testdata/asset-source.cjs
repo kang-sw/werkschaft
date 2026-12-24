@@ -87,6 +87,12 @@ function readAssetSource(pkg, name) {
     "dashboard-rail-interactions.js": ["dashboard-rail-interactions-drag.js", "dashboard-rail-interactions.js"],
     "dashboard-lead-permissions.js": ["dashboard-lead-permissions.js", "dashboard-lead-permissions-ui.js"],
   });
+  Object.assign(fragments, {
+    "dashboard-convo-scroll.js": ["dashboard-convo-scroll-core.js", "dashboard-convo-scroll.js"],
+    "dashboard-conv-navigation.js": ["dashboard-conv-navigation-history.js", "dashboard-conv-navigation.js"],
+    "dashboard-ticketmap-viewb.js": ["dashboard-ticketmap-viewb.js", "dashboard-ticketmap-viewb-layout.js"],
+    "dashboard-frames.js": ["dashboard-frames.js", "dashboard-frames-nav.js", "dashboard-frames-remount.js"],
+  });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {
     'page-stream.css': ['page-stream.css', 'page-stream-paired.css'],
