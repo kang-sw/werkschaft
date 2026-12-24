@@ -41,6 +41,8 @@ function readAssetSource(pkg, name) {
   const wswhiteboardFragments = {
     'page-stream.css': ['page-stream.css', 'page-stream-paired.css'],
     'page-items.css': ['page-items.css', 'page-items-status.css'],
+    'stream-navigation.js': ['stream-navigation.js', 'stream-navigation-init.js'],
+    'stream-view.js': ['stream-view.js', 'stream-view-owner.js'],
   };
   if (pkg === 'wswhiteboard' && wswhiteboardFragments[name]) return wswhiteboardFragments[name].map(n => read(n)).join('');
   const declaration = declarations[pkg + '/' + name];

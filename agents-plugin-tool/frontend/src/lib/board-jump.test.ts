@@ -116,8 +116,12 @@ for (const optionalHelpers of [false, true]) {
   test(`stub hydration lands the clicked item with optional helpers ${optionalHelpers ? "present" : "absent"}`, async () => {
     const frames = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
     const boardJump = frames.slice(frames.indexOf("  function boardJump("), frames.indexOf("  function captureBoardHistory("));
-    const navigation = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-navigation.js", import.meta.url), "utf8");
-    const view = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-view.js", import.meta.url), "utf8");
+    const navigation = ["stream-navigation.js", "stream-navigation-init.js"]
+      .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
+      .join("");
+    const view = ["stream-view.js", "stream-view-owner.js"]
+      .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
+      .join("");
     // Execute shipped navigate -> jump -> land, with geometry/services supplied
     // by this stub. Replacing these functions with forwarding mocks would miss
     // the card-vs-item regression this test is meant to detect.

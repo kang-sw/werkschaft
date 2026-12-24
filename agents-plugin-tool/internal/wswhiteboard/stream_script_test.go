@@ -206,7 +206,7 @@ func TestHistoryReadyHeightAcceptsZeroHeightRows(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; readyHeight cases not executed")
 	}
-	asset, err := embeddedAsset("stream.js")
+	asset, err := readPageSource(embeddedAsset, "stream.js")
 	if err != nil {
 		t.Fatal(err)
 	}
