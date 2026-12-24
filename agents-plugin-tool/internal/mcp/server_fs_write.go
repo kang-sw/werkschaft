@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
@@ -124,7 +125,11 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 			call.Outer = &wsfs.FileCallOuter{ID: opts.doCall.id, Seq: opts.inner.Step, Script: opts.doCall.script}
 		}
 		rawPath, _ := args["path"].(string)
+		leasedRoot := ""
 		release, approvedOutside, err := admitFileWrite(ctx, binding, &call, opts, func(level wsfs.Authority) (string, wsfs.WriteTargetClass, error) {
+			// Only this admission attempt may supply a lease root. An approval
+			// releases authority, so a retry must verify the durable lease again.
+			leasedRoot = ""
 			b := boundary(level)
 			if b.LexicallyInBoundary(rawPath) {
 				// An ordinary in-worktree write skips the classifier's
@@ -132,7 +137,25 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 				// and a link out of the roots is refused there, unprompted.
 				return "", wsfs.WriteTargetInBoundary, nil
 			}
-			return b.ClassifyWrite(rawPath)
+			target, class, err := b.ClassifyWrite(rawPath)
+			if class != wsfs.WriteTargetOutside || rigStudio || level != wsfs.AuthorityWorkdirWrite {
+				return target, class, err
+			}
+			lexical, resolveErr := b.ResolvePath(rawPath)
+			if resolveErr != nil {
+				return "", wsfs.WriteTargetDenied, resolveErr
+			}
+			root := s.leasedWriteRoot(b.Root, lexical, target)
+			if root == "" {
+				return target, class, err
+			}
+			if !pathUnder(root, target) {
+				// A link out of a leased checkout is refused without approval,
+				// including a link into another checkout owned by this caller.
+				return target, wsfs.WriteTargetDenied, err
+			}
+			leasedRoot = root
+			return target, wsfs.WriteTargetInBoundary, nil
 		})
 		if err != nil {
 			return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
@@ -140,6 +163,11 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		releaseWrite = release
 		defer releaseNow()
 		files = boundary(call.Authority)
+		if leasedRoot != "" && call.Authority == wsfs.AuthorityWorkdirWrite {
+			// Never append into the grant slice's backing array. The lease is
+			// private to this mutation and uses the ordinary wsfs safety checks.
+			files.ExtraWriteRoots = append(slices.Clip(files.ExtraWriteRoots), leasedRoot)
+		}
 		files.ApprovedOutsideTarget = approvedOutside
 		if !rigStudio {
 			if binding.Scratch.Enabled() {
@@ -231,13 +259,17 @@ func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWr
 		return release
 	}
 	release := acquire()
-	if binding.ApproveOutside != nil && classify != nil && call.Authority == wsfs.AuthorityWorkdirWrite {
+	if classify != nil && call.Authority == wsfs.AuthorityWorkdirWrite {
 		target, class, err := classify(call.Authority)
 		switch class {
 		case wsfs.WriteTargetDenied:
 			release()
 			return nil, "", err
 		case wsfs.WriteTargetOutside:
+			if binding.ApproveOutside == nil {
+				release()
+				return nil, "", err
+			}
 			// Outside approval is per target and never consumes the script's mutation cache.
 			release()
 			err := func() error {
@@ -281,6 +313,7 @@ func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWr
 		release()
 		return nil, "", opts.doCall.refusal
 	}
+	recheck := false
 	if call.Authority == wsfs.AuthorityWorkdirWrite && binding.Approve != nil &&
 		(opts.doCall == nil || !opts.doCall.approved) {
 		release()
@@ -299,10 +332,19 @@ func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWr
 			return nil, "", err
 		}
 		release = acquire()
+		recheck = true
 	}
 	if err := ctx.Err(); err != nil {
 		release()
 		return nil, "", err
+	}
+	if recheck && classify != nil {
+		// Ordinary approval does not authorize an outside target. In
+		// particular, a lease removed during its callback must fail closed.
+		if _, class, err := classify(call.Authority); class != wsfs.WriteTargetInBoundary {
+			release()
+			return nil, "", err
+		}
 	}
 	return release, "", nil
 }
