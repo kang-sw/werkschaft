@@ -492,6 +492,9 @@
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
+    "261224-feat-lead-direct-mode-delegation-toggle-and-sidecar-default": {
+      "registered_at": "2026-12-24T14:32:46Z"
+    },
     "261224-feat-new-session-modal-rework-and-native-harness-tiers": {
       "registered_at": "2026-12-24T07:16:27Z"
     },
