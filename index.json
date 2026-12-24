@@ -479,6 +479,9 @@
         }
       }
     },
+    "261224-refactor-split-claude-import-picker-wave2": {
+      "registered_at": "2026-12-24T01:34:05Z"
+    },
     "261224-refactor-split-config-registry-wsconfig-ringstore-wave2": {
       "registered_at": "2026-12-24T01:03:06Z"
     },
