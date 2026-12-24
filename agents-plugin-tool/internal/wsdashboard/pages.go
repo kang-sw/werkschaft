@@ -26,7 +26,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/ext-chat-drawer-room.css assets/ext-chat-drawer-mail.css assets/ext-chat-drawer-threads.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/capsules-*.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/ws-input-*.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-*.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/ext-chat-drawer-room.css assets/ext-chat-drawer-mail.css assets/ext-chat-drawer-threads.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/capsules-*.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/ws-input-*.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo-*.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-*.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/terminal-*.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -58,6 +58,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-shader-pack-overlay.js",
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
+	"dashboard-frontend-dump-collect-companion.js",
 	"dashboard-frontend-dump-collect.js",
 	"dashboard-frontend-dump-core.js",
 	"dashboard-frontend-dump.js",
@@ -218,6 +219,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice-ptt.js",
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
+	"dashboard-voice-native-duck.js",
 	"dashboard-voice-native.js",
 	"dashboard-voice-meeting.js",
 	"dashboard-numeric-input.js",
@@ -594,13 +596,15 @@ type dashboardAssets struct {
 	wbViewerParts []scriptPart
 	trackerParts  []scriptPart
 	mentionParts  []scriptPart
+	memoParts     []scriptPart
 	usageParts    []scriptPart
 	overviewParts []scriptPart
 	cardsParts    []scriptPart
 	filesParts    []scriptPart
+	terminalParts []scriptPart
 	webParts      []scriptPart
 	// frameSpans are compact Go-byte spans over the retained frame script
-	// body (see framePartSpan). The nine parts slices above are build-only
+	// body (see framePartSpan). The parts slices above are build-only
 	// staging: buildFrameFiles captures these spans, then drops them.
 	frameSpans         []framePartSpan
 	tierRoutingCSS     string
@@ -1119,6 +1123,14 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if fErr != nil {
 		return nil, fErr
 	}
+	memoParts, memoJoined, memoErr := readNamedScriptParts(read, []string{"memo-markdown.js", "memo.js"}, "\n;\n")
+	if memoErr != nil {
+		return nil, memoErr
+	}
+	terminalParts, terminalJoined, termErr := readNamedScriptParts(read, []string{"terminal-helpers.js", "terminal.js"}, "\n;\n")
+	if termErr != nil {
+		return nil, termErr
+	}
 	webParts, webJoined, webErr := readNamedScriptParts(read, dashboardWebScriptFiles, "\n;\n")
 	if webErr != nil {
 		return nil, webErr
@@ -1144,13 +1156,15 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		wbViewerParts:  wbViewerParts,
 		trackerParts:   trackerParts,
 		mentionParts:   mentionParts,
+		memoParts:      memoParts,
 		usageParts:     usageParts,
 		overviewParts:  overviewParts,
 		cardsParts:     cardsParts,
 		filesParts:     filesParts,
+		terminalParts:  terminalParts,
 		webParts:       webParts,
 		tierRoutingCSS: get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
-		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
+		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect-companion.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
 window.WsRecoveryDump = { run: function () {
   return Promise.resolve().then(function () {
     var root = window.document.documentElement;
@@ -1179,7 +1193,7 @@ window.WsRecoveryDump = { run: function () {
 			ConfirmScript:           template.JS(get("confirm.js")),
 			HoldConfirmScript:       template.JS(get("hold-confirm.js")),
 			RailScript:              template.JS(get("rail.js")),
-			MemoScript:              template.JS(get("memo.js")),
+			MemoScript:              template.JS(memoJoined),
 			UsageScript:             template.JS(usageJoined),
 			ShellScript:             template.JS(dashboardJoinedScript(get, map[string]string{"command-shortcut-classic.mjs": commandScripts}, dashboardShellScriptFiles, "\n;\n")),
 			CompanionScript:         template.JS(dashboardCompanionPageScript(get, string(companionLauncherJS))),
@@ -1221,7 +1235,7 @@ window.WsRecoveryDump = { run: function () {
 			PreviewScript:           template.JS(get("preview.js")),
 			PanelScript:             template.JS(get("panelcard.js")),
 			FilesScript:             template.JS(filesJoined),
-			TerminalScript:          template.JS(get("terminal.js")),
+			TerminalScript:          template.JS(terminalJoined),
 			WebScript:               template.JS(webJoined),
 			XtermCSS:                xtermStyle(),
 			LucideSprite:            lucide,
