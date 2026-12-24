@@ -41,9 +41,21 @@ func openBridgeSecrets() (*wssecret.Keyring, error) {
 	}
 	k, err := wssecret.Open(filepath.Dir(path))
 	if err != nil && !errors.Is(err, wssecret.ErrAbsent) {
-		return nil, wssecret.RecoveryError("remote bridge store", err)
+		return nil, wssecret.RecoveryError("remote bridge store ("+wsremote.BridgeDBName+")", err)
 	}
 	return k, nil
+}
+
+// bridgeSecretsFailure reports whether err is a typed keyring failure, as
+// opposed to an unrelated open failure that keeps the generic diagnostic.
+func bridgeSecretsFailure(err error) bool {
+	for _, kind := range []error{wssecret.ErrAbsent, wssecret.ErrKeyMismatch, wssecret.ErrAuthFailed,
+		wssecret.ErrIdentityUnavailable, wssecret.ErrKeyringUnreadable, wssecret.ErrMintRefused} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailbox) error {
@@ -56,12 +68,15 @@ func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailb
 	if err != nil {
 		return err
 	}
+	d.SetRemoteBridgeSecretsBlocked(false)
 	secrets, err := openBridgeSecrets()
 	if err != nil {
+		d.SetRemoteBridgeSecretsBlocked(bridgeSecretsFailure(err))
 		return err
 	}
 	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{Secrets: secrets})
 	if err != nil {
+		d.SetRemoteBridgeSecretsBlocked(bridgeSecretsFailure(err))
 		return err
 	}
 	bridge, err := wsremote.NewBridge(wsremote.BridgeOptions{

@@ -18,13 +18,27 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"golang.org/x/net/websocket"
 )
 
 const remoteChatPrefix = "/api/remote/"
 
 // SetRemoteBridge attaches the daemon-owned bridge; nil closes admission.
-func (d *Daemon) SetRemoteBridge(b *wsremote.Bridge) { d.remoteBridge.Store(b) }
+func (d *Daemon) SetRemoteBridge(b *wsremote.Bridge) {
+	if b != nil {
+		d.remoteSecretsBlocked.Store(false)
+	}
+	d.remoteBridge.Store(b)
+}
+
+// SetRemoteBridgeSecretsBlocked records that the bridge could not open because
+// its keyring or sealed store is unopenable. Attaching a bridge clears it.
+func (d *Daemon) SetRemoteBridgeSecretsBlocked(blocked bool) { d.remoteSecretsBlocked.Store(blocked) }
+
+// remoteBridgeSecretsMessage names files only, never paths or error text.
+const remoteBridgeSecretsMessage = "remote bridge is unavailable: " + wssecret.KeyringName + " or " + wsremote.BridgeDBName +
+	" (and its -wal/-shm files) cannot be opened and was left untouched; stop the daemon and run `ws-mcp credential reset-keyring` to list the affected files, then `ws-mcp credential reset-keyring --confirm`, and pair again"
 
 type remoteSessionDirectory struct {
 	d        *Daemon
@@ -406,7 +420,11 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 	}
 	b := d.remoteBridge.Load()
 	if b == nil {
-		remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		msg := "remote bridge is unavailable"
+		if d.remoteSecretsBlocked.Load() && r.Method == http.MethodGet && strings.TrimPrefix(r.URL.Path, remoteChatPrefix) == "serve/status" {
+			msg = remoteBridgeSecretsMessage
+		}
+		remoteChatError(w, 503, "bridge_unavailable", msg)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, remoteChatPrefix)

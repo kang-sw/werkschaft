@@ -60,6 +60,9 @@ type ServeStatusView struct {
 	WorkerName        string          `json:"worker_name,omitempty"`
 	HasStagedCFWorker bool            `json:"has_staged_cf_worker"`
 	CanVerifyOnly     bool            `json:"can_verify_only"`
+	// ProtectionWarning is a fixed, path-free notice shown while the keyring
+	// uses the reduced-protection salt-only protector.
+	ProtectionWarning string `json:"protection_warning,omitempty"`
 }
 
 type ServeConfigUpdate struct {
