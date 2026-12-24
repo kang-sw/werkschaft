@@ -289,7 +289,10 @@
       var before = valid(s.text, s.ranges), prefix = at[0] && !/\s/.test(s.text.charAt(at[0] - 1)) ? " " : "";
       var suffix = !/\s/.test(s.text.charAt(at[1])) ? " " : "";
       var mark = { start: at[0] + prefix.length, end: at[0] + prefix.length + payload.anchor.length, kind: kind, id: key, key: key, label: label, payload: Object.assign({}, payload, { anchor: payload.anchor }) };
-      var kept = options.preserveCaret ? (focused(field) ? offsets().slice() : s.selection.slice()) : null;
+      // preserveCaret only withholds focus. The saved caret advances past the
+      // insert (spliceText), so blurred inserts accumulate in click order; only
+      // an explicit-offset insert must not move a live, focused caret.
+      var kept = options.preserveCaret && saved != null && focused(field) ? offsets().slice() : null;
       if (!options.preserveCaret) field.focus();
       ops.spliceText(prefix + payload.anchor + suffix, at[0], at[1]);
       s.ranges = valid(s.text, s.ranges.concat(mark).sort(function (a, b) { return a.start - b.start; }));

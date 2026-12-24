@@ -272,19 +272,14 @@
     queueDraft();
   });
   function chipList() { return inlineEditor() ? inlineRows("answer").map(function (r) { return r.payload && r.payload.answer; }).filter(Boolean) : chipOrder.map(function (id) { return chips[id]; }); }
-  function putChip(c, itemEl) {
+  // A board click follows the saved caret; restore passes an explicit offset (at).
+  function putChip(c, itemEl, at) {
     if (itemEl) answerNav(c, itemEl);
     if (!chips[c.id]) chipOrder.push(c.id);
     chips[c.id] = c;
     var edit = inlineEditor(); if (edit && !restoringInlineBack && !syncingInline) { var was = syncingInline; syncingInline = true; try {
       if (inlineRows("answer").some(function (r) { return r.key === c.id; })) edit.upsert("answer", c.id, answerCapsule(c, itemEl));
-      else {
-        var opts = { key: c.id, preserveCaret: true };
-        var active = doc.activeElement;
-        var focused = !!active && (active === ctext || !!(ctext && ctext.wsc && active === ctext.wsc.editor));
-        if (!focused && ctext && typeof ctext.value === "string") opts.at = ctext.value.length;
-        edit.insertCapsule("answer", answerCapsule(c, itemEl), opts);
-      }
+      else edit.insertCapsule("answer", answerCapsule(c, itemEl), typeof at === "number" ? { key: c.id, preserveCaret: true, at: at } : { key: c.id, preserveCaret: true });
     } finally { syncingInline = was; } }
   }
   function dropChip(id, fromEditor, skipWbSync, itemEl) {
