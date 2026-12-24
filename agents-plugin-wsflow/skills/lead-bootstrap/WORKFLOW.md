@@ -141,7 +141,9 @@ independent review, commits, records the phase result, and closes the
 ticket. It reads the ticket, `AGENTS.md`, the declared conventions and cited
 manuals, the tests, the code, and git history; it receives no summary of any
 of them. The lead converses with the user, manages the ticket inventory,
-spawns workers, and handles what they escalate; it edits no source.
+coordinates workers and escalations, and follows the active delegation posture
+for whether source edits and execution are delegated or performed directly;
+all ticket, review, and close gates apply either way.
 
 Review. Reviewers are fresh read-only delegates that did not write the change.
 Review runs up to two rounds: round one finds issues, the worker fixes the

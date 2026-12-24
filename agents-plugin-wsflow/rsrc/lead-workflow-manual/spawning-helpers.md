@@ -1,9 +1,18 @@
 ### Spawning helpers
 
+<!-- ws:delegation=on -->
 - Use **Bundled launch** `ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
 - Search directly for known targets. For independent scoped questions, use
   {{.ExploreAgent}} at the tier the question needs (`### Choosing a tier`).
   Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.
+<!-- /ws:delegation -->
+<!-- ws:delegation=off -->
+- Direct lead work is permitted (`workflow.prefer_subagent` is `off`, and generic `### User preferences` entries do not override it): you may explore, edit files, and run commands, builds, and tests directly in your own context.
+- Delegation remains optional when you want parallel or isolated help: use **Bundled launch** `ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
+- When delegating an independent scoped question rather than investigating directly, use
+  {{.ExploreAgent}} at the tier the question needs (`### Choosing a tier`).
+  Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.
+<!-- /ws:delegation -->
 <!-- ws:hosted-only:start -->
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
 - **Bundled launch** means calling advertised `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.

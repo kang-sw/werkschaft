@@ -1,6 +1,11 @@
 ## Delegate ({{.SkillNamespace}}:lead-delegate)
 
+<!-- ws:delegation=on -->
 Hand a bounded task to an executor and manage follow-ups.
+<!-- /ws:delegation -->
+<!-- ws:delegation=off -->
+Hand a bounded task to an executor and manage follow-ups when delegating. With `workflow.prefer_subagent` off, bounded exploration, edits, commands, builds, and tests may also be handled directly by the lead under `### Gate` below (use Ticket then Run when work crosses the gate, and keep independent review, `tickets.close`, authority, and merge gates intact).
+<!-- /ws:delegation -->
 
 ### Gate
 
@@ -11,6 +16,10 @@ Hand a bounded task to an executor and manage follow-ups.
 
 ### Assignment
 
+<!-- ws:delegation=off -->
+The assignment and dispatch instructions below apply when you choose to delegate a bounded task; when handling bounded work directly, keep the same scope, verification, independent review, and merge gates.
+
+<!-- /ws:delegation -->
 State outcome, input paths, authorized actions, settled constraints, verification, and return boundary (for mergeable branch work with pre-merge review, require `result:` / `omitted:` to name completed review scope `full | lite | skip` and covered range or head across all merged work); size by `### Choosing a tier`.
 
 - **Code, tests, mechanical docs, or config:** **Bundled launch** `delegate-implementer[:design]:<size>` (use `:design` when UI or interactive behavior dominates; keep logic, backend, and data on default), `authority: "workdir-write"` (pass `worktree` for acquired checkouts), with the brief inline in `prompt` (keep briefs compact; cite file paths for lengthy detail).
@@ -21,6 +30,10 @@ State outcome, input paths, authorized actions, settled constraints, verificatio
 
 ### Continuity and return
 
+<!-- ws:delegation=off -->
+Applies to delegated executors; direct branch merges still follow the same `git.merge`, `pre_review`, and independent review clearance gates below.
+
+<!-- /ws:delegation -->
 - Send follow-ups to the same executor via `{{.McpNamespace}}/mailbox.send`; start a fresh agent for a new assignment or independent judgment.
 - Preserve label, handle, purpose, state, last result, and next instruction across compaction; if lost, start an explicit replacement.
 - On `delegate-report`: read the child's mailed report for the structured fields (followed in the same wake by its one-line turn report; fall back to the final output when no mail came). For `done`, check against the assignment and send corrections to the same agent; for `blocked` or `ask-user`, relay `tell_user` and `ask` and return the answer to the same agent. Move broader scope into a ticket carrying the brief rather than widening the task.

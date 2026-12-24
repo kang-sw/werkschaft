@@ -1,11 +1,20 @@
 ## Run ({{.SkillNamespace}}:lead-run)
 
+<!-- ws:delegation=on -->
 Execute one ticket per cycle: the worker implements and verifies while the lead edits no source. `## Delegate`'s trivial-ticket exception applies.
+<!-- /ws:delegation -->
+<!-- ws:delegation=off -->
+Execute one ticket per cycle: with `workflow.prefer_subagent` off, you may implement and verify the ticket directly on its `impl` branch or delegate to a worker below. Direct implementation keeps every Run, ticket, review, authority, and merge gate in force: run `tickets.query` and blocker/Route Facts checks, acquire the ticket lease on the base branch, implement and verify on the ticket's `impl` branch, obtain an independent read-only review before `tickets.close` (`done`) on code-bearing changes (never self-review or bypass a refused close with raw `git mv`), record `### Result`, and land via `{{.McpNamespace}}/git.merge` under the same approval and review gates. `## Delegate`'s trivial-ticket exception still applies.
+<!-- /ws:delegation -->
 
 ### Select
 
 Named ticket wins; else **Bundled launch** `ticket-selector`, authority: "read-only" (pass `not-assigned` if given; respects `blocked-by:` and leases). On `stop`, report why; on `ready/ empty`, relay `backlog:`/`backlog_omitted:`, propose Ticket, and stop.
 
+<!-- ws:delegation=off -->
+When working directly, you may inspect the `ready/` queue with `{{.McpNamespace}}/tickets.query` yourself instead of launching `ticket-selector`, keeping the same `blocked-by:`, lease, and empty-queue stop rules.
+
+<!-- /ws:delegation -->
 ### Spawn
 
 1. `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. On `blocked_headings`, read `## Blocked` and treat as blocking only if still current: report/stop for a named ticket, or drop a queue-selected ticket and return to Select (report all blockers and stop if none remain). Warn/confirm if assigned elsewhere unless `not-assigned` was passed. Missing/incomplete Route Facts → capture the current Git branch before dispatch and pass it as the explicit commit branch to **Bundled launch** `ticket-handler`, authority: "workdir-write", operation `populate-facts` (handler owns the grounding commit on that named branch — do not infer a worker `impl` branch; handle `decisions`/`blocked` via `## Ticket`), then re-query once; stop if still missing or incomplete.
@@ -22,8 +31,16 @@ Named ticket wins; else **Bundled launch** `ticket-selector`, authority: "read-o
 4. Never edit the running ticket or move `HEAD`; occupied root → `housekeeping` worktree.
 5. **Bundled launch** row's worker, authority: "workdir-write", with child-spawn capability (UI-dominant → `ticket-worker:design:<size>` or `ticket-worker-elevated:design:<size>`, bundled and fallback). Pass `Ticket: <path> (stem <stem>). Branch: <branch>.` + routing additions (terminal report names completed review scope `full | lite | skip` and covered range/head across all merged work, incl. multi-stage); await completion without polling.
 
+<!-- ws:delegation=off -->
+*If implementing directly instead of spawning a worker:* steps 1 and 3 still run first; step 2 (worker selection), step 4 (while a worker runs), step 5 (worker launch), and worker report handling below apply only when delegating to a worker. Implement and verify on the ticket's `impl` branch (`{{.McpNamespace}}/git.resolve_impl_branch`, in the repo or an acquired `full` worktree), run independent read-only review (never self-review; `tickets.close` (`done`) on code-bearing diffs still requires an independent read-only reviewer receipt or authorized override), record `### Result`, and land via `{{.McpNamespace}}/git.merge` under the same review, `pre_review`, authority, and approval gates.
+
+<!-- /ws:delegation -->
 ### Handle the report
 
+<!-- ws:delegation=off -->
+Applies when you delegated the ticket to a worker; direct lead runs still follow the same merge, `pre_review`, escalation, review-watermark, and approval gates below.
+
+<!-- /ws:delegation -->
 - Read mailed report first (same-wake one-line report follows; fall back to final output without mail). Malformed → show raw output and stop. Digest status, landed work, decisions, open items, tests; relay `tell_user`/`ask` in user's language faithfully.
 - Before any HEAD-relative write, check `git.status`: stay on `impl` if continuing, else commit/stash and restore starting branch.
 - **`done` + `next: merge`:** satisfy **`escalation:`** below first if present. Release any checkout, then `{{.McpNamespace}}/git.merge` (auto on `merge_confirm: skip`, else on approval); pass `pre_review: full | lite | skip` **only** if `git.merge` exposes `pre_review` in current discovery and the worker's report (with any `review-scope` decision) or clearing uncapped full `review-handler` review confirms that exact completed scope (incl. direct `lite` or lead-approved `skip`, no unresolved escalation) covered all merged work (incl. multi-stage); omit if unexposed, partial, superseded, uncertain, or unknown. Serial mode: merge after active immediate sweeps. Non-`merged` status or watermark diagnostics → `### Git` (conflicts → Delegate); ask to close parent epic if its last open child landed.
