@@ -11,7 +11,7 @@ If the host shows this result truncated or saved to a file, read it in full befo
 
 ## On: invoke
 
-Continue the invoking flow without acknowledgement. Core flows (`/lead-ticket`, `/lead-delegate`, `/lead-run`, `/lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
+Continue the invoking flow without acknowledgement. Core flows (`/lead-ticket`, `/lead-delegate`, `/lead-run`, `/lead-review`) live in the sections below; delegation posture applies within them and never bypasses their gates, handlers, or workers. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
 MCP schemas govern parameters. **Read truncated or file-saved instructions, tickets, and review findings in full before acting**; for large data or `ws/do` scratch spills, filter in JS or delegate the path instead of reading raw dumps in full. One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
@@ -61,13 +61,15 @@ Unpack concepts, effects, and policy trade-offs in plain language rather than as
 
 ### Spawning helpers
 
+Delegation posture is controlled solely by `workflow.prefer_subagent`, and generic `### User preferences` entries never override it.
+
 - Use **Bundled launch** `ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
 - Search directly for known targets. For independent scoped questions, use
   a read-only `explore` subagent (`ws/agent.spawn_playbook`) at the tier the question needs (`### Choosing a tier`).
   Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.
 - Explore via bundled `explore[:<size>]` (`read-only`) in the target checkout.
 - **Bundled launch** means calling advertised `ws/agent.spawn_playbook(playbook: "<stem>[:<group>][:<size>]", ...)`: pass `authority` for writes, `worktree` for acquired checkouts, and an explicit `:<size>` for tier-less playbooks, using the configured role route.
-- Fall back to explicit render and `ws/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, default authority `read-only`, and acquired `root_override` plus `worktree`; surface other errors without retrying).
+- Fall back to explicit render and `ws/agent.spawn` **only** on discovery omission, `unknown tool: agent.spawn_playbook`, or `agent.spawn_playbook: unsupported operation on the current daemon` (keep inputs, requested authority defaulting to `read-only` only when unspecified, and acquired `root_override` plus `worktree`; surface other errors without retrying).
 - For explicit render (native **Bundled launch**, excluded playbooks, or fallback), call `ws/playbook.render` with your lead key; give the subagent the returned path and spawn it with the
   tier and bindings the render returns.
   Select the checkout at render time.

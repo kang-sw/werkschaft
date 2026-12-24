@@ -402,7 +402,10 @@ function makeEnv(opts = {}) {
   c.wsReadPhase = win.wsReadPhase;
   c.wsWritePhase = win.wsWritePhase;
   c.wsLayoutScheduler = win.wsLayoutScheduler;
-  vm.runInContext(fs.readFileSync(__dirname + '/assets/generated/session-controls-classic.mjs', 'utf8'), c, { filename: 'session-controls-classic.mjs' });
+  // withoutDraft models a source build that lacks the generated controls asset.
+  if (!opts.withoutDraft) {
+    vm.runInContext(fs.readFileSync(__dirname + '/assets/generated/session-controls-classic.mjs', 'utf8'), c, { filename: 'session-controls-classic.mjs' });
+  }
   const source = readAssetSource('wsdashboard', 'dashboard-lead-permissions.js');
   const modal = fs.readFileSync(__dirname + '/assets/dashboard-new-session.js', 'utf8');
   vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source + modal, c);

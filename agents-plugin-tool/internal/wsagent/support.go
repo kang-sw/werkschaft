@@ -468,6 +468,10 @@ type SupportHarness struct {
 	// WorkflowMode advertises support for optional per-session workflow_mode
 	// selection on lead creation (POST /agents/leads and /agents/leads/permission). Additive T0.
 	WorkflowMode bool `json:"workflow_mode,omitempty"`
+	// WorkflowPreferSubagent advertises support for optional per-session
+	// workflow_prefer_subagent ("on" | "off") on lead creation (POST
+	// /agents/leads and /agents/leads/permission). Additive T0.
+	WorkflowPreferSubagent bool `json:"workflow_prefer_subagent,omitempty"`
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
@@ -502,6 +506,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.WhiteboardSidecar = h.Lead
 		h.UserMessagePreRouter = h.Lead
 		h.WorkflowMode = h.Lead
+		h.WorkflowPreferSubagent = h.Lead
 		h.CurlAccess = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)

@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
@@ -118,5 +120,60 @@ func TestSelectModeBlocks(t *testing.T) {
 				t.Fatalf("selectModeBlocks(%q, %q) = %q, want %q", tc.body, tc.variant, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSelectModeBlocksDelegationFamily covers the ws:delegation family on the
+// parameterized marker helper: on/off selection, nesting with the other
+// family left untouched, the closed value set, and the no-marker fast path
+// that never reads the posture.
+func TestSelectModeBlocksDelegationFamily(t *testing.T) {
+	const body = "a\n<!-- ws:delegation=on -->\non\n<!-- /ws:delegation -->\n<!-- ws:delegation=off -->\noff\n<!-- /ws:delegation -->\nz\n"
+	for _, tc := range []struct {
+		name, body, variant, want string
+		wantErr                   bool
+	}{
+		{"on", body, "on", "a\non\nz\n", false},
+		{"off", body, "off", "a\noff\nz\n", false},
+		{"indented markers", "  <!-- ws:delegation=on -->\nx\n  <!-- /ws:delegation -->\n", "off", "", false},
+		{"other family untouched", "<!-- ws:mode=vanilla -->\n<!-- ws:delegation=on -->\nx\n<!-- /ws:delegation -->\n<!-- /ws:mode -->\n", "on", "<!-- ws:mode=vanilla -->\nx\n<!-- /ws:mode -->\n", false},
+		{"nested off inside on drops", "<!-- ws:delegation=on -->\na\n<!-- ws:delegation=off -->\nb\n<!-- /ws:delegation -->\n<!-- /ws:delegation -->\n", "on", "a\n", false},
+		{"no markers", "a\n<!-- ws:mode=vanilla -->\n", "on", "a\n<!-- ws:mode=vanilla -->\n", false},
+		{"unknown value", "<!-- ws:delegation=maybe -->\nx\n<!-- /ws:delegation -->\n", "on", "", true},
+		{"empty value", "<!-- ws:delegation= -->\nx\n<!-- /ws:delegation -->\n", "on", "", true},
+		{"stray end", "a\n<!-- /ws:delegation -->\n", "on", "", true},
+		{"unterminated", "<!-- ws:delegation=off -->\na\n", "off", "", true},
+		{"mode end does not close", "<!-- ws:delegation=on -->\na\n<!-- /ws:mode -->\n", "on", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := selectMarkerBlocks(tc.body, delegationBlocks, tc.variant)
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "ws:delegation") {
+					t.Fatalf("selectMarkerBlocks(%q) = %q, %v; want ws:delegation error", tc.body, got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("selectMarkerBlocks(%q, %q) = %q, %v; want %q", tc.body, tc.variant, got, err, tc.want)
+			}
+		})
+	}
+	// ws:mode keeps accepting any variant name and ignores delegation lines.
+	if got, err := selectModeBlocks("<!-- ws:mode=custom -->\n<!-- ws:delegation=on -->\nx\n<!-- /ws:delegation -->\n<!-- /ws:mode -->\n", "custom"); err != nil || got != "<!-- ws:delegation=on -->\nx\n<!-- /ws:delegation -->\n" {
+		t.Fatalf("selectModeBlocks = %q, %v", got, err)
+	}
+	// A body without delegation markers never resolves the posture: a nil
+	// server would panic on the read.
+	unread := newDelegationPosture(nil, "", wsconfig.Options{})
+	if got, err := selectDelegationBlocks("plain\n", unread); err != nil || got != "plain\n" || unread.done {
+		t.Fatalf("selectDelegationBlocks(plain) = %q, %v, read=%v", got, err, unread.done)
+	}
+	resolved := &delegationPosture{done: true, on: false}
+	if got, err := selectDelegationBlocks(body, resolved); err != nil || got != "a\noff\nz\n" {
+		t.Fatalf("selectDelegationBlocks(off) = %q, %v", got, err)
+	}
+	failed := &delegationPosture{done: true, err: errors.New("boom")}
+	if _, err := selectDelegationBlocks(body, failed); err == nil || !strings.Contains(err.Error(), wsconfig.ItemWorkflowPreferSubagent) || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("selectDelegationBlocks(error) = %v", err)
 	}
 }

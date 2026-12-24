@@ -278,7 +278,7 @@ func TestDefaultScopeFallbackToProject(t *testing.T) {
 }
 
 func TestWorkflowPreferenceDefaultScopesAreGlobalOnly(t *testing.T) {
-	for _, key := range []string{ItemWorkflowPreferSubagent, ItemWorkflowSkepticalPosture, ItemBootstrapAlarm} {
+	for _, key := range []string{ItemWorkflowSkepticalPosture, ItemBootstrapAlarm} {
 		if got := DefaultScope(key); got != ScopeGlobal {
 			t.Fatalf("DefaultScope(%q) = %s, want global", key, got)
 		}
@@ -288,28 +288,107 @@ func TestWorkflowPreferenceDefaultScopesAreGlobalOnly(t *testing.T) {
 	}
 }
 
+// TestWorkflowPreferSubagentDefaultsGlobalButResolvesEveryScope pins the
+// scope registration of workflow.prefer_subagent: a write naming no scope
+// still lands in global, but the key is no longer global-only, so the repo
+// layer can supply it.
+func TestWorkflowPreferSubagentDefaultsGlobalButResolvesEveryScope(t *testing.T) {
+	if got := DefaultScope(ItemWorkflowPreferSubagent); got != ScopeGlobal {
+		t.Fatalf("DefaultScope(%q) = %s, want global", ItemWorkflowPreferSubagent, got)
+	}
+	if GlobalOnly(ItemWorkflowPreferSubagent) {
+		t.Fatalf("GlobalOnly(%q) = true, want the full scope cascade", ItemWorkflowPreferSubagent)
+	}
+	if !RepoScoped(ItemWorkflowPreferSubagent, true) {
+		t.Fatalf("RepoScoped(%q) = false, want true", ItemWorkflowPreferSubagent)
+	}
+}
+
+// TestWorkflowPreferSubagentFullScopeCascade proves the resolver walks
+// session > project > repo > global > builtin for workflow.prefer_subagent:
+// each explicit-scope write wins over the layers below it, a session value
+// stays private to its session, and each unset peels exactly one layer.
+func TestWorkflowPreferSubagentFullScopeCascade(t *testing.T) {
+	sess := newFakeSessionStore()
+	opts := Options{
+		ProjectRoot: t.TempDir(),
+		RepoRoot:    t.TempDir(),
+		CacheHome:   t.TempDir(),
+		ConfigHome:  t.TempDir(),
+	}
+	r := NewResolver(opts, map[string]string{ItemWorkflowPreferSubagent: "on"}, sess, sess)
+	const sessionKey, otherSession = "sk", "other"
+	key := ItemWorkflowPreferSubagent
+	expect := func(label, session, wantValue string, wantScope Scope) {
+		t.Helper()
+		rv, err := r.Get(session, key)
+		if err != nil {
+			t.Fatalf("%s: get: %v", label, err)
+		}
+		if rv.Value != wantValue || rv.Scope != wantScope {
+			t.Fatalf("%s: get = %q/%s, want %q/%s", label, rv.Value, rv.Scope, wantValue, wantScope)
+		}
+	}
+
+	expect("builtin", sessionKey, "on", ScopeBuiltin)
+	if err := r.Set(key, "off", SetOptions{}); err != nil {
+		t.Fatalf("default-scope write: %v", err)
+	}
+	expect("scope-less write lands in global", sessionKey, "off", ScopeGlobal)
+	if err := r.Set(key, "on", SetOptions{ExplicitScope: ScopeRepo}); err != nil {
+		t.Fatalf("repo write: %v", err)
+	}
+	expect("repo over global", sessionKey, "on", ScopeRepo)
+	if err := r.Set(key, "off", SetOptions{ExplicitScope: ScopeProject}); err != nil {
+		t.Fatalf("project write: %v", err)
+	}
+	expect("project over repo", sessionKey, "off", ScopeProject)
+	if err := r.Set(key, "on", SetOptions{ExplicitScope: ScopeSession, SessionKey: sessionKey}); err != nil {
+		t.Fatalf("session write: %v", err)
+	}
+	expect("session over project", sessionKey, "on", ScopeSession)
+	expect("session value stays private", otherSession, "off", ScopeProject)
+	expect("keyless read skips the session layer", "", "off", ScopeProject)
+
+	for _, step := range []struct {
+		unset     SetOptions
+		wantValue string
+		wantScope Scope
+	}{
+		{SetOptions{ExplicitScope: ScopeSession, SessionKey: sessionKey}, "off", ScopeProject},
+		{SetOptions{ExplicitScope: ScopeProject}, "on", ScopeRepo},
+		{SetOptions{ExplicitScope: ScopeRepo}, "off", ScopeGlobal},
+		{SetOptions{}, "on", ScopeBuiltin},
+	} {
+		if err := r.Unset(key, step.unset); err != nil {
+			t.Fatalf("unset %+v: %v", step.unset, err)
+		}
+		expect("after unset "+string(step.unset.ExplicitScope), sessionKey, step.wantValue, step.wantScope)
+	}
+}
+
 func TestGlobalOnlyWorkflowPreferenceSkipsSessionAndProject(t *testing.T) {
 	sess := newFakeSessionStore()
-	builtins := map[string]string{ItemWorkflowPreferSubagent: "off"}
+	builtins := map[string]string{ItemWorkflowSkepticalPosture: "off"}
 	r, opts := newTestResolver(t, builtins, sess)
 	const sessionKey = "sk"
 
-	if err := r.Set(ItemWorkflowPreferSubagent, "project-on", SetOptions{ExplicitScope: ScopeProject}); err == nil {
+	if err := r.Set(ItemWorkflowSkepticalPosture, "project-on", SetOptions{ExplicitScope: ScopeProject}); err == nil {
 		t.Fatal("explicit project write for global-only item succeeded; want error")
 	}
-	if err := r.Set(ItemWorkflowPreferSubagent, "session-on", SetOptions{ExplicitScope: ScopeSession, SessionKey: sessionKey}); err == nil {
+	if err := r.Set(ItemWorkflowSkepticalPosture, "session-on", SetOptions{ExplicitScope: ScopeSession, SessionKey: sessionKey}); err == nil {
 		t.Fatal("explicit session write for global-only item succeeded; want error")
 	}
 
 	// Simulate orphaned/manual values in lower scopes. Global-only resolution must
 	// ignore them and fall through to builtin until a global value exists.
-	if err := setOverrideInFile(mustProjectPath(t, opts), ItemWorkflowPreferSubagent, "project-on"); err != nil {
+	if err := setOverrideInFile(mustProjectPath(t, opts), ItemWorkflowSkepticalPosture, "project-on"); err != nil {
 		t.Fatalf("seed project value: %v", err)
 	}
-	if err := sess.SetOverride(sessionKey, ItemWorkflowPreferSubagent, "session-on"); err != nil {
+	if err := sess.SetOverride(sessionKey, ItemWorkflowSkepticalPosture, "session-on"); err != nil {
 		t.Fatalf("seed session value: %v", err)
 	}
-	rv, err := r.Get(sessionKey, ItemWorkflowPreferSubagent)
+	rv, err := r.Get(sessionKey, ItemWorkflowSkepticalPosture)
 	if err != nil {
 		t.Fatalf("get builtin: %v", err)
 	}
@@ -317,10 +396,10 @@ func TestGlobalOnlyWorkflowPreferenceSkipsSessionAndProject(t *testing.T) {
 		t.Fatalf("global-only get with only session/project values = %q/%s, want off/builtin", rv.Value, rv.Scope)
 	}
 
-	if err := r.Set(ItemWorkflowPreferSubagent, "on", SetOptions{}); err != nil {
+	if err := r.Set(ItemWorkflowSkepticalPosture, "on", SetOptions{}); err != nil {
 		t.Fatalf("default global write: %v", err)
 	}
-	rv, err = r.Get(sessionKey, ItemWorkflowPreferSubagent)
+	rv, err = r.Get(sessionKey, ItemWorkflowSkepticalPosture)
 	if err != nil {
 		t.Fatalf("get global: %v", err)
 	}
@@ -387,17 +466,17 @@ func TestUnsetSessionScopeRequiresSessionKey(t *testing.T) {
 }
 
 // TestGlobalOnlyItemUnsetResetsToBuiltin verifies that Unset on a global-only
-// item (like workflow.prefer_subagent) removes the global override and
+// item (like workflow.skeptical_posture) removes the global override and
 // resolution falls back to the builtin default — the "reset" semantic the
 // ticket asks for, distinct from writing the builtin's current value via Set.
 func TestGlobalOnlyItemUnsetResetsToBuiltin(t *testing.T) {
-	builtins := map[string]string{ItemWorkflowPreferSubagent: "off"}
+	builtins := map[string]string{ItemWorkflowSkepticalPosture: "off"}
 	r, _ := newTestResolver(t, builtins, nil)
 
-	if err := r.Set(ItemWorkflowPreferSubagent, "on", SetOptions{}); err != nil {
+	if err := r.Set(ItemWorkflowSkepticalPosture, "on", SetOptions{}); err != nil {
 		t.Fatalf("set global override: %v", err)
 	}
-	rv, err := r.Get("", ItemWorkflowPreferSubagent)
+	rv, err := r.Get("", ItemWorkflowSkepticalPosture)
 	if err != nil {
 		t.Fatalf("get after set: %v", err)
 	}
@@ -405,11 +484,11 @@ func TestGlobalOnlyItemUnsetResetsToBuiltin(t *testing.T) {
 		t.Fatalf("get after set = %q/%s, want on/global", rv.Value, rv.Scope)
 	}
 
-	if err := r.Unset(ItemWorkflowPreferSubagent, SetOptions{}); err != nil {
+	if err := r.Unset(ItemWorkflowSkepticalPosture, SetOptions{}); err != nil {
 		t.Fatalf("unset global-only item: %v", err)
 	}
 
-	rv, err = r.Get("", ItemWorkflowPreferSubagent)
+	rv, err = r.Get("", ItemWorkflowSkepticalPosture)
 	if err != nil {
 		t.Fatalf("get after unset: %v", err)
 	}

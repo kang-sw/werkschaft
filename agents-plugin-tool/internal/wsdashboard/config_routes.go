@@ -76,6 +76,10 @@ type configSnapshot struct {
 	GlobalWorkflowMode    globalWorkflowMode      `json:"global_workflow_mode"`
 	WorkspaceWorkflowMode workspaceWorkflowMode   `json:"workspace_workflow_mode"`
 	Modes                 []workflowModeMeta      `json:"modes"`
+	// WorkspaceWorkflowPreferSubagent is the selected workspace's effective
+	// non-session workflow.prefer_subagent ("on" or "off"); see
+	// workspacePreferSubagent.
+	WorkspaceWorkflowPreferSubagent string `json:"workspace_workflow_prefer_subagent"`
 }
 
 type configRequest struct {
@@ -440,6 +444,8 @@ func (d *Daemon) handleConfigSnapshot(w http.ResponseWriter, r *http.Request) {
 		GlobalWorkflowMode:    globalMode,
 		WorkspaceWorkflowMode: workspaceMode,
 		Modes:                 modes,
+
+		WorkspaceWorkflowPreferSubagent: workspacePreferSubagent(layers),
 	})
 }
 

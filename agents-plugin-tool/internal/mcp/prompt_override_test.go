@@ -1237,6 +1237,10 @@ func TestConfigTuningCatalogProjectsPromptAndSchemaKnobs(t *testing.T) {
 		t.Fatalf("workflow.prefer_subagent writer tool mismatch: %+v", subagentKnob.Writer)
 	}
 	assertFieldEnum(t, subagentKnob.ValueFields, "value", []string{"on", "off"})
+	assertFieldEnum(t, subagentKnob.SelectorFields, "scope", wsconfig.ScopeSchemaEnum())
+	if !subagentKnob.RepoScope || subagentKnob.RepoKey != "workflow.prefer_subagent" {
+		t.Fatalf("workflow.prefer_subagent must offer the repo scope: %+v", subagentKnob)
+	}
 	if !strings.Contains(mustMarshalJSON(t, subagentKnob.Current), `"value":"on"`) {
 		t.Fatalf("workflow.prefer_subagent default should be cataloged as on: %+v", subagentKnob.Current)
 	}
