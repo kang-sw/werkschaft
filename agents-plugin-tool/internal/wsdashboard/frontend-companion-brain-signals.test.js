@@ -3,12 +3,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function load(names) {
   const win = { WsCompanion: {} };
   const ctx = vm.createContext({ window: win, setTimeout, clearTimeout, performance });
   for (const name of names) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), ctx);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), ctx);
   }
   return win.WsCompanion;
 }
@@ -75,7 +76,7 @@ test("keyed gate collapses Brain SSE and viewed-session relay duplicates of one 
 
 test("lifecycle wires the reflex signal handler to the stage receiveSignal", () => {
   const lifecycle = fs.readFileSync(path.join(__dirname, "assets", "dashboard-lifecycle.js"), "utf8");
-  const stage = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-stage.js"), "utf8");
+  const stage = readAssetSource("wsdashboard", "dashboard-companion-stage.js");
   assert.match(lifecycle, /reflex\?\.setSignalHandler\?\.\(/);
   assert.match(lifecycle, /shCompanion\?\.receiveSignal\?\.\(signal\)/);
   assert.match(stage, /receiveSignal: signals\.receiveSignal/);

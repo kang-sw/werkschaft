@@ -5,7 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { readAssetSource } = require("./testdata/asset-source.cjs");
 
-const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
+const source = readAssetSource("wsdashboard", "dashboard-companion-stage.js");
 // Exercise the shipped scheduler and render gate, with the expensive pose/render
 // work replaced by a counter. Timers run after their deadline; rAF runs only at
 // the next display opportunity, never synchronously in the timer callback.
@@ -76,7 +76,7 @@ for (const hz of [60, 120]) {
   }
 }
 
-const signalsSource = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage-signals.js"), "utf8");
+const signalsSource = readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js");
 const rigSource = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-vrm.js"), "utf8");
 const governor = source.slice(source.indexOf("      const breakoutActive ="), source.indexOf("      const minInterval ="));
 const loopMethod = rigSource.slice(rigSource.indexOf("      isClipLoopActive() {"), rigSource.indexOf("      isClipOneShotActive() {"));

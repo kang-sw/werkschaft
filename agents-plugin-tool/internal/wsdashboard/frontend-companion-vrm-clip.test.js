@@ -4,6 +4,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function loadVrmStack(globals = {}) {
   const warnings = [];
@@ -24,7 +25,7 @@ function loadVrmStack(globals = {}) {
     "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
-      fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
+      readAssetSource("wsdashboard", `dashboard-companion-${name}.js`),
       context,
       { filename: `dashboard-companion-${name}.js` }
     );
@@ -675,8 +676,8 @@ function loadClipV2Stack(globals = {}) {
     ...globals
   });
   for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2"]) {
-    const file = path.join(__dirname, "assets", `dashboard-companion-${name}.js`);
-    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    const file = `dashboard-companion-${name}.js`;
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   return { C, warnings };
 }
@@ -1062,8 +1063,8 @@ test("renderClip cleans up on throw even when onClipError throws, latches mixer 
     fetch: async url => (Object.hasOwn(files, url) ? httpResp(200, files[url]) : httpResp(404))
   });
   for (const name of ["vrm-clip", "clip-v2"]) {
-    const file = path.join(__dirname, "assets", `dashboard-companion-${name}.js`);
-    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    const file = `dashboard-companion-${name}.js`;
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   C.loadClipEngine = async () => engine;
 

@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module';
-const { chromium } = createRequire(import.meta.url)(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
+const { readAssetSource } = require('../internal/wsdashboard/testdata/asset-source.cjs');
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { applyDefaultTimeouts } from '../internal/wstestutil/js/testwait.mjs';
@@ -31,7 +33,7 @@ for (const theme of ['dark','light']) {
  await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-launcher-classic.mjs')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-companion-messenger-host.js')});
  await page.evaluate(()=>{WsCompanion.stageInternals={tOr:window.wsT};});
- const stageSource=read('internal/wsdashboard/assets/dashboard-companion-stage.js');
+ const stageSource=readAssetSource('wsdashboard', 'dashboard-companion-stage.js');
  await page.addScriptTag({content:stageSource.slice(0,stageSource.indexOf('  function mount(config'))+' C.testCreateStage = createStageDom; })(window.WsCompanion);'});
  await page.evaluate(()=> { window.entry=WsCompanion.messengerEntry({openSettings(){}});entry.refresh(); const abort=new AbortController();window.stage=WsCompanion.testCreateStage(document,{signal:abort.signal},{openSettings(){},onOpenSettings(){}});document.querySelector('#rail-companion-slot').append(stage.node);stage.dock.hidden=false;stage.grip.hidden=false;stage.grip.style.cssText='--companion-slot-top:100px;--companion-slot-width:300px';stage.dock.style.cssText='--companion-slot-top:100px;--companion-slot-height:80px'; });
 

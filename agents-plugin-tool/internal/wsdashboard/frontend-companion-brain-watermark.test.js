@@ -163,7 +163,7 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
   require("./testdata/appearance-bootstrap.cjs")(win);
   vm.runInContext(readAsset("dashboard-companion-messenger-control.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger.js"), ctx);
-  vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), ctx);
 
   const cancel = makeAbortController();
   const S = {

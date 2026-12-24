@@ -5,6 +5,7 @@ import { SPAWN_PRESET_IDS } from "./spawn.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import { STATE_MACHINE_CHANNEL, studioCatalog } from "../companion-rig-studio-author/sm-session.ts";
 import { createBuiltinEngine } from "./builtin.ts";
@@ -15,14 +16,12 @@ import { shouldDropScriptIntent, validateIntent } from "./intent.ts";
 import type { BuiltinScenarioTable, StateMachineModule } from "./types.ts";
 
 const ASSETS = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
-const BUILTINS_SRC = readFileSync(new URL("dashboard-companion-builtins.js", ASSETS), "utf8");
-const SCENARIOS_SRC = readFileSync(new URL("dashboard-companion-scenarios.js", ASSETS), "utf8");
-const STATE_MACHINE_SRC = [
-  "dashboard-companion-state-machine.js",
-  "dashboard-companion-state-machine-recovery.js",
-  "dashboard-companion-state-machine-lifecycle.js",
-  "dashboard-companion-state-machine-host.js",
-].map(name => readFileSync(new URL(name, ASSETS), "utf8")).join("");
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+const BUILTINS_SRC = readAssetSource("wsdashboard", "dashboard-companion-builtins.js");
+const SCENARIOS_SRC = readAssetSource("wsdashboard", "dashboard-companion-scenarios.js");
+const STATE_MACHINE_SRC = readAssetSource("wsdashboard", "dashboard-companion-state-machine.js");
 const REFERENCE_URL = new URL("companion/state-machine/reference.js", ASSETS);
 
 // The vm realm's objects are loosely typed on purpose.
@@ -136,7 +135,7 @@ test("wrapper: ctx counters follow the stage's unread count and rail tally, down
 
 test("rail counts: the stage's live open asks and approvals, falling back to 0", () => {
   const C: Any = { clamp: (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x)), mix: (a: number) => a };
-  runInNewContext(readFileSync(new URL("dashboard-companion-stage-signals.js", ASSETS), "utf8"), { window: { WsCompanion: C } });
+  runInNewContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), { window: { WsCompanion: C } });
   const snapshot = (...rows: Array<[string, { asks?: string; approval?: boolean; ended?: boolean }]>) => ({
     querySelectorAll: () => rows.map(([rid, x]) => ({
       dataset: { rid, asks: x.asks ?? "", busy: "", active: "" },

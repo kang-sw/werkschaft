@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function loadPresence() {
   const listeners = {};
@@ -135,7 +136,7 @@ test("messenger presence stops reporting once the route is refused and while the
 });
 
 test("phoneSnapNewer drops stale snapshots within one daemon epoch", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage-signals.js"), "utf8");
+  const src = readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js");
   const start = src.indexOf("function phoneSnapNewer");
   const end = src.indexOf("\n  }\n", start) + 4;
   const fn = new vm.Script("(" + src.slice(start, end) + ")").runInNewContext({ Number });
