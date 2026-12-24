@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6cbe51164c5bd3ce
 sage-review-completeness-reviewed: 6cbe51164c5bd3ce
+completed: 2026-12-24
 ---
 
 # Bump develop branch to 0.57.0-dev and add 0.57 minor-floor regression tests
@@ -102,3 +103,10 @@ Update the 6 active version/doc files and 2 minor-floor test files listed under 
 4. **Hygiene:**
    - `git diff --check` and confirm only the 8 scoped files (plus ticket status move on `.done/` closure) are modified.
 
+### Result (126abc7b89) - 2026-12-24
+
+- Landed: `runtime.json` (`plugin_version` 0.57.0, `release_tag` v0.57.0, `required_mcp` and all 142 tools / 18 commands at `>=0.57.0-dev <0.58.0`), both plugin manifests at 0.57.0, `cmd/ws-mcp/main.go` `var version = "0.57.0-dev"` (set directly, not via `bump-ws-version.sh`), `AGENTS.md` `wsflow@0.57.0`, and the three active `ai-docs/manuals/ws-mcp.md` examples (`v0.57.0`, `0.57.0-dev` x2).
+- Tests: the 0.56 floor coverage was refactored into table-driven helpers (`runMinorFloorDevAdvancementAndPriorLockout` in `minor_floor_test.go`, `assertMinorFloorBoundary` in `lkg.test.cjs`) with the 0.56 test/subtest names and fixtures unchanged. New `TestMinorFloor057DevAdvancementAnd056Lockout` and Desktop `0.57 daemon-minor-floor ...` cases prove a 0.57 floor admits 0.57.0-dev/0.57.0 and refuses 0.56.0/0.56.2/0.56.3-dev, including an Ensure upgrade from a live 0.56.3-dev.
+- Verification: `generate-package-assets.py` + `--check` pass (generated assets not committed); `agents-plugin-wsflow/tests` 273 OK (5 skipped); scripts `test_*version.py` 37 OK; `go test ./internal/wsdashboard -run 'TestMinorFloor|TestReleaseNotes'` ok (TestReleaseNotes* passes without `v0.57.0.json`, per (7410)); `go test ./internal/mcp ./internal/wspackage -run 'TestRuntime|TestPackage|TestToolCatalog|TestWsflow'` ok; `go test ./cmd/ws-mcp -run 'TestDaemon|TestCutover'` ok; `go build ./cmd/ws-mcp` ok; `node --test test/lkg.test.cjs test/i18n.test.cjs` 28/28; `git diff --check` clean; only the 8 scoped files changed. No real 0.57.0-dev daemon was started against a real data directory (7411).
+- Review: full (correctness, fit, test, performance at large) over `4021b1f0ff..126abc7b89`, all clean; one optional Minor naming nit (fit) was not applied.
+- Follow-up: `agents-plugin-tool/desktop/electron/daemon-connect.cjs:26` `CUTOVER_HOLDERS_ACTIVE` still names 0.55.x -> 0.56.0; it was out of scope here and needs a separate ticket.

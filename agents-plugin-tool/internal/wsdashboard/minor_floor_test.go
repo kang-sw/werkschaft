@@ -518,37 +518,79 @@ func TestMinorFloorBelowFloorRollbackLowersFloorAndLeavesLiveNewerAlone(t *testi
 	})
 }
 
+// minorFloorBoundary describes one dev-bump minor boundary: the prior
+// minor's floor, the advancing dev and release versions, the prior-minor
+// candidates that must be refused once the new floor is recorded, and the
+// live prior-minor daemon an Ensure upgrade replaces.
+type minorFloorBoundary struct {
+	priorFloor    string   // e.g. "0.55"
+	nextFloor     string   // e.g. "0.56"
+	devVersion    string   // e.g. "0.56.0-dev"
+	releaseVer    string   // e.g. "0.56.0"
+	priorCands    []string // prior-minor candidates refused under nextFloor
+	livePrior     string   // live prior-minor daemon replaced by devVersion
+	priorWildcard string   // e.g. "0.55.x" (subtest names and messages)
+}
+
 func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
-	t.Run("0.56.0-dev advances floor from 0.55 under lock before init and publish", func(t *testing.T) {
+	runMinorFloorDevAdvancementAndPriorLockout(t, minorFloorBoundary{
+		priorFloor:    "0.55",
+		nextFloor:     "0.56",
+		devVersion:    "0.56.0-dev",
+		releaseVer:    "0.56.0",
+		priorCands:    []string{"0.55.0", "0.55.7", "0.55.8-dev"},
+		livePrior:     "0.55.8-dev",
+		priorWildcard: "0.55.x",
+	})
+}
+
+func TestMinorFloor057DevAdvancementAnd056Lockout(t *testing.T) {
+	runMinorFloorDevAdvancementAndPriorLockout(t, minorFloorBoundary{
+		priorFloor:    "0.56",
+		nextFloor:     "0.57",
+		devVersion:    "0.57.0-dev",
+		releaseVer:    "0.57.0",
+		priorCands:    []string{"0.56.0", "0.56.2", "0.56.3-dev"},
+		livePrior:     "0.56.3-dev",
+		priorWildcard: "0.56.x",
+	})
+}
+
+func runMinorFloorDevAdvancementAndPriorLockout(t *testing.T, b minorFloorBoundary) {
+	t.Helper()
+	priorFloorFile := b.priorFloor + "\n"
+	nextFloorFile := b.nextFloor + "\n"
+
+	t.Run(b.devVersion+" advances floor from "+b.priorFloor+" under lock before init and publish", func(t *testing.T) {
 		dir := t.TempDir()
-		writeTestMinorFloor(t, dir, "0.55\n")
+		writeTestMinorFloor(t, dir, priorFloorFile)
 		agents := &floorOrderAgents{dir: dir}
 		d, err := StartDaemon(DaemonOptions{
 			Dir:       dir,
 			Home:      t.TempDir(),
 			Port:      0,
-			Version:   "0.56.0-dev",
+			Version:   b.devVersion,
 			LockWait:  200 * time.Millisecond,
 			Agents:    agents,
 			Harnesses: testHarnessTraits(),
 		})
 		if err != nil {
-			t.Fatalf("StartDaemon(0.56.0-dev): %v", err)
+			t.Fatalf("StartDaemon(%s): %v", b.devVersion, err)
 		}
 		d.Close()
 		waitDone(t, d)
 
-		if agents.floorAtStart != "0.56\n" {
-			t.Fatalf("floor not advanced before startup init finished: %q, want 0.56\\n", agents.floorAtStart)
+		if agents.floorAtStart != nextFloorFile {
+			t.Fatalf("floor not advanced before startup init finished: %q, want %q", agents.floorAtStart, nextFloorFile)
 		}
 		if agents.endpointAtStartErr == nil {
 			t.Fatal("endpoint already written before startup init finished")
 		}
-		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
-			t.Fatalf("floor after 0.56.0-dev = %q, want 0.56\\n", got)
+		if got := readTestMinorFloor(t, dir); got != nextFloorFile {
+			t.Fatalf("floor after %s = %q, want %q", b.devVersion, got, nextFloorFile)
 		}
 
-		// Subsequent 0.56.0 start keeps 0.56 without rewriting.
+		// Subsequent same-minor release start keeps the floor without rewriting.
 		floorPath := filepath.Join(dir, MinorFloorFile)
 		oldTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 		if err := os.Chtimes(floorPath, oldTime, oldTime); err != nil {
@@ -558,12 +600,12 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 			Dir:       dir,
 			Home:      t.TempDir(),
 			Port:      0,
-			Version:   "0.56.0",
+			Version:   b.releaseVer,
 			LockWait:  200 * time.Millisecond,
 			Harnesses: testHarnessTraits(),
 		})
 		if err != nil {
-			t.Fatalf("StartDaemon(0.56.0): %v", err)
+			t.Fatalf("StartDaemon(%s): %v", b.releaseVer, err)
 		}
 		d2.Close()
 		waitDone(t, d2)
@@ -572,42 +614,42 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !st.ModTime().Equal(oldTime) {
-			t.Fatalf("same-minor 0.56.0 rewrote %s (mtime %v != %v)", MinorFloorFile, st.ModTime(), oldTime)
+			t.Fatalf("same-minor %s rewrote %s (mtime %v != %v)", b.releaseVer, MinorFloorFile, st.ModTime(), oldTime)
 		}
 	})
 
-	t.Run("0.55.x candidates locked out across CheckMinorFloor, Ensure, and StartDaemon", func(t *testing.T) {
+	t.Run(b.priorWildcard+" candidates locked out across CheckMinorFloor, Ensure, and StartDaemon", func(t *testing.T) {
 		dir := t.TempDir()
 		d, err := StartDaemon(DaemonOptions{
 			Dir:       dir,
 			Home:      t.TempDir(),
 			Port:      0,
-			Version:   "0.56.0-dev",
+			Version:   b.devVersion,
 			LockWait:  200 * time.Millisecond,
 			Harnesses: testHarnessTraits(),
 		})
 		if err != nil {
-			t.Fatalf("StartDaemon(0.56.0-dev): %v", err)
+			t.Fatalf("StartDaemon(%s): %v", b.devVersion, err)
 		}
 		d.Close()
 		waitDone(t, d)
-		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
-			t.Fatalf("floor after 0.56.0-dev = %q, want 0.56\\n", got)
+		if got := readTestMinorFloor(t, dir); got != nextFloorFile {
+			t.Fatalf("floor after %s = %q, want %q", b.devVersion, got, nextFloorFile)
 		}
 
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
-		for _, cand := range []string{"0.55.0", "0.55.7", "0.55.8-dev"} {
+		for _, cand := range b.priorCands {
 			opts := ensureOpts(dir, cand, func([]string) error {
-				t.Fatalf("Ensure(%s) spawned despite 0.56 floor", cand)
+				t.Fatalf("Ensure(%s) spawned despite %s floor", cand, b.nextFloor)
 				return nil
 			})
 			outcome, err := Ensure(ctx, opts)
 			if outcome != OutcomeUnavailable || !errors.Is(err, ErrBelowMinorFloor) {
 				t.Fatalf("Ensure(%s) = (%s, %v), want unavailable + ErrBelowMinorFloor", cand, outcome, err)
 			}
-			if !strings.Contains(err.Error(), "0.56") || !strings.Contains(err.Error(), "update this plugin") {
-				t.Fatalf("Ensure(%s) error = %v, want 0.56 floor + update guidance", cand, err)
+			if !strings.Contains(err.Error(), b.nextFloor) || !strings.Contains(err.Error(), "update this plugin") {
+				t.Fatalf("Ensure(%s) error = %v, want %s floor + update guidance", cand, err, b.nextFloor)
 			}
 			for _, intent := range []StartIntent{StartIntentAbsence, StartIntentUpgrade, StartIntentReplace} {
 				if err := CheckMinorFloor(dir, cand, intent, false); !errors.Is(err, ErrBelowMinorFloor) {
@@ -625,7 +667,7 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 				if dLow != nil {
 					dLow.Close()
 					waitDone(t, dLow)
-					t.Fatalf("StartDaemon(%s, %s) succeeded under 0.56 floor", cand, intent)
+					t.Fatalf("StartDaemon(%s, %s) succeeded under %s floor", cand, intent, b.nextFloor)
 				}
 				if !errors.Is(startErr, ErrBelowMinorFloor) {
 					t.Fatalf("StartDaemon(%s, %s) = %v, want ErrBelowMinorFloor", cand, intent, startErr)
@@ -635,18 +677,18 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 				}
 			}
 		}
-		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
-			t.Fatalf("floor changed after 0.55.x refusals: %q", got)
+		if got := readTestMinorFloor(t, dir); got != nextFloorFile {
+			t.Fatalf("floor changed after %s refusals: %q", b.priorWildcard, got)
 		}
 	})
 
-	t.Run("Ensure upgrade from live 0.55.8-dev to 0.56.0-dev advances floor and locks out 0.55.x", func(t *testing.T) {
+	t.Run("Ensure upgrade from live "+b.livePrior+" to "+b.devVersion+" advances floor and locks out "+b.priorWildcard, func(t *testing.T) {
 		dir := t.TempDir()
-		old := startTestDaemon(t, dir, "0.55.8-dev")
-		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
-			t.Fatalf("initial floor = %q, want 0.55\\n", got)
+		old := startTestDaemon(t, dir, b.livePrior)
+		if got := readTestMinorFloor(t, dir); got != priorFloorFile {
+			t.Fatalf("initial floor = %q, want %q", got, priorFloorFile)
 		}
-		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.56.0-dev"}}
+		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{b.devVersion}}
 		closeSpawned := func() {
 			sp.closeAll()
 			sp.mu.Lock()
@@ -662,7 +704,7 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		opts, logBuf := positiveEnsureOpts(dir, "0.56.0-dev", sp)
+		opts, logBuf := positiveEnsureOpts(dir, b.devVersion, sp)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		// The shared inProcessSpawner argument parser predates the
@@ -690,8 +732,8 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 			errors.Is(err, ErrCutoverRecordsUnresolved) || strings.Count(err.Error(), cutoverStopHoldersHint) != 1 {
 			t.Fatalf("unconsented Ensure = (%s, %v), want typed holders-active refusal", outcome, err)
 		}
-		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
-			t.Fatalf("floor after unconsented refusal = %q, want 0.55\\n untouched", got)
+		if got := readTestMinorFloor(t, dir); got != priorFloorFile {
+			t.Fatalf("floor after unconsented refusal = %q, want %q untouched", got, priorFloorFile)
 		}
 		endpointAfter, err := os.ReadFile(filepath.Join(dir, endpointFileName))
 		if err != nil {
@@ -706,44 +748,44 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 		if spawnCalls != 0 {
 			t.Fatalf("unconsented refusal spawned %d successors", spawnCalls)
 		}
-		keepOldOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
+		keepOldOpts := ensureOpts(dir, b.livePrior, func([]string) error {
 			t.Fatal("unexpected spawn while the untouched predecessor runs")
 			return nil
 		})
 		if keepOutcome, keepErr := Ensure(ctx, keepOldOpts); keepErr != nil || keepOutcome != OutcomeRunning {
-			t.Fatalf("Ensure(0.55.8-dev after unconsented refusal) = (%s, %v), want running untouched predecessor", keepOutcome, keepErr)
+			t.Fatalf("Ensure(%s after unconsented refusal) = (%s, %v), want running untouched predecessor", b.livePrior, keepOutcome, keepErr)
 		}
 
 		// With explicit consent the same upgrade proceeds to replaced
-		// and the 0.56 floor then locks out 0.55.x (asserted below).
+		// and the new floor then locks out the prior minor (asserted below).
 		opts.CutoverStopHolders = true
 		outcome, err = Ensure(ctx, opts)
 		if err != nil || outcome != OutcomeReplaced {
-			t.Fatalf("Ensure(0.56.0-dev) = (%s, %v) (%s), want replaced", outcome, err, ensureFailureDetails(sp, logBuf))
+			t.Fatalf("Ensure(%s) = (%s, %v) (%s), want replaced", b.devVersion, outcome, err, ensureFailureDetails(sp, logBuf))
 		}
 		if consentArgs != 1 {
 			t.Fatalf("consent propagated to successor spawn %d times, want 1", consentArgs)
 		}
 		waitDone(t, old)
-		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
-			t.Fatalf("floor after Ensure upgrade = %q, want 0.56\\n", got)
+		if got := readTestMinorFloor(t, dir); got != nextFloorFile {
+			t.Fatalf("floor after Ensure upgrade = %q, want %q", got, nextFloorFile)
 		}
 
-		keepOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
-			t.Fatal("unexpected spawn while live 0.56.0-dev runs")
+		keepOpts := ensureOpts(dir, b.livePrior, func([]string) error {
+			t.Fatalf("unexpected spawn while live %s runs", b.devVersion)
 			return nil
 		})
 		if keepOutcome, keepErr := Ensure(ctx, keepOpts); keepErr != nil || keepOutcome != OutcomeRunning {
-			t.Fatalf("Ensure(0.55.8-dev vs live 0.56.0-dev) = (%s, %v), want running", keepOutcome, keepErr)
+			t.Fatalf("Ensure(%s vs live %s) = (%s, %v), want running", b.livePrior, b.devVersion, keepOutcome, keepErr)
 		}
 
 		closeSpawned()
-		coldOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
-			t.Fatal("unexpected spawn of 0.55.8-dev under 0.56 floor")
+		coldOpts := ensureOpts(dir, b.livePrior, func([]string) error {
+			t.Fatalf("unexpected spawn of %s under %s floor", b.livePrior, b.nextFloor)
 			return nil
 		})
 		if coldOutcome, coldErr := Ensure(ctx, coldOpts); coldOutcome != OutcomeUnavailable || !errors.Is(coldErr, ErrBelowMinorFloor) {
-			t.Fatalf("Ensure(0.55.8-dev after 0.56.0-dev stop) = (%s, %v), want unavailable + ErrBelowMinorFloor", coldOutcome, coldErr)
+			t.Fatalf("Ensure(%s after %s stop) = (%s, %v), want unavailable + ErrBelowMinorFloor", b.livePrior, b.devVersion, coldOutcome, coldErr)
 		}
 	})
 }
