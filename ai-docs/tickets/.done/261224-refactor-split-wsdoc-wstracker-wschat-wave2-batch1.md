@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c97da357f22239ec
 sage-review-completeness-reviewed: c97da357f22239ec
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsdoc`, `internal/wstracker`, and `internal/wschat` Go Files `<= 30 KiB`
@@ -89,3 +90,30 @@ Verification:
 2. `(cd agents-plugin-tool && go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent)`
 3. `(cd agents-plugin-tool && go test -race -count=1 ./internal/wsdoc ./internal/wstracker ./internal/wschat)` (run via `ws/exec.locked`)
 4. Confirm `gofmt -l` is clean and `wc -c <= 30,720` on all 9 files (`wsdoc/tickets_mutate.go`, `wsdoc/tickets_mutate_sage_io.go`, `wstracker/check.go`, `wstracker/check_dispatch.go`, `wstracker/view.go`, `wstracker/view_derive.go`, `wstracker/view_lists.go`, `wschat/mail_archive.go`, `wschat/mail_archive_attachments.go`).
+
+### Result (b02f0642fa) - 2026-12-24
+
+Split the 4 oversized Go files verbatim into 9 cohesive same-package files (`<= 25,737 B` each, LF-only, EOF newline intact) on `impl/develop/gecko-tulip-mulch` (`d593496c5a299abf4e2ef8cb02ce155fc6025019..b02f0642fae176c17d2d0f79567aad8c62a1145b`), preserving `mail_archive.go` attachment/CID logic from `b76267a5d6` verbatim and trimming unused imports (including removing unused `"bytes"` from `internal/wsdoc/tickets_mutate.go`):
+
+- `agents-plugin-tool/internal/wsdoc/tickets_mutate.go` (`22,452 B`, `492 L`) + `tickets_mutate_sage_io.go` (`25,233 B`, `610 L`)
+- `agents-plugin-tool/internal/wstracker/check.go` (`23,760 B`, `787 L`) + `check_dispatch.go` (`23,042 B`, `857 L`)
+- `agents-plugin-tool/internal/wstracker/view.go` (`17,057 B`, `461 L`) + `view_derive.go` (`17,077 B`, `580 L`) + `view_lists.go` (`12,327 B`, `413 L`)
+- `agents-plugin-tool/internal/wschat/mail_archive.go` (`25,737 B`, `640 L`) + `mail_archive_attachments.go` (`20,792 B`, `481 L`)
+
+Verification on `b02f0642fae176c17d2d0f79567aad8c62a1145b`:
+- `gofmt -l` on all 9 files: clean
+- `go vet ./internal/wsdoc ./internal/wstracker ./internal/wschat`: pass
+- `GOOS=windows go vet ./internal/wsdoc ./internal/wstracker ./internal/wschat`: pass
+- `go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent`: pass (`3.499s`)
+- `go test -race -count=1 ./internal/wsdoc ./internal/wstracker ./internal/wschat` (`ws/exec.locked`): pass (`33.713s` / `79.201s` / `63.932s`)
+- Byte-size (`<= 30,720 B`), LF-only (`CR=False`), `EOF_NL=True`, and exact post-header body equivalence against `HEAD`: pass on all 4 groups.
+
+Review (`pre_review: full`, independent read-only receipts covering `d593496c5a299abf4e2ef8cb02ce155fc6025019..b02f0642fae176c17d2d0f79567aad8c62a1145b`):
+- `code-review-correctness:medium` (clamped from `large` to match `ticket-worker:medium`): `clean`, receipt `id:turkeygaloreattractormangy` (`19dfa689-01-findings.md`, no escalation)
+- `code-review-fit:medium`: `clean`, receipt `id:stowingupchuckhenchmanstoneware` (`bf30e545-01-findings.md`)
+- `code-review-test:medium`: `clean` (1 minor comment-only off-diff ref note), receipt `id:etchingcahootsbroadsideplant` (`1bce9c09-01-findings.md`)
+- `code-review-performance:medium` (clamped from `large` to match `ticket-worker:medium`): `clean`, receipt `id:gumballappeaseunrestimprovise` (`229e24a4-01-findings.md`, no escalation)
+
+Decisions:
+- Pure T0 mechanical split; zero test, `.gitattributes`, or `allowlist.tsv` edits.
+- Off-diff stale comment refs noted by reviewers (`wsdoc/tickets_sage.go:16-17,55`, `wsdashboard/tracker_org_entity.test.js:321`, `wsdashboard/assets/tracker-picker.js:381`) left untouched as out of scope.
