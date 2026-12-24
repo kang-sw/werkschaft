@@ -95,6 +95,15 @@
     };
     function t(key) { return window.wsT.apply(null, [keys[key]].concat(Array.prototype.slice.call(arguments, 1))); }
     function locale() { return (window.wsI18n && window.wsI18n.lang) || "en"; }
+    // Shared by the footer column tooltip and the popover 7D number cell: rate over window, plus budget when the reset is ahead.
+    function burnTitle(w, at) {
+      var v = burnValue(w);
+      if (v === null) return "";
+      var parts = [t("burnRate", burnText(v), burnWindowText(w.dailyBurnWindowMs))];
+      var restDays = burnRestDays(w, at);
+      if (restDays > 0) parts.push(t("burnBudget", (Math.max(0, 100 - w.percent) / restDays).toFixed(1) + "%/d"));
+      return parts.join("; ");
+    }
     function windowLabel(kind) { return t(kind === "five_hour" ? "fiveHour" : "weekly"); }
     function noRecentLabel(kind) { return t(kind === "five_hour" ? "noRecent5h" : "noRecentWeekly"); }
     function observedAge(at, now) { return at ? t("age", Math.max(0, Math.floor((now - at) / 60000))) : t("unavailable"); }
@@ -305,9 +314,7 @@
                 var bState = burnState(w, at), bv = el("span", "usage-burn-v", burnText(burn));
                 var bEl = el("span", "usage-burn" + (bState ? " " + bState : ""));
                 bEl.appendChild(bv); column.appendChild(bEl);
-                var restDays = burnRestDays(w, at);
-                column.title += "; " + t("burnRate", burnText(burn), burnWindowText(w.dailyBurnWindowMs));
-                if (restDays > 0) column.title += "; " + t("burnBudget", (Math.max(0, 100 - w.percent) / restDays).toFixed(1) + "%/d");
+                column.title += "; " + burnTitle(w, at);
               }
             }
             column.setAttribute("aria-label", column.title);

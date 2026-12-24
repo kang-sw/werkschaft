@@ -699,3 +699,73 @@ test('burn styles follow pace typography and header host hides it', () => {
   assert.match(css, /\.shell-bottom \.usage-burn \{ font-size: 9.5px; line-height: 1; \}/);
   assert.match(css, /\.usage-burn-v \{ display: inline-block; \}/);
 });
+
+// Popover 7D number cell shows the weekly daily burn rate; footer and popover share burnTitle().
+const BURN_AT = Date.UTC(2026, 11, 20, 9, 0);
+const burnWeekly = (extra = {}) => ({ kind: 'seven_day', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 3 * 86400000, dailyBurnPct: 4.2, dailyBurnWindowMs: 86400000, ...extra });
+const burnFiveHour = (extra = {}) => ({ kind: 'five_hour', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 2 * 3600000, ...extra });
+async function burnPopover(windows, now = BURN_AT) {
+  const env = environment(now, 'en');
+  env.set({ entries: [{ harness: 'claude', source: '<safe-source>', asOf: BURN_AT, windows }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+  return { env, pop };
+}
+const sevenCell = (root, cls = 'up-nc') => nodes(root, '.' + cls).find(c => c.attributes['data-kind'] === 'seven_day');
+
+test('popover 7D cell renders the weekly burn rate with state and the footer tooltip text', async () => {
+  const { env, pop } = await burnPopover([burnFiveHour(), burnWeekly()]);
+  const burn = sevenCell(pop.el).querySelector('.up-nc-b');
+  assert.ok(burn, 'fresh weekly window with dailyBurnPct renders .up-nc-b');
+  assert.equal(burn.textContent, '4.2%/d');
+  assert.equal(burn.className, 'up-nc-b under');
+  // 4.2%/d over 3 rest days is 12.6 < 60 remaining percentage points, so under; budget is 60 / 3 = 20.0%/d.
+  const title = env.window.wsT('js.usage.burn_rate', '4.2%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '20.0%/d');
+  assert.equal(burn.title, title);
+  assert.ok(nodes(env.button, '.usage-column').some(c => c.title.endsWith('; ' + title)), 'footer column carries the same burn title');
+});
+
+test('popover 7D burn cell marks over-pace burn and keeps the budget in its title', async () => {
+  const { env, pop } = await burnPopover([burnFiveHour(), burnWeekly({ percent: 90, dailyBurnPct: 9.5 })]);
+  const burn = sevenCell(pop.el).querySelector('.up-nc-b');
+  assert.equal(burn.className, 'up-nc-b over');
+  assert.equal(burn.textContent, '9.5%/d');
+  // 9.5%/d over 3 rest days is 28.5 > 10 remaining points, so over; budget is 10 / 3 = 3.3%/d.
+  assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '9.5%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '3.3%/d'));
+});
+
+test('popover burn cell renders nothing for five_hour, missing-field and stale weekly windows', async () => {
+  // five_hour carries no burn even when the field is present.
+  const five = await burnPopover([burnFiveHour({ dailyBurnPct: 4.2, dailyBurnWindowMs: 86400000 }), burnWeekly({ dailyBurnPct: undefined })]);
+  assert.equal(nodes(five.pop.el, '.up-nc-b').length, 0);
+  // Missing dailyBurnPct on the weekly window.
+  const missing = await burnPopover([burnFiveHour(), { kind: 'seven_day', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 3 * 86400000 }]);
+  assert.ok(sevenCell(missing.pop.el), 'weekly cell still renders');
+  assert.equal(nodes(missing.pop.el, '.up-nc-b').length, 0);
+  // Stale: the window was observed 42 minutes before the popover clock, so noRecent suppresses burn.
+  const stale = await burnPopover([burnFiveHour(), burnWeekly()], BURN_AT + 42 * 60000);
+  assert.ok(sevenCell(stale.pop.el), 'stale weekly cell still renders');
+  assert.equal(nodes(stale.pop.el, '.up-nc-b').length, 0);
+});
+
+test('popover burn cell is absent for cached preview cells of inactive accounts', async () => {
+  const env = environment(BURN_AT, 'en');
+  const status = { loopback_peer: true, harness_auth: [], conversations: [], slots: { claude: [
+    { id: 'default', harness: 'claude', label: 'default', active: true, implicit: true },
+    { id: 'team', harness: 'claude', label: 'Team', active: false }
+  ] } };
+  const baseFetch = env.window.fetch;
+  env.window.fetch = (url, options = {}) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(status) })
+    : baseFetch(url, options);
+  env.set({
+    entries: [{ harness: 'claude', source: '<safe-source>', asOf: BURN_AT, windows: [burnFiveHour(), burnWeekly()] }],
+    slotPreviews: { claude: { team: { asOf: BURN_AT - 600000, windows: [burnWeekly({ asOf: BURN_AT - 600000 })], samples: [] } } }
+  });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true }); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+  const cached = sevenCell(pop.el, 'up-nc-cached');
+  assert.ok(cached, 'inactive account shows a cached 7D cell');
+  assert.equal(cached.querySelector('.up-nc-b'), null);
+  assert.ok(sevenCell(pop.el, 'up-nc-live').querySelector('.up-nc-b'), 'the live cell keeps its burn');
+});

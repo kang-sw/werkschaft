@@ -36,6 +36,9 @@ a.up-pill.fail:hover { background: color-mix(in srgb, var(--wb-fail) 24%, var(--
 .up-nc-p { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; flex: none; }
 .up-nc-p.under { color: var(--wb-ok); }
 .up-nc-p.over { color: var(--wb-fail); }
+.up-nc-b { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; color: var(--wb-muted-fg); flex: none; white-space: nowrap; }
+.up-nc-b.under { color: var(--wb-ok); }
+.up-nc-b.over { color: var(--wb-fail); }
 .up-nc-age { font-size: 9.5px; font-weight: 700; color: var(--wb-primary); white-space: nowrap; }
 .up-nc-r { margin-left: auto; font-size: 10px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .up-nc.is-stale .up-nc-n { color: var(--wb-muted-fg); }
