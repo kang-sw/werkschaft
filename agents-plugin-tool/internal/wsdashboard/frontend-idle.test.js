@@ -416,7 +416,7 @@ test('explicit state attributes sync across consent banner, settings popover, au
   assert.match(auditJs, /badge\.removeAttribute\("data-has-audit"\)/);
 
   // 4. Whiteboard history gap -> data-gap-dir and .gap-sep[hidden]
-  const wbStreamJs = read(whiteboard, 'stream.js');
+  const wbStreamJs = readAssetSource('wswhiteboard', 'stream.js');
   const gapFn = wbStreamJs.match(/\n  function syncGapAttrs\([\s\S]*?\n  \}/)[0];
   const gapCtx = {};
   vm.createContext(gapCtx);

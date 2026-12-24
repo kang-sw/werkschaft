@@ -25,7 +25,7 @@ test('automatic hydration uses slices while explicit owner hydration uses guarde
   assert.deepEqual(calls, ['slice','hydrate'], 'epoch cancellation prevents owner parsing');
 });
 test('overdue idle slices share a frame gate and cancellation survives deferral', () => {
-  const src = asset('stream-navigation.js');
+  const src = asset('stream-navigation.js') + asset('stream-navigation-init.js');
   const code = src.slice(src.indexOf('  var sliceFrameBusy'), src.indexOf('  function flushPausedSlices'));
   let idle = [], frames = [], count = 0;
   const ctx = { historyEpoch: 0, sliceHandles: new Set(), pausedSlices: [], pagePaused: () => false,

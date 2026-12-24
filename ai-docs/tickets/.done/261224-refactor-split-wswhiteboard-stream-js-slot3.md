@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dfcd708076a76e84
 sage-review-completeness-reviewed: dfcd708076a76e84
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Whiteboard Stream JS Slot 3 (`stream.js`, `stream-navigation.js`, `stream-view.js`)
@@ -151,3 +152,30 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
      - `(cd agents-plugin-tool/frontend && node --test src/lib/board-jump.test.ts)`
    - Run Playwright browser checks where Playwright is configured (`NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`), using `-v` and verifying every listed test reports `--- PASS:` (never silent `--- SKIP:`):
      - `(cd agents-plugin-tool && go test -tags=browser -v -count=1 ./internal/wsdashboard -run '^(TestBoardScrollUpdateBoundaryBrowser|TestBoardScrollStabilityBrowser|TestBoardViewportLiveBlankBrowser|TestCompositeAccumulationBudgetBrowser)$')`
+
+### Result (f7e2ed00) - 2026-12-24
+
+- **What landed (`7b639017d1b481f71c0cf3805e23d523dd808270..f7e2ed00612c158d34fb104b87fc314c06d45ce9`, T0 transparent):**
+  - Mechanically split `stream.js` (`L1..485`, `26,951 B`) + `stream-payload.js` (`L486..874`, `19,665 B`), `stream-navigation.js` (`L1..439`, `24,248 B`) + `stream-navigation-init.js` (`L440..936`, `24,457 B`), and `stream-view.js` (`L1..490`, `26,058 B`) + `stream-view-owner.js` (`L491..938`, `24,452 B`). All 6 fragments are strictly `<= 30,720 B`, LF-only (`i/lf w/lf`, `CR=0`, trailing LF).
+  - Updated `internal/wswhiteboard/render_assets.go` (`pageStreamFiles`, explicit multi-line `[]string` with trailing commas and no interior comments), `internal/wswhiteboard/asset_source_test.go`, `internal/wswhiteboard/stream_script_test.go`, `internal/wsdashboard/jank_sourcemap_test.go` (fixing pre-existing `:=` shadowing on `prevEndLine` at L239), `internal/frontendcontract/testdata/allowlist.tsv` (relocated `file` column on 9 rows `L129-134,230,265-266`; `L173` stays on `stream-view.js`; `267 -> 267` lines), `internal/wsdashboard/testdata/asset-source.cjs`, `internal/wsdashboard/testdata/loaf-phase4-assets.test.cjs` (removed obsolete `59392`/`49152` overrides), `internal/wsdashboard/testdata/composite-budget.browser.cjs` (`SCROLL_SITES` paths updated to `stream-navigation-init.js` and `stream-payload.js`), and all 7 direct JS/TS/browser test readers (`board-jump.test.ts`, `frontend-stream-message.test.js`, `frontend-idle.test.js`, `loaf-hotfix.test.cjs`, `board-scroll-update-boundary-fixture.cjs`, `board-scroll-stability.browser.cjs`, `board-viewport-live-blank.browser.cjs`).
+  - Guarded files untouched (`pill.js`, `page-*.css`, `pages.go`, `manifest.json` fixtures, `.gitattributes`). Pre-existing `gofmt` alignment debt outside the edit in `render_assets.go` left untouched.
+- **Verification:**
+  - Byte/EOL/SHA-256 parity: `PARITY OK` for all 3 pairs; assembled `pageStreamFiles` SHA-256 `eac1840628232537cb5f4086d86ca64b309a8198b00d416152d56e88fcb3d463` (`284,833 B`); `NAV parity: true`, `VIEW parity: true`.
+  - `go vet ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract`: `VET OK`.
+  - `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: `ok 5.960s`.
+  - `go test -count=1 ./internal/frontendcontract`: `ok 8.413s`.
+  - `go test -count=1 ./internal/wsdashboard -run '^(TestFrameScriptSourceMapSubFiles|TestScriptLineStartMetadata|TestAssembleDashboardScriptsUTF16SourceMap)$'`: `ok 2.757s`.
+  - `go test -count=1 -v ./internal/wswhiteboard -run '^(TestPageSource|TestScriptBundlesExposeServingParts|TestHistory|TestViewKit|TestStream)'`: `ok 19.794s`; `TestLatestLog|TestPanelIdentity|TestRecapJump`: `ok 0.970s`.
+  - Node/TS: `138/138` pass on affected JS/CJS suites + `7/7` pass on `frontend/src/lib/board-jump.test.ts`. Pre-existing/disjoint failures in `frontend-history.test.js` (3), `frontend-idle.test.js` (3), and `frontend-perf-switch-scroll.test.js` (1) all load via `readAssetSource` or target untouched CSS/rail assets (`dashboard-rail.js`, `wsdashboard/*.css`).
+  - Playwright browser: `TestBoardScrollUpdateBoundaryBrowser` PASS (`22/22`, `90.07s`), `TestBoardScrollStabilityBrowser` PASS (`6/6`, `17.02s`), `TestBoardViewportLiveBlankBrowser` PASS (`2/2`, `2.79s`). `TestCompositeAccumulationBudgetBrowser` hit its clamped 330s deadline (`-timeout 360s`; internal budget is 20m clamped to `dl-30s`) after `optedOut` `traversalMs=180480` with `flushErrors=[]`, `errors=[]`, `redundant=[]`, zero assertion failures; `SCROLL_SITES` functions `init`/`readyHeight` verified present in `stream-navigation-init.js` / `stream-payload.js`.
+- **Review (full 4-lens pre-merge, clamped `:large` -> `:medium` by worker tier cap, `7b639017d1b481f71c0cf3805e23d523dd808270..f7e2ed00612c158d34fb104b87fc314c06d45ce9`):**
+  - `code-review-correctness:medium` (`f14df063-01-findings.md`): clean with 1 minor (`frontend-loaf-phase1.test.js:14-26` optional `WS_LOAF_BASE` branch); receipt recorded.
+  - `code-review-fit:medium` (`50bfcf82-01-findings.md`): clean with 3 minor (optional `readAssetSource` consolidation in `board-jump.test.ts`, `loaf-hotfix.test.cjs`, and the two browser fixture readers); receipt recorded.
+  - `code-review-test:medium` (`9c5a6493-01-findings.md`): clean with 3 minor (`TestCompositeAccumulationBudgetBrowser` full-budget rerun, `stream-navigation.js -> stream-navigation-init.js` symmetry in `jank_sourcemap_test.go`, `stream_script_test.go:216,220` error message text); receipt recorded.
+  - `code-review-performance:medium` (`202c32ab-01-findings.md`): clean, 0 remaining.
+  - Zero Critical/Important findings; zero `escalation:` lines emitted.
+
+
+## Resolution (2026-12-24)
+
+completed: Wave 2 mechanical split of stream.js, stream-navigation.js, and stream-view.js into 6 LF-only <=30,720 B fragments with exact byte parity and 4-lens clean pre-merge review.

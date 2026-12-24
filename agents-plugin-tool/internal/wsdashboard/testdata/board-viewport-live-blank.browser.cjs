@@ -92,7 +92,7 @@ function bootstrap() {
     window.WsCards = { toolbar: function () { return doc.querySelector('.board-toolbar'); } };
     ${boardJs}
     ${read(WSD, '../../wswhiteboard/assets/layout-phase.js')}
-    ${read(WSW, 'stream-view.js')}
+    ${readAssetSource('wswhiteboard', 'stream-view.js')}
     var kit = viewKit(window);
     window.wbForm = function () {};
     var cardBoard = null, bootingPanes = false, live = false, worktree = false, gmenu = null;

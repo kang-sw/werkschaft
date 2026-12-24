@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
 const doFileBatch = `ws.fs.read({path:"seed",format:"json"});
@@ -320,5 +321,188 @@ func TestDoFileWriteApprovalTimerAndReacquire(t *testing.T) {
 				t.Fatalf("pauses=%d resumes=%d approvals=%d held=%d", pauses, resumes, approvals, held)
 			}
 		})
+	}
+}
+
+// Each operation crosses the actual ws/do parser, dispatcher and file-write
+// admission path; catching inner refusals also proves no later edit succeeds.
+func leasedDoPair(path string) string {
+	return fmt.Sprintf(`const results = [];
+try { ws.fs.write({path:%q,content:"base\n"}); results.push(true); } catch(e) { results.push(String(e)); }
+try { ws.fs.edit({path:%q,edits:[{oldText:"base",newText:"edited"}]}); results.push(true); } catch(e) { results.push(String(e)); }
+return results;`, path, path)
+}
+
+func leasedDoResults(t *testing.T, f *leasedFileFixture, code string) []any {
+	t.Helper()
+	resp := f.s.callTool(context.Background(), doRequest(json.RawMessage("31"), "do",
+		map[string]any{"session_key": f.key, "code": code},
+		map[string]any{mcpframe.ToolCallIDMeta: "leased-do"}))
+	values, ok := doValue(t, resp).([]any)
+	if !ok || len(values) != 2 || f.held != 0 {
+		t.Fatalf("results=%v held=%d", values, f.held)
+	}
+	return values
+}
+
+func leasedDoAssert(t *testing.T, values []any, success bool, diagnostic string) {
+	t.Helper()
+	for _, value := range values {
+		if success {
+			if value != true {
+				t.Fatalf("expected admitted nested operation: %v", values)
+			}
+		} else if text, ok := value.(string); !ok || !strings.Contains(text, diagnostic) {
+			t.Fatalf("expected nested refusal containing %q: %v", diagnostic, values)
+		}
+	}
+}
+
+func TestDoFileWriteLeasedApprovalCache(t *testing.T) {
+	for _, delegate := range []bool{false, true} {
+		for _, refused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("delegate=%v/refused=%v", delegate, refused), func(t *testing.T) {
+				f := newLeasedFileFixture(t, delegate)
+				acq := f.acquire(t, "do-cache")
+				target := filepath.Join(acq.Path, "f.txt")
+				// Model durable ordinary approval even on a write-capable
+				// delegate. It remains separate from outside-target approval.
+				f.b.Approve = func(_ context.Context, call FileWriteCall) error {
+					f.ordinary++
+					if f.held != 0 || call.Outer == nil || call.Outer.ID != "leased-do" ||
+						call.Outer.Seq != 1 || call.Tool != "fs.write" {
+						t.Fatalf("ordinary nested approval: held=%d call=%+v", f.held, call)
+					}
+					if refused {
+						return errors.New("fixture ordinary refusal")
+					}
+					return nil
+				}
+				var calls []FileWriteCall
+				record := f.b.Record
+				f.b.Record = func(ctx context.Context, call FileWriteCall) error {
+					calls = append(calls, call)
+					if call.ID != fmt.Sprintf("leased-do#%d", len(calls)) ||
+						call.Outer == nil || call.Outer.Seq != len(calls) {
+						t.Fatalf("nested durable record: %+v", call)
+					}
+					return record(ctx, call)
+				}
+				for i := 0; i < 2; i++ {
+					calls = nil
+					values := leasedDoResults(t, f, leasedDoPair(target))
+					leasedDoAssert(t, values, !refused, "fixture ordinary refusal")
+					wantRecords, want := 2*(i+1), "edited\n"
+					if refused {
+						wantRecords, want = 0, "base\n"
+					}
+					leasedFileContent(t, target, want)
+					if f.ordinary != i+1 || f.prompts != 0 || f.records != wantRecords {
+						t.Fatalf("ordinary=%d outside=%d records=%d", f.ordinary, f.prompts, f.records)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestDoFileWriteLeasedRevocationAndIsolation(t *testing.T) {
+	for _, delegate := range []bool{false, true} {
+		for _, mode := range []string{"release", "remove", "out-of-band", "sibling", "child"} {
+			t.Run(fmt.Sprintf("delegate=%v/%s", delegate, mode), func(t *testing.T) {
+				f := newLeasedFileFixture(t, delegate)
+				acq := f.acquire(t, "do-revocation")
+				target := filepath.Join(acq.Path, "f.txt")
+				// An admitted no-op leaves a clean checkout for real release.
+				f.direct(t, "fs.write", map[string]any{"path": target, "content": "base\n"}, true)
+				switch mode {
+				case "remove":
+					f.remove(t, acq.Path)
+				case "release":
+					out := callToolOnce(t, f.s, 2, "worktree.release",
+						map[string]any{"session_key": f.key, "path": acq.Path})
+					if toolIsError(t, out) {
+						t.Fatal(out)
+					}
+				case "out-of-band":
+					admin := filepath.Join(wsgit.WorktreeAdminDirNoSpawn(acq.Path), worktreeLeaseFileName)
+					if err := os.Remove(admin); err != nil {
+						t.Fatal(err)
+					}
+					if len(childWorktreeLeases.owned(f.key)) != 1 {
+						t.Fatal("out-of-band fixture lost its stale registry entry")
+					}
+				case "sibling", "child":
+					parent := f.lead
+					if mode == "child" {
+						parent = f.key
+					}
+					key, err := f.owner.sessions.mint(f.root, roleDelegate, parent)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f = leasedFileConnection(t, f.owner, key, false)
+				}
+				ordinary, records := f.ordinary, f.records
+				leasedDoAssert(t, leasedDoResults(t, f, leasedDoPair(target)), false, "outside")
+				wantPrompts := 0
+				if !delegate && mode != "sibling" && mode != "child" {
+					wantPrompts = 2
+				}
+				if f.prompts != wantPrompts || f.ordinary != ordinary || f.records != records {
+					t.Fatalf("outside=%d ordinary=%d records=%d", f.prompts, f.ordinary, f.records)
+				}
+				if mode == "remove" {
+					leasedFileMissing(t, acq.Path)
+				} else {
+					leasedFileContent(t, target, "base\n")
+				}
+			})
+		}
+	}
+}
+
+func TestDoFileWriteLeasedOrdinaryApprovalRevokesLease(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		for _, delegate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("nested=%v/delegate=%v", nested, delegate), func(t *testing.T) {
+				f := newLeasedFileFixture(t, delegate)
+				acq := f.acquire(t, "approval-revokes")
+				target := filepath.Join(acq.Path, "f.txt")
+				f.b.Approve = func(context.Context, FileWriteCall) error {
+					f.ordinary++
+					if f.held != 0 {
+						t.Fatal("ordinary approval held authority")
+					}
+					out := callToolOnce(t, f.s, 2, "worktree.release",
+						map[string]any{"session_key": f.key, "path": acq.Path})
+					if toolIsError(t, out) {
+						t.Fatal(out)
+					}
+					return nil
+				}
+				if nested {
+					leasedDoAssert(t, leasedDoResults(t, f, leasedDoPair(target)), false, "outside")
+				} else {
+					f.direct(t, "fs.write", leasedFileArgs(target, "fs.write"), false)
+				}
+				leasedFileContent(t, target, "base\n")
+				// Ordinary approval never authorizes outside access. A later
+				// call still crosses the outside boundary after this release.
+				before := f.prompts
+				f.direct(t, "fs.edit", leasedFileArgs(target, "fs.edit"), false)
+				wantBefore, wantDelta := 0, 0
+				if !delegate {
+					wantDelta = 1
+					if nested {
+						wantBefore = 1 // second inner call already saw release
+					}
+				}
+				if before != wantBefore || f.prompts-before != wantDelta || f.ordinary != 1 || f.records != 0 {
+					t.Fatalf("before=%d outside=%d ordinary=%d records=%d", before, f.prompts, f.ordinary, f.records)
+				}
+				leasedFileContent(t, target, "base\n")
+			})
+		}
 	}
 }

@@ -16,7 +16,9 @@ const { chromium } = require(pwPath);
 
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
-const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+const read = (dir, name) => (dir === WSW && (name === 'stream-navigation.js' || name === 'stream-view.js'))
+  ? readAssetSource('wswhiteboard', name)
+  : fs.readFileSync(path.join(dir, name), 'utf8');
 function shipped(dir, file, name) {
   const source = read(dir, file), start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);

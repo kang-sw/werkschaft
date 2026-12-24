@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import vm from "node:vm";
 import { eulerXYZ, multiply, inverse, rotate, toVrm0 } from "../companion-clip-v2/math.ts";
@@ -10,6 +10,10 @@ import { HUMANOID_BONES, discoverHumanoidBones, mirrorBone, mirrorPose, copyPose
   resetPose, normalizedBoneRotation, localBoneQuaternion } from "./bone-gizmo.ts";
 import type { GizmoBinding } from "./gizmo.ts";
 import type { BoneGizmoEdit, HumanoidPose } from "./bone-gizmo.ts";
+
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 
 function near(actual: readonly number[], expected: readonly number[], epsilon = 1e-8) {
   assert.equal(actual.length, expected.length);
@@ -200,7 +204,7 @@ function controllerFixture(vrm0 = false) {
   const hipsBase = nodes.get("hips")!.getWorldPosition(new classes.THREE.Object3D().position).toArray(), hipsRatio = 1.2;
   const events: unknown[] = [];
   const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, rigStudioStageGizmos: undefined as unknown as { createController(opts: unknown): Controller } };
-  vm.runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js", import.meta.url), "utf8"), { window: { WsCompanion: C } });
+  vm.runInNewContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), { window: { WsCompanion: C } });
   const controller = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => HUMANOID_BONES,
     getAuthorAsset: () => ({}), getPlayingKind: () => kind, isPlaying: () => playing, getClipPreview: () => ({ authorFrame: () => ({ total: 0, host: { base: () => ({ hips: hipsBase, hipsHeightRatio: hipsRatio }) } }) }),
     getActivePropId: () => "none", getClipEditable: () => false,
@@ -336,7 +340,7 @@ test("preview asset replacement and draft discard use the loaded rig rest, inclu
       }),
     },
   };
-  let source = readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js", import.meta.url), "utf8");
+  let source = readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js");
   const hook = "    return {\n      init,";
   assert.ok(source.includes(hook));
   // Expose the real private capture helper to prime a loaded VRM without WebGL/network.

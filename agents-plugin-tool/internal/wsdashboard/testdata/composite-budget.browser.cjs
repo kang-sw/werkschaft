@@ -83,8 +83,8 @@ const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'une
 // it. Outside its surface a match stays hard.
 const SCROLL_SITES = {
   bcolNonDeferredForced: { surface: '#bcol', sites: [
-    { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation.js', callers: ['init', 'virtualHydrate'] },
-    { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream.js', top: 'readyHeight', callers: ['fillBatch'] },
+    { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation-init.js', callers: ['init', 'virtualHydrate'] },
+    { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream-payload.js', top: 'readyHeight', callers: ['fillBatch'] },
     { name: 'srcdoc card init layout', url: 'about:srcdoc', top: 'layout', callers: ['initBody', 'init'] },
   ] },
   convoScrollForced: { surface: '#convo', sites: [

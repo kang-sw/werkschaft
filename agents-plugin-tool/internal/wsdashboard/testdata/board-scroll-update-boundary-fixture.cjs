@@ -62,6 +62,9 @@ const read = (dir, name) => {
     }
     return readAssetSource('wsdashboard', name);
   }
+  if (dir === WSW && (name === 'stream-navigation.js' || name === 'stream-view.js')) {
+    return readAssetSource('wswhiteboard', name);
+  }
   const overlay = overlayDir && path.join(overlayDir, name);
   return fs.readFileSync(overlay && fs.existsSync(overlay) ? overlay : path.join(dir, name), 'utf8');
 };

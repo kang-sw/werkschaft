@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for calibration", async () => {
   let nowMs = 0;
@@ -135,9 +136,9 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
     removeEventListener() {},
@@ -507,7 +508,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
     "dashboard-companion-rig-studio-timeline.js",
     "dashboard-companion-rig-studio.js"
-  ]) vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", f), "utf8"), context, { filename: f });
+  ]) vm.runInContext(readAssetSource("wsdashboard", f), context, { filename: f });
 
   for (let i = 0; i < 10 && !windowObj.WsCompanion._rigStudio.stage; i++) await new Promise(r => setImmediate(r));
   const S = windowObj.WsCompanion._rigStudio;

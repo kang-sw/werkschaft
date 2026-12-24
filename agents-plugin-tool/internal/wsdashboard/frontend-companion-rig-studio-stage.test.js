@@ -1,10 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
-const stageSource = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8");
+const stageSource = readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js");
 
 // Minimal stage harness modeled on frontend-companion-rig-studio.test.js:
 // the real stage file and loop run in a vm realm, with only the THREE

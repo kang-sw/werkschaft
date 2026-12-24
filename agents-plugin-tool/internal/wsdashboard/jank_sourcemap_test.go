@@ -198,7 +198,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 
 	expected := []string{
 		"confirm.js", "answers.js", "form.js", "code.js", "pill.js", "wb/rail.js",
-		"stream.js", "stream-lazy.js", "stream-view.js", "panel-diff.js", "card-find.js",
+		"stream.js", "stream-payload.js", "stream-lazy.js", "stream-navigation-init.js", "stream-view.js", "stream-view-owner.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "ws-input.js",
 		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-werk-details.js", "usage-werk-table.js", "usage-popover-slots.js", "usage-token-matrix.js", "usage-token-view-a.js", "usage-token-view-c.js", "usage-token-view-d.js", "usage-token-view-d-render.js", "usage-popover.js", "shell.js", "gallery.js",
@@ -219,38 +219,55 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 
 	// The split fragments remain adjacent in both the file list and the frame.
 	streamRange := byName["stream.js"]
+	payloadRange := byName["stream-payload.js"]
 	lazyRange := byName["stream-lazy.js"]
 	for i, r := range sm.FrameFiles {
-		if r.File == "stream.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-lazy.js") {
-			t.Fatal("stream-lazy.js must immediately follow stream.js")
+		if r.File == "stream.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-payload.js") {
+			t.Fatal("stream-payload.js must immediately follow stream.js")
+		}
+		if r.File == "stream-payload.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-lazy.js") {
+			t.Fatal("stream-lazy.js must immediately follow stream-payload.js")
+		}
+		if r.File == "stream-view.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-view-owner.js") {
+			t.Fatal("stream-view-owner.js must immediately follow stream-view.js")
 		}
 	}
 	units := utf16.Encode([]rune(frameBody))
-	if lazyRange.StartChar != streamRange.EndChar || lazyRange.EndChar > len(units) {
-		t.Fatalf("noncontiguous or out-of-frame stream ranges: %+v, %+v", streamRange, lazyRange)
+	if payloadRange.StartChar != streamRange.EndChar || lazyRange.StartChar != payloadRange.EndChar || lazyRange.EndChar > len(units) {
+		t.Fatalf("noncontiguous or out-of-frame stream ranges: %+v, %+v, %+v", streamRange, payloadRange, lazyRange)
 	}
-	raw, err := os.ReadFile("../wswhiteboard/assets/stream-lazy.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := string(raw)
-	if strings.Contains(source, "\r") || !strings.HasSuffix(source, "\n") {
-		t.Fatal("stream-lazy.js must retain LF line endings and its trailing LF")
-	}
-	mapped := string(utf16.Decode(units[lazyRange.StartChar:lazyRange.EndChar]))
-	if mapped != source || lazyRange.EndChar-lazyRange.StartChar != len(utf16.Encode([]rune(source))) {
-		t.Fatal("stream-lazy.js UTF16 range differs from raw source")
-	}
-	if strings.Count(frameBody, source) != 1 {
-		t.Fatal("stream-lazy.js raw source must occur exactly once in the frame")
-	}
-	prefix := string(utf16.Decode(units[:lazyRange.StartChar]))
-	wantStartLine := 1 + strings.Count(prefix, "\n")
-	wantEndLine := wantStartLine + strings.Count(source, "\n") - 1
-	if !strings.HasSuffix(prefix, "\n") || lazyRange.StartLine != streamRange.EndLine+1 ||
-		lazyRange.StartLine != wantStartLine || lazyRange.EndLine != wantEndLine {
-		t.Fatalf("stream-lazy.js line range = %d..%d, want %d..%d adjacent to stream.js ending at %d",
-			lazyRange.StartLine, lazyRange.EndLine, wantStartLine, wantEndLine, streamRange.EndLine)
+	prevEndLine = streamRange.EndLine
+	for _, frag := range []struct {
+		name string
+		rng  scriptFileRange
+	}{
+		{"stream-payload.js", payloadRange},
+		{"stream-lazy.js", lazyRange},
+	} {
+		raw, err := os.ReadFile("../wswhiteboard/assets/" + frag.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := string(raw)
+		if strings.Contains(source, "\r") || !strings.HasSuffix(source, "\n") {
+			t.Fatalf("%s must retain LF line endings and its trailing LF", frag.name)
+		}
+		mapped := string(utf16.Decode(units[frag.rng.StartChar:frag.rng.EndChar]))
+		if mapped != source || frag.rng.EndChar-frag.rng.StartChar != len(utf16.Encode([]rune(source))) {
+			t.Fatalf("%s UTF16 range differs from raw source", frag.name)
+		}
+		if strings.Count(frameBody, source) != 1 {
+			t.Fatalf("%s raw source must occur exactly once in the frame", frag.name)
+		}
+		prefix := string(utf16.Decode(units[:frag.rng.StartChar]))
+		wantStartLine := 1 + strings.Count(prefix, "\n")
+		wantEndLine := wantStartLine + strings.Count(source, "\n") - 1
+		if !strings.HasSuffix(prefix, "\n") || frag.rng.StartLine != prevEndLine+1 ||
+			frag.rng.StartLine != wantStartLine || frag.rng.EndLine != wantEndLine {
+			t.Fatalf("%s line range = %d..%d, want %d..%d adjacent to previous ending at %d",
+				frag.name, frag.rng.StartLine, frag.rng.EndLine, wantStartLine, wantEndLine, prevEndLine)
+		}
+		prevEndLine = frag.rng.EndLine
 	}
 
 	// Verify specific sub-file lines map directly to their source lines inside FrameScriptFile.
@@ -260,12 +277,19 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		t.Fatalf("unexpected cards.js start line %q at line %d", cardsFirstLine, cardsRange.StartLine)
 	}
 	svRange := byName["stream-view.js"]
-	svSlice := strings.Join(lines[svRange.StartLine-1:svRange.EndLine], "\n")
-	if !strings.Contains(string(a.data.FormScript), svSlice) {
-		t.Fatalf("stream-view.js mapped line slice not contained in FormScript")
+	svOwnerRange := byName["stream-view-owner.js"]
+	if svOwnerRange.StartChar != svRange.EndChar || svOwnerRange.StartLine != svRange.EndLine+1 {
+		t.Fatalf("noncontiguous stream-view ranges: %+v, %+v", svRange, svOwnerRange)
 	}
-	if strings.Count(frameBody, svSlice) != 1 {
-		t.Fatalf("stream-view.js slice appeared %d times in FrameScriptFile, want 1", strings.Count(frameBody, svSlice))
+	for _, name := range []string{"stream-view.js", "stream-view-owner.js"} {
+		r := byName[name]
+		slice := strings.Join(lines[r.StartLine-1:r.EndLine], "\n")
+		if !strings.Contains(string(a.data.FormScript), slice) {
+			t.Fatalf("%s mapped line slice not contained in FormScript", name)
+		}
+		if strings.Count(frameBody, slice) != 1 {
+			t.Fatalf("%s slice appeared %d times in FrameScriptFile, want 1", name, strings.Count(frameBody, slice))
+		}
 	}
 }
 
