@@ -533,7 +533,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     // Spend the existing pixel budget on native detail, including narrow docks.
     // Preserve external pack budgets and the low-capability fallback.
     const pack = packs.pack();
-    const native = hiResSupported && !pack && ground.id === DEFAULT_GROUND_ID;
+    const native = hiResSupported && !pack && ground.id !== 'neutral';
     const dpr = Math.min(surface.devicePixelRatio(), native ? 2 : profile.maxDpr,
       Math.sqrt(profile.maxBackingPixels / (width * height)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
