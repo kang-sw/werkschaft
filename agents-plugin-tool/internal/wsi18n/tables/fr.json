@@ -1402,7 +1402,7 @@
   "js.controls.history_hint": "Rechercher et lire les sessions passées.",
   "js.controls.import_unsupported": "Désactivez le sidecar du tableau blanc, le chat externe, le contrôle de l’ordinateur, HTTP externe (curl) et le pré-routeur avant d’importer une session Claude.",
   "js.controls.pre_router": "Pré-routeur",
-  "js.controls.pre_router_hint": "Achemine les questions en lecture seule vers un explorateur. Lorsque le sidecar est activé, les demandes du tableau peuvent y être envoyées. À l’activation, il se préchauffe en arrière-plan. Le premier démarrage peut prendre jusqu’à 5 minutes. Les messages contenant des images, des fichiers, des sélections web ou des journaux de console vont directement au Lead.",
+  "js.controls.pre_router_hint": "Achemine les questions en lecture seule vers un explorateur. Lorsque le sidecar est activé, les demandes du tableau peuvent y être envoyées. Les messages avec pièces jointes (images, fichiers, sélections web ou journaux de console) sont aussi acheminés. À l’activation, il se préchauffe en arrière-plan. Le premier démarrage peut prendre jusqu’à 5 minutes. Utilisez Ctrl/Cmd+Shift+Enter ou maintenez Envoyer pour rediriger directement vers le Lead.",
   "js.controls.label_unsupported": "Ce daemon ne peut pas confirmer un nom de session à la création. Effacez le nom ou mettez le daemon à jour.",
   "js.controls.live": "Session actuelle · Paramètres partagés",
   "js.controls.modes": "Modes · Flux de travail",
