@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5e32d78daf9d71ab
 sage-review-design-reviewed: 5e32d78daf9d71ab
+completed: 2026-12-24
 ---
 
 # Eliminate Backend Daemon Hot-Path Stat and Allocation Churn
@@ -110,3 +111,38 @@ Implement targeted, T0-safe caching, pre-normalization, and read-only reuse acro
    - Establish pre-change baseline measurements (running the same new benchmarks and `wsstate.FileIOCounters` assertions against pre-change logic / base worktree) and record exact before/after `ns/op`, `B/op`, `allocs/op`, and `stat`/`read_file` counts in `### Result` across every modified site (target: measurable reduction on every changed site — `>= 50%` alloc/op or warm repeated `stat`/`read_file` reduction on cached/pre-normalized hot paths: `stateEvents` copy elimination, `DeniesName`/`containsBasePath` zero per-base allocation, `toolInputSchema` O(1) lookup with zero catalog rebuild, `harnessBinaryStatus` 0 warm-TTL stats, `registry` 0 unrelated cache-fill drops on concurrent `forgetRegistration`; item 5a/6 covered per `(7184)` and item 6 audit outcome).
    - Add regression tests for: (a) `DeniesName` Windows/POSIX edge cases (`\\?\`, `..`, mixed slashes, case folding, `C:/foo` vs `C:/foobar`); (b) concurrent `mcp` cached-schema immutability across `filteredToolsFor`/`publicToolDefinition`/`agentWorkerTool`/`code_mode_catalog.go`/`toolInputSchema`; (c) `harnessBinaryStatus` cache hit + `InvalidateHarnessBinaries()` / rescan / select invalidation; (d) `readLiveStoresClock` 5s TTL (from last real stat, non-extending) cache hits across routine `SnapshotCache.Invalidate` + separate reset tests for HTTP `handleNudge`, in-process `NotifySessionChange`, local `wslive` `ObservedLog.Append` generation bump, and unexported `invalidateObserved` + TTL expiry + updated `TestObservedFingerprintTracksSegmentAppendRotationAndLegacyPresence`; (e) `wsinbox` authoritative vs `*Within` freshness; (f) `wswhiteboard` `stateEvents` parity & `-race`.
    - Run targeted `go test -race` across `./internal/wswhiteboard/...`, `./internal/wsdashboard/...`, `./internal/wslive/...`, `./internal/mcp/...`, `./internal/wsagent/...`, `./internal/wsinbox/...`, `./internal/wsexec/...`, plus `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and `GOOS=windows` / `GOOS=linux` compile verification.
+
+### Result (7f1ca5deb4fa) - 2026-12-24
+
+- Whiteboard events borrow indexed entries for the duration of a fold and parse the numeric sort key once. Exact matching-event capacity avoids reserving space for unrelated history. Summaries combine state and waiting folds. AuditSnapshot reuses the locked, full BoardDB generation cache. Bare view, projection, query, summary and subset helpers have no such authority and remain uncached.
+- Credential construction prepares normalized exact paths and child prefixes once, preserving provider and general deny-set case-fold order, alias additions, raw identity paths, symlink handling and opened-file checks. The session-key-augmented MCP catalog now has a shared read-only name index. Mutable projections clone nested containers, preserving raw nil slices and the existing public empty-array encoding.
+- Harness status caches up to 64 metadata entries for 30 seconds and overlays live versions. Select, rescan and config invalidation fence concurrent fills. Save and launch validation remain live.
+- The dashboard caches up to 4096 evidence prints for five seconds from the last stat. Both nudge paths reset the targeted print before Index.Nudge. Local appends, including partial writes and rotation errors, advance a bounded session generation sampled before the stats. Routine invalidation and sweep preserve the deadline. Foreign writes without a nudge can take five seconds plus the next read or sweep to appear.
+- Registration fill tokens last only while reads are active. The measured read reduction allowed every authoritative lease, including Index.Nudge, to stay unchanged. No changes to 261214 ownership of membership bounds, project rows or hosted sweep behavior.
+- Item 6 closed with test coverage only. Private-host dispatch and direct input attribution in mcp/whiteboard_inputs.go (captureBoardInputs and stampInputs) have no pre-read nudge guarantee. The page and acknowledgment readers and nil entryFiles/SnapshotCache fallbacks also require current listings. The non-nil rail and live-store polling paths already opt into five-second listings. The runner refresh, expiry commit, board routing, cutover, recovery, held, steer and interrupt paths retain authoritative checks. An unannounced drained addition or removal in the new test takes one stat and one listing to detect immediately via DrainedNames. The warm Within read uses neither operation and can return stale data.
+- T0. No change to persisted data, wire schemas, CLI, configuration or defaults. Old and new readers use the same evidence frames and registration JSON. Reopening rebuilds in-memory state. See wslive/observed_log.go:112, wsdashboard/registry.go:427 and mcp/server_schemas.go:23 at the reviewed head.
+
+#### Matched measurements
+
+On Darwin arm64 (M3 Max, Go 1.26.2), ran the same `go test -run '^$' -bench '^BenchmarkDaemonHotPath' -benchtime=300ms -benchmem -count=1` in wswhiteboard, wsdashboard, mcp and wsagent. The baseline was a57dc780c3 (fixtures only over fcccae6233), the candidate b4f4bdb182. Runs exec_header-negative-briskness and exec_risotto-vascular-protozoan passed. These isolated fixture measurements do not estimate live Windows latency.
+
+| Operation | ns/op before → after | B/op before → after | allocs/op before → after | stat / read_file per op before → after |
+|---|---:|---:|---:|---|
+| stateEvents, 3072 matching rows | 3976185 → 216883 | 5245016 → 109827 | 76245 → 2974 | in memory |
+| DeniesName, provider miss | 5718 → 333.6 | 4000 → 128 | 25 → 1 | in memory |
+| DeniesName, file miss | 18461 → 424.1 | 12656 → 128 | 93 → 1 | in memory |
+| containsBasePath miss | 23373 → 493.8 | 128 → 128 | 1 → 1 | in memory |
+| toolInputSchema, fs.read | 197504 → 17.75 | 588329 → 0 | 3965 → 0 | in memory |
+| toolInputSchema, agent.spawn | 196595 → 17.83 | 588322 → 0 | 3965 → 0 | in memory |
+| toolInputSchema, fs.grep | 202877 → 17.81 | 588320 → 0 | 3965 → 0 | in memory |
+| Warm harnessBinaryStatus | 30512 → 4212 | 15606 → 5384 | 142 → 40 | 3 / 0 → 0 / 0 |
+| Warm LiveObserved refresh | 8339 → 645.4 | 4161 → 408 | 56 → 7 | 3 / 0 → 0 / 0 |
+| Cold registration fill + authoritative read | 37955 → 21254 | 5908 → 4442 | 60 → 44 | 2 / 2 → 2 / 1 |
+
+The dashboard metrics use wsstate.FileIOCounters. Identical temporary Go overlays forced an unrelated forgetRegistration immediately before publication of a parsed registration and counted raw harness fingerprint calls. The harness fixture measured one resolver stat and two fingerprint stats plus two EvalSymlinks calls before, zero of each after. The native fixture performs no shim file reads. Registration reads retained both authoritative stats and eliminated the redundant second file read. The mixed-case credential miss still allocates once for input normalization. The 1/16/128-base tests confirm zero incremental allocations per base for both matchers.
+
+#### Integrated checks
+
+- Targeted `go test -race -count=1` over wswhiteboard, wsdashboard, wslive, mcp, wsagent, wsinbox, wsexec and wstestutil subtrees passed 437 top-level tests (934 including subtests) at 7f1ca5deb4fa, including all 46 new tests, TestTestwaitRatchet and TestWindowsTestStaticGuards. No skips. One no-matching-tests warning for mcp/toolgen in exec_undercoat-footprint-landside. A focused race run in exec_trowel-unclip-crowd passed three toolgen tests with zero warnings.
+- Go 1.23.12 `go test -c` built nine amd64 test binaries each for Windows and Linux (CGO disabled, exec_booth-finalist-handiness). Formatting and `git diff --check` passed. No live daemon, CI or remote branch changes.
+- All four independent large, read-only reviews of `fcccae6233c7dc3b4ae0451d311b95e19063c015..7f1ca5deb4fae34890511c332989274f1aea9943` returned clean receipts with no findings or escalations. The reviewer IDs were correctness `municipalthroatcavityaorta`, fit `dissuadeexistingungreaseddeflator`, test `joystickreappointgentlynephew`, performance `scrubberaspiremoonlikejazz`.
