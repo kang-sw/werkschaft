@@ -483,7 +483,14 @@
       }
     },
     "261224-refactor-split-desktop-cutover-and-i18n": {
-      "registered_at": "2026-12-24T00:01:05Z"
+      "registered_at": "2026-12-24T00:01:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T00:53:58Z"
+      }
     },
     "261224-refactor-split-frontend-ts-wave2-batch1": {
       "registered_at": "2026-12-24T00:01:00Z",
