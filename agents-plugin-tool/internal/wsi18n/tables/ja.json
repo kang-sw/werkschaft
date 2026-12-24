@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} アカウント · {1} 枠",
   "js.usage.balance": "残高",
   "js.usage.baseline": "破線は理想的な消費の基準であり予測ではありません",
+  "js.usage.burn_budget": "リセットまで持続可能 {0}",
+  "js.usage.burn_rate": "消費 {0}（直近 {1}）",
   "js.usage.cancel": "キャンセル",
   "js.usage.chart": "{0}の観測累積使用量; {1}",
   "js.usage.close": "プラン使用量を閉じる",

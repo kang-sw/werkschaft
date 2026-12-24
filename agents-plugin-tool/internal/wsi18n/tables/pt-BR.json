@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} contas · {1} cotas",
   "js.usage.balance": "Saldo",
   "js.usage.baseline": "a linha tracejada é o consumo ideal, não uma previsão",
+  "js.usage.burn_budget": "sustentável {0} até o reset",
+  "js.usage.burn_rate": "consumo {0} nas últimas {1}",
   "js.usage.cancel": "Cancelar",
   "js.usage.chart": "{0}: uso acumulado observado; {1}",
   "js.usage.close": "Fechar uso do plano",

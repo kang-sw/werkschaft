@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} Konten · {1} Kontingente",
   "js.usage.balance": "Guthaben",
   "js.usage.baseline": "gestrichelte Basislinie ist idealer Verbrauch, keine Prognose",
+  "js.usage.burn_budget": "nachhaltig {0} bis zum Reset",
+  "js.usage.burn_rate": "Verbrauch {0} in den letzten {1}",
   "js.usage.cancel": "Abbrechen",
   "js.usage.chart": "{0}: beobachtete kumulierte Nutzung; {1}",
   "js.usage.close": "Tarifnutzung schließen",

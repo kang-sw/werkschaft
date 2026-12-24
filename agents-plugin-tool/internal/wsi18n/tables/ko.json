@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "계정 {0}개 · 버킷 {1}개",
   "js.usage.balance": "잔고",
   "js.usage.baseline": "점선은 이상적인 소비 기준선이며 예측이 아님",
+  "js.usage.burn_budget": "리셋까지 지속 가능 {0}",
+  "js.usage.burn_rate": "소모 {0} (최근 {1})",
   "js.usage.cancel": "취소",
   "js.usage.chart": "{0} 관측 누적 사용량; {1}",
   "js.usage.close": "플랜 사용량 닫기",

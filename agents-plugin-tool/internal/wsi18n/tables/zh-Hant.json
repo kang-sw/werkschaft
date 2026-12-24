@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} 個帳號 · {1} 個配額",
   "js.usage.balance": "餘額",
   "js.usage.baseline": "虛線基準是理想消耗，並非預測",
+  "js.usage.burn_budget": "重置前可持續 {0}",
+  "js.usage.burn_rate": "消耗 {0}（最近 {1}）",
   "js.usage.cancel": "取消",
   "js.usage.chart": "{0}觀測累計用量；{1}",
   "js.usage.close": "關閉方案用量",

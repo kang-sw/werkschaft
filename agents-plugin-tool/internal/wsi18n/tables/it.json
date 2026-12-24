@@ -7283,6 +7283,8 @@
   "js.usage.agy_acct_count": "{0} account · {1} quote",
   "js.usage.balance": "Saldo",
   "js.usage.baseline": "la linea tratteggiata è il consumo ideale, non una previsione",
+  "js.usage.burn_budget": "sostenibile {0} fino al reset",
+  "js.usage.burn_rate": "consumo {0} nelle ultime {1}",
   "js.usage.cancel": "Annulla",
   "js.usage.chart": "{0}: utilizzo cumulativo osservato; {1}",
   "js.usage.close": "Chiudi utilizzo del piano",

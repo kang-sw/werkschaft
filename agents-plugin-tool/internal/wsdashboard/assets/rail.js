@@ -451,9 +451,10 @@
     if (win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
     fit();
   }
-  // botOver / botFit / botWatch compact the relocated bottom-right usage handle
-  // (.shell-bottom.bu) when it overflows #slot-bot-right, and restore the full
-  // pill as soon as the right cell widens again.
+  // botOver / botFit / botWatch condense the relocated bottom-right usage handle
+  // in two stages when it overflows #slot-bot-right: .shell-bottom.bu-base hides
+  // the weekly m.n%/d burn spans first, then .bu (always with .bu-base) leaves
+  // only the mini trigger. Both restore as soon as the right cell widens again.
   function botOver(bar) {
     var right = bar && bar.querySelector("#slot-bot-right, .bot-right");
     if (!right) return false;
@@ -467,21 +468,27 @@
     var bbox = btn.getBoundingClientRect();
     return bbox.width > 0 && (bbox.left < rbox.left - 0.5 || bbox.right > rbox.right + 0.5);
   }
+  // botFit is the synchronous fallback without ResizeObserver. It returns 1
+  // when the bar collapsed to the mini trigger (.bu) and 0 otherwise; whether
+  // stage 1 hid the burn spans is reported by .bu-base on the bar.
   function botFit(bar, win) {
     win = win || window;
     if (!bar || !bar.classList) return 0;
     var cl = bar.classList;
     cl.remove("bu");
-    if (botOver(bar)) {
-      cl.add("bu");
-      return 1;
-    }
-    return 0;
+    cl.remove("bu-base");
+    if (!botOver(bar)) return 0;
+    cl.add("bu-base");
+    // Without burn spans stage 1 changes nothing, so skip its trial layout.
+    if (bar.querySelector(".usage-burn") && !botOver(bar)) return 0;
+    cl.add("bu");
+    return 1;
   }
   // The auto right track shrinks with the compact pill. Observe its full
   // allowance in the grid independently of .bu, and keep the real label
-  // parts measurable in both states. Font loads and counter changes then
-  // arrive as sizes, without a synchronous layout read or a trial expansion.
+  // parts and the inner burn values measurable in every stage. Font loads and
+  // counter changes then arrive as sizes, without a synchronous layout read or
+  // a trial expansion.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
@@ -494,7 +501,7 @@
     room.className = "bot-usage-room";
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
-    var widths = new Map(), button, pending, stopped = false;
+    var widths = new Map(), burns = new Set(), button, pending, stopped = false;
     function phasedFit(entries) {
       if (stopped) return;
       entries.forEach(function (entry) {
@@ -504,24 +511,33 @@
       });
       // usage.css gives the full pill 7px padding per side. Both rows
       // use a 6px gap, including between the pill and its neighbours.
-      var full = 14, labels = 0;
+      var full = 14, labels = 0, burn = 0;
       widths.forEach(function (width, el) {
         if (el === room) return;
-        if (el.parentNode === button) {
+        if (burns.has(el)) {
+          burn += width;
+        } else if (el.parentNode === button) {
           full += width + (labels++ ? 6 : 0);
         } else {
           full += width + 6;
         }
       });
+      // .bu-base collapses each .usage-burn to zero width in place (its flex
+      // gap stays), so the pill with burn spans is exactly the base pill plus
+      // the inner .usage-burn-v widths, which keep their natural size.
+      var cl = bar.classList, base = cl.contains("bu-base") ? full : full - burn;
       var available = widths.get(room) || 0;
-      var compact = available > 0 && full > available + 0.5;
+      var stage = available <= 0 || base + burn <= available + 0.5 ? 0 :
+        base <= available + 0.5 ? 1 : 2;
+      var hide = stage >= 1, compact = stage === 2;
       if (pending) pending.cancel();
       pending = null;
-      if (bar.classList.contains("bu") === compact) return;
+      if (cl.contains("bu-base") === hide && cl.contains("bu") === compact) return;
       function apply() {
         if (stopped) return;
         pending = null;
-        bar.classList.toggle("bu", compact);
+        cl.toggle("bu-base", hide);
+        cl.toggle("bu", compact);
       }
       if (sched) pending = sched.writePhase(apply, job);
       else apply();
@@ -535,6 +551,7 @@
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
+      burns.clear();
       ro.disconnect();
       changes.disconnect();
       changes.observe(bar, { childList: true });
@@ -547,6 +564,11 @@
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
       });
+      // drawFooter rebuilds every burn span with the button's children.
+      if (button) Array.prototype.forEach.call(button.querySelectorAll(".usage-burn-v"), function (el) {
+        burns.add(el);
+        observe(el);
+      });
       changes.observe(right, { childList: true });
       if (button) changes.observe(button, { childList: true });
     }
@@ -556,6 +578,7 @@
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
+      burns.clear();
       ro.disconnect();
       changes.disconnect();
       room.remove();

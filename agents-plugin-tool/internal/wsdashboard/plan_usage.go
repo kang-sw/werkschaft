@@ -31,6 +31,15 @@ type planUsageWindow struct {
 	ResetsAt int64   `json:"resetsAt,omitempty"`
 	AsOf     int64   `json:"asOf"`
 	Disabled bool    `json:"disabled,omitempty"`
+	// DailyBurnPct and DailyBurnWindowMs are response-only (GET /rail/usage)
+	// projections for seven_day windows: the rolling daily burn rate in
+	// percentage points per day (rounded to 0.1, never negative) and the
+	// denominator span in milliseconds it was computed over (6h, the observed
+	// span, or the 1h floor). Stored windows never set them, so the persisted
+	// plan-usage.json shape stays unchanged (T0; ticket
+	// 261224-feat-weekly-usage-probe-daily-burn-rate (7322)).
+	DailyBurnPct      *float64 `json:"dailyBurnPct,omitempty"`
+	DailyBurnWindowMs int64    `json:"dailyBurnWindowMs,omitempty"`
 }
 
 // Retained name check: the "werk" JSON member on planUsageEntry is part of the
