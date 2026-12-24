@@ -222,3 +222,15 @@ Last Decision ID: (7171)
     12. Board draft preservation during `Ctrl+R` -> open/unfocused `WsBoardNotes` & board composer drafts and scroll anchor survive.
     13. Outside cards / conversation pane -> safe no-op, no reload.
     14. `Ctrl+Shift+R` -> full-dashboard reload (or force reload of focused native browser view).
+
+## Blocked on Office PC live acceptance
+
+Keep this ticket in `ready/` until the Office PC Windows 11 baseline and all 14 `Werkschaft-Dev` checks above are recorded. The automated checks cannot establish how Electron delivers keys from nested frames or a PDF guest. Apply (3444) to the observed PDF behavior.
+
+### Automated verification (69c1ef45b5) - 2026-12-24
+
+- The implementation routes plain `CmdOrCtrl+R` to the focused card, URL-backed mockup or whiteboard. The routing leaves terminal and composer input untouched. `CmdOrCtrl+Shift+R` retains force reload.
+- The first review found that a delta arriving before paint could replace a manual board snapshot and lose the refresh. The regression reproduced stale content. The repair carries the flag to the latest queued or hidden board input and consumes it once at staging, preserving edit and note holds. Classic and JSON tests cover coalescing and hide/reveal.
+- Electron passed 139/139 tests. The dashboard Node run passed 139/139, including all 53 standalone Ctrl+R cases. The Go race runs passed 19/19 asset and wiring tests and 9/9 browser-tagged tests including `TestCardCtrlRClient` and `TestCardScrollHelpers`.
+- Dashboard vet passed on macOS and for Linux/amd64 and Windows/amd64. The Go wait and Windows checks passed 4/4 and frontend contracts passed 23/23, including `TestJSTestwaitRatchet`. Frontend `npm run verify` passed with 7,824 passes and six optional skips. No warnings appeared in these checks.
+- Full read-only review covered `25c7b488e3..69c1ef45b5` in two rounds. Correctness, fit, test and performance reviewers each recorded a clean receipt at `69c1ef45b5`. The three remaining minor fit notes concern duplicated frame bookkeeping, duplicated preview guards and the undocumented browser-card platform option.
