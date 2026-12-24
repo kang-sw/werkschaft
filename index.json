@@ -493,17 +493,7 @@
       }
     },
     "261224-feat-electron-renderer-freeze-and-crash-recovery-hardening": {
-      "registered_at": "2026-12-24T07:05:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T12:06:00Z",
-        "impl": {
-          "branch": "impl/develop/lingo-shame-mousy"
-        }
-      }
+      "registered_at": "2026-12-24T07:05:07Z"
     },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
       "registered_at": "2026-12-24T11:49:52Z"
