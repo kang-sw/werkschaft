@@ -1403,6 +1403,7 @@
   "js.controls.history": "Conversation history",
   "js.controls.history_hint": "Search and read past sessions.",
   "js.controls.import_unsupported": "Turn off Whiteboard sidecar, external chat, computer use, external HTTP (curl), and pre-router before importing a Claude session.",
+  "js.controls.import_delegation": "Claude Import cannot use a session delegation override. Reopen New Session and leave Prefer subagents untouched.",
   "js.controls.pre_router": "Pre-router",
   "js.controls.pre_router_hint": "Routes read-only questions to an explorer and board requests to the sidecar when enabled. It warms up in the background when turned on. A cold start can take up to 5 minutes. Messages with images, files, web selections, or console logs go straight to the Lead.",
   "js.controls.label_unsupported": "This daemon cannot confirm a session name at creation. Clear the name or update the daemon.",

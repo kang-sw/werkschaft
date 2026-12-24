@@ -1695,7 +1695,7 @@ test('delegation keeps a touched posture across late snapshots and unknown suppo
   t.env.docEvents.length = 0;
   t.importBtn.events.click();
   assert.equal(t.imports(), 0, 'a touched posture blocks Claude import');
-  assert.equal(t.notice(), 'js.controls.import_unsupported');
+  assert.equal(t.notice(), 'js.controls.import_delegation');
   assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'a blocked import keeps the posture');
 
   // Capability loss in the preflight refuses the launch and resets the posture.
@@ -1763,7 +1763,7 @@ test('without the generated draft the delegation switch stays touch-only and the
   t.env.docEvents.length = 0;
   t.importBtn.events.click();
   assert.equal(t.imports(), 0, 'a touched posture blocks Claude import');
-  assert.match(t.errText(), /js\.controls\.import_unsupported/);
+  assert.match(t.errText(), /js\.controls\.import_delegation/);
   t.posts.length = 0;
   t.click(t.env.start);
   t.answer([{ ...sideH, workflow_prefer_subagent: false }]);

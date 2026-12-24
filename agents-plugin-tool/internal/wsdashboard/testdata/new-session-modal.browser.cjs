@@ -140,7 +140,7 @@ async function assertWorkflowRow(modal, tag) {
   assert.equal(m.swInRow, true, `${tag}: delegation switch lives in the workflow row`);
   assert.equal(m.role, 'switch');
   assert.equal(m.name, '서브에이전트 우선 위임', `${tag}: delegation switch is labelled`);
-  assert.match(m.descText, /리뷰는 계속 적용됩니다/, `${tag}: delegation description is localized`);
+  assert.match(m.descText, /리뷰는 유지됩니다/, `${tag}: delegation description is localized`);
   const e = 0.5;
   assert(m.wf.top >= Math.max(m.mod.bottom, m.eff.bottom) - e, `${tag}: workflow row sits below Model/Effort: ${J}`);
   assert(m.wf.bottom <= m.foot.top + e, `${tag}: workflow row sits above the footer: ${J}`);
@@ -612,10 +612,10 @@ async function runDelegationSidecarFlow(browser, base, width) {
     assert.equal(/sidecar|prefer/i.test(JSON.stringify(launch)), false, `${tag}: ${why}: Import launch carries no sidecar or delegation: ${JSON.stringify(launch)}`);
     return launch;
   }
-  async function importRefused(modal, why) {
+  async function importRefused(modal, why, expected = /Claude 세션을 가져오기 전에/) {
     const n = await page.evaluate(() => window.__imports.length);
     await modal.locator('[data-claude-import-trigger]').click();
-    await page.waitForFunction(() => /Claude 세션을 가져오기 전에/.test(document.querySelector('.rpop.ns-modal:not([hidden]) [data-surface="new"] .d-sc-notice')?.textContent || ''));
+    await page.waitForFunction(src => new RegExp(src).test(document.querySelector('.rpop.ns-modal:not([hidden]) [data-surface="new"] .d-sc-notice')?.textContent || ''), expected.source);
     assert.equal(await page.evaluate(() => window.__imports.length), n, `${tag}: ${why}`);
   }
   async function launch(modal) {
@@ -642,10 +642,12 @@ async function runDelegationSidecarFlow(browser, base, width) {
   assert.equal('whiteboardSidecarExplicit' in await stored(), false, `${tag}: Import with a default sidecar sets no marker`);
   await modal.locator(PREFER_SW).click();
   await waitAria(PREFER_SW, 'true');
-  await importRefused(modal, 'a touched delegation refuses Import');
+  const DELEGATION_GUIDE = /세션 위임 재정의를 쓸 수 없습니다.*서브에이전트 우선 위임을 건드리지 마세요/;
+  await importRefused(modal, 'a touched delegation refuses Import', DELEGATION_GUIDE);
   await modal.locator(PREFER_SW).click();
   await waitAria(PREFER_SW, 'false');
-  await importRefused(modal, 'a delegation toggled back is still an explicit pin');
+  await importRefused(modal, 'a delegation toggled back is still an explicit pin', DELEGATION_GUIDE);
+  assert.equal(/사이드카|끄세요/.test(await modal.locator('[data-surface="new"] .d-sc-notice').textContent()), false, `${tag}: delegation guidance names no unrelated switches`);
   await assertWorkflowRow(modal, `${tag} touched`);
   await page.screenshot({ path: out(`ns-delegation-touched-${width}.png`) });
   let body = await launch(modal);

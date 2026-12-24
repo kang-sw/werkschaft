@@ -1403,6 +1403,7 @@
   "js.controls.history": "对话历史",
   "js.controls.history_hint": "搜索并读取过去的会话。",
   "js.controls.import_unsupported": "导入 Claude 会话前，请关闭白板边车、外部聊天、计算机操作、外部 HTTP (curl) 和预路由器。",
+  "js.controls.import_delegation": "Claude 导入无法使用会话委派覆盖设置。请重新打开新建会话，并且不要改动优先使用子智能体。",
   "js.controls.pre_router": "预路由器",
   "js.controls.pre_router_hint": "将只读问题交给探索代理。启用边车后，白板请求可以交给边车。开启后会在后台预热。首次启动最多可能需要5分钟。包含图片、文件、网页选取或控制台日志的消息会直接发送给主控。",
   "js.controls.label_unsupported": "此守护进程无法在创建时确认会话名称。请清除名称或更新守护进程。",

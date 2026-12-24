@@ -810,11 +810,13 @@
       if (sync() || start.disabled) return;
       // Import has its own launch schema and cannot honor these selections.
       if ((draft ? draft.importBlocked() : dgPlain.touched) || (wmCapable() && !!P.workflowMode)) {
+        // A delegation touch has its own recovery; the shared copy names other switches.
+        var refusal = wsT(dgExplicit() !== undefined ? "js.controls.import_delegation" : "js.controls.import_unsupported");
         if (draft) {
-          draft.state.notice = wsT("js.controls.import_unsupported");
+          draft.state.notice = refusal;
           panel.update(draft.state);
         } else {
-          setErr(wsT("js.controls.import_unsupported"));
+          setErr(refusal);
         }
         return;
       }

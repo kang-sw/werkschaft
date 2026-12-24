@@ -1403,6 +1403,7 @@
   "js.controls.history": "Historial de conversaciones",
   "js.controls.history_hint": "Buscar y leer sesiones anteriores.",
   "js.controls.import_unsupported": "Desactiva Sidecar de la pizarra, el chat externo, el control del equipo, HTTP externo (curl) y el pre-router antes de importar una sesión de Claude.",
+  "js.controls.import_delegation": "La importación de Claude no admite un ajuste de delegación de la sesión. Vuelve a abrir Nueva sesión y deja Preferir subagentes sin tocar.",
   "js.controls.pre_router": "Pre-router",
   "js.controls.pre_router_hint": "Envía las preguntas de solo lectura a un explorador. Cuando el sidecar esté activado, también puede enviarle solicitudes del tablero. Al activarse, se precalienta en segundo plano. El primer inicio puede tardar hasta 5 minutos. Los mensajes con imágenes, archivos, selecciones web o registros de consola van directamente al Líder.",
   "js.controls.label_unsupported": "Este daemon no puede confirmar un nombre de sesión al crearla. Borra el nombre o actualiza el daemon.",
