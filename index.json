@@ -572,9 +572,6 @@
           "branch": "impl/develop/affix-paper-props"
         }
       }
-    },
-    "261224-refactor-split-wswhiteboard-stream-js-slot3": {
-      "registered_at": "2026-12-24T01:45:33Z"
     }
   }
 }
