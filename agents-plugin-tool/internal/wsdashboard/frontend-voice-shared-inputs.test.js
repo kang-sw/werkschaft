@@ -11,8 +11,8 @@ const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const assets = path.join(__dirname, "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const pttJS = read("dashboard-voice-ptt.js");
-const voiceJS = read("dashboard-voice.js");
+const pttJS = readAssetSource("wsdashboard", "dashboard-voice-ptt.js");
+const voiceJS = readAssetSource("wsdashboard", "dashboard-voice.js");
 const fieldJS = read("dashboard-voice-field.js");
 const css = read("dashboard-voice.css");
 const flush = () => new Promise(r => setImmediate(r));

@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d034e83da9ea114d
 sage-review-completeness-reviewed: d034e83da9ea114d
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Voice & Onboarding IIFE JS (`voice-ptt`, `voice`, `onboarding`, `onboarding-vrm`)
@@ -156,3 +157,27 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-st
    - `(cd agents-plugin-tool && go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil)`
 3. **Node suites:**
    - `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-voice.test.js frontend-voice-phase3.test.js frontend-voice-phase5.test.js frontend-voice-chunked.test.js frontend-voice-input-badge.test.js frontend-voice-meeting.test.js frontend-voice-shared-inputs.test.js frontend-companion-input-wiring.test.js frontend-vrm-discovery.test.js testdata/capsules.test.cjs testdata/desktop-caps.test.cjs testdata/onboarding.test.cjs testdata/onboarding-companion.test.cjs testdata/onboarding-weather.test.cjs)`
+
+### Result (4aad93fc3fb2) - 2026-12-24
+
+- Split all 4 voice/onboarding IIFE assets verbatim (`T0`, byte-exact `cmp` parity vs `85496f627cd8a2decae4601760a3ad0d306830f2`, LF-only, 0 CR bytes, all 8 files `<= 30,720 B`):
+  - `dashboard-voice-ptt.js` (`L1..342`, `16,521 B`) + `dashboard-voice-ptt-actions.js` (`L343..742`, `21,532 B`)
+  - `dashboard-voice.js` (`L1..342`, `21,456 B`) + `dashboard-voice-controller.js` (`L343..655`, `19,281 B`)
+  - `dashboard-onboarding-vrm.js` (`L1..422`, `21,179 B`) + `dashboard-onboarding-vrm-ui.js` (`L423..834`, `17,943 B`)
+  - `dashboard-onboarding.js` (`L1..443`, `20,523 B`) + `dashboard-onboarding-render.js` (`L444..901`, `20,175 B`)
+- Registered all 4 new fragments adjacently in `agents-plugin-tool/internal/wsdashboard/pages.go` (`:219,:220,:232,:237` baseline), `asset_source_test.go`, and `testdata/asset-source.cjs`.
+- Migrated Go readers (`companion_config_test.go` `TestHomeCompanionAgentStrings`, `internal/wswhiteboard/board_popup_composer_test.go`) and all 14 Node test/harness files (`frontend-voice*.test.js`, `frontend-companion-input-wiring.test.js`, `testdata/capsules.test.cjs`, `testdata/desktop-caps.test.cjs`, `testdata/onboarding-fake-dom.cjs`, `testdata/onboarding.test.cjs`, `testdata/onboarding-companion.test.cjs`, `testdata/onboarding-weather.test.cjs`), keeping `testdata/onboarding.test.cjs`'s concatenated `js` scan list un-duplicated (`setInterval` count `=== 1`) and preserving raw disk byte-cap and CR checks in `testdata/onboarding-weather.test.cjs`.
+- Zero edits to `.gitattributes`, `allowlist.tsv` (live rows `:97,:210,:255` remain inside `dashboard-voice-ptt.js` `L1..342`), `harness_name_scan_test.go`, or `config_workflow_mode_test.go` (`CHAPTERS` stays inside `dashboard-onboarding.js`).
+- **Verification:**
+  - Byte caps (`<= 30,720 B`), LF-only (0 CR), verbatim `cmp` parity vs `85496f627cd8a2decae4601760a3ad0d306830f2` + `node --check` on all 4 pairs: pass.
+  - Untouched-file guard (`git diff --exit-code`): pass.
+  - 14 Node test suites: 237/237 pass, 0 fail, 0 skipped (`389ms`).
+  - `go vet ./internal/wsdashboard ./internal/wswhiteboard`: pass.
+  - Focused Go tests: `wsdashboard` (`ok 6.268s`), `wswhiteboard` `TestBoardPopupComposer` (`ok 0.982s`), `frontendcontract` (`ok 6.357s`), `wsagent` `TestCommonCodeHasNoHarnessNameBranch` (`ok 2.863s`), `wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` (`ok 5.174s`).
+  - Full `go test -count=1 -timeout 20m ./internal/wsdashboard`: `ok 906.589s` (prior default 10m run hit timeout at `602.136s` during `TestPlanUsageAgyTimeoutAndOversizeKeepPreviousValue`).
+- **Review (`full`, clamped from `:large` to `:medium` matching worker tier):** All 4 read-only lenses (`correctness`, `fit`, `test`, `performance`) returned `clean` receipts over `85496f627cd8a2decae4601760a3ad0d306830f2..4aad93fc3fb25d6431b25b9282e939fc17927384`, zero Critical/Important, zero `escalation:` signals. Physical-glob and per-file JS parser tests (including `confirmation_test.go`, `//go:build browser`, audited statically) confirmed safe. 3 Minor follow-ups noted (`onboarding-fake-dom.cjs` unused `fs`/`path` imports; per-file vs combined size/line ceilings matching ticket instructions; Part 1-only `pages.go` index-order assertions backed by `asset_source_test.go:46`).
+
+
+## Resolution (2026-12-24)
+
+Split 4 dashboard voice/onboarding IIFE JS files verbatim into 8 LF-only <=30 KiB fragments (T0); migrated 2 Go and 14 Node test/harness readers; verified cmp parity, 237/237 Node tests, focused Go guards, full wsdashboard suite (906.589s), and 4 clean full-review receipts.

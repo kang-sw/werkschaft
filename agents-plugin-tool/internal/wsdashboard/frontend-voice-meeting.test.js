@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-voice-meeting.js'), 'utf8');
 
 class Element {
@@ -298,7 +299,7 @@ test('Settings follows Meeting Minutes, closes before opening and works without 
 });
 
 test('Settings reuses PTT navigation including top-level and framed fallback', async () => {
-  const ptt = fs.readFileSync(path.join(__dirname, 'assets/dashboard-voice-ptt.js'), 'utf8');
+  const ptt = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
   const pages = fs.readFileSync(path.join(__dirname, 'pages.go'), 'utf8');
   assert.ok(pages.indexOf('"dashboard-voice-ptt.js"') < pages.indexOf('"dashboard-voice-meeting.js"'));
   for (const mode of ['shell', 'top', 'frame']) {

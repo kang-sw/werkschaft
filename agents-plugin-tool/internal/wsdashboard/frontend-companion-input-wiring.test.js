@@ -190,8 +190,8 @@ function createRelayRuntime(opts = {}) {
   });
 
   if (opts.withVoice) {
-    vm.runInContext(readAsset("dashboard-voice-ptt.js"), context);
-    vm.runInContext(readAsset("dashboard-voice.js"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice-ptt.js"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice.js"), context);
     vm.runInContext(readAsset("dashboard-voice-field.js"), context);
     vm.runInContext(readAsset("dashboard-voice-meeting.js"), context);
   }
