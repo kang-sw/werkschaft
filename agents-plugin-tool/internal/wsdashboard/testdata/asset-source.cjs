@@ -43,6 +43,9 @@ function readAssetSource(pkg, name) {
     "ws-input.js": ["ws-input-helpers.js", "ws-input.js"],
     "gal-launch.js": ["gal-launch-helpers.js", "gal-launch.js"],
   });
+  Object.assign(fragments, {
+    "preview-region.js": ["preview-region.js", "preview-region-scale.js"],
+  });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {
     'page-stream.css': ['page-stream.css', 'page-stream-paired.css'],
