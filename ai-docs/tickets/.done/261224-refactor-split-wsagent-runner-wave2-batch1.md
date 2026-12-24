@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3368fbf399c0c0bb
 sage-review-completeness-reviewed: 3368fbf399c0c0bb
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsagent` Runner Go Files (`runner.go`, `runner_conv_input.go`, `runner_events.go`) `<= 30 KiB`
@@ -87,3 +88,30 @@ Verification:
 3. `(cd agents-plugin-tool && go test -count=1 -timeout 15m ./internal/wsagent)` (run via `ws/exec.locked`)
 4. `(cd agents-plugin-tool && go test -race -count=1 -run 'Runner|Kick|Input|Event|Turn|Steer' ./internal/wsagent)` (run via `ws/exec.locked`)
 5. Confirm `gofmt -l` is clean and `wc -c <= 30,720` on all 7 files (`runner.go`, `runner_options.go`, `runner_conv_input.go`, `runner_conv_kick_input.go`, `runner_events.go`, `runner_events_turn.go`, `runner_events_state.go`).
+
+### Result (f11a1d87ad) - 2026-12-24
+
+- Split `agents-plugin-tool/internal/wsagent/{runner.go,runner_conv_input.go,runner_events.go}` verbatim into 7 same-package Go files (commit `f11a1d87ad77f9cf713432e081a0bb065f83cf9c`, base `d593496c5a299abf4e2ef8cb02ce155fc6025019`, branch `impl/develop/ether-exit-grip`), `T0 transparent` with zero behavior, signature, struct-field, JSON-tag, or lock-order changes:
+  - `runner.go`: `27,668 B`
+  - `runner_options.go`: `22,791 B`
+  - `runner_conv_input.go`: `20,971 B`
+  - `runner_conv_kick_input.go`: `28,884 B`
+  - `runner_events.go`: `20,644 B`
+  - `runner_events_turn.go`: `17,151 B`
+  - `runner_events_state.go`: `11,278 B`
+- Left `// Options configures a Runner.` verbatim in `runner.go` (`runner.go:183`, shifted from base line 191 after import trimming) per the ticket's `L1–199` / `L200–563` boundary, left the pre-existing dangling `NewRunner` comment at `runner.go:569` untouched, and left `.gitattributes` and `internal/wslive/testdata/historical-summary/wsagent.json:51` untouched.
+- Verification (all PASS on `f11a1d87ad77f9cf713432e081a0bb065f83cf9c`):
+  - Byte/line conservation & exact slice order check: PASS (`875 + 1,347 + 1,408` non-empty body lines; independently SHA-256 verified by `fit` and `test` reviewers)
+  - `gofmt -l` on all 7 files: clean
+  - `wc -c` on all 7 files: max `28,884 B` (`<= 30,720 B`)
+  - `env -u WS_MCP_NAMESPACE go vet ./internal/wsagent`: PASS
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsagent`: PASS
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent`: PASS (`3.851s`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -timeout 15m ./internal/wsagent` (`ws/exec.locked`): PASS (`431.147s`)
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 -run 'Runner|Kick|Input|Event|Turn|Steer' ./internal/wsagent` (`ws/exec.locked`): PASS (`82.559s`)
+- Full 4-lens review (`d593496c5a299abf4e2ef8cb02ce155fc6025019..f11a1d87ad77f9cf713432e081a0bb065f83cf9c`, clamped from `:large` to `:medium` by worker's `medium` tier cap; zero `escalation:` signals; 4 independent same-daemon `read-only` review receipts recorded):
+  - `code-review-correctness:medium` (`id:snoopermutualganderfervor`): clean (1 minor: commit `## AI Context` wording)
+  - `code-review-fit:medium` (`id:probioticbrokerscenicshowy`): clean (2 minor: stale comment follow-up `internal/wslive/ctxbreakdown.go:256`, commit `## AI Context` wording)
+  - `code-review-test:medium` (`id:concludediffusionbarstoolhandpick`): clean (1 minor: commit `## AI Context` wording)
+  - `code-review-performance:medium` (`id:commutingchoosingunframedacrobat`): clean
+- Note on commit message wording: `f11a1d87ad` `## AI Context` described intermediate draft header edits ("added slices to runner_conv_input.go..., removed unused context from runner_options.go"); against base `d593496c`, `slices` was already imported in `runner_conv_input.go` (only `strings` was removed) and `context` was omitted when creating `runner_options.go`. No amend performed per worker protocol.
