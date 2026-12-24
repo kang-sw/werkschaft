@@ -516,7 +516,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T08:52:27Z"
+        "touched_at": "2026-12-24T08:52:53Z",
+        "impl": {
+          "branch": "impl/develop/ritzy-musky-value"
+        }
       }
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
