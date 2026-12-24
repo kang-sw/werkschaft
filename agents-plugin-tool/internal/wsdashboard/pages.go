@@ -217,7 +217,9 @@ var dashboardScriptFiles = []string{
 	"dashboard-lifecycle.js",
 	"dashboard-runtime-update.js",
 	"dashboard-voice-ptt.js",
+	"dashboard-voice-ptt-actions.js",
 	"dashboard-voice.js",
+	"dashboard-voice-controller.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native-duck.js",
 	"dashboard-voice-native.js",
@@ -230,11 +232,13 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-workflow.js",
 	"dashboard-vrm-discovery.js",
 	"dashboard-onboarding-vrm.js",
+	"dashboard-onboarding-vrm-ui.js",
 	"dashboard-onboarding-tour.js",
 	"dashboard-onboarding-routing.js",
 	"dashboard-onboarding-advanced.js",
 	"dashboard-onboarding-release-notes.js",
 	"dashboard-onboarding.js",
+	"dashboard-onboarding-render.js",
 }
 
 var companionScriptFiles = []string{

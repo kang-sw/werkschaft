@@ -10,8 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const assets = path.join(__dirname, "..", "assets");
-const read = (n) => fs.readFileSync(path.join(assets, n), "utf8");
+const { readAssetSource } = require("./asset-source.cjs");
+const read = (n) => readAssetSource("wsdashboard", n);
 const { installModelPicker, flushScheduler } = require("./model-picker-fixture.cjs");
 
 class Events {

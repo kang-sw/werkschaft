@@ -461,7 +461,7 @@ vm.runInContext(fn('capsuleTopics'), context);
     } });
     El.prototype.focus = function () { const was = doc.activeElement === this; focusFn.call(this); if (!was) this.dispatchEvent(new Evt('focus')); };
     try {
-      vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-voice-ptt.js'), 'utf8'), context);
+      vm.runInContext(readAssetSource('wsdashboard', 'dashboard-voice-ptt.js'), context);
       const dom = field => { const r = currentRange; return r ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset] : null; };
       const blurredLive = value => {
         const fld = make(value); fld.focus(); fld.setSelectionRange(5, 5);
