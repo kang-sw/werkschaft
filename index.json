@@ -475,7 +475,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:42:07Z"
+        "touched_at": "2026-12-24T22:42:43Z",
+        "impl": {
+          "branch": "impl/develop/aqua-snide-shame"
+        }
       }
     },
     "261225-bug-fs-write-foreign-session-key-relative-path-guard": {
