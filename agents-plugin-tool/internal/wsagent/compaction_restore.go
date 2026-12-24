@@ -88,7 +88,7 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 	if c.installedWhiteboardGuidance {
 		bundle = wscompact.OmitWhiteboardQuickCard(bundle)
 	}
-	if strings.Contains(bundle, "### agenda:") && strings.Contains(tail, "<dialog>") {
+	if strings.Contains(bundle, "### agenda:") && wscompact.HasStructuralDialog(tail) {
 		bundle = insertBeforeRestoreClose(bundle, "Agenda is carried state; the appended dialog contains newer activity.")
 	}
 	if strings.TrimSpace(tail) != "" {
