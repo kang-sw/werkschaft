@@ -479,7 +479,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T12:05:40Z"
+        "touched_at": "2026-12-24T12:06:00Z",
+        "impl": {
+          "branch": "impl/develop/lingo-shame-mousy"
+        }
       }
     },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
