@@ -810,9 +810,12 @@ under `<cache root>/dashboard/`:
   and build time. Still written and retained alongside its hashed
   `ws-mcp-dashboard-<sha256[:16]><ext>` twin for older launchers (and on
   Windows and macOS as verified restore bytes if a running daemon detects
-  canonical drift); new Windows and macOS launches execute only
-  `bin/ws-mcp-dashboard.exe` / `bin/ws-mcp-dashboard` and never the twin. Hosted launchers reread and validate it only when a daemon
-  start is needed. Older daemons ignore it; settled binaries remain available.
+  canonical drift). New Windows launches execute only
+  `bin/ws-mcp-dashboard.exe` and never the twin. On macOS, the Python starter
+  runs the staged twin when canonical does not match, while winning daemons and
+  holders execute only `bin/ws-mcp-dashboard`. Hosted launchers reread and
+  validate it only when a daemon start is needed. Older daemons ignore it;
+  settled binaries remain available.
   The retired `hosted-plugin-roots.json` registry is ignored, not migrated.
 - `hosted-packages/<ws|wsflow>/<hash>/` - retained launcher plus that package's
   five embedded manifests.
@@ -3186,13 +3189,16 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    `LaunchCandidate`) is still written and retained with schema-1
    `last-running-executable.json` for older launchers (and used on Windows and
    macOS by `PrepareHolderLaunch` to restore canonical bytes if a running daemon
-   sees canonical drift when no starter holds `launcher-start.lock`), but new
-   Windows and macOS code never executes the twin. On macOS, `LaunchCandidate`
-   stages only the twin without taking the publisher lock; Go's winning detached
-   launch (`internal/wsdashboard/spawn_launch_darwin.go` /
-   `spawn_launch_canonical.go`) acquires the Go-only `gofrs/flock`
+   sees canonical drift when no starter holds `launcher-start.lock`). New
+   Windows code never executes the twin. On macOS, the Python starter still runs
+   the staged twin when `bin/ws-mcp-dashboard` does not match
+   (`agents-plugin-wsflow/bin/ws-mcp-launcher.py:1954-1959,1996-2006`), while
+   winning daemons and holders execute only canonical `bin/ws-mcp-dashboard`.
+   `LaunchCandidate` stages only the twin without taking the publisher lock.
+   Go's winning detached launch (`internal/wsdashboard/spawn_launch_darwin.go`
+   / `spawn_launch_canonical.go`) acquires the Go-only `gofrs/flock`
    `bin/ws-mcp-dashboard.publish.lock` (lock order `launcher-start.lock`, then
-   `ws-mcp-dashboard.publish.lock`; no Node/Python changes), publishes the
+   `ws-mcp-dashboard.publish.lock`, no Node/Python changes), publishes the
    canonical single-link `0755` `<daemon dir>/bin/ws-mcp-dashboard`, and spawns
    via direct `setsid` to preserve kernel starter ancestry while holding the
    lock through `wsexecidentity.Await` (`WS_DASHBOARD_EXPECTED_HASH`). Core,
