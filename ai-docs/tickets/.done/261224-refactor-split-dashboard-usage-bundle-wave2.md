@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7bd85efdc6039587
 sage-review-completeness-reviewed: 7bd85efdc6039587
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Usage Bundle (`usage-charts.js`, `usage.css`, `usage-popover.js`, `usage.js`, `usage-popover-slots.js`)
@@ -117,6 +118,28 @@ Before editing any file (after rebasing onto CSS Group B), capture `PRE_SPLIT_SH
      - `:611`: replace `fs.readFileSync(path.join(__dirname, 'assets/usage-charts.js'), 'utf8')` with `readAssetSource('wsdashboard', 'usage-charts.js')` (already imported at `:6`, required so Part 2 `setFocus`/`setPreview` load).
      - `:378-390`: extend the order and `< 40,960` B cap assertions to check `['usage-werk.js', 'usage-popover-slots.js', 'usage-popover-slots-rows.js', 'usage-popover-render.js', 'usage-popover.js']`, and check `!includes('function buildSlotPills')` on both `usage-popover-render.js` and `usage-popover.js`.
 
+### Result (4bf511c9) - 2026-12-24
+
+- Split all 5 Wave 2 Usage bundle assets verbatim into 10 LF-only files (`<= 30,720 B` each, zero CR bytes, zero harness tokens in new filenames) in commit `4bf511c9d0a644a60640bdcc758f98a2526140cf` (base `843551a3d7dfe2a979d5c881be584e254b7d70ac`):
+  - `usage.js` (17,721 B) + `usage-icons.js` (22,916 B) = 40,637 B (`cmp` exit 0)
+  - `usage-charts.js` (24,212 B) + `usage-charts-mode.js` (26,404 B) = 50,616 B (`cmp` exit 0)
+  - `usage-popover-slots.js` (22,437 B) + `usage-popover-slots-rows.js` (17,736 B) = 40,173 B (`cmp` exit 0)
+  - `usage-popover-render.js` (26,341 B) + `usage-popover.js` (14,550 B) = 40,891 B (`cmp` exit 0)
+  - `usage.css` (17,358 B) + `usage-groups.css` (24,018 B) = 41,376 B (`cmp` exit 0)
+- Updated `pages.go` (`usageStyleFiles`, `usageScriptFiles`; `//go:embed` at `:29` untouched), `asset_source_test.go`, `jank_sourcemap_test.go`, `testdata/asset-source.cjs` (only non-logical `usage-charts.js`, `usage-popover-slots.js`, `usage-popover.js` added to `fragments`), and `usage-slots.test.js` (`:378-391` order/size/absence checks across all 4 popover fragments; `:612` migrated to `readAssetSource('wsdashboard', 'usage-charts.js')`).
+- Guarded files (`.gitattributes`, `allowlist.tsv`, `pages_script_map.go`, `harness_name_scan_test.go`, `pages.go:29`) verified untouched (`git diff --exit-code` exit 0).
+- Verification:
+  - `gofmt -l` clean; `go vet ./internal/wsdashboard` exit 0.
+  - `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestFrameScriptSourceMapSubFiles|TestIDEShell|TestAssetsIDHeavy' ./internal/wsdashboard`: pass (`2.726s`).
+  - `go test -timeout 25m ./internal/wsdashboard`: pass (`955.015s`; initial default 10m run hit timeout at `TestProxyDrainReleasesTheLockBeforeACallThatOutlivesTheBudgetEnds`, which also passed isolated in `6.718s`).
+  - `go test ./internal/frontendcontract`: pass (`6.335s`).
+  - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: pass (`3.170s`).
+  - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: pass (`5.241s`).
+  - `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: pass.
+  - Node suites `usage-slots.test.js usage-axis.test.js usage-trend.test.js usage.test.js usage-werk.test.js`: 73/75 pass (both edited tests pass; 2 pre-existing `:has(` failures in untouched `usage-token-views.css:372` and `usage-werk.css:162`, confirmed on base `843551a3`).
+  - Node suite `usage-render-perf.test.js`: 6/8 pass, matching pre-split baseline on `843551a3` identically.
+- Review: `full` review (`correctness`, `fit`, `test`, `performance` — all clamped to `medium` matching worker tier) over `843551a3d7dfe2a979d5c881be584e254b7d70ac..4bf511c9d0a644a60640bdcc758f98a2526140cf` returned **clean** across all 4 lenses with receipts recorded and zero `escalation:` signals.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, and verbatim parity** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -132,3 +155,8 @@ Before editing any file (after rebasing onto CSS Group B), capture `PRE_SPLIT_SH
 3. **Node tests:**
    - Clean expected-pass suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test usage-slots.test.js usage-axis.test.js usage-trend.test.js usage.test.js usage-werk.test.js)`
    - Pre-existing unrelated HEAD-failing suite (compare against the pre-split baseline captured before editing to confirm zero new failures): `(cd agents-plugin-tool/internal/wsdashboard && node --test usage-render-perf.test.js)`.
+
+
+## Resolution (2026-12-24)
+
+Split 5 Wave 2 usage bundle assets verbatim into 10 LF-only <= 30,720 B fragments with exact concat parity; all Go suites and full 4-lens read-only review cleared.
