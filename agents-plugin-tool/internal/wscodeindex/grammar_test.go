@@ -1,0 +1,249 @@
+package wscodeindex
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/odvcencio/gotreesitter"
+)
+
+const grammarModulePath = "github.com/odvcencio/gotreesitter"
+
+// pinnedGrammarModule returns the pinned module's directory and version from
+// the local module cache; the tests never download.
+func pinnedGrammarModule(t *testing.T) (string, string) {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}\t{{.Version}}", grammarModulePath).Output()
+	if err != nil {
+		t.Fatalf("go list -m %s: %v", grammarModulePath, err)
+	}
+	dir, version, ok := strings.Cut(strings.TrimSpace(string(out)), "\t")
+	if !ok || dir == "" {
+		t.Fatalf("go list -m %s returned %q", grammarModulePath, out)
+	}
+	return dir, version
+}
+
+func pinnedGrammarBlob(t *testing.T, moduleDir, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(moduleDir, "grammars", "grammar_blobs", name+".bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func embeddedGrammarSums(t *testing.T) grammarSums {
+	t.Helper()
+	sums, err := parseGrammarSums(grammarSumsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sums
+}
+
+func parseClean(t *testing.T, lang *gotreesitter.Language, src string) {
+	t.Helper()
+	tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if root := tree.RootNode(); root == nil || root.HasError() {
+		t.Fatalf("parse of %q has errors", src)
+	}
+}
+
+func TestGrammarPackSumsMatchPinnedModule(t *testing.T) {
+	moduleDir, version := pinnedGrammarModule(t)
+	if version != grammarModuleVersion {
+		t.Fatalf("go.mod pins %s %s, generated sums are for %s; rerun scripts/grammarpack -embed", grammarModulePath, version, grammarModuleVersion)
+	}
+	sums := embeddedGrammarSums(t)
+	if len(sums.blobs) != 100 {
+		t.Fatalf("SHA256SUMS lists %d grammars, want 100", len(sums.blobs))
+	}
+	for name, want := range sums.blobs {
+		if got := sha256.Sum256(pinnedGrammarBlob(t, moduleDir, name)); got != want {
+			t.Errorf("%s.bin digest %s differs from SHA256SUMS", name, hex.EncodeToString(got[:]))
+		}
+	}
+	if !strings.HasPrefix(grammarReleaseURL, "https://") || !strings.HasSuffix(grammarReleaseURL, "/grammar-assets-gotreesitter-v0.59.0/gotreesitter-core100-v0.59.0.tar.gz") {
+		t.Fatalf("release URL %q does not name the pinned asset", grammarReleaseURL)
+	}
+}
+
+func TestGrammarPackNameDetection(t *testing.T) {
+	sums := embeddedGrammarSums(t)
+	cases := map[string]string{
+		"a/b/main.go":        "go",
+		`c:\x\mod.ts`:        "typescript",
+		"web/app.tsx":        "tsx",
+		"lib/index.mjs":      "javascript",
+		"tool.py":            "python",
+		"Makefile":           "make",
+		"go.mod":             "gomod",
+		"include/x.h":        "c",
+		"notes.unknownext":   "",
+		".gitignore-nomatch": "",
+		"noext":              "",
+	}
+	for p, want := range cases {
+		if got := grammarName(p); got != want {
+			t.Errorf("grammarName(%q) = %q, want %q", p, got, want)
+		}
+	}
+	for _, table := range []map[string]string{grammarFilenames, grammarExtensions, grammarLinguistExtensions} {
+		for key, name := range table {
+			if _, ok := sums.blobs[name]; !ok {
+				t.Errorf("detection key %q maps to %q outside Core100", key, name)
+			}
+		}
+	}
+}
+
+func TestGrammarPackLocalDirOverride(t *testing.T) {
+	moduleDir, _ := pinnedGrammarModule(t)
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "python.bin"), pinnedGrammarBlob(t, moduleDir, "python"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "javascript.bin"), []byte("not a grammar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := newGrammarLoader()
+	defer l.close()
+	ctx := context.Background()
+	opts := Options{LocalDir: local, CacheRoot: t.TempDir()}
+
+	lang, status, err := l.language(ctx, opts, "python")
+	if err != nil || status != "" || lang == nil {
+		t.Fatalf("python from local dir: lang=%v status=%q err=%v", lang != nil, status, err)
+	}
+	parseClean(t, lang, "def f():\n    return 1\n")
+	if again, _, _ := l.language(ctx, opts, "python"); again != lang {
+		t.Fatal("second lookup did not reuse the cached language")
+	}
+
+	lang, status, err = l.language(ctx, opts, "javascript")
+	if lang != nil || status != grammarPartial || !errors.Is(err, errGrammarDigest) {
+		t.Fatalf("tampered local blob: lang=%v status=%q err=%v", lang != nil, status, err)
+	}
+	if notes := l.grammarNotes(); len(notes) != 1 || !strings.Contains(notes[0], "javascript") {
+		t.Fatalf("notes = %q", notes)
+	}
+	l.mu.Lock()
+	fetches := len(l.fetches)
+	l.mu.Unlock()
+	if fetches != 0 {
+		t.Fatal("a local digest mismatch must not fall through to a download")
+	}
+
+	if _, status, err = l.language(ctx, Options{Disabled: true, LocalDir: local}, "python"); status != grammarOffline || !errors.Is(err, errGrammarDisabled) {
+		t.Fatalf("disabled: status=%q err=%v", status, err)
+	}
+}
+
+// buildTestGrammarPack writes a flat tar.gz of the pinned Core100 blobs.
+func buildTestGrammarPack(t *testing.T, moduleDir string, sums grammarSums) []byte {
+	t.Helper()
+	names := make([]string, 0, len(sums.blobs))
+	for name := range sums.blobs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, name := range names {
+		data := pinnedGrammarBlob(t, moduleDir, name)
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name + ".bin", Mode: 0o644, Size: int64(len(data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestGrammarPackInstallOverTLS(t *testing.T) {
+	moduleDir, _ := pinnedGrammarModule(t)
+	sums := embeddedGrammarSums(t)
+	archive := buildTestGrammarPack(t, moduleDir, sums)
+	sums.pack = sha256.Sum256(archive)
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write(archive)
+	}))
+	defer srv.Close()
+
+	l := newGrammarLoaderWith(sums, nil, srv.Client(), srv.URL+"/pack.tar.gz")
+	defer l.close()
+	cacheRoot := t.TempDir()
+	opts := Options{CacheRoot: cacheRoot}
+	ctx := context.Background()
+
+	lang, status, err := l.language(ctx, opts, "go")
+	if lang != nil || status != grammarDownloading || !errors.Is(err, errGrammarDownloading) {
+		t.Fatalf("cold lookup: lang=%v status=%q err=%v", lang != nil, status, err)
+	}
+	var lastErr error
+	wstestutil.Wait(t, "grammar pack published", func() (bool, string) {
+		lang, status, lastErr = l.language(ctx, opts, "go")
+		return lang != nil, status
+	})
+	if status != "" || lastErr != nil {
+		t.Fatalf("ready lookup: status=%q err=%v", status, lastErr)
+	}
+	parseClean(t, lang, "package p\n\nfunc F() int { return 1 }\n")
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("pack requested %d times, want 1", n)
+	}
+	entries, err := os.ReadDir(grammarCacheDir(cacheRoot))
+	if err != nil || len(entries) != len(sums.blobs) {
+		t.Fatalf("published dir has %d entries (err %v), want %d", len(entries), err, len(sums.blobs))
+	}
+	siblings, err := os.ReadDir(filepath.Dir(grammarCacheDir(cacheRoot)))
+	if err != nil || len(siblings) != 1 {
+		t.Fatalf("grammars dir keeps temporary entries: %v (err %v)", siblings, err)
+	}
+}
+
+// TestGrammarPackLeanImports keeps the aggregate grammar catalog, which embeds
+// every blob, out of the package's dependency graph.
+func TestGrammarPackLeanImports(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", ".").Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	deps := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		deps[strings.TrimSpace(line)] = true
+	}
+	if deps[grammarModulePath+"/grammars"] {
+		t.Fatal("wscodeindex imports the aggregate grammars package")
+	}
+	if !deps[grammarModulePath+"/grammars/runtime"] {
+		t.Fatal("wscodeindex does not use grammars/runtime; the guard would be vacuous")
+	}
+}

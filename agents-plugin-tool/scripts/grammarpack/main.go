@@ -1,0 +1,402 @@
+// Command grammarpack builds the external Core100 grammar pack from the pinned
+// gotreesitter module. Its outputs are deterministic for one module version:
+// the per-blob SHA-256 lines come from the module bytes, and the archive uses
+// sorted ustar entries with zeroed metadata and a pinned gzip encoder, so the
+// pack digest does not depend on the local Go toolchain.
+//
+// Usage (from agents-plugin-tool):
+//
+//	go run ./scripts/grammarpack -embed internal/wscodeindex
+//	go run ./scripts/grammarpack -out DIR [-extract DIR]
+//
+// -embed refreshes the committed SHA256SUMS and grammar_names_gen.go. -out
+// writes the release asset and its SHA256SUMS. -extract writes the verified
+// blobs for use as code_index.grammar_local_dir. The tool never downloads or
+// uploads anything; it reads the module from the local module cache.
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/gzip"
+)
+
+const modulePath = "github.com/odvcencio/gotreesitter"
+
+var grammarNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+type pack struct {
+	version string
+	names   []string // sorted Core100 grammar names
+	blobs   map[string][]byte
+	archive []byte
+	sums    []byte
+	gen     []byte
+}
+
+func main() {
+	moduleDir := flag.String("module-dir", "", "pinned gotreesitter module directory (default: go list -m)")
+	outDir := flag.String("out", "", "write the release archive and SHA256SUMS here")
+	embedDir := flag.String("embed", "", "write SHA256SUMS and grammar_names_gen.go here")
+	extractDir := flag.String("extract", "", "write the Core100 .bin blobs here")
+	flag.Parse()
+	if *outDir == "" && *embedDir == "" && *extractDir == "" {
+		fmt.Fprintln(os.Stderr, "grammarpack: pass at least one of -out, -embed, -extract")
+		os.Exit(2)
+	}
+	if err := run(*moduleDir, *outDir, *embedDir, *extractDir); err != nil {
+		fmt.Fprintln(os.Stderr, "grammarpack:", err)
+		os.Exit(1)
+	}
+}
+
+func run(moduleDir, outDir, embedDir, extractDir string) error {
+	dir, version, err := locateModule(moduleDir)
+	if err != nil {
+		return err
+	}
+	p, err := buildPack(dir, version)
+	if err != nil {
+		return err
+	}
+	if outDir != "" {
+		if err := writeFiles(outDir, map[string][]byte{archiveName(p.version): p.archive, "SHA256SUMS": p.sums}); err != nil {
+			return err
+		}
+	}
+	if embedDir != "" {
+		if err := writeFiles(embedDir, map[string][]byte{"SHA256SUMS": p.sums, "grammar_names_gen.go": p.gen}); err != nil {
+			return err
+		}
+	}
+	if extractDir != "" {
+		files := make(map[string][]byte, len(p.names))
+		for _, name := range p.names {
+			files[name+".bin"] = p.blobs[name]
+		}
+		if err := writeFiles(extractDir, files); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func archiveName(version string) string { return "gotreesitter-core100-" + version + ".tar.gz" }
+
+// locateModule resolves the module directory and version. An explicit
+// directory must still carry the version suffix the module cache assigns.
+func locateModule(explicit string) (string, string, error) {
+	if explicit == "" {
+		out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}\t{{.Version}}", modulePath).Output()
+		if err != nil {
+			return "", "", fmt.Errorf("go list -m %s: %w", modulePath, err)
+		}
+		dir, version, ok := strings.Cut(strings.TrimSpace(string(out)), "\t")
+		if !ok || dir == "" || version == "" {
+			return "", "", fmt.Errorf("go list -m %s: module is not in the local module cache", modulePath)
+		}
+		return dir, version, nil
+	}
+	_, version, ok := strings.Cut(filepath.Base(explicit), "@")
+	if !ok || !strings.HasPrefix(version, "v") {
+		return "", "", fmt.Errorf("module dir %s lacks an @version suffix", explicit)
+	}
+	return explicit, version, nil
+}
+
+func buildPack(moduleDir, version string) (*pack, error) {
+	grammarsDir := filepath.Join(moduleDir, "grammars")
+	names, err := stringSliceVar(filepath.Join(grammarsDir, "core100_languages.go"), "core100LanguageNames")
+	if err != nil {
+		return nil, err
+	}
+	if len(names) != 100 {
+		return nil, fmt.Errorf("core100LanguageNames has %d entries, want 100", len(names))
+	}
+	core := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !grammarNamePattern.MatchString(name) || core[name] {
+			return nil, fmt.Errorf("invalid or duplicate Core100 name %q", name)
+		}
+		core[name] = true
+	}
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	p := &pack{version: version, names: sorted, blobs: make(map[string][]byte, len(sorted))}
+	for _, name := range sorted {
+		data, err := os.ReadFile(filepath.Join(grammarsDir, "grammar_blobs", name+".bin"))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, fmt.Errorf("grammar blob %s.bin is empty", name)
+		}
+		p.blobs[name] = data
+	}
+	if p.archive, err = writeArchive(p); err != nil {
+		return nil, err
+	}
+	p.sums = writeSums(p)
+	if p.gen, err = writeNames(grammarsDir, version, core); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func writeArchive(p *pack) ([]byte, error) {
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	tw := tar.NewWriter(gz)
+	for _, name := range p.names {
+		data := p.blobs[name]
+		hdr := &tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     name + ".bin",
+			Mode:     0o644,
+			Size:     int64(len(data)),
+			ModTime:  time.Unix(0, 0),
+			Format:   tar.FormatUSTAR,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// writeSums lists every blob and then the archive, in sha256sum -c format.
+func writeSums(p *pack) []byte {
+	var b strings.Builder
+	line := func(data []byte, name string) {
+		sum := sha256.Sum256(data)
+		fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+	}
+	for _, name := range p.names {
+		line(p.blobs[name], name+".bin")
+	}
+	line(p.archive, archiveName(p.version))
+	return []byte(b.String())
+}
+
+// writeNames derives Core100 file detection from the module's registry and
+// linguist tables. Registry suffixes keep the module's first-registration-wins
+// order, restricted to Core100 grammars.
+func writeNames(grammarsDir, version string, core map[string]bool) ([]byte, error) {
+	exts, err := registryExtensions(filepath.Join(grammarsDir, "registry_builtin_gen.go"), core)
+	if err != nil {
+		return nil, err
+	}
+	linguist := filepath.Join(grammarsDir, "linguist_gen.go")
+	filenames, err := stringMapVar(linguist, "linguistFilenames", core)
+	if err != nil {
+		return nil, err
+	}
+	lingExts, err := stringMapVar(linguist, "linguistExtensions", core)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	b.WriteString("// Code generated by scripts/grammarpack; DO NOT EDIT.\n\npackage wscodeindex\n\n")
+	fmt.Fprintf(&b, "// grammarModuleVersion pins the gotreesitter module whose blobs SHA256SUMS lists.\nconst grammarModuleVersion = %q\n\n", version)
+	writeMap(&b, "grammarFilenames maps exact base names to Core100 grammars.", "grammarFilenames", filenames)
+	writeMap(&b, "grammarExtensions maps case-sensitive dot suffixes to Core100 grammars.", "grammarExtensions", exts)
+	writeMap(&b, "grammarLinguistExtensions maps lowercased fallback extensions to Core100 grammars.", "grammarLinguistExtensions", lingExts)
+	return format.Source([]byte(b.String()))
+}
+
+func writeMap(b *strings.Builder, doc, name string, m map[string]string) {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Fprintf(b, "// %s\nvar %s = map[string]string{\n", doc, name)
+	for _, k := range keys {
+		fmt.Fprintf(b, "\t%q: %q,\n", k, m[k])
+	}
+	b.WriteString("}\n\n")
+}
+
+func parseFile(path string) (*ast.File, error) {
+	return parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+}
+
+func findVar(file *ast.File, name string) ast.Expr {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, id := range vs.Names {
+				if id.Name == name && i < len(vs.Values) {
+					return vs.Values[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func stringLit(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	return s, err == nil
+}
+
+func stringSliceVar(path, name string) ([]string, error) {
+	file, err := parseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	lit, ok := findVar(file, name).(*ast.CompositeLit)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s is not a composite literal", path, name)
+	}
+	out := make([]string, 0, len(lit.Elts))
+	for _, elt := range lit.Elts {
+		s, ok := stringLit(elt)
+		if !ok {
+			return nil, fmt.Errorf("%s: %s has a non-string element", path, name)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func stringMapVar(path, name string, core map[string]bool) (map[string]string, error) {
+	file, err := parseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	lit, ok := findVar(file, name).(*ast.CompositeLit)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s is not a composite literal", path, name)
+	}
+	out := make(map[string]string)
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			return nil, fmt.Errorf("%s: %s has a non key-value element", path, name)
+		}
+		k, kok := stringLit(kv.Key)
+		v, vok := stringLit(kv.Value)
+		if !kok || !vok {
+			return nil, fmt.Errorf("%s: %s has a non-string entry", path, name)
+		}
+		if core[v] {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+// registryExtensions reads Register(LangEntry{Name: ..., Extensions: ...})
+// calls in source order.
+func registryExtensions(path string, core map[string]bool) (map[string]string, error) {
+	file, err := parseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string)
+	seen := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "Register" {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		var name string
+		var exts []string
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, _ := kv.Key.(*ast.Ident)
+			switch {
+			case key == nil:
+			case key.Name == "Name":
+				name, _ = stringLit(kv.Value)
+			case key.Name == "Extensions":
+				if list, ok := kv.Value.(*ast.CompositeLit); ok {
+					for _, e := range list.Elts {
+						if s, ok := stringLit(e); ok {
+							exts = append(exts, s)
+						}
+					}
+				}
+			}
+		}
+		if name == "" {
+			return true
+		}
+		if core[name] {
+			seen++
+			for _, ext := range exts {
+				if _, dup := out[ext]; !dup {
+					out[ext] = name
+				}
+			}
+		}
+		return false
+	})
+	if seen == 0 {
+		return nil, fmt.Errorf("%s: no Core100 Register calls found", path)
+	}
+	return out, nil
+}
+
+func writeFiles(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), files[name], 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
