@@ -229,31 +229,97 @@
   // something differs, writes. The idle and full views have no cheap
   // signature of their own beyond the mode, the idle label and the observed
   // sizes (agDone), so an update that changed none of them returns at once.
-  var agRO = typeof ResizeObserver === "function" ? new ResizeObserver(agObserved) : null;
-  var agWatched = [], agBox, agDone = "";
-  // agObserved re-measures only for a size the current mode depends on: the
-  // compact HUD's canvas and scroller, the full popover, or the column.
+  var agPhaseOwner = {}, agRO = typeof ResizeObserver === "function" ? new ResizeObserver(agObserved) : null;
+  var agWatched = [], agSizes = typeof WeakMap === "function" ? new WeakMap() : null;
+  var agBox, agDone = "", agDirtyHidden = false, agMeasureGen = 0, agMeasureQueued = false;
+  function agPageHidden() {
+    return (typeof shHidden !== "undefined" && shHidden) || (typeof docHidden === "function" ? docHidden() : !!(doc && doc.hidden));
+  }
+  function agEntryBox(e) {
+    if (!e) return null;
+    var bbs = e.borderBoxSize;
+    if (bbs) {
+      var b = Array.isArray(bbs) || bbs.length ? bbs[0] : bbs;
+      if (b && typeof b.inlineSize === "number" && typeof b.blockSize === "number") return { w: b.inlineSize, h: b.blockSize };
+    }
+    var cr = e.contentRect;
+    if (cr && typeof cr.width === "number" && typeof cr.height === "number") return { w: cr.width, h: cr.height };
+    return null;
+  }
+  // agObserved coalesces size-change notifications onto the frame scheduler,
+  // skipping unchanged/sub-pixel jitter and hidden tabs.
   function agObserved(entries) {
-    if (!agisland) return;
+    if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
-    if (mode === "loading") return;
     // The full panel sizes itself in CSS (agFullBox), so nothing it observes
     // needs a measure.
-    if (mode === "full") return;
-    var hit = entries.some(function (e) {
-      var t = e.target;
-      return t === $("convo") || mode === "compact";
-    });
+    if (mode === "loading" || mode === "full") return;
+    if (agPageHidden()) { agDirtyHidden = true; return; }
+    if (!entries || !entries.length) return;
+    var convo = $("convo"), hit = false;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i], t = e && e.target;
+      if (!t || t.isConnected === false) {
+        if (t && agRO && agRO.unobserve) agRO.unobserve(t);
+        if (t && agSizes) agSizes.delete(t);
+        var idx = agWatched.indexOf(t);
+        if (idx >= 0) agWatched.splice(idx, 1);
+        continue;
+      }
+      if (t !== convo && mode !== "compact") continue;
+      if (agWatched.length && agWatched.indexOf(t) < 0) continue;
+      var box = agEntryBox(e);
+      if (!box) {
+        hit = true;
+        if (agSizes) agSizes.delete(t);
+        continue;
+      }
+      var prev = agSizes ? agSizes.get(t) : null;
+      if (!prev || Math.abs(box.w - prev.w) >= 0.5 || Math.abs(box.h - prev.h) >= 0.5) {
+        hit = true;
+        if (agSizes) agSizes.set(t, box);
+      }
+    }
     if (!hit) return;
     agDone = ""; agBox = undefined;
-    agMeasure();
+    agScheduleMeasure();
   }
   function agWatch() {
     if (!agRO) return;
-    [agcompact && agcompact.querySelector && agcompact.querySelector(".hud-canvas"),
-      agcompact && agcompact.querySelector && agcompact.querySelector(".hud-tree-scroll"), $("convo")].forEach(function (el) {
-      if (el && agWatched.indexOf(el) < 0) { agWatched.push(el); agRO.observe(el); }
+    var targets = [
+      agcompact && agcompact.querySelector && agcompact.querySelector(".hud-canvas"),
+      agcompact && agcompact.querySelector && agcompact.querySelector(".hud-tree-scroll"),
+      $("convo")
+    ].filter(function (el) { return el && el.isConnected !== false; });
+    for (var i = agWatched.length - 1; i >= 0; i--) {
+      var old = agWatched[i];
+      if (targets.indexOf(old) < 0 || old.isConnected === false) {
+        if (agRO.unobserve) agRO.unobserve(old);
+        if (agSizes) agSizes.delete(old);
+        agWatched.splice(i, 1);
+      }
+    }
+    targets.forEach(function (el) {
+      if (agWatched.indexOf(el) < 0) { agWatched.push(el); agRO.observe(el); }
     });
+  }
+  function agUnwatch() {
+    if (agRO) {
+      if (agRO.disconnect) agRO.disconnect();
+      else if (agRO.unobserve) agWatched.forEach(function (el) { agRO.unobserve(el); });
+    }
+    agWatched = [];
+    if (agSizes) agSizes = new WeakMap();
+  }
+  function agScheduleMeasure() {
+    if (agMeasureQueued) return;
+    agMeasureQueued = true;
+    var gen = agMeasureGen;
+    wsReadPhase(function () {
+      agMeasureQueued = false;
+      if (gen !== agMeasureGen) return;
+      agMeasure(gen);
+    }, { owner: agPhaseOwner, key: "measure", gen: gen });
   }
   function agSize() {
     if (!agisland || agisland.hidden) return;
@@ -272,19 +338,21 @@
       }
       if (!agBootQueued) {
         agBootQueued = true;
+        var bootGen = agMeasureGen;
         wsReadPhase(function () {
           agBootQueued = false;
-          agMeasure(true);
-          wsWritePhase(function () {
+          if (bootGen !== agMeasureGen) return;
+          agMeasure(bootGen, function () {
             // Let the destination box render with transitions disabled. The
             // first rAF may still run before initial boot's first paint.
             sessionRaf(function () { sessionRaf(agRestoreTransition); });
           });
-        });
+        }, { owner: agPhaseOwner, key: "boot", gen: bootGen });
       }
       return;
     }
-    if (!agRO) { agMeasure(); return; }
+    if (agPageHidden()) { agDirtyHidden = true; return; }
+    if (!agRO) { agScheduleMeasure(); return; }
     agWatch();
     if (mode === "compact") {
       // The cache is empty on entering the mode (the observer ignored the
@@ -292,11 +360,11 @@
       // reports again once it shows. Clear agDone so re-opening full/idle
       // re-measures instead of keeping compact's dimensions.
       agDone = "";
-      if (agBox) agApplyCompact(agBox); else agMeasure();
+      if (agBox) agApplyCompact(agBox); else agScheduleMeasure();
       return;
     }
     agBox = undefined;
-    if (agSig(mode) !== agDone) agMeasure();
+    if (agSig(mode) !== agDone) agScheduleMeasure();
   }
   function agSig(mode) { return mode + "|" + (mode === "idle" && agidle ? agidle.textContent : ""); }
   // agFullBox drops the pixel box the other views animate through: the full
@@ -309,22 +377,28 @@
     if (agisland.style.width) agisland.style.width = "";
     if (agisland.style.height) agisland.style.height = "";
   }
-  // agMeasure reads the island's sizes in one pass, before any write, and
-  // applies them. It forces layout, so it runs from the observer callback
-  // (clean layout) or, without a ResizeObserver, from every update.
+  // agMeasure reads the island's sizes strictly inside wsReadPhase (zero DOM
+  // writes) and schedules the style update onto wsWritePhase.
   var agBootQueued = false, agBootTransition = null;
   function agRestoreTransition() {
     if (agBootTransition === null) return;
     if (agisland) agisland.style.transition = agBootTransition;
     agBootTransition = null;
   }
-  function agMeasure(phased) {
-    if (!agisland || agisland.hidden) return;
+  function agMeasure(gen, afterWrite) {
+    if (!agisland || agisland.hidden) {
+      if (afterWrite) wsWritePhase(afterWrite, { owner: agPhaseOwner, key: "after", gen: gen });
+      return;
+    }
     var mode = agisland.getAttribute("data-mode");
-    if (mode === "loading" || mode === "full") return;
+    if (mode === "loading" || mode === "full") {
+      if (afterWrite) wsWritePhase(afterWrite, { owner: agPhaseOwner, key: "after", gen: gen });
+      return;
+    }
     var view = mode === "compact" ? agcompact : agidle;
     if (agisland.getClientRects && !agisland.getClientRects().length) {
       if (mode === "compact") agBox = { hidden: true }; else agDone = agSig(mode);
+      if (afterWrite) wsWritePhase(afterWrite, { owner: agPhaseOwner, key: "after", gen: gen });
       return;
     }
     if (mode === "compact" && view) {
@@ -332,10 +406,10 @@
       // without mutating agisland/agcompact styles or interrupting hover.
       var scroll = view.querySelector ? view.querySelector(".hud-tree-scroll") : null;
       var canvas = view.querySelector ? view.querySelector(".hud-canvas") : null;
-      var cs = scroll && typeof getComputedStyle === "function" ? getComputedStyle(scroll) : null;
+      var cs = scroll && window.getComputedStyle ? window.getComputedStyle(scroll) : null;
       var cRect = canvas && canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
       var convo = $("convo");
-      agBox = {
+      var measured = {
         padX: cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : (scroll ? 16 : 0),
         padY: cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : (scroll ? 12 : 0),
         cw: canvas ? (cRect && cRect.width ? Math.ceil(cRect.width) : canvas.offsetWidth) : view.offsetWidth,
@@ -343,35 +417,37 @@
         availW: convo && convo.getBoundingClientRect ? Math.floor(convo.getBoundingClientRect().width) - 16 : 0,
         sbH: scroll ? Math.max(0, (scroll.offsetHeight || 0) - (scroll.clientHeight || 0)) : 0
       };
-      if (phased) { var measured = agBox; wsWritePhase(function () { agApplyCompact(measured); }); }
-      else agApplyCompact(agBox);
-      return;
-    }
-    // Measure at the destination width without painting the temporary auto
-    // height. Restore the current interpolated box before setting pixel targets,
-    // so both dimensions can transition even during a streaming update.
-    agDone = agSig(mode);
-    if (phased) {
-      var finalWidth = Math.min(agisland.offsetWidth, view.offsetWidth);
-      var finalHeight = view.offsetHeight;
+      agBox = measured;
       wsWritePhase(function () {
-        agisland.style.width = finalWidth + "px";
-        agisland.style.height = finalHeight + "px";
-      });
+        if (gen !== undefined && gen !== agMeasureGen) return;
+        agApplyCompact(measured);
+        if (afterWrite) afterWrite();
+      }, { owner: agPhaseOwner, key: "apply", gen: gen });
       return;
     }
-    var box = agisland.getBoundingClientRect(), transition = agisland.style.transition;
-    agisland.style.transition = "none";
-    agisland.style.width = "100%";
-    agisland.style.height = "auto";
-    var width = Math.min(agisland.offsetWidth, view.offsetWidth);
-    var height = view.offsetHeight;
-    agisland.style.width = box.width + "px";
-    agisland.style.height = box.height + "px";
-    void agisland.offsetWidth;
-    agisland.style.transition = transition;
-    agisland.style.width = width + "px";
-    agisland.style.height = height + "px";
+    if (!view) {
+      if (afterWrite) wsWritePhase(afterWrite, { owner: agPhaseOwner, key: "after", gen: gen });
+      return;
+    }
+    // .agidle is absolutely positioned with intrinsic width/height; clamp to
+    // #convo's inner width (or agisland's swap-boot 100% width) without
+    // mutating inline styles or forcing synchronous reflow.
+    agDone = agSig(mode);
+    var convoEl = $("convo");
+    var maxW = agBootTransition !== null ? agisland.offsetWidth : (convoEl && convoEl.getBoundingClientRect ? Math.floor(convoEl.getBoundingClientRect().width) - 16 : agisland.offsetWidth);
+    var finalWidth = maxW > 0 ? Math.min(maxW, view.offsetWidth) : view.offsetWidth;
+    var finalHeight = view.offsetHeight;
+    wsWritePhase(function () {
+      if (gen !== undefined && gen !== agMeasureGen) return;
+      agApplyIdle(finalWidth, finalHeight);
+      if (afterWrite) afterWrite();
+    }, { owner: agPhaseOwner, key: "apply", gen: gen });
+  }
+  function agApplyIdle(width, height) {
+    if (!agisland || !agisland.style) return;
+    var wPx = width + "px", hPx = height + "px";
+    if (agisland.style.width !== wPx) agisland.style.width = wPx;
+    if (agisland.style.height !== hPx) agisland.style.height = hPx;
   }
   function agApplyCompact(m) {
     if (m.hidden) return;
@@ -483,7 +559,12 @@
   }
   function agReset() {
     agRestoreTransition();
+    agMeasureGen++;
+    agMeasureQueued = false;
     agBootQueued = false;
+    agDirtyHidden = false;
+    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(agPhaseOwner);
+    agUnwatch();
     agAwaitingBoot = true;
     if (sbadge) sbadge.disabled = true;
     if (agpop && !agpop.hidden) agpop.hidden = true;
@@ -610,6 +691,11 @@
       agOpen(false);
     }, true);
     window.addEventListener("resize", function () { agDone = ""; agBox = undefined; agSize(); });
+    if (doc && doc.addEventListener) {
+      doc.addEventListener("ws-page-visibility", function () {
+        if (!agPageHidden() && agDirtyHidden) { agDirtyHidden = false; agDone = ""; agBox = undefined; agSize(); }
+      });
+    }
     if (agisland) agisland.hidden = true;
     if (load(AGPIN_KEY) === "1") agPin(true);
     agProject();
