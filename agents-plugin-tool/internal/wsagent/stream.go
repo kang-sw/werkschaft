@@ -354,6 +354,9 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	var piEvidence piAbortEvidence
 	piMapper, isPi := p.mapper.(*pirpcMapper)
 	if isPi {
+		if piMapper.fallbackKey != "" {
+			line = []byte(pirpcRedact(string(line), piMapper.fallbackKey))
+		}
 		piEvidence = piMapper.abortEvidence(seq)
 	}
 	if p.audit != nil {
@@ -440,6 +443,9 @@ func (p *streamProcess) finish(err error) {
 			msg := strings.TrimSpace(p.stderr.String())
 			if msg == "" {
 				msg = err.Error()
+			}
+			if m, ok := p.mapper.(*pirpcMapper); ok {
+				msg = pirpcRedact(msg, m.fallbackKey)
 			}
 			p.emit(Event{Fatal: fmt.Errorf("%s exited: %s", p.child.name(), msg)})
 		}

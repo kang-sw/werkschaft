@@ -477,7 +477,7 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	}
 	probeCh := make(chan probeResult, 1)
 	go func() {
-		models, efforts, err := probePiRPCChoices(ctx, st, home)
+		models, efforts, err := probePiRPCChoices(ctx, st, home, b.openRouterFallbackSecret(ctx))
 		probeCh <- probeResult{models: models, efforts: efforts, err: err}
 	}()
 	var catalogCh chan openRouterSnapshot
@@ -559,7 +559,14 @@ func mergePiRPCOpenRouterChoices(bundled []ModelChoice, snap openRouterSnapshot)
 	return out
 }
 
-func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string) ([]ModelChoice, []string, error) {
+func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string, fallback ...wscred.Secret) (out []ModelChoice, levels []string, probeErr error) {
+	defer func() {
+		if probeErr != nil && len(fallback) > 0 && !fallback[0].IsZero() {
+			if clean := pirpcRedact(probeErr.Error(), fallback[0].Reveal()); clean != probeErr.Error() {
+				probeErr = errors.New(clean)
+			}
+		}
+	}()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -571,7 +578,7 @@ func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home s
 		return nil, nil, err
 	}
 	spec := StartSpec{Ephemeral: true, Env: environ(), AccountConfigDir: home}
-	open, err := pirpcOpenLine(spec, cwd)
+	open, err := pirpcOpenLine(spec, cwd, fallback...)
 	if err != nil {
 		return nil, nil, err
 	}

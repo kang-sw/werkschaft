@@ -817,3 +817,67 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   console.log("PASS terminal HTTP status stamps (Google splice and non-Google fetch), " +
     "no body relay, checkpoint restore and clean retry");
 }
+
+// Run with the audited bundle on both Node and Electron through verify.mjs.
+export async function verifyFallback({ dir, slots, listen, start, openLine, secrets }) {
+  const agentDir = join(dir, "fallback");
+  fs.mkdirSync(agentDir);
+  const fallback = randomUUID(), native = randomUUID();
+  secrets.push(fallback, native);
+  let expected = fallback, diagnostic = false, hits = 0;
+  const baseUrl = await listen((req, res, body) => {
+    assert.equal(req.headers.authorization, "Bearer " + expected);
+    hits++;
+    if (diagnostic) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "rejected " + fallback } }));
+    } else completion(res, kimi, 10, "ok", 0.01);
+  });
+  fs.writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { openrouter: { baseUrl } } }));
+  fs.writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
+    cacheWarming: "off", retry: { enabled: false, provider: { maxRetries: 0 } },
+  }));
+  const authPath = join(agentDir, "auth.json");
+  for (const mode of ["missing", "empty", "literal", "env", "reference", "command"]) {
+    if (mode !== "missing") fs.writeFileSync(authPath, mode === "empty" || mode === "env" ? "{}" :
+      JSON.stringify({ openrouter: { type: "api_key", key:
+        mode === "reference" ? "$WS_FALLBACK_NATIVE" :
+        mode === "command" ? '!node -e "process.stdout.write(process.env.WS_FALLBACK_NATIVE)"' : native } }));
+    const before = fs.existsSync(authPath) ? fs.readFileSync(authPath, "utf8") : undefined;
+    expected = ["literal", "env", "reference", "command"].includes(mode) ? native : fallback;
+    const slot = { ...slots[0], provider: "openrouter", modelId: kimi, agentDir };
+    const host = start("--mux", [], {
+      PI_CODING_AGENT_DIR: agentDir, OPENROUTER_API_KEY: mode === "env" ? native : "",
+      WS_FALLBACK_NATIVE: native, HTTPS_PROXY: baseUrl, HTTP_PROXY: baseUrl,
+    });
+    host.send(slot, "open", openLine(slot, ["-nbt"], false, { openRouterFallbackKey: fallback }));
+    await host.rpc(slot, "get_state");
+    for (const invalid of [null, false, 17, {}, "", "   "]) {
+      const bad = { id: "invalid-fallback" };
+      host.send(bad, "open", openLine(slot, ["-nbt"], false, { openRouterFallbackKey: invalid }));
+      assert.equal((await host.next(bad, "stderr")).line, "Pi RPC session failed");
+      assert.equal((await host.next(bad, "exit")).code, 1);
+    }
+    const inventory = await host.rpc(slot, "get_available_models");
+    assert.ok(inventory.models.some(m => m.provider === "openrouter" && m.id === kimi));
+    // Native/env behavior keeps its existing attribution contract.
+    const fingerprint = mode === "env" ? undefined : fingerprintOf(expected);
+    const turn = await host.turn(slot, "fallback");
+    checkStamps(turn, fingerprint);
+    assert.equal(turn.find(e => e.type === "message_end" && e.message.role === "assistant").message.stopReason, "stop");
+    await host.rpc(slot, "new_session");
+    checkStamps(await host.turn(slot, "recreated"), fingerprint);
+    diagnostic = true;
+    const failed = await host.turn(slot, "diagnostic");
+    assert.ok(JSON.stringify(failed).includes("[REDACTED]"), "provider diagnostic was not redacted");
+    diagnostic = false;
+    const { sessionFile } = await host.rpc(slot, "get_state");
+    await host.close(slot);
+    await host.stop();
+    assert.ok(!fs.readFileSync(sessionFile, "utf8").includes(fallback), "fallback leaked into native diagnostic history");
+    assert.equal(fs.existsSync(authPath) ? fs.readFileSync(authPath, "utf8") : undefined, before,
+      "fallback must not create or mutate auth.json");
+  }
+  assert.ok(hits >= 18);
+  console.log("PASS memory-only fallback, native/env/command precedence, recreation, fingerprints and diagnostic redaction");
+}

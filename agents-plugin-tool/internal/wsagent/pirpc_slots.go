@@ -16,18 +16,18 @@ var (
 	_ accountSlotAuthChecker = PiRPCBackend{}
 )
 
-func (PiRPCBackend) slotAuthPreflight(configDir string) error {
-	return pirpcSlotAuthPreflightForProvider(configDir, "")
+func (b PiRPCBackend) slotAuthPreflight(configDir string) error {
+	return pirpcSlotAuthPreflightForProvider(configDir, "", b.hasSharedOpenRouterKey())
 }
 
-func (PiRPCBackend) slotTargetAuthPreflight(rec Record, _, configDir string) error {
+func (b PiRPCBackend) slotTargetAuthPreflight(rec Record, _, configDir string) error {
 	provider := strings.TrimSpace(rec.Provider)
 	if provider == "" {
 		if p, _, ok := strings.Cut(strings.TrimSpace(rec.Model), "/"); ok {
 			provider = strings.TrimSpace(p)
 		}
 	}
-	return pirpcSlotAuthPreflightForProvider(configDir, provider)
+	return pirpcSlotAuthPreflightForProvider(configDir, provider, b.hasSharedOpenRouterKey())
 }
 
 // migrateSlotSession is a no-op for Pi RPC because session transcripts live
@@ -44,11 +44,14 @@ func pirpcAuthEntryHasCredential(entry map[string]any) bool {
 	return wscred.PiAuthEntryHasCredential(entry)
 }
 
-// pirpcSlotAuthPreflightForProvider verifies that configDir holds a readable,
-// structurally valid auth.json with non-empty credentials (for provider when
-// non-empty, otherwise for at least one provider). Never returns or logs raw
-// token material.
-func pirpcSlotAuthPreflightForProvider(configDir, provider string) error {
+// pirpcSlotAuthPreflightForProvider accepts shared auth only for OpenRouter
+// (or an unselected provider); other providers still require native auth.json.
+// Never returns or logs raw token material.
+func pirpcSlotAuthPreflightForProvider(configDir, provider string, sharedOpenRouter ...bool) error {
+	provider = strings.TrimSpace(provider)
+	if len(sharedOpenRouter) > 0 && sharedOpenRouter[0] && (provider == "" || provider == "openrouter") {
+		return nil
+	}
 	configDir = strings.TrimSpace(configDir)
 	if configDir == "" {
 		return errors.New("pirpc_slot_home_unresolved")

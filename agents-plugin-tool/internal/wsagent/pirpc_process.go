@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -91,17 +92,20 @@ const pirpcMaxLine = 16 << 20
 
 var errPiRPCOpenWrite = errors.New("pi-rpc backend: could not send private session setup")
 
-func pirpcOpenLine(spec StartSpec, cwd string) ([]byte, error) {
-	return pirpcOpenLineWithMetadata(spec, cwd, nil)
+func pirpcOpenLine(spec StartSpec, cwd string, fallback ...wscred.Secret) ([]byte, error) {
+	return pirpcOpenLineWithMetadata(spec, cwd, nil, fallback...)
 }
 
 // This line is delivered once on stdin, outside launch metadata, replay,
 // audit and request tracking. Inventory probes need no selected model.
-func pirpcOpenLineWithMetadata(spec StartSpec, cwd string, metadata *piModelMetadata) ([]byte, error) {
+func pirpcOpenLineWithMetadata(spec StartSpec, cwd string, metadata *piModelMetadata, fallback ...wscred.Secret) ([]byte, error) {
 	frame := map[string]any{
 		"type": "open", "cwd": cwd, "agentDir": spec.AccountConfigDir,
 		"args":                pirpcArgs(spec, "builtin:ws-bridge"),
 		"wsManagedCompaction": spec.wsManagedCompaction,
+	}
+	if len(fallback) > 0 && !fallback[0].IsZero() {
+		frame["openRouterFallbackKey"] = fallback[0].Reveal()
 	}
 	if metadata != nil {
 		if !validPiModelMetadata(metadata) || metadata.ID != openRouterModelID(spec.Provider, spec.Model) {
@@ -190,7 +194,15 @@ func (b PiRPCBackend) resolvedAccountConfigDir(spec StartSpec) string {
 }
 
 // Start opens a bundled SDK session or reattaches to its existing pipe.
-func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (process Process, startErr error) {
+	fallback := b.openRouterFallbackSecret(ctx)
+	defer func() {
+		if startErr != nil && !fallback.IsZero() {
+			if clean := pirpcRedact(startErr.Error(), fallback.Reveal()); clean != startErr.Error() {
+				startErr = errors.New(clean)
+			}
+		}
+	}()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -241,7 +253,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		open, err = pirpcOpenLineWithMetadata(spec, cwd, metadata)
+		open, err = pirpcOpenLineWithMetadata(spec, cwd, metadata, fallback)
 		if err != nil {
 			return nil, err
 		}
@@ -252,6 +264,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	}
 	piHome := pirpcHomeFromEnv(cmd.Env)
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
+	mapper.fallbackKey = fallback.Reveal()
 	mapper.reattachedCut = spec.reattachedPiCut
 	mapper.startSelection(spec, metadata, attach)
 	if spec.MCPSession != nil {
@@ -424,7 +437,7 @@ func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
 	raw, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"})
 	if err != nil {
 		if (spec.SessionID != "" || spec.SessionFile != "") && (missingNativeSessionMessage(err.Error()) || missingNativeSessionMessage(p.stderr.String())) {
-			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(p.stderr.String()))}
+			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(pirpcRedact(p.stderr.String(), p.m.fallbackKey)))}
 		}
 		return fmt.Errorf("get_state: %w", err)
 	}

@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, resolve, join } from "node:path";
 import {
   createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices,
-  SessionManager, SettingsManager,
+  SessionManager, SettingsManager, ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { AuthStorage } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/auth-storage.js";
 import { parseArgs } from "./node_modules/@earendil-works/pi-coding-agent/dist/cli/args.js";
 import { buildSessionOptions } from "./node_modules/@earendil-works/pi-coding-agent/dist/main.js";
 import { applyHttpProxySettings, configureHttpDispatcher } from "./node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js";
@@ -63,8 +64,9 @@ async function history(parsed, cwd, sessionDir) {
   return SessionManager.open(path, sessionDir, cwd);
 }
 
-function validate({ type, cwd, agentDir, args, mcp }, shared) {
-  if (type !== "open" || !isAbsolute(cwd) || !isAbsolute(agentDir) ||
+function validate({ type, cwd, agentDir, args, mcp, openRouterFallbackKey }, shared) {
+  if ((openRouterFallbackKey !== undefined && (typeof openRouterFallbackKey !== "string" || !openRouterFallbackKey.trim())) ||
+      type !== "open" || !isAbsolute(cwd) || !isAbsolute(agentDir) ||
       resolve(agentDir) !== resolve(process.env.PI_CODING_AGENT_DIR) ||
       !Array.isArray(args) || !args.every(arg => typeof arg === "string")) {
     throw Error("Invalid session");
@@ -93,6 +95,54 @@ function configureSlotHttp(settings) {
   httpReady = true;
 }
 
+// The pinned SDK routes ModelRegistry, prompt preflight and availability through
+// this collection. Keep native resolution (including OAuth, $ENV and !command)
+// first; the fallback never enters credential storage or the process environment.
+export async function installOpenRouterFallback(runtime, key) {
+  if (!key) return;
+  const models = runtime.models;
+  const getAuth = models.getAuth;
+  const check = models.checkProviderAuth;
+  models.getAuth = async function(target, overrides) {
+    const native = await getAuth.call(this, target, overrides);
+    const provider = typeof target === "string" ? target : target.provider;
+    if (provider !== "openrouter" || native?.auth?.apiKey?.trim() || native?.auth?.headers ||
+        overrides?.apiKey !== undefined) return native;
+    return { source: "ws fallback", auth: { apiKey: key } };
+  };
+  models.checkProviderAuth = async function(provider, credential, signal) {
+    const native = await check.call(this, provider, credential, signal);
+    if (native || provider.id !== "openrouter") return native;
+    signal?.throwIfAborted();
+    return { type: "api_key", source: "ws fallback" };
+  };
+  // Sanitize provider failures before the agent stores assistant diagnostics
+  // in native session history, as well as at the final IPC output boundary.
+  const streamSimple = runtime.streamSimple;
+  runtime.streamSimple = function(...args) {
+    const stream = streamSimple.apply(this, args);
+    const scrub = message => {
+      if (typeof message?.errorMessage === "string") {
+        message.errorMessage = message.errorMessage.split(key).join("[REDACTED]");
+      }
+      return message;
+    };
+    const iterate = stream[Symbol.asyncIterator].bind(stream);
+    stream[Symbol.asyncIterator] = async function*() {
+      for await (const event of { [Symbol.asyncIterator]: iterate }) {
+        scrub(event.error); scrub(event.partial); scrub(event.message);
+        yield event;
+      }
+    };
+    const result = stream.result.bind(stream);
+    let cleaned;
+    stream.result = () => (cleaned ??= result().then(scrub));
+    return stream;
+  };
+  // Refresh the synchronous snapshot before any model selection or preflight.
+  await runtime.getAvailable();
+}
+
 async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, control) {
   const settings = () => SettingsManager.create(cwd, agentDir, { projectTrusted: parsed.projectTrustOverride });
   const initialSettings = settings();
@@ -102,8 +152,16 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, con
   async function create(target) {
     const settingsManager = target.sessionManager === sessionManager ? initialSettings : settings();
     control?.policy.install(settingsManager);
+    // Pi's default AuthStorage constructor creates auth.json even on reads.
+    // A missing native store needs only an empty in-memory store; login runs
+    // separately and existing native stores retain Pi's normal refresh/writes.
+    const authPath = join(agentDir, "auth.json");
+    const modelRuntimeOptions = control?.fallbackKey && !existsSync(authPath)
+      ? { modelRuntime: await ModelRuntime.create({
+          credentials: AuthStorage.inMemory(), modelsPath: join(agentDir, "models.json"),
+        }) } : {};
     const services = await createAgentSessionServices({
-      cwd, agentDir, settingsManager,
+      cwd, agentDir, settingsManager, ...modelRuntimeOptions,
       resourceLoaderOptions: {
         probeSignal,
         noExtensions: parsed.noExtensions, noSkills: parsed.noSkills,
@@ -113,6 +171,7 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, con
       },
     });
     const { modelRuntime, resourceLoader, diagnostics } = services;
+    await installOpenRouterFallback(modelRuntime, control?.fallbackKey);
     if (resourceLoader.getExtensions().errors.length || diagnostics.some(d => d.type === "error")) {
       throw Error("Pi extension setup failed");
     }
@@ -165,6 +224,7 @@ export async function openSession(frame, channel, shared) {
   const parsed = validate(frame, shared);
   const { cwd, agentDir, mcp } = frame;
   const control = {
+    fallbackKey: frame.openRouterFallbackKey,
     policy: new CompactionPolicy(frame.wsManagedCompaction), metadata: frame.modelMetadata, selection: parsed,
   };
   const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : [], channel.probes.signal, control);
