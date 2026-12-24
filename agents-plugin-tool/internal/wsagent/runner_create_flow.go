@@ -419,6 +419,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if rec.RootLeadHarness == "" && rec.Parent != nil {
 			rec.RootLeadHarness = r.RootLeadHarness(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
 		}
+		// Parent here is the spawner's own record, so the live-first walk
+		// starts one level up from the child: the copy is the root's current
+		// bundle, kept only for a later detached-ancestry read.
+		if rec.RootLeadTierBundle == "" && rec.Parent != nil {
+			rec.RootLeadTierBundle = r.RootLeadTierBundle(AgentCaller{Parent: *rec.Parent, Harness: rec.Backend})
+		}
 	}
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)

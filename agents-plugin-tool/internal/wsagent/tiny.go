@@ -26,7 +26,7 @@ func (r *Runner) tinyAcquire(pool SupervisorPool, root, replyID, harness, system
 	if err != nil {
 		return AcquireSpec{}, err
 	}
-	routed, err := graph.ResolveDecision(harness, r.RootLeadHarness(caller))
+	routed, err := graph.ResolveDecisionIn(r.TierContext(caller))
 	if err != nil {
 		return AcquireSpec{}, err
 	}

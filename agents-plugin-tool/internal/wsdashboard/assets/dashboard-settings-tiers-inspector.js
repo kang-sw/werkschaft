@@ -10,7 +10,7 @@
   const tr = (...args) => window.wsT(...args);
   const say = (key, fallback, ...args) => G.text(key, fallback, ...args);
   const el = G.el, btn = G.btn, dispToken = G.dispToken;
-  const { SCOPE_HINT_ID, disposePanel, ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows } = H;
+  const { SCOPE_HINT_ID, disposePanel, ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows, bundleFirst } = H;
 
   // exceptions puts the size rows behind a switch. Stored exceptions keep it on;
   // turning it off with any stored asks first, then clears them as one edit.
@@ -155,6 +155,7 @@
     } else {
       body.append(...exceptions(host, node));
     }
+    body.append(...bundleFirst(host, node));
     const trace = el("div", "itrace");
     trace.append(el("b", "", tr("js.settings.tier_routing.live_trace")));
     const lines = el("div", "tlines");

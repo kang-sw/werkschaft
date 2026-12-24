@@ -99,6 +99,15 @@
 .tr-card .tr-bare-bypass-chk { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--wb-primary); cursor: pointer; }
 .tr-card .tr-bare-bypass-chk:disabled { cursor: default; opacity: .6; }
 .tr-card .tr-bare-bypass-hint { padding-left: 21px; line-height: 1.45; }
+/* Bundle-first preview of an explicit @caller/@lead target: per bundle, the sizes that stay on it and the ones that fall back to the harness. */
+.tr-card .tr-dyn-bundles { display: flex; flex-direction: column; gap: 5px; padding: 8px 9px; border-radius: 8px; background: var(--tr-well); }
+.tr-card .tr-dyn-hint { line-height: 1.45; }
+.tr-card .tr-dyn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; min-width: 0; }
+.tr-card .tr-dyn-name { font: 600 11.5px var(--wb-mono); color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tr-card .tr-dyn-grp { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; font-size: 11px; }
+.tr-card .tr-dyn-grp.on { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: color-mix(in srgb, var(--wb-primary) 70%, var(--wb-fg)); }
+.tr-card .tr-dyn-grp.fall { background: color-mix(in srgb, var(--wb-fg) 6%, transparent); color: var(--wb-muted-fg); }
+.tr-card .tr-dyn-lbl { margin-right: 2px; }
 /* inspector */
 .tr-card .insp { position: fixed; z-index: var(--z-popovers, 60); width: min(360px, calc(100vw - 16px)); box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; background: var(--wb-card); border-radius: 10px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); display: flex; flex-direction: column; min-width: 0; }
 .tr-card .insp-hd { flex-shrink: 0; display: flex; align-items: center; gap: 7px; padding: 9px 10px 8px 12px; }

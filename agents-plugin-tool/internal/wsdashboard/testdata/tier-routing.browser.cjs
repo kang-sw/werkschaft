@@ -571,7 +571,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
 
-    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID });
+    await checkDynamicRouting({ page, card, origin, view, row, drag, save, openEditor, panel, closePanel, openSettings, setScope, pickTier, ws1ID, wt1ID, shot });
 
     // 5. Staged reset to global: undoable, committed by Save.
     await waitPreview(() => card.locator('[data-tier-reset=project]').click());

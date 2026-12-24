@@ -653,7 +653,7 @@ func TestSupervisorIneligibleTargetRefused(t *testing.T) {
 	if s := env.sup(w.ID); s.inFlight || s.watch {
 		t.Fatalf("supervisor state = %+v", s)
 	}
-	if _, _, err := env.h.runner.supervisorTarget(env.h.runner.supervisorConfig(env.record(t, w.ID)), env.pool, SupervisorStage{Role: SupervisorTriageRole, Size: "small"}, BackendClaude); err == nil ||
+	if _, _, err := env.h.runner.supervisorTarget(env.h.runner.supervisorConfig(env.record(t, w.ID)), env.pool, SupervisorStage{Role: SupervisorTriageRole, Size: "small"}, wsconfig.TierContext{CallerHarness: BackendClaude}); err == nil ||
 		!strings.Contains(err.Error(), "excluded from automated supervisor calls") {
 		t.Fatalf("supervisorTarget = %v", err)
 	}
