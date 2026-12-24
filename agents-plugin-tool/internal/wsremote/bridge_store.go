@@ -143,6 +143,14 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	// Before anything is created or opened: a missing or empty main file
+	// beside a nonempty WAL may be a lost store whose commits only the WAL
+	// holds. The refusal is deliberately not wrapped in RecoveryError, whose
+	// keyring-reset guidance would not help here.
+	fresh, err := bridgeMainAbsentOrEmpty(path)
+	if err != nil {
+		return nil, err
+	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
@@ -162,10 +170,6 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	if _, err = opts.Secrets.Sealer(wssecret.PurposeBridge); err != nil && !errors.Is(err, wssecret.ErrAbsent) {
 		return nil, err
 	}
-	fresh, err := bridgeFileAbsent(path)
-	if err != nil {
-		return nil, err
-	}
 	if fresh {
 		s.opens.Add(1)
 		if err = createPrivateFile(path); err != nil {
@@ -177,15 +181,6 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	if err = prepareBridgeFiles(path); err != nil {
 		return nil, err
 	}
-	dropFresh := false
-	defer func() {
-		// A fresh file whose keyring could not be minted must not be left behind.
-		if err != nil && dropFresh {
-			for _, suffix := range []string{"", "-wal", "-shm"} {
-				_ = os.Remove(path + suffix)
-			}
-		}
-	}()
 	s.opens.Add(1)
 	s.db, err = sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
@@ -218,7 +213,6 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	// Only the authoritative version may mint, so orphan sidecars cannot make
 	// a populated store look fresh.
 	if err = s.readySecrets(version); err != nil {
-		dropFresh = fresh && version == 0
 		return nil, err
 	}
 	if version == bridgeSchemaVersion {

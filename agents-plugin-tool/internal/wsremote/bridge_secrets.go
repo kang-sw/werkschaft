@@ -161,12 +161,33 @@ func createPrivateFile(path string) error {
 	return f.Close()
 }
 
-func bridgeFileAbsent(path string) (bool, error) {
-	_, err := os.Stat(path)
+// bridgeMainAbsentOrEmpty reports whether the main file is missing or
+// zero-byte. It refuses (wssecret.ErrMintRefused, files untouched) when a
+// nonempty -wal sits beside such a main file: SQLite may discard that WAL
+// before the version is readable, and minting would orphan its data. A
+// populated main file costs this one stat only.
+func bridgeMainAbsentOrEmpty(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err == nil && info.Size() > 0 {
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	wal, err := os.Stat(path + "-wal")
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
-	return false, err
+	if err != nil {
+		return false, err
+	}
+	if wal.Size() > 0 {
+		return false, fmt.Errorf("%w: remote bridge store %s is missing or empty but its write-ahead log %s-wal holds %d bytes of "+
+			"unmerged data; both files were left untouched and no keyring was created. Restore the bridge database from a backup "+
+			"or from the machine that wrote it; only if that data is known to be disposable, move %s-wal aside yourself and restart "+
+			"(you will need to sign in and re-pair)", wssecret.ErrMintRefused, path, path, wal.Size(), path)
+	}
+	return true, nil
 }
 
 // checkpointBridge folds the WAL into the main file and truncates it, so a
