@@ -506,6 +506,9 @@
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
       "registered_at": "2026-12-24T15:32:30Z"
     },
+    "261225-feat-code-index-core-and-symbol-grep": {
+      "registered_at": "2026-12-24T17:23:26Z"
+    },
     "261225-feat-compaction-dialog-hygiene-overflow-and-retry-resilience": {
       "registered_at": "2026-12-24T16:22:00Z",
       "lease": {
