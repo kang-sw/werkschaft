@@ -33,7 +33,7 @@ func tmFileIndex(list []string, name string) int {
 // the drawer's.
 func TestTicketMapAssetPositions(t *testing.T) {
 	d := tmFileIndex(dashboardScriptFiles, "dashboard-drawer.js")
-	for k, name := range []string{"dashboard-ticketmap.js", "dashboard-ticketmap-ui.js", "dashboard-ticketmap-lifecycle.js", "dashboard-ticketmap-viewb.js", "dashboard-ticketmap-geom.js", "dashboard-ticketmap-date.js", "dashboard-ticketmap-graph.js"} {
+	for k, name := range []string{"dashboard-ticketmap.js", "dashboard-ticketmap-ui.js", "dashboard-ticketmap-lifecycle.js", "dashboard-ticketmap-viewb.js", "dashboard-ticketmap-geom.js", "dashboard-ticketmap-date.js", "dashboard-ticketmap-graph.js", "dashboard-ticketmap-graph-render.js"} {
 		if d < 0 || tmFileIndex(dashboardScriptFiles, name) != d+1+k {
 			t.Errorf("dashboardScriptFiles = %v; want %s at position %d after dashboard-drawer.js", dashboardScriptFiles, name, k+1)
 		}
@@ -60,6 +60,14 @@ func TestTicketMapScriptScope(t *testing.T) {
 		var raw []byte
 		if name == "dashboard-ticketmap.js" {
 			for _, part := range []string{"dashboard-ticketmap.js", "dashboard-ticketmap-ui.js", "dashboard-ticketmap-lifecycle.js"} {
+				chunk, err := dashboardFS.ReadFile("assets/" + part)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw = append(raw, chunk...)
+			}
+		} else if name == "dashboard-ticketmap-graph.js" {
+			for _, part := range []string{"dashboard-ticketmap-graph.js", "dashboard-ticketmap-graph-render.js"} {
 				chunk, err := dashboardFS.ReadFile("assets/" + part)
 				if err != nil {
 					t.Fatal(err)
@@ -214,7 +222,7 @@ func TestTicketMapSourcesNameNoRepositoryTickets(t *testing.T) {
 	path := regexp.MustCompile(`ai-docs/tickets/(ready|todo|idea|\.done|\.dropped)/\d`)
 	for _, name := range []string{
 		"assets/dashboard-ticketmap.js", "assets/dashboard-ticketmap-ui.js", "assets/dashboard-ticketmap-lifecycle.js", "assets/dashboard-ticketmap-viewb.js", "assets/dashboard-ticketmap.css",
-		"assets/dashboard-ticketmap-geom.js", "assets/dashboard-ticketmap-graph.js", "assets/dashboard-ticketmap-date.js", "assets/dashboard-ticketmap-date.css",
+		"assets/dashboard-ticketmap-geom.js", "assets/dashboard-ticketmap-graph.js", "assets/dashboard-ticketmap-graph-render.js", "assets/dashboard-ticketmap-date.js", "assets/dashboard-ticketmap-date.css",
 		"assets/dashboard-drawer.js", "assets/dashboard-shell-companion.js", "assets/dashboard-shell-host.js", "assets/dashboard-shell-bridge.js", "assets/dashboard-lifecycle.js", "assets/overview-cards.js", "assets/overview-refresh.js", "assets/overview.js", "pages.go",
 	} {
 		raw, err := os.ReadFile(name)
