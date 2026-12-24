@@ -384,7 +384,7 @@ test('logical outboxCancel works during 305s pre-router wait for both held and r
   }
 });
 
-test('disabled, toggled, unavailable, non-router commands, and every attachment type stay on 30s watchdog with no X-WS-Router', async () => {
+test('disabled, toggled, unavailable, commands, and direct Lead choices stay on 30s watchdog with no X-WS-Router', async () => {
   // 1. Live toggle OFF -> ON -> OFF on the same fixture.
   const toggleF = preRouterWatchdogFixture({ preRouter: '0', available: true, liveMode: true });
   const offMsg = await toggleF.enqueue({ text: 'initially disabled' });
@@ -428,20 +428,11 @@ test('disabled, toggled, unavailable, non-router commands, and every attachment 
     { name: 'args field', opts: { preRouter: '1' }, body: { args: '--all' }, skip: 'direct_send', availCalls: 0 },
     { name: 'slash text', opts: { preRouter: '1' }, body: { text: ' /help' }, skip: 'direct_send', availCalls: 0 },
     { name: 'bang text', opts: { preRouter: '1' }, body: { text: '!ls' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'textref markup', opts: { preRouter: '1' }, body: { text: 'see <textref id="1">x</textref>' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'textfile markup', opts: { preRouter: '1' }, body: { text: 'see <textfile id="1">' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'file tag markup', opts: { preRouter: '1' }, body: { text: 'see <file id="#1">' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'ws colon markup', opts: { preRouter: '1' }, body: { text: '<ws:ucmd>' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'ws dash markup', opts: { preRouter: '1' }, body: { text: '<ws-ambient>' }, skip: 'direct_send', availCalls: 0 },
-    { name: 'images', opts: { preRouter: '1' }, body: { text: 'img', images: [{ name: 'a.png', data: 'AA==', n: 1 }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'refs', opts: { preRouter: '1' }, body: { text: 'ref', refs: ['att-1'] }, skip: 'file_send', availCalls: 0 },
-    { name: 'refNums', opts: { preRouter: '1' }, body: { text: 'refnum', refNums: [1] }, skip: 'file_send', availCalls: 0 },
-    { name: 'textFiles', opts: { preRouter: '1' }, body: { text: 'tf', textFiles: [{ name: 'a.txt', data: 'YQ==', n: 1 }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'textFileRefs', opts: { preRouter: '1' }, body: { text: 'tfr', textFileRefs: [{ ref: 'r1', n: 1 }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'files', opts: { preRouter: '1' }, body: { text: 'f', files: [{ name: 'a.bin', data: 'AA==', n: 1 }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'fileRefs', opts: { preRouter: '1' }, body: { text: 'fr', fileRefs: [{ ref: 'r2', n: 1 }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'picks', opts: { preRouter: '1' }, body: { text: 'p', picks: [{ selector: 'div', text: 'hi' }] }, skip: 'file_send', availCalls: 0 },
-    { name: 'consoles', opts: { preRouter: '1' }, body: { text: 'c', consoles: [{ path: '/', lines: ['err'] }] }, skip: 'file_send', availCalls: 0 },
+    { name: 'explicit steer', opts: { preRouter: '1' }, body: { text: 'steer now', steer: true }, skip: 'direct_send', availCalls: 0 },
+    { name: 'steer with attachments', opts: { preRouter: '1' }, body: { text: 'steer img', steer: true, images: [{ name: 'a.png', data: 'AA==', n: 1 }] }, skip: 'direct_send', availCalls: 0 },
+    { name: 'direct_lead', opts: { preRouter: '1' }, body: { text: 'to lead', direct_lead: true }, skip: 'direct_send', availCalls: 0 },
+    { name: 'card handoff', opts: { preRouter: '1' }, body: { text: 'follow up', router_card_id: 'card-1', direct_lead: true }, skip: 'direct_send', availCalls: 0 },
+    { name: 'card handoff without text', opts: { preRouter: '1' }, body: { text: '', router_card_id: 'card-2', direct_lead: true }, skip: 'direct_send', availCalls: 0 },
   ];
 
   for (const tc of cases) {
@@ -461,4 +452,238 @@ test('disabled, toggled, unavailable, non-router commands, and every attachment 
     assert.equal(m.paused, true, tc.name + ' pauses at 30000ms');
     assert.equal(m.recoveryState, 'unknown', tc.name + ' marks unknown at 30000ms');
   }
+});
+
+test('attachments, quoted markup, short confirmations and quoted commands now reach the pre-router', async () => {
+  const cases = [
+    { name: 'images', body: { text: 'img', images: [{ name: 'a.png', data: 'AA==', n: 1 }] } },
+    { name: 'refs', body: { text: 'ref', refs: ['att-1'] } },
+    { name: 'refNums', body: { text: 'refnum', refNums: [1] } },
+    { name: 'textFiles', body: { text: 'tf', textFiles: [{ name: 'a.txt', data: 'YQ==', n: 1 }] } },
+    { name: 'textFileRefs', body: { text: 'tfr', textFileRefs: [{ ref: 'r1', n: 1 }] } },
+    { name: 'files', body: { text: 'f', files: [{ name: 'a.bin', data: 'AA==', n: 1 }] } },
+    { name: 'fileRefs', body: { text: 'fr', fileRefs: [{ ref: 'r2', n: 1 }] } },
+    { name: 'picks', body: { text: 'p', picks: [{ selector: 'div', text: 'hi' }] } },
+    { name: 'consoles', body: { text: 'c', consoles: [{ path: '/', lines: ['err'] }] } },
+    { name: 'attachment only', body: { text: '', images: [{ name: 'a.png', data: 'AA==', n: 1 }] } },
+    { name: 'textref markup', body: { text: 'see <textref id="1">x</textref>' } },
+    { name: 'textfile markup', body: { text: 'see <textfile id="1">' } },
+    { name: 'file tag markup', body: { text: 'see <file id="#1">' } },
+    { name: 'ws colon markup', body: { text: '<ws:ucmd>' } },
+    { name: 'ws dash markup', body: { text: '<ws-ambient>' } },
+    { name: 'ok', body: { text: 'ok' } },
+    { name: 'korean yes', body: { text: '네' } },
+    { name: 'quoted command', body: { text: 'what does "/lead-review" do?' } },
+    { name: '@lead prose', body: { text: '@lead please check this' } },
+    { name: 'steer false', body: { text: 'plain', steer: false, direct_lead: false, router_card_id: '' } },
+  ];
+  for (const tc of cases) {
+    const f = preRouterWatchdogFixture({ preRouter: '1' });
+    const m = await f.enqueue(tc.body, tc.body.text || 'attachment');
+    assert.equal(f.requests.length, 1, tc.name);
+    assert.equal(f.requests[0].headers['X-WS-Router'], '1', tc.name + ' must carry X-WS-Router');
+    assert.equal(f.availableCalls, 1, tc.name + ' checks availability once');
+    const active = [...f.timers.values()];
+    assert.equal(active.length, 1, tc.name);
+    assert.equal(active[0].ms, 305000, tc.name + ' uses the 305s pre-router watchdog');
+    const snap = f.diag.snapshot();
+    assert.equal(snap.sent, 1, tc.name);
+    assert.equal(snap.skips.file_send, 0, tc.name + ' no file_send skip');
+    assert.equal(snap.skips.direct_send, 0, tc.name + ' no direct_send skip');
+    f.advance(304999);
+    assert.equal(m.paused, undefined, tc.name);
+  }
+});
+
+const compactFixture = require('../compact-composer-fixture.cjs');
+
+test('hold-to-steer and Ctrl+Shift+Enter send a steer that bypasses the router; a short press still routes', async () => {
+  // The real composer wires both gestures to sendAndSteerAll, which sends
+  // through sendMessageNow({ steer: true }).
+  const keyboard = readAssetSource('wsdashboard', 'dashboard-composer-keyboard.js');
+  assert.match(keyboard, /attachSendHold\(csend, \{[^]*?onFollowUp: function \(\) \{ sendMessage\(\);[^]*?onSteer: function \(\) \{ sendAndSteerAll\(\);/);
+  assert.match(keyboard, /function sessionChord\(e\) \{[^]*?if \(!e\.shiftKey\) return;[^]*?sendAndSteerAll\(\);/);
+  const send = readAssetSource('wsdashboard', 'dashboard-composer-send.js');
+  assert.match(send, /if \(opts && opts\.steer\) body\.steer = true;/);
+
+  const f = preRouterWatchdogFixture({ preRouter: '1' });
+  let now = 0, next = 0;
+  const timers = new Map();
+  const win = compactFixture.load(['dashboard-compact-composer.js'], {
+    setTimeout(fn, ms) { const id = ++next; timers.set(id, { fn, due: now + ms }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  const doc = compactFixture.makeDoc({});
+  const button = compactFixture.makeNode('button', doc);
+  button.getBoundingClientRect = () => ({ left: 10, top: 10, right: 110, bottom: 50 });
+  doc.body.append(button);
+  const sent = [];
+  const steerAll = () => sent.push(f.enqueue({ text: 'held steer', steer: true }));
+  win.WsCompactComposer.attachSendHold(button, {
+    document: doc,
+    isBusy: () => true,
+    onFollowUp: () => sent.push(f.enqueue({ text: 'short follow-up' })),
+    onSteer: steerAll,
+  });
+  const advance = ms => { now += ms; for (const [id, t] of [...timers]) if (t.due <= now) { timers.delete(id); t.fn(); } };
+  const down = id => button.fire('pointerdown', { button: 0, isPrimary: true, pointerId: id });
+  const up = id => doc.fire('pointerup', { pointerId: id, clientX: 50, clientY: 30 });
+
+  down(1); advance(750); up(1);
+  await Promise.all(sent);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].body.steer, true);
+  assert.equal(f.requests[0].headers['X-WS-Router'], undefined, 'held steer skips the router');
+  assert.equal([...f.timers.values()][0].ms, 30000);
+  assert.equal(f.diag.snapshot().skips.direct_send, 1);
+  f.requests[0].resolve(200, { id: '20261225T000000.000000001Z-00000001', steered: true });
+  await f.flushMicrotasks();
+
+  down(2); advance(749); up(2);
+  await Promise.all(sent);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].body.steer, undefined);
+  assert.equal(f.requests[1].headers['X-WS-Router'], '1', 'a short press is an ordinary routed send');
+  f.requests[1].resolve(200, { id: '20261225T000000.000000002Z-00000002', routed: true });
+  await f.flushMicrotasks();
+
+  // Ctrl+Shift+Enter reaches the same sendAndSteerAll.
+  steerAll();
+  await Promise.all(sent);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests[2].body.steer, true);
+  assert.equal(f.requests[2].headers['X-WS-Router'], undefined);
+  assert.equal([...f.timers.values()][0].ms, 30000);
+  assert.equal(f.diag.snapshot().skips.direct_send, 2);
+  assert.equal(f.diag.snapshot().sent, 1);
+});
+
+// --- Explore card handoff: capsule -> POST -> cancel -> capsule -> resend ---
+const restoreSource = readAssetSource('wsdashboard', 'dashboard-composer-restore.js');
+const sendSource = readAssetSource('wsdashboard', 'dashboard-composer-send.js');
+function sourceOf(src, name) {
+  const start = src.indexOf('  function ' + name + '(');
+  assert.ok(start >= 0, name);
+  return src.slice(start, src.indexOf('\n  }', start) + 4);
+}
+
+// A plain-text-backed capsule editor: each capsule is its anchor in
+// ctext.value, located by row start/end as the real editor reports them.
+function handoffComposer(ridValue = 'lead-1') {
+  const ctext = {
+    value: '', caps: [],
+    setRangeText(text, start, end) {
+      const delta = text.length - (end - start);
+      this.caps = this.caps.filter(c => c.end <= start || c.start >= end);
+      for (const c of this.caps) if (c.start >= end) { c.start += delta; c.end += delta; }
+      this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    },
+  };
+  let seq = 0;
+  const editor = {
+    insertCapsule(kind, payload, options) {
+      const at = options && typeof options.at === 'number' ? options.at : ctext.value.length;
+      const anchor = payload.anchor + ' ';
+      ctext.setRangeText(anchor, at, at);
+      const row = { kind, key: kind + '-' + (++seq), start: at, end: at + payload.anchor.length, payload, options };
+      ctext.caps.push(row);
+      return row;
+    },
+    ordered() { return ctext.caps.slice().sort((a, b) => a.start - b.start).map(c => Object.assign({}, c)); },
+  };
+  ctext.wsc = editor;
+  const ctx = vm.createContext({
+    rid: ridValue, ctext, TextEncoder,
+    wsT: k => k === 'js.router.handoff' ? 'Follow up with Lead' : k,
+    inlineEditor: () => editor,
+    inlineRows: kind => editor.ordered().filter(r => r.kind === kind),
+    boardNoteMeta: () => ({}), topicNote: () => null, selectionPrefix: () => '',
+    bselections: [], bmentions: [], wpicks: [], wconsoles: [], captureBlock: () => '',
+    window: {},
+  });
+  vm.runInContext(restoreSource.slice(0, restoreSource.indexOf('  // validMentions')) + '\n' + sourceOf(sendSource, 'inlineSend'), ctx);
+  return { ctx, ctext, editor };
+}
+
+test('sendMessageNow maps a handoff capsule to router_card_id with direct_lead and records it for cancel restore', () => {
+  assert.match(sendSource, /var handoff = inlineData && inlineData\.handoff \|\| "";/);
+  assert.match(sendSource, /if \(!t && !handoff && !list\.length/);
+  assert.match(sendSource, /if \(handoff\) \{ body\.router_card_id = handoff; body\.direct_lead = true; \}/);
+  assert.match(sendSource, /router_card_id: handoff \|\| undefined/);
+  assert.doesNotMatch(sendSource, /@lead /);
+  assert.match(restoreSource, /wconsoles = \[\];\n\s*restoreHandoff\(list\);/);
+});
+
+test('card handoff click -> capsule -> POST direct to Lead; cancel restores the chip; resend carries it once; no stale card', async () => {
+  const h = handoffComposer();
+  // Router-stack click: compact chip, never "@lead" text, the gist as its title.
+  const row = h.ctx.putHandoffCapsule({ id: 'card-7', label: 'Explore · where is foo', title: '[Explore] "where is foo" — bar' });
+  assert.ok(row);
+  assert.equal(row.payload.label, 'Explore · where is foo');
+  assert.equal(row.payload.title, '[Explore] "where is foo" — bar');
+  assert.equal(JSON.stringify(row.payload.handoff), JSON.stringify({ id: 'card-7', rid: 'lead-1' }));
+  h.ctext.setRangeText('please continue', h.ctext.value.length, h.ctext.value.length);
+  let data = h.ctx.inlineSend();
+  assert.equal(data.handoff, 'card-7');
+  assert.equal(data.text, 'please continue', 'the anchor never reaches the body text');
+  assert.doesNotMatch(data.text, /@lead|\[handoff\]/);
+
+  // A second click replaces the first capsule.
+  h.ctx.putHandoffCapsule({ id: 'card-8' });
+  assert.equal(h.editor.ordered().filter(r => r.kind === 'handoff').length, 1);
+  assert.equal(h.ctx.inlineSend().handoff, 'card-8');
+  assert.equal(h.editor.ordered()[0].payload.label, 'Follow up with Lead');
+  h.ctx.putHandoffCapsule({ id: 'card-7' });
+
+  // The POST built from it bypasses the router at the ordinary watchdog.
+  const f = preRouterWatchdogFixture({ preRouter: '1' });
+  const body = { text: data.text, router_card_id: data.handoff, direct_lead: true };
+  const m = await f.enqueue(body);
+  assert.equal(f.requests[0].headers['X-WS-Router'], undefined);
+  assert.equal(f.requests[0].body.router_card_id, 'card-7');
+  assert.equal(f.requests[0].body.direct_lead, true);
+  assert.equal([...f.timers.values()][0].ms, 30000);
+  m.back.router_card_id = 'card-7';
+
+  // The send clears the composer; cancel returns user text plus router_card_id.
+  h.ctext.setRangeText('', 0, h.ctext.value.length);
+  assert.equal(h.ctx.inlineSend().handoff, '', 'no stale card after the send');
+  const held = [{ text: 'please continue', router_card_id: 'card-7', sentAt: 5 }];
+  h.ctext.setRangeText(held[0].text, 0, 0);
+  h.ctx.restoreHandoff(held);
+  const rows = h.editor.ordered();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'handoff');
+  assert.equal(rows[0].start, 0, 'the restored chip leads the restored text');
+  assert.equal(JSON.stringify(rows[0].options), JSON.stringify({ at: 0, preserveCaret: true }));
+  data = h.ctx.inlineSend();
+  assert.equal(data.handoff, 'card-7');
+  assert.equal(data.text, 'please continue');
+
+  // Resend goes direct again.
+  const f2 = preRouterWatchdogFixture({ preRouter: '1' });
+  await f2.enqueue({ text: data.text, router_card_id: data.handoff, direct_lead: true });
+  assert.equal(f2.requests[0].headers['X-WS-Router'], undefined);
+  assert.equal(f2.requests[0].body.router_card_id, 'card-7');
+
+  // Restoring again (merged cancel) keeps a single chip; the newest card wins on an empty draft.
+  h.ctx.restoreHandoff(held);
+  assert.equal(h.editor.ordered().filter(r => r.kind === 'handoff').length, 1);
+  h.ctext.setRangeText('', 0, h.ctext.value.length);
+  h.ctx.restoreHandoff([{ text: 'a', router_card_id: 'card-old', sentAt: 1 }, { text: 'b', router_card_id: 'card-new', sentAt: 9 }, { command: 'plan', router_card_id: 'card-cmd', sentAt: 20 }]);
+  assert.equal(h.ctx.inlineSend().handoff, 'card-new');
+  h.ctext.setRangeText('', 0, h.ctext.value.length);
+  h.ctx.restoreHandoff([{ text: 'plain' }, { text: 'bad', router_card_id: 'x'.repeat(257) }]);
+  assert.equal(h.editor.ordered().length, 0, 'no card for plain or invalid restores');
+});
+
+test('a handoff capsule from another session never sends', () => {
+  const h = handoffComposer('lead-2');
+  const row = h.editor.insertCapsule('handoff', { label: 'x', anchor: '[handoff]', plain: 'x', handoff: { id: 'card-9', rid: 'lead-1' } });
+  assert.ok(row);
+  h.ctext.setRangeText('hello', h.ctext.value.length, h.ctext.value.length);
+  const data = h.ctx.inlineSend();
+  assert.equal(data.handoff, '');
+  assert.equal(data.text, 'hello');
+  assert.equal(h.ctx.putHandoffCapsule({ id: '' }), null, 'invalid ids are refused');
 });

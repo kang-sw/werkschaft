@@ -35,7 +35,11 @@ type Bridge = {
   warn(message: string, options?: WarnOptions): void;
   openSettings?(href: string): void;
   prefill(prefix: string): boolean;
+  // handoff leaves a compact card capsule that sends router_card_id with
+  // direct_lead; gist is the localized text a capsule-less composer takes.
+  handoff?(ref: HandoffRef): boolean;
 };
+export type HandoffRef = { id: string; label: string; title: string; gist: string };
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
 const TIER_CLASSIFIER_REASONS = new Set([
@@ -133,9 +137,9 @@ function spinner() {
 function sidecar(c: Card) {
   return c.route.startsWith("sidecar-");
 }
-function gist(value: string) {
-  const excerpt = value.slice(0, 240).replace(/\s+/g, " ").trim();
-  return value.length > 240 ? excerpt + "…" : excerpt;
+function gist(value: string, limit = 240) {
+  const excerpt = value.slice(0, limit).replace(/\s+/g, " ").trim();
+  return value.length > limit ? excerpt + "…" : excerpt;
 }
 
 // Snapshots are in send order. Insert new slots newest first, leaving
@@ -636,8 +640,11 @@ export function mount(bridge: Bridge) {
     if (action === "dismiss") mutate(id, true);
     else if (action === "handoff") {
       const c = row.card;
-      const prefix = "@lead " + t("js.router.prompt", label(c), gist(c.query), gist(c.answer || t(statusKeys[c.status]))) + " ";
-      if (!bridge.prefill(prefix)) bridge.warn(t("js.router.draft"));
+      const text = t("js.router.prompt", label(c), gist(c.query), gist(c.answer || t(statusKeys[c.status])));
+      const short = gist(c.query, 40);
+      const ref: HandoffRef = { id: c.id, label: short ? label(c) + " · " + short : label(c), title: text, gist: text + " " };
+      const ok = bridge.handoff ? bridge.handoff(ref) : bridge.prefill(ref.gist);
+      if (!ok) bridge.warn(t("js.router.draft"));
     } else if (target.closest(".ecard-bar")) {
       if (expanded.has(id)) expanded.delete(id);
       else expanded.add(id);

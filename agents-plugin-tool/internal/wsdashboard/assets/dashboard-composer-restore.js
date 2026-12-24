@@ -1,4 +1,50 @@
 // Composer restoration of held messages.
+  // --- Explore handoff capsule ----------------------------------------------
+  // "Follow up with Lead" leaves one compact capsule naming an Explore card.
+  // A send carries only the card id (router_card_id with direct_lead), never
+  // the anchor text: the daemon expands the card for the Lead. The capsule
+  // records its session, so a draft shown elsewhere never sends it.
+  var HANDOFF_ANCHOR = "[handoff]";
+  function validHandoffCardID(id) {
+    return typeof id === "string" && id.length > 0 && id.length <= 256 &&
+      (typeof TextEncoder === "undefined" || new TextEncoder().encode(id).length <= 256);
+  }
+  function handoffCardOf(r) {
+    var h = r && r.payload && r.payload.handoff;
+    return h && h.rid === rid && validHandoffCardID(h.id) ? h.id : "";
+  }
+  // Positional, last first: merged restores may repeat a generated key.
+  function dropHandoffRows(rows) {
+    rows.slice().sort(function (a, b) { return b.start - a.start; }).forEach(function (r) {
+      ctext.setRangeText("", r.start, r.end + (ctext.value.charAt(r.end) === " " ? 1 : 0));
+    });
+  }
+  // putHandoffCapsule follows the shared insertion rule (live caret, else
+  // saved caret, else end). A newer handoff replaces the previous one.
+  function putHandoffCapsule(ref, options) {
+    var edit = inlineEditor();
+    if (!edit || !ref || !validHandoffCardID(ref.id)) return null;
+    dropHandoffRows(inlineRows("handoff"));
+    var label = typeof ref.label === "string" && ref.label ? ref.label : wsT("js.router.handoff");
+    var payload = { label: label, anchor: HANDOFF_ANCHOR, plain: label, handoff: { id: ref.id, rid: rid } };
+    if (typeof ref.title === "string" && ref.title) payload.title = ref.title;
+    return edit.insertCapsule("handoff", payload, options);
+  }
+  // A cancelled handoff comes back as its user text plus router_card_id. The
+  // draft's own handoff, being newer, wins; otherwise the newest restored
+  // card returns ahead of the restored text.
+  function restoreHandoff(list) {
+    var edit = inlineEditor();
+    if (!edit) return;
+    var rows = inlineRows("handoff");
+    dropHandoffRows(rows.slice(0, -1));
+    if (rows.length) return;
+    var newest = null;
+    list.forEach(function (res) {
+      if (res && !res.command && validHandoffCardID(res.router_card_id) && (!newest || (+res.sentAt || 0) >= (+newest.sentAt || 0))) newest = res;
+    });
+    if (newest) putHandoffCapsule({ id: newest.router_card_id }, { at: 0, preserveCaret: true });
+  }
   // validMentions keeps the well-formed mentions of a list a cancel or a
   // stored draft returned.
   function validMentions(list) {
@@ -60,6 +106,7 @@
       wpicks = [];
       wconsoles.forEach(function (c) { inlineEditor().insertCapsule("console", { label: "console ×" + c.lines.length, anchor: "[console:" + c.url + "]", plain: "console ×" + c.lines.length + " " + c.url, console: c }); });
       wconsoles = [];
+      restoreHandoff(list);
     }
     syncMarkers();
     renderImgs();

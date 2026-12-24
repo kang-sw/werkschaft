@@ -400,6 +400,17 @@
     editText(0, 0, text + (ctext.value ? "\n" : ""));
     return true;
   }
+  // handoffPrompt leaves a compact Explore-card capsule under the same
+  // guards; without a capsule editor its gist text falls back to prefill.
+  function handoffPrompt(ref) {
+    if (!draftLoaded || draftDetached || cmdSel || !liveMode || !ref) return false;
+    if (inlineEditor()) {
+      if (!putHandoffCapsule(ref)) return false;
+      queueDraft();
+      return true;
+    }
+    return typeof ref.gist === "string" && ref.gist ? prefillPrompt(ref.gist) : false;
+  }
   // A mail draft handed to this session asks for its prompt here
   // (ext-chat/mail-draft-handoff.ts). An uncancelled event means refused.
   if (doc.addEventListener) doc.addEventListener("ws:mail-draft-handoff", function (event) {
@@ -438,7 +449,8 @@
         rid: rid, hidden: pageHidden, t: wsT, warn: routerWarn,
         openSettings: routerOpenSettings,
         pin: ConvoScroll.queuePin,
-        prefill: prefillPrompt
+        prefill: prefillPrompt,
+        handoff: handoffPrompt
       });
     };
     onSessionReset(function () { routerStack?.dispose(); routerStack = null; });

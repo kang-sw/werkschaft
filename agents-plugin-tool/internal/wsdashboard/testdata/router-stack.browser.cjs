@@ -458,11 +458,16 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   const sent = await f.sends();
   await editor(frame).fill('작성 중인 초안');
   await card(frame, c.id).locator('[data-act=handoff]').click();
+  // The handoff is a compact capsule naming the card (sent as router_card_id
+  // with direct_lead), never an @lead text prefix; the user's draft stays.
   const draft = await frame.locator('#ctext').inputValue();
-  assert.ok(draft.startsWith('@lead ') && draft.includes(c.query) && draft.includes(c.answer) &&
-    draft.endsWith('작성 중인 초안'), draft);
+  assert.ok(!draft.includes('@lead') && draft.includes('[handoff]') && draft.includes('작성 중인 초안'), draft);
+  const chip = frame.locator('.wsc-capsule.wsc-handoff');
+  assert.equal(await chip.count(), 1);
+  const chipTitle = await chip.getAttribute('title');
+  assert.ok(chipTitle.includes(c.query) && chipTitle.includes(c.answer), chipTitle);
   await f.flush();
-  assert.deepEqual(await f.sends(), sent, 'handoff must only prefill');
+  assert.deepEqual(await f.sends(), sent, 'handoff must only stage a capsule');
   await editor(frame).fill('');
   await badge.click();
   assert.equal(await frame.locator('#spop-list').evaluate(el => el.scrollTop), 0);

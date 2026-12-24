@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { mount, validSnapshot } from "./router-stack.ts";
+import { mount, validSnapshot, type HandoffRef } from "./router-stack.ts";
 
 class FakeClassList {
   private readonly set = new Set<string>();
@@ -261,15 +261,17 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
   const warns: WarnRecord[] = [];
   const openedSettings: string[] = [];
   let prefillOk = true;
-  const ctl = mount({
+  const prefills: string[] = [];
+  const bridge: Parameters<typeof mount>[0] = {
     rid: "lead1",
     hidden: () => false,
     t: (key, ...args) => (args.length ? `${key}:${args.join(",")}` : key),
     pin: () => {},
     warn: (message, options) => { warns.push({ message, options }); },
     openSettings: href => { openedSettings.push(href); },
-    prefill: () => prefillOk,
-  });
+    prefill: text => { prefills.push(text); return prefillOk; },
+  };
+  const ctl = mount(bridge);
   assert.ok(ctl, "mount should succeed with required DOM elements");
 
   const flush = async () => {
@@ -293,6 +295,8 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
     scroll,
     warns,
     openedSettings,
+    bridge,
+    prefills,
     setPrefillOk: (ok: boolean) => { prefillOk = ok; },
     flush,
     cleanup,
@@ -679,6 +683,28 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     assert.equal(h.warns.length, 6);
     assert.equal(h.warns[5]!.message, "js.router.draft");
     assert.equal(h.warns[5]!.options, undefined);
+    // Legacy bridge without handoff: the localized gist prefill, never an @lead prefix.
+    assert.equal(h.prefills.length, 1);
+    assert.doesNotMatch(h.prefills[0]!, /@lead/);
+    assert.match(h.prefills[0]!, /^js\.router\.prompt:.*ok $/);
+
+    // Capsule bridge: the card id travels structurally with a compact label.
+    const refs: HandoffRef[] = [];
+    let handoffOk = true;
+    h.bridge.handoff = ref => { refs.push(ref); return handoffOk; };
+    h.scroll.dispatch("click", { target: handoffBtn });
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0]!.id, "g2-c2");
+    assert.doesNotMatch(refs[0]!.label + refs[0]!.title + refs[0]!.gist, /@lead/);
+    assert.ok(refs[0]!.label.includes(" · "), "label names the card and a short query");
+    assert.ok(refs[0]!.label.length < 80, "label stays compact");
+    assert.equal(refs[0]!.gist, refs[0]!.title + " ");
+    assert.equal(h.prefills.length, 1, "a capsule handoff never prefills text");
+    assert.equal(h.warns.length, 6);
+    handoffOk = false;
+    h.scroll.dispatch("click", { target: handoffBtn });
+    assert.equal(h.warns.length, 7);
+    assert.equal(h.warns[6]!.message, "js.router.draft");
   } finally {
     h.cleanup();
   }
@@ -839,11 +865,12 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   post("steer", { text: "steer" }, () => {}, true);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
-  // Attachment-bearing sends (direct omitted 4th arg and outbox false verdict) omit header and count file_send.
+  // Direct (non-outbox) callers carrying attachments omit header and still count file_send.
   post("message", { text: "img", files: [{ name: "a.png" }] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   post("message", { text: "ref", fileRefs: ["id1"] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  // Outbox attachment-bearing sends and quoted markup now reach the pre-router.
   for (const attBody of [
     { text: "a", images: [{ name: "a.png" }] },
     { text: "a", refs: ["r1"] },
@@ -852,19 +879,23 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
     { text: "a", textFileRefs: [{ ref: "r1", n: 1 }] },
     { text: "a", picks: [{ selector: "div" }] },
     { text: "a", consoles: [{ lines: ["err"] }] },
+    { text: '<textref id="1">x</textref>' },
   ]) {
-    assert.equal(outboxPost(attBody), false);
-    assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+    assert.equal(outboxPost(attBody), true);
+    assert.equal(fetches.at(-1)!.headers["X-WS-Router"], "1");
   }
 
-  // Direct command send (omitted 4th arg) and outbox commands/raw markup omit header and count direct_send.
+  // Direct command send (omitted 4th arg), outbox commands, and direct Lead
+  // choices (steer, direct_lead, card handoff) omit header and count direct_send.
   post("message", { text: "/cmd" }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   for (const cmdBody of [
     { command: "plan", args: "" },
     { text: "/slash" },
     { text: "!bang" },
-    { text: '<textref id="1">x</textref>' },
+    { text: "steer", steer: true },
+    { text: "lead", direct_lead: true },
+    { text: "card", router_card_id: "card-1", direct_lead: true },
   ]) {
     assert.equal(outboxPost(cmdBody), false);
     assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
@@ -903,14 +934,14 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
 
   const snap = diag.snapshot();
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), {
-    sent: 1,
+    sent: 9,
     skips: {
       compact_no_dock: 1,
       assets_skewed: 1,
       not_live: 1,
       router_unavailable: 4,
-      file_send: 9,
-      direct_send: 5,
+      file_send: 2,
+      direct_send: 7,
     },
   });
 
