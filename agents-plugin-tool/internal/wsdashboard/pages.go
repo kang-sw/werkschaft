@@ -43,6 +43,7 @@ var railScriptFiles = []string{
 var dashboardScriptFiles = []string{
 	"dashboard-desktop-caps.js",
 	"dashboard.js",
+	"dashboard-layout-answers.js",
 	"dashboard-convo-glue.js",
 	"dashboard-session-scope.js",
 	"wb/layout-phase.js",
@@ -56,6 +57,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-jank.js",
 	"dashboard-shader-pack-feed.js",
 	"dashboard-shader-pack-overlay.js",
+	"dashboard-scenery-shell.js",
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
 	"dashboard-frontend-dump-collect-companion.js",
@@ -211,6 +213,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-shell-companion.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-controls.js",
+	"dashboard-shell-shortcuts.js",
 	"dashboard-shell-bridge.js",
 	"dashboard-mini-frame-emitter.js",
 	"dashboard-native-browser.js",

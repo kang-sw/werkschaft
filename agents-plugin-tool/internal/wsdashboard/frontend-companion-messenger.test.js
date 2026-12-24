@@ -1445,7 +1445,7 @@ test("Messenger popup normalizes data-cm-theme at mount and live syncs cmTheme t
 });
 
 test("Shell bridge appearance receiver validates cmTheme in compact frame only and never mutates non-compact frames", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-shell-bridge.js"), "utf8");
+  const src = readAssetSource("wsdashboard", "dashboard-shell-bridge.js");
   const start = src.lastIndexOf('window.addEventListener("message", function (e) {');
   const end = src.indexOf('    if (typeof compact === "undefined" || !compact) {', start);
   assert.ok(start > 0 && end > start, "locate shell-bridge message listener");
@@ -1603,7 +1603,7 @@ test('phased popup placement coalesces and cannot overwrite a newer synchronous 
 
 
 test('compact Brain key relay forwards only unhandled Escape with no child modal', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
   const visHelper = source.match(/^  function shVisibleOverlay\(selector\) \{[\s\S]*?^  \}/m)?.[0];
   const helper = source.match(/^  function shFrameEscape\(e\) \{[\s\S]*?^  \}/m)?.[0];
   assert.ok(visHelper && helper);
@@ -1621,7 +1621,7 @@ test('compact Brain key relay forwards only unhandled Escape with no child modal
 
 
 test('queued compact shown and focus messages cannot revive a closed messenger', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
   const helper = source.match(/^  function shCompactHostClosed\(\) \{[\s\S]*?^  \}/m)?.[0];
   assert.ok(helper);
   const shown = source.slice(source.indexOf('      if (m.wsShell === "shown") {'), source.indexOf('      } else if (m.wsShell === "companion-gate")'));

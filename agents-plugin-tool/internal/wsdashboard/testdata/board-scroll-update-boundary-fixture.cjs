@@ -29,6 +29,10 @@ const DASHBOARD_CORE_PARTS = [
   'dashboard-status.css',
   'dashboard-user-alert.css',
 ];
+const DASHBOARD_JS_HEAD_PARTS = [
+  'dashboard.js',
+  'dashboard-layout-answers.js',
+];
 const DASHBOARD_BOARD_PARTS = [
   'dashboard-board.css',
   'dashboard-board-controls.css',
@@ -45,6 +49,16 @@ const read = (dir, name) => {
       if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
     }
     return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
+  if (dir === WSD && name === 'dashboard.js') {
+    if (overlayDir) {
+      if (DASHBOARD_JS_HEAD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
   }
   if (dir === WSD && name === 'dashboard-board.css') {
     if (overlayDir) {

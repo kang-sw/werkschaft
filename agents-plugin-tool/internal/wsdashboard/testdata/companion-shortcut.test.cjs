@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const read = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
-const bridge = read('dashboard-shell-bridge.js');
+const bridge = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
 function block(src, start, end) { return src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start))); }
 function event(extra = {}) {
   return { code: 'Space', key: ' ', shiftKey: true, target: { closest: () => null },

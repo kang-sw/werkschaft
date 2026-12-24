@@ -113,7 +113,7 @@ test('without the model picker Escape and outside clicks dismiss a real header m
 });
 test('host helper and shared dismissal/placement retain transport and interaction contracts',()=>{
   const assets=path.join(__dirname,'../assets');
-  assert.match(fs.readFileSync(path.join(assets,'dashboard.js'),'utf8'),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
+  assert.match(['dashboard.js','dashboard-layout-answers.js'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join(''),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
   const post=fs.readFileSync(path.join(assets,'dashboard-composer-input.js'),'utf8');
   assert.match(post,/credentials: "same-origin"/); assert.match(post,/"Content-Type": "application\/json"/);
   assert.match(source,/if \(e\.key !== "Escape" \|\| !rp\.P \|\| window\.WsModelPicker\?\.owns\(rp\.P\.el, e\.target\)\) return/);

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const assets = path.join(__dirname, '../assets');
 const source = fs.readFileSync(path.join(assets, 'dashboard-shell-host.js'), 'utf8');
 const block = source.slice(source.indexOf('  var shCaptionInset'), source.indexOf('  var shSettingsDialog'));
@@ -104,7 +105,7 @@ test('native drag belongs only to empty filler leaves', () => {
   for (const item of ['desktop-home', 'desktop-menu', 'tph-id', 'tph-branch', 'tph-chips', 'sse', 'snm', 'sren']) {
     assert.ok(template.includes(item), item + ' remains in the titlebar');
   }
-  const bridge = fs.readFileSync(path.join(assets, 'dashboard-shell-bridge.js'), 'utf8');
+  const bridge = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
   assert.ok(bridge.includes('if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }'));
 });
 
