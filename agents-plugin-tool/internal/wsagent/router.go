@@ -196,7 +196,7 @@ type pageRoute struct {
 	c        *conv
 	router   *userRouter
 	gen      uint64
-	input    string
+	input    routerQuery
 	target   routerTarget
 	admitted sync.Once
 	started  sync.Once
@@ -229,8 +229,8 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 			p.router.skipf(c.id, routerStageAdmission, routerSkipRouterDisabled)
 			return
 		}
-		input, _ := routerInput(record.Entry, p.router.register != nil)
-		if input != p.input {
+		input, _ := routerRequest(record.Entry, p.router.register != nil)
+		if !input.equal(p.input) {
 			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
 			return
 		}
@@ -270,44 +270,59 @@ func (u *userRouter) notify(id string) {
 	}
 }
 
-// Only a fresh human send is eligible. Steer is also set on ordinary
-// questions submitted to a busy Lead. A promotion has SteeredFrom instead.
-// VoiceInput alone does not disqualify: the voice wrapper is synthesized
-// later by Entry.Text(), while raw markup in Parts is still rejected below.
-// Attachment-bearing input (images, picks, files, consoles) is rejected
-// here on purpose: it routes directly to the Lead, preserving its visual
-// or file context for the Lead instead of a text-only classification.
+// routerInput is routerRequest's text projection: the user's own text (or
+// the structured board body) and whether an explorer may answer it.
 func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) {
-	if !e.User || e.Interrupt || e.Command != nil || e.Cron != nil || e.SystemNotice || e.EventID != "" ||
-		e.SteeredFrom != "" || len(e.Images)+len(e.ImageNums)+len(e.Picks)+len(e.Consoles) != 0 || len(e.Parts) > 1 {
+	q, ok := routerRequest(e, allowBoard)
+	if !ok {
 		return "", false
 	}
-	if len(e.Parts) == 1 {
-		query = e.Parts[0]
+	return q.Text, q.explore()
+}
+
+// Only a fresh human send is eligible; an explicit steer (Steer) goes
+// straight to the Lead and a promotion has SteeredFrom. VoiceInput alone
+// does not disqualify: the voice wrapper is synthesized later by
+// Entry.Text(). Only mechanical invariants remain: a leading command
+// prefix and the user text size cap. Attachments never disqualify; they
+// travel as metadata (routerAttachments), never as bodies.
+func routerRequest(e wsinbox.Entry, allowBoard bool) (routerQuery, bool) {
+	if !e.User || e.Steer || e.Interrupt || e.Command != nil || e.Cron != nil || e.SystemNotice || e.EventID != "" ||
+		e.SteeredFrom != "" {
+		return routerQuery{}, false
 	}
-	if len(query) > routerQueryMaxBytes {
-		return "", false
+	// Routing.Text precedes file block expansion. Without it, Parts is the
+	// user's own text (a legacy combined entry keeps one paragraph each).
+	text := strings.Join(e.Parts, "\n\n")
+	if e.Routing != nil {
+		text = e.Routing.Text
 	}
-	text := strings.ToLower(strings.TrimSpace(query))
-	if strings.HasPrefix(text, "/") || strings.Contains(text, "/lead-") || strings.Contains(text, "@lead") || strings.Contains(text, "<textfile") ||
-		strings.Contains(text, "<ws:") || strings.Contains(text, "<ws-") {
-		return "", false
+	if len(text) > routerQueryMaxBytes {
+		return routerQuery{}, false
 	}
-	switch strings.Trim(text, " \t\r\n.!?。！？,~") {
-	case "y", "n", "yes", "no", "yeah", "yep", "nope", "ok", "okay", "sure", "agreed", "confirm", "confirmed",
-		"approve", "approved", "reject", "go", "go ahead", "go on", "do it", "lgtm", "sounds good", "yes please", "proceed", "continue", "stop", "cancel", "thanks",
-		"네", "넵", "예", "응", "ㅇ", "ㅇㅇ", "아니", "아니요", "좋아", "좋아요", "좋습니다", "ㅇㅋ", "맞아", "맞아요", "확인", "승인", "진행", "진행해", "진행해줘", "진행해 줘", "진행하세요", "진행해 주세요", "진행해주세요", "계속", "취소", "오케이", "👍", "✅":
-		return "", false
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if strings.HasPrefix(lower, "/") || strings.HasPrefix(lower, "!") {
+		return routerQuery{}, false
 	}
-	if len(e.Chips)+len(e.Topics)+len(e.CloseRequests)+len(e.Mentions) != 0 || strings.Contains(text, "<wb:") {
-		if allowBoard {
-			if body := e.Text(); len(body) <= routerQueryMaxBytes {
-				return body, false
-			}
+	q := routerQuery{Attachments: routerAttachments(e)}
+	if len(e.Chips)+len(e.Topics)+len(e.CloseRequests)+len(e.Mentions) != 0 || strings.Contains(lower, "<wb:") {
+		if !allowBoard {
+			return routerQuery{}, false
 		}
-		return "", false
+		// The structured body keeps answers, mentions and close requests
+		// (answer-only sends included) but never attachment bodies.
+		view := e
+		view.Routing, view.Parts = nil, []string{text}
+		view.Picks, view.Consoles, view.Images, view.ImageNums = nil, nil, nil, nil
+		body := view.Text()
+		if len(body) > routerQueryMaxBytes || strings.TrimSpace(body) == "" {
+			return routerQuery{}, false
+		}
+		q.Text, q.Board = body, true
+		return q, true
 	}
-	return query, text != ""
+	q.Text = text
+	return q, lower != "" || len(q.Attachments) != 0
 }
 
 // ClassifyPageInput does no admission or child work. All potentially blocking
@@ -328,8 +343,8 @@ func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry ws
 		u.skipf(replyID, routerStageClassify, routerSkipClassifyCanceled)
 		return nil
 	}
-	query, explore := routerInput(entry, u.register != nil)
-	if strings.TrimSpace(query) == "" {
+	query, eligible := routerRequest(entry, u.register != nil)
+	if !eligible {
 		u.skipf(replyID, routerStageInput, routerSkipInputIneligible)
 		return nil
 	}
@@ -357,7 +372,7 @@ func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry ws
 	result := make(chan wsdashboard.PageRoute, 1)
 	go func() {
 		defer func() { <-u.classifying }()
-		result <- u.classify(ctx, c, entry, query, explore)
+		result <- u.classify(ctx, c, entry, query)
 	}()
 	// The classify goroutine records its own terminal gate; only a route it
 	// produced and this caller discarded as stale is recorded here.

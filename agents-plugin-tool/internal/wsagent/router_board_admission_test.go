@@ -278,7 +278,7 @@ func TestRouterBoardPreRouterSidecarGates(t *testing.T) {
 
 	// ON with sidecar enabled and whiteboard_only on advertises explore and board routes.
 	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
-	if r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?")) != nil {
+	if routedAway(r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?"))) {
 		t.Fatal("lead decision must fail open")
 	}
 	checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new", boardPre, boardDirect)
@@ -291,7 +291,7 @@ func TestRouterBoardPreRouterSidecarGates(t *testing.T) {
 		t.Fatalf("record after whiteboard_only off = %+v, want sidecar and pre-router still enabled", rec)
 	}
 	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
-	if r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?")) != nil {
+	if routedAway(r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?"))) {
 		t.Fatal("lead decision must fail open")
 	}
 	checkRouterSchema(t, f.pool.requests()[1], "lead", "explore_new")

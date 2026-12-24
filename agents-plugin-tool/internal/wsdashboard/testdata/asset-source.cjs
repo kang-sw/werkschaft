@@ -44,6 +44,17 @@ function readAssetSource(pkg, name) {
     "gal-launch.js": ["gal-launch-helpers.js", "gal-launch.js"],
   });
   Object.assign(fragments, {
+    "dashboard-daemon-confirm.js": ["dashboard-daemon-confirm.js", "dashboard-daemon-confirm-grants.js"],
+    "dashboard-daemon-bridge.js": ["dashboard-daemon-bridge-frame.js", "dashboard-daemon-bridge.js"],
+    "dashboard-holders.js": ["dashboard-holders-state.js", "dashboard-holders.js"],
+  });
+  Object.assign(fragments, {
+    "dashboard-locks.js": ["dashboard-locks.js", "dashboard-locks-panel.js"],
+    "dashboard-git.js": ["dashboard-git-log.js", "dashboard-git.js"],
+    "dashboard-hud.js": ["dashboard-hud.js", "dashboard-hud-tooltip.js"],
+    "cards-gallery-global.js": ["cards-gallery-global.js", "cards-gallery-global-panels.js"],
+  });
+  Object.assign(fragments, {
     "preview-region.js": ["preview-region.js", "preview-region-scale.js"],
   });
   Object.assign(fragments, {

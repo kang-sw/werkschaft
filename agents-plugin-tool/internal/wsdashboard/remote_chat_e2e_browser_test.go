@@ -200,7 +200,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	store, err := openFixtureBridgeStore(t, filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	peerStore, err := wsremote.OpenBridgeStore(filepath.Join(peerDir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	peerStore, err := openFixtureBridgeStore(t, filepath.Join(peerDir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

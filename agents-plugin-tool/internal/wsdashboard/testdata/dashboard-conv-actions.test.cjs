@@ -65,6 +65,7 @@ function harness({standalone = false, frames = false} = {}) {
     Object.assign(context, {
       postDoc() { throw Error('action relay must not post back to the document frame'); },
       inBoard: f => f.scope === 'board',
+      $: id => id === 'erouter-dock' ? {contains: f => f.scope === 'router'} : null,
       q: selector => selector === 'iframe.doc-frame' ? [frame] : [],
     });
     vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + readAssetSource('wsdashboard', 'dashboard-frames.js'), context);
@@ -162,6 +163,7 @@ test('frame relay resolves a connected conversation source and document key befo
   assert.equal(h.messages.length, 1);
   for (const block of [
     h => { h.frame.scope = 'board'; h.relay(); },
+    h => { h.frame.scope = 'router'; h.relay(); },
     h => { h.frame.scope = 'elsewhere'; h.relay(); },
     h => { h.frame.isConnected = false; h.relay(); },
     h => h.relay({}, {source: {}}),

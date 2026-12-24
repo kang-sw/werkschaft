@@ -53,12 +53,25 @@ type credentialStore interface {
 // file into its path (*wscred.Store).
 type legacyCredentialMigrator interface{ MigrateLegacy() error }
 
+// legacyCredentialSealer is a store that can rewrite a plaintext credential
+// file as the sealed one (*wscred.Store).
+type legacyCredentialSealer interface{ SealLegacy() error }
+
 // migrateCredentials runs the one-time legacy-file move for a store that has
-// one. The caller holds the daemon's lock. A failure is logged and the store
-// still serves the path it has.
+// one and then, as the file's owner, seals a plaintext file once. The caller
+// holds the daemon's lock. A failure is logged and the store still serves the
+// path and the file it has.
 func migrateCredentials(store any, logw io.Writer) {
-	if m, ok := store.(legacyCredentialMigrator); ok {
-		if err := m.MigrateLegacy(); err != nil {
+	m, ok := store.(legacyCredentialMigrator)
+	if !ok {
+		return
+	}
+	if err := m.MigrateLegacy(); err != nil {
+		fmt.Fprintf(logw, "dashboard: %v\n", err)
+		return
+	}
+	if s, ok := store.(legacyCredentialSealer); ok {
+		if err := s.SealLegacy(); err != nil {
 			fmt.Fprintf(logw, "dashboard: %v\n", err)
 		}
 	}

@@ -43,6 +43,24 @@ func claudeConnectionPolicy() ConnectionPolicy {
 	}
 }
 
+var _ routerImageInput = ClaudeBackend{}
+
+// ReadsImageInput: Claude Code hands an image file it reads (natively or as
+// an MCP image result) to the model as image content, and every Claude model
+// family accepts image input. The default model, a family alias or a
+// claude- model ID is evidence; any other ID (a custom gateway) is unknown.
+func (ClaudeBackend) ReadsImageInput(_, model string) (reads, known bool) {
+	model, _ = strings.CutSuffix(strings.TrimSpace(model), "[1m]")
+	switch model {
+	case "", "default", "haiku", "sonnet", "opus", "opusplan":
+		return true, true
+	}
+	if strings.HasPrefix(model, "claude-") {
+		return true, true
+	}
+	return false, false
+}
+
 // claudeDashboardTraits: Claude's live snapshots report the account's usage,
 // its snapshot rows without a daemon identity are its own subagents, an
 // ended terminal session can be taken over, and the daemon's replayed

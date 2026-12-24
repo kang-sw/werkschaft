@@ -15,7 +15,8 @@ import (
 
 // Account state and keys are Type 2 small mutable state; roster rows are Type 4
 // history. Reads use RAM and a mutation appends only its new suffix in one WAL
-// commit on the bridge store's held connection. user_version remains 1.
+// commit on the bridge store's held connection. The account value, keys and
+// bootstrap tokens are sealed columns (bridge_secrets.go); the roster is public.
 const bridgeAccountSchema = `
 CREATE TABLE IF NOT EXISTS bridge_account_bootstrap_installed (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT NOT NULL);
@@ -95,9 +96,9 @@ func verifiedAccountRoster(a accountStored) (*account.Roster, error) {
 func (s *BridgeStore) restoreAccountStore() error {
 	ctx := context.Background()
 	a := accountStored{State: "none"}
-	var raw string
+	var sealed []byte
 	s.reads.Add(1)
-	err := s.conn.QueryRowContext(ctx, "SELECT value FROM bridge_account WHERE singleton=1").Scan(&raw)
+	err := s.conn.QueryRowContext(ctx, "SELECT value FROM bridge_account WHERE singleton=1").Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err = s.conn.ExecContext(ctx, "DELETE FROM bridge_account_roster"); err != nil {
 			return err
@@ -108,17 +109,34 @@ func (s *BridgeStore) restoreAccountStore() error {
 	if err != nil {
 		return err
 	}
+	raw, err := s.openText("bridge_account", "value", bridgeSingletonRow, sealed)
+	if err != nil {
+		return err
+	}
 	if json.Unmarshal([]byte(raw), &a) != nil {
 		return errors.New("wsremote: invalid account state")
 	}
 	s.reads.Add(1)
-	if err = s.conn.QueryRowContext(ctx, "SELECT approver_private,root_private,bootstrap_token FROM bridge_account_keys WHERE singleton=1").Scan(&a.ApproverPrivate, &a.RootPrivate, &a.BootstrapToken); err != nil {
+	var approver, rootKey, bootstrap, installedRaw []byte
+	if err = s.conn.QueryRowContext(ctx, "SELECT approver_private,root_private,bootstrap_token FROM bridge_account_keys WHERE singleton=1").Scan(&approver, &rootKey, &bootstrap); err != nil {
+		return err
+	}
+	if a.ApproverPrivate, err = s.openBlob("bridge_account_keys", "approver_private", bridgeSingletonRow, approver); err != nil {
+		return err
+	}
+	if a.RootPrivate, err = s.openBlob("bridge_account_keys", "root_private", bridgeSingletonRow, rootKey); err != nil {
+		return err
+	}
+	if a.BootstrapToken, err = s.openText("bridge_account_keys", "bootstrap_token", bridgeSingletonRow, bootstrap); err != nil {
 		return err
 	}
 	s.reads.Add(1)
-	var installed string
-	err = s.conn.QueryRowContext(ctx, "SELECT token FROM bridge_account_bootstrap_installed WHERE singleton=1").Scan(&installed)
+	err = s.conn.QueryRowContext(ctx, "SELECT token FROM bridge_account_bootstrap_installed WHERE singleton=1").Scan(&installedRaw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	installed, err := s.openText("bridge_account_bootstrap_installed", "token", bridgeSingletonRow, installedRaw)
+	if err != nil {
 		return err
 	}
 	a.BootstrapInstalled = a.BootstrapToken != "" && installed == a.BootstrapToken
@@ -249,16 +267,36 @@ func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 		if err := s.writeMeshBinding(tx, a); err != nil {
 			return err
 		}
-		if _, e := tx.Exec("INSERT INTO bridge_account VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET value=excluded.value", string(raw)); e != nil {
+		value, e := s.sealText("bridge_account", "value", bridgeSingletonRow, string(raw))
+		if e != nil {
 			return e
 		}
-		// []byte{} avoids NULL when a key is absent; private bytes follow bridge_host.
-		if _, e := tx.Exec("INSERT INTO bridge_account_keys VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET approver_private=excluded.approver_private,root_private=excluded.root_private,bootstrap_token=excluded.bootstrap_token",
-			append([]byte{}, a.ApproverPrivate...), append([]byte{}, a.RootPrivate...), a.BootstrapToken); e != nil {
+		if _, e = tx.Exec("INSERT INTO bridge_account VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET value=excluded.value", value); e != nil {
+			return e
+		}
+		// sealBlob keeps an absent key a zero-length BLOB, never NULL.
+		approver, e := s.sealBlob("bridge_account_keys", "approver_private", bridgeSingletonRow, a.ApproverPrivate)
+		if e != nil {
+			return e
+		}
+		rootKey, e := s.sealBlob("bridge_account_keys", "root_private", bridgeSingletonRow, a.RootPrivate)
+		if e != nil {
+			return e
+		}
+		bootstrap, e := s.sealText("bridge_account_keys", "bootstrap_token", bridgeSingletonRow, a.BootstrapToken)
+		if e != nil {
+			return e
+		}
+		if _, e = tx.Exec("INSERT INTO bridge_account_keys VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET approver_private=excluded.approver_private,root_private=excluded.root_private,bootstrap_token=excluded.bootstrap_token",
+			approver, rootKey, bootstrap); e != nil {
 			return e
 		}
 		if a.BootstrapInstalled {
-			if _, e := tx.Exec("INSERT INTO bridge_account_bootstrap_installed VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET token=excluded.token", a.BootstrapToken); e != nil {
+			installed, e := s.sealText("bridge_account_bootstrap_installed", "token", bridgeSingletonRow, a.BootstrapToken)
+			if e != nil {
+				return e
+			}
+			if _, e = tx.Exec("INSERT INTO bridge_account_bootstrap_installed VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET token=excluded.token", installed); e != nil {
 				return e
 			}
 		} else if _, e := tx.Exec("DELETE FROM bridge_account_bootstrap_installed"); e != nil {
@@ -282,7 +320,7 @@ func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 			}
 		}
 		if c != s.serve {
-			return writeBridgeConfig(tx, c)
+			return s.writeBridgeConfig(tx, c)
 		}
 		return nil
 	}); err != nil {

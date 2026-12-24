@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/kang-sw/devenv/internal/wsprivfile"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"golang.org/x/sys/windows"
 )
@@ -133,17 +134,5 @@ func ownerOnlyDACL() (*windows.ACL, *windows.SECURITY_DESCRIPTOR, error) {
 }
 
 func buildOwnerOnlyDACL(aceFlags string) (*windows.ACL, *windows.SECURITY_DESCRIPTOR, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return nil, nil, err
-	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;" + aceFlags + ";FA;;;" + user.User.Sid.String() + ")")
-	if err != nil {
-		return nil, nil, err
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		return nil, nil, err
-	}
-	return dacl, sd, nil
+	return wsprivfile.BuildOwnerOnlyDACL(aceFlags)
 }

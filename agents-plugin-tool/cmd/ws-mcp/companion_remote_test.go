@@ -257,7 +257,7 @@ func TestCompanionRemoteDisabledAdmissionAndRestore(t *testing.T) {
 // Exercise the authenticated route with the real runner's close metadata.
 func companionRemoteHTTPBinding(t *testing.T, f *companionFixture, store *wsremote.Store, id, mode string, status int) {
 	t.Helper()
-	bs, err := wsremote.OpenBridgeStore(filepath.Join(t.TempDir(), wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	bs, err := openFixtureBridgeStore(t, filepath.Join(t.TempDir(), wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

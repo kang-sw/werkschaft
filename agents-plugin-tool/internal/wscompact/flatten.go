@@ -36,6 +36,10 @@ type FlattenInput struct {
 	Secrets  []string            // session WSKey + other configured secrets; Scrub applied to every text
 	Status   EvidenceStatus      // availability marker carried into the rendered stream
 	Reason   string
+	// StripMedia replaces inline base64/data-URL media spans in record bodies
+	// with "[binary/media omitted: ~N bytes]" markers. Only compaction callers
+	// set it; the zero value keeps transcript.read rendering byte-identical.
+	StripMedia bool
 }
 
 type flatSpanEvent struct {
@@ -102,7 +106,7 @@ func FlattenSpan(in FlattenInput) *FlatSpan {
 			if !auditModelVisible(ev) {
 				continue
 			}
-			events = append(events, flattenAuditEnvelope(ev, in.Secrets))
+			events = append(events, flattenAuditEnvelope(ev, in.Secrets, in.StripMedia))
 		}
 	}
 
@@ -110,7 +114,7 @@ func FlattenSpan(in FlattenInput) *FlatSpan {
 		if in.AuditOK && isAuditDuplicatingRingKind(rec.Kind) {
 			continue
 		}
-		events = append(events, flattenRingRecord(rec, in.Secrets))
+		events = append(events, flattenRingRecord(rec, in.Secrets, in.StripMedia))
 	}
 
 	slices.SortStableFunc(events, func(a, b flatSpanEvent) int {
@@ -361,13 +365,23 @@ func nonEmptyOr(v, fallback string) string {
 	return v
 }
 
+// transcriptCleanStrip cleans s and, when strip is set, replaces inline media
+// spans in the cleaned text. The redacted flag reflects cleaning only.
+func transcriptCleanStrip(s string, secrets []string, strip bool) (string, bool) {
+	clean, red := transcriptClean(s, secrets)
+	if strip {
+		clean = stripTranscriptMedia(clean)
+	}
+	return clean, red
+}
+
 func cleanAttrValue(s string, secrets []string) string {
 	clean := Scrub(s, secrets...)
 	return strings.ToValidUTF8(clean, "")
 }
 
-func renderXMLMessage(role string, at time.Time, subkind string, truncated bool, body string, secrets []string) string {
-	cleanBody, _ := transcriptClean(body, secrets)
+func renderXMLMessage(role string, at time.Time, subkind string, truncated bool, body string, secrets []string, strip bool) string {
+	cleanBody, _ := transcriptCleanStrip(body, secrets, strip)
 	var attrs strings.Builder
 	appendAttr(&attrs, "role", role)
 	if stamp := flattenStamp(at); stamp != "" {
@@ -428,10 +442,10 @@ func auditModelVisible(ev wsaudit.Envelope) bool {
 // RenderAuditText renders one whole, scrubbed transcript record regardless
 // of whether it contributes to pooled compaction.
 func RenderAuditText(ev wsaudit.Envelope, secrets []string) string {
-	return flattenAuditEnvelope(ev, secrets).event.Text
+	return flattenAuditEnvelope(ev, secrets, false).event.Text
 }
 
-func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
+func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string, strip bool) flatSpanEvent {
 	base := FlatEvent{
 		Source: FlatSourceAudit,
 		ID:     ev.ID,
@@ -445,7 +459,7 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 		if body == "" {
 			body = ev.In
 		}
-		base.Text = renderXMLMessage("user", ev.At, ev.Subkind, ev.StoredTrunc != nil || ev.Meta["truncated"] == true, body, secrets)
+		base.Text = renderXMLMessage("user", ev.At, ev.Subkind, ev.StoredTrunc != nil || ev.Meta["truncated"] == true, body, secrets, strip)
 		return flatSpanEvent{event: base, dialog: true}
 
 	case wsaudit.KindAssistantText:
@@ -453,7 +467,7 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 		if body == "" {
 			body = ev.In
 		}
-		base.Text = renderXMLMessage("assistant", ev.At, ev.Subkind, ev.StoredTrunc != nil || ev.Meta["truncated"] == true, body, secrets)
+		base.Text = renderXMLMessage("assistant", ev.At, ev.Subkind, ev.StoredTrunc != nil || ev.Meta["truncated"] == true, body, secrets, strip)
 		return flatSpanEvent{event: base, dialog: true}
 
 	case wsaudit.KindToolCall:
@@ -463,7 +477,7 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 		cleanParentID, redPID := transcriptClean(ev.ParentID, secrets)
 		parentTool, _ := ev.Meta["parent_tool"].(string)
 		cleanParentTool, redPT := transcriptClean(parentTool, secrets)
-		cleanArgs, redArgs := transcriptClean(ev.In, secrets)
+		cleanArgs, redArgs := transcriptCleanStrip(ev.In, secrets, strip)
 		rec := flatAuditJSON{
 			Type:       string(ev.Kind),
 			ID:         cleanID,
@@ -487,7 +501,7 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 		cleanParentID, redPID := transcriptClean(ev.ParentID, secrets)
 		parentTool, _ := ev.Meta["parent_tool"].(string)
 		cleanParentTool, redPT := transcriptClean(parentTool, secrets)
-		cleanBody, redBody := transcriptClean(ev.Out, secrets)
+		cleanBody, redBody := transcriptCleanStrip(ev.Out, secrets, strip)
 		status := "ok"
 		if auditMetaFailed(ev.Meta) {
 			status = "failed"
@@ -517,10 +531,10 @@ func flattenAuditEnvelope(ev wsaudit.Envelope, secrets []string) flatSpanEvent {
 		cleanCallID, redCall := transcriptClean(ev.CallID, secrets)
 		cleanParentID, redPID := transcriptClean(ev.ParentID, secrets)
 		cleanAgentID, redAID := transcriptClean(ev.AgentID, secrets)
-		cleanIn, redIn := transcriptClean(ev.In, secrets)
-		cleanOut, redOut := transcriptClean(ev.Out, secrets)
-		cleanRaw, redRaw := transcriptClean(ev.Raw, secrets)
-		cleanMeta, redMeta := cleanMetaMap(ev.Meta, secrets, 0)
+		cleanIn, redIn := transcriptCleanStrip(ev.In, secrets, strip)
+		cleanOut, redOut := transcriptCleanStrip(ev.Out, secrets, strip)
+		cleanRaw, redRaw := transcriptCleanStrip(ev.Raw, secrets, strip)
+		cleanMeta, redMeta := cleanMetaMap(ev.Meta, secrets, 0, strip)
 		rec := flatAuditJSON{
 			Type:      string(ev.Kind),
 			ID:        cleanID,
@@ -566,7 +580,7 @@ type flatRingJSON struct {
 	PermissionDenial *wslive.PermissionDenial `json:"permission_denial,omitempty"`
 }
 
-func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
+func flattenRingRecord(rec wslive.RingRecord, secrets []string, strip bool) flatSpanEvent {
 	base := FlatEvent{
 		Source: FlatSourceRing,
 		ID:     rec.Name,
@@ -577,11 +591,11 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 
 	switch e.Kind {
 	case wslive.RingUser:
-		base.Text = renderXMLMessage("user", rec.At, "", e.Truncated, e.Text, secrets)
+		base.Text = renderXMLMessage("user", rec.At, "", e.Truncated, e.Text, secrets, strip)
 		return flatSpanEvent{event: base, dialog: true}
 
 	case wslive.RingReply:
-		base.Text = renderXMLMessage("assistant", rec.At, "", e.Truncated, e.Text, secrets)
+		base.Text = renderXMLMessage("assistant", rec.At, "", e.Truncated, e.Text, secrets, strip)
 		return flatSpanEvent{event: base, dialog: true}
 
 	case wslive.RingMail:
@@ -599,7 +613,7 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 		if e.Text == "" {
 			base.Text = "<mail" + attrs.String() + "/>"
 		} else {
-			cleanBody, _ := transcriptClean(e.Text, secrets)
+			cleanBody, _ := transcriptCleanStrip(e.Text, secrets, strip)
 			base.Text = "<mail" + attrs.String() + ">\n" + cleanBody + "\n</mail>"
 		}
 		return flatSpanEvent{event: base, dialog: true}
@@ -618,7 +632,7 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 		if e.Text == "" {
 			base.Text = "<wake" + attrs.String() + "/>"
 		} else {
-			cleanBody, _ := transcriptClean(e.Text, secrets)
+			cleanBody, _ := transcriptCleanStrip(e.Text, secrets, strip)
 			base.Text = "<wake" + attrs.String() + ">\n" + cleanBody + "\n</wake>"
 		}
 		return flatSpanEvent{event: base, dialog: true}
@@ -635,7 +649,7 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 		if e.Text == "" {
 			base.Text = "<command" + attrs.String() + "/>"
 		} else {
-			cleanBody, _ := transcriptClean(e.Text, secrets)
+			cleanBody, _ := transcriptCleanStrip(e.Text, secrets, strip)
 			base.Text = "<command" + attrs.String() + ">\n" + cleanBody + "\n</command>"
 		}
 		return flatSpanEvent{event: base, dialog: true}
@@ -644,7 +658,7 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 		cleanID, _ := transcriptClean(rec.Name, secrets)
 		cleanOrigin, _ := transcriptClean(e.Origin, secrets)
 		cleanCaption, _ := transcriptClean(e.Caption, secrets)
-		cleanText, _ := transcriptClean(e.Text, secrets)
+		cleanText, _ := transcriptCleanStrip(e.Text, secrets, strip)
 		cleanReason, _ := transcriptClean(e.Reason, secrets)
 		cleanTrigger, _ := transcriptClean(e.Trigger, secrets)
 		recJSON := flatRingJSON{
@@ -663,18 +677,18 @@ func flattenRingRecord(rec wslive.RingRecord, secrets []string) flatSpanEvent {
 			Reason:           cleanReason,
 			Trigger:          cleanTrigger,
 			CompactFailed:    e.CompactFailed,
-			Tools:            cleanToolSummary(e.Tools, secrets),
+			Tools:            cleanToolSummary(e.Tools, secrets, strip),
 			Card:             cleanCardRef(e.Card, secrets),
 			UI:               cleanUICommand(e.UI, secrets),
-			Notice:           cleanNotice(e.Notice, secrets),
-			PermissionDenial: cleanPermissionDenial(e.PermissionDenial, secrets),
+			Notice:           cleanNotice(e.Notice, secrets, strip),
+			PermissionDenial: cleanPermissionDenial(e.PermissionDenial, secrets, strip),
 		}
 		base.Text = mustEncodeJSONLine(recJSON)
 		return flatSpanEvent{event: base}
 	}
 }
 
-func cleanToolSummary(ts *wslive.ToolSummary, secrets []string) *wslive.ToolSummary {
+func cleanToolSummary(ts *wslive.ToolSummary, secrets []string, strip bool) *wslive.ToolSummary {
 	if ts == nil {
 		return nil
 	}
@@ -709,7 +723,7 @@ func cleanToolSummary(ts *wslive.ToolSummary, secrets []string) *wslive.ToolSumm
 				for j, c := range b.CallArgs {
 					c.ParentID, _ = transcriptClean(c.ParentID, secrets)
 					c.Name, _ = transcriptClean(c.Name, secrets)
-					c.ArgsPreview, _ = transcriptClean(c.ArgsPreview, secrets)
+					c.ArgsPreview, _ = transcriptCleanStrip(c.ArgsPreview, secrets, strip)
 					c.ID, _ = transcriptClean(c.ID, secrets)
 					calls[j] = c
 				}
@@ -743,17 +757,17 @@ func cleanUICommand(u *wslive.UICommand, secrets []string) *wslive.UICommand {
 	return &out
 }
 
-func cleanNotice(n *wslive.Notice, secrets []string) *wslive.Notice {
+func cleanNotice(n *wslive.Notice, secrets []string, strip bool) *wslive.Notice {
 	if n == nil {
 		return nil
 	}
 	out := *n
 	out.Kind, _ = transcriptClean(n.Kind, secrets)
-	out.Text, _ = transcriptClean(n.Text, secrets)
+	out.Text, _ = transcriptCleanStrip(n.Text, secrets, strip)
 	return &out
 }
 
-func cleanPermissionDenial(p *wslive.PermissionDenial, secrets []string) *wslive.PermissionDenial {
+func cleanPermissionDenial(p *wslive.PermissionDenial, secrets []string, strip bool) *wslive.PermissionDenial {
 	if p == nil {
 		return nil
 	}
@@ -762,14 +776,14 @@ func cleanPermissionDenial(p *wslive.PermissionDenial, secrets []string) *wslive
 	out.ToolUseID, _ = transcriptClean(p.ToolUseID, secrets)
 	out.Command, _ = transcriptClean(p.Command, secrets)
 	out.ReasonType, _ = transcriptClean(p.ReasonType, secrets)
-	out.Reason, _ = transcriptClean(p.Reason, secrets)
-	out.Message, _ = transcriptClean(p.Message, secrets)
+	out.Reason, _ = transcriptCleanStrip(p.Reason, secrets, strip)
+	out.Message, _ = transcriptCleanStrip(p.Message, secrets, strip)
 	out.ChildID, _ = transcriptClean(p.ChildID, secrets)
 	out.ChildLabel, _ = transcriptClean(p.ChildLabel, secrets)
 	return &out
 }
 
-func cleanMetaMap(m map[string]any, secrets []string, depth int) (map[string]any, bool) {
+func cleanMetaMap(m map[string]any, secrets []string, depth int, strip bool) (map[string]any, bool) {
 	if len(m) == 0 || depth > 32 {
 		return nil, false
 	}
@@ -777,26 +791,26 @@ func cleanMetaMap(m map[string]any, secrets []string, depth int) (map[string]any
 	redacted := false
 	for k, v := range m {
 		ck, rk := transcriptClean(k, secrets)
-		cv, rv := cleanMetaValue(v, secrets, depth+1)
+		cv, rv := cleanMetaValue(v, secrets, depth+1, strip)
 		out[ck] = cv
 		redacted = redacted || rk || rv
 	}
 	return out, redacted
 }
 
-func cleanMetaValue(v any, secrets []string, depth int) (any, bool) {
+func cleanMetaValue(v any, secrets []string, depth int, strip bool) (any, bool) {
 	if depth > 32 || v == nil {
 		return v, false
 	}
 	switch x := v.(type) {
 	case string:
-		return transcriptClean(x, secrets)
+		return transcriptCleanStrip(x, secrets, strip)
 	case []string:
 		out := make([]string, len(x))
 		red := false
 		for i, item := range x {
 			var r bool
-			out[i], r = transcriptClean(item, secrets)
+			out[i], r = transcriptCleanStrip(item, secrets, strip)
 			red = red || r
 		}
 		return out, red
@@ -805,7 +819,7 @@ func cleanMetaValue(v any, secrets []string, depth int) (any, bool) {
 		red := false
 		for i, item := range x {
 			var r bool
-			out[i], r = cleanMetaValue(item, secrets, depth+1)
+			out[i], r = cleanMetaValue(item, secrets, depth+1, strip)
 			red = red || r
 		}
 		return out, red
@@ -814,13 +828,13 @@ func cleanMetaValue(v any, secrets []string, depth int) (any, bool) {
 		red := false
 		for k, val := range x {
 			ck, rk := transcriptClean(k, secrets)
-			cv, rv := transcriptClean(val, secrets)
+			cv, rv := transcriptCleanStrip(val, secrets, strip)
 			out[ck] = cv
 			red = red || rk || rv
 		}
 		return out, red
 	case map[string]any:
-		return cleanMetaMap(x, secrets, depth+1)
+		return cleanMetaMap(x, secrets, depth+1, strip)
 	default:
 		return v, false
 	}

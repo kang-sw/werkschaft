@@ -138,6 +138,38 @@
       f.parentNode.replaceChild(p, f);
     });
   }
+  // Router cards (#erouter-dock) mount their answer views on this same bridge
+  // and permission filter. The stack owns their lifetime: it releases a card's
+  // frames before it refills, collapses, evicts or disposes the card, so
+  // nothing waits for a band or a mutation sweep to notice the removal.
+  function routerFrame(f) {
+    var dock = $("erouter-dock");
+    return !!(f && f.isConnected && dock && dock !== f && dock.contains(f));
+  }
+  var routerFrames = {
+    mount: function (scope) { if (routerFrame(scope)) mountFramesPaced(scope); },
+    release: function (scope) {
+      q("iframe.doc-frame", scope).forEach(function (f) {
+        frameSizes.delete(f);
+        unmountFrame(f, true);
+        frameCapUnmount(f);
+      });
+      q("div.doc-frame", scope).forEach(function (p) {
+        frameCapRelease(p);
+        frameCapReleasePaused(p);
+        p.remove();
+      });
+    }
+  };
+  function routerFrameHeights(batch) {
+    batch.forEach(function (h, f) {
+      if (!routerFrame(f)) return;
+      f.style.height = Math.ceil(h) + "px";
+      f.wbFirst = f.wbUnmounted = false;
+      batch.delete(f);
+      postTheme(f);
+    });
+  }
   function convoFrameHeights(batch) {
     var frames = [];
     batch.forEach(function (h, f) { if (convoFrame(f)) frames.push([f, Math.ceil(h)]); });

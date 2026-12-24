@@ -259,7 +259,7 @@ func TestRouterRuntimeFailureClassifierGates(t *testing.T) {
 		{"invalid reply", routerDiagPool{text: "not json", supports: true}, false, "", routerSkipClassifierInvalid},
 		{"wrapped canceled", routerDiagPool{err: fmt.Errorf("dial: %w", context.Canceled), supports: true}, false, "", routerSkipClassifyCanceled},
 		{"wrapped deadline", routerDiagPool{err: fmt.Errorf("dial: %w", context.DeadlineExceeded), supports: true}, false, "", routerSkipClassifyCanceled},
-		{"low confidence", routerDiagPool{text: `{"route":"explore_new","confidence":"low","mixed":false}`, supports: true}, false, "", routerSkipClassifierDeclined},
+		{"low confidence", routerDiagPool{text: `{"route":"explore_new","confidence":"low","mixed":false,"lead_delivery":"follow_up"}`, supports: true}, false, "", routerSkipClassifierDeclined},
 		{"caller canceled", routerDiagPool{text: routerDecision("explore_new"), supports: true}, true, "", routerSkipClassifyCanceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -271,7 +271,7 @@ func TestRouterRuntimeFailureClassifierGates(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			if route := f.runner.ClassifyPageInput(ctx, f.c.id, routerQuestion("Where is the parser?")); route != nil {
+			if route := f.runner.ClassifyPageInput(ctx, f.c.id, routerQuestion("Where is the parser?")); routedAway(route) {
 				t.Fatal("failed classifier produced a route")
 			}
 			snap := f.runner.RouterHistory(f.c.id)
