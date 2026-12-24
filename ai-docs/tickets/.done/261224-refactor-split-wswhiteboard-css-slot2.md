@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ae53ce4571be5cdf
 sage-review-completeness-reviewed: ae53ce4571be5cdf
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Whiteboard CSS Slot 2 (`page-stream.css`, `page-items.css`)
@@ -134,3 +135,19 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
    - Run Playwright browser checks where Playwright is configured (`NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`), using `-v` and verifying every listed test reports `--- PASS:` (never silent `--- SKIP:`):
      - `(cd agents-plugin-tool && go test -tags=browser -v -count=1 ./internal/wsdashboard -run '^(TestHoverInvalidationBrowser|TestIndicatorCompositingBrowser|TestBoardScrollUpdateBoundaryBrowser|TestBoardSnapDeck0512Browser|TestBoardSnapDeckP4Browser|TestBoardScrollP1FixesBrowser|TestBoardSnapDeckP2Browser|TestBoardSnapDeckFeelBrowser|TestBoardSnapDeckP3Browser|TestBoardScrollStabilityBrowser|TestBoardViewportLiveBlankBrowser)$')`
      - `node agents-plugin-tool/internal/wsdashboard/testdata/board-audit.browser.cjs` (exercises migrated `board-audit.browser.cjs` directly)
+
+### Result (511845774b) - 2026-12-24
+
+- Split `page-stream.css` and `page-items.css` verbatim at `L263/L264` with zero-separator byte parity against base `303fa1575f` (all 4 files `<= 30,720 B`, `CR=0`, `git ls-files --eol` `i/lf w/lf attr/text=auto eol=lf`):
+  - `agents-plugin-tool/internal/wswhiteboard/assets/page-stream.css`: `26,370 B` (`263` lines) + `page-stream-paired.css`: `22,250 B` (`260` lines) = `48,620 B` (SHA-256 `c149ad18a20e1c11d31025a794cb12a15298c08941218d650eb154e894b5d273`)
+  - `agents-plugin-tool/internal/wswhiteboard/assets/page-items.css`: `24,627 B` (`263` lines) + `page-items-status.css`: `18,171 B` (`207` lines) = `42,798 B` (SHA-256 `06f459604b1e187eba1d44ed757240c052b033f26f3e6cfa2f841c6fc71eb25a`)
+- Updated `pageStyleFiles` (`render_assets.go:31-44`), `TestPageSourceAssembly` (`asset_source_test.go:67`), `TestCSSInfiniteAnimationBudget` (`css_animation_invariant_test.go`: `pageStreamCSS` group + moved `.history-gap`/`.entry-body` allowances and hidden-subtree guard path to `page-stream-paired.css`), `asset-source.cjs` (separate `wswhiteboardFragments` map below untouched `wsdashboard` `fragments` map), `hover_invalidation_browser_test.go` + `testdata/hover-invalidation.browser.cjs` (explicit paired path concatenation), and all 13 direct JS/browser readers (expanding only `page-items.css`/`page-stream.css` via `readAssetSource('wswhiteboard', f)`).
+- Kept `panel-v050/manifest.json`, `allowlist.tsv`, `pages.go`, `.gitattributes`, `dependency_popover_test.go`, `render_state_test.go`, and pre-existing alignment drift in `render_assets.go` untouched.
+- Verification:
+  - `go vet ./internal/wswhiteboard ./internal/wsdashboard`: exit 0; `gofmt -l` clean on edited `asset_source_test.go`, `hover_invalidation_browser_test.go`, `css_animation_invariant_test.go`.
+  - `go test -count=1 ./internal/wswhiteboard`: PASS (`470.834s`).
+  - `go test -count=1 ./internal/wsdashboard -run '^(TestCSSInfiniteAnimationBudget|TestCSSInfiniteAnimationBudgetRejectsRegressions|TestDependencyPopoverCSSScope|TestCSSClassesDoNotCollideAcrossModules|TestWhiteboardPillEdgesCannotMatchHeaderTop|TestBoardSnapDeck0512Contracts)$'`: PASS (`3.225s`).
+  - `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: PASS (`5.928s`).
+  - `node --test` (`ws-view.test.cjs`, `frontend-idle.test.js`, `frontend-mockup-idle.test.js`, `frontend-loaf-phase2-contracts-0.cjs`): 36 pass / 3 pre-existing unrelated failures in `frontend-idle.test.js` (`dashboard-rail*.css` `drop-shadow(`, `page.css` missing `ws-led-blink`, 8 `:has()` hits in `dashboard-*.css`/`insights-report.css`); `page-items.css` clock containment assertion verified PASS.
+  - Playwright browser (`-tags=browser -v -count=1`, non-SKIP): 5 PASS (`TestBoardScrollUpdateBoundaryBrowser` 85.00s, `TestBoardScrollStabilityBrowser` 16.82s, `TestBoardViewportLiveBlankBrowser` 2.66s, `TestHoverInvalidationBrowser` 2.40s, `TestIndicatorCompositingBrowser` 74.37s); 6 FAIL (`TestBoardSnapDeck0512Browser`, `TestBoardScrollP1FixesBrowser`, `TestBoardSnapDeckP2Browser`, `TestBoardSnapDeckFeelBrowser`, `TestBoardSnapDeckP3Browser`, `TestBoardSnapDeckP4Browser`) + `board-audit.browser.cjs` proven disjoint via exact string equality `readAssetSource('wswhiteboard', 'page-items.css'|'page-stream.css') === HEAD` and unedited `board-snap-deck-feel.browser.cjs` also failing (fixture/stub drift: missing `window.wsReadPhase`, `boardJsonActive`, `boardChoiceResets`, null `#bdial`).
+- Review (`full`, clamped from `:large` to `:medium` matching worker tier; covered `303fa1575f05dcaba1a92ca0743c0996a51fa03b..511845774bf645142f7ad93b0e414c89b0d87c58`): all 4 lenses returned `clean` with `ws/review.receipt` recorded and zero `escalation:` signals (5 minor notes only: comment wording on `hover-invalidation`, duplicated fragment list / raw `readFileSync` in `hover-invalidation.browser.cjs`, 1-space `gofmt` alignment on `css_animation_invariant_test.go:25`, negative assertion narrowing in untouched `render_state_test.go:54-59`).
