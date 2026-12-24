@@ -139,3 +139,35 @@ This ticket extends and partially updates `261127-feat-ws-tier-routing-caller-ta
 *Done when:* every listed test passes in the affected packages (from `agents-plugin-tool/`: `go test ./internal/wsconfig ./internal/wsagent ./internal/mcp`, heavy runs via `ws/exec.locked`), the dashboard tier-routing browser suites (`TestTierRoutingUIBrowser` in `internal/wsdashboard/tier_routing_browser_test.go` driving `testdata/tier-routing.browser.cjs` and siblings, `//go:build browser` lane per `ai-docs/manuals/testing.md`) and, when Settings JS or locale strings change, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` from the repository root pass, and the scenario-sheet row is written. Dashboard session exposure may read the bundle from the runner record via `agentRecordEnd` or add an optional `Registration` field (implementation choice under the T0 constraint).
 
 *Promotion gates:* `## Route Facts` populated and unknown-field preservation verified at `ready/` promotion (2026-12-24); the scenario-sheet row lands with this phase per `(7331)`.
+
+### Result (297d9e6db9) - 2026-12-24
+
+Landed on `impl/develop/clock-saga-acre`, range `c9a1200325..297d9e6db9` (base `develop` T0):
+
+- `f9a9d3b6f2`, `28b845b915` wsconfig: `TierContext` spine (`CallerHarness`/`CallerBundle`/`LeadHarness`/`LeadBundle`); `ResolveIn` / `ResolveNodeIn` / `ResolveDecisionIn`; bundle-first `resolveDynamic` with stay-on-self for single-tier bundles, an empty-slot or deleted-bundle fallback to the harness (`BundleFallback` in traces), and a visited-bundle guard. Pre-existing `Resolve*` entry points delegate with a harness-only context.
+- `dc9a2c7389`, `297d9e6db9` wsagent: `AgentCaller.TierBundle` / `RootLeadTierBundle`; optional `Record.RootLeadTierBundle` (`omitempty`, T0 additive); `Runner.RootLeadTierBundle` reads the root lead's live record first (`(7333)`); `LaunchTierBundle` pairs a bundle only with its own launch harness; direct `@lead.<size>` spawn goes through the same resolver as the preview (`(7332)`); a same-backend `SwitchMiniBackend` model/effort override clears the bundle binding. The supervisor stages, pooled compaction summaries and Claude import summaries resolve bundle-first through `TierContext` (`supervisorTierContext`, `summaryTargetResolver`).
+- `0bf7cae80a`, `161e99bb38` mcp: session `tierContext` discovery is used by `config.resolve_agent`, `playbook.render`, `config.tune`/`config.list` traces, `agent.tier_routing`, `buildTuningCatalogIn` and `decisionBinding`. An explicit `harness` drops the caller bundle and an explicit `lead_harness` drops the lead bundle; an explicit empty `lead_harness` means the caller harness without a bundle (`(7334)`). The exported `TierBundleSlug`, `TierGraph.ResolveDynamicIn` and `TierGraph.ContextBundleKeeps` back the dashboard preview.
+- `67b6c892c0` shipped descriptions updated for `config.resolve_agent` / `agent.tier_routing`; tools golden and return-shape baselines regenerated (description text only).
+- `a4091db638` dashboard Settings → Tier Routing: `bundles[].dynamic` preview, `caller_bundle` / `lead_bundle` route params, a bundle-first inspector section and `.tr-dyn-*` styles, with strings in all 11 wsi18n locales.
+- `bb93d21693` `ai-docs/manuals/release-compatibility.md` **Row 80** (bundle-first `@caller`/`@lead`, `Record.RootLeadTierBundle`), plus a `config-settings-ui.md` note.
+
+Verification on `297d9e6db9` (from `agents-plugin-tool/`, `ws/exec.locked`):
+
+- `go build ./...` ok.
+- `go vet` on wsconfig/wsagent/mcp/wsi18n ok.
+- `go test` passed for wsconfig (33.9s), wsi18n, wstestutil (wait ratchet) and frontendcontract.
+- Full `./internal/wsagent` ok (416.8s). The first run under parallel load failed `TestWerkCronSteeringRespectsPlanConsent/plan_consent_off`; it then passed 10/10 in isolation (`-count=10`) and on the full rerun, and the branch touches no cron or steering files.
+- Full `./internal/mcp -timeout 40m` ok (1561.6s).
+- Browser lane `-tags browser ./internal/wsdashboard -run TestTierRouting` PASS (`TestTierRoutingUIBrowser` 55.8s) with the durable Playwright env.
+- `generate-package-assets.py --check` ok.
+- Full `./internal/wsdashboard` ok on `bb93d21693`; the repair changed no wsdashboard Go or JS code.
+
+Review: full, 4 lenses at large, read-only.
+
+- Round 1 on `c9a1200325..bb93d21693`: performance and correctness clean; test 1 Important (no test for the mini-backend clear) and fit 1 Important (supervisor and compaction resolution still harness-only). Both were fixed in `161e99bb38` / `297d9e6db9`.
+- Round 2 on `c9a1200325..297d9e6db9`: correctness, fit and test all clean, with Minor items only; clean receipts were recorded. No `escalation:` signal.
+- Remaining Minor items (non-blocking):
+  - A keyless `config.resolve_agent` pairs the connection's caller bundle with the lead side (pre-existing `(119)` lead=caller).
+  - The pooled compaction summary cache is not invalidated when a same-backend switch clears the bundle (`pooled_compaction.go:57,75`).
+  - The compaction pairing rule is written inline instead of through `pairedTierBundle` (`pooled_compaction.go:878-881`).
+  - There are no executable tests for the `RootLeadTierBundle` stamp sites or for bundle-aware tiny/whiteboard/decisionBinding entry points.
