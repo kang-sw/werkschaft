@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: bf203e4b45034bb2
 sage-review-design-reviewed: bf203e4b45034bb2
+completed: 2026-12-24
 ---
 
 # External Chat UI Polish and Docked Mail Header Reconciliation
@@ -146,3 +147,34 @@ Reconcile the Round 1–3 External Chat UI polish and Docked Mail header polish 
 - Unit coverage for `(7042)`: native delivery, browser fallback, secondary-window suppression, denied permission without a native shell, and native delivery while browser permission is denied.
 - `local-text.ts` is absent, and `grep -rnE "local-text|(^|[^.[:alnum:]_])say\(['\"]" frontend/src/ext-chat --include='*.ts' --exclude='*.test.ts'` returns nothing.
 - Targeted Chromium browser tests: `-tags browser -run 'TestExtChatDockingBrowser|TestExtChatDrawerBrowser|TestExtMailUXBrowser' ./internal/wsdashboard`.
+
+### Result (8db44cc807) - 2026-12-24
+
+Phase 1 is complete on `impl/develop/pouch-other-cake`, renamed from `impl/develop/fe-ext-chat-ui-polish` by the implementation router. The candidate is `a84f62193a..8db44cc807`.
+
+**What landed**
+- `(7038)`, `(7035)`: the earlier chat polish is rebased onto `develop`, and the room rules live in `ext-chat-drawer-room.css` (`b2b28d4d34`).
+- `(7032)`, `(7039)`, `(7040)`: docked chat and mail put their actions in the card's `⋮` menu through an optional, client-only `DockAdapter.menu` hook. The docked bar holds only the status and Float. The floating drawer keeps its own `⋯`, workspace select and bell (`25e21e685a`, `babb0a0af3`, `02b52ff900`).
+- `(7031)`, `(7041)`: runtime, folder and list errors are kept per source. They show as the amber pill and handle dot, survive closing the drawer, and clear only when the same source succeeds (`02b52ff900`).
+- `(7033)`, `(7042)`: per-chat mute stays in the browser. Notices use the native shell first and the browser only as a fallback, and secondary desktop windows stay silent (`3bb2ca8384`).
+- `(7034)`: timeline messages carry an optional `sender_avatar_ext_ref` (`823ef5ccec`).
+- `(7036)`: 21 new `js.extchat.*` keys in all 11 tables replace the temporary helper, and `local-text.ts` is gone (`ae701c0335`).
+- `(7037)`: the browser specs follow the new markup, and the docking spec covers the docked bar, menu order, hold-to-confirm, Float focus and cleanup after undocking (`74f4a68343`).
+- Review repairs (`8db44cc807`): a notice from another workspace now opens the room it names, and a timeline render no longer formats a time for every loaded row.
+
+**Verification**
+- At `8db44cc807`: frontend build, package asset check and `npm run --prefix frontend verify` pass. So do the `frontendcontract` and `wstestutil` suites, the targeted `wsdashboard` asset and card tests, and Chromium `TestExtChatDockingBrowser`, `TestExtChatDrawerBrowser` and `TestExtMailUXBrowser`.
+- At `74f4a68343`: `go vet` and the untagged `wsi18n`, `wschat` and full `wsdashboard` suites pass. The repair changed no Go code, translation table or gallery script.
+- The new regression tests for both repairs fail when the fixes are undone.
+- CSS fragments are between 17,752 and 23,060 B before a later one-line comment edit in the room fragment, all under the 30,720 B target. The `say()` check returns nothing.
+- Warnings: two existing esbuild size warnings, for `gallery-scenery.mjs` and `remote-chat.mjs`.
+- Not run: the unfiltered browser suites, by project policy.
+
+**Review**
+- `full`, two rounds. Round 1 covered `a84f62193a..74f4a68343`: fit and test were clean, and correctness and performance each found one Important issue. Round 2 confirmed both repairs and recorded clean correctness and performance receipts for `a84f62193a..8db44cc807`.
+
+**Known Minor items, not fixed**
+- Clicking the amber status outside the Mail tab cannot clear a folder or list issue until Mail is shown again. If the mail capability disappears meanwhile, that issue stays until the page reloads.
+- If a notice is clicked while a drawer is recovering from a failed load, its room can open late, on the next event.
+- A room missing from the cached room list is looked up again for every notice check, a photo that fails to load is requested again on each row rebuild, and the room list is redrawn after every message load.
+- AVIF and BMP pictures count as previewable but download instead of opening. The card menu closes when the timeline scrolls.

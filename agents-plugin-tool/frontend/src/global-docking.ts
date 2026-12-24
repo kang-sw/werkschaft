@@ -1,4 +1,4 @@
-import type { DockAdapter, DockHandle, DockHost, DockKind, DockPanel, DockSpec, GlobalDocking } from "./lib/global-docking-contract.ts";
+import type { DockAdapter, DockHandle, DockHost, DockKind, DockMenuItem, DockPanel, DockSpec, GlobalDocking } from "./lib/global-docking-contract.ts";
 import { installTrackerDocking } from "./lib/tracker-docking.ts";
 import { DockLifecycle } from "./lib/global-docking-lifecycle.ts";
 import { residencyLedgerFor } from "./lib/residency-ledger.ts";
@@ -31,10 +31,14 @@ export interface GlobalDockingBridge {
   writable(): boolean;
   active(): string | null;
   epoch(): number;
+  // The card's extension items may have changed. `moved` means the view came,
+  // left or was put back, so a menu open on this card is stale.
+  menuChanged?(id: string, moved: boolean): void;
 }
 
 export interface GlobalDockingController extends GlobalDocking {
   handles(kind: string): kind is DockKind;
+  menuItems(id: string): readonly DockMenuItem[];
   intercept(snapshot: Snapshot): boolean;
   retain(panels: Panel[]): Panel[];
   reconcile(): void;
@@ -161,6 +165,20 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
   const allowed = () => !disposed && !suspended && bridge.allowed();
   const writable = () => allowed() && bridge.writable();
 
+  function menuChanged(host: DockHost, moved = true): void {
+    if (host.mode === "global") cleanup(() => bridge.menuChanged?.(host.panel.id, moved));
+  }
+
+  function menuItems(id: string): readonly DockMenuItem[] {
+    if (!allowed()) return [];
+    for (const { host, adapter, handle } of owners.values()) {
+      if (host.mode !== "global" || host.panel.id !== id) continue;
+      try { return adapter.menu?.(handle) ?? []; }
+      catch (error) { console.error("Global docking menu failed", error); return []; }
+    }
+    return [];
+  }
+
   function destroy(view: Live): void {
     owners.delete(slot(view.spec));
     view.cancelCompositionWait?.();
@@ -168,6 +186,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     cleanup(() => view.adapter.unmount(view.handle));
     view.restoreDrawer?.();
     release(view.host);
+    menuChanged(view.host);
   }
 
   function mount(adapter: Adapter, host: DockHost, spec: DockSpec): Live | undefined {
@@ -178,6 +197,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       const life = new DockLifecycle(win, adapter, handle);
       const view = { adapter, host, spec, handle, life };
       owners.set(slot(spec), view);
+      menuChanged(host);
       return view;
     } catch {
       if (handle) cleanup(() => adapter.unmount(handle!));
@@ -513,6 +533,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     moveRoot(source.body, view.handle.root);
     select(view, spec);
     syncVisibility();
+    menuChanged(source);
   }
 
   // Reconciliation of an already committed move must not activate a page
@@ -538,6 +559,8 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
       }
       if (source.mode === "drawer") view.restoreDrawer?.();
       release(source);
+      menuChanged(source);
+      menuChanged(destination);
       return true;
     } catch {
       if (owners.get(slot(previous)) === view) restoreSource(view, source, previous);
@@ -845,7 +868,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
 
   const dockGlobal = (spec: DockSpec) => open(spec, "global", true);
   return {
-    handles, intercept, retain, reconcile, syncVisibility, suspend,
+    handles, menuItems, intercept, retain, reconcile, syncVisibility, suspend,
     registerGlobalKind(kind, adapter) {
       if (disposed || !handles(kind) || !adapter || adapters.has(kind)) return false;
       for (const name of ["mount", "drawer", "focus", "detach", "attach", "shown", "hidden", "resume", "unmount"] as const) {
@@ -861,6 +884,10 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     dockGlobal,
     floatGlobal: spec => open(spec, "drawer", true),
     removeGlobalPanel,
+    refreshGlobalMenu(spec) {
+      const view = valid(spec) && owners.get(slot(spec));
+      if (view) menuChanged(view.host, false);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

@@ -1,0 +1,145 @@
+/* Room: header, bubble timeline, composer, attachments and the detail beside it. Loads after the shared controls. */
+.ec-room-slot{display:flex;flex:1;min-width:0;overflow:hidden}.ec-room{display:flex;border-radius:10px;overflow:hidden;flex:1;flex-direction:column;min-width:0;min-height:0}
+.ec-room{container:ec-room/inline-size;background:var(--ec-well)}
+.ec-room-header{display:flex;align-items:center;gap:8px;min-height:44px;box-sizing:border-box;padding:6px 10px 6px 14px;background:var(--wb-card);flex-shrink:0}.ec-room-header[hidden]{display:none}
+.ec-room-identity{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--wb-muted);color:var(--wb-muted-fg)}.ec-room-identity .ec-initial{width:28px;height:28px}
+.ec-room-heading{display:flex;flex-direction:column;flex:1 1 0;min-width:0;line-height:1.3}
+.ec-room-heading :is(strong,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ec-room-heading small{font-size:11px}.ec-room-heading small:empty{display:none}
+/* Switches say what an agent may do. Everything else in the row is a plain button. */
+.ec-switch{display:inline-flex;align-items:center;gap:6px;flex:none;padding:4px 6px;border:0;border-radius:7px;background:transparent;color:var(--wb-muted-fg);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
+.ec-switch:hover{background:var(--wb-muted)}.ec-switch[aria-checked=true]{color:var(--wb-fg)}
+.ec-switch-track{position:relative;flex:none;width:30px;height:17px;border-radius:999px;background:color-mix(in srgb,var(--wb-muted-fg) 34%,var(--wb-card));transition:background-color .12s}
+.ec-switch-track::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--wb-card);box-shadow:0 1px 2px rgb(0 0 0/.3);transition:transform .12s}
+.ec-switch[aria-checked=true] .ec-switch-track{background:var(--wb-primary)}.ec-switch[aria-checked=true] .ec-switch-track::after{transform:translateX(13px);background:var(--wb-primary-fg)}
+.ec-switch[aria-busy=true],.ec-icon-button[aria-busy=true]{opacity:.55;cursor:progress}
+.ec-room-pin[aria-pressed=true]{color:var(--wb-primary)}.ec-room-mute[aria-pressed=true]{background:color-mix(in srgb,var(--wb-warn) 18%,transparent);color:var(--wb-fg)}
+.ec-room-members{display:inline-flex;align-items:center;gap:5px;flex:none;height:26px;padding:0 9px;border:0;border-radius:7px;background:var(--wb-muted);color:var(--wb-fg);font:inherit;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.ec-room-members:hover{background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-muted))}.ec-room-members .ec-icon{width:14px;height:14px}
+.ec-room-prefs{display:flex;align-items:center;gap:2px;flex:none}
+.ec-timeline{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 14px 10px;scrollbar-gutter:stable}
+/* Chat bubbles. A run shows its sender once and keeps the avatar column open below it.
+   Own messages mirror the layout. */
+.ec-message{position:relative;padding:10px 0 1px;padding-inline-start:44px;overflow-wrap:anywhere;outline-offset:-2px}.ec-message.ec-msg-grouped{padding-top:2px}
+.ec-message.ec-msg-self{padding-inline:0 44px}
+.ec-message>.ec-initial{position:absolute;inset:10px auto auto 0;width:34px;height:34px}.ec-msg-self>.ec-initial{inset:10px 0 auto auto}
+.ec-bubble-line{display:flex;align-items:flex-end;gap:6px}.ec-msg-self .ec-bubble-line{flex-direction:row-reverse}
+.ec-bubble-stack{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;max-width:min(76%,540px)}.ec-msg-self .ec-bubble-stack{align-items:flex-end}
+.ec-bubble{box-sizing:border-box;min-width:0;max-width:100%;padding:7px 11px;border-radius:4px 14px 14px;background:var(--sumi-lead,var(--ec-surface-hi));box-shadow:var(--wb-shadow)}
+.ec-msg-self .ec-bubble{border-radius:14px 4px 14px 14px;background:var(--sumi-user,color-mix(in srgb,var(--wb-primary) 18%,var(--ec-surface)))}
+.ec-msg-grouped .ec-bubble{border-radius:14px}
+.ec-bubble.deleted{background:transparent;box-shadow:inset 0 0 0 1px var(--wb-line)}
+.ec-message-time{flex:none;padding-bottom:2px;font-size:10px;line-height:1.2;white-space:nowrap}
+/* An earlier message of the same minute keeps its time for hover, without moving anything. */
+.ec-message-time.quiet{opacity:0}.ec-message:hover .ec-message-time.quiet{opacity:1}
+.ec-message-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:12px}.ec-msg-self .ec-message-head{justify-content:flex-end}
+.ec-sender:not(button){cursor:default}.ec-sender{background:none;border:0;color:var(--wb-fg);font:inherit;font-weight:600;padding:0;cursor:pointer}
+.ec-message-body{font-size:13px;line-height:1.5}.ec-md-line{display:block;min-height:1em}.ec-message-body a{color:var(--wb-primary)}
+.ec-message-body pre{padding:10px;border-radius:8px;background:var(--wb-well,var(--wb-bg));white-space:pre-wrap;font:12px/1.5 var(--wb-mono,monospace)}
+.ec-message-body code{background:var(--wb-muted);border-radius:3px;padding:1px 3px}.ec-message-body blockquote{margin:4px 0;padding:6px 10px;background:var(--wb-muted);border-radius:6px}
+.ec-message-actions{position:absolute;top:-22px;left:0;z-index:5;display:flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:var(--wb-muted);box-shadow:var(--wb-shadow-hi);opacity:0;pointer-events:none;transition:opacity .12s}.ec-msg-self .ec-message-actions{left:auto;right:0}
+.ec-message:hover .ec-message-actions,.ec-message:focus-within .ec-message-actions{opacity:1;pointer-events:auto}
+.ec-message-actions .ec-button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;background:transparent;color:var(--wb-muted-fg)}
+.ec-message-actions .ec-button.danger{color:var(--wb-fail)}
+.ec-message-actions .ec-button:hover{background:var(--wb-card);color:var(--wb-fg)}
+.ec-message .ec-message-actions select{max-width:90px;height:24px;padding:0 4px;font-size:11px}
+.ec-message-meta,.ec-delivery-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.ec-delivery-actions .ec-error{padding:0}
+.ec-message-meta .ec-pill{border-radius:999px}
+
+.ec-new{padding:8px;text-align:center;color:var(--wb-primary);font-size:11px;background:color-mix(in srgb,var(--wb-primary) 7%,transparent);border-radius:6px;margin:8px 0}
+.ec-date-sep{display:flex;align-items:center;gap:12px;margin:22px 0 14px;color:var(--wb-muted-fg);font:600 11.5px/1.3 var(--wb-sans,system-ui);letter-spacing:.01em;white-space:nowrap;user-select:none;pointer-events:none}
+.ec-date-sep::before,.ec-date-sep::after{content:"";flex:1 1 0;min-width:12px;height:1px;background:var(--wb-line)}
+.ec-image{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:8px;margin:6px 0}.ec-avatar{width:64px;height:64px;border-radius:50%}
+.ec-mention{border:0;border-radius:4px;background:var(--wb-now);color:var(--wb-on-now);font:inherit;padding:1px 5px;cursor:pointer}
+.ec-quote{display:block;width:100%;text-align:start;max-height:76px;overflow:hidden;margin-bottom:5px;padding:6px 10px;border:0;border-radius:7px;background:color-mix(in srgb,var(--wb-muted-fg) 12%,transparent);color:var(--wb-muted-fg);font:inherit;font-size:11px;cursor:pointer}
+.ec-card{display:flex;flex-direction:column;max-width:540px;padding:10px 12px;background:var(--ec-card-hi);border-radius:10px;gap:6px;margin:6px 0;box-shadow:inset 2.5px 0 0 var(--wb-ok)}.ec-card>small{color:var(--wb-muted-fg)}.ec-card>a{align-self:flex-start;font-size:11px;text-decoration:none;border-radius:5px;background:var(--wb-wash);padding:2px 6px}
+.ec-thread{width:296px;flex-shrink:0;display:flex;flex-direction:column;background:var(--wb-card);padding:7px;gap:5px}.ec-thread .ec-timeline{padding:5px}.ec-thread .ec-compose-actions{flex-wrap:wrap}
+.ec-composer{margin:0 12px 10px;padding:5px;background:var(--wb-card);border-radius:12px;box-shadow:var(--wb-shadow);flex-shrink:0;max-height:55%;overflow:auto}
+.ec-composer:focus-within{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wb-primary) 55%,transparent)}
+.ec-compose-row{display:flex;align-items:flex-end;gap:4px}
+.ec-compose-text{display:block;box-sizing:border-box;flex:1 1 0;width:100%;min-height:36px;max-height:160px;resize:none;field-sizing:content;overflow-y:auto;line-height:20px;background:transparent!important;padding:8px 6px!important}
+/* The composer draws the one focus ring. This has to outrank the generic field outline in ext-chat-drawer.css. */
+.ec-sheet .ec-compose-text:focus-visible{outline:none}
+.ec-composer .ec-attach{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;margin:3px 0;padding:0;background:transparent;color:var(--wb-muted-fg)}.ec-composer .ec-attach:hover{background:var(--wb-muted);color:var(--wb-fg)}
+.ec-send-slot{display:inline-flex;align-items:center;gap:4px;flex:none;margin:3px 0}
+.ec-composer .ec-send{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;font-weight:600;white-space:nowrap}.ec-send .ec-icon{width:14px;height:14px}
+.ec-composer .ec-send.is-multiline{padding-inline-end:6px}
+.ec-send-kbd{padding:1px 5px;border-radius:4px;background:color-mix(in srgb,var(--wb-primary-fg) 20%,transparent);font:600 10px/1.5 var(--wb-sans,system-ui)}
+.ec-send-revert{order:-1;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:var(--wb-muted);color:var(--wb-muted-fg);font:inherit;cursor:pointer}.ec-send-revert:hover{color:var(--wb-fg)}
+.ec-send-revert:focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-1px}
+.ec-compose-counter{display:block;padding:0 6px 2px;text-align:end;font-size:10px;font-variant-numeric:tabular-nums}.ec-compose-counter[hidden]{display:none}.ec-compose-counter[data-over]{color:var(--wb-fail)}
+.ec-compose-actions{display:flex;align-items:center;gap:8px;margin-top:5px}.ec-compose-actions small{margin-inline-start:auto;font-size:10px}.ec-tools{display:flex;align-items:center;gap:6px}
+.ec-compose-context{margin-bottom:5px;font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--wb-muted);padding:5px 5px 5px 9px;border-radius:7px}.ec-compose-context>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ec-compose-context .ec-context-close{flex:none;width:22px;height:22px;padding:0;background:transparent;color:var(--wb-muted-fg)}
+.ec-files{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 6px}.ec-files[hidden]{display:none}.ec-attachment{display:inline-block;border:0;border-radius:6px;background:var(--wb-muted);padding:5px 8px;color:var(--wb-primary);font:inherit;font-size:11px;text-decoration:none;margin:3px}
+.ec-file-chip{display:inline-flex;align-items:center;gap:8px;max-width:220px;min-width:0;padding:5px;border-radius:9px;background:var(--wb-muted)}
+.ec-file-thumb,.ec-file-glyph{flex:none;width:36px;height:36px;border-radius:6px}.ec-file-thumb{object-fit:cover}
+.ec-file-glyph{display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card));color:var(--wb-primary)}
+.ec-file-text{display:flex;flex-direction:column;flex:1;min-width:0;line-height:1.35}.ec-file-text small{font-size:10.5px}
+.ec-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:12px;color:var(--wb-fg)}
+.ec-file-remove{flex:none;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--wb-muted-fg);font:inherit;cursor:pointer}.ec-file-remove:hover{background:var(--wb-card);color:var(--wb-fg)}
+.ec-attachment.ec-file-card{display:flex;align-items:center;gap:9px;box-sizing:border-box;min-width:180px;max-width:min(320px,100%);margin:0;padding:8px 10px;border-radius:12px;background:var(--ec-surface-hi);box-shadow:var(--wb-shadow);color:var(--wb-muted-fg)}
+.ec-attachment.ec-file-card.is-unavailable{background:var(--wb-muted);box-shadow:none;cursor:default}.is-unavailable .ec-file-glyph{background:var(--wb-card);color:var(--wb-muted-fg)}.is-unavailable .ec-file-name{color:var(--wb-muted-fg)}
+.ec-sheet a.ec-file-card:hover{background:color-mix(in srgb,var(--wb-primary) 7%,var(--ec-surface-hi));text-decoration:none}
+.ec-image-card{display:flex;flex-direction:column;box-sizing:border-box;max-width:min(300px,100%);margin:0;padding:4px;border-radius:12px;background:var(--ec-surface-hi);box-shadow:var(--wb-shadow)}
+.ec-image-open{display:block;min-width:120px;min-height:80px;border-radius:9px;background:var(--wb-muted);overflow:clip}
+/* In room units: a percentage would let the picture's own width stretch the row. */
+.ec-image-thumb{display:block;width:auto;max-width:min(292px,60cqi);max-height:260px;margin:0 auto;object-fit:contain}
+.ec-image-caption{display:flex;align-items:center;gap:6px;padding:4px 4px 1px 6px;font-size:10.5px}.ec-image-caption .ec-file-name{flex:1;width:0;font-size:11px}.ec-image-caption small{flex:none}
+.ec-image-save{display:inline-flex;padding:3px;border-radius:5px;color:var(--wb-muted-fg)!important}.ec-image-save:hover{background:var(--wb-muted)}.ec-image-save .ec-icon{width:14px;height:14px}
+.ec-room[data-dropping]::after{content:attr(data-dropping);position:absolute;inset:8px;z-index:20;display:grid;place-items:center;border-radius:12px;background:color-mix(in srgb,color-mix(in srgb,var(--wb-primary) 16%,var(--wb-card)) 92%,transparent);box-shadow:inset 0 0 0 2px var(--wb-primary);color:var(--wb-fg);font-weight:600;pointer-events:none}
+.ec-ephemeral{min-height:16px;font-size:11px;color:var(--wb-muted-fg);padding:0 20px}
+.ec-proposals{max-height:32%;overflow:auto;margin:0 10px 8px;padding:0}.ec-proposals:empty{display:none}.ec-proposal{padding:10px 12px;background:color-mix(in srgb,var(--wb-warn) 10%,var(--ec-card-hi));border-radius:10px;margin:0 0 7px;box-shadow:inset 3px 0 0 var(--wb-warn),var(--wb-shadow)}.ec-proposal-header{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:7px}.ec-proposal-header strong{font-size:12px}.ec-proposal-header small{font-size:10.5px;color:var(--wb-on-policy);background:var(--wb-policy);border-radius:999px;padding:2px 7px}.ec-proposal-actions{display:flex;gap:6px;margin-top:7px}.ec-proposal-actions button{min-height:28px;font-size:12px;font-weight:600}.ec-proposal-actions .ec-button{background:transparent;color:var(--wb-muted-fg)}.ec-proposal textarea{box-sizing:border-box;width:100%;min-height:54px;background:var(--ec-well);font-size:12.5px;line-height:1.5;resize:vertical}
+.ec-compose-context[hidden]{display:none}
+.ec-proposal>small{margin-inline-start:8px;color:var(--wb-muted-fg)}
+
+.ec-message-body>.ec-markdown>.ec-md-line:only-child{display:inline;min-height:0}
+
+.ec-mail-composer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0;padding:12px;background:var(--ec-card-hi);max-height:none;overflow:visible}
+.ec-mail-composer .ec-field{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:0}
+.ec-mail-composer .ec-field>span{font-weight:700}
+.ec-mail-composer input{box-sizing:border-box;width:100%;background:var(--ec-well);border-radius:8px}
+.ec-mail-composer .ec-field:has([name=subject]),.ec-mail-composer .ec-field:has([name=bcc]),.ec-mail-composer .ec-compose-context,.ec-mail-composer .ec-compose-text,.ec-mail-composer .ec-files,.ec-mail-composer .ec-compose-actions,.ec-mail-composer .ec-error{grid-column:1/-1}
+/* Several fields side by side: each one shows its own focus, the box around them does not. */
+.ec-mail-composer:focus-within{box-shadow:none}.ec-sheet .ec-mail-composer .ec-compose-text:focus-visible{outline:1.5px solid var(--wb-primary)}
+.ec-mail-composer .ec-compose-text{min-height:76px;max-height:320px;background:var(--ec-well)!important;border-radius:8px;padding:7px 10px!important}
+.ec-message-body .ec-attachment{display:inline-flex;align-items:center;min-height:28px;padding:6px 10px;border-radius:8px;background:var(--ec-well);color:var(--wb-fg);box-shadow:var(--wb-shadow)}
+.ec-message-body .ec-attachment::before{content:'↳';color:var(--wb-primary);margin-inline-end:7px}
+@media(hover:none){.ec-message-time.quiet{opacity:1}.ec-message-actions{position:static;opacity:1;pointer-events:auto;box-shadow:none;align-self:flex-start;width:fit-content}}
+@media(prefers-reduced-motion:reduce){.ec-message-actions,.ec-switch-track,.ec-switch-track::after{transition:none}}
+
+.ec-detail{position:absolute;inset:0;z-index:15;display:flex;flex-direction:row;align-items:stretch;justify-content:flex-end;min-width:0;width:auto;padding:0;background:transparent}
+.ec-detail-scrim{position:absolute;inset:0;width:100%;border:0;background:color-mix(in srgb,var(--wb-bg) 45%,transparent);font-size:0;cursor:pointer}
+.ec-detail-sheet{position:relative;display:flex;flex-direction:column;width:min(380px,90%);min-width:0;background:var(--wb-card);box-shadow:var(--wb-shadow-hi);border-radius:10px;overflow:hidden}
+.ec-detail-header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--wb-topic);color:var(--wb-on-topic)}
+.ec-detail-heading{display:flex;align-items:center;gap:7px;flex:1;min-width:0}.ec-detail-heading strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-count{padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 14%,transparent);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}.ec-count[hidden]{display:none}
+.ec-detail-close{display:inline-flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:16px;line-height:1;cursor:pointer}.ec-detail-close:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+.ec-member-list{display:flex;flex-direction:column;gap:2px}
+.ec-member-row{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--wb-fg);font:inherit;text-align:start;cursor:pointer;transition:background-color .12s}
+.ec-member-row:hover{background:color-mix(in srgb,var(--wb-primary) 9%,transparent)}.ec-member-row .ec-initial{width:34px;height:34px}
+.ec-member-text{display:flex;flex-direction:column;flex:1;gap:1px;min-width:0}.ec-member-line{display:flex;align-items:center;gap:6px;min-width:0}
+.ec-member-line strong,.ec-member-real,.ec-member-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ec-member-real,.ec-member-detail{font-size:11.5px}
+.ec-role{flex:none;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--wb-primary) 12%,transparent);color:var(--wb-muted-fg);font-size:10px;font-weight:600;line-height:1.6}
+.ec-detail-body{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto;padding:8px}
+.ec-detail-body>.ec-room{flex:1}.ec-detail-body .ec-person{flex-shrink:0}
+.ec-detail-body .ec-avatar{object-fit:cover}
+.ec-sheet[data-detail-mode=split] .ec-detail{position:relative;inset:auto;flex:0 0 320px}
+.ec-sheet[data-detail-mode=split] .ec-detail-scrim{display:none}
+.ec-sheet[data-detail-mode=split] .ec-detail-sheet{width:100%;box-shadow:none;background:var(--wb-muted)}
+
+@container ec-sheet (width < 720px){
+.ec-compose-actions,.ec-proposal-header{flex-wrap:wrap}
+}
+@container ec-sheet (width < 540px){
+.ec-composer{margin-inline:8px}
+.ec-detail-sheet{width:100%}
+}
+/* The room measures itself: a detail beside it takes width without changing the sheet. The switches
+   move below the title, so the members button keeps its place at the end of the first row. */
+@container ec-room (width < 560px){
+.ec-room-header{flex-wrap:wrap;row-gap:2px}.ec-room-prefs{order:1;flex:1 0 100%;flex-wrap:wrap;margin-inline-start:-6px}
+}
+@container ec-room (width < 440px){
+.ec-timeline{padding-inline:8px}.ec-bubble-stack{max-width:82%}
+.ec-msg-self>.ec-initial{display:none}.ec-message.ec-msg-self{padding-inline-end:2px}
+.ec-send-label{display:none}
+}

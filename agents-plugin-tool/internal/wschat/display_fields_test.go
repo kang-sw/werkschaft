@@ -22,14 +22,17 @@ func TestDrawerDisplayFields(t *testing.T) {
  world  `}),
 		chatRecord("chat.message", "b", map[string]any{"ts_ms": 2, "text_md": "hidden", "thread_root_id": "a"}),
 		chatRecord("chat.message", "d", map[string]any{"ts_ms": 3, "deleted_at_ms": 4}))
-	testSQL(t, cache, `UPDATE chat_users SET avatar_blob_id='avatar' WHERE ext_user_id='u'`)
+	testSQL(t, cache, `UPDATE chat_users SET avatar_blob_id='avatar',avatar_ext_ref='photo:u' WHERE ext_user_id='u'`)
 	page, err := store.Messages(ctx, MessageQuery{PluginID: "test-chat", WorkspaceID: "w", ConversationExtID: "c"})
 	if err != nil || len(page.Messages) != 2 {
 		t.Fatalf("page=%+v err=%v", page, err)
 	}
 	m := page.Messages[0]
-	if m.SenderDisplayName != "Alice" || m.SenderAvatarBlobID != "avatar" || !m.SenderIsSelf || page.Messages[1].DeletedAtMS != 4 {
+	if m.SenderDisplayName != "Alice" || m.SenderAvatarBlobID != "avatar" || m.SenderAvatarExtRef != "photo:u" || !m.SenderIsSelf || page.Messages[1].DeletedAtMS != 4 {
 		t.Fatalf("sender=%+v page=%+v", m, page)
+	}
+	if unknown := page.Messages[1]; unknown.SenderAvatarExtRef != "" {
+		t.Fatalf("message without a known sender=%+v", unknown)
 	}
 	check := func(preview, name string, ts int64) {
 		t.Helper()
@@ -51,7 +54,7 @@ func TestDrawerDisplayFields(t *testing.T) {
 	testSQL(t, cache, `UPDATE chat_users SET tombstone=1`)
 	check("fallback", "", 1)
 	page, err = store.Messages(ctx, MessageQuery{PluginID: "test-chat", WorkspaceID: "w", ConversationExtID: "c"})
-	if err != nil || page.Messages[0].SenderDisplayName != "" || page.Messages[0].SenderAvatarBlobID != "" || page.Messages[0].SenderIsSelf {
+	if err != nil || page.Messages[0].SenderDisplayName != "" || page.Messages[0].SenderAvatarBlobID != "" || page.Messages[0].SenderAvatarExtRef != "" || page.Messages[0].SenderIsSelf {
 		t.Fatalf("tombstone=%+v %v", page, err)
 	}
 	testSQL(t, cache, `UPDATE chat_messages SET tombstone=1`)

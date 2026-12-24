@@ -38,6 +38,7 @@ class Node {
   replaceWith(n: Node): void { const p = this.parent!, at = p.children[p.children.indexOf(this) + 1] || null; this.detach(); p.insertBefore(n, at); }
   remove(): void { this.detach(); }
   setAttribute(k: string, v: string): void { this.attributes.set(k, v); }
+  addEventListener(type: string, run: Handler): void { this.listeners.set(type, [...this.listeners.get(type) || [], run]); }
   querySelector(): null { return null; }
   querySelectorAll(tag: string): Node[] { return this.all().filter(n => n !== this && n.tag === tag); }
   closest(selector: string): Node | null { for (let n: Node | null = this; n; n = n.parent) if (selector === '[data-detail-mode]' && n.dataset.detailMode) return n; return null; }

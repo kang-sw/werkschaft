@@ -129,7 +129,8 @@
 .em-shell[data-bp=compact] .em-search-area{width:100%;margin-inline-start:0}
 .em-shell[data-bp=compact] .em-search-cluster{flex:1}.em-shell[data-bp=compact] .em-search-well{flex:1;width:auto}
 .em-shell[data-bp=compact] .em-tb-reply-group{display:none}
-.em-mail-notice{display:flex;align-items:center;flex-shrink:0;gap:8px;padding:5px 6px 5px 11px;border-radius:8px;background:color-mix(in srgb,var(--wb-warn) 12%,var(--wb-card));box-shadow:inset 2.5px 0 0 var(--wb-warn);color:var(--em-warn-ink);font-size:12px}
+.em-mail-notice{display:flex;align-items:center;flex-shrink:0;gap:8px;padding:5px 6px 5px 11px;border-radius:8px;background:color-mix(in srgb,var(--wb-warn) 8%,var(--wb-card));color:var(--wb-fg);font-size:12px}
+.em-mail-notice::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--wb-warn)}
 .em-mail-notice>span{flex:1;min-width:0;max-height:72px;overflow:auto;overflow-wrap:anywhere}
 /* No box of its own, so a hidden strip leaves no gap. */
 .em-archive{display:contents}

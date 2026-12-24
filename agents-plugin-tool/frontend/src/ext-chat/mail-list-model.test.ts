@@ -15,11 +15,11 @@ const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 interface Call { path: string; params: URLSearchParams; body: Record<string, unknown> | undefined; signal: AbortSignal | undefined }
 type Answer = (call: Call) => unknown;
 function fixture(answer: Answer, state = newMailState()) {
-  const calls: Call[] = [];
+  const calls: Call[] = [], told: string[] = [];
   const api = { call: async (path: string, _method = 'GET', body?: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
     const url = new URL('http://t' + path), call = { path: url.pathname, params: url.searchParams, body, signal }; calls.push(call); return answer(call);
   } } as unknown as ChatAPI;
-  return { calls, listing: new MailListing(api, 'p', 'w', state, () => { /* Nothing renders here. */ }), of: (path: string): Call[] => calls.filter(c => c.path === path) };
+  return { calls, told, listing: new MailListing(api, 'p', 'w', state, () => { /* Nothing renders here. */ }, (source, error) => { told.push(source + ': ' + (error ?? 'ok')); }), of: (path: string): Call[] => calls.filter(c => c.path === path) };
 }
 const folders = { folders: [folder('inbox'), folder('trash')] };
 
@@ -166,6 +166,20 @@ test('a cursor that brings nothing new ends the list', async () => {
   await f.listing.refresh(); assert.equal(f.listing.cursor, ''); assert.equal(f.listing.threads.length, 1); assert(f.of('/mail/threads').length <= 3);
 });
 
+test('each finished read tells how it went, and one that was stopped or replaced tells nothing', async () => {
+  let refuse = '', gate: Promise<void> | undefined, open = (): void => { /* Set below. */ }; const said = (): string[] => f.told.splice(0);
+  const f = fixture(async ({ path }) => { const no = !!refuse && path.startsWith(refuse); await gate; if (no) throw new Error('no ' + path); return path === '/mail/folders' ? folders : { threads: [thread('a')] }; });
+  await f.listing.refresh(); assert.deepEqual(said(), ['folders: ok', 'list: ok']);
+  refuse = '/mail/threads'; await f.listing.refresh(); assert.deepEqual(said(), ['folders: ok', 'list: no /mail/threads']);
+  refuse = '/mail/folders'; await f.listing.refresh(); assert.deepEqual(said(), ['folders: no /mail/folders', 'list: ok']);
+  f.listing.dismiss(); assert.equal(f.listing.error, ''); assert.deepEqual(said(), []);
+  for (const leave of [() => f.listing.stop(), () => f.listing.dispose()]) {
+    refuse = '/mail/threads'; gate = new Promise(resolve => { open = resolve; }); const read = f.listing.load(false); await tick(); leave(); open(); await read; assert.deepEqual(said(), []); gate = undefined;
+  }
+});
+test('an account without folders has no rows that could fail', async () => {
+  const f = fixture(() => ({ folders: [] })); await f.listing.refresh(); assert.deepEqual(f.told, ['folders: ok', 'list: ok']); assert.deepEqual(f.of('/mail/threads'), []);
+});
 test('an answer for the folder left behind never lands in the new one', async () => {
   const held: { id: string; go(): void }[] = [];
   const f = fixture(({ path, params }) => path === '/mail/folders' ? folders : new Promise(resolve => { const id = params.get('folder_ext_id')!; held.push({ id, go: () => resolve({ threads: [thread(id + '-row')] }) }); }));
