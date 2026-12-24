@@ -57,7 +57,9 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 			// The last nonfinal pass is rejected before inference.
 			want := summaryFoldMaxPasses - 1
 			if mode == "nonoverflow" {
-				want = 1
+				// An unclassified failure is a transient turn_failed: it
+				// retries the same window up to the per-window ceiling.
+				want = summaryFoldMaxAttemptsPerWindow
 			}
 			if mode == "success" {
 				want = res.Link.Pass + 1
@@ -81,7 +83,7 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 			} else if err == nil || prose != nil {
 				t.Fatal("exhaustion/rejection returned prose instead of the deterministic fallback")
 			}
-			if len(requests) > 1 {
+			if len(requests) > 1 && mode != "nonoverflow" {
 				_, full := summaryPromptParts(t, requests[0].Prompt)
 				_, retry := summaryPromptParts(t, requests[1].Prompt)
 				if len(retry) > len(full)/2 {
@@ -102,7 +104,9 @@ func TestWerkCompactionOverflowFoldContext(t *testing.T) {
 
 func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 	t.Parallel()
-	for stage := 1; stage <= (summaryFoldMaxPasses-1)*summaryFoldAttemptsPerPass; stage++ {
+	// Each window answers one schema rejection, then its repair's outcome.
+	const attemptsPerWindow = 2
+	for stage := 1; stage <= (summaryFoldMaxPasses-1)*attemptsPerWindow; stage++ {
 		t.Run(fmt.Sprint(stage), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -115,7 +119,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 					<-ctx.Done()
 					return "", ctx.Err()
 				}
-				if calls%summaryFoldAttemptsPerPass == 1 {
+				if calls%attemptsPerWindow == 1 {
 					return "{}", ErrSchemaViolation
 				}
 				return "", overflowFixtureError()
@@ -129,7 +133,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 			}
 		})
 	}
-	for attempt := 1; attempt <= summaryFoldAttemptsPerPass; attempt++ {
+	for attempt := 1; attempt <= attemptsPerWindow; attempt++ {
 		t.Run(fmt.Sprintf("final-at-cap/%d", attempt), func(t *testing.T) {
 			base, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -137,7 +141,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 			span := foldDriverSpan(t, slices.Repeat([]int{6000}, 16)...)
 			input := werkFoldInput(werk.CompactionSummaryRequest{Transcript: foldTranscript()}, span, "loaded state", "secret")
 			calls := 0
-			want := (summaryFoldMaxPasses-1)*summaryFoldAttemptsPerPass + attempt
+			want := (summaryFoldMaxPasses-1)*attemptsPerWindow + attempt
 			f := newFoldDriver(foldDriverRequest(BackendWerk), input, 22_000, func(ctx context.Context, req EphemeralRequest) (string, error) {
 				calls++
 				if calls == want {
@@ -148,7 +152,7 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 					<-ctx.Done()
 					return "", ctx.Err()
 				}
-				if calls%summaryFoldAttemptsPerPass == 1 {
+				if calls%attemptsPerWindow == 1 {
 					return "{}", ErrSchemaViolation
 				}
 				return fmt.Sprintf(`{"current_work":"merged window %d"}`, calls/2), nil

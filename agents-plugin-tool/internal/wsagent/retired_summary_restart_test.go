@@ -81,9 +81,10 @@ func restartLeadWithPool(t *testing.T, h *leadHarness, p SupervisorPool) int {
 	}
 	NotifyCompactionConfigChanged()
 	h.runner.SetCompactionSummary(CompactionSummaryWiring{
-		Pool:  p,
-		Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
-		State: func(string) string { return `{"agenda":{"next":"loaded agenda"},"todos":[{"title":"loaded todo"}]}` },
+		backoff: noFoldBackoff,
+		Pool:    p,
+		Stage:   SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
+		State:   func(string) string { return `{"agenda":{"next":"loaded agenda"},"todos":[{"title":"loaded todo"}]}` },
 	})
 	h.runner.Start(func(string, string) { h.notes.Add(1) })
 	t.Cleanup(h.runner.Close)

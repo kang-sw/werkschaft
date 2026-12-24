@@ -246,6 +246,23 @@ func planLimitExceeded(err error) bool {
 		(errors.As(err, &f) && f.Code == openAIPlanLimitCode)
 }
 
+// IsTurnError reports whether err carries a Werk turn-error classification:
+// an endpoint refusal, a failed response, a transient marker, a cut stream, a
+// plan probe or a plan limit. Unlike Retryable it separates Werk errors from
+// foreign ones: a caller that sees true knows the Werk turn loop has already
+// applied its own retry policy to err.
+func IsTurnError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var h *HTTPError
+	var f *FailedError
+	var tr *TransientError
+	var probe planProbeError
+	return errors.As(err, &h) || errors.As(err, &f) || errors.As(err, &tr) ||
+		errors.As(err, &probe) || errors.Is(err, ErrStreamCut) || planLimitExceeded(err)
+}
+
 // Retryable reports whether err is worth another request and how long to wait
 // before it: delay is the endpoint's own Retry-After when it sent one, else
 // zero (the caller's backoff). A refused credential, a bad request and a

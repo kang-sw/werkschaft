@@ -63,7 +63,7 @@ func foldDriverTokenBudget(req EphemeralRequest, tokens int, frame string) int {
 
 func TestSummaryFoldDriverHintSplitKeepsIntermediateWhole(t *testing.T) {
 	t.Parallel()
-	const tokens = 22_000
+	const tokens = 22_100
 	req := foldDriverRequest(BackendCodex)
 	span := foldDriverSpan(t, 2147, 2147, 2147)
 	input := externalFoldInput(externalRotationInput{span: span, hint: strings.Repeat("h", 2200)})
@@ -593,9 +593,12 @@ func TestSummaryFoldDriverAttemptLimit(t *testing.T) {
 	req := foldDriverRequest(BackendAgy)
 	overhead := len(req.Acquire.SystemPrompt) + len(req.ResponseSchema)
 	exact := strings.Repeat("x", wscompact.MaxFoldInputBytes-overhead-foldRepairReserveBytes)
-	maxSuffix := foldRepairSuffixForDiagnostic(strings.Repeat("d", maxFoldDiagnosticBytes))
+	// The largest suffix is a maximum diagnostic plus the canonical key clause,
+	// which a key rejection earns and maxFoldDiagnosticBytes never cuts.
+	maxSuffix := foldRepairSuffix(strings.Repeat("d", maxFoldDiagnosticBytes), foldRejection("reason=unknown_key"))
 	shortSuffix := foldRepairSuffixForDiagnostic("reason=empty_update")
-	if len(maxSuffix) != foldRepairReserveBytes || len(shortSuffix) >= foldRepairReserveBytes {
+	if len(maxSuffix) != foldRepairReserveBytes || len(shortSuffix) >= foldRepairReserveBytes ||
+		!strings.HasSuffix(maxSuffix, foldCanonicalKeyClause) {
 		t.Fatalf("suffix lengths max=%d short=%d reserve=%d", len(maxSuffix), len(shortSuffix), foldRepairReserveBytes)
 	}
 	var dispatched []string

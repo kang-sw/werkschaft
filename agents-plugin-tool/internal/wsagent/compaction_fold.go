@@ -14,18 +14,33 @@ import (
 )
 
 const (
-	summaryRolePrimary         = "compaction"
-	summaryFoldMaxPasses       = 8
-	summaryFoldAttemptsPerPass = 2
-	// summaryRepairSuffix is the fixed prefix of every retry suffix. A typed
-	// substantive rejection appends one bounded diagnostic clause after it;
-	// every other retry uses the fixed suffix alone.
+	summaryRolePrimary   = "compaction"
+	summaryFoldMaxPasses = 8
+	// summaryRepairSuffix is the fixed prefix of every repair suffix. A typed
+	// substantive rejection appends one bounded diagnostic clause after it,
+	// and a key rejection then appends foldCanonicalKeyClause.
 	summaryRepairSuffix        = "\nRepair summary: field=summary rule=nonempty_usable. Return one JSON object using only listed prose keys. For a non-empty delta, add a changed, nonblank detail from this window in a field the caller has not fixed."
 	foldDiagnosticSuffixPrefix = " Previous reply rejected: "
 	foldDiagnosticSuffixSuffix = "."
-	foldRepairReserveBytes     = len(summaryRepairSuffix) + len(foldDiagnosticSuffixPrefix) + maxFoldDiagnosticBytes + len(foldDiagnosticSuffixSuffix)
 	foldWindowClose            = "</fold-window>"
 )
+
+// foldCanonicalKeyClause names the only keys a reply may use. It is fixed text
+// built from wscompact.ProseFields, never from a rejected reply, and is never
+// cut by maxFoldDiagnosticBytes.
+var foldCanonicalKeyClause = func() string {
+	fields := wscompact.ProseFields()
+	keys := make([]string, len(fields))
+	for i, f := range fields {
+		keys[i] = f.Key
+	}
+	return " Use only these keys: " + strings.Join(keys, ", ") + "."
+}()
+
+// foldRepairReserveBytes bounds the largest repair suffix and is charged by
+// every planning and dispatch check, whether or not a retry happens.
+var foldRepairReserveBytes = len(summaryRepairSuffix) + len(foldDiagnosticSuffixPrefix) + maxFoldDiagnosticBytes +
+	len(foldDiagnosticSuffixSuffix) + len(foldCanonicalKeyClause)
 
 // foldRepairReserveText stands in for the largest retry suffix when fixed
 // text is measured in tokens: the fixed prefix, then plain ASCII filling the
@@ -43,6 +58,17 @@ func foldRepairSuffixForDiagnostic(diagnostic string) string {
 	return summaryRepairSuffix + foldDiagnosticSuffixPrefix + diagnostic + foldDiagnosticSuffixSuffix
 }
 
+// foldRepairSuffix is the suffix a rejection earns for every later retry in
+// its window: the diagnostic suffix, plus the canonical key list after an
+// unknown or duplicate key.
+func foldRepairSuffix(diagnostic string, rejection error) string {
+	suffix := foldRepairSuffixForDiagnostic(diagnostic)
+	if foldRejectionNeedsKeys(rejection) {
+		suffix += foldCanonicalKeyClause
+	}
+	return suffix
+}
+
 func foldPassLimit(passes int) int {
 	if passes <= 0 {
 		return summaryFoldMaxPasses
@@ -50,10 +76,13 @@ func foldPassLimit(passes int) int {
 	return min(passes, summaryFoldMaxPasses)
 }
 
-// The cold probe shares the overall deadline. Each window can also use one
-// repair with its own response-start and inference budgets.
+// The cold probe shares the overall deadline. Each pass is budgeted for the
+// inference-attempt ceiling with full response-start and inference budgets,
+// plus bounded headroom for fast repairs, transient retries and backoff.
+// A slow failure can still exhaust the fold, which then falls back.
 func summaryFoldBudget(passes int, responseStart, inference time.Duration) time.Duration {
-	return summaryProbeTimeout + time.Duration(foldPassLimit(passes)*summaryFoldAttemptsPerPass)*(responseStart+inference)
+	perPass := summaryFoldInferenceMaxAttempts*(responseStart+inference) + summaryFoldFastRetryHeadroom
+	return summaryProbeTimeout + time.Duration(foldPassLimit(passes))*perPass
 }
 
 type summarySnapshotFields struct {
@@ -122,6 +151,9 @@ type summaryFold struct {
 	MaxPasses      int
 	AttemptTimeout time.Duration // Werk also bounds startup and queueing per attempt.
 	Log            func(step, class string)
+	// Sleep waits out retry backoff and returns ctx.Err() if ctx ends first.
+	// Production folds use summaryFoldSleep; nil skips the wait.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 type summaryFoldResult struct {
@@ -367,21 +399,13 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			prior = f.Input.Snapshot.PriorSummary.Summary()
 		}
 		var merged *wscompact.LeadSummary
-		basePrompt, retrySuffix := w.Prompt, ""
-		for attempt := 0; attempt < summaryFoldAttemptsPerPass; attempt++ {
-			if attempt > 0 {
-				if foldInputBytes(overhead, len(basePrompt), foldRepairReserveBytes) > wscompact.MaxFoldInputBytes {
-					return insufficient()
-				}
-				log("field=summary rule=nonempty_usable")
-				// Only a substantive typed rejection earns diagnostic feedback;
-				// zero-delta and untyped schema/invalid_json retries stay plain.
-				// Pass-level summaries below remain class-only.
-				diagnostic := ""
-				if w.End > start {
-					diagnostic = foldDiagnostic(r.Err)
-				}
-				retrySuffix = foldRepairSuffixForDiagnostic(diagnostic)
+		var retries summaryRetryCounts
+		// The most recent rejection in this window alone selects the suffix of
+		// every later attempt; a transient or timeout retry never earns one.
+		basePrompt, repairSuffix := w.Prompt, ""
+		for attempt := 0; ; attempt++ {
+			if attempt > 0 && foldInputBytes(overhead, len(basePrompt), foldRepairReserveBytes) > wscompact.MaxFoldInputBytes {
+				return insufficient()
 			}
 			if stopped() {
 				return r
@@ -392,7 +416,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 				DeltaBudget: min(deltaCap, wscompact.FoldBudget(window.Effective, w.FixedBytes)),
 				Pass:        pass, Attempt: attempt + 1,
 			}
-			merged, r.Class, r.Err = f.validatedAttempt(ctx, basePrompt, retrySuffix, prior, w.End > start, diag)
+			merged, r.Class, r.Err = f.validatedAttempt(ctx, basePrompt, repairSuffix, prior, w.End > start, diag)
 			if errors.Is(r.Err, errSummaryFoldBudget) {
 				return insufficient()
 			}
@@ -404,8 +428,33 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			if stopped() {
 				return r
 			}
-			if !rejected {
+			delay, retry := retries.next(ctx, r.Class, r.Err, attempt+1)
+			if !retry {
 				break
+			}
+			if rejected {
+				log("field=summary rule=nonempty_usable")
+				// Only a substantive typed rejection earns diagnostic feedback;
+				// zero-delta and untyped schema/invalid_json retries stay plain.
+				// Pass-level summaries below remain class-only.
+				diagnostic := ""
+				if w.End > start {
+					diagnostic = foldDiagnostic(r.Err)
+				}
+				repairSuffix = foldRepairSuffix(diagnostic, r.Err)
+			} else {
+				log("retry " + pooledSummaryFailureDetail(r.Class, r.Err))
+			}
+			if delay > 0 && f.Sleep != nil {
+				// An interrupted backoff ends the fold exactly like a cancel.
+				if err := f.Sleep(ctx, delay); err != nil {
+					if stopped() {
+						return r
+					}
+					r.Err, r.Class = err, "canceled"
+					log("stopped:canceled")
+					return r
+				}
 			}
 		}
 		log(pooledSummaryFailureDetail(r.Class, r.Err))

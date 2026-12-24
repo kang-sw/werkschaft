@@ -127,13 +127,13 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 		calls int
 	}{
 		{"unavailable", nil, 0},
-		{"start_failed", fmt.Errorf("spawn: %w", ErrEphemeralStartFailed), 1},
-		{"phase1_timeout", ErrResponseStartTimeout, 1},
-		{"phase2_timeout", ErrInferenceTimeout, 1},
+		{"start_failed", fmt.Errorf("spawn: %w", ErrEphemeralStartFailed), summaryFoldMaxAttemptsPerWindow},
+		{"phase1_timeout", ErrResponseStartTimeout, summaryFoldResponseStartMaxAttempts},
+		{"phase2_timeout", ErrInferenceTimeout, summaryFoldInferenceMaxAttempts},
 		{"turn_failed", &werk.HTTPError{Status: 401}, 1},
-		{"invalid_json", ErrInvalidJSONResponse, 2},
-		{"schema_violation", ErrSchemaViolation, 2},
-		{"rejected_summary", nil, 2},
+		{"invalid_json", ErrInvalidJSONResponse, summaryFoldMaxAttemptsPerWindow},
+		{"schema_violation", ErrSchemaViolation, summaryFoldMaxAttemptsPerWindow},
+		{"rejected_summary", nil, summaryFoldMaxAttemptsPerWindow},
 		{"pass_limit", overflowFixtureError(), 7},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
@@ -159,14 +159,24 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 			if r.Accepted || r.Summary != nil || r.Pass != 0 || r.Outcome != "mechanical" || r.Class != tc.class || r.Attempts != tc.calls || len(prompts) != tc.calls {
 				t.Fatalf("result=%+v calls=%d logs=%v", r, len(prompts), logs)
 			}
-			if tc.calls == 2 {
+			switch tc.class {
+			case "invalid_json", "schema_violation", "rejected_summary":
 				// Untyped invalid_json/schema retries stay plain; the typed
 				// rejected_summary retry carries a diagnostic on the same base.
-				base, suffix, found, valid := parseFoldRetrySuffix(prompts[1])
-				plain := tc.class == "invalid_json" || tc.class == "schema_violation"
-				if !found || !valid || base != prompts[0] ||
-					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
-					t.Fatal("repair changed input or suffix shape")
+				plain := tc.class != "rejected_summary"
+				for _, retry := range prompts[1:] {
+					base, suffix, found, valid := parseFoldRetrySuffix(retry)
+					if !found || !valid || base != prompts[0] ||
+						plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
+						t.Fatal("repair changed input or suffix shape")
+					}
+				}
+			case "start_failed", "phase1_timeout", "phase2_timeout":
+				// Transient and timeout retries resend the unchanged base prompt.
+				for _, retry := range prompts[1:] {
+					if retry != prompts[0] {
+						t.Fatal("transient retry gained a repair suffix")
+					}
 				}
 			}
 			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass7:context overflow")) {

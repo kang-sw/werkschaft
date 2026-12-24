@@ -112,11 +112,12 @@ func TestMigrationSnapshotFoldOutcomes(t *testing.T) {
 		name string
 		set  func(*controlledSummaryPool)
 	}{
+		// Retries recover a single failure, so these fail every attempt.
 		{"live failure fallback", func(p *controlledSummaryPool) {
-			p.results = []summaryPoolResult{{err: errors.New("live fold failure")}}
+			p.err = errors.New("live fold failure")
 		}},
 		{"live timeout fallback", func(p *controlledSummaryPool) {
-			p.results = []summaryPoolResult{{err: ErrResponseStartTimeout}}
+			p.err = ErrResponseStartTimeout
 		}},
 		{"rejection fallback", func(p *controlledSummaryPool) {
 			p.raw = `{}`
