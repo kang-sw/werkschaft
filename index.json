@@ -491,9 +491,6 @@
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
     },
-    "261224-feat-tier-router-remove-pin-hitboxes-and-tseg-focus": {
-      "registered_at": "2026-12-24T13:40:10Z"
-    },
     "261224-feat-whiteboard-executor-rich-visual-prompt-and-wsview-recipes": {
       "registered_at": "2026-12-24T14:17:53Z",
       "lease": {
@@ -528,6 +525,9 @@
     },
     "261224-refactor-split-dashboard-locks-git-hud-wave2": {
       "registered_at": "2026-12-24T03:17:30Z"
+    },
+    "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
+      "registered_at": "2026-12-24T15:32:30Z"
     }
   }
 }
