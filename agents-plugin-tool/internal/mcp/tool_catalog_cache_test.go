@@ -265,7 +265,7 @@ func TestToolCatalogCacheConcreteShapes(t *testing.T) {
 	if nested["description"] != "ws/fs.read" {
 		t.Fatal("namespace rewrite entered a legacy opaque object slice")
 	}
-	slices.DeleteFunc(projected["required"].([]string), func(name string) bool { return name == "session_key" })
+	projected["required"] = slices.DeleteFunc(projected["required"].([]string), func(name string) bool { return name == "session_key" })
 	mutateCatalogValue(projected)
 	if !reflect.DeepEqual(source, want) {
 		t.Fatal("namespace projection aliases its input")
