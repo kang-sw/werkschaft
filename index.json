@@ -593,7 +593,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T01:05:43Z"
+        "touched_at": "2026-12-24T01:06:04Z",
+        "impl": {
+          "branch": "impl/develop/smith-slang-knelt"
+        }
       }
     },
     "261224-refactor-split-wswhiteboard-assets-slot1": {
