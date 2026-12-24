@@ -1224,9 +1224,9 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 		}
 	}
 	// A plain folder's bar carries the new-session button for the folder
-	// itself: its root is the folder, with no branch.
-	if folder := railSection(t, html, "/w/folder"); !strings.Contains(folder, `<button type="button" class="rnew" data-root="/w/folder" data-name="folder" data-branch="" title="Start a session in folder"`) || strings.Count(folder, `class="rnew"`) != 1 || strings.Contains(folder, chip) {
-		t.Errorf("a plain folder = %s, want one new-session button (root the folder, no branch) and no count", folder)
+	// itself: its root is the folder, with no branch and plain-folder marker.
+	if folder := railSection(t, html, "/w/folder"); !strings.Contains(folder, `<button type="button" class="rnew" data-root="/w/folder" data-name="folder" data-branch="" data-plain-folder="1" title="Start a session in folder"`) || strings.Count(folder, `class="rnew"`) != 1 || strings.Contains(folder, chip) {
+		t.Errorf("a plain folder = %s, want one new-session button (root the folder, no branch, plain-folder marker) and no count", folder)
 	}
 	rowOf := func(id string) string {
 		_, rest, ok := strings.Cut(body, `data-rid="`+id+`"`)
