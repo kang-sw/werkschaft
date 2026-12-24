@@ -542,7 +542,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:28:16Z"
+        "touched_at": "2026-12-24T22:28:58Z",
+        "impl": {
+          "branch": "impl/develop/share-clasp-chunk"
+        }
       }
     },
     "261225-feat-code-index-cpp-rust-3tier-extractor": {
