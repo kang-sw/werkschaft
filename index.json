@@ -564,17 +564,7 @@
       "registered_at": "2026-12-24T01:45:44Z"
     },
     "261224-refactor-split-wswhiteboard-stream-js-slot3": {
-      "registered_at": "2026-12-24T01:45:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T02:48:00Z",
-        "impl": {
-          "branch": "impl/develop/corny-bully-old"
-        }
-      }
+      "registered_at": "2026-12-24T01:45:33Z"
     }
   }
 }
