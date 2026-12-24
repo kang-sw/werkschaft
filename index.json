@@ -466,6 +466,9 @@
     "261224-feat-ext-chat-ui-polish-and-mail-docked-header": {
       "registered_at": "2026-12-24T00:35:59Z"
     },
+    "261224-refactor-split-config-registry-wsconfig-ringstore-wave2": {
+      "registered_at": "2026-12-24T01:03:06Z"
+    },
     "261224-refactor-split-core-stores-docs-xml-mail-wave2": {
       "registered_at": "2026-12-24T01:02:18Z"
     },
