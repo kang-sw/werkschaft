@@ -472,7 +472,15 @@
       clearTimeout(v.timer); boardUserCloses.delete(k);
     });
   }
-  function boardStageInput(input) { return boardWithSnap(function () { return boardStageSnap(input); }); }
+  function boardStageInput(input, force) {
+    var forced = !!(force || (input && typeof input === "object" && input.forced));
+    if (forced && input && typeof input === "object" && input.forced) input.forced = false;
+    if (!forced) return boardWithSnap(function () { return boardStageSnap(input); });
+    var prevBoardRelease = boardRelease;
+    boardRelease = true;
+    try { return boardWithSnap(function () { return boardStageSnap(input); }); }
+    finally { boardRelease = prevBoardRelease; }
+  }
   // Legacy replacement needs a whole section. Visibility is a soft guard,
   // while a selection or live edit survives even an explicit apply.
   function boardGuards(holds, hardOnly) {

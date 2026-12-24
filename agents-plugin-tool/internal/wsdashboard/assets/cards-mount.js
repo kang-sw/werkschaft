@@ -265,243 +265,162 @@
 
   // --- scoped Ctrl+R / Cmd+R card & whiteboard reload (Electron only) ----------
   var CARD_RELOAD_WHEEL_OPTS = { capture: true, passive: true };
-  var cardReloadBound = false;
-  var cardReloadLastPane = "";
-  var cardReloadLastCardRef = null;
-  function isMacPlatform() {
-    var nav = typeof navigator !== "undefined" ? navigator : null;
-    if (!nav) return false;
-    var p = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || "";
-    return /^(Mac|iPhone|iPad|iPod)/i.test(p);
-  }
-  function isDesktopShell() {
-    if (opt && typeof opt.desktopShell === "function") return !!opt.desktopShell();
-    if (opt && typeof opt.desktopShell === "boolean") return opt.desktopShell;
-    var nav = typeof navigator !== "undefined" ? navigator : null;
-    return !!(nav && /\bWerkschaft\//.test(nav.userAgent || ""));
-  }
-  function isSessionHidden() {
-    return !!(opt && typeof opt.isHidden === "function" && opt.isHidden());
-  }
-  function setLastCardEl(el) {
-    if (!el) { cardReloadLastCardRef = null; return; }
-    cardReloadLastCardRef = typeof WeakRef === "function" ? new WeakRef(el) : el;
-  }
-  function getLastCardEl() {
-    if (!cardReloadLastCardRef) return null;
-    var el = typeof cardReloadLastCardRef.deref === "function" ? cardReloadLastCardRef.deref() : cardReloadLastCardRef;
-    if (!el || el.isConnected === false) { cardReloadLastCardRef = null; return null; }
-    return el;
-  }
-  function clearCardReloadTrack() {
-    cardReloadLastPane = "";
-    cardReloadLastCardRef = null;
+  var CARD_SEL = ".file-preview-pane, .bcard[data-card], .bcard[data-global-card]";
+  var CONV_SEL = "#convo, #composer, .convo-shell, #conv-gal";
+  var TRACK_SEL = CARD_SEL + ", " + CONV_SEL + ", #bcol, .wsv-fullscreen";
+  var reloadBound = false, reloadLastPane = "", reloadLastCard = null, reloadWheelRef = null;
+  function wrapRef(el) { return !el ? null : typeof WeakRef === "function" ? new WeakRef(el) : el; }
+  function derefRef(r) { return !r ? null : typeof r.deref === "function" ? r.deref() : r; }
+  function clearReloadTrack() { reloadLastPane = ""; reloadLastCard = reloadWheelRef = null; }
+  function invokeReload(obj, method, arg) {
+    if (typeof obj?.[method] !== "function") return false;
+    return (arguments.length > 2 ? obj[method](arg) : obj[method]()) !== false;
   }
   function normalizeTarget(el) {
-    if (el === undefined) el = doc.activeElement;
-    if (el === doc || el === window) el = doc.activeElement;
-    if (el && el.nodeType === 3) el = el.parentElement || el.parentNode;
-    return el && el.nodeType === 1 ? el : null;
+    if (el === undefined || el === doc || el === window) el = doc.activeElement;
+    if (el?.nodeType === 3) el = el.parentElement || el.parentNode;
+    return el?.nodeType === 1 ? el : null;
   }
   function isCardReloadKey(e) {
-    if (!e || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return false;
-    if (e.shiftKey || e.altKey) return false;
+    if (!e || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey) return false;
     if (String(e.key || "").toLowerCase() !== "r") return false;
-    return isMacPlatform() ? (e.metaKey === true && !e.ctrlKey) : (e.ctrlKey === true && !e.metaKey);
+    var nav = typeof navigator !== "undefined" ? navigator : null;
+    var mac = /^(Mac|iPhone|iPad|iPod)/i.test(nav?.userAgentData?.platform || nav?.platform || "");
+    return mac ? (e.metaKey === true && !e.ctrlKey) : (e.ctrlKey === true && !e.metaKey);
   }
   function isPassthroughTarget(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.closest && el.closest(".xterm, .tm-host")) return true;
-    for (var cur = el; cur && cur.nodeType === 1; cur = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 1 ? cur.parentNode : null)) {
-      var tag = String(cur.tagName || "").toUpperCase();
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-      if (cur.isContentEditable) {
-        var ceProp = cur.getAttribute && cur.getAttribute("contenteditable");
-        if (ceProp !== "false") return true;
-      }
-      if (cur.hasAttribute && cur.hasAttribute("contenteditable")) {
-        var ce = String(cur.getAttribute("contenteditable") || "").toLowerCase();
-        if (ce === "false") return false;
-        return true;
-      }
-    }
-    return false;
+    if (el?.nodeType !== 1) return false;
+    if (el.closest?.(".xterm, .tm-host, input, textarea, select")) return true;
+    if (el.isContentEditable) return el.getAttribute?.("contenteditable") !== "false";
+    var ce = el.closest?.("[contenteditable]");
+    return !!(ce && String(ce.getAttribute("contenteditable") || "").toLowerCase() !== "false");
   }
+  function isHiddenStyle(s) { return !!s && (s.display === "none" || s.visibility === "hidden" || s.visibility === "collapse"); }
   function isNodeDisplayed(el) {
-    if (!el || el.nodeType !== 1 || el.isConnected === false) return false;
-    for (var cur = el; cur && cur.nodeType === 1; cur = cur.parentElement || (cur.parentNode && cur.parentNode.nodeType === 1 ? cur.parentNode : null)) {
-      if (cur.hidden || (cur.hasAttribute && cur.hasAttribute("hidden"))) return false;
-      if (cur.inert || (cur.hasAttribute && cur.hasAttribute("inert"))) return false;
-      if (cur.hasAttribute && (cur.hasAttribute("data-away") || cur.hasAttribute("data-session-hold"))) return false;
-      if (cur.style && (cur.style.display === "none" || cur.style.visibility === "hidden")) return false;
-      if (typeof getComputedStyle === "function") {
-        try {
-          var cs = getComputedStyle(cur);
-          if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse")) return false;
-        } catch (_) {}
-      }
+    if (el?.nodeType !== 1 || el.isConnected === false || el.closest?.("[hidden], [inert], [data-away], [data-session-hold]")) return false;
+    var hasCV = typeof el.checkVisibility === "function";
+    if (hasCV && !el.checkVisibility({ checkVisibilityCSS: true })) return false;
+    var hasGCS = !hasCV && typeof getComputedStyle === "function";
+    for (var cur = el; cur?.nodeType === 1; cur = cur.parentElement) {
+      if (cur.hidden || cur.inert || isHiddenStyle(cur.style) || (hasGCS && isHiddenStyle(getComputedStyle(cur)))) return false;
     }
     return true;
   }
-  function getBcolEl() {
-    return (doc.getElementById && doc.getElementById("bcol")) || (board && board.closest && board.closest("#bcol")) || board || null;
+  function getGridEl(bcol) { return doc.getElementById?.("grid") || bcol?.closest?.("#grid") || opt?.split || null; }
+  function isTabsGrid(g) { return !!(g?.getAttribute?.("data-layout") === "tabs" || g?.hasAttribute?.("data-cv-unified")); }
+  function isBoardLayoutShown(bcol) {
+    var r = doc.documentElement, g = getGridEl(bcol);
+    if (r?.hasAttribute?.("data-gal-away") || r?.hasAttribute?.("data-file-preview")) return false;
+    return !(isTabsGrid(g) && g.getAttribute?.("data-tab") !== "board");
   }
-  function isInsideBcol(el) {
-    var bcol = getBcolEl();
-    return !!(el && bcol && (el === bcol || (bcol.contains && bcol.contains(el))));
+  function isBoardVisible(bcol) {
+    return !!(opt && !opt.isHidden?.() && bcol && isBoardLayoutShown(bcol) && isNodeDisplayed(bcol));
   }
-  function getGridEl(bcol) {
-    return (doc.getElementById && doc.getElementById("grid")) || (bcol && bcol.closest && bcol.closest("#grid")) || (opt && opt.split) || null;
-  }
-  function isSingleColumnTabs(grid) {
-    return !!(grid && ((grid.getAttribute && grid.getAttribute("data-layout") === "tabs") || (grid.hasAttribute && grid.hasAttribute("data-cv-unified"))));
-  }
-  function isBoardVisible() {
-    if (!opt || isSessionHidden()) return false;
-    var rootEl = doc.documentElement;
-    if (rootEl && rootEl.hasAttribute && (rootEl.hasAttribute("data-gal-away") || rootEl.hasAttribute("data-file-preview"))) return false;
-    var bcol = getBcolEl();
-    if (!bcol || !isNodeDisplayed(bcol)) return false;
-    var grid = getGridEl(bcol);
-    if (isSingleColumnTabs(grid) && grid.getAttribute("data-tab") !== "board") return false;
-    return true;
-  }
-  function isVisibleTarget(el) {
+  function isVisibleTarget(el, bcol) {
     if (!isNodeDisplayed(el)) return false;
-    var rootEl = doc.documentElement;
-    var isMax = !!((el.hasAttribute && el.hasAttribute("data-max")) || (el.closest && el.closest("[data-max]")));
-    var isPreviewPane = !!((el.classList && el.classList.contains("file-preview-pane")) || (el.closest && el.closest(".file-preview-pane")));
-    if (rootEl && rootEl.hasAttribute && rootEl.hasAttribute("data-file-preview") && !isPreviewPane && !isMax) return false;
-    if (!isMax && isInsideBcol(el) && !isBoardVisible()) return false;
-    return true;
+    var isMax = !!el.closest?.("[data-max]");
+    if (!isMax && doc.documentElement?.hasAttribute?.("data-file-preview") && !el.closest?.(".file-preview-pane")) return false;
+    return !(!isMax && bcol?.contains?.(el) && !isBoardLayoutShown(bcol));
   }
-  function trackCardReloadContext(raw, clearOnOutside) {
-    if (!opt || isSessionHidden()) { clearCardReloadTrack(); return; }
-    var el = raw && raw.nodeType === 3 ? (raw.parentElement || raw.parentNode) : raw;
-    if (!el || el.nodeType !== 1 || !el.closest) return;
-    var paneEl = el.closest(".file-preview-pane");
-    if (paneEl) { cardReloadLastPane = "card"; setLastCardEl(paneEl); return; }
-    var cardEl = el.closest(".bcard[data-card], .bcard[data-global-card]");
-    if (cardEl) { cardReloadLastPane = "card"; setLastCardEl(cardEl); return; }
-    if (el.closest("#convo, #composer, .convo-shell, #conv-gal")) { cardReloadLastPane = "conv"; setLastCardEl(null); return; }
-    if (el.closest("#bcol, .wsv-fullscreen") || (board && (el === board || (board.contains && board.contains(el))))) {
-      cardReloadLastPane = "board"; setLastCardEl(null); return;
+  function trackReloadCtx(raw, clearOnOutside) {
+    if (!opt || opt.isHidden?.()) { clearReloadTrack(); return; }
+    var el = raw?.nodeType === 3 ? (raw.parentElement || raw.parentNode) : raw;
+    if (el?.nodeType !== 1 || !el.closest) return;
+    var hit = el.closest(TRACK_SEL);
+    if (hit) {
+      if (hit.matches?.(CARD_SEL)) { reloadLastPane = "card"; reloadLastCard = wrapRef(hit); return; }
+      reloadLastCard = null;
+      reloadLastPane = hit.matches?.(CONV_SEL) ? "conv" : "board";
+      return;
     }
-    if (clearOnOutside) clearCardReloadTrack();
+    if (board?.contains?.(el)) { reloadLastPane = "board"; reloadLastCard = null; return; }
+    if (clearOnOutside) clearReloadTrack();
   }
-  function onCardReloadPointer(e) { if (e) trackCardReloadContext(e.target, true); }
-  function onCardReloadFocus(e) { if (e) trackCardReloadContext(e.target, true); }
-  function onCardReloadWheel(e) { if (e) trackCardReloadContext(e.target, false); }
-  function onCardReloadVisibility() {
-    if (!opt || isSessionHidden() || doc.hidden) clearCardReloadTrack();
+  function onCardReloadInteract(e) { reloadWheelRef = null; if (e) trackReloadCtx(e.target, true); }
+  function onCardReloadWheel(e) {
+    var t = e?.target;
+    if (!t || (reloadLastPane && derefRef(reloadWheelRef) === t)) return;
+    reloadWheelRef = wrapRef(t);
+    trackReloadCtx(t, false);
   }
-  function reloadInlinePane(paneEl) {
-    if (!isVisibleTarget(paneEl)) return false;
-    var pane = window.WsPreview && typeof window.WsPreview.paneFor === "function" ? window.WsPreview.paneFor(paneEl) : null;
-    if (!pane || typeof pane.reload !== "function") return false;
-    return pane.reload() !== false;
-  }
-  function reloadCardElement(cardEl) {
-    if (!isVisibleTarget(cardEl)) return false;
-    var kind = cardEl.getAttribute ? (cardEl.getAttribute("data-kind") || "") : "";
+  function onCardReloadVisibility() { if (!opt || opt.isHidden?.() || doc.hidden) clearReloadTrack(); }
+  function reloadCardOrPane(el, bcol, verified) {
+    if (!verified && !isVisibleTarget(el, bcol)) return false;
+    if (el.classList?.contains("file-preview-pane")) return invokeReload(window.WsPreview?.paneFor?.(el), "reload");
+    var kind = el.getAttribute?.("data-kind") || "";
     if (kind !== "preview" && kind !== "web" && kind !== "explorer") return false;
-    if (cardEl.hasAttribute && cardEl.hasAttribute("data-global-card")) {
-      var gid = cardEl.getAttribute("data-global-card") || "";
-      var m = gid ? globalMounts[gid] : null;
-      if (!m || m.unavail || !m.handle || (m.card && m.card.disposed)) return false;
-      if (kind === "preview" || kind === "web") {
-        return typeof m.handle.reload === "function" ? m.handle.reload() !== false : false;
-      }
-      var gexp = typeof m.handle.explorer === "function" ? m.handle.explorer() : m.handle.explorer;
-      return !!(gexp && typeof gexp.refresh === "function" && gexp.refresh() !== false);
+    if (el.hasAttribute?.("data-global-card")) {
+      var gid = el.getAttribute("data-global-card"), m = gid ? globalMounts[gid] : null;
+      if (!m || m.unavail || !m.handle || m.card?.disposed) return false;
+      if (kind !== "explorer") return invokeReload(m.handle, "reload");
+      return invokeReload(typeof m.handle.explorer === "function" ? m.handle.explorer() : m.handle.explorer, "refresh");
     }
-    var u = unitOf(cardEl);
+    var u = unitOf(el);
     if (!u || u.disposed) return false;
     if (u._deferredOpen) return finishCard(u);
-    if (kind === "preview") {
-      return !!(window.WsPreview && typeof window.WsPreview.reload === "function" && window.WsPreview.reload(u) !== false);
-    }
-    if (kind === "web") {
-      return !!(window.WsWeb && typeof window.WsWeb.reload === "function" && window.WsWeb.reload(u) !== false);
-    }
-    return !!(u.explorer && typeof u.explorer.refresh === "function" && u.explorer.refresh() !== false);
-  }
-  function isBoardConcreteTarget(el) {
-    if (!isVisibleTarget(el)) return false;
-    if (isInsideBcol(el)) return true;
-    if (el.closest && el.closest(".wsv-fullscreen")) return true;
-    if (String(el.tagName || "").toUpperCase() === "IFRAME" && el.classList &&
-        (el.classList.contains("doc-frame") || el.classList.contains("wsv-fullscreen-frame"))) return true;
-    return false;
+    if (kind === "explorer") return invokeReload(u.explorer, "refresh");
+    return invokeReload(kind === "preview" ? window.WsPreview : window.WsWeb, "reload", u);
   }
   function reloadFocusedCard(targetEl) {
-    if (!opt || isSessionHidden()) { clearCardReloadTrack(); return false; }
+    if (!opt || opt.isHidden?.()) { clearReloadTrack(); return false; }
     var el = normalizeTarget(targetEl);
-    var isRootFallback = !el || el === doc.body || el === doc.documentElement;
-    if (!isRootFallback) {
-      if (el.isConnected === false) return false;
-      if (isPassthroughTarget(el)) return false;
-      if (String(el.tagName || "").toUpperCase() === "IFRAME") {
-        if (isVisibleTarget(el) && opt && typeof opt.remountMockupFrame === "function" && opt.remountMockupFrame(el)) return true;
+    var bcol = doc.getElementById?.("bcol") || board?.closest?.("#bcol") || board || null;
+    if (el && el !== doc.body && el !== doc.documentElement) {
+      if (el.isConnected === false || isPassthroughTarget(el)) return false;
+      var elVis = null;
+      if (el.tagName === "IFRAME") {
+        elVis = isVisibleTarget(el, bcol);
+        if (elVis && opt.remountMockupFrame?.(el)) return true;
       }
-      var paneEl = el.closest ? el.closest(".file-preview-pane") : null;
-      if (paneEl) return reloadInlinePane(paneEl);
-      var cardEl = el.closest ? el.closest(".bcard[data-card], .bcard[data-global-card]") : null;
-      if (cardEl) return reloadCardElement(cardEl);
-      if (isBoardConcreteTarget(el)) {
-        if (!isBoardVisible()) {
-          if (cardReloadLastPane === "board") clearCardReloadTrack();
+      var target = el.closest?.(CARD_SEL);
+      if (target) return reloadCardOrPane(target, bcol);
+      var inBcol = !!bcol?.contains?.(el);
+      if (inBcol || el.closest?.(".wsv-fullscreen") || el.matches?.("iframe.doc-frame, iframe.wsv-fullscreen-frame")) {
+        if (elVis === null) elVis = isVisibleTarget(el, bcol);
+        if (!elVis || ((!inBcol || el.closest?.("[data-max]")) && !isBoardVisible(bcol))) {
+          if (reloadLastPane === "board") clearReloadTrack();
           return false;
         }
-        return !!(opt && typeof opt.forceResyncBoard === "function" && opt.forceResyncBoard());
+        return !!opt.forceResyncBoard?.();
       }
       return false;
     }
-    if (cardReloadLastPane === "card") {
-      var lastEl = getLastCardEl();
-      if (lastEl && isVisibleTarget(lastEl)) {
-        if (lastEl.classList && lastEl.classList.contains("file-preview-pane")) return reloadInlinePane(lastEl);
-        if (lastEl.hasAttribute && (lastEl.hasAttribute("data-card") || lastEl.hasAttribute("data-global-card"))) return reloadCardElement(lastEl);
-      }
-      clearCardReloadTrack();
+    if (reloadLastPane === "card") {
+      var lastEl = derefRef(reloadLastCard);
+      if (lastEl && lastEl.isConnected !== false && isVisibleTarget(lastEl, bcol)) return reloadCardOrPane(lastEl, bcol, true);
+      clearReloadTrack();
     }
-    if (!isBoardVisible()) {
-      if (cardReloadLastPane === "board") clearCardReloadTrack();
-      return false;
-    }
-    var grid = getGridEl(getBcolEl());
-    if (isSingleColumnTabs(grid) || cardReloadLastPane === "board") {
-      return !!(opt && typeof opt.forceResyncBoard === "function" && opt.forceResyncBoard());
-    }
-    return false;
+    if (!isBoardVisible(bcol)) { if (reloadLastPane === "board") clearReloadTrack(); return false; }
+    return (isTabsGrid(getGridEl(bcol)) || reloadLastPane === "board") ? !!opt.forceResyncBoard?.() : false;
   }
   function onCardReloadKeydown(e) {
-    if (!opt || !isDesktopShell() || !isCardReloadKey(e)) return;
-    var rawTarget = e.target;
-    if (isPassthroughTarget(normalizeTarget(rawTarget)) || isPassthroughTarget(normalizeTarget(doc.activeElement))) return;
-    var target = (!rawTarget || rawTarget === doc || rawTarget === window) ? doc.activeElement : rawTarget;
-    if (reloadFocusedCard(target) && typeof e.preventDefault === "function") e.preventDefault();
+    if (!opt || !opt.desktopShell?.() || !isCardReloadKey(e)) return;
+    var raw = e.target;
+    if (isPassthroughTarget(normalizeTarget(raw)) || isPassthroughTarget(normalizeTarget(doc.activeElement))) return;
+    if (reloadFocusedCard((!raw || raw === doc || raw === window) ? doc.activeElement : raw)) e.preventDefault?.();
+  }
+  var RELOAD_EVENTS = [
+    ["keydown", onCardReloadKeydown, true],
+    ["pointerdown", onCardReloadInteract, true],
+    ["focusin", onCardReloadInteract, true],
+    ["wheel", onCardReloadWheel, CARD_RELOAD_WHEEL_OPTS],
+    ["ws-page-visibility", onCardReloadVisibility],
+    ["visibilitychange", onCardReloadVisibility]
+  ];
+  function setReloadListeners(add) {
+    var fn = add ? doc.addEventListener : doc.removeEventListener;
+    if (fn) RELOAD_EVENTS.forEach(function (x) { fn.call(doc, x[0], x[1], x[2]); });
   }
   function bindCardReload() {
-    if (cardReloadBound || !doc.addEventListener) return;
-    cardReloadBound = true;
-    doc.addEventListener("keydown", onCardReloadKeydown, true);
-    doc.addEventListener("pointerdown", onCardReloadPointer, true);
-    doc.addEventListener("focusin", onCardReloadFocus, true);
-    doc.addEventListener("wheel", onCardReloadWheel, CARD_RELOAD_WHEEL_OPTS);
-    doc.addEventListener("ws-page-visibility", onCardReloadVisibility);
-    doc.addEventListener("visibilitychange", onCardReloadVisibility);
+    if (!opt?.desktopShell?.()) { unbindCardReload(); return; }
+    if (reloadBound || !doc.addEventListener) return;
+    reloadBound = true;
+    setReloadListeners(true);
   }
   function unbindCardReload() {
-    if (!cardReloadBound) return;
-    cardReloadBound = false;
-    if (!doc.removeEventListener) return;
-    doc.removeEventListener("keydown", onCardReloadKeydown, true);
-    doc.removeEventListener("pointerdown", onCardReloadPointer, true);
-    doc.removeEventListener("focusin", onCardReloadFocus, true);
-    doc.removeEventListener("wheel", onCardReloadWheel, CARD_RELOAD_WHEEL_OPTS);
-    doc.removeEventListener("ws-page-visibility", onCardReloadVisibility);
-    doc.removeEventListener("visibilitychange", onCardReloadVisibility);
+    if (!reloadBound) return;
+    reloadBound = false;
+    setReloadListeners(false);
   }
 
   // Session content has a shorter lifetime than the page infrastructure.
@@ -511,7 +430,7 @@
   function unmount() {
     if (!opt) return;
     unbindCardReload();
-    clearCardReloadTrack();
+    clearReloadTrack();
     viewSnapshot();
     auditStop();
     mountEpoch++;
@@ -690,9 +609,8 @@
       bindUnheldPill();
       syncHoldAll();
       syncUnheldAsks();
-      clearCardReloadTrack();
-      if (isDesktopShell()) bindCardReload();
-      else unbindCardReload();
+      clearReloadTrack();
+      bindCardReload();
       if (!first) { fetchMissing(); return; }
       [board, galEl, cvPages].filter(Boolean).forEach(function (box) {
         box.addEventListener("toggle", syncHoldAll, true);

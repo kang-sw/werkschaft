@@ -68,7 +68,7 @@
     if (!el) return;
     if (name === "tree" && typeof treeLazyDrop === "function" && treeLazyDrop(el, hash, html)) return;
     var board = name === "board";
-    var forceBoard = board && !!(forced || (html && html.forced));
+    var forceBoard = board && !!(forced || html?.forced);
     if (board && (boardReturnTimer || forceBoard)) still = true;
     if (el.getAttribute("data-h") === hash && !(board && (forceBoard || Object.keys(boardPending).length || html && html.boardJson))) { if (/^(board|tree|entries|panels)$/.test(name)) html = streamInputResolve(name, hash, html); if (/^(tree|entries|panels)$/.test(name)) keyedInputDropNodes(html); if (board) { deferred = null; boardReturnApply(); } if (name === "rail") { if (railGate) railGate.forget(); if (typeof html !== "string") railRendered = html; } if (name === "tree" && typeof html !== "string") treeRendered = html; if (name === "entries" && typeof html !== "string") entryRendered = html; if (name === "panels" && typeof html !== "string") panelRendered = html; return; }
     var boardUpdate = null, kept = null;
@@ -119,16 +119,7 @@
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
-      if (forceBoard && html && typeof html === "object" && html.forced) html.forced = false;
-      var staged;
-      if (forceBoard) {
-        var prevBoardRelease = boardRelease;
-        boardRelease = true;
-        try { staged = boardStageInput(boardLatest.html || html); }
-        finally { boardRelease = prevBoardRelease; }
-      } else {
-        staged = boardStageInput(boardLatest.html || html);
-      }
+      var staged = boardStageInput(boardLatest.html || html, forceBoard);
       if (staged === null && typeof html === "string") {
         // The next release retries only this unkeyable snapshot.
         boardLatest.raw = html;

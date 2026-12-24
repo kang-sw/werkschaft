@@ -62,12 +62,16 @@ function cardWorld({ mac = false, desktop = true, layout = 'split' } = {}) {
   const bcol = element('div', { id: 'bcol' }, grid), convo = element('div', { id: 'convo' }, grid);
   const doc = element();
   Object.assign(doc, { body, documentElement: root, activeElement: body, getElementById: id => ({ grid, bcol, convo })[id] });
-  const calls = [], units = new Map(), window = {};
+  const calls = [], units = new Map();
+  const navigator = { platform: mac ? 'MacIntel' : 'Win32', userAgent: desktop ? 'Werkschaft/0.56' : 'Mozilla/5.0' };
+  const window = { navigator };
   const c = vm.createContext({
-    doc, window, board: bcol, navigator: { platform: mac ? 'MacIntel' : 'Win32', userAgent: desktop ? 'Werkschaft/0.56' : 'Mozilla/5.0' },
+    doc, window, board: bcol, navigator,
     opt: { isHidden: () => !!c.hidden, forceResyncBoard: () => { calls.push('board'); return true; } },
     globalMounts: {}, unitOf: el => units.get(el), finishCard: u => { calls.push(['finish', u]); return true; }
   });
+  run(c, functions('dashboard-actions.js', ['desktopShell']));
+  c.opt.desktopShell = c.desktopShell;
   const file = source('cards-mount.js');
   run(c, file.slice(file.indexOf('  var CARD_RELOAD_WHEEL_OPTS'), file.indexOf('  // Session content has a shorter lifetime')));
   window.WsCards = { reloadFocusedCard: c.reloadFocusedCard };
@@ -179,6 +183,7 @@ for (const mac of [false, true]) test('platform modifier/repeat/composition and 
     assert.equal(w.calls.length, before);
   }
   const browser = cardWorld({ mac, desktop: false });
+  assert.equal(browser.doc.listeners.size, 0, 'non-Electron browser binds no card reload listeners');
   const preview = browser.card('preview');
   browser.track(preview.el);
   assert.equal(browser.key(preview.el), false);
@@ -525,8 +530,8 @@ test('stream force-resync preserves unfocused drafts, answers, heights, lazy his
     'boardRecordPending', 'boardPendingBadge', 'boardHoldIndicators', 'boardReturnApply', 'boardApplied']) c[name] = () => {};
   run(c, functions('dashboard-board-staging.js', ['boardGuards', 'boardStageSnap', 'boardStageInput']) +
     functions('dashboard-board.js', ['prepareSwap']));
-  const originalStage = c.boardStageInput;
-  c.boardStageInput = html => { releaseDuringStage = c.boardRelease; return originalStage(html); };
+  const originalSnap = c.boardStageSnap;
+  c.boardStageSnap = input => { releaseDuringStage = c.boardRelease; return originalSnap(input); };
   w.doc.activeElement = element('button', {}, w.convo);
   assert.equal(w.key(w.bcol), true);
   w.streams[0].handlers.events.region({ name: 'board', hash: 'after', html: {
