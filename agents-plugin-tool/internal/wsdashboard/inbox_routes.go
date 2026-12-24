@@ -15,9 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -119,34 +117,13 @@ type messageRequest struct {
 	VoiceInput      bool `json:"voiceInput,omitempty"`
 	// Steer sends the message immediately as a steering entry in a single round
 	// trip, avoiding a separate held-then-steer rewrite. T0: old daemons ignore it.
+	// An explicit steer always goes straight to the Lead.
 	Steer bool `json:"steer,omitempty"`
-}
-
-// imageUpload is one new image: the browser's file name, used only in
-// refusals, the file's bytes as standard base64, and its image number (0,
-// or absent, lets the inbox number it).
-type imageUpload struct {
-	Name string `json:"name"`
-	Data string `json:"data"`
-	N    int    `json:"n"`
-}
-
-// decodedImage is an upload that passed the checks, with the extension of
-// its sniffed type.
-type decodedImage struct {
-	ext  string
-	data []byte
-	n    int
-}
-
-// sniffedExt maps the content types the route accepts, as
-// http.DetectContentType sniffs them, to the file extension it writes: the
-// formats both hosts' read tools open as images.
-var sniffedExt = map[string]string{
-	"image/png":  "png",
-	"image/jpeg": "jpg",
-	"image/gif":  "gif",
-	"image/webp": "webp",
+	// RouterCardID names an Explore card of this Lead's router history to
+	// hand off (router_handoff.go); DirectLead skips the pre-router without
+	// one. Either goes straight to the Lead. T0: old daemons ignore both.
+	RouterCardID routerCardID `json:"router_card_id"`
+	DirectLead   bool         `json:"direct_lead,omitempty"`
 }
 
 // sessionInbox is the absolute inbox directory of the session replyID in
@@ -283,78 +260,13 @@ func (d *Daemon) handleInboxWrite(w http.ResponseWriter, r *http.Request, replyI
 		return
 	}
 	dir := sessionInbox(d.dir, replyID)
-
-	var status int
-	var answer any
 	if route == "message" {
-		req, code, msg := decodeMessage(raw)
-		if code != 0 {
-			http.Error(w, msg, code)
-			return
-		}
-		local := localViewer(r)
-		host, page := d.agents.(AgentPageInputHost)
-		var candidate pageMessageRoute
-		candidate.diag = local && r.Header.Get("X-WS-Router") == "1" && !crossSiteFetch(r)
-		if candidate.diag {
-			switch {
-			case !page:
-				d.recordRouterHTTPSkip(replyID, "http_page_unavailable")
-			case !routerSession(s):
-				d.recordRouterHTTPSkip(replyID, "http_session_ineligible")
-			default:
-				if router, ok := d.agents.(PageRouterHost); !ok {
-					d.recordRouterHTTPSkip(replyID, "http_router_unavailable")
-				} else if !req.routeCandidate() {
-					d.recordRouterHTTPSkip(replyID, "http_input_ineligible")
-				} else {
-					staged, err := wsinbox.StageMessage(req.entry(local), now, hasBoardAnswer(req))
-					if err != nil {
-						d.recordRouterHTTPSkip(replyID, "http_stage_failed")
-						status, reason := d.messageSendError(err)
-						http.Error(w, reason, status)
-						return
-					}
-					candidate.staged = staged
-					candidate.target = router.ClassifyPageInput(r.Context(), replyID, staged.Entry())
-				}
-			}
-		}
-		write := func() bool {
-			status, answer = d.writeMessage(dir, replyID, req, local, now, &candidate)
-			return status == http.StatusOK && !candidate.routed
-		}
-		if page && (s.Hosted || s.Agent) {
-			if err := host.PageInput(replyID, write); err != nil {
-				if errors.Is(err, wsconfig.ErrDisabledHarness) {
-					http.Error(w, err.Error(), http.StatusConflict)
-					return
-				}
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-		} else {
-			write()
-		}
-		if candidate.routed {
-			// Ownership passed under PageInput. Start after all locks, even
-			// if the browser disconnected. Replay answers without waking Lead.
-			if candidate.staged.Journaled() {
-				d.scheduleAnswerReplay(s.Registration)
-			}
-			candidate.target.Start()
-			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, status, answer)
-			return
-		}
-	} else {
-		d.inboxMu.Lock()
-		status, answer = d.inboxWrite(dir, replyID, route, raw, now)
-		d.inboxMu.Unlock()
+		d.handleMessage(w, r, s, replyID, dir, raw, now)
+		return
 	}
-	if route == "message" && status == http.StatusOK {
-		d.scheduleAnswerReplay(s.Registration)
-	}
+	d.inboxMu.Lock()
+	status, answer := d.inboxWrite(dir, replyID, route, raw, now)
+	d.inboxMu.Unlock()
 	if route == "steer-all" && status == http.StatusOK {
 		if m, ok := answer.(map[string]any); ok && m["count"] == 0 {
 			w.Header().Set("Cache-Control", "no-store")
@@ -506,73 +418,6 @@ func decodeMessage(raw []byte) (messageRequest, int, string) {
 	return req, 0, ""
 }
 
-// messageWrite is also used for server-generated messages, which always
-// take the ordinary delivery path.
-func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now time.Time) (int, any) {
-	req, code, msg := decodeMessage(raw)
-	if code != 0 {
-		return code, msg
-	}
-	return d.writeMessage(dir, replyID, req, local, now, &pageMessageRoute{})
-}
-
-func (d *Daemon) writeMessage(dir, replyID string, req messageRequest, local bool, now time.Time, candidate *pageMessageRoute) (int, any) {
-	images := make([]decodedImage, 0, len(req.Images))
-	for _, up := range req.Images {
-		img, status, msg := decodeImage(up)
-		if status != http.StatusOK {
-			return status, msg
-		}
-		images = append(images, img)
-	}
-	textFiles, status, msg := decodeMessageFiles(req.TextFiles, req.TextFileRefs, false)
-	if status != http.StatusOK {
-		return status, msg
-	}
-	files, status, msg := decodeMessageFiles(req.Files, req.FileRefs, true)
-	if status != http.StatusOK {
-		return status, msg
-	}
-	if status, answer := d.companionOptimizeCommand(replyID, &req, local); status != 0 {
-		return status, answer
-	}
-	if req.Command != "" {
-		return d.sendCommand(dir, replyID, req, local, now)
-	}
-	if err := validateFilePairing(dir, replyID, req.Text, textFiles, files); err != nil {
-		return http.StatusBadRequest, err.Error()
-	}
-	// A hosted backend passes a plain message verbatim, and Pi and hosted
-	// Claude run a leading-slash line as a command, so a LAN viewer's text
-	// starting with / would bypass the command gate. Refused, not escaped:
-	// escaping would change the text the user typed.
-	if !local && strings.HasPrefix(strings.TrimLeftFunc(req.Text, unicode.IsSpace), "/") {
-		return http.StatusForbidden, "a message starting with / runs as a slash command; slash commands run only from a browser on this machine"
-	}
-	d.inboxMu.Lock()
-	defer d.inboxMu.Unlock()
-	if req.BoardIncarnation != nil && req.boardLinks() {
-		unlock, admitted := d.lockBoardIncarnation(replyID, req.BoardIncarnation)
-		if !admitted {
-			return http.StatusConflict, "board-replaced"
-		}
-		defer unlock() // send and steer both use inbox -> incarnation order
-	}
-	var answer any
-	if candidate.staged != nil {
-		status, answer = d.commitPageMessage(dir, replyID, req, candidate)
-	} else {
-		status, answer = d.sendMessage(dir, replyID, req, images, append(textFiles, files...), local, now)
-	}
-	if status == http.StatusOK && hasBoardAnswer(req) {
-		if d.answerPending == nil {
-			d.answerPending = make(map[string]bool)
-		}
-		d.answerPending[replyID] = true
-	}
-	return status, answer
-}
-
 // sendCommand holds one slash command in the inbox at dir as its own entry.
 // The adapter runs a held command with no model turn and no approval, so it
 // is refused unless local reports a browser on this machine (the gate of the
@@ -604,114 +449,6 @@ func (d *Daemon) sendCommand(dir, replyID string, req messageRequest, local bool
 		return http.StatusInternalServerError, "could not hold the command"
 	}
 	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": false}
-}
-
-// decodeImage checks one new image: valid base64, at most maxImageBytes
-// decoded, and content that sniffs as one of sniffedExt's types, whatever
-// the browser labelled it.
-func decodeImage(up imageUpload) (decodedImage, int, string) {
-	label := up.Name
-	if len(label) > 80 {
-		label = label[:80]
-	}
-	if base64.StdEncoding.DecodedLen(len(up.Data)) > maxImageBytes+2 {
-		return decodedImage{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("image %q is larger than %d MiB", label, maxImageBytes>>20)
-	}
-	data, err := base64.StdEncoding.DecodeString(up.Data)
-	if err != nil || len(data) == 0 {
-		return decodedImage{}, http.StatusBadRequest, fmt.Sprintf("image %q is not valid base64 data", label)
-	}
-	if len(data) > maxImageBytes {
-		return decodedImage{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("image %q is larger than %d MiB", label, maxImageBytes>>20)
-	}
-	ext, ok := sniffedExt[http.DetectContentType(data)]
-	if !ok {
-		return decodedImage{}, http.StatusUnsupportedMediaType, fmt.Sprintf("image %q is not a PNG, JPEG, GIF, or WebP image", label)
-	}
-	return decodedImage{ext: ext, data: data, n: up.N}, http.StatusOK, ""
-}
-
-// sendMessage holds one checked message under d.inboxMu. Resolve refs
-// before the sweep and keep all new uploads provisional until Send succeeds.
-func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []decodedImage, files []messageFile, operator bool, now time.Time) (int, any) {
-	attachDir := wsinbox.AttachmentsDir(dir)
-	if len(req.RefNums) != 0 && len(req.RefNums) != len(req.Refs) {
-		return http.StatusBadRequest, fmt.Sprintf("%d image numbers for %d attachments", len(req.RefNums), len(req.Refs))
-	}
-	var paths []string
-	var nums []int
-	var keepRefs []string
-	for i, ref := range req.Refs {
-		if !wsinbox.ValidAttachmentName(ref) {
-			return http.StatusBadRequest, fmt.Sprintf("attachment %q is not an image of this session", ref)
-		}
-		path := filepath.Join(attachDir, ref)
-		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-			return http.StatusBadRequest, fmt.Sprintf("attachment %q no longer exists: attach the image again", ref)
-		}
-		paths = append(paths, path)
-		keepRefs = append(keepRefs, ref)
-		n := 0
-		if len(req.RefNums) != 0 {
-			n = req.RefNums[i]
-		}
-		nums = append(nums, n)
-	}
-	for i := range files {
-		file := &files[i]
-		if file.ref == "" {
-			continue
-		}
-		if status, msg := file.resolveRef(attachDir); status != http.StatusOK {
-			return status, msg
-		}
-		keepRefs = append(keepRefs, file.ref)
-	}
-	// After the references resolve, and sparing them: a re-send of a message
-	// cancelled more than a day ago references attachments no entry lists,
-	// which the sweep would otherwise delete under the message.
-	keepRefs = d.companionStudioCaptureRefs(replyID, keepRefs)
-	wsinbox.SweepAttachments(dir, now, attachmentSweepAge, keepRefs...)
-	for _, img := range images {
-		nums = append(nums, img.n)
-	}
-	written, err := writeAttachments(attachDir, images, files)
-	defer func() {
-		for _, path := range written {
-			_ = os.Remove(path)
-		}
-	}()
-	if err != nil {
-		fmt.Fprintf(d.log, "dashboard: write attachments: %v\n", err)
-		return http.StatusInternalServerError, "could not store the attachments"
-	}
-	paths = append(paths, written[:len(images)]...)
-	text, err := appendFileBlocks(req.Text, files)
-	if err != nil {
-		return http.StatusBadRequest, err.Error()
-	}
-	if req.Steer && !d.canSteerInbox(replyID) {
-		req.Steer = false
-	}
-	entry := req.entry(operator)
-	entry.Parts[0] = text
-	entry.Images, entry.ImageNums = paths, nums
-	var name string
-	var merged bool
-	if hasBoardAnswer(req) {
-		name, merged, err = wsinbox.SendJournaled(dir, entry, now)
-	} else {
-		name, merged, err = wsinbox.Send(dir, entry, now)
-	}
-	if err != nil {
-		return d.messageSendError(err)
-	}
-	written = nil // committed
-	// merged is always false now. The field stays for callers that read it.
-	return http.StatusOK, map[string]any{
-		"id": wsinbox.Record{Name: name}.ID(), "merged": merged, "steered": entry.Steer,
-		"textFiles": len(req.TextFiles) + len(req.TextFileRefs), "files": len(req.Files) + len(req.FileRefs),
-	}
 }
 
 func (d *Daemon) messageSendError(err error) (int, string) {
