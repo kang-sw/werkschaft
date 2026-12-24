@@ -279,7 +279,7 @@
     chips[c.id] = c;
     var edit = inlineEditor(); if (edit && !restoringInlineBack && !syncingInline) { var was = syncingInline; syncingInline = true; try {
       if (inlineRows("answer").some(function (r) { return r.key === c.id; })) edit.upsert("answer", c.id, answerCapsule(c, itemEl));
-      else edit.insertCapsule("answer", answerCapsule(c, itemEl), typeof at === "number" ? { key: c.id, preserveCaret: true, at: at } : { key: c.id, preserveCaret: true });
+      else { var opts = { key: c.id, preserveCaret: true }; if (typeof at === "number") opts.at = at; edit.insertCapsule("answer", answerCapsule(c, itemEl), opts); }
     } finally { syncingInline = was; } }
   }
   function dropChip(id, fromEditor, skipWbSync, itemEl) {

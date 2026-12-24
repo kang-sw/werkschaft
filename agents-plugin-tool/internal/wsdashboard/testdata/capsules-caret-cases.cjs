@@ -70,15 +70,31 @@ exports.caretOrder = function ({ make }) {
     ins.answer(f, '1'); ins.answer(f, '2'); ins.capture(f, 'shot'); blur(f);
     assert.equal(f.value, '[answer:1] [answer:2] [capture:/shot] ', 'a caret at 0 advances instead of freezing');
   }
-  // 5. A focused explicit-offset insert (upsert miss) leaves the live caret where the user types.
+  // 5. An explicit-offset rehydration (upsert miss) is not at the caret: it keeps
+  // a remembered caret, focused or blurred, and without one the caret tracks the end.
   {
     const f = make('abc def');
     f.focus(); f.setSelectionRange(3, 3);
     f.wsc.upsert('answer', 'u1', { anchor: '[answer:u1]', label: 'u1' });
     assert.equal(f.value, 'abc def [answer:u1] ');
     assert.deepEqual([f.selectionStart, f.selectionEnd], [3, 3], 'live caret not yanked to the appended capsule');
-    // Blurred, the same insert advances the saved caret past itself.
-    blur(f); f.wsc.upsert('answer', 'u2', { anchor: '[answer:u2]', label: 'u2' }); blur(f);
-    assert.deepEqual([f.selectionStart, f.selectionEnd], [f.value.length, f.value.length]);
+    blur(f); f.wsc.upsert('answer', 'u2', { anchor: '[answer:u2]', label: 'u2' });
+    assert.deepEqual([f.selectionStart, f.selectionEnd], [3, 3], 'blurred: remembered caret kept');
+    const g = make('');
+    g.wsc.upsert('answer', 'u3', { anchor: '[answer:u3]', label: 'u3' });
+    ins.answer(g, 'u4');
+    assert.equal(g.value, '[answer:u3] [answer:u4] ', 'no remembered caret: the end');
+  }
+  // 6. restoreHeld (dashboard-composer-restore.js) on a blurred composer: returned
+  // answers and bundles append at the end via an explicit offset, then caret-anchored
+  // rehydration (topic notes, mentions, picks) still lands at the user's caret.
+  {
+    const f = make('head tail');
+    f.focus(); f.setSelectionRange(4, 4); blur(f);
+    const end = () => ({ at: f.value.length });
+    f.wsc.insertCapsule('answer', { anchor: '[answer:r1]', label: 'r1' }, { key: 'r1', preserveCaret: true, ...end() });
+    f.wsc.insertCapsule('answer', { anchor: '[answer:r2]', label: 'r2' }, { key: 'r2', preserveCaret: true, ...end() });
+    ins.note(f, 'n'); blur(f); ins.pick(f, 'p');
+    assert.equal(f.value, 'head [note:n] [pick:p] tail [answer:r1] [answer:r2] ', 'end block plus caret-anchored rehydration');
   }
 };

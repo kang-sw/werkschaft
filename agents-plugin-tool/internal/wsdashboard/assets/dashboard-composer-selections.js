@@ -427,7 +427,7 @@
     var payload = { label: label, anchor: "[mention:" + (first.entry || first.topic) + "]", plain: s.mentions.map(function (m) { return "[" + m.topic + "] " + m.text; }).join(" "), selectionKey: s.key, selection: { mentions: s.mentions, comment: s.comment, images: s.images } };
     if (nav) { payload.wbTopic = nav.topic; payload.wbNav = nav.nav; }
     if (update) inlineEditor().upsert("mention", s.key, payload);
-    else inlineEditor().insertCapsule("mention", payload, typeof at === "number" ? { key: s.key, preserveCaret: !!keepFocus, at: at } : { key: s.key, preserveCaret: !!keepFocus });
+    else { var opts = { key: s.key, preserveCaret: !!keepFocus }; if (typeof at === "number") opts.at = at; inlineEditor().insertCapsule("mention", payload, opts); }
   }
   // saveMention writes the popover's source, memo and images as one bundle:
   // a new one, or in place of the bundle it edits. It leaves the popover open.
