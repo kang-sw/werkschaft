@@ -66,7 +66,8 @@ template rather than relying on a project-local guide override.
 - Frontmatter: `title:` uses `workflow.lang` when set, otherwise English; the
   body and H1 stay English. Optional fields are `blocked-by:` (hard landing
   prerequisites: `<stem>` needs `.done/`, `<stem>#<phaseN>` needs that phase's
-  `### Result`), `parent:`, `related:`, and `completed:` (date, on `.done/`
+  `### Result`; checked at `ready/` promotion and again at dispatch),
+  `parent:`, `related:`, and `completed:` (date, on `.done/`
   tickets). Review posture fields `sage-review-design` and
   `sage-review-completeness` take `pending`, `skipped`, `blocked`,
   `recommended`, `required`, or `completed`.
@@ -102,8 +103,8 @@ template rather than relying on a project-local guide override.
   side before closing the phase.
 - Move tickets with `git mv` only when the tools are unavailable, and respect
   the same preconditions the tools enforce: promotion to `ready/` needs
-  populated facts and no open queue, and closing to `.done/` needs a completed
-  review (see Execution Model).
+  populated facts and no open queue, and closing a code-bearing ticket to
+  `.done/` needs an independent review (see Execution Model).
 
 ## Behavioral Contract
 
@@ -146,7 +147,7 @@ Review. Reviewers are fresh read-only delegates that did not write the change.
 Review runs up to two rounds: round one finds issues, the worker fixes the
 valid ones, and round two verifies the fixes. A finding the worker declines as
 factually wrong is recorded with evidence rather than silently dropped. When a
-medium-tier reviewer emits an `escalation:` line, the worker relays it verbatim
+medium-tier reviewer, where the tooling uses one, emits an `escalation:` line, the worker relays it verbatim
 with one `escalated_lenses:` field and does not start another round on its own.
 Closing a code-bearing ticket to `.done/` through `tickets.close` requires a
 clean receipt from an independent read-only reviewer; a refused close is never
@@ -159,7 +160,8 @@ contract decision the ticket does not settle, or an irreversible action in the
 always-ask category of the `### Approval Protocol` the project's `AGENTS.md`
 declares; a branch-identity safety stop or an empty stale branch; a broken
 ticket contract or missing `## Route Facts`; a Critical (blocking) review
-finding still open after round two; or another unrecoverable blocker. Every
+finding still open after round two, or a second failed repair with the same
+root cause; or another unrecoverable blocker. Every
 other decision is recorded in the commit's `## AI Context` and the ticket's
 `### Result` and listed in the worker's terminal report for veto. The lead
 resolves a contradicted decision itself when it can, and hands a surviving
