@@ -321,7 +321,7 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	css := mustAsset(t, "dashboard-ide-shell.css")
+	css := mustAsset(t, "dashboard-ide-shell.css") + mustAsset(t, "dashboard-ide-shell-handles.css")
 	for _, want := range []string{
 		"grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) var(--tb-caption-w);",
 		":root[data-shell] .top-left {",

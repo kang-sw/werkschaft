@@ -37,9 +37,13 @@ func TestHoverInvalidationBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	railLeadsCompact, err := filepath.Abs(filepath.Join("assets", "dashboard-rail-leads-compact.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "testdata/hover-invalidation.browser.cjs", pageItems, pageItemsStatus, railLeads)
+	cmd := exec.CommandContext(ctx, node, "testdata/hover-invalidation.browser.cjs", pageItems, pageItemsStatus, railLeads, railLeadsCompact)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {

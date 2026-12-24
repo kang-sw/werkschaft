@@ -18,7 +18,7 @@ const BIG_MAX = { // files already >= 40960 at HEAD: must not grow
   'dashboard-board.css': 57259,
 };
 const SMALL = [
-  'dashboard-companion.css', 'dashboard-gallery.css', 'dashboard-gallery-global.css', 'dashboard-convo-gallery.css', 'dashboard-overview.css', 'dashboard-voice.css',
+  'dashboard-companion.css', 'dashboard-gallery.css', 'dashboard-gallery-dock.css', 'dashboard-gallery-global.css', 'dashboard-convo-gallery.css', 'dashboard-overview.css', 'dashboard-voice.css',
   'dashboard-companion-quip.css', 'dashboard-daemon-guide.css', 'dashboard-daemon-guide-steps.css',
   'dashboard-ticketmap.css', 'dashboard-ticketmap-focus.css', 'dashboard-board.css', 'dashboard-board-controls.css',
 ];
@@ -38,6 +38,7 @@ test('ticketmap labels/soup carry will-change only while panning', () => {
 
 test('will-change in listed files sits on state-scoped selectors only', () => {
   assert.deepEqual(willChange('dashboard-gallery.css'), []);
+  assert.deepEqual(willChange('dashboard-gallery-dock.css'), []);
   assert.deepEqual(willChange('dashboard-gallery-global.css'), []);
   assert.deepEqual(willChange('dashboard-convo-gallery.css'), []);
   assert.deepEqual(willChange('dashboard-companion-quip.css'), []);
