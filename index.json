@@ -551,6 +551,9 @@
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
       "registered_at": "2026-12-24T01:02:11Z"
     },
+    "261224-refactor-split-wsagent-ops-ephemeral-record-wave2": {
+      "registered_at": "2026-12-24T01:02:58Z"
+    },
     "261224-refactor-split-wsagent-runner-wave2-batch1": {
       "registered_at": "2026-12-24T00:00:44Z",
       "lease": {
