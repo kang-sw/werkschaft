@@ -18,7 +18,7 @@
     localUsers++;
     var scheduler = W && W.wsLayoutScheduler, owner = {name:"gal-launch", slot:slotId};
     var bar = mk("div", C+"bar"), tog = mkBtn(C+"pill "+C+"toggle"), rsd = mkBtn(C+"pill "+C+"reseed", t("js.pins.launch.scenery.reseed"));
-    rsd.hidden = true; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
+    rsd.hidden = true; rsd.title = rsd.textContent; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
     var ground = helpers.groundPicker(doc, t, slotId, pickGround); bar.insertBefore(ground.el, tog); ground.setValue(currentGround());
     function pickGround(g) {
       if (dead || helpers.SCENERY_GROUNDS.indexOf(g) < 0) return;
@@ -26,7 +26,7 @@
     }
     var root = () => doc.documentElement, has = (e,a) => !!(e && e.hasAttribute && e.hasAttribute(a));
     function ui() {
-      tog.setAttribute("aria-pressed", String(on)); tog.textContent = t(on ? "js.pins.launch.scenery.off" : "js.pins.launch.scenery.on"); rsd.hidden = !on;
+      tog.setAttribute("aria-pressed", String(on)); tog.textContent = t(on ? "js.pins.launch.scenery.off" : "js.pins.launch.scenery.on"); if (tog.title !== tog.textContent) tog.title = tog.textContent; rsd.hidden = !on;
       ground.el.hidden = !on; if (!on) ground.setOpen(false);
       if (place) { place.el.hidden = !on; if (!on) place.setOpen(false); }
     }

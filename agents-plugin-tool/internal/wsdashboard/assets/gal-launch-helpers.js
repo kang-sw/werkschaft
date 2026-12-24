@@ -455,7 +455,7 @@
       sections: [{name: "ground", ids: SCENERY_GROUNDS, text: function (g) { return sceneryText(doc, t, "js.pins.launch.scenery.ground." + g); }}]};
     var id = (idp || "gal") + "-scenery-" + (spec.suffix || spec.name + "-menu"), values = {}, open = false, items = [], first = spec.sections[0].name;
     var el = mk(doc, "div", spec.wrap);
-    var trig = mkBtn(doc, C + "pill " + spec.trig, spec.label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id, "data-scenery-menu": spec.name});
+    var trig = mkBtn(doc, C + "pill " + spec.trig, spec.label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id, "data-scenery-menu": spec.name, title: spec.label});
     var menu = mk(doc, "div", spec.menu, null, {id: id, role: "menu", "aria-label": spec.label});
     menu.hidden = true;
     spec.sections.forEach(function (s) {
@@ -487,7 +487,7 @@
       mine.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-" + section) === g)); });
     }
     // A dynamic trigger shows the current choice; its accessible name keeps the menu purpose.
-    function setLabel(text) { if (trig.textContent !== text) { trig.textContent = text; trig.setAttribute("aria-label", spec.label + ": " + text); } }
+    function setLabel(text) { if (trig.textContent !== text) { trig.textContent = text; trig.title = text; trig.setAttribute("aria-label", spec.label + ": " + text); } }
     trig.addEventListener("click", function () {
       setOpen(!open);
       if (open) (items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0]).focus();
