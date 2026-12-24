@@ -16,7 +16,7 @@ raf	frontend/src/lib/context-bar-morph.ts	mount.instant	debt	Existing frame acqu
 raf	frontend/src/lib/context-bar-morph.ts	mount.onResize	debt	Existing frame acquisition in mount.onResize	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/overlay-presentation.ts	present.message	debt	Existing frame acquisition in present.message	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/window-camera.ts	mountShellCamera.chromeHide	debt	Existing frame acquisition in mountShellCamera.chromeHide	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/lib/window-camera.ts	openFrozenOverlay.schedule	debt	Existing frame acquisition in openFrozenOverlay.schedule	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/lib/window-camera-overlay.ts	openFrozenOverlay.schedule	debt	Existing frame acquisition in openFrozenOverlay.schedule	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-chat.ts	createTimeline.scrollToBottom	debt	Existing frame acquisition in createTimeline.scrollToBottom	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Existing frame acquisition in mountRemoteChat.syncViewport	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
