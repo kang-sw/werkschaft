@@ -485,7 +485,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:22:41Z"
+        "touched_at": "2026-12-24T22:23:02Z",
+        "impl": {
+          "branch": "impl/develop/bush-zippy-stoke"
+        }
       }
     },
     "261225-bug-whiteboard-execute-zero-commit-failure-detection": {
