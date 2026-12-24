@@ -99,7 +99,7 @@ test('per-item recent boundaries override hourly skew, legacy fallback and searc
 });
 
 test('an editor resumed across an epoch reset pins the newly matching body and revision', () => {
-  const c = harness(), writes = fs.readFileSync(path.join(__dirname, 'assets/tracker-writes.js'), 'utf8');
+  const c = harness(), writes = readAssetSource('wsdashboard', 'tracker-writes.js');
   vm.runInContext(writes.slice(writes.indexOf('  function startEdit('), writes.indexOf('  function endEdit(')), c);
   c.VS.items.i = { id: 'i', title: 'old', body: 'stale', bodyRev: ['old'], labels: [] };
   c.ui = { store: 's', item: 'i', win: true, edpv: {}, eatt: {} };
