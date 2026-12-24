@@ -438,7 +438,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T15:22:20Z"
+        "touched_at": "2026-12-24T22:26:11Z",
+        "impl": {
+          "branch": "impl/develop/avoid-usher-macaw"
+        }
       }
     },
     "261223-bug-wraphold-zombie-running-deadlock": {
