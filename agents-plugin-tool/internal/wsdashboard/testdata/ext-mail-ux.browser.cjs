@@ -288,6 +288,22 @@ const run = {
     }
     assert.equal(await frame.evaluate(() => window.innerWidth <= 2560), true); assert.equal(page.viewportSize().width, wide.width);
     pass('list-only at every width without text overlap');
+    // Person actions stay reachable in a compact, clipped list reader.
+    await c.width(520); await c.group('ux-long').scrollIntoViewIfNeeded();
+    const person = c.group('ux-long').locator('.em-msg-card.expanded .em-person-menu').first();
+    assert.equal(await person.locator('.em-pop-item').count(), 0, 'actions are lazy');
+    await person.locator('summary').click();
+    const popover = person.locator('.em-popover'); await popover.waitFor();
+    const menuBox = await boxOf(popover), panelBox = await boxOf(c.root);
+    assert.ok(menuBox.left >= panelBox.left && menuBox.right <= panelBox.right, 'person menu fits at 520px');
+    assert.equal(await popover.evaluate(n => n.matches(':popover-open')), true, 'menu escapes reader clipping');
+    await person.locator('summary').press('Escape'); await popover.waitFor({ state: 'hidden' });
+    await person.locator('summary').click();
+    await popover.getByRole('button', { name: await c.word('mail_person_any'), exact: true }).click();
+    const pill = c.$('.em-filter-remove'); await pill.waitFor();
+    assert.ok((await pill.getAttribute('aria-label')).includes(await c.word('mail_related')));
+    await pill.click(); await pill.waitFor({ state: 'detached' });
+    pass('person menu: lazy actions, compact top-layer bounds, Escape and removable related filter');
   },
 
   async list({ frame }, c) {
@@ -345,6 +361,7 @@ const run = {
     assert.equal(await c.row(id).evaluate(n => n.classList.contains('unread')), false);
     assert.ok(await c.row('mock-mail-large').evaluate(n => n.classList.contains('unread')), 'other mail stays unread');
     pass('reading follows visibility');
+
     assert.equal(await frame.evaluate(() => document.querySelectorAll('.em-shell').length), 1);
   },
 

@@ -56,12 +56,13 @@ const pill = (name: string, text: string, title: string): HTMLElement => {
 
 export class SearchView {
   readonly host = el('section', 'ec-pane ec-search'); readonly api: ChatAPI; readonly domain: SearchDomain | undefined;
-  generation = 0; suspended = false; disposed = false; inflight: AbortController | null = null; readonly scroll = new ScrollMemory(); readonly scrollers: HTMLElement[]; readonly run: (append: boolean) => Promise<void>;
+  generation = 0; suspended = false; disposed = false; inflight: AbortController | null = null; readonly scroll = new ScrollMemory(); readonly scrollers: HTMLElement[]; readonly run: (append: boolean) => Promise<void>; readonly search: (text: string, domain?: SearchDomain) => Promise<void>;
   // The page that suspension interrupted, repeated on resume.
   request: { append: boolean } | null = null;
 
-  constructor(api: ChatAPI, plugin: string, workspace: string, caps: ReadonlySet<string>, jump: (m: Message) => void, options: SearchOptions = {}) {
-    this.api = api; const domain = this.domain = options.domain, canRemote = caps.has('search_remote');
+  constructor(api: ChatAPI, plugin: string, workspace: string, caps: ReadonlySet<string>, jump: (m: Message, domain?: SearchDomain) => void, options: SearchOptions = {}) {
+    this.api = api; const defaultDomain = this.domain = options.domain, canRemote = caps.has('search_remote');
+    let domain = defaultDomain;
     const form = el('form', 'ec-search-form'), well = el('div', 'ec-search-well'), input = el('input'), clear = button('×', () => { input.value = ''; clear.hidden = true; input.focus(); }, 'ec-icon-button ec-search-clear'), submit = button(tr("js.extchat.search"), () => {}, 'ec-primary ec-search-submit');
     const tools = el('div', 'ec-search-tools'), remoteLabel = el('label', 'ec-search-remote'), remote = el('input'), scope = el('span', 'ec-search-scope'), count = el('span', 'ec-search-count');
     const error = el('div', 'ec-error'), results = el('div', 'ec-scroll'), state = el('div', 'ec-search-state'), footer = el('div', 'ec-search-footer'), more = button(tr("js.extchat.more"), () => { void search(true); });
@@ -72,10 +73,10 @@ export class SearchView {
     if (domain) scope.textContent = tr(domain === 'mail' ? "js.extchat.mail" : "js.extchat.chat"); scope.hidden = !domain; count.setAttribute('role', 'status');
     well.append(icon('search'), input, clear, submit); tools.append(remoteLabel, scope, count); form.noValidate = true; form.append(well, tools); footer.append(more);
 
-    let cursor = '', submitted = { q: '', remote: false }, tokens: string[] = [], rows: SearchHit[] = [], loaded = false; const keyed = new KeyedList<SearchHit>(results);
+    let cursor = '', submitted: { q: string; remote: boolean; domain?: SearchDomain } = { q: '', remote: false, domain }, tokens: string[] = [], rows: SearchHit[] = [], loaded = false; const keyed = new KeyedList<SearchHit>(results);
     const senderOf = (m: SearchHit): string => m.sender_display_name || userDirectory(plugin, workspace).get(m.sender_ext_id)?.display_name || m.sender_ext_id || '';
     const card = (m: SearchHit): HTMLElement => {
-      const node = button('', () => jump(m), 'ec-search-hit'), top = el('span', 'ec-hit-top'), meta = el('span', 'ec-hit-meta'), sender = senderOf(m), mail = domain === 'mail' || !!m.mail_meta;
+      const foundDomain = domain, node = button('', () => jump(m, foundDomain), 'ec-search-hit'), top = el('span', 'ec-hit-top'), meta = el('span', 'ec-hit-meta'), sender = senderOf(m), mail = domain === 'mail' || !!m.mail_meta;
       // A hit only the service knows comes without its subject, so its sender names it.
       const title = (m.mail_meta ? m.mail_meta.subject : sender) || (mail ? tr("js.extchat.no_subject") : ''), at = validTimestamp(m.ts_ms), text = excerpt(unescapeText(m.snippet || m.plain_fallback || ''), tokens);
       // Not drawn. Keeps the parts apart in the button's name and in copied text.
@@ -98,21 +99,24 @@ export class SearchView {
       if (!state.hidden) state.replaceChildren(icon(domain === 'mail' ? 'mail' : 'search'), ...(loaded ? [el('strong', '', tr("js.extchat.no_results")), el('span', '', '“' + submitted.q.trim() + '”')] : [el('span', '', hint(domain))]));
     };
     const search = async (append: boolean): Promise<void> => {
-      if (!append) { if (!input.value.trim()) { input.focus(); return; } submitted = { q: input.value, remote: remote.checked }; }
+      if (!append) { if (!input.value.trim()) { input.focus(); return; } submitted = { q: input.value, remote: remote.checked, domain: defaultDomain }; }
       await run(append);
     };
     const run = async (append: boolean): Promise<void> => {
       if (this.disposed) return; this.request = { append }; if (this.suspended) return;
       const gen = ++this.generation; this.inflight?.abort(); const controller = new AbortController(); this.inflight = controller; error.textContent = ''; render(true);
       try {
-        const page = await api.call<{ hits: SearchHit[]; next_cursor?: string }>('/search' + query({ ...submitted, domain, plugin_id: plugin, workspace_id: workspace, cursor: append ? cursor : undefined }), 'GET', undefined, controller.signal);
+        const page = await api.call<{ hits: SearchHit[]; next_cursor?: string }>('/search' + query({ ...submitted, plugin_id: plugin, workspace_id: workspace, cursor: append ? cursor : undefined }), 'GET', undefined, controller.signal);
         if (gen !== this.generation) return;
+        domain = submitted.domain; input.placeholder = placeholder(domain); input.setAttribute('aria-label', tr(domain === 'mail' ? "js.extchat.mail_search" : "js.extchat.search"));
+        scope.textContent = domain ? tr(domain === 'mail' ? "js.extchat.mail" : "js.extchat.chat") : ''; scope.hidden = !domain;
         rows = append ? [...rows, ...(page.hits || [])] : page.hits || []; cursor = page.next_cursor || ''; loaded = true;
         if (!append) { tokens = searchTokens(submitted.q); results.scrollTop = 0; }
         // The words are part of a card, so a new search marks a kept hit again.
-        keyed.update(rows, m => [m.plugin_id, m.workspace_ext_id, m.conversation_ext_id, m.ext_msg_id].join('\0'), card, m => JSON.stringify([tokens, senderOf(m), m]));
+        keyed.update(rows, m => [m.plugin_id, m.workspace_ext_id, m.conversation_ext_id, m.ext_msg_id].join('\0'), card, m => JSON.stringify([domain, tokens, senderOf(m), m]));
       } catch (e) { if (gen === this.generation) report(e, error); } finally { if (gen === this.generation) { this.request = null; this.inflight = null; render(); } }
     };
+    this.search = async (text, override = defaultDomain) => { if (!text.trim() || this.disposed) return; input.value = text; clear.hidden = false; submitted = { q: text, remote: remote.checked, domain: override }; await run(false); };
     this.run = run; this.scrollers = [this.host, results];
     input.oninput = () => { clear.hidden = !input.value; };
     form.onsubmit = e => { e.preventDefault(); void search(false); }; this.host.append(form, error, results, state, footer); render();

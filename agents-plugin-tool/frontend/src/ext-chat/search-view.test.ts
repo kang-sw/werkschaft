@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatAPI, Message } from './api.ts';
 import { excerpt, SearchView, searchTokens } from './search-view.ts';
-import type { SearchHit, SearchOptions } from './search-view.ts';
+import type { SearchDomain, SearchHit, SearchOptions } from './search-view.ts';
 
 // No HTML parser: assigning markup throws instead of passing by accident.
 class Node {
@@ -38,14 +38,14 @@ const named = (root: Node, name: string): Node[] => root.all().filter(n => n.cla
 const one = (root: Node, name: string): Node => { const hits = named(root, name); assert.equal(hits.length, 1, name); return hits[0]!; };
 
 function fixture(options?: SearchOptions, caps: string[] = ['search_remote']) {
-  const net = { pages: [] as { hits: SearchHit[]; next_cursor?: string }[], fail: '', hold: false }, calls: { params: URLSearchParams; signal: AbortSignal }[] = [], held: (() => void)[] = [], opened: Message[] = [];
+  const net = { pages: [] as { hits: SearchHit[]; next_cursor?: string }[], fail: '', hold: false }, calls: { params: URLSearchParams; signal: AbortSignal }[] = [], held: (() => void)[] = [], opened: Message[] = [], domains: (SearchDomain | undefined)[] = [];
   const api = { call: async (path: string, _method: string, _body: unknown, signal: AbortSignal): Promise<unknown> => {
     calls.push({ params: new URL('http://t' + path).searchParams, signal }); if (net.hold) await new Promise<void>(resolve => held.push(resolve));
     if (net.fail) throw new Error(net.fail); return structuredClone(net.pages.shift() || { hits: [] });
   } } as unknown as ChatAPI;
-  const view = new SearchView(api, 'p', 'w', new Set(caps), m => { opened.push(m); }, options), root = view.host as unknown as Node, input = root.all().find(n => n.tag === 'input')!;
+  const view = new SearchView(api, 'p', 'w', new Set(caps), (m, domain) => { opened.push(m); domains.push(domain); }, options), root = view.host as unknown as Node, input = root.all().find(n => n.tag === 'input')!;
   const find = async (text: string): Promise<void> => { input.value = text; input.oninput!(); one(root, 'ec-search-form').onsubmit!({ preventDefault: () => {} }); await drain(); };
-  return { view, root, input, net, calls, held, opened, find, cards: (): Node[] => named(root, 'ec-search-hit') };
+  return { view, root, input, net, calls, held, opened, domains, find, cards: (): Node[] => named(root, 'ec-search-hit') };
 }
 
 test('a search stays in the domain of its drawer on every page', async () => {
@@ -112,4 +112,30 @@ test('the prompt follows the domain and remote search follows its capability', (
   const mail = fixture({ domain: 'mail' }), local = fixture({ domain: 'mail' }, []), chat = fixture({ domain: 'chat' }), boxes = (root: Node): Node => root.all().filter(n => n.tag === 'input')[1]!;
   assert.equal(mail.input.placeholder, 'search_ph_mail'); assert.equal(chat.input.placeholder, 'search_ph_chat'); assert.match(one(chat.root, 'ec-search-state').textContent, /search_hint_chat/); assert.equal(fixture().input.placeholder, 'search');
   assert.deepEqual([boxes(mail.root).disabled, boxes(mail.root).hidden, boxes(local.root).disabled, boxes(local.root).hidden], [false, false, true, true]); assert.equal(one(local.root, 'ec-search-remote').textContent, 'local');
+});
+
+test('a Mail override owns its pages and suspended resume; the next form search restores Chat', async () => {
+  const f = fixture({ domain: 'chat' });
+  f.net.pages = [{ hits: [hit('remote', { deleted_at_ms: 1 })], next_cursor: 'next' }];
+  await f.view.search('ann@example.com', 'mail');
+  assert.equal(f.calls[0]!.params.get('domain'), 'mail');
+  assert.equal(f.input.placeholder, 'search_ph_mail');
+  assert.equal(one(f.root, 'ec-search-scope').textContent, 'mail');
+  assert.equal(one(f.cards()[0]!, 'ec-hit-pill').textContent, 'mail_local_copy');
+  f.cards()[0]!.onclick!(); assert.deepEqual(f.domains, ['mail']);
+  f.net.hold = true; f.root.all().find(n => n.tag === 'button' && n.textContent === 'more')!.onclick!();
+  f.view.setActive(false); assert.equal(f.calls[1]!.signal.aborted, true);
+  f.net.hold = false; f.net.pages = [{ hits: [hit('page')] }]; f.view.setActive(true); await drain();
+  assert.equal(f.calls[2]!.params.get('domain'), 'mail'); assert.equal(f.calls[2]!.params.get('cursor'), 'next');
+  f.net.pages = [{ hits: [] }]; await f.find('ordinary');
+  assert.equal(f.calls[3]!.params.get('domain'), 'chat'); assert.equal(f.input.placeholder, 'search_ph_chat');
+  assert.equal(one(f.root, 'ec-search-scope').textContent, 'chat');
+  f.held.shift()!(); await drain(); assert.equal(f.cards().length, 0); f.view.dispose();
+});
+
+test('a prefilled override queued while hidden resumes without doing hidden work', async () => {
+  const f = fixture({ domain: 'chat' }); f.view.setActive(false);
+  await f.view.search('Ann', 'mail'); assert.equal(f.calls.length, 0);
+  f.view.setActive(true); await drain(); assert.equal(f.calls[0]!.params.get('domain'), 'mail');
+  assert.equal(one(f.root, 'ec-search-state').textContent, 'no_results“Ann”'); f.view.dispose();
 });

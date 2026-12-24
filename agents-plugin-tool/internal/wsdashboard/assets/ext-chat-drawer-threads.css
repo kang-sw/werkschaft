@@ -175,3 +175,15 @@
 .em-composer-form{padding-inline:10px}.em-composer-foot{padding-inline:10px}
 .em-comp-status-bar{padding-inline:10px}.em-draft-menu-date{display:none}
 }
+
+/* Person menus use the top layer so a clipped reader never cuts off their actions. */
+.em-person-menu{display:inline-block;min-width:0;max-width:100%;vertical-align:middle}
+.em-person-menu>summary{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 5px;border-radius:5px;font:inherit;color:inherit;background:var(--wb-muted);list-style:none}
+.em-person-menu>summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.em-person-menu>.em-popover{position:fixed;max-width:min(320px,100vw - 24px);max-height:calc(100vh - 24px);margin:4px 0}
+.em-person-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.em-person-feedback{color:var(--wb-fail);font-size:11px;overflow-wrap:anywhere}
+.em-person-feedback:empty{display:none}
+.em-person-rest{overflow-wrap:anywhere}
+.em-filter-remove{margin-inline-start:5px;padding:0 3px;border:0;border-radius:999px;background:transparent;color:inherit;font:inherit}
+.em-filter-remove:hover,.em-filter-remove:focus-visible{background:var(--wb-muted)}

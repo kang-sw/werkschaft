@@ -1,3 +1,5 @@
+import { PersonMenu } from './mail-person-menu.ts';
+import type { PersonHost } from './mail-person-menu.ts';
 import { blobURL, button, el, icon, query, tr } from './api.ts';
 import type { Attachment } from './api.ts';
 import type { ComposeMode } from './mail-draft-dock.ts';
@@ -12,7 +14,7 @@ import type { RenderContext } from './wsext-render.ts';
 
 export type ReplyKind = 'reply' | 'reply-all' | 'forward';
 /** What a shown thread asks of the view around it. */
-export interface ReaderHost {
+export interface ReaderHost extends PersonHost {
   readonly plugin: string; readonly workspace: string; readonly ctx: RenderContext; readonly canCompose: boolean;
   toggle(thread: string, message: string): void; collapse(thread: string): void; compose(kind: ReplyKind, thread: string, message: string, mode?: ComposeMode): void;
   star(message: MailMessage, on: boolean): void; canStar(): boolean; retry(thread: string): void;
@@ -33,7 +35,7 @@ const initials = (name: string): string => name.trim().split(/\s+/).map(part => 
 /** One message: a bar while closed, header and body while open. */
 export class MessageCard {
   readonly host = el('div', 'em-msg-thread-item'); readonly body = el('div', 'em-msg-card-body'); readonly thread: string; readonly open: boolean; message: MailMessage; near = false; seen = false;
-  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost; private readonly replies: HTMLButtonElement[] = [];
+  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost; private readonly replies: HTMLButtonElement[] = []; private readonly people: PersonMenu[] = [];
 
   constructor(view: ReaderHost, thread: string, message: MailMessage, open: boolean, depth: number) {
     this.view = view; this.thread = thread; this.message = message; this.open = open; this.card = el('article', 'em-msg-card ' + (open ? 'expanded' : 'collapsed'));
@@ -56,9 +58,9 @@ export class MessageCard {
   /** The answer buttons in the heading. They go when the action bar below already answers this very message. */
   setReplies(on: boolean): void { for (const b of this.replies) show(b, on); }
   /** The frame loads only near the screen, and never in a hidden view. */
-  setActive(active: boolean): void { this.active = active; this.frame?.setActive(active && this.near); }
+  setActive(active: boolean): void { this.active = active; if (!active) for (const person of this.people) person.close(); this.frame?.setActive(active && this.near); }
   setNear(near: boolean): void { this.near = near; this.frame?.setActive(this.active && near); }
-  dispose(): void { this.view.unwatch(this); this.frame?.dispose(); }
+  dispose(): void { for (const person of this.people) person.close(); this.view.unwatch(this); this.frame?.dispose(); }
 
   private toggleButton(node: HTMLButtonElement): HTMLButtonElement { node.dataset.toggleMsg = this.message.ext_msg_id; node.setAttribute('aria-expanded', String(this.open)); return node; }
 
@@ -74,10 +76,21 @@ export class MessageCard {
   private buildOpen(): void {
     const m = this.message, name = senderName(m), head = el('header', 'em-msg-card-head'), main = el('div', 'em-msg-head-main'), block = el('div', 'em-msg-sender-block'), line = el('div', 'em-msg-sender-line'), right = el('div', 'em-msg-head-right'), time = el('time', 'em-msg-head-time', fullDate(m.sent_at));
     const to = m.mail_meta?.to || m.recipients || [], cc = m.mail_meta?.cc || [], bcc = m.mail_meta?.bcc || [], details = el('dl', 'em-msg-rcpt-details'), extra = to.length + cc.length - 1;
-    line.append(el('span', 'em-msg-sender-name', name)); if (m.sender_email && m.sender_email !== name) line.append(el('span', 'em-msg-sender-email', '<' + m.sender_email + '>')); line.append(this.badge);
+    const from = m.sender_email && m.sender_email !== name ? name + ' <' + m.sender_email + '>' : name;
+    line.append(this.person(from, 'em-msg-sender-name'), this.badge);
     const summary = button((extra > 0 ? tr("js.extchat.mail_to_others", to[0] || cc[0] || '', extra) : tr("js.extchat.to") + ': ' + (to[0] || cc[0] || '–')), () => { show(details, !!details.hidden); summary.setAttribute('aria-expanded', String(!details.hidden)); }, 'em-msg-rcpt-summary');
     summary.append(icon('chevron-down')); summary.setAttribute('aria-expanded', 'false'); details.hidden = true;
-    for (const [key, value] of [[tr("js.extchat.from"), m.sender_email && m.sender_email !== name ? name + ' <' + m.sender_email + '>' : name], [tr("js.extchat.to"), to.join(', ')], [tr("js.extchat.cc"), cc.join(', ')], [tr("js.extchat.bcc"), bcc.join(', ')], [tr("js.extchat.mail_sent_at"), fullDate(m.sent_at)]] as const) if (value) details.append(el('dt', '', key), el('dd', '', value));
+    for (const [key, values] of [[tr("js.extchat.from"), [from]], [tr("js.extchat.to"), to], [tr("js.extchat.cc"), cc]] as const) if (values.length) {
+      const row = el('dd', 'em-person-list'); row.append(...values.slice(0, 12).map(value => this.person(value)));
+      // A large recipient list stays text beyond the first chips, even when disclosed.
+      if (values.length > 12) {
+        const rest = el('span', 'em-person-rest'); rest.hidden = true;
+        const more = button(tr("js.extchat.more") + ' (' + (values.length - 12) + ')', () => { rest.textContent = values.slice(12).join(', '); rest.hidden = false; more.hidden = true; }, 'em-link-btn');
+        row.append(more, rest);
+      }
+      details.append(el('dt', '', key), row);
+    }
+    for (const [key, value] of [[tr("js.extchat.bcc"), bcc.join(', ')], [tr("js.extchat.mail_sent_at"), fullDate(m.sent_at)]] as const) if (value) details.append(el('dt', '', key), el('dd', '', value));
     time.dateTime = m.sent_at; block.append(line, summary); right.append(time, this.star);
     if (this.view.canCompose) for (const [kind, glyph, text] of [['reply', 'reply', tr("js.extchat.reply")], ['reply-all', 'reply-all', tr("js.extchat.mail_reply_all")], ['forward', 'forward', tr("js.extchat.mail_forward")]] as const) this.replies.push(iconButton(glyph, text, () => this.view.compose(kind, this.thread, this.message.ext_msg_id), 'em-msg-' + kind));
     right.append(...this.replies);
@@ -86,6 +99,8 @@ export class MessageCard {
     this.body.append(this.frame ? this.frame.host : renderBody(m.text_md || m.plain_fallback || '', '', this.view.ctx));
     if (m.attachments?.length) this.body.append(this.attachments(m.attachments)); this.card.append(head, this.body);
   }
+
+  private person(text: string, className = ''): HTMLElement { const menu = new PersonMenu(text, this.view, className); this.people.push(menu); return menu.host; }
 
   private attachments(rows: readonly Attachment[]): HTMLElement {
     const bar = el('div', 'em-attach-bar'); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', tr("js.extchat.mail_attachments"));

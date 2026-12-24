@@ -1,3 +1,4 @@
+import type { PersonField } from './mail-person-menu.ts';
 import { button, el, tr } from './api.ts';
 import type { ChatAPI } from './api.ts';
 import { coveringDetailOpen } from './detail-panel.ts';
@@ -20,6 +21,7 @@ import { detailOccludes } from './state.ts';
 import type { RenderContext } from './wsext-render.ts';
 
 export interface MailViewOptions { api: ChatAPI; plugin: string; workspace: string; ctx: RenderContext; store: MailDraftStore; canSend: boolean; state?: MailState;
+  onSearchAll?(text: string): void;
   /** Every finished read of the folders or the rows: why it failed, or null. Dismissing the notice or closing the view reports nothing. */
   onSync?(source: MailSource, error: string | null): void }
 const readDelay = 120, nearMargin = '600px 0px';
@@ -52,6 +54,9 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
     // Closing the composer or a drawer can uncover a body without moving it.
     this.host.addEventListener('click', () => this.settle());
   }
+
+  get searchAll(): ((text: string) => void) | undefined { return this.options.onSearchAll; }
+  searchPerson(field: PersonField, value: string): void { this.filter({ sender: '', to: '', cc: '', participant: '', query: '', subject: '', [field]: value }); }
 
   get state(): MailState { return this.listing.state; }
   get layoutNow(): MailLayout { return effectiveLayout(this.state.layout, this.at); }

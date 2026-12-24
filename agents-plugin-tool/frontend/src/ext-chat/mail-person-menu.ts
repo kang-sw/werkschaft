@@ -1,0 +1,37 @@
+import { el, tr } from './api.ts';
+import { copyText } from './clipboard.ts';
+import { label, Menu } from './mail-list-dom.ts';
+
+export type PersonField = 'sender' | 'to' | 'cc' | 'participant';
+export interface PersonHost { searchPerson(field: PersonField, value: string): void; readonly searchAll?: ((text: string) => void) | undefined }
+export function parsePerson(text: string): { name: string; address: string } {
+  const value = text.trim(), match = /^(.*?)<([^<>]+)>$/.exec(value);
+  if (match) return { name: match[1]!.trim().replace(/^"(.*)"$/, '$1'), address: match[2]!.trim() };
+  return value.includes('@') ? { name: '', address: value } : { name: value, address: '' };
+}
+
+/** Only the visible chip exists until its menu is opened. */
+export class PersonMenu extends Menu {
+  constructor(text: string, view: PersonHost, className = '') {
+    const person = parsePerson(text), value = person.address || person.name;
+    super(text, 'em-person-menu ' + className, () => {
+      this.body.replaceChildren(
+        ...([
+          ['sender', tr("js.extchat.mail_person_sender")], ['to', tr("js.extchat.mail_person_to")],
+          ['cc', tr("js.extchat.mail_person_cc")], ['participant', tr("js.extchat.mail_person_any")],
+        ] as const).map(([field, title]) => this.item(title, () => view.searchPerson(field, value))),
+        ...(view.searchAll ? [this.item(tr("js.extchat.mail_person_everywhere"), () => view.searchAll!(value))] : []),
+        ...(person.address ? [this.item(tr("js.extchat.mail_person_copy"), () => { void copyText(person.address).then(ok => { if (this.host.isConnected) { this.feedback.textContent = ok ? tr("js.extchat.mail_copied") : tr("js.extchat.mail_copy_failed"); } }); })] : []),
+      );
+      this.body.showPopover();
+    });
+    if (className === 'em-msg-sender-name' && person.name && person.address) {
+      this.summary.firstElementChild!.textContent = person.name; this.summary.append(el('span', 'em-msg-sender-email', '<' + person.address + '>'));
+    }
+    label(this.summary, tr("js.extchat.mail_person_menu", text));
+    this.body.setAttribute('popover', 'manual'); this.feedback.setAttribute('role', 'status'); this.host.append(this.feedback);
+    this.host.addEventListener('toggle', () => { if (!this.host.open) this.body.hidePopover(); });
+  }
+  private readonly feedback = el('span', 'em-person-feedback');
+  override close(): void { this.body.hidePopover(); super.close(); }
+}

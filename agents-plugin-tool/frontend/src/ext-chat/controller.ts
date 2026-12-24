@@ -342,6 +342,9 @@ export class TargetController implements DockHandle {
     if (view.host.parentElement !== this.viewSlot) this.viewSlot.replaceChildren(view.host);
     view.setActive(this.active); this.settle(); this.ephemeral.render();
   }
+  searchMail(text: string): void {
+    this.showTab('search'); const search = this.views.get('search'); if (search instanceof SearchView) void search.search(text, 'mail');
+  }
   createView(tab: Tab): View {
     const { api } = this.hub, { workspace, caps } = this, plugin = this.drawer.plugin_id;
     const openDM = (ids: string[]): void => { void this.openDM(ids); };
@@ -349,13 +352,13 @@ export class TargetController implements DockHandle {
     if (tab === 'chat' || tab === 'mail') {
       const mailText = (id: string): string => { for (const messages of this.mail()?.listing.details.values() || []) { const hit = messages.find(m => m.ext_msg_id === id); if (hit) return hit.plain_fallback || ''; } return ''; };
       const ctx: RenderContext = {
-        plugin, mention: id => profile(api, plugin, workspace, id, caps, openDM, this.viewSlot),
+        plugin, mention: id => profile(api, plugin, workspace, id, caps, openDM, this.viewSlot, text => this.searchMail(text)),
         channel: id => { this.showTab('chat'); const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.pick(id); },
         quote: id => { void this.jump(id); },
         snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || mailText(id)),
       };
       if (tab === 'mail') {
-        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.residency.mailStates.get(workspace), onSync: (source, error) => this.hub.setSyncIssue(this.id, source, error || '') });
+        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.residency.mailStates.get(workspace), onSearchAll: text => this.searchMail(text), onSync: (source, error) => this.hub.setSyncIssue(this.id, source, error || '') });
         this.residency.mailStates.delete(workspace); this.views.set(tab, mail); return mail;
       }
       const options = {
@@ -369,12 +372,12 @@ export class TargetController implements DockHandle {
       if (saved) { restoreView(rooms, saved); this.residency.dropSnapshot(workspace, tab); }
       view = rooms;
     } else if (tab === 'search') {
-      view = new SearchView(api, plugin, workspace, caps, m => {
-        this.showTab(this.kind === 'ext-mail' || m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
+      view = new SearchView(api, plugin, workspace, caps, (m, domain) => {
+        this.showTab(domain === 'mail' || this.kind === 'ext-mail' || m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
         if (target instanceof MailView) { void this.revealMail(target, m); return; }
         if (roomView(target)) target.pick(m.conversation_ext_id); void this.jump(m.ext_msg_id);
       }, { domain: this.kind === 'ext-mail' ? 'mail' : 'chat' });
-    } else view = new ContactsOrgView(api, plugin, workspace, caps, !caps.has('user_directory'), openDM);
+    } else view = new ContactsOrgView(api, plugin, workspace, caps, !caps.has('user_directory'), openDM, text => this.searchMail(text));
     this.views.set(tab, view); return view;
   }
   async revealMail(view: MailView, m: { conversation_ext_id: string; thread_root_id?: string; ext_msg_id: string }): Promise<void> {

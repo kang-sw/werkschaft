@@ -99,6 +99,8 @@ class FakeNode extends Emitter {
   getBoundingClientRect(): object { return { top: 0, bottom: 100, left: 0, right: this.width, width: this.width, height: 100 }; }
   getClientRects(): object[] { return this.isConnected && !this.hidden ? [{}] : []; }
   focus(): void { if (this.isConnected) doc.activeElement = this; }
+  showPopover(): void { /* Browser top layer. */ }
+  hidePopover(): void { /* Browser top layer. */ }
   scrollIntoView(): void { /* No layout. */ }
   setSelectionRange(): void { /* No text selection. */ }
   blur(): void { if (doc.activeElement === this) doc.activeElement = body; }
