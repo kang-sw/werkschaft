@@ -317,7 +317,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T04:27:36Z"
+        "touched_at": "2026-12-24T04:28:10Z",
+        "impl": {
+          "branch": "impl/develop/pecan-snide-oval"
+        }
       }
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
