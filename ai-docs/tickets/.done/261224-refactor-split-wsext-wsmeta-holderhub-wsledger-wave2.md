@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 267a1f7bbb9e5be6
 sage-review-completeness-reviewed: 267a1f7bbb9e5be6
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsext`, `internal/wsmeta`, `internal/holderhub`, and `internal/wsledger` Go Files `<= 30 KiB`
@@ -97,3 +98,30 @@ Move cohesive declaration blocks into same-package sibling files with minimal tr
 3. From `agents-plugin-tool/`, run targeted Go test suites (using `ws/exec.locked` per `policy.exec-locked-discipline`):
    - `go test ./internal/wsext ./internal/wsmeta ./internal/holderhub ./internal/wsledger`
    - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
+
+### Result (719a3b57a8) - 2026-12-24
+
+Mechanically split all 4 oversized Go files into 8 cohesive same-package files (`<= 30,720 B` each, LF-only, zero behavior/API/init changes, T0 transparent) in commit `719a3b57a867c370bcf2da385b96e008a3d0dd75` on `impl/develop/smith-slang-knelt` (base `79c96673f692262d64d479cb7303fa22059685f6`):
+
+- `agents-plugin-tool/internal/wsext/cache.go` (`29,015 B`) + `cache_helpers.go` (`21,380 B`) — kept 2-way split (`UpsertIf` whole, `1,705 B` headroom); trimmed unused `modernc.org/sqlite` and other imports; `49,925` body bytes match `HEAD` byte-for-byte.
+- `agents-plugin-tool/internal/wsmeta/holder_quarantine.go` (`23,612 B`) + `holder_quarantine_registry.go` (`26,479 B`) — preserved feature doc comment (`L23-51` + blank line before `const (`) in Part 1 and `fb2073fa0e` invariants verbatim; `49,529` body bytes match `HEAD` byte-for-byte.
+- `agents-plugin-tool/internal/holderhub/cutover_stop.go` (`21,236 B`) + `cutover_stop_drain.go` (`24,911 B`) — preserved `acdc355914`/`b48dec1430` invariants verbatim; `45,829` body bytes match `HEAD` byte-for-byte.
+- `agents-plugin-tool/internal/wsledger/store.go` (`21,012 B`) + `store_ops.go` (`19,983 B`) — `40,562` body bytes match `HEAD` byte-for-byte.
+
+Verification:
+- `wc -c`: all 8 files `<= 30,720 B` (max `29,015 B`); `grep -n $'\r'`: zero CRLF; `gofmt -l`: empty; zero `func init()` across all 4 packages.
+- `exec_voicing-viper-sixteen` (`ws/exec.locked`, exit 0):
+  - `go vet ./internal/wsext ./internal/wsmeta ./internal/holderhub ./internal/wsledger` (0 warnings)
+  - `go test ./internal/wsext` (`4.337s`), `./internal/wsmeta` (`13.705s`), `./internal/holderhub` (`43.737s`), `./internal/wsledger` (`336.747s`)
+  - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` (`5.314s`)
+
+Independent read-only review (`full` scope, clamped `:large` -> `:medium` due to parent tier cap; zero `escalation:` signals; all 4 clean with receipts covering `79c96673f692262d64d479cb7303fa22059685f6..719a3b57a867c370bcf2da385b96e008a3d0dd75`):
+- correctness: `id:panningfrolicwomanhoodrentable` (`7ee311cf-01-findings.md`)
+- fit: `id:knapsackhandrailsprigunworldly` (`6f18721e-01-findings.md`)
+- test: `id:vealexplicitdimmedunexposed` (`1e2455eb-01-findings.md`)
+- performance: `id:sanctitycarriedheadrestreprogram` (`c6f8c295-01-findings.md`)
+
+
+## Resolution (2026-12-24)
+
+Split wsext/cache.go, wsmeta/holder_quarantine.go, holderhub/cutover_stop.go, and wsledger/store.go into 8 verbatim same-package files <= 30,720 B each with LF-only endings, passing go vet/test/wstestutil guards and 4 clean independent read-only review receipts.
