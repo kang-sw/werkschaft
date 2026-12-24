@@ -510,17 +510,7 @@
       "registered_at": "2026-12-24T02:54:24Z"
     },
     "261224-refactor-split-dashboard-css-rem-wave2": {
-      "registered_at": "2026-12-24T02:20:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T08:52:53Z",
-        "impl": {
-          "branch": "impl/develop/ritzy-musky-value"
-        }
-      }
+      "registered_at": "2026-12-24T02:20:07Z"
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
       "registered_at": "2026-12-24T03:17:24Z"
