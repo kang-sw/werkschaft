@@ -54,6 +54,7 @@ uniform mat4 uViewProj;
 uniform float uMirror;
 uniform float uTime;
 uniform vec2 uWind;
+uniform vec3 uEyeShift;
 out vec3 vPos;
 out vec3 vNrm;
 out vec4 vCol;
@@ -61,6 +62,9 @@ out vec4 vExt;
 void main(){
   vec3 p = aPos;
   float sway = aExt.w;
+  // a framing branch rides along with most of the eye's pointer orbit (sway is stored as -1 - sway),
+  // so it parallaxes like a bough some tens of metres out and never swings its cut end into view
+  if (sway < -0.5) { sway = -1.0 - sway; p += uEyeShift; }
   if (sway > 0.0) {
     float w = length(uWind);
     vec2 dir = w > 0.01 ? uWind / w : vec2(0.8, 0.6);
@@ -70,7 +74,7 @@ void main(){
     p.xz += dir * amp * (0.6 + 0.6 * sin(ph)) + vec2(-dir.y, dir.x) * amp * 0.35 * sin(ph * 1.7 + 2.1);
     p.y -= amp * 0.15 * (1.0 + sin(ph * 1.3));
   }
-  vPos = p; vNrm = aNrm; vCol = aCol; vExt = aExt;
+  vPos = p; vNrm = aNrm; vCol = aCol; vExt = vec4(aExt.xyz, sway);
   vec3 q = p;
   if (uMirror > 0.5) q.y = -q.y;
   gl_Position = uViewProj * vec4(q, 1.0);
@@ -146,6 +150,10 @@ in vec4 vCol;
 in vec4 vExt;
 out vec4 outColor;
 
+bool onIslet(vec3 p){
+  vec2 i0 = ISLET0.zw + 0.6 - abs(p.xz - ISLET0.xy), i1 = ISLET1.zw + 0.6 - abs(p.xz - ISLET1.xy);
+  return max(min(i0.x, i0.y), min(i1.x, i1.y)) > 0.0;
+}
 vec3 masonry(vec2 uv, vec3 alb, vec3 p, out float groove){
   float row = floor(uv.y / 0.46), off = fract(row * 0.5) * 1.2;
   float col = floor((uv.x + off) / 1.25);
@@ -208,8 +216,14 @@ void main(){
     float g;
     alb = masonry(uv, alb, p, g);
     // the islets' older stone: darker, greener and stained
-    vec2 i0 = ISLET0.zw + 0.6 - abs(p.xz - ISLET0.xy), i1 = ISLET1.zw + 0.6 - abs(p.xz - ISLET1.xy);
-    if (max(min(i0.x, i0.y), min(i1.x, i1.y)) > 0.0) alb *= vec3(0.74, 0.78, 0.68) * (0.8 + 0.35 * vn(p.xz * 0.6 + p.y * 1.7));
+    if (onIslet(p)) {
+      // the islets' old granite: warm, weathered, streaked down from the coping, joints cut deep,
+      // moss at the waterline and shade under the lawn's lip
+      float wn = vn(p.xz * 0.6 + p.y * 1.7), streak = vn(vec2((p.x + p.z) * 3.1, p.y * 0.4));
+      alb = vec3(0.30, 0.26, 0.21) * (0.78 + 0.32 * wn) * (0.9 + 0.2 * streak) * (1.0 - 0.3 * g) * (alb / max(dot(vCol.rgb, vec3(0.333)), 0.05));
+      alb = mix(alb, vec3(0.13, 0.17, 0.08), ss(0.75, 0.05, p.y) * 0.75 * (0.6 + 0.4 * wn));
+      ao *= mix(1.0, 0.7, ss(BANK - 0.35, BANK, p.y) * step(N.y, 0.5));
+    }
     // a dark damp band where the stone meets the water
     alb *= mix(0.55, 1.0, ss(-0.1, 0.45, p.y));
   } else if (mat == MAT_STONE) {
@@ -217,6 +231,7 @@ void main(){
     // weathered tops near the lawn: grey-green lichen and moss in patches
     float moss = ss(0.55, 0.8, vn(p.xz * 0.9 + p.y)) * ss(0.5, 0.9, N.y) * ss(BANK + 0.9, BANK, p.y);
     alb = mix(alb, vec3(0.30, 0.34, 0.18), moss * 0.45);
+    if (onIslet(p)) alb *= vec3(0.48, 0.43, 0.37) * (0.85 + 0.25 * vn(p.xz * 1.3));
   } else if (mat == MAT_PAINT) {
     alb *= 0.9 + 0.2 * vn(vec2(p.y * 6.0, (p.x + p.z) * 0.8));
     // painted capitals: a green and white band under each lintel
@@ -450,7 +465,15 @@ void main(){
   // near crowns fray at leaf scale too
   if (!card) leafy = mix(leafy, 0.75 * leafy + 0.25 * vn(p.yz * 13.0 + p.x * 11.0 + seed * 3.0), ss(70.0, 20.0, dist));
   float facing = abs(dot(N, V));
-  if (card) {
+  float tufts = 0.5, nearP = 0.0;
+  if (!card && kind < 0.5 && sp < 0.5) {
+    // pine pads fray into needle tufts with sky holes; nearer pads fray finer
+    nearP = ss(90.0, 25.0, dist);
+    tufts = vn(p.xz * 5.2 + p.y * 2.7 + seed * 13.0);
+    float bristle = vn(p.xz * 17.0 + p.y * 11.0 + seed * 5.0);
+    leafy = mix(leafy, 0.4 * leafy + 0.35 * tufts + 0.25 * bristle, nearP);
+    if (leafy < (1.0 - facing) * mix(1.8, 2.2, nearP) - mix(0.36, 0.45, nearP) + 0.55 * bare || n2 < 0.18 + 0.12 * nearP) discard;
+  } else if (card) {
     // a dormant broadleaf stand thins to a grey-brown twig haze
     if (leafy < 0.62 * bare) discard;
   } else if (kind < 0.5) {
@@ -473,10 +496,11 @@ void main(){
   vec3 K = uKeyDir;
   float wrap = dot(N, K) * 0.75 + 0.25 + 0.45 * (leafy - 0.5);
   float L = ss(0.0, 0.62, wrap) * (0.55 + 0.45 * h) * (1.0 - 0.7 * inner);
+  if (sp < 0.5 && !card) L *= mix(0.35, 1.0, ss(-0.5, 0.6, normalize(vNrm).y)); // dark pad undersides
   float sh = hallShadow(p, K);
   vec3 alb = mix(dark, lit, ss(0.05, 0.95, L * 0.85 + 0.25 * n2));
   alb = mix(alb, vec3(0.30, 0.25, 0.20), bare * 0.7);
-  alb *= 1.0 - 0.2 * uWeatherEnv.x;
+  alb *= (1.0 - 0.2 * uWeatherEnv.x) * mix(1.0, 0.8 + 0.4 * tufts, nearP);
   vec3 col = alb * (lKey * (0.10 + 1.15 * L * sh) * mix(1.0, ao, 0.6) + lSky * (0.30 + 0.35 * h) * ao * (1.0 - 0.4 * inner));
   // lit rims where a clump's edge turns toward the sun
   float rim = pow(1.0 - facing, 2.5) * ss(-0.1, 0.6, dot(N, K)) * (1.0 - inner) * (kind < 0.5 || card ? 1.0 : 0.0);

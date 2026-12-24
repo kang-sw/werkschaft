@@ -20,8 +20,8 @@ export type Rand = () => number;
 export const leafCol = (species: number, seed: number, kind = 0): RGB => [species, seed, kind];
 
 export const BARK: RGB = [0.24, 0.21, 0.18];
-const BARK_PINE_LOW: RGB = [0.25, 0.21, 0.18];
-const BARK_PINE_HIGH: RGB = [0.62, 0.31, 0.16];
+const BARK_PINE_LOW: RGB = [0.31, 0.29, 0.27];   // grey, plated foot
+const BARK_PINE_HIGH: RGB = [0.72, 0.33, 0.16];  // orange-red upper trunk and limbs
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -132,9 +132,10 @@ function padCluster(m: MeshBuilder, c: V3, w: number, r: Rand, seed: number, h: 
   for (let k = 0; k < n; k++) {
     const a = r() * Math.PI * 2, o = k === 0 ? 0 : w * (0.40 + 0.35 * r());
     const cc: V3 = [c[0] + Math.sin(a) * o, c[1] + (k === 0 ? 0.12 * w : (r() - 0.35) * 0.5 * w), c[2] + Math.cos(a) * o];
-    const s = w * (k === 0 ? 0.78 : 0.45 + 0.3 * r()), flat = 0.56 + r() * 0.2;
+    // flat, layered pads: wide and thin, the shader frays them into needle tufts
+    const s = w * (k === 0 ? 0.82 : 0.48 + 0.3 * r()), flat = 0.34 + r() * 0.14;
     blob(m, cc, [s, s * flat, s * (0.72 + 0.28 * r())], col, r, {
-      lod: Math.min(2, lod + (k ? 1 : 0) + 1), h, sway: 0.55, tone: clamp01(tone + (r() - 0.5) * 0.35), lobes: 6, flatBottom: 0.5,
+      lod: Math.min(2, lod + (k ? 1 : 0) + 1), h, sway: 0.55, tone: clamp01(tone + (r() - 0.5) * 0.35), lobes: 6, flatBottom: 0.35,
     });
   }
 }
@@ -233,16 +234,23 @@ const BROADLEAF_SHAPE: Record<number, Shape> = {
 /** Broadleaf tree: a forked trunk, scaffold limbs that split again, and a clump at every twig end around a darker core. */
 export function broadleaf(m: MeshBuilder, base: V3, r: Rand, species: number, size = 1, lod = 0) {
   const sh = BROADLEAF_SHAPE[species] ?? BROADLEAF_SHAPE[LEAF.zelkova]!;
-  const H = (8 + r() * 6) * size * sh.height, seed = r(), tone = r();
-  const R = (2.8 + r() * 1.6) * size * sh.spread;
+  // low, wide crowns on a short trunk that forks early; a crown reaches down to hide most of it
+  const H = (7 + r() * 4.5) * size * sh.height, seed = r(), tone = r();
+  const R = (3.4 + r() * 1.8) * size * sh.spread;
   const az = r() * Math.PI * 2, lean = 0.05 + r() * 0.14;
-  const forkY = H * (0.30 + r() * 0.14);
+  const forkY = H * (0.16 + r() * 0.10);
   const trunk = bough(base, [Math.sin(az) * lean, 1, Math.cos(az) * lean], forkY, lod > 1 ? 1 : 2, r, [0, 0, 0], 0.2);
-  chain(m, trunk, 0.36 * size, 0.26 * size, lod > 1 ? 4 : lod ? 5 : 6, () => BARK, 0, 0.1, 0.6);
+  chain(m, trunk, 0.38 * size, 0.28 * size, lod > 1 ? 4 : lod ? 5 : 6, () => BARK, 0, 0.1, 0.6);
   const fork = trunk[trunk.length - 1]!, col = leafCol(species, seed, 0);
   const tn = () => clamp01(tone + (r() - 0.5) * 0.5);
+  if (lod < 2 && r() < 0.45) {
+    // a second stem from the foot, leaning away and lost in the crown
+    const a2 = az + Math.PI * (0.7 + 0.6 * r());
+    const stem = bough(base, [Math.sin(a2) * 0.45, 1, Math.cos(a2) * 0.45], H * 0.42, 2, r, [0, 0.2, 0], 0.2);
+    chain(m, stem, 0.24 * size, 0.12 * size, lod ? 4 : 5, () => BARK, 0, 0.2, 0.6);
+  }
   if (lod > 1) {
-    const cy = base[1] + H * 0.66, n = 3 + Math.floor(r() * 2);
+    const cy = base[1] + H * 0.56, n = 3 + Math.floor(r() * 2);
     for (let k = 0; k < n; k++) {
       const a = k * 2.39996 + r(), o = k === 0 ? 0 : R * (0.42 + 0.3 * r()), up = k === 0 ? 0.3 : r() * 0.6 - 0.2;
       const s = R * (0.58 + 0.25 * r()) * (k === 0 ? 1.1 : 1);
@@ -251,12 +259,18 @@ export function broadleaf(m: MeshBuilder, base: V3, r: Rand, species: number, si
     }
     return;
   }
-  blob(m, [fork[0], base[1] + H * 0.6, fork[2]], [R * 0.62, R * 0.5, R * 0.62], col, r, { lod: lod + 1, h: 0.4, ao: 0.62, sway: 0.2, tone: tn(), lobes: 3 });
+  blob(m, [fork[0], base[1] + H * 0.52, fork[2]], [R * 0.7, R * 0.52, R * 0.7], col, r, { lod: lod + 1, h: 0.4, ao: 0.62, sway: 0.2, tone: tn(), lobes: 3 });
+  // a low skirt of clumps hanging out over the fork
+  for (let k = 0; k < 2; k++) {
+    const a = az + k * Math.PI + (r() - 0.5) * 1.2, s = R * (0.36 + 0.1 * r());
+    blob(m, [fork[0] + Math.sin(a) * R * 0.62, base[1] + forkY + s * 0.55, fork[2] + Math.cos(a) * R * 0.62], [s, s * 0.7, s], col, r,
+      { lod: Math.min(2, lod + 1), h: 0.3, ao: 0.8, sway: 0.3, tone: tn(), lobes: 4 });
+  }
   const scaffolds = lod ? 3 : 3 + (r() < 0.5 ? 1 : 0);
   const L = (H - forkY) * (0.62 + r() * 0.2);
   for (let s0 = 0; s0 < scaffolds; s0++) {
     const a = (s0 / scaffolds) * Math.PI * 2 + az + (r() - 0.5) * 0.9;
-    const sc = bough(fork, [Math.sin(a), sh.up * (0.8 + 0.4 * r()), Math.cos(a)], L * 0.55, lod ? 1 : 2, r, [0, 0.2, 0], 0.3);
+    const sc = bough(fork, [Math.sin(a), sh.up * (0.55 + 0.35 * r()), Math.cos(a)], L * 0.6, lod ? 1 : 2, r, [0, 0.2, 0], 0.3);
     chain(m, sc, 0.2 * size, 0.12 * size, lod ? 4 : 5, () => BARK, 0.1, 0.3);
     const mid = sc[sc.length - 1]!;
     // a clump on the scaffold itself, then one at the middle and one at the end of each twig

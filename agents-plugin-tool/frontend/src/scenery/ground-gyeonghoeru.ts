@@ -16,7 +16,7 @@
 // Worker-safe: no DOM, window or document access.
 import { precipitationActive, stageLighting, stageWeatherBinder } from '../companion-stage/sky-adapter.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
-import { MeshBuilder, rng } from './ground-gyeonghoeru-mesh.ts';
+import { MeshBuilder, rng, VERTEX_FLOATS } from './ground-gyeonghoeru-mesh.ts';
 import type { MeshData, V3 } from './ground-gyeonghoeru-mesh.ts';
 import { buildArchitecture, SITE } from './ground-gyeonghoeru-pavilion.ts';
 import { buildFlora, framingBranch } from './ground-gyeonghoeru-flora.ts';
@@ -34,7 +34,7 @@ export const GYEONGHOERU_SCENE_YAW_DEG = 82;
 /** Rain and snow particles drawn around the eye. */
 export const GYEONGHOERU_PRECIP_COUNT = 1600;
 /** Reflection texture scale per quality tier. */
-export const GYEONGHOERU_REFLECTION_SCALE: Readonly<Record<QualityId, number>> = { lite: 0.33, balanced: 0.5, high: 0.75 };
+export const GYEONGHOERU_REFLECTION_SCALE: Readonly<Record<QualityId, number>> = { lite: 0.33, balanced: 0.6, high: 0.85 };
 /** Multisampling of the reflection target per quality tier, clamped to the context's MAX_SAMPLES. */
 export const GYEONGHOERU_REFLECTION_SAMPLES: Readonly<Record<QualityId, number>> = { lite: 0, balanced: 4, high: 4 };
 /** Every view is framed for this wide-panel aspect; taller panels keep most of its horizontal field. */
@@ -60,6 +60,8 @@ export interface GyeonghoeruView {
   tallYaw?: number;
   /** Hang a branch of yellow leaves into the top of the view from this side. */
   branch?: 'left' | 'right';
+  /** Side of the branch that only the tallest panels see (defaults to the side opposite `branch`, else left). */
+  tallBranch?: 'left' | 'right';
 }
 
 /** Draft views: 1 across the pond, 2 pond corner, 3 water line, 4 pine islet, 5 far and wide. */
@@ -140,7 +142,9 @@ export function buildGyeonghoeruMesh(seed = 20261224, views: readonly Gyeonghoer
   buildArchitecture(m);
   buildFlora(m, views.map(v => v.pos), seed);
   const r = rng(seed ^ 0x5eed);
+  const v0 = m.vertexCount;
   for (const v of framed) {
+    tallBough(m, v, r);
     if (!v.branch) continue;
     const cam = gyeonghoeruCamera(v, 826, 480);
     // enters just outside the top corner and reaches about a third of the way in
@@ -149,7 +153,41 @@ export function buildGyeonghoeruMesh(seed = 20261224, views: readonly Gyeonghoer
     const outDir: V3 = [-cam.right[0] * side + cam.fwd[0] * 0.2, 0, -cam.right[2] * side + cam.fwd[2] * 0.2];
     framingBranch(m, [at(0), at(1), at(2)], outDir, r, cam.tanX * d * 0.75);
   }
+  // framing boughs ride with the eye's pointer orbit (the vertex shader decodes -1 - sway)
+  for (let k = v0; k < m.vertexCount; k++) m.v[k * VERTEX_FLOATS + 13] = -1 - m.v[k * VERTEX_FLOATS + 13]!;
   return m.build();
+}
+
+/**
+ * A branch of yellow leaves hanging into the top corner of the tallest panels only: it is placed in
+ * the tall frame's top band and then lifted until it sits above the wide frame's top edge (with
+ * room for the pointer pitch), so wide panels never see it.
+ */
+function tallBough(m: MeshBuilder, v: GyeonghoeruView, r: () => number) {
+  const tc = gyeonghoeruCamera(v, 351, 558), cw = gyeonghoeruCamera(v, 826, 480);
+  const side = (v.tallBranch ?? (v.branch === 'left' ? 'right' : 'left')) === 'right' ? 1 : -1, d = 3.2;
+  const eye = tc.eye;
+  const at = (k: number) => eye[k]! + tc.fwd[k]! * d + tc.right[k]! * side * tc.tanX * d * 1.04 + tc.up[k]! * tc.tanY * d * 0.97;
+  const outDir: V3 = [-tc.right[0] * side + tc.fwd[0] * 0.2, 0, -tc.right[2] * side + tc.fwd[2] * 0.2];
+  const start = m.vertexCount;
+  framingBranch(m, [at(0), at(1), at(2)], outDir, r, tc.tanX * d * 1.15);
+  // a second, higher spray from the same corner, reaching more steeply down, fills the corner out
+  const at2 = (k: number) => at(k) + tc.up[k]! * tc.tanY * d * 0.1 - tc.fwd[k]! * 0.4;
+  const outDir2: V3 = [outDir[0] * 0.8 + tc.fwd[0] * 0.3, 0, outDir[2] * 0.8 + tc.fwd[2] * 0.3];
+  framingBranch(m, [at2(0), at2(1), at2(2)], outDir2, r, tc.tanX * d * 0.8);
+  let lift = 0;
+  const ceil = cw.tanY + 0.06;
+  for (let k = start; k < m.vertexCount; k++) {
+    const o = k * VERTEX_FLOATS;
+    const q: V3 = [m.v[o]! - cw.eye[0], m.v[o + 1]! - cw.eye[1], m.v[o + 2]! - cw.eye[2]];
+    const depth = dot(q, cw.fwd), height = dot(q, cw.up);
+    lift = Math.max(lift, (ceil * depth - height) / Math.max(0.2, 1 - ceil * dot(cw.up, cw.fwd)));
+  }
+  if (lift <= 0) return;
+  for (let k = start; k < m.vertexCount; k++) {
+    const o = k * VERTEX_FLOATS;
+    m.v[o] = m.v[o]! + cw.up[0] * lift; m.v[o + 1] = m.v[o + 1]! + cw.up[1] * lift; m.v[o + 2] = m.v[o + 2]! + cw.up[2] * lift;
+  }
 }
 
 // ---- GL resources -----------------------------------------------------------
@@ -389,6 +427,7 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     const e = c.eye;
     g.uniform3f(u('uEye'), e[0], mirror ? -e[1] : e[1], e[2]);
     g.uniform1f(u('uMirror'), mirror ? 1 : 0);
+    g.uniform3f(u('uEyeShift'), (e[0] - view.pos[0]) * 0.92, (e[1] - view.pos[1]) * 0.92, (e[2] - view.pos[2]) * 0.92);
     g.uniform2f(u('uRot'), rot[0], rot[1]);
     const wind = stageToScene([env.windVec[0], 0, env.windVec[1]]);
     g.uniform2f(u('uWind'), wind[0], wind[2]);

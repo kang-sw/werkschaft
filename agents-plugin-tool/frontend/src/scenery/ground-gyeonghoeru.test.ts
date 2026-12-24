@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildGyeonghoeruMesh, createGyeonghoeruGround, gyeonghoeruCamera, stageToScene,
-  GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_VIEWS, GYEONGHOERU_DEFAULT_VIEW,
+  GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_REFLECTION_SCALE, GYEONGHOERU_VIEWS, GYEONGHOERU_DEFAULT_VIEW,
 } from './ground-gyeonghoeru.ts';
 import { SITE } from './ground-gyeonghoeru-pavilion.ts';
 import { MAT, MeshBuilder, VERTEX_FLOATS } from './ground-gyeonghoeru-mesh.ts';
@@ -63,6 +63,30 @@ test('the scene mesh stays inside the triangle budget and splits solids from fol
   const vertices = mesh.verts.length / 14;
   assert.ok(mesh.idx.every(i => i < vertices));
   assert.deepEqual(buildGyeonghoeruMesh().idx.slice(0, 64), mesh.idx.slice(0, 64), 'deterministic for a seed');
+});
+
+test('the tall-panel branch rides with the eye and stays above the wide frame, even at full pointer pitch', () => {
+  const view = GYEONGHOERU_VIEWS['2']!;
+  assert.equal(view.branch, undefined, 'view 2 has no wide framing branch, so every riding vertex is the tall one');
+  const mesh = buildGyeonghoeruMesh(20261224, Object.values(GYEONGHOERU_VIEWS), [view]);
+  const wide = gyeonghoeruCamera(view, 826, 480), tall = gyeonghoeruCamera(view, 351, 558);
+  const pitchMargin = Math.tan(1.8 * Math.PI / 180);
+  const rel = (cam: typeof wide, o: number) => {
+    const q = [mesh.verts[o]! - cam.eye[0], mesh.verts[o + 1]! - cam.eye[1], mesh.verts[o + 2]! - cam.eye[2]];
+    const along = (a: readonly number[]) => q[0]! * a[0]! + q[1]! * a[1]! + q[2]! * a[2]!;
+    return { x: along(cam.right), y: along(cam.up), z: along(cam.fwd) };
+  };
+  let riding = 0, seenTall = 0;
+  for (let o = 0; o < mesh.verts.length; o += VERTEX_FLOATS) {
+    if (mesh.verts[o + 13]! >= -0.5) continue;
+    riding++;
+    const w = rel(wide, o);
+    assert.ok(w.z > 0 && w.y / w.z > wide.tanY + pitchMargin, `riding vertex inside the wide frame: ${w.y / w.z}`);
+    const t = rel(tall, o);
+    if (t.z > 0 && Math.abs(t.x / t.z) < tall.tanX && Math.abs(t.y / t.z) < tall.tanY) seenTall++;
+  }
+  assert.ok(riding > 100, `riding vertices ${riding}`);
+  assert.ok(seenTall > riding * 0.2, `tall panel sees the branch: ${seenTall}/${riding}`);
 });
 
 test('every draft view sees the pavilion inside its frame in wide and tall panels', () => {
@@ -133,11 +157,11 @@ test('the reflection target follows the quality tier', () => {
     ground.setQuality('lite');
     ground.renderFrame!(camera(), sky.view, frameInput());
     const storage = calls.filter(c => c.name === 'renderbufferStorage').at(-1)!;
-    assert.deepEqual(storage.args.slice(2), [Math.round(826 * 0.33), Math.round(480 * 0.33)]);
+    assert.deepEqual(storage.args.slice(2), [Math.round(826 * GYEONGHOERU_REFLECTION_SCALE.lite), Math.round(480 * GYEONGHOERU_REFLECTION_SCALE.lite)]);
     ground.setQuality('high');
     ground.renderFrame!(camera(), sky.view, frameInput());
     const next = calls.filter(c => c.name === 'renderbufferStorage').at(-1)!;
-    assert.deepEqual(next.args.slice(2), [Math.round(826 * 0.75), Math.round(480 * 0.75)]);
+    assert.deepEqual(next.args.slice(2), [Math.round(826 * GYEONGHOERU_REFLECTION_SCALE.high), Math.round(480 * GYEONGHOERU_REFLECTION_SCALE.high)]);
   } finally { ground.dispose(); sky.dispose(); }
 });
 

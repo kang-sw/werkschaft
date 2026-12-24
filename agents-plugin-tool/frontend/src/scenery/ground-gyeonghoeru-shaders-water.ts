@@ -20,14 +20,16 @@ in vec3 vPos;
 out vec4 outColor;
 
 // height gradient of the water surface: slow swell, wind ripples, rain rings
-vec2 ripple(vec2 w, float dist){
+vec2 ripple(vec2 w, float dist, float fp){
   float t = uTime, wind = length(uWind);
   vec2 dir = wind > 0.01 ? uWind / wind : vec2(0.8, 0.6);
   float calm = 0.35 + 0.65 * ss(0.0, 8.0, wind);
   vec2 g = vec2(0.0);
-  float fade = ss(140.0, 25.0, dist);
-  g += dir * cos(dot(w, dir) * 0.9 - t * 1.1) * 0.25;
-  g += vec2(dir.y, -dir.x) * cos(dot(w, vec2(dir.y, -dir.x)) * 1.7 + t * 0.8) * 0.12;
+  // fine ripples fade where a pixel spans most of their wavelength (grazing, narrow views) instead of aliasing into steps
+  float fade = ss(140.0, 25.0, dist) * ss(0.25, 0.06, fp);
+  // each swell fades once a pixel spans a tenth of its wavelength, so no band packs into a sawtooth
+  g += dir * cos(dot(w, dir) * 0.9 - t * 1.1) * 0.25 * ss(1.0, 0.5, fp);
+  g += vec2(dir.y, -dir.x) * cos(dot(w, vec2(dir.y, -dir.x)) * 1.7 + t * 0.8) * 0.12 * ss(0.55, 0.25, fp);
   vec2 q = w * 1.3 + dir * t * 0.35;
   float e = 0.35;
   g += vec2(vn(q + vec2(e, 0.0)) - vn(q - vec2(e, 0.0)), vn(q + vec2(0.0, e)) - vn(q - vec2(0.0, e))) * 1.6 * fade;
@@ -47,7 +49,8 @@ void main(){
   lookSetup();
   vec3 p = vPos;
   vec3 V = p - uEye; float dist = length(V); V /= dist;
-  vec2 g = ripple(p.xz, dist);
+  vec2 fw = fwidth(p.xz);
+  vec2 g = ripple(p.xz, dist, max(fw.x, fw.y));
   float ice = lSeason.x * ss(0.3, 0.7, uWeatherEnv.y);
   g *= 1.0 - 0.85 * ice;
   vec3 N = normalize(vec3(-g.x * 0.045, 1.0, -g.y * 0.045));
@@ -55,7 +58,9 @@ void main(){
   float R = mix(0.42, 1.0, pow(1.0 - cosi, 3.0));
   vec2 uv = gl_FragCoord.xy / uRes;
   // the reflection is the scene drawn mirrored from this very camera: offset it by the ripples
-  vec2 off = vec2(N.x, N.z) * (0.11 / (1.0 + 0.06 * dist)) * vec2(1.0, uRes.x / uRes.y);
+  // mostly vertical: seen at a grazing angle the ripples stretch the image down, and a sideways
+  // wobble would zigzag every upright edge
+  vec2 off = vec2(N.x * 0.35, N.z) * (0.11 / (1.0 + 0.06 * dist)) * vec2(1.0, uRes.x / uRes.y);
   // Blur: a texel or so at the waterline, stretched vertically the further the reflected
   // surface stands above the water (its height is kept in the reflection's alpha), so the
   // bank stays crisp where it meets its image and tall things smear into streaks.
@@ -69,8 +74,8 @@ void main(){
   vec3 refl = vec3(0.0); float wsum = 0.0;
   for (int k = -3; k <= 3; k++) {
     float fk = float(k), wk = exp(-fk * fk * 0.25);
-    float sx = (abs(k) % 2 == 1) ? 1.0 : -1.0;
-    vec2 o = vec2(sx * rh, fk * rv / 3.0);
+    // fixed taps spread a little sideways too: a soft 2D kernel, no per-pixel pattern
+    vec2 o = vec2(0.7 * rh * sin(fk * 2.1), fk * rv / 3.0);
     refl += decodeRefl(texture(uRefl, clamp(c0 + o, vec2(0.001), vec2(0.999))).rgb) * wk;
     wsum += wk;
   }
