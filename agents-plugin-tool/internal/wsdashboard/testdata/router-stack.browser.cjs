@@ -73,7 +73,10 @@ async function openFixture(browser) {
   await post({ wsShell: 'shown', shown: true });
   await frame.waitForFunction(() => window.WsSessionState?.().draftLoaded);
   assert.equal(await frame.evaluate(() => typeof window.WsRouterStack?.mount), 'function');
-  assert.equal(await frame.locator('#scbadge .scbadge-label').textContent(), '사이드카 이력');
+  assert.equal(await frame.locator('#scbadge .scbadge-label').count(), 0);
+  assert.equal(await frame.locator('#scbadge > svg.i use[href="#i-send"]').count(), 1);
+  assert.equal(await frame.locator('#scbadge > #scbadge-cnt').count(), 1);
+  assert.equal(await frame.locator('#scbadge').evaluate(n => n.textContent.replace(/\s+/g, '')), '');
   await waitUntil('Lead stream opened', () => sockets.length > 0);
 
   // A pong fences preceding messages. A following scheduler write fences
@@ -235,6 +238,49 @@ async function ordinary(f) {
   assert.deepEqual(await f.reads(), ['livesession']);
 }
 
+// An expanded card's .ecard-bar stays pinned to the top of #erouter-scroll while
+// its long answer scrolls, hands off to the next expanded card, and a collapsed
+// card keeps its hover tint (no opaque sticky bar background).
+async function stickyHeader(f, order, c, b, toggle) {
+  const { frame } = f;
+  await toggle(b).click();
+  await density(frame, order, [c.id, b.id]);
+  const scroll = frame.locator('#erouter-scroll');
+  await frame.evaluate(() => document.head.insertAdjacentHTML('beforeend',
+    '<style id="sticky-pad">#erouter-scroll .ecard-answer { display: block; min-height: 900px; }</style>'));
+  const top = id => frame.evaluate(cardId => {
+    const sc = document.querySelector('#erouter-scroll').getBoundingClientRect().top;
+    const bar = document.querySelector('#erouter-scroll .ecard[data-id="' + cardId + '"] .ecard-bar');
+    return Math.round(bar.getBoundingClientRect().top - sc);
+  }, id);
+  assert.equal(await scroll.evaluate(n => n.scrollHeight > n.clientHeight + 100), true, 'stack must overflow');
+  const bar = card(frame, c.id).locator('.ecard-bar');
+  assert.equal(await bar.evaluate(n => getComputedStyle(n).position), 'sticky');
+  const alpha = await bar.evaluate(n => { const m = getComputedStyle(n).backgroundColor.match(/[\d.]+/g); return m.length > 3 ? +m[3] : 1; });
+  assert.equal(alpha, 1, 'sticky bar background must be opaque');
+  const badge = frame.locator('#scbadge');
+  assert.ok((await badge.getAttribute('title')) && (await badge.getAttribute('aria-label')), 'icon-only badge keeps accessible name');
+  assert.equal(await badge.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(await badge.getAttribute('aria-controls'), 'sidecar-hist-pop');
+  await scroll.evaluate(n => { n.scrollTop = 150; });
+  assert.ok(Math.abs(await top(c.id)) <= 4, 'first expanded bar pinned at scrollport top');
+  await scroll.evaluate(n => { n.scrollTop = n.scrollHeight; });
+  assert.ok(Math.abs(await top(b.id)) <= 4, 'second expanded bar pinned after hand-off');
+  await scroll.evaluate(n => { n.scrollTop = 0; });
+  await frame.evaluate(() => document.getElementById('sticky-pad').remove());
+  await toggle(b).click();
+  await density(frame, order, [c.id]);
+  const collapsed = card(frame, b.id);
+  assert.equal(await collapsed.locator('.ecard-bar').evaluate(n => getComputedStyle(n).position), 'static');
+  const bg = () => collapsed.evaluate(n => getComputedStyle(n).backgroundColor);
+  await f.page.mouse.move(0, 0);
+  await frame.waitForFunction(id => !document.querySelector('.ecard[data-id="' + id + '"]').matches(':hover'), b.id);
+  const rest = await bg();
+  await collapsed.hover();
+  await frame.waitForFunction(([id, prev]) => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).backgroundColor !== prev, [b.id, rest]);
+  assert.notEqual(await bg(), rest, 'collapsed hover tint visible');
+}
+
 async function settlement(f) {
   const { frame } = f;
   const snapshot = { generation: 'lead', revision: 0, cards: [] };
@@ -287,6 +333,7 @@ async function settlement(f) {
   await toggle(a).click();
   await toggle(b).click();
   await density(frame, order, [c.id]);
+  await stickyHeader(f, order, c, b, toggle);
   const transcript = await frame.locator('#convo').textContent();
   for (const item of cards) {
     assert.ok(!transcript.includes(item.query) && !transcript.includes(item.answer), 'private Q&A leaked into transcript');

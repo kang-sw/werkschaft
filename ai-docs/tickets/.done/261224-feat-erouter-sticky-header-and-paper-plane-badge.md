@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 286eb32fbe3d5469
 sage-review-completeness-reviewed: 286eb32fbe3d5469
+completed: 2026-12-24
 ---
 
 # Pre-Router Card Sticky Header and Paper-Plane `#scbadge` Icon Polish (Track 1)
@@ -82,3 +83,9 @@ Additionally, the `#scbadge` history pill on the top seam of `#composer .cbadges
    - Add a Playwright assertion in `testdata/router-stack.browser.cjs` scrolling a long-answer card inside `#erouter-scroll` and verifying `.ecard-bar` remains pinned at the top of `#erouter-scroll` (and transitions cleanly when scrolling into a second card), and that a collapsed card still shows its hover background tint (`(7394)`).
    - Check `testdata/router-stack-capture.cjs#L15,L47-L67` (uses `#scbadge`, `#scbadge-cnt`, `#erouter-scroll`, opens the history popover) still runs against the new markup.
    - Run `go test ./internal/wsdashboard -run 'TestRouterStack|TestDashboardAssetSourceAssembly'` (`TestRouterStackModule` / `TestRouterStackMentionScript` at `router_stack_asset_test.go#L16,L47`; `TestDashboardAssetSourceAssembly*` in `asset_source_test.go`) and the browser test `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser ./internal/wsdashboard -run TestRouterStackBrowser` plus frontend unit tests (`router-stack.test.ts`).
+
+### Result (e854c178e1) - 2026-12-24
+
+Landed 0fe0506b7d, 917e341bc9, e854c178e1: `.ecard` `overflow: clip`; expanded-only sticky opaque `.ecard-bar`; `#scbadge` icon-only `{{icon "send"}}`; `.spop-title` icon aligned; `router-icon` define and `.scbadge-label` CSS retired; browser fixture asserts badge markup/a11y, sticky pinning + hand-off, opaque bar, collapsed hover tint.
+Verification: `go test ./internal/wsdashboard -run 'TestRouterStack|TestDashboardAssetSourceAssembly'` pass; `TestRouterStackBrowser` (-tags browser, -count=1) pass.
+Review: full (medium-clamped lenses; large tier unavailable) over 0a05945e5f..917e341bc9; correctness/fit/test/performance found no Critical; Important (dead router-icon define) fixed in e854c178e1.
