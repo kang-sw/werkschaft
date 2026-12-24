@@ -495,7 +495,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T12:34:28Z"
+        "touched_at": "2026-12-24T12:34:43Z",
+        "impl": {
+          "branch": "impl/develop/apply-watch-catty"
+        }
       }
     },
     "261224-feat-forge-github-gitlab-builtin-extension": {
