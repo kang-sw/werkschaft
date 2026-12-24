@@ -25,6 +25,7 @@ export interface PanelState extends Selections {
   sidecarSupported: boolean;
   sidecarBusy: boolean;
   preRouterSupported: boolean;
+  workflowModeSupported?: boolean;
   preRouterRevision?: number;
   dashboardSupported: boolean;
   computerSupported: boolean;

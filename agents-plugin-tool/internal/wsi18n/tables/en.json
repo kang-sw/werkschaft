@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Later",
   "js.workflow_mode.banner.conflict_mismatch": "Workflow mode changed again. Refreshing target mode.",
   "js.workflow_mode.banner.conflict_busy": "Session is busy with another compaction. Try again once it finishes.",
-  "js.workflow_mode.banner.conflict_generic": "Could not apply workflow mode right now. Refreshing session state."
+  "js.workflow_mode.banner.conflict_generic": "Could not apply workflow mode right now. Refreshing session state.",
+  "js.lead.workflow_mode.label": "Workflow mode",
+  "js.lead.workflow_mode.default": "Follow workspace default ({0})",
+  "js.lead.workflow_mode.plain_hint": "Plain folders without Git always run in Vanilla mode.",
+  "head.workflow_mode.override_title": "Session workflow mode override: {0} (differs from workspace default)",
+  "rail.workflow_mode.override_title": "Session workflow mode override: {0} (differs from workspace default)"
 }

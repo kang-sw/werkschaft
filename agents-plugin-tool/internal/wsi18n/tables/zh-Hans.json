@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "稍后",
   "js.workflow_mode.banner.conflict_mismatch": "工作流模式已再次更改。正在刷新目标模式。",
   "js.workflow_mode.banner.conflict_busy": "当前会话正在执行另一项压缩。请在完成后重试。",
-  "js.workflow_mode.banner.conflict_generic": "暂时无法应用工作流模式。正在刷新会话状态。"
+  "js.workflow_mode.banner.conflict_generic": "暂时无法应用工作流模式。正在刷新会话状态。",
+  "js.lead.workflow_mode.label": "工作流模式",
+  "js.lead.workflow_mode.default": "跟随工作区默认设置 ({0})",
+  "js.lead.workflow_mode.plain_hint": "不含 Git 的普通文件夹始终以 Vanilla 模式运行。",
+  "head.workflow_mode.override_title": "会话工作流模式覆盖：{0}（与工作区默认设置不同）",
+  "rail.workflow_mode.override_title": "会话工作流模式覆盖：{0}（与工作区默认设置不同）"
 }

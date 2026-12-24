@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Più tardi",
   "js.workflow_mode.banner.conflict_mismatch": "La modalità del flusso di lavoro è cambiata di nuovo. Aggiornamento della modalità di destinazione.",
   "js.workflow_mode.banner.conflict_busy": "La sessione è occupata con un’altra compattazione. Riprova al termine.",
-  "js.workflow_mode.banner.conflict_generic": "Impossibile applicare la modalità del flusso di lavoro ora. Aggiornamento dello stato della sessione."
+  "js.workflow_mode.banner.conflict_generic": "Impossibile applicare la modalità del flusso di lavoro ora. Aggiornamento dello stato della sessione.",
+  "js.lead.workflow_mode.label": "Modalità workflow",
+  "js.lead.workflow_mode.default": "Segui l'impostazione predefinita dell'area di lavoro ({0})",
+  "js.lead.workflow_mode.plain_hint": "Le cartelle semplici senza Git vengono sempre eseguite in modalità Vanilla.",
+  "head.workflow_mode.override_title": "Modalità workflow della sessione sostituita: {0} (diversa dall'impostazione predefinita dell'area di lavoro)",
+  "rail.workflow_mode.override_title": "Modalità workflow della sessione sostituita: {0} (diversa dall'impostazione predefinita dell'area di lavoro)"
 }

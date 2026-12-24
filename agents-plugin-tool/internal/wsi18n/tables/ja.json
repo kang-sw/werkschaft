@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "あとで",
   "js.workflow_mode.banner.conflict_mismatch": "ワークフローモードが再度変更されました。切り替え先を更新しています。",
   "js.workflow_mode.banner.conflict_busy": "別の圧縮処理が進行中です。完了後に再試行してください。",
-  "js.workflow_mode.banner.conflict_generic": "現在ワークフローモードを適用できません。セッション状態を更新しています。"
+  "js.workflow_mode.banner.conflict_generic": "現在ワークフローモードを適用できません。セッション状態を更新しています。",
+  "js.lead.workflow_mode.label": "ワークフローモード",
+  "js.lead.workflow_mode.default": "ワークスペースの既定値に従う ({0})",
+  "js.lead.workflow_mode.plain_hint": "Git のない通常フォルダは常に Vanilla モードで実行されます。",
+  "head.workflow_mode.override_title": "セッションのワークフローモード上書き: {0} (ワークスペース既定値と異なる)",
+  "rail.workflow_mode.override_title": "セッションのワークフローモード上書き: {0} (ワークスペース既定値と異なる)"
 }

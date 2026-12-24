@@ -1,10 +1,11 @@
 import type { ControlKey, ControlPlugin, PanelState, Selections } from "./session-controls.ts";
 
-interface Harness {
+export interface Harness {
   lead?: boolean;
   available?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
+  workflow_mode?: boolean;
   computer_use_access?: boolean;
   dashboard_control?: boolean;
   approval_capabilities?: object;
@@ -16,13 +17,14 @@ interface Tier {
   tier_bundle_tier?: string;
 }
 
-function support(h?: Harness | null) {
+export function support(h?: Harness | null) {
   const lead = h?.lead === true && h.available === true;
   return {
     dashboardSupported: lead && h.dashboard_control === true,
     computerSupported: lead && h.computer_use_access === true,
     sidecarSupported: lead && h.whiteboard_sidecar === true,
     preRouterSupported: lead && h.user_message_pre_router === true,
+    workflowModeSupported: lead && h.workflow_mode === true,
   };
 }
 

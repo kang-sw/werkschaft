@@ -26,7 +26,7 @@
     return Array.from(v).slice(0, LEAD_LABEL_MAX).join("").trim();
   }
   function rpLeadMake() {
-    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", level: "", dropped: "", refused: 0, statusText: "" };
+    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", level: "", dropped: "", refused: 0, statusText: "", workflowMode: "", wmWorkspaceDefault: "wsflow", wmPlainFolder: false };
     var settingsKey = "ws.dashboard.newSession", saved = {}, picks = Object.create(null);
     function readSettings() {
       try {
@@ -206,6 +206,93 @@
     }, function (shown, offNow) {
       effVal.textContent = offNow ? "" : (shown || wsT("js.sup.default"));
     });
+
+    // Optional per-session workflow mode selector (always resets to workspace
+    // default on open; hidden when the daemon omits workflow_mode capability).
+    var wmSec = el.appendChild(mk("div", "ns-wm spsec"));
+    wmSec.hidden = true;
+    wmSec.appendChild(mk("div", "ns-lbl", wsT("js.lead.workflow_mode.label")));
+    var wmSeg = wmSec.appendChild(mk("div", "ns-hs spseg"));
+    wmSeg.setAttribute("role", "radiogroup");
+    wmSeg.setAttribute("aria-label", wsT("js.lead.workflow_mode.label"));
+    var wmDefBtn = wmSeg.appendChild(rpBtn("", ""));
+    wmDefBtn.setAttribute("role", "radio");
+    wmDefBtn.setAttribute("data-wm", "");
+    var wmWsflowBtn = wmSeg.appendChild(rpBtn("", wsT("js.workflow.mode.wsflow.title")));
+    wmWsflowBtn.setAttribute("role", "radio");
+    wmWsflowBtn.setAttribute("data-wm", "wsflow");
+    var wmVanillaBtn = wmSeg.appendChild(rpBtn("", wsT("js.workflow.mode.vanilla.title")));
+    wmVanillaBtn.setAttribute("role", "radio");
+    wmVanillaBtn.setAttribute("data-wm", "vanilla");
+    var wmHint = wmSec.appendChild(mk("p", "ns-wm-hint spdesc", wsT("js.lead.workflow_mode.plain_hint")));
+    wmHint.setAttribute("role", "note");
+    wmHint.hidden = true;
+    function wmCapable() {
+      var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
+      if (!known || !P.harness) return false;
+      var h = supHarness(P.harness);
+      return Boolean(h && h.lead === true && h.available === true && h.workflow_mode === true);
+    }
+    function drawWorkflowMode() {
+      var cap = wmCapable();
+      wmSec.hidden = !cap;
+      if (el.classList) el.classList.toggle("ns-has-wm", cap);
+      if (!cap) return;
+      if (P.wmPlainFolder && P.workflowMode === "wsflow") P.workflowMode = "";
+      var defModeLabel = wsT(P.wmWorkspaceDefault === "vanilla" ? "js.workflow.mode.vanilla.title" : "js.workflow.mode.wsflow.title");
+      wmDefBtn.textContent = wsT("js.lead.workflow_mode.default", defModeLabel);
+      wmDefBtn.setAttribute("aria-checked", String(P.workflowMode === ""));
+      wmDefBtn.disabled = P.busy;
+      wmWsflowBtn.setAttribute("aria-checked", String(P.workflowMode === "wsflow"));
+      wmWsflowBtn.disabled = P.busy || P.wmPlainFolder;
+      if (P.wmPlainFolder) {
+        wmWsflowBtn.setAttribute("aria-disabled", "true");
+        wmWsflowBtn.title = wsT("js.lead.workflow_mode.plain_hint");
+      } else {
+        wmWsflowBtn.removeAttribute("aria-disabled");
+        wmWsflowBtn.title = "";
+      }
+      wmVanillaBtn.setAttribute("aria-checked", String(P.workflowMode === "vanilla"));
+      wmVanillaBtn.disabled = P.busy;
+      wmHint.hidden = !P.wmPlainFolder;
+    }
+    function readWorkflowModeTarget(btn) {
+      var wsTarget = "", wtTarget = "";
+      if (!btn || typeof btn.closest !== "function") return { target: "", worktree: "" };
+      var rws = btn.closest(".rws");
+      var proj = rws && typeof rws.querySelector === "function" ? rws.querySelector('.wsbar [data-scope-entry="project"]') : null;
+      if (proj) wsTarget = (proj.getAttribute && proj.getAttribute("data-settings-target")) || (proj.dataset && proj.dataset.settingsTarget) || "";
+      var rwt = btn.closest(".rwt");
+      var repo = rwt && typeof rwt.querySelector === "function" ? rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') : null;
+      if (repo) wtTarget = (repo.getAttribute && repo.getAttribute("data-settings-target")) || (repo.dataset && repo.dataset.settingsTarget) || "";
+      return { target: String(wsTarget || "").trim(), worktree: String(wtTarget || "").trim() };
+    }
+    function fetchWorkflowModeDefault(gen, btn, btnPlainFolder) {
+      var info = readWorkflowModeTarget(btn);
+      if (!info.target) return;
+      var wmUI = window.WsWorkflowModeUI;
+      if (!wmUI || typeof wmUI.projectSnapshotUrl !== "function") return;
+      var url = wmUI.projectSnapshotUrl({ target: info.target, worktree: info.worktree });
+      if (!url || typeof fetch !== "function") return;
+      var opts = { credentials: "same-origin", cache: "no-store" };
+      if (lifetime && lifetime.signal) opts.signal = lifetime.signal;
+      Promise.resolve(fetch(url, opts)).then(function (res) {
+        if (!res || !res.ok || typeof res.json !== "function") return null;
+        return res.json();
+      }).then(function (snap) {
+        if (!rpLive(P, gen) || !snap || typeof snap !== "object") return;
+        var eff = typeof wmUI.effectiveMode === "function" ? wmUI.effectiveMode(snap) : "";
+        var snapPlain = typeof wmUI.isPlainFolderFallback === "function" && wmUI.isPlainFolderFallback(snap);
+        var wsMode = snap.workspace_workflow_mode;
+        var isPlain = snapPlain || (btnPlainFolder && !(wsMode && wsMode.effective_mode === "wsflow"));
+        if (eff === "vanilla" || eff === "wsflow") P.wmWorkspaceDefault = eff;
+        else P.wmWorkspaceDefault = isPlain ? "vanilla" : "wsflow";
+        P.wmPlainFolder = isPlain;
+        if (isPlain && P.workflowMode === "wsflow") P.workflowMode = "";
+        drawWorkflowMode();
+        railPopPlace();
+      }).catch(function () { /* fail gracefully without surfacing an error */ });
+    }
 
     // Quiet recessed tonal footer band: Permission capsules + Advanced + Isolation switch
     var foot = el.appendChild(mk("div", "ns-foot"));
@@ -544,6 +631,7 @@
       tierPick.busy = P.busy || !!P.loading;
       tierPick.draw();
       if (el.classList) el.classList.toggle("ns-has-tiers", !tierBox.hidden);
+      drawWorkflowMode();
       drawCta();
       return syncControls();
     }
@@ -685,6 +773,8 @@
       };
       // Omit the pre-router field on daemons that do not advertise support.
       if (draft && draft.state.preRouterSupported) form.userMessagePreRouter = controls.userMessagePreRouter;
+      // Omit workflow_mode when following workspace default or unsupported.
+      if (wmCapable() && P.workflowMode) form.workflowMode = P.workflowMode;
       var snap = {
         harness: P.harness, epoch: permEpoch, account: leadAccountEpoch(),
         chosen: chosen, controls: controls, label: leadLabelClean(labelIn.value),
@@ -764,6 +854,7 @@
       var form = snap.form, perm = !!form.level;
       var route = perm ? "/agents/leads/permission" : "/agents/leads";
       var body = WsRail.leadBody(P.root, form);
+      if (!wmCapable()) delete body.workflow_mode;
       // Auto rides on the workdir-write level as its approval strategy.
       if (perm && form.strategy) body.approval_strategy = form.strategy;
       if (snap.label) body.label = snap.label;
@@ -827,6 +918,15 @@
     }
     isoSw.addEventListener("click", function () { if (P.busy) return; P.iso = P.iso === "isolated" ? "default" : "isolated"; sync(); });
     seg.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("[data-harness]"); if (b && !b.disabled) setHarness(b.getAttribute("data-harness")); });
+    wmSeg.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-wm]") : null;
+      if (!b || b.disabled || P.busy) return;
+      var next = b.getAttribute("data-wm") || "";
+      if (next === "wsflow" && P.wmPlainFolder) return;
+      if (P.workflowMode === next) return;
+      P.workflowMode = next;
+      drawWorkflowMode();
+    });
     effRst.addEventListener("click", function () { if (P.busy || P.loading || !P.effort) return; P.effort = ""; tierPick.manual(); edited(); });
     xBtn.addEventListener("click", function () { railPopClose(true); });
     start.addEventListener("click", submit);
@@ -838,12 +938,16 @@
     });
     P.open = function (key, label, btn) {
       var gen = ++P.gen, name = btn.getAttribute("data-name") || label, branch = btn.getAttribute("data-branch") || "";
+      var btnPlainFolder = Boolean(btn && btn.getAttribute && btn.getAttribute("data-plain-folder") === "1");
       P.busy = false;
       P.statusText = "";
       P.root = key;
       P.level = P.dropped = "";
       P.autoPre = true;
       P.refused = 0;
+      P.workflowMode = "";
+      P.wmPlainFolder = btnPlainFolder;
+      P.wmWorkspaceDefault = btnPlainFolder ? "vanilla" : "wsflow";
       adv.open = false;
       labelIn.value = "";
       saved = readSettings();
@@ -855,6 +959,7 @@
       P.iso = "default";
       P.loading = true;
       mountControls(gen);
+      fetchWorkflowModeDefault(gen, btn, btnPlainFolder);
       P.recheckChoices = false;
       loc.textContent = "";
       loc.wsName = name;

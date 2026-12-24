@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
-import { createDraft } from './session-controls-draft.ts';
+import { createDraft, support } from './session-controls-draft.ts';
 
 const savedFetch = globalThis.fetch;
 afterEach(() => {
@@ -204,4 +204,21 @@ test('draft validate enforces supported grants, plugin presence, and fresh metad
   assert.equal(draft.validate(base, modernEmpty, tiersNew, '', { ...resolvedNew, tier_bundle_tier: 'large' }), 'js.controls.changed');
   assert.equal(draft.validate(base, modernEmpty, tiersOld, '', resolvedNew), 'js.controls.changed');
   assert.equal(draft.validate(base, modernEmpty, undefined, '', resolvedNew), 'js.controls.changed');
+});
+
+test('support reports workflowModeSupported only for available leads advertising workflow_mode', () => {
+  assert.equal(support(undefined).workflowModeSupported, false);
+  assert.equal(support(null).workflowModeSupported, false);
+  assert.equal(support({ lead: true, available: true }).workflowModeSupported, false);
+  assert.equal(support({ lead: true, available: true, workflow_mode: false }).workflowModeSupported, false);
+  assert.equal(support({ lead: false, available: true, workflow_mode: true }).workflowModeSupported, false);
+  assert.equal(support({ lead: true, available: false, workflow_mode: true }).workflowModeSupported, false);
+  assert.equal(support({ lead: true, available: true, workflow_mode: true }).workflowModeSupported, true);
+
+  const draft = createDraft({ whiteboardOnly: true });
+  assert.equal(draft.state.workflowModeSupported, false);
+  draft.update(harness({ workflow_mode: true }), false, false);
+  assert.equal(draft.state.workflowModeSupported, true);
+  draft.update(harness({ workflow_mode: false }), false, false);
+  assert.equal(draft.state.workflowModeSupported, false);
 });

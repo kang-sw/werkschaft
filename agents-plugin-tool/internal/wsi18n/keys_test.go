@@ -327,12 +327,17 @@ func TestWorkflowModeKeysInEveryLocaleTable(t *testing.T) {
 	keys := []string{
 		"js.settings.key.workflow.mode.label",
 		"js.settings.key.workflow.mode.description",
+		"js.lead.workflow_mode.label",
+		"js.lead.workflow_mode.default",
+		"js.lead.workflow_mode.plain_hint",
+		"head.workflow_mode.override_title",
+		"rail.workflow_mode.override_title",
 	}
 	for _, spec := range wsflowmode.List() {
 		keys = append(keys, spec.TitleKey, spec.SummaryKey, spec.BadgeKey)
 	}
-	if len(keys) != 8 {
-		t.Fatalf("workflow-mode key set = %d keys %q, want 8 (six registry keys plus the catalog label/description)", len(keys), keys)
+	if len(keys) != 13 {
+		t.Fatalf("workflow-mode key set = %d keys %q, want 13 (six registry keys, two catalog keys, plus five selector/badge keys)", len(keys), keys)
 	}
 	langs := Languages()
 	if len(langs) != 11 {

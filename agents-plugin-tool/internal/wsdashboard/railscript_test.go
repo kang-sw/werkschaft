@@ -510,6 +510,19 @@ check("conv_history_access emitted when boolean", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default", conv_history_access: false },
   { root: "/w/r", harness: "claude", plugin_isolation: "default" }
 ]);
+check("workflow_mode emitted only when non-empty string", [
+  R.leadBody("/w/r", { harness: "claude" }),
+  R.leadBody("/w/r", { harness: "claude", workflowMode: "" }),
+  R.leadBody("/w/r", { harness: "claude", workflowMode: true }),
+  R.leadBody("/w/r", { harness: "claude", workflowMode: "vanilla" }),
+  R.leadBody("/w/r", { harness: "claude", workflowMode: "wsflow" })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", workflow_mode: "vanilla" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", workflow_mode: "wsflow" }
+]);
 
 // reviveRoute: a known move of a named session, its id escaped.
 check("takeover route", R.reviveRoute("takeover", "a b"), "/agents/a%20b/takeover");
