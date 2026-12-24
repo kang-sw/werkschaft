@@ -271,24 +271,32 @@ func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store 
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	keyChanged := false
+	if body.Op != "recheck" && hasGen {
+		if afterGen, _ := openRouterKeyGeneration(store); afterGen != beforeGen {
+			keyChanged = true
+		}
+	}
 	if err != nil {
+		// Store.writeLocked can publish a new credential generation and advance
+		// OpenRouterKeyGeneration before returning a post-publication retirement
+		// cleanup error. Invalidate whenever key material actually committed,
+		// while preserving the visible error response.
+		if keyChanged {
+			d.accountChanged()
+			d.notifyOpenRouterKeyChanged()
+		}
 		accountStoreError(w, err)
 		return
+	}
+	if !hasGen && body.Provider == wscred.ProviderOpenRouter && (body.Op == string(wscred.OpSet) || body.Op == string(wscred.OpRemove)) {
+		keyChanged = true
 	}
 	if body.Provider == wscred.ProviderOpenRouter || body.Op == "recheck" {
 		d.accountChanged()
 	}
-	if body.Op != "recheck" {
-		afterGen, _ := openRouterKeyGeneration(store)
-		keyChanged := false
-		if hasGen {
-			keyChanged = afterGen != beforeGen
-		} else if body.Provider == wscred.ProviderOpenRouter && (body.Op == string(wscred.OpSet) || body.Op == string(wscred.OpRemove)) {
-			keyChanged = true
-		}
-		if keyChanged {
-			d.notifyOpenRouterKeyChanged()
-		}
+	if keyChanged {
+		d.notifyOpenRouterKeyChanged()
 	}
 	writeJSON(w, http.StatusOK, result)
 }

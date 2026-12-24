@@ -199,6 +199,16 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 	}
 	beforeGen, hasGen := openRouterKeyGeneration(d.credentials)
 	result, err := d.credentials.Apply(wscred.Change{Op: body.Op, Provider: body.Provider, APIKey: wscred.NewSecret(body.APIKey)})
+	if hasGen {
+		if afterGen, _ := openRouterKeyGeneration(d.credentials); afterGen != beforeGen {
+			// Store.writeLocked can publish a new credential generation and
+			// advance OpenRouterKeyGeneration before returning a retirement
+			// cleanup error. Invalidate whenever key material committed, even
+			// when err != nil below.
+			d.accountChanged()
+			d.notifyOpenRouterKeyChanged()
+		}
+	}
 	if errors.Is(err, wscred.ErrStoreClosed) {
 		// The daemon is stopping: the sender retries and reaches the
 		// successor, or writes the file itself once the lock is free.
@@ -210,14 +220,7 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, credentialChangeRefusal{Error: err.Error()})
 		return
 	}
-	afterGen, _ := openRouterKeyGeneration(d.credentials)
-	keyChanged := false
-	if hasGen {
-		keyChanged = afterGen != beforeGen
-	} else if body.Provider == wscred.ProviderOpenRouter && (body.Op == wscred.OpSet || body.Op == wscred.OpRemove) {
-		keyChanged = true
-	}
-	if keyChanged {
+	if !hasGen && body.Provider == wscred.ProviderOpenRouter && (body.Op == wscred.OpSet || body.Op == wscred.OpRemove) {
 		d.accountChanged()
 		d.notifyOpenRouterKeyChanged()
 	}
