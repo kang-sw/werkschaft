@@ -117,7 +117,17 @@ func singleSlotPriorRelevant(routing TierRouting) bool {
 // such default, the graph's small fallback. A malformed graph is refused
 // rather than silently defaulted, and an explicit route that fails to resolve
 // returns its error without retrying another harness or default.
+// ResolveDecision has no bundle context: ResolveDecisionIn with blank caller
+// and lead bundles.
 func (g *TierGraph) ResolveDecision(callerHarness, leadHarness string) (TierResolution, error) {
+	return g.ResolveDecisionIn(TierContext{CallerHarness: callerHarness, LeadHarness: leadHarness})
+}
+
+// ResolveDecisionIn is ResolveDecision in ctx: an explicit decision route's
+// @caller/@lead terminals are bundle-first per ResolveIn, while the
+// lightweight default and the small fallback key on ctx.CallerHarness.
+func (g *TierGraph) ResolveDecisionIn(ctx TierContext) (TierResolution, error) {
+	callerHarness := ctx.CallerHarness
 	size := SingleSlotNominalTier(DecisionTierRole)
 	token := DecisionTierRole + ":" + size
 	if g == nil {
@@ -131,10 +141,10 @@ func (g *TierGraph) ResolveDecision(callerHarness, leadHarness string) (TierReso
 		explicit = strings.TrimSpace(pointers[tierSelectorAll])
 	}
 	if explicit != "" {
-		return g.walkMode(DecisionTierRole, size, callerHarness, leadHarness, tierWalkDecisionEntry)
+		return g.walkMode(DecisionTierRole, size, ctx, tierWalkDecisionEntry)
 	}
 	if tier, ok := tinyDefaultTier(callerHarness); ok {
 		return TierResolution{Token: token, Harness: tier.Backend, Size: size, Model: tier.Model, Effort: tier.Effort}, nil
 	}
-	return g.Resolve(size, callerHarness, leadHarness)
+	return g.ResolveIn(size, ctx)
 }

@@ -11,7 +11,8 @@ import (
 // "alias" (an exact agent.tier_aliases entry), "exact" (a per-size
 // pointer), "default" (the "*" pointer), "fallthrough" (no pointer: the
 // bare size), "caller" (implicit caller slot), or "@caller"/"@lead"
-// (an explicit dynamic harness terminal).
+// (an explicit dynamic terminal: the context bundle's slot when bundle-first
+// routing hits, else the side's harness slot).
 type TierHop struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -20,7 +21,9 @@ type TierHop struct {
 
 // TierResolution is where a tier token lands. A slot terminal sets Harness
 // and Size; a bundle terminal sets Bundle, Harness, optional Provider, Model,
-// and Effort, with Size the routed size ("" for a bare bundle name).
+// and Effort, with Size the routed size ("" for a bare bundle name). A
+// bundle-first @caller/@lead hit is a bundle terminal whose Size is the
+// requested size.
 type TierResolution struct {
 	Token    string    `json:"token"`
 	Harness  string    `json:"harness"`
@@ -34,6 +37,11 @@ type TierResolution struct {
 	// size on the caller's harness.
 	CallerSink        bool `json:"caller_sink,omitempty"`
 	CallerFallthrough bool `json:"caller_fallthrough,omitempty"`
+	// BundleFallback is the context bundle a dynamic @caller/@lead target
+	// looked up but could not use (its slot for the size is empty, or the
+	// bundle is no longer defined), so the terminal fell back to the side's
+	// harness. It is empty on a bundle hit and when no bundle was in context.
+	BundleFallback string `json:"bundle_fallback,omitempty"`
 }
 
 // Rank is the size spawn admission and the child's recorded tier use: the
@@ -111,38 +119,117 @@ func RefuseDirectDynamicTierToken(token string) error {
 	return RefuseDynamicTierToken(token)
 }
 
-// resolveDynamic ends explicitly on a harness slot, bypassing project bare.
-// Validation and listing placeholders retain a symbolic terminal.
-func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tierTarget, size, callerHarness, leadHarness string, runtime bool) error {
-	harness := callerHarness
-	if target.name == "@lead" && leadHarness != "" {
-		harness = leadHarness
+// resolveDynamic ends an explicit @caller/@lead target, bypassing project
+// bare. @caller reads ctx's caller pair and @lead ctx.leadSide(). At runtime,
+// with a concrete side harness, the side's bundle is tried first, looked up
+// live in this graph: a multi-slot bundle's slot for size, or a single-slot
+// bundle itself at any size. A hit is one hop to the bundle token (the name,
+// or name:size for a multi-slot bundle) and a bundle terminal at size. A
+// blank bundle, a bundle no longer defined, or an empty slot falls back to
+// the side's harness slot unchanged, recording a non-blank skipped bundle in
+// BundleFallback. Validation and listing placeholders (runtime false, or a
+// "<...>" harness) never use a bundle and retain a symbolic terminal.
+func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tierTarget, size string, ctx TierContext, runtime bool) error {
+	harness, bundle := ctx.CallerHarness, ctx.CallerBundle
+	if target.name == "@lead" {
+		harness, bundle = ctx.leadSide()
 	}
 	if !runtime || strings.HasPrefix(harness, "<") {
 		harness = target.name
-	} else if harness == "" || !g.knownHarness(harness) {
-		return fmt.Errorf("target %s.%s: missing or unknown harness context %q", target.name, size, harness)
+	} else {
+		bundle = strings.ToLower(strings.TrimSpace(bundle))
+		if hit, err := g.resolveContextBundle(res, from, target, size, bundle); hit || err != nil {
+			return err
+		}
+		res.BundleFallback = bundle
+		if harness == "" || !g.knownHarness(harness) {
+			return fmt.Errorf("target %s.%s: missing or unknown harness context %q", target.name, size, harness)
+		}
 	}
 	res.Harness, res.Size = harness, size
 	return res.addHop(from, harness+"."+size, target.name)
 }
 
-// Resolve resolves token for a caller on callerHarness. The optional lead
-// harness defaults to the caller; a <caller> placeholder preserves symbolic
-// dynamic terminals for listings. Order: a concrete @lead.<size>; an explicit
-// <harness>.<size>; a bare size on the caller's harness; an exact legacy
-// alias; then a <node>:<size> role tier walked through the graph, or a
-// bundle name. A role or bundle token on an unusable graph fails with the
-// graph's error.
-func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string) (TierResolution, error) {
-	leadHarness := ""
-	if len(leadHarnesses) > 0 {
-		leadHarness = leadHarnesses[0]
+// resolveContextBundle is resolveDynamic's bundle-first step: hit is false
+// when bundle is blank, undefined in the graph, or has no slot for size. A
+// hop that already landed on the same bundle is refused (the visited-bundle
+// guard); bundle slots are terminal today, so the guard is defensive against
+// future re-entry, and the TierRoutingMaxHops cap still applies.
+func (g *TierGraph) resolveContextBundle(res *TierResolution, from string, target tierTarget, size, bundle string) (hit bool, err error) {
+	if bundle == "" {
+		return false, nil
 	}
+	def, known := g.bundles[bundle]
+	if !known {
+		return false, nil
+	}
+	slot, defined := def.slot(size)
+	if !defined {
+		return false, nil
+	}
+	to := bundle
+	if def.Slots != nil {
+		to += ":" + size
+	}
+	if g.hopVisitedBundle(res.Hops, bundle) {
+		return true, fmt.Errorf("%s: %s re-enters bundle %q through %s (%s)", ItemAgentTierRouting, res.Token, bundle, target.name, res.Trace())
+	}
+	if err := res.addHop(from, to, target.name); err != nil {
+		return true, err
+	}
+	res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = bundle, slot.Harness, slot.Provider, slot.Model, slot.Effort, size
+	res.BundleFallback = ""
+	return true, nil
+}
+
+// hopVisitedBundle reports whether a hop already landed on bundle: a hop to
+// its bare name (node hops always carry a size), or to name:<size> when no
+// node shares the name or the hop was itself a bundle-first @caller/@lead hop.
+func (g *TierGraph) hopVisitedBundle(hops []TierHop, bundle string) bool {
+	for _, hop := range hops {
+		if hop.To == bundle {
+			return true
+		}
+		name, _, sized := strings.Cut(hop.To, ":")
+		if sized && name == bundle && (g.nodes[bundle] == nil || hop.Via == "@caller" || hop.Via == "@lead") {
+			return true
+		}
+	}
+	return false
+}
+
+// Resolve resolves token for a caller on callerHarness with no bundle
+// context: ResolveIn with blank caller and lead bundles. The optional lead
+// harness defaults to the caller.
+func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string) (TierResolution, error) {
+	return g.ResolveIn(token, harnessTierContext(callerHarness, leadHarnesses))
+}
+
+// harnessTierContext is the bundle-less TierContext the legacy harness-only
+// entry points resolve in.
+func harnessTierContext(callerHarness string, leadHarnesses []string) TierContext {
+	ctx := TierContext{CallerHarness: callerHarness}
+	if len(leadHarnesses) > 0 {
+		ctx.LeadHarness = leadHarnesses[0]
+	}
+	return ctx
+}
+
+// ResolveIn resolves token in ctx. A <caller> placeholder caller harness
+// preserves symbolic dynamic terminals for listings. Order: a concrete
+// @lead.<size>; an explicit <harness>.<size>; a bare size on the caller's
+// harness; an exact legacy alias; then a <node>:<size> role tier walked
+// through the graph, or a bundle name. Every @caller/@lead terminal reached
+// (the direct @lead.<size> token, a bare route, or a node pointer) is
+// bundle-first per resolveDynamic; the implicit caller fallthrough and a
+// bundle's caller sink stay on ctx.CallerHarness alone. A role or bundle
+// token on an unusable graph fails with the graph's error.
+func (g *TierGraph) ResolveIn(token string, ctx TierContext) (TierResolution, error) {
+	callerHarness := ctx.CallerHarness
 	raw := strings.ToLower(strings.TrimSpace(token))
 	res := TierResolution{Token: raw}
 	if size, ok := ParseDirectLeadTier(raw); ok {
-		err := g.resolveDynamic(&res, raw, tierTarget{kind: tierTargetDynamic, name: "@lead"}, size, callerHarness, leadHarness, true)
+		err := g.resolveDynamic(&res, raw, tierTarget{kind: tierTargetDynamic, name: "@lead"}, size, ctx, true)
 		return res, err
 	}
 	if err := RefuseDynamicTierToken(raw); err != nil {
@@ -160,7 +247,7 @@ func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string
 		return res, nil
 	}
 	if size := NormalizedTier(raw); size != "" {
-		if routed, ok, err := g.resolveBare(raw, size, callerHarness, leadHarness, true); ok || err != nil {
+		if routed, ok, err := g.resolveBare(raw, size, ctx, true); ok || err != nil {
 			return routed, err
 		}
 		res.Harness, res.Size, res.CallerFallthrough = callerHarness, size, true
@@ -201,7 +288,7 @@ func (g *TierGraph) Resolve(token, callerHarness string, leadHarnesses ...string
 		if canonical == "" {
 			return res, fmt.Errorf("tier %q: %q is not a size (small, medium, large, xlarge)", token, size)
 		}
-		walked, err := g.walk(name, canonical, callerHarness, leadHarness)
+		walked, err := g.walk(name, canonical, ctx)
 		if err != nil {
 			return res, err
 		}
@@ -285,11 +372,14 @@ const (
 )
 
 // walk resolves node at size as agent.spawn does (tierWalkRuntime).
-func (g *TierGraph) walk(name, size, callerHarness, leadHarness string) (TierResolution, error) {
-	return g.walkMode(name, size, callerHarness, leadHarness, tierWalkRuntime)
+func (g *TierGraph) walk(name, size string, ctx TierContext) (TierResolution, error) {
+	return g.walkMode(name, size, ctx, tierWalkRuntime)
 }
 
-func (g *TierGraph) walkMode(name, size, callerHarness, leadHarness string, mode tierWalkMode) (TierResolution, error) {
+// walkMode walks node name at size in ctx. Validation passes a zero
+// TierContext; it never resolves a dynamic target concretely.
+func (g *TierGraph) walkMode(name, size string, ctx TierContext, mode tierWalkMode) (TierResolution, error) {
+	callerHarness := ctx.CallerHarness
 	useAliases := mode != tierWalkValidation
 	decisionEntry := mode == tierWalkDecisionEntry
 	res := TierResolution{Token: name + ":" + size}
@@ -331,7 +421,7 @@ func (g *TierGraph) walkMode(name, size, callerHarness, leadHarness string, mode
 			// The fallthrough ends at the bare size, so a project's "bare"
 			// route for that size applies to role tiers as it does to the
 			// bare token itself.
-			routed, ok, err := g.resolveBare(size, size, callerHarness, leadHarness, useAliases)
+			routed, ok, err := g.resolveBare(size, size, ctx, useAliases)
 			if err != nil {
 				return res, err
 			}
@@ -342,7 +432,7 @@ func (g *TierGraph) walkMode(name, size, callerHarness, leadHarness string, mode
 					}
 				}
 				res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = routed.Bundle, routed.Harness, routed.Provider, routed.Model, routed.Effort, routed.Size
-				res.CallerFallthrough, res.CallerSink = routed.CallerFallthrough, routed.CallerSink
+				res.CallerFallthrough, res.CallerSink, res.BundleFallback = routed.CallerFallthrough, routed.CallerSink, routed.BundleFallback
 				return res, nil
 			}
 			if err := hop(size, callerHarness+"."+size, "caller"); err != nil {
@@ -372,7 +462,7 @@ func (g *TierGraph) walkMode(name, size, callerHarness, leadHarness string, mode
 		}
 		switch target.kind {
 		case tierTargetDynamic:
-			err := g.resolveDynamic(&res, here, target, next, callerHarness, leadHarness, useAliases)
+			err := g.resolveDynamic(&res, here, target, next, ctx, useAliases)
 			return res, err
 		case tierTargetHarness:
 			if err := hop(here, target.name+"."+next, via); err != nil {
