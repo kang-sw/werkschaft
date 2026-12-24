@@ -555,7 +555,14 @@
       }
     },
     "261224-refactor-split-wsdashboard-go-wave2-batch2": {
-      "registered_at": "2026-12-24T00:39:03Z"
+      "registered_at": "2026-12-24T00:39:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T01:14:48Z"
+      }
     },
     "261224-refactor-split-wsext-wsmeta-holderhub-wsledger-wave2": {
       "registered_at": "2026-12-24T00:38:58Z",
