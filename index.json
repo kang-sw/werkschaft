@@ -476,6 +476,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-feat-ext-chat-ui-polish-and-mail-docked-header": {
+      "registered_at": "2026-12-24T00:35:59Z"
+    },
     "261224-refactor-split-dashboard-ticketmap-and-tracker-panel": {
       "registered_at": "2026-12-24T00:01:11Z"
     },
