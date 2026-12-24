@@ -108,6 +108,7 @@ export async function hydratePeers(scope: ProfileScope, rooms: readonly Conversa
     if (!caps.has('user_directory')) return changed;
     const names = new Set(rooms.filter(room => namesPeer(room) && !asked.names.has(room.display_name) && !roomPerson(plugin, workspace, room)).map(room => room.display_name));
     for (const name of [...names].slice(0, nameLookups)) {
+      if (asked.names.has(name)) continue; // An overlapping call asked meanwhile.
       if (asked.names.size > 1024) asked.names.clear();
       asked.names.add(name); changed = remember(scope, (await api.call<{ users?: User[] }>(api.plugin(plugin) + '/users' + query({ workspace_id: workspace, limit: batch, q: name }))).users) || changed;
     }

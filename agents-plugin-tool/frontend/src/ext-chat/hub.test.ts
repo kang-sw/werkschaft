@@ -480,9 +480,9 @@ test('nothing of a view stays in the title bar of a card it left', async t => {
   const f = await fixture(t, { titled: true }), c = await f.open('d1'), root = node(c.root), dock = async (): Promise<[string, FakeNode]> => { press(root.querySelector('.ec-dock')); await drain(); return [panelOf(f, c), barOf(c)]; };
   const clean = (id: string, bar: FakeNode, why: string): void => { assert.equal(bar.querySelector('.ec-dock-chrome'), null, why); assert.deepEqual(f.cards.dock.menuItems(id), [], why); assert.equal(root.dataset.chrome, undefined, why); };
   let [id, bar] = await dock(); assert(bar.querySelector('.ec-dock-chrome')); assert(f.cards.dock.menuItems(id).length); press(bar.querySelector('.ec-float')); await drain(); await f.layout(c); clean(id, bar, 'undocked');
-  const attach = c.attach.bind(c); let refused: FakeNode | undefined;
-  c.attach = host => { attach(host); if (host.mode === 'global') { refused = barOf(c); assert(refused.querySelector('.ec-dock-chrome')); throw new Error('failed after moving'); } };
-  assert.equal(await f.cards.dock.dockGlobal({ kind: 'ext-chat', data: { drawer_id: 'd1' } }), false); await drain(); c.attach = attach; clean('', refused!, 'rolled back'); assert(f.sheet.contains(root)); assert(root.querySelector('.ec-overflow'));
+  const attach = c.attach.bind(c); let refused: FakeNode | undefined, refusedID = '';
+  c.attach = host => { attach(host); if (host.mode === 'global') { refused = barOf(c); refusedID = panelOf(f, c); assert(refused.querySelector('.ec-dock-chrome')); throw new Error('failed after moving'); } };
+  assert.equal(await f.cards.dock.dockGlobal({ kind: 'ext-chat', data: { drawer_id: 'd1' } }), false); await drain(); c.attach = attach; assert(refusedID); clean(refusedID, refused!, 'rolled back'); assert(f.sheet.contains(root)); assert(root.querySelector('.ec-overflow'));
   [id, bar] = await dock(); f.net.drawers = [drawer('d1', { plugin_status: 'stopped' })]; f.events.send('plugin.status'); await drain(); assert(bar.isConnected, 'the card stays'); clean(id, bar, 'asleep');
   f.net.drawers = [drawer('d1')]; f.events.send('plugin.status'); await drain(); await f.layout(c); assert(bar.querySelector('.ec-dock-chrome')); assert(f.cards.dock.menuItems(id).length);
   f.hub.dispose(); clean(id, bar, 'disposed');
@@ -704,6 +704,16 @@ test('a direct message opened while hidden waits for the view to be shown', asyn
     assert.equal(f.net.calls.length, before); assert.equal(selected(c), 'a'); assert(!FakeNode.writes.some(n => node(c.root).contains(n)), 'hidden results leave the DOM alone');
     doc.hidden = false; doc.emit('visibilitychange'); await f.layout(c); assert.equal(selected(c), 'new-dm');
   }
+});
+
+for (const order of [['/workspaces', '/conversations?'], ['/conversations?', '/workspaces']]) for (const event of [false, true]) test(`a notice from another workspace opens its room when ${order[0]} answers first${event ? ' and an event arrives meanwhile' : ''}`, async t => {
+  const f = await fixture(t, { drawers: [drawer('d1', { workspace_ext_id: '' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const c = await f.open('d1'); assert.equal(c.workspace, 'w'); assert.equal(selected(c), 'a');
+  f.net.hold = '/plugins/'; f.hub.open({ plugin: c.drawer.plugin_id, workspace: 'x', room: 'b' }); await drain();
+  if (event) { f.events.send('conversation.updated', { workspace_id: 'x' }); await drain(); assert(f.net.held.some(h => h.path.includes('/conversations?')), 'the event reads the rooms before the workspace is loaded'); }
+  const first = f.net.held.filter(h => h.path.includes(order[0]!)); f.net.held = f.net.held.filter(h => !first.includes(h)); f.net.hold = '';
+  for (const held of first) held.release(); await drain(); for (const held of f.net.held.splice(0)) held.release(); await drain();
+  assert.equal(c.workspace, 'x'); assert.equal(selected(c), 'b'); assert.equal(c.opening, '');
 });
 
 test('a direct message opened before a workspace switch is dropped', async t => {

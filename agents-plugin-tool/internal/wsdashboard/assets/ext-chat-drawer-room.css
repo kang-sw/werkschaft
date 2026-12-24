@@ -57,7 +57,7 @@
 .ec-composer:focus-within{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wb-primary) 55%,transparent)}
 .ec-compose-row{display:flex;align-items:flex-end;gap:4px}
 .ec-compose-text{display:block;box-sizing:border-box;flex:1 1 0;width:100%;min-height:36px;max-height:160px;resize:none;field-sizing:content;overflow-y:auto;line-height:20px;background:transparent!important;padding:8px 6px!important}
-/* The composer draws the one focus ring. This has to outrank the generic field outline below. */
+/* The composer draws the one focus ring. This has to outrank the generic field outline in ext-chat-drawer.css. */
 .ec-sheet .ec-compose-text:focus-visible{outline:none}
 .ec-composer .ec-attach{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;margin:3px 0;padding:0;background:transparent;color:var(--wb-muted-fg)}.ec-composer .ec-attach:hover{background:var(--wb-muted);color:var(--wb-fg)}
 .ec-send-slot{display:inline-flex;align-items:center;gap:4px;flex:none;margin:3px 0}

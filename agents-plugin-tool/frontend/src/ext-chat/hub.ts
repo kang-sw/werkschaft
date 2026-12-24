@@ -73,8 +73,6 @@ class FloatingSheet {
   dispose(): void { this.close(); this.sheet.remove(); }
 }
 
-// One hub per document: drawer discovery, the event stream, the top handles
-// and the floating sheet. Placement and saved cards belong to the gallery.
 const paused = (): boolean => !!document.documentElement?.hasAttribute('data-animation-paused');
 // Focus in the shell around this frame still counts as looking at the page.
 function windowFocused(): boolean {
@@ -82,6 +80,8 @@ function windowFocused(): boolean {
   try { return !!window.top && window.top !== window && window.top.document.hasFocus(); } catch { return false; }
 }
 
+// One hub per document: drawer discovery, the event stream, the top handles
+// and the floating sheet. Placement and saved cards belong to the gallery.
 export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
   readonly api: ChatAPI; readonly handles: HTMLElement; readonly keyed = new KeyedList<Drawer>(el('span', 'ec-handles'));
   readonly floatingSheet: FloatingSheet; readonly add: AddPopover; readonly docking: DockTargets | null;

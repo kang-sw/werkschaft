@@ -33,6 +33,8 @@ const timelineKey=(row:TimelineRow):string=>'divider' in row?'unread':'dateMs' i
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
 const you=():string=>tr("js.extchat.you");
 const clock=(ms:number):string=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+// Compared for every loaded row on each render, where formatting is too slow.
+const minuteOf=(ms:number):number=>Math.floor(ms/60_000);
 // One person's photo, or their initials. A room of several people has an icon.
 const roomPicture=(plugin:string,room:Conversation,person:User|undefined):Element=>person || room.kind==='dm'
   ?avatar(plugin,person?.display_name || room.display_name,person?.avatar_blob_id,person?.avatar_ext_ref):icon(room.kind?.startsWith('channel_')?'network':'users');
@@ -221,7 +223,7 @@ export class RoomPane {
     let divided=false,day='';const rows:TimelineRow[]=[];
     for(const row of this.rows){const rowDay=localDayKey(row.ts_ms);if(rowDay && rowDay!==day){day=rowDay;rows.push({dateMs:row.ts_ms,before:messageKey(row)});}if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
     const {plugin,workspace,room}=this.options,directory=userDirectory(plugin,workspace);noteSenders(plugin,workspace,room.conversation_ext_id,this.rows);this.me=selfUser(plugin,workspace,this.rows.findLast(m=>m.sender_is_self && m.sender_ext_id)?.sender_ext_id);
-    const places=new Map(this.rows.map((m,i):[string,RowPlace]=>{const next=this.rows[i+1];return [messageKey(m),{grouped:groupedMessage(this.rows[i-1],m),timed:!next || !groupedMessage(m,next) || clock(next.ts_ms)!==clock(m.ts_ms)}];}));
+    const places=new Map(this.rows.map((m,i):[string,RowPlace]=>{const next=this.rows[i+1];return [messageKey(m),{grouped:groupedMessage(this.rows[i-1],m),timed:!next || !groupedMessage(m,next) || minuteOf(next.ts_ms)!==minuteOf(m.ts_ms)}];}));
     this.list.update(rows,
       timelineKey,
       m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):'dateMs' in m?el('div','ec-date-sep',dayLabel(m.dateMs)):this.message(m,places.get(messageKey(m))),

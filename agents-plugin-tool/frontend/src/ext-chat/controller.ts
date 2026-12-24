@@ -286,8 +286,10 @@ export class TargetController implements DockHandle {
   }
   // From a notification. The room waits until this view is shown and loaded.
   openRoom(target: NoticeTarget): void {
-    if (this.workspace !== target.workspace) { if (this.loaded) this.selectWorkspace(target.workspace); else this.workspace = target.workspace; }
-    this.opening = target.room; void this.flush();
+    const switching = this.loaded && this.workspace !== target.workspace;
+    if (switching) this.selectWorkspace(target.workspace); else this.workspace = target.workspace;
+    // A switch opens the room itself once the new workspace is loaded.
+    this.opening = target.room; if (!switching) void this.flush();
   }
   invalidate(kind?: string, event?: LiveEvent): void {
     if (!this.host) return;
@@ -558,6 +560,8 @@ export class TargetController implements DockHandle {
   }
   // A room the list does not have is never picked: that would select another one.
   showOpened(): void {
+    // A load still running has no views yet; start() opens the room after it.
+    if (!this.views.size && this.loading) return;
     const id = this.opening; this.opening = ''; if (!this.views.size) return;
     this.showTab('chat'); const chat = this.views.get('chat');
     if (chat instanceof ChatView && chat.rooms.some(c => c.conversation_ext_id === id)) chat.pick(id);

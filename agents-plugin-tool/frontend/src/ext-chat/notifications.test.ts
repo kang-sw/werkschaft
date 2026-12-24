@@ -20,8 +20,8 @@ function desktop(accepts = true) {
   return { shown, click: (tag?: string) => { for (const run of clicks) run({ tag }); }, clicks };
 }
 function tab(store = memory()) {
-  const state = { latest: message('m1') as Message | undefined, room: room(), viewing: false, reads: 0, opened: [] as NoticeTarget[] };
-  const api = { plugin: (id: string) => '/' + id, room: (_: string, id: string) => '/room/' + id, call: async () => { state.reads++; return { messages: state.latest ? [state.latest] : [] }; } } as unknown as ChatAPI;
+  const state = { latest: message('m1') as Message | undefined, room: room(), viewing: false, read: 0, reads: 0, opened: [] as NoticeTarget[] };
+  const api = { plugin: (id: string) => '/' + id, room: (_: string, id: string) => '/room/' + id, call: async () => { state.reads++; return { messages: state.latest ? [state.latest] : [], local_last_read_ts_ms: state.read }; } } as unknown as ChatAPI;
   const prefs = new NoticePrefs(store), notifier = new ChatNotifier(api, { serves: () => true, viewing: () => state.viewing, room: () => state.room, open: t => { state.opened.push(t); }, foremost: () => true }, prefs, new NoticeRing(store));
   const arrive = async (next?: Message): Promise<void> => {
     if (next) state.latest = next;
@@ -53,6 +53,7 @@ test('own, deleted, old, read and system messages stay quiet, and so does the ro
   const { shown } = desktop(), t = tab(); await t.prefs.toggle();
   for (const extra of [{ sender_is_self: true }, { deleted_at_ms: 1 }, { ts_ms: Date.now() - 3_600_000 }, { sender_ext_id: 'system' }, { delivery_state: 'sending' }]) await t.arrive(message('quiet' + JSON.stringify(Object.keys(extra)), extra));
   assert.equal(shown.length, 0);
+  const elsewhere = message('elsewhere'); t.state.read = elsewhere.ts_ms; await t.arrive(elsewhere); assert.equal(shown.length, 0, 'read in another place'); t.state.read = 0;
   t.state.viewing = true; await t.arrive(message('seen')); assert.equal(shown.length, 0);
   t.state.viewing = false; await t.arrive(); assert.equal(shown.length, 0, 'an edit of a message already seen stays quiet');
   await t.arrive(message('new')); assert.equal(shown.length, 1);

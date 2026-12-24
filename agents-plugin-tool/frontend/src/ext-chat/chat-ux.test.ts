@@ -163,6 +163,11 @@ test('a run shows its sender once and a time once a minute', async () => {
   assert.deepEqual(rows.map(r => named(r, 'ec-initial').length), [1, 0, 0]); assert.deepEqual(rows.map(r => one(r, 'ec-message-time').className.includes('quiet')), [true, false, false]);
 });
 
+test('rendering unchanged rows again formats no times', async t => {
+  const f = await chat({ rows: [message('m1'), message('m2'), message('m3')] }), format = t.mock.method(Date.prototype, 'toLocaleTimeString');
+  f.pane.render(); assert.equal(format.mock.callCount(), 0); assert.equal(named(f.timeline, 'ec-message').length, 3);
+});
+
 test('photos come from the directory, asked once for each unknown sender', async () => {
   const f = await chat({ users: [{ ext_user_id: 'alice', display_name: 'Alice', avatar_ext_ref: 'user-photo:alice' }] }), ref = encodeURIComponent('user-photo:alice');
   assert(photo(one(f.timeline, 'ec-message')).includes(ref)); assert(photo(node(f.view.roomRows)).includes(ref)); assert(photo(node(f.pane.header)).includes(ref));
