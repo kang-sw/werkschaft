@@ -511,7 +511,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T02:38:21Z"
+        "touched_at": "2026-12-24T02:38:58Z",
+        "impl": {
+          "branch": "impl/develop/rival-tusk-ogle"
+        }
       }
     },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
