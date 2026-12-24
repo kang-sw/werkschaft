@@ -25,6 +25,10 @@ const DASHBOARD_CORE_PARTS = [
   'dashboard-status.css',
   'dashboard-user-alert.css',
 ];
+const DASHBOARD_BOARD_PARTS = [
+  'dashboard-board.css',
+  'dashboard-board-controls.css',
+];
 const read = (dir, name) => {
   // Optional baseline overlay is test-only; ordinary suites always use WSD.
   const overlayDir = dir === WSD && process.env.WS_BOARD_NAV_ASSETS;
@@ -37,6 +41,16 @@ const read = (dir, name) => {
       if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
     }
     return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
+  if (dir === WSD && name === 'dashboard-board.css') {
+    if (overlayDir) {
+      if (DASHBOARD_BOARD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_BOARD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
   }
   if (dir === WSD && name === 'dashboard-board-virtual.js') {
     if (overlayDir) {

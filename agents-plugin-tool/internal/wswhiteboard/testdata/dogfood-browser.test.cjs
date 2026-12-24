@@ -25,7 +25,7 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
   '/view.css':Buffer.from(readAssetSource('wswhiteboard','ws-view.css'),'utf8'),
   '/mermaid.js':fs.readFileSync(path.join(assets,'mermaid/mermaid.min.js')),
-  '/board.css':fs.readFileSync(path.join(__dirname,'../../wsdashboard/assets/dashboard-board.css'))
+  '/board.css':Buffer.from(readAssetSource('wsdashboard','dashboard-board.css'),'utf8')
  };
  const server=http.createServer((req,res)=>{
   if(files[req.url]) {res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(files[req.url]);}

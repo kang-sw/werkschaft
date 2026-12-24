@@ -14,7 +14,7 @@ function readDashboardCoreCss() {
     .join('');
 }
 function readRailCss() {
-  return ['dashboard-rail.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
+  return ['dashboard-rail.css', 'dashboard-rail-tree.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
     .map(file => read(dashboard, file))
     .join('');
 }

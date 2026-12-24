@@ -10,7 +10,7 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const locales = JSON.parse(read('../wsi18n/tables/en.json'));
 const files = read('pages.go').match(/var cardsScriptFiles = \[\]string\{([\s\S]*?)\n\}/);
 const cards = [...files[1].matchAll(/"([^"]+)"/g)].map(m => read('assets/' + m[1])).join('');
-const css = read('../wswhiteboard/assets/page.css') + readAssetSource('wswhiteboard', 'page-items.css') + read('assets/dashboard-board.css') + read('assets/dashboard-board-audit.css') + read('assets/dashboard-gallery.css');
+const css = read('../wswhiteboard/assets/page.css') + readAssetSource('wswhiteboard', 'page-items.css') + readAssetSource('wsdashboard', 'dashboard-board.css') + read('assets/dashboard-board-audit.css') + read('assets/dashboard-gallery.css');
 const topic = name => `<section class="topic" data-topic="${name}"><div class="tophead"><div class="tbar"><button class="btn mini topic-state wb-topic-fold" aria-expanded="true" aria-label="js.card.fold">⌄</button><span class="tname">${name}</span><button class="btn mini tnote-toggle">✎</button></div></div><p>Board content</p></section>`;
 let requests = [];
 const server = http.createServer((req, res) => {

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const boardAssets = path.join(__dirname, '../../wsdashboard/assets');
+const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
  const browser = await chromium.launch({headless:true});
@@ -12,7 +13,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
    await page.evaluate(() => { window.wsT = k => k; document.documentElement.setAttribute('data-board-incarnation','1'); });
    await page.addScriptTag({content:fs.readFileSync(process.argv[3],'utf8')});
    if (decorated) {
-    await page.addStyleTag({content: fs.readFileSync(path.join(boardAssets, 'dashboard-board.css'), 'utf8')});
+    await page.addStyleTag({content: readAssetSource('wsdashboard', 'dashboard-board.css')});
     const unit = fs.readFileSync(path.join(boardAssets, 'cards-unit.js'), 'utf8');
     const helpers = fs.readFileSync(path.join(boardAssets, 'cards.js'), 'utf8');
     // Exercise the production decoration prefix, before unrelated docking machinery.

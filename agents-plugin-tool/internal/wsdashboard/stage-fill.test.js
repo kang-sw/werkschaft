@@ -57,8 +57,8 @@ function extractFunction(src, name) {
 }
 
 test("stageFill: CSS enforces Band 3 visibility, no :has(), and preserves --stagew", () => {
-  const boardCSS = readAsset("dashboard-board.css");
-  const railCSS = readAsset("dashboard-rail.css");
+  const boardCSS = readAssetSource("wsdashboard", "dashboard-board.css");
+  const railCSS = readAssetSource("wsdashboard", "dashboard-rail.css");
   const fullDashCSS = readAssetSource("wsdashboard", "dashboard.css");
 
   assert.match(boardCSS, /\.board-acts \.board-stage-fill\s*\{\s*display:\s*none;\s*\}/);
