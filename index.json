@@ -619,7 +619,14 @@
       "registered_at": "2026-12-24T01:45:25Z"
     },
     "261224-refactor-split-wswhiteboard-go-wave2": {
-      "registered_at": "2026-12-24T01:02:05Z"
+      "registered_at": "2026-12-24T01:02:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:01:14Z"
+      }
     },
     "261224-refactor-split-wswhiteboard-pill-js-slot4": {
       "registered_at": "2026-12-24T01:45:44Z"
