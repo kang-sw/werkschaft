@@ -104,6 +104,9 @@ func TestLeadViewSyntaxInstructions(t *testing.T) {
 					if whiteboard && role == "" {
 						wantFull = 1
 					}
+					if strings.Contains(text, "xml recipe") || strings.Contains(text, "# View recipes") {
+						t.Fatal("lead instructions leaked ws-view-recipes text")
+					}
 					if full != wantFull {
 						t.Fatalf("full convention count = %d, want %d", full, wantFull)
 					}

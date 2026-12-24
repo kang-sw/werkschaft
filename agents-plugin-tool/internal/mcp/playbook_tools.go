@@ -318,6 +318,11 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			return "", err
 		}
 		body += "\n\n" + strings.TrimSpace(views)
+		recipes, err := wsdoc.ReadConvention("ws-view-recipes")
+		if err != nil {
+			return "", err
+		}
+		body += "\n\n" + strings.TrimSpace(recipes)
 	}
 	// Only an authenticated hosted top-level lead with a positively matched
 	// installed section gets a pointer. RenderLeadPlaybook still returns the

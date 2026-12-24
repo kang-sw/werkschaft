@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
 func TestViewSchemaValid(t *testing.T) {
@@ -642,5 +644,48 @@ func TestViewSchemaChartRecursiveForbiddenKeys(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestViewRecipesLintClean(t *testing.T) {
+	doc, err := wsdoc.ReadConvention("ws-view-recipes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recipes []string
+	var cur []string
+	in := false
+	for _, line := range strings.Split(doc, "\n") {
+		switch {
+		case !in && line == "```xml recipe":
+			in, cur = true, nil
+		case in && line == "```":
+			recipes = append(recipes, strings.Join(cur, "\n"))
+			in = false
+		case in:
+			cur = append(cur, line)
+		}
+	}
+	if len(recipes) < 3 {
+		t.Fatalf("found %d recipes, want >= 3", len(recipes))
+	}
+	charts := 0
+	for i, r := range recipes {
+		if !strings.HasPrefix(r, "<ws:view>") || !strings.HasSuffix(r, "</ws:view>") {
+			t.Errorf("recipe %d is not a column-0 ws:view block", i)
+		}
+		if strings.Contains(r, "<v:chart") {
+			charts++
+		}
+		if got := viewSchemaWarnings(r); len(got) != 0 {
+			t.Errorf("recipe %d warnings: %v", i, got)
+		}
+	}
+	if charts < 2 {
+		t.Errorf("chart recipes = %d, want >= 2", charts)
+	}
+	// Non-vacuity: a broken snippet in the same form must warn.
+	if got := viewSchemaWarnings("<ws:view>\n<v:bogus/>\n</ws:view>"); len(got) == 0 {
+		t.Fatal("lint produced no warning for unknown tag; recipe lint is vacuous")
 	}
 }
