@@ -489,6 +489,9 @@
         }
       }
     },
+    "261224-feat-per-session-workflow-mode-selector": {
+      "registered_at": "2026-12-24T02:29:47Z"
+    },
     "261224-refactor-split-claude-import-picker-wave2": {
       "registered_at": "2026-12-24T01:34:05Z"
     },
