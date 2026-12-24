@@ -700,6 +700,13 @@ test('burn styles follow pace typography and header host hides it', () => {
   assert.match(css, /\.usage-burn-v \{ display: inline-block; \}/);
 });
 
+test('bottom bar mid-dot separates the trend delta from the burn value', () => {
+  const css = readAssetSource('wsdashboard', 'usage.css');
+  assert.match(css, /\.shell-bottom \.usage-pace \+ \.usage-burn > \.usage-burn-v::before \{ content: "\\00b7"; margin-right: 2\.5px; color: var\(--wb-muted-fg\); \}/);
+  // The existing bottom-bar burn size rule must stay verbatim; the dot is pseudo content on the value node.
+  assert.match(css, /\.shell-bottom \.usage-burn \{ font-size: 9\.5px; line-height: 1; \}/);
+});
+
 // Popover 7D number cell shows the weekly daily burn rate; footer and popover share burnTitle().
 const BURN_AT = Date.UTC(2026, 11, 20, 9, 0);
 const burnWeekly = (extra = {}) => ({ kind: 'seven_day', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 3 * 86400000, dailyBurnPct: 4.2, dailyBurnWindowMs: 86400000, ...extra });
