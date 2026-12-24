@@ -167,6 +167,10 @@ type LeadOptions struct {
 	// WhiteboardSidecar is opt-in for this interactive lead only.
 	WhiteboardSidecar    bool
 	UserMessagePreRouter bool
+	// WorkflowMode selects an optional per-session workflow.mode override
+	// ("wsflow" or "vanilla") written to ScopeSession before first launch.
+	// Empty preserves workspace default inheritance. Additive T0.
+	WorkflowMode string
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy
