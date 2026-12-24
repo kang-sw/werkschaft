@@ -171,7 +171,8 @@ func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 		data, err := json.Marshal(doc)
 		return data, revision, err
 	}
-	src := auditSource{s: s, focused: focused, states: s.TopicStates(), waiting: s.waitingDeclarations()}
+	parsed := b.stateEventsCacheLocked()
+	src := auditSource{s: s, focused: focused, states: parsed.topicStates, waiting: parsed.waitingDecls}
 	keys := map[string]bool{}
 	for _, d := range s.Topics {
 		keys[d.Name] = true

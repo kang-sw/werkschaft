@@ -301,19 +301,19 @@ func buildParsedStateEvents(s *State) *parsedStateEvents {
 	for i, event := range events {
 		e := event.entry
 		if len(e.BoardNotice) > 0 {
-			if n, sent, ok := parseAnyBoardNotice(e); ok {
+			if n, sent, ok := parseAnyBoardNotice(*e); ok {
 				if lastSeen == nil {
 					lastSeen = map[string]int{}
 					replies = map[string]replyNoticeState{}
 				}
 				lastSeen[n.ReplyID] = i
 				rs := replies[n.ReplyID]
-				foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, epoch, activeRuns)
+				foldBoardNoticeIntoReply(&rs, event.number, n, sent, epoch, activeRuns)
 				replies[n.ReplyID] = rs
 			}
 		}
 		if len(e.UnblockedReceipt) > 0 {
-			if r, ok := parseUnblockedReceipt(e); ok {
+			if r, ok := parseUnblockedReceipt(*e); ok {
 				if lastSeen == nil {
 					lastSeen = map[string]int{}
 					replies = map[string]replyNoticeState{}
