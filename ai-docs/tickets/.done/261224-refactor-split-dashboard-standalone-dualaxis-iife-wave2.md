@@ -15,6 +15,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e66ffe9684b2a9af
 sage-review-completeness-reviewed: e66ffe9684b2a9af
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Standalone & Multi-Axis IIFE JS (`terminal.js`, `memo.js`, `dashboard-frontend-dump-collect.js`, `dashboard-voice-native.js`)
@@ -173,3 +174,39 @@ Before editing any file (after rebasing onto all 4 `blocked-by:` prerequisites),
 3. **Node & opt-in browser tests:**
    - Pure-Node suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-voice.test.js frontend-voice-phase3.test.js frontend-voice-shared-inputs.test.js frontend-companion-default-conductor.test.js frontend-viewport-first-switch.test.js testdata/terminal-lifecycle.test.cjs testdata/memo_test.cjs testdata/ws-input.test.cjs testdata/desktop-caps.test.cjs testdata/frontend-dump.test.cjs testdata/gallery-launch.test.cjs testdata/jank-recorder.test.cjs testdata/confirmation.test.cjs testdata/session-load.test.cjs testdata/session-cache-frames.test.cjs)` (plus zero new regressions vs pre-split HEAD on `frontend-perf-switch-scroll.test.js`).
    - Opt-in Playwright browser tests (`board_toolbar_browser_test.go`, `testdata/session-cache.browser.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit omission.
+
+### Result (0364dc107b) - 2026-12-24
+
+Mechanically split all 4 oversized standalone/multi-axis IIFE scripts into 8 LF-only standalone IIFE files (`<= 30,720 B` each, ending with `;\n`, syntactically valid individually, joined with `"\n;\n"`, and joined with `""`) with zero behavioral changes (T0 transparent) per Owner decisions `(6927)=a`, `(6928)=a`, and `(7133)`:
+
+- `terminal-helpers.js` (`17,524 B`) + `terminal.js` (`23,914 B`) via `window.__WsTermHelpers`, preserving 2-space-indented adjacent `var rgbCache = Object.create(null);` + `function rgb(color)` and binding bare local aliases (including `retry`/`frame` for `testdata/terminal-lifecycle.test.cjs:153`).
+- `memo-markdown.js` (`15,253 B`) + `memo.js` (`24,403 B`) via `window.__WsMemoMarkdown`.
+- `dashboard-frontend-dump-collect-companion.js` (`14,422 B`) + `dashboard-frontend-dump-collect.js` (`26,568 B`) via lexical `var WsDumpCollectCompanion` (no `window` dependency, safe for window-less Node VM tests and `recoveryDumpScript` IIFE wrapper).
+- `dashboard-voice-native-duck.js` (`10,515 B`) + `dashboard-voice-native.js` (`28,863 B`), moving the guarded `ensureDuck()` auto-init into `dashboard-voice-native-duck.js` while retaining `ensureDefault()` in `dashboard-voice-native.js`; registered on all 3 axes (`pages.go` `dashboardScriptFiles`, `script_bundles.go` `dashboardSettingsScriptFiles`, `companion_rig_studio.go` `companionRigStudioScriptFiles`).
+- Added `assets/memo-*.js` and `assets/terminal-*.js` to `pages.go` `//go:embed`, wired `memoParts`/`terminalParts` in `pages.go` and `frame_assets.go`, registered all 4 logical filenames in `testdata/asset-source.cjs`, updated 9 Go test files, and migrated all 11 raw Node test readers (plus `testdata/frontend-dump.test.cjs:667` `read(m)`).
+- Untouched-file guards passed: `.gitattributes`, `allowlist.tsv`, `harness_name_scan_test.go`, and `internal/wslive/testdata/historical-summary/wsagent.json` unchanged vs `0b53337e2f7ab966d9aa992345efafdb0e8dbb7d`.
+
+#### Verification
+- Byte/LF/ending/syntax checks on all 8 `.js` files (individual, `"\n;\n"`, `""`): PASS
+- `go vet ./internal/wsdashboard`: PASS
+- `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: PASS
+- `go test -count=1 ./internal/frontendcontract`: PASS (`13.988s`)
+- `go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent`: PASS (`4.420s`)
+- `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS (`5.309s`)
+- `go test -count=1 -timeout 90s -run 'TestDashboardAssetSource|TestAssembleDashboardScriptsUTF16SourceMap|TestFrameScriptSourceMapSubFiles|TestScriptBundles|TestCompanionRigStudio|TestTerminal|TestMemo|TestAssets|TestCards|TestWsInput|TestWorkflowModeUI' ./internal/wsdashboard`: PASS (`37.065s`)
+- `go test -count=1 -timeout 120s -run 'Test.*Dump|Test.*Voice|Test.*Frame|Test.*Recovery|Test.*Duck' ./internal/wsdashboard`: PASS (`31.301s`)
+- Pure-Node tests: 348/350 PASS across 16 suites (including 41/41 on fixed `testdata/frontend-dump.test.cjs` + `testdata/terminal-lifecycle.test.cjs`). Verified 2 pre-existing failures on base `0b53337e2f7ab966d9aa992345efafdb0e8dbb7d`: `frontend-perf-switch-scroll.test.js:1055` (`railRootKey = null` in base `dashboard-rail.js:72`) and `testdata/session-cache-frames.test.cjs:46` (`missingSeq` already in base `terminal.js:839`).
+- Omitted: unfiltered `go test -count=1 ./internal/wsdashboard` exceeded 10m `exec.locked` wall timeout (`-short -timeout 180s` reached `TestLocksWithoutHistoryPersistsColdCompletions` with 0 `--- FAIL` lines); opt-in Playwright browser tests not run.
+
+#### Review (`full`, clamped `:large` -> `:medium`)
+- Range: `0b53337e2f7ab966d9aa992345efafdb0e8dbb7d..0364dc107bc41a0f02d962389a7b8a7031dc6cdf`
+- `code-review-correctness:medium`: clean (1 Minor: `scripts/board-headless.mjs:338-347` separator mismatch pre-existing on `cards.js`/`overview.js`); emitted `escalation:` (`escalated_lenses: correctness`) for lead uncapped `:large` clearance before merge.
+- `code-review-fit:medium`: clean (2 Minor: indentation in `dashboard-frontend-dump-collect-companion.js:6-286`; inline slice literals in `pages.go:1126,1130` and `script_bundles_test.go:202`).
+- `code-review-test:medium`: clean (2 Minor: `testdata/frontend-dump.test.cjs:783` size check list omits `dashboard-frontend-dump-collect-companion.js`; `jank_sourcemap_test.go:424-427` lacks explicit `sm.ResourceFiles[sm.TermFile]` 2-part assertion).
+- `code-review-performance:medium`: clean (0 remaining).
+
+
+
+## Resolution (2026-12-24)
+
+completed
