@@ -119,7 +119,7 @@ test('page-hide mockup suspension preserves only in-flight replacement frames', 
 
 test('held mockup replacement survives visibility and IO suspension before real reveal', () => {
   const framesSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'), 'utf8');
-  const stagingSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board-staging.js'), 'utf8');
+  const stagingSource = readAssetSource('wsdashboard', 'dashboard-board-staging.js');
   const classes = new Map();
   function makeNode(tag, mockup = true) {
     const attrs = new Map();

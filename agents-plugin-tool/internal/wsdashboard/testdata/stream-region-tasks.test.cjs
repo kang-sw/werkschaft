@@ -94,7 +94,7 @@ test('skipped equal-hash and lazy applies release only their own title previews'
     treeLazyDrop: () => true,
     tlCount: () => counts.push(Object.values(w.c.tlHeld).reduce((sum, p) => sum + p.count, 0))
   });
-  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-board.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-board.js');
   const extract = name => {
     const at = source.indexOf('  function ' + name + '(');
     assert.ok(at >= 0);

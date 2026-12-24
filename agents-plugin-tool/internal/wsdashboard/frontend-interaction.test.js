@@ -112,7 +112,7 @@ function visibilityHarness(opts = {}) {
   context.shell = false;
   vm.createContext(context);
   vm.runInContext(section(dashboardHead(), VISIBILITY_START, '  // --- browser storage:') +
-    '\n' + section(read(__dirname + '/assets/dashboard-board.js'), '  function pageHidden()', '\n').replace(/\n$/, ''), context);
+    '\n' + section(readAssetSource('wsdashboard', 'dashboard-board.js'), '  function pageHidden()', '\n').replace(/\n$/, ''), context);
   // Replaces the section's own shNativeNudge (tested on its own below).
   if (opts.shell) context.shNativeNudge = (reason, lost) => nudges.push([reason, lost]);
   return { context, attrs, events, listeners, docListeners, frames, flushes, reveals, nudges, topDoc, win,

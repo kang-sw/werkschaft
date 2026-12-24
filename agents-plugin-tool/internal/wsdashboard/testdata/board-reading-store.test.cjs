@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
 const path=require('node:path');
+const {readAssetSource}=require('./asset-source.cjs');
 const src=fs.readFileSync(path.join(__dirname,'../assets/dashboard-board-anchor.js'),'utf8');
 function setup(){
  const data=new Map(), raf=[];
@@ -34,7 +35,7 @@ test('hash and user intent yield; unresolved chain uses card offset on repeat vi
  c.boardReadingRestore();raf.shift()();assert.equal(c.landed,122);c.landed=undefined;c.boardReadingRestore();raf.shift()();assert.equal(c.landed,122);
 });
 test('node landing is the exact inverse after content above or below changes',()=>{
- const source=fs.readFileSync(path.join(__dirname,'../assets/dashboard-board-gesture.js'),'utf8');
+ const source=readAssetSource('wsdashboard','dashboard-board-gesture.js');
  const method=source.slice(source.indexOf('  restoreReading(n, offset) {'),source.indexOf('  jump: jumpTo'));
  let top=100,nodeY=280,landed;
  const col={scrollTop:top,getBoundingClientRect:()=>({})};

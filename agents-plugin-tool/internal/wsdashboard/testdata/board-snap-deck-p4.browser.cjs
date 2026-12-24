@@ -248,7 +248,7 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
     'dashboard-stream-input.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
 
   const answerFns = (readAsset(WSD, 'dashboard.js') + readAsset(WSD, 'dashboard-layout-answers.js')).match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const savedCards = opts.savedCards || { topics: [], cards: [] };

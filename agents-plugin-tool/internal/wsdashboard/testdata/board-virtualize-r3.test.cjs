@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const {
   makeEl, makeTopic, retainedTopic, savedCardsFilter, observedBoard, loadStream,
   appendHistory, observeWalks,
@@ -289,7 +290,7 @@ function flowBoard() {
       return new Promise(resolve => { pending = { keys, resolve }; });
     },
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-board-stub.js'), 'utf8'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-stub.js'), ctx);
   function settle() {
     drain();
     let turns = 0;

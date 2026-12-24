@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 427ab30f8b5cef08
 sage-review-completeness-reviewed: 427ab30f8b5cef08
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Board Core Fragments (`board`, `board-json`, `board-staging`, `board-stub`, `board-gesture`)
@@ -139,6 +140,22 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-co
    - Migrate the 2 frontend TS tests (`frontend/src/board-json/board-json.test.ts:419`, `frontend/src/board-json/patch.test.ts:1225`) via `createRequire(import.meta.url)` to `readAssetSource("wsdashboard", "dashboard-board-json.js")`.
    - Migrate all 15 direct Node/browser/budget files listed in `## Affected Files` (`frontend-interaction.test.js`, `frontend-rail-layout.test.js`, `frontend-mockup-idle.test.js`, `frontend-stream-message.test.js`, `frontend-loaf-phase1.test.js`, `testdata/{board-export-handoff,board-reading-store,board-scroll-update-boundary-fixture,board-stub,board-virtualize-r3,loaf-hotfix,loaf-phase4-assets,panelcard,stream-region-tasks}.*`, `testdata/composite-budget.browser.cjs:62`).
 
+### Result (e41f719630) - 2026-12-24
+
+- **Landed:** `e41f719630` splits all 5 fragments verbatim into 10 LF-only files: `dashboard-board-swap.js` 24,502 B + `dashboard-board.js` 16,408 B; `dashboard-board-json.js` 25,107 B + `dashboard-board-json-apply.js` 25,565 B; `dashboard-board-staging-keep.js` 12,950 B + `dashboard-board-staging.js` 29,923 B; `dashboard-board-stub.js` 19,101 B + `dashboard-board-stub-fill.js` 16,826 B; `dashboard-board-gesture.js` 20,453 B + `dashboard-board-gesture-frame.js` 23,615 B. All files have 0 CR bytes and a trailing LF. Seams measured against base `7e20701f91` (post-P3-2): board L429/L430, json L455/L456, staging L235/L236, stub L360/L361, gesture L414/L415.
+- **Registration:** the new files sit next to their originals in `pages.go`, `asset_source_test.go:46`, the `testdata/asset-source.cjs` fragments map, and `frontend-loaf-phase1.test.js` `splitDashboardAssets`. Swap and staging-keep come before their originals, so all 7 `allowlist.tsv` rows and `GESTURE_LOOP` (`flush`, `dashboard-board-gesture.js:366`) stay in their original filenames. `allowlist.tsv`, `harness_name_scan_test.go`, and `.gitattributes` are unedited.
+- **Readers:** all 17 listed readers now go through `readAssetSource`. The `WS_BOARD_NAV_ASSETS` overlay fixture gained a `BOARD_CORE_PARTS` branch. Four readers not listed in the ticket were also migrated: the `board-snap-deck-{p3,p4,0512}.browser.cjs` boardJs lists and the gesture read in `board-scroll-stability.browser.cjs`. `composite-budget.browser.cjs` `DEFERRED` gained `dashboard-board-gesture-frame.js`. A follow-up commit, `884a477a95`, drops the now-unused `readFileSync` import from `patch.test.ts`.
+- **Lead-approved deviations:**
+  1. The stub seam is L360/L361 rather than L364/L365, so `stubFill`'s 4-line doc comment stays attached to it.
+  2. `dashboard-board-gesture.js` is a single IIFE spanning L10..L836, and an exhaustive line-seam search found no split where both halves parse standalone. So the gesture pair parses only when concatenated, like 27 existing `dashboardScriptFiles` fragments. The other 8 files each parse under `new vm.Script`.
+- **Verification:**
+  - `cmp` of `cat part1 part2` against each base original passes for all 5 pairs.
+  - `go test -count=1 -timeout 40m ./internal/wsdashboard` ok (881 s). The narrow `TestDashboardAssetSource|…|TestSelectionComposer` filter passes, as do `./internal/frontendcontract`, `TestCommonCodeHasNoHarnessNameBranch`, and `TestTestwaitRatchet|TestWindowsTestStaticGuards`.
+  - Node: 33 wsdashboard suites ran 559 tests, 544 passed and 15 failed. All 15 also fail on a pristine `git archive` of base, which had 17 failures, so the change adds none. `wswhiteboard/history_range_click` 48/48; frontend TS `board-json` + `patch` 52/52; `tsc -p tsconfig.test.json` ok.
+  - `go vet` reports only the base issue at `voice_routes_test.go:884` (`testing.Context` needs go1.24), in a file this change leaves untouched.
+  - Opt-in Playwright browser suites were not run.
+- **Review:** full 4-lens review at `:large` (correctness, fit, test, performance) over `7e20701f91..e41f719630`. All four were clean with no Critical or Important findings. Two Minors stay open as follow-ups: cross-file comments in `dashboard-session-swap.js:356` and `dashboard-workpanel.js:6,64` still say `swap` lives in `dashboard-board.js` (it is now in `dashboard-board-swap.js`), and the `BOARD_CORE_PARTS` overlay falls back to the single file when the overlay is partial, matching the existing `VIRTUAL_PARTS` behavior.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, verbatim `cmp` parity, syntax, and untouched-file guards** against `PRE_SPLIT_SHA`:
@@ -155,3 +172,8 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-co
    - Pure-Node suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-interaction.test.js frontend-rail-layout.test.js frontend-mockup-idle.test.js frontend-stream-message.test.js frontend-loaf-phase1.test.js testdata/board-export-handoff.test.cjs testdata/board-reading-store.test.cjs testdata/board-scroll-update-boundary.test.cjs testdata/board-stub.test.cjs testdata/board-virtualize-r3.test.cjs testdata/conv-closed-batch.test.cjs testdata/loaf-hotfix.test.cjs testdata/loaf-phase4-assets.test.cjs testdata/panelcard.test.cjs testdata/stream-region-tasks.test.cjs testdata/board-anchor.test.cjs testdata/board-scroll-stability.test.cjs testdata/board-viewport-model.test.cjs testdata/gallery-unheld-asks.test.cjs testdata/notifications.test.cjs testdata/wbupdate-virtualstore-perf.test.cjs)` and `(cd agents-plugin-tool/internal/wswhiteboard && node --test history_range_click.test.cjs)`.
    - Frontend TS tests (`agents-plugin-tool/frontend/package.json:8`): `(cd agents-plugin-tool/frontend && node --test src/board-json/board-json.test.ts src/board-json/patch.test.ts)`
    - Opt-in Playwright browser tests (`testdata/composite-budget.browser.cjs`, `testdata/board-*.browser.cjs`, `testdata/overview-translucent-overlay.browser.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit opt-in omission.
+
+
+## Resolution (2026-12-24)
+
+10 verbatim <=30 KiB fragments landed (e41f719630, 884a477a95); full 4-lens :large review clean.

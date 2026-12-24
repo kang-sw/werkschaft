@@ -60,6 +60,7 @@ const COMPANION_OWNERS = '^companion$|vrm|stage|quip';
 // refit is tracked separately from the whiteboard rail.
 const DEFERRED = {
   'wsdashboard/assets/dashboard-board-gesture.js': path.join(__dirname, '../assets/dashboard-board-gesture.js'),
+  'wsdashboard/assets/dashboard-board-gesture-frame.js': path.join(__dirname, '../assets/dashboard-board-gesture-frame.js'),
   'wsdashboard/assets/dashboard-board-scroll.js': path.join(__dirname, '../assets/dashboard-board-scroll.js'),
   'wswhiteboard/assets/rail.js': path.join(__dirname, '../../wswhiteboard/assets/rail.js'),
 };

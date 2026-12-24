@@ -1211,7 +1211,7 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   bindRealForm(w);
   const c = w.ctx, sec = w.nodes[0];
   c.onSessionReset = () => {};
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-board-json.js'), 'utf8'), c);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c);
   const topic = {entries_order:[], entries:{}};
   const input = {boardJson:true, order:['patch', 'missing'], hashes:{patch:'v2', missing:'v2'}, topics:{patch:sec, missing:w.nodes[1]}, shellHTML:''};
   c.boardJsonModule = require('../../../frontend/src/board-json.ts');

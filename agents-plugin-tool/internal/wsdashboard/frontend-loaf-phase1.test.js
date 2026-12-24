@@ -10,6 +10,11 @@ const splitDashboardAssets = {
   "dashboard-audit-rows.js": ["dashboard-audit-rows.js", "dashboard-audit-rows-sync.js", "dashboard-audit-rows-pop.js"],
   "dashboard-jank.js": ["dashboard-jank-core.js", "dashboard-jank-ingest.js", "dashboard-jank.js"],
   "dashboard-stream.js": ["dashboard-stream.js", "dashboard-stream-patches.js", "dashboard-stream-reload.js", "dashboard-stream-connect.js"],
+  "dashboard-board.js": ["dashboard-board-swap.js", "dashboard-board.js"],
+  "dashboard-board-json.js": ["dashboard-board-json.js", "dashboard-board-json-apply.js"],
+  "dashboard-board-staging.js": ["dashboard-board-staging-keep.js", "dashboard-board-staging.js"],
+  "dashboard-board-stub.js": ["dashboard-board-stub.js", "dashboard-board-stub-fill.js"],
+  "dashboard-board-gesture.js": ["dashboard-board-gesture.js", "dashboard-board-gesture-frame.js"],
 };
 function source(file, whiteboard = false) {
   if (!base) return readAssetSource(whiteboard ? "wswhiteboard" : "wsdashboard", file);
