@@ -13,6 +13,29 @@
     var h = r && r.payload && r.payload.handoff;
     return h && h.rid === rid && validHandoffCardID(h.id) ? h.id : "";
   }
+  // The capsule keeps the card's localized gist, bound to its session like the
+  // id. A send prefixes it to the text so an unknown or evicted card, or a
+  // daemon ignoring router_card_id, still delivers a meaningful message. A
+  // cancel returns that text, so the restored capsule carries no gist.
+  function handoffGistOf(r) {
+    var h = r && r.payload && r.payload.handoff;
+    return h && h.rid === rid && typeof h.gist === "string" ? h.gist.trim() : "";
+  }
+  // handoffGistPrefix fits the gist into the bytes left under the send cap
+  // after the user's own text (usedBytes); that text is never cut. The prefix
+  // ends in a blank line when user text follows.
+  function handoffGistPrefix(gist, userText, usedBytes) {
+    var cap = typeof TEXTREF_MAX_BYTES === "number" ? TEXTREF_MAX_BYTES : 65536;
+    var enc = new TextEncoder(), sep = userText ? "\n\n" : "";
+    var room = cap - usedBytes - sep.length;
+    var g = String(gist || "").trim();
+    if (!g || room <= 0) return "";
+    while (g && enc.encode(g).length > room) g = g.slice(0, g.length - 1);
+    var last = g.charCodeAt(g.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) g = g.slice(0, -1);
+    g = g.trim();
+    return g ? g + sep : "";
+  }
   // Positional, last first: merged restores may repeat a generated key.
   function dropHandoffRows(rows) {
     rows.slice().sort(function (a, b) { return b.start - a.start; }).forEach(function (r) {
@@ -27,6 +50,7 @@
     dropHandoffRows(inlineRows("handoff"));
     var label = typeof ref.label === "string" && ref.label ? ref.label : wsT("js.router.handoff");
     var payload = { label: label, anchor: HANDOFF_ANCHOR, plain: label, handoff: { id: ref.id, rid: rid } };
+    if (typeof ref.gist === "string" && ref.gist.trim()) payload.handoff.gist = ref.gist;
     if (typeof ref.title === "string" && ref.title) payload.title = ref.title;
     return edit.insertCapsule("handoff", payload, options);
   }

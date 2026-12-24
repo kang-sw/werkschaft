@@ -608,7 +608,7 @@ function handoffComposer(ridValue = 'lead-1') {
 test('sendMessageNow maps a handoff capsule to router_card_id with direct_lead and records it for cancel restore', () => {
   assert.match(sendSource, /var handoff = inlineData && inlineData\.handoff \|\| "";/);
   assert.match(sendSource, /if \(!t && !handoff && !list\.length/);
-  assert.match(sendSource, /if \(handoff\) \{ body\.router_card_id = handoff; body\.direct_lead = true; \}/);
+  assert.match(sendSource, /body\.router_card_id = handoff; body\.direct_lead = true;/);
   assert.match(sendSource, /router_card_id: handoff \|\| undefined/);
   assert.doesNotMatch(sendSource, /@lead /);
   assert.match(restoreSource, /wconsoles = \[\];\n\s*restoreHandoff\(list\);/);
@@ -686,4 +686,55 @@ test('a handoff capsule from another session never sends', () => {
   assert.equal(data.handoff, '');
   assert.equal(data.text, 'hello');
   assert.equal(h.ctx.putHandoffCapsule({ id: '' }), null, 'invalid ids are refused');
+});
+
+// --- Handoff fallback gist: prefix on send, one copy across cancel -> resend ---
+test('handoff gist prefixes the text on send, never twice after a cancel, never foreign', async () => {
+  assert.match(sendSource, /var gp = handoffGistPrefix\(inlineData\.handoffGist, t, handoffUsedBytes\(t, said, closing\)\);\n\s*if \(gp\) body\.text = gp \+ t;/);
+  const h = handoffComposer();
+  const gist = '[Explore] "where is foo" — bar ';
+  h.ctx.putHandoffCapsule({ id: 'card-7', label: 'Explore', gist });
+  assert.equal(h.ctx.inlineSend().handoffGist, gist.trim());
+  assert.equal(h.ctx.inlineSend().text, '', 'typed text stays the user text only');
+  // Click -> POST including typed text.
+  h.ctext.setRangeText('please continue', h.ctext.value.length, h.ctext.value.length);
+  let data = h.ctx.inlineSend();
+  assert.equal(h.ctx.handoffGistPrefix(data.handoffGist, data.text, 15) + data.text, gist.trim() + '\n\nplease continue');
+  // Gist alone when nothing was typed: a meaningful body for older daemons.
+  assert.equal(h.ctx.handoffGistPrefix(gist, '', 0), gist.trim());
+  // Legacy daemon ignoring router_card_id still gets the gist in text.
+  const f = preRouterWatchdogFixture({ preRouter: '1' });
+  await f.enqueue({ text: gist.trim(), router_card_id: data.handoff, direct_lead: true });
+  assert.equal(f.requests[0].body.text, gist.trim());
+
+  // Cancel returns the prefixed text; the restored capsule has no gist, so resend carries one copy.
+  h.ctext.setRangeText('', 0, h.ctext.value.length);
+  const prefixed = gist.trim() + '\n\nplease continue';
+  h.ctext.setRangeText(prefixed, 0, 0);
+  h.ctx.restoreHandoff([{ text: prefixed, router_card_id: 'card-7', sentAt: 5 }]);
+  data = h.ctx.inlineSend();
+  assert.equal(data.handoff, 'card-7');
+  assert.equal(data.handoffGist, '');
+  assert.equal(h.ctx.handoffGistPrefix(data.handoffGist, data.text, 100) + data.text, prefixed);
+  assert.equal(data.text.split('where is foo').length - 1, 1);
+
+  // Foreign-session gist is never taken; a gist-less capsule sends no prefix.
+  const g = handoffComposer('lead-2');
+  g.editor.insertCapsule('handoff', { label: 'x', anchor: '[handoff]', plain: 'x', handoff: { id: 'card-9', rid: 'lead-1', gist: 'foreign' } });
+  assert.equal(g.ctx.inlineSend().handoffGist, '');
+  assert.equal(g.ctx.inlineSend().handoff, '');
+});
+
+test('handoff gist fits only the space left under the 64 KiB cap and never splits a surrogate', () => {
+  const h = handoffComposer();
+  const enc = new TextEncoder();
+  const gist = 'a'.repeat(100);
+  assert.equal(h.ctx.handoffGistPrefix(gist, 'x', 65536 - 2 - 8), 'a'.repeat(8) + '\n\n', 'only the remaining bytes after the separator');
+  assert.equal(h.ctx.handoffGistPrefix(gist, 'x', 65536 - 2), '', 'no room means no gist, user text untouched');
+  assert.equal(h.ctx.handoffGistPrefix(gist, 'x', 65536), '');
+  const emoji = 'ab😀cd';
+  const cut = h.ctx.handoffGistPrefix(emoji, '', 65536 - 3);
+  assert.equal(cut, 'ab', 'a half emoji is dropped');
+  assert.ok(!/[\uD800-\uDBFF]$/.test(cut));
+  assert.ok(enc.encode(h.ctx.handoffGistPrefix(emoji, 'u', 65536 - 20)).length <= 20);
 });

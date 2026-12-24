@@ -157,6 +157,9 @@
     return captureEnvelope(wire);
   }
 
+  function handoffUsedBytes(t, said, closing) {
+    return typeof checkTextRefCap === "function" ? checkTextRefCap(t, said, closing).bytes : new TextEncoder().encode(String(t || "")).length;
+  }
   function inlineSend() {
     var win = typeof window !== "undefined" ? window : null;
     var strip = win && win.WsInput && win.WsInput.stripMentions;
@@ -166,7 +169,7 @@
     var edit = inlineEditor(), rows = edit.ordered(), raw = ctext.value, notes = rows.filter(function (r) { return r.kind === "topic-note"; }).map(function (r) {
       var p = r.payload || {}, ref = p.noteKey || r.key, meta = boardNoteMeta(ref), entry = topicNote(meta.key);
       return { key: meta.key, kind: meta.kind, topic: p.topic || meta.wireTopic || r.key, boardTopic: p.boardTopic || meta.topic, id: p.panel || meta.id || "", value: p.note, voiceInput: !!(entry && entry.voiceInput) };
-    }), said = [], picks = [], consoles = [], usedSelections = {}, at = 0, text = "", handoff = "";
+    }), said = [], picks = [], consoles = [], usedSelections = {}, at = 0, text = "", handoff = "", handoffGist = "";
     var hasProse = false, invalidCapture = false;
     rows.forEach(function (r) { if (raw.slice(at, r.start).trim()) hasProse = true; at = r.end; });
     if (raw.slice(at).trim()) hasProse = true;
@@ -178,7 +181,7 @@
         if (hasProse || rows.some(function (x) { return x.kind !== "answer" && x.kind !== "topic-note" && x.kind !== "handoff"; })) text += anchor;
       } else if (r.kind === "handoff") {
         // The card travels as router_card_id; its anchor is never text.
-        if (!handoff) handoff = handoffCardOf(r);
+        if (!handoff) { handoff = handoffCardOf(r); handoffGist = handoff ? handoffGistOf(r) : ""; }
       } else if (r.kind === "capture") {
         var block = captureBlock(p.capture);
         if (block) text += "\n\n" + block + "\n\n";
@@ -196,7 +199,7 @@
     });
     text += raw.slice(at);
     var legacy = bselections.filter(function (s) { return !usedSelections[s.key]; }).map(sendSel);
-    return Object.assign(invalidCapture ? { invalidCapture: true } : {}, { text: selectionPrefix(legacy) + text.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), notes: notes, mentions: said.concat(bmentions), picks: picks.concat(wpicks), consoles: consoles.concat(wconsoles), handoff: handoff });
+    return Object.assign(invalidCapture ? { invalidCapture: true } : {}, { text: selectionPrefix(legacy) + text.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), notes: notes, mentions: said.concat(bmentions), picks: picks.concat(wpicks), consoles: consoles.concat(wconsoles), handoff: handoff, handoffGist: handoffGist });
   }
   // Flush intent lives only until this session's sends are acknowledged.
   var composerFlush = null;
@@ -408,7 +411,12 @@
     if (typeof wbOnlyOn === "function" && wbOnlyOn()) body.whiteboard_first = true;
     if (opts && opts.steer) body.steer = true;
     // A handoff is a direct Lead follow-up (a steer when sent as one).
-    if (handoff) { body.router_card_id = handoff; body.direct_lead = true; }
+    // Its gist prefixes the text (remaining cap only) for daemons that ignore it.
+    if (handoff) {
+      body.router_card_id = handoff; body.direct_lead = true;
+      var gp = handoffGistPrefix(inlineData.handoffGist, t, handoffUsedBytes(t, said, closing));
+      if (gp) body.text = gp + t;
+    }
     if (closing.length) body.closeRequests = closing.map(function (r) { return { topic: r.topic, reason: r.reason }; });
     if (wp.length) body.picks = wp;
     if (wc.length) body.consoles = wc;
