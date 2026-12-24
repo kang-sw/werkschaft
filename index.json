@@ -494,19 +494,6 @@
         }
       }
     },
-    "261225-bug-project-tree-batched-gitignore-and-lazy-archive": {
-      "registered_at": "2026-12-24T18:25:54Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T22:23:02Z",
-        "impl": {
-          "branch": "impl/develop/bush-zippy-stoke"
-        }
-      }
-    },
     "261225-bug-whiteboard-execute-zero-commit-failure-detection": {
       "registered_at": "2026-12-24T17:22:23Z",
       "lease": {
@@ -522,6 +509,9 @@
     },
     "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
       "registered_at": "2026-12-24T18:04:09Z"
+    },
+    "261225-bug-whiteboard-held-question-leak-and-patch-preservation": {
+      "registered_at": "2026-12-24T23:08:47Z"
     },
     "261225-bug-wsagent-conv-rec-unsynchronized-read-race": {
       "registered_at": "2026-12-24T18:06:27Z",
