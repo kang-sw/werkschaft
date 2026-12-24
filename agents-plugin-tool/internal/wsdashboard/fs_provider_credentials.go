@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -28,7 +29,9 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 	current := filepath.Dir(path)
 	legacy := filepath.Join(filepath.Dir(filepath.Dir(current)), filepath.Base(current))
 	committed, retiring, staged := wscred.GenerationPaths(path)
-	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName)}, nil
+	// The keyring lives only beside the current store; legacy roots never held one.
+	keyring := filepath.Join(current, wssecret.KeyringName)
+	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}, nil
 }
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
@@ -92,7 +95,8 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 		if !fileSet[path] {
 			return os.Stat(path)
 		}
-		if filepath.Base(path) == wscred.FileName {
+		// wssecret.Open follows a committed keyring symlink as it does credentials.json.
+		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName {
 			file, info, err := wscred.OpenCredentialFileForRead(path)
 			if err != nil {
 				if p.identityErr == nil {

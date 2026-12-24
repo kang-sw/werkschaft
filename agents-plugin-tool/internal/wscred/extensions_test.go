@@ -1,7 +1,6 @@
 package wscred
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +85,7 @@ func TestExtensionSourceTokensRoundTripAndT0Compatibility(t *testing.T) {
 		t.Fatalf("status leaked secret prefix: %q", statuses[0].Masked)
 	}
 
-	// Existing provider Apply must keep schema_version=1 and preserve extensions.* intact.
+	// Existing provider Apply seals the schema_version=1 document and preserves extensions.* intact.
 	res, err := reopened.Apply(Change{
 		Op:       OpSet,
 		Provider: ProviderOpenRouter,
@@ -96,16 +95,10 @@ func TestExtensionSourceTokensRoundTripAndT0Compatibility(t *testing.T) {
 		t.Fatalf("Apply(openrouter) = (%+v, %v), want changed", res, err)
 	}
 
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("unmarshal credentials.json: %v", err)
-	}
+	assertNotInTheClear(t, path, tokenVal, "sk-or-v1-updated-key-87654321", "tok-123")
+	doc := readDoc(t, path)
 	if v, ok := doc["schema_version"].(float64); !ok || int(v) != 1 {
-		t.Fatalf("schema_version = %v, want 1", doc["schema_version"])
+		t.Fatalf("sealed schema_version = %v, want 1", doc["schema_version"])
 	}
 	if _, ok := doc["future_top_level"]; !ok {
 		t.Fatal("future_top_level was dropped")
@@ -138,14 +131,7 @@ func TestExtensionSourceTokensRoundTripAndT0Compatibility(t *testing.T) {
 	if _, ok, err := reopened.ExtensionSourceToken(srcURL); err != nil || ok {
 		t.Fatalf("token still present after remove: ok=%v err=%v", ok, err)
 	}
-	rawAfter, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var docAfter map[string]any
-	if err := json.Unmarshal(rawAfter, &docAfter); err != nil {
-		t.Fatal(err)
-	}
+	docAfter := readDoc(t, path)
 	extAfter, _ := docAfter["extensions"].(map[string]any)
 	if _, ok := extAfter["plugins"]; !ok {
 		t.Fatal("extensions.plugins was dropped after removing last source token")
@@ -173,16 +159,16 @@ func TestExtensionSourceTokensRejectInvalidInputsAndNewerSchema(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	newer := `{"schema_version": 2, "providers": {}, "extensions": {"source_tokens": {"https://git.example.invalid/a": {"token": "tok_readonly_123456"}}}}`
+	newer := `{"schema_version": 3, "providers": {}, "extensions": {"source_tokens": {"https://git.example.invalid/a": {"token": "tok_readonly_123456"}}}}`
 	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewStore(path)
 	tok, ok, err := s2.ExtensionSourceToken("https://git.example.invalid/a")
 	if err != nil || !ok || tok.Reveal() != "tok_readonly_123456" {
-		t.Fatalf("read on schema 2 = (%q, %v, %v), want readable", tok.Reveal(), ok, err)
+		t.Fatalf("read on schema 3 = (%q, %v, %v), want readable", tok.Reveal(), ok, err)
 	}
 	if _, err := s2.SetExtensionSourceToken("https://git.example.invalid/b", NewSecret("tok_new_1234567890")); err == nil {
-		t.Fatal("expected write refusal on schema_version 2")
+		t.Fatal("expected write refusal on schema_version 3")
 	}
 }

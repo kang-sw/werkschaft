@@ -84,7 +84,7 @@ func TestBridgeStoreDeviceCapabilitiesPersistenceAndDeletion(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	reopened, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestBridgeStorePeerCapabilitiesPersistenceAndClears(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	reopened, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

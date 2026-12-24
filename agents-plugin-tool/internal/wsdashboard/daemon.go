@@ -441,6 +441,7 @@ type Daemon struct {
 	bootID                  string
 	gitReads                gitReadCache
 	remoteBridge            atomic.Pointer[wsremote.Bridge]
+	remoteSecretsBlocked    atomic.Bool // bridge failed to open on unopenable sealed secrets
 	companionRemoteBindings atomic.Pointer[wsremote.Store]
 	companionRemoteMu       sync.Mutex
 	remoteConnID            atomic.Uint64

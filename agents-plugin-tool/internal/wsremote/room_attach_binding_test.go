@@ -19,7 +19,7 @@ func TestRoomAttachmentBindingTransition(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					f, ev := roomAttachmentInboundFixture(t)
 					path := filepath.Join(t.TempDir(), BridgeDBName)
-					account, err := OpenBridgeStore(path, BridgeStoreOptions{})
+					account, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -84,7 +84,7 @@ func TestRoomAttachmentBindingTransition(t *testing.T) {
 						if err := account.Close(); err != nil {
 							t.Fatal(err)
 						}
-						account, err = OpenBridgeStore(path, BridgeStoreOptions{})
+						account, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 						if err != nil {
 							t.Fatal(err)
 						}

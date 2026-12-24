@@ -881,7 +881,7 @@ func TestVoiceOpenRouterSharedKeyFileParsingAndErrorPropagation(t *testing.T) {
 	d.credentials = stubVoiceCreds{errFor: map[wscred.ProviderID]error{
 		wscred.ProviderOpenRouterVoice: credErr,
 	}}
-	if _, err := d.resolveOpenRouterVoiceCredential(t.Context(), true); err != credErr {
+	if _, err := d.resolveOpenRouterVoiceCredential(context.Background(), true); err != credErr {
 		t.Fatalf("resolveOpenRouterVoiceCredential error = %v, want %v", err, credErr)
 	}
 }
