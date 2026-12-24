@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T02:47:48Z"
+        "touched_at": "2026-12-24T02:48:21Z",
+        "impl": {
+          "branch": "impl/develop/defog-chuck-shaft"
+        }
       }
     },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
