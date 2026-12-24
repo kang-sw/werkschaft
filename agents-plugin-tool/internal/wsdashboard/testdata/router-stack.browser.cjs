@@ -256,7 +256,12 @@ async function stickyHeader(f, order, c, b, toggle) {
   assert.equal(await scroll.evaluate(n => n.scrollHeight > n.clientHeight + 100), true, 'stack must overflow');
   const bar = card(frame, c.id).locator('.ecard-bar');
   assert.equal(await bar.evaluate(n => getComputedStyle(n).position), 'sticky');
-  assert.notEqual(await bar.evaluate(n => getComputedStyle(n).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const alpha = await bar.evaluate(n => { const m = getComputedStyle(n).backgroundColor.match(/[\d.]+/g); return m.length > 3 ? +m[3] : 1; });
+  assert.equal(alpha, 1, 'sticky bar background must be opaque');
+  const badge = frame.locator('#scbadge');
+  assert.ok((await badge.getAttribute('title')) && (await badge.getAttribute('aria-label')), 'icon-only badge keeps accessible name');
+  assert.equal(await badge.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(await badge.getAttribute('aria-controls'), 'sidecar-hist-pop');
   await scroll.evaluate(n => { n.scrollTop = 150; });
   assert.ok(Math.abs(await top(c.id)) <= 4, 'first expanded bar pinned at scrollport top');
   await scroll.evaluate(n => { n.scrollTop = n.scrollHeight; });
@@ -266,10 +271,10 @@ async function stickyHeader(f, order, c, b, toggle) {
   await toggle(b).click();
   await density(frame, order, [c.id]);
   const collapsed = card(frame, b.id);
+  assert.equal(await collapsed.locator('.ecard-bar').evaluate(n => getComputedStyle(n).position), 'static');
   const bg = () => collapsed.evaluate(n => getComputedStyle(n).backgroundColor);
   await f.page.mouse.move(0, 0);
   await frame.waitForFunction(id => !document.querySelector('.ecard[data-id="' + id + '"]').matches(':hover'), b.id);
-  await frame.waitForFunction(id => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).transitionProperty !== '', b.id);
   const rest = await bg();
   await collapsed.hover();
   await frame.waitForFunction(([id, prev]) => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).backgroundColor !== prev, [b.id, rest]);
