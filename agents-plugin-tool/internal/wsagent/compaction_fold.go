@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -379,8 +380,23 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 			// Learn a conservative model ceiling from the usable allowance
 			// alone so a long fixed prefix or a tiny tail cannot halve the
 			// reserve. Neither cursor nor prior advances on overflow.
-			deltaCap = w.DeltaBytes / 2
-			window.Effective -= max(1, wscompact.EstimateTokens(wscompact.FoldBudget(window.Effective, w.FixedBytes)/2))
+			// A confirmed token-count carrier tightens past halving; the
+			// ratio is numeric-only and never carries message text.
+			ratio := 0.5
+			var carrier interface{ overflowTokens() (int, int, bool) }
+			if errors.As(r.Err, &carrier) {
+				if actual, limit, ok := carrier.overflowTokens(); ok {
+					ratio = min(0.5, 0.85*float64(limit)/float64(actual))
+				}
+			}
+			if ratio == 0.5 {
+				deltaCap = w.DeltaBytes / 2
+				window.Effective -= max(1, wscompact.EstimateTokens(wscompact.FoldBudget(window.Effective, w.FixedBytes)/2))
+			} else {
+				deltaCap = int(float64(w.DeltaBytes) * ratio)
+				usable := wscompact.EstimateTokens(wscompact.FoldBudget(window.Effective, w.FixedBytes))
+				window.Effective -= max(1, int(math.Ceil((1-ratio)*float64(usable))))
+			}
 			window.Source = "overflow"
 			tightenSummaryWindow(f.Pool, spec, window.Effective)
 			continue
