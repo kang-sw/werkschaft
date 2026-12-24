@@ -117,6 +117,17 @@ func (d *Daemon) agentRecord(replyID string) (AgentRecordSnapshot, bool) {
 	return host.AgentRecord(replyID)
 }
 
+func (d *Daemon) agentSessionMeta(replyID string) (AgentSessionMeta, bool) {
+	if d == nil || d.agents == nil || !ValidReplyID(replyID) {
+		return AgentSessionMeta{}, false
+	}
+	host, ok := d.agents.(AgentSessionMetaHost)
+	if !ok {
+		return AgentSessionMeta{}, false
+	}
+	return host.SessionMeta(replyID)
+}
+
 func wsKeyMatches(stored, supplied string) bool {
 	return stored != "" && supplied != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(supplied)) == 1
 }

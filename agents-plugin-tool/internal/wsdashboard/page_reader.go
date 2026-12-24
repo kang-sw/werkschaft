@@ -396,6 +396,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 			in.Compacting = meta.Compacting
 			in.WorkflowModeApplied = meta.WorkflowModeApplied
 			in.WorkflowModeEffective = meta.WorkflowModeEffective
+			in.WorkflowModeActive = meta.WorkflowModeActive
+			in.WorkflowModeOverride = meta.WorkflowModeOverride
 			in.WorkflowModeStale = meta.WorkflowModeStale
 			in.WorkflowModeFallback = meta.WorkflowModeFallback
 		}
@@ -603,8 +605,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
 		view.PreRouterCapable, view.UserMessagePreRouter, view.UserMessagePreRouterRev = false, false, 0
 		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
-		view.WorkflowModeApplied, view.WorkflowModeEffective = "", ""
-		view.WorkflowModeStale, view.WorkflowModeFallback = false, false
+		view.WorkflowModeApplied, view.WorkflowModeEffective, view.WorkflowModeActive = "", "", ""
+		view.WorkflowModeOverride, view.WorkflowModeStale, view.WorkflowModeFallback = false, false, false
 		view.CredentialStale, view.AuthRefreshQueued = false, false
 	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
@@ -702,8 +704,8 @@ func (r pageReader) sessionStampContext(ctx context.Context, replyID string, in 
 		if found && meta.Compacting {
 			io.WriteString(h, "cmp\x01")
 		}
-		if found && (meta.WorkflowModeApplied != "" || meta.WorkflowModeEffective != "") {
-			fmt.Fprintf(h, "wm\x00%s\x00%s\x00%t\x00%t\x01", meta.WorkflowModeApplied, meta.WorkflowModeEffective, meta.WorkflowModeStale, meta.WorkflowModeFallback)
+		if found && (meta.WorkflowModeApplied != "" || meta.WorkflowModeEffective != "" || meta.WorkflowModeActive != "" || meta.WorkflowModeOverride) {
+			fmt.Fprintf(h, "wm\x00%s\x00%s\x00%s\x00%t\x00%t\x00%t\x01", meta.WorkflowModeApplied, meta.WorkflowModeEffective, meta.WorkflowModeActive, meta.WorkflowModeOverride, meta.WorkflowModeStale, meta.WorkflowModeFallback)
 		} else {
 			io.WriteString(h, "wm\x00none\x01")
 		}

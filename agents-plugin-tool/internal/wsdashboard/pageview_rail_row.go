@@ -450,6 +450,11 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	if metaFound {
 		row.TierBundle, row.TierBundleTier = meta.TierBundle, meta.TierBundleTier
 		row.Badge = resolveTierBadge(row.TierBundle, row.TierBundleTier, row.Harness, in.Badges)
+		if reg.Hosted && !meta.Closed {
+			row.WorkflowModeActive = meta.WorkflowModeActive
+			row.WorkflowModeOverride = meta.WorkflowModeOverride
+			row.WorkflowModeFallback = meta.WorkflowModeFallback
+		}
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {
