@@ -3,22 +3,42 @@ package wsdashboard
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
+
+var errCurlInvalidBase64 = errors.New("HTTP extracted media contains invalid base64")
+
+type curlBase64ErrorReader struct {
+	in io.Reader
+}
+
+func (r curlBase64ErrorReader) Read(p []byte) (int, error) {
+	n, err := r.in.Read(p)
+	if err != nil && err != io.EOF {
+		var corrupt base64.CorruptInputError
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &corrupt) {
+			return n, errCurlInvalidBase64
+		}
+	}
+	return n, err
+}
 
 func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *CurlResponse, redact func(string) string, secret string) (err error) {
 	out.Body, out.Hint, out.OutputPath = "", "", ""
 	out.Truncated, out.Binary, out.Bytes, out.Usage = false, false, 0, nil
 	scrub := func(s string) string {
 		if secret != "" {
-			s = strings.ReplaceAll(s, secret, "[REDACTED]")
+			s = strings.ReplaceAll(s, secret, curlRedactedSentinel)
 		}
 		if redact != nil {
 			s = redact(s)
@@ -31,13 +51,9 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 		out.Hint = scrub(out.Hint)
 		out.OutputPath = scrub(out.OutputPath)
 		out.ManagedProvider = scrub(out.ManagedProvider)
-		headers := make(map[string]string, len(out.Headers))
-		for key, value := range out.Headers {
-			headers[scrub(key)] = scrub(value)
-		}
-		out.Headers = headers
+		out.Headers = curlRedactHeaders(out.Headers, scrub)
 		if err != nil {
-			err = errors.New(scrub(err.Error()))
+			err = errors.New(scrub(curlSafePayloadError(err).Error()))
 		}
 	}()
 	if resp == nil || resp.Body == nil {
@@ -49,7 +65,7 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 	// Errors and managed redirects are useful HTTP envelopes; never publish them
 	// into a requested output path, including in extraction mode.
 	if p.output == "" || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return curlReceiveInline(ctx, resp, out, scrub, secret)
+		return curlReceiveInline(ctx, resp, out, secret)
 	}
 	if p.req.ExtractBase64Path != "" {
 		return p.receiveExtract(ctx, resp, out, scrub, secret)
@@ -78,7 +94,7 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 	return nil
 }
 
-func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlResponse, scrub func(string) string, secret string) error {
+func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlResponse, secret string) error {
 	lookahead := len(secret)
 	if lookahead < utf8.UTFMax {
 		lookahead = utf8.UTFMax
@@ -111,12 +127,13 @@ func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlRespon
 		}
 		for i := start; i < len(text); i++ {
 			if strings.HasPrefix(secret, text[i:]) {
-				text = text[:i] + "[REDACTED]"
+				text = text[:i] + curlRedactedSentinel
 				break
 			}
 		}
 	}
-	out.Body, out.Truncated = curlInlineText(scrub(text), out.Truncated)
+	// Receive's defer performs the single scrub and final inline cap pass.
+	out.Body = text
 	return nil
 }
 
@@ -155,21 +172,21 @@ func (p *curlPayload) receiveExtract(ctx context.Context, resp *http.Response, o
 		return err
 	}
 	usage := curlResponseUsage(raw)
-	// Redact both decoded JSON strings and the serialized representation.
-	// This also catches escaped credentials in metadata.
+	// Redact decoded JSON keys and string values before serializing; receive's
+	// defer runs the single final pass on the bounded serialized preview.
 	root = curlScrubJSON(root, scrub)
-	metadata, err := json.Marshal(root)
+	metadata, err := curlMarshalJSONNoEscape(root)
 	if err != nil {
 		return errors.New("cannot encode extracted media metadata")
 	}
-	body, truncated := curlInlineText(scrub(string(metadata)), false)
+	body, truncated := curlInlineText(string(metadata), false)
 	files, err := p.checkOutput(nil)
 	if err != nil {
 		return err
 	}
 	n, err := files.WriteStream(ctx, p.output, func(w io.Writer) error {
 		guard := &curlOutputWriter{out: w, limit: curlFileCap, secret: []byte(secret)}
-		if _, err := io.Copy(guard, curlContextReader{ctx, decoded}); err != nil {
+		if _, err := io.Copy(guard, curlContextReader{ctx, curlBase64ErrorReader{decoded}}); err != nil {
 			return err
 		}
 		return guard.finish()
@@ -190,9 +207,20 @@ func curlScrubJSON(v any, scrub func(string) string) any {
 			value[i] = curlScrubJSON(value[i], scrub)
 		}
 	case map[string]any:
+		keys := make([]string, 0, len(value))
+		for key := range value {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
 		clean := make(map[string]any, len(value))
-		for key, child := range value {
-			clean[scrub(key)] = curlScrubJSON(child, scrub)
+		for _, key := range keys {
+			outKey := scrub(key)
+			outVal := curlScrubJSON(value[key], scrub)
+			if existing, exists := clean[outKey]; exists && !reflect.DeepEqual(existing, outVal) {
+				clean[outKey] = curlRedactedSentinel
+				continue
+			}
+			clean[outKey] = outVal
 		}
 		return clean
 	}

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -10,12 +11,31 @@ import (
 	"strings"
 )
 
+const curlRedactedSentinel = "[REDACTED]"
+
 func curlSensitiveName(key string) bool {
 	key = strings.ToLower(key)
 	for _, word := range []string{"authorization", "cookie", "token", "secret", "key", "password", "credential"} {
 		if strings.Contains(key, word) {
 			return true
 		}
+	}
+	return false
+}
+
+func curlSensitiveQueryName(key string) bool {
+	if curlSensitiveName(key) {
+		return true
+	}
+	lower := strings.ToLower(key)
+	for _, word := range []string{"signature", "passwd", "pwd"} {
+		if strings.Contains(lower, word) {
+			return true
+		}
+	}
+	switch lower {
+	case "login", "sig", "jwt", "bearer", "pass":
+		return true
 	}
 	return false
 }
@@ -56,7 +76,10 @@ func curlRedactor(req CurlRequest, active string, additional ...string) func(str
 	}
 	for _, raw := range []string{req.URL, req.Path} {
 		if u, err := url.Parse(raw); err == nil {
-			for _, values := range u.Query() {
+			for key, values := range u.Query() {
+				if !curlSensitiveQueryName(key) {
+					continue
+				}
 				for _, value := range values {
 					add(value)
 				}
@@ -99,34 +122,40 @@ func curlRedactor(req CurlRequest, active string, additional ...string) func(str
 			variants[string(encoded[1:len(encoded)-1])] = true
 		}
 	}
+	// Preserve already-emitted sentinels atomically so repeated scans or
+	// secrets overlapping "[REDACTED]" cannot amplify into nested markers.
+	variants[curlRedactedSentinel] = true
 	keys := make([]string, 0, len(variants))
 	for value := range variants {
 		if value != "" {
 			keys = append(keys, value)
 		}
 	}
-	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		if keys[i] == curlRedactedSentinel {
+			return true
+		}
+		if keys[j] == curlRedactedSentinel {
+			return false
+		}
+		return keys[i] < keys[j]
+	})
 	pairs := make([]string, 0, len(keys)*2)
 	for _, value := range keys {
-		pairs = append(pairs, value, "[REDACTED]")
+		pairs = append(pairs, value, curlRedactedSentinel)
 	}
 	replace := strings.NewReplacer(pairs...)
 	return func(text string) string {
+		if text == "" {
+			return ""
+		}
 		// The bounded receiver may stop in a caller-secret prefix. Hide a
 		// partial final secret before the preview's final UTF-8 truncation.
 		if len(text) >= curlInlineCap {
-			for _, key := range keys {
-				start := len(text) - len(key) + 1
-				if start < 0 {
-					start = 0
-				}
-				for i := start; i < len(text); i++ {
-					if strings.HasPrefix(key, text[i:]) {
-						text = text[:i] + "[REDACTED]"
-						break
-					}
-				}
-			}
+			text = curlRedactPartialEdge(text, keys)
 		}
 		scrub := func(value string) string {
 			return strings.ToValidUTF8(RedactCredentials(replace.Replace(value)), "\uFFFD")
@@ -145,7 +174,7 @@ func curlRedactor(req CurlRequest, active string, additional ...string) func(str
 					return clean
 				})
 				if changed {
-					if raw, err := json.Marshal(root); err == nil {
+					if raw, err := curlMarshalJSONNoEscape(root); err == nil {
 						text = string(raw)
 					}
 				}
@@ -155,14 +184,100 @@ func curlRedactor(req CurlRequest, active string, additional ...string) func(str
 	}
 }
 
+func curlRedactPartialEdge(text string, keys []string) string {
+	// Never re-match inside a sentinel already emitted at the trailing edge.
+	if strings.HasSuffix(text, curlRedactedSentinel) {
+		return text
+	}
+	limit := len(text)
+	best := -1
+	for _, key := range keys {
+		if key == curlRedactedSentinel || len(key) <= 1 {
+			continue
+		}
+		start := limit - len(key) + 1
+		if start < 0 {
+			start = 0
+		}
+		for i := start; i < limit; i++ {
+			if strings.HasPrefix(key, text[i:]) {
+				if best < 0 || i < best {
+					best = i
+				}
+				break
+			}
+		}
+	}
+	if best >= 0 {
+		return text[:best] + curlRedactedSentinel
+	}
+	return text
+}
+
+func curlMarshalJSONNoEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	raw := buf.Bytes()
+	if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+		raw = raw[:len(raw)-1]
+	}
+	return raw, nil
+}
+
 func curlResponseHeaders(header http.Header, redact func(string) string) map[string]string {
 	out := make(map[string]string, len(header))
-	for key, values := range header {
-		value := strings.Join(values, ", ")
-		if curlSensitiveName(key) || strings.EqualFold(key, "Location") || strings.EqualFold(key, "Content-Location") {
-			value = "[REDACTED]"
+	keys := make([]string, 0, len(header))
+	for key := range header {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := strings.Join(header[key], ", ")
+		sensitive := curlSensitiveName(key) || strings.EqualFold(key, "Location") || strings.EqualFold(key, "Content-Location")
+		if sensitive {
+			value = curlRedactedSentinel
 		}
-		out[redact(key)] = redact(value)
+		outKey := key
+		if redact != nil {
+			outKey = redact(key)
+			if !sensitive {
+				value = redact(value)
+			}
+		}
+		if existing, exists := out[outKey]; exists && existing != value {
+			out[outKey] = curlRedactedSentinel
+			continue
+		}
+		out[outKey] = value
+	}
+	return out
+}
+
+func curlRedactHeaders(headers map[string]string, scrub func(string) string) map[string]string {
+	if len(headers) == 0 {
+		return map[string]string{}
+	}
+	keys := make([]string, 0, len(headers))
+	for key := range headers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make(map[string]string, len(headers))
+	for _, key := range keys {
+		outKey := scrub(key)
+		outVal := headers[key]
+		if outVal != curlRedactedSentinel {
+			outVal = scrub(outVal)
+		}
+		if existing, exists := out[outKey]; exists && existing != outVal {
+			out[outKey] = curlRedactedSentinel
+			continue
+		}
+		out[outKey] = outVal
 	}
 	return out
 }

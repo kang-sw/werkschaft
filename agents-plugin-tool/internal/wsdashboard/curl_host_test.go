@@ -334,3 +334,100 @@ func TestCurlHostPreparationTimeout(t *testing.T) {
 		t.Fatalf("DNS timeout: %v", err)
 	}
 }
+
+func TestCurlHostActionableSafeErrors(t *testing.T) {
+	session, root := curlFixture(t)
+	source := &curlTestSource{secret: "managed-secret"}
+	// Missing session boundary.
+	if _, _, err := runCurl(context.Background(), CurlSession{Authorize: func() error { return nil }}, CurlRequest{URL: "https://example.test/"}, source, 1, curlFakeNetwork(nil)); err == nil || err.Error() != "HTTP session file boundary is unavailable" {
+		t.Fatalf("missing boundary error = %v", err)
+	}
+	// Unresolvable worktree root.
+	badRoot := session
+	badFiles := *session.Files
+	badFiles.Root = filepath.Join(root, "does-not-exist-secret-dir")
+	badRoot.Files = &badFiles
+	if _, _, err := runCurl(context.Background(), badRoot, CurlRequest{URL: "https://example.test/"}, source, 1, curlFakeNetwork(nil)); err == nil || err.Error() != "HTTP session worktree boundary cannot be resolved" {
+		t.Fatalf("missing root error = %v", err)
+	}
+	// Invalid scratch boundary.
+	badScratch := session
+	badScratchFiles := *session.Files
+	badScratchFiles.Scratch.CacheRoot = filepath.Join(root, "scratch-cache")
+	badScratchFiles.Scratch.RootReplyID = "root"
+	badScratch.Files = &badScratchFiles
+	if _, _, err := runCurl(context.Background(), badScratch, CurlRequest{URL: "https://example.test/"}, source, 1, curlFakeNetwork(nil)); err == nil || err.Error() != "HTTP session scratch boundary is invalid" {
+		t.Fatalf("invalid scratch error = %v", err)
+	}
+	// Missing input file returns explicit fixed error without leaking path.
+	if _, _, err := runCurl(context.Background(), session, CurlRequest{
+		URL:   "https://example.test/",
+		Body:  "@file",
+		Files: []CurlFile{{Path: "missing-secret-name.png", As: "base64", Placeholder: "@file"}},
+	}, source, 1, curlFakeNetwork(nil)); err == nil || err.Error() != "HTTP input file does not exist" || strings.Contains(err.Error(), "missing-secret-name") {
+		t.Fatalf("missing input file error = %v", err)
+	}
+	// Short malformed base64 (io.ErrUnexpectedEOF) through runCurl surfaces invalid base64 error.
+	target := filepath.Join(root, "out.bin")
+	curlPut(t, target, "before")
+	for _, payload := range []string{
+		`{"data":"a"}`,
+		`{"data":"ab"}`,
+		`{"data":"abc"}`,
+		`{"data":"aGVsbG8"}`,
+		`{"data":"data:image/png;base64,a"}`,
+	} {
+		t.Run("short-b64/"+payload, func(t *testing.T) {
+			n := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+				return curlTestResponse(200, payload), nil
+			})
+			out, _, err := runCurl(context.Background(), session, CurlRequest{
+				URL: "https://example.test/", OutputPath: target, ExtractBase64Path: "data",
+			}, source, 1, n)
+			if err == nil || err.Error() != "HTTP extracted media contains invalid base64" || out.OutputPath != "" {
+				t.Fatalf("short base64 error = %+v %v", out, err)
+			}
+			actual, readErr := os.ReadFile(target)
+			if readErr != nil || string(actual) != "before" {
+				t.Fatalf("short base64 modified output: %q %v", actual, readErr)
+			}
+			curlAssertNoStaging(t, root)
+		})
+	}
+}
+
+func TestCurlHostPostRedactionBodyCap(t *testing.T) {
+	session, _ := curlFixture(t)
+	// Short query token forces redaction growth right at the 256 KiB inline cap.
+	prefix := strings.Repeat("a", curlInlineCap-len("?token=x"))
+	body := prefix + "?token=x"
+	if len(body) != curlInlineCap {
+		t.Fatalf("setup len = %d", len(body))
+	}
+	n := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+		resp := curlTestResponse(200, body)
+		resp.Header.Set("Content-Type", "text/plain")
+		return resp, nil
+	})
+	out, _, err := runCurl(context.Background(), session, CurlRequest{URL: "https://example.test/"}, &curlTestSource{}, 1, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Body) > curlInlineCap || !out.Truncated {
+		t.Fatalf("post-redaction cap violated: len=%d truncated=%v", len(out.Body), out.Truncated)
+	}
+	// JSON containing many '<' chars plus an escaped secret must not blow past cap via HTML escaping.
+	jsonBody := `{"echo":"\u0061bc-secret","html":"` + strings.Repeat("<", curlInlineCap-48) + `"}`
+	n2 := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+		return curlTestResponse(200, jsonBody), nil
+	})
+	out2, _, err := runCurl(context.Background(), session, CurlRequest{
+		URL: "https://example.test/", Headers: map[string]string{"X-API-Key": "abc-secret"},
+	}, &curlTestSource{}, 1, n2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out2.Body) > curlInlineCap || strings.Contains(out2.Body, "abc-secret") {
+		t.Fatalf("JSON post-redaction cap or redaction failed: len=%d truncated=%v", len(out2.Body), out2.Truncated)
+	}
+}

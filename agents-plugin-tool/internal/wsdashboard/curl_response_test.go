@@ -300,3 +300,51 @@ func TestCurlBoundResponseStreamingCap(t *testing.T) {
 	}
 	curlAssertNoStaging(t, root)
 }
+
+func TestCurlResponseSingleScanInlineBody(t *testing.T) {
+	session, _ := curlFixture(t)
+	p := curlPrepare(t, session, CurlRequest{})
+	body := `{"echo":"secret-value","n":1}`
+	var bodyCalls int
+	redact := func(s string) string {
+		if s == body {
+			bodyCalls++
+		}
+		return strings.ReplaceAll(s, "secret-value", "[REDACTED]")
+	}
+	out := CurlResponse{
+		Status:     200,
+		StatusText: "OK",
+		Headers:    map[string]string{"Content-Length": "1", "Set-Cookie": "[REDACTED]"},
+	}
+	resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+	defer resp.Body.Close()
+	if err := p.receive(context.Background(), resp, &out, redact, ""); err != nil {
+		t.Fatal(err)
+	}
+	if bodyCalls != 1 {
+		t.Fatalf("inline body scanned %d times, want 1", bodyCalls)
+	}
+	if out.Headers["Content-Length"] != "1" || out.Headers["Set-Cookie"] != "[REDACTED]" {
+		t.Fatalf("headers modified: %+v", out.Headers)
+	}
+}
+
+func TestCurlResponsePostRedactionInlineCap(t *testing.T) {
+	session, _ := curlFixture(t)
+	p := curlPrepare(t, session, CurlRequest{})
+	// Expanding a 1-byte secret to [REDACTED] right at curlInlineCap must remain capped.
+	body := strings.Repeat("x", curlInlineCap-1) + "q"
+	redact := func(s string) string {
+		return strings.ReplaceAll(s, "q", "[REDACTED]")
+	}
+	out := CurlResponse{Status: 200, StatusText: "OK", Headers: map[string]string{}}
+	resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+	defer resp.Body.Close()
+	if err := p.receive(context.Background(), resp, &out, redact, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Body) > curlInlineCap || !out.Truncated {
+		t.Fatalf("inline body exceeded cap: len=%d truncated=%v", len(out.Body), out.Truncated)
+	}
+}

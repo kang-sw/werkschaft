@@ -186,3 +186,142 @@ func TestCurlHostPayloadErrorDiagnostics(t *testing.T) {
 		t.Fatalf("raw preflight error: %v", err)
 	}
 }
+
+func TestCurlRedactOrdinaryQueryParamsPreserved(t *testing.T) {
+	session, _ := curlFixture(t)
+	req := CurlRequest{
+		URL: "https://example.test/api/v1/items?page=1&q=E&token=secret-query-tok&login=secret-login-val&X-Amz-Signature=secret-sig-val",
+	}
+	const body = `{"page":1,"count":"1","label":"E","method":"GET","path":"/api/v1/items","echo":"secret-query-tok secret-login-val secret-sig-val"}`
+	n := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+		resp := curlTestResponse(200, body)
+		resp.Header.Set("Content-Length", "1")
+		resp.Header.Set("Content-Type", "application/json")
+		resp.Header.Set("X-Page", "1")
+		resp.Header.Set("X-Code", "E")
+		resp.Header.Set("Set-Cookie", "sid=cookie-val")
+		return resp, nil
+	})
+	out, audit, err := runCurl(context.Background(), session, req, &curlTestSource{}, 1, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"page":1`, `"count":"1"`, `"label":"E"`, `"method":"GET"`, `"path":"/api/v1/items"`} {
+		if !strings.Contains(out.Body, want) {
+			t.Fatalf("ordinary value corrupted (%s missing): %s", want, out.Body)
+		}
+	}
+	for _, secret := range []string{"secret-query-tok", "secret-login-val", "secret-sig-val", "cookie-val"} {
+		if strings.Contains(out.Body, secret) {
+			t.Fatalf("sensitive query/header secret leaked (%s): %s", secret, out.Body)
+		}
+	}
+	if out.Headers["Content-Length"] != "1" || out.Headers["Content-Type"] != "application/json" ||
+		out.Headers["X-Page"] != "1" || out.Headers["X-Code"] != "E" || out.Headers["Set-Cookie"] != "[REDACTED]" {
+		t.Fatalf("headers corrupted or leaked: %+v", out.Headers)
+	}
+	if audit.Host != "example.test" || audit.Path != "/api/v1/items" {
+		t.Fatalf("audit metadata corrupted: %+v", audit)
+	}
+}
+
+func TestCurlRedactSentinelNoExpansion(t *testing.T) {
+	session, _ := curlFixture(t)
+	for _, tc := range []struct {
+		name   string
+		secret string
+		header map[string]string
+		body   string
+	}{
+		{"literal-sentinel", "[REDACTED]", nil, `{"a":"[REDACTED]","b":"%5BREDACTED%5D"}`},
+		{"substring-redacted", "REDACTED", nil, `{"a":"[REDACTED]","b":"REDACTED"}`},
+		{"substring-letter", "E", map[string]string{"X-API-Key": "E"}, `{"a":"[REDACTED]","b":"E"}`},
+		{"substring-act", "ACT", map[string]string{"X-API-Key": "ACT"}, `{"a":"[REDACTED]","b":"ACT"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := CurlRequest{URL: "https://example.test/api", Headers: tc.header}
+			redact := curlRedactor(req, tc.secret)
+			once := redact(tc.body)
+			twice := redact(once)
+			thrice := redact(twice)
+			if twice != once || thrice != once {
+				t.Fatalf("redactor not idempotent:\n1: %q\n2: %q\n3: %q", once, twice, thrice)
+			}
+			// End-to-end through runCurl on a near-cap sentinel body must not exceed cap.
+			large := strings.Repeat("[REDACTED]", curlInlineCap/len("[REDACTED]"))
+			n := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+				resp := curlTestResponse(200, large)
+				resp.Header.Set("Content-Type", "text/plain")
+				return resp, nil
+			})
+			out, _, err := runCurl(context.Background(), session, CurlRequest{URL: "https://example.test/api", Headers: tc.header}, &curlTestSource{}, 1, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Body) > curlInlineCap || out.Body != large {
+				t.Fatalf("sentinel body expanded or corrupted: len=%d want=%d", len(out.Body), len(large))
+			}
+		})
+	}
+	// Trailing sentinel at >= curlInlineCap must not trigger partial-edge amplification.
+	redact := curlRedactor(CurlRequest{Headers: map[string]string{"X-API-Key": "REDACTED-LONG"}}, "")
+	edge := strings.Repeat("x", curlInlineCap) + "[REDACTED]"
+	if got := redact(edge); got != edge {
+		t.Fatalf("trailing sentinel expanded: len=%d want=%d", len(got), len(edge))
+	}
+}
+
+func TestCurlRedactHeaderKeyCollisions(t *testing.T) {
+	redact := curlRedactor(CurlRequest{Headers: map[string]string{"X-API-Key": "Alpha", "X-Other-Key": "Beta"}}, "")
+	hdr := http.Header{}
+	hdr.Set("X-Alpha", "val-a")
+	hdr.Set("X-Beta", "val-b")
+	hdr.Set("Content-Length", "1")
+	hdr.Set("Set-Cookie", "s=1")
+	got := curlResponseHeaders(hdr, redact)
+	if got["X-[REDACTED]"] != "[REDACTED]" {
+		t.Fatalf("colliding header keys did not collapse to [REDACTED]: %+v", got)
+	}
+	if got["Content-Length"] != "1" || got["Set-Cookie"] != "[REDACTED]" {
+		t.Fatalf("nonsecret or sensitive header wrong: %+v", got)
+	}
+	// Direct redaction helper also resolves colliding keys deterministically.
+	colliding := curlRedactHeaders(map[string]string{
+		"X-Alpha":        "safe",
+		"X-[REDACTED]":   "[REDACTED]",
+		"Content-Length": "1",
+	}, redact)
+	if colliding["X-[REDACTED]"] != "[REDACTED]" || colliding["Content-Length"] != "1" {
+		t.Fatalf("curlRedactHeaders collision wrong: %+v", colliding)
+	}
+}
+
+func TestCurlRedactConditionalJSONScrubbing(t *testing.T) {
+	redact := curlRedactor(CurlRequest{Headers: map[string]string{"X-API-Key": "abc-secret"}}, "active-key")
+	// Escaped secret inside JSON string value is scrubbed without HTML-escaping unrelated chars.
+	raw := `{"echo":"\u0061bc-secret","link":"https://example.test/?a=1&b=2","tag":"<ok>","nested":{"k":"\u0061ctive-key"}}`
+	clean := redact(raw)
+	if strings.Contains(clean, "abc-secret") || strings.Contains(clean, "active-key") {
+		t.Fatalf("escaped JSON secret leaked: %s", clean)
+	}
+	if !strings.Contains(clean, "a=1&b=2") || !strings.Contains(clean, "<ok>") {
+		t.Fatalf("unrelated HTML/query chars were escaped: %s", clean)
+	}
+	// Non-secret JSON with backslashes preserves its formatting untouched.
+	noSecret := `{"note":"line1\nline2", "num": 1}`
+	if got := redact(noSecret); got != noSecret {
+		t.Fatalf("non-secret JSON modified: got=%q want=%q", got, noSecret)
+	}
+	// JSON object key collisions after scrubbing are deterministic and masked.
+	keyRedactor := curlRedactor(CurlRequest{Headers: map[string]string{"X-API-Key": "k1", "X-Other-Key": "k2"}}, "")
+	collided := keyRedactor(`{"k1":"v1\u0020a","k2":"v2"}`)
+	if strings.Contains(collided, "v1") || strings.Contains(collided, "v2") || !strings.Contains(collided, `"[REDACTED]":"[REDACTED]"`) {
+		t.Fatalf("collided JSON keys leaked: %s", collided)
+	}
+	// Query secret appearing as JSON numeric value is scrubbed.
+	numRedactor := curlRedactor(CurlRequest{URL: "https://example.test/?token=987654"}, "")
+	numClean := numRedactor(`{"tok":987654,"note":"a\nb"}`)
+	if strings.Contains(numClean, "987654") {
+		t.Fatalf("numeric token leaked: %s", numClean)
+	}
+}

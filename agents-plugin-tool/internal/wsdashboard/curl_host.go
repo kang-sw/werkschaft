@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,18 +27,21 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	var sent, received atomic.Int64
 	secret := ""
 	redact := curlRedactor(req, secret)
+	receivedRedacted := false
 	out.Headers = map[string]string{}
 	defer func() {
 		out.DurationMS = time.Since(started).Milliseconds()
 		audit.ReqBytes, audit.RespBytes = sent.Load(), received.Load()
 		audit.Method, audit.Host, audit.Path = redact(audit.Method), redact(audit.Host), redact(audit.Path)
-		out.StatusText = redact(out.StatusText)
-		out.Body, out.Hint, out.OutputPath = redact(out.Body), redact(out.Hint), redact(out.OutputPath)
-		headers := make(map[string]string, len(out.Headers))
-		for k, v := range out.Headers {
-			headers[redact(k)] = redact(v)
+		if !receivedRedacted {
+			out.StatusText = redact(out.StatusText)
+			out.Body, out.Truncated = curlInlineText(redact(out.Body), out.Truncated)
+			out.Hint, out.OutputPath = redact(out.Hint), redact(out.OutputPath)
+			out.ManagedProvider = redact(out.ManagedProvider)
+			out.Headers = curlRedactHeaders(out.Headers, redact)
+		} else {
+			out.Body, out.Truncated = curlInlineText(out.Body, out.Truncated)
 		}
-		out.Headers = headers
 		if err != nil {
 			err = errors.New(redact(err.Error()))
 		}
@@ -166,7 +170,7 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	network.observe = func(resp *http.Response) {
 		out.Status = resp.StatusCode
 		out.StatusText = http.StatusText(resp.StatusCode)
-		out.Headers = curlResponseHeaders(resp.Header, redact)
+		out.Headers = curlResponseHeaders(resp.Header, nil)
 	}
 	client, transport := network.client(port, session, managed != nil, &received)
 	defer transport.CloseIdleConnections()
@@ -184,7 +188,8 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	out.Status = resp.StatusCode
 	// A peer controls the wire status phrase; expose only standard status text.
 	out.StatusText = http.StatusText(resp.StatusCode)
-	out.Headers = curlResponseHeaders(resp.Header, redact)
+	out.Headers = curlResponseHeaders(resp.Header, nil)
+	receivedRedacted = true
 	if receiveErr := p.receive(ctx, resp, &out, redact, secret); receiveErr != nil {
 		if ctx.Err() != nil {
 			return out, audit, curlContextError(ctx)
@@ -214,57 +219,94 @@ func curlHTTPToken(s string) bool {
 	return true
 }
 
-// Payload helpers may wrap OS, reader, and live-authorization errors. Return
-// only fixed diagnostics; transport-controlled strings never reach callers.
+// Payload helpers in curl_{body,files,extract,response}.go may wrap OS,
+// reader, and live-authorization errors. Only fixed messages listed here or
+// explicit sentinel classifications reach callers; transport-controlled strings
+// never leak.
+var curlSafePayloadErrors = []string{
+	// curl_files.go
+	"HTTP file path is outside the session boundary or protected",
+	"HTTP session file boundary is unavailable",
+	"HTTP access requires writable session authority",
+	"HTTP session worktree boundary cannot be resolved",
+	"HTTP session worktree boundary is not a directory",
+	"HTTP session working directory is not absolute",
+	"HTTP session grant boundary is invalid",
+	"HTTP session scratch boundary is invalid",
+	"HTTP session scratch boundary cannot be resolved",
+	"HTTP session worktree changed during transfer",
+	"HTTP output target changed or is no longer authorized",
+	// curl_body.go
+	"HTTP session boundary cannot be inspected",
+	"multipart and encoded placeholder files cannot be mixed",
+	"multipart body must be an object",
+	"declared file placeholder is absent from body",
+	"declared file placeholder is absent or shadowed by an overlapping token",
+	"encoded files require a UTF-8 placeholder",
+	"file encoding must be multipart, data_url or base64",
+	"file placeholders must be unique",
+	"multipart files require a field without control characters",
+	"multipart field names must not contain control characters",
+	"multipart field must contain JSON values",
+	"multipart filename contains control characters",
+	"file mime must be a valid media type without control characters",
+	"HTTP input files exceed the 100 MiB raw cap or cannot be inspected",
+	"HTTP input files exceed the 100 MiB raw cap",
+	"HTTP input file changed during preparation",
+	"file placeholder substitution would produce invalid JSON",
+	"HTTP body must be UTF-8 and at most 140 MiB",
+	"HTTP body must be a string, object or array",
+	"HTTP body must contain valid JSON values",
+	"HTTP body must contain JSON values",
+	"encoded HTTP payload exceeds the 140 MiB cap",
+	"HTTP JSON body exceeds its size or nesting limit",
+	"HTTP JSON body exceeds its size limit or contains invalid UTF-8",
+	"HTTP JSON body exceeds its size limit",
+	"file placeholder tokens exceed the 64 KiB combined limit",
+	"file placeholder pattern is too complex",
+	// curl_extract.go
+	"extract_base64_path requires output_path",
+	"extract_base64_path must be a JSON dot/index path",
+	"extract_base64_path target is missing",
+	"extract_base64_path target must be a base64 string",
+	"extracted data URL must use base64 encoding",
+	"media JSON exceeds the nesting or structural complexity limit",
+	// curl_response.go
+	"HTTP response body is unavailable",
+	"media JSON response exceeds the 140 MiB cap",
+	"media response must be valid UTF-8 JSON",
+	"media response is not valid JSON",
+	"media response has invalid trailing JSON data",
+	"cannot encode extracted media metadata",
+	"HTTP output exceeds the 100 MiB cap",
+	"refusing to save a response containing the managed credential",
+	"HTTP extracted media contains invalid base64",
+}
+
 func curlSafePayloadError(err error) error {
-	for _, safe := range []string{
-		"extract_base64_path requires output_path",
-		"extract_base64_path must be a JSON dot/index path",
-		"extract_base64_path target is missing",
-		"extract_base64_path target must be a base64 string",
-		"extracted data URL must use base64 encoding",
-		"media JSON response exceeds the 140 MiB cap",
-		"media response must be valid UTF-8 JSON",
-		"media response is not valid JSON",
-		"media response has invalid trailing JSON data",
-		"media JSON exceeds the nesting or structural complexity limit",
-		"HTTP output exceeds the 100 MiB cap",
-		"refusing to save a response containing the managed credential",
-		"HTTP file path is outside the session boundary or protected",
-		"multipart and encoded placeholder files cannot be mixed",
-		"multipart body must be an object",
-		"declared file placeholder is absent from body",
-		"declared file placeholder is absent or shadowed by an overlapping token",
-		"encoded files require a UTF-8 placeholder",
-		"file encoding must be multipart, data_url or base64",
-		"file placeholders must be unique",
-		"multipart files require a field without control characters",
-		"multipart field names must not contain control characters",
-		"multipart field must contain JSON values",
-		"multipart filename contains control characters",
-		"file mime must be a valid media type without control characters",
-		"HTTP input files exceed the 100 MiB raw cap or cannot be inspected",
-		"HTTP input files exceed the 100 MiB raw cap",
-		"HTTP input file changed during preparation",
-		"file placeholder substitution would produce invalid JSON",
-		"HTTP body must be UTF-8 and at most 140 MiB",
-		"HTTP body must be a string, object or array",
-		"HTTP body must contain valid JSON values",
-		"HTTP body must contain JSON values",
-		"encoded HTTP payload exceeds the 140 MiB cap",
-		"HTTP JSON body exceeds its size or nesting limit",
-		"HTTP JSON body exceeds its size limit or contains invalid UTF-8",
-		"HTTP JSON body exceeds its size limit",
-		"file placeholder tokens exceed the 64 KiB combined limit",
-		"file placeholder pattern is too complex",
-	} {
-		if err.Error() == safe || strings.HasSuffix(err.Error(), ": "+safe) {
+	if err == nil {
+		return nil
+	}
+	var corrupt base64.CorruptInputError
+	if errors.Is(err, errCurlInvalidBase64) || errors.As(err, &corrupt) {
+		return errCurlInvalidBase64
+	}
+	msg := err.Error()
+	for _, safe := range curlSafePayloadErrors {
+		if msg == safe || strings.HasSuffix(msg, ": "+safe) {
 			return errors.New(safe)
 		}
 	}
-	// base64.CorruptInputError is wrapped as a plain string by receive.
-	if strings.Contains(err.Error(), "illegal base64 data") {
-		return errors.New("HTTP extracted media contains invalid base64")
+	if strings.HasPrefix(msg, "open HTTP input file: ") {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("HTTP input file does not exist")
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return errors.New("HTTP input file cannot be accessed")
+		}
+	}
+	if strings.Contains(msg, "illegal base64 data") {
+		return errCurlInvalidBase64
 	}
 	return errors.New("HTTP payload or response failed validation, session authorization, or file processing")
 }
