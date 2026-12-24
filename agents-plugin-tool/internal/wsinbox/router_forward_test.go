@@ -339,3 +339,35 @@ func TestRouterForwardLegacyReopen(t *testing.T) {
 	}
 	checkForwardJournal(t, dir)
 }
+
+// Attachments survive forward staging, checkpoint and recovery publication.
+func TestRouterForwardKeepsAttachments(t *testing.T) {
+	dir := Dir(t.TempDir())
+	e := attachmentEntry(t)
+	m, err := StageMessage(e, time.UnixMilli(1761200000123), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := m.Entry()
+	var id string
+	id, routed, err := m.CommitBoard(dir, true, func(r Record) bool { return StageRouterForward(dir, r) == nil })
+	if err != nil || !routed {
+		t.Fatal(id, routed, err)
+	}
+	if err := CheckpointRouterForward(dir, id, "partial"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := RecoverRouterForwards(dir); err != nil || n != 1 {
+		t.Fatalf("recover = %d %v", n, err)
+	}
+	held, err := Held(dir)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held = %+v %v", held, err)
+	}
+	got := held[0].Entry
+	want.Routing = nil
+	want.Parts = append(want.Parts, routerReport(id, "partial"))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("forward = %+v, want %+v", got, want)
+	}
+}

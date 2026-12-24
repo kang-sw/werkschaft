@@ -95,8 +95,8 @@
   function preRouterHasItems(value) {
     return Array.isArray(value) ? value.length > 0 : !!value;
   }
-  // Keep attachment-bearing sends (images, files, picks, consoles) on the
-  // direct Lead route and ordinary 30s watchdog without pre-router inference.
+  // Attachments no longer skip the pre-router; a direct command caller that
+  // carries them is still counted as a file send.
   function preRouterBodyHasAttachments(body) {
     if (!body || typeof body !== "object") return false;
     return preRouterHasItems(body.images) ||
@@ -109,15 +109,17 @@
       preRouterHasItems(body.picks) ||
       preRouterHasItems(body.consoles);
   }
+  // Only mechanical invariants skip the pre-router: commands (fields or a
+  // leading / or !) and a direct Lead choice (explicit steer, direct_lead,
+  // or an Explore card handoff). Quoted markup, attachments and short
+  // confirmations all reach the classifier.
   function preRouterBodyIsNonRouter(body) {
     if (!body || typeof body !== "object") return false;
     if (body.command || body.args) return true;
+    if (body.steer === true || body.direct_lead === true || (typeof body.router_card_id === "string" && body.router_card_id)) return true;
     if (typeof body.text === "string") {
       var trimmed = body.text.trim();
       if (trimmed.charAt(0) === "/" || trimmed.charAt(0) === "!") return true;
-      if (trimmed.indexOf("<textref") >= 0 || trimmed.indexOf("<textfile") >= 0 ||
-          trimmed.indexOf('<file id="#') >= 0 || trimmed.indexOf("<ws:") >= 0 ||
-          trimmed.indexOf("<ws-") >= 0) return true;
     }
     return false;
   }
@@ -126,7 +128,7 @@
     return !!(trigger && trigger.getAttribute("data-pre-router") === "1");
   }
   function preRouterEligible(body) {
-    if (preRouterBodyHasAttachments(body) || preRouterBodyIsNonRouter(body)) return false;
+    if (preRouterBodyIsNonRouter(body)) return false;
     if (!liveMode || assetsSkewed || !preRouterSessionEnabled()) return false;
     return !!(routerStack && routerStack.available(rid));
   }
@@ -148,8 +150,6 @@
         routerDiagSent++;
       } else if (!fromOutbox) {
         routerDiagSkips[preRouterBodyHasAttachments(body) ? "file_send" : "direct_send"]++;
-      } else if (preRouterBodyHasAttachments(body)) {
-        routerDiagSkips.file_send++;
       } else if (preRouterBodyIsNonRouter(body)) {
         routerDiagSkips.direct_send++;
       } else if (assetsSkewed) {

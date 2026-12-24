@@ -67,7 +67,7 @@ func (w workflowModeSessionWriter) DeleteOverride(sessionKey, itemKey string) er
 
 // workflowModeTestBackend mirrors the production dashboard catalog's
 // workflow.mode rule (enum from the registry, default wsflow, registry-backed
-// normalization) in isolation; production catalog validation itself is
+// normalization) and workflow.prefer_subagent rule in isolation; production catalog validation itself is
 // covered by the MCP tests.
 func workflowModeTestBackend(t *testing.T) (*ConfigBackend, *workflowModeSessionStore) {
 	t.Helper()
@@ -77,6 +77,13 @@ func workflowModeTestBackend(t *testing.T) (*ConfigBackend, *workflowModeSession
 		enum = append(enum, string(spec.ID))
 	}
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{{
+		// workflow.prefer_subagent mirrors the production rule's on/off enum
+		// and builtin on so the workspace snapshot field can be driven through
+		// the real set/reset routes.
+		Key:     wsconfig.ItemWorkflowPreferSubagent,
+		Default: "on",
+		Enum:    []string{"on", "off"},
+	}, {
 		Key:     wsconfig.ItemWorkflowMode,
 		Default: string(wsflowmode.DefaultID()),
 		Enum:    enum,
@@ -551,4 +558,108 @@ func TestWorkflowModeSettingsProposalRepoGate(t *testing.T) {
 	// Delivery is not application: the resolved mode is unchanged.
 	global, mode := workflowModeSnapshotViaHTTP(t, f.d, "?scope=builtin&worktree="+worktree)
 	workflowModeExpect(t, "after proposal", global, mode, wfGlobalBuiltin, wfPlainFallback)
+}
+
+// workflowPreferSubagentSnapshotViaHTTP GETs the real snapshot route and
+// returns its workspace_workflow_prefer_subagent wire field, requiring a JSON
+// string that is exactly "on" or "off".
+func workflowPreferSubagentSnapshotViaHTTP(t *testing.T, d *Daemon, query string) string {
+	t.Helper()
+	got := settingsRequest(t, d, http.MethodGet, "/api/config/snapshot"+query, "", "")
+	if got.Code != http.StatusOK {
+		t.Fatalf("snapshot %q = %d %s", query, got.Code, got.Body)
+	}
+	if strings.Contains(got.Body.String(), workflowModeSecretKey) {
+		t.Fatalf("snapshot %q exposed the session key", query)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(got.Body.Bytes(), &top); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := top["workspace_workflow_prefer_subagent"]
+	if !ok {
+		t.Fatalf("snapshot %q has no workspace_workflow_prefer_subagent field", query)
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatalf("snapshot %q workspace_workflow_prefer_subagent = %s, want a JSON string: %v", query, raw, err)
+	}
+	if value != "on" && value != "off" {
+		t.Fatalf("snapshot %q workspace_workflow_prefer_subagent = %q, want on or off", query, value)
+	}
+	return value
+}
+
+// The workspace snapshot field carries the effective non-session
+// workflow.prefer_subagent: project > repo > global > builtin on. A session
+// override never reaches it, even on a session snapshot of that session,
+// and each removed layer falls back to the next one.
+func TestWorkflowPreferSubagentWorkspaceSnapshot(t *testing.T) {
+	backend, store := workflowModeTestBackend(t)
+	f := startPageFixture(t, func(o *DaemonOptions) { o.Config = backend })
+	workflowModeGitInit(t, f.project)
+	worktree := settingsID("worktree", f.project)
+	workspace := settingsID("workspace", f.project)
+	sessionQuery := "?scope=session&target=boardsession&worktree=" + worktree + "&session=boardsession"
+	worktreeQuery := "?scope=builtin&worktree=" + worktree
+	projectQuery := "?scope=project&target=" + workspace
+	repoPath, _ := wsconfig.RepoPath(wsconfig.Options{RepoRoot: f.project})
+	key := wsconfig.ItemWorkflowPreferSubagent
+	expect := func(label, want string, queries ...string) {
+		t.Helper()
+		for _, query := range queries {
+			if got := workflowPreferSubagentSnapshotViaHTTP(t, f.d, query); got != want {
+				t.Fatalf("%s: snapshot %q workspace_workflow_prefer_subagent = %q, want %q", label, query, got, want)
+			}
+		}
+	}
+	writeRepo := func(body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(repoPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(repoPath, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wsconfig.InvalidatePath(repoPath)
+	}
+
+	expect("builtin", "on", "", sessionQuery, worktreeQuery, projectQuery)
+
+	workflowModeExpectStatus(t, "set global off", workflowModeMutate(t, f.d, "set",
+		`{"scope":"global","key":"`+key+`","value":"off"}`), http.StatusOK, "")
+	expect("global off", "off", "", sessionQuery, worktreeQuery, projectQuery)
+
+	// The committed repo layer outranks global wherever the workspace is
+	// known; a context-free snapshot has no repo layer.
+	writeRepo(`{"overrides":{"` + key + `":"on"}}` + "\n")
+	expect("repo on over global off", "on", sessionQuery, worktreeQuery)
+	expect("context-free ignores repo", "off", "")
+
+	workflowModeExpectStatus(t, "set project off", workflowModeMutate(t, f.d, "set",
+		`{"scope":"project","target":"`+workspace+`","key":"`+key+`","value":"off"}`), http.StatusOK, "")
+	expect("project off over repo on", "off", sessionQuery, worktreeQuery, projectQuery)
+
+	// A session override is stored, yet the workspace field still answers
+	// from the file layers, even on that session's own snapshot.
+	workflowModeExpectStatus(t, "set session on", workflowModeMutate(t, f.d, "set",
+		`{"scope":"session","target":"boardsession","context":{"worktree":"`+worktree+`","session":"boardsession"},"key":"`+key+`","value":"on"}`), http.StatusOK, "")
+	if got := store.effectiveFor("boardsession")[key]; got != "on" {
+		t.Fatalf("session override = %q, want on", got)
+	}
+	expect("session override ignored", "off", sessionQuery, worktreeQuery)
+
+	workflowModeExpectStatus(t, "reset project", workflowModeMutate(t, f.d, "reset",
+		`{"scope":"project","target":"`+workspace+`","key":"`+key+`"}`), http.StatusOK, "")
+	expect("project reset falls back to repo", "on", sessionQuery, worktreeQuery)
+
+	if err := os.Remove(repoPath); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(repoPath)
+	expect("repo removal falls back to global", "off", sessionQuery, worktreeQuery)
+
+	workflowModeExpectStatus(t, "reset global", workflowModeMutate(t, f.d, "reset",
+		`{"scope":"global","key":"`+key+`"}`), http.StatusOK, "")
+	expect("global reset falls back to builtin", "on", "", sessionQuery, worktreeQuery, projectQuery)
 }

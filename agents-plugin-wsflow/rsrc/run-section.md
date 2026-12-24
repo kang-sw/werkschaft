@@ -1,6 +1,11 @@
 ## Run ({{.SkillNamespace}}:lead-run)
 
+<!-- ws:delegation=on -->
 Execute one ticket per cycle: the worker implements and verifies while the lead edits no source. `## Delegate`'s trivial-ticket exception applies.
+<!-- /ws:delegation -->
+<!-- ws:delegation=off -->
+Execute one ticket per cycle. With `workflow.prefer_subagent` off, you may implement the ticket directly or delegate to a worker under the same approval and merge gates. `## Delegate`'s trivial-ticket exception applies.
+<!-- /ws:delegation -->
 
 ### Select
 
@@ -8,6 +13,10 @@ Named ticket wins; else **Bundled launch** `ticket-selector`, authority: "read-o
 
 ### Spawn
 
+<!-- ws:delegation=off -->
+To implement directly, run steps 1 and 3 below for blocker and Route Facts checks and the base-branch lease. Then implement and verify on the ticket `impl` branch (`{{.McpNamespace}}/git.resolve_impl_branch`, in the repo or an acquired `full` worktree) and commit via `{{.McpNamespace}}/git.commit`. For code-bearing tickets, obtain an independent read-only reviewer receipt before closing, subject to the existing gate or an authorized override. Record `### Result`, then close via `{{.McpNamespace}}/tickets.close` (`done`), and land via `{{.McpNamespace}}/git.merge` under the same approval and merge gates. Delegation remains available, and steps 2, 4, 5, and `### Handle the report` apply only when delegating to a worker.
+
+<!-- /ws:delegation -->
 1. `{{.McpNamespace}}/tickets.query(ticket_stem, format: "json")`: stop on `dispatch_blocked`. On `blocked_headings`, read `## Blocked` and treat as blocking only if still current: report/stop for a named ticket, or drop a queue-selected ticket and return to Select (report all blockers and stop if none remain). Warn/confirm if assigned elsewhere unless `not-assigned` was passed. Missing/incomplete Route Facts → capture the current Git branch before dispatch and pass it as the explicit commit branch to **Bundled launch** `ticket-handler`, authority: "workdir-write", operation `populate-facts` (handler owns the grounding commit on that named branch — do not infer a worker `impl` branch; handle `decisions`/`blocked` via `## Ticket`), then re-query once; stop if still missing or incomplete.
 2. Pick tier/scale via `### Risk Rubric` if in context (`risk.*` = hints); else **Bundled launch** `ticket-classifier`, authority: "read-only", with `Ticket: <path> (stem <stem>).`. Trust `tier:`, `scale:`, `brief:` without reading the body. If `flags:` reports blockers or contradicts Route Facts, re-check/re-dispatch or ask user instead of guessing; populate missing/incomplete facts via step 1.
 

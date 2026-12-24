@@ -43,8 +43,10 @@ const (
 	// ItemHostedLeadIdleTimeoutSeconds controls lead auto-parking; 0 disables it.
 	ItemHostedLeadIdleTimeoutSeconds = "hosted.lead_idle_timeout_seconds"
 
-	// ItemWorkflowPreferSubagent is the global preference for default
-	// delegation of eligible general work through lead-delegate. Builtin default: on.
+	// ItemWorkflowPreferSubagent is the delegation-posture preference (on|off)
+	// for default delegation of eligible general work through lead-delegate.
+	// It resolves through every scope (session > project > repo > global >
+	// builtin); a write naming no scope lands in global. Builtin default: on.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
 
 	// ItemWorkflowPreferDiagram controls whiteboard explanation style across harnesses.
@@ -358,7 +360,10 @@ func init() {
 	RegisterDefaultScope(wslockremote.SyncExcludesConfigKey, ScopeProject)
 	RegisterGlobalOnly(HostedPluginPackageKey)
 	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)
-	RegisterGlobalOnly(ItemWorkflowPreferSubagent)
+	// workflow.prefer_subagent is a cross-project delegation habit, so a write
+	// naming no scope lands in global; it still resolves through every scope
+	// so a lead session, project, or repo can choose its own posture.
+	RegisterDefaultScope(ItemWorkflowPreferSubagent, ScopeGlobal)
 	// workflow.whiteboard_enabled is a cross-project viewing habit, so a write
 	// naming no scope lands in global; it still resolves through every scope.
 	// Its harness bucket keys carry the same default, or a scope-less bucket

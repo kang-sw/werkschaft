@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"sync"
@@ -73,12 +74,16 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 					u.skipf(c.id, routerStageExplore, routerSkipExploreUnavailable)
 					return nil
 				}
-				card := wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: query, Route: name}
+				card := wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: query, Route: name,
+					Attachments: routerEntryAttachments(record.Entry)}
 				if !c.reserveRouter(gen, card) {
 					u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)
 					return nil
 				}
-				run := u.claimExplore(c, gen, card, reuse)
+				// The history owns its bounded copy; the worker needs none.
+				card.Attachments = nil
+				in := routerExploreRequest(query, record.Entry)
+				run := u.claimExplore(c, gen, card, reuse, &in)
 				if run == nil {
 					c.cancelRouter(gen, card.ID)
 				}
@@ -100,7 +105,7 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 
 // Stage T1 before releasing PageInput so a subsequent user steer observes
 // the reservation, even if Start callbacks run in reverse order.
-func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCard, reuse routerAgent) func() {
+func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCard, reuse routerAgent, in *routerExploreInput) func() {
 	rr := &c.router
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
@@ -121,6 +126,10 @@ func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCa
 	if reuse.ID == "" {
 		agent.ID = "explore-" + newReportID()
 		agent.Topic = strings.Clone(routerPrefix(card.Query, 160))
+		if strings.TrimSpace(agent.Topic) == "" && len(in.Attachments) != 0 {
+			a := in.Attachments[0]
+			agent.Topic = "attachment: " + strings.Clone(routerPrefix(cmp.Or(a.Name, a.URL, a.Kind), 140))
+		}
 	}
 	if !c.startRouter(gen, card.ID, agent.ID) {
 		u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)
@@ -145,7 +154,7 @@ func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCa
 				c.r.closeRouterExplore(previous.child.id)
 			}
 		}
-		u.runExplore(c, gen, card, slot, childID)
+		u.runExplore(c, gen, card, slot, childID, in)
 	}
 }
 
@@ -160,9 +169,12 @@ func (rr *routerRoster) remove(slot *routerSlot) bool {
 	return true
 }
 
-func (u *userRouter) runExplore(c *conv, gen uint64, card wsdashboard.RouterCard, slot *routerSlot, reuseID string) {
+// runExplore clears in once the prompt is built: the goroutine outlives the
+// turn through the idle TTL and must not keep picked text or console lines.
+func (u *userRouter) runExplore(c *conv, gen uint64, card wsdashboard.RouterCard, slot *routerSlot, reuseID string, in *routerExploreInput) {
 	r := c.r
-	childID, receipt, err := r.runRouterExplore(c.id, gen, reuseID, card.Query)
+	childID, receipt, err := r.launchRouterExplore(c.id, gen, reuseID, *in)
+	*in = routerExploreInput{}
 	var child *conv
 	var res TurnResult
 	if err != nil {
@@ -192,10 +204,11 @@ func (u *userRouter) runExplore(c *conv, gen uint64, card wsdashboard.RouterCard
 		answer += wscompact.Scrub(res.Error)
 	}
 	refs := routerCitations(answer)
+	answer, html := c.renderRouterAnswer(card.ID, answer)
 	rr := &c.router
 	rr.mu.Lock()
 	rr.remove(slot)
-	published := c.finishRouter(gen, card.ID, res.Status, answer, refs)
+	published := c.settleRouter(gen, card.ID, res.Status, answer, html, refs)
 	keep := published && res.Status == TurnDone && child != nil && child.silent != nil && !child.silent.revoked.Load()
 	if keep {
 		slot.State, slot.ActiveAt = "idle", r.now().UnixMilli()
@@ -227,4 +240,13 @@ func (u *userRouter) runExplore(c *conv, gen uint64, card wsdashboard.RouterCard
 	if childID != "" {
 		r.closeRouterExplore(childID)
 	}
+}
+
+// routerEntryAttachments names the staged uploads and references a card
+// keeps for handoff; reserveRouter copies them within the card bounds.
+func routerEntryAttachments(e wsinbox.Entry) []wsinbox.RouterAttachment {
+	if e.Routing == nil {
+		return nil
+	}
+	return e.Routing.Attachments
 }

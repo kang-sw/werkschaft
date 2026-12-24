@@ -314,7 +314,8 @@ func TestRepoScopeKeylessPlaybookReadDropsRepoScope(t *testing.T) {
 // config.list's JSON response reports the committed repo-scope file's path
 // and overrides shape, the per-knob repo_scope flag for a repo-capable knob
 // (sage_review_design), a non-repo-capable scalar knob (agents.tier, not
-// resolver-backed) and a global-only knob (bootstrap_alarm), a repo-capable
+// resolver-backed), a global-only knob (bootstrap_alarm), the full-cascade
+// lead-only workflow.prefer_subagent knob, a repo-capable
 // prompt.* knob, and the repo_scope flag on the two repo-capable
 // scoped-view items outside the tuning catalog (worktree_pool,
 // ticket-assignee-aware).
@@ -359,6 +360,7 @@ func TestConfigListReportsRepoScopeFields(t *testing.T) {
 		"prompt.UserPreferenceSection": "prompt.UserPreferenceSection.<claude|codex|agy|werk|pi-rpc|all>",
 		"agents.tier":                  "",
 		"bootstrap_alarm":              "",
+		"workflow.prefer_subagent":     "workflow.prefer_subagent",
 	}
 	for _, k := range view.Knobs {
 		if want, ok := wantRepoKey[k.ID]; ok && k.RepoKey != want {
@@ -391,6 +393,9 @@ func TestConfigListReportsRepoScopeFields(t *testing.T) {
 	}
 	if !knobSeen["bootstrap_alarm"] || knobRepoScope["bootstrap_alarm"] {
 		t.Fatalf("bootstrap_alarm knob repo_scope = %v (seen=%v), want false (global-only)", knobRepoScope["bootstrap_alarm"], knobSeen["bootstrap_alarm"])
+	}
+	if !knobSeen["workflow.prefer_subagent"] || !knobRepoScope["workflow.prefer_subagent"] {
+		t.Fatalf("workflow.prefer_subagent knob repo_scope = %v (seen=%v), want true (full scope cascade)", knobRepoScope["workflow.prefer_subagent"], knobSeen["workflow.prefer_subagent"])
 	}
 	if !knobSeen["prompt.UserPreferenceSection"] || !knobRepoScope["prompt.UserPreferenceSection"] {
 		t.Fatalf("prompt.UserPreferenceSection knob repo_scope = %v (seen=%v), want true", knobRepoScope["prompt.UserPreferenceSection"], knobSeen["prompt.UserPreferenceSection"])
@@ -668,7 +673,8 @@ func TestConfigListWeightLeverDescriptionsStateValues(t *testing.T) {
 		{"sage_review", []string{"auto requires one completeness-reviewer pass", "ask asks the user whether to run it", "off skips it"}},
 		{"review_phase", []string{"lite (builtin) runs", "correctness/test and performance reviewers in parallel", "full runs correctness, fit, test, and performance reviewers", "off runs none"}},
 		{"agents.tier", []string{"small, medium, large, xlarge"}},
-		{"workflow.prefer_subagent", []string{"on (builtin) adds a standing line", "/lead-delegate routing playbook", "agent.spawn_playbook", "host-native subagents", "off leaves"}},
+		{"workflow.prefer_subagent", []string{"on (builtin) adds a standing line", "/lead-delegate routing playbook", "agent.spawn_playbook", "host-native subagents", "off permits the lead to do that work directly", "required independent review stay in force", "strictly on or off", "preference.<slot> entries never change it", "session > project > repo > global > builtin", "lead session_key"}},
+		{"preference.<slot>", []string{"not a second delegation policy", "workflow.prefer_subagent"}},
 	}
 	for _, c := range cases {
 		desc, ok := descriptions[c.id]

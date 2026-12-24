@@ -9,13 +9,14 @@ import type { DiffPayload, ViewInstance, WsViewGlobal } from "./types.ts";
 export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): ViewInstance[] {
   const instances: ViewInstance[] = [];
   initSharedMermaid(globalObj);
-  new MutationObserver(function (muts) {
+  const themeObserver = new MutationObserver(function (muts) {
     let themeChanged = false;
     for (let i = 0; i < muts.length; i++) {
       if (muts[i]!.attributeName === "data-theme") themeChanged = true;
     }
     if (themeChanged) void refreshTheme().catch(() => { /* Initial failures are reported per view. */ });
-  }).observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  });
+  themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]').forEach(function (source) {
     const target = doc.createElement("div");
@@ -42,5 +43,19 @@ export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): V
   });
   if (globalObj.wbDocViews) bindContinuity(instances, globalObj.wbDocViews);
   globalObj.WsView = { mount: createView, refreshTheme, focusDiagram, evalExpr };
+  // A parent that removes the iframe (router card collapse/update/eviction) unloads the document; tear
+  // down document listeners, observers and per-view timers deterministically instead of relying on GC.
+  // A persisted (bfcache) pagehide keeps the document alive, so it must keep its views.
+  let released = false;
+  const release = function (event: Event): void {
+    if (released || (event as PageTransitionEvent).persisted) return;
+    released = true;
+    globalObj.removeEventListener("pagehide", release);
+    themeObserver.disconnect();
+    for (const instance of instances) {
+      try { instance.destroy(); } catch { /* One failed view must not keep the others alive. */ }
+    }
+  };
+  globalObj.addEventListener("pagehide", release);
   return instances;
 }

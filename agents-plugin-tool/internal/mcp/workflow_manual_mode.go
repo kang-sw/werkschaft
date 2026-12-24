@@ -1,12 +1,15 @@
 // workflow_manual_mode.go selects the manual variant for the connection's
-// captured workflow mode and resolves paired ws:mode blocks in its text.
+// captured workflow mode and resolves paired ws:mode and ws:delegation
+// blocks in its text.
 package mcp
 
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -93,17 +96,44 @@ func (s *Server) loadVanillaManualPart(rsrcRoot fs.FS, part string) (string, err
 	return substitutePlaybookVars(text, nil, map[string]string{"McpNamespace": s.runtimeNamespace()})
 }
 
-const (
-	modeBlockEnd = "<!-- /ws:mode -->"
-	modeBlockPre = "<!-- ws:mode="
-	modeBlockSuf = " -->"
+// markerBlockFamily names one family of paired line markers resolved in a
+// verified template body: "<!-- <name>=<variant> -->" opens a block and the
+// unlabelled "<!-- /<name> -->" closes the innermost open block. values, when
+// non-empty, is the closed set of accepted variants; a start marker naming
+// any other variant is malformed rather than silently dropped.
+type markerBlockFamily struct {
+	name   string
+	values []string
+}
+
+var (
+	// modeBlocks are the ws:mode blocks; any variant name is accepted.
+	modeBlocks = markerBlockFamily{name: "ws:mode"}
+	// delegationBlocks are the ws:delegation blocks selected by the resolved
+	// workflow.prefer_subagent posture (see selectDelegationBlocks).
+	delegationBlocks = markerBlockFamily{name: "ws:delegation", values: []string{preferSubagentEnabledValue, "off"}}
 )
+
+func (f markerBlockFamily) start() string { return "<!-- " + f.name + "=" }
+func (f markerBlockFamily) end() string   { return "<!-- /" + f.name + " -->" }
 
 // selectModeBlocks keeps content whose enclosing ws:mode blocks all name
 // variant (nested blocks stack; the unlabelled end marker closes the
 // innermost block) and removes the marker lines. A stray end marker or
 // an unterminated block is an error.
 func selectModeBlocks(body, variant string) (string, error) {
+	return selectMarkerBlocks(body, modeBlocks, variant)
+}
+
+// selectMarkerBlocks is selectModeBlocks for any marker family. Lines of
+// other families pass through untouched, and a body that holds none of
+// family's markers is returned unchanged.
+func selectMarkerBlocks(body string, family markerBlockFamily, variant string) (string, error) {
+	pre, end := family.start(), family.end()
+	const suf = " -->"
+	if !strings.Contains(body, pre) && !strings.Contains(body, end) {
+		return body, nil
+	}
 	lines := strings.Split(body, "\n")
 	out := make([]string, 0, len(lines))
 	var stack []string
@@ -117,17 +147,17 @@ func selectModeBlocks(body, variant string) (string, error) {
 	}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(trimmed, modeBlockPre); ok {
-			name, ok = strings.CutSuffix(name, modeBlockSuf)
-			if !ok || name == "" || strings.ContainsAny(name, " \t") {
-				return "", fmt.Errorf("malformed ws:mode start marker at line %d", i+1)
+		if name, ok := strings.CutPrefix(trimmed, pre); ok {
+			name, ok = strings.CutSuffix(name, suf)
+			if !ok || name == "" || strings.ContainsAny(name, " \t") || (len(family.values) > 0 && !slices.Contains(family.values, name)) {
+				return "", fmt.Errorf("malformed %s start marker at line %d", family.name, i+1)
 			}
 			stack = append(stack, name)
 			continue
 		}
-		if trimmed == modeBlockEnd {
+		if trimmed == end {
 			if len(stack) == 0 {
-				return "", fmt.Errorf("ws:mode end marker without start at line %d", i+1)
+				return "", fmt.Errorf("%s end marker without start at line %d", family.name, i+1)
 			}
 			stack = stack[:len(stack)-1]
 			continue
@@ -137,7 +167,36 @@ func selectModeBlocks(body, variant string) (string, error) {
 		}
 	}
 	if len(stack) > 0 {
-		return "", fmt.Errorf("unterminated ws:mode block for %q", stack[len(stack)-1])
+		return "", fmt.Errorf("unterminated %s block for %q", family.name, stack[len(stack)-1])
 	}
 	return strings.Join(out, "\n"), nil
+}
+
+// delegationPostureStems are the playbooks whose verified template bodies
+// carry ws:delegation blocks: the lead workflow manual (wsflow and vanilla
+// parts) and the lead-run and lead-delegate playbooks that share its
+// run-section and delegate-section parts.
+var delegationPostureStems = map[string]bool{
+	workflowManualPlaybookName: true,
+	"lead-run":                 true,
+	"lead-delegate":            true,
+}
+
+// selectDelegationBlocks keeps the ws:delegation=on or =off blocks of a
+// verified template body according to the render's posture. It reads the
+// posture only when the body holds a delegation marker.
+func selectDelegationBlocks(body string, posture *delegationPosture) (string, error) {
+	family := delegationBlocks
+	if !strings.Contains(body, family.start()) && !strings.Contains(body, family.end()) {
+		return body, nil
+	}
+	on, err := posture.enabled()
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
+	}
+	variant := "off"
+	if on {
+		variant = preferSubagentEnabledValue
+	}
+	return selectMarkerBlocks(body, family, variant)
 }

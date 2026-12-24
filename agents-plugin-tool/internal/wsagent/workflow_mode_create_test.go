@@ -19,6 +19,10 @@ type workflowModeLeadKeys struct {
 	overrides   map[string]map[string]string
 	deletedKeys []string
 	setErr      error
+	// setErrItem limits setErr to SetOverride calls for this item when set.
+	setErrItem string
+	// deletedOverrides logs DeleteOverride calls as key+"|"+item.
+	deletedOverrides []string
 }
 
 func newWorkflowModeLeadKeys(base *fakeLeadKeys) *workflowModeLeadKeys {
@@ -42,7 +46,7 @@ func (k *workflowModeLeadKeys) GetOverride(key, item string) (string, bool) {
 func (k *workflowModeLeadKeys) SetOverride(key, item, value string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.setErr != nil {
+	if k.setErr != nil && (k.setErrItem == "" || k.setErrItem == item) {
 		return k.setErr
 	}
 	if k.overrides[key] == nil {
@@ -55,6 +59,7 @@ func (k *workflowModeLeadKeys) SetOverride(key, item, value string) error {
 func (k *workflowModeLeadKeys) DeleteOverride(key, item string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.deletedOverrides = append(k.deletedOverrides, key+"|"+item)
 	if m := k.overrides[key]; m != nil {
 		delete(m, item)
 	}
@@ -71,6 +76,12 @@ func (k *workflowModeLeadKeys) DeleteLeadKey(key string) error {
 
 func (k *workflowModeLeadKeys) hasOverride(key, item string) (string, bool) {
 	return k.GetOverride(key, item)
+}
+
+func (k *workflowModeLeadKeys) overrideDeletes() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Clone(k.deletedOverrides)
 }
 
 func (k *workflowModeLeadKeys) deleted() []string {

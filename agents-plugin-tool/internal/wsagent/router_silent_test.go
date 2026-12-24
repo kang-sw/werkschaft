@@ -462,3 +462,53 @@ func TestSilentReportLaunchFailure(t *testing.T) {
 	}
 	f.quiet(t)
 }
+
+// An attachment-only request (staged files, picks or consoles) launches a
+// new explorer and reuses a warm one; an empty request never launches.
+func TestRouterExploreAttachmentOnlyLaunch(t *testing.T) {
+	f := newSilentFixture(t)
+	r, lead, gen := f.runner, f.lead.ReplyID, f.lead.OpenGen
+	if _, ch, err := r.launchRouterExplore(lead, gen, "", routerExploreInput{Query: " \n"}); err == nil || ch != nil {
+		t.Fatal("launched an explorer for an empty request")
+	}
+	staged := "/state/sessions/" + lead + "/inbox/attachments/shot.png"
+	first := routerExploreInput{Attachments: []routerAttachment{{Kind: "image", Name: "shot.png", MIME: "image/png", Path: staged}}}
+	id, ch, err := r.launchRouterExplore(lead, gen, "", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p *fakeProc
+	wstestutil.Wait(t, "explorer launch", func() (bool, string) {
+		if f.backend.startCount() > 0 {
+			p = f.backend.proc(0)
+			return true, ""
+		}
+		return len(ch) > 0, "waiting for backend"
+	})
+	if p == nil {
+		t.Fatalf("launch failed: %+v", <-ch)
+	}
+	prompt, _ := wstestutil.WaitSignalOr(t, "first prompt", nil, p.sent)
+	if !strings.Contains(prompt, staged) || !strings.Contains(prompt, "without text") || !strings.Contains(prompt, "<ws:view>") {
+		t.Fatalf("new explorer prompt %q", prompt)
+	}
+	p.reply("a screenshot")
+	silentReceipt(t, ch, id, TurnDone, "a screenshot")
+	second := routerExploreInput{
+		Attachments: []routerAttachment{{Kind: "console_log", URL: "https://example.test/", Lines: 1}},
+		Excerpts:    `<wb:console url="https://example.test/">TypeError: boom</wb:console>`,
+	}
+	next, ch, err := r.launchRouterExplore(lead, gen, id, second)
+	if err != nil || next != id {
+		t.Fatalf("reuse = %q, %v", next, err)
+	}
+	prompt, _ = wstestutil.WaitSignalOr(t, "reused prompt", nil, p.sent)
+	if !strings.Contains(prompt, "TypeError: boom") || !strings.Contains(prompt, `"kind":"console_log"`) || strings.Contains(prompt, staged) ||
+		f.backend.startCount() != 1 {
+		t.Fatalf("reused explorer prompt %q", prompt)
+	}
+	p.reply("a type error")
+	silentReceipt(t, ch, id, TurnDone, "a type error")
+	r.closeRouterExplore(id)
+	f.quiet(t)
+}

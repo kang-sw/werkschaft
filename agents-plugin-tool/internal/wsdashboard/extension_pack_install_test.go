@@ -26,7 +26,8 @@ import (
 func extensionTestOpts(t *testing.T) (wsconfig.Options, string) {
 	t.Helper()
 	home := t.TempDir()
-	return wsconfig.Options{ConfigHome: home}, home
+	cache := t.TempDir()
+	return wsconfig.Options{ConfigHome: home, CacheHome: cache}, home
 }
 
 func makeZipWithModes(t *testing.T, entries []struct {

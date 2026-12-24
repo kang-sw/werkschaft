@@ -158,9 +158,24 @@ type Chip struct {
 	SentAt int64 `json:"sentAt,omitempty"`
 }
 
+// RouterInput accompanies a staged send only. Text precedes file block
+// expansion, so the classifier need never parse or truncate delivery data.
+type RouterInput struct {
+	Text        string
+	Attachments []RouterAttachment
+}
+
+// RouterAttachment describes a resolved upload or reference, never its bytes.
+type RouterAttachment struct {
+	Name string `json:"name"`
+	MIME string `json:"mime"`
+	Path string `json:"path"`
+}
+
 // Entry is one held message.
 type Entry struct {
-	SchemaVersion int `json:"schemaVersion"`
+	Routing       *RouterInput `json:"-"`
+	SchemaVersion int          `json:"schemaVersion"`
 	// Operator is set by a trusted operator send before the entry is stored.
 	Operator bool `json:"operator,omitempty"`
 	// User marks a message authored by a human user (dashboard composer, REST

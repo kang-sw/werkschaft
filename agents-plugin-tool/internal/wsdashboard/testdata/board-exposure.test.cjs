@@ -99,6 +99,7 @@ function readingCount() {
     function boardLandingMeasured() {}
     var frameSizes=new Map(),frameSizeFrame=0,themes=0,shHidden=false;
     function convoFrameHeights(){}
+    function routerFrameHeights(){}
     function postTheme(){themes++;}
     units.forEach(function(n){n.style.height='40px';frameSizes.set(n,120);});
     units[0].wbGrow=true;

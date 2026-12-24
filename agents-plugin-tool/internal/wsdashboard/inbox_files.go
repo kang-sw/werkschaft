@@ -259,3 +259,68 @@ func appendFileBlocks(text string, files []messageFile) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// imageUpload is one new image: the browser's file name, used in refusals
+// and routing metadata, the file's bytes as standard base64, and its image
+// number (0, or absent, lets the inbox number it).
+type imageUpload struct {
+	Name string `json:"name"`
+	Data string `json:"data"`
+	N    int    `json:"n"`
+}
+
+// decodedImage is an upload that passed the checks, with its sniffed type
+// and that type's extension.
+type decodedImage struct {
+	name, mime, ext string
+	data            []byte
+	n               int
+}
+
+// sniffedExt maps the content types the route accepts, as
+// http.DetectContentType sniffs them, to the file extension it writes: the
+// formats both hosts' read tools open as images.
+var sniffedExt = map[string]string{
+	"image/png":  "png",
+	"image/jpeg": "jpg",
+	"image/gif":  "gif",
+	"image/webp": "webp",
+}
+
+// imageMIME is the content type of a stored image attachment, by the
+// extension its write gave it.
+func imageMIME(name string) string {
+	ext := strings.TrimPrefix(filepath.Ext(name), ".")
+	for mime, e := range sniffedExt {
+		if e == ext {
+			return mime
+		}
+	}
+	return ""
+}
+
+// decodeImage checks one new image: valid base64, at most maxImageBytes
+// decoded, and content that sniffs as one of sniffedExt's types, whatever
+// the browser labelled it.
+func decodeImage(up imageUpload) (decodedImage, int, string) {
+	label := up.Name
+	if len(label) > 80 {
+		label = label[:80]
+	}
+	if base64.StdEncoding.DecodedLen(len(up.Data)) > maxImageBytes+2 {
+		return decodedImage{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("image %q is larger than %d MiB", label, maxImageBytes>>20)
+	}
+	data, err := base64.StdEncoding.DecodeString(up.Data)
+	if err != nil || len(data) == 0 {
+		return decodedImage{}, http.StatusBadRequest, fmt.Sprintf("image %q is not valid base64 data", label)
+	}
+	if len(data) > maxImageBytes {
+		return decodedImage{}, http.StatusRequestEntityTooLarge, fmt.Sprintf("image %q is larger than %d MiB", label, maxImageBytes>>20)
+	}
+	mime := http.DetectContentType(data)
+	ext, ok := sniffedExt[mime]
+	if !ok {
+		return decodedImage{}, http.StatusUnsupportedMediaType, fmt.Sprintf("image %q is not a PNG, JPEG, GIF, or WebP image", label)
+	}
+	return decodedImage{name: wsinbox.CleanTextFileName(up.Name), mime: mime, ext: ext, data: data, n: up.N}, http.StatusOK, ""
+}

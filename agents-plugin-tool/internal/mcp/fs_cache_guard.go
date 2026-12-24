@@ -24,7 +24,8 @@ import (
 //     proj/<key>/shared/docs/** and scratch/<scratch-id>/**, for any caller;
 //   - daemon state: exact regular files only, never a listing or a walk —
 //     sessions/<id>/inbox/attachments/<attachment> when <id> is the bound
-//     caller's reply ID or on its session lineage,
+//     caller's reply ID or on its session lineage, or (fs.read only) the
+//     owning Lead of a live silent non-board router explorer,
 //     sessions/<own-id>/<import file> for the bound caller alone, and
 //     ws/daemon.screenshot captures (sessions/<id>/screenshots/<shot> for the
 //     connection's conversation, the caller or its lineage;
@@ -83,6 +84,10 @@ type fsCacheGuard struct {
 	lineage      func() []string
 	lineageIDs   []string
 	lineageRead  bool
+	// exploreLead, set only for fs.read, names a live silent explorer's
+	// owning Lead ("" otherwise). It is consulted on every judgement, so
+	// each of the lexical, resolved and opened checks re-proves ownership.
+	exploreLead func() string
 }
 
 // newFSCacheGuard resolves the guarded roots for one fs.* call by the
@@ -308,7 +313,7 @@ func (g *fsCacheGuard) classifyState(rel []string) fsGuardVerdict {
 		return fsGuardDenyImport
 	case len(rel) == 5 && rel[2] == "inbox" && rel[3] == "attachments" &&
 		(wsinbox.ValidAttachmentName(rel[4]) || wsinbox.ValidTextAttachmentName(rel[4]) || wsinbox.ValidBinaryAttachmentName(rel[4])):
-		if g.related(id) {
+		if g.related(id) || g.exploreOwns(id) {
 			return fsGuardFile
 		}
 	case len(rel) == 4 && rel[2] == "screenshots" && fsScreenshotName.MatchString(rel[3]):
@@ -336,6 +341,12 @@ func (g *fsCacheGuard) related(id string) bool {
 		}
 	}
 	return slices.Contains(g.lineageIDs, id)
+}
+
+// exploreOwns reports whether reply ID id is the live owning Lead of a
+// silent explorer reading through fs.read. It adds no lineage.
+func (g *fsCacheGuard) exploreOwns(id string) bool {
+	return g.exploreLead != nil && id != "" && g.exploreLead() == id
 }
 
 func fsGuardRefusal(v fsGuardVerdict) error {

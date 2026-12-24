@@ -589,6 +589,118 @@ func TestSupportChoicesSessionControlCapabilities(t *testing.T) {
 	})
 }
 
+func TestSupportChoicesWorkflowPreferSubagentCapability(t *testing.T) {
+	t.Run("profile, registry and agy lead harnesses advertise it", func(t *testing.T) {
+		sh := newSupportHarness(t)
+		sh.config.Backends["custom-lead"] = BackendRegistration{
+			Backend:         &fakeBackend{exe: "custom-lead"},
+			LeadProfile:     "custom-lead-profile",
+			PermissionModes: LeadPermissionModes,
+		}
+		sh.config.Backends[BackendAgy] = BackendRegistration{
+			Backend:         &fakeBackend{exe: "fake-agy"},
+			LeadProfile:     "lead-agy",
+			PermissionModes: LeadPermissionModes,
+		}
+		sh.restart()
+		ans := sh.support.Choices(context.Background())
+		for _, name := range []string{BackendClaude, "custom-lead", BackendAgy} {
+			h := harnessByName(t, ans, name)
+			if !h.Lead || !h.WorkflowPreferSubagent || !h.WorkflowMode {
+				t.Fatalf("%s capabilities = lead:%v workflow_prefer_subagent:%v workflow_mode:%v, want all true", name, h.Lead, h.WorkflowPreferSubagent, h.WorkflowMode)
+			}
+			raw, err := json.Marshal(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), `"workflow_prefer_subagent":true`) {
+				t.Fatalf("%s JSON lacks workflow_prefer_subagent: %s", name, raw)
+			}
+		}
+	})
+
+	t.Run("non-lead support profile omits it", func(t *testing.T) {
+		sh := newSupportHarness(t)
+		reg := sh.config.Backends[BackendClaude]
+		reg.LeadProfile = ""
+		sh.config.Backends[BackendClaude] = reg
+		sh.restart()
+		h := harnessByName(t, sh.support.Choices(context.Background()), BackendClaude)
+		if h.WorkflowPreferSubagent {
+			t.Fatalf("non-lead workflow_prefer_subagent = true")
+		}
+		raw, err := json.Marshal(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"workflow_prefer_subagent"`) {
+			t.Fatalf("false capability was not omitted: %s", raw)
+		}
+	})
+
+	t.Run("worker-only picker omits it", func(t *testing.T) {
+		sh := newSupportHarness(t)
+		sh.config.Backends["picker-only"] = BackendRegistration{
+			Backend:       &fakeBackend{exe: "picker-only"},
+			WorkerCapable: true,
+		}
+		sh.restart()
+		var picker SupportHarness
+		eventually(t, "picker listing ready", func() bool {
+			for _, p := range sh.support.Choices(context.Background()).Pickers {
+				if p.Harness == "picker-only" {
+					picker = p
+					return true
+				}
+			}
+			return false
+		})
+		raw, err := json.Marshal(picker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if picker.WorkflowPreferSubagent || strings.Contains(string(raw), `"workflow_prefer_subagent"`) {
+			t.Fatalf("picker should omit workflow_prefer_subagent: %s", raw)
+		}
+	})
+
+	t.Run("legacy readers and old responses", func(t *testing.T) {
+		newHarness := SupportHarness{Harness: BackendClaude, Profile: SupportProfileClaude, Available: true, Lead: true, WorkflowMode: true, WorkflowPreferSubagent: true}
+		raw, err := json.Marshal(ChoicesAnswer{Harnesses: []SupportHarness{newHarness}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A pre-field reader (workflow_mode era) ignores the additive bit.
+		type oldSupportHarness struct {
+			Harness      string `json:"harness"`
+			Lead         bool   `json:"lead,omitempty"`
+			WorkflowMode bool   `json:"workflow_mode,omitempty"`
+		}
+		var oldView struct {
+			Harnesses []oldSupportHarness `json:"harnesses"`
+		}
+		if err := json.Unmarshal(raw, &oldView); err != nil {
+			t.Fatalf("old client rejected new response: %v", err)
+		}
+		if len(oldView.Harnesses) != 1 || !oldView.Harnesses[0].Lead || !oldView.Harnesses[0].WorkflowMode {
+			t.Fatalf("old client view = %+v", oldView.Harnesses)
+		}
+		// New readers decode old responses as capability absent.
+		for _, oldResponse := range []string{
+			`{"harness":"claude","profile":"tracker-support-claude","available":true,"lead":true,"workflow_mode":true}`,
+			`{"harness":"claude","profile":"tracker-support-claude","available":true,"lead":true,"workflow_mode":true,"workflow_prefer_subagent":false}`,
+		} {
+			var got SupportHarness
+			if err := json.Unmarshal([]byte(oldResponse), &got); err != nil {
+				t.Fatalf("new client rejected old response: %v", err)
+			}
+			if got.WorkflowPreferSubagent || !got.WorkflowMode || !got.Lead {
+				t.Fatalf("old response decoded to %+v", got)
+			}
+		}
+	})
+}
+
 func TestSupportChoicesMarkAMissingBinaryUnavailable(t *testing.T) {
 	stubLookPath(t, "claude-x")
 	listing := &supportListingFixture{ClaudeBackend: ClaudeBackend{Command: "claude-x"}}
