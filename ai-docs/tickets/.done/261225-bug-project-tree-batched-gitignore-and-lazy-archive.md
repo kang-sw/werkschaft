@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4d10ab5c0facea46
 sage-review-completeness-reviewed: 4d10ab5c0facea46
+completed: 2026-12-25
 ---
 
 # Batch git check-ignore by depth and lazily resolve archived parent anchors in project.tree
