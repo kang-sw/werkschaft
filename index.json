@@ -493,7 +493,14 @@
       "registered_at": "2026-12-24T06:06:30Z"
     },
     "261224-bug-windows-dacl-hardening-dashboard-secrets": {
-      "registered_at": "2026-12-24T06:03:51Z"
+      "registered_at": "2026-12-24T06:03:51Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T06:08:37Z"
+      }
     },
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
       "registered_at": "2026-12-24T04:49:22Z",
