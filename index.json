@@ -483,7 +483,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T14:26:10Z"
+        "touched_at": "2026-12-24T14:26:42Z",
+        "impl": {
+          "branch": "impl/develop/briar-cleft-dill"
+        }
       }
     },
     "261224-feat-forge-github-gitlab-builtin-extension": {
