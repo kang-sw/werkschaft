@@ -457,19 +457,6 @@
         }
       }
     },
-    "261223-bug-pre-router-ephemeral-cold-start-and-attachment-contract": {
-      "registered_at": "2026-12-23T05:39:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T07:57:43Z",
-        "impl": {
-          "branch": "impl/develop/woozy-voice-acre"
-        }
-      }
-    },
     "261223-bug-wraphold-zombie-running-deadlock": {
       "registered_at": "2026-12-22T21:58:59Z"
     },
@@ -478,6 +465,9 @@
     },
     "261224-feat-ext-chat-ui-polish-and-mail-docked-header": {
       "registered_at": "2026-12-24T00:35:59Z"
+    },
+    "261224-refactor-split-dashboard-assets-wave2-slot2": {
+      "registered_at": "2026-12-24T00:52:32Z"
     },
     "261224-refactor-split-dashboard-ticketmap-and-tracker-panel": {
       "registered_at": "2026-12-24T00:01:11Z"
