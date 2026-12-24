@@ -511,9 +511,6 @@
     "261224-refactor-split-companion-vrm-core-js-wave2": {
       "registered_at": "2026-12-24T02:20:02Z"
     },
-    "261224-refactor-split-dashboard-assets-wave2-slot3": {
-      "registered_at": "2026-12-24T01:41:43Z"
-    },
     "261224-refactor-split-dashboard-board-core-wave2": {
       "registered_at": "2026-12-24T02:54:30Z"
     },
@@ -582,7 +579,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-24T02:48:00Z",
         "impl": {
           "branch": "impl/develop/corny-bully-old"
