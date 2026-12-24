@@ -5,7 +5,7 @@ import { ChatNotifier, NoticePrefs, NoticeRing, noticePrefsKey, noticeTag, notic
 import type { NoticeTarget } from './notifications.ts';
 
 type Shown = { title: string; body: string; tag: string };
-interface Page { werkschaftNotify?: { notify(title: string, body: string, tag: string): boolean; onClick(run: (payload: { tag?: string }) => void): () => void }; focus(): void; setTimeout(run: () => void): number; focused: number }
+interface Page { werkschaftSecondary?: boolean; WsToast?: { show(text: string): void }; werkschaftNotify?: { notify(title: string, body: string, tag: string): boolean; onClick(run: (payload: { tag?: string }) => void): () => void }; focus(): void; setTimeout(run: () => void): number; focused: number }
 const page: Page = { focused: 0, focus() { this.focused++; }, setTimeout(run) { queueMicrotask(run); return 1; } };
 Object.defineProperty(globalThis, 'window', { value: page, configurable: true });
 
@@ -91,6 +91,36 @@ test('without the desktop bridge a click asks the browser once and its notice op
     desktop(false); await t.arrive(message('m2')); assert.equal(made.length, 2, 'a refusing bridge falls back to the browser');
     delete page.werkschaftNotify; Browser.permission = 'denied'; const blocked = tab(); await blocked.prefs.toggle(); assert.equal(blocked.prefs.state(), 'off');
   } finally { delete (globalThis as { Notification?: unknown }).Notification; }
+});
+
+test('delivery uses the shell first, falls back to the browser once, and stays silent in a secondary window', async () => {
+  const made: string[] = [];
+  class Browser { static permission = 'granted'; static async requestPermission() { return Browser.permission; } onclick: (() => void) | null = null; constructor(title: string) { made.push(title); } close() {} }
+  Object.defineProperty(globalThis, 'Notification', { value: Browser, configurable: true });
+  try {
+    const native = desktop(), t = tab(); await t.prefs.toggle();
+    await t.arrive(); assert.deepEqual([native.shown.length, made.length], [1, 0], 'never both');
+    Browser.permission = 'denied'; await t.arrive(message('m2')); assert.deepEqual([native.shown.length, made.length], [2, 0], 'browser permission does not block the shell');
+    const off = tab(); await off.prefs.toggle(); assert.equal(off.prefs.state(), 'on');
+    Browser.permission = 'granted'; page.werkschaftNotify = { notify: () => { throw new Error('gone'); }, onClick: () => () => {} };
+    await t.arrive(message('m3')); assert.equal(made.length, 1, 'a failing shell falls back');
+
+    const main = desktop(); page.werkschaftSecondary = true;
+    await t.arrive(message('m4')); assert.deepEqual([main.shown.length, made.length], [0, 1]);
+    delete page.werkschaftNotify; await t.arrive(message('m5')); assert.equal(made.length, 1, 'the browser does not stand in there');
+    delete page.werkschaftSecondary; const other = desktop();
+    await tab(t.store as ReturnType<typeof memory>).arrive(message('m4')); assert.equal(other.shown.length, 1, 'the main window still shows it');
+    page.werkschaftSecondary = true; t.state.viewing = true; await t.arrive(message('m6'));
+    delete page.werkschaftSecondary; await tab(t.store as ReturnType<typeof memory>).arrive(message('m6')); assert.equal(other.shown.length, 1, 'read in the secondary window');
+  } finally { delete page.werkschaftSecondary; delete (globalThis as { Notification?: unknown }).Notification; }
+});
+
+test('without the shell a denied permission leaves notifications off and says so', async () => {
+  const said: string[] = [];
+  Object.defineProperty(globalThis, 'Notification', { value: class { static permission = 'denied'; }, configurable: true });
+  delete page.werkschaftNotify; page.WsToast = { show: text => { said.push(text); } };
+  try { const t = tab(); await t.prefs.toggle(); assert.deepEqual([t.prefs.state(), said.length], ['off', 1]); }
+  finally { delete page.WsToast; delete (globalThis as { Notification?: unknown }).Notification; }
 });
 
 test('a notice names the sender and the group, and an attachment stands in for missing text', () => {

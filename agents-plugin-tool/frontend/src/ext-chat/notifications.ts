@@ -34,12 +34,15 @@ function record(value: unknown): Record<string, unknown> { return value && typeo
 
 // The bridge and the toast belong to the top page. A dashboard inside the shell
 // is a same-origin frame of it.
-function fromFrames<T>(name: string): T | null {
+function fromFrames<T>(name: string, fits: (value: unknown) => boolean = Boolean): T | null {
   for (const read of [() => window, () => window.parent, () => window.top]) {
-    try { const value = (read() as unknown as Record<string, unknown> | null)?.[name]; if (value) return value as T; } catch { /* Another origin's frame. */ }
+    try { const value = (read() as unknown as Record<string, unknown> | null)?.[name]; if (fits(value)) return value as T; } catch { /* Another origin's frame. */ }
   }
   return null;
 }
+// A secondary Werkschaft window shows no notices, as its main window does.
+// Read when needed: the shell may mark the window after this script loads.
+const secondary = (): boolean => fromFrames('werkschaftSecondary', value => value === true) === true;
 const nativeBridge = (): NativeBridge | null => { const bridge = fromFrames<NativeBridge>('werkschaftNotify'); return typeof bridge?.notify === 'function' ? bridge : null; };
 const browserNotices = (): BrowserNotices | null => (globalThis as unknown as { Notification?: BrowserNotices }).Notification ?? null;
 const toast = (text: string): void => { fromFrames<{ show?(text: string): void }>('WsToast')?.show?.(text); };
@@ -135,7 +138,7 @@ export class ChatNotifier {
   readonly shown = new Map<string, NoticeTarget>(); working: Promise<void> | null = null; disposed = false; release: () => void = () => {};
   constructor(api: ChatAPI, host: NoticeHost, prefs = new NoticePrefs(), ring = new NoticeRing()) {
     this.api = api; this.host = host; this.prefs = prefs; this.ring = ring;
-    const off = nativeBridge()?.onClick?.(payload => { if (this.host.foremost()) this.clicked(payload?.tag); }); if (typeof off === 'function') this.release = off;
+    const off = nativeBridge()?.onClick?.(payload => { if (!secondary() && this.host.foremost()) this.clicked(payload?.tag); }); if (typeof off === 'function') this.release = off;
   }
   dispose(): void { this.disposed = true; this.queue.clear(); this.release(); this.prefs.watchers.clear(); }
 
@@ -165,6 +168,8 @@ export class ChatNotifier {
     if (Date.now() - m.ts_ms > freshFor || (page.local_last_read_ts_ms || 0) >= m.ts_ms) return;
     if (!this.host.foremost()) await new Promise<void>(resolve => { window.setTimeout(resolve, 400); });
     const seen = this.host.viewing(target), id = noticeTag(target, m.ext_msg_id);
+    // Unclaimed, so the main window can still show it.
+    if (secondary() && !seen) return;
     // A message seen in its room is claimed too, so a later edit stays quiet.
     if (!await this.ring.claim(id) || seen || this.silent(target, room)) return;
     await this.deliver(target, id, noticeText(m, room));
