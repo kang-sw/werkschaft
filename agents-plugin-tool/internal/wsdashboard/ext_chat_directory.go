@@ -256,10 +256,11 @@ func (d *Daemon) handleExtChatSearch(w http.ResponseWriter, r *http.Request) {
 			if cached && cachedMessage.DeletedAtMS > 0 {
 				continue
 			}
-			message := wschat.Message{RecordIdentity: wschat.RecordIdentity{PluginID: plugin, WorkspaceExtID: hit.WorkspaceID}, ConversationExtID: hit.ConvID, ExtMsgID: hit.ExtMsgID, TSMS: hit.TsMs, SenderExtID: hit.SenderExtID, PlainFallback: hit.Snippet, DeliveryState: "committed"}
-
+			var message wschat.Message
 			if cached {
 				message = cachedMessage
+			} else {
+				message = extChatRemoteSearchMessage(plugin, hit)
 			}
 			page.Hits = append(page.Hits, wschat.SearchHit{Message: message, Snippet: hit.Snippet})
 		}
@@ -270,6 +271,71 @@ func (d *Daemon) handleExtChatSearch(w http.ResponseWriter, r *http.Request) {
 		page.NextCursor = string(raw)
 	}
 	writeJSON(w, 200, page)
+}
+
+// extChatRemoteSearchMessage extends an uncached remote-only hit with
+// allowlisted fields from hit.Message. Hit identity, PlainFallback, and
+// DeliveryState remain authoritative, and raw MailMeta.BodyHTML is always
+// cleared after decoding. Malformed or wrongly typed adapter values are
+// ignored without failing the request.
+func extChatRemoteSearchMessage(plugin string, hit wschat.RemoteHit) wschat.Message {
+	m := wschat.Message{
+		RecordIdentity:    wschat.RecordIdentity{PluginID: plugin, WorkspaceExtID: hit.WorkspaceID},
+		ConversationExtID: hit.ConvID,
+		ExtMsgID:          hit.ExtMsgID,
+		TSMS:              hit.TsMs,
+		SenderExtID:       hit.SenderExtID,
+		PlainFallback:     hit.Snippet,
+		DeliveryState:     "committed",
+	}
+	if len(hit.Message) == 0 {
+		return m
+	}
+	stringField := func(key string) string {
+		value, _ := hit.Message[key].(string)
+		return value
+	}
+	m.TextMD = stringField("text_md")
+	m.MailSubject = stringField("mail_subject")
+	m.ThreadRootID = stringField("thread_root_id")
+	m.ReplyToExtMsgID = stringField("reply_to_ext_msg_id")
+	m.SenderDisplayName = stringField("sender_display_name")
+
+	decode := func(key string, out any) bool {
+		value, ok := hit.Message[key]
+		if !ok || value == nil {
+			return false
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return false
+		}
+		return json.Unmarshal(raw, out) == nil
+	}
+
+	var meta wschat.MailMeta
+	if decode("mail_meta", &meta) {
+		meta.BodyHTML = ""
+		m.MailMeta = &meta
+	}
+	if m.MailMeta != nil {
+		m.MailMeta.BodyHTML = ""
+	}
+	var preview wschat.ReplyPreview
+	if decode("reply_preview", &preview) {
+		m.ReplyPreview = &preview
+	}
+	var attachments []wschat.Attachment
+	if decode("attachments", &attachments) {
+		m.Attachments = attachments
+	}
+	if m.TSMS <= 0 {
+		var ts int64
+		if decode("ts_ms", &ts) && ts > 0 {
+			m.TSMS = ts
+		}
+	}
+	return m
 }
 
 var methodExtChatUnsupported = wsext.RPCError{Code: wsext.JSONRPCMethodNotFound, Message: "capability is not supported"}

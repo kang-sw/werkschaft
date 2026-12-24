@@ -346,3 +346,54 @@ func TestMailThreadsInvalidQueryAndServerState(t *testing.T) {
 		}
 	}
 }
+
+func TestMailThreadsRecipientAndParticipantFilters(t *testing.T) {
+	fx := newMailTriageFixture(t)
+	ctx := context.Background()
+
+	m1 := fx.seed(t, "inbox", "inbox", "m1", 100)
+	m1.ThreadRootID = "t-to"
+	m1.MailMetaJSON = `{"to":["Alice@Corp.Invalid"],"cc":["Carol@Corp.Invalid"],"bcc":["Secret@Corp.Invalid"]}`
+	m1.RecipientsText = "Alice@Corp.Invalid, Carol@Corp.Invalid, Secret@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m1)
+
+	m2 := fx.seed(t, "inbox", "inbox", "m2", 200)
+	m2.ThreadRootID = "t-sender"
+	m2.SenderName = "Heidi"
+	m2.SenderEmail = "heidi@corp.invalid"
+	m2.MailMetaJSON = `{}`
+	m2.RecipientsText = "Legacy@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m2)
+
+	q := threadQuery()
+	q.To = "alice"
+	page, err := fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-to" {
+		t.Fatalf("to page=%+v err=%v", page, err)
+	}
+	detail, err := fx.svc.MailThread(ctx, q, "t-to")
+	if err != nil || len(detail.Messages) != 1 || detail.Messages[0].ExtMsgID != "m1" {
+		t.Fatalf("to detail=%+v err=%v", detail, err)
+	}
+
+	q = threadQuery()
+	q.Cc = "CAROL"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-to" {
+		t.Fatalf("cc page=%+v err=%v", page, err)
+	}
+
+	q = threadQuery()
+	q.Participant = "heidi"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-sender" {
+		t.Fatalf("participant sender page=%+v err=%v", page, err)
+	}
+
+	q = threadQuery()
+	q.Participant = "secret"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 0 {
+		t.Fatalf("participant bcc leaked page=%+v err=%v", page, err)
+	}
+}

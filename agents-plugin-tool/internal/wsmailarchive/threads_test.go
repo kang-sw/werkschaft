@@ -866,3 +866,164 @@ func TestThreadFallbackTempMapPreservesDurableNamesake(t *testing.T) {
 	wantSourceFolders(t, s, "ns-root", "", []string{"archive", "inbox"})
 	assertDurableNamesake("after SourceFoldersByReply")
 }
+
+func TestThreadListRecipientAndParticipantFilters(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	seed := func(id, folder string, sortMS int64, fn func(*Message)) {
+		m := threadTestMessage(id, folder, sortMS)
+		m.SenderName = "Bob Builder"
+		m.SenderEmail = "bob@corp.invalid"
+		m.SenderExtID = "u-bob"
+		if fn != nil {
+			fn(&m)
+		}
+		putThreadMessage(t, s, m)
+	}
+
+	seed("struct-to", "inbox", 1000, func(m *Message) {
+		m.MailMetaJSON = `{"to":["Alice <Alice@Corp.Invalid>"],"cc":["Carol@Corp.Invalid"]}`
+		m.RecipientsText = "Alice <Alice@Corp.Invalid>, Carol@Corp.Invalid"
+	})
+	seed("struct-cc-only", "inbox", 2000, func(m *Message) {
+		m.MailMetaJSON = `{"cc":["Dave@Corp.Invalid"]}`
+		m.RecipientsText = "Dave@Corp.Invalid"
+	})
+	seed("struct-bcc-only", "inbox", 3000, func(m *Message) {
+		m.MailMetaJSON = `{"bcc":["Eve@Corp.Invalid"]}`
+		m.RecipientsText = "Eve@Corp.Invalid"
+	})
+	seed("struct-to-with-bcc", "inbox", 4000, func(m *Message) {
+		m.MailMetaJSON = `{"to":["Frank@Corp.Invalid"],"bcc":["Ghost@Corp.Invalid"]}`
+		m.RecipientsText = "Frank@Corp.Invalid, Ghost@Corp.Invalid"
+	})
+	seed("struct-cc-with-bcc", "inbox", 4500, func(m *Message) {
+		m.MailMetaJSON = `{"cc":["Ivy@Corp.Invalid"],"bcc":["Mallory@Corp.Invalid"]}`
+		m.RecipientsText = "Ivy@Corp.Invalid, Mallory@Corp.Invalid"
+	})
+	seed("legacy-empty-obj", "inbox", 5000, func(m *Message) {
+		m.MailMetaJSON = `{}`
+		m.RecipientsText = "LegacyOne@Corp.Invalid"
+	})
+	seed("legacy-missing-to", "inbox", 6000, func(m *Message) {
+		m.MailMetaJSON = `{"subject":"No to key"}`
+		m.RecipientsText = "LegacyTwo@Corp.Invalid"
+	})
+	seed("legacy-null-to", "inbox", 7000, func(m *Message) {
+		m.MailMetaJSON = `{"to":null}`
+		m.RecipientsText = "LegacyThree@Corp.Invalid"
+	})
+	seed("sender-only", "inbox", 8000, func(m *Message) {
+		m.SenderName = "Heidi Sender"
+		m.SenderEmail = "heidi@corp.invalid"
+		m.SenderExtID = "u-heidi-99"
+		m.MailMetaJSON = `{"to":["Zoe@Corp.Invalid"]}`
+		m.RecipientsText = "Zoe@Corp.Invalid"
+	})
+	seed("struct-to-non-string", "inbox", 9000, func(m *Message) {
+		m.MailMetaJSON = `{"to":["Grace@Corp.Invalid",123,{"email":"hidden@corp.invalid"},true]}`
+		m.RecipientsText = "Grace@Corp.Invalid"
+	})
+	// Cross-folder row must never appear in inbox queries.
+	seed("other-folder", "archive", 9500, func(m *Message) {
+		m.MailMetaJSON = `{"to":["Alice@Corp.Invalid"]}`
+		m.RecipientsText = "Alice@Corp.Invalid"
+	})
+
+	// Multi-message thread where only one message matches Alice (and is unread).
+	seed("mt-1", "inbox", 10000, func(m *Message) {
+		m.ThreadRootID = "mt"
+		m.IsUnread = true
+		m.MailMetaJSON = `{"to":["Alice@Corp.Invalid"]}`
+		m.RecipientsText = "Alice@Corp.Invalid"
+	})
+	seed("mt-2", "inbox", 11000, func(m *Message) {
+		m.ThreadRootID = "mt"
+		m.IsUnread = false
+		m.MailMetaJSON = `{"to":["Zoe@Corp.Invalid"]}`
+		m.RecipientsText = "Zoe@Corp.Invalid"
+	})
+
+	base := ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	cases := []struct {
+		name   string
+		mutate func(q *ThreadQuery)
+		want   []string
+	}{
+		{"to structured mixed case", func(q *ThreadQuery) { q.To = "ALICE@corp" }, []string{"mt", "struct-to"}},
+		{"to does not match structured cc-only", func(q *ThreadQuery) { q.To = "dave" }, []string{}},
+		{"to does not match structured bcc-only", func(q *ThreadQuery) { q.To = "eve" }, []string{}},
+		{"to does not match bcc alongside to", func(q *ThreadQuery) { q.To = "ghost" }, []string{}},
+		{"to matches structured to alongside bcc", func(q *ThreadQuery) { q.To = "FRANK" }, []string{"struct-to-with-bcc"}},
+		{"to does not match bcc alongside cc", func(q *ThreadQuery) { q.To = "mallory" }, []string{}},
+		{"to legacy empty object fallback", func(q *ThreadQuery) { q.To = "legacyone" }, []string{"legacy-empty-obj"}},
+		{"to legacy missing to fallback", func(q *ThreadQuery) { q.To = "LEGACYtwo" }, []string{"legacy-missing-to"}},
+		{"to legacy null to fallback", func(q *ThreadQuery) { q.To = "legacyTHREE" }, []string{"legacy-null-to"}},
+		{"to ignores non-string json_each values", func(q *ThreadQuery) { q.To = "hidden" }, []string{}},
+		{"to ignores numeric json_each values", func(q *ThreadQuery) { q.To = "123" }, []string{}},
+		{"to ignores boolean json_each values", func(q *ThreadQuery) { q.To = "true" }, []string{}},
+		{"to matches string beside non-string values", func(q *ThreadQuery) { q.To = "GRACE" }, []string{"struct-to-non-string"}},
+		{"cc structured mixed case", func(q *ThreadQuery) { q.Cc = "CAROL" }, []string{"struct-to"}},
+		{"cc structured cc-only", func(q *ThreadQuery) { q.Cc = "dave@corp" }, []string{"struct-cc-only"}},
+		{"cc structured cc alongside bcc", func(q *ThreadQuery) { q.Cc = "IVY" }, []string{"struct-cc-with-bcc"}},
+		{"cc never matches bcc", func(q *ThreadQuery) { q.Cc = "mallory" }, []string{}},
+		{"cc never matches bcc-only", func(q *ThreadQuery) { q.Cc = "eve" }, []string{}},
+		{"cc has no legacy fallback empty object", func(q *ThreadQuery) { q.Cc = "legacyone" }, []string{}},
+		{"cc has no legacy fallback missing to", func(q *ThreadQuery) { q.Cc = "legacytwo" }, []string{}},
+		{"cc has no legacy fallback null to", func(q *ThreadQuery) { q.Cc = "legacythree" }, []string{}},
+		{"participant matches sender name", func(q *ThreadQuery) { q.Participant = "HEIDI sender" }, []string{"sender-only"}},
+		{"participant matches sender ext id", func(q *ThreadQuery) { q.Participant = "u-HEIDI-99" }, []string{"sender-only"}},
+		{"participant matches structured to", func(q *ThreadQuery) { q.Participant = "frank" }, []string{"struct-to-with-bcc"}},
+		{"participant matches structured cc", func(q *ThreadQuery) { q.Participant = "DAVE" }, []string{"struct-cc-only"}},
+		{"participant matches structured cc beside bcc", func(q *ThreadQuery) { q.Participant = "ivy" }, []string{"struct-cc-with-bcc"}},
+		{"participant never matches bcc-only", func(q *ThreadQuery) { q.Participant = "eve" }, []string{}},
+		{"participant never matches bcc beside to", func(q *ThreadQuery) { q.Participant = "ghost" }, []string{}},
+		{"participant never matches bcc beside cc", func(q *ThreadQuery) { q.Participant = "mallory" }, []string{}},
+		{"participant legacy empty object fallback", func(q *ThreadQuery) { q.Participant = "LEGACYONE" }, []string{"legacy-empty-obj"}},
+		{"participant legacy missing to fallback", func(q *ThreadQuery) { q.Participant = "legacytwo" }, []string{"legacy-missing-to"}},
+		{"participant legacy null to fallback", func(q *ThreadQuery) { q.Participant = "legacythree" }, []string{"legacy-null-to"}},
+		{"to combined with unread_only", func(q *ThreadQuery) {
+			q.To = "alice"
+			q.UnreadOnly = true
+		}, []string{"mt"}},
+		{"participant combined with subject", func(q *ThreadQuery) {
+			q.Participant = "alice"
+			q.Subject = "struct-to"
+		}, []string{"struct-to"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := base
+			tc.mutate(&q)
+			got := listThreadIDs(t, s, q)
+			if !equalStrings(got, tc.want) {
+				t.Fatalf("threads = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// Thread detail must agree with the list predicate on multi-message threads.
+	detailQ := base
+	detailQ.To = "alice"
+	list := listThreadIDs(t, s, detailQ)
+	if !equalStrings(list, []string{"mt", "struct-to"}) {
+		t.Fatalf("list = %v, want [mt struct-to]", list)
+	}
+	mtMsgs, err := s.GetThreadMessages(ctx, detailQ, "mt")
+	if err != nil || len(mtMsgs) != 1 || mtMsgs[0].ExtMsgID != "mt-1" {
+		t.Fatalf("detail mt with to=alice = %+v, %v; want [mt-1]", mtMsgs, err)
+	}
+	ccQ := base
+	ccQ.Cc = "carol"
+	ccMsgs, err := s.GetThreadMessages(ctx, ccQ, "struct-to")
+	if err != nil || len(ccMsgs) != 1 || ccMsgs[0].ExtMsgID != "struct-to" {
+		t.Fatalf("detail struct-to with cc=carol = %+v, %v", ccMsgs, err)
+	}
+	bccQ := base
+	bccQ.Participant = "eve"
+	bccMsgs, err := s.GetThreadMessages(ctx, bccQ, "struct-bcc-only")
+	if err != nil || len(bccMsgs) != 0 {
+		t.Fatalf("detail struct-bcc-only with participant=eve = %+v, %v; want empty", bccMsgs, err)
+	}
+}

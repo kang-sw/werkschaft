@@ -128,7 +128,9 @@ func extMailThreadQuery(w http.ResponseWriter, r *http.Request) (wschat.MailThre
 	}
 	parsed := wschat.MailThreadQuery{
 		PluginID: pluginID, WorkspaceExtID: workspaceID, FolderExtID: q.Get("folder_ext_id"),
-		Query: q.Get("query"), Sender: q.Get("sender"), Subject: q.Get("subject"),
+		Query: q.Get("query"), Sender: q.Get("sender"),
+		To: q.Get("to"), Cc: q.Get("cc"), Participant: q.Get("participant"),
+		Subject:     q.Get("subject"),
 		ServerState: q.Get("server_state"), SortBy: q.Get("sort_by"), SortDir: q.Get("sort_dir"),
 		Limit: limit, Cursor: q.Get("cursor"),
 	}
