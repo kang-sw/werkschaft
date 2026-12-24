@@ -476,19 +476,6 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
-    "261224-feat-ext-chat-ui-polish-and-mail-docked-header": {
-      "registered_at": "2026-12-24T00:35:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:30:03Z",
-        "impl": {
-          "branch": "impl/develop/pouch-other-cake"
-        }
-      }
-    },
     "261224-feat-per-session-workflow-mode-selector": {
       "registered_at": "2026-12-24T02:29:47Z"
     },
@@ -523,9 +510,6 @@
     },
     "261224-refactor-split-companion-vrm-core-js-wave2": {
       "registered_at": "2026-12-24T02:20:02Z"
-    },
-    "261224-refactor-split-config-registry-wsconfig-ringstore-wave2": {
-      "registered_at": "2026-12-24T01:03:06Z"
     },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
       "registered_at": "2026-12-24T01:41:43Z",
