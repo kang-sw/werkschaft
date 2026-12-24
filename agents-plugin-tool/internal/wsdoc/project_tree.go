@@ -8,8 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -77,14 +80,19 @@ func ReadInfraForPackage(name, namespace string) (string, error) {
 // listing of sortedEntries go through these.
 var (
 	projectTreeGitCommand = gitCommand
-	readDirEntries        = os.ReadDir
+	// sortedEntriesReadDir intercepts every sortedEntries caller, including
+	// scanStatusDir (tickets_cache.go:114).
+	sortedEntriesReadDir = os.ReadDir
+	// projectTreeGOOS is runtime.GOOS behind a seam so the darwin-only
+	// precompose decision is testable on any OS.
+	projectTreeGOOS = runtime.GOOS
 )
 
 type treeNode struct {
 	name     string
 	path     string
 	isDir    bool
-	dropped  bool
+	hidden   bool
 	children []*treeNode
 }
 
@@ -123,7 +131,7 @@ func renderAIDocs(b *strings.Builder, repoRoot, aiDocs string, ignored func([]st
 		var next []*treeNode
 		for i, n := range level {
 			if relOf[i] != "" && hidden[relOf[i]] {
-				n.dropped = true
+				n.hidden = true
 				continue
 			}
 			if !n.isDir {
@@ -142,7 +150,7 @@ func renderAIDocs(b *strings.Builder, repoRoot, aiDocs string, ignored func([]st
 	render = func(nodes []*treeNode, indent int) {
 		prefix := strings.Repeat("  ", indent)
 		for _, n := range nodes {
-			if n.dropped {
+			if n.hidden {
 				continue
 			}
 			if n.isDir {
@@ -164,12 +172,23 @@ func gitIgnoreMatcher(env []string, repoRoot string) func([]string) map[string]b
 	if err := projectTreeGitCommand(env, repoRoot, "rev-parse", "--is-inside-work-tree").Run(); err != nil {
 		return func([]string) map[string]bool { return nil }
 	}
+	// precompose is resolved lazily, at most once per matcher.
+	var precomposeKnown, precompose bool
 	return func(paths []string) map[string]bool {
 		if len(paths) == 0 {
 			return nil
 		}
+		if projectTreeGOOS == "darwin" && !precomposeKnown && anyNotNFC(paths) {
+			precomposeKnown = true
+			out, err := projectTreeGitCommand(env, repoRoot, "config", "--type=bool", "core.precomposeunicode").Output()
+			precompose = err == nil && strings.TrimSpace(string(out)) == "true"
+		}
+		send, origins := paths, map[string][]string(nil)
+		if precompose {
+			send, origins = precomposeStdinPaths(paths)
+		}
 		cmd := projectTreeGitCommand(env, repoRoot, "check-ignore", "-z", "--stdin")
-		cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+		cmd.Stdin = strings.NewReader(strings.Join(send, "\x00") + "\x00")
 		var stdout bytes.Buffer
 		cmd.Stdout = &stdout
 		err := cmd.Run()
@@ -177,7 +196,7 @@ func gitIgnoreMatcher(env []string, repoRoot string) func([]string) map[string]b
 		if err == nil {
 			for _, p := range strings.Split(stdout.String(), "\x00") {
 				if p != "" {
-					set[p] = true
+					markIgnored(set, p, origins)
 				}
 			}
 			return set
@@ -192,6 +211,46 @@ func gitIgnoreMatcher(env []string, repoRoot string) func([]string) map[string]b
 			}
 		}
 		return set
+	}
+}
+
+func anyNotNFC(paths []string) bool {
+	for _, p := range paths {
+		if norm.NFC.String(p) != p {
+			return true
+		}
+	}
+	return false
+}
+
+// precomposeStdinPaths returns the NFC forms to send on stdin plus a map from
+// each NFC form back to every original path that produced it. On macOS with
+// core.precomposeunicode=true git precomposes argv (so the legacy per-path
+// `check-ignore -- <rel>` matched NFC patterns against NFD names) but does
+// not precompose --stdin paths, so the batch must do it itself. NFC
+// approximates git's iconv UTF-8-MAC precomposition.
+func precomposeStdinPaths(paths []string) ([]string, map[string][]string) {
+	origins := make(map[string][]string, len(paths))
+	send := make([]string, 0, len(paths))
+	for _, p := range paths {
+		n := norm.NFC.String(p)
+		if _, seen := origins[n]; !seen {
+			send = append(send, n)
+		}
+		origins[n] = append(origins[n], p)
+	}
+	return send, origins
+}
+
+// markIgnored records an echoed path under every original rel it stands for.
+// A nil origins map (no precompose) means the echo is the original verbatim.
+func markIgnored(set map[string]bool, echoed string, origins map[string][]string) {
+	if origins == nil {
+		set[echoed] = true
+		return
+	}
+	for _, o := range origins[echoed] {
+		set[o] = true
 	}
 }
 
@@ -345,7 +404,8 @@ func probeArchiveTicket(root, stem string) (TicketInfo, bool, error) {
 	if strings.ContainsAny(stem, `/\`) || stem == "." || stem == ".." {
 		return TicketInfo{}, false, nil
 	}
-	for _, dir := range []string{".done", ".dropped"} {
+	// ticketMapClosedDirs order is the live > .done > .dropped precedence.
+	for _, dir := range ticketMapClosedDirs {
 		path := filepath.Join(root, "ai-docs", "tickets", dir, stem+ticketFileSuffix)
 		stat, err := lstatTicketFile(path)
 		if err != nil || stat.IsDir() || (!stat.Mode().IsRegular() && stat.Mode()&fs.ModeSymlink == 0) {
@@ -437,7 +497,7 @@ func renderTicketsLabel(key string, byStem map[string]TicketInfo, placeholders m
 }
 
 func sortedEntries(root string) []os.DirEntry {
-	entries, err := readDirEntries(root)
+	entries, err := sortedEntriesReadDir(root)
 	if err != nil {
 		return nil
 	}

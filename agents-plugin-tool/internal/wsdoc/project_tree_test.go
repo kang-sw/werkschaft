@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -432,8 +433,8 @@ type spawnRecorder struct {
 func recordProjectTreeSeams(t *testing.T) *spawnRecorder {
 	t.Helper()
 	rec := &spawnRecorder{}
-	origGit, origRead := projectTreeGitCommand, readDirEntries
-	t.Cleanup(func() { projectTreeGitCommand, readDirEntries = origGit, origRead })
+	origGit, origRead := projectTreeGitCommand, sortedEntriesReadDir
+	t.Cleanup(func() { projectTreeGitCommand, sortedEntriesReadDir = origGit, origRead })
 	projectTreeGitCommand = func(env []string, root string, args ...string) *exec.Cmd {
 		switch {
 		case len(args) > 0 && args[0] == "rev-parse":
@@ -445,7 +446,7 @@ func recordProjectTreeSeams(t *testing.T) *spawnRecorder {
 		}
 		return origGit(env, root, args...)
 	}
-	readDirEntries = func(p string) ([]os.DirEntry, error) {
+	sortedEntriesReadDir = func(p string) ([]os.DirEntry, error) {
 		rec.reads = append(rec.reads, filepath.ToSlash(p))
 		return origRead(p)
 	}
@@ -479,10 +480,25 @@ func TestProjectTreeBatchedIgnoreParityAndBoundedSpawns(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "ai-docs", "empty"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	mustWrite(t, root, "ai-docs/.hidden/x.md", "x\n")
+	mustWrite(t, root, "ai-docs/l1/.keep", "")
+	mustWrite(t, root, "ai-docs/l1/tickets/t.md", "x\n")
+	symlinked := os.Symlink(filepath.Join(root, "ai-docs", "allign"), filepath.Join(root, "ai-docs", "linkdir")) == nil
 
 	want := legacyRenderAIDocs(nil, root)
 	rec := recordProjectTreeSeams(t)
 	got := renderNew(t, root)
+	for _, s := range []string{"    .keep\n", "    tickets/\n", "      t.md\n"} {
+		if !strings.Contains(got, s) {
+			t.Fatalf("missing %q\n%s", s, got)
+		}
+	}
+	if strings.Contains(got, "hidden") {
+		t.Fatalf("top-level dot dir rendered\n%s", got)
+	}
+	if symlinked && !strings.Contains(got, "  linkdir\n") {
+		t.Fatalf("symlinked dir should render as a file\n%s", got)
+	}
 	if got != want {
 		t.Fatalf("output differs from legacy oracle\n got:\n%s\nwant:\n%s", got, want)
 	}
@@ -768,12 +784,12 @@ func TestRenderTicketsLazyArchiveParity(t *testing.T) {
 // the seams on cleanup. Install after any oracle run.
 func installTicketSeamRecorders(t *testing.T) (listed, lstated, read *[]string) {
 	t.Helper()
-	origDirs, origTicketDir, origLstat, origRead := readDirEntries, readTicketDir, lstatTicketFile, readTicketFile
+	origDirs, origTicketDir, origLstat, origRead := sortedEntriesReadDir, readTicketDir, lstatTicketFile, readTicketFile
 	t.Cleanup(func() {
-		readDirEntries, readTicketDir, lstatTicketFile, readTicketFile = origDirs, origTicketDir, origLstat, origRead
+		sortedEntriesReadDir, readTicketDir, lstatTicketFile, readTicketFile = origDirs, origTicketDir, origLstat, origRead
 	})
 	listed, lstated, read = new([]string), new([]string), new([]string)
-	readDirEntries = func(p string) ([]os.DirEntry, error) {
+	sortedEntriesReadDir = func(p string) ([]os.DirEntry, error) {
 		*listed = append(*listed, filepath.ToSlash(p))
 		return origDirs(p)
 	}
@@ -882,10 +898,45 @@ func TestRenderTicketsProbeErrors(t *testing.T) {
 	})
 	t.Run("NUL in parent", func(t *testing.T) {
 		root := t.TempDir()
-		mustWrite(t, root, "ai-docs/tickets/ready/260101-c.md", tkt("C", "\"a\\0b\""))
+		// A raw NUL byte inside the parent value (YAML-quoted scalar).
+		mustWrite(t, root, "ai-docs/tickets/ready/260101-c.md", tkt("C", "a\x00b"))
+		_, lstated, _ := installTicketSeamRecorders(t)
 		got := renderTicketsString(t, root)
 		if !strings.Contains(got, "ready/260101-c") {
 			t.Fatalf("live child missing\n%s", got)
+		}
+		if !strings.Contains(got, "?/a\x00b") {
+			t.Fatalf("NUL placeholder missing\n%q", got)
+		}
+		if len(*lstated) == 0 {
+			t.Fatal("lstat was never attempted for the NUL parent")
+		}
+	})
+	t.Run("symlinked archive file is a dead anchor", func(t *testing.T) {
+		root := newRoot(t)
+		mustWrite(t, root, "ai-docs/elsewhere/260101-p.md", tkt("P", ""))
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs/tickets/.done"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "ai-docs/elsewhere/260101-p.md"), filepath.Join(root, "ai-docs/tickets/.done/260101-p.md")); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		got := requireTicketsParity(t, root)
+		if !strings.Contains(got, "done/260101-p") {
+			t.Fatalf("expected done anchor\n%s", got)
+		}
+	})
+	t.Run(".done is a plain file", func(t *testing.T) {
+		root := newRoot(t)
+		mustWrite(t, root, "ai-docs/tickets/.done", "not a dir\n")
+		mustWrite(t, root, "ai-docs/tickets/.dropped/260101-p.md", tkt("P", ""))
+		if got := requireTicketsParity(t, root); !strings.Contains(got, "dropped/260101-p") {
+			t.Fatalf("expected dropped anchor\n%s", got)
+		}
+		root2 := newRoot(t)
+		mustWrite(t, root2, "ai-docs/tickets/.done", "not a dir\n")
+		if got := requireTicketsParity(t, root2); !strings.Contains(got, "?/260101-p") {
+			t.Fatalf("expected placeholder\n%s", got)
 		}
 	})
 	t.Run("read error on confirmed hit is returned", func(t *testing.T) {
@@ -921,4 +972,79 @@ func TestRenderTicketsProbeErrors(t *testing.T) {
 			t.Fatalf("expected placeholder\n%s", got)
 		}
 	})
+}
+
+const (
+	hangulNFC = "한글"     // 한글, precomposed
+	hangulNFD = "한글" // 한글, decomposed jamo
+)
+
+func TestPrecomposeStdinPathsMapsBackToAllOriginals(t *testing.T) {
+	a := "ai-docs/" + hangulNFD + ".md"
+	b := "ai-docs/" + hangulNFC + ".md"
+	c := "ai-docs/plain.md"
+	send, origins := precomposeStdinPaths([]string{a, b, c})
+	if len(send) != 2 || send[0] != b || send[1] != c {
+		t.Fatalf("send = %q", send)
+	}
+	set := map[string]bool{}
+	markIgnored(set, b, origins) // git echoes the NFC form it was given
+	if !set[a] || !set[b] || set[c] || len(set) != 2 {
+		t.Fatalf("set = %v", set)
+	}
+	// Without precompose the echo is taken verbatim.
+	plain := map[string]bool{}
+	markIgnored(plain, c, nil)
+	if !plain[c] || len(plain) != 1 {
+		t.Fatalf("plain = %v", plain)
+	}
+	if anyNotNFC([]string{b, c}) || !anyNotNFC([]string{a}) {
+		t.Fatal("anyNotNFC misclassified")
+	}
+}
+
+func TestProjectTreeBatchedIgnoreNFDParityDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS argv-vs-stdin precomposition only")
+	}
+	requireGit(t)
+	root := t.TempDir()
+	runGit(t, root, "init")
+	runGit(t, root, "config", "core.precomposeunicode", "true")
+	mustWrite(t, root, ".gitignore", "ai-docs/"+hangulNFC+".md\n")
+	mustWrite(t, root, "ai-docs/_index.md", "# i\n")
+	mustWrite(t, root, "ai-docs/"+hangulNFD+".md", "x\n")
+	mustWrite(t, root, "ai-docs/keep.md", "x\n")
+
+	want := legacyRenderAIDocs(nil, root)
+	if strings.Contains(want, hangulNFD) || strings.Contains(want, hangulNFC) {
+		t.Fatalf("oracle should hide the file\n%s", want)
+	}
+	if got := renderNew(t, root); got != want {
+		t.Fatalf("output differs from legacy oracle\n got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestProjectTreeNoPrecomposeConfigSpawnForASCII(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	runGit(t, root, "init")
+	mustWrite(t, root, "ai-docs/_index.md", "# i\n")
+	mustWrite(t, root, "ai-docs/sub/a.md", "x\n")
+	configSpawns := 0
+	orig := projectTreeGitCommand
+	t.Cleanup(func() { projectTreeGitCommand = orig })
+	projectTreeGitCommand = func(env []string, r string, args ...string) *exec.Cmd {
+		if len(args) > 0 && args[0] == "config" {
+			configSpawns++
+		}
+		return orig(env, r, args...)
+	}
+	origOS := projectTreeGOOS
+	t.Cleanup(func() { projectTreeGOOS = origOS })
+	projectTreeGOOS = "darwin"
+	renderNew(t, root)
+	if configSpawns != 0 {
+		t.Fatalf("config spawned %d times for an all-ASCII tree", configSpawns)
+	}
 }
