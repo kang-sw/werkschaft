@@ -412,7 +412,7 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
   assert.match(ring.at(-1).msg, /static fallback, recovery exhausted: startup timeout/);
 
   // The dump collector snapshots the same status and diagnostics without throwing.
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-frontend-dump-collect.js"), "utf8"), f.context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-frontend-dump-collect.js"), f.context);
   const dumped = plain(f.context.window.WsDumpCollect.companionOf(f.context.window));
   assert.equal(dumped.status.status, "fallback");
   assert.equal(dumped.updateActive, false);

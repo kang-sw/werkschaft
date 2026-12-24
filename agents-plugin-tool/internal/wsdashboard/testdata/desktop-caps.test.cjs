@@ -14,7 +14,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const ASSETS = path.join(__dirname, '..', 'assets');
 const read = name => fs.readFileSync(path.join(ASSETS, name), 'utf8');
 const CAPS = read('dashboard-desktop-caps.js');
-const VOICE = read('dashboard-voice-native.js');
+const VOICE = readAssetSource('wsdashboard', 'dashboard-voice-native.js');
 
 function fakeWindow(extra) {
   const listeners = new Map();

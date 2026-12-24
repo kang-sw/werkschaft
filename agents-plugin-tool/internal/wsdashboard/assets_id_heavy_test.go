@@ -43,7 +43,7 @@ func TestAssetIDFollowsAssetContent(t *testing.T) {
 	if a.data.ID != base {
 		t.Errorf("the embedded assets' identity %q differs from a rebuild's %q", a.data.ID, base)
 	}
-	for _, name := range []string{"dashboard-ticks.js", "dashboard-motion.css", "tracker-items.css", "usage-charts.js", "memo.js", "dashboard.tmpl"} {
+	for _, name := range []string{"dashboard-ticks.js", "dashboard-motion.css", "tracker-items.css", "usage-charts.js", "memo-markdown.js", "memo.js", "dashboard.tmpl"} {
 		if build(editedEmbeddedAssets(map[string]string{name: "\n/*edit*/"})).data.ID == base {
 			t.Errorf("an edit to %s keeps the identity", name)
 		}
@@ -53,7 +53,7 @@ func TestAssetIDFollowsAssetContent(t *testing.T) {
 	names = append(names, dashboardStyleFiles...)
 	names = append(names, trackerStyleFiles...)
 	names = append(names, usageScriptFiles...)
-	names = append(names, "dashboard.tmpl", "rail.js", "shell.js", "memo.js", "memo.css", "usage.css")
+	names = append(names, "dashboard.tmpl", "rail.js", "shell.js", "memo-markdown.js", "memo.js", "memo.css", "usage.css")
 	// Generated modules bypass the injected reader. Exercise them in the live tree.
 	embedded := names[:0]
 	edits := make(map[string]string)

@@ -83,9 +83,9 @@ func assertFramePartsDropped(t *testing.T, a *dashboardAssets) {
 	t.Helper()
 	for name, parts := range map[string][]scriptPart{
 		"wbFormParts": a.wbFormParts, "wbViewerParts": a.wbViewerParts,
-		"trackerParts": a.trackerParts, "mentionParts": a.mentionParts,
+		"trackerParts": a.trackerParts, "mentionParts": a.mentionParts, "memoParts": a.memoParts,
 		"usageParts": a.usageParts, "overviewParts": a.overviewParts,
-		"cardsParts": a.cardsParts, "filesParts": a.filesParts, "webParts": a.webParts,
+		"cardsParts": a.cardsParts, "filesParts": a.filesParts, "terminalParts": a.terminalParts, "webParts": a.webParts,
 	} {
 		if parts != nil {
 			t.Errorf("%s retained %d parts after frame build, want dropped", name, len(parts))
@@ -199,6 +199,7 @@ func priorFrameInspectionSource(t *testing.T, built *dashboardAssets) []scriptPa
 		wbFormParts: convert(formFrags), wbViewerParts: convert(viewerFrags),
 		trackerParts:  readParts(wordRead, append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), ""),
 		mentionParts:  readParts(wordRead, dashboardMentionScriptFiles, "\n"),
+		memoParts:     readParts(embeddedDashboardAsset, []string{"memo-markdown.js", "memo.js"}, "\n;\n"),
 		usageParts:    readParts(embeddedDashboardAsset, usageScriptFiles, ""),
 		overviewParts: overviewParts,
 		cardsParts:    append(append(append([]scriptPart(nil), cardsLead...), scriptPart{content: "\n;\n"}), cardsFrag...),

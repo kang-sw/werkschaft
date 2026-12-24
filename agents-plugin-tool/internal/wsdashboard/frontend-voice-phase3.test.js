@@ -8,7 +8,7 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const assetsDir = path.join(__dirname, 'assets');
 const voicePttJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-ptt.js'), 'utf8');
 const voiceJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice.js'), 'utf8');
-const voiceNativeJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-native.js'), 'utf8');
+const voiceNativeJS = readAssetSource('wsdashboard', 'dashboard-voice-native.js');
 const capsulesJS = readAssetSource('wsdashboard', 'capsules.js');
 const mdEditorJS = fs.readFileSync(path.join(assetsDir, 'md-editor.js'), 'utf8');
 

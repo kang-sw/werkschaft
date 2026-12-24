@@ -287,7 +287,7 @@ async function ready(env, ...els) {
 test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
   ["dashboard-composer.js",
     "memo.js", "dashboard-tracker-support.js"
-  ].forEach(name => assert.match(read(name), /voice: true/));
+  ].forEach(name => assert.match(readAssetSource("wsdashboard", name), /voice: true/));
   const selections = read("dashboard-composer-selections.js");
   assert.match(selections, /BoardPopupComposer\.shared\(/);
   assert.match(selections, /attachEditor:[\s\S]*?voice: false/);

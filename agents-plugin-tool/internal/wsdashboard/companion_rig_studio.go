@@ -26,6 +26,7 @@ const companionRigStudioRoute = "/companion/studio"
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
 	"dashboard-desktop-caps.js",
+	"dashboard-voice-native-duck.js",
 	"dashboard-voice-native.js",
 	"hold-confirm.js",
 	// The built-in scenario table: the Event Simulator's built-in engine and

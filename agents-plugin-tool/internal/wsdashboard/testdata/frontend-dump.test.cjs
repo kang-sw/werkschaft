@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
 const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
@@ -13,7 +14,7 @@ const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
 function load(file, globals, tail) {
   const ctx = vm.createContext(Object.assign({ TextEncoder, TextDecoder, setTimeout, clearTimeout, CompressionStream, Response, console }, globals));
   if (file === 'dashboard-frontend-dump.js') vm.runInContext(read('dashboard-frontend-dump-core.js'), ctx, { filename: 'dashboard-frontend-dump-core.js' });
-  vm.runInContext(read(file) + (tail || ''), ctx, { filename: file });
+  vm.runInContext(readAssetSource('wsdashboard', file) + (tail || ''), ctx, { filename: file });
   return ctx;
 }
 
@@ -663,7 +664,7 @@ test('orchestrator: daemon disk save first, blob in browsers and daemon echo in 
   // The blob URL revoke timer is 60s long in production; unref it so the test process can exit.
   const quietTimeout = (f, ms) => { const h = setTimeout(f, ms); if (ms > 1000) h.unref(); return h; };
   const ctx = vm.createContext({ TextEncoder, TextDecoder, setTimeout: quietTimeout, clearTimeout, CompressionStream, Response, console });
-  mods.forEach((m) => vm.runInContext(read(m), ctx, { filename: m }));
+  mods.forEach((m) => vm.runInContext(readAssetSource('wsdashboard', m), ctx, { filename: m }));
   vm.runInContext('this.D = WsFrontendDump;', ctx);
   assert.equal(ctx.D.fileName(new Date(2026, 0, 2, 3, 4, 5)), 'werkschaft-frontend-dump-20260102-030405.zip');
   // save: 'decline' (404 like a remote viewer), 'error' (500, a real failure that rejects), 'reject' (network), 'ok' (daemon wrote a file),
