@@ -70,7 +70,8 @@ func (r *Runner) markMCPCurlAccess(id string, enabled bool) {
 
 // curlAccessAmbient is computed for each turn, outside cached ambient/steering.
 func (c *conv) curlAccessAmbient() string {
-	if !c.rec.topLevelInteractiveLead() || !c.rec.CurlAccess {
+	rec := c.record()
+	if !rec.topLevelInteractiveLead() || !rec.CurlAccess {
 		return ""
 	}
 	return "HTTP access is enabled via ws/curl or ws/do: ws.curl({...}).\n" +

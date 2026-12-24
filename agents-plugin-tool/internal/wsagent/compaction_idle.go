@@ -331,7 +331,7 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
-		} else if !c.rec.matchesUnanswered() {
+		} else if rec := c.record(); !rec.matchesUnanswered() {
 			c.clearQueuedPendingCompaction()
 		}
 		return true

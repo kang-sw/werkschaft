@@ -319,7 +319,7 @@ func (c *conv) cutoverSettlementErr() error {
 	if dirty {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: record write pending", c.rec.ReplyID)
 	}
-	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closedMirror.Load() && c.rec.ClosedAt == "" && !c.rec.handedOff() {
+	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closedMirror.Load() && c.rec.ClosedAt == "" && !c.record().handedOff() {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: turn still open", c.rec.ReplyID)
 	}
 	if c.rec.HolderID != "" || c.rec.HostPID != 0 {
