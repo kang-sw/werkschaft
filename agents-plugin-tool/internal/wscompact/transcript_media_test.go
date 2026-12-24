@@ -69,6 +69,36 @@ func TestStripTranscriptMediaStripsSpans(t *testing.T) {
 	}
 }
 
+func TestStripTranscriptMediaJoinRule(t *testing.T) {
+	p := mediaPayload(1200)    // 1600 payload bytes, one line
+	full := mediaPayload(1140) // 1520 bytes = 20 full 76-column lines
+	if len(full)%76 != 0 {
+		t.Fatal("fixture is not a multiple of 76")
+	}
+	png := "data:image/png;base64," + p
+	wrapped := mediaWrap(p, 76, "\n") // short final line after >= 2 full lines
+	cases := []struct {
+		name, in, want string
+	}{
+		{"single-line-raw-lf-keeps-done", p + "\nDone", mediaMarker(len(p)) + "\nDone"},
+		{"single-line-json-lf-keeps-done", p + `\nDone`, mediaMarker(len(p)) + `\nDone`},
+		{"single-line-keeps-path", p + "\n/Users/x/src/main.go:12", mediaMarker(len(p)) + "\n/Users/x/src/main.go:12"},
+		{"single-line-json-keeps-path", p + `\n/Users/x/src/main.go:12`, mediaMarker(len(p)) + `\n/Users/x/src/main.go:12`},
+		{"data-url-single-line-keeps-done", png + "\nDone", mediaMarker(len(png)) + "\nDone"},
+		{"wrapped-short-tail-joins", "a\n" + wrapped + "\nDone", "a\n" + mediaMarker(len(wrapped)) + "\nDone"},
+		// Accepted residual: after >= 2 full-width lines a short next line is
+		// indistinguishable from the wrapped tail, so "Done" is absorbed.
+		{"wrapped-full-last-line-absorbs-next-short-line", mediaWrap(full, 76, "\n") + "\nDone", mediaMarker(len(mediaWrap(full, 76, "\n") + "\nDone"))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripTranscriptMedia(tc.in); got != tc.want {
+				t.Fatalf("strip:\n got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStripTranscriptMediaMarkerCountsRemovedBytes(t *testing.T) {
 	run := mediaJSONSlash(mediaWrap(mediaPayload(900), 76, `\r\n`))
 	in := "x " + run + " y"

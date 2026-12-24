@@ -205,27 +205,31 @@ func mediaLineBreak(s string, i int) int {
 // separated by exactly one line break join into one run only under uniform
 // MIME/PEM wrapping: every line but the last has the first line's width W >=
 // mediaWrapMin, and the last line is non-empty and at most W wide. A line
-// wider than W, or a shorter line starting with '-' (a PEM "-----END"
-// footer), starts a new run; a trailing break is never part of the run.
+// wider than W, a shorter line starting with '-' (a PEM "-----END"
+// footer), or a shorter line before two full-width lines have joined (so a
+// single-line blob never absorbs the next prose line), starts a new run; a
+// trailing break is never part of the run.
 func mediaRun(s string, i int) (int, int) {
 	end, width := mediaSegment(s, i)
 	payload := width
 	if width < mediaWrapMin {
 		return end, payload
 	}
+	full := 1 // full-width lines joined so far
 	for {
 		br := mediaLineBreak(s, end)
 		if br == 0 {
 			return end, payload
 		}
 		next, n := mediaSegment(s, end+br)
-		if n == 0 || n > width || n < width && s[end+br] == '-' {
+		if n == 0 || n > width || n < width && (full < 2 || s[end+br] == '-') {
 			return end, payload
 		}
 		end, payload = next, payload+n
 		if n < width {
 			return end, payload
 		}
+		full++
 	}
 }
 
