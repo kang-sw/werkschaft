@@ -221,6 +221,24 @@ func (d *Daemon) handleAccountStatus(w http.ResponseWriter, r *http.Request, sto
 	writeJSON(w, http.StatusOK, status)
 }
 
+type openRouterKeyGenSource interface {
+	OpenRouterKeyGeneration() uint64
+}
+
+func openRouterKeyGeneration(store any) (uint64, bool) {
+	src, ok := store.(openRouterKeyGenSource)
+	if !ok || src == nil {
+		return 0, false
+	}
+	return src.OpenRouterKeyGeneration(), true
+}
+
+func (d *Daemon) notifyOpenRouterKeyChanged() {
+	if host, ok := d.agents.(AgentOpenRouterKeyHost); ok {
+		host.OpenRouterKeyChanged()
+	}
+}
+
 func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store browserCredentialStore) {
 	var body struct {
 		Op       string            `json:"op"`
@@ -234,6 +252,7 @@ func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store 
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	beforeGen, hasGen := openRouterKeyGeneration(store)
 	var result wscred.ChangeResult
 	var err error
 	switch body.Op {
@@ -258,6 +277,18 @@ func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store 
 	}
 	if body.Provider == wscred.ProviderOpenRouter || body.Op == "recheck" {
 		d.accountChanged()
+	}
+	if body.Op != "recheck" {
+		afterGen, _ := openRouterKeyGeneration(store)
+		keyChanged := false
+		if hasGen {
+			keyChanged = afterGen != beforeGen
+		} else if body.Provider == wscred.ProviderOpenRouter && (body.Op == string(wscred.OpSet) || body.Op == string(wscred.OpRemove)) {
+			keyChanged = true
+		}
+		if keyChanged {
+			d.notifyOpenRouterKeyChanged()
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

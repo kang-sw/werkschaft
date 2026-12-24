@@ -197,6 +197,7 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, credentialChangeRefusal{Error: "the change is not valid JSON"})
 		return
 	}
+	beforeGen, hasGen := openRouterKeyGeneration(d.credentials)
 	result, err := d.credentials.Apply(wscred.Change{Op: body.Op, Provider: body.Provider, APIKey: wscred.NewSecret(body.APIKey)})
 	if errors.Is(err, wscred.ErrStoreClosed) {
 		// The daemon is stopping: the sender retries and reaches the
@@ -208,6 +209,17 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 		// Apply's errors never quote the key.
 		writeJSON(w, http.StatusUnprocessableEntity, credentialChangeRefusal{Error: err.Error()})
 		return
+	}
+	afterGen, _ := openRouterKeyGeneration(d.credentials)
+	keyChanged := false
+	if hasGen {
+		keyChanged = afterGen != beforeGen
+	} else if body.Provider == wscred.ProviderOpenRouter && (body.Op == wscred.OpSet || body.Op == wscred.OpRemove) {
+		keyChanged = true
+	}
+	if keyChanged {
+		d.accountChanged()
+		d.notifyOpenRouterKeyChanged()
 	}
 	writeJSON(w, http.StatusOK, result)
 }
