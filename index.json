@@ -454,7 +454,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-feat-per-session-workflow-mode-selector": {
-      "registered_at": "2026-12-24T02:29:47Z"
+      "registered_at": "2026-12-24T02:29:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T03:46:29Z"
+      }
     },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
       "registered_at": "2026-12-24T02:19:56Z"
