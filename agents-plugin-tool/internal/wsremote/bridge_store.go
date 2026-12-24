@@ -105,6 +105,8 @@ type BridgeStore struct {
 	conn                *sql.Conn
 	opts                BridgeStoreOptions
 	closed              bool
+	hostPlain           []byte // host key opened once by checkBridgeKey
+	hostPlainOK         bool
 	host                HostIdentity
 	serve               ServeConfig
 	pwaOrigin           string
@@ -153,24 +155,37 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	}
 	// Unopenable sealed data needs operator action; the guidance names the bridge.
 	defer func() { err = wssecret.RecoveryError("wsremote: remote bridge "+path, err) }()
+	// An existing but unreadable keyring must leave the store untouched, even
+	// one with an unclean WAL that SQLite would replay on its first read. The
+	// preflight only loads the cached sealer; it never mints, and an absent
+	// keyring stays legal until the authoritative version is known.
+	if _, err = opts.Secrets.Sealer(wssecret.PurposeBridge); err != nil && !errors.Is(err, wssecret.ErrAbsent) {
+		return nil, err
+	}
 	fresh, err := bridgeFileAbsent(path)
 	if err != nil {
 		return nil, err
 	}
 	if fresh {
-		// A fresh bridge seals its host key at once; an unusable keyring
-		// fails here, before the file exists.
-		if err = s.readySecrets(0); err != nil {
-			return nil, err
-		}
 		s.opens.Add(1)
 		if err = createPrivateFile(path); err != nil {
 			return nil, err
 		}
 	}
-	if err = restrictBridgeFiles(path); err != nil {
+	// Sidecars are owner-only before SQLite can create or open them: its first
+	// read already touches -wal/-shm of a WAL store.
+	if err = prepareBridgeFiles(path); err != nil {
 		return nil, err
 	}
+	dropFresh := false
+	defer func() {
+		// A fresh file whose keyring could not be minted must not be left behind.
+		if err != nil && dropFresh {
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				_ = os.Remove(path + suffix)
+			}
+		}
+	}()
 	s.opens.Add(1)
 	s.db, err = sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
@@ -200,7 +215,10 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	}
 	// Key readiness precedes every write, including the journal-mode switch
 	// of a store not yet in WAL, so an unusable keyring leaves it as found.
+	// Only the authoritative version may mint, so orphan sidecars cannot make
+	// a populated store look fresh.
 	if err = s.readySecrets(version); err != nil {
+		dropFresh = fresh && version == 0
 		return nil, err
 	}
 	if version == bridgeSchemaVersion {
@@ -208,10 +226,10 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 			return nil, err
 		}
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if err = createPrivateFile(path + suffix); err != nil {
-			return nil, err
-		}
+	// SQLite may drop an empty sidecar of a non-WAL store; recreate it
+	// owner-only before the switch to WAL makes SQLite create it.
+	if err = prepareBridgeFiles(path); err != nil {
+		return nil, err
 	}
 	if err = s.execPragmas("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL"); err != nil {
 		return nil, err
@@ -326,7 +344,9 @@ func (s *BridgeStore) restoreBridge() error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if s.host.PrivateKey, err = s.openBlob("bridge_host", "private_key", bridgeSingletonRow, private); err != nil {
+	if s.hostPlainOK {
+		s.host.PrivateKey, s.hostPlain, s.hostPlainOK = s.hostPlain, nil, false
+	} else if s.host.PrivateKey, err = s.openBlob("bridge_host", "private_key", bridgeSingletonRow, private); err != nil {
 		return err
 	}
 	s.host.CreatedAt = parseStamp(created)

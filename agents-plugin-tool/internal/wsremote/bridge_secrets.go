@@ -119,8 +119,9 @@ func (s *BridgeStore) readySecrets(version int) error {
 	return nil
 }
 
-// checkBridgeKey opens the always-present sealed host key of a v2 store, so a
-// foreign or damaged keyring is refused before the open writes anything.
+// checkBridgeKey opens the sealed host key of a v2 store, so a foreign or
+// damaged keyring is refused before the open writes anything. The plaintext
+// is kept for restoreBridge, so the key is decrypted once per open.
 func (s *BridgeStore) checkBridgeKey() error {
 	var raw []byte
 	s.reads.Add(1)
@@ -131,8 +132,20 @@ func (s *BridgeStore) checkBridgeKey() error {
 	if err != nil {
 		return err
 	}
-	_, err = s.openBlob("bridge_host", "private_key", bridgeSingletonRow, raw)
+	s.hostPlain, err = s.openBlob("bridge_host", "private_key", bridgeSingletonRow, raw)
+	s.hostPlainOK = err == nil
 	return err
+}
+
+// prepareBridgeFiles creates every absent sidecar owner-only, then restricts
+// all three files, so SQLite never creates one with default permissions.
+func prepareBridgeFiles(path string) error {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := createPrivateFile(path + suffix); err != nil {
+			return err
+		}
+	}
+	return restrictBridgeFiles(path)
 }
 
 // createPrivateFile creates an absent file owner-only from its first moment;
