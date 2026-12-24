@@ -484,19 +484,6 @@
     "261224-refactor-split-dashboard-settings-tiers-and-css": {
       "registered_at": "2026-12-24T01:02:52Z"
     },
-    "261224-refactor-split-desktop-cutover-and-i18n": {
-      "registered_at": "2026-12-24T00:01:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T00:54:35Z",
-        "impl": {
-          "branch": "impl/develop/kung-wife-ice"
-        }
-      }
-    },
     "261224-refactor-split-frontend-ts-wave2-batch1": {
       "registered_at": "2026-12-24T00:01:00Z",
       "lease": {
