@@ -455,6 +455,7 @@ func (d *Daemon) handleNudge(w http.ResponseWriter, r *http.Request) {
 	d.archive.notifyArchive(body.ReplyID)
 	d.invalidateInboxNames(body.ReplyID)
 	d.invalidateSnapshot(body.ReplyID)
+	d.invalidateObservedFingerprint(body.ReplyID)
 	if d.mailWake != nil {
 		d.mailWake.Nudge()
 	}

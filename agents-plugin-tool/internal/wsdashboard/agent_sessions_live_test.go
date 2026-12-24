@@ -58,10 +58,26 @@ func TestLiveStoreFingerprintListsOnlyNamedStores(t *testing.T) {
 	}
 	clear(counts)
 	_, same := read(previous, AllLiveStores)
-	if same != inbox || len(counts) != 4 {
-		t.Fatalf("unknown runner write must still check all four directories: %v", counts)
+	if same != inbox || len(counts) != 3 || counts["model-evidence"] != 0 {
+		t.Fatalf("warm unknown runner write must retain evidence and check the other stores: %v", counts)
 	}
-	t.Log("directory listings: cold/unknown=4; named ring=1; named inbox=2 (held+drained)")
+	for _, tag := range []string{"ring", "inbox", "inbox-drained"} {
+		if counts[tag] != 1 {
+			t.Fatalf("warm unknown runner write did not check %s once: %v", tag, counts)
+		}
+	}
+	clear(counts)
+	cache.invalidateObserved(SessionDir(dir, "alpha"))
+	_, reset := read(previous, AllLiveStores)
+	if reset != inbox || len(counts) != 4 {
+		t.Fatalf("explicit evidence reset must check all four stores: %v", counts)
+	}
+	for _, tag := range []string{"model-evidence", "ring", "inbox", "inbox-drained"} {
+		if counts[tag] != 1 {
+			t.Fatalf("reset did not check %s once: %v", tag, counts)
+		}
+	}
+	t.Log("store callbacks: cold/reset=4; warm unknown=3; named ring=1; named inbox=2 (held+drained)")
 }
 
 func TestInboxChangedUsesNamedStoreButPreservesFullBoardPoke(t *testing.T) {
