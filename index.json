@@ -480,17 +480,7 @@
       "registered_at": "2026-12-24T04:49:26Z"
     },
     "261224-feat-per-session-workflow-mode-selector": {
-      "registered_at": "2026-12-24T02:29:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T03:46:58Z",
-        "impl": {
-          "branch": "impl/develop/ashen-coral-rigor"
-        }
-      }
+      "registered_at": "2026-12-24T02:29:47Z"
     },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
       "registered_at": "2026-12-24T02:19:56Z"
