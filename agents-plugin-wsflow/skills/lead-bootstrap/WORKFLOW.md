@@ -136,14 +136,15 @@ checked against the code and written into it, then its plan passes independent
 design and completeness review against that populated body. Execution
 consumes those decisions instead of re-making them.
 
-One worker executes one whole ticket: it routes, edits, verifies, runs
-independent review, commits, records the phase result, and closes the
-ticket. It reads the ticket, `AGENTS.md`, the declared conventions and cited
-manuals, the tests, the code, and git history; it receives no summary of any
-of them. The lead converses with the user, manages the ticket inventory,
-coordinates workers and escalations, and follows the active delegation posture
-for whether source edits and execution are delegated or performed directly;
-all ticket, review, and close gates apply either way.
+When delegation is chosen, one worker executes one whole ticket. The executor
+routes, edits, verifies, runs independent review, commits, records the phase
+result, and closes the ticket. The executor reads the ticket, `AGENTS.md`, the
+declared conventions and cited manuals, the tests, the code, and git history
+directly, and relies on no summary of them. The lead converses with the user,
+manages the ticket inventory, coordinates workers and escalations, and follows
+the active delegation posture for whether source edits and execution are
+delegated or performed directly. All ticket, review, and close gates apply
+either way.
 
 Review. Reviewers are fresh read-only delegates that did not write the change.
 Review runs up to two rounds: round one finds issues, the worker fixes the
