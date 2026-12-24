@@ -538,11 +538,14 @@ func agentSpawnDescription(worker bool) string {
 // agentWorkerTool is tool, an agent.* definition, as a spawned agent
 // reads it (workerForwards).
 func agentWorkerTool(tool map[string]any) map[string]any {
-	name, _ := tool["name"].(string)
-	clone := make(map[string]any, len(tool))
-	for k, v := range tool {
-		clone[k] = v
-	}
+	clone := cloneToolValue(tool).(map[string]any)
+	adaptAgentWorkerTool(clone)
+	return clone
+}
+
+// adaptAgentWorkerTool rewrites only an already owned definition.
+func adaptAgentWorkerTool(clone map[string]any) {
+	name, _ := clone["name"].(string)
 	if name == "agent.spawn" {
 		clone["description"] = agentSpawnDescription(true)
 	}
@@ -550,32 +553,25 @@ func agentWorkerTool(tool map[string]any) map[string]any {
 		desc = strings.ReplaceAll(desc, "this session's", "your")
 		clone["description"] = strings.ReplaceAll(desc, "this session ", "you ")
 	}
-	schema, ok := tool["inputSchema"].(map[string]any)
+	schema, ok := clone["inputSchema"].(map[string]any)
 	if !ok {
-		return clone
+		return
 	}
 	props, _ := schema["properties"].(map[string]any)
-	schemaClone := make(map[string]any, len(schema))
-	for k, v := range schema {
-		schemaClone[k] = v
+	if props == nil {
+		props = make(map[string]any)
+		schema["properties"] = props
 	}
-	propsClone := make(map[string]any, len(props))
-	for k, v := range props {
-		propsClone[k] = v
-	}
-	propsClone["session_key"] = stringProperty("Your own ws session key, from your instructions.")
+	props["session_key"] = stringProperty("Your own ws session key, from your instructions.")
 	for _, arg := range []string{"cwd", "worktree", "system_prompt_path", "tier", "authority"} {
-		if p, ok := propsClone[arg].(map[string]string); ok {
+		if p, ok := props[arg].(map[string]string); ok {
 			d := strings.ReplaceAll(p["description"], "relative to the session's root", "relative to your own working directory")
 			d = strings.ReplaceAll(d, "Default: the session's root", "Default: your own working directory")
 			d = strings.ReplaceAll(d, "this session's own", "your own")
 			d = strings.ReplaceAll(d, "this session", "you")
-			propsClone[arg] = stringProperty(d)
+			props[arg] = stringProperty(d)
 		}
 	}
-	schemaClone["properties"] = propsClone
-	clone["inputSchema"] = schemaClone
-	return clone
 }
 
 func orDash(v string) string {

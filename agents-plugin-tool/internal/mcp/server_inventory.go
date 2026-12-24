@@ -344,8 +344,8 @@ func LeadToolNamesFromEnv(env []string, version string) []string {
 }
 
 func leadToolNames(version string, getenv func(string) string) []string {
-	names := make([]string, 0, len(tools()))
-	for _, tool := range tools() {
+	names := make([]string, 0, len(readOnlyTools()))
+	for _, tool := range readOnlyTools() {
 		name, _ := tool["name"].(string)
 		meta, _ := ToolCatalogMetadata(name)
 		if !toolSchemaVisible(meta, version) {
@@ -385,7 +385,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	mode := s.workflowMode()
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
-	base := tools()
+	base := readOnlyTools()
 	var access boardDiscovery
 	if applyMarker {
 		access = s.boardDiscoveryFor(s.connectionSessionKey(), markerEntry)
@@ -455,15 +455,12 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			if !s.agentListed() {
 				continue
 			}
-			if s.workerForwards() {
-				tool = agentWorkerTool(tool)
-			}
 		}
 		if applyMarker && s.companionMarkerAllowsTool(markerEntry, name) != "" {
 			continue
 		}
 		if s.toolAllowed(name) {
-			definition := publicToolDefinition(tool, descriptor.aliases.advertised(name), namespace)
+			definition := projectToolDefinition(tool, descriptor.aliases.advertised(name), namespace, isAgentTool(name) && s.workerForwards())
 			if s.routerExplore {
 				// Dispatch supplies the private connection key after authentication.
 				// Only change the deep copy advertised to this worker.
@@ -485,11 +482,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 				}
 			}
 			if descriptor.toolsAlwaysLoad {
-				meta := make(map[string]any)
-				if existing, ok := definition["_meta"].(map[string]any); ok {
-					for key, value := range existing {
-						meta[key] = value
-					}
+				meta, _ := definition["_meta"].(map[string]any)
+				if meta == nil {
+					meta = make(map[string]any)
 				}
 				// Retained name check: the _meta key is Antigravity's own, read by its client
 				// (TestHostedAgyToolsAlwaysLoad).
@@ -685,9 +680,15 @@ func (s *Server) whiteboardToolAccess(name, key string, entry sessionEntry) (*su
 }
 
 func publicToolDefinition(tool map[string]any, advertisedName, namespace string) map[string]any {
-	clone := make(map[string]any, len(tool))
-	for key, value := range tool {
-		clone[key] = value
+	return projectToolDefinition(tool, advertisedName, namespace, false)
+}
+
+// projectToolDefinition copies once at the ownership boundary. Worker rewrites
+// and recursive namespacing then operate only on this connection's private tree.
+func projectToolDefinition(tool map[string]any, advertisedName, namespace string, worker bool) map[string]any {
+	clone := cloneToolValue(tool).(map[string]any)
+	if worker {
+		adaptAgentWorkerTool(clone)
 	}
 	if advertisedName != "" {
 		clone["name"] = advertisedName
@@ -696,7 +697,7 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 		clone["description"] = namespaceText(description, namespace)
 	}
 	if schema, ok := clone["inputSchema"].(map[string]any); ok {
-		clone["inputSchema"] = namespaceValue(schema, namespace)
+		clone["inputSchema"] = namespaceOwnedValue(schema, namespace)
 	}
 	return clone
 }
@@ -790,36 +791,49 @@ func namespaceTerms(text, namespace string) string {
 }
 
 func namespaceValue(value any, namespace string) any {
+	return namespaceOwnedValue(cloneToolValue(value), namespace)
+}
+
+// namespaceOwnedValue rewrites an already independent tree without cloning it
+// again. Retain the public projection's nil-to-empty normalization for its
+// existing container types. Object slices were historically opaque to the
+// text rewrite; cloneToolValue still isolates all their descendants.
+func namespaceOwnedValue(value any, namespace string) any {
 	switch typed := value.(type) {
 	case string:
 		return namespaceText(typed, namespace)
 	case map[string]any:
-		clone := make(map[string]any, len(typed))
-		for key, child := range typed {
-			clone[key] = namespaceValue(child, namespace)
+		if typed == nil {
+			return map[string]any{}
 		}
-		return clone
+		for key, child := range typed {
+			typed[key] = namespaceOwnedValue(child, namespace)
+		}
 	case map[string]string:
-		clone := make(map[string]string, len(typed))
+		if typed == nil {
+			return map[string]string{}
+		}
 		for key, child := range typed {
-			clone[key] = namespaceText(child, namespace)
+			typed[key] = namespaceText(child, namespace)
 		}
-		return clone
+	case []map[string]any:
+		return typed
 	case []any:
-		clone := make([]any, len(typed))
-		for i, child := range typed {
-			clone[i] = namespaceValue(child, namespace)
+		if typed == nil {
+			return []any{}
 		}
-		return clone
+		for i, child := range typed {
+			typed[i] = namespaceOwnedValue(child, namespace)
+		}
 	case []string:
-		clone := make([]string, len(typed))
-		for i, child := range typed {
-			clone[i] = namespaceText(child, namespace)
+		if typed == nil {
+			return []string{}
 		}
-		return clone
-	default:
-		return value
+		for i, child := range typed {
+			typed[i] = namespaceText(child, namespace)
+		}
 	}
+	return value
 }
 
 // permanentlyHiddenTool reports a tool no ordinary inventory lists: the exec

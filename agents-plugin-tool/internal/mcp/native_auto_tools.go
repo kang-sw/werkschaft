@@ -15,7 +15,7 @@ func ClaudeNativeAutoAllowedTools(opts ServerOptions, reg wsagent.BackendRegistr
 	s := NewServerWithOptions(opts)
 	defer s.Close()
 	var names []string
-	for _, tool := range tools() {
+	for _, tool := range readOnlyTools() {
 		names = append(names, tool["name"].(string))
 	}
 	aliases, err := buildToolAliasTable(reg.ToolNameScheme, names)
@@ -71,13 +71,11 @@ func (s *Server) canonicalInnerToolName(name string) string {
 		name = strings.TrimPrefix(name, prefix)
 	}
 	name = s.connectionDescriptor().aliases.canonical(name)
-	for _, tool := range tools() {
-		if tool["name"] == name {
-			return name
-		}
+	if _, ok := readOnlyTool(name); ok {
+		return name
 	}
 	var matched string
-	for _, tool := range tools() {
+	for _, tool := range readOnlyTools() {
 		canonical := tool["name"].(string)
 		if strings.ReplaceAll(canonical, ".", "_") == name {
 			if matched != "" && matched != canonical {
