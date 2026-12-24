@@ -149,8 +149,9 @@ func (s *Server) connectionDescriptorWithError() (connectionDescriptor, error) {
 	if s.descriptor.preferNativeSubagent {
 		s.descriptor.resolveLeadSubagent = reg.ResolveLeadSubagent
 	}
-	names := make([]string, 0, len(readOnlyTools()))
-	for _, tool := range readOnlyTools() {
+	catalog := readOnlyTools()
+	names := make([]string, 0, len(catalog))
+	for _, tool := range catalog {
 		if name, _ := tool["name"].(string); name != "" {
 			names = append(names, name)
 		}

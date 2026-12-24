@@ -344,8 +344,9 @@ func LeadToolNamesFromEnv(env []string, version string) []string {
 }
 
 func leadToolNames(version string, getenv func(string) string) []string {
-	names := make([]string, 0, len(readOnlyTools()))
-	for _, tool := range readOnlyTools() {
+	catalog := readOnlyTools()
+	names := make([]string, 0, len(catalog))
+	for _, tool := range catalog {
 		name, _ := tool["name"].(string)
 		meta, _ := ToolCatalogMetadata(name)
 		if !toolSchemaVisible(meta, version) {

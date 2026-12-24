@@ -57,6 +57,16 @@ type ProviderCredentialProtection struct {
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(false)
+}
+
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(true)
+}
+
+func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
 	bases, files, err := providerCredentialPaths("")
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
@@ -111,18 +121,14 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 			deny.lower = append(deny.lower, strings.ToLower(base))
 		}
 	}
+	if includeNative {
+		p.addNativeBases(seen)
+	}
 	deny.prepareComparisonPaths()
 	return p
 }
 
-// NewFileCredentialProtection protects provider and native harness credentials
-// without restricting unrelated dashboard or workflow cache files.
-func NewFileCredentialProtection() *ProviderCredentialProtection {
-	p := NewProviderCredentialProtection()
-	seen := make(map[string]bool)
-	for _, base := range p.deny.bases {
-		seen[base] = true
-	}
+func (p *ProviderCredentialProtection) addNativeBases(seen map[string]bool) {
 	homes := homeDirs()
 	caches := []string{""}
 	for _, home := range homes {
@@ -155,8 +161,6 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
 		}
 	}
-	p.deny.prepareComparisonPaths()
-	return p
 }
 
 // DeniesName checks a path without touching the filesystem, for directory walks.
