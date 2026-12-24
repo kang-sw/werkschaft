@@ -16,7 +16,7 @@ void main() {
   // in elevation space, leaving the opaque cloud deck and stars intact.
   vec3 d = vec3(ray.xy,-ray.z);
   vec4 baked = sampleBakedSkyRGBA(d);
-  float clear = ss(.45,.62,d.y) * ss(.31,.08,baked.a) * (1. - clamp(uAtmosphereExt.x,0.,1.));
+  float clear = ss(.29,.36,d.y) * ss(.31,.08,baked.a) * (1. - clamp(uAtmosphereExt.x,0.,1.));
   vec3 air = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.,1.));
   vec3 sky = max(mix(baked.rgb,air,clear),vec3(0.)) * max(uSkyTint.w,.25);
   sky = mix(uStageFog.rgb, sky, ss(-0.01, .094, ray.y));
