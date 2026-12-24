@@ -57,10 +57,10 @@ func (r *Runner) sessionConfigReader() wsconfig.SessionReader {
 	if r == nil {
 		return nil
 	}
-	if reader, ok := r.opts.Keys.(wsconfig.SessionReader); ok {
+	if reader, ok := r.opts.LeadKeys.(wsconfig.SessionReader); ok {
 		return reader
 	}
-	if reader, ok := r.opts.LeadKeys.(wsconfig.SessionReader); ok {
+	if reader, ok := r.opts.Keys.(wsconfig.SessionReader); ok {
 		return reader
 	}
 	return nil

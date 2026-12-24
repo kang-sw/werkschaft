@@ -228,6 +228,7 @@
     wmHint.setAttribute("role", "note");
     wmHint.hidden = true;
     function wmCapable() {
+      if (draft) return Boolean(draft.state.workflowModeSupported);
       var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
       if (!known || !P.harness) return false;
       var h = supHarness(P.harness);
@@ -631,9 +632,16 @@
       tierPick.busy = P.busy || !!P.loading;
       tierPick.draw();
       if (el.classList) el.classList.toggle("ns-has-tiers", !tierBox.hidden);
+      var lost = syncControls();
+      var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
+      if (!P.busy && known && P.harness && P.workflowMode && !wmCapable()) {
+        P.workflowMode = "";
+        lost = true;
+        setErr(wsT("js.controls.changed"));
+      }
       drawWorkflowMode();
       drawCta();
-      return syncControls();
+      return lost;
     }
     function edited() {
       if (!P.busy) setErr("");
@@ -735,9 +743,13 @@
     function openClaudeImport() {
       if (sync() || start.disabled) return;
       // Import has its own launch schema and cannot honor these selections.
-      if (draft && draft.importBlocked()) {
-        draft.state.notice = wsT("js.controls.import_unsupported");
-        panel.update(draft.state);
+      if ((draft && draft.importBlocked()) || (wmCapable() && !!P.workflowMode)) {
+        if (draft) {
+          draft.state.notice = wsT("js.controls.import_unsupported");
+          panel.update(draft.state);
+        } else {
+          setErr(wsT("js.controls.import_unsupported"));
+        }
         return;
       }
       if (!tierAgrees() && !reapplyTier()) return;
@@ -797,7 +809,7 @@
       if (leadHarnessDisabled(snap.harness)) return;
       notifAsk();
       var gen = P.gen, form = snap.form, level = form.level, grants = snap.controls;
-      var check = level || grants.needsCheck || snap.label || form.tier_bundle;
+      var check = level || grants.needsCheck || snap.label || form.tier_bundle || !!form.workflowMode;
       P.busy = true;
       P.statusText = wsT(check ? "js.perm.checking" : "js.lead.starting");
       setErr("");
@@ -828,10 +840,13 @@
             return;
           }
           if (draft) {
-            var error = draft.validate(grants, h, supChoices.tiers, snap.label, form.tier_resolution);
+            var error = draft.validate(grants, h, supChoices.tiers, snap.label, form.tier_resolution, form.workflowMode);
             if (error) { refused(error); return; }
           } else if (snap.label || form.tier_bundle) {
             refused("js.controls.unsupported");
+            return;
+          } else if (form.workflowMode && !(h && h.lead === true && h.available === true && h.workflow_mode === true)) {
+            refused("js.controls.changed");
             return;
           }
           P.statusText = wsT("js.lead.starting");
@@ -852,9 +867,17 @@
         return;
       }
       var form = snap.form, perm = !!form.level;
+      if (form.workflowMode && !wmCapable()) {
+        P.busy = false;
+        P.statusText = "";
+        setErr(wsT("js.controls.changed"));
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var route = perm ? "/agents/leads/permission" : "/agents/leads";
       var body = WsRail.leadBody(P.root, form);
-      if (!wmCapable()) delete body.workflow_mode;
       // Auto rides on the workdir-write level as its approval strategy.
       if (perm && form.strategy) body.approval_strategy = form.strategy;
       if (snap.label) body.label = snap.label;
@@ -925,6 +948,8 @@
       if (next === "wsflow" && P.wmPlainFolder) return;
       if (P.workflowMode === next) return;
       P.workflowMode = next;
+      if (draft) { draft.state.notice = ""; panel.update(draft.state); }
+      if (!P.busy) setErr("");
       drawWorkflowMode();
     });
     effRst.addEventListener("click", function () { if (P.busy || P.loading || !P.effort) return; P.effort = ""; tierPick.manual(); edited(); });

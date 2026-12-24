@@ -101,12 +101,13 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     return true;
   }
 
-  function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier) {
+  function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier, workflowMode?: string) {
     const caps = support(h);
     if ((s.whiteboardSidecar && (!s.whiteboardOnly || !caps.sidecarSupported))
         || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
         || (s.dashboardControl && !caps.dashboardSupported)
+        || (!!workflowMode && !caps.workflowModeSupported)
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
       return "js.controls.changed";
     }

@@ -222,3 +222,20 @@ test('support reports workflowModeSupported only for available leads advertising
   draft.update(harness({ workflow_mode: false }), false, false);
   assert.equal(draft.state.workflowModeSupported, false);
 });
+
+test('draft validate rejects explicit workflowMode when workflow_mode capability is absent or false', () => {
+  const draft = createDraft({ whiteboardOnly: true });
+  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, extChat: [], hiring: false };
+  const capable = harness({ workflow_mode: true });
+  const disabled = harness({ workflow_mode: false });
+  const absent = harness({});
+
+  assert.equal(draft.validate(base, capable, [], '', undefined, 'vanilla'), '');
+  assert.equal(draft.validate(base, capable, [], '', undefined, 'wsflow'), '');
+  assert.equal(draft.validate(base, disabled, [], '', undefined, 'vanilla'), 'js.controls.changed');
+  assert.equal(draft.validate(base, absent, [], '', undefined, 'vanilla'), 'js.controls.changed');
+  assert.equal(draft.validate(base, disabled, [], '', undefined, 'wsflow'), 'js.controls.changed');
+  assert.equal(draft.validate(base, absent, [], '', undefined, 'wsflow'), 'js.controls.changed');
+  assert.equal(draft.validate(base, absent, [], '', undefined, ''), '');
+  assert.equal(draft.validate(base, absent, [], '', undefined), '');
+});

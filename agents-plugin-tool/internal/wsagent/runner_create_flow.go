@@ -452,11 +452,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		var hadPrior bool
 		var priorVal string
 		if preallocated {
-			reader, ok := writer.(wsconfig.SessionReader)
-			if !ok {
-				reader = r.sessionConfigReader()
-			}
-			if reader != nil {
+			if reader := r.sessionConfigReader(); reader != nil {
 				priorVal, hadPrior = reader.GetOverride(key, wsconfig.ItemWorkflowMode)
 			}
 		}
