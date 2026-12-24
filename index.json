@@ -537,6 +537,9 @@
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
     },
+    "261224-feat-session-curl-access-toggle-and-ws-curl": {
+      "registered_at": "2026-12-24T06:15:26Z"
+    },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
       "registered_at": "2026-12-24T02:19:56Z"
     },
