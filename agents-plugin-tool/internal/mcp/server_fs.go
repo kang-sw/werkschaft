@@ -104,6 +104,10 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 		key = s.hostedSessionKey()
 	}
 	guard := s.newFSCacheGuard(key)
+	if name == "fs.read" && s.routerExplore {
+		// Exact-file reads only: never a listing, walk or grep.
+		guard.exploreLead = func() string { return s.routerExploreAttachmentLead(key) }
+	}
 	glob, _ := args["glob"].(string)
 	if glob != "" {
 		compile := func(g string) error {

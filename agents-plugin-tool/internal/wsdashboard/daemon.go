@@ -752,6 +752,9 @@ type Daemon struct {
 	answerReplay  sync.Map                  // reply-id -> one active replay/retry loop
 	answerPending map[string]bool           // inboxMu; absent means not yet checked at startup
 	ackChecks     map[string]ackCheckRecord // inboxMu; SQLite-backed ack-check cache when meta != nil
+	// attachPins counts in-flight staged sends' attachment names per inbox
+	// dir, spared by every sweep (router_staging.go); inboxMu.
+	attachPins map[string]map[string]int
 	// acks runs the answer checks (ack_check.go), nil without a session
 	// index.
 	acks                 *ackChecker

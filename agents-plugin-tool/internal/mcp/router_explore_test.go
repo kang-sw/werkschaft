@@ -193,7 +193,7 @@ type routerExplorePool struct{}
 
 func (routerExplorePool) SupportsHarness(string) bool { return true }
 func (routerExplorePool) Execute(context.Context, wsagent.EphemeralRequest) (string, error) {
-	return `{"route":"explore_new","confidence":"high","mixed":false}`, nil
+	return `{"route":"explore_new","confidence":"high","mixed":false,"lead_delivery":"follow_up"}`, nil
 }
 
 // Use the real runner, session store and resolved HTTP hello. Only the model
@@ -300,6 +300,13 @@ func TestRouterExplorePrivateSession(t *testing.T) {
 	if _, ok := s.lookupSession(f.key); ok {
 		t.Fatal("private server fell through to stored identity")
 	}
+	if owner, ok := f.host.RouterExploreLead(h.Conversation, key); !ok || owner != lead {
+		t.Fatalf("live explorer owner = %q, %v; want %s", owner, ok, lead)
+	}
+	if _, ok := f.host.RouterExploreLead(h.Conversation, f.key); ok {
+		t.Fatal("owner lookup accepted the Lead's key")
+	}
+	revokedRead := routerAttachmentRealRead(t, s, f.dir, lead, wsmailbox.ReplyID("router-attachment-peer"))
 	deny(connect("", false))
 	deny(connect(lead, false))
 	projection := connect(h.Conversation, false)
@@ -311,6 +318,7 @@ func TestRouterExplorePrivateSession(t *testing.T) {
 	f.restart(t)
 	wstestutil.WaitSignal(t, "old token void", void)
 	deny(s)
+	revokedRead()
 	deny(connect(h.Conversation, true))
 	deny(connect("", false))
 	if _, _, ok := f.host.ResolveMCPToken(session.Token); ok {

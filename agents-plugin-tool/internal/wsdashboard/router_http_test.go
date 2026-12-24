@@ -33,6 +33,7 @@ type routerHTTPHost struct {
 	candidate                 wsinbox.Record
 	skips                     []routerDiagSkip
 	onClassify                func()
+	pageErr                   error
 }
 
 type routerDiagSkip struct{ session, reason string }
@@ -90,6 +91,9 @@ type routerHTTPRoute struct{ *routerHTTPHost }
 
 func (h *routerHTTPHost) PageInput(id string, write func() bool) error {
 	h.pages++
+	if h.pageErr != nil {
+		return h.pageErr
+	}
 	h.inPage = true
 	defer func() { h.inPage = false }()
 	return h.routerStreamHost.PageInput(id, write)
@@ -117,18 +121,17 @@ func routerPost(d *Daemon, body string) *httptest.ResponseRecorder {
 
 func TestRouterHTTPAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name                   string
-		accept, steer, decline bool
+		name            string
+		accept, decline bool
 	}{
-		{"routed", true, true, false},
-		{"classifier fallback", false, true, true},
-		{"rejected admission", false, true, false},
-		{"steer refused", false, false, false},
+		{"routed", true, false},
+		{"classifier fallback", false, true},
+		{"rejected admission", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := &routerHTTPHost{accept: tc.accept, canSteer: tc.steer, decline: tc.decline}
+			h := &routerHTTPHost{accept: tc.accept, canSteer: true, decline: tc.decline}
 			f := routerStreamFixture(t, h, false)
-			res := routerPost(f.d, `{"text":"\n  Where is the index?  ","steer":true,"utcOffsetMinutes":540}`)
+			res := routerPost(f.d, `{"text":"\n  Where is the index?  ","utcOffsetMinutes":540}`)
 			var ack map[string]any
 			if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(res.Body.Bytes(), &ack) != nil {
 				t.Fatalf("send %d %s", res.Code, res.Body)
@@ -136,12 +139,12 @@ func TestRouterHTTPAdmission(t *testing.T) {
 			id, _ := ack["id"].(string)
 			entry := h.classifiedEntry
 			if h.classified.Load() != 1 || h.pages != 1 || h.wrongOrder || id == "" ||
-				!entry.Operator || !entry.User || !entry.Steer || entry.SentAt <= 0 ||
+				!entry.Operator || !entry.User || entry.Steer || entry.SentAt <= 0 ||
+				entry.Routing == nil || entry.Routing.Text != "\n  Where is the index?  " || len(entry.Routing.Attachments) != 0 ||
 				entry.UTCOffsetMinutes == nil || *entry.UTCOffsetMinutes != 540 ||
 				len(entry.Parts) != 1 || entry.Parts[0] != "  Where is the index?" {
 				t.Fatalf("classification order or normalized entry %+v, ack %v", entry, ack)
 			}
-			entry.Steer = tc.steer
 			if tc.decline {
 				if h.admissions != 0 {
 					t.Fatal("nil target admitted")
@@ -150,11 +153,12 @@ func TestRouterHTTPAdmission(t *testing.T) {
 				t.Fatalf("candidate %+v, want %q %+v", h.candidate, id, entry)
 			}
 			held := f.held(t)
+			entry.Routing = nil
 			if tc.accept {
 				if !reflect.DeepEqual(ack, map[string]any{"id": id, "routed": true}) || h.starts != 1 || len(held) != 0 || h.commits.Load() != 0 || h.wakes.Load() != 0 {
 					t.Fatalf("routed %v starts=%d held=%v commits=%d wakes=%d", ack, h.starts, held, h.commits.Load(), h.wakes.Load())
 				}
-			} else if !reflect.DeepEqual(ack, map[string]any{"id": id, "steered": tc.steer, "merged": false, "textFiles": float64(0), "files": float64(0)}) ||
+			} else if !reflect.DeepEqual(ack, map[string]any{"id": id, "steered": false, "merged": false, "textFiles": float64(0), "files": float64(0)}) ||
 				h.starts != 0 || len(held) != 1 || held[0].ID() != id ||
 				!reflect.DeepEqual(held[0].Entry, entry) || h.commits.Load() != 1 || h.wakes.Load() != 1 {
 				t.Fatalf("fallback %v starts=%d held=%v commits=%d wakes=%d", ack, h.starts, held, h.commits.Load(), h.wakes.Load())
@@ -203,6 +207,7 @@ func TestRouterVoiceHTTPPlainVoice(t *testing.T) {
 			} else if h.candidate.ID() != id || !reflect.DeepEqual(entry, h.candidate.Entry) {
 				t.Fatalf("declined voice candidate %+v, want %+v", h.candidate, entry)
 			}
+			entry.Routing = nil
 			if h.admissions != wantAdmissions || h.starts != 0 || len(held) != 1 || held[0].ID() != id ||
 				!reflect.DeepEqual(held[0].Entry, entry) || !held[0].Entry.VoiceInput || h.commits.Load() != 1 || h.wakes.Load() != 1 {
 				t.Fatalf("declined voice ack=%v admissions=%d starts=%d held=%+v commits=%d wakes=%d", ack, h.admissions, h.starts, held, h.commits.Load(), h.wakes.Load())
@@ -214,57 +219,36 @@ func TestRouterVoiceHTTPPlainVoice(t *testing.T) {
 	}
 }
 
-func TestRouterHTTPBinaryAttachmentsBypassClassification(t *testing.T) {
-	for _, tc := range []struct{ name, body string }{
-		{"upload", `{"text":"Check [File #1]","files":[{"n":1,"data":"AP8="}]}`},
-		{"reference", `{"text":"Check [File #1]","fileRefs":[{"n":1,"ref":"` + binRef + `"}]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &routerHTTPHost{accept: true}
-			f := routerStreamFixture(t, h, false)
-			writeFile(t, filepath.Join(f.attachDir(), binRef), "ab")
-			res := routerPost(f.d, tc.body)
-			if res.Code != http.StatusOK || h.classified.Load() != 0 || h.commits.Load() != 1 || h.wakes.Load() != 1 {
-				t.Fatalf("send %d %s classified=%d commits=%d wakes=%d", res.Code, res.Body, h.classified.Load(), h.commits.Load(), h.wakes.Load())
-			}
-			rec := binHeld(t, f, res.Body.String(), 1)
-			text, _, _, files := wsinbox.StripAttachmentBlocksWhere(rec.Entry.Parts[0], nil, nil)
-			if text != "Check [File #1]" || len(files) != 1 || files[0].Num != 1 || files[0].Bytes != 2 {
-				t.Fatalf("lost binary attachment: %+v", rec.Entry)
-			}
-		})
-	}
-}
-
-// Every attachment kind bypasses classification even when the request
-// forges X-WS-Router: 1 (routerPost sets it): images, text files, web
-// picks and console logs go straight to the Lead with their payload
-// preserved on the held entry. The binary kinds are covered by
-// TestRouterHTTPBinaryAttachmentsBypassClassification above.
-func TestRouterHTTPAttachmentKindsBypassClassification(t *testing.T) {
+// Every attachment kind is classified with the user's own text and resolved
+// attachment metadata (never bytes), even when the request forges
+// X-WS-Router: 1 (routerPost sets it). A declined classification falls back
+// to the Lead with the full payload preserved on the held entry.
+func TestRouterHTTPAttachmentKindsClassified(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		body  string
-		check func(t *testing.T, rec wsinbox.Record)
+		name, body, text string
+		mimes            []string
+		check            func(t *testing.T, rec wsinbox.Record)
 	}{
-		{"image", `{"text":"pic","images":` + imagesJSON("a.png", pngBytes) + `}`, func(t *testing.T, rec wsinbox.Record) {
+		{"image", `{"text":"pic","images":` + imagesJSON("a.png", pngBytes) + `}`, "pic", []string{"image/png"}, func(t *testing.T, rec wsinbox.Record) {
 			if len(rec.Entry.Images) != 1 {
 				t.Fatalf("held entry lost its image: %+v", rec.Entry)
 			}
 		}},
-		{"text file", `{"text":"check [Text #1]","textFiles":[{"name":"a.txt","data":"` + b64("abc") + `","n":1}]}`, func(t *testing.T, rec wsinbox.Record) {
+		{"text file", `{"text":"check [Text #1]","textFiles":[{"name":"a.txt","data":"` + b64("abc") + `","n":1}]}`, "check [Text #1]", []string{"text/plain"}, func(t *testing.T, rec wsinbox.Record) {
 			prose, _, files := wsinbox.StripTextBlocks(rec.Entry.Parts[0])
 			if prose != "check [Text #1]" || len(files) != 1 {
 				t.Fatalf("held entry lost its text file: %+v", rec.Entry)
 			}
 		}},
-		{"picks", `{"text":"see","picks":[{"url":"http://localhost:5173/settings","selector":"#save","text":"Save"}]}`, func(t *testing.T, rec wsinbox.Record) {
+		{"binary upload", `{"text":"Check [File #1]","files":[{"n":1,"data":"AP8="}]}`, "Check [File #1]", []string{"application/octet-stream"}, binCheck},
+		{"binary reference", `{"text":"Check [File #1]","fileRefs":[{"n":1,"ref":"` + binRef + `"}]}`, "Check [File #1]", []string{"application/octet-stream"}, binCheck},
+		{"picks", `{"text":"see","picks":[{"url":"http://localhost:5173/settings","selector":"#save","text":"Save"}]}`, "see", nil, func(t *testing.T, rec wsinbox.Record) {
 			want := []wsinbox.Pick{{URL: "http://localhost:5173/settings", Selector: "#save", Text: "Save"}}
 			if !reflect.DeepEqual(rec.Entry.Picks, want) {
 				t.Fatalf("held entry picks = %+v, want %+v", rec.Entry.Picks, want)
 			}
 		}},
-		{"consoles", `{"text":"see","consoles":[{"url":"http://localhost:5173/settings","lines":["first error"]}]}`, func(t *testing.T, rec wsinbox.Record) {
+		{"consoles", `{"text":"see","consoles":[{"url":"http://localhost:5173/settings","lines":["first error"]}]}`, "see", nil, func(t *testing.T, rec wsinbox.Record) {
 			want := []wsinbox.Console{{URL: "http://localhost:5173/settings", Lines: []string{"first error"}}}
 			if !reflect.DeepEqual(rec.Entry.Consoles, want) {
 				t.Fatalf("held entry consoles = %+v, want %+v", rec.Entry.Consoles, want)
@@ -272,22 +256,41 @@ func TestRouterHTTPAttachmentKindsBypassClassification(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := &routerHTTPHost{accept: true}
+			h := &routerHTTPHost{decline: true}
 			f := routerStreamFixture(t, h, false)
+			writeFile(t, filepath.Join(f.attachDir(), binRef), "ab")
 			res := routerPost(f.d, tc.body)
 			var ack map[string]any
 			if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &ack) != nil || ack["id"] == nil || ack["routed"] == true {
 				t.Fatalf("send %d %s classified=%d", res.Code, res.Body, h.classified.Load())
 			}
-			if h.classified.Load() != 0 || h.commits.Load() != 1 || h.wakes.Load() != 1 {
-				t.Fatalf("attachment classified=%d commits=%d wakes=%d, want direct Lead delivery", h.classified.Load(), h.commits.Load(), h.wakes.Load())
+			if h.classified.Load() != 1 || h.commits.Load() != 1 || h.wakes.Load() != 1 {
+				t.Fatalf("attachment classified=%d commits=%d wakes=%d, want classified fallback", h.classified.Load(), h.commits.Load(), h.wakes.Load())
+			}
+			routing := h.classifiedEntry.Routing
+			if routing == nil || routing.Text != tc.text || len(routing.Attachments) != len(tc.mimes) {
+				t.Fatalf("routing %+v, want text %q and %d attachments", routing, tc.text, len(tc.mimes))
+			}
+			for i, a := range routing.Attachments {
+				info, err := os.Lstat(a.Path)
+				if a.MIME != tc.mimes[i] || a.Name == "" || filepath.Dir(a.Path) != f.attachDir() || err != nil || !info.Mode().IsRegular() {
+					t.Fatalf("routing attachment %d = %+v (%v), want %s in %s", i, a, err, tc.mimes[i], f.attachDir())
+				}
 			}
 			held := f.held(t)
-			if len(held) != 1 {
-				t.Fatalf("held = %d, want 1", len(held))
+			if len(held) != 1 || held[0].Entry.Routing != nil {
+				t.Fatalf("held = %+v, want 1 without routing", held)
 			}
 			tc.check(t, held[0])
 		})
+	}
+}
+
+func binCheck(t *testing.T, rec wsinbox.Record) {
+	t.Helper()
+	text, _, _, files := wsinbox.StripAttachmentBlocksWhere(rec.Entry.Parts[0], nil, nil)
+	if text != "Check [File #1]" || len(files) != 1 || files[0].Num != 1 || files[0].Bytes != 2 {
+		t.Fatalf("lost binary attachment: %+v", rec.Entry)
 	}
 }
 
@@ -444,14 +447,22 @@ func TestRouterHTTPMessageEligibility(t *testing.T) {
 	for i, tc := range []struct{ body, header string }{
 		{body, "true"},
 		{`{"text":"/help"}`, "1"},
-		// VoiceInput alone is now eligible (see TestRouterVoiceHTTPPlainVoice),
-		// but raw voice markup already in Text still bypasses classification.
-		{`{"text":"<ws:voice-input/>Where is the log?","voiceInput":true}`, "1"},
+		{`{"text":"  !ls"}`, "1"},
+		// Explicit steer and Lead handoffs skip classification (7392).
+		{`{"text":"Stop and check the log","steer":true}`, "1"},
+		{`{"text":"Over to you","direct_lead":true}`, "1"},
+		{`{"text":"Follow up","router_card_id":"card"}`, "1"},
 	} {
 		res := composerHTTP(f.d, http.MethodPost, routerMessagePath, tc.body, routerOrigin, routerPeer, map[string]string{"X-WS-Router": tc.header})
 		if res.Code != http.StatusOK || len(f.held(t)) != i+1 || h.classified.Load() != 0 || h.starts != 0 {
 			t.Fatalf("bypass %d: %d %s", i, res.Code, res.Body)
 		}
+	}
+	// Markup and confirmation stoplist bypasses are gone (7312): quoted
+	// commands, mentions and raw markup in normal text are classified.
+	res := routerPost(f.d, `{"text":"<ws:voice-input/>ok \"/lead-review\" \"@lead\" <ws:view> <textfile>","voiceInput":true}`)
+	if res.Code != http.StatusOK || h.classified.Load() != 1 || h.starts != 1 || len(f.held(t)) != 6 {
+		t.Fatalf("markup send %d %s classified=%d starts=%d", res.Code, res.Body, h.classified.Load(), h.starts)
 	}
 	_, lan := fsViewers(t, f)
 	req := httptest.NewRequest(http.MethodPost, "http://"+lan.host+routerMessagePath, strings.NewReader(body))
@@ -461,7 +472,7 @@ func TestRouterHTTPMessageEligibility(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: lan.cookie})
 	out := httptest.NewRecorder()
 	f.d.Handler().ServeHTTP(out, req)
-	if out.Code != http.StatusOK || len(f.held(t)) != 4 || h.classified.Load() != 0 || h.commits.Load() != 4 || h.wakes.Load() != 4 {
+	if out.Code != http.StatusOK || len(f.held(t)) != 7 || h.classified.Load() != 1 || h.commits.Load() != 7 || h.wakes.Load() != 7 {
 		t.Fatalf("LAN message delivery %d %s", out.Code, out.Body)
 	}
 }

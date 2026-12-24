@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -294,5 +295,146 @@ func TestRouterPassiveNoWakeAndUTF8Excerpt(t *testing.T) {
 	c.passive.ack(c.passiveTook)
 	if strings.Contains(c.turnInput("later", false), "<ws-router>") {
 		t.Fatal("accepted context repeated")
+	}
+}
+
+func routerHistoryAccounting(c *conv) (visible, pinned, html int) {
+	c.withRouter(func(p *passiveInput) bool {
+		visible, pinned, html = p.router.visibleBytes, p.router.pinnedBytes, p.router.htmlBytes
+		return true
+	})
+	return
+}
+
+// Card attachments are owned, bounded copies: neither the admitted entry's
+// slice nor a returned snapshot can change the retained metadata.
+func TestRouterHistoryAttachmentsDetached(t *testing.T) {
+	c, _ := newBoardSidecarLead(t)
+	r, id, gen := c.r, c.rec.ReplyID, c.openGen()
+	card := routerTestCard(1)
+	card.Attachments = []wsinbox.RouterAttachment{
+		{Name: "shot.png", MIME: "image/png", Path: "/a/inbox/attachments/shot.png"},
+		{Name: strings.Repeat("n", 2*routerLabelMaxBytes), MIME: "text/plain", Path: "/a/inbox/attachments/notes.txt"},
+	}
+	want := []wsinbox.RouterAttachment{card.Attachments[0], {Name: strings.Repeat("n", routerLabelMaxBytes), MIME: "text/plain", Path: card.Attachments[1].Path}}
+	dispatchRouterCard(t, c, card)
+	card.Attachments[0].Path = "caller mutation"
+	got := r.RouterHistory(id).Cards
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Attachments, want) {
+		t.Fatalf("retained attachments %+v", got)
+	}
+	got[0].Attachments[0].Path = "snapshot mutation"
+	if !c.finishRouter(gen, card.ID, "done", "answer", nil) {
+		t.Fatal("finish")
+	}
+	done := r.RouterHistory(id).Cards
+	if !reflect.DeepEqual(done[0].Attachments, want) {
+		t.Fatalf("snapshot aliased history: %+v", done[0].Attachments)
+	}
+	raw, err := json.Marshal(done[0])
+	if err != nil || strings.Contains(string(raw), "attachments/") {
+		t.Fatalf("attachment paths reached the HTTP card: %s %v", raw, err)
+	}
+
+	many := make([]wsinbox.RouterAttachment, routerCardAttachmentMax+4)
+	for i := range many {
+		many[i] = wsinbox.RouterAttachment{Name: fmt.Sprint(i), Path: fmt.Sprintf("/a/%d", i)}
+	}
+	kept, n := routerCardAttachments(many)
+	if len(kept) != routerCardAttachmentMax || n != routerAttachmentBytes(kept) {
+		t.Fatalf("count bound kept %d (%d bytes)", len(kept), n)
+	}
+	huge := []wsinbox.RouterAttachment{many[0], {Name: "big", Path: strings.Repeat("p", routerCardAttachmentMaxBytes)}, many[1]}
+	if kept, n = routerCardAttachments(huge); len(kept) != 1 || kept[0] != many[0] || n > routerCardAttachmentMaxBytes {
+		t.Fatalf("byte bound must end the list without truncating a path: %+v", kept)
+	}
+	if kept, _ = routerCardAttachments([]wsinbox.RouterAttachment{{Name: "pathless"}}); len(kept) != 0 {
+		t.Fatal("kept an attachment without a staged path")
+	}
+}
+
+// Cached renders use their own finite budget: they never change pinned or
+// visible accounting, oversize renders are dropped, and the oldest cached
+// render is released first. Eviction returns a card's render bytes.
+func TestRouterHistoryAnswerHTMLBudget(t *testing.T) {
+	c, _ := newBoardSidecarLead(t)
+	r, id, gen := c.r, c.rec.ReplyID, c.openGen()
+	plain, rendered := routerTestCard(1), routerTestCard(2)
+	dispatchRouterCard(t, c, plain)
+	dispatchRouterCard(t, c, rendered)
+	if !c.finishRouter(gen, plain.ID, "done", "answer", nil) {
+		t.Fatal("finish plain")
+	}
+	v0, p0, _ := routerHistoryAccounting(c)
+	if !c.settleRouter(gen, rendered.ID, "done", "answer", "<p>answer</p>", nil) {
+		t.Fatal("settle rendered")
+	}
+	v1, p1, h1 := routerHistoryAccounting(c)
+	if v1-v0 != p1-p0 || h1 != len("<p>answer</p>") {
+		t.Fatalf("render changed card accounting: visible %d->%d pinned %d->%d html %d", v0, v1, p0, p1, h1)
+	}
+	// Both cards settled with the same answer: the render adds no card bytes.
+	same := false
+	c.withRouter(func(p *passiveInput) bool {
+		same = p.router.entries[plain.ID].bytes == p.router.entries[rendered.ID].bytes
+		return true
+	})
+	if !same {
+		t.Fatal("cached render counted as card bytes")
+	}
+	got := r.RouterHistory(id).Cards
+	if got[0].AnswerHTML != "" || got[1].AnswerHTML != "<p>answer</p>" || got[1].Answer != "answer" {
+		t.Fatalf("snapshot html %+v", got)
+	}
+	raw, _ := json.Marshal(got[1])
+	if !strings.Contains(string(raw), `"answer_html":`) || !strings.Contains(string(raw), `"answer":"answer"`) {
+		t.Fatalf("card JSON %s", raw)
+	}
+
+	// Oversize renders are never cached; a full budget releases the oldest.
+	big := strings.Repeat("h", routerAnswerHTMLMaxBytes)
+	card := routerTestCard(3)
+	dispatchRouterCard(t, c, card)
+	if !c.settleRouter(gen, card.ID, "done", "answer", big+"!", nil) {
+		t.Fatal("settle oversize")
+	}
+	if _, _, h := routerHistoryAccounting(c); h != h1 {
+		t.Fatalf("oversize render cached: %d", h)
+	}
+	n := routerHistoryHTMLMaxBytes / routerAnswerHTMLMaxBytes
+	for i := range n {
+		card := routerTestCard(10 + i)
+		dispatchRouterCard(t, c, card)
+		if !c.settleRouter(gen, card.ID, "done", "answer", big, nil) {
+			t.Fatalf("settle %d", i)
+		}
+	}
+	_, _, h := routerHistoryAccounting(c)
+	cards := r.RouterHistory(id).Cards
+	if h > routerHistoryHTMLMaxBytes || cards[1].AnswerHTML != "" || cards[1].ID != rendered.ID ||
+		cards[len(cards)-1].AnswerHTML != big || cards[len(cards)-n].AnswerHTML != big {
+		t.Fatalf("html budget %d did not release the oldest render first", h)
+	}
+	c.withRouter(func(p *passiveInput) bool {
+		if len(p.router.htmlOrder) > 2*routerHistoryMaxCards {
+			t.Errorf("render queue unbounded: %d", len(p.router.htmlOrder))
+		}
+		return true
+	})
+
+	// Accept every passive stage, then force eviction of all cached cards.
+	_, pending := c.passive.render(gen)
+	c.passive.ack(pending)
+	for i := range routerHistoryMaxCards {
+		card := routerTestCard(100 + i)
+		dispatchRouterCard(t, c, card)
+		if !c.finishRouter(gen, card.ID, "done", "x", nil) {
+			t.Fatalf("finish filler %d", i)
+		}
+		_, pending := c.passive.render(gen)
+		c.passive.ack(pending)
+	}
+	if _, _, h := routerHistoryAccounting(c); h != 0 {
+		t.Fatalf("evicted renders kept %d html bytes", h)
 	}
 }

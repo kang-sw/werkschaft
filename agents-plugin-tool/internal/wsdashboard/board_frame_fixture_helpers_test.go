@@ -1,7 +1,7 @@
 package wsdashboard
 
-// Board-only extracted-source fixtures have no conversation frame host. Keep
-// that adapter explicit while their real board mount/message paths execute.
+// Board-only fixtures have no conversation or router frame hosts. Keep their
+// adapters explicit while the real board mount and message paths execute.
 const boardFrameClientDependencies = `
 // Navigation landing is outside these frame mount/measurement contracts.
 var frameMeasureClock = 0;
@@ -15,6 +15,8 @@ function convoFrameAllowed() { return false; }
 function convoFrameSwap() {}
 function convoFramesSync() {}
 function convoFrameHeights() {}
+function routerFrame() { return false; }
+function routerFrameHeights() {}
 function frameCapCanMount() { return true; }
 function frameCapMount() {}
 function frameCapUnmount() {}

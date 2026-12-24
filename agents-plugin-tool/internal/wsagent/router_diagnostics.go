@@ -58,6 +58,8 @@ const (
 	routerSkipAdmissionInputChanged = "admission_input_changed"
 	routerSkipAdmissionNoRecord     = "admission_no_record"
 	routerSkipCardUnavailable       = "card_unavailable"
+	// A classifier steer the conservative gate delivered as follow_up.
+	routerSkipSteerDowngraded = "steer_downgraded"
 )
 
 // ErrRouterBoardBusy marks an ordinary board-executor decline (busy or
@@ -153,6 +155,7 @@ var routerSkipReasons = map[string]bool{
 	routerSkipBoardReserveFailed: true, routerSkipBoardAdmissionFailed: true,
 	routerSkipAdmissionStale: true, routerSkipAdmissionInputChanged: true,
 	routerSkipAdmissionNoRecord: true, routerSkipCardUnavailable: true,
+	routerSkipSteerDowngraded: true,
 }
 
 var routerSkipStages = map[string]bool{
