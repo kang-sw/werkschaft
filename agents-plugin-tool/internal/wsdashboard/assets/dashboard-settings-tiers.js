@@ -76,7 +76,7 @@
     function dismissTip(e) { tip.dismiss(e); }
     function showTip(e) {
       const anchor = e.target.closest && e.target.closest("[data-node]");
-      if (!anchor || S.drag || (e.target.closest && e.target.closest("[data-port]"))) { tip.hide(); return; }
+      if (!anchor || S.drag) { tip.hide(); return; }
       const node = S.view && M.findNode(S.view, anchor.dataset.node);
       node ? tip.show(node, anchor) : tip.hide();
     }
@@ -402,11 +402,11 @@
     function focusTarget(target) {
       if (!target || !target.closest) return null;
       const whit = target.closest(".whit[data-key]");
-      const pin = target.closest("[data-tier-pin]");
+      const seg = target.closest(".tseg[data-tier-grab]"), own = seg && seg.closest("[data-id]");
       const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
       const term = target.closest(".term[data-id]");
       return whit ? { type: "edge", key: whit.dataset.key }
-        : pin ? { type: "pin", owner: pin.dataset.pinOwner, tier: pin.dataset.pinTier, io: pin.dataset.pinIo }
+        : own ? { type: "pin", owner: own.dataset.id, tier: seg.dataset.tierGrab, io: "out" }
         : n ? { type: "node", name: n.dataset.node }
         : r ? { type: "bare", size: r.dataset.bare }
         : term ? { type: "terminal", id: term.dataset.id } : null;

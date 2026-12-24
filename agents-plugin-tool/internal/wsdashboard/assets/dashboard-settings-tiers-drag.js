@@ -111,14 +111,12 @@
       let src = null;
       if (node) {
         const grab = e.target.closest("[data-tier-grab]");
-        const chip = e.target.closest("[data-selector]");
-        const selector = grab ? grab.dataset.tierGrab : chip ? chip.dataset.selector : "*";
+        const selector = grab ? grab.dataset.tierGrab : "*";
         src = { type: "node", name: node.dataset.node, selector: selector, el: node };
       } else if (row) src = { type: "bare", size: row.dataset.bare, el: row };
       if (!src) return;
-      pending = { src: src, x: e.clientX, y: e.clientY, port: !!e.target.closest("[data-port]") };
+      pending = { src: src, x: e.clientX, y: e.clientY };
       listeners(true);
-      if (pending.port) e.preventDefault();
     });
 
     function center(el) {
@@ -222,11 +220,6 @@
     }
     function snapPoint(z, src, res) {
       const card = z.classList.contains("term") || z.classList.contains("node") ? z : (z.closest(".term") || z.closest("[data-node]"));
-      if (z.classList.contains("pin")) {
-        const slot = effectiveSlot(z.dataset.pinIn, src);
-        const pin = pinIn(card, slot) || z;
-        return center(pin);
-      }
       if (z.dataset.dropSlot) {
         const slot = effectiveSlot(z.dataset.dropTier || String(z.dataset.dropSlot).split(":").pop(), src);
         const pin = pinIn(card, slot);

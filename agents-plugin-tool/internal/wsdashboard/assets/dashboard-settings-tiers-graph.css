@@ -50,9 +50,7 @@
 .tr-card .node.kind-user { background: color-mix(in srgb, var(--h) 4%, var(--wb-card)); box-shadow: var(--wb-shadow), inset 0 0 0 1px color-mix(in srgb, var(--h) 26%, transparent); }
 .tr-card .node.sel { outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 80%, transparent); outline-offset: 1px; }
 .tr-card .node .cnt { flex: none; font: 700 10px var(--wb-mono); color: var(--tr-dim); font-variant-numeric: tabular-nums; min-width: 10px; text-align: right; }
-.tr-card .port { position: absolute; right: -5px; top: 50%; width: 10px; height: 4px; margin-top: -2px; border-radius: 1.25px; background: color-mix(in srgb, var(--h) 42%, var(--wb-muted)); box-shadow: none; transition: transform .12s, background .12s; }
-.tr-card .port::before { content: ""; position: absolute; inset: -3px -2px; }
-.tr-card .node:hover .port { background: var(--wb-primary); transform: scale(1.35); }
+.tr-card .port { position: absolute; right: -5px; top: 50%; width: 10px; height: 4px; margin-top: -2px; border-radius: 1.25px; background: color-mix(in srgb, var(--h) 42%, var(--wb-muted)); box-shadow: none; pointer-events: none; transition: background .12s; }
 .tr-card .flash { animation: tr-flash .9s ease-out; }
 @keyframes tr-flash { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-primary) 70%, transparent), var(--wb-shadow); } 100% { box-shadow: 0 0 0 9px transparent, var(--wb-shadow); } }
 
@@ -102,18 +100,16 @@
 .tr-card .opins, .tr-card .ipins { position: absolute; top: 0; bottom: 0; width: 10px; pointer-events: none; z-index: 3; }
 .tr-card .opins { right: -5px; }
 .tr-card .ipins { left: -5px; }
-.tr-card .pin { --tier: #b9c0cb; position: absolute; left: 50%; top: 50%; display: block; width: 10px; height: 4px; border-radius: 1.25px; transform: translate(-50%, -50%); background: var(--tier); box-shadow: none; pointer-events: auto; cursor: grab; transition: transform .12s, opacity .12s, background .12s; }
-.tr-card .pin::before { content: ""; position: absolute; inset: -1px -3px; }
+.tr-card .pin { --tier: #b9c0cb; position: absolute; left: 50%; top: 50%; display: block; width: 10px; height: 4px; border-radius: 1.25px; transform: translate(-50%, -50%); background: var(--tier); box-shadow: none; pointer-events: none; transition: transform .12s, opacity .12s, background .12s; }
 .tr-card .pin[data-pin-tier="small"] { top: 25%; --tier: #b9c0cb; }
 .tr-card .pin[data-pin-tier="medium"] { top: 42%; --tier: #6cbcf5; }
 .tr-card .pin[data-pin-tier="large"] { top: 58%; --tier: #f2bb4a; }
 .tr-card .pin[data-pin-tier="xlarge"] { top: 75%; --tier: #ffd36b; }
 .tr-card .pin[data-pin-tier="single"] { top: 50%; --tier: #b9c0cb; }
 .tr-card .pin.single { width: 10px; height: 4px; background: color-mix(in srgb, var(--wb-fg) 62%, transparent); box-shadow: none; }
-.tr-card .pin.off { opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(.55); }
+.tr-card .pin.off { opacity: 0; transform: translate(-50%, -50%) scale(.55); }
 .tr-card .pin.dim { opacity: .24; }
 .tr-card .pin.on { opacity: 1; }
-.tr-card .pin:hover { transform: translate(-50%, -50%) scale(1.45); opacity: 1; }
 /* horizontal 4-split overlay: [S | M | L | XL] clustered toward the center so
    the surrounding outer card margin is the wildcard "*" grab/drop zone. An
    absolute overlay so hover/drag never shifts layout. Hidden at rest; source
@@ -129,8 +125,7 @@
 .tr-card.dragging .node:hover .tstrip.drop, .tr-card.dragging .node:focus-within .tstrip.drop, .tr-card.dragging .node.dz-hot .tstrip.drop, .tr-card.dragging .node.dz-hot-parent .tstrip.drop, .tr-card.dragging .term:hover .tstrip.drop, .tr-card.dragging .term.dz-hot .tstrip.drop, .tr-card.dragging .term.dz-hot-parent .tstrip.drop { opacity: 1; transform: translateY(-50%) scale(1); pointer-events: auto; }
 /* Whole-card wildcard affordance: hovering the surrounding card margin (outside
    the centered tier strip/pins) rings the card as the "*" grab surface. */
-.tr-card:not(.dragging) .node:not(.single-source):not(.sel):hover:not(:has(.tstrip.src:hover)):not(:has(.pin:hover)) { outline: 1.5px solid color-mix(in srgb, var(--h) 58%, transparent); outline-offset: 1px; }
-.tr-card .node:hover .port, .tr-card .node.lit .port { background: var(--h); }
+.tr-card:not(.dragging) .node:not(.single-source):not(.sel):hover:not(:has(.tstrip.src:hover)) { outline: 1.5px solid color-mix(in srgb, var(--h) 58%, transparent); outline-offset: 1px; }
 .tr-card .node:hover { background: color-mix(in srgb, var(--h) 11%, var(--wb-card)); }
 .tr-card .node.lit { background: color-mix(in srgb, var(--h) 15%, var(--wb-card)); }
 .tr-card .node.lit .dot { background: var(--h); }
@@ -161,7 +156,6 @@
 .tr-card .term.lit { opacity: 1; box-shadow: var(--wb-shadow), inset 3px 0 0 var(--h), inset 0 0 0 1.5px color-mix(in srgb, var(--h) 60%, transparent); }
 .tr-card .term.pinned { box-shadow: var(--wb-shadow-hi), inset 3px 0 0 var(--h), inset 0 0 0 2px var(--h); }
 
-.tr-card .node .pin:hover { transform: translate(-50%, -50%) scale(1.45); }
 
 /* interactive destination legend */
 .tr-card .dlegend { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -236,8 +230,7 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 .tr-card.dragging .tseg.dz-hot.dz-ok { background: var(--wb-primary); color: var(--wb-primary-fg); }
 .tr-card.dragging .tseg.dz-no { opacity: .35 !important; filter: none; box-shadow: none; animation: none; }
 .tr-card.dragging .pin.dz-ok { opacity: 1 !important; animation: none; background-image: none; background: var(--tier); transform: translate(-50%, -50%); box-shadow: none; }
-.tr-card.dragging .pin.dz-hot.dz-ok { background: var(--wb-primary); transform: translate(-50%, -50%) scale(1.35); }
-.tr-card.dragging .ipins .pin { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%); }
+.tr-card.dragging .ipins .pin { opacity: 1; transform: translate(-50%, -50%); }
 .tr-card.dragging .pin.dz-no { opacity: .3 !important; filter: none; transform: translate(-50%, -50%) scale(.85); box-shadow: none; }
 .tr-card.dragging .insp { opacity: .35; pointer-events: none; }
 .tr-card.dragging .wire, .tr-card.dragging .wlabel { opacity: .25; }

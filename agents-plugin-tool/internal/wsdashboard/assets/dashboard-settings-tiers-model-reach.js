@@ -209,6 +209,11 @@
         const bundle = focus.legacy ? findBundle(view, focus.name) : findGlobalBundle(view, focus.name);
         return bundle?.routes || (bundle?.route ? [bundle.route] : []);
       }
+      if (focus.type === "pin") {
+        // A center tier segment traces only that outgoing tier of its card.
+        const own = focus.io === "out" && String(focus.owner || "").indexOf("n:") === 0 && findNode(view, focus.owner.slice(2));
+        return own && !nodeIsSingleSource(own) ? (own.routes || []).filter(function (r) { return r.size === focus.tier; }) : [];
+      }
       if (focus.type !== "node") return [];
       const node = findNode(view, focus.name);
       if (!node) return [];
