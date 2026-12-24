@@ -526,17 +526,7 @@
       "registered_at": "2026-12-24T03:17:30Z"
     },
     "261224-refactor-split-dashboard-mention-cardslead-iife-wave2": {
-      "registered_at": "2026-12-24T01:45:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T04:18:18Z",
-        "impl": {
-          "branch": "impl/develop/brook-reuse-woof"
-        }
-      }
+      "registered_at": "2026-12-24T01:45:13Z"
     },
     "261224-refactor-split-dashboard-rail-leads-wave2": {
       "registered_at": "2026-12-24T03:17:13Z"
