@@ -527,7 +527,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T13:18:57Z"
+        "touched_at": "2026-12-24T13:46:01Z",
+        "impl": {
+          "branch": "impl/develop/boat-gory-spiny"
+        }
       }
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
