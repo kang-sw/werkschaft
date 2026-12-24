@@ -5,7 +5,14 @@
 // Model combobox + custom entry, horizontal drag Effort knob + keyboard +
 // reset, permission capsules + collapsed Advanced native disclosure + danger
 // CTA state, plugin isolation switch, Escape/scrim/close dismissal, and wide
-// Model/Effort box getBoundingClientRect() alignment (<= 1px).
+// Model/Effort box getBoundingClientRect() alignment (<= 1px). The visual
+// fixture advertises workflow_mode and workflow_prefer_subagent together, so
+// every theme/width pass also checks that the workflow row (mode selector +
+// delegation switch) is visible, unclipped, and clear of its neighbors.
+// runDelegationSidecarFlow covers the delegation switch (snapshot-seeded,
+// touch-only emission, explicit pins, capability gating, no persistence,
+// Claude Import refusal) and the default-ON whiteboard sidecar (explicit
+// uncheck persistence, Whiteboard-OFF carry, legacy false, Import rules).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +26,7 @@ const CHOICES = {
     {
       harness: 'claude', lead: true, available: true,
       whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'claude-opus-4-7' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }],
       efforts: ['low', 'medium', 'high', 'max'],
       permission_modes: ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
@@ -27,6 +35,7 @@ const CHOICES = {
     {
       harness: 'codex', lead: true, available: true,
       whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'gpt-5.4' }, { id: 'gpt-5.4-mini' }],
       efforts: ['low', 'medium', 'high', 'xhigh'],
       permission_modes: ['read-only', 'workspace-write', 'danger-full-access'],
@@ -35,6 +44,7 @@ const CHOICES = {
     {
       harness: 'agy', lead: true, available: true,
       whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'gemini-3-pro' }],
       efforts: ['low', 'high'],
       permission_modes: ['auto'],
@@ -43,6 +53,7 @@ const CHOICES = {
     {
       harness: 'werk', lead: true, available: true,
       whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      workflow_mode: true, workflow_prefer_subagent: true,
       model_providers: ['openrouter', 'openai'],
       models: [{ id: 'vendor/fast', provider: 'openrouter' }, { id: 'gpt-5.4', provider: 'openai', display_name: 'GPT-5.4' }],
       efforts: [],
@@ -60,6 +71,93 @@ const CHOICES = {
 };
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
+
+const PREFER_SW = '[data-prefer-subagent-switch]';
+
+// The page fixture has no config backend (its project snapshot answers 500,
+// which the modal ignores), so the snapshot the modal reads is scripted. The
+// first rail entry is a plain folder, so the mode part mirrors the daemon's
+// non-git fallback. config_workflow_mode_test.go pins the real wire field.
+function snapshotBody(posture) {
+  const snap = {
+    workspace_workflow_mode: { configured_mode: 'wsflow', effective_mode: 'vanilla', source_scope: 'builtin', fallback: true, fallback_reason: 'non_git_workspace' }
+  };
+  if (posture !== undefined) snap.workspace_workflow_prefer_subagent = posture;
+  return snap;
+}
+function isProjectSnapshot(url) {
+  return url.pathname === '/api/config/snapshot' && url.searchParams.get('scope') === 'project';
+}
+
+// The workflow row (mode selector + delegation switch) sits between the
+// Model/Effort row and the footer. It must be rendered, unclipped, hit-test
+// reachable, and clear of the mode selector and every neighbor. The plugin
+// isolation switch shares the .ns-sw class, so switches are identified by
+// their data attributes and the footer/workflow-row containers.
+async function assertWorkflowRow(modal, tag) {
+  const m = await modal.evaluate(el => {
+    const q = s => el.querySelector(s);
+    const dgEl = q('.ns-dg');
+    if (dgEl) dgEl.scrollIntoView({ block: 'center' });
+    const rect = n => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+    const vis = n => {
+      if (!n) return false;
+      const cs = getComputedStyle(n);
+      return !n.hidden && cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) > 0;
+    };
+    const hit = n => {
+      const r = n.getBoundingClientRect();
+      const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!t && (t === n || n.contains(t));
+    };
+    const clipped = n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1;
+    const wf = q('.ns-wf'), wm = q('.ns-wm'), dg = dgEl, sw = q('[data-prefer-subagent-switch]');
+    const lbl = q('.ns-dg > .ns-lbl'), desc = q('.ns-dg-desc'), foot = q('.ns-foot'), mod = q('.ns-mod'), eff = q('.ns-eff');
+    const iso = q('[data-iso-switch]');
+    const cs = getComputedStyle(el);
+    const swLbl = sw && document.getElementById(sw.getAttribute('aria-labelledby') || '');
+    return {
+      visible: { wf: vis(wf), wm: vis(wm), dg: vis(dg), sw: vis(sw), lbl: vis(lbl), desc: vis(desc) },
+      modal: rect(el), padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight),
+      wf: rect(wf), wm: rect(wm), dg: rect(dg), sw: rect(sw), lbl: rect(lbl), desc: rect(desc),
+      foot: rect(foot), mod: rect(mod), eff: rect(eff),
+      hit: { sw: hit(sw), lbl: hit(lbl), desc: hit(desc) },
+      clip: { wf: clipped(wf), dg: clipped(dg), lbl: clipped(lbl), desc: clipped(desc) },
+      switches: el.querySelectorAll('.ns-sw').length,
+      isoInFoot: !!iso && !!iso.closest('.ns-foot') && !iso.closest('.ns-wf'),
+      swInRow: !!sw && !!sw.closest('.ns-wf') && !sw.closest('.ns-foot') && sw !== iso,
+      role: sw && sw.getAttribute('role'),
+      name: swLbl ? swLbl.textContent : '',
+      descText: desc ? desc.textContent : ''
+    };
+  });
+  const J = JSON.stringify(m);
+  for (const [k, v] of Object.entries(m.visible)) assert.equal(v, true, `${tag}: workflow row part ${k} is rendered: ${J}`);
+  for (const [k, v] of Object.entries(m.hit)) assert.equal(v, true, `${tag}: workflow row part ${k} is not covered: ${J}`);
+  for (const [k, v] of Object.entries(m.clip)) assert.equal(v, false, `${tag}: workflow row part ${k} is not clipped: ${J}`);
+  assert.equal(m.switches, 2, `${tag}: exactly the isolation and delegation switches use .ns-sw`);
+  assert.equal(m.isoInFoot, true, `${tag}: plugin isolation switch stays in the footer`);
+  assert.equal(m.swInRow, true, `${tag}: delegation switch lives in the workflow row`);
+  assert.equal(m.role, 'switch');
+  assert.equal(m.name, '서브에이전트 우선 위임', `${tag}: delegation switch is labelled`);
+  assert.match(m.descText, /리뷰는 계속 적용됩니다/, `${tag}: delegation description is localized`);
+  const e = 0.5;
+  assert(m.wf.top >= Math.max(m.mod.bottom, m.eff.bottom) - e, `${tag}: workflow row sits below Model/Effort: ${J}`);
+  assert(m.wf.bottom <= m.foot.top + e, `${tag}: workflow row sits above the footer: ${J}`);
+  assert(m.wf.left >= m.modal.left + m.padL - e && m.wf.right <= m.modal.right - m.padR + e, `${tag}: workflow row stays inside the modal padding: ${J}`);
+  const inside = (a, b) => a.left >= b.left - e && a.right <= b.right + e && a.top >= b.top - e && a.bottom <= b.bottom + e;
+  const apart = (a, b) => a.left >= b.right - e || b.left >= a.right - e || a.top >= b.bottom - e || b.top >= a.bottom - e;
+  assert(inside(m.wm, m.wf) && inside(m.dg, m.wf), `${tag}: mode selector and delegation stay inside the row: ${J}`);
+  assert(apart(m.wm, m.dg), `${tag}: delegation does not overlap the mode selector: ${J}`);
+  assert(inside(m.sw, m.dg) && inside(m.desc, m.dg) && inside(m.lbl, m.dg), `${tag}: delegation parts stay inside their section: ${J}`);
+  assert(apart(m.sw, m.desc), `${tag}: switch and description do not overlap: ${J}`);
+  assert(m.lbl.bottom <= Math.min(m.sw.top, m.desc.top) + e, `${tag}: delegation label sits above the switch row: ${J}`);
+  assert(m.sw.width >= 28 && m.sw.height >= 16, `${tag}: delegation switch track is full size: ${J}`);
+  assert(m.desc.width >= 120 && m.desc.height >= 12, `${tag}: delegation description has room: ${J}`);
+  const sideBySide = m.dg.left >= m.wm.right - e;
+  console.log(`WFROW ${tag}: ${sideBySide ? 'side-by-side' : 'stacked'} wf=${m.wf.width.toFixed(1)}x${m.wf.height.toFixed(1)} wm=${m.wm.width.toFixed(1)} dg=${m.dg.width.toFixed(1)}x${m.dg.height.toFixed(1)} desc=${m.desc.width.toFixed(1)}x${m.desc.height.toFixed(1)}`);
+  return m;
+}
 
 async function runUnifiedControlsFlow(browser, base) {
   const context = await browser.newContext({
@@ -118,7 +216,10 @@ async function runUnifiedControlsFlow(browser, base) {
   async function selectGrants(modal) {
     const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
     if ((await wb.getAttribute('aria-checked')) !== 'true') await wb.click();
-    await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').click();
+    // The sidecar is checked by default once capability is known; clicking
+    // it here would turn it OFF.
+    await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
+    await waitChecked('whiteboardSidecar', true);
     await modal.locator('[data-surface="new"] [data-control="extChat"]').click();
     await modal.locator('[data-surface="new"] [data-plugin-id="mock-chat"]').click();
     await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
@@ -148,6 +249,10 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(await modal.locator('[data-surface="new"] [data-control="userInputRouter"], [data-surface="new"] [data-control="user_input_router"]').count(), 0);
   const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
   assert.equal(await wb.getAttribute('aria-checked'), 'true', 'draft starts with whiteboard-only ON');
+  await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
+  await waitChecked('whiteboardSidecar', true);
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  assert.equal(await modal.locator(PREFER_SW).getAttribute('aria-checked'), 'true', 'delegation shows the builtin workspace posture');
   await wb.click();
   assert.equal(await wb.getAttribute('aria-checked'), 'false', 'draft toggle is instant');
   assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false, 'sidecar hidden when whiteboard-only OFF');
@@ -157,7 +262,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await wb.click();
   assert.equal(await wb.getAttribute('aria-checked'), 'true');
   assert.equal(await preRow.getAttribute('aria-checked'), 'true', 'whiteboard-only change never clamps pre-router');
-  await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').click();
+  // Whiteboard OFF -> ON re-checks the default sidecar without a click.
   await waitChecked('whiteboardSidecar', true);
   await modal.locator('[data-surface="new"] [data-control="extChat"]').click();
   await modal.locator('[data-surface="new"] [data-plugin-id="mock-chat"]').waitFor({ state: 'visible' });
@@ -212,9 +317,13 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(body.permission_level, 'workdir-write');
   assert.equal(body.user_message_pre_router, true, 'pre-router selection sent on permission creation');
   assert.equal('hiring' in body, false, 'hiring is never sent on creation');
+  assert.equal('workflow_prefer_subagent' in body, false, 'untouched delegation is omitted on permission creation');
+  assert.equal('workflow_mode' in body, false, 'workspace-default workflow mode is omitted');
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}'));
   assert.equal(stored.whiteboardOnly, true);
   assert.equal(stored.whiteboardSidecar, true);
+  assert.equal('whiteboardSidecarExplicit' in stored, false, 'a default-derived sidecar writes no explicit marker');
+  assert.equal(/prefer/i.test(JSON.stringify(stored)), false, 'delegation posture never persists');
   assert.equal(stored.userMessagePreRouter, true, 'pre-router remembered after successful 201');
   assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
   assert.equal(JSON.stringify(stored).includes('curl'), false, 'curlAccess never persists');
@@ -253,6 +362,8 @@ async function runUnifiedControlsFlow(browser, base) {
     h.computer_use_access = false;
     h.curl_access = false;
     h.user_message_pre_router = false;
+    h.workflow_mode = false;
+    h.workflow_prefer_subagent = false;
   }
   const posts2 = [];
   await context2.route('**/*', async route => {
@@ -290,6 +401,9 @@ async function runUnifiedControlsFlow(browser, base) {
   await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="whiteboardSidecar"]')?.disabled === true);
   await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="userMessagePreRouter"]')?.hidden === true);
   assert.equal(await modal2.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').isVisible(), false, 'unsupported daemon hides the New Session pre-router card');
+  assert.equal(await modal2.locator(PREFER_SW).isVisible(), false, 'unsupported daemon hides the delegation switch');
+  assert.equal(await modal2.locator('.ns-wf').isVisible(), false, 'workflow row is hidden without either capability');
+  assert.equal(await modal2.locator('[data-iso-switch]').isVisible(), true, 'isolation switch stays independent of the workflow row');
   await modal2.locator('[data-surface="new"] [data-control="convHistory"]').click();
   const plainNav = page2.waitForResponse(r => new URL(r.url()).pathname === '/s/plainsess');
   await modal2.locator('.ns-cta.go').click();
@@ -299,11 +413,272 @@ async function runUnifiedControlsFlow(browser, base) {
   const plain = posts2[0].body;
   assert.equal(plain.whiteboard_first, true);
   assert.equal(plain.conv_history_access, true);
-  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring']) {
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring', 'workflow_prefer_subagent', 'workflow_mode']) {
     assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
   }
   assert.deepEqual(errors2, [], 'unsupported flags page errors');
   await context2.close();
+}
+
+// Delegation switch and default-ON whiteboard sidecar against the generated
+// draft module. The workspace-effective posture is scripted per step.
+async function runDelegationSidecarFlow(browser, base, width) {
+  const tag = `delegation/${width}`;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'dark', locale: 'ko-KR', serviceWorkers: 'block' });
+  await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  const choices = JSON.parse(JSON.stringify(CHOICES));
+  const byName = name => choices.harnesses.find(h => h.harness === name);
+  byName('agy').workflow_prefer_subagent = false;
+  let posture = 'off';
+  const posts = [], snapshots = [], snapWaiters = [];
+  const nextSnapshot = () => new Promise(resolve => snapWaiters.push(resolve));
+  let created = 0;
+  await context.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
+    if (url.pathname === '/support/choices') return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [] } });
+    if (isProjectSnapshot(url)) {
+      snapshots.push(posture);
+      await route.fulfill({ json: snapshotBody(posture), headers: { 'Cache-Control': 'no-store' } });
+      for (const resolve of snapWaiters.splice(0)) resolve();
+      return;
+    }
+    if (url.pathname.startsWith('/agents/leads')) {
+      posts.push({ path: url.pathname, body: req.postDataJSON() });
+      created += 1;
+      return route.fulfill({ status: 201, json: { id: 'dg' + created } });
+    }
+    if (/^\/s\/dg\d+$/.test(url.pathname)) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>dg</title>' });
+    return route.continue();
+  });
+  const page = await context.newPage();
+  applyDefaultTimeouts(page);
+  const errors = [];
+  page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+  const ctl = key => '[data-surface="new"] [data-control="' + key + '"]';
+
+  async function load() {
+    await page.goto(base + '/');
+    await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
+    // Record Claude Import launches and keep the picker itself closed.
+    await page.evaluate(() => {
+      window.__imports = [];
+      document.addEventListener('ws:claude-import-open', e => {
+        window.__imports.push(JSON.parse(JSON.stringify((e.detail && e.detail.launch) || null)));
+        e.stopImmediatePropagation();
+      }, true);
+    });
+  }
+  async function openModal() {
+    if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+      await page.locator('#railbtn').click();
+      await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+    }
+    await page.locator('#rail .rnew').first().click();
+    const modal = page.locator('.rpop.ns-modal:not([hidden])');
+    await modal.waitFor();
+    await modal.locator(ctl('whiteboardOnly')).waitFor();
+    await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
+    return modal;
+  }
+  async function waitAria(sel, value) {
+    await page.waitForFunction(({ sel, value }) => {
+      const el = document.querySelector('.rpop.ns-modal:not([hidden]) ' + sel);
+      return !!el && el.getAttribute('aria-checked') === value;
+    }, { sel, value });
+  }
+  async function sidecarReady(modal) {
+    await modal.locator(ctl('whiteboardSidecar') + ':not([disabled])').waitFor();
+  }
+  async function stored() {
+    return page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}'));
+  }
+  async function importAllowed(modal, why) {
+    const n = await page.evaluate(() => window.__imports.length);
+    await modal.locator('[data-claude-import-trigger]').click();
+    await page.waitForFunction(n => window.__imports.length === n + 1, n);
+    const launch = await page.evaluate(() => window.__imports.at(-1));
+    assert.equal(/sidecar|prefer/i.test(JSON.stringify(launch)), false, `${tag}: ${why}: Import launch carries no sidecar or delegation: ${JSON.stringify(launch)}`);
+    return launch;
+  }
+  async function importRefused(modal, why) {
+    const n = await page.evaluate(() => window.__imports.length);
+    await modal.locator('[data-claude-import-trigger]').click();
+    await page.waitForFunction(() => /Claude 세션을 가져오기 전에/.test(document.querySelector('.rpop.ns-modal:not([hidden]) [data-surface="new"] .d-sc-notice')?.textContent || ''));
+    assert.equal(await page.evaluate(() => window.__imports.length), n, `${tag}: ${why}`);
+  }
+  async function launch(modal) {
+    const id = 'dg' + (created + 1);
+    const nav = page.waitForURL('**/s/' + id);
+    await modal.locator('.ns-cta.go').click();
+    await nav;
+    return posts.at(-1).body;
+  }
+
+  // A. Fresh storage: the sidecar is checked by default and the delegation
+  // switch starts from the workspace snapshot (off).
+  await load();
+  let modal = await openModal();
+  await sidecarReady(modal);
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  await waitAria(PREFER_SW, 'false');
+  assert(snapshots.includes('off'), `${tag}: the modal read the workspace snapshot`);
+  await assertWorkflowRow(modal, `${tag} seeded-off`);
+  await page.screenshot({ path: out(`ns-delegation-seeded-off-${width}.png`) });
+  const imported = await importAllowed(modal, 'a default sidecar check never blocks Import');
+  assert.equal(imported.whiteboard_first, true);
+  assert.equal('whiteboardSidecarExplicit' in await stored(), false, `${tag}: Import with a default sidecar sets no marker`);
+  await modal.locator(PREFER_SW).click();
+  await waitAria(PREFER_SW, 'true');
+  await importRefused(modal, 'a touched delegation refuses Import');
+  await modal.locator(PREFER_SW).click();
+  await waitAria(PREFER_SW, 'false');
+  await importRefused(modal, 'a delegation toggled back is still an explicit pin');
+  await assertWorkflowRow(modal, `${tag} touched`);
+  await page.screenshot({ path: out(`ns-delegation-touched-${width}.png`) });
+  let body = await launch(modal);
+  assert.equal(posts.at(-1).path, '/agents/leads');
+  assert.equal(body.workflow_prefer_subagent, 'off', `${tag}: a pin equal to the workspace value is still sent`);
+  assert.equal(body.whiteboard_sidecar, true, `${tag}: default sidecar is sent`);
+  assert.equal('workflow_mode' in body, false);
+  let saved = await stored();
+  assert.equal(saved.whiteboardSidecar, true);
+  assert.equal('whiteboardSidecarExplicit' in saved, false, `${tag}: default sidecar writes no marker`);
+  assert.equal(/prefer/i.test(JSON.stringify(saved)), false, `${tag}: delegation never persists`);
+
+  // B. A new draft starts untouched; an untouched launch omits the field. A
+  // snapshot without the field means the builtin posture (on).
+  posture = undefined;
+  await load();
+  modal = await openModal();
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  assert.equal(await modal.locator(PREFER_SW).getAttribute('aria-checked'), 'true', `${tag}: the last pin is not carried into a new draft`);
+  await sidecarReady(modal);
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  body = await launch(modal);
+  assert.equal('workflow_prefer_subagent' in body, false, `${tag}: untouched delegation is omitted`);
+  assert.equal(body.whiteboard_sidecar, true);
+
+  // C. A single toggle away from the workspace value sends the new value.
+  posture = 'off';
+  await load();
+  modal = await openModal();
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  await waitAria(PREFER_SW, 'false');
+  await modal.locator(PREFER_SW).click();
+  await waitAria(PREFER_SW, 'true');
+  body = await launch(modal);
+  assert.equal(body.workflow_prefer_subagent, 'on', `${tag}: a touched delegation sends its value`);
+
+  // D. Capability gating: hidden for a harness without the bit, and a touched
+  // posture whose support is lost refuses the launch without a POST.
+  posture = 'on';
+  await load();
+  modal = await openModal();
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  await modal.locator('[data-harness="agy"]').click();
+  await modal.locator(PREFER_SW).waitFor({ state: 'hidden' });
+  assert.equal(await modal.locator('.ns-wm').isVisible(), true, `${tag}: mode selector stays for a harness with workflow_mode only`);
+  assert.equal(await modal.locator('.ns-wf').isVisible(), true);
+  await modal.locator('[data-harness="claude"]').click();
+  await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+  assert.equal(await modal.locator(PREFER_SW).getAttribute('aria-checked'), 'true', `${tag}: harness switch keeps the switch untouched`);
+  await modal.locator(PREFER_SW).click();
+  await waitAria(PREFER_SW, 'false');
+  byName('claude').workflow_prefer_subagent = false;
+  const before = posts.length;
+  await modal.locator('.ns-cta.go').click();
+  const err = modal.locator('.spnote.err:not([hidden])');
+  await err.waitFor();
+  assert.match(await err.textContent(), /세션 옵션이 변경되었거나 확인할 수 없습니다/);
+  assert.equal(posts.length, before, `${tag}: lost delegation support never posts`);
+  await modal.locator(PREFER_SW).waitFor({ state: 'hidden' });
+  byName('claude').workflow_prefer_subagent = true;
+  await modal.locator('.ns-x').click();
+  await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
+
+  // E. An explicit uncheck persists, survives Whiteboard OFF -> ON, and is
+  // carried unchanged by a Whiteboard-OFF launch.
+  await load();
+  modal = await openModal();
+  await sidecarReady(modal);
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  await modal.locator(ctl('whiteboardSidecar')).click();
+  await waitAria(ctl('whiteboardSidecar'), 'false');
+  await importAllowed(modal, 'an explicit uncheck never blocks Import');
+  body = await launch(modal);
+  assert.equal('whiteboard_sidecar' in body, false, `${tag}: unchecked sidecar is omitted`);
+  assert.equal(body.whiteboard_first, true);
+  saved = await stored();
+  assert.equal(saved.whiteboardSidecar, false);
+  assert.equal(saved.whiteboardSidecarExplicit, true, `${tag}: a user toggle writes the explicit marker`);
+  await load();
+  modal = await openModal();
+  await sidecarReady(modal);
+  assert.equal(await modal.locator(ctl('whiteboardSidecar')).getAttribute('aria-checked'), 'false', `${tag}: explicit uncheck persists across launches`);
+  await modal.locator(ctl('whiteboardOnly')).click();
+  await waitAria(ctl('whiteboardOnly'), 'false');
+  assert.equal(await modal.locator(ctl('whiteboardSidecar')).isVisible(), false);
+  await modal.locator(ctl('whiteboardOnly')).click();
+  await waitAria(ctl('whiteboardOnly'), 'true');
+  await sidecarReady(modal);
+  assert.equal(await modal.locator(ctl('whiteboardSidecar')).getAttribute('aria-checked'), 'false', `${tag}: Whiteboard ON respects the explicit uncheck`);
+  await modal.locator(ctl('whiteboardOnly')).click();
+  await waitAria(ctl('whiteboardOnly'), 'false');
+  body = await launch(modal);
+  assert.equal(body.whiteboard_first, false);
+  assert.equal('whiteboard_sidecar' in body, false);
+  saved = await stored();
+  assert.equal(saved.whiteboardOnly, false);
+  assert.equal(saved.whiteboardSidecar, false, `${tag}: a Whiteboard-OFF launch carries the saved choice`);
+  assert.equal(saved.whiteboardSidecarExplicit, true, `${tag}: a Whiteboard-OFF launch carries the marker`);
+  await load();
+  modal = await openModal();
+  assert.equal(await modal.locator(ctl('whiteboardOnly')).getAttribute('aria-checked'), 'false');
+  await modal.locator(ctl('whiteboardOnly')).click();
+  await waitAria(ctl('whiteboardOnly'), 'true');
+  await sidecarReady(modal);
+  assert.equal(await modal.locator(ctl('whiteboardSidecar')).getAttribute('aria-checked'), 'false', `${tag}: the carried uncheck still applies`);
+  await modal.locator(ctl('whiteboardSidecar')).click();
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  await importRefused(modal, 'an explicit sidecar check refuses Import');
+  body = await launch(modal);
+  assert.equal(body.whiteboard_sidecar, true);
+  saved = await stored();
+  assert.equal(saved.whiteboardSidecar, true);
+  assert.equal(saved.whiteboardSidecarExplicit, true);
+
+  // F. A legacy saved false without the marker gets the default-ON sidecar.
+  await page.evaluate(() => localStorage.setItem('ws.dashboard.newSession', JSON.stringify({ harness: 'claude', whiteboardOnly: true, whiteboardSidecar: false })));
+  await load();
+  modal = await openModal();
+  await sidecarReady(modal);
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  await modal.locator('.ns-x').click();
+  await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
+
+  // G. No harness advertises the bit: the switch stays hidden even with an
+  // off workspace posture, the mode selector remains, and nothing is sent.
+  for (const h of choices.harnesses) h.workflow_prefer_subagent = false;
+  posture = 'off';
+  await load();
+  const snapAnswered = nextSnapshot();
+  modal = await openModal();
+  await snapAnswered;
+  await modal.locator('.ns-wm').waitFor({ state: 'visible' });
+  assert.equal(await modal.locator(PREFER_SW).isVisible(), false, `${tag}: capability absent hides the switch`);
+  assert.equal(await modal.locator('[data-iso-switch]').isVisible(), true);
+  await sidecarReady(modal);
+  await waitAria(ctl('whiteboardSidecar'), 'true');
+  body = await launch(modal);
+  assert.equal('workflow_prefer_subagent' in body, false, `${tag}: capability absent omits the field`);
+  assert.equal(body.whiteboard_sidecar, true);
+
+  assert.deepEqual(errors, [], `${tag}: page errors`);
+  await context.close();
 }
 
 (async () => {
@@ -322,6 +697,7 @@ async function runUnifiedControlsFlow(browser, base) {
           if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
           if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }, { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }] } });
           if (url.pathname === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
+          if (isProjectSnapshot(url)) return route.fulfill({ json: snapshotBody('on'), headers: { 'Cache-Control': 'no-store' } });
           if (url.pathname.startsWith('/agents/leads')) {
             posts.push({ path: url.pathname, body: req.postDataJSON() });
             seq.push('lead');
@@ -340,6 +716,7 @@ async function runUnifiedControlsFlow(browser, base) {
           return route.continue();
         });
         const page = await context.newPage();
+        applyDefaultTimeouts(page);
         const errors = [];
         page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
         await page.goto(base + '/');
@@ -356,10 +733,16 @@ async function runUnifiedControlsFlow(browser, base) {
           await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
           await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').waitFor({ state: 'visible' });
           await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
+          await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
           return modal;
         }
 
+        const snapReq = page.waitForRequest(r => isProjectSnapshot(new URL(r.url())));
         const modal = await openModal();
+        await snapReq;
+        assert.equal(await modal.locator(PREFER_SW).getAttribute('aria-checked'), 'true', `${theme}/${width}: delegation switch shows the workspace posture`);
+        await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
+        assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').getAttribute('aria-checked'), 'true', `${theme}/${width}: sidecar defaults ON with Whiteboard`);
         assert.equal(await page.locator('.ns-scrim:not([hidden])').isVisible(), true, `${theme}/${width}: backdrop scrim is visible`);
         const defaultPre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
         assert.equal(await defaultPre.getAttribute('aria-checked'), 'false', `${theme}/${width}: pre-router defaults OFF`);
@@ -439,6 +822,9 @@ async function runUnifiedControlsFlow(browser, base) {
         }
 
         await page.screenshot({ path: out(`ns-default-${theme}-${width}.png`) });
+        await assertWorkflowRow(modal, `${theme}/${width}`);
+        await modal.locator('.ns-wf').screenshot({ path: out(`ns-wfrow-${theme}-${width}.png`) });
+        await page.screenshot({ path: out(`ns-delegation-${theme}-${width}.png`) });
 
         // Run full interactive behavior assertions in dark/1280 and light/480
         if ((theme === 'dark' && width === 1280) || (theme === 'light' && width === 480)) {
@@ -536,7 +922,11 @@ async function runUnifiedControlsFlow(browser, base) {
           assert.equal(await modal.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0);
           const pre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
           assert.equal(await pre.getAttribute('aria-checked'), 'true');
+          const dgSw = modal.locator(PREFER_SW);
+          assert.equal(await dgSw.getAttribute('aria-checked'), 'true');
           await iso.click();
+          assert.equal(await iso.getAttribute('aria-checked'), 'true', 'isolation switch toggles');
+          assert.equal(await dgSw.getAttribute('aria-checked'), 'true', 'isolation switch never toggles delegation');
           await wb.click();
           assert.equal(await wb.getAttribute('aria-checked'), 'false');
           assert.equal(await pre.getAttribute('aria-checked'), 'true', 'turning whiteboard-only OFF never clamps pre-router OFF');
@@ -609,6 +999,9 @@ async function runUnifiedControlsFlow(browser, base) {
           assert.equal(posts.at(-1).body.conv_history_access, true, `${theme}/${width}: conv_history_access=true sent on creation`);
           assert.equal(posts.at(-1).body.whiteboard_first, true, `${theme}/${width}: whiteboard_first=true sent on creation`);
           assert.equal(posts.at(-1).body.user_message_pre_router, true, `${theme}/${width}: user_message_pre_router=true sent on creation`);
+          assert.equal(posts.at(-1).body.whiteboard_sidecar, true, `${theme}/${width}: default-ON sidecar reaches the launch body`);
+          assert.equal('workflow_prefer_subagent' in posts.at(-1).body, false, `${theme}/${width}: untouched delegation is omitted`);
+          assert.equal('workflow_mode' in posts.at(-1).body, false, `${theme}/${width}: workspace-default workflow mode is omitted`);
           const stored = await page.evaluate(() => ({
             wbFirst: localStorage.getItem('ws.dashboard.whiteboardFirst.newsess'),
             newSess: JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}')
@@ -616,6 +1009,9 @@ async function runUnifiedControlsFlow(browser, base) {
           assert.equal(stored.wbFirst, '1', `${theme}/${width}: whiteboardFirst.<id> seeded on 201`);
           assert.equal(stored.newSess.whiteboardOnly, true, `${theme}/${width}: whiteboardOnly remembered in ws.dashboard.newSession`);
           assert.equal(stored.newSess.userMessagePreRouter, true, `${theme}/${width}: pre-router remembered in ws.dashboard.newSession`);
+          assert.equal(stored.newSess.whiteboardSidecar, true, `${theme}/${width}: default sidecar saved`);
+          assert.equal('whiteboardSidecarExplicit' in stored.newSess, false, `${theme}/${width}: default sidecar writes no marker`);
+          assert.equal(/prefer/i.test(JSON.stringify(stored.newSess)), false, `${theme}/${width}: delegation never persists`);
         }
 
         assert.deepEqual(errors, [], `${theme}/${width} page errors`);
@@ -623,6 +1019,7 @@ async function runUnifiedControlsFlow(browser, base) {
       }
     }
     await runUnifiedControlsFlow(browser, base);
+    for (const width of [1280, 480]) await runDelegationSidecarFlow(browser, base, width);
     console.log('new-session modal browser QA passed');
   } finally {
     await browser.close();
