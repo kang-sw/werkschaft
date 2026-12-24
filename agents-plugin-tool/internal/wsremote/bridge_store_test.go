@@ -24,7 +24,7 @@ import (
 
 func testBridgeStore(t *testing.T) *BridgeStore {
 	t.Helper()
-	s, err := OpenBridgeStore(filepath.Join(t.TempDir(), BridgeDBName), BridgeStoreOptions{DefaultHostName: "test PC"})
+	s, err := openFixtureBridgeStore(t, filepath.Join(t.TempDir(), BridgeDBName), BridgeStoreOptions{DefaultHostName: "test PC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), folder, BridgeDBName)
 	at := time.Date(2026, 12, 2, 1, 2, 3, 4, time.UTC)
 	opts := BridgeStoreOptions{DefaultHostName: "initial", Now: func() time.Time { return at }}
-	s, err := OpenBridgeStore(path, opts)
+	s, err := openFixtureBridgeStore(t, path, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenBridgeStore(path, BridgeStoreOptions{DefaultHostName: "ignored"})
+	s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{DefaultHostName: "ignored"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestBridgeStorePersistenceAndPermissions(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestBridgeStoreV1UpgradeAddsCFTableForLegacyWriter(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := OpenBridgeStore(path, BridgeStoreOptions{DefaultHostName: "legacy"})
+	store, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{DefaultHostName: "legacy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestBridgeStoreV1UpgradeAddsCFTableForLegacyWriter(t *testing.T) {
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	store, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestBridgeStoreDisconnectPreservesPendingCFState(t *testing.T) {
 
 func TestBridgeStoreZeroMetadataTimestampReopensAsZero(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
-	s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestBridgeStoreZeroMetadataTimestampReopensAsZero(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestBridgeStoreMailboxSidecarUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := OpenBridgeStore(filepath.Join(dir, BridgeDBName), BridgeStoreOptions{})
+	s, err := openFixtureBridgeStore(t, filepath.Join(dir, BridgeDBName), BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

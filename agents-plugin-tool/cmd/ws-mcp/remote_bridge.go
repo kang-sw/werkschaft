@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 // remoteBridge owns the bridge and its independent Type 2 recovery sidecar.
@@ -29,6 +31,21 @@ func newRemoteBridge(log io.Writer) *remoteBridge {
 	return &remoteBridge{log: log}
 }
 
+// openBridgeSecrets opens the keyring that lives beside credentials.json. An
+// absent keyring is a valid handle (nothing is sealed yet); any other failure
+// carries the operator recovery guidance.
+func openBridgeSecrets() (*wssecret.Keyring, error) {
+	path, err := wscred.DefaultPath("")
+	if err != nil {
+		return nil, err
+	}
+	k, err := wssecret.Open(filepath.Dir(path))
+	if err != nil && !errors.Is(err, wssecret.ErrAbsent) {
+		return nil, wssecret.RecoveryError("remote bridge store", err)
+	}
+	return k, nil
+}
+
 func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailbox) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -39,7 +56,11 @@ func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailb
 	if err != nil {
 		return err
 	}
-	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	secrets, err := openBridgeSecrets()
+	if err != nil {
+		return err
+	}
+	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{Secrets: secrets})
 	if err != nil {
 		return err
 	}

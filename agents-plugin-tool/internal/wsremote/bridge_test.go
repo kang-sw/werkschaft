@@ -51,7 +51,7 @@ func TestBridgeRelayPairReplyReopenRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	var err error
-	f.store, err = OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{})
+	f.store, err = openFixtureBridgeStore(t, filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

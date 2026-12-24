@@ -12,13 +12,13 @@ import (
 func TestRemotePWAOriginValidation(t *testing.T) {
 	for raw, want := range map[string]string{
 		"": "", "  ": "", " https://example.com ": "https://example.com/",
-		"HTTPS://example.com/remote":    "https://example.com/remote/",
-		"HTTP://127.0.0.1":              "http://127.0.0.1/",
-		"https://example.com/remote///": "https://example.com/remote/",
-		"http://127.0.0.1:8080/app":     "http://127.0.0.1:8080/app/",
-		"http://127.0.0.2:8080/app":     "http://127.0.0.2:8080/app/",
-		"http://127.255.255.254/app":    "http://127.255.255.254/app/",
-		"http://[::1]:8080":             "http://[::1]:8080/",
+		"HTTPS://example.com/remote":     "https://example.com/remote/",
+		"HTTP://127.0.0.1":               "http://127.0.0.1/",
+		"https://example.com/remote///":  "https://example.com/remote/",
+		"http://127.0.0.1:8080/app":      "http://127.0.0.1:8080/app/",
+		"http://127.0.0.2:8080/app":      "http://127.0.0.2:8080/app/",
+		"http://127.255.255.254/app":     "http://127.255.255.254/app/",
+		"http://[::1]:8080":              "http://[::1]:8080/",
 		"http://[::ffff:127.0.0.2]:8080": "http://[::ffff:127.0.0.2]:8080/",
 	} {
 		got, err := ValidatePWAOrigin(raw)
@@ -66,7 +66,7 @@ func TestPairingPWARoundTrip(t *testing.T) {
 func TestBridgeStorePWAOriginPersistenceAndDowngrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
 	open := func() *BridgeStore {
-		s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+		s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -279,7 +279,7 @@ func TestAccountSlotsInterruptedGrantReissuesAfterReopen(t *testing.T) {
 	if err := f.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(filepath.Clean(path), BridgeStoreOptions{})
+	reopened, err := openFixtureBridgeStore(t, filepath.Clean(path), BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

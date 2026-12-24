@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wssqlite"
 	_ "modernc.org/sqlite"
 )
@@ -27,7 +28,14 @@ const BridgeDBName = "remote-bridge.sqlite"
 type BridgeStoreOptions struct {
 	Now             func() time.Time
 	DefaultHostName string
+	// Secrets is the keyring that seals the store's secrets at rest. It is
+	// required: a nil handle fails OpenBridgeStore before any disk access. An
+	// absent keyring (wssecret.ErrAbsent) is a valid handle.
+	Secrets *wssecret.Keyring
 }
+
+// errBridgeSecretsRequired is returned when BridgeStoreOptions.Secrets is nil.
+var errBridgeSecretsRequired = errors.New("wsremote: bridge store requires a secret keyring")
 
 // BridgeStoreCounters count SQL queries, delta commits/setup statements, and
 // application-level file/driver opens, not SQLite's individual filesystem syscalls.
@@ -124,6 +132,9 @@ var bridgeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err error) {
 	if path == "" {
 		return nil, errors.New("wsremote: empty bridge store path")
+	}
+	if opts.Secrets == nil {
+		return nil, errBridgeSecretsRequired
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now

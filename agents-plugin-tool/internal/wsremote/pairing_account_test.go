@@ -361,7 +361,7 @@ func TestAccountPairingScopeRecoveryAndExpiry(t *testing.T) {
 			if err := f.store.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reopened, err := OpenBridgeStore(filename, BridgeStoreOptions{})
+			reopened, err := openFixtureBridgeStore(t, filename, BridgeStoreOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

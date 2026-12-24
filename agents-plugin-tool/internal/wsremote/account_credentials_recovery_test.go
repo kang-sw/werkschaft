@@ -19,7 +19,7 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "bridge.sqlite")
-			s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+			s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 			if err = s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+			s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}

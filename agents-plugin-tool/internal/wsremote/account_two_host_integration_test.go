@@ -397,7 +397,7 @@ func TestAccountTwoHostMobileApprover(t *testing.T) {
 			twoHostSubject(t, b.bridge.Account(), bKey, "active")
 			// Reopen A's actual SQLite store, retaining its original identity,
 			// root pin and pairing while learning the device-issued B certificate.
-			a.store, err = OpenBridgeStore(filepath.Join(a.dir, BridgeDBName), BridgeStoreOptions{Now: a.now})
+			a.store, err = openFixtureBridgeStore(t, filepath.Join(a.dir, BridgeDBName), BridgeStoreOptions{Now: a.now})
 			if err != nil {
 				t.Fatal(err)
 			}

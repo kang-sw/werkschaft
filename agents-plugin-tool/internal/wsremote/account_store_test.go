@@ -26,7 +26,7 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
