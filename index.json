@@ -604,7 +604,14 @@
       }
     },
     "261224-refactor-split-wsagent-ops-ephemeral-record-wave2": {
-      "registered_at": "2026-12-24T01:02:58Z"
+      "registered_at": "2026-12-24T01:02:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:15:48Z"
+      }
     },
     "261224-refactor-split-wswhiteboard-css-slot2": {
       "registered_at": "2026-12-24T01:45:25Z"
