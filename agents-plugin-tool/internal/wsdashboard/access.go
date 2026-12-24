@@ -110,6 +110,10 @@ func (d *Daemon) persistedSecret(name string) (string, bool, error) {
 	if err := writePrivateFile(d.dir, name, []byte(secret+"\n")); err != nil {
 		return "", false, err
 	}
+	if d.secretRestricted == nil {
+		d.secretRestricted = make(map[string]bool)
+	}
+	d.secretRestricted[name] = true
 	if info, err := wsstate.Stat(filepath.Join(d.dir, name)); err == nil {
 		if d.publishedSecrets == nil {
 			d.publishedSecrets = map[string]publishedSecret{}

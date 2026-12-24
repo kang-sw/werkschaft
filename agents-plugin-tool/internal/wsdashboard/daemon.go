@@ -761,11 +761,14 @@ type Daemon struct {
 	tokenMu          sync.Mutex
 	publishedSecrets map[string]publishedSecret
 	secretStates     map[string]secretState
+	secretRestricted map[string]bool
 	secretNow        func() time.Time
-	// secretRead, secretSharing, and secretRetryWait are nil in production;
-	// tests set them to inject Windows sharing-violation races deterministically.
+	// secretRead, secretSharing, secretRestrict, and secretRetryWait are nil in
+	// production; tests set them to inject Windows sharing-violation races or
+	// permission-tightening failures deterministically.
 	secretRead      func(string) ([]byte, error)
 	secretSharing   func(error) bool
+	secretRestrict  func(string) error
 	secretRetryWait time.Duration
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
 	auth           localhostAuth
