@@ -196,3 +196,41 @@ nav.ec-rail (52px wide, flex-column)
    - Rebuild frontend bundles (`node agents-plugin-tool/frontend/build.mjs`) and verify embedded package assets (`python3 agents-plugin-tool/scripts/generate-package-assets.py --check`).
 7. **Verification:**
    - Run full frontend verification (`npm run --prefix agents-plugin-tool/frontend verify`), Go unit tests (`./internal/wsmailarchive/...`, `./internal/wschat/...`, `./internal/wsdashboard/...`, `./internal/wsi18n/...`, `./internal/frontendcontract/...`), targeted browser tests (`ext-mail-ux.browser.cjs`, `ext-chat-drawer.browser.cjs`), and dark/light headless visual checks (520/640/900/1300px covering expanded/collapsed rail, open Advanced Search popover with To/Cc, person-click menu, HTML copy action, and all 3 layouts).
+
+### Result (2cc0c9b9cf) - 2026-12-24
+
+All Phase 1 items are in, built on the carried checkpoint `e87ddbb73a`.
+
+**What landed**
+- **Thread filters (`636b455e91`):** `to`, `cc` and `participant` on the mail thread query, with the `(7247)` legacy gate and `bcc` excluded. Remote-only search hits carry an allowlisted message with `BodyHTML` cleared. No SQLite schema change.
+- **Person search (`ea4b2d39d4`):** person menus in the reader, `Search all folders`, `Copy address`, mail search from Contacts, and To/Cc fields and filter pills in Advanced Search.
+- **HTML copy (`abade8250c`):** `Copy HTML` per message and `Copy thread HTML` for threads of two or more, with a fallback copy path and visible success or failure.
+- **Rail shortcuts (`0340be2aff`, `7f9e2118b9`):** Mail folders and quick filters in the rail while the folder pane is hidden. Archive and junk have their own icons.
+- **Controller split (`65960e7fbe`):** the largest controller module is 27,029 B and the largest drawer CSS fragment is 25,594 B.
+- **Locales (`3c53d4fdfe`, `ea4b2d39d4`):** all strings are in the 11 tables and the temporary `copy(ko, en)` helper is gone.
+- **Fixes found on the way:** the toolbar changed size when a mail opened, caused by the checkpoint's Sort button (`1417d50f62`). The search busy dot broke the infinite-animation budget and is now still (`07eb7e91a8`).
+
+**Review**
+- Round 1 (correctness, fit, test, performance) covered `7051473bea..07eb7e91a8`. Fit, test and performance were clean. Correctness found two Important issues: Copy HTML could list Bcc addresses under To, and the `Copy address` feedback was hidden inside a closed menu.
+- `2cc0c9b9cf` fixes both, along with the smaller correctness findings. The To line now falls back to the joined recipient text only when a mail has no recipient arrays at all.
+- Round 2 (correctness only) reviewed the repairs, was clean, and recorded its receipt over `7051473bea..2cc0c9b9cf`.
+
+**Verification**
+- Bundle build, generated-asset check, full frontend verify (3 tests skipped) and `go vet`: pass.
+- Untagged Go tests for `frontendcontract`, `wsmailarchive`, `wschat`, `wsdashboard` and `wsi18n`: pass.
+- Browser tests for the chat drawer and all 8 Mail UX scenarios: pass.
+- Rail captures viewed in dark and light at 520, 640, 900 and 1300 px. The later icon captures came out in dark only.
+
+**Minor review notes left as they are**
+- `formatBytes` repeats an existing helper, and `CopyFeedback` lives in the export module instead of the clipboard module.
+- `PersonMenu` picks its behaviour from a class name, and some `.ec-search` CSS rules overlap.
+- Recipient chips are built up front instead of on demand.
+- The remote search projection serialises `body_html` before clearing it.
+- The export's tag and CSS scanning is quadratic on unclosed input, which the server sanitizer does not produce.
+- `controller-messages.ts` and `controller-dialogs.ts` have no direct tests.
+
+**Possible follow-ups outside this diff**
+- When a new search fails, the previous rows and cursor stay on screen.
+- A deletion notice that replaces `mail_meta` without recipient arrays could keep the old joined recipient text, so To could show it. Whether any adapter sends such a notice was not checked.
+
+**Omitted:** the unfiltered dashboard and whiteboard browser suites, by the project's fast-verify policy.
