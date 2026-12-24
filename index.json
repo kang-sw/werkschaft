@@ -462,6 +462,9 @@
     "261224-feat-electron-renderer-freeze-and-crash-recovery-hardening": {
       "registered_at": "2026-12-24T07:05:07Z"
     },
+    "261224-feat-erouter-sticky-header-and-paper-plane-badge": {
+      "registered_at": "2026-12-24T11:49:47Z"
+    },
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
