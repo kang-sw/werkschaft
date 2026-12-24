@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 77e8f7dfbb9f10d3
 sage-review-completeness-reviewed: 77e8f7dfbb9f10d3
+completed: 2026-12-24
 ---
 
 # Fix unfocused composer caret tracking and insertion order across external badges and captures
