@@ -509,7 +509,12 @@ func (s *Server) hostedLegacyLaunch(ctx context.Context, id json.RawMessage, nam
 		return execResponse(id, execjob.Response{}, err, true)
 	}
 	// A start failure answers as the legacy launch did: a failed record.
-	return execResponse(id, jobs.LegacyResponse(v, v.Outcome == execjob.OutcomeDone), nil, true)
+	r := jobs.LegacyResponse(v, v.Outcome == execjob.OutcomeDone)
+	if name == "exec.shell" && v.CPUAdvisory.CPUTime > 0 {
+		advisory := v.HostedJobRow.CPUAdvisoryText(s.execLockedAdvisoryAvailable())
+		return toolTextResponse(id, formatExecResponseWithAdvisory(r, true, advisory), nil)
+	}
+	return execResponse(id, r, nil, true)
 }
 
 // bindExecLaunch takes call identity only from the authenticated model

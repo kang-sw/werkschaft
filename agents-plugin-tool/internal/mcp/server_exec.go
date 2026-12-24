@@ -16,6 +16,10 @@ func execResponse(id json.RawMessage, r execjob.Response, err error, includeStre
 }
 
 func formatExecResponse(r execjob.Response, includeStreams bool) string {
+	return formatExecResponseWithAdvisory(r, includeStreams, "")
+}
+
+func formatExecResponseWithAdvisory(r execjob.Response, includeStreams bool, advisory string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "exec_key: %s\n", r.ExecKey)
 	fmt.Fprintf(&b, "status: %s\n", r.Status)
@@ -43,6 +47,9 @@ func formatExecResponse(r execjob.Response, includeStreams bool) string {
 	}
 	if r.Guidance != "" {
 		fmt.Fprintf(&b, "guidance: %s\n", r.Guidance)
+	}
+	if advisory != "" {
+		fmt.Fprintf(&b, "cpu_advisory: %s\n", advisory)
 	}
 	if includeStreams && (r.Stdout != "" || r.Stderr != "") {
 		b.WriteString("========== stdout ==========" + "\n")
