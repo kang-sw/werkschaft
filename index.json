@@ -489,7 +489,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T16:17:08Z"
+        "touched_at": "2026-12-24T16:17:50Z",
+        "impl": {
+          "branch": "impl/develop/sappy-cinch-snare"
+        }
       }
     },
     "261224-feat-new-session-modal-rework-and-native-harness-tiers": {
