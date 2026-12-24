@@ -241,7 +241,8 @@ async function ordinary(f) {
 // An expanded card's .ecard-bar stays pinned to the top of #erouter-scroll while
 // its long answer scrolls, hands off to the next expanded card, and a collapsed
 // card keeps its hover tint (no opaque sticky bar background).
-async function stickyHeader(frame, order, c, b, toggle) {
+async function stickyHeader(f, order, c, b, toggle) {
+  const { frame } = f;
   await toggle(b).click();
   await density(frame, order, [c.id, b.id]);
   const scroll = frame.locator('#erouter-scroll');
@@ -265,8 +266,14 @@ async function stickyHeader(frame, order, c, b, toggle) {
   await toggle(b).click();
   await density(frame, order, [c.id]);
   const collapsed = card(frame, b.id);
+  const bg = () => collapsed.evaluate(n => getComputedStyle(n).backgroundColor);
+  await f.page.mouse.move(0, 0);
+  await frame.waitForFunction(id => !document.querySelector('.ecard[data-id="' + id + '"]').matches(':hover'), b.id);
+  await frame.waitForFunction(id => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).transitionProperty !== '', b.id);
+  const rest = await bg();
   await collapsed.hover();
-  await frame.waitForFunction(id => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).backgroundColor !== 'rgba(0, 0, 0, 0)', b.id);
+  await frame.waitForFunction(([id, prev]) => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).backgroundColor !== prev, [b.id, rest]);
+  assert.notEqual(await bg(), rest, 'collapsed hover tint visible');
 }
 
 async function settlement(f) {
@@ -321,7 +328,7 @@ async function settlement(f) {
   await toggle(a).click();
   await toggle(b).click();
   await density(frame, order, [c.id]);
-  await stickyHeader(frame, order, c, b, toggle);
+  await stickyHeader(f, order, c, b, toggle);
   const transcript = await frame.locator('#convo').textContent();
   for (const item of cards) {
     assert.ok(!transcript.includes(item.query) && !transcript.includes(item.answer), 'private Q&A leaked into transcript');
