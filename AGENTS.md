@@ -386,4 +386,4 @@ ai-docs/tickets/.dropped/
      `## Project Orientation` section or the `repo` note layer; a procedure
      goes in `ai-docs/manuals/`; process goes in skills. -->
 
-<!-- Template Version: v0053 -->
+<!-- Template Version: v0054 -->

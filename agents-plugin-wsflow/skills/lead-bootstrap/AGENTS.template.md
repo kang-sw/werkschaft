@@ -315,6 +315,10 @@ Adapt structure to the project; this is a starting point, not a schema.
 - v0053: Add the optional `### Review Policy` comment section when absent.
   When the project already has that section, keep its values and add only the
   template's `full-suite:` comment lines inside it. Never fill in a value.
+- v0054: Refresh stale sections of `ai-docs/WORKFLOW.md` from the workflow
+  guide source (ticket format and headings, Execution Model and review rules,
+  commit and branch guidance, `ai-docs/` layout, and the retired `_index.md`
+  section), preserving project-specific additions.
 -->
 
-<!-- Template Version: v0053 -->
+<!-- Template Version: v0054 -->

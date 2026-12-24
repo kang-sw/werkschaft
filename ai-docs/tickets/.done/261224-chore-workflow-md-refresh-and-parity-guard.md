@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d68188cf928d3a5a
 sage-review-completeness-reviewed: d68188cf928d3a5a
+completed: 2026-12-24
 ---
 
 # Refresh `WORKFLOW.md`, Bump `AGENTS.template.md` to `v0054`, and Add Drift-Parity Guard
@@ -96,3 +97,11 @@ sage-review-completeness-reviewed: d68188cf928d3a5a
    - `agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py` passing with updated `v0054` / `WORKFLOW.md` assertions; the refreshed guide keeps its `## Tickets` and `## Execution Model` headings (asserted at `test_wsflow_skill_bundle.py:283-284`).
    - `agents-plugin-wsflow/tests/test_shipped_surfaces_downstream_neutral.py` passing.
    - Verified byte-for-byte equality between `agents-plugin-wsflow/skills/lead-bootstrap/WORKFLOW.md` and `ai-docs/WORKFLOW.md`, and zero `shipped-surface-boundary.md` violations.
+
+### Result (9888268864) - 2026-12-24
+
+- Rewrote the shipped `WORKFLOW.md` against live ticket conventions, verify rules and worker stop rules; shrank `## Index Health` to a legacy pointer; `ai-docs/WORKFLOW.md` is byte-identical.
+- `AGENTS.template.md` and root `AGENTS.md` bumped to `v0054` with a contiguous `- v0054:` checklist entry; `bootstrap_template_anchor_test.go` pin updated.
+- Added `agents-plugin-tool/internal/wsdoc/workflow_parity_test.go` (byte parity plus structural markers checked against the live heading regexes). Review fixes in `42d2baec5e`.
+- Verification: `go test ./internal/wsdoc/... ./internal/wsbootstrap/...` ok; `go test ./internal/mcp -run 'Bootstrap|Template'` ok; python bundle + downstream-neutral tests 25 OK. The unfiltered `internal/mcp` package run hit the 10m default timeout (not a failure in changed code).
+- Review: full lenses (fit, test as large-allowed; correctness and performance clamped to medium); only Minors, all fixed; round 2 clean with receipt for `0a05945e5f..42d2baec5e`.
