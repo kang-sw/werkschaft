@@ -1,0 +1,113 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSpruce, buildVillage, buildFalls } from './ground-alps-details.ts';
+import { axis, falls, floorY, mountain, wallPoint } from './ground-alps-terrain.ts';
+import { defaultGroundRegistry } from './ground-registry.ts';
+import { fakeGL } from './testing/sky-fixture.ts';
+import { createSkyBase } from './sky-base.ts';
+import { buildCamera, DEG } from './math-utils.ts';
+import { PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
+import type { GLCall } from './testing/sky-fixture.ts';
+
+test('the village lies below the lookout and each hanging valley has a continuous limestone drop', () => {
+  assert.ok(floorY(0, 1800) < -370);
+  assert.deepEqual(wallPoint(1, 1900, 0), wallPoint(-1, 1900, 0));
+  assert.equal(wallPoint(1, 1900, 0)[0], axis(1900));
+  for (const { side, z } of falls) {
+    const foot = wallPoint(side, z, 420), lip = wallPoint(side, z, 720);
+    assert.ok(lip[1] - foot[1] > 75);
+    assert.ok(Math.abs(lip[0] - foot[0]) < lip[1] - foot[1]);
+  }
+  assert.ok(mountain(-2110, 12780) > 2200);
+  const settlement = buildVillage();
+  assert.ok(settlement.houses > 50);
+  assert.deepEqual(settlement, buildVillage());
+});
+
+test('spruce and cascade meshes are finite with shared vertices and in-bounds indices', () => {
+  for (const [mesh, stride] of [[buildSpruce(false), 4], [buildSpruce(true), 4], [buildFalls(), 5]] as const) {
+    assert.equal(mesh.vertices.length % stride, 0);
+    assert.equal(mesh.indices.length % 3, 0);
+    assert.ok(mesh.vertices.every(Number.isFinite));
+    assert.ok(mesh.indices.every(i => i < mesh.vertices.length / stride));
+    assert.ok(mesh.indices.length > mesh.vertices.length / stride);
+  }
+});
+
+const values = (calls: GLCall[], name: string) => calls.filter(c =>
+  c.name.startsWith('uniform') && (c.args[0] as { name?: string })?.name === name).map(c => c.args.slice(1));
+
+function valleyGL(maxSize: number) {
+  const f = fakeGL({ trackTextures: true });
+  const gl = new Proxy(f.gl, {
+    get(target, key) {
+      if (key === 'getParameter') return (name: number) => name === target.MAX_TEXTURE_SIZE ? maxSize : target.getParameter(name);
+      return Reflect.get(target, key);
+    },
+  });
+  return { ...f, gl };
+}
+
+test('registered alps casts both shadow maps, pans as a single window, freezes and releases its GL objects', () => {
+  const { gl, calls, live } = valleyGL(4096);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alps', gl);
+  try {
+    assert.equal(ground.label, '알프스');
+    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), [[4096, 4096], [3072, 3072]]);
+    const width = 826, height = 480;
+    const camera = buildCamera({ ...ground.getCameraDefaults(), width, height, yaw: 3 * DEG, pitch: -1.8 * DEG });
+    const input = { width, height, elapsed: 4, dt: .03, pointerX: 1, pointerY: 0,
+      pointerActive: true, dragging: false, reducedMotion: false };
+    const stats = ground.renderFrame!(camera, sky, input);
+    const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
+    assert.equal(stats.drawCalls, draws.length);
+    assert.equal(new Set(draws.filter(c => c.framebuffer).map(c => c.framebuffer)).size, 2);
+    assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
+    const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
+    assert.ok(meshes.some(c => c.args[1] === buildSpruce(false).indices.length && Number(c.args[4]) > 10000));
+    const sward = meshes.find(c => c.args[1] === 9), blades = meshes.find(c => c.args[1] === 15);
+    assert.ok(sward && blades);
+    assert.ok(Number(sward.args[4]) > 10000 && Number(blades.args[4]) > 5000);
+    assert.equal(stats.grassInstances, Number(sward.args[4]) + Number(blades.args[4]));
+    assert.equal(ground.getGrassCount(), stats.grassInstances);
+    const pan = Math.tan(camera.yaw), tilt = Math.tan(camera.pitch);
+    const motion = values(calls, 'uParallax');
+    assert.ok(motion.length > 1);
+    for (const v of motion) assert.deepEqual(v, [pan * PASTURE_PARALLAX_SHIFT, tilt * PASTURE_PARALLAX_SHIFT, pan, tilt]);
+    assert.deepEqual(calls.filter(c => c.name === 'depthRange').at(-1)?.args, [0, 1]);
+    calls.length = 0;
+    ground.renderFrame!(camera, sky, { ...input, reducedMotion: true });
+    for (const v of values(calls, 'uParallax')) assert.deepEqual(v, [0, 0, 0, 0]);
+    for (const v of values(calls, 'uTime')) assert.deepEqual(v, [0]);
+    assert.equal(gl.getError(), gl.NO_ERROR);
+  } finally {
+    ground.dispose();
+    ground.dispose();
+    sky.dispose();
+  }
+  assert.equal(live.size, 0);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+});
+
+test('context loss stops drawing and rebuilds both shadow maps within the replacement context limits', () => {
+  const original = valleyGL(4096), replacement = valleyGL(2048);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alps', original.gl);
+  const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
+  try {
+    original.calls.length = 0;
+    ground.onContextLost!();
+    assert.equal(ground.render(camera, sky).drawCalls, 0);
+    assert.equal(original.calls.length, 0);
+    ground.onContextRestored!(replacement.gl);
+    assert.deepEqual(replacement.calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)),
+      [[2048, 2048], [2048, 2048]]);
+    assert.ok(ground.render(camera, sky).drawCalls > 0);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+  assert.equal(replacement.live.size, 0);
+  assert.equal(replacement.gl.getError(), replacement.gl.NO_ERROR);
+});

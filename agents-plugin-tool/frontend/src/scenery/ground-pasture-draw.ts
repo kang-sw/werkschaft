@@ -37,11 +37,11 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string) {
 }
 
 export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureScene) {
-  const buffers = new Map<Float32Array | Uint16Array, WebGLBuffer>();
+  const buffers = new Map<Float32Array | Uint16Array | Uint32Array, WebGLBuffer>();
   const arrays: WebGLVertexArrayObject[] = [];
   const programs: WebGLProgram[] = [];
 
-  function bind(target: number, data: Float32Array | Uint16Array) {
+  function bind(target: number, data: Float32Array | Uint16Array | Uint32Array) {
     const existing = buffers.get(data);
     if (existing) { gl.bindBuffer(target, existing); return; }
     const buffer = gl.createBuffer();
@@ -72,7 +72,8 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
   }
 
   function pass(vertex: string, fragment: string, attributes: Attribute[], count: number,
-    instances = 0, indices?: Uint16Array, moteCamera?: MoteCamera): PastureDraw {
+    instances = 0, indices?: Uint16Array | Uint32Array, moteCamera?: MoteCamera,
+    configure?: (p: WebGLProgram) => () => void): PastureDraw {
     const p = program(vertex, fragment);
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Pasture vertex array allocation failed');
@@ -97,6 +98,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
     // The base pass samples the gallery's baked sky itself, so the gallery
     // backdrop is never drawn behind it (see ground-pasture.ts).
     const bakedSky = fragment.includes('vec4 sampleBakedSkyRGBA');
+    const bindExtra = configure?.(p);
     const weather = stageWeatherBinder(gl, p);
     const uniform = (name: string) => gl.getUniformLocation(p, name);
     const res = uniform('uRes'), dpr = uniform('uDpr'), time = uniform('uTime'), win = uniform('uWin');
@@ -135,8 +137,9 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
         gl.uniform1f(tilt, level + pitch * frame.win[3]);
         gl.uniform1f(far, zFar);
       }
+      bindExtra?.();
       gl.bindVertexArray(vao);
-      if (indices) gl.drawElementsInstanced(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0, instances);
+      if (indices) gl.drawElementsInstanced(gl.TRIANGLES, indices.length, indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0, instances);
       else if (instances) gl.drawArraysInstanced(gl.TRIANGLES, 0, count, instances);
       else gl.drawArrays(gl.TRIANGLES, 0, count);
     };

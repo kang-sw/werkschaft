@@ -3,6 +3,7 @@ import type { InitTasks } from './init-tasks.ts';
 import type { GroundAdapter, GroundAdapterFactory } from './types.ts';
 import { createMeadowGround, createMeadowGroundAsync } from './ground-meadow.ts';
 import { createNeutralGround } from './ground-neutral.ts';
+import { createAlpsGround } from './ground-alps.ts';
 import { createPastureGround } from './ground-pasture.ts';
 
 export type AsyncGroundAdapterFactory = (gl: WebGL2RenderingContext, tasks: InitTasks) => Promise<GroundAdapter>;
@@ -50,6 +51,7 @@ export function createDefaultGroundRegistry(): GroundRegistry {
   registry.register('meadow', createMeadowGround, (gl, tasks) => createMeadowGroundAsync(gl, {}, tasks));
   registry.register('neutral', createNeutralGround);
   registry.register('pasture', createPastureGround);
+  registry.register('alps', createAlpsGround);
   return registry;
 }
 export const defaultGroundRegistry = createDefaultGroundRegistry();
