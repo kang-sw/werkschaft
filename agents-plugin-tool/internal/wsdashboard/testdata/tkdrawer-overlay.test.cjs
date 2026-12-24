@@ -356,9 +356,9 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   const rootAttrs = Object.create(null);
   const rootClasses = new Set();
   const tkdrawer = makeEl('tkdrawer', ['tk', 'tk-drawer']);
-  tkdrawer.getClientRects = () => (tkdrawer.hasAttribute('open') ? [{}] : []);
+  tkdrawer.getClientRects = () => [{ left: 0, top: 0, right: 1200, bottom: 0 }];
   const chatdrawer = makeEl('ecdrawer', ['tk', 'tk-drawer', 'ec-drawer']);
-  chatdrawer.getClientRects = () => (chatdrawer.hasAttribute('open') ? [{}] : []);
+  chatdrawer.getClientRects = () => [{ left: 0, top: 0, right: 1200, bottom: 0 }];
   const parentWin = {};
 
   function fireAttr(el, name) {
