@@ -57,6 +57,119 @@ func TestCPUWindowsJobLimitPreservation(t *testing.T) {
 	}
 }
 
+func TestCPUWindowsJobMemberPriorityGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name                                             string
+		jobPriority                                      uint32
+		assigned, listed                                 uint32
+		queryErr, openErr, priorityErr, closeErr, setErr error
+		idle                                             bool
+		want                                             bool
+		wantQueries, wantOpened, wantClosed, wantSets    int
+	}{
+		{name: "normal and below normal", assigned: 2, listed: 2, want: true, wantQueries: 1, wantOpened: 2, wantClosed: 2, wantSets: 1},
+		{name: "empty job", want: true, wantQueries: 1, wantSets: 1},
+		{name: "idle member", assigned: 2, listed: 2, idle: true, wantQueries: 1, wantOpened: 2, wantClosed: 2},
+		{name: "query failure", queryErr: windows.ERROR_ACCESS_DENIED, wantQueries: 1},
+		{name: "query overflow", queryErr: windows.ERROR_MORE_DATA, wantQueries: 1},
+		{name: "incomplete list", assigned: 65, listed: 64, wantQueries: 1},
+		{name: "oversized list", assigned: 65, listed: 65, wantQueries: 1},
+		{name: "open failure", assigned: 2, listed: 2, openErr: windows.ERROR_ACCESS_DENIED, wantQueries: 1, wantOpened: 1},
+		{name: "exited invalid parameter", assigned: 2, listed: 2, openErr: windows.ERROR_INVALID_PARAMETER, want: true, wantQueries: 1, wantOpened: 2, wantClosed: 1, wantSets: 1},
+		{name: "exited not found", assigned: 2, listed: 2, openErr: windows.ERROR_NOT_FOUND, want: true, wantQueries: 1, wantOpened: 2, wantClosed: 1, wantSets: 1},
+		{name: "priority failure", assigned: 2, listed: 2, priorityErr: windows.ERROR_ACCESS_DENIED, wantQueries: 1, wantOpened: 1, wantClosed: 1},
+		{name: "priority error is not an exited open", assigned: 2, listed: 2, priorityErr: windows.ERROR_INVALID_PARAMETER, wantQueries: 1, wantOpened: 1, wantClosed: 1},
+		{name: "close failure", assigned: 2, listed: 2, closeErr: windows.ERROR_INVALID_HANDLE, wantQueries: 1, wantOpened: 1, wantClosed: 1},
+		{name: "set failure", assigned: 2, listed: 2, setErr: windows.ERROR_ACCESS_DENIED, wantQueries: 1, wantOpened: 2, wantClosed: 2, wantSets: 1},
+		{name: "existing idle job", jobPriority: windows.IDLE_PRIORITY_CLASS, queryErr: windows.ERROR_ACCESS_DENIED, want: true},
+		{name: "existing below normal job", jobPriority: windows.BELOW_NORMAL_PRIORITY_CLASS, queryErr: windows.ERROR_ACCESS_DENIED, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const job windows.Handle = 123
+			before := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+			before.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK | windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+			before.BasicLimitInformation.ActiveProcessLimit = 7
+			if tc.jobPriority != 0 {
+				before.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS
+				before.BasicLimitInformation.PriorityClass = tc.jobPriority
+			}
+			queries, opened, closed, sets := 0, 0, 0, 0
+			var outstanding windows.Handle
+			api := cpuWindowsJobAPI{
+				queryLimits: func(h windows.Handle, limits *windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+					if h != job {
+						t.Fatal("unexpected limits query target")
+					}
+					*limits = before
+					return nil
+				},
+				queryMembers: func(h windows.Handle, list *cpuWindowsJobMembers) error {
+					if h != job {
+						t.Fatal("unexpected membership query target")
+					}
+					queries++
+					list.Assigned, list.Listed = tc.assigned, tc.listed
+					list.IDs[0], list.IDs[1] = 41, 42
+					return tc.queryErr
+				},
+				open: func(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
+					if outstanding != 0 || access != windows.PROCESS_QUERY_LIMITED_INFORMATION || inherit || pid != uint32(41+opened) {
+						t.Fatal("invalid process query or previous handle still open")
+					}
+					opened++
+					if pid == 41 && tc.openErr != nil {
+						return 0, tc.openErr
+					}
+					outstanding = windows.Handle(pid)
+					return outstanding, nil
+				},
+				priority: func(h windows.Handle) (uint32, error) {
+					if h == 0 || h != outstanding {
+						t.Fatal("priority query without an open handle")
+					}
+					if tc.priorityErr != nil {
+						return 0, tc.priorityErr
+					}
+					if h == 42 {
+						if tc.idle {
+							return windows.IDLE_PRIORITY_CLASS, nil
+						}
+						return windows.BELOW_NORMAL_PRIORITY_CLASS, nil
+					}
+					return windows.NORMAL_PRIORITY_CLASS, nil
+				},
+				close: func(h windows.Handle) error {
+					if h == 0 || h != outstanding {
+						t.Fatal("close without an open handle")
+					}
+					outstanding = 0
+					closed++
+					return tc.closeErr
+				},
+				setLimits: func(h windows.Handle, limits *windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) error {
+					sets++
+					if outstanding != 0 || h != job {
+						t.Fatal("invalid limit update or outstanding process handle")
+					}
+					want := before
+					want.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PRIORITY_CLASS
+					want.BasicLimitInformation.PriorityClass = windows.BELOW_NORMAL_PRIORITY_CLASS
+					if !reflect.DeepEqual(*limits, want) {
+						t.Fatalf("limits = %+v, want %+v", *limits, want)
+					}
+					return tc.setErr
+				},
+			}
+			if got := demoteWindowsJobWith(job, api); got != tc.want {
+				t.Fatalf("demoted = %v, want %v", got, tc.want)
+			}
+			if queries != tc.wantQueries || opened != tc.wantOpened || closed != tc.wantClosed || sets != tc.wantSets || outstanding != 0 {
+				t.Fatalf("queries/opened/closed/sets/outstanding = %d/%d/%d/%d/%d, want %d/%d/%d/%d/0", queries, opened, closed, sets, outstanding, tc.wantQueries, tc.wantOpened, tc.wantClosed, tc.wantSets)
+			}
+		})
+	}
+}
+
 func stringPriority(priority uint32) string {
 	switch priority {
 	case 0:
