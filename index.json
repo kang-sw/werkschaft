@@ -499,7 +499,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T06:08:37Z"
+        "touched_at": "2026-12-24T06:09:04Z",
+        "impl": {
+          "branch": "impl/develop/saggy-grime-rover"
+        }
       }
     },
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
