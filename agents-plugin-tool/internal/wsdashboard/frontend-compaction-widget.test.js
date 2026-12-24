@@ -770,7 +770,7 @@ test("WsSettingsRows.boundSubmit preserves originating scope/target and repo-pro
   win.window = win;
   win.globalThis = win;
   const ctx = vm.createContext(win);
-  for (const name of ["dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows.js"]) {
+  for (const name of ["dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows-controls.js", "dashboard-settings-rows.js"]) {
     const src = fs.readFileSync(path.join(assets, name), "utf8");
     vm.runInContext(src + "\n;\n", ctx, { filename: name });
   }

@@ -31,7 +31,9 @@ var assetFS embed.FS
 var pageStyleFiles = []string{
 	"page.css",
 	"page-items.css",
+	"page-items-status.css",
 	"page-stream.css",
+	"page-stream-paired.css",
 	"page-panel-diff.css",
 	"page-panels.css",
 	"page-sticky.css",

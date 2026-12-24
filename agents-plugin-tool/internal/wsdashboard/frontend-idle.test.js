@@ -85,7 +85,7 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   const rail = readRailCss();
   const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
-  const clocks = read(whiteboard, 'page-items.css');
+  const clocks = readAssetSource('wswhiteboard', 'page-items.css');
   assert.match(read(dashboard, 'dashboard-motion.css'), /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
   assert.doesNotMatch(base, /@keyframes dash-(?:spin|pulse)/);
   assert.match(read(dashboard, 'dashboard-motion.css'), /animation: ws-ring-chase/);

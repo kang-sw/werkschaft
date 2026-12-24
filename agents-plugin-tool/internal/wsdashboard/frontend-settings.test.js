@@ -15,8 +15,13 @@ function readSettingsSource() {
 }
 
 
+function readRowsSource() {
+  return ["dashboard-settings-rows-controls.js", "dashboard-settings-rows.js"].map(read).join("\n;\n");
+}
+
+
 function runSettingsCore(ctx) {
-  for (const name of ["rows", "tier-matrix", "nav", "search"]) vm.runInContext(read(`dashboard-settings-${name}.js`), ctx);
+  for (const name of ["rows-controls", "rows", "tier-matrix", "nav", "search"]) vm.runInContext(read(`dashboard-settings-${name}.js`), ctx);
 }
 
 function readLocale(name) {
@@ -156,7 +161,7 @@ test("companion director labels use key-specific translations and retain transla
       agent: "js.settings.key.dashboard.companion_director.agent"
     }
   }));
-  assert.match(read("dashboard-settings-rows.js"), /shownValue\(choice, entry\.key\)/);
+  assert.match(readRowsSource(), /shownValue\(choice, entry\.key\)/);
   assert.match(source, /value === false \|\| value === "off"\) return tr\("js\.settings\.off"\)/);
 });
 
@@ -327,7 +332,7 @@ test("project rail target survives standalone scope traversal without becoming i
 test("companion settings section supports ?section=companion, 3 sub-pages, agent gating, disabled-but-editable packs, WsHoldConfirm delete, empty-state, sources, and shell bridge", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const holdConfirmSource = read("hold-confirm.js");
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = readSettingsSource();
   const companionSource = [
@@ -590,7 +595,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
 
 test("companion settings uninstalling active pack with remaining VRM pack switches to auto and resolves remaining[0]", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = readSettingsSource();
   const companionSource = [
@@ -1248,7 +1253,7 @@ test("settings combobox degrades gracefully when /support/choices fails", async 
 });
 
 test("settings stage caps width at 1280px and centers cleanly at wide and ultrawide viewports", () => {
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   const stageBlock = css.match(/\.stage\s*\{([^}]*)\}/);
   assert.ok(stageBlock, "expected .stage rule in dashboard-settings.css");
   assert.match(stageBlock[1], /width:\s*100%/);
@@ -1293,7 +1298,7 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
   }
 
   const source = readSettingsSource();
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const extract = fn => source.match(new RegExp(`\\n {2,4}function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n {2,4}\\}`))[0];
   const snippet = [
     extract("isCompanionSection"),
@@ -1389,7 +1394,7 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
 
 test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit toggle off/on, editable filter, and repo draft deferral", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const source = readSettingsSource();
   const flush = () => new Promise(r => setImmediate(r));
@@ -1887,7 +1892,7 @@ test("tier routing is its own settings page with the graph editor above the expo
 
 test("tier routing page hides agent.tier_aliases and offers a clear banner only while a value is stored", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const source = readSettingsSource();
   const flush = () => new Promise(r => setImmediate(r));
@@ -2008,7 +2013,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
 
 test("companion settings Memory / Soul drawer supports persona/profile edits, scrubber approval queue, episodes FTS5 search & prune, and ZIP sync", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = readSettingsSource();
   const companionSource = [
@@ -2423,7 +2428,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
 
 test("companion 3 sub-pages stay editable and write to global scope from repo scope, hide scope/filter chrome, and bypass extension.submit", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  const rowsSource = read("dashboard-settings-rows.js");
+  const rowsSource = readRowsSource();
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = readSettingsSource();
   const companionSource = [
@@ -2704,7 +2709,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
       throw new Error("unexpected fetch " + url);
     }
   });
-  for (const name of ["settings-rows", "settings-tier-matrix", "settings-nav", "settings-search",
+  for (const name of ["settings-rows-controls", "settings-rows", "settings-tier-matrix", "settings-nav", "settings-search",
     "settings-companion-agents", "companion-scenes", "settings-companion", "vrm-discovery",
     "settings-companion-packs", "settings-companion-sources", "settings-companion-soul",
     "settings-companion-memory-queue", "settings-sections", "settings-render", "settings"]) {
@@ -2974,7 +2979,7 @@ test("bundle effort options refresh after model and provider changes without dro
   vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
   await win.WsSettingsCombobox.loadChoices();
   win.wsT = k => k;
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal-controls", "bundle-modal-render", "bundle-modal"]) {
+  for (const name of ["model-reach", "model", "graph-layout", "graph", "bundle-ops", "bundle-modal-controls", "bundle-modal-render", "bundle-modal"]) {
     vm.runInContext(read("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const slot = {harness: "werk", model: "a", provider: "openai", effort: "max"};

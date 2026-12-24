@@ -37,9 +37,9 @@ function buildFixtureHtml(opts = {}) {
   const tabAttr = opts.tab ? ` data-tab="${opts.tab}"` : ' data-tab="board"';
   const css = [
     readAsset(WSW, 'page.css'),
-    readAsset(WSW, 'page-items.css'),
+    readAssetSource('wswhiteboard', 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
-    readAsset(WSW, 'page-stream.css'),
+    readAssetSource('wswhiteboard', 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
     readAssetSource('wsdashboard', 'dashboard.css'),
   ].join('\n');

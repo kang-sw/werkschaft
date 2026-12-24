@@ -25,9 +25,11 @@ const read = name => {
   if (!cssCache.has(name)) {
     const content = name === WB + 'ws-view.css'
       ? readAssetSource('wswhiteboard', 'ws-view.css')
-      : name === D + 'dashboard.css'
-        ? DASHBOARD_CORE.map(part => fs.readFileSync(path.join(root, D + part), 'utf8')).join('')
-        : fs.readFileSync(path.join(root, name), 'utf8');
+      : name === WB + 'page-stream.css'
+        ? readAssetSource('wswhiteboard', 'page-stream.css')
+        : name === D + 'dashboard.css'
+          ? DASHBOARD_CORE.map(part => fs.readFileSync(path.join(root, D + part), 'utf8')).join('')
+          : fs.readFileSync(path.join(root, name), 'utf8');
     cssCache.set(name, content);
   }
   return cssCache.get(name);

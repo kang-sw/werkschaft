@@ -22,7 +22,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		// Active live file tracking cue on a preview card; removed when tracking stops.
 		"wsdashboard/assets/dashboard-preview-track.css|.pv-refresh-btn[data-tracking=\"true\"] .pv-refresh-dot": "ws-wave8",
 		// Owner-approved active alarm attention cue; removed on dismissal.
-		"wsdashboard/assets/dashboard-user-alert.css|.d-ualert-alarm .d-ualert-badge::before":                                                        "d-ualert-pulse",
+		"wsdashboard/assets/dashboard-user-alert.css|.d-ualert-alarm .d-ualert-badge::before":                                                         "d-ualert-pulse",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
 		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan::before":                                                                "ws-step-rot",
@@ -81,8 +81,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                "ws-eq8",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                      "ws-eq8",
 		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                            "ws-step-rot",
-		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                         "ws-step-rot",
-		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                          "ws-shimmer8",
+		"wswhiteboard/assets/page-stream-paired.css|.history-gap[data-loading] .gap-gutter::after":                                  "ws-step-rot",
+		"wswhiteboard/assets/page-stream-paired.css|.entry-body[data-lazy][data-loading]::before":                                   "ws-shimmer8",
 		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                          "ws-block-0",
 		"wswhiteboard/assets/ws-view-canvas.css|.wsv-mmd-svg .wsv-edge-active":                                                      "ws-edge-march",
 		"wsdashboard/assets/dashboard-composer.css|.hud-node.xk[data-state=\"running\"] .xk-cur":                                    "xk-cursor-blink",
@@ -137,6 +137,17 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		dashboardCoreParts = append(dashboardCoreParts, sheets[path])
 	}
 	dashboardCoreCSS := strings.Join(dashboardCoreParts, "\n")
+	pageStreamPaths := []string{
+		"wswhiteboard/assets/page-stream.css",
+		"wswhiteboard/assets/page-stream-paired.css",
+	}
+	pageStreamSet := map[string]bool{}
+	pageStreamParts := make([]string, 0, len(pageStreamPaths))
+	for _, path := range pageStreamPaths {
+		pageStreamSet[path] = true
+		pageStreamParts = append(pageStreamParts, sheets[path])
+	}
+	pageStreamCSS := strings.Join(pageStreamParts, "\n")
 	for path, css := range sheets {
 		if err := checkRetiredMotionCSS(css); err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -162,6 +173,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 				guardCSS = wsViewCSS
 			} else if dashboardCoreSet[path] {
 				guardCSS = dashboardCoreCSS
+			} else if pageStreamSet[path] {
+				guardCSS = pageStreamCSS
 			}
 			if err := checkMotionCSSGuards(guardCSS, central, rule.selector); err != nil {
 				t.Errorf("%s: %v", key, err)
@@ -171,7 +184,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	for key := range allowed {
 		t.Errorf("stale infinite animation allowance: %s", key)
 	}
-	for _, path := range []string{"wsdashboard/assets/dashboard-user-alert.css", "wswhiteboard/assets/page-stream.css", "wsdashboard/assets/login-gate.css", "wsdashboard/assets/dashboard-companion-rig-studio.css"} {
+	for _, path := range []string{"wsdashboard/assets/dashboard-user-alert.css", "wswhiteboard/assets/page-stream-paired.css", "wsdashboard/assets/login-gate.css", "wsdashboard/assets/dashboard-companion-rig-studio.css"} {
 		css := sheets[path]
 		for _, guard := range []string{":is([hidden], [hidden] *)", ":is([hidden], [hidden] *)::before", ":is([hidden], [hidden] *)::after { animation: none !important; }"} {
 			if !strings.Contains(css, guard) {

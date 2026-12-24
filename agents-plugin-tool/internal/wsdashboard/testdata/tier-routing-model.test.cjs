@@ -6,10 +6,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const reachSource = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-settings-tiers-model-reach.js'), 'utf8');
 const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-settings-tiers-model.js'), 'utf8');
 const sandbox = {};
 sandbox.window = { wsT: (key, ...args) => key + (args.length ? ':' + args.join('|') : '') };
 vm.createContext(sandbox);
+vm.runInContext(reachSource, sandbox, { filename: 'dashboard-settings-tiers-model-reach.js' });
 vm.runInContext(source, sandbox, { filename: 'dashboard-settings-tiers-model.js' });
 const M = sandbox.window.WsTierModel;
 // Objects made inside the vm context differ in prototype from this realm's.

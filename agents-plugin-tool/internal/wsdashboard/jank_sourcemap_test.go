@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestAssembleDashboardScriptsUTF16SourceMap(t *testing.T) {
@@ -21,8 +23,26 @@ func TestAssembleDashboardScriptsUTF16SourceMap(t *testing.T) {
 	if err := json.Unmarshal([]byte(a.data.ScriptSourceMap), &sm); err != nil {
 		t.Fatalf("unmarshal ScriptSourceMap: %v", err)
 	}
-	if len(sm.Files) != len(dashboardScriptFiles) {
-		t.Fatalf("files len = %d, want %d", len(sm.Files), len(dashboardScriptFiles))
+	read := readWithWordNavFor(wsdevassets.Current(), embeddedDashboardAsset)
+	wantFiles := make([]string, 0, len(dashboardScriptFiles))
+	for _, name := range dashboardScriptFiles {
+		raw, err := read(name)
+		if err != nil {
+			t.Fatalf("read dashboard script %q: %v", name, err)
+		}
+		if len(raw) == 0 {
+			if !generatedModuleName.MatchString(name) {
+				t.Fatalf("static dashboard script %q is empty", name)
+			}
+			continue
+		}
+		wantFiles = append(wantFiles, name)
+	}
+	if len(wantFiles) == 0 {
+		t.Fatal("wantFiles is empty")
+	}
+	if len(sm.Files) != len(wantFiles) {
+		t.Fatalf("files len = %d, want %d", len(sm.Files), len(wantFiles))
 	}
 	wantUTF16 := len(utf16.Encode([]rune(string(a.data.Script))))
 	if sm.TotalChars != wantUTF16 {
@@ -31,8 +51,8 @@ func TestAssembleDashboardScriptsUTF16SourceMap(t *testing.T) {
 	prevChar := 0
 	prevEndLine := 0
 	for i, f := range sm.Files {
-		if f.File != dashboardScriptFiles[i] {
-			t.Fatalf("file[%d] = %q, want %q", i, f.File, dashboardScriptFiles[i])
+		if f.File != wantFiles[i] {
+			t.Fatalf("file[%d] = %q, want %q", i, f.File, wantFiles[i])
 		}
 		if f.StartChar != prevChar || f.EndChar <= f.StartChar {
 			t.Fatalf("non-contiguous char span for %s: %+v (prevEnd=%d)", f.File, f, prevChar)

@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c5a2b066405ed3a0
 sage-review-completeness-reviewed: c5a2b066405ed3a0
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized Dashboard Settings Tier Routing Scripts and Base CSS (`dashboard-settings-tiers-{graph,inspector,model}.js`, `dashboard-settings.css`) `<= 30 KiB`
@@ -103,3 +104,26 @@ Out of scope: `internal/frontendcontract/testdata/allowlist.tsv`, `.gitattribute
    - `git diff -- internal/frontendcontract/testdata/allowlist.tsv ':(top).gitattributes'` is empty.
    - Run `go test -count=1 ./internal/frontendcontract/...`, `go test -count=1 -run 'TestSettings|TestTierRouting' ./internal/wsdashboard`, `go test -tags browser -count=1 -run TestCompactionSummarySettingsTranslationsAndRoleTitle ./internal/wsdashboard`, and `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`.
    - Run `node --test` on `internal/wsdashboard/testdata/tier-routing-model.test.cjs`, `internal/wsdashboard/testdata/tier-routing-bundle-ops.test.cjs`, `internal/wsdashboard/testdata/tier-routing-ui.test.cjs`, `internal/wsdashboard/frontend-choices-refresh.test.js`, `internal/wsdashboard/frontend-settings.test.js`, `internal/wsdashboard/frontend-settings-nav.test.js`, `internal/wsdashboard/frontend-settings-search.test.js`, `internal/wsdashboard/testdata/settings-multiline-row.test.cjs`.
+
+### Result (10e2b47d) - 2026-12-24
+
+- Split the 4 oversized dashboard settings files into 8 LF-only files `<= 30,720 B` (`T0 transparent`, `CR=0`, zero edits to `internal/frontendcontract/testdata/allowlist.tsv` or `.gitattributes`):
+  - `dashboard-settings-tiers-graph-layout.js`: `29,526 B` (standalone IIFE exposing `window.WsTierGraphLayout`)
+  - `dashboard-settings-tiers-graph.js`: `28,382 B` (retains `nodeCard` and `window.WsTierGraph = {`)
+  - `dashboard-settings-tiers-inspector-helpers.js`: `24,335 B` (standalone IIFE exposing `window.WsTierInspectorHelpers` with `setRebuilding`/`beginCollect`/`endCollect`/`disposePanel`)
+  - `dashboard-settings-tiers-inspector.js`: `20,719 B` (retains `floating()` for `allowlist.tsv:208,255`)
+  - `dashboard-settings-tiers-model-reach.js`: `19,764 B` (standalone IIFE factory `window.WsTierModelReach.create(core)`, zero module-eval dependency on `window.WsTierModel`)
+  - `dashboard-settings-tiers-model.js`: `25,329 B`
+  - `dashboard-settings.css`: `24,085 B` (`L1–715`)
+  - `dashboard-settings-sections.css`: `18,922 B` (`L716–1340`, exact concatenated SHA-256 match with base `dashboard-settings.css`)
+- Updated `script_bundles.go:25-26`, `pages.go:1183` (`SettingsCSS` only), `settings_test.go`, `config_summary_settings_test.go:40`, `testdata/asset-source.cjs`, `testdata/tier-routing-ui-harness.cjs`, `testdata/tier-routing-model.test.cjs`, `testdata/tier-routing-bundle-ops.test.cjs`, `frontend-choices-refresh.test.js`, `frontend-settings.test.js:1256,2982`, `frontend-settings-nav.test.js`, `frontend-settings-search.test.js`, and `ai-docs/manuals/config-settings-ui.md:65`.
+- Verification on `10e2b47d388766cc27bde0f60369edd2f3006036`:
+  - Size/CR/guard checks passed (all 8 files `<= 30,720 B`, `CR=0`, `allowlist.tsv` and `.gitattributes` clean).
+  - Node tests: `302/302` passed across all 8 listed suites (including `frontend-settings.test.js` `43/43` after adding `model-reach` and `graph-layout` to the dynamic loader at `L2982`).
+  - Go tests (`exec_tartar-stardust-easel`): `./internal/frontendcontract/...` (`ok`, 6.965s), `-run 'TestSettings|TestTierRouting' ./internal/wsdashboard` (`ok`, 10.723s), `-tags browser -run TestCompactionSummarySettingsTranslationsAndRoleTitle ./internal/wsdashboard` (`ok`, 2.648s), `-run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` (`ok`, 3.436s).
+- Full 4-lens read-only review (`review_scope: full`, clamped to `:medium`, range `26e501b0057918fceccde96c431a67ae5823814d..10e2b47d388766cc27bde0f60369edd2f3006036`): all 4 lenses (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) returned `clean` with receipts recorded and no escalation signals. 4 minor non-blocking notes recorded in review artifacts (`5563093c-01-findings.md`, `a9a02547-01-findings.md`).
+
+
+## Resolution (2026-12-24)
+
+Split all 4 oversized dashboard settings tier-routing JS and CSS files into 8 LF-only files <= 30,720 B with T0 transparent parity, all Go/Node/browser tests green, and clean 4-lens read-only review.

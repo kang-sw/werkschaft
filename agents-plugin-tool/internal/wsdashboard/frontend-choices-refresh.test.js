@@ -100,7 +100,7 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal(fetchCalls, 1);
   assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-old"]);
 
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+  for (const name of ["model-reach", "model", "graph-layout", "graph", "bundle-ops", "bundle-modal"]) {
     vm.runInContext(readAsset("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const controls = win.WsTierBundleModal.buildSlotControls(
@@ -290,6 +290,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   };
   const holdConfirmSrc = readAsset("hold-confirm.js");
   const sharedSrc = readAsset("dashboard-settings-account-shared.js");
+  const harnessRenderSrc = readAsset("dashboard-settings-account-harness-render.js");
   const harnessSrc = readAsset("dashboard-settings-account-harness.js");
   const listeners = [];
   const timers = [];
@@ -317,7 +318,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
       return { ok: true, status: 200, json: async () => out };
     }
   });
-  vm.runInContext(holdConfirmSrc + "\n" + sharedSrc + "\n" + harnessSrc, ctx);
+  vm.runInContext(holdConfirmSrc + "\n" + sharedSrc + "\n" + harnessRenderSrc + "\n" + harnessSrc, ctx);
   fakeWin.WsSettingsAccountHarness = ctx.window.WsSettingsAccountHarness;
 
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
