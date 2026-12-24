@@ -38,7 +38,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 	// config.tuning path: project the per-key writer schema + current values,
 	// with the no-agent full-ws-only cut applied per entry.
 	catalogResolver := s.sessionResolver(sessionKey, s.declared.withDefaults(builtinConfigAndPromptDefaults()))
-	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierContext(s.playbookHarness(), sessionKey), s.noAgentMode(), configOpts, s.agentBackends()...)
+	catalog, err := buildTuningCatalogIn(rsrcRoot, &catalogResolver, sessionKey, s.tierContext(s.playbookHarness(), sessionKey), s.noAgentMode(), configOpts, s.agentBackends()...)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}

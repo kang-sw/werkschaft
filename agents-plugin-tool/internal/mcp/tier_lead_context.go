@@ -68,12 +68,12 @@ func (s *Server) keyTierCaller(caller, key string) wsagent.AgentCaller {
 
 // tierContext is the bundle-first resolution context for a caller on
 // callerHarness, discovered from one source per side so every bundle pairs
-// with the harness it was read beside (7334): with a session key whose
-// root lead is readable, the key's own record and root lead (keyLeadReader);
+// with the harness it was read beside (7334): with a session key whose root
+// lead is readable, the key's own record and root lead (keyLeadReader);
 // otherwise the authenticated connection (tierLeadHarness), whose caller
 // bundle is used only when the connection's verified backend is
-// callerHarness. A reader that exposes no bundles
-// leaves them blank, which resolves harness-only exactly as before.
+// callerHarness. A reader that exposes no bundles leaves them blank, which
+// resolves harness-only exactly as before.
 func (s *Server) tierContext(callerHarness, key string) wsconfig.TierContext {
 	ctx := wsconfig.TierContext{CallerHarness: callerHarness}
 	if reader, ok := s.keyLeadReader(key); ok {

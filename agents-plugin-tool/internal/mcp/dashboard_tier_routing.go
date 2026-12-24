@@ -225,7 +225,7 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 // lead side is the caller side, bundle included, as TierContext defines it.
 func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, sim wsconfig.TierContext, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
 	harness, leadHarness := sim.CallerHarness, sim.LeadHarness
-	callerBundle, leadBundle := dashboardTierBundleSlug(sim.CallerBundle), dashboardTierBundleSlug(sim.LeadBundle)
+	callerBundle, leadBundle := wsconfig.TierBundleSlug(sim.CallerBundle), wsconfig.TierBundleSlug(sim.LeadBundle)
 	path, err := dashboardTierRoutingPath(opts, scope)
 	if err != nil {
 		return dashboardTierView{}, err
@@ -440,13 +440,13 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 			// on that bundle.
 			if edge.Kind == "@caller" {
 				edge.To = harness
-				if dashboardTierBundleKeeps(bundles, callerBundle, edge.Size) {
+				if graph.ContextBundleKeeps(callerBundle, edge.Size) {
 					edge.To = callerBundle
 				}
 			}
 			if edge.Kind == "@lead" {
 				edge.To = leadHarness
-				if dashboardTierBundleKeeps(bundles, leadBundle, edge.Size) {
+				if graph.ContextBundleKeeps(leadBundle, edge.Size) {
 					edge.To = leadBundle
 				}
 			}
@@ -641,51 +641,14 @@ func dashboardTierResolve(graph *wsconfig.TierGraph, resolver *wsagent.TierBindi
 	return dashboardTierRouteOf(res, err, resolver, token, size, check, unknown)
 }
 
-// dashboardTierDynamicOf is bundle's bundle-first preview at size: an
+// dashboardTierDynamicOf is bundle's bundle-first preview at size: the
 // explicit @caller.<size> terminal for a caller on harness launched from
-// bundle. The resolver accepts only the direct @lead.<size> token, which
-// with no lead context resolves the caller side, so the route is relabelled
-// as the @caller terminal it is; @lead with the bundle as the root lead's
-// launch bundle resolves identically.
+// bundle (wsconfig.TierGraph.ResolveDynamicIn); @lead with the bundle as the
+// root lead's launch bundle resolves identically.
 func dashboardTierDynamicOf(graph *wsconfig.TierGraph, resolver *wsagent.TierBindingResolver, bundle, size, harness string, check func(string) (string, bool), unknown func(string) string) dashboardTierDynamic {
-	token := "@caller." + size
-	res, err := graph.ResolveIn("@lead."+size, wsconfig.TierContext{CallerHarness: harness, CallerBundle: bundle})
-	res.Token = token
-	if len(res.Hops) > 0 {
-		res.Hops[0].From, res.Hops[0].Via = token, "@caller"
-	}
-	route := dashboardTierRouteOf(res, err, resolver, token, size, check, unknown)
+	res, err := graph.ResolveDynamicIn("@caller", size, wsconfig.TierContext{CallerHarness: harness, CallerBundle: bundle})
+	route := dashboardTierRouteOf(res, err, resolver, "@caller."+size, size, check, unknown)
 	return dashboardTierDynamic{Size: size, BundleHit: err == nil && res.Bundle != "", Route: route}
-}
-
-// dashboardTierBundleSlug normalizes a simulated launch bundle the way
-// bundle-first resolution looks it up.
-func dashboardTierBundleSlug(bundle string) string {
-	return strings.ToLower(strings.TrimSpace(bundle))
-}
-
-// dashboardTierBundleKeeps reports whether bundle-first routing keeps every
-// size a dynamic target of size carries on bundle: a single-slot bundle at
-// any size, a multi-slot bundle when its slot for size (each slot for "*")
-// is defined. A blank or undefined bundle keeps none.
-func dashboardTierBundleKeeps(bundles map[string]wsconfig.TierBundle, bundle, size string) bool {
-	def, ok := bundles[bundle]
-	if bundle == "" || !ok {
-		return false
-	}
-	if def.Slots == nil {
-		return true
-	}
-	sizes := []string{size}
-	if size == "*" {
-		sizes = wsconfig.TierSizes
-	}
-	for _, s := range sizes {
-		if _, defined := def.Slots[s]; !defined {
-			return false
-		}
-	}
-	return true
 }
 
 // dashboardTierRouteOf is dashboardTierResolve's route for a resolution

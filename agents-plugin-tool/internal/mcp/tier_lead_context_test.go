@@ -268,6 +268,28 @@ func TestConfigResolveAgentExplicitContextHarnessOnly(t *testing.T) {
 	}
 }
 
+// An explicit empty lead_harness makes the lead side the caller harness but
+// never the caller bundle, and drops the discovered lead bundle, while the
+// caller side keeps its discovered bundle.
+func TestConfigResolveAgentExplicitEmptyLeadHarness(t *testing.T) {
+	f := tierBundleContextFixture(t, tierBundleBinding{backend: "codex", leadHarness: "claude", callerBundle: "solo", leadBundle: "split"})
+	if got := resolveAgentJSON(t, f.s, map[string]any{"tier": "implement:xlarge", "session_key": f.leadKey}); !isBundleHit(got, "claude", "deep") {
+		t.Fatalf("discovered lead bundle = %+v", got)
+	}
+	emptyLead := map[string]any{"lead_harness": "", "session_key": f.leadKey}
+	if got := resolveAgentJSON(t, f.s, withTier(emptyLead, "implement:xlarge")); !isHarnessOnly(got, "codex") {
+		t.Fatalf("empty lead_harness lead side = %+v, want the codex harness without a bundle", got)
+	}
+	if got := resolveAgentJSON(t, f.s, withTier(emptyLead, "implement:medium")); !isBundleHit(got, "codex", "solo-model") {
+		t.Fatalf("empty lead_harness keeps caller bundle = %+v", got)
+	}
+	// Without a session key the connection's caller bundle is not mirrored
+	// onto the lead side either.
+	if got := resolveAgentJSON(t, f.s, map[string]any{"tier": "implement:xlarge", "lead_harness": ""}); !isHarnessOnly(got, "codex") {
+		t.Fatalf("keyless empty lead_harness = %+v", got)
+	}
+}
+
 func withTier(args map[string]any, tier string) map[string]any {
 	out := map[string]any{"tier": tier}
 	for k, v := range args {

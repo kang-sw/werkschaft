@@ -137,7 +137,7 @@ func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tier
 	if !runtime || strings.HasPrefix(harness, "<") {
 		harness = target.name
 	} else {
-		bundle = strings.ToLower(strings.TrimSpace(bundle))
+		bundle = TierBundleSlug(bundle)
 		if hit, err := g.resolveContextBundle(res, from, target, size, bundle); hit || err != nil {
 			return err
 		}
@@ -148,6 +148,52 @@ func (g *TierGraph) resolveDynamic(res *TierResolution, from string, target tier
 	}
 	res.Harness, res.Size = harness, size
 	return res.addHop(from, harness+"."+size, target.name)
+}
+
+// TierBundleSlug normalizes a context launch bundle (TierContext.CallerBundle
+// or LeadBundle) the way bundle-first resolution looks it up in the graph.
+func TierBundleSlug(bundle string) string {
+	return strings.ToLower(strings.TrimSpace(bundle))
+}
+
+// ResolveDynamicIn resolves the explicit dynamic terminal target ("@caller"
+// or "@lead") at size in ctx exactly as a runtime node pointer to
+// <target>.<size> ends (resolveDynamic, bundle-first): Token is
+// <target>.<size> and the single hop is labelled with target.
+func (g *TierGraph) ResolveDynamicIn(target, size string, ctx TierContext) (TierResolution, error) {
+	target = strings.ToLower(strings.TrimSpace(target))
+	canonical := NormalizedTier(size)
+	res := TierResolution{Token: target + "." + canonical}
+	if target != "@caller" && target != "@lead" {
+		return res, fmt.Errorf("dynamic target %q is neither @caller nor @lead", target)
+	}
+	if canonical == "" {
+		return res, fmt.Errorf("dynamic target %s: %q is not a size (small, medium, large, xlarge)", target, size)
+	}
+	err := g.resolveDynamic(&res, res.Token, tierTarget{kind: tierTargetDynamic, name: target}, canonical, ctx, true)
+	return res, err
+}
+
+// ContextBundleKeeps reports whether bundle-first resolution keeps a dynamic
+// target of size on context bundle (normalized per TierBundleSlug): a
+// single-slot bundle at any size, a multi-slot bundle when its slot for size
+// is defined, and for "*" when every size's slot is. A blank or undefined
+// bundle keeps none.
+func (g *TierGraph) ContextBundleKeeps(bundle, size string) bool {
+	def, ok := g.bundles[TierBundleSlug(bundle)]
+	if !ok {
+		return false
+	}
+	sizes := []string{NormalizedTier(size)}
+	if strings.TrimSpace(size) == "*" {
+		sizes = TierSizes
+	}
+	for _, s := range sizes {
+		if _, defined := def.slot(s); s == "" || !defined {
+			return false
+		}
+	}
+	return true
 }
 
 // resolveContextBundle is resolveDynamic's bundle-first step: hit is false

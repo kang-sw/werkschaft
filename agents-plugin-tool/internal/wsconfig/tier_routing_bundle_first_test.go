@@ -311,3 +311,73 @@ func TestBundleFirstLegacyEntryPointsStayHarnessOnly(t *testing.T) {
 		t.Fatalf("ResolveNode = %+v, %v", node, err)
 	}
 }
+
+// ResolveDynamicIn ends an explicit @caller/@lead terminal exactly as a node
+// pointer to it does: bundle-first per side, labelled with the target, and
+// agreeing with the same walk through a node.
+func TestBundleFirstResolveDynamicIn(t *testing.T) {
+	g := bundleFirstGraph(t)
+	ctx := TierContext{CallerHarness: "codex", LeadHarness: "claude", CallerBundle: " Multi ", LeadBundle: "single"}
+	res, err := g.ResolveDynamicIn("@caller", "large", ctx)
+	if err != nil || res.Token != "@caller.large" || res.Trace() != "@caller.large -> multi:large [@caller]" {
+		t.Fatalf("@caller.large = %+v (%s), %v", res, res.Trace(), err)
+	}
+	wantBundleHit(t, res, "multi", "multi:large", "@caller", "claude", "m-large", "large")
+	if node := mustResolveIn(t, g, "pin:small", ctx); node.Bundle != res.Bundle || node.Model != res.Model || node.Harness != res.Harness {
+		t.Fatalf("node walk %+v disagrees with %+v", node, res)
+	}
+	res, err = g.ResolveDynamicIn("@caller", "medium", ctx)
+	if err != nil || res.Trace() != "@caller.medium -> codex.medium [@caller]" {
+		t.Fatalf("@caller.medium = %+v (%s), %v", res, res.Trace(), err)
+	}
+	wantHarnessFallback(t, res, "multi", "@caller", "codex", "medium")
+	res, err = g.ResolveDynamicIn(" @LEAD ", "medium", ctx)
+	if err != nil || res.Token != "@lead.medium" || res.Trace() != "@lead.medium -> single [@lead]" {
+		t.Fatalf("@lead.medium = %+v (%s), %v", res, res.Trace(), err)
+	}
+	wantBundleHit(t, res, "single", "single", "@lead", "agy", "single-m", "medium")
+	// A blank lead harness mirrors the caller side, bundle included.
+	res, err = g.ResolveDynamicIn("@lead", "small", TierContext{CallerHarness: "codex", CallerBundle: "multi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBundleHit(t, res, "multi", "multi:small", "@lead", "codex", "m-small", "small")
+	for _, bad := range [][2]string{{"@self", "small"}, {"codex", "small"}, {"@caller", "huge"}, {"@caller", "*"}} {
+		if _, err := g.ResolveDynamicIn(bad[0], bad[1], ctx); err == nil {
+			t.Fatalf("ResolveDynamicIn(%q, %q) succeeded", bad[0], bad[1])
+		}
+	}
+}
+
+// ContextBundleKeeps is the resolver's hit rule: a single-slot bundle at any
+// size, a multi-slot bundle per defined slot (every slot for "*"), and no
+// blank or undefined bundle, with the same slug normalization.
+func TestBundleFirstContextBundleKeeps(t *testing.T) {
+	g := bundleFirstGraph(t)
+	for _, tc := range []struct {
+		bundle, size string
+		want         bool
+	}{
+		{"single", "small", true},
+		{"single", "xlarge", true},
+		{"single", "*", true},
+		{" MULTI ", "large", true},
+		{"multi", "small", true},
+		{"multi", "medium", false},
+		{"multi", "*", false},
+		{"multi", "bogus", false},
+		{"gone", "small", false},
+		{"", "small", false},
+	} {
+		if got := g.ContextBundleKeeps(tc.bundle, tc.size); got != tc.want {
+			t.Fatalf("ContextBundleKeeps(%q, %q) = %v, want %v", tc.bundle, tc.size, got, tc.want)
+		}
+		if tc.size == "*" || tc.size == "bogus" {
+			continue
+		}
+		res, err := g.ResolveDynamicIn("@caller", tc.size, TierContext{CallerHarness: "codex", CallerBundle: tc.bundle})
+		if hit := err == nil && res.Bundle != ""; hit != tc.want {
+			t.Fatalf("%q at %s: keeps %v but resolver hit %v (%+v, %v)", tc.bundle, tc.size, tc.want, hit, res, err)
+		}
+	}
+}

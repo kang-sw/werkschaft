@@ -13,12 +13,15 @@ import (
 )
 
 func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness string, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
-	return buildTuningCatalogForLead(rsrcRoot, resolver, sessionKey, harness, wsconfig.TierContext{CallerHarness: harness}, noAgentMode, configOpts, registries...)
+	return buildTuningCatalogIn(rsrcRoot, resolver, sessionKey, wsconfig.TierContext{CallerHarness: harness}, noAgentMode, configOpts, registries...)
 }
 
-// buildTuningCatalogForLead is buildTuningCatalog with the agent.tier_routing
-// traces resolved in tierCtx (the session's discovered root lead and bundles).
-func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness string, tierCtx wsconfig.TierContext, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
+// buildTuningCatalogIn is buildTuningCatalog with the agent.tier_routing
+// traces resolved in tierCtx (the session's discovered root lead and
+// bundles); tierCtx.CallerHarness is the session harness the per-harness
+// knobs read.
+func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey string, tierCtx wsconfig.TierContext, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
+	harness := tierCtx.CallerHarness
 	points, err := scanOverridePoints(rsrcRoot)
 	if err != nil {
 		return tuningCatalog{}, err

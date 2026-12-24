@@ -265,20 +265,14 @@ func (s *Server) decisionBinding(callerHarness string, configOpts wsconfig.Optio
 	return s.resolvedTierBinding(res.Token, res, resolver)
 }
 
-// withRecommendedRenderBindingFor is withRecommendedRenderBinding for a
-// tier that may be a role tier (see renderTierBinding). A role tier is
-// walked for the caller harness agent.spawn uses (playbookHarness), so a
-// mapped recommendation names the binding the spawn launches; a walk that
-// falls through to the bare size resolves it as a bare recommendation for
-// harness would. A slot terminal is recommended as the bare size or
-// <harness>.<size> that a v0.51.0 spawn also accepts.
-func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options, sessionKey string, leadHarnesses ...string) string {
-	return s.withRecommendedRenderBindingIn(payload, harness, tier, configOpts, sessionKey, s.routedTierContext(s.playbookHarness(), leadHarnesses...))
-}
-
-// withRecommendedRenderBindingIn is withRecommendedRenderBindingFor walking
-// a role tier in tierCtx, whose CallerHarness is the walk harness
-// (playbookHarness for playbook.render).
+// withRecommendedRenderBindingIn is withRecommendedRenderBinding for a tier
+// that may be a role tier (see renderTierBinding), walked in tierCtx. Its
+// CallerHarness is the walk harness: the caller harness agent.spawn uses
+// (playbookHarness for playbook.render), so a mapped recommendation names
+// the binding the spawn launches; a walk that falls through to the bare size
+// resolves it as a bare recommendation for harness would. A slot terminal is
+// recommended as the bare size or <harness>.<size> that a v0.51.0 spawn also
+// accepts.
 func (s *Server) withRecommendedRenderBindingIn(payload, harness, tier string, configOpts wsconfig.Options, sessionKey string, tierCtx wsconfig.TierContext) string {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
 	recommended := ""

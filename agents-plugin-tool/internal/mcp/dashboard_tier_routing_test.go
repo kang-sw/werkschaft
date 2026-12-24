@@ -588,7 +588,7 @@ func TestDashboardTierRoutingViewBundleFirstPreview(t *testing.T) {
 	// No simulated bundle: dynamic edges name the harness and every trace
 	// is harness-only, with no bundle fallback recorded.
 	dyn := tierViewNode(t, view, "dyn")
-	for _, edge := range dyn.Edges {
+	for _, edge := range tierDynEdges(t, dyn) {
 		if edge.To != "claude" {
 			t.Fatalf("harness-only edge = %+v", edge)
 		}
@@ -623,7 +623,7 @@ func TestDashboardTierRoutingViewSimulatedLaunchBundles(t *testing.T) {
 		t.Fatalf("simulation context = %q %q %q %q", view.Harness, view.CallerBundle, view.LeadHarness, view.LeadBundle)
 	}
 	dyn := tierViewNode(t, view, "dyn")
-	for _, edge := range dyn.Edges {
+	for _, edge := range tierDynEdges(t, dyn) {
 		switch edge.Selector {
 		case "*":
 			if edge.Kind != "@caller" || edge.To != "claude" {
@@ -656,7 +656,7 @@ func TestDashboardTierRoutingViewSimulatedLaunchBundles(t *testing.T) {
 		t.Fatalf("mirrored lead: %v %q %+v", err, view.Error, view)
 	}
 	dyn = tierViewNode(t, view, "dyn")
-	for _, edge := range dyn.Edges {
+	for _, edge := range tierDynEdges(t, dyn) {
 		if edge.To != "solo" {
 			t.Fatalf("single-slot bundle edge = %+v", edge)
 		}
@@ -674,7 +674,7 @@ func TestDashboardTierRoutingViewSimulatedLaunchBundles(t *testing.T) {
 		t.Fatalf("deleted bundle: %v %q %q", err, view.Error, view.CallerBundle)
 	}
 	dyn = tierViewNode(t, view, "dyn")
-	for _, edge := range dyn.Edges {
+	for _, edge := range tierDynEdges(t, dyn) {
 		if edge.To != "claude" {
 			t.Fatalf("deleted bundle edge = %+v", edge)
 		}
@@ -685,18 +685,42 @@ func TestDashboardTierRoutingViewSimulatedLaunchBundles(t *testing.T) {
 		}
 	}
 
-	// Blank simulated bundles are exactly the harness-only view.
-	base, err := dashboardTierRoutingScopedViewForLead(rsrc, opts, wsconfig.ScopeGlobal, draft, "claude", "codex", nil)
-	if err != nil {
-		t.Fatal(err)
+	// Blank simulated bundles give the harness-only traces: @caller on the
+	// caller harness, @lead on the lead harness, no bundle or fallback.
+	view, err = dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft, wsconfig.TierContext{CallerHarness: "claude", LeadHarness: "codex"}, nil)
+	if err != nil || view.Error != "" {
+		t.Fatalf("blank bundles: %v %q", err, view.Error)
 	}
-	blank, err := dashboardTierRoutingScopedViewIn(rsrc, opts, wsconfig.ScopeGlobal, draft, wsconfig.TierContext{CallerHarness: "claude", LeadHarness: "codex"}, nil)
-	if err != nil {
-		t.Fatal(err)
+	dyn = tierViewNode(t, view, "dyn")
+	for selector, edge := range tierDynEdges(t, dyn) {
+		if want := map[string]string{"*": "claude", "small": "codex"}[selector]; edge.To != want {
+			t.Fatalf("blank bundle edge %s = %+v, want %s", selector, edge, want)
+		}
 	}
-	a, _ := json.Marshal(base)
-	b, _ := json.Marshal(blank)
-	if string(a) != string(b) {
-		t.Fatalf("blank bundles changed the view:\n%s\n%s", a, b)
+	for _, size := range wsconfig.TierSizes {
+		want := "dyn:" + size + " -> claude." + size + " [@caller]"
+		if size == "small" {
+			want = "dyn:small -> codex.small [@lead]"
+		}
+		if r := tierViewRoute(t, dyn, size); r.Trace != want || r.Bundle != "" || r.BundleFallback != "" {
+			t.Fatalf("blank bundle %s = %+v, want trace %q", size, r, want)
+		}
 	}
+}
+
+// tierDynEdges is the dashboardTierBundleFirstDraft dyn node's edges by
+// selector, failing unless exactly its "*" and "small" pointers are drawn.
+func tierDynEdges(t *testing.T, dyn dashboardTierNode) map[string]dashboardTierEdge {
+	t.Helper()
+	edges := map[string]dashboardTierEdge{}
+	for _, edge := range dyn.Edges {
+		edges[edge.Selector] = edge
+	}
+	if _, all := edges["*"]; !all || len(edges) != 2 || len(dyn.Edges) != 2 {
+		t.Fatalf("dyn edges = %+v, want the * and small pointers", dyn.Edges)
+	}
+	if _, small := edges["small"]; !small {
+		t.Fatalf("dyn edges = %+v, want the * and small pointers", dyn.Edges)
+	}
+	return edges
 }
