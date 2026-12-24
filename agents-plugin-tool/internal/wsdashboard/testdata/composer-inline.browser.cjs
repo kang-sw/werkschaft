@@ -19,7 +19,7 @@ assert(listener.includes('e.detail.removed'));
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><section class="topic" data-topic="topic-a"><div class="card policy" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div></section></div><div class="reply"><textarea id="reply-text"></textarea><span id="reply-hint"></span></div></div>');
-    await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     const setup = `
       var doc = document, ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;

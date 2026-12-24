@@ -156,7 +156,7 @@ function makeEnv(viewingOpen) {
   });
   ctx.window = ctx;
   ctx.getSelection = () => selection;
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'capsules.js'), 'utf8'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), ctx);
   const field = body.appendChild(doc.createElement('textarea'));
   field.value = '';
   ctx.WsCapsules.attach(field);

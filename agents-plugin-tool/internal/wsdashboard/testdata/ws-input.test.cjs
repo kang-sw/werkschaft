@@ -4,13 +4,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const mentionSrc = fs.readFileSync(path.join(assetsDir, "mention.js"), "utf8");
-const capsulesSrc = fs.readFileSync(path.join(assetsDir, "capsules.js"), "utf8");
+const capsulesSrc = readAssetSource("wsdashboard", "capsules.js");
 const mdParserSrc = fs.readFileSync(path.join(assetsDir, "md-parser.js"), "utf8");
 const mdEditorSrc = fs.readFileSync(path.join(assetsDir, "md-editor.js"), "utf8");
-const wsInputSrc = fs.readFileSync(path.join(assetsDir, "ws-input.js"), "utf8");
+const wsInputSrc = readAssetSource("wsdashboard", "ws-input.js");
 
 function makeHarness(extraOpts) {
   extraOpts = extraOpts || {};

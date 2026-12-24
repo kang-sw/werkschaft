@@ -351,7 +351,7 @@ host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfi
 // drive it from the fixture clock so advance() flushes it.
 if(typeof host.context.window.requestAnimationFrame!=='function'){host.context.window.requestAnimationFrame=f=>host.context.setTimeout(()=>f(0),16);host.context.window.cancelAnimationFrame=id=>host.context.clearTimeout(id);}
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
-['toast.js','mention.js','capsules.js','ws-input.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
+['toast.js','mention.js','capsules.js','ws-input.js'].forEach(n=>vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard',n),host.context));
 vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard','rail.js'),host.context);
 vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wswhiteboard','board-popup-composer.js'),host.context);
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
