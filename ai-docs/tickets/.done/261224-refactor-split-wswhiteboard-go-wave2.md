@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ea1b664f40696e2a
 sage-review-completeness-reviewed: ea1b664f40696e2a
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `internal/wswhiteboard` Go Files (`markdown.go`, `view.go`, `store.go`, `folders.go`) `<= 30 KiB`
@@ -88,3 +89,26 @@ Under Owner decisions `(6927)=a` (Bucket A production-first 2-wave split, expand
    - `go test ./internal/wswhiteboard/...` passes.
    - `go test -run TestWhiteboard ./internal/mcp` passes (confirming `file_io_site:wswhiteboard/` attribution remains intact).
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
+
+### Result (77aedeed7f) - 2026-12-24
+
+- Split all 4 oversized `agents-plugin-tool/internal/wswhiteboard/` Go files into 8 cohesive same-package files (`<= 30,720 B`, LF-only, `CR=0`), pruning unused imports only (including dropping `_ "embed"` from `markdown_render.go` while keeping both `//go:embed` directives in `markdown.go`, and omitting the duplicated `'This file alone'` header comment from `folders_io.go`), with zero edits to `.gitattributes`, `allowlist.tsv`, `testdata/`, or tests:
+  - `markdown.go`: `20,021 B` (orig `44,822 B`) | `markdown_render.go`: `25,009 B`
+  - `view.go`: `21,894 B` (orig `41,385 B`) | `view_build.go`: `19,534 B`
+  - `store.go`: `23,877 B` (orig `40,432 B`) | `store_apply.go`: `16,634 B`
+  - `folders.go`: `18,828 B` (orig `37,899 B`) | `folders_io.go`: `19,240 B`
+- Verification (`77aedeed7fd5816841d8a442fabd2c5bcb1b4c72`):
+  - `gofmt -l` on all 8 files: empty
+  - `go vet ./internal/wswhiteboard/...`: clean (`VET OK`)
+  - Byte-for-byte body equivalence vs `537fb76137376b773907bafe0f1262ee0c246d38`: exact match across all 4 pairs
+  - CR=0 (LF-only) and `<= 30,720 B` on all 8 files: OK
+  - `go test -run TestWhiteboard ./internal/mcp`: `ok` (`227.070s`)
+  - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: `ok` (`3.634s`)
+  - `go test ./internal/wswhiteboard/...` (`ws/exec.locked`): `ok` (`509.445s`)
+- Review (`full` 4-lens Round 1, clamped `:large` -> `:medium` because worker tier is `medium`, range `537fb76137376b773907bafe0f1262ee0c246d38..77aedeed7fd5816841d8a442fabd2c5bcb1b4c72`): `correctness` clean (`97a298d4-01-findings.md`), `fit` clean (`f6b5f7b7-01-findings.md`), `test` clean (`74fd082a-01-findings.md`), `performance` clean (`6fde4b14-01-findings.md`). Zero `escalation:` signals emitted.
+- Decisions: kept `T0 transparent` pure move-only split; pre-existing baseline doc/comment artifacts carried verbatim without altering split bodies (`store_apply.go:495-497` orphaned `applyAnswer` comment, `folders.go:3-4` `"This file alone"`, `store.go:1-5` `"no file I/O"`, `folders_load_floor_test.go:15`).
+
+
+## Resolution (2026-12-24)
+
+Split markdown.go, view.go, store.go, and folders.go into 8 same-package Go files <= 30,720 B (LF-only) with exact body equivalence, passing tests, and clean 4-lens full review (clamped to medium).
