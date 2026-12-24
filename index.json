@@ -497,7 +497,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T07:59:09Z"
+        "touched_at": "2026-12-24T07:59:36Z",
+        "impl": {
+          "branch": "impl/develop/coil-april-plot"
+        }
       }
     },
     "261224-refactor-split-companion-vrm-core-js-wave2": {
