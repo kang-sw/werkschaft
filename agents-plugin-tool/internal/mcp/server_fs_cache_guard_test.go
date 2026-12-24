@@ -655,6 +655,45 @@ func TestFSCacheGuardClassifier(t *testing.T) {
 	}
 }
 
+// The explorer owner relation grants exactly the owning Lead's validated
+// attachment files: no directory, sibling state, import, screenshot or
+// lineage, and nothing once the owner lookup stops naming that Lead.
+func TestFSCacheGuardExploreLeadRelation(t *testing.T) {
+	t.Parallel()
+	owner := "lead123"
+	g := &fsCacheGuard{bound: true, own: "router123", exploreLead: func() string { return owner }}
+	for _, tc := range []struct {
+		rel  string
+		want fsGuardVerdict
+	}{
+		{"sessions/lead123/inbox/attachments/" + fsCacheGuardAttachment, fsGuardFile},
+		{"sessions/lead123/inbox/attachments/" + fsCacheGuardBinaryAttachment, fsGuardFile},
+		{"sessions/lead123/inbox/attachments/0123456789abcdef-1.png", fsGuardFile},
+		{"sessions/lead123/inbox/attachments", fsGuardDeny},
+		{"sessions/lead123/inbox/attachments/bad.txt", fsGuardDeny},
+		{"sessions/lead123/inbox/attachments/" + fsCacheGuardAttachment + "/child", fsGuardDeny},
+		{"sessions/lead123/inbox/0123456789abcdef-1.json", fsGuardDeny},
+		{"sessions/lead123/import-handoff.json", fsGuardDenyImport},
+		{"sessions/lead123/screenshots/" + fsCacheGuardShot, fsGuardDeny},
+		{"sessions/sibling/inbox/attachments/" + fsCacheGuardAttachment, fsGuardDeny},
+		{"sessions/LEAD123/inbox/attachments/" + fsCacheGuardAttachment, fsGuardDeny},
+	} {
+		if got := g.classifyState(strings.Split(tc.rel, "/")); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.rel, got, tc.want)
+		}
+	}
+	if g.related(owner) {
+		t.Error("owner relation leaked into lineage")
+	}
+	owner = ""
+	if got := g.classifyState(strings.Split("sessions/lead123/inbox/attachments/"+fsCacheGuardAttachment, "/")); got != fsGuardDeny {
+		t.Errorf("revoked owner still granted: %v", got)
+	}
+	if (&fsCacheGuard{}).exploreOwns("") || (&fsCacheGuard{exploreLead: func() string { return "" }}).exploreOwns("") {
+		t.Error("empty owner matched an empty id")
+	}
+}
+
 func TestFSCacheGuardNotesListFormatting(t *testing.T) {
 	fx, _, _ := newFSCacheGuardFixture(t)
 	root := filepath.Join(fx.root, "ai-docs", "ws-notes")

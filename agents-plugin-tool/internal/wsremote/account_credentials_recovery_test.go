@@ -19,7 +19,7 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "bridge.sqlite")
-			s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+			s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -37,8 +37,14 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 				t.Fatal("account bearer not checkpointed")
 			}
 			if mode == "backfill" {
-				var raw string
-				if err = s.conn.QueryRowContext(ctx, "SELECT value FROM bridge_account WHERE singleton=1").Scan(&raw); err != nil {
+				// The account value is sealed whole: open it, drop the member a
+				// pre-bridge record lacks, and reseal it under the same AAD.
+				var sealed []byte
+				if err = s.conn.QueryRowContext(ctx, "SELECT value FROM bridge_account WHERE singleton=1").Scan(&sealed); err != nil {
+					t.Fatal(err)
+				}
+				raw, err := s.openText("bridge_account", "value", bridgeSingletonRow, sealed)
+				if err != nil {
 					t.Fatal(err)
 				}
 				var fields map[string]json.RawMessage
@@ -47,7 +53,11 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 				}
 				delete(fields, "host_token")
 				b, _ := json.Marshal(fields)
-				if _, err = s.conn.ExecContext(ctx, "UPDATE bridge_account SET value=? WHERE singleton=1", string(b)); err != nil {
+				resealed, err := s.sealText("bridge_account", "value", bridgeSingletonRow, string(b))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.conn.ExecContext(ctx, "UPDATE bridge_account SET value=? WHERE singleton=1", resealed); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -71,7 +81,7 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 			if err = s.Close(); err != nil {
 				t.Fatal(err)
 			}
-			s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+			s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +89,7 @@ func TestAccountCredentialsLegacyWriterRecovery(t *testing.T) {
 				t.Fatalf("recovery differs: state=%t config=%t host=%t", reflect.DeepEqual(s.accountState(), before), s.ServeConfig() == cfg, (s.HostIdentity().HostID == host.HostID && reflect.DeepEqual(s.HostIdentity().PrivateKey, host.PrivateKey)))
 			}
 			var version int
-			if err = s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+			if err = s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion {
 				t.Fatalf("version=%d error=%v", version, err)
 			}
 			m = accountTestManager(t, s, nil)

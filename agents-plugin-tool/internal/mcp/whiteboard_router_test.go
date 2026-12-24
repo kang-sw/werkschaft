@@ -26,7 +26,7 @@ type boardDecisionPool string
 
 func (boardDecisionPool) SupportsHarness(string) bool { return true }
 func (p boardDecisionPool) Execute(context.Context, wsagent.EphemeralRequest) (string, error) {
-	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false}`, string(p)), nil
+	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false,"lead_delivery":"follow_up"}`, string(p)), nil
 }
 
 type boardRouteFixture struct {
@@ -297,6 +297,20 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			}
 			if !sidecarListed(t, w.Server)["whiteboard.update"] {
 				t.Fatal("executor lacks update")
+			}
+			if status == "completed" {
+				// The Explore attachment relation never extends to a board executor.
+				if _, ok := f.host.RouterExploreLead(w.id, w.key); ok || w.Server.routerExploreAttachmentLead(w.key) != "" {
+					t.Fatal("board executor gained the explorer attachment relation")
+				}
+				path := filepath.Join(f.inbox, "attachments", routerAttachmentText)
+				fsCacheGuardWrite(t, path, routerAttachmentSecret)
+				if text, failed := rigStudioCallTool(t, w.Server, "fs.read", map[string]any{"path": path}); !failed || strings.Contains(text, routerAttachmentSecret) {
+					t.Fatalf("board executor read a Lead attachment: %s", text)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if got := executeResult(t, executeRPC(f.ctx, f.server, whiteboardExecuteTool, executeArgs()), true); !strings.Contains(got.Error, "busy") {
 				t.Fatal(got)

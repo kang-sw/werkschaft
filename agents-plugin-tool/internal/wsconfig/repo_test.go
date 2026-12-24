@@ -345,8 +345,11 @@ func TestRepoScopedReflectsGlobalOnlyExclusion(t *testing.T) {
 	if !RepoScoped(ItemWorktreePool, true) {
 		t.Fatalf("worktree_pool must be repo-scoped: %q", ItemWorktreePool)
 	}
-	if RepoScoped(ItemWorkflowPreferSubagent, true) {
-		t.Fatalf("a global-only key must not be repo-scoped: %q", ItemWorkflowPreferSubagent)
+	if !RepoScoped(ItemWorkflowPreferSubagent, true) {
+		t.Fatalf("workflow.prefer_subagent resolves through every scope and must be repo-scoped: %q", ItemWorkflowPreferSubagent)
+	}
+	if RepoScoped(ItemWorkflowSkepticalPosture, true) {
+		t.Fatalf("a global-only key must not be repo-scoped: %q", ItemWorkflowSkepticalPosture)
 	}
 	if RepoScoped(ItemBootstrapAlarm, true) {
 		t.Fatalf("a global-only key must not be repo-scoped: %q", ItemBootstrapAlarm)

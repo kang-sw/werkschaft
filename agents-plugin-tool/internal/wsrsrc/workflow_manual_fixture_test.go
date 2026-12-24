@@ -19,7 +19,11 @@ import (
 // spawning-helpers clause naming `file-editor` (261218-feat-playbook-modes-
 // metadata-shared-playbooks-and-edit-worker), and the +157-byte repair
 // restoring the required close-gate and sidecar-rewritable whiteboard ask
-// clauses in ticket-section.md.
+// clauses in ticket-section.md, and the +2593-byte conditional delegation
+// prose (261224-feat-lead-direct-mode-delegation-toggle-and-sidecar-default):
+// raw assembly keeps both `ws:delegation=on|off` blocks of
+// spawning-helpers, delegate-section, and run-section unselected, plus the
+// posture-neutral wsflow-on-invoke sentence.
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -27,9 +31,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 47238, "ba98255f3fbb11f6b7d235ab3a8fb185b5888b650d690440e8a89e5d25b2e699"},
-		{"codex", 47565, "b54d4141dc7927f4bc1958c3e34646f090f0c49215b5fccb29c49124f1497b29"},
-		{"claude", 47431, "ecf2a2effb573687499a621b084ab99b0cdbaa1fb183b3a534a07ca77f512c2b"},
+		{"", 49831, "e5ab48b75f7f449b7353480a0528ca2e307025b447d78b66c01de687473685f3"},
+		{"codex", 50158, "96ff3d97cf347ef0dda9813e5110d2ec3daa2ec506d8ec3950d7f0b18975784e"},
+		{"claude", 50024, "71ab10a8f6ee2eb377cf6b9441e9e769ff36e775542d1ccf5e31faf3b62b99ad"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {

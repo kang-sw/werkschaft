@@ -107,12 +107,16 @@ func setPooledSummaryMode(t *testing.T, r *Runner) {
 	NotifyCompactionConfigChanged()
 }
 
+// noFoldBackoff skips summary fold retry backoff without a real clock while
+// still honoring cancellation.
+func noFoldBackoff(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+
 func installPooledSummary(t *testing.T, r *Runner, p *controlledSummaryPool) {
 	t.Helper()
 	r.opts.TierRoles = func() ([]wsconfig.TierRole, error) {
 		return []wsconfig.TierRole{{Name: CompactionSummaryRole, Size: "medium"}}, nil
 	}
-	r.SetCompactionSummary(CompactionSummaryWiring{Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)}, State: func(string) string { return `{"agenda":{"next":"loaded agenda"},"todos":[{"title":"loaded todo"}]}` }})
+	r.SetCompactionSummary(CompactionSummaryWiring{backoff: noFoldBackoff, Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)}, State: func(string) string { return `{"agenda":{"next":"loaded agenda"},"todos":[{"title":"loaded todo"}]}` }})
 	cfg := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
 	if err := cfg.Set(wsconfig.ItemCompactionSummaryMode, wsconfig.CompactionSummaryPooled, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)

@@ -13,7 +13,9 @@ type backendTurnError struct {
 	RPCCode           int
 	HasRPCCode        bool
 	confirmedOverflow bool
-	Data              json.RawMessage
+	// Numeric-only token counts parsed from a confirmed Claude overflow.
+	overflowActual, overflowLimit int
+	Data                          json.RawMessage
 }
 
 func (e *backendTurnError) Error() string { return e.Message }
@@ -79,4 +81,12 @@ func ephemeralTurnError(ev Event) error {
 // ContextOverflow is the typed-error seam used by the shared fold driver.
 func (e *backendTurnError) ContextOverflow() bool {
 	return e.confirmedOverflow || overflowCode(e.Code) || overflowWireCode(e.Data)
+}
+
+// overflowTokens reports the parsed token counts; ok only when actual > limit > 0.
+func (e *backendTurnError) overflowTokens() (actual, limit int, ok bool) {
+	if e.overflowActual > e.overflowLimit && e.overflowLimit > 0 {
+		return e.overflowActual, e.overflowLimit, true
+	}
+	return 0, 0, false
 }

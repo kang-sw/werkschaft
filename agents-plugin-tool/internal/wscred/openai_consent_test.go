@@ -3,8 +3,6 @@ package wscred
 import (
 	"context"
 	"errors"
-	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -86,15 +84,7 @@ func TestOpenAIConsentPromptAndSignOut(t *testing.T) {
 	if err != nil || len(status[1].OpenAIAccounts) != 0 || status[1].Configured {
 		t.Fatalf("signed-out account survived reopen: %v", err)
 	}
-	raw, err := os.ReadFile(s.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, private := range []string{f.clientID, f.access, f.refresh, f.priorID, "background_consent"} {
-		if strings.Contains(string(raw), private) {
-			t.Fatal("signed-out registration left private data")
-		}
-	}
+	assertSealedWithout(t, s.Path(), f.clientID, f.access, f.refresh, f.priorID, "background_consent")
 	if _, err := next.Credential(ctx, openAIRequest(false)); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("credential after sign-out: %v", err)
 	}

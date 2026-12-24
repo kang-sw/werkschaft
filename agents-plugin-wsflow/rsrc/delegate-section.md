@@ -1,6 +1,11 @@
 ## Delegate ({{.SkillNamespace}}:lead-delegate)
 
+<!-- ws:delegation=on -->
 Hand a bounded task to an executor and manage follow-ups.
+<!-- /ws:delegation -->
+<!-- ws:delegation=off -->
+Hand a bounded task to an executor and manage follow-ups when delegating. With `workflow.prefer_subagent` off, you may also explore, edit files, and run commands, builds, and tests directly under `### Gate`. The assignment and continuity sections below apply when delegating, and direct branch merges keep the same merge gates.
+<!-- /ws:delegation -->
 
 ### Gate
 

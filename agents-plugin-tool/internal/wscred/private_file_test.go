@@ -5,15 +5,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 func TestCredentialLoadsThroughLinkedName(t *testing.T) {
 	target := testStore(t)
 	setKey(t, target, fixtureKey)
-	linked := filepath.Join(t.TempDir(), FileName)
+	// The link sits beside the target, under the keyring that sealed it.
+	linked := filepath.Join(filepath.Dir(target.Path()), "linked-"+FileName)
 	if err := os.Symlink(target.Path(), linked); err != nil {
 		t.Skipf("file symlink unavailable: %v", err)
 	}
@@ -132,11 +136,13 @@ func linkCredentialFixture(t *testing.T, path string) string {
 	return alias
 }
 
+// assertOnlyCurrentCredential: the committed generation alone remains, beside
+// the keyring that sealed it.
 func assertOnlyCurrentCredential(t *testing.T, path string) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
-		t.Fatalf("credential generations = %v, %v", entries, err)
+	want := []string{filepath.Base(path), wssecret.KeyringName}
+	if names := credentialDirNames(t, filepath.Dir(path)); !slices.Equal(names, want) {
+		t.Fatalf("credential generations = %v, want %v", names, want)
 	}
 }
 

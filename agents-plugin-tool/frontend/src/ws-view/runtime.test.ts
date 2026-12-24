@@ -240,7 +240,7 @@ function fixture(t: TestContext) {
     cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {}
   };
   doc.defaultView = global;
-  const observations: Array<{ target: Node; options: MutationObserverInit; callback: MutationCallback }> = [];
+  const observations: Array<{ target: Node; options: MutationObserverInit; callback: MutationCallback; disconnected?: boolean }> = [];
   const replacements: Record<string, unknown> = {
     document: doc.doc,
     DOMParser: class { parseFromString(html: string) { const parsed = new FixtureDocument(); parsed.body.innerHTML = html; return parsed.doc; } },
@@ -248,6 +248,7 @@ function fixture(t: TestContext) {
       callback: MutationCallback;
       constructor(callback: MutationCallback) { this.callback = callback; }
       observe(target: Node, options: MutationObserverInit) { observations.push({ target, options, callback: this.callback }); }
+      disconnect() { for (const row of observations) if (row.callback === this.callback) row.disconnected = true; }
     },
     // Observer callbacks are explicit in these tests; no browser layout scheduler is involved.
     ResizeObserver: undefined,
@@ -775,6 +776,29 @@ test("classic document limits recent scalar choices across views and releases de
   assert.deepEqual(many.continuity.snapshot(), []);
   toggle.emit("click");
   assert.deepEqual(events.at(-1)!.rows, [["other", "", "toggle", "open", "true", ""]]);
+});
+
+test("classic pagehide destroys every view once, disconnects the theme observer and ignores bfcache hides", t => {
+  const f = fixture(t);
+  const hooks = new Map<string, Set<EventListener>>();
+  f.global.addEventListener = (type, listener) => { if (!hooks.has(type)) hooks.set(type, new Set()); hooks.get(type)!.add(listener); };
+  f.global.removeEventListener = (type, listener) => { hooks.get(type)?.delete(listener); };
+  classicScript(f.doc, '<ws:view key="a"><v:trigger ws-toggle="open=true">A</v:trigger></ws:view>');
+  classicScript(f.doc, '<ws:view key="b"><v:trigger ws-toggle="open=true">B</v:trigger></ws:view>');
+  const views = bootstrapClassicViews(f.global, f.doc.doc);
+  assert.equal(views.length, 2);
+  const docListeners = () => (f.doc.listeners.get("click")?.size || 0) + (f.doc.listeners.get("keydown")?.size || 0);
+  assert.equal(docListeners(), 4, "each view owns one document click and keydown listener");
+  const hide = (persisted: boolean) => { for (const fn of [...(hooks.get("pagehide") || [])]) fn({ type: "pagehide", persisted } as unknown as Event); };
+  const theme = f.observations.find(row => row.target === (f.doc.documentElement as unknown as Node))!;
+  assert.ok(theme && !theme.disconnected);
+  hide(true);
+  assert.equal(docListeners(), 4, "a persisted page keeps its live views");
+  assert.equal(hooks.get("pagehide")?.size, 1);
+  hide(false);
+  assert.equal(docListeners(), 0, "pagehide removes every view's document listeners");
+  assert.equal(theme.disconnected, true, "pagehide disconnects the theme observer");
+  assert.equal(hooks.get("pagehide")?.size, 0, "the release hook removes itself");
 });
 
 test("classic continuity accepts a singleton without a key and refuses ambiguous owners", t => {

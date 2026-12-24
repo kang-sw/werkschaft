@@ -19,14 +19,14 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if err := s.conn.QueryRowContext(ctx, "PRAGMA database_list").Scan(&ignored, &name, &path); err != nil {
 		t.Fatal(err)
 	}
-	// Remove only this leaf's empty tables to reproduce a real v1 sidecar.
+	// Remove only this leaf's empty tables; the reopen recreates them additively.
 	if _, err := s.conn.ExecContext(ctx, "DROP TABLE bridge_account; DROP TABLE bridge_account_keys; DROP TABLE bridge_account_roster"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if err = s.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('bridge_account','bridge_account_keys','bridge_account_roster')").Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if version != 1 || tables != 3 || s.accountState().State != "none" {
-		t.Fatalf("v1 additive restore: version=%d tables=%d", version, tables)
+	if version != bridgeSchemaVersion || tables != 3 || s.accountState().State != "none" {
+		t.Fatalf("additive restore: version=%d tables=%d", version, tables)
 	}
 	root, rootPrivate, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -117,7 +117,7 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	s, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +131,11 @@ func TestAccountStoreAdditiveV1RecoveryAndDeltas(t *testing.T) {
 	if reflect.DeepEqual(s.accountState(), copy) {
 		t.Fatal("account snapshot aliases stored keys or entries")
 	}
-	// An old binary writes only the existing six-column bridge_serve row.
+	// A positional write of the existing six-column bridge_serve row changes no version.
 	if _, err = s.conn.ExecContext(ctx, "UPDATE bridge_serve SET relay_url=relay_url WHERE singleton=1"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+	if err = s.conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion {
 		t.Fatalf("schema version=%d error=%v", version, err)
 	}
 }

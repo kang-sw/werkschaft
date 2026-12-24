@@ -87,7 +87,9 @@ func parseFoldRetrySuffix(prompt string) (base, suffix string, found, valid bool
 	if suffix == summaryRepairSuffix {
 		return base, suffix, true, true
 	}
-	rest := prompt[idx+len(marker):]
+	// A key rejection appends the fixed canonical key clause after the
+	// bounded diagnostic; it is never counted against maxFoldDiagnosticBytes.
+	rest := strings.TrimSuffix(prompt[idx+len(marker):], foldCanonicalKeyClause)
 	if !strings.HasPrefix(rest, foldDiagnosticSuffixPrefix) || !strings.HasSuffix(rest, foldDiagnosticSuffixSuffix) {
 		return base, suffix, true, false
 	}

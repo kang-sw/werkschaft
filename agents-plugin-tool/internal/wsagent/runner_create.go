@@ -174,6 +174,11 @@ type LeadOptions struct {
 	// ("wsflow" or "vanilla") written to ScopeSession before first launch.
 	// Empty preserves workspace default inheritance. Additive T0.
 	WorkflowMode string
+	// WorkflowPreferSubagent selects an optional per-session
+	// workflow.prefer_subagent override (exactly "on" or "off") written to
+	// ScopeSession before first launch, sharing WorkflowMode's rollback.
+	// Empty preserves cascade inheritance. Additive T0.
+	WorkflowPreferSubagent string
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy
@@ -238,6 +243,14 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 		}
 		if !wsflowmode.IsValid(wsflowmode.ModeID(opts.WorkflowMode)) {
 			return "", opts, badRequest("invalid workflow_mode %q", opts.WorkflowMode)
+		}
+	}
+	if opts.WorkflowPreferSubagent != "" {
+		if opts.CompanionRole != "" || opts.HireRequestID != "" {
+			return "", opts, badRequest("workflow_prefer_subagent requires an interactive top-level lead")
+		}
+		if !validWorkflowPreferSubagent(opts.WorkflowPreferSubagent) {
+			return "", opts, badRequest("invalid workflow_prefer_subagent %q; want on or off", opts.WorkflowPreferSubagent)
 		}
 	}
 	if opts.CompanionRole == companionRoleRigStudio {

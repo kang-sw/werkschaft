@@ -12,6 +12,21 @@ import (
 	"time"
 )
 
+// Deterministic pre-send refusals. Each is joined to the original cause inside
+// ephemeralStartError, so ErrEphemeralStartFailed and the error text stay as
+// they were while the compaction fold can skip retries for them.
+var (
+	errEphemeralInvalidSchema  = errors.New(EphemeralErrInvalidSchema)
+	errEphemeralUnknownHarness = errors.New(EphemeralErrUnknownHarness)
+	errEphemeralHarnessPolicy  = errors.New("harness_policy")
+)
+
+// permanentStartCause tags err with kind without changing its text.
+type permanentStartCause struct{ kind, err error }
+
+func (e permanentStartCause) Error() string   { return e.err.Error() }
+func (e permanentStartCause) Unwrap() []error { return []error{e.kind, e.err} }
+
 // Execute runs req on the exact slot matching req.Acquire, lazily starting the
 // backend process on demand, serializing same-key calls FIFO, applying the
 // PureOneShot or BoundedRotation reset policy, and optionally validating the
@@ -29,7 +44,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 				errText:   outErr.Error(),
 				hasError:  true,
 			})
-			return "", ephemeralStartError{outErr}
+			return "", ephemeralStartError{permanentStartCause{errEphemeralInvalidSchema, outErr}}
 		}
 	}
 	harness := strings.TrimSpace(req.Acquire.Harness)
@@ -41,7 +56,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", ephemeralStartError{err}
+		return "", ephemeralStartError{permanentStartCause{errEphemeralUnknownHarness, err}}
 	}
 	if err := disabledHarnessError(p.config, harness); err != nil {
 		p.InvalidateHarness(harness)
@@ -51,7 +66,8 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", ephemeralStartError{err}
+		// A disabled harness and an unreadable policy snapshot both refuse.
+		return "", ephemeralStartError{permanentStartCause{errEphemeralHarnessPolicy, err}}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -61,6 +77,8 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		code := EphemeralErrUnknownHarness
 		if errors.Is(err, ErrEphemeralPoolClosed) {
 			code = EphemeralErrPoolClosed
+		} else {
+			err = permanentStartCause{errEphemeralUnknownHarness, err}
 		}
 		p.callLog.finish(callID, ephemeralFinishSpec{
 			status:    EphemeralStatusFailed,
@@ -127,7 +145,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			errText:   err.Error(),
 			hasError:  true,
 		})
-		return "", ephemeralStartError{err}
+		return "", ephemeralStartError{permanentStartCause{errEphemeralHarnessPolicy, err}}
 	}
 
 	if slot.proc != nil && p.slotStale(slot) {

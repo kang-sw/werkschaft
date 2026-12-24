@@ -168,14 +168,14 @@ func (t *Transcript) foldInput(retainPercent int) *FoldInput {
 	in := &FoldInput{marker: t.evidenceMarker(), records: make([]foldRecord, len(records))}
 	for i, r := range records {
 		if r.Type != "dialog" {
-			in.records[i].text = mustEncodeJSONLine(r)
+			in.records[i] = newFoldRecord(mustEncodeJSONLine(r), foldJSON)
 			continue
 		}
 		group := foldDialog
 		if r.toolFamily {
 			group = foldTools
 		}
-		in.records[i] = foldRecord{text: r.Text, group: group}
+		in.records[i] = newFoldRecord(r.Text, group)
 	}
 	return in
 }

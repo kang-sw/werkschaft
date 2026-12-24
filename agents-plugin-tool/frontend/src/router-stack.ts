@@ -11,6 +11,9 @@ type Card = {
   status: "running" | "done" | "failed" | "interrupted";
   dismissed?: boolean;
   answer?: string;
+  // answer_html is the server's sanitized render, each <ws:view> in its own
+  // sandboxed doc-frame placeholder. answer stays the plain fallback.
+  answer_html?: string;
   citations?: string[];
 };
 type RuntimeFailure = {
@@ -35,7 +38,15 @@ type Bridge = {
   warn(message: string, options?: WarnOptions): void;
   openSettings?(href: string): void;
   prefill(prefix: string): boolean;
+  // handoff leaves a compact card capsule that sends router_card_id with
+  // direct_lead; gist is the localized text a capsule-less composer takes.
+  handoff?(ref: HandoffRef): boolean;
+  // frames mounts a card's answer views through the main frame pipeline and
+  // releases them; the stack calls release before it drops or refills a body.
+  frames?: FrameHost;
 };
+export type FrameHost = { mount(scope: HTMLElement): void; release(scope: HTMLElement): void };
+export type HandoffRef = { id: string; label: string; title: string; gist: string };
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
 const TIER_CLASSIFIER_REASONS = new Set([
@@ -79,6 +90,7 @@ export function validSnapshot(value: unknown): value is Snapshot {
         !Number.isFinite(new Date(c.sent_at).valueOf()) || typeof c.sent_at !== "number" || !["running", "done", "failed", "interrupted"].includes(c.status) ||
         (c.dismissed !== undefined && typeof c.dismissed !== "boolean") ||
         (c.answer !== undefined && typeof c.answer !== "string") ||
+        (c.answer_html !== undefined && typeof c.answer_html !== "string") ||
         (c.citations !== undefined && (!Array.isArray(c.citations) || c.citations.some(v => typeof v !== "string")))) return false;
     seen.add(c.id);
   }
@@ -133,9 +145,13 @@ function spinner() {
 function sidecar(c: Card) {
   return c.route.startsWith("sidecar-");
 }
-function gist(value: string) {
-  const excerpt = value.slice(0, 240).replace(/\s+/g, " ").trim();
-  return value.length > 240 ? excerpt + "…" : excerpt;
+// View DSL is frame content, never summary text.
+function prose(value: string) {
+  return value.replace(/<ws:view\b[\s\S]*?(?:<\/ws:view>|$)/g, " ");
+}
+function gist(value: string, limit = 240) {
+  const excerpt = value.slice(0, limit).replace(/\s+/g, " ").trim();
+  return value.length > limit ? excerpt + "…" : excerpt;
 }
 
 // Snapshots are in send order. Insert new slots newest first, leaving
@@ -152,7 +168,7 @@ function reconcile(root: HTMLElement, nodes: HTMLElement[]) {
   }
 }
 
-type Row = { node: HTMLElement; card: Card; toggle: HTMLButtonElement; body: HTMLElement; expanded: boolean };
+type Row = { node: HTMLElement; card: Card; toggle: HTMLButtonElement; body: HTMLElement; expanded: boolean; rich: boolean };
 
 export function mount(bridge: Bridge) {
   const byId = (id: string) => document.getElementById(id);
@@ -309,6 +325,27 @@ export function mount(bridge: Bridge) {
     return node;
   };
 
+  const frames = bridge.frames;
+  const summary = (c: Card) => gist(prose(c.answer || "")) || t(statusKeys[c.status]);
+  // Frames mount only once their card is connected, expanded and visible.
+  const mounts = new Set<HTMLElement>();
+  const mountViews = () => {
+    if (!frames || !visible()) return;
+    for (const answer of mounts) {
+      if (!answer.isConnected) continue;
+      mounts.delete(answer);
+      frames.mount(answer);
+    }
+  };
+  const release = (row: Row) => {
+    if (!row.rich) return;
+    row.rich = false;
+    const answer = row.body.querySelector<HTMLElement>(".ecard-answer");
+    if (answer) {
+      mounts.delete(answer);
+      frames!.release(answer);
+    }
+  };
   const fillBody = (body: HTMLElement, c: Card, archive: boolean) => {
     if (c.status === "running") {
       const loading = el("div", "ecard-loading-box");
@@ -317,7 +354,13 @@ export function mount(bridge: Bridge) {
       return;
     }
     if (c.status !== "done") body.append(el("strong", "router-error", t(statusKeys[c.status])));
-    body.append(el("div", "ecard-answer", c.answer));
+    const rich = !archive && !!frames && !!c.answer_html;
+    const answer = el("div", rich ? "ecard-answer is-rich" : "ecard-answer", rich ? undefined : c.answer);
+    if (rich) {
+      answer.innerHTML = c.answer_html!;
+      mounts.add(answer);
+    }
+    body.append(answer);
     const foot = el("div", "ecard-foot");
     if (c.citations?.length) {
       const chips = el("div", "cite-chips");
@@ -330,6 +373,7 @@ export function mount(bridge: Bridge) {
     }
     if (!archive) foot.append(button("lead-handoff-btn", c.id, "handoff", "arrow", t("js.router.handoff")));
     body.append(foot);
+    return rich;
   };
 
   const makeRow = (c: Card, archive: boolean): Row => {
@@ -358,7 +402,7 @@ export function mount(bridge: Bridge) {
       head.append(summary, state(c, false), acts);
       node.append(body);
     }
-    return { node, toggle, body, card: c, expanded: false };
+    return { node, toggle, body, card: c, expanded: false, rich: false };
   };
 
   const patch = (c: Card, archive: boolean) => {
@@ -372,7 +416,7 @@ export function mount(bridge: Bridge) {
     const settled = !old || old.card.status !== c.status;
     if (settled) {
       if (old) node.querySelector(".ecard-state, .hrow-time")!.replaceWith(state(c, archive));
-      text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, gist(c.answer || t(statusKeys[c.status])));
+      text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, summary(c));
     }
     if (archive && (!old || !!old.card.dismissed !== !!c.dismissed)) {
       const status = node.querySelector<HTMLElement>(".hrow-status")!;
@@ -392,9 +436,11 @@ export function mount(bridge: Bridge) {
       node.classList.toggle("is-collapsed", !archive && !open);
       body.hidden = !open;
     }
-    if (settled || row.expanded !== open) {
+    // A settled render is cached server-side; refill only when it changes.
+    if (settled || row.expanded !== open || (!archive && old?.card.answer_html !== c.answer_html)) {
+      release(row);
       body.replaceChildren();
-      if (open) fillBody(body, c, archive);
+      if (open) row.rich = !!fillBody(body, c, archive);
     }
     row.expanded = open;
     row.card = c;
@@ -450,6 +496,7 @@ export function mount(bridge: Bridge) {
     dock.hidden = !active.length;
     if (badge.hidden && !pop.hidden) setOpen(false, false);
     reconcile(scroll, active.map(c => patch(c, false)));
+    mountViews();
     renderHistory();
     observe(cards.length > 0 && visible());
     if (dock.hidden) setOffset(0);
@@ -461,6 +508,8 @@ export function mount(bridge: Bridge) {
     seenFailedCards.clear();
     seenFailureIDs.clear();
     pending.clear();
+    for (const row of rows.values()) release(row);
+    mounts.clear();
     rows.clear();
     slots.clear();
     expanded.clear();
@@ -504,6 +553,7 @@ export function mount(bridge: Bridge) {
       for (const id of rows.keys()) {
         if (!activeIDs.has(id)) {
           expanded.delete(id);
+          release(rows.get(id)!);
           rows.delete(id);
         }
       }
@@ -618,6 +668,11 @@ export function mount(bridge: Bridge) {
     if (!visible()) suspend();
     else {
       observe(!!snapshot?.cards.length);
+      for (const row of rows.values()) {
+        const answer = row.rich && row.expanded && row.body.querySelector<HTMLElement>(".ecard-answer");
+        if (answer) mounts.add(answer);
+      }
+      mountViews();
       schedule();
     }
   };
@@ -636,12 +691,16 @@ export function mount(bridge: Bridge) {
     if (action === "dismiss") mutate(id, true);
     else if (action === "handoff") {
       const c = row.card;
-      const prefix = "@lead " + t("js.router.prompt", label(c), gist(c.query), gist(c.answer || t(statusKeys[c.status]))) + " ";
-      if (!bridge.prefill(prefix)) bridge.warn(t("js.router.draft"));
+      const text = t("js.router.prompt", label(c), gist(c.query), summary(c));
+      const short = gist(c.query, 40);
+      const ref: HandoffRef = { id: c.id, label: short ? label(c) + " · " + short : label(c), title: text, gist: text + " " };
+      const ok = bridge.handoff ? bridge.handoff(ref) : bridge.prefill(ref.gist);
+      if (!ok) bridge.warn(t("js.router.draft"));
     } else if (target.closest(".ecard-bar")) {
       if (expanded.has(id)) expanded.delete(id);
       else expanded.add(id);
       patch(row.card, false);
+      mountViews();
     }
   }, opts);
   badge.addEventListener("click", () => setOpen(!!pop.hidden), opts);

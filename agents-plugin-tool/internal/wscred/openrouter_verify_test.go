@@ -157,6 +157,7 @@ func TestOpenRouterOldWriterPreservesMetadata(t *testing.T) {
 		raw, _ = json.Marshal(fields)
 		next := s.doc.clone()
 		next.providers[string(ProviderOpenRouter)] = raw
+		next.version = legacySchemaVersion // that writer's plaintext file
 		data, _ := next.encode()
 		if err := os.WriteFile(s.path, data, 0600); err != nil {
 			t.Fatal(err)
@@ -173,8 +174,7 @@ func TestOpenRouterOldWriterPreservesMetadata(t *testing.T) {
 		if _, err := reopened.Apply(Change{Op: OpSet, Provider: ProviderOpenRouter, APIKey: NewSecret("sk-or-fake-third")}); err != nil {
 			t.Fatal(err)
 		}
-		data, _ = os.ReadFile(s.path)
-		if !strings.Contains(string(data), "future_field") {
+		if !strings.Contains(string(sealedPlaintext(t, s.path)), "future_field") {
 			t.Fatal("unknown field lost")
 		}
 	}

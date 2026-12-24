@@ -93,7 +93,7 @@ func TestRouterContextIsolationAndReopen(t *testing.T) {
 		t.Helper()
 		f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
 		n := len(f.pool.requests())
-		if r.ClassifyPageInput(context.Background(), target, routerQuestion("What is open?")) != nil || len(f.pool.requests()) != n+1 {
+		if routedAway(r.ClassifyPageInput(context.Background(), target, routerQuestion("What is open?"))) || len(f.pool.requests()) != n+1 {
 			t.Fatal("expected a Lead decision")
 		}
 		prompt := f.pool.requests()[n].Prompt

@@ -244,6 +244,7 @@ func flattenRotationAudit(audit compactionAuditCapture, ring []wslive.RingRecord
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
 		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
 		Ring: ring, Secrets: []string{secret}, Status: audit.tools.Status, Reason: audit.tools.Reason,
+		StripMedia: true,
 	})
 }
 
@@ -300,11 +301,15 @@ func externalFoldInput(in externalRotationInput) summaryFoldInput {
 }
 
 // priorCompactionOutputBlock frames the prior cut's whole output, or "".
+// A trailing fallback dialog is stripped first: escaping would leave its
+// <dialog> opening raw for the summarizer to copy into summary prose.
 func priorCompactionOutputBlock(span *wscompact.FlatSpan) string {
 	prior := span.PriorOutput()
 	if prior == "" {
 		return ""
 	}
+	// Strip before escaping; escaping rewrites the </dialog> anchor.
+	prior = wscompact.StripCheckpointDialog(prior)
 	return fmt.Sprintf("<prior-compaction-output id=\"%s\">\n%s\n</prior-compaction-output>\n",
 		wscompact.EscapeXMLAttr(span.PriorCutID()), wscompact.EscapeFramingCloseTags(prior))
 }

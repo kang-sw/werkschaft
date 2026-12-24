@@ -13,10 +13,10 @@
   function docFrame(win) {
     if (!win || typeof win !== "object") return undefined;
     var f = frameWins.get(win);
-    if (f && f.contentWindow === win && (inBoard(f) || convoFrame(f))) return f;
+    if (f && f.contentWindow === win && (inBoard(f) || convoFrame(f) || routerFrame(f))) return f;
     indexFrames();
     f = frameWins.get(win);
-    return f && (inBoard(f) || convoFrame(f)) ? f : undefined;
+    return f && (inBoard(f) || convoFrame(f) || routerFrame(f)) ? f : undefined;
   }
   // Only existing board items, stream entries, stable panels and topic anchors
   // may be navigated. Topic chips never materialize unloaded closed topics.
@@ -265,6 +265,7 @@
     });
     if (batch.size && typeof BoardScroll !== "undefined") update = BoardScroll.beginUpdate("frames");
     convoFrameHeights(batch);
+    routerFrameHeights(batch);
     kept = batch.size ? boardKeep(Array.from(batch.keys())) : null;
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
@@ -365,7 +366,8 @@
     if (!f || !m || typeof m !== "object") return;
     var key = f.getAttribute("data-doc-key");
     if (!key || m.docKey !== key || f.getAttribute("data-doc") !== key) return;
-    if (convoFrame(f) && !convoFrameAllowed(m)) return;
+    // Router card views take the conversation's filter; acts stay chat-only.
+    if ((convoFrame(f) || routerFrame(f)) && !convoFrameAllowed(m)) return;
     if (m.wbDoc === "view-state" || m.wbDoc === "view-ready" || (m.wbDoc === "diagram-ready" && f.wbViewState)) {
       receiveFrameViews(f, m);
     } else if (m.wbDoc === "act") {

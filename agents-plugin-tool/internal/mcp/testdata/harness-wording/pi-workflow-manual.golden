@@ -11,7 +11,7 @@ If the host shows this result truncated or saved to a file, read it in full befo
 
 ## On: invoke
 
-Continue the invoking flow without acknowledgement. Core flows (`ws:lead-ticket`, `ws:lead-delegate`, `ws:lead-run`, `ws:lead-review`) live in the sections below; delegation preferences route through them and their handlers or workers, never around them. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
+Continue the invoking flow without acknowledgement. Core flows (`ws:lead-ticket`, `ws:lead-delegate`, `ws:lead-run`, `ws:lead-review`) live in the sections below; delegation posture applies within them and never bypasses their gates, handlers, or workers. Section stops and outputs are local; chained flows (e.g. Run → Ticket `revise` → Run) end by the outermost caller's rule.
 
 MCP schemas govern parameters. **Read truncated or file-saved instructions, tickets, and review findings in full before acting**; for large data or `ws/do` scratch spills, filter in JS or delegate the path instead of reading raw dumps in full. One key tracks one workflow in one worktree or plain folder; reuse it across calls and compaction.
 
@@ -60,6 +60,8 @@ For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view
 Unpack concepts, effects, and policy trade-offs in plain language rather than assuming recalled paths or symbols; cite code only as grounding.
 
 ### Spawning helpers
+
+Delegation posture is controlled solely by `workflow.prefer_subagent`, and generic `### User preferences` entries never override it.
 
 - Use **Bundled launch** `ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
 - Search directly for known targets. For independent scoped questions, use

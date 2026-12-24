@@ -132,7 +132,7 @@ func newBridgeTestFixture(t *testing.T, realRelay bool) *bridgeTestFixture {
 	f := &bridgeTestFixture{t: t, dir: t.TempDir(), deliveries: make(chan Delivery, 64), failed: make(chan struct{}, 64)}
 	f.clock.Store(time.Now().UnixNano())
 	var err error
-	f.store, err = OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now, DefaultHostName: "integration PC"})
+	f.store, err = openFixtureBridgeStore(t, filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now, DefaultHostName: "integration PC"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -39,6 +39,31 @@ func (r *Runner) leadKeyDeleter() leadKeyDeleter {
 	return nil
 }
 
+// leadSessionOverride is one create-time ScopeSession override written for a
+// new lead before its first launch; prior/hadPrior record a preallocated
+// key's earlier value for rollback.
+type leadSessionOverride struct {
+	item, value, field string
+	prior              string
+	hadPrior           bool
+}
+
+// leadSessionOverrides lists lead's create-time session overrides in write
+// order (workflow_mode first, then workflow_prefer_subagent).
+func leadSessionOverrides(lead *LeadOptions) []leadSessionOverride {
+	if lead == nil {
+		return nil
+	}
+	var out []leadSessionOverride
+	if lead.WorkflowMode != "" {
+		out = append(out, leadSessionOverride{item: wsconfig.ItemWorkflowMode, value: lead.WorkflowMode, field: "workflow_mode"})
+	}
+	if lead.WorkflowPreferSubagent != "" {
+		out = append(out, leadSessionOverride{item: wsconfig.ItemWorkflowPreferSubagent, value: lead.WorkflowPreferSubagent, field: "workflow_prefer_subagent"})
+	}
+	return out
+}
+
 // create opens a conversation; lead is a lead's spawn choices, spawn a
 // spawned conversation's (Runner.Spawn), at most one of them set.
 func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpec) (state State, createErr error) {
@@ -447,7 +472,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	imported := lead != nil && lead.importStagingDir != ""
 	migrated := lead != nil && lead.migrationSeed != nil
 	dirCreated := false
-	if lead != nil && lead.WorkflowMode != "" {
+	if overrides := leadSessionOverrides(lead); len(overrides) > 0 {
 		writer := r.sessionConfigWriter()
 		if writer == nil {
 			if mintedFreshLeadKey {
@@ -455,37 +480,56 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 					_ = deleter.DeleteLeadKey(key)
 				}
 			}
-			return State{}, badRequest("workflow_mode requires a session-override-capable key store")
+			return State{}, badRequest("%s requires a session-override-capable key store", overrides[0].field)
 		}
-		var hadPrior bool
-		var priorVal string
+		var reader wsconfig.SessionReader
 		if preallocated {
-			if reader := r.sessionConfigReader(); reader != nil {
-				priorVal, hadPrior = reader.GetOverride(key, wsconfig.ItemWorkflowMode)
-			}
+			reader = r.sessionConfigReader()
 		}
-		if err := writer.SetOverride(key, wsconfig.ItemWorkflowMode, lead.WorkflowMode); err != nil {
-			if mintedFreshLeadKey {
-				if deleter := r.leadKeyDeleter(); deleter != nil {
-					err = errors.Join(err, deleter.DeleteLeadKey(key))
+		// One compensating rollback covers every create-time override, so the
+		// fresh key is deleted at most once however many overrides were set.
+		applied := make([]leadSessionOverride, 0, len(overrides))
+		restore := func() error {
+			var err error
+			for i := len(applied) - 1; i >= 0; i-- {
+				o := applied[i]
+				if preallocated && o.hadPrior {
+					err = errors.Join(err, writer.SetOverride(key, o.item, o.prior))
+				} else {
+					err = errors.Join(err, writer.DeleteOverride(key, o.item))
 				}
 			}
-			return State{}, fmt.Errorf("persist workflow_mode override: %w", err)
+			return err
+		}
+		for _, o := range overrides {
+			if reader != nil {
+				o.prior, o.hadPrior = reader.GetOverride(key, o.item)
+			}
+			if err := writer.SetOverride(key, o.item, o.value); err != nil {
+				if preallocated || mintedFreshLeadKey {
+					if rerr := restore(); rerr != nil {
+						err = errors.Join(err, rerr)
+					}
+				}
+				if mintedFreshLeadKey {
+					if deleter := r.leadKeyDeleter(); deleter != nil {
+						err = errors.Join(err, deleter.DeleteLeadKey(key))
+					}
+				}
+				return State{}, fmt.Errorf("persist %s override: %w", o.field, err)
+			}
+			applied = append(applied, o)
 		}
 		defer func() {
 			if createErr == nil {
 				return
 			}
 			if preallocated {
-				if hadPrior {
-					createErr = errors.Join(createErr, writer.SetOverride(key, wsconfig.ItemWorkflowMode, priorVal))
-				} else {
-					createErr = errors.Join(createErr, writer.DeleteOverride(key, wsconfig.ItemWorkflowMode))
-				}
+				createErr = errors.Join(createErr, restore())
 				return
 			}
 			if mintedFreshLeadKey {
-				createErr = errors.Join(createErr, writer.DeleteOverride(key, wsconfig.ItemWorkflowMode))
+				createErr = errors.Join(createErr, restore())
 				if deleter := r.leadKeyDeleter(); deleter != nil {
 					createErr = errors.Join(createErr, deleter.DeleteLeadKey(key))
 				}

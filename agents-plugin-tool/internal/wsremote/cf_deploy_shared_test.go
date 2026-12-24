@@ -551,7 +551,7 @@ func reopenAccountFixStore(t *testing.T, s *BridgeStore) *BridgeStore {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	next, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	next, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

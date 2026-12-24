@@ -89,7 +89,7 @@ func TestPushPrefsStoreRecoveryDeletionAndMemoryReads(t *testing.T) {
 	if err := f.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now})
+	reopened, err := openFixtureBridgeStore(t, filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now})
 	if err != nil {
 		t.Fatal(err)
 	}

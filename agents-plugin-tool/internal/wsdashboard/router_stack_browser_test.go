@@ -3,7 +3,11 @@
 package wsdashboard
 
 import (
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -44,6 +48,8 @@ func TestRouterStackBrowser(t *testing.T) {
 		return ok && peer.Hosted, "livepeer registration not yet hosted"
 	})
 
+	t.Setenv("WS_ROUTER_RICH_FIXTURE", writeRouterRichFixture(t, f.dir))
+
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/router-stack.browser.cjs", f.base).CombinedOutput()
@@ -51,4 +57,30 @@ func TestRouterStackBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("router stack browser: %v", err)
 	}
+}
+
+// writeRouterRichFixture renders a tall interactive router answer through
+// the production renderer and hands the plain and rendered forms to node.
+func writeRouterRichFixture(t *testing.T, root string) string {
+	t.Helper()
+	details := strings.Repeat("<p>세부 단락: 긴 상세 내용이 프레임 높이를 키웁니다.</p>", 48)
+	answer := "리치 답변 도입부입니다.\n\n" +
+		`<ws:view key="rich" state="tab=overview">` +
+		`<v:tabs state="tab"><v:tab value="overview" label="Overview" /><v:tab value="details" label="Details" /></v:tabs>` +
+		`<v:when expr="tab == overview"><p>짧은 개요</p></v:when>` +
+		`<v:when expr="tab == details">` + details + `</v:when>` +
+		"</ws:view>\n\n마무리 문단입니다."
+	html := RenderRouterAnswer(root, "livesession", "rich-1", answer)
+	if !strings.Contains(html, "doc-frame") || !strings.Contains(html, "data-srcdoc=") {
+		t.Fatalf("router answer did not render a doc-frame: %s", html)
+	}
+	raw, err := json.Marshal(map[string]string{"answer": answer, "html": html})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "router-rich.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
