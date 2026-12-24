@@ -364,3 +364,17 @@ func TestRouterHandoffContextBeyondUserCap(t *testing.T) {
 		t.Fatalf("empty handoff: %v", err)
 	}
 }
+
+// A textless handoff that carries answers still gets the default text as
+// its own first Part, so the context is always a separate final Part.
+func TestRouterHandoffContextSeparatePartWithoutText(t *testing.T) {
+	dir := Dir(t.TempDir())
+	name, _, err := SendRouterHandoff(dir, Entry{User: true, Parts: []string{"  "}, Chips: []Chip{{ID: "01", Answer: "ok"}}}, time.Now(), false, "ctx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := readEntry(filepath.Join(string(dir), name))
+	if err != nil || !reflect.DeepEqual(e.Parts, []string{RouterHandoffDefaultText, "ctx"}) || len(e.Chips) != 1 {
+		t.Fatalf("chips-only handoff parts = %q chips=%d %v", e.Parts, len(e.Chips), err)
+	}
+}

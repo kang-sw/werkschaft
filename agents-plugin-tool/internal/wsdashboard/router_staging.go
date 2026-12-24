@@ -115,16 +115,18 @@ func (d *Daemon) writeMessage(dir, replyID string, req messageRequest, local boo
 
 // sendMessage holds one checked message under d.inboxMu.
 func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []decodedImage, files []messageFile, operator bool, now time.Time) (int, any) {
-	return d.sendHandoff(dir, replyID, req, messageInput{images, files}, operator, now, "")
+	return d.sendHandoff(dir, replyID, req, messageInput{images, files}, operator, now, nil)
 }
 
-// sendHandoff is sendMessage with optional trusted handoff context, which
-// wsinbox appends after validating the user's own fields.
-func (d *Daemon) sendHandoff(dir, replyID string, req messageRequest, in messageInput, operator bool, now time.Time, handoff string) (int, any) {
+// sendHandoff is sendMessage with an optional resolved handoff. Its context
+// is formatted after stageMessageFiles' sweep, still under d.inboxMu, and
+// wsinbox appends it after validating the user's own fields.
+func (d *Daemon) sendHandoff(dir, replyID string, req messageRequest, in messageInput, operator bool, now time.Time, h *routerHandoff) (int, any) {
 	st, status, msg := d.stageMessageFiles(dir, replyID, req, in, now)
 	if status != http.StatusOK {
 		return status, msg
 	}
+	handoff := h.context(wsinbox.AttachmentsDir(dir))
 	committed := false
 	defer func() {
 		if !committed {

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,21 +53,85 @@ func (id *routerCardID) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// routerHandoffContext is the trusted context for cardID. Only a trusted
+// routerHandoff is one send's resolved handoff: the owning Lead's card, or
+// nil when it cannot be read. It is resolved before d.inboxMu and formatted
+// under it after the send's attachment sweep, so a card attachment that
+// sweep removed is reported unavailable.
+type routerHandoff struct{ card *RouterCard }
+
+// resolveRouterHandoff looks cardID up without d.inboxMu. Only a trusted
 // local, same-origin viewer of its own open hosted Lead reads history,
 // matching GET /s/<reply-id>/router.
-func (d *Daemon) routerHandoffContext(r *http.Request, replyID, cardID, dir string) string {
+func (d *Daemon) resolveRouterHandoff(r *http.Request, replyID, cardID string) *routerHandoff {
 	local, own := TrustedWrite(r)
 	host, ok := d.agents.(RouterHistoryHost)
 	if !local || !own || crossSiteFetch(r) || !ok || !d.routerSessionOpen(replyID) {
-		return routerHandoffUnavailable
+		return &routerHandoff{}
 	}
-	for _, card := range host.RouterHistory(replyID).Cards {
+	for _, card := range host.RouterHistory(replyID).Cards { // an immutable snapshot
 		if card.ID == cardID {
-			return formatRouterHandoff(card, wsinbox.AttachmentsDir(dir))
+			return &routerHandoff{card: &card}
 		}
 	}
-	return routerHandoffUnavailable
+	return &routerHandoff{}
+}
+
+// context is the trusted final Part, under d.inboxMu after the sweep. A
+// resolved card's context starts with its routerHandoffCardLine; the
+// unavailable notice stays identical for every unreadable card.
+func (h *routerHandoff) context(attachDir string) string {
+	switch {
+	case h == nil:
+		return ""
+	case h.card == nil:
+		return routerHandoffUnavailable
+	}
+	return routerHandoffCardLine(h.card.ID) + "\n" + formatRouterHandoff(*h.card, attachDir)
+}
+
+// routerHandoffCardPrefix opens the first line of a resolved card's
+// context. The card id follows as unpadded base64url, then "]".
+const routerHandoffCardPrefix = "[Explore handoff card="
+
+func routerHandoffCardLine(id string) string {
+	return routerHandoffCardPrefix + base64.RawURLEncoding.EncodeToString([]byte(id)) + "]"
+}
+
+// parseRouterHandoffCard reads the card id from a context's first line,
+// accepting only the exact canonical encoding of a valid card id.
+func parseRouterHandoffCard(part string) (string, bool) {
+	line, _, ok := strings.Cut(part, "\n")
+	enc, prefixed := strings.CutPrefix(line, routerHandoffCardPrefix)
+	enc, closed := strings.CutSuffix(enc, "]")
+	if !ok || !prefixed || !closed {
+		return "", false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(enc)
+	if err != nil || len(raw) == 0 || len(raw) > routerCardIDMaxBytes || !utf8.Valid(raw) ||
+		base64.RawURLEncoding.EncodeToString(raw) != enc {
+		return "", false
+	}
+	return string(raw), true
+}
+
+// splitRouterHandoff separates a held handoff's server-built final Part
+// from the user's own, so a cancel restores only what the user sent. A
+// composer send stores at most one user text Part and SendRouterHandoff
+// always appends its context as a second, so only a two-Part user entry
+// qualifies: text the user pasted, however exact, stays inside its one
+// Part. cardID is set only for a resolved card's context.
+func splitRouterHandoff(entry wsinbox.Entry) (parts []string, cardID string) {
+	if !entry.User || entry.Command != nil || len(entry.Parts) != 2 {
+		return entry.Parts, ""
+	}
+	last := entry.Parts[1]
+	if last == routerHandoffUnavailable {
+		return entry.Parts[:1], ""
+	}
+	if id, ok := parseRouterHandoffCard(last); ok {
+		return entry.Parts[:1], id
+	}
+	return entry.Parts, ""
 }
 
 func formatRouterHandoff(card RouterCard, attachDir string) string {

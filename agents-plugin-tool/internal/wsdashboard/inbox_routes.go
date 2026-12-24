@@ -467,7 +467,8 @@ func (d *Daemon) messageSendError(err error) (int, string) {
 // The images stay on disk:
 // the page shows them as chips that reference the files, and a re-send
 // references them. A command entry's copy also carries its command
-// ({name, args}), which the page restores as a command selection.
+// ({name, args}), which the page restores as a command selection. A
+// handoff's server-built context never returns (splitRouterHandoff).
 func heldAnswer(dir string, entry wsinbox.Entry) map[string]any {
 	// A chip's send time is the inbox's own record (Send sets it on the
 	// re-send), so the page's copy leaves it out.
@@ -492,12 +493,18 @@ func heldAnswer(dir string, entry wsinbox.Entry) map[string]any {
 	// sentAt lets the page keep the newest send's answer when two restored
 	// messages answer one item: an interrupt answers in queue order, where a
 	// promoted older send comes first.
-	out := map[string]any{"text": strings.Join(entry.Parts, "\n\n"), "chips": chips, "topics": topics, "mentions": mentions, "closeRequests": append([]wsinbox.CloseRequest{}, entry.CloseRequests...), "picks": picks, "consoles": consoles, "images": images, "nums": nums, "sentAt": entry.SentAt}
+	// A handoff restores only the user's own text, plus router_card_id for
+	// a resolved card so a re-send repeats the handoff.
+	parts, cardID := splitRouterHandoff(entry)
+	out := map[string]any{"text": strings.Join(parts, "\n\n"), "chips": chips, "topics": topics, "mentions": mentions, "closeRequests": append([]wsinbox.CloseRequest{}, entry.CloseRequests...), "picks": picks, "consoles": consoles, "images": images, "nums": nums, "sentAt": entry.SentAt}
 	if entry.Command != nil {
 		out["command"] = *entry.Command
 	}
 	if entry.VoiceInput {
 		out["voiceInput"] = true
+	}
+	if cardID != "" {
+		out["router_card_id"] = cardID
 	}
 	return out
 }

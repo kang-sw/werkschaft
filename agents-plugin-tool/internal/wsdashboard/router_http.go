@@ -77,8 +77,8 @@ type pageMessageRoute struct {
 	// diag marks a trusted local, non-cross-site, opted-in send whose
 	// HTTP-layer skips may be recorded at commit time.
 	diag bool
-	// handoff is trusted context for a direct Lead handoff.
-	handoff string
+	// handoff is a direct Lead handoff's resolved card, formatted at send.
+	handoff *routerHandoff
 }
 
 // handleMessage serves POST /s/<reply-id>/message. A trusted local,
@@ -95,7 +95,7 @@ func (d *Daemon) handleMessage(w http.ResponseWriter, r *http.Request, s Session
 	candidate := &pageMessageRoute{diag: local && r.Header.Get("X-WS-Router") == "1" && !crossSiteFetch(r)}
 	defer d.releaseStaged(candidate)
 	if req.RouterCardID != "" {
-		candidate.handoff = d.routerHandoffContext(r, replyID, string(req.RouterCardID), dir)
+		candidate.handoff = d.resolveRouterHandoff(r, replyID, string(req.RouterCardID))
 	}
 	if candidate.diag {
 		if status, answer := d.classifyMessage(r.Context(), s, replyID, dir, &req, page, now, candidate); status != 0 {

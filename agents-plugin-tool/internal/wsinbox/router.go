@@ -144,9 +144,11 @@ const RouterHandoffDefaultText = "Follow up on this Explore response."
 
 // SendRouterHandoff publishes a user send plus trusted server-built context.
 // The context is appended to Parts after Normalize, so the user's own text
-// keeps the maxTextBytes cap while the delivered entry may exceed it. A
-// handoff with nothing else to send gets RouterHandoffDefaultText. Steer
-// and journal policy behave as in SendJournaled/Send.
+// keeps the maxTextBytes cap while the delivered entry may exceed it. The
+// context is always a separate final Part after at least one user text
+// Part (exactly one for a composer send): a handoff without text, even one
+// carrying attachments or answers, gets RouterHandoffDefaultText as that
+// Part. Steer and journal policy behave as in SendJournaled/Send.
 func SendRouterHandoff(dir string, add Entry, now time.Time, journal bool, context string) (name string, merged bool, err error) {
 	record, err := prepareSend(add, now)
 	if errors.Is(err, ErrEmpty) && strings.TrimSpace(context) != "" {
@@ -157,6 +159,9 @@ func SendRouterHandoff(dir string, add Entry, now time.Time, journal bool, conte
 		return "", false, err
 	}
 	if strings.TrimSpace(context) != "" {
+		if len(record.Entry.Parts) == 0 {
+			record.Entry.Parts = []string{RouterHandoffDefaultText}
+		}
 		record.Entry.Parts = append(slices.Clip(record.Entry.Parts), context)
 	}
 	journal = journal || len(record.Entry.Chips)+len(record.Entry.Topics) != 0
