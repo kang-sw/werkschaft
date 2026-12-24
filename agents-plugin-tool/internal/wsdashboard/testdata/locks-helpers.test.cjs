@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
-const modelSrc = fs.readFileSync(path.join(assets, 'dashboard-locks.js'), 'utf8');
+const modelSrc = readAssetSource('wsdashboard', 'dashboard-locks.js');
 const viewSrc = ['dashboard-locks-view.js', 'dashboard-locks-telemetry.js', 'dashboard-locks-timeline.js']
   .map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join('');
 const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
