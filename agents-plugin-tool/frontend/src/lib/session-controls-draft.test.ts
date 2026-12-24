@@ -277,6 +277,8 @@ test('sidecar defaults ON for Whiteboard with known capability unless explicitly
     ['explicit uncheck', { whiteboardSidecar: false, whiteboardSidecarExplicit: true }, false, true],
     ['explicit check', { whiteboardSidecar: true, whiteboardSidecarExplicit: true }, true, true],
     ['non-boolean marker', { whiteboardSidecar: false, whiteboardSidecarExplicit: 'true' }, true, false],
+    ['marker without a boolean choice', { whiteboardSidecarExplicit: true }, true, false],
+    ['marker with a non-boolean choice', { whiteboardSidecar: 'false', whiteboardSidecarExplicit: true }, true, false],
   ];
   for (const [name, saved, checked, explicit] of cases) {
     const draft = createDraft({ whiteboardOnly: true, ...saved });
@@ -322,8 +324,28 @@ test('default sidecar check is cleared silently while an explicit check reports 
   assert.equal(first.state.whiteboardSidecar, false);
 
   const restored = createDraft({ whiteboardOnly: true, whiteboardSidecar: true, whiteboardSidecarExplicit: true });
-  assert.equal(restored.update(plainHarness(), false, false), false, 'a saved choice that was never applied is no loss');
+  assert.equal(restored.update(undefined, false, false), false, 'unknown support keeps the saved check pending');
+  assert.equal(restored.update(plainHarness(), false, false), true, 'a saved explicit check reports its loss on the first confirmed answer');
   assert.equal(restored.state.whiteboardSidecar, false);
+  assert.equal(restored.update(plainHarness(), false, false), false, 'the saved-check loss is reported once');
+  assert.equal(restored.update(sidecarHarness(), false, false), false);
+  assert.equal(restored.state.whiteboardSidecar, true, 'regained capability restores the explicit check');
+
+  for (const [name, saved] of [
+    ['saved true without marker', { whiteboardSidecar: true }],
+    ['marker without a boolean choice', { whiteboardSidecarExplicit: true }],
+  ] as const) {
+    const quiet = createDraft({ whiteboardOnly: true, ...saved });
+    assert.equal(quiet.update(plainHarness(), false, false), false, name + ' clears silently');
+    assert.equal(quiet.state.whiteboardSidecar, false);
+  }
+  const savedOff = createDraft({ whiteboardOnly: false, whiteboardSidecar: true, whiteboardSidecarExplicit: true });
+  assert.equal(savedOff.update(plainHarness(), false, false), false, 'a saved check with Whiteboard OFF is no loss');
+
+  const supportedFirst = createDraft({ whiteboardOnly: true, whiteboardSidecar: true, whiteboardSidecarExplicit: true });
+  assert.equal(supportedFirst.update(sidecarHarness(), false, false), false, 'a supported first answer applies the saved check');
+  assert.equal(supportedFirst.state.whiteboardSidecar, true);
+  assert.equal(supportedFirst.update(plainHarness(), false, false), true, 'a later harness switch reports the applied explicit check');
 
   const draft = createDraft({ whiteboardOnly: true });
   draft.update(sidecarHarness(), false, false);
@@ -436,6 +458,12 @@ test('sidecarSettings writes only Whiteboard-ON supported launches and never ove
   assert.deepEqual(sidecarSettings(null, { ...base, sidecarSupported: undefined }), {}, 'missing metadata never writes');
   assert.deepEqual(sidecarSettings({ whiteboardSidecar: 'yes' as unknown as boolean, whiteboardSidecarExplicit: 1 as unknown as boolean }, { ...base, whiteboardOnly: false }), {},
     'malformed stored fields are not carried');
+  assert.deepEqual(sidecarSettings({ whiteboardSidecarExplicit: true }, { ...base, whiteboardSidecarExplicit: false, sidecarSupported: true }), { whiteboardSidecar: true },
+    'a marker without a boolean choice never blocks the default write');
+  assert.deepEqual(sidecarSettings({ whiteboardSidecarExplicit: true }, { ...base, whiteboardOnly: false, whiteboardSidecar: false, sidecarSupported: true }), {},
+    'a marker without a boolean choice is not carried');
+  assert.deepEqual(sidecarSettings({ whiteboardSidecar: true, whiteboardSidecarExplicit: 'true' as unknown as boolean }, { ...base, whiteboardOnly: false }), { whiteboardSidecar: true },
+    'a forced-off launch carries a legacy value without inventing a marker');
 
   const draft = createDraft({ whiteboardOnly: true, ...explicitOn });
   draft.update(sidecarHarness(), false, false);

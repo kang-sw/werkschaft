@@ -530,9 +530,18 @@
   color: var(--wb-muted-fg);
 }
 
-/* optional per-session workflow mode selector */
-.rpop.ns-modal .ns-wm {
+/* optional per-session workflow row: mode selector and delegation switch */
+.rpop.ns-modal .ns-wf {
   grid-area: wm;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px 22px;
+}
+.rpop.ns-modal .ns-wf[hidden] { display: none; }
+.rpop.ns-modal .ns-wm {
+  flex: 1 1 320px;
   min-width: 0;
   display: block;
 }
@@ -553,6 +562,23 @@
   color: var(--wb-muted-fg);
 }
 .rpop.ns-modal .ns-wm-hint[hidden] { display: none; }
+.rpop.ns-modal .ns-dg {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.rpop.ns-modal .ns-dg[hidden] { display: none; }
+.rpop.ns-modal .ns-dg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+}
+.rpop.ns-modal .ns-dg-desc {
+  margin: 0;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
 
 /* quiet recessed tonal footer band */
 .rpop.ns-modal .ns-foot {

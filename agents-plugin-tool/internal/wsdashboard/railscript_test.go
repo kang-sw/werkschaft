@@ -534,6 +534,21 @@ check("workflow_mode emitted only when non-empty string", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default", workflow_mode: "vanilla" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", workflow_mode: "wsflow" }
 ]);
+check("workflow_prefer_subagent emitted only for an explicit on or off", [
+  R.leadBody("/w/r", { harness: "claude" }),
+  R.leadBody("/w/r", { harness: "claude", workflowPreferSubagent: "" }),
+  R.leadBody("/w/r", { harness: "claude", workflowPreferSubagent: true }),
+  R.leadBody("/w/r", { harness: "claude", workflowPreferSubagent: "direct" }),
+  R.leadBody("/w/r", { harness: "claude", workflowPreferSubagent: "on" }),
+  R.leadBody("/w/r", { harness: "claude", level: "read-only", workflowPreferSubagent: "off" })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", workflow_prefer_subagent: "on" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", permission_level: "read-only", workflow_prefer_subagent: "off" }
+]);
 
 // reviveRoute: a known move of a named session, its id escaped.
 check("takeover route", R.reviveRoute("takeover", "a b"), "/agents/a%20b/takeover");

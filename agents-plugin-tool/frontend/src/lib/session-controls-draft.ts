@@ -23,6 +23,7 @@ export type PreferSubagent = "on" | "off";
 
 // Client-only ws.dashboard.newSession fields the draft reads. A saved false
 // is an explicit uncheck only together with whiteboardSidecarExplicit.
+// A marker without a boolean choice is unset.
 export interface SavedDraft {
   whiteboardOnly?: boolean;
   whiteboardSidecar?: boolean;
@@ -64,6 +65,12 @@ function frozenSnapshot(s: DraftSelections & { needsCheck: boolean }) {
 
 export type DraftSnapshot = ReturnType<typeof frozenSnapshot>;
 
+// The explicit saved sidecar choice, or undefined when the default applies.
+function savedSidecarChoice(saved: SavedDraft): boolean | undefined {
+  return saved.whiteboardSidecarExplicit === true && typeof saved.whiteboardSidecar === "boolean"
+    ? saved.whiteboardSidecar : undefined;
+}
+
 // Rebinds a launch snapshot to the harness answer of its preflight. A
 // default-derived sidecar check the harness no longer supports is dropped
 // (never a loss); sidecarSupported follows the answer so the saved choice is
@@ -77,21 +84,22 @@ export function settle(s: DraftSnapshot, h: Harness | null | undefined): DraftSn
   });
 }
 
-// The ws.dashboard.newSession sidecar fields after a launch ((7515), (7519)).
-// Only a launch with Whiteboard ON and a supported sidecar writes its value;
-// a forced-off launch carries the stored value and marker forward unchanged,
-// and an explicit stored choice is never replaced by a default-derived one.
+// The ws.dashboard.newSession sidecar fields after a launch. Only a launch
+// with Whiteboard ON and a supported sidecar writes its value; a forced-off
+// launch carries the stored value and a valid marker forward unchanged, and
+// an explicit stored choice is never replaced by a default-derived one.
 export function sidecarSettings(stored: SavedDraft | null | undefined, s: DraftSelections) {
   const prior: SavedDraft = stored && typeof stored === "object" ? stored : {};
+  const priorExplicit = savedSidecarChoice(prior) !== undefined;
   const out: { whiteboardSidecar?: boolean; whiteboardSidecarExplicit?: true } = {};
   const explicit = s.whiteboardSidecarExplicit === true;
-  if (s.whiteboardOnly && s.sidecarSupported === true && (explicit || prior.whiteboardSidecarExplicit !== true)) {
+  if (s.whiteboardOnly && s.sidecarSupported === true && (explicit || !priorExplicit)) {
     out.whiteboardSidecar = s.whiteboardSidecar === true;
     if (explicit) out.whiteboardSidecarExplicit = true;
     return out;
   }
   if (typeof prior.whiteboardSidecar === "boolean") out.whiteboardSidecar = prior.whiteboardSidecar;
-  if (prior.whiteboardSidecarExplicit === true) out.whiteboardSidecarExplicit = true;
+  if (priorExplicit) out.whiteboardSidecarExplicit = true;
   return out;
 }
 
@@ -99,7 +107,10 @@ export function sidecarSettings(stored: SavedDraft | null | undefined, s: DraftS
 export function createDraft(saved: SavedDraft) {
   const whiteboardOnly = saved.whiteboardOnly !== false;
   // Explicit sidecar choice: undefined means the default applies.
-  let sidecarChoice = saved.whiteboardSidecarExplicit === true ? saved.whiteboardSidecar === true : undefined;
+  let sidecarChoice = savedSidecarChoice(saved);
+  // A saved explicit check stands for a check the user already made, so the
+  // first confirmed answer that cannot honor it reports the loss once.
+  let seededCheck = sidecarChoice === true;
   let preferDefault: PreferSubagent = "on";
   let preferTouched = false;
   // The sidecar default is applied only once capability is known, never here.
@@ -158,7 +169,9 @@ export function createDraft(saved: SavedDraft) {
     Object.assign(state, support(h), { busy, readOnly });
     if (busy || h === undefined) return false;
     // A default-derived sidecar check is cleared silently, never a loss.
-    const removed = (state.whiteboardSidecar && sidecarExplicit() && !state.sidecarSupported)
+    const seeded = seededCheck;
+    seededCheck = false;
+    const removed = (sidecarExplicit() && !state.sidecarSupported && (state.whiteboardSidecar || (seeded && state.whiteboardOnly)))
       || (state.userMessagePreRouter && !state.preRouterSupported)
       || (state.dashboardControl && !state.dashboardSupported)
       || (state.computerUse && !state.computerSupported)
@@ -177,7 +190,7 @@ export function createDraft(saved: SavedDraft) {
     return removed;
   }
 
-  // A default-derived sidecar check never blocks Claude Import ((7521)).
+  // A default-derived sidecar check never blocks Claude Import.
   function importBlocked() {
     return (state.whiteboardSidecar && sidecarExplicit()) || preferTouched
       || state.userMessagePreRouter || state.computerUse || state.curlAccess || state.extChat.length > 0;
