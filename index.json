@@ -463,9 +463,6 @@
     "261224-bug-composer-unfocused-caret-insertion-order": {
       "registered_at": "2026-12-24T06:51:29Z"
     },
-    "261224-bug-convo-resize-observer-sync-loop-thrash": {
-      "registered_at": "2026-12-24T05:50:10Z"
-    },
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
