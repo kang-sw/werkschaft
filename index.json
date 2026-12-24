@@ -476,7 +476,14 @@
       "registered_at": "2026-12-24T07:16:27Z"
     },
     "261224-feat-openrouter-shared-key-fallback-pi-and-voice": {
-      "registered_at": "2026-12-24T06:15:21Z"
+      "registered_at": "2026-12-24T06:15:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T08:00:23Z"
+      }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
