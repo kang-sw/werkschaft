@@ -1494,6 +1494,8 @@ func (h *Hosted) exitCopyPath(id string) string {
 
 // HostedLaunch is one launch.
 type HostedLaunch struct {
+	// ExecLockedAvailable controls the recommendation, never CPU monitoring.
+	ExecLockedAvailable bool
 	// Lock wraps the approved payload in a holder-owned controller.
 	Lock  *LockSpec
 	Probe *ProbeSpec

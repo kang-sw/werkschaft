@@ -11,6 +11,8 @@ import (
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/cpubudget"
 )
 
 const (
@@ -256,6 +258,8 @@ type Options struct {
 // environment and encodes as []; nil encodes as null and is rejected. Env is a
 // complete KEY=value block, never inherited from the shared holder process.
 type SpawnSpec struct {
+	MonitorCPU bool `json:"monitor_cpu,omitempty"`
+
 	Rows         int             `json:"rows,omitempty"`
 	Cols         int             `json:"cols,omitempty"`
 	ChildID      string          `json:"child_id"`
@@ -295,6 +299,8 @@ type Totals struct {
 	Combined uint64 `json:"combined"`
 }
 type Status struct {
+	CPUAdvisory *cpubudget.Advisory `json:"cpu_advisory,omitempty"`
+
 	StartedAt       string          `json:"started_at,omitempty"`
 	Audit           int             `json:"audit,omitempty"`
 	Acked           bool            `json:"acked,omitempty"`
@@ -324,6 +330,8 @@ type Fence struct {
 	ReplyOrder uint64 `json:"-"`
 }
 type Event struct {
+	CPUAdvisory *cpubudget.Advisory `json:"cpu_advisory,omitempty"`
+
 	At              int64       `json:"at,omitempty"`
 	Anchor          uint64      `json:"anchor,omitempty"`
 	Index           uint64      `json:"index,omitempty"`

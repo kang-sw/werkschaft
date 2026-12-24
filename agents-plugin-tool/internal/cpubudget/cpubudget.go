@@ -16,6 +16,13 @@ var ErrAccountingUnavailable = errors.New("CPU accounting unavailable")
 // after its first failed sample. A successful sample resets the allowance.
 const maxSamplingErrors = 3
 
+// Advisory is an immutable snapshot taken once when a local unlocked job
+// crosses its CPU budget. CPUTime includes all observed group members.
+type Advisory struct {
+	CPUTime time.Duration `json:"cpu_ns"`
+	Demoted bool          `json:"demoted"`
+}
+
 // Sampler reports cumulative user+kernel CPU, including reaped descendants
 // where the accounting source retains them. Implementations are single-owner.
 type Sampler interface{ CPUTime() (time.Duration, error) }
