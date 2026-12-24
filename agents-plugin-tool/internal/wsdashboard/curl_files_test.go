@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -40,6 +42,16 @@ func curlPut(t *testing.T, path, value string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func curlSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) { // ERROR_PRIVILEGE_NOT_HELD
+			t.Skipf("symbolic links need Developer Mode or the privilege: %v", err)
+		}
 		t.Fatal(err)
 	}
 }
@@ -97,8 +109,6 @@ func TestCurlBoundFilelessPreflight(t *testing.T) {
 
 func TestCurlFileBoundaries(t *testing.T) {
 	session, root := curlFixture(t)
-	outside := filepath.Join(filepath.Dir(root), "outside")
-	curlPut(t, outside, "outside")
 	curlPut(t, filepath.Join(root, "ordinary"), "inside")
 	for _, name := range []string{"credentials.json", "lan-token", "localhost-secret", "endpoint.json", ".env.local", ".ssh/id", "a/../ordinary"} {
 		t.Run(name, func(t *testing.T) {
@@ -115,34 +125,50 @@ func TestCurlFileBoundaries(t *testing.T) {
 			}
 		})
 	}
-	session.Files.Authority = wsfs.AuthorityFull
-	for _, req := range []CurlRequest{
-		{OutputPath: outside},
-		{Body: "@file", Files: []CurlFile{{Path: outside, As: "base64", Placeholder: "@file"}}},
-	} {
-		if _, err := prepareCurlPayload(context.Background(), session, req); err == nil {
-			t.Fatal("full authority escaped the HTTP file boundary")
+	t.Run("full-authority-outside", func(t *testing.T) {
+		s, subRoot := curlFixture(t)
+		s.Files.Authority = wsfs.AuthorityFull
+		subOutside := filepath.Join(filepath.Dir(subRoot), "outside")
+		curlPut(t, subOutside, "outside")
+		for _, req := range []CurlRequest{
+			{OutputPath: subOutside},
+			{Body: "@file", Files: []CurlFile{{Path: subOutside, As: "base64", Placeholder: "@file"}}},
+		} {
+			if _, err := prepareCurlPayload(context.Background(), s, req); err == nil {
+				t.Fatal("full authority escaped the HTTP file boundary")
+			}
 		}
-	}
-	link := filepath.Join(root, "alias")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareCurlPayload(context.Background(), session, CurlRequest{OutputPath: link}); err == nil {
-		t.Fatal("outside symlink admitted")
-	}
-	hardlink := filepath.Join(root, "hardlink")
-	if err := os.Link(filepath.Join(root, "credentials.json"), hardlink); err != nil {
-		t.Fatal(err)
-	}
-	for _, req := range []CurlRequest{
-		{OutputPath: hardlink},
-		{Body: "@file", Files: []CurlFile{{Path: hardlink, As: "base64", Placeholder: "@file"}}},
-	} {
-		if _, err := prepareCurlPayload(context.Background(), session, req); err == nil {
-			t.Fatal("credential hardlink admitted")
+	})
+	t.Run("outside-symlink", func(t *testing.T) {
+		s, subRoot := curlFixture(t)
+		s.Files.Authority = wsfs.AuthorityFull
+		subOutside := filepath.Join(filepath.Dir(subRoot), "outside")
+		curlPut(t, subOutside, "outside")
+		link := filepath.Join(subRoot, "alias")
+		curlSymlink(t, subOutside, link)
+		t.Cleanup(func() { _ = os.Remove(link) })
+		if _, err := prepareCurlPayload(context.Background(), s, CurlRequest{OutputPath: link}); err == nil {
+			t.Fatal("outside symlink admitted")
 		}
-	}
+	})
+	t.Run("hardlink", func(t *testing.T) {
+		s, subRoot := curlFixture(t)
+		s.Files.Authority = wsfs.AuthorityFull
+		creds := filepath.Join(subRoot, "credentials.json")
+		curlPut(t, creds, "secret")
+		hardlink := filepath.Join(subRoot, "hardlink")
+		if err := os.Link(creds, hardlink); err != nil {
+			t.Fatal(err)
+		}
+		for _, req := range []CurlRequest{
+			{OutputPath: hardlink},
+			{Body: "@file", Files: []CurlFile{{Path: hardlink, As: "base64", Placeholder: "@file"}}},
+		} {
+			if _, err := prepareCurlPayload(context.Background(), s, req); err == nil {
+				t.Fatal("credential hardlink admitted")
+			}
+		}
+	})
 }
 
 func TestCurlFileGrantsAndScratch(t *testing.T) {
@@ -173,16 +199,29 @@ func TestCurlFileGrantsAndScratch(t *testing.T) {
 	if _, err := prepareCurlPayload(context.Background(), session, CurlRequest{OutputPath: sibling}); err == nil {
 		t.Fatal("sibling scratch admitted")
 	}
-	// A scratch boundary alias must not redefine the admitted path.
-	if err := os.Rename(scratch, scratch+"-saved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(scratch+"-saved", scratch); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareCurlPayload(context.Background(), session, CurlRequest{}); err == nil {
-		t.Fatal("scratch boundary symlink admitted")
-	}
+	t.Run("scratch-boundary-symlink", func(t *testing.T) {
+		// A scratch boundary alias must not redefine the admitted path.
+		s, subRoot := curlFixture(t)
+		s.Files.Scratch = wsfs.ScratchBinding{
+			CacheRoot:   filepath.Join(filepath.Dir(subRoot), "scratch-cache"),
+			RootReplyID: "root",
+			ReplyID:     "child",
+		}
+		subScratch := s.Files.Scratch.SessionDir()
+		curlPut(t, filepath.Join(subScratch, "input"), "scratch")
+		saved := subScratch + "-saved"
+		if err := os.Rename(subScratch, saved); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = os.Remove(subScratch)
+			_ = os.Rename(saved, subScratch)
+		})
+		curlSymlink(t, saved, subScratch)
+		if _, err := prepareCurlPayload(context.Background(), s, CurlRequest{}); err == nil {
+			t.Fatal("scratch boundary symlink admitted")
+		}
+	})
 }
 
 func TestCurlFileOpenedProtection(t *testing.T) {
