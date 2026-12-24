@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
@@ -80,10 +79,10 @@ var summaryFixedErrorCodes = map[string]bool{
 	claudeSlotAuthCorrupt:     true,
 	claudeSlotHomeUnresolved:  true,
 
-	"codex_slot_home_unresolved": true,
-	"codex_slot_unauthenticated": true,
-	"codex_slot_auth_unreadable": true,
-	"codex_slot_auth_corrupt":    true,
+	codexSlotHomeUnresolved:  true,
+	codexSlotUnauthenticated: true,
+	codexSlotAuthUnreadable:  true,
+	codexSlotAuthCorrupt:     true,
 
 	"pirpc_slot_home_unresolved":          true,
 	"pirpc_slot_unauthenticated":          true,
@@ -139,7 +138,7 @@ func isPermanentSummaryError(ctx context.Context, err error) bool {
 			return true
 		}
 	}
-	if werk.IsTurnError(err) {
+	if isWerkSummaryTurnError(err) {
 		return true
 	}
 	_, fixed := summaryErrorCode(err)
