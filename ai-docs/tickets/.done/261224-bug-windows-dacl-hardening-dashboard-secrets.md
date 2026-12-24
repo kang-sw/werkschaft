@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2cc4baa4e2fd7881
 sage-review-completeness-reviewed: 2cc4baa4e2fd7881
+completed: 2026-12-24
 ---
 
 # Harden Windows Owner-Only DACL for Dashboard Local, LAN, and Endpoint Secret Files
@@ -97,4 +98,32 @@ The daemon's secret files written through `wsdashboard.writePrivateFile` — `en
      - Delegating package-level `writePrivateFile` to an unexported helper taking the restrict function as a parameter (like `publishPrivateFileExclusiveWithOps` at `account_slot_signin.go:847`, without threading `Daemon` through the 19 call sites), a `writePrivateFile` restrict failure cleans up the temp file and wraps the error with the filename and `"restrict"` step
    - Keep all new/modified tests compliant with `ai-docs/manuals/testing.md` unified wait criteria (no new `time.Sleep`, unlike legacy baselined `access_secret_windows_test.go:67`).
    - Verify existing tests (`internal/wsdashboard` including `access_secret_windows_test.go`, `access_secret_cache_test.go`, `daemon_test.go`, `access_test.go`, `localhost_auth_test.go`, and `internal/wscred`) pass on both Linux/macOS and Windows (`GOOS=windows` cross-compile + native Windows test verification).
+
+### Result (afae5b3751) - 2026-12-24
+
+- **Commits:**
+  - `8a3a3c0082`: `fix(wsdashboard): restrict secret file DACLs on write and first load` (`agents-plugin-tool/internal/wsdashboard/endpoint.go`, `daemon.go`, `access.go`, `access_secret_state.go`)
+  - `afae5b3751`: `test(wsdashboard): add cross-platform and Windows DACL secret tests` (`agents-plugin-tool/internal/wsdashboard/access_secret_dacl_test.go`, `access_secret_dacl_windows_test.go`)
+- **What landed:**
+  - `wsdashboard.writePrivateFile` delegates to `writePrivateFileWithRestrict` (defaulting to `wscred.RestrictPrivateFile`), applying owner-only permissions/protected Windows DACL to the empty temp file before `tmp.Write(data)`, closing and removing `tmpName` on failure with `fmt.Errorf("restrict %s: %w", name, err)`, and preserving `wsstate.AtomicReplaceFile`.
+  - `Daemon` adds `secretRestricted map[string]bool` and `secretRestrict func(string) error` under `tokenMu`. `readSecretState` calls `tightenSecretFileOnceLocked` on the first successful non-empty disk read per daemon (covering both `persistedSecret` and loopback `readSecret`), marking `secretRestricted[name] = true` on attempt (Decision `(7210)`), logging warnings to `d.log` on tightening failure without breaking auth (Decision `(7211)`), and leaving `readSecretFile` `ERROR_SHARING_VIOLATION` / `ERROR_ACCESS_DENIED` semantics unchanged. `persistedSecret` also marks `secretRestricted[name] = true` immediately after a successful `writePrivateFile` mint to avoid redundant load-time tightening on subsequent 2-second revalidations or same-daemon `publishedSecrets` fallback reads.
+  - Added cross-platform unit tests (`access_secret_dacl_test.go`) and structural Windows NTFS DACL tests (`access_secret_dacl_windows_test.go`, `//go:build windows`), compliant with `ai-docs/manuals/testing.md` (zero raw sleeps/timers, `runtime.GOOS != "windows"` guards on `.Perm()` assertions, zero baseline edits).
+- **Verification (macOS host + Windows cross-check):**
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsdashboard -run '^(TestWritePrivateFile|TestReadSecretState|TestAccessGuard|TestPersistedSecret|TestLANMode|TestLANToken|TestPprofRoutes|TestSettingsShowsTheLANToken|TestLocalhostMode|TestLoopbackPeer|TestLocalhostAuth|TestSecondDaemon|TestEndpointFile|TestHealthAnswers|TestShutdownRequires|TestNonLoopbackHost|TestCloseReleases|TestCloseRunsBefore|TestTakenPort|TestEnsure|TestKeepRunning|TestBuildTime)'`: PASS (`122.197s`)
+  - `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/wsdashboard -run '^(TestWritePrivateFile|TestReadSecretState|TestAccessGuard|TestPersistedSecret|TestLocalhostAuthCookiePersistenceAndRotation|TestEndpointFileRoundTripIgnoresUnknownFields)$'`: PASS (`8.389s`)
+  - `env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wscred`: PASS (`10.347s`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: PASS (`5.816s`)
+  - `env -u WS_MCP_NAMESPACE GOOS=windows GOARCH=amd64 go vet ./internal/wsdashboard ./internal/wscred`: PASS (exit 0)
+  - `env -u WS_MCP_NAMESPACE GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wsdashboard && GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wscred`: PASS (exit 0)
+- **Verification (native Windows 11 Pro `10.0.26300.10251`, `go1.26.2 windows/amd64`, `WS_MCP_NAMESPACE` unset, isolated `git archive` export of `afae5b3751bf7f73da0ad1e6492461ef531aadde`):**
+  - Primary DACL + sharing-violation + secret-state suite (`go test -v -count=1 ./internal/wsdashboard -run '^(TestWriteEndpointWindowsAppliesOwnerOnlyProtectedDACL|TestPersistedSecretWindowsMintAppliesOwnerOnlyProtectedDACL|TestPreExistingSecretFilesWindowsTightenedOnLoad|TestPersistedSecretWindowsSharingViolationAndAccessDenied|TestWritePrivateFileRestrictErrorCleansUpTempAndWrapsError|TestReadSecretStateTightensOncePerDaemonAndSurvivesFailure)$'`): PASS (`0.349s`, `6/6` top-level, `15/15` subtests, 0 fail, 0 skip)
+  - Broader affected `wsdashboard` regression suite (`go test -v -count=1 ./internal/wsdashboard -run '^(TestWriteEndpointWindows|TestPersistedSecretWindows|TestPreExistingSecretFilesWindows|TestWritePrivateFile|TestReadSecretState|TestAccessGuard|TestPersistedSecret|TestLocalhostAuth|TestLANMode|TestLANToken|TestEndpointFile)'`): PASS (`7.350s`, `44/44` top-level, `73/73` subtests, 0 fail, 0 skip)
+  - Full `./internal/wscred` package (`go test -v -count=1 ./internal/wscred`): PASS (`3.635s`, `130 pass / 0 fail / 1 skip` top-level, `169 pass / 0 fail / 1 skip` subtests; all Windows/DACL tests PASS; 1 unrelated Windows-portability skip in `account_slots_recovery_test.go`)
+- **4-lens `:large` independent read-only review (`483976d9d6c9fd79e51e89cce22601ea8c4c2f39..afae5b3751bf7f73da0ad1e6492461ef531aadde`, `escalation: none`):**
+  - `code-review-correctness:large` (`recountelderlystashstoning`, `2026-12-24T06:38:43Z`): `clean`
+  - `code-review-fit:large` (`whambarricadematuritydisplace`, `2026-12-24T06:35:18Z`): `clean` (2 optional Minor: redundant `strings.TrimSpace` alongside `string(onDisk) != wantRaw` in `access_secret_dacl_windows_test.go:255`; `tokenMu` comment in `daemon.go:759-760`)
+  - `code-review-test:large` (`kilogramplutoniumgridgondola`, `2026-12-24T06:34:36Z`): `clean`
+  - `code-review-performance:large` (`maybeflankedoutplayedlukewarm`, `2026-12-24T06:38:55Z`): `clean`
+- **Deferred / follow-up:** Track 2 at-rest secret envelope encryption for `credentials.json` and `remote-bridge.sqlite` remains parked in `261224-feat-at-rest-secret-envelope-encryption` (`0.57.0` T3).
+
 

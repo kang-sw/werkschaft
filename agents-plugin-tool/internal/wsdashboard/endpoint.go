@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -106,21 +107,29 @@ func writeEndpoint(dir string, ep Endpoint) error {
 // writePrivateFile replaces dir/name atomically (temp file + rename) with an
 // owner-only file holding data.
 func writePrivateFile(dir, name string, data []byte) error {
+	return writePrivateFileWithRestrict(dir, name, data, nil)
+}
+
+func writePrivateFileWithRestrict(dir, name string, data []byte, restrict func(string) error) error {
+	if restrict == nil {
+		restrict = wscred.RestrictPrivateFile
+	}
 	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
+	if err := restrict(tmpName); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("restrict %s: %w", name, err)
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
