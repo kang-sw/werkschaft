@@ -891,7 +891,7 @@ test('board dump relay requires active user activation and a visible current fra
       vm.runInNewContext(source.slice(start, end), {
         window: { addEventListener: (name, fn) => { handler = fn; } },
         navigator: { userActivation: activation === undefined ? undefined : { isActive: activation } },
-        docFrame: () => frame, convoFrame: () => false,
+        docFrame: () => frame, convoFrame: () => false, routerFrame: () => false,
         shHidden: visibility === 'shell-hidden',
         doc: { dispatchEvent: e => events.push(e) },
         KeyboardEvent: function (type, options) { Object.assign(this, { type }, options); }

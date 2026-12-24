@@ -14,7 +14,7 @@ function bridge(){
  const attrs={'data-doc':'entry:e2','data-doc-key':'entry:e2','data-entry':'e2'};
  const panel={id:'p1'};
  const frame={isConnected:true,getAttribute:k=>attrs[k],closest:selector=>selector==='.entry-panel'?panel:null};
- const context={window:{addEventListener:(_name,fn)=>callback=fn},docFrame:source=>source===win?frame:null,
+ const context={window:{addEventListener:(_name,fn)=>callback=fn},$:()=>null,docFrame:source=>source===win?frame:null,
   onSessionBoot(){},entriesBox:()=>null,rid:'session',fetch:(url,init)=>{
    fetches.push({url,method:init.method,body:JSON.parse(init.body)});
    return Promise.resolve();

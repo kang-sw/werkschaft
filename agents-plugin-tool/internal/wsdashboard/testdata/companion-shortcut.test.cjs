@@ -75,7 +75,7 @@ test('doc relay admits visible current frames and rejects hidden/pending frames'
   let listener, calls = 0;
   const f = {getAttribute:()=> 'key', getClientRects:()=>[{}]};
   const ctx = vm.createContext({ window:{addEventListener:(_,fn)=>listener=fn},
-    convoFrame:()=>false, docFrame:()=>f, shHidden:false, companionShortcut:()=>calls++ });
+    convoFrame:()=>false, routerFrame:()=>false, docFrame:()=>f, shHidden:false, companionShortcut:()=>calls++ });
   const src = read('dashboard-frames.js');
   vm.runInContext(block(src, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
   const msg = {data:{docKey:'key', wbDoc:'companion'}};
@@ -186,7 +186,7 @@ test('nested mini Escape transport requires current visible frame identity and u
   const ctx = vm.createContext({
     window: {addEventListener: (_, fn) => handler = fn, WsMiniFrameEmitter: {escape: () => calls++}},
     navigator: {userActivation: {isActive:true}},
-    docFrame: source => source === child ? frame : null, convoFrame: () => true, shHidden:false
+    docFrame: source => source === child ? frame : null, convoFrame: () => true, routerFrame: () => false, shHidden:false
   });
   const convo = read('dashboard-conversation-frames.js');
   vm.runInContext(block(convo, '  function convoFrameAllowed(m)', '  function convoBandDrop'), ctx);
