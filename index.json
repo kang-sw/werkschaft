@@ -529,9 +529,6 @@
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
-    "261224-refactor-split-dashboard-board-core-wave2": {
-      "registered_at": "2026-12-24T02:54:30Z"
-    },
     "261224-refactor-split-dashboard-composer-core-wave2": {
       "registered_at": "2026-12-24T02:54:35Z"
     },
