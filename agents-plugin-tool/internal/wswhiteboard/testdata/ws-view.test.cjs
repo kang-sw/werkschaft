@@ -35,7 +35,8 @@ function harness(viewSource) {
       }
     } : ({style:{}}), getElementById: () => null};
   const context = {document:doc, console, Promise, Set, setTimeout, TextEncoder, mermaid:{startOnLoad:true},
-    MutationObserver:class {observe() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
+    addEventListener() {}, removeEventListener() {},
+    MutationObserver:class {observe() {} disconnect() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
     getComputedStyle:() => ({getPropertyValue:() => '',fontFamily:'system-ui'}),
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
@@ -451,7 +452,9 @@ test('compiled bundle consumes server-only data-wsv-diff in both panel-diff scri
           return { body };
         }
       },
-      MutationObserver: class { observe() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      MutationObserver: class { observe() {} disconnect() {} },
       matchMedia: () => ({ matches: false, addEventListener() {} }),
       getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'system-ui' }),
       wbPanelDiff: withPanelDiff ? {
