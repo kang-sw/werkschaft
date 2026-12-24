@@ -493,7 +493,14 @@
       "registered_at": "2026-12-24T02:29:47Z"
     },
     "261224-refactor-split-claude-import-picker-wave2": {
-      "registered_at": "2026-12-24T01:34:05Z"
+      "registered_at": "2026-12-24T01:34:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:48:16Z"
+      }
     },
     "261224-refactor-split-companion-rig-studio-js-wave2": {
       "registered_at": "2026-12-24T01:43:35Z",
