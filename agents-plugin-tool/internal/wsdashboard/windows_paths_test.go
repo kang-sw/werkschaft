@@ -19,7 +19,7 @@ func TestNetworkExtendedDrivePaths(t *testing.T) {
 }
 func TestCredentialExtendedDriveNames(t *testing.T) {
 	for _, base := range []string{`C:\Users\me\.aws`, `\\?\C:\Users\me\.aws`} {
-		p := &ProviderCredentialProtection{deny: &denySet{loaded: true, bases: []string{base}}}
+		p := &ProviderCredentialProtection{deny: loadedDenySet([]string{base})}
 		for _, name := range []string{`\\?\C:\Users\me\.aws\credentials`, `\\.\C:\Users\me\.aws\credentials`, `//?/C:/Users/me/.aws/credentials`, `c:\users\me\.aws\credentials`} {
 			if networkPath(name) {
 				t.Errorf("local credential name treated as network: %q", name)
@@ -42,7 +42,7 @@ func TestCredentialExtendedDriveNames(t *testing.T) {
 			t.Fatal("identity error failed open")
 		}
 	}
-	s := &denySet{loaded: true, lower: []string{`c:\users\me\.aws`}}
+	s := loadedDenySet([]string{`c:\users\me\.aws`})
 	if !s.lexical(`\\?\C:\Users\me\.aws\credentials`) {
 		t.Fatal("general credential denial bypassed")
 	}

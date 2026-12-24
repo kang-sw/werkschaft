@@ -111,6 +111,7 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 			deny.lower = append(deny.lower, strings.ToLower(base))
 		}
 	}
+	deny.prepareComparisonPaths()
 	return p
 }
 
@@ -154,19 +155,13 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
 		}
 	}
+	p.deny.prepareComparisonPaths()
 	return p
 }
 
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
-	name := credentialComparisonPath(path)
-	for _, base := range p.deny.bases {
-		base = credentialComparisonPath(base)
-		if name == base || strings.HasPrefix(name, strings.TrimRight(base, "/")+"/") {
-			return true
-		}
-	}
-	return false
+	return p.deny.namePaths.contains(credentialComparisonPath(path))
 }
 
 func (p *ProviderCredentialProtection) CheckPath(path string) error {
@@ -392,6 +387,27 @@ func providerCredentialLinkType(path string) (credentialLinkType, error) {
 		return credentialHardLink, err
 	}
 	return credentialNoLink, nil
+}
+
+// credentialPathMatch holds an immutable normalized base and its child prefix.
+type credentialPathMatch struct {
+	path, prefix string
+}
+
+type credentialPathMatches []credentialPathMatch
+
+func newCredentialPathMatch(base string) credentialPathMatch {
+	base = credentialComparisonPath(base)
+	return credentialPathMatch{path: base, prefix: strings.TrimRight(base, "/") + "/"}
+}
+
+func (paths credentialPathMatches) contains(name string) bool {
+	for _, base := range paths {
+		if name == base.path || strings.HasPrefix(name, base.prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // credentialComparisonPath compares drive aliases on every host without weakening
