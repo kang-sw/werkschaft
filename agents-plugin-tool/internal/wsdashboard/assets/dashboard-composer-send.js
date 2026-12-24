@@ -157,9 +157,6 @@
     return captureEnvelope(wire);
   }
 
-  function handoffUsedBytes(t, said, closing) {
-    return typeof checkTextRefCap === "function" ? checkTextRefCap(t, said, closing).bytes : new TextEncoder().encode(String(t || "")).length;
-  }
   function inlineSend() {
     var win = typeof window !== "undefined" ? window : null;
     var strip = win && win.WsInput && win.WsInput.stripMentions;
@@ -374,6 +371,7 @@
     var handoff = inlineData && inlineData.handoff || "";
     if (!t && !handoff && !list.length && !pics.length && !txtAttachments.length && !sendFiles.length && !notes.length && !said.length && !wp.length && !wc.length && !closing.length) { noteWarn(wsT("js.send.empty")); return; }
     if (pics.some(function (p) { return !p.ref && !p.blob && p.data === null; })) { noteWarn(wsT("js.send.reading")); return; }
+    var plannedBytes = null;
     if (typeof planSendTextBudget === "function") {
       var budget = planSendTextBudget(t, said, closing, txtAttachments, sendFiles.length, pics.length);
       if (!budget.ok) {
@@ -384,6 +382,7 @@
         }
         return;
       }
+      plannedBytes = budget.bytes;
       txtAttachments = budget.keptInline;
       if (budget.promoted.length) {
         budget.promoted.forEach(function (r) {
@@ -414,7 +413,7 @@
     // Its gist prefixes the text (remaining cap only) for daemons that ignore it.
     if (handoff) {
       body.router_card_id = handoff; body.direct_lead = true;
-      var gp = handoffGistPrefix(inlineData.handoffGist, t, handoffUsedBytes(t, said, closing));
+      var gp = handoffGistPrefix(inlineData.handoffGist, t, handoffUsedBytes(t, said, closing, plannedBytes));
       if (gp) body.text = gp + t;
     }
     if (closing.length) body.closeRequests = closing.map(function (r) { return { topic: r.topic, reason: r.reason }; });

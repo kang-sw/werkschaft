@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const source = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
@@ -690,7 +692,7 @@ test('a handoff capsule from another session never sends', () => {
 
 // --- Handoff fallback gist: prefix on send, one copy across cancel -> resend ---
 test('handoff gist prefixes the text on send, never twice after a cancel, never foreign', async () => {
-  assert.match(sendSource, /var gp = handoffGistPrefix\(inlineData\.handoffGist, t, handoffUsedBytes\(t, said, closing\)\);\n\s*if \(gp\) body\.text = gp \+ t;/);
+  assert.match(sendSource, /var gp = handoffGistPrefix\(inlineData\.handoffGist, t, handoffUsedBytes\(t, said, closing, plannedBytes\)\);\n\s*if \(gp\) body\.text = gp \+ t;/);
   const h = handoffComposer();
   const gist = '[Explore] "where is foo" — bar ';
   h.ctx.putHandoffCapsule({ id: 'card-7', label: 'Explore', gist });
@@ -737,4 +739,56 @@ test('handoff gist fits only the space left under the 64 KiB cap and never split
   assert.equal(cut, 'ab', 'a half emoji is dropped');
   assert.ok(!/[\uD800-\uDBFF]$/.test(cut));
   assert.ok(enc.encode(h.ctx.handoffGistPrefix(emoji, 'u', 65536 - 20)).length <= 20);
+});
+
+test('handoff gist budget keeps file-block reserves, indentation and promoted refs under the cap', () => {
+  assert.match(sendSource, /plannedBytes = budget\.bytes;/);
+  const enc = new TextEncoder();
+  const generated = path.resolve(__dirname, '../assets/generated/textfile-classic.mjs');
+  const win = {};
+  if (fs.existsSync(generated)) vm.runInContext(fs.readFileSync(generated, 'utf8'), vm.createContext({ window: win, TextEncoder, TextDecoder }));
+  const RESERVE = win.WsTextFile ? win.WsTextFile.TEXTFILE_BLOCK_RESERVE : 4096;
+  const plan = win.WsTextFile ? i => win.WsTextFile.planSendTextBudget(i)
+    : i => ({ ok: true, bytes: enc.encode(i.proseText.trim()).length + i.existingFileCount * RESERVE });
+  const h = handoffComposer();
+  const CAP = 65536;
+  const send = (text, files) => {
+    const b = plan({ proseText: text, mentions: [], closeReasons: [], inlineRefs: [], existingFileCount: files, imageCount: 0 });
+    assert.ok(b.ok);
+    return { b, used: h.ctx.handoffUsedBytes(text, [], [], b.bytes) };
+  };
+  const gist = 'g'.repeat(5000);
+  // Near-limit text plus two file blocks: the text-only measure overflows, the planner total does not.
+  const text = 'x'.repeat(CAP - 2 * RESERVE - 10);
+  const { b, used } = send(text, 2);
+  assert.equal(b.bytes, CAP - 10);
+  const prefix = h.ctx.handoffGistPrefix(gist, text, used);
+  assert.equal(prefix, 'g'.repeat(8) + '\n\n');
+  assert.ok(enc.encode(prefix + text).length + 2 * RESERVE <= CAP, 'gist plus file reserves stays under the cap');
+  assert.ok(enc.encode(h.ctx.handoffGistPrefix(gist, text, enc.encode(text).length) + text).length + 2 * RESERVE > CAP, 'text-only accounting would overflow');
+  // No room left: no gist at all.
+  const full = text + 'y'.repeat(10);
+  assert.equal(h.ctx.handoffGistPrefix(gist, full, send(full, 2).used), '');
+  // Leading indentation is trimmed by the planner but still travels with the text.
+  const indented = '    ' + 'x'.repeat(CAP - 2 * RESERVE - 14);
+  const ind = send(indented, 2);
+  assert.equal(ind.used, ind.b.bytes + 4);
+  const ip = h.ctx.handoffGistPrefix(gist, indented, ind.used);
+  assert.ok(enc.encode(ip + indented).length + 2 * RESERVE <= CAP);
+  // Promoted textrefs: the planner swaps a big inline body for one reserve; its total is what the gist respects.
+  if (win.WsTextFile) {
+    const pb = win.WsTextFile.planSendTextBudget({ proseText: 'hi', mentions: [], closeReasons: [], inlineRefs: [{ n: 1, body: 'z'.repeat(CAP) }], existingFileCount: 0, imageCount: 0 });
+    assert.ok(pb.ok && pb.promoted.length === 1 && pb.keptInline.length === 0);
+    const pu = h.ctx.handoffUsedBytes('hi', [], [], pb.bytes);
+    assert.ok(pu >= RESERVE);
+    const pg = h.ctx.handoffGistPrefix(gist, 'hi', pu);
+    assert.ok(enc.encode(pg + 'hi').length + RESERVE <= CAP);
+    assert.ok(pg.length > 2, 'room remains, so a gist is included');
+  }
+  // Planner missing: fall back to measuring the final text.
+  assert.equal(h.ctx.handoffUsedBytes('héllo', [], [], null), 6);
+  // Bounded and linear: a huge gist is cut once, on a code-point boundary.
+  const huge = '😀'.repeat(400000);
+  const cut = h.ctx.handoffGistPrefix(huge, 'u', CAP - 2 - 10);
+  assert.equal(cut, '😀😀' + '\n\n');
 });

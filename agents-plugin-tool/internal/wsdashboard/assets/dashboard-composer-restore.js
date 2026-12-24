@@ -1,8 +1,9 @@
 // Composer restoration of held messages.
   // --- Explore handoff capsule ----------------------------------------------
   // "Follow up with Lead" leaves one compact capsule naming an Explore card.
-  // A send carries only the card id (router_card_id with direct_lead), never
-  // the anchor text: the daemon expands the card for the Lead. The capsule
+  // A send carries the card id (router_card_id with direct_lead) plus a bounded
+  // gist prefix as a fallback summary, never the anchor text: the daemon
+  // expands the card for the Lead. The capsule
   // records its session, so a draft shown elsewhere never sends it.
   var HANDOFF_ANCHOR = "[handoff]";
   function validHandoffCardID(id) {
@@ -26,15 +27,26 @@
   // ends in a blank line when user text follows.
   function handoffGistPrefix(gist, userText, usedBytes) {
     var cap = typeof TEXTREF_MAX_BYTES === "number" ? TEXTREF_MAX_BYTES : 65536;
-    var enc = new TextEncoder(), sep = userText ? "\n\n" : "";
+    var sep = userText ? "\n\n" : "";
     var room = cap - usedBytes - sep.length;
     var g = String(gist || "").trim();
     if (!g || room <= 0) return "";
-    while (g && enc.encode(g).length > room) g = g.slice(0, g.length - 1);
-    var last = g.charCodeAt(g.length - 1);
-    if (last >= 0xD800 && last <= 0xDBFF) g = g.slice(0, -1);
-    g = g.trim();
+    // One linear pass: encodeInto stops at the last whole code point that fits.
+    var buf = new Uint8Array(Math.min(room, g.length * 3));
+    g = g.slice(0, new TextEncoder().encodeInto(g, buf).read).trim();
     return g ? g + sep : "";
+  }
+  // handoffUsedBytes is what the send already spends before the gist: the
+  // planner's successful total (prose, kept blocks, mentions, closes and the
+  // reserve of every file block, promoted textrefs included) plus the leading
+  // whitespace its trim() excludes but the gist-prefixed text still carries.
+  // Without a planner it measures the final text alone.
+  function handoffUsedBytes(t, said, closing, plannedBytes) {
+    var text = String(t || "");
+    if (typeof plannedBytes === "number" && plannedBytes >= 0) {
+      return plannedBytes + new TextEncoder().encode(text.slice(0, text.length - text.replace(/^\s+/, "").length)).length;
+    }
+    return typeof checkTextRefCap === "function" ? checkTextRefCap(text, said, closing).bytes : new TextEncoder().encode(text).length;
   }
   // Positional, last first: merged restores may repeat a generated key.
   function dropHandoffRows(rows) {
