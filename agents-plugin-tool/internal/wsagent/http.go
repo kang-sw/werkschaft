@@ -143,6 +143,36 @@ func (p workflowModeRequest) workflowMode() (string, error) {
 	return mode, nil
 }
 
+// workflowPreferSubagentRequest carries the optional per-session
+// workflow.prefer_subagent launch override. Unlike workflow_mode it is not
+// normalized: only the exact strings "", "on" and "off" are accepted.
+type workflowPreferSubagentRequest struct {
+	WorkflowPreferSubagent json.RawMessage `json:"workflow_prefer_subagent,omitempty"`
+}
+
+func (p workflowPreferSubagentRequest) workflowPreferSubagent() (string, error) {
+	if len(p.WorkflowPreferSubagent) == 0 {
+		return "", nil
+	}
+	if strings.TrimSpace(string(p.WorkflowPreferSubagent)) == "null" {
+		return "", badRequest("workflow_prefer_subagent must be a string")
+	}
+	var value string
+	if json.Unmarshal(p.WorkflowPreferSubagent, &value) != nil {
+		return "", badRequest("workflow_prefer_subagent must be a string")
+	}
+	if !validWorkflowPreferSubagent(value) {
+		return "", badRequest("invalid workflow_prefer_subagent %q; want on or off", value)
+	}
+	return value, nil
+}
+
+// validWorkflowPreferSubagent reports whether value is an exact accepted
+// launch value; "" means no session override.
+func validWorkflowPreferSubagent(value string) bool {
+	return value == "" || value == "on" || value == "off"
+}
+
 type createRequest struct {
 	whiteboardSidecarRequest
 	userMessagePreRouterRequest
@@ -216,6 +246,7 @@ type leadRequest struct {
 	whiteboardSidecarRequest
 	userMessagePreRouterRequest
 	workflowModeRequest
+	workflowPreferSubagentRequest
 	Label          string `json:"label,omitempty"`
 	TierBundle     string `json:"tier_bundle,omitempty"`
 	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
@@ -338,7 +369,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "curl_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "tier_bundle", "tier_bundle_tier") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "curl_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "workflow_prefer_subagent", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
 		sidecar, err := body.sidecarEnabled()
@@ -356,8 +387,13 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, err)
 			return
 		}
+		preferSubagent, err := body.workflowPreferSubagent()
+		if err != nil {
+			writeAnswer(w, 0, nil, err)
+			return
+		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
-		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode}
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
