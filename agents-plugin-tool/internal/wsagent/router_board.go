@@ -119,11 +119,16 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 	if _, err := r.boardWorkerSpec(lead); err != nil {
 		return err
 	}
-	query, plain := routerInput(entry, true)
+	request, _ := routerRequest(entry, true)
+	query := request.Text
+	// A board reader sees only the query text, so attachment-bearing input
+	// is never answered directly; board-pre forwards the original record.
+	plain := request.explore() && len(request.Attachments) == 0
 	add := func(name, description string, readOnly bool) {
 		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record) func() {
-			actual, ordinary := routerInput(record.Entry, true)
-			if actual != query || ordinary != plain || !ordinary && name != boardPre {
+			current, _ := routerRequest(record.Entry, true)
+			actual := current.Text
+			if !current.equal(request) || !plain && name != boardPre {
 				u.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
 				return nil
 			}

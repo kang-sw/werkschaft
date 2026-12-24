@@ -110,6 +110,49 @@ func TestPassiveRouterUserDirectSteer(t *testing.T) {
 	}
 }
 
+// A classifier-selected steer is committed by the caller through
+// StagedMessage.CommitLead(steer=true) after SteerAtCommit agreed. It is a
+// user-originated direct steer, so passive context flushes ahead of the
+// user text and the steer acknowledgement settles it.
+func TestPassiveRouterClassifierSelectedSteer(t *testing.T) {
+	for _, transport := range []string{"Werk", "confirmed"} {
+		t.Run(transport, func(t *testing.T) {
+			c, p := newBoardSteerLead(t, transport)
+			stageRouterSteerInput(t, c)
+			entry := wsinbox.Entry{User: true, Operator: true, Parts: []string{"use the other parser"}}
+			entry.Routing = &wsinbox.RouterInput{Text: "use the other parser"}
+			staged, err := wsinbox.StageMessage(entry, c.r.opts.Now(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, routed, err := staged.CommitLead(c.inbox, true); err != nil || routed {
+				t.Fatalf("CommitLead routed=%t err=%v", routed, err)
+			}
+			c.steer()
+			s := requireRouterSteer(t, p, 1, "use the other parser")
+			// The board advisory belongs to whiteboard-first sends; every
+			// other passive channel rides ahead of the user text exactly once.
+			flushed := []string{"<ws-router>", "exec-initial", "board-initial", "found path/to/file.go:31"}
+			head, _, ok := strings.Cut(s.Text, "<ws:user")
+			for _, marker := range flushed {
+				if !ok || strings.Count(head, marker) != 1 || strings.Count(s.Text, marker) != 1 {
+					t.Fatalf("expected %q once before user text: %s", marker, s.Text)
+				}
+			}
+			if pending, _ := c.passive.render(c.openGen()); !strings.Contains(pending, "<ws-router>") {
+				t.Fatalf("router context settled before the steer was acknowledged: %s", pending)
+			}
+			acceptRouterSteer(c, transport, s)
+			pending, _ := c.passive.render(c.openGen())
+			for _, marker := range flushed {
+				if strings.Contains(pending, marker) {
+					t.Fatalf("acknowledged steer left %q pending: %s", marker, pending)
+				}
+			}
+		})
+	}
+}
+
 func TestPassiveRouterT1AcceptanceAcrossCompletion(t *testing.T) {
 	for _, timing := range []string{"before T2", "after T2"} {
 		t.Run(timing, func(t *testing.T) {

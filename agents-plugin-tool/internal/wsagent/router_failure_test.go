@@ -233,7 +233,7 @@ func TestRouterFailureExploreSpecWithExistingTarget(t *testing.T) {
 	}
 	before := r.RouterHistory(id)
 	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
-	if route := r.ClassifyPageInput(context.Background(), id, routerQuestion("Which items are open?")); route != nil {
+	if route := r.ClassifyPageInput(context.Background(), id, routerQuestion("Which items are open?")); routedAway(route) {
 		t.Fatal("lead decision produced a route")
 	}
 	if len(f.pool.requests()) != 1 {
@@ -723,7 +723,7 @@ func TestRouterSubReasonUnclassifiedOmitted(t *testing.T) {
 		return errors.New(secret)
 	}
 	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
-	if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); route != nil {
+	if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); routedAway(route) {
 		t.Fatal("lead decision produced a route")
 	}
 	if len(f.pool.requests()) != 1 {
@@ -761,7 +761,7 @@ func TestRouterSubReasonWrappedCancelSuppresses(t *testing.T) {
 				return tc.err
 			}
 			f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
-			if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); route != nil {
+			if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); routedAway(route) {
 				t.Fatal("lead decision produced a route")
 			}
 			checkRouterNoFailureMarker(t, f.runner, f.c.id)

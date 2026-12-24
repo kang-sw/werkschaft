@@ -288,12 +288,48 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 // ordinary stale/unavailable decline) and, when live, the genuine worker
 // spec error. Callers must not collapse a broken route into unavailability.
 func (r *Runner) routerExploreEligibility(leadID string) (bool, error) {
+	live, _, err := r.routerExploreReadiness(leadID)
+	return live, err
+}
+
+// routerExploreReadiness is routerExploreEligibility plus whether the
+// resolved explorer can read attached images (false unless evidenced).
+func (r *Runner) routerExploreReadiness(leadID string) (live, images bool, err error) {
 	lead, _, ok := r.routerLead(leadID)
 	if !ok {
-		return false, nil
+		return false, false, nil
 	}
-	_, err := r.routerExploreSpec(lead)
-	return true, err
+	spec, err := r.routerExploreSpec(lead)
+	if err != nil {
+		return true, false, err
+	}
+	return true, r.routerReadsImages(spec), nil
+}
+
+// routerImageInput is an optional Backend capability giving model-level
+// evidence that image tool results reach the model; known=false defers to
+// the adapter's declaration.
+type routerImageInput interface {
+	ReadsImageInput(model string) (reads, known bool)
+}
+
+// routerReadsImages requires positive evidence: the backend's model answer,
+// else a provider image-result limit declared by its connection policy
+// (the adapter forwards MCP image blocks to that provider). Unknown is false.
+func (r *Runner) routerReadsImages(spec SpawnSpec) bool {
+	if spec.silent == nil {
+		return false
+	}
+	reg, ok := r.opts.Backends[spec.silent.backend]
+	if !ok {
+		return false
+	}
+	if b, ok := reg.Backend.(routerImageInput); ok {
+		if reads, known := b.ReadsImageInput(spec.Model); known {
+			return reads
+		}
+	}
+	return reg.Connection.ImageMaxBytes > 0
 }
 
 func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query string) (string, <-chan TurnResult, error) {

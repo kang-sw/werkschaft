@@ -2,17 +2,95 @@ package wsagent
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// routerAttachmentMax bounds the attachment metadata a prompt lists; the
+// total count is always reported.
+const routerAttachmentMax = 16
+
+// routerQuery is classifier input: the user's own text (or the structured
+// board body when Board) plus attachment metadata. It never carries file
+// bodies, picked element text or console lines.
+type routerQuery struct {
+	Text        string
+	Board       bool
+	Attachments []routerAttachment
+}
+
+// routerAttachment is metadata only. Files and images carry a name, MIME
+// type and staged path; picks and consoles carry their page and size.
+type routerAttachment struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name,omitempty"`
+	MIME     string `json:"mime,omitempty"`
+	Path     string `json:"path,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Selector string `json:"selector,omitempty"`
+	Lines    int    `json:"lines,omitempty"`
+}
+
+func (q routerQuery) explore() bool { return !q.Board && strings.TrimSpace(q.Text) != "" }
+
+func (q routerQuery) equal(o routerQuery) bool {
+	return q.Text == o.Text && q.Board == o.Board && slices.Equal(q.Attachments, o.Attachments)
+}
+
+// routerAttachments lists every upload, reference, pick and console of e.
+// Routing names resolved uploads and references; without it the stored
+// image paths are the only file evidence.
+func routerAttachments(e wsinbox.Entry) []routerAttachment {
+	var out []routerAttachment
+	if e.Routing != nil {
+		for _, a := range e.Routing.Attachments {
+			kind := "file"
+			if strings.HasPrefix(strings.ToLower(a.MIME), "image/") {
+				kind = "image"
+			}
+			out = append(out, routerAttachment{Kind: kind, Name: a.Name, MIME: a.MIME, Path: a.Path})
+		}
+	} else {
+		for _, path := range e.Images {
+			out = append(out, routerAttachment{Kind: "image", Name: filepath.Base(path), Path: path})
+		}
+	}
+	for _, p := range e.Picks {
+		out = append(out, routerAttachment{Kind: "web_pick", URL: p.URL, Selector: p.Selector})
+	}
+	for _, l := range e.Consoles {
+		out = append(out, routerAttachment{Kind: "console_log", URL: l.URL, Lines: len(l.Lines)})
+	}
+	return out
+}
+
+// routerLeadState is the Lead's delivery state as one c.mu snapshot. A busy
+// Lead with no process yet is treated as turn-replacing: its harness steer
+// semantics are unknown, so the stricter threshold applies.
+type routerLeadState struct {
+	busy, replacesTurn bool
+}
+
+func (c *conv) routerLeadState() routerLeadState {
+	c.mu.Lock()
+	busy, proc := c.turn || c.rec.TurnOpen, c.proc
+	c.mu.Unlock()
+	if proc == nil {
+		return routerLeadState{busy: busy, replacesTurn: busy}
+	}
+	return routerLeadState{busy: busy, replacesTurn: controlsFor(proc).replacesTurn}
+}
+
 // Project only recent user and Lead text from the hosted ring. Never load
 // cold segments, replay a conversation, or include tool arguments or mail.
-func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerAgent, query string) string {
+// The returned state is the snapshot the prompt describes.
+func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerAgent, query routerQuery, exploreImages bool) (string, routerLeadState) {
 	scrub := func(text string) string { return wscompact.Scrub(text, lead.WSKey) }
 	for i := range roster {
 		roster[i].Topic = scrub(roster[i].Topic)
@@ -26,20 +104,32 @@ func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerA
 		Answer string `json:"answer,omitempty"`
 	}
 	data := struct {
-		Targets  map[string]string `json:"targets"`
-		LeadBusy bool              `json:"lead_busy"`
-		LeadTail []string          `json:"lead_tail"`
-		Users    []string          `json:"recent_user_messages"`
-		Routes   []report          `json:"recent_routes"`
-		Roster   []routerAgent     `json:"roster"`
-		Query    string            `json:"query"`
-	}{Targets: make(map[string]string, len(targets)), Roster: roster, Query: scrub(query)}
+		Targets            map[string]string  `json:"targets"`
+		LeadBusy           bool               `json:"lead_busy"`
+		ReplacesTurn       bool               `json:"replaces_turn"`
+		ExploreReadsImages bool               `json:"explore_reads_images"`
+		LeadTail           []string           `json:"lead_tail"`
+		Users              []string           `json:"recent_user_messages"`
+		Routes             []report           `json:"recent_routes"`
+		Roster             []routerAgent      `json:"roster"`
+		Query              string             `json:"query"`
+		AttachmentCount    int                `json:"attachment_count,omitempty"`
+		Attachments        []routerAttachment `json:"attachments,omitempty"`
+	}{
+		Targets: make(map[string]string, len(targets)), Roster: roster, Query: scrub(query.Text),
+		ExploreReadsImages: exploreImages, AttachmentCount: len(query.Attachments),
+	}
 	for name, target := range targets {
 		data.Targets[name] = target.description
 	}
-	c.mu.Lock()
-	data.LeadBusy = c.turn || c.rec.TurnOpen
-	c.mu.Unlock()
+	for _, a := range query.Attachments[:min(len(query.Attachments), routerAttachmentMax)] {
+		a.Name, a.MIME = scrub(routerPrefix(a.Name, 256)), scrub(routerPrefix(a.MIME, 128))
+		a.Path, a.URL = scrub(routerPrefix(a.Path, 1024)), scrub(routerPrefix(a.URL, 512))
+		a.Selector = scrub(routerPrefix(a.Selector, 256))
+		data.Attachments = append(data.Attachments, a)
+	}
+	state := c.routerLeadState()
+	data.LeadBusy, data.ReplacesTurn = state.busy, state.replacesTurn
 	tail, _ := wslive.ReadPinnedRingTail(wslive.RingDir(c.dir), 64)
 	for i := len(tail) - 1; i >= 0; i-- {
 		switch tail[i].Kind {
@@ -63,7 +153,7 @@ func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerA
 		})
 	}
 	raw, _ := json.Marshal(data)
-	return string(raw)
+	return string(raw), state
 }
 
 // Preserve the complete answer verbatim. Citations are an additional index

@@ -271,7 +271,7 @@ func TestRouterRuntimeFailureClassifierGates(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			if route := f.runner.ClassifyPageInput(ctx, f.c.id, routerQuestion("Where is the parser?")); route != nil {
+			if route := f.runner.ClassifyPageInput(ctx, f.c.id, routerQuestion("Where is the parser?")); routedAway(route) {
 				t.Fatal("failed classifier produced a route")
 			}
 			snap := f.runner.RouterHistory(f.c.id)

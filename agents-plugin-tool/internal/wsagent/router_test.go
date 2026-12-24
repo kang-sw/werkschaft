@@ -57,7 +57,14 @@ func routerQuestion(query string) wsinbox.Entry {
 }
 
 func routerDecision(name string) string {
-	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false}`, name)
+	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false,"lead_delivery":"follow_up"}`, name)
+}
+
+// routedAway reports a route that takes ownership away from the Lead. A
+// Lead verdict returns a non-admitting leadRoute that only carries delivery.
+func routedAway(route wsdashboard.PageRoute) bool {
+	_, lead := route.(*leadRoute)
+	return route != nil && !lead
 }
 
 func (f *routerFixture) classify(t *testing.T, name, query string) (wsdashboard.PageRoute, *wsinbox.StagedMessage) {
@@ -198,7 +205,7 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 		ID     string
 		Routed bool
 	}
-	if err := json.Unmarshal(request(http.MethodPost, "message", `{"text":"Where is the entry point?","steer":true}`), &ack); err != nil || !ack.Routed || ack.ID == "" {
+	if err := json.Unmarshal(request(http.MethodPost, "message", `{"text":"Where is the entry point?"}`), &ack); err != nil || !ack.Routed || ack.ID == "" {
 		t.Fatalf("ack %+v %v, calls %d", ack, err, len(pool.requests()))
 	}
 	p := f.backend.waitProc(t, 0)
