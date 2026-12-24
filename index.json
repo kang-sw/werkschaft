@@ -489,6 +489,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-bug-windows-dacl-hardening-dashboard-secrets": {
+      "registered_at": "2026-12-24T06:03:51Z"
+    },
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
       "registered_at": "2026-12-24T04:49:22Z",
       "lease": {
@@ -516,9 +519,6 @@
     },
     "261224-refactor-split-dashboard-board-core-wave2": {
       "registered_at": "2026-12-24T02:54:30Z"
-    },
-    "261224-refactor-split-dashboard-cards-tracker-rem-wave2": {
-      "registered_at": "2026-12-24T01:45:39Z"
     },
     "261224-refactor-split-dashboard-composer-core-wave2": {
       "registered_at": "2026-12-24T02:54:35Z"
