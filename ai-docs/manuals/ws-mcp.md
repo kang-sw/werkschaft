@@ -3429,7 +3429,9 @@ with a JSON-RPC error body.
 AGY sharded-worker idle-stop exception (`internal/wsagent/worker_mcp_recycle.go`).
 For a resumable, non-ephemeral, non-silent AGY persistent worker exiting cleanly
 on `idle_timeout` while its shard host stays live, only the capability token
-(`r.tokens`) is revoked while the bearer token and HTTP session stay parked. While
+(`r.tokens`) is revoked while the bearer token and HTTP session stay parked. A
+`superseded_core` stop labelled `idle_timeout` bypasses parked retention (Row 81
+preserved). While
 parked, an atomic admission guard fails closed for new local and forwarded
 `tools/call` dispatch with no side effects. Protocol housekeeping (`initialize`,
 `tools/list`, `ping`, notifications) keeps the session live without reopening tool
