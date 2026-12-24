@@ -475,6 +475,9 @@
     "261224-refactor-split-dashboard-settings-panels": {
       "registered_at": "2026-12-24T01:02:45Z"
     },
+    "261224-refactor-split-dashboard-settings-tiers-and-css": {
+      "registered_at": "2026-12-24T01:02:52Z"
+    },
     "261224-refactor-split-dashboard-ticketmap-and-tracker-panel": {
       "registered_at": "2026-12-24T00:01:11Z",
       "lease": {
