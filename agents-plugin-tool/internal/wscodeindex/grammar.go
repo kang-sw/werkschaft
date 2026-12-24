@@ -30,6 +30,12 @@ import (
 //go:embed SHA256SUMS
 var grammarSumsFile string
 
+// The aggregate grammars package normally registers external scanners from
+// its init. The lean import must do it once itself, before any LoadLanguage,
+// because the runtime's registries are unsynchronized maps. Never import the
+// aggregate, standalone, or grammar_blobs packages: they embed .bin blobs.
+func init() { grammarruntime.RegisterBuiltinScanners() }
+
 const (
 	grammarPackName   = "gotreesitter-core100-" + grammarModuleVersion + ".tar.gz"
 	grammarReleaseURL = "https://github.com/kang-sw/werkschaft/releases/download/grammar-assets-gotreesitter-" +

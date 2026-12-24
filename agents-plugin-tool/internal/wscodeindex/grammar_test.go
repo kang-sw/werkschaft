@@ -20,6 +20,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/odvcencio/gotreesitter"
+	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
 const grammarModulePath = "github.com/odvcencio/gotreesitter"
@@ -135,7 +136,7 @@ func TestGrammarPackLocalDirOverride(t *testing.T) {
 	if err != nil || status != "" || lang == nil {
 		t.Fatalf("python from local dir: lang=%v status=%q err=%v", lang != nil, status, err)
 	}
-	parseClean(t, lang, "def f():\n    return 1\n")
+	parseClean(t, lang, "def f(x):\n    if x:\n        return 1\n    return 2\n")
 	if again, _, _ := l.language(ctx, opts, "python"); again != lang {
 		t.Fatal("second lookup did not reuse the cached language")
 	}
@@ -229,6 +230,16 @@ func TestGrammarPackInstallOverTLS(t *testing.T) {
 	}
 }
 
+// TestGrammarPackBuiltinScanners checks that the lean import registers the
+// external scanners the aggregate package would otherwise attach.
+func TestGrammarPackBuiltinScanners(t *testing.T) {
+	for _, name := range []string{"python", "typescript", "tsx", "javascript"} {
+		if grammarruntime.LookupExternalScanner(name) == nil {
+			t.Errorf("no external scanner registered for %s", name)
+		}
+	}
+}
+
 // TestGrammarPackLeanImports keeps the aggregate grammar catalog, which embeds
 // every blob, out of the package's dependency graph.
 func TestGrammarPackLeanImports(t *testing.T) {
@@ -242,6 +253,12 @@ func TestGrammarPackLeanImports(t *testing.T) {
 	}
 	if deps[grammarModulePath+"/grammars"] {
 		t.Fatal("wscodeindex imports the aggregate grammars package")
+	}
+	for dep := range deps {
+		if strings.HasPrefix(dep, grammarModulePath+"/grammars/") && dep != grammarModulePath+"/grammars/runtime" &&
+			!strings.HasPrefix(dep, grammarModulePath+"/grammars/internal/") {
+			t.Errorf("wscodeindex imports blob-carrying grammar package %s", dep)
+		}
 	}
 	if !deps[grammarModulePath+"/grammars/runtime"] {
 		t.Fatal("wscodeindex does not use grammars/runtime; the guard would be vacuous")
