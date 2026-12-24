@@ -219,6 +219,45 @@ Deliver all five coordinated fixes (Background items 1–5; item 1 below covers 
 - Targeted & full `go test -count=1 ./internal/wsagent` (confirming all compaction/fold/overflow/restore/ephemeral-pool tests pass, plus `-race` on compaction/fold/overflow/restore tests)
 - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` (`ai-docs/manuals/testing.md`) pass with zero new baseline entries.
 
+### Result (79deec483a) - 2026-12-25
+
+Landed on `impl/develop/list-cross-kiwi` (range `921387c5ae..79deec483a`, develop `9dbeeef8d5` merged in at `1aaf3275b2`):
+
+- Item 1 (`bef2cf2fcf`): `wscompact.HasStructuralDialog` / `StripCheckpointDialog` (new `wscompact/dialog_structural.go`). The strip anchor follows (7631), and the close-tag set comes from the renderer's tag constants in `dialog.go`. The prior-output strip runs before `EscapeFramingCloseTags` in `priorCompactionOutputBlock`. The `compaction_restore.go` agenda notice and the `ProjectRestore` gate now use structural detection.
+- Item 2 (`200eb7492b`): `promptTooLong` now matches `prompt is too long` followed by end-of-string or a separator rune, so the live `Prompt is too long · …` errors take the overflow path.
+- Item 3 (`874d0cef41`, together with Phase 2 item 3): `EstimateTextTokens`, `EstimateJoinedTextTokens`, `FoldTokenBudget`, `FoldLimits{Bytes,Tokens}` and `FoldInput.NextLimits` / `NextSingleLimits` / `SplitFinalLimits`. Record token costs are kept in fifth-tokens and rounded once per window, so pure-ASCII windows match byte-only planning exactly. `summaryFoldInput.next` supplies `FoldTokenBudget(window, EstimateJoinedTextTokens(fixed prompt))` alongside the byte cap. Byte-only `EstimateTokens` / `FoldBudget` / `Next` are unchanged. (7639) governs the overflow-branch arithmetic over this item's "Tighten via EstimateTextTokens" wording.
+- Item 4 (`cfac5365db`, plus `79deec483a`): per-window retry matrix in `wsagent/compaction_fold_retry.go`. The overall cap is 5 attempts. Per class: rejected 5, transient 5 with 1/2/4/8s backoff, `phase1_timeout` 3 with 1/2s, `phase2_timeout` 2 with 2s. The backoff index is per class.
+  - `isPermanentSummaryError` shares one code table with `pooledSummaryFailureDetail`. It covers `ctx.Err()`, superseded, closed pool, harness policy, the new unknown-harness and invalid-schema sentinels wrapped inside `ephemeralStartError`, the claude/codex/pirpc/account slot codes, and `werk.IsTurnError`.
+  - The retry suffix is the one earned by the most recent rejection in the window. The canonical-key clause from (7627) is charged in `foldRepairReserveBytes`.
+  - An injectable ctx-aware `Sleep` is wired at all 3 production sites, checked by an AST test.
+  - `summaryFoldBudget = probe + passLimit*(2*(responseStart+inference) + 2m)`.
+  - `79deec483a` moved the codex slot codes to constants in `codex_slots.go` and put the Werk check behind `werk_compaction_summary.go`, to satisfy `TestCommonCodeHasNoHarnessNameBranch`.
+
+Verification on the integrated head:
+
+- `go build ./...` passed, and `go vet` over werk/wscompact/wsagent/wsdashboard/mcp was clean with 0 warnings.
+- `go test -race ./internal/wscompact` passed.
+- `go test ./internal/werk ./internal/wstestutil` passed, including the testwait ratchet and Windows guards with no new baseline rows.
+- `go test -race ./internal/wsagent` with a fold/overflow/restore/retry filter passed.
+- Full `go test ./internal/wsagent` passed except two pre-existing flakes, which the lead accepted: `TestIdleConversationsRewriteNoRegistrationAndNotifyNothing` and `TestAgyShardStallLogDisabledNormalTimeoutsActive`. Each passes 3/3 in isolation, and neither file is in the diff.
+- Full `go test -timeout 40m ./internal/mcp` passed in 1165s; the default 10m timeout is too short for the whole package.
+- `go test ./cmd/ws-mcp/...` passed except `TestLockRemoteControllerRejectsRetainedMarker`. It fails only when run nested inside `exec.locked` and passes alone; its file is not in the diff.
+
+Review: full, four `:large` lenses over `921387c5ae..79deec483a`, all clean.
+
+Deferred minors (followups):
+
+- Overflow-count parsing does not accept trailing punctuation or comma-grouped digits; these fall back to halving.
+- An empty `<prior-compaction-output>` wrapper is emitted when the prior output is only a dialog.
+- The `pirpc_slot_*` codes are still literals in common code.
+- Test gaps:
+  - the live-shaped overflow subtest asserts only acceptance
+  - the armed-timer cancellation in `summaryFoldSleep` is untested
+  - `SplitFinalLimits` has no case where the token axis binds
+  - the shared-code-table test iterates the table itself
+  - two helpers need tidying: unused `joined` in `foldWindows`, and the double parse in `overflowFoldPass2`
+- `errEphemeralHarnessPolicy` text.
+
 ### Phase 2: P0 Base64/Binary Inline Stripping, Density-Aware Token Budgeting, and Ratio-Based Overflow Tightening
 
 Deliver the P0 fix for the live base64 PNG overflow (decisions (7635)–(7639), (7660), (7661)) across `agents-plugin-tool/internal/wscompact/` and `agents-plugin-tool/internal/wsagent/`. Phase 2 builds on Phase 1's `EstimateTextTokens` / `FoldTokenBudget` / `FoldInput` token plumbing (items 3) and the `promptTooLong` fix (item 2), and is prioritized first per the Owner's P0 directive. No `wsauditstore` or config changes; T0 stays transparent.
@@ -234,3 +273,21 @@ Deliver the P0 fix for the live base64 PNG overflow (decisions (7635)–(7639), 
 - `wscompact` unit tests (`wscompact/fold_test.go`) for density-aware `EstimateTextTokens` / `FoldTokenBudget` / token-aware `FoldInput` planning / `foldRecord.project`: pure ASCII keeps 2.5 B/tok capacity, and byte-only `EstimateTokens` / `FoldBudget` results are unchanged. Dense/high-entropy/non-ASCII inputs, including 2–3 un-stripped ~1.1 B/tok records, split below the token ceiling on pass 1. 64-byte lowercase-hex and UUID runs are charged at the ASCII rate (7661).
 - `wsagent` unit tests (`wsagent/compaction_overflow_test.go`) for the carrier and ratio-based tightening. The parser extracts counts from `Prompt is too long · the request is ~1018531 tokens (limit 1000000)`, `Prompt is too long · ~1447063 tokens (limit 1000000)` and `Prompt is too long: 210000 tokens > 200000 maximum`, and it returns no counts for `Prompt is too long` alone or for malformed and non-overflow messages. A fold-branch fixture above the 1.7x clamp (`~2500000 tokens (limit 1000000)`, `f = 0.34`) yields `deltaCap` and `window.Effective` values that differ from halving, which proves the `errors.As` carrier wiring. A `~1344849 tokens (limit 1000000)` overflow clamps to `f = 0.5` and matches the count-less result exactly, and a `Prompt is too long · ~1447063 tokens (limit 1000000)` integration through `runSummaryFold` recovers. Count-less Claude, Codex `CodexRPCError` and Werk `HTTPError` overflows reproduce today's 50% halving exactly.
 - `go vet ./internal/wscompact ./internal/wsagent`; `go test -race -count=1 ./internal/wscompact`; targeted and full `go test -count=1 ./internal/wsagent`; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` with zero new baseline entries.
+
+### Result (79deec483a) - 2026-12-25
+
+- Items 1-2 (stage 1, range `1be78367df..921387c5ae`, already merged to develop at `6e54bbd3e5`):
+  - `ec76e2ae96`: a shared linear base64/data-URL span scanner and `stripTranscriptMedia` in `wscompact/transcript_text.go`, per (7636). Raw runs need at least 1024 payload bytes and data URLs at least 256. JSON `\/` and raw or escaped line wraps are tolerated. A uniform MIME/PEM wrap joins lines, and a short final line is accepted only after at least 2 full-width lines (`921387c5ae` repair). `transcriptBinary` now means "the scanner found at least one span".
+  - `29bfcd66a3` / `f57bd463da`: `FlattenInput.StripMedia` is threaded through every audit and ring body site after `transcriptClean`. IDs and attributes are not stripped, and `BodyBytes` stays `len(ev.Out)`. It is set true in `flattenRotationAudit` and the Werk span. `RenderAuditText` and the transcript host are byte-identical.
+  - Review: full, four `:large` lenses plus a Round 2 correctness pass, all clean.
+- Item 3 (`874d0cef41`): the dense-span tier from (7661) in `EstimateTextTokens`. Runs of at least 64 bytes in the base64 class with all three character classes cost `ceil(n*10/11)`. A backslash before `/` joins the run. The tier is applied to per-record token costs and to the `foldRecord.project` token preview cap, which is 40% of the token budget. Three ~280 KB base64 records, which byte-only planning puts in one window, split into 2 windows within the token budget.
+- Item 4 (`200eb7492b`): `backendTurnError.overflowActual` / `overflowLimit` and `overflowTokens()`, populated only in `claudeResultCause` when the overflow is confirmed. The parser is numeric-only and accepts the `~N tokens (limit M)` and `N tokens > M maximum` shapes. The fold overflow branch applies `f = min(0.5, 0.85*limit/actual)`, keeps the halving expressions verbatim at `f == 0.5`, and uses ratio arithmetic only when `f < 0.5`. Codex, ACP and Werk overflows keep halving, and no message text reaches diagnostics.
+
+Verification and review: same integrated runs and full review as the Phase 1 Result above.
+
+Deferred stage-1 minors:
+
+- A wrapped blob followed by a `data:` line under-strips.
+- A wrapped blob with a full-width final line absorbs a following short token (pinned residual).
+- Periodic multi-character fills pass the repetition rule (unchanged from the old detector).
+- Flatten coverage gaps for the ring user/reply, ring default and `cleanMetaValue` branches.
