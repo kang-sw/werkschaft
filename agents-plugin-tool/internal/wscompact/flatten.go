@@ -36,6 +36,10 @@ type FlattenInput struct {
 	Secrets  []string            // session WSKey + other configured secrets; Scrub applied to every text
 	Status   EvidenceStatus      // availability marker carried into the rendered stream
 	Reason   string
+	// StripMedia replaces inline base64/data-URL media spans in record bodies
+	// with "[binary/media omitted: ~N bytes]" markers. Only compaction callers
+	// set it; the zero value keeps transcript.read rendering byte-identical.
+	StripMedia bool
 }
 
 type flatSpanEvent struct {
