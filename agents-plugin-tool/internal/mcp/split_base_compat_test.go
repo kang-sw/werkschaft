@@ -202,3 +202,22 @@ func TestSplitBaseCompatSameRootRelativeResolutionUnchanged(t *testing.T) {
 		t.Fatalf("056 same-root resolution = %q %v", data, err)
 	}
 }
+
+// Matrix item 17: an absolute fs.write under a foreign key is accepted
+// exactly as before the foreign-key write guard (no new argument needed).
+func TestSplitBaseCompatAbsoluteWriteUnderForeignKeyUnchanged(t *testing.T) {
+	s, _, _, _, plain, _, _, _, rec := splitBaseIntegrationFixture(t)
+	plainKey := splitBaseMint(t, s, plain, plain)
+	target := filepath.Join(plain, "compat-foreign.txt")
+	if out, failed := rawCorrelatedToolCall(t, s, "fs.write", "compat-foreign-abs", map[string]any{
+		"session_key": plainKey, "path": target, "content": "ok\n",
+	}); failed || strings.Contains(out, "foreign session_key") {
+		t.Fatalf("absolute foreign-key write = %q failed=%v, want accepted", out, failed)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "ok\n" {
+		t.Fatalf("absolute foreign-key write target = %q %v", data, err)
+	}
+	if rec.record != 1 || rec.approveOutside != 0 {
+		t.Fatalf("admission record=%d approveOutside=%d, want 1/0", rec.record, rec.approveOutside)
+	}
+}
