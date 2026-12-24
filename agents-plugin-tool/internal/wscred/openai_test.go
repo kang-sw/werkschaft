@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -422,21 +421,13 @@ func TestOpenAIRefreshRetriesOnlyPersistenceAfterFileFailure(t *testing.T) {
 	}
 	// A Phase 1 writer sees the OpenAI entry as an unknown provider and
 	// preserves its raw JSON while changing OpenRouter.
-	old, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := decodeDocument(old)
+	doc, err := decodeDocument(sealedPlaintext(t, path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := doc.providers[string(ProviderOpenAI)]
 	setKey(t, reopened, fixtureKey2)
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err = decodeDocument(after)
+	doc, err = decodeDocument(sealedPlaintext(t, path))
 	if err != nil || string(doc.providers[string(ProviderOpenAI)]) != string(raw) {
 		t.Fatal("an API-key rewrite changed the saved OpenAI entry")
 	}
