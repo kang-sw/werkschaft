@@ -5,8 +5,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require.main === module ? require('node:test') : () => {};
 const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 const base = path.resolve(__dirname, '..');
-const asset = name => fs.readFileSync(path.join(base, 'assets', name), 'utf8');
+const asset = name => readAssetSource('wsdashboard', name);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 
