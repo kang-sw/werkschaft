@@ -16,7 +16,7 @@ const auditSrc = readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const navSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conv-navigation.js"), "utf8");
 const foldSrc = fs.readFileSync(path.join(assetsDir, "dashboard-whiteboard-only.js"), "utf8");
 const auditViewSrc = readAssetSource("wsdashboard", "dashboard-audit.js");
-const shellSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
+const shellSrc = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 
 function sliceBetween(src, startMarker, endMarker) {
   const start = src.indexOf(startMarker);

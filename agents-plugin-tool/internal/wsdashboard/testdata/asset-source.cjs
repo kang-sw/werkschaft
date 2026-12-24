@@ -69,6 +69,10 @@ function readAssetSource(pkg, name) {
     "dashboard-onboarding-vrm.js": ["dashboard-onboarding-vrm.js", "dashboard-onboarding-vrm-ui.js"],
     "dashboard-onboarding.js": ["dashboard-onboarding.js", "dashboard-onboarding-render.js"],
   });
+  Object.assign(fragments, {
+    "dashboard-scenery-manager.js": ["dashboard-scenery-shell.js", "dashboard-scenery-manager.js"],
+    "dashboard-shell-bridge.js": ["dashboard-shell-shortcuts.js", "dashboard-shell-bridge.js"],
+  });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {
     'page-stream.css': ['page-stream.css', 'page-stream-paired.css'],

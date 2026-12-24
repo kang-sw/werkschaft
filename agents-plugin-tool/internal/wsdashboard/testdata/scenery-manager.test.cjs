@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const {readAssetSource} = require('./asset-source.cjs');
 const {create} = require('../assets/dashboard-scenery-manager.js');
 
 class El {
@@ -123,7 +124,7 @@ async function shellFixture(t, render) {
     }
   };
   const mod = {exports:{}};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),
+  vm.runInNewContext(readAssetSource('wsdashboard','dashboard-scenery-manager.js'),
     {module:mod, MutationObserver:win.MutationObserver});
   const dialog = body.appendChild(new El('dialog')), ent = {f:{rid:'r1'},loaded:true};
   doc.querySelectorAll = selector => selector.includes('dialog[open]') && dialog.open ? [dialog] : [];
@@ -433,7 +434,7 @@ test('a framed launcher detects shell support before the parent bundle initializ
   f.doc.documentElement.setAttribute('data-frame','1');
   f.win.parent={document:{documentElement:parentRoot}};
   f.win.location={origin:'http://fixture'};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),{window:f.win,document:f.doc});
+  vm.runInNewContext(readAssetSource('wsdashboard','dashboard-scenery-manager.js'),{window:f.win,document:f.doc});
   assert.equal(typeof f.win.WsShellBridgeScenery.attach,'function','static support creates the bridge without a parent manager');
   assert.equal(f.win.parent.WsSceneryManager,undefined);
 });

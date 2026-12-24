@@ -8,8 +8,9 @@ const test = require('node:test');
 const { createHarness } = require('./convo-scroll-harness.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
+const dashboardHead = () => asset('dashboard.js') + asset('dashboard-layout-answers.js');
 function fn(file, name) {
-  const src = file === 'cards-toolbar.js' ? readAssetSource('wsdashboard', file) : asset(file);
+  const src = file === 'cards-toolbar.js' ? readAssetSource('wsdashboard', file) : file === 'dashboard.js' ? dashboardHead() : asset(file);
   const match = src.match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
   assert.ok(match, name);
   return match[0];
@@ -645,7 +646,7 @@ test('initial module failure releases boot flags and flushes pending work on its
   const c = { document: { documentElement: {} } }, frames = [];
   c.window = c; c.requestAnimationFrame = f => frames.push(f);
   vm.createContext(c);
-  const source = asset('dashboard.js');
+  const source = dashboardHead();
   const setup = source.slice(source.indexOf('  var doc ='), source.indexOf('  // HTTP and stream failures'));
   assert.throws(() => vm.runInContext(setup + '; throw new Error("later module");', c), /later module/);
   assert.equal(c.swapBoot, true);

@@ -780,7 +780,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 }
 
 // TestAuthRefreshShellMirrorAndSettingsFallback executes assets/shell.js,
-// assets/dashboard-shell-host.js, and assets/dashboard-shell-bridge.js in Goja
+// assets/dashboard-shell-host.js, assets/dashboard-shell-shortcuts.js, and
+// assets/dashboard-shell-bridge.js in Goja
 // to verify shell-mirrored #r-head badge clicks post {wsShell:"menu", auth:true},
 // framed message reception calls authRefreshReveal(), and window.wsOpenSettings
 // routes through modal dialog, framed nav, or standalone location.href fallback.
@@ -858,6 +859,7 @@ func TestAuthRefreshShellMirrorAndSettingsFallback(t *testing.T) {
 		`)
 		runDashboardAssetInGoja(t, vm, "shell.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-host.js")
+		runDashboardAssetInGoja(t, vm, "dashboard-shell-shortcuts.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-bridge.js")
 
 		runGojaScript(t, vm, "shell-host-assertions", `
@@ -928,6 +930,7 @@ func TestAuthRefreshShellMirrorAndSettingsFallback(t *testing.T) {
 		`)
 		runDashboardAssetInGoja(t, vm, "shell.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-host.js")
+		runDashboardAssetInGoja(t, vm, "dashboard-shell-shortcuts.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-bridge.js")
 
 		runGojaScript(t, vm, "framed-assertions", `

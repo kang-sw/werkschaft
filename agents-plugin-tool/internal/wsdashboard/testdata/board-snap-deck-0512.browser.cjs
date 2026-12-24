@@ -244,7 +244,7 @@ function buildBootstrapScript(savedCards) {
   const applySentMatch = composerStatusJs.match(/\n  var sentSig = null;[\s\S]*?\n  function applySent\(force\) \{[\s\S]*?\n  \}/);
   assert.ok(boardItemMatch, 'production boardItem found');
   assert.ok(applySentMatch, 'production applySent found');
-  const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
+  const answerFns = (readAsset(WSD, 'dashboard.js') + readAsset(WSD, 'dashboard-layout-answers.js')).match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const streamBundle = readAssetSource('wswhiteboard', 'stream.js');
 
   return [

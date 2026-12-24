@@ -13,7 +13,7 @@ const read = f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8');
    await page.setContent('<html data-theme="' + theme + '"><body></body></html>');
    await page.addStyleTag({content:fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/page.css'), 'utf8')});
    await page.addStyleTag({content:read('dashboard-jank.css')});
-   const dashboard = read('dashboard.js');
+   const dashboard = read('dashboard.js') + read('dashboard-layout-answers.js');
    await page.addScriptTag({content:`
     var doc=document, shHidden=false;
     function docHidden(){return false}

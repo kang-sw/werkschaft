@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
-const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
+const dashSrc = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
 const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-plan.js"), "utf8") + readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const relaySrc = readAssetSource("wsdashboard", "dashboard-companion-relay.js");

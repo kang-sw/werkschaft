@@ -114,7 +114,7 @@ test('Sleep Idle registers last activity on open, ticks it, and replaces stale r
     wsT:(key,n)=>key+(n===undefined?'':':'+n),wsTn:(key,n)=>key+':'+n,wsI18n:{lang:'en'},
     wsDtf:()=>({format:()=> 'date'}),docHidden:()=>false,shHidden:false,
     tkFetch:(url,opts,done)=>done(200,{sessions}),setInterval:()=>1,clearInterval:()=>{}});
-  const src=asset('dashboard.js');
+  const src=asset('dashboard.js')+asset('dashboard-layout-answers.js');
   vm.runInContext(src.slice(src.indexOf('  function dur('),src.indexOf('  // A usage limit'))+asset('dashboard-ticks.js'),c);
   const actions=asset('dashboard-rail-worktree-actions.js');
   vm.runInContext(actions.slice(actions.indexOf('  function rsleepMake('),actions.indexOf('  function railSleep(')),c);

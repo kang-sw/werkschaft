@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
-const source = fs.readFileSync(__dirname + '/assets/dashboard.js', 'utf8');
+const source = ['dashboard.js', 'dashboard-layout-answers.js'].map(f => fs.readFileSync(__dirname + '/assets/' + f, 'utf8')).join('');
 
 test('scroll restoration coalesces read phase, keeps owners, and yields to input', () => {
   const frames = [], events = {}, order = [];
