@@ -5,6 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 const win = {};
 vm.runInNewContext(read("dashboard-settings-nav.js"), {window: win});
@@ -90,7 +91,7 @@ test("hiding account and voice drops the whole group with no dangling header or 
   assert.deepEqual(groups.map(g => g.id), ["agents-models", "workflow", "appearance", "companion", "system-adapters"]);
   assert.ok(groups.every(g => g.items.length > 0), "no header without children");
   // Dividers are CSS-only: first label gets none, so nothing can double up or trail.
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   assert.match(css, /\.snav-group-lbl:not\(:first-child\)\s*\{[^}]*border-top/);
   assert.ok(!css.includes(".snav-sep {"), "no separator element rule remains");
 });
@@ -112,7 +113,7 @@ test("the nav module loads before dashboard-settings.js in the bundle", () => {
 });
 
 test("group headers wrap instead of overflowing, and narrow layouts show the full companion title", () => {
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   const lbl = css.match(/\n\.snav-group-lbl \{([^}]*)\}/)[1];
   assert.ok(!/white-space:\s*nowrap/.test(lbl), "long uppercase headers must be able to wrap");
   assert.match(lbl, /overflow-wrap:\s*anywhere/);

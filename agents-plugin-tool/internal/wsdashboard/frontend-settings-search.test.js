@@ -570,8 +570,9 @@ const searchJS = pages.indexOf('get("dashboard-settings-search.js")');
 const mainJS = pages.indexOf('get("dashboard-settings.js")');
 assert.ok(searchJS > 0 && searchJS < mainJS, "search JS must load before dashboard-settings.js");
 const baseCSS = pages.indexOf('get("dashboard-settings.css")');
+const sectionsCSS = pages.indexOf('get("dashboard-settings-sections.css")');
 const searchCSS = pages.indexOf('get("dashboard-settings-search.css")');
-assert.ok(baseCSS > 0 && searchCSS > baseCSS, "search CSS must load after dashboard-settings.css");
+assert.ok(baseCSS > 0 && sectionsCSS > baseCSS && searchCSS > sectionsCSS, "settings-sections CSS must load between dashboard-settings.css and search CSS");
 });
 test("in-section .sgroup-head headers render for multi-subgroup sections and omit single-subgroup sections", async () => {
 const h = await mountSettings();

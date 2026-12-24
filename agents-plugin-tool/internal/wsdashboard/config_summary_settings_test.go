@@ -37,7 +37,7 @@ func TestCompactionSummarySettingsTranslationsAndRoleTitle(t *testing.T) {
 	}
 	// Export the existing private card renderer in the fixture, retaining its
 	// production DOM and translation logic verbatim.
-	src := mustAsset(t, "dashboard-settings-tiers-model.js") + "\n" + strings.Replace(mustAsset(t, "dashboard-settings-tiers-graph.js"), "window.WsTierGraph = {", "window.WsTierGraph = { nodeCard: nodeCard,", 1)
+	src := mustAsset(t, "dashboard-settings-tiers-model-reach.js") + "\n" + mustAsset(t, "dashboard-settings-tiers-model.js") + "\n" + mustAsset(t, "dashboard-settings-tiers-graph-layout.js") + "\n" + strings.Replace(mustAsset(t, "dashboard-settings-tiers-graph.js"), "window.WsTierGraph = {", "window.WsTierGraph = { nodeCard: nodeCard,", 1)
 	runNode(t, "localized summary role title", fmt.Sprintf(`
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const tables = %s;

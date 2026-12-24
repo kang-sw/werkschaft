@@ -29,6 +29,7 @@ test('standalone defaults and both persisted shapes round trip without extra fie
   eq(O.toSingle(O.toMulti(single)).single, single.single);
   eq(O.toPersisted({ single: slot() }), { harness: 'claude', model: 'm' });
   const withModel = {};
+  vm.runInNewContext(readAsset('dashboard-settings-tiers-model-reach.js'), { window: withModel });
   vm.runInNewContext(readAsset('dashboard-settings-tiers-model.js'), { window: withModel });
   vm.runInNewContext(readAsset('dashboard-settings-tiers-bundle-ops.js'), { window: withModel });
   eq(withModel.WsTierBundleOps.SIZES, O.SIZES);
