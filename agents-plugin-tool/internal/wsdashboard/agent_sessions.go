@@ -447,6 +447,13 @@ type AgentSignInHost interface {
 	AccountSignedIn(harness, slotID string)
 }
 
+// AgentOpenRouterKeyHost receives shared OpenRouter key material changes
+// (add, update, or removal — not metadata-only verification rechecks).
+// No credential material crosses this boundary.
+type AgentOpenRouterKeyHost interface {
+	OpenRouterKeyChanged()
+}
+
 // AgentAccountSlotRevisionHost is an optional AgentAccountSlotHost extension
 // that orders harness-wide account slot fan-out by the committed monotonic
 // registry revision returned by AccountSlotRegistry.SetActiveWithRevision.

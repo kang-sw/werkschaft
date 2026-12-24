@@ -47,6 +47,7 @@ var (
 	_ slotHomeBinder       = PiRPCBackend{}
 	_ workerSetup          = PiRPCBackend{}
 	_ piRuntimeBinder      = PiRPCBackend{}
+	_ credentialAware      = PiRPCBackend{}
 )
 
 // PiRPCBackend drives one Pi SDK session over a virtual or dedicated pipe.
@@ -67,6 +68,11 @@ type PiRPCBackend struct {
 	// WithPiRuntime) and bound to the metadata store by Runner.SetMeta. A nil
 	// cache (a directly constructed backend) makes every effort read a no-op.
 	efforts *piEffortCache
+	// credentials and credentialStatus are bound by WithProviderCredentials to
+	// supply the shared OpenRouter fallback key in memory without touching
+	// auth.json or child process environments.
+	credentials      wscred.Source
+	credentialStatus func(provider string) (bool, error)
 }
 
 func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
@@ -111,6 +117,44 @@ func (b PiRPCBackend) withSlotHomeResolver(resolve func() string) Backend {
 	}
 	b.ResolveHome = resolve
 	return b
+}
+
+func (b PiRPCBackend) withProviderCredentials(source wscred.Source, status func(provider string) (bool, error)) Backend {
+	b.credentials = source
+	b.credentialStatus = status
+	return b
+}
+
+// openRouterFallbackSecret reads the shared OpenRouter API key from the
+// in-memory credential store. Returns a zero Secret when unconfigured or
+// unavailable; never logs or mutates on-disk auth files.
+func (b PiRPCBackend) openRouterFallbackSecret(ctx context.Context) wscred.Secret {
+	if b.credentials == nil {
+		return wscred.Secret{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cred, err := b.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouter})
+	if err != nil {
+		return wscred.Secret{}
+	}
+	key := strings.TrimSpace(cred.Secret.Reveal())
+	if key == "" {
+		return wscred.Secret{}
+	}
+	return wscred.NewSecret(key)
+}
+
+func (b PiRPCBackend) hasSharedOpenRouterKey() bool {
+	if b.credentials != nil {
+		return !b.openRouterFallbackSecret(context.Background()).IsZero()
+	}
+	if b.credentialStatus != nil {
+		ok, err := b.credentialStatus(string(wscred.ProviderOpenRouter))
+		return err == nil && ok
+	}
+	return false
 }
 
 // bundledRuntime is the same cached readiness used by account status.
