@@ -284,6 +284,10 @@
       if (window.WsWeb) window.WsWeb.setup($("cchips") ? { post: post, toast: toast, rid: rid, addPick: addWebPick, addConsole: addWebConsole } : { post: post, toast: toast, rid: rid });
       window.WsCards.mount(cardBoard, {
         key: "ws.dashboard.cards." + cardIdentity, load: load, save: save,
+        desktopShell: desktopShell,
+        isHidden: function () { return !!shHidden; },
+        remountMockupFrame: remountMockupFrame,
+        forceResyncBoard: forceResyncBoard,
         convo: $("conv-gal") ? {
           root: $("conv-gal"), key: "ws.dashboard.cards." + cardIdentity + ".convo",
           ctermKey: "ws.dashboard.cterm." + cardIdentity,

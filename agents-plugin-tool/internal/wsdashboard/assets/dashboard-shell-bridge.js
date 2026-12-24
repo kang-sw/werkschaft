@@ -162,7 +162,44 @@
       isOpen: function () { try { return !!shOn?.el.contentWindow.WsCommandModalOwner?.isOpen(); } catch (_) { return false; } }
     });
   }
+  function cardReloadShortcut() {
+    if (shell) {
+      var frame = doc.activeElement;
+      while (frame && frame.shadowRoot && frame.shadowRoot.activeElement) frame = frame.shadowRoot.activeElement;
+      if (!frame || String(frame.tagName || "").toUpperCase() !== "IFRAME" || frame.isConnected === false || frame.hidden || frame.inert) return;
+      if (frame.closest && frame.closest("[hidden], [inert]")) return;
+      if (frame.style && (frame.style.display === "none" || frame.style.visibility === "hidden")) return;
+      if (typeof getComputedStyle === "function") {
+        try {
+          var fcs = getComputedStyle(frame);
+          if (fcs && (fcs.display === "none" || fcs.visibility === "hidden")) return;
+        } catch (_) {}
+      }
+      var childDoc, childWin, cardsApi, childActive;
+      try {
+        childDoc = frame.contentDocument;
+        childWin = frame.contentWindow;
+        if (!childDoc || !childWin) return;
+        if (childWin.location && typeof childWin.location.origin === "string" &&
+            typeof location !== "undefined" && location && typeof location.origin === "string" &&
+            childWin.location.origin !== location.origin) return;
+        cardsApi = childWin.WsCards;
+        childActive = childDoc.activeElement;
+      } catch (_) {
+        return;
+      }
+      if (cardsApi && typeof cardsApi.reloadFocusedCard === "function") {
+        cardsApi.reloadFocusedCard(childActive);
+      }
+      return;
+    }
+    if (shHidden) return;
+    if (window.WsCards && typeof window.WsCards.reloadFocusedCard === "function") {
+      window.WsCards.reloadFocusedCard(doc.activeElement);
+    }
+  }
   window.werkschaftDesktop?.onCompanionShortcut?.(companionShortcut);
+  window.werkschaftDesktop?.onCardReload?.(cardReloadShortcut);
   window.WsCommandShortcut?.bind(doc, {
     active: function () { return shell ? !window.wsCameraKey : !shHidden && !shCompactHostClosed(); },
     route: shCommandRoute
