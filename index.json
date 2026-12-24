@@ -460,7 +460,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T12:21:15Z"
+        "touched_at": "2026-12-24T12:21:34Z",
+        "impl": {
+          "branch": "impl/develop/mardi-lilac-twine"
+        }
       }
     },
     "261224-chore-workflow-md-refresh-and-parity-guard": {
