@@ -85,6 +85,13 @@ function makeEl(tag, classes, attrMap) {
     setAttribute: function (k, v) { a[k] = String(v); if (k === "id") el.id = String(v); },
     removeAttribute: function (k) { delete a[k]; },
     matches: function (sel) { return matchesSelector(el, sel); },
+    closest: function (sel) {
+      for (var cur = el; cur; cur = cur.parentNode) {
+        if (cur.matches && cur.matches(sel)) return cur;
+      }
+      return null;
+    },
+    querySelector: function (sel) { return el.querySelectorAll(sel)[0] || null; },
     querySelectorAll: function (sel) {
       var out = [];
       (function walk(nodes) {
@@ -241,7 +248,7 @@ assert.equal(toastObserverOptions.subtree, true);
 {
   const wrapper = vmake('div', ['gallery-wrap']);
   c.sceneryWrapper = wrapper;
-  const portal = vmake('div', ['gal-plus'], {'data-scenery': '', hidden: ''});
+  const portal = vmake('div', ['gal-plus'], {'data-scenery': ''});
   portal._read = 'gal';
   portal._rects = [{left: 150, top: 150, right: 250, bottom: 250}];
   c.sceneryPortal = portal;
@@ -716,15 +723,6 @@ for (const mode of ['absent', false, true]) {
 // Overlap-aware popover reporting, geometry edge cases, .lmenu-tooltip, and bounded
 // geometry re-measure trigger ((7202), (7204), (7205)).
 {
-  function withClosest(el) {
-    el.closest = function (sel) {
-      for (var cur = el; cur; cur = cur.parentNode) {
-        if (cur.matches && cur.matches(sel)) return cur;
-      }
-      return null;
-    };
-    return el;
-  }
   function activeScrollListeners() {
     return Array.from(c.docListeners).filter(l => l.type === 'scroll');
   }
@@ -744,7 +742,7 @@ for (const mode of ['absent', false, true]) {
   assert.equal(activeGeoResizeObservers().length, 0, 'no geo ResizeObserver without popover+scenery');
 
   const galWrap = vmake('div', ['gallery-wrap']);
-  const gal = withClosest(vmake('div', ['gal-plus'], {'data-scenery': ''}));
+  const gal = vmake('div', ['gal-plus'], {'data-scenery': ''});
   gal._read = 'gal';
   gal._rects = [{left: 600, top: 100, right: 1100, bottom: 700}];
   childOf(galWrap, gal);
@@ -752,7 +750,7 @@ for (const mode of ['absent', false, true]) {
   assert.equal(activeScrollListeners().length, 0, 'scenery alone activates no scroll listener');
 
   // (a) Non-overlapping popover keeps popover:true + data-lifted while popoverOverlap:false.
-  const bpc = withClosest(vmake('div', ['bpc-pop'], {hidden: ''}));
+  const bpc = vmake('div', ['bpc-pop'], {hidden: ''});
   bpc._read = 'bpc';
   bpc._rects = [{left: 40, top: 120, right: 420, bottom: 340}];
   bodyChildObserver.fn([{addedNodes: [bpc], removedNodes: []}]); run('flush();');
@@ -807,7 +805,7 @@ for (const mode of ['absent', false, true]) {
 
   // (c) Two simultaneous popovers (one disjoint, one overlapping): closing the
   // overlapping one clears popoverOverlap while keeping popover:true.
-  const pop2 = withClosest(vmake('div', ['icapsule-pop'], {hidden: ''}));
+  const pop2 = vmake('div', ['icapsule-pop'], {hidden: ''});
   pop2._read = 'pop2';
   pop2._rects = [{left: 650, top: 150, right: 820, bottom: 260}];
   bodyChildObserver.fn([{addedNodes: [pop2], removedNodes: []}]); run('flush();');
@@ -832,7 +830,7 @@ for (const mode of ['absent', false, true]) {
   bodyChildObserver.fn([{addedNodes: [], removedNodes: [bpc]}]); run('flush();');
 
   // (d) Zero-area rects, multi-fragment rects, hidden ancestors, and .shp exclusion.
-  const zeroPop = withClosest(vmake('div', ['rpop'], {}));
+  const zeroPop = vmake('div', ['rpop'], {});
   zeroPop._read = 'zero';
   zeroPop._rects = [{left: 650, top: 150, right: 650, bottom: 260}, {left: 650, top: 150, right: 800, bottom: 150}];
   bodyChildObserver.fn([{addedNodes: [zeroPop], removedNodes: []}]); run('flush();');
@@ -845,9 +843,67 @@ for (const mode of ['absent', false, true]) {
   assert.equal(run('lastLayoutState.popoverOverlap'), true, 'second overlapping fragment triggers popoverOverlap');
   bodyChildObserver.fn([{addedNodes: [], removedNodes: [zeroPop]}]); run('flush();');
 
+  // Production .tk-drawer (#tkdrawer / #ecdrawer) uses a 0-height fixed wrapper with visible
+  // .tk-dr-clip panel: opening must lift immediately even at t=0 of the height transition,
+  // observe .tk-dr-clip for expansion/resize, and measure .tk-dr-clip for scenery overlap.
+  const tkDrawer = vmake('div', ['tk', 'tk-drawer'], {id: 'tkdrawer'});
+  tkDrawer._read = 'tk-drawer-wrap';
+  tkDrawer._rects = [{left: 0, top: 0, right: 1280, bottom: 0}];
+  const tkIn = vmake('div', ['tk-dr-in']);
+  const tkClip = vmake('div', ['tk-dr-clip'], {id: 'tkclip'});
+  tkClip._read = 'tk-dr-clip';
+  tkClip._rects = [{left: 16, top: 48, right: 1264, bottom: 48}]; // t=0 height transition
+  childOf(tkIn, tkClip);
+  childOf(tkDrawer, tkIn);
+  run('reads = []; posts = [];');
+  bodyChildObserver.fn([{addedNodes: [tkDrawer], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'closed .tk-drawer does not lift');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  assert.deepEqual(Array.from(c.reads), [], 'closed .tk-drawer performs zero rect reads');
+  // Open at t=0 (clip still height:0): lifts immediately and binds geo observers to wrapper+clip.
+  call('setAttr(__a0, "open", "")', tkDrawer); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'open 0-height .tk-drawer wrapper lifts immediately');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'open .tk-drawer sets data-lifted');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'height:0 clip at t=0 does not overlap yet');
+  assert.equal(activeGeoResizeObservers().length, 1, 'geo ResizeObserver attaches at t=0 for clip expansion');
+  assert.ok(activeGeoResizeObservers()[0].nodes.includes(tkClip), 'geo ResizeObserver observes .tk-dr-clip');
+  assert.ok(activeStyleObservers()[0].nodes.some(([n]) => n === tkDrawer), 'geo style observer observes .tk-drawer');
+  // Transition expands .tk-dr-clip over scenery -> ResizeObserver triggers overlap.
+  tkClip._rects = [{left: 16, top: 48, right: 1264, bottom: 720}];
+  activeGeoResizeObservers()[0].fn([]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true);
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'expanded .tk-dr-clip overlapping scenery yields scenery');
+  // Disjoint narrow #ecdrawer (.tk-drawer.ec-drawer) keeps popover:true without yielding scenery,
+  // then drag-resizing (--ec-drawer-w style mutation + clip resize) onto scenery flips overlap on.
+  tkClip._rects = [{left: 1120, top: 48, right: 1264, bottom: 720}];
+  call('fireAttr(__a0, "style")', tkDrawer); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'disjoint open .tk-drawer keeps popover:true');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false, 'disjoint .tk-dr-clip does not yield scenery');
+  tkClip._rects = [{left: 900, top: 48, right: 1264, bottom: 720}];
+  call('fireAttr(__a0, "style")', tkDrawer); run('flush();');
+  assert.equal(run('lastLayoutState.popoverOverlap'), true, 'widened .tk-dr-clip overlapping scenery yields scenery');
+  // Closing .tk-drawer clears popover, popoverOverlap, data-lifted, and detaches geo observers.
+  call('setAttr(__a0, "open", null)', tkDrawer); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'closing .tk-drawer lowers frame');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  assert.equal(run('root.hasAttribute("data-lifted")'), false);
+  assert.equal(activeScrollListeners().length, 0, 'closing .tk-drawer detaches scroll listener');
+  assert.equal(activeGeoResizeObservers().length, 0, 'closing .tk-drawer disconnects geo ResizeObserver');
+  // Open .tk-drawer under hidden ancestor is ignored with zero rect reads.
+  const hiddenDrawerHost = vmake('div', ['hidden-drawer'], {hidden: ''});
+  call('setAttr(__a0, "open", "")', tkDrawer);
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [tkDrawer]}]); run('flush();');
+  childOf(hiddenDrawerHost, tkDrawer);
+  run('reads = [];');
+  bodyChildObserver.fn([{addedNodes: [hiddenDrawerHost], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'hidden ancestor suppresses open .tk-drawer');
+  assert.equal(run('lastLayoutState.popoverOverlap'), false);
+  assert.deepEqual(Array.from(c.reads), [], 'hidden open .tk-drawer reads neither wrapper nor clip');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [hiddenDrawerHost]}]); run('flush();');
+
   // Hidden ancestor on popover is ignored with zero rect reads.
   const hiddenHost = vmake('div', ['hidden-ancestor'], {hidden: ''});
-  const nestedPop = withClosest(vmake('div', ['rpop'], {}));
+  const nestedPop = vmake('div', ['rpop'], {});
   nestedPop._read = 'hidden-pop';
   nestedPop._rects = [{left: 650, top: 150, right: 800, bottom: 260}];
   childOf(hiddenHost, nestedPop);
@@ -859,7 +915,7 @@ for (const mode of ['absent', false, true]) {
   bodyChildObserver.fn([{addedNodes: [], removedNodes: [hiddenHost]}]); run('flush();');
 
   // .rpop.shp hover card positioned over scenery is excluded and never measured.
-  const shpOver = withClosest(vmake('div', ['rpop', 'shp'], {}));
+  const shpOver = vmake('div', ['rpop', 'shp'], {});
   shpOver._read = 'shp-over';
   shpOver._rects = [{left: 650, top: 150, right: 800, bottom: 260}];
   run('reads = [];');
@@ -872,11 +928,11 @@ for (const mode of ['absent', false, true]) {
   // (d) Fixed .lmenu-tooltip inside an open non-overlapping .lmenu ((7205)):
   // toggling hidden queues a fresh layout post; late insertion directly into .lmenu
   // is discovered via .lmenu in SH_HOST_SEL with zero document queries.
-  const lmenu = withClosest(vmake('div', ['lmenu'], {}));
+  const lmenu = vmake('div', ['lmenu'], {});
   lmenu._read = 'lmenu';
   lmenu._rects = [{left: 40, top: 80, right: 260, bottom: 300}];
   const tipWrap = vmake('span', ['lmenu-tip'], {});
-  const tip = withClosest(vmake('span', ['lmenu-tooltip'], {hidden: ''}));
+  const tip = vmake('span', ['lmenu-tooltip'], {hidden: ''});
   tip._read = 'lmenu-tip';
   tip._rects = [{left: 580, top: 110, right: 816, bottom: 180}];
   childOf(tipWrap, tip);
@@ -898,7 +954,7 @@ for (const mode of ['absent', false, true]) {
   // Late-inserted .lmenu-tooltip appended to the already-open .lmenu via host observer.
   const lmenuHostObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === lmenu && opts && opts.childList && !opts.subtree));
   assert.ok(lmenuHostObserver, '.lmenu gets a direct child-list host observer');
-  const lateTip = withClosest(vmake('span', ['lmenu-tooltip'], {}));
+  const lateTip = vmake('span', ['lmenu-tooltip'], {});
   lateTip._read = 'late-tip';
   lateTip._rects = [{left: 620, top: 120, right: 840, bottom: 190}];
   childOf(lmenu, lateTip);

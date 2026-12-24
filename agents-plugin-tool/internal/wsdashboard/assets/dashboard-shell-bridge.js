@@ -428,14 +428,8 @@
     if (shFrameInit.done) return;
     shFrameInit.done = true;
     var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "", toastRoot = null, toastObserver = null;
-    // Cached overlay owners. Only these small owner elements are measured;
-    // the legacy DIM, POPOVER, and SCENERY selectors are matched directly on
-    // them. The document is seeded once per session and updated from
-    // direct-body child-list subtrees plus a few known retained hosts that
-    // lazily receive nested owners (the composer's exec peek, rail popovers'
-    // native dialogs, dialogs' reparented viewers and nested dialogs). Each
-    // owner carries one narrow attribute observer and each host one direct
-    // child-list observer so board <details>/hidden churn never queues layout.
+    // Cached overlay owners: seeded per session, updated via body + SH_HOST_SEL
+    // child lists; narrow per-owner attr observers keep board churn off layout.
     var shOwners = new Map();
     var shHosts = new Map();
     var SH_DIM_OVERLAY_SEL = ".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden]), .ssu-back.open";
@@ -605,13 +599,13 @@
       });
       return Math.round(a * 100) / 100;
     }
-    function shRects(el, allowStub) {
+    function shRects(el, mode) {
       if (!el || el.closest?.("[hidden]") || !el.getClientRects) return null;
-      for (var raw = el.getClientRects(), out = null, stub = false, i = 0, r; i < raw.length; i++) {
+      for (var raw = el.getClientRects(), out = null, any = false, i = 0, r; i < raw.length; i++) {
         if ((r = raw[i]) && r.right > r.left && r.bottom > r.top) (out || (out = [])).push(r);
-        else if (allowStub && r && typeof r.left !== "number") stub = true;
+        else if (r && (mode === 2 || (mode && typeof r.left !== "number"))) any = true;
       }
-      return out || (stub ? [] : null);
+      return out || (any ? [] : null);
     }
     function shOverlap(a, b) {
       for (var i = 0; i < a.length; i++) for (var j = 0; j < b.length; j++) {
@@ -670,22 +664,29 @@
         } : null;
       }
       var popEls = [], popRects = [], scenicEls = null, scenicRects = null, popover = false;
-      function anyOverlap(rects) {
+      function getScenic() {
         if (!scenicRects) {
           scenicEls = []; scenicRects = [];
           shOwners.forEach(function (rec) {
-            if (!shIsScenery(rec.el)) return;
-            var r = shRects(rec.el);
+            var r = shIsScenery(rec.el) && shRects(rec.el);
             if (r) { scenicEls.push(rec.el); scenicRects.push(r); }
           });
         }
-        return scenicRects.some(function (sr) { return shOverlap(rects, sr); });
+        return scenicRects;
       }
+      function anyOverlap(rects) { return getScenic().some(function (sr) { return shOverlap(rects, sr); }); }
       shOwners.forEach(function (rec) {
-        if (!shIsPopover(rec.el)) return;
-        var r = shRects(rec.el, true);
-        if (r) { popover = true; if (r.length) { popEls.push(rec.el); popRects.push(r); } }
+        var el = rec.el;
+        if (!shIsPopover(el)) return;
+        // .tk-drawer wrapper has height:0; measure .tk-dr-clip.
+        var drawer = el.classList.contains("tk-drawer"), r = shRects(el, drawer ? 2 : 1);
+        if (!r) return;
+        popover = true;
+        var clip = drawer && el.querySelector?.(".tk-dr-clip");
+        if (clip) { popEls.push(el, clip); r = shRects(clip, 1); if (r && r.length) popRects.push(r); }
+        else if (r.length) { popEls.push(el); popRects.push(r); }
       });
+      if (popEls.length) getScenic();
       var popoverOverlap = popRects.some(anyOverlap), epoch = geoEpoch;
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, popoverOverlap: popoverOverlap, toastOverlap: toastOverlap(anyOverlap) };
       wsWritePhase(function () {
