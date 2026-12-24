@@ -498,17 +498,7 @@
       "registered_at": "2026-12-24T06:27:11Z"
     },
     "261224-refactor-split-companion-vrm-core-js-wave2": {
-      "registered_at": "2026-12-24T02:20:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T08:25:26Z",
-        "impl": {
-          "branch": "impl/develop/print-crepe-duke"
-        }
-      }
+      "registered_at": "2026-12-24T02:20:02Z"
     },
     "261224-refactor-split-dashboard-board-core-wave2": {
       "registered_at": "2026-12-24T02:54:30Z"
