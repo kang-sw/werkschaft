@@ -116,6 +116,9 @@ func TestKeyringSmokeMintSealOpen(t *testing.T) {
 }
 
 func TestKeyringSmokeSaltOnlyWithoutIdentity(t *testing.T) {
+	resetWarningForTest()
+	t.Cleanup(resetWarningForTest)
+	defer SetWarningWriter(&bytes.Buffer{})()
 	authDir, _ := fixtureDirs(t)
 	k, _ := OpenWithProtector(authDir, MachineProtector(ProtectorMachineID, func() string { return "" }))
 	if err := k.Ensure(); err != nil {
