@@ -16,6 +16,7 @@ class StripContents extends FakeWebContents {
     this.loads = [];
     this.crashes = 0;
     this.crashError = null;
+    this.closes = 0;
   }
   setWindowOpenHandler() {}
   setVisualZoomLevelLimits() {}
@@ -25,7 +26,7 @@ class StripContents extends FakeWebContents {
     this.crashes++;
     if (this.crashError) throw this.crashError;
   }
-  close() { this.destroyed = true; }
+  close() { this.closes++; this.destroyed = true; }
 }
 class FakeView {
   constructor() { this.webContents = new StripContents(); }
@@ -135,6 +136,8 @@ test('the fourth failure in a minute drops the strip for the in-window menu on h
   assert.deepEqual(a.window.children, []);
   assert.deepEqual(a.menuVisibility, [false], 'hidden-titlebar Windows has no usable native menu row');
   assert.deepEqual(a.fallbacks, ['did-fail-load']);
+  assert.equal(a.strip.closes, 1, 'failover closes the dropped strip contents');
+  assert.equal(a.strip.isDestroyed(), true);
   crash(a);
   failLoad(a, -105);
   a.strip.emit('unresponsive');
@@ -158,7 +161,12 @@ test('the fourth failure in a minute drops the strip for the in-window menu on h
   ], 'the File submenu, else the whole application menu');
   assert.deepEqual(a.strip.sentOn(STRIP_CHANNELS.OPEN), [], 'nothing is sent to the dead strip');
   assert.ok(dash.focused >= 3);
+  const states = a.strip.sentOn(STRIP_CHANNELS.STATE).length;
+  a.chrome.setTitle('after failover');
+  a.chrome.syncTitlebar();
+  assert.equal(a.strip.sentOn(STRIP_CHANNELS.STATE).length, states, 'no state pushes to the closed strip');
   a.chrome.dispose();
+  assert.equal(a.strip.closes, 1, 'dispose skips the already closed strip');
 });
 
 test('frameless Linux falls back to the in-window menu as well', () => {

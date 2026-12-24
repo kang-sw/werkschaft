@@ -31,7 +31,10 @@ function windowOptions({ platform = process.platform } = {}) {
 }
 
 // Whether setMenuBarVisibility(true) shows a usable native menu row: only on a
-// framed Windows/Linux window with a visible title bar.
+// framed Windows/Linux window with a visible title bar. With today's
+// windowOptions this is always false for the owned strip (win32 hidden
+// titlebar, linux frameless); it stays as the (7360) forward hook, and the
+// dashboard Alt/F10 popup is the effective fallback.
 function nativeMenuBarEffective({ platform = process.platform, options = windowOptions({ platform }) } = {}) {
   if (platform !== 'win32' && platform !== 'linux') return false;
   const value = options || {};
@@ -276,6 +279,10 @@ function attachTitleStrip({
     }
     failedOver = true;
     layout();
+    // Free the dropped renderer; send/safeSend and dispose skip a destroyed strip.
+    try { if (!strip.isDestroyed()) strip.close(); } catch {}
+    // menuBarEffective is false for every owned strip today (see
+    // nativeMenuBarEffective); the popup in openMenu is the live fallback.
     if (menuBarEffective) { try { window.setMenuBarVisibility(true); } catch {} }
     say(`Title strip renderer ${detail} again; using the ${menuBarEffective ? 'native menu bar' : 'in-window menu popup'}`);
     if (typeof onFallback === 'function') { try { onFallback(reason); } catch {} }

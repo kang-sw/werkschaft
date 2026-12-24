@@ -177,15 +177,16 @@ function sendDashboard(channel, payload) {
   try { contents.send(channel, payload); return true; } catch { return false; }
 }
 
-function createMainWindow({ bounds = null, maximized = false } = {}) {
+function createMainWindow({ bounds = null, maximized = false, fullScreen = false } = {}) {
   const chrome = PLATFORM === 'win32' || PLATFORM === 'linux' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
   const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools, locale: locale() });
   const window = new BrowserWindow(bounds ? { ...options, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : options);
   if (maximized) { try { window.maximize(); } catch {} }
+  if (fullScreen) { try { window.setFullScreen(true); } catch {} }
   const host = {
     window, contents: window.webContents, strip: null, cards: null,
-    crashes: [], crashRecovery: null, reloadPending: false,
+    crashes: [], crashRecovery: null, reloadPending: false, reopenPending: false,
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
     unresponsive: false, rendererGone: false, loadFailed: false, userKill: false,
   };
@@ -481,6 +482,10 @@ function wireContents(window, isMainWindow) {
     // of the same URL. In-page and cancelled navigations keep the ring.
     state.main.breadcrumbs.reset();
     state.main.rendererGone = false;
+    // Only a non-error commit clears a load failure: Electron fires
+    // did-finish-load for the committed error page right after did-fail-load,
+    // but never did-navigate.
+    state.main.loadFailed = false;
     clearOnDeparture(url);
   });
   contents.on('did-navigate-in-page', (_event, url, mainFrame) => {
@@ -498,7 +503,6 @@ function wireContents(window, isMainWindow) {
   });
   contents.on('did-finish-load', () => {
     if (!current()) return;
-    state.main.loadFailed = false;
     clearOnDeparture(urlOf(contents));
     if (!state.pendingNotice) return;
     const url = urlOf(contents);
@@ -735,8 +739,39 @@ function healthyReload(contents, force) {
   } catch (error) { log('Renderer reload failed', error); }
 }
 
+// The healthy-state reopen seam (7348); 261216 may replace it with its own
+// guard. A healthy dashboard is asked for drafts first (close.cjs draftReady:
+// inert while waiting, released again when not ready; local pages answer
+// true). A renderer that turns unhealthy meanwhile is the user's consent.
+// Unhealthy Reopen (dialog choice, tray while hung/gone/on the card) never
+// comes through here.
+function healthyReopen() {
+  const host = state.main;
+  if (!exitCtl || typeof exitCtl.draftReady !== 'function') return reopenMainWindow();
+  if (host.reopenPending) return;
+  host.reopenPending = true;
+  let check;
+  try { check = Promise.resolve(exitCtl.draftReady({ requester: 'page' })); } catch (error) { check = Promise.reject(error); }
+  check.then((ready) => ready === true, (error) => {
+    log('Could not check drafts before reopening the window', error);
+    return false;
+  }).then((ready) => {
+    host.reopenPending = false;
+    if (state.main !== host || state.quitting || state.finalized) return;
+    if (ready || dashboardUnhealthy()) reopenMainWindow();
+    else {
+      // The page stays live; reveal it so its draft state is visible.
+      log('Reopen Window cancelled: the dashboard did not release its drafts');
+      restoreMain();
+    }
+  });
+}
+
 function recoverMain(action) {
-  if (action === 'reopen') return reopenMainWindow();
+  if (action === 'reopen') {
+    if (state.main?.reopenPending) return;
+    return mainContents() && !dashboardUnhealthy() ? healthyReopen() : reopenMainWindow();
+  }
   const host = state.main, contents = mainContents();
   if (!contents || state.quitting || state.finalized) return;
   if (host.unresponsive) killAndReload(host);
@@ -777,16 +812,19 @@ function reopenMainWindow() {
   const old = state.main;
   if (!old || !alive(old.window)) return restoreMain();
   if (state.quitting || state.finalized) return;
-  let bounds = null, maximized = false;
-  try { bounds = old.window.getBounds(); } catch {}
+  let bounds = null, maximized = false, fullScreen = false;
+  try {
+    bounds = typeof old.window.getNormalBounds === 'function' ? old.window.getNormalBounds() : old.window.getBounds();
+  } catch {}
   try { maximized = old.window.isMaximized(); } catch {}
+  try { fullScreen = old.window.isFullScreen(); } catch {}
   // The strip owns global ipcMain.handle channels: release them before the
   // new window registers its own.
   if (old.strip) { try { old.strip.dispose(); } catch {} old.strip = null; }
   if (old.cards) { try { old.cards.closeAll(); } catch {} }
   clearCrashRecovery();
   invalidateConnection();
-  const host = createMainWindow({ bounds, maximized });
+  const host = createMainWindow({ bounds, maximized, fullScreen });
   old.watch.dispose();
   try { old.window.destroy(); } catch (error) { log('Could not destroy the old window', error); }
   if (localPages) { try { localPages.watch(); } catch {} }

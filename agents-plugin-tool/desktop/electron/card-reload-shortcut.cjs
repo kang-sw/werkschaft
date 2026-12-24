@@ -11,13 +11,9 @@ const DASHBOARD_CHILD_PATH = /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/se
 const attachedNative = new WeakSet();
 const attachedDashboard = new WeakSet();
 
+// Plain CmdOrCtrl+R only.
 function isCardReloadShortcut(input, platform = process.platform) {
-  if (!input || input.type !== 'keyDown' || input.isAutoRepeat) return false;
-  if (String(input.key || '').toLowerCase() !== 'r') return false;
-  if (platform === 'darwin') {
-    return input.meta === true && !input.control && !input.shift && !input.alt;
-  }
-  return input.control === true && !input.meta && !input.shift && !input.alt;
+  return isReloadShortcut(input, platform) === 'reload';
 }
 
 // CmdOrCtrl+R ('reload') or CmdOrCtrl+Shift+R ('force-reload'), else null.

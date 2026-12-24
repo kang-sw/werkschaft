@@ -33,6 +33,15 @@ async function hang(s, window = s.main) {
   await tick();
 }
 
+// CmdOrCtrl+R on the dashboard's own contents (darwin by default); returns
+// how often the main process prevented it.
+function pressReload(s, { platform = 'darwin', shift = false } = {}) {
+  const mod = platform === 'darwin' ? { meta: true, control: false } : { control: true, meta: false };
+  let prevented = 0;
+  s.contents.emit('before-input-event', { preventDefault() { prevented++; } }, { type: 'keyDown', key: 'r', ...mod, shift });
+  return prevented;
+}
+
 test('responsive before the threshold cancels the episode without a dialog', async (ctx) => {
   const s = await startApp(ctx);
   s.main.emit('unresponsive');
@@ -100,6 +109,7 @@ test('Reopen Window destroys the old window and attaches a fresh one to the live
   await hang(s);
   assert.equal(prompts(s).length, 1);
   assert.equal(s.windows.length, 2);
+  assert.deepEqual(s.draftReadyCalls, [], 'the dialog choice is consent: no draft guard');
   const fresh = s.windows[1];
   assert.equal(old.destroyed, true);
   assert.ok(old.calls.some(([name]) => name === 'destroy'));
@@ -224,12 +234,14 @@ test('tray Force Reload and Reopen Window recover without exiting or touching th
     assert.ok(s.main.calls.some(([name]) => name === 'show'), 'the window is revealed');
     assert.equal(s.dialogCalls.length, 0);
     assert.deepEqual(s.contents.scripts, []);
+    assert.deepEqual(s.draftReadyCalls, [], platform);
     quiet();
     // Unhealthy: kill the hung renderer, still without any renderer query.
     s.main.emit('unresponsive');
     s.hooks.menuAction(TRAY.FORCE_RELOAD);
     assert.equal(s.main.kills, 1, platform);
     assert.deepEqual(s.contents.scripts, []);
+    assert.deepEqual(s.draftReadyCalls, [], platform);
     assert.deepEqual(s.contents.sent.filter(([channel]) => /draft/i.test(channel)), []);
     s.clock.advance(LIMIT * 3);
     await tick();
@@ -237,9 +249,10 @@ test('tray Force Reload and Reopen Window recover without exiting or touching th
     crashWindow(s.main);
     assert.deepEqual(s.main.reloads, ['force', 'force']);
     quiet();
-    // Reopen Window.
+    // Reopen Window (still unhealthy: the reload has not committed).
     s.hooks.menuAction(TRAY.REOPEN_WINDOW);
     assert.equal(s.windows.length, 2, platform);
+    assert.deepEqual(s.draftReadyCalls, [], platform);
     assert.equal(s.main.destroyed, true);
     assert.equal(s.windows[1].loaded.at(-1), PIN + '/');
     assert.deepEqual(daemon.connect, []);
@@ -332,4 +345,202 @@ test('secondary-window hangs and preload errors stay log-only', async (ctx) => {
   assert.deepEqual(secondary.reloads, []);
   assert.equal(secondary.kills, 0);
   assert.deepEqual(s.main.reloads, []);
+});
+
+test('healthy tray Reopen Window asks the draft guard once and reopens after it answers', async (ctx) => {
+  const s = await startApp(ctx, { platform: 'win32' });
+  const daemon = watchDaemon(s);
+  const old = s.main;
+  let release;
+  s.answerDrafts(() => new Promise((resolve) => { release = resolve; }));
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  // The options object comes from the vm realm: compare its field.
+  assert.deepEqual(s.draftReadyCalls.map((options) => options.requester), ['page'], 'a second click while pending does nothing');
+  assert.equal(s.windows.length, 1, 'nothing reopens before the guard answers');
+  assert.equal(old.destroyed, false);
+  release(true);
+  await tick();
+  assert.equal(s.windows.length, 2, 'exactly one new window');
+  assert.equal(old.destroyed, true);
+  assert.equal(s.hooks.state.main.window, s.windows[1]);
+  assert.equal(s.windows[1].loaded.at(-1), PIN + '/');
+  assert.equal(s.draftReadyCalls.length, 1);
+  assert.deepEqual(daemon.connect, []);
+  assert.equal(daemon.recover, 0);
+  assert.deepEqual(s.exitCalls, []);
+});
+
+test('a healthy Reopen Window the draft guard refuses keeps the live window unless it turned unhealthy', async (ctx) => {
+  const s = await startApp(ctx);
+  const old = s.main;
+  s.answerDrafts(async () => false);
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  await tick();
+  assert.equal(s.windows.length, 1);
+  assert.equal(old.destroyed, false);
+  assert.equal(s.hooks.state.main.window, old);
+  assert.ok(s.logs.some((line) => /Reopen Window cancelled/.test(line)), s.logs.join('\n'));
+  assert.ok(old.calls.some(([name]) => name === 'show'), 'the live page is revealed');
+
+  s.answerDrafts(async () => { throw new Error('guard failed'); });
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  await tick();
+  assert.equal(s.windows.length, 1, 'a failing guard aborts as well');
+  assert.equal(old.destroyed, false);
+  assert.equal(s.draftReadyCalls.length, 2);
+
+  // Hung while the guard was asked: the user's request is consent.
+  let release;
+  s.answerDrafts(() => new Promise((resolve) => { release = resolve; }));
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  old.emit('unresponsive');
+  release(false);
+  await tick();
+  assert.equal(s.draftReadyCalls.length, 3);
+  assert.equal(s.windows.length, 2);
+  assert.equal(old.destroyed, true);
+});
+
+test('Reopen Window on an unhealthy dashboard never asks the draft guard and keeps the normal geometry', async (ctx) => {
+  const s = await startApp(ctx);
+  const old = s.main;
+  old.bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  old.normalBounds = { x: 40, y: 50, width: 1000, height: 700 };
+  old.maximized = true;
+  old.fullScreen = true;
+  old.emit('unresponsive');
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  assert.deepEqual(s.draftReadyCalls, []);
+  assert.equal(s.windows.length, 2);
+  const fresh = s.windows[1];
+  assert.equal(old.destroyed, true);
+  assert.deepEqual(fresh.bounds, { x: 40, y: 50, width: 1000, height: 700 });
+  assert.equal(fresh.maximized, true);
+  assert.equal(fresh.fullScreen, true);
+});
+
+test('a natural renderer loss cancels an armed unresponsive watch and aborts an open dialog', async (ctx) => {
+  const s = await startApp(ctx);
+  s.main.emit('unresponsive');
+  s.clock.advance(LIMIT - 1);
+  crashWindow(s.main);
+  s.clock.advance(LIMIT * 3);
+  await tick();
+  assert.equal(prompts(s).length, 0);
+  assert.equal(s.main.kills, 0);
+  assert.deepEqual(s.main.reloads, ['force'], 'only the crash recovery reload');
+
+  const open = await startApp(ctx);
+  let late;
+  open.respondDialog(() => new Promise((resolve) => { late = resolve; }));
+  await hang(open);
+  const [[, options]] = prompts(open);
+  assert.equal(options.signal.aborted, false);
+  crashWindow(open.main);
+  assert.equal(options.signal.aborted, true);
+  assert.deepEqual(open.main.reloads, ['force']);
+  late({ response: 1 });
+  await tick();
+  open.clock.advance(LIMIT * 3);
+  await tick();
+  assert.equal(prompts(open).length, 1);
+  assert.equal(open.main.kills, 0);
+  assert.deepEqual(open.main.reloads, ['force'], 'the late Force Reload answer does nothing');
+  assert.equal(open.windows.length, 1);
+});
+
+test('plain CmdOrCtrl+R is not intercepted once a stall clears; a load failure stays intercepted until a real commit', async (ctx) => {
+  const s = await startApp(ctx);
+  s.main.emit('unresponsive');
+  s.main.emit('responsive');
+  assert.equal(pressReload(s), 0, 'healthy depth-0 dashboard keeps native handling');
+  assert.equal(s.main.kills, 0);
+  assert.deepEqual(s.main.reloads, []);
+  assert.equal(s.contents.sentOn(DASHBOARD.CARD_RELOAD).length, 0);
+
+  s.contents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', PIN + '/', true);
+  // Electron finishes the committed error page right after the failure.
+  s.contents.emit('did-finish-load');
+  assert.equal(s.hooks.state.main.loadFailed, true);
+  assert.equal(pressReload(s), 1, 'still unhealthy: the main process recovers');
+  assert.equal(s.main.kills, 0, 'a load failure is recovered, never killed');
+  await s.hooks.waitForConnection();
+  assert.equal(s.contents.sentOn(DASHBOARD.CARD_RELOAD).length, 0);
+  s.contents.emit('did-navigate', {}, PIN + '/');
+  assert.equal(s.hooks.state.main.loadFailed, false);
+  assert.equal(pressReload(s), 0);
+  assert.equal(s.main.kills, 0);
+});
+
+test('a failing forced kill clears the user-kill marker and recovers exactly once', async (ctx) => {
+  const s = await startApp(ctx);
+  s.main.killError = new Error('no renderer');
+  s.main.emit('unresponsive');
+  s.hooks.menuAction(TRAY.FORCE_RELOAD);
+  assert.equal(s.main.kills, 1);
+  assert.equal(s.hooks.state.main.userKill, false);
+  assert.deepEqual(s.main.reloads, ['force']);
+  assert.ok(s.logs.some((line) => /Could not stop the renderer/.test(line)), s.logs.join('\n'));
+  assert.equal(s.hooks.state.main.crashes.length, 0);
+  crashWindow(s.main);
+  assert.deepEqual(s.main.reloads, ['force', 'force']);
+  assert.equal(s.hooks.state.main.crashes.length, 1, 'a later real crash counts');
+});
+
+test('a user kill on a local page or the crash-recovery card retries the connection without a latch count', async (ctx) => {
+  const local = await startApp(ctx);
+  const localDaemon = watchDaemon(local);
+  local.contents.navigate(nav.localView(nav.CONNECT_VIEW));
+  const loads = local.main.loaded.length;
+  local.main.emit('unresponsive');
+  local.hooks.menuAction(TRAY.FORCE_RELOAD);
+  assert.equal(local.main.kills, 1);
+  crashWindow(local.main, { reason: 'killed', exitCode: 9 });
+  await local.hooks.waitForConnection();
+  assert.deepEqual(localDaemon.connect, ['connect']);
+  assert.equal(local.main.loaded.length, loads + 1);
+  assert.equal(local.main.loaded.at(-1), PIN + '/');
+  assert.deepEqual(local.main.reloads, []);
+  assert.equal(local.hooks.state.main.crashes.length, 0);
+
+  const card = await startApp(ctx);
+  const cardDaemon = watchDaemon(card);
+  for (let i = 0; i < 3; i++) crashWindow(card.main);
+  assert.equal(card.pages.failure().kind, 'renderer-crash-loop');
+  card.main.emit('unresponsive');
+  card.hooks.menuAction(TRAY.FORCE_RELOAD);
+  assert.equal(card.main.kills, 1);
+  crashWindow(card.main, { reason: 'killed', exitCode: 9 });
+  await card.hooks.waitForConnection();
+  assert.equal(card.hooks.state.main.crashRecovery, null);
+  assert.equal(card.pages.failure(), null);
+  assert.deepEqual(cardDaemon.connect, ['connect']);
+  assert.equal(card.main.loaded.at(-1), PIN + '/');
+  assert.equal(card.hooks.state.main.crashes.length, 0, 'the user kill adds no latch entry');
+  crashWindow(card.main);
+  assert.equal(card.hooks.state.main.crashes.length, 1);
+  assert.equal(card.pages.failure(), null, 'one real crash does not re-latch');
+  assert.equal(cardDaemon.recover, 0);
+});
+
+test('Reopen Window from the latched crash-recovery card clears it and attaches one fresh window to the pin', async (ctx) => {
+  const s = await startApp(ctx, { platform: 'win32' });
+  const daemon = watchDaemon(s);
+  for (let i = 0; i < 3; i++) crashWindow(s.main);
+  assert.equal(s.pages.failure().kind, 'renderer-crash-loop');
+  assert.equal(s.cardInstances.length, 1);
+  assert.equal(s.views.length, 1);
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  assert.deepEqual(s.draftReadyCalls, []);
+  assert.equal(s.windows.length, 2);
+  const fresh = s.windows[1];
+  assert.equal(s.hooks.state.main.window, fresh);
+  assert.equal(s.hooks.state.main.crashRecovery, null);
+  assert.equal(s.pages.failure(), null);
+  assert.equal(fresh.loaded.at(-1), PIN + '/');
+  assert.equal(s.cardInstances.length, 2, 'exactly one BrowserCards for the new window');
+  assert.equal(s.views.length, 2, 'exactly one title strip for the new window');
+  assert.deepEqual(daemon.connect, []);
+  assert.equal(daemon.recover, 0);
 });

@@ -68,12 +68,17 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       this.loaded = [];
       this.reloads = [];
       this.kills = 0;
+      this.killError = null;
+      this.fullScreen = false;
       if (options && Number.isFinite(options.width)) {
         this.bounds = { x: options.x, y: options.y, width: options.width, height: options.height };
       }
       contents.id = windows.length;
       // Tests emit the resulting render-process-gone themselves.
-      contents.forcefullyCrashRenderer = () => { this.kills++; };
+      contents.forcefullyCrashRenderer = () => {
+        this.kills++;
+        if (this.killError) throw this.killError;
+      };
       contents.mainFrame.origin = PIN;
       contents.reloadIgnoringCache = () => this.reloads.push('force');
       contents.reload = () => this.reloads.push('normal');
@@ -83,7 +88,9 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
     }
     loadURL(url) { return this.webContents.loadURL(url); }
-    isFullScreen() { return false; }
+    isFullScreen() { return this.fullScreen; }
+    setFullScreen(value) { this.fullScreen = !!value; this.calls.push(['setFullScreen', !!value]); }
+    getNormalBounds() { return { ...(this.normalBounds || this.bounds) }; }
     hide() { this.calls.push(['hide']); }
     getBounds() { return { ...this.bounds }; }
     setBounds(bounds) { this.bounds = { ...bounds }; }
@@ -122,7 +129,8 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   const clipboardTexts = [];
   let dialogResponder = initialDialogResponder || (async () => ({ response: 0 }));
   const dialogCalls = [];
-  const allowQuitCalls = [], exitCalls = [];
+  const allowQuitCalls = [], exitCalls = [], draftReadyCalls = [], cardInstances = [];
+  let draftAnswer = async () => true;
   const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
     dialog: { showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); } },
     clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
@@ -142,9 +150,9 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
     './runtime-manager.cjs': { RuntimeManager: Runtime },
     './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
-    './close.cjs': { createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: async () => true, releaseDrafts() {} }; } },
+    './close.cjs': { createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: (options) => { draftReadyCalls.push(options); return draftAnswer(options); }, releaseDrafts() {} }; } },
     './browser-cards.cjs': { BrowserCards: class {
-      constructor(options) { cardOptions = options; }
+      constructor(options) { cardOptions = options; cardInstances.push(this); }
       setZoom(value) { this.zoom = value; }
       focusedContents() { return this.focused || null; }
       closeAll() {}
@@ -196,6 +204,7 @@ Object.assign(hooks, {
   ring = hooks.state.main.breadcrumbs;
   return { ring, windows, Window, exits, logs, waitForLog, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
+    draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
     bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
