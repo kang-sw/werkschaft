@@ -481,6 +481,17 @@ check("computer use access opt-in emitted only when explicitly true", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true }
 ]);
+check("curl access opt-in emitted only when explicitly true", [
+  R.leadBody("/w/r", { harness: "claude", curlAccess: false }),
+  R.leadBody("/w/r", { harness: "claude", curlAccess: "yes" }),
+  R.leadBody("/w/r", { harness: "claude", curlAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", level: "read-only", curlAccess: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_access: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", permission_level: "read-only", curl_access: true }
+]);
 check("whiteboard_sidecar only with whiteboard_first true", [
   R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true }),
   R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true, whiteboardFirst: false }),

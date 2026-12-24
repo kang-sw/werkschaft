@@ -134,6 +134,7 @@ type Store struct {
 	localProviders       atomic.Pointer[[]Provider]
 	localRevision        atomic.Uint64
 	openAIRevision       atomic.Uint64
+	openRouterKeyGen     atomic.Uint64     // RAM-only; increments only when ProviderOpenRouter key material changes
 	openRouterGeneration uint64            // guarded by mu; changes on key and verification publication
 	openRouterTransport  http.RoundTripper // tests only; production uses the fixed HTTPS transport
 	path                 string
@@ -169,6 +170,16 @@ func NewStore(path string) *Store { return &Store{path: path, now: time.Now, ope
 
 // Path is the credential file's path.
 func (s *Store) Path() string { return s.path }
+
+// OpenRouterKeyGeneration returns a monotonic in-memory counter that
+// increments only when ProviderOpenRouter key material is added, changed, or
+// deleted (never on metadata-only verification rechecks).
+func (s *Store) OpenRouterKeyGeneration() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.openRouterKeyGen.Load()
+}
 
 // ErrStoreClosed is a change that reached a store its daemon has closed
 // (Close): the daemon is stopping, and its successor, or the offline CLI once
@@ -533,6 +544,11 @@ func (s *Store) writeLocked(next document) error {
 	if published {
 		if string(s.doc.providers[string(ProviderOpenRouter)]) != string(next.providers[string(ProviderOpenRouter)]) {
 			s.openRouterGeneration++
+			oldEntry, oldOK := s.keys[ProviderOpenRouter]
+			nextKey, nextOK := rawAPIKeyMaterial(next.providers[string(ProviderOpenRouter)])
+			if oldOK != nextOK || oldEntry.APIKey != nextKey {
+				s.openRouterKeyGen.Add(1)
+			}
 		}
 		s.useDocumentLocked(next)
 	}
@@ -577,6 +593,19 @@ func trimKey(key string) string {
 		end--
 	}
 	return key[start:end]
+}
+
+// rawAPIKeyMaterial extracts the API key string from one raw provider JSON
+// entry, matching document.apiKeys() semantics.
+func rawAPIKeyMaterial(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var entry apiKeyEntry
+	if json.Unmarshal(raw, &entry) != nil || entry.Kind != KindAPIKey || entry.APIKey == "" {
+		return "", false
+	}
+	return entry.APIKey, true
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\r' || b == '\n' }

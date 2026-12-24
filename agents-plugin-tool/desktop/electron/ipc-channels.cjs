@@ -16,6 +16,7 @@ const DASHBOARD = Object.freeze({
   DUMP_COPY: 'ws:dump:copy',
   FRONTEND_BREADCRUMBS: 'ws:frontend:breadcrumbs',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
+  CARD_RELOAD: 'ws:card-reload', // main -> page: no payload
   INIT: 'ws:init', // sendSync -> null | { origin, caps, update: { channel, phase } }
   BROWSER: 'ws:browser', // send { op, ...fields }
   BROWSER_STATE: 'ws:browser-state', // main -> page: state

@@ -9,11 +9,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
 const read = name => fs.readFileSync(path.join(ASSETS, name), 'utf8');
 const CAPS = read('dashboard-desktop-caps.js');
-const VOICE = read('dashboard-voice-native.js');
+const VOICE = readAssetSource('wsdashboard', 'dashboard-voice-native.js');
 
 function fakeWindow(extra) {
   const listeners = new Map();
@@ -353,7 +354,7 @@ test('folder drop legacy detection yields to declared capabilities', () => {
 });
 
 test('secondary declaration preserves voice routing and enabled audio bridges', () => {
-  const PTT = read('dashboard-voice-ptt.js');
+  const PTT = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
   for (const declared of [false, true]) {
     const win = fakeWindow({ werkschaftSecondary: true, __wsVoiceNativeNoAuto: true,
       werkschaftAudioDuck: { duck() {}, heartbeat() {}, restore() {} },
@@ -375,7 +376,7 @@ test('secondary declaration preserves voice routing and enabled audio bridges', 
 });
 
 test('relay fallback preserves secondary input source with and without the shell user agent', () => {
-  const RELAY = read('dashboard-companion-relay.js');
+  const RELAY = readAssetSource('wsdashboard', 'dashboard-companion-relay.js');
   for (const declared of [false, true]) for (const shellUA of [false, true]) {
     const win = fakeWindow({ werkschaftSecondary: true, performance: { now: () => 100 },
       navigator: { userAgent: shellUA ? 'Werkschaft/1' : 'Electron/45' } });

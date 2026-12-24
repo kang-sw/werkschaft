@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/childenv"
+	"github.com/kang-sw/devenv/internal/cpubudget"
 )
 
 // Cause is why the daemon is not attached to a holder.
@@ -65,6 +66,8 @@ const (
 
 // ChildStatus is a holder's child: State is "none", "running", or "exited".
 type ChildStatus struct {
+	CPUAdvisory *cpubudget.Advisory `json:"cpu_advisory,omitempty"`
+
 	State      string `json:"state"`
 	PID        int    `json:"pid,omitempty"`
 	PayloadPID int    `json:"payload_pid,omitempty"`
@@ -87,6 +90,8 @@ type ChildStatus struct {
 // the ring ("output", "exit"), a "gap" (the records From..To-1 have left
 // the ring), or "detached" (a newer attach took over).
 type Event struct {
+	CPUAdvisory *cpubudget.Advisory `json:"cpu_advisory,omitempty"`
+
 	Event      string `json:"event"`
 	PayloadPID int    `json:"payload_pid,omitempty"`
 	Seq        uint64 `json:"seq,omitempty"`
@@ -159,6 +164,8 @@ const AuditVersion = 1
 // initial size. Nil Env uses the daemon environment; daemon-only lifetime
 // permissions are removed before handing any environment to the holder.
 type SpawnSpec struct {
+	MonitorCPU bool `json:"monitor_cpu,omitempty"`
+
 	Argv []string          `json:"argv"`
 	Cwd  string            `json:"cwd,omitempty"`
 	Env  map[string]string `json:"env,omitempty"`

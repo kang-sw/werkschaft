@@ -599,7 +599,7 @@ test('harness consumers follow session metadata through A/B/A without a topbar p
     return src.slice(match.index, end + match[1].length + 2);
   };
   vm.createContext(ctx);
-  vm.runInContext(fn(readAssetSource('wsdashboard', 'dashboard-audit.js'), 'auSessionHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-companion-relay.js', 'utf8'), 'sessionInactive'), ctx);
+  vm.runInContext(fn(readAssetSource('wsdashboard', 'dashboard-audit.js'), 'auSessionHarness') + fn(readAssetSource('wsdashboard', 'dashboard-companion-relay.js'), 'sessionInactive'), ctx);
   for (const [harness, running] of [['alpha', '1'], ['beta', '0'], ['alpha', '1']]) {
     identity.harness = harness; identity.running = running;
     assert.equal(ctx.auSessionHarness(), harness);

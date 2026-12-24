@@ -890,7 +890,7 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	if len(initial) > core.MaxInputBytes {
 		initial, rest = initial[:core.MaxInputBytes], initial[core.MaxInputBytes:]
 	}
-	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Rows: spec.Rows, Cols: spec.Cols, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec"}
+	request := core.SpawnSpec{ChildID: e.raw, Kind: kind, Session: launch.Session, Argv: spec.Argv, Cwd: cwd, Env: env, Mode: spec.Mode, Rows: spec.Rows, Cols: spec.Cols, Input: initial, InputEOF: spec.InputEOF && len(rest) == 0, RingBytes: ring, RingSkip: launch.RingSkip, RingPulse: launch.RingPulse, Coalesce: kind == "exec", MonitorCPU: spec.MonitorCPU}
 	if spec.HTTP2Capture != nil {
 		request.HTTP2Capture = &core.HTTP2Capture{Path: spec.HTTP2Capture.Path, MaxBytes: spec.HTTP2Capture.MaxBytes}
 	}
@@ -944,7 +944,7 @@ func childStatus(st core.Status) wsholder.ChildStatus {
 	if st.Kind == "terminal" || st.Kind == "pi-login" {
 		mode = "pty"
 	}
-	v := wsholder.ChildStatus{State: state, PID: st.PID, PayloadPID: st.PayloadPID, Mode: mode, InputClosed: &st.InputClosed}
+	v := wsholder.ChildStatus{State: state, PID: st.PID, PayloadPID: st.PayloadPID, CPUAdvisory: st.CPUAdvisory, Mode: mode, InputClosed: &st.InputClosed}
 	if st.Exit != nil {
 		v.PID = 0
 		v.ExitCode = &st.Exit.Code

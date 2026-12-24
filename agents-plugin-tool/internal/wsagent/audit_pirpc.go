@@ -100,7 +100,11 @@ func newPiRPCAudit(session, sessionToken string) *pirpcAudit {
 var _ auditSource = (*pirpcMapper)(nil)
 
 func (m *pirpcMapper) newAudit(sessionID string) (string, auditAdapter) {
-	return BackendPiRPC, newPiRPCAudit(sessionID, m.sessionToken)
+	a := newPiRPCAudit(sessionID, m.sessionToken)
+	if m.fallbackKey != "" {
+		a.secrets = append(a.secrets, m.fallbackKey)
+	}
+	return BackendPiRPC, a
 }
 
 func (a *pirpcAudit) env(kind wsaudit.Kind, at time.Time) wsaudit.Envelope {

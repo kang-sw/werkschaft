@@ -749,7 +749,8 @@ test("budgets: every onboarding source stays under 40,960 bytes and keeps litera
     "dashboard-onboarding.css", "dashboard-onboarding-hub.css", "dashboard-home-rail.css",
     "shell.js", "dashboard-daemon-guide-intro.js"
   ];
-  files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
+  const physicalFiles = files.concat("dashboard-onboarding-vrm-ui.js", "dashboard-onboarding-render.js");
+  physicalFiles.forEach((f) => assert.ok(fs.statSync(path.join(__dirname, "..", "assets", f)).size < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
   // Home also keeps the shared Companion launch-binding labels.

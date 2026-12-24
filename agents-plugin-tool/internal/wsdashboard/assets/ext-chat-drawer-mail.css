@@ -1,9 +1,9 @@
 /* Mail. The view measures itself and sets data-bp and data-row-density on the shell. The shell is
    also a container for the few rules a very narrow card needs. Nothing here reads the viewport. */
-.em-shell{--em-dock-h:40px;--em-notice-h:0px;--em-well:var(--ec-well);--em-hover:color-mix(in srgb,var(--wb-card) 50%,var(--wb-muted));--em-open:color-mix(in srgb,var(--wb-primary) 7%,var(--wb-card));--em-open-hover:color-mix(in srgb,var(--wb-primary) 11%,var(--wb-card));--em-pick:color-mix(in srgb,var(--wb-primary) 13%,var(--wb-card));--em-accent-ink:color-mix(in srgb,var(--wb-primary) 28%,var(--wb-fg));--em-warn-ink:color-mix(in srgb,var(--wb-warn) 40%,var(--wb-fg));--em-shade:rgb(0 0 0/.5);--em-cols:22px 20px 20px 18px 136px minmax(0,1fr) 104px 60px;--em-gap:6px;position:relative;isolation:isolate;display:flex;flex-direction:column;flex:1 1 0;width:100%;min-width:0;min-height:0;overflow:hidden;border-radius:10px;container:em-mail/inline-size}
+.em-shell{--em-dock-h:40px;--em-notice-h:0px;--em-well:var(--ec-well);--em-hover:color-mix(in srgb,var(--wb-card) 50%,var(--wb-muted));--em-open:color-mix(in srgb,var(--wb-primary) 12%,var(--wb-card));--em-open-hover:color-mix(in srgb,var(--wb-primary) 16%,var(--wb-card));--em-unread:color-mix(in srgb,var(--wb-primary) 7%,var(--wb-card));--em-read-ink:color-mix(in srgb,var(--wb-fg) 45%,var(--wb-muted-fg));--em-pick:color-mix(in srgb,var(--wb-primary) 13%,var(--wb-card));--em-accent-ink:color-mix(in srgb,var(--wb-primary) 28%,var(--wb-fg));--em-warn-ink:color-mix(in srgb,var(--wb-warn) 40%,var(--wb-fg));--em-shade:rgb(0 0 0/.5);--em-cols:22px 20px 20px 18px 136px minmax(0,1fr) 104px 60px;--em-gap:6px;position:relative;isolation:isolate;display:flex;flex-direction:column;flex:1 1 0;width:100%;min-width:0;min-height:0;overflow:hidden;border-radius:10px;container:em-mail/inline-size}
 :root[data-theme="light"] .em-shell{--em-shade:rgb(0 0 0/.16)}
 .em-shell[data-row-density=medium]{--em-cols:22px 20px 18px 16px 120px minmax(0,1fr) 92px;--em-gap:5px}
-.em-shell[data-row-density=compact]{--em-cols:20px 18px 104px minmax(0,1fr) 68px}
+.em-shell[data-row-density=compact]{--em-cols:20px 18px 104px minmax(0,1fr) 78px}
 .em-shell[hidden],.em-shell [hidden]{display:none!important}
 .em-num,.em-shell time{font-variant-numeric:tabular-nums}
 .em-shell .ec-icon{width:15px;height:15px;stroke-width:1.75}
@@ -30,7 +30,9 @@
 .em-tb-btn.danger:hover{background:color-mix(in srgb,var(--wb-fail) 16%,transparent);color:var(--wb-fail)}
 .em-tb-btn:disabled,.em-tb-btn[aria-disabled=true]{opacity:.38;pointer-events:none}
 .em-tb-btn .ec-icon{width:13px;height:13px}
-.em-shell[data-bp=compact] .em-tb-btn{padding:0 6px;font-size:11.5px}
+.em-shell:not([data-bp=wide]) .em-tb-btn{padding:0 6px}.em-shell[data-bp=compact] .em-tb-btn{font-size:11.5px}
+/* As wide as the longer of its two names, so the row never wraps when one replaces the other. */
+.em-tb-btn[data-other]{flex-direction:column;justify-content:center;gap:0}.em-tb-btn[data-other]::after{content:attr(data-other);height:0;overflow:hidden;visibility:hidden}
 .em-link-btn{padding:3px 7px;border-radius:6px;color:var(--wb-muted-fg);font-size:11.5px;font-weight:600;white-space:nowrap}
 .em-link-btn:hover{background:var(--em-hover);color:var(--wb-fg)}
 .em-mini-chip{display:inline-flex;align-items:center;flex-shrink:0;gap:3px;height:17px;padding:0 6px;border-radius:5px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:10px;font-weight:600;white-space:nowrap}
@@ -47,21 +49,30 @@
 :is(.em-ai-status-pill,.em-ai-perm):focus-within:has(:focus-visible){outline:1.5px solid var(--wb-primary)}
 
 /* Menus open under their button. They are placed against the whole mail column, so they turn to
-   the other side, or centre, before an edge can cut them off. */
+   the other side, or centre, before an edge can cut them off. Their width is measured on the column
+   too: a percentage would be the room beside the button, and they would shrink instead of turning. */
 .em-menu{position:relative}
-.em-popover{position:absolute;top:100%;left:0;z-index:30;width:max-content;min-width:min(210px,100%);max-width:320px;margin:4px 0;padding:6px;overflow:auto;border-radius:10px;background:var(--wb-card);color:var(--wb-fg);box-shadow:inset 0 0 0 1px var(--wb-line),var(--wb-shadow-hi)}
+.em-popover{position:absolute;top:100%;left:0;z-index:30;width:max-content;min-width:min(210px,100cqi - 16px);max-width:min(320px,100cqi - 16px);margin:4px 0;padding:6px;overflow:auto;border-radius:10px;background:var(--wb-card);color:var(--wb-fg);box-shadow:inset 0 0 0 1px var(--wb-line),var(--wb-shadow-hi)}
+:is(.em-adv-menu,.em-sort-menu)>.em-popover{right:0;left:auto}
 @supports (position-area:block-end) and (anchor-scope:--em-menu){
 .em-menu{position:static;anchor-scope:--em-menu}.em-menu>summary{anchor-name:--em-menu}
-.em-popover{inset:auto;max-width:min(320px,100%);max-height:calc(100% - 12px);position-anchor:--em-menu;position-area:block-end span-inline-end;position-try-fallbacks:block-end span-inline-start,block-end span-all}
+.em-popover{inset:auto;max-height:calc(100% - 12px);position-anchor:--em-menu;position-area:block-end span-inline-end;position-try-fallbacks:block-end span-inline-start,block-end span-all}
+:is(.em-adv-menu,.em-sort-menu)>.em-popover{inset:auto;position-area:block-end span-inline-start;position-try-fallbacks:block-end span-inline-end,block-end span-all}
 }
+.em-adv-menu>.em-popover{width:min(336px,100cqi - 16px);max-width:none}
+.em-sort-menu>.em-popover{min-width:150px}
 .em-pop-item{display:flex;align-items:center;width:100%;padding:7px 9px;border-radius:7px;font-size:12.5px;text-align:start;overflow-wrap:anywhere}
 .em-pop-item:hover{background:var(--wb-muted)}
+.em-sort-item::before{content:'';flex:none;width:18px;color:var(--wb-primary);font-weight:700}.em-sort-item[aria-pressed=true]{font-weight:600}.em-sort-item[aria-pressed=true]::before{content:'✓'}
 .em-popover>.ec-empty{margin:0;padding:12px 8px;font-size:12px}
-.em-pop-form{display:flex;flex-direction:column;gap:8px;padding:6px 8px}
-.em-pop-form .ec-field{flex-direction:column;align-items:stretch;gap:3px;margin:0;font-size:11.5px}
-.em-pop-form .ec-field>:is(input,select){flex:none;width:100%;height:28px;padding:0 8px;background:var(--em-well);font-size:12px}
-.em-pop-check{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer}
-.em-pop-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding-top:4px}
+.em-pop-form{display:flex;flex-direction:column;gap:10px;padding:8px}
+.em-pop-form .ec-field{flex-direction:column;align-items:stretch;gap:4px;margin:0;font-size:11.5px;font-weight:600}
+.em-pop-form .ec-field>:is(input,select){flex:none;width:100%;height:32px;padding:0 10px;border-radius:7px;background:var(--em-well);font-size:12.5px;font-weight:400}
+.em-pop-form .ec-field>:is(input,select):focus-visible{outline-offset:-1.5px}
+.em-pop-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:2px 6px;margin:0 -6px}
+.em-pop-check{display:flex;align-items:center;gap:7px;min-width:0;min-height:30px;padding:0 6px;border-radius:7px;font-size:12px;word-break:keep-all;cursor:pointer}.em-pop-check:hover{background:var(--wb-wash)}.em-pop-check>input{flex:none;margin:0}
+.em-pop-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;box-shadow:inset 0 1px 0 var(--wb-wash)}.em-shell .em-pop-actions>.ec-button{min-height:30px;padding:0 14px}
+.em-shell .em-pop-clear{margin-inline-start:-6px;background:transparent;color:var(--wb-muted-fg)}.em-shell .em-pop-clear:hover:not(:disabled){background:var(--wb-wash);color:var(--wb-fg)}
 
 /* Mail body: the folder sidebar is a column in a wide card and a drawer in any other. */
 .em-mail-body{position:relative;display:flex;flex:1 1 0;gap:8px;min-width:0;min-height:0;overflow:hidden}
@@ -118,6 +129,9 @@
 .em-tb-group,.em-tb-right{display:inline-flex;align-items:center;gap:2px}.em-tb-right{gap:6px;margin-inline-start:auto}
 .em-tb-sep{flex-shrink:0;width:1px;height:16px;margin:0 4px;background:var(--wb-line)}
 .em-tb-check-wrap{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:6px;cursor:pointer}.em-tb-check-wrap:hover{background:var(--em-hover)}
+.em-sort-menu>summary{background:var(--em-well)}
+/* A narrower toolbar fits one line without this text. The button keeps it in its name and title. */
+.em-shell:not([data-bp=wide]) .em-sort-now{display:none}
 .em-tb-collapse-all-pill{height:24px;padding:0 9px;border-radius:999px;background:var(--wb-now);color:var(--wb-on-now);font-size:11px;font-weight:700;white-space:nowrap}.em-tb-collapse-all-pill:hover{filter:brightness(1.1)}
 .em-view-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:var(--em-well)}
 .em-view-seg>.em-ibtn{height:22px;border-radius:6px}.em-view-seg .ec-icon{width:13px;height:13px}
@@ -151,7 +165,8 @@
 .em-list-table-head>*,.em-mail-row-table>*{min-width:0;overflow:hidden}
 .em-list-table-head>span{text-overflow:ellipsis;white-space:nowrap}
 .em-sort-btn{width:100%;padding:2px 4px;border-radius:5px;color:var(--wb-muted-fg);font-size:11px;font-weight:700;text-align:end;text-overflow:ellipsis;white-space:nowrap}
-.em-sort-btn:hover{background:var(--wb-wash);color:var(--wb-fg)}.em-sort-btn.active{color:var(--wb-primary)}
+.em-sort-btn:hover{background:var(--wb-muted);color:var(--wb-fg)}.em-sort-btn.active{color:var(--wb-primary)}
+.em-sort-btn:not(.active){color:color-mix(in srgb,var(--wb-fg) 55%,var(--wb-muted-fg))}.em-sort-btn:not(.active)::after{content:' ↕';opacity:.6}.em-sort-btn:not(.active):hover::after{opacity:1}
 .em-sort-btn[data-dir=desc]::after{content:' ▾'}.em-sort-btn[data-dir=asc]::after{content:' ▴'}
 /* No padding above the rows: a sticky heading would stop below it and show text in the gap. */
 .em-list-scroll{display:flex;flex-direction:column;flex:1 1 0;min-height:0;padding:0 6px;overflow:hidden auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
@@ -163,22 +178,28 @@
 .em-mail-row-table{display:grid;grid-template-columns:var(--em-cols);align-items:center;gap:var(--em-gap);min-width:0;padding:7px 8px;border-radius:7px;cursor:pointer}
 :is(.em-mail-row-table,.em-mail-row-card):hover{background:var(--wb-wash)}
 :is(.em-mail-row-table,.em-mail-row-card):focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-2px}
-:is(.em-mail-row-table,.em-mail-row-card).selected{background:var(--em-pick);box-shadow:inset 2.5px 0 0 var(--wb-primary)}
+/* Unread is a faint tint with a dot. The bar on the left is kept for the row that is open or picked. */
+:is(.em-mail-row-table,.em-mail-row-card).unread{background:var(--em-unread)}
+:is(.em-mail-row-table,.em-mail-row-card).unread:hover{background:color-mix(in srgb,var(--wb-primary) 11%,var(--wb-card))}
+:is(.em-mail-row-table,.em-mail-row-card).selected{background:color-mix(in srgb,var(--wb-primary) 17%,var(--wb-card));box-shadow:inset 2.5px 0 0 var(--wb-primary)}
+:is(.em-mail-row-table,.em-mail-row-card).selected:hover{background:color-mix(in srgb,var(--wb-primary) 21%,var(--wb-card))}
 .em-shell[data-row-density=medium] .em-col-size,.em-shell[data-row-density=compact] :is(.em-col-size,.em-col-status,.em-col-att){display:none}
 /* An open row keeps its cells and only changes tone. The surface is opaque because the body scrolls under it. */
 .em-mail-row-table.is-expanded-head{position:sticky;top:0;z-index:12;border-radius:0;background:var(--em-open);box-shadow:inset 2.5px 0 0 var(--wb-primary),var(--wb-shadow)}
 .em-mail-row-table.is-expanded-head:hover{background:var(--em-open-hover)}
 .em-col-chk,.em-col-star,.em-col-status,.em-col-att{display:inline-flex;align-items:center;justify-content:center;color:var(--wb-muted-fg)}
 .em-mail-row-table>:is(.em-col-chk,.em-col-star){align-self:stretch;cursor:pointer}
-.unread>.em-col-status{color:var(--wb-primary)}
+.em-col-status>.ec-icon{opacity:.6}.unread>.em-col-status{color:var(--wb-primary)}.unread>.em-col-status>.ec-icon{opacity:1}
 .em-cell-sender{display:flex;align-items:center;gap:5px;min-width:0;color:var(--wb-muted-fg);font-size:12.5px}
 .em-cell-sender-name,.em-cell-subj-flow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .em-cell-subject{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
-.em-cell-subj-flow{flex:1 1 0;color:var(--wb-fg);font-size:12.5px}
-.unread :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--wb-fg);font-weight:700}
+.em-cell-subj-flow{flex:1 1 0;color:var(--em-read-ink);font-size:12.5px;font-weight:400}
+.unread :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--wb-fg);font-weight:600}
+.unread>.em-date-cell{color:var(--em-accent-ink);font-weight:600}
 .is-expanded-head :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--em-accent-ink);font-weight:700}
-.em-compact-unread-dot{display:none;flex-shrink:0;width:6px;height:6px;border-radius:50%;background:var(--wb-primary)}
-.em-shell[data-row-density=compact] .em-compact-unread-dot,.em-mail-row-card .em-compact-unread-dot{display:inline-block}
+/* Shown at every width. A read row keeps the room of the dot, so the senders line up. */
+.em-compact-unread-dot{display:inline-block;flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--wb-primary)}
+:is(.em-mail-row-table,.em-mail-row-card):not(.unread)>.em-cell-sender{padding-inline-start:12px}
 .em-thread-cnt{display:inline-flex;align-items:center;flex-shrink:0;height:16px;padding:0 5px;border-radius:5px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:10px;font-weight:700}
 .em-cell-badges{display:flex;flex:0 1 auto;min-width:0;max-width:min(140px,40%);overflow:hidden}
 .em-shell[data-row-density=medium] .em-cell-badges{max-width:min(104px,40%)}.em-shell[data-row-density=compact] .em-cell-badges{max-width:min(80px,40%)}

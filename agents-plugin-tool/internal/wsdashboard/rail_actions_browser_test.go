@@ -17,7 +17,7 @@ import (
 func TestRailActionsBrowser(t *testing.T) {
 	wstestutil.RequirePlaywright(t)
 	var css string
-	for _, name := range []string{"dashboard.css", "dashboard-rail.css", "dashboard-rail-tree.css", "dashboard-rail-overlays.css", "dashboard-rail-popovers.css", "dashboard-rail-leads.css"} {
+	for _, name := range []string{"dashboard.css", "dashboard-rail.css", "dashboard-rail-tree.css", "dashboard-rail-overlays.css", "dashboard-rail-popovers.css", "dashboard-rail-leads.css", "dashboard-rail-leads-compact.css"} {
 		b, err := os.ReadFile("assets/" + name)
 		if err != nil {
 			t.Fatal(err)

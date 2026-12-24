@@ -120,6 +120,7 @@ type mcpToken struct {
 	extChatAccess          []string
 	convHistoryAccess      bool
 	computerUseAccess      bool
+	curlAccess             bool
 	dashboardControlAccess bool
 	// workflowMode is the lead launch's captured workflow-mode target
 	// for this token's process (markMCPWorkflowMode); "" unpinned.
@@ -769,6 +770,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.ComputerUseAccess = t.computerUseAccess
+	hello.CurlAccess = t.curlAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.WorkflowMode = t.workflowMode
 	hello.FileWrites = t.fileWrites

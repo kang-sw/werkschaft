@@ -162,7 +162,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 	sm.FrameFiles = frameRanges
 	sm.ResourceFiles = map[string][]scriptFileRange{}
 	for name, parts := range map[string][]scriptPart{
-		d.FrameTermFile:   {{file: "terminal.js", content: string(d.TerminalScript)}},
+		d.FrameTermFile:   a.terminalParts,
 		d.FrameWebFile:    a.webParts,
 		d.FrameSelectFile: {{file: "select-all.js", content: string(d.SelectAllScript)}},
 	} {
@@ -204,10 +204,12 @@ func (a *dashboardAssets) buildFrameFiles() {
 	a.wbViewerParts = nil
 	a.trackerParts = nil
 	a.mentionParts = nil
+	a.memoParts = nil
 	a.usageParts = nil
 	a.overviewParts = nil
 	a.cardsParts = nil
 	a.filesParts = nil
+	a.terminalParts = nil
 	a.webParts = nil
 }
 
@@ -240,7 +242,7 @@ func frameScriptGroups(a *dashboardAssets, wbBlock []scriptPart) [][]scriptPart 
 		a.trackerParts,
 		a.mentionParts,
 		{{file: "rail.js", content: string(d.RailScript)}},
-		{{file: "memo.js", content: string(d.MemoScript)}},
+		a.memoParts,
 		a.usageParts,
 		{{file: "shell.js", content: string(d.ShellScript)}},
 		a.cardsParts,

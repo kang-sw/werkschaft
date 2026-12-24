@@ -211,8 +211,10 @@ func TestTerminalSymbolsFont(t *testing.T) {
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Header().Get("Content-Type") != "font/woff2" {
 		t.Errorf("GET /s/%s = %d (%d bytes, %q, %q), want the font, cached for good", name, rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"), rec.Header().Get("Cache-Control"))
 	}
-	if js, err := dashboardFS.ReadFile("assets/terminal.js"); err != nil || !strings.Contains(string(js), `"`+termSymbolsFamily+`"`) {
-		t.Errorf("terminal.js does not name the symbols family %q in its font list", termSymbolsFamily)
+	if jsHelpers, err := dashboardFS.ReadFile("assets/terminal-helpers.js"); err != nil {
+		t.Errorf("read terminal-helpers.js: %v", err)
+	} else if js, err := dashboardFS.ReadFile("assets/terminal.js"); err != nil || !strings.Contains(string(jsHelpers)+string(js), `"`+termSymbolsFamily+`"`) {
+		t.Errorf("terminal-helpers.js + terminal.js do not name the symbols family %q in its font list", termSymbolsFamily)
 	}
 }
 

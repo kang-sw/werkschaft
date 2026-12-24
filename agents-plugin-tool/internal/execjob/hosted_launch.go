@@ -190,7 +190,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		// this job does not record yet, and the job must not be pruned (nor
 		// its id drawn again) until that holder is confirmed gone.
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(id), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
-		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
+		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async, ExecLockedAvailable: req.ExecLockedAvailable}
 		if req.Lock != nil {
 			j.row.CallReason = req.Lock.CallReason
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
@@ -434,16 +434,17 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			return h.failStart(j, holder, err)
 		}
 	}
-	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
+	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen, MonitorCPU: monitorHostedCPU(req)})
 	unlockAuthority()
 	if err != nil {
 		h.mu.Lock()
-		pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
+		metadataChanged := h.payloadPIDLocked(j, st.PayloadPID)
+		metadataChanged = h.cpuAdvisoryLocked(j, st.CPUAdvisory) || metadataChanged
 		if st.PID != 0 {
 			// The child started and only its remaining input failed.
 			j.row.PID = st.PID
 		}
-		if pidChanged {
+		if metadataChanged {
 			row, rev := h.snapLocked(j)
 			h.mu.Unlock()
 			h.save(j, row, rev)
@@ -468,8 +469,9 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	}
 	h.mu.Lock()
 	j.row.PID = st.PID
-	pidChanged := h.payloadPIDLocked(j, st.PayloadPID)
-	if !j.row.Terminal() || pidChanged {
+	metadataChanged := h.payloadPIDLocked(j, st.PayloadPID)
+	metadataChanged = h.cpuAdvisoryLocked(j, st.CPUAdvisory) || metadataChanged
+	if !j.row.Terminal() || metadataChanged {
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
 		h.save(j, row, rev)

@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // Laptop pull-out & working-posture direction variants (left / center / right):
 // the non-repeating 3-bag, mirror symmetry, evalSwapBeat continuity for every
@@ -29,7 +30,7 @@ function loadModules(names = MODULES) {
   const ctx = vm.createContext(globals);
   for (const name of names) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), ctx, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return { C: win.WsCompanion, win };
 }

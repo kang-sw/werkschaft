@@ -190,14 +190,14 @@ function createRelayRuntime(opts = {}) {
   });
 
   if (opts.withVoice) {
-    vm.runInContext(readAsset("dashboard-voice-ptt.js"), context);
-    vm.runInContext(readAsset("dashboard-voice.js"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice-ptt.js"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice.js"), context);
     vm.runInContext(readAsset("dashboard-voice-field.js"), context);
     vm.runInContext(readAsset("dashboard-voice-meeting.js"), context);
   }
   const relayBoot = opts.compactOnly
-    ? readAsset("dashboard-companion-relay.js") + "\nthis.__relay = compactInputRelay;"
-    : readAsset("dashboard-companion-relay.js") + "\nthis.__relay = startCompanionRelay();";
+    ? readAssetSource("wsdashboard", "dashboard-companion-relay.js") + "\nthis.__relay = compactInputRelay;"
+    : readAssetSource("wsdashboard", "dashboard-companion-relay.js") + "\nthis.__relay = startCompanionRelay();";
   win.performance = context.performance;
   win.requestAnimationFrame = context.requestAnimationFrame;
   win.cancelAnimationFrame = context.cancelAnimationFrame;
@@ -894,7 +894,7 @@ test("stage-signals forwards sanitized payload and bumps lastBusy only when acti
     setTimeout,
     clearTimeout
   });
-  vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), ctx);
   const S = {
     now: 2000,
     lastBusy: 100,

@@ -8,7 +8,7 @@ import (
 )
 
 // cardScripts are the page scripts that draw vendored Lucide icons.
-var cardScripts = []string{"assets/cards.js", "assets/preview.js", "assets/files.js", "assets/terminal.js", "assets/webcard.js", "assets/webcard-native.js", "assets/dashboard.js"}
+var cardScripts = []string{"assets/cards.js", "assets/preview.js", "assets/files.js", "assets/terminal-helpers.js", "assets/terminal.js", "assets/webcard.js", "assets/webcard-native.js", "assets/dashboard.js"}
 
 // TestLucideIconsAreVendoredWithTheirLicense pins the vendored icon set:
 // the package's license file ships beside the icons, the sprite holds a
@@ -109,6 +109,11 @@ func TestGalleryCloseControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cssDock, err := dashboardTestAsset("assets/dashboard-gallery-dock.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css = append(css, cssDock...)
 	conversation, err := dashboardTestAsset("assets/cards-convo-strip.js")
 	if err != nil {
 		t.Fatal(err)

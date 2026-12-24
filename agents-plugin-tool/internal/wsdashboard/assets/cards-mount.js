@@ -263,12 +263,174 @@
     return true;
   }
 
+  // --- scoped Ctrl+R / Cmd+R card & whiteboard reload (Electron only) ----------
+  var CARD_RELOAD_WHEEL_OPTS = { capture: true, passive: true };
+  var CARD_SEL = ".file-preview-pane, .bcard[data-card], .bcard[data-global-card]";
+  var CONV_SEL = "#convo, #composer, .convo-shell, #conv-gal";
+  var TRACK_SEL = CARD_SEL + ", " + CONV_SEL + ", #bcol, .wsv-fullscreen";
+  var reloadBound = false, reloadLastPane = "", reloadLastCard = null, reloadWheelRef = null;
+  function wrapRef(el) { return !el ? null : typeof WeakRef === "function" ? new WeakRef(el) : el; }
+  function derefRef(r) { return !r ? null : typeof r.deref === "function" ? r.deref() : r; }
+  function clearReloadTrack() { reloadLastPane = ""; reloadLastCard = reloadWheelRef = null; }
+  function invokeReload(obj, method, arg) {
+    if (typeof obj?.[method] !== "function") return false;
+    return (arguments.length > 2 ? obj[method](arg) : obj[method]()) !== false;
+  }
+  function normalizeTarget(el) {
+    if (el === undefined || el === doc || el === window) el = doc.activeElement;
+    if (el?.nodeType === 3) el = el.parentElement || el.parentNode;
+    return el?.nodeType === 1 ? el : null;
+  }
+  function isCardReloadKey(e) {
+    if (!e || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey) return false;
+    if (String(e.key || "").toLowerCase() !== "r") return false;
+    var nav = typeof navigator !== "undefined" ? navigator : null;
+    var mac = /^(Mac|iPhone|iPad|iPod)/i.test(nav?.userAgentData?.platform || nav?.platform || "");
+    return mac ? (e.metaKey === true && !e.ctrlKey) : (e.ctrlKey === true && !e.metaKey);
+  }
+  function isPassthroughTarget(el) {
+    if (el?.nodeType !== 1) return false;
+    if (el.closest?.(".xterm, .tm-host, input, textarea, select")) return true;
+    if (el.isContentEditable) return el.getAttribute?.("contenteditable") !== "false";
+    var ce = el.closest?.("[contenteditable]");
+    return !!(ce && String(ce.getAttribute("contenteditable") || "").toLowerCase() !== "false");
+  }
+  function isHiddenStyle(s) { return !!s && (s.display === "none" || s.visibility === "hidden" || s.visibility === "collapse"); }
+  function isNodeDisplayed(el) {
+    if (el?.nodeType !== 1 || el.isConnected === false || el.closest?.("[hidden], [inert], [data-away], [data-session-hold]")) return false;
+    var hasCV = typeof el.checkVisibility === "function";
+    if (hasCV && !el.checkVisibility({ checkVisibilityCSS: true })) return false;
+    var hasGCS = !hasCV && typeof getComputedStyle === "function";
+    for (var cur = el; cur?.nodeType === 1; cur = cur.parentElement) {
+      if (cur.hidden || cur.inert || isHiddenStyle(cur.style) || (hasGCS && isHiddenStyle(getComputedStyle(cur)))) return false;
+    }
+    return true;
+  }
+  function getGridEl(bcol) { return doc.getElementById?.("grid") || bcol?.closest?.("#grid") || opt?.split || null; }
+  function isTabsGrid(g) { return !!(g?.getAttribute?.("data-layout") === "tabs" || g?.hasAttribute?.("data-cv-unified")); }
+  function isBoardLayoutShown(bcol) {
+    var r = doc.documentElement, g = getGridEl(bcol);
+    if (r?.hasAttribute?.("data-gal-away") || r?.hasAttribute?.("data-file-preview")) return false;
+    return !(isTabsGrid(g) && g.getAttribute?.("data-tab") !== "board");
+  }
+  function isBoardVisible(bcol) {
+    return !!(opt && !opt.isHidden?.() && bcol && isBoardLayoutShown(bcol) && isNodeDisplayed(bcol));
+  }
+  function isVisibleTarget(el, bcol) {
+    if (!isNodeDisplayed(el)) return false;
+    var isMax = !!el.closest?.("[data-max]");
+    if (!isMax && doc.documentElement?.hasAttribute?.("data-file-preview") && !el.closest?.(".file-preview-pane")) return false;
+    return !(!isMax && bcol?.contains?.(el) && !isBoardLayoutShown(bcol));
+  }
+  function trackReloadCtx(raw, clearOnOutside) {
+    if (!opt || opt.isHidden?.()) { clearReloadTrack(); return; }
+    var el = raw?.nodeType === 3 ? (raw.parentElement || raw.parentNode) : raw;
+    if (el?.nodeType !== 1 || !el.closest) return;
+    var hit = el.closest(TRACK_SEL);
+    if (hit) {
+      if (hit.matches?.(CARD_SEL)) { reloadLastPane = "card"; reloadLastCard = wrapRef(hit); return; }
+      reloadLastCard = null;
+      reloadLastPane = hit.matches?.(CONV_SEL) ? "conv" : "board";
+      return;
+    }
+    if (board?.contains?.(el)) { reloadLastPane = "board"; reloadLastCard = null; return; }
+    if (clearOnOutside) clearReloadTrack();
+  }
+  function onCardReloadInteract(e) { reloadWheelRef = null; if (e) trackReloadCtx(e.target, true); }
+  function onCardReloadWheel(e) {
+    var t = e?.target;
+    if (!t || (reloadLastPane && derefRef(reloadWheelRef) === t)) return;
+    reloadWheelRef = wrapRef(t);
+    trackReloadCtx(t, false);
+  }
+  function onCardReloadVisibility() { if (!opt || opt.isHidden?.() || doc.hidden) clearReloadTrack(); }
+  function reloadCardOrPane(el, bcol, verified) {
+    if (!verified && !isVisibleTarget(el, bcol)) return false;
+    if (el.classList?.contains("file-preview-pane")) return invokeReload(window.WsPreview?.paneFor?.(el), "reload");
+    var kind = el.getAttribute?.("data-kind") || "";
+    if (kind !== "preview" && kind !== "web" && kind !== "explorer") return false;
+    if (el.hasAttribute?.("data-global-card")) {
+      var gid = el.getAttribute("data-global-card"), m = gid ? globalMounts[gid] : null;
+      if (!m || m.unavail || !m.handle || m.card?.disposed) return false;
+      if (kind !== "explorer") return invokeReload(m.handle, "reload");
+      return invokeReload(typeof m.handle.explorer === "function" ? m.handle.explorer() : m.handle.explorer, "refresh");
+    }
+    var u = unitOf(el);
+    if (!u || u.disposed) return false;
+    if (u._deferredOpen) return finishCard(u);
+    if (kind === "explorer") return invokeReload(u.explorer, "refresh");
+    return invokeReload(kind === "preview" ? window.WsPreview : window.WsWeb, "reload", u);
+  }
+  function reloadFocusedCard(targetEl) {
+    if (!opt || opt.isHidden?.()) { clearReloadTrack(); return false; }
+    var el = normalizeTarget(targetEl);
+    var bcol = doc.getElementById?.("bcol") || board?.closest?.("#bcol") || board || null;
+    if (el && el !== doc.body && el !== doc.documentElement) {
+      if (el.isConnected === false || isPassthroughTarget(el)) return false;
+      var elVis = null;
+      if (el.tagName === "IFRAME") {
+        elVis = isVisibleTarget(el, bcol);
+        if (elVis && opt.remountMockupFrame?.(el)) return true;
+      }
+      var target = el.closest?.(CARD_SEL);
+      if (target) return reloadCardOrPane(target, bcol);
+      var inBcol = !!bcol?.contains?.(el);
+      if (inBcol || el.closest?.(".wsv-fullscreen") || el.matches?.("iframe.doc-frame, iframe.wsv-fullscreen-frame")) {
+        if (elVis === null) elVis = isVisibleTarget(el, bcol);
+        if (!elVis || ((!inBcol || el.closest?.("[data-max]")) && !isBoardVisible(bcol))) {
+          if (reloadLastPane === "board") clearReloadTrack();
+          return false;
+        }
+        return !!opt.forceResyncBoard?.();
+      }
+      return false;
+    }
+    if (reloadLastPane === "card") {
+      var lastEl = derefRef(reloadLastCard);
+      if (lastEl && lastEl.isConnected !== false && isVisibleTarget(lastEl, bcol)) return reloadCardOrPane(lastEl, bcol, true);
+      clearReloadTrack();
+    }
+    if (!isBoardVisible(bcol)) { if (reloadLastPane === "board") clearReloadTrack(); return false; }
+    return (isTabsGrid(getGridEl(bcol)) || reloadLastPane === "board") ? !!opt.forceResyncBoard?.() : false;
+  }
+  function onCardReloadKeydown(e) {
+    if (!opt || !opt.desktopShell?.() || !isCardReloadKey(e)) return;
+    var raw = e.target;
+    if (isPassthroughTarget(normalizeTarget(raw)) || isPassthroughTarget(normalizeTarget(doc.activeElement))) return;
+    if (reloadFocusedCard((!raw || raw === doc || raw === window) ? doc.activeElement : raw)) e.preventDefault?.();
+  }
+  var RELOAD_EVENTS = [
+    ["keydown", onCardReloadKeydown, true],
+    ["pointerdown", onCardReloadInteract, true],
+    ["focusin", onCardReloadInteract, true],
+    ["wheel", onCardReloadWheel, CARD_RELOAD_WHEEL_OPTS],
+    ["ws-page-visibility", onCardReloadVisibility],
+    ["visibilitychange", onCardReloadVisibility]
+  ];
+  function setReloadListeners(add) {
+    var fn = add ? doc.addEventListener : doc.removeEventListener;
+    if (fn) RELOAD_EVENTS.forEach(function (x) { fn.call(doc, x[0], x[1], x[2]); });
+  }
+  function bindCardReload() {
+    if (!opt?.desktopShell?.()) { unbindCardReload(); return; }
+    if (reloadBound || !doc.addEventListener) return;
+    reloadBound = true;
+    setReloadListeners(true);
+  }
+  function unbindCardReload() {
+    if (!reloadBound) return;
+    reloadBound = false;
+    setReloadListeners(false);
+  }
+
   // Session content has a shorter lifetime than the page infrastructure.
   // Keep the toolbar, delegated handlers, observers and system-page hosts once:
   // the fragment writer and their controllers hold those exact nodes.
   var mountEpoch = 0;
   function unmount() {
     if (!opt) return;
+    unbindCardReload();
+    clearReloadTrack();
     viewSnapshot();
     auditStop();
     mountEpoch++;
@@ -447,6 +609,8 @@
       bindUnheldPill();
       syncHoldAll();
       syncUnheldAsks();
+      clearReloadTrack();
+      bindCardReload();
       if (!first) { fetchMissing(); return; }
       [board, galEl, cvPages].filter(Boolean).forEach(function (box) {
         box.addEventListener("toggle", syncHoldAll, true);
@@ -627,6 +791,7 @@
     setMockupZoom: setMockupZoom,
     stepMockupZoom: stepMockupZoom,
     syncMockupElement: syncMockupElement,
+    reloadFocusedCard: reloadFocusedCard,
     is: isCard
   };
   if (globalDocking) Object.assign(window.WsCards, {

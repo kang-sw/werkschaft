@@ -89,6 +89,18 @@ func (r *Runner) subagentSteer(rec Record) string {
 	return fmt.Sprintf("Never use the native `%s` tool. ", tool) + hostedSpawnSteer
 }
 
+// hostedExecLockedAvailable mirrors cutover discovery and the checked-exec
+// exception for immutable read-only workers. An empty lead tool set is
+// unrestricted; an empty worker tool set grants no tools.
+func hostedExecLockedAvailable(rec Record, p Profile, level PermissionLevel, cutover bool, life LifecyclePolicy) bool {
+	if !cutover || !(rec.Lead && len(p.WSTools) == 0 || slices.Contains(p.WSTools, "exec.locked")) {
+		return false
+	}
+	return level != PermissionReadOnly || !rec.Lead || !life.ReadOnlyNoExec
+}
+
+const hostedExecLockedGuidance = "Use `exec.locked` for heavy local CPU/RAM/disk work: builds, tests, installs, simulation, verification, rendering, and batch compute. Pass `cmd` or `exe`+`args` and `reason`; omit `profile` for local execution. Remote offload is optional through a configured `exec.lock_profiles` profile. Use `exec.shell` or `exec.run` for light commands and thin remote waits such as ssh or curl."
+
 const hostedAsyncWaitGuidance = "While waiting for an async ws/exec job or child agent, do not sleep, poll, or set timers; end your turn so the host wakes you on completion."
 
 const hostedSpawnPlaybookSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it."

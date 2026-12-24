@@ -189,20 +189,23 @@ func TestMeetingBackendResolution(t *testing.T) {
 		catalog     string
 		wantBackend wscred.ProviderID
 		wantModel   string
+		wantKey     string
 		diarized    bool
 	}{
-		{"dedicated_priority", both, voiceSettings{Backend: "openai_api", OpenRouterModel: "openai/gpt-4o-transcribe"}, `{"data":[{"id":"openai/gpt-4o-transcribe"},{"id":"openai/gpt-4o-transcribe-diarize"}]}`, wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe-diarize", true},
-		{"shared_priority", []wscred.ProviderID{wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api", OpenRouterSharedKey: true, OpenRouterSharedSet: true}, `{"data":[{"id":"elevenlabs/scribe-v2"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", true},
-		{"shared_disabled", []wscred.ProviderID{wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api", OpenRouterSharedKey: false, OpenRouterSharedSet: true}, "", wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", true},
-		{"configured", both, voiceSettings{Backend: "openai_api", OpenRouterModel: "deepgram/nova-3"}, `{"data":[{"id":"openai/gpt-4o-transcribe-diarize"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "deepgram/nova-3", true},
-		{"second_preset", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"elevenlabs/scribe-v2"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", true},
-		{"third_preset", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "deepgram/nova-3", true},
-		{"other_live", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"other/audio","description":"Speaker diarization"}]}`, wscred.ProviderOpenRouter, "other/audio", true},
-		{"no_live_diarization", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"openai/gpt-4o-transcribe"}]}`, wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", true},
-		{"fallback_catalog", both, voiceSettings{Backend: "openai_api"}, "", wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe-diarize", true},
-		{"openai_only", []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"}, "", wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", true},
-		{"groq_only", []wscred.ProviderID{wscred.ProviderGroq}, voiceSettings{Backend: "groq"}, "", wscred.ProviderGroq, "whisper-large-v3-turbo", false},
-		{"no_live_to_speakerless", []wscred.ProviderID{wscred.ProviderOpenRouterVoice}, voiceSettings{Backend: "openrouter"}, `{"data":[{"id":"openai/gpt-4o-transcribe"}]}`, wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe", false},
+		{"dedicated_priority", both, voiceSettings{Backend: "openai_api", OpenRouterModel: "openai/gpt-4o-transcribe"}, `{"data":[{"id":"openai/gpt-4o-transcribe"},{"id":"openai/gpt-4o-transcribe-diarize"}]}`, wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe-diarize", voiceFixtureORVoiceKey, true},
+		{"dedicated_beats_shared", []wscred.ProviderID{wscred.ProviderOpenRouterVoice, wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api", OpenRouterSharedKey: true, OpenRouterSharedSet: true}, `{"data":[{"id":"elevenlabs/scribe-v2"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", voiceFixtureORVoiceKey, true},
+		{"default_auto_fallback", []wscred.ProviderID{wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"elevenlabs/scribe-v2"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", voiceFixtureORKey, true},
+		{"shared_priority", []wscred.ProviderID{wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api", OpenRouterSharedKey: true, OpenRouterSharedSet: true}, `{"data":[{"id":"elevenlabs/scribe-v2"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", voiceFixtureORKey, true},
+		{"shared_disabled", []wscred.ProviderID{wscred.ProviderOpenRouter, wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api", OpenRouterSharedKey: false, OpenRouterSharedSet: true}, "", wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", voiceFixtureOpenAIKey, true},
+		{"configured", both, voiceSettings{Backend: "openai_api", OpenRouterModel: "deepgram/nova-3"}, `{"data":[{"id":"openai/gpt-4o-transcribe-diarize"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "deepgram/nova-3", voiceFixtureORVoiceKey, true},
+		{"second_preset", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"elevenlabs/scribe-v2"},{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "elevenlabs/scribe-v2", voiceFixtureORVoiceKey, true},
+		{"third_preset", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"deepgram/nova-3"}]}`, wscred.ProviderOpenRouter, "deepgram/nova-3", voiceFixtureORVoiceKey, true},
+		{"other_live", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"other/audio","description":"Speaker diarization"}]}`, wscred.ProviderOpenRouter, "other/audio", voiceFixtureORVoiceKey, true},
+		{"no_live_diarization", both, voiceSettings{Backend: "openai_api"}, `{"data":[{"id":"openai/gpt-4o-transcribe"}]}`, wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", voiceFixtureOpenAIKey, true},
+		{"fallback_catalog", both, voiceSettings{Backend: "openai_api"}, "", wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe-diarize", voiceFixtureORVoiceKey, true},
+		{"openai_only", []wscred.ProviderID{wscred.ProviderOpenAIAPI}, voiceSettings{Backend: "openai_api"}, "", wscred.ProviderOpenAIAPI, "gpt-4o-transcribe-diarize", voiceFixtureOpenAIKey, true},
+		{"groq_only", []wscred.ProviderID{wscred.ProviderGroq}, voiceSettings{Backend: "groq"}, "", wscred.ProviderGroq, "whisper-large-v3-turbo", voiceFixtureGroqKey, false},
+		{"no_live_to_speakerless", []wscred.ProviderID{wscred.ProviderOpenRouterVoice}, voiceSettings{Backend: "openrouter"}, `{"data":[{"id":"openai/gpt-4o-transcribe"}]}`, wscred.ProviderOpenRouter, "openai/gpt-4o-transcribe", voiceFixtureORVoiceKey, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,6 +225,9 @@ func TestMeetingBackendResolution(t *testing.T) {
 			m := d.meetings[id]
 			if m.target.providerID != tc.wantBackend || m.target.model != tc.wantModel || m.diarizer.diarized() != tc.diarized {
 				t.Fatalf("target = %s/%s diarized=%v", m.target.providerID, m.target.model, m.diarizer.diarized())
+			}
+			if m.target.apiKey.Reveal() != tc.wantKey {
+				t.Fatalf("target apiKey mismatch for %s (got %s)", tc.name, m.target.apiKey.String())
 			}
 			// Meeting discovery is cached and never changes composer resolution.
 			before := calls

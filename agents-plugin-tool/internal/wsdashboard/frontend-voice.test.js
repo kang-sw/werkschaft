@@ -3,11 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const assetsDir = path.join(__dirname, 'assets');
-const voicePttJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-ptt.js'), 'utf8');
-const voiceJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice.js'), 'utf8');
-const voiceNativeJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-native.js'), 'utf8');
+const voicePttJS = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
+const voiceJS = readAssetSource('wsdashboard', 'dashboard-voice.js');
+const voiceNativeJS = readAssetSource('wsdashboard', 'dashboard-voice-native.js');
 const deliveryJS = fs.readFileSync(path.join(assetsDir, 'dashboard-composer-delivery.js'), 'utf8');
 
 class FakeElement {

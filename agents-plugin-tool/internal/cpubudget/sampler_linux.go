@@ -21,6 +21,9 @@ type ProcessGroupSampler struct {
 	members  map[int]bool
 	procRoot string
 	readFile func(string) ([]byte, error)
+	// NewProcessGroupSampler wires syscall.Getpgid; nil leaves fake procRoot
+	// fixtures without host PID lookups.
+	getpgid func(int) (int, error)
 }
 
 func NewProcessGroupSampler(pgid int) (*ProcessGroupSampler, error) {
@@ -43,7 +46,7 @@ func NewProcessGroupSampler(pgid int) (*ProcessGroupSampler, error) {
 		if read(data[i:]) == 17 {
 			hz := read(data[i+width:])
 			if hz > 0 {
-				return &ProcessGroupSampler{pgid: pgid, ticks: hz}, nil
+				return &ProcessGroupSampler{pgid: pgid, ticks: hz, getpgid: syscall.Getpgid}, nil
 			}
 		}
 	}
@@ -87,6 +90,7 @@ func (s *ProcessGroupSampler) CPUTime() (time.Duration, error) {
 	if read == nil {
 		read = os.ReadFile
 	}
+	getpgid := s.getpgid
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return 0, err
@@ -96,8 +100,17 @@ func (s *ProcessGroupSampler) CPUTime() (time.Duration, error) {
 	members := make(map[int]bool)
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
+		if err != nil || pid <= 0 {
 			continue
+		}
+		if getpgid != nil {
+			if pg, pgErr := getpgid(pid); pgErr == nil {
+				if pg != s.pgid {
+					continue
+				}
+			} else if errors.Is(pgErr, syscall.ESRCH) && pid != s.pgid && !s.members[pid] {
+				continue
+			}
 		}
 		data, err := read(filepath.Join(root, e.Name(), "stat"))
 		if err != nil {

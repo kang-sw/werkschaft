@@ -791,7 +791,7 @@ test('dominant LoAF retains one consistent script and render metric group across
 test('content IDs survive the real Frontend dump privacy scrub and legacy v1 metrics stay visible', () => {
  const map = exactMap(); map.mapId = 'c'.repeat(24);
  const env = loadJankEnv({ sourceMap: map });
- vm.runInNewContext(fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-frontend-dump-collect.js'), 'utf8'), env.ctx);
+ vm.runInNewContext(readAssetSource('wsdashboard', 'dashboard-frontend-dump-collect.js'), env.ctx);
  const dump = JSON.parse(env.ctx.WsDumpCollect.toJson(JSON.parse(env.WsJank.formatJSON())));
  assert.equal(dump.bundle.id, 'a'.repeat(24));
  assert.equal(dump.bundle.inlineId, 'b'.repeat(24));
@@ -1011,7 +1011,7 @@ test('formatJSON stays synchronous before open: schema v1 with serverLatency not
   assert.deepEqual(parsed.serverLatency, { status: 'not_fetched', thresholdMs: 400, capacity: 10, entries: [] });
   const md = env.WsJank.formatMarkdown();
   assert.match(md, /## Dashboard UI Stall Report[\s\S]*## Server HTTP Latency[\s\S]*`not_fetched`/);
-  vm.runInNewContext(fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-frontend-dump-collect.js'), 'utf8'), env.ctx);
+  vm.runInNewContext(readAssetSource('wsdashboard', 'dashboard-frontend-dump-collect.js'), env.ctx);
   const dump = JSON.parse(env.ctx.WsDumpCollect.toJson(JSON.parse(env.WsJank.formatJSON())));
   assert.equal(dump.serverLatency.status, 'not_fetched');
   assert.equal(fetch.calls.length, 0, 'exports never fetch');

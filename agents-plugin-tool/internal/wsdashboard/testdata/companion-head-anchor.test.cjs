@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 const { pathToFileURL } = require("node:url");
 
 const assets = path.join(__dirname, "..", "assets");
@@ -21,7 +22,7 @@ const loadThree = async () => (await import(pathToFileURL(path.join(assets, "com
 function load(modules, globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, setTimeout, clearTimeout, performance: { now: () => 0 }, ...globals });
   context.window = context.window || {};
-  for (const name of modules) vm.runInContext(read(`dashboard-companion-${name}.js`), context);
+  for (const name of modules) vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   return context.window.WsCompanion;
 }
 

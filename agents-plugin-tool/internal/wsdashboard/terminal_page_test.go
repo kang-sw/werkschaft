@@ -46,7 +46,7 @@ func TestTerminalCardScriptRidesOnlyAPageThatOffersTerminals(t *testing.T) {
 // popover maps each folder refusal code the create route answers, and the
 // card connects from the record after the last one it took.
 func TestTerminalCardScriptMatchesTheRoutes(t *testing.T) {
-	js := mustAsset(t, "terminal.js")
+	js := mustAsset(t, "terminal-helpers.js") + "\n;\n" + mustAsset(t, "terminal.js")
 	if m := regexp.MustCompile(`\bROWS = (\d+)`).FindStringSubmatch(js); m == nil || m[1] != strconv.Itoa(terminalDefaultRows) {
 		t.Errorf("terminal.js ROWS = %v, want the routes' default %d rows", m, terminalDefaultRows)
 	}
@@ -84,7 +84,7 @@ func TestTerminalButtonLivesInBoardToolbar(t *testing.T) {
 	if page, err = renderSessionPage(view, regions, true, ""); err != nil || strings.Contains(page, `id="tslot"`) || !strings.Contains(page, `<div class="cfoot"`) {
 		t.Errorf("a page that offers no terminals has a terminal slot (err %v)", err)
 	}
-	js := mustAsset(t, "terminal.js")
+	js := mustAsset(t, "terminal-helpers.js") + "\n;\n" + mustAsset(t, "terminal.js")
 	for _, want := range []string{
 		`var slot = doc.getElementById("board-term-slot");`,
 		`if (!slot) return;`,

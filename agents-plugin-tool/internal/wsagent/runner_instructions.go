@@ -25,11 +25,11 @@ const hostedLeadCronGuidance = "For delayed or recurring prompts that must wake 
 // manuals summary index when present (also omitted under
 // PlaybookNoRepoContextMarker). It returns "" when there is nothing to append.
 func composeInstructions(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer string, toolCatalog ...string) (string, error) {
-	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, system, workerNotes, steer, "", "", toolCatalog...)
+	path, _, err := composeInstructionsWithBytes(dir, rec, p, level, false, system, workerNotes, steer, "", "", toolCatalog...)
 	return path, err
 }
 
-func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
+func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, execLocked bool, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
 	if rec.silent != nil {
 		// The private explorer has no mailbox, scratch space or delegation.
 		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
@@ -105,6 +105,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
 		parts = append(parts, hostedAsyncWaitGuidance)
 	}
+	if execLocked {
+		parts = append(parts, hostedExecLockedGuidance)
+	}
 	if scratch != "" {
 		parts = append(parts, scratch)
 	}
@@ -150,14 +153,17 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 // prompt says what a `/lead-*` reference is, and the manual it carries is
 // the only copy it is told to read.
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
-	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands, "")
+	path, _, err := composeLeadInstructionsWithBytes(dir, rec, manual, steer, commands, false, "")
 	return path, err
 }
 
-func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands bool, scratch string, addenda ...string) (string, int, error) {
+func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer string, commands, execLocked bool, scratch string, addenda ...string) (string, int, error) {
 	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
 	text := hostedLeadCronGuidance + " "
+	if execLocked {
+		text += hostedExecLockedGuidance + " "
+	}
 	if steer != "" {
 		text += steer + " "
 	}

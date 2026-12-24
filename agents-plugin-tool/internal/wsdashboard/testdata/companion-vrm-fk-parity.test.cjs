@@ -4,11 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
+const { readAssetSource } = require('./asset-source.cjs');
 
 test('live mixed FK is immediate and seeds smooth procedural fallback', async () => {
   const assets = path.join(__dirname, '..', 'assets');
   const { THREE } = await import(pathToFileURL(path.join(assets, 'companion-vrm-runtime.mjs')).href);
-  const source = fs.readFileSync(path.join(assets, 'dashboard-companion-vrm-avatar.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-companion-vrm-avatar.js');
   // Execute the production closure with real quaternion/Euler nodes.
   const start = source.indexOf('    function followPose(');
   const end = source.indexOf('\n    function updatePoseAndLook', start);

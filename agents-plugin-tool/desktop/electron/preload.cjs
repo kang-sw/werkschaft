@@ -40,6 +40,7 @@ const CHANNELS = Object.freeze({
   DUMP_COPY: 'ws:dump:copy',
   FRONTEND_BREADCRUMBS: 'ws:frontend:breadcrumbs',
   COMPANION_SHORTCUT: 'ws:companion-shortcut',
+  CARD_RELOAD: 'ws:card-reload',
   INIT: 'ws:init',
   BROWSER: 'ws:browser',
   BROWSER_STATE: 'ws:browser-state',
@@ -119,6 +120,18 @@ function installDesktop(init) {
   const onCompanionShortcut = (callback) => {
     ipcRenderer.on(CHANNELS.COMPANION_SHORTCUT, () => callback());
   };
+  const cardReloadListeners = new Set();
+  ipcRenderer.on(CHANNELS.CARD_RELOAD, () => {
+    if (!isTop() || location.origin !== init.origin || loginGate()) return;
+    for (const callback of [...cardReloadListeners]) {
+      try { callback(); } catch {}
+    }
+  });
+  const onCardReload = (callback) => {
+    if (typeof callback !== 'function') return () => false;
+    cardReloadListeners.add(callback);
+    return () => cardReloadListeners.delete(callback);
+  };
   const copyDumpPath = (path) => ipcRenderer.invoke(CHANNELS.DUMP_COPY, path).then((ok) => ok === true, () => false);
   const channel = init.update?.channel ?? null;
   const send = (command) => {
@@ -193,7 +206,7 @@ function installDesktop(init) {
     });
   }
   // An unconfigured updater (init.update null) exposes no `update` at all.
-  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath, ...trace } : { runtimeUpdate, login, daemon, onCompanionShortcut, copyDumpPath, ...trace }));
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon, onCompanionShortcut, onCardReload, copyDumpPath, ...trace } : { runtimeUpdate, login, daemon, onCompanionShortcut, onCardReload, copyDumpPath, ...trace }));
   if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
 }
 

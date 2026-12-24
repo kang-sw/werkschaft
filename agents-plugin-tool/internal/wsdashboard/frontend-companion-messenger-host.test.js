@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Three-tier companion activation (off | messenger | avatar): the level
 // resolver, the focus reporter's avatar-only agent gate, the shell host's
@@ -60,7 +61,7 @@ function loadHost({ width = 1280, height = 800, media = mediaFixture(), brain } 
     vm.runInContext(fs.readFileSync(launcherBundle, "utf8"), context);
   }
   for (const name of ["builtins", "packs", "focus", "reflex", "messenger-md", "messenger-resize", "messenger-control", "messenger", "messenger-presence", "messenger-host"]) {
-    vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   const C = win.WsCompanion, M = win.WsCompanionMessenger;
   const realLoader = C.packLoader;
@@ -332,7 +333,7 @@ test("messenger host: a Brain user-send never reaches the reflex layer, while th
   assert.match(src, /if \(S\.opts\?\.reflex !== false\) global\.WsCompanion\?\.reflex\?\.onUserSend\?\.\(data\);/);
   const host = assets("dashboard-companion-messenger-host.js");
   assert.match(host, /reflex: false,/, "the Messenger-only host opts out");
-  assert.doesNotMatch(assets("dashboard-companion-stage-layout.js"), /reflex: false/, "the stage keeps the reflex");
+  assert.doesNotMatch(readAssetSource("wsdashboard", "dashboard-companion-stage-layout.js"), /reflex: false/, "the stage keeps the reflex");
   const lifecycle = assets("dashboard-lifecycle.js");
   assert.match(lifecycle, /if \(shCompanionKind === "avatar"\) window\.WsCompanion\?\.reflex\?\.onBrainState\?\.\(detail\);/,
     "Brain-state reflex moves run only with the avatar stage mounted (a scenery-only stage has no body)");
@@ -604,7 +605,7 @@ test("messenger registers the mounted Brain once with the shared overlay broker"
 });
 
 test("docked VRM anchor uses the laptop edge and preserves invalid/2D/top fallbacks", () => {
-  const source = assets("dashboard-companion-stage-layout.js");
+  const source = readAssetSource("wsdashboard", "dashboard-companion-stage-layout.js");
   const body = source.slice(source.indexOf("getAnchorRect() {") + "getAnchorRect() {".length, source.indexOf("\n          },", source.indexOf("getAnchorRect() {")));
   const slot = { left: 12, right: 352, top: 720, bottom: 948, width: 340, height: 228 };
   let laptop = { left: 120, right: 200, top: 800, bottom: 860, width: 80, height: 60 };

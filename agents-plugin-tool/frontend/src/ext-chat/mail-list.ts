@@ -29,7 +29,7 @@ class RowView {
     this.view = view; this.id = id; this.host.dataset.thread = id;
     this.chk = check(tr("js.extchat.mail_select"), on => view.select(id, on), 'em-row-chk'); this.star = check(tr("js.extchat.mail_star"), on => view.starThread(id, on), 'em-star-input');
     const chk = el('label', 'em-col-chk'), star = el('label', 'em-col-star'), sender = el('div', 'em-cell-sender em-col-sender'), subject = el('div', 'em-cell-subject em-col-subject'), flow = el('div', 'em-cell-subj-flow'), date = el('div', 'em-date-cell em-col-date');
-    chk.append(this.chk); star.append(this.star); this.dot.setAttribute('aria-hidden', 'true'); sender.append(this.dot, this.sender, this.count); this.badges.append(localBadge()); flow.append(this.subject); subject.append(this.badges, flow); this.compactAtt.append(icon('paperclip')); date.append(this.compactAtt, this.date);
+    chk.append(this.chk); star.append(this.star); this.dot.setAttribute('role', 'img'); this.dot.title = tr("js.extchat.mail_unread"); this.dot.setAttribute('aria-label', this.dot.title); sender.append(this.dot, this.sender, this.count); this.badges.append(localBadge()); flow.append(this.subject); subject.append(this.badges, flow); this.compactAtt.append(icon('paperclip')); date.append(this.compactAtt, this.date);
     this.row.tabIndex = 0; this.row.setAttribute('role', 'button'); this.row.append(chk, star, this.status, this.att, sender, subject, date, this.size); this.inner.append(this.row); this.host.append(this.inner);
     this.row.onclick = event => { if (!(event.target as HTMLElement).closest('label')) view.pick(id); };
     this.row.onkeydown = event => { if (event.target === this.row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); view.pick(id); } };

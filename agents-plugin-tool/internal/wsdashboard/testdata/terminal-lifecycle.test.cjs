@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../assets/terminal.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const source = readAssetSource('wsdashboard', 'terminal.js');
 
 function element(tag = 'div') {
   return {

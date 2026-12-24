@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const source = readAssetSource('wsdashboard', 'dashboard.js');
-const openStream = source.match(/  function openStream\(path, on\) \{[\s\S]*?\n  \}\n  \/\/ Immutable tree inputs/)[0].replace(/\n  \/\/ Immutable tree inputs$/, '');
+const openStream = source.match(/  function openStream\(path, on\) \{[\s\S]*?\n  \}\n/)[0];
 
 test('visibility follows both sources and disposes each connection listener', () => {
   const listeners = new Map(), sockets = [];

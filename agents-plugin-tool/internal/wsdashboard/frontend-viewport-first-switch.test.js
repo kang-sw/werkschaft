@@ -340,7 +340,7 @@ test('boardJump, selected-topic palette navigation and anchorRestore do not depe
 
 // --- 4. companion stage + relay ----------------------------------------------
 test('companion invalidated() reads no layout; the slot rect is read by the scheduled frame', () => {
-  const src = asset('dashboard-companion-stage-layout.js');
+  const src = readAssetSource('wsdashboard', 'dashboard-companion-stage-layout.js');
   // layout() itself is phased: it queues one coalesced wsReadPhase job whose
   // readLayout() takes the rects, then applies them in a write phase.
   const fn = ['invalidated', 'railDocked', 'layout'].map(name => extractFunc(src, name, '    ')).join('\n');
@@ -371,7 +371,7 @@ test('companion invalidated() reads no layout; the slot rect is read by the sche
   assert.equal(writes.length, 1, 'the measured layout applies in a write phase');
   writes.shift()();
   assert.equal(applied, 1);
-  const animate = asset('dashboard-companion-stage.js');
+  const animate = readAssetSource('wsdashboard', 'dashboard-companion-stage.js');
   assert.ok(/if \(S\.dirty\) \{ layoutCtrl\.layout\(\);/.test(animate), 'a dirty animate() tick defers to the phased layout()');
 });
 
@@ -396,7 +396,7 @@ function relayEnv() {
     showRegions: () => {}, shPost: () => {}, innerHeight: 1000, innerWidth: 1000,
   });
   installDocumentFragments(ctx);
-  vm.runInContext(asset('dashboard-companion-relay.js') + '\nthis.relay = startCompanionRelay();', ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-companion-relay.js') + '\nthis.relay = startCompanionRelay();', ctx);
   // Microtasks carry the semantic reveal; the timer queue frames the shared
   // layout scheduler (the fixture window has no requestAnimationFrame).
   const drainMicrotasks = () => { while (microtasks.length) microtasks.shift()(); };

@@ -208,7 +208,7 @@ func TestTicketMapPageIntegration(t *testing.T) {
 			t.Errorf("dashboard.js still names the retired %s", gone)
 		}
 	}
-	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ticketmap-focus.css", "assets/dashboard-ide-shell.css", "assets/dashboard-rail.css", "assets/dashboard-rail-tree.css", "assets/dashboard-rail-overlays.css", "assets/dashboard-rail-popovers.css", "assets/dashboard-rail-leads.css", "assets/dashboard-gallery.css"} {
+	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ticketmap-focus.css", "assets/dashboard-ide-shell.css", "assets/dashboard-ide-shell-handles.css", "assets/dashboard-rail.css", "assets/dashboard-rail-tree.css", "assets/dashboard-rail-overlays.css", "assets/dashboard-rail-popovers.css", "assets/dashboard-rail-leads.css", "assets/dashboard-rail-leads-compact.css", "assets/dashboard-gallery.css", "assets/dashboard-gallery-dock.css"} {
 		raw, err := dashboardFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

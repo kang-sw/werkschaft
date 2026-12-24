@@ -372,6 +372,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.UserMessagePreRouter = lead.UserMessagePreRouter
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
+		rec.CurlAccess = rec.Parent == nil && lead.CurlAccess
 		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
@@ -379,6 +380,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.WhiteboardOnly = false
 			rec.UserMessagePreRouter = false
 			rec.ConvHistoryAccess = false
+			rec.CurlAccess = false
 			rec.ComputerUseAccess = false
 			rec.DashboardControlAccess = false
 			if lead.CompanionRole == CompanionRoleMiniAssistant && lead.miniCwd != root {

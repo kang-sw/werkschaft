@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const assets = path.join(__dirname, "assets");
 
 test("clip anchors reuse outputs, preserve legacy transforms, and place head bubbles in camera space", async () => {
@@ -14,7 +15,7 @@ test("clip anchors reuse outputs, preserve legacy transforms, and place head bub
   const C = {};
   const context = vm.createContext({ window: { WsCompanion: C } });
   for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-props-math", "vrm-clip-solvers", "vrm-clip-rig"]) {
-    vm.runInContext(fs.readFileSync(path.join(assets, `dashboard-companion-${name}.js`), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   const scene = new THREE.Scene(), camera = new THREE.Object3D(), nodes = {};
   for (const name of ["hips", "spine", "chest", "head", "leftHand", "rightHand", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm",

@@ -46,7 +46,9 @@ var (
 	_ ChoiceLister         = PiRPCBackend{}
 	_ slotHomeBinder       = PiRPCBackend{}
 	_ workerSetup          = PiRPCBackend{}
-	_ piRuntimeBinder      = PiRPCBackend{}
+	_ piRuntimeBinder           = PiRPCBackend{}
+	_ credentialAware           = PiRPCBackend{}
+	_ openRouterFallbackBackend = PiRPCBackend{}
 )
 
 // PiRPCBackend drives one Pi SDK session over a virtual or dedicated pipe.
@@ -67,6 +69,11 @@ type PiRPCBackend struct {
 	// WithPiRuntime) and bound to the metadata store by Runner.SetMeta. A nil
 	// cache (a directly constructed backend) makes every effort read a no-op.
 	efforts *piEffortCache
+	// credentials and credentialStatus are bound by WithProviderCredentials to
+	// supply the shared OpenRouter fallback key in memory without touching
+	// auth.json or child process environments.
+	credentials      wscred.Source
+	credentialStatus func(provider string) (bool, error)
 }
 
 func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
@@ -111,6 +118,56 @@ func (b PiRPCBackend) withSlotHomeResolver(resolve func() string) Backend {
 	}
 	b.ResolveHome = resolve
 	return b
+}
+
+func (b PiRPCBackend) withProviderCredentials(source wscred.Source, status func(provider string) (bool, error)) Backend {
+	b.credentials = source
+	b.credentialStatus = status
+	return b
+}
+
+// openRouterFallbackSecret reads the shared OpenRouter API key from the
+// in-memory credential store. Returns a zero Secret when unconfigured or
+// unavailable; never logs or mutates on-disk auth files.
+func (b PiRPCBackend) openRouterFallbackSecret(ctx context.Context) wscred.Secret {
+	if b.credentials == nil {
+		return wscred.Secret{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cred, err := b.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouter})
+	if err != nil {
+		return wscred.Secret{}
+	}
+	key := strings.TrimSpace(cred.Secret.Reveal())
+	if key == "" {
+		return wscred.Secret{}
+	}
+	return wscred.NewSecret(key)
+}
+
+func (b PiRPCBackend) hasSharedOpenRouterKey() bool {
+	if b.credentials != nil {
+		return !b.openRouterFallbackSecret(context.Background()).IsZero()
+	}
+	if b.credentialStatus != nil {
+		ok, err := b.credentialStatus(string(wscred.ProviderOpenRouter))
+		return err == nil && ok
+	}
+	return false
+}
+
+func (b PiRPCBackend) openRouterKeyGeneration() uint64 {
+	type keyGenSource interface{ OpenRouterKeyGeneration() uint64 }
+	if src, ok := b.credentials.(keyGenSource); ok && src != nil {
+		return src.OpenRouterKeyGeneration()
+	}
+	return 0
+}
+
+func (PiRPCBackend) clearOpenRouterChoices() {
+	ClearPiRPCChoices("")
 }
 
 // bundledRuntime is the same cached readiness used by account status.
@@ -178,6 +235,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			EphemeralNoScratchCwd:     true,
 			EphemeralIsolatedStateDir: false,
 			SourceEventTokenUsage:     true,
+			SharedOpenRouterFallback:  true,
 		},
 		// One-shot probe, 2026-11-29, pi 1.5.2: `pi -p --no-session -ne
 		// --no-mcp -nt -ns -np --no-themes -na -nc [--provider P --model M]
@@ -433,7 +491,7 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	}
 	probeCh := make(chan probeResult, 1)
 	go func() {
-		models, efforts, err := probePiRPCChoices(ctx, st, home)
+		models, efforts, err := probePiRPCChoices(ctx, st, home, b.openRouterFallbackSecret(ctx))
 		probeCh <- probeResult{models: models, efforts: efforts, err: err}
 	}()
 	var catalogCh chan openRouterSnapshot
@@ -515,7 +573,14 @@ func mergePiRPCOpenRouterChoices(bundled []ModelChoice, snap openRouterSnapshot)
 	return out
 }
 
-func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string) ([]ModelChoice, []string, error) {
+func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home string, fallback ...wscred.Secret) (out []ModelChoice, levels []string, probeErr error) {
+	defer func() {
+		if probeErr != nil && len(fallback) > 0 && !fallback[0].IsZero() {
+			if clean := pirpcRedact(probeErr.Error(), fallback[0].Reveal()); clean != probeErr.Error() {
+				probeErr = errors.New(clean)
+			}
+		}
+	}()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -527,7 +592,7 @@ func probePiRPCChoices(ctx context.Context, st wspiruntime.RuntimeStatus, home s
 		return nil, nil, err
 	}
 	spec := StartSpec{Ephemeral: true, Env: environ(), AccountConfigDir: home}
-	open, err := pirpcOpenLine(spec, cwd)
+	open, err := pirpcOpenLine(spec, cwd, fallback...)
 	if err != nil {
 		return nil, nil, err
 	}

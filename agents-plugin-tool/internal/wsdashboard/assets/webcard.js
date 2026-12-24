@@ -313,9 +313,11 @@
     }, SETTLE);
   }
   function reload(card) {
+    if (!isActive(card) || card.disposed) return false;
     var w = card.w;
     if (w.ext && w.ext.on && w.ext.live()) w.ext.reload();
     else register(card, null, true);
+    return true;
   }
   function tabHref(card) {
     var w = card.w;
@@ -665,7 +667,7 @@
     build(card);
     return {
       card: card,
-      reload: function () { reload(card); },
+      reload: function () { return reload(card); },
       update: function (data) { return updateGlobal(card, data); },
       unmount: function () { return unmountGlobal(card); }
     };
@@ -694,6 +696,7 @@
       button();
     },
     open: open,
+    reload: reload,
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,

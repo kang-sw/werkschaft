@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/cpubudget"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -84,6 +85,11 @@ type HostedJobRow struct {
 	// CallReason is optional caller-supplied intent persisted on the row,
 	// separate from completion notices, LockNotice, and LockOutcome.
 	CallReason string
+	// CPUAdvisory is zero until the holder reports an unlocked CPU trip.
+	// ExecLockedAvailable captures the owner's launch-time eligibility for
+	// completion notices, independent of the reader of a later tail.
+	CPUAdvisory         cpubudget.Advisory
+	ExecLockedAvailable bool
 	// RemoteCleanupState is empty without proof; only acked or never_started
 	// certifies a terminal remote domain across daemon replacement.
 	RemoteCleanupState string

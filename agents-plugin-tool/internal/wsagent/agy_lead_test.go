@@ -501,9 +501,13 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 				t.Fatalf("one session request: %d", len(news))
 			}
 			text, _ := acpField(t, news[0], "_meta", "antigravity", "systemPrompt", "append").(string)
-			base := leadKeySentence(key) + leadManualOnly
+			head := leadKeySentence(key)
+			if tc.cutover {
+				head += hostedExecLockedGuidance + " "
+			}
+			base := head + leadManualOnly
 			if manual != nil {
-				base = leadKeySentence(key) + "The workflow manual below is binding and stays in this prompt across compaction. " +
+				base = head + "The workflow manual below is binding and stays in this prompt across compaction. " +
 					"Use the session state delivered with your first turn or in a `## Hosted Session Restore` bundle: it already carries fresh `## Session State` after compaction or daemon restart, so do not call `workflow_state` right after receiving one. " +
 					"Call `workflow_state` with this key only for mid-session refreshes or if a restore bundle reports a render error.\n\n" +
 					manual.text

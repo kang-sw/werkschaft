@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const { installDocumentFragments } = require("./testdata/document-fragments.cjs");
 
 function loadCompanion(globals = {}) {
@@ -22,7 +23,7 @@ function loadCompanion(globals = {}) {
     "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
-      fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
+      readAssetSource("wsdashboard", `dashboard-companion-${name}.js`),
       context,
       { filename: `dashboard-companion-${name}.js` }
     );

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function readAsset(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
@@ -106,8 +107,8 @@ function loadComposerEnv(opts = {}) {
     setTimeout,
     clearTimeout
   });
-  vm.runInContext(readAsset("dashboard-voice-ptt.js"), ctx);
-  vm.runInContext(readAsset("dashboard-voice.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice-ptt.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice.js"), ctx);
   ready = true;
   return { win, doc, composer, ctext, csend, cap, cfoot, slot, btn };
 }
@@ -231,9 +232,11 @@ test("dashboard-voice.css uses tonal tokens, 8-frame digital animations, multi-l
   assert.match(css, /:root\[data-animation-paused\]/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 
-  // dashboard-voice.js stays strictly below its 1,019-line baseline
-  const voiceLines = readAsset("dashboard-voice.js").split("\n").length;
-  assert.ok(voiceLines < 1019, `expected dashboard-voice.js (${voiceLines}) < 1019`);
+  // dashboard-voice.js and dashboard-voice-controller.js stay strictly below the 1,019-line baseline
+  for (const name of ["dashboard-voice.js", "dashboard-voice-controller.js"]) {
+    const voiceLines = readAsset(name).split("\n").length;
+    assert.ok(voiceLines < 1019, `expected ${name} (${voiceLines}) < 1019`);
+  }
 
   // js.voice.setup exists in all 11 locale tables
   const locales = ["en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "it", "pt-BR", "ru"];

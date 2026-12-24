@@ -633,11 +633,17 @@
     load(card);
     return {
       card: card, shown: function () { resumeView(card); },
-      reload: function () { requestReload(card); },
+      reload: function () {
+        if (!isActive(card) || card.disposed || !card.data || !card.data.path) return false;
+        requestReload(card);
+        return true;
+      },
       update: function (data) { return updateGlobal(card, data); },
       unmount: function () { return unmountGlobal(card); }
     };
   }
+
+  var paneByEl = new WeakMap();
 
   window.WsPreview = {
     setup: function (h) {
@@ -659,6 +665,18 @@
       hooks = {};
     },
     viewState: viewState, restoreView: restoreView, resumeView: resumeView, targetKey: previewKeyNoLine,
+    reload: function (card) {
+      if (!isActive(card) || card.disposed || !card.data || !card.data.path) return false;
+      requestReload(card);
+      return true;
+    },
+    paneFor: function (el) {
+      if (!el) return null;
+      var paneEl = el.classList && el.classList.contains("file-preview-pane")
+        ? el
+        : (el.closest ? el.closest(".file-preview-pane") : null);
+      return paneEl ? (paneByEl.get(paneEl) || null) : null;
+    },
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
@@ -756,11 +774,17 @@
           return state && Object.assign({ path: current.path, root: view.data.root || "", line: view.data.line }, state);
         },
         resumeView: function () { resumeView(view); },
+        reload: function () {
+          if (!sessionActive || destroyed || !current || view._previewClosed || !view.data || !view.data.path) return false;
+          requestReload(view);
+          return true;
+        },
         current: function () { return current; },
         destroy: function () {
           if (destroyed) return;
           destroyed = true;
           pane.close(true);
+          if (el && paneByEl.get(el) === pane) paneByEl.delete(el);
           var index = panes.indexOf(pane);
           if (index >= 0) panes.splice(index, 1);
           if (typeof cards !== "undefined" && cards && cards.scrollForget) cards.scrollForget(view);
@@ -771,6 +795,7 @@
           actionBar.textContent = "";
         }
       };
+      if (el) paneByEl.set(el, pane);
       function onKeep() {
         var previous = pane.close();
         if (previous) window.WsPreview.open(previous.path, Object.assign({}, previous.options, previous.zoom ? { keep: true, zoom: previous.zoom } : { keep: true }));

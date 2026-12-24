@@ -111,6 +111,9 @@ func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 		fmt.Fprintf(&b, " after %s", (time.Duration(row.EndedAt-row.StartedAt) * time.Millisecond).Round(100*time.Millisecond))
 	}
 	b.WriteString(".\n")
+	if advisory := row.CPUAdvisoryText(row.ExecLockedAvailable); advisory != "" {
+		fmt.Fprintf(&b, "cpu_advisory: %s\n", advisory)
+	}
 	if cmd := displayCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}

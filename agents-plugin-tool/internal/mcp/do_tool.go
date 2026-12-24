@@ -171,7 +171,11 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		if _, unknown := args[key].(doUnknown); unknown {
 			continue
 		}
-		if reason := doSchemaValueError(args[key], catalogSchemaMap(property)); reason != "" {
+		validate := doSchemaValueError
+		if name == curlTool {
+			validate = curlSchemaValueError
+		}
+		if reason := validate(args[key], catalogSchemaMap(property)); reason != "" {
 			problems = append(problems, key+": "+reason)
 		}
 	}
@@ -667,10 +671,14 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		parentID = ""
 	}
 	innerKey, _ := args["session_key"].(string)
-	input, _ := json.Marshal(args)
-	preview := doPreview(string(input), callerKey, innerKey)
+	preview := "curl: HTTP request"
+	if canonical != curlTool {
+		input, _ := json.Marshal(args)
+		preview = doPreview(string(input), callerKey, innerKey)
+	}
 	audit := func(kind wsaudit.Kind, out string, ok bool) {
-		if s.auditSink == nil {
+		// Curl emits metadata-only envelopes at the shared dispatch boundary.
+		if s.auditSink == nil || canonical == curlTool {
 			return
 		}
 		session, harness := s.conversation, s.currentHarness()
@@ -711,7 +719,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	// strictArgSchema is set by callToolInternal only at its
 	// strictDoArguments failure point; never inferred from refusal text.
 	var strictArgSchema *wsdo.InputSchema
-	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
+	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, curlAuditSeq: seq, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
 	for _, images := range collectors {
 		images.collect(resp)
 	}
@@ -749,6 +757,12 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	if canonical == curlTool {
+		result.Summary = "curl: HTTP request completed"
+		if failed {
+			result.Summary = "curl: HTTP request failed"
+		}
+	}
 	if resp.splitBaseRefusal != "" {
 		// Typed split-base signal (6533): wsdo records it by JS error
 		// identity and formats an uncaught escape verbatim. Never derive
@@ -785,7 +799,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); canonical == curlTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Werkschaft CI Field Hardware props: palette + authentic mark painters, 3D
 // builders (mesh names, triangle budget), build-once textures, studio theme
@@ -62,8 +63,8 @@ function loadModules({ canvas = true, extra = {} } = {}) {
   }
   const ctx = vm.createContext(globals);
   for (const name of ["vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props"]) {
-    const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
+    const file = `dashboard-companion-${name}.js`;
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return { C: win.WsCompanion, stats };
 }

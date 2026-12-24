@@ -445,7 +445,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -765,7 +765,7 @@
     }
     function launchSnap(level, ack) {
       var chosen = currentPick(), controls = draft ? draft.snapshot() : {
-        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: []
+        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, curlAccess: false, extChat: []
       };
       var form = {
         harness: P.harness,
@@ -780,6 +780,7 @@
         whiteboardFirst: controls.whiteboardOnly,
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
+        curlAccess: controls.curlAccess,
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };

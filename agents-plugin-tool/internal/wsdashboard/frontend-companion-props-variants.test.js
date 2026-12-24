@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Co-lead laptop chassis variants, seeded looks, die-cut sticker painter, the
 // off-frame resting Pineapple Phone, the deep under-desk swap, and the prop
@@ -62,8 +63,8 @@ function loadModules({ canvas = true, quadratic = true } = {}) {
   }
   const ctx = vm.createContext(globals);
   for (const name of MODULES) {
-    const src = fs.readFileSync(path.join(ASSETS, `dashboard-companion-${name}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
+    const file = `dashboard-companion-${name}.js`;
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return { C: win.WsCompanion, stats };
 }
@@ -303,7 +304,7 @@ test("co-lead exposes the calibrated smartphone scale that Live's clip rig consu
   assert.equal(co.getPhoneScale(), 1.4);
   assert.notEqual(co.getPhoneScale(), base);
   // Live wires the clip rig's phoneScale through this accessor.
-  const live = fs.readFileSync(path.join(ASSETS, "dashboard-companion-vrm.js"), "utf8");
+  const live = readAssetSource("wsdashboard", "dashboard-companion-vrm.js");
   assert.match(live, /phoneScale:\s*\(\)\s*=>\s*S\.props\?\.getPhoneScale\?\.\(\)/);
 });
 

@@ -69,7 +69,7 @@ export function installOpenRouterIdentity(modelRuntime, session) {
       const scope = requestScopes.getStore();
       if (scope && !scope.fingerprint && providerOrModel && typeof providerOrModel === "object" &&
           providerOrModel.provider === "openrouter" && overrides?.apiKey === undefined &&
-          (result?.source === "stored credential" || result?.source === "OAuth") &&
+          (result?.source === "stored credential" || result?.source === "OAuth" || result?.source === "ws fallback") &&
           typeof result.auth?.apiKey === "string") {
         scope.fingerprint = openRouterFingerprint(result.auth.apiKey);
       }

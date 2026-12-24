@@ -360,6 +360,11 @@ type Options struct {
 	// AccountSlots is the daemon's in-memory per-harness account slot registry
 	// (D11). Nil uses the implicit default slot for every conversation.
 	AccountSlots *wscred.AccountSlotRegistry
+	// OpenRouterKeyGeneration optionally supplies the key-change-only shared
+	// OpenRouter generation counter from wscred.Store. When nil, Runner falls
+	// back to inspecting PiRPCBackend's bound credential source if it exposes
+	// OpenRouterKeyGeneration() uint64.
+	OpenRouterKeyGeneration func() uint64
 	// PiRuntime shares bundled SDK and host readiness across backends that
 	// implement piRuntimeBinder. The daemon supplies a system resolver.
 	// An unbound backend skips host discovery during availability checks.

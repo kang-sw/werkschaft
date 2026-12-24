@@ -611,3 +611,61 @@ test('a crashed card can be navigated or reloaded explicitly and an idle predece
   assert.deepEqual(t.take(), [{ id: 'a', event: 'error', code: 'renderer-crashed' }]);
   assert.equal(incidents[3], t.views[1].webContents);
 });
+
+test('plain platform CmdOrCtrl+R reloads a focused live native browser card once', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const t = setup({ platform });
+    t.open('a');
+    const { webContents: wc, ops } = t.views[0];
+    wc.isFocused = () => true;
+    ops.length = 0;
+    const mod = platform === 'darwin'
+      ? { meta: true, control: false }
+      : { control: true, meta: false };
+    const otherMod = platform === 'darwin'
+      ? { control: true, meta: false }
+      : { meta: true, control: false };
+    const send = (input) => {
+      let prevented = 0;
+      wc.emit('before-input-event', { preventDefault() { prevented += 1; } }, input);
+      return prevented;
+    };
+
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 1, platform);
+    assert.equal(send({ type: 'keyDown', key: 'R', ...mod }), 1, platform);
+    assert.equal(ops.filter(([op]) => op === 'reload').length, 2, platform);
+
+    for (const ignored of [
+      { type: 'keyDown', key: 'r', ...mod, isAutoRepeat: true },
+      { type: 'keyDown', key: 'r', ...mod, shift: true },
+      { type: 'keyDown', key: 'r', ...mod, alt: true },
+      { type: 'keyDown', key: 'r', ...otherMod },
+      { type: 'keyDown', key: 'r', control: true, meta: true },
+      { type: 'keyDown', key: 'k', ...mod },
+      { type: 'keyDown', key: 'F5', ...mod },
+      { type: 'keyUp', key: 'r', ...mod },
+    ]) {
+      assert.equal(send(ignored), 0, `${platform}: ${JSON.stringify(ignored)}`);
+    }
+    assert.equal(ops.filter(([op]) => op === 'reload').length, 2, platform);
+
+    wc.isFocused = () => false;
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 0, `${platform}: unfocused`);
+    wc.isFocused = () => true;
+
+    t.cards.suppressForCamera(true);
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 0, `${platform}: suppressed`);
+    t.cards.suppressForCamera(false);
+
+    t.run('setVisible', { id: 'a', visible: false });
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 0, `${platform}: hidden`);
+    t.run('setVisible', { id: 'a', visible: true });
+
+    wc.emit('render-process-gone', {}, { reason: 'crashed' });
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 0, `${platform}: crashed`);
+
+    wc.destroyed = true;
+    assert.equal(send({ type: 'keyDown', key: 'r', ...mod }), 0, `${platform}: destroyed`);
+    assert.equal(ops.filter(([op]) => op === 'reload').length, 2, platform);
+  }
+});
