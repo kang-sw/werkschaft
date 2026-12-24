@@ -34,6 +34,8 @@ func TestWhiteboardExecuteReportLooseProse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The executor read the board, so the uncommitted key is a legitimate noop.
+	p.boardReadCalls = 1
 	p.items["plan"].observe(wswhiteboard.Outcome{IDs: []int{41}}, true, nil, nil)
 	turn := p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: prose})
 	var got boardExecuteResult
@@ -52,6 +54,7 @@ func TestWhiteboardExecuteReportLooseProse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.boardReadCalls = 1
 	p.items["plan"].observe(wswhiteboard.Outcome{IDs: []int{41}}, true, nil, nil)
 	turn = p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: prose})
 	head, report := splitReportSection(t, turn.Message)
@@ -60,12 +63,14 @@ func TestWhiteboardExecuteReportLooseProse(t *testing.T) {
 		t.Fatalf("text report placement: %q", turn.Message)
 	}
 
-	// A clean turn with zero commits is noop and still preserves the prose.
+	// A clean turn that read the board and committed nothing is noop and
+	// still preserves the prose.
 	p, _, _, err = parseBoardExecution("board-key", map[string]any{
 		"intents": map[string]any{"plan": "Add a check."}, "format": "json"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.boardReadCalls = 1
 	turn = p.prepare(wsagent.TurnResult{Status: wsagent.TurnDone, Message: "Nothing to change.\n## Issues\nBoard already correct."})
 	if err := json.Unmarshal([]byte(turn.Message), &got); err != nil {
 		t.Fatal(err)
@@ -319,7 +324,11 @@ func TestWhiteboardExecuteRefusedEarlyHeaderIsolation(t *testing.T) {
 			w.proc.reply("## Changes\nNothing applied.")
 			got := executeResult(t, call.await(t), false)
 			item := got.Results["plan"]
-			if got.Status != "noop" || item.Status != "noop" || item.Error != "" || len(item.IDs) != 0 {
+			// The live key is never charged with the refusal text; the
+			// turn-wide unmatched header fails it with lead guidance (7679).
+			if got.Status != "failed" || got.FailureReason != boardFailureUnmatchedHeader || got.Retryable ||
+				!strings.Contains(got.Error, "matched no intent") || item.Status != "failed" || item.Error != got.Error ||
+				strings.Contains(item.Error, "start commands with intent") || len(item.IDs) != 0 {
 				t.Fatalf("unmatched header charged the live intent: %+v", got)
 			}
 			f.checkDelivery(t, w, 0)
@@ -338,6 +347,9 @@ func TestWhiteboardExecuteRefusedNoopAndOtherKeyDoNotClear(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.childKey = "child-x"
+		// The executor read the board, so an uncommitted, unrefused key
+		// is a legitimate noop.
+		p.boardReadCalls = 1
 		return p
 	}
 	charge := func(p *boardExecution, key, caller string) {
