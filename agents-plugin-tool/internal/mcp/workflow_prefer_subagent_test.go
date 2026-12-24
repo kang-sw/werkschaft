@@ -171,11 +171,15 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 	if strings.Contains(offAgainText, "Use `ws:lead-delegate` for bounded investigation") {
 		t.Fatalf("global off workflow.prefer_subagent must remove appended lead-prefer-subagent:\n%s", offAgainText)
 	}
-	// The knob adds only its invocation hint; the embedded flows stay intact.
+	// The knob changes only the on-only invocation hint and the shipped
+	// ws:delegation copy; headings, steps, and gates stay intact in both.
 	const hint = "Use `ws:lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean."
-	if strings.Count(onText, hint) != 1 || strings.Replace(onText, "\n\n"+hint, "", 1) != offAgainText {
-		t.Fatal("prefer-subagent must change only the invocation hint")
+	if strings.Count(onText, hint) != 1 {
+		t.Fatal("prefer-subagent on must carry the invocation hint exactly once")
 	}
+	assertShippedDelegationDiffOnly(t, "global on/off manual", onText, offAgainText, "ws:lead-delegate")
+	assertShippedManualCopy(t, "global on manual", onText, "ws", true)
+	assertShippedManualCopy(t, "global off manual", offAgainText, "ws", false)
 	helper := strings.Index(onText, "### Spawning helpers")
 	flow := strings.Index(onText, "## Ticket (ws:lead-ticket)")
 	if at := strings.Index(onText, hint); helper < 0 || flow < 0 || at < helper || at > flow {
