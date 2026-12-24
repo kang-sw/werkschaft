@@ -467,7 +467,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T05:55:06Z"
+        "touched_at": "2026-12-24T05:55:44Z",
+        "impl": {
+          "branch": "impl/develop/legal-mossy-goofy"
+        }
       }
     },
     "261224-bug-daemon-hotpath-stat-and-alloc-churn": {
