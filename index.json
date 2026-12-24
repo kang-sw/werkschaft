@@ -511,7 +511,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:22:32Z"
+        "touched_at": "2026-12-24T22:22:50Z",
+        "impl": {
+          "branch": "impl/develop/duke-grope-brook"
+        }
       }
     },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
