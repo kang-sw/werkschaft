@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dca33f28994d7f0a
 sage-review-completeness-reviewed: dca33f28994d7f0a
+completed: 2026-12-25
 ---
 
 # Encrypt Werkschaft Credential and Remote-Bridge Secrets at Rest (0.57.0 T3)
@@ -186,3 +187,12 @@ Depends on Phase 1. Independent of Phase 2 except the shared release gate.
    - Existing tests asserting `user_version == 1` on the bridge DB (`account_store_test.go:35,138`, `account_credentials_recovery_test.go:82`, `account_move_cleanup_test.go:179`, `bridge_store_mesh_test.go:294`, `pairing_account_test.go:370`, `pwa_origin_test.go:96`, `bridge_store_test.go:146-199` and the sidecar-isolation test) move to `2`; mailbox-DB `user_version == 1` assertions stay; `TestBridgeStorePersistenceAndPermissions` keeps its `runtime.GOOS` guard; a `//go:build windows` test asserts the owner-only protected DACL on the freshly created DB and sidecars.
    - Commands: `go test -race ./internal/wsremote/...` and `go test -race ./cmd/ws-mcp/ -run 'RemoteBridge|CompanionRemote'` via `ws/exec.locked` (split packages per lock); `GOOS=windows go vet` + `go test -c` for `wsremote`; ratchet/static guards pass.
 
+### Result (def28a5a4d) - 2026-12-25
+
+Migrated the remote bridge to user_version 2. The transaction seals 13 secret columns with table, column and row binding and replaces pairing codes with keyed digests. The mailbox stays at version 1. The bridge uses the credential keyring, prepares owner-only sidecars before SQLite opens them and refuses orphan WALs. The authenticated status API reports salt-only protection or recovery guidance without exposing local paths. The current frontend does not render protection_warning and truncates server messages at 240 characters, which can cut off the reset command. The full diagnostic remains available through the API and daemon log. Scenario row 82b records the approved T3 boundary and limits.
+
+- The bridge checks the keyring before opening SQLite to preserve unreadable-key v1 databases and uncheckpointed WALs. The one-time upgrade uses secure deletion and a post-commit VACUUM to clear stale free space. If VACUUM fails after commit, the sealed data survives but the bridge may need a restart, which does not repeat that cleanup. Plaintext backups made before migration remain outside scope.
+- All ticket checks passed with zero warnings. Native macOS race suites passed 768 top-level tests with no skips across wssecret, wsprivfile, wscred and wsremote plus focused dashboard and CLI tests. Included real ioreg, migration and rollback, actual SealLegacy beside an unopened v1 WAL, and reset refusal under lock. Both static guards, native go vet ./..., browser-tagged dashboard compile and Windows amd64 build ./..., vet and test compilation for all six packages passed.
+- The lead verified native ThinkPad Windows 11 with Go 1.26.2 on def28a5a4d. DPAPI, DACL, WAL and migration checks passed across wssecret, wsprivfile, wscred and wsremote with 37 top-level passes, no skips and clean vet. This supersedes the earlier Windows deferrals.
+- Additional full native dashboard suite passed 4,294 tests with 8 skips. Full CLI had 844 passes, 11 skips and one unrelated failure. TestDashboardReplacementLifetimeWiring pins 0.56 at dashboard_detach_test.go:38,42 against 0.57 in main.go:18, so ensure.go:302 refuses the prior-minor predecessor. All three files are unchanged from the base. All three failing subtests passed with only develop's fixture fix 90d93205f9 via go test -overlay. The lead accepted this existing failure.
+- Full review of `a8edcd68cd..def28a5a4d` cleared all four large reviewers. Minor notes cover duplicate error lists, guidance and fixture helpers, secure_delete staying enabled until restart, and additional integration coverage for bridge failure diagnostics and sibling mint refusal.
