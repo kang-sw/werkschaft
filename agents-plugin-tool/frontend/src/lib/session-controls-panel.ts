@@ -3,7 +3,7 @@ import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState
 
 export function permissionCount(s: Selections): number {
   return Number(s.dashboardControl) + Number(s.convHistory) + Number(s.extChat.length > 0)
-    + Number(s.computerUse) + Number(s.hiring);
+    + Number(s.computerUse) + Number(s.curlAccess) + Number(s.hiring);
 }
 
 function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, cls: string, text?: string) {
@@ -95,7 +95,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const count = add(counter, "b", "count");
   const meter = add(counter, "span", "meter");
   meter.setAttribute("aria-hidden", "true");
-  const segments = Array.from({ length: 5 }, () => add(meter, "i", "segment"));
+  const segments = Array.from({ length: 6 }, () => add(meter, "i", "segment"));
 
   const columns = add(root, "div", "columns");
   const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember"));
@@ -116,6 +116,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   list.setAttribute("aria-label", tr("js.lead.ext_chat"));
   const plugins = new Map<string, Row>();
   const computer = row(rights, tr("js.computer_use.title"), "computerUse");
+  const curl = row(rights, tr("js.controls.curl"), "curlAccess");
   const hiring = row(rights, tr("js.hire.root.title"), "hiring");
 
   const notice = add(root, "div", "notice");
@@ -143,6 +144,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
   bind(computer, "computerUse");
+  bind(curl, "curlAccess");
   bind(hiring, "hiring");
 
   chat.el.addEventListener("click", () => {
@@ -318,6 +320,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const computerHint = !s.computerSupported ? unsupported : s.readOnly ? tr("js.computer_use.read_only") : "";
     draw(computer, s.computerUse, s.busy || !s.computerSupported,
       computerHint || tr("js.controls.computer_hint"), computerHint || tr("js.computer_use.hint"));
+    const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
+    draw(curl, s.curlAccess, s.busy || !s.curlSupported,
+      curlHint || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
     const hiringHint = draft ? tr("js.controls.hiring_new")
       : s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
     draw(hiring, !draft && s.hiring, s.busy || draft || s.hiringDisabled,

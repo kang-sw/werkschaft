@@ -8,11 +8,12 @@ export interface Selections {
   convHistory: boolean;
   extChat: readonly string[];
   computerUse: boolean;
+  curlAccess: boolean;
   hiring: boolean;
 }
 
 export type ControlKey = keyof Selections;
-export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "hiring">;
+export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "curlAccess" | "hiring">;
 
 export interface ControlPlugin {
   plugin_id: string;
@@ -29,6 +30,7 @@ export interface PanelState extends Selections {
   preRouterRevision?: number;
   dashboardSupported: boolean;
   computerSupported: boolean;
+  curlSupported: boolean;
   plugins: readonly ControlPlugin[];
   hiringDisabled: boolean;
   hiringReason?: string;

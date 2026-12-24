@@ -487,6 +487,20 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { computer_use_access: true });
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
 
+  // Curl access writes through the generic settings route and toggles live without any restart band.
+  rowIn(pop, 'curlAccess').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
+  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
+  // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
+  rowIn(pop, 'curlAccess').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
+  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'false');
+
   // Hiring GET/POST use /s/:id/hiring and the real hire model.
   assert.equal(rowIn(pop, 'hiring').disabled, false);
   rowIn(pop, 'hiring').click();
@@ -796,7 +810,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   const owner = ownerFor('live-lan');
   const board = rowIn(pop, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
     assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
   }
   const stop = pop.querySelector('[data-stop="dashboardControl"]');
@@ -807,6 +821,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   owner.change('convHistory', true, tr);
   owner.change('extChat', ['p1'], tr);
   owner.change('computerUse', true, tr);
+  owner.change('curlAccess', true, tr);
   owner.change('hiring', true, tr);
   owner.change('whiteboardSidecar', true, tr);
   owner.stop('dashboardControl', true, tr);
@@ -827,4 +842,50 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   assert.deepEqual(boardPosts[1].body, { whiteboard_only: false });
   assert.equal(control.on(), false);
   assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
+});
+
+test('curlAccess requires strict SupportHarness.curl_access === true across disconnected, stale, and missing support', async () => {
+  // Missing curl_access flag on older daemon support keeps curlAccess disabled even if agent state has curl_access: true.
+  const stale = setupLive({
+    id: 'live-curl-stale',
+    agent: { whiteboard_only_rev: 1, curl_access: true, process: true },
+    support: [{ harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true }],
+  });
+  const c1 = composer(stale.hooks as any, stale.dom.trigger as any, { on: false, rev: 1 });
+  c1.sync({ ...stale.dom.agent });
+  await flush();
+  const pop1 = await openPanel(stale.dom);
+  assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
+  assert.equal(rowIn(pop1, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  ownerFor('live-curl-stale').change('curlAccess', false, tr);
+  await flush();
+  assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');
+  c1.destroy();
+
+  // Disconnect clears choices and immediately gates curlAccess until fresh support confirms curl_access === true.
+  const live = setupLive({
+    id: 'live-curl-disc',
+    agent: { whiteboard_only_rev: 1, process: true },
+  });
+  const c2 = composer(live.hooks as any, live.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...live.dom.agent });
+  await flush();
+  const pop2 = await openPanel(live.dom);
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, false, 'supported curl_access === true enables toggle');
+  c2.support(false);
+  await flush();
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'disconnected support gates curlAccess');
+  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  await flush();
+  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0, 'disconnected support refuses write');
+  // Reconnect with explicit false still gates curlAccess.
+  live.dom.state.support = [{ harness: 'claude', lead: true, available: true, curl_access: false }];
+  c2.support(true);
+  await flush();
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'explicit curl_access: false keeps toggle disabled');
+  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  await flush();
+  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
+  c2.destroy();
 });

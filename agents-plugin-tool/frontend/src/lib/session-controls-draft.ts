@@ -7,6 +7,7 @@ export interface Harness {
   user_message_pre_router?: boolean;
   workflow_mode?: boolean;
   computer_use_access?: boolean;
+  curl_access?: boolean;
   dashboard_control?: boolean;
   approval_capabilities?: object;
 }
@@ -22,6 +23,7 @@ export function support(h?: Harness | null) {
   return {
     dashboardSupported: lead && h.dashboard_control === true,
     computerSupported: lead && h.computer_use_access === true,
+    curlSupported: lead && h.curl_access === true,
     sidecarSupported: lead && h.whiteboard_sidecar === true,
     preRouterSupported: lead && h.user_message_pre_router === true,
     workflowModeSupported: lead && h.workflow_mode === true,
@@ -34,7 +36,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
   const state: PanelState = {
     whiteboardOnly, whiteboardSidecar: whiteboardOnly && saved.whiteboardSidecar === true,
     userMessagePreRouter: saved.userMessagePreRouter === true,
-    dashboardControl: false, convHistory: false, computerUse: false, extChat: [], hiring: false,
+    dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [], hiring: false,
     capable: true, sidecarBusy: false, hiringDisabled: true, busy: true, plugins: [], ...support(),
   };
   let discovery: AbortController | undefined;
@@ -49,7 +51,8 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     if (value && ((key === "whiteboardSidecar" && (!state.whiteboardOnly || !state.sidecarSupported))
         || (key === "userMessagePreRouter" && !state.preRouterSupported)
         || (key === "dashboardControl" && !state.dashboardSupported)
-        || (key === "computerUse" && !state.computerSupported))) return;
+        || (key === "computerUse" && !state.computerSupported)
+        || (key === "curlAccess" && !state.curlSupported))) return;
     state[key] = value;
     if (!state.whiteboardOnly) state.whiteboardSidecar = false;
   }
@@ -62,16 +65,18 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     const removed = (state.whiteboardSidecar && !state.sidecarSupported)
       || (state.userMessagePreRouter && !state.preRouterSupported)
       || (state.dashboardControl && !state.dashboardSupported)
-      || (state.computerUse && !state.computerSupported);
+      || (state.computerUse && !state.computerSupported)
+      || (state.curlAccess && !state.curlSupported);
     state.whiteboardSidecar &&= state.sidecarSupported;
     state.userMessagePreRouter &&= state.preRouterSupported;
     state.dashboardControl &&= state.dashboardSupported;
     state.computerUse &&= state.computerSupported;
+    state.curlAccess &&= state.curlSupported;
     return removed;
   }
 
   function importBlocked() {
-    return state.whiteboardSidecar || state.userMessagePreRouter || state.computerUse || state.extChat.length > 0;
+    return state.whiteboardSidecar || state.userMessagePreRouter || state.computerUse || state.curlAccess || state.extChat.length > 0;
   }
 
   function snapshot() {
@@ -80,7 +85,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
       whiteboardOnly: state.whiteboardOnly, whiteboardSidecar: state.whiteboardSidecar,
       userMessagePreRouter: state.userMessagePreRouter,
       dashboardControl: state.dashboardControl, convHistory: state.convHistory,
-      computerUse: state.computerUse, extChat: Object.freeze([...state.extChat]), hiring: false,
+      computerUse: state.computerUse, curlAccess: state.curlAccess, extChat: Object.freeze([...state.extChat]), hiring: false,
     });
   }
 
@@ -106,6 +111,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     if ((s.whiteboardSidecar && (!s.whiteboardOnly || !caps.sidecarSupported))
         || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
+        || (s.curlAccess && !caps.curlSupported)
         || (s.dashboardControl && !caps.dashboardSupported)
         || (!!workflowMode && !caps.workflowModeSupported)
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
@@ -122,7 +128,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
 // so a tier name alone is insufficient evidence for either wire field.
 function metadataError(h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier) {
   const modern = (!!h.approval_capabilities && typeof h.approval_capabilities === "object")
-    || h.whiteboard_sidecar === true || h.computer_use_access === true;
+    || h.whiteboard_sidecar === true || h.computer_use_access === true || h.curl_access === true;
   const offered = tier && Array.isArray(tiers) ? tiers.find(t => t.name === tier.name) : undefined;
   if (label && !modern && !offered?.bundle) return "js.controls.label_unsupported";
   if (tier?.bundle && offered?.bundle !== tier.bundle) return "js.controls.changed";
