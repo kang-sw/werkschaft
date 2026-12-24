@@ -135,6 +135,8 @@ type Record struct {
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	// ComputerUseAccess is the live top-level lead desktop-control opt-in.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// CurlAccess is the live top-level lead HTTP access opt-in.
+	CurlAccess bool `json:"curl_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session

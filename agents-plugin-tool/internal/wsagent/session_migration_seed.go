@@ -200,6 +200,7 @@ func (r *Runner) createMigratedLead(src Record, targetRoot string, seed migratio
 		PluginIsolation:        leadPluginIsolation(src.PluginIsolation),
 		AccountSlotID:          src.AccountSlotID,
 		ConvHistoryAccess:      src.ConvHistoryAccess,
+		CurlAccess:             src.topLevelInteractiveLead() && src.CurlAccess,
 		ComputerUseAccess:      src.ComputerUseAccess,
 		ExtChatAccess:          slices.Clone(src.ExtChatAccess),
 		WhiteboardFirst:        &wbOnly,

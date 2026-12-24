@@ -127,6 +127,8 @@ type State struct {
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// CurlAccess is the live top-level lead HTTP access opt-in.
+	CurlAccess bool `json:"curl_access,omitempty"`
 	// ComputerUseAccessEffective is the immutable process-start discovery snapshot.
 	ComputerUseAccessEffective bool `json:"computer_use_access_effective,omitempty"`
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
@@ -355,6 +357,7 @@ func closedState(rec Record) State {
 	}
 	st.PluginWarning = rec.PluginWarning
 	if rec.Lead && rec.Parent == nil {
+		st.CurlAccess = rec.topLevelInteractiveLead() && rec.CurlAccess
 		st.ComputerUseAccess = rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
