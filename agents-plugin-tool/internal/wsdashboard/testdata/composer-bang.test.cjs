@@ -11,7 +11,6 @@ const path = require('node:path');
 
 const mod = process.env.WS_PLAYWRIGHT_MODULE;
 const skip = mod ? false : 'set WS_PLAYWRIGHT_MODULE to run Chromium acceptance';
-const A = path.resolve(__dirname, '../assets');
 const read = f => readAssetSource('wsdashboard', f);
 const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/en.json'), 'utf8'));
 const WB = fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/page.css'), 'utf8');
