@@ -405,6 +405,15 @@ func newCredentialPathMatch(base string) credentialPathMatch {
 	return credentialPathMatch{path: base, prefix: strings.TrimRight(base, "/") + "/"}
 }
 
+func newDeniedPathMatch(base string) credentialPathMatch {
+	base = credentialComparisonPath(base)
+	prefix := base
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return credentialPathMatch{path: base, prefix: prefix}
+}
+
 func (paths credentialPathMatches) contains(name string) bool {
 	for _, base := range paths {
 		if name == base.path || strings.HasPrefix(name, base.prefix) {
