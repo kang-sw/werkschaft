@@ -461,7 +461,14 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261224-bug-fs-write-admit-leased-pooled-worktrees": {
-      "registered_at": "2026-12-24T01:07:42Z"
+      "registered_at": "2026-12-24T01:07:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T01:39:45Z"
+      }
     },
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
