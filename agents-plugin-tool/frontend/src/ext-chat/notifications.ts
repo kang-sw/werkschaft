@@ -1,6 +1,5 @@
-import { query } from './api.ts';
+import { query, tr } from './api.ts';
 import type { ChatAPI, Conversation, LiveEvent, Message, MessagePage } from './api.ts';
-import { say } from './local-text.ts';
 import { unescapeText } from './wsext-render.ts';
 
 // Desktop notifications for incoming chat messages. Everything here is
@@ -80,9 +79,9 @@ export class NoticePrefs {
   disable(): void { this.change(v => { v.enabled = false; }); }
   async permitted(): Promise<boolean> {
     if (nativeBridge()) return true;
-    const api = browserNotices(); if (!api) { toast(say('이 브라우저는 알림을 지원하지 않습니다', 'This browser does not support notifications')); return false; }
+    const api = browserNotices(); if (!api) { toast(tr("js.extchat.notices_unsupported")); return false; }
     let { permission } = api; if (permission === 'default') try { permission = await api.requestPermission(); } catch { permission = 'denied'; }
-    if (permission !== 'granted') toast(say('브라우저 설정에서 알림이 차단되어 있습니다', 'Notifications are blocked in the browser settings'));
+    if (permission !== 'granted') toast(tr("js.extchat.notices_blocked"));
     return permission === 'granted';
   }
   // A choice made here wins over the service's own mute, in both directions.
@@ -119,7 +118,7 @@ export function noticeText(m: Message, room: Conversation | undefined): { title:
   const title = room && room.kind !== 'dm' && name && name !== sender ? sender + ' · ' + name : sender || name;
   let body = unescapeText(m.plain_fallback || m.text_md || '').replace(/\s+/g, ' ').trim();
   const files = m.attachments || [];
-  if (!body && files.length) body = (files[0]!.mime?.startsWith('image/') ? say('사진', 'Photo') : say('파일', 'File')) + ' · ' + files[0]!.filename + (files.length > 1 ? ' +' + (files.length - 1) : '');
+  if (!body && files.length) body = (files[0]!.mime?.startsWith('image/') ? tr("js.extchat.photo") : tr("js.extchat.file")) + ' · ' + files[0]!.filename + (files.length > 1 ? ' +' + (files.length - 1) : '');
   const letters = Array.from(body); return { title: title.slice(0, 200), body: letters.length > 160 ? letters.slice(0, 159).join('') + '…' : body };
 }
 

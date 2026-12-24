@@ -2,7 +2,6 @@ import { button, el, field, icon, report, tr } from './api.ts';
 import type { Limits, MailMeta, Message } from './api.ts';
 import { clipboardFiles, PendingFiles } from './attachments.ts';
 import { preflight } from './capabilities.ts';
-import { say } from './local-text.ts';
 import { unescapeText } from './wsext-render.ts';
 
 const validationKeys: Record<string,string> = {empty:"js.extchat.empty",text_limit:"js.extchat.text_limit",count_limit:"js.extchat.count_limit",file_limit:"js.extchat.file_limit"};
@@ -153,4 +152,4 @@ export class Composer {
   // Object URLs of the chips outlive the DOM unless they are revoked.
   release():void { this.pending.release(); }
 }
-export const dropHint=():string=>say('여기에 놓아 파일 첨부','Drop files to attach');
+export const dropHint=():string=>tr("js.extchat.attach_drop");

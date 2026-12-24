@@ -358,20 +358,20 @@ test('a mail that cannot sync turns the quiet dot amber until it can', async t =
 
 test('a stopped plugin or a pending sign-in outranks a mail that cannot sync', async t => {
   const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), healthy = c.runtime!;
-  f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); assert(root.querySelector('.ec-sync-issue')); assert.deepEqual(f.dot('m1'), ['ec-dot warn', 'Sync issue: offline']);
+  f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); assert(root.querySelector('.ec-sync-issue')); assert.deepEqual(f.dot('m1'), ['ec-dot warn', 'js.extchat.sync_issue: offline']);
   for (const state of [{ auth_state: 'needs_auth', active_challenge: { challenge_id: 'x' } }, { status: 'stopped' }, { auth_state: 'reauth_required' }]) {
     c.runtime = { ...healthy, ...state } as typeof c.runtime; c.renderHeader();
     assert.equal(root.querySelector('.ec-sync-issue'), null, JSON.stringify(state)); assert(root.querySelector('.ec-status')); assert.equal(root.querySelector('.ec-live'), null);
   }
   c.runtime = healthy; c.renderHeader(); assert(root.querySelector('.ec-sync-issue'));
   for (const [state, look] of [[{ plugin_status: 'stopped' }, 'ec-dot off'], [{ plugin_status: 'error' }, 'ec-dot off'], [{ plugin_status: 'rate_limited' }, 'ec-dot off'], [{ auth_state: 'reauth_required' }, 'ec-dot off'], [{ plugin_status: 'starting' }, 'ec-dot']] as const) {
-    f.hub.applyDrawers([drawer('m1', { domain: 'mail', ...state })]); const [shown, title] = f.dot('m1'); assert.equal(shown, look, JSON.stringify(state)); assert(!title!.startsWith('Sync issue'));
+    f.hub.applyDrawers([drawer('m1', { domain: 'mail', ...state })]); const [shown, title] = f.dot('m1'); assert.equal(shown, look, JSON.stringify(state)); assert(!title!.startsWith('js.extchat.sync_issue'));
   }
   f.hub.applyDrawers(f.net.drawers); assert.equal(f.dot('m1')[0], 'ec-dot warn', 'and it is still there afterwards');
 });
 
 const pills = (f: { hub: ExtDockHub }, c: TargetController): number => node(c.root).querySelectorAll('.ec-sync-issue').length + c.chrome.querySelectorAll('.ec-sync-issue').length;
-const wide = 'ec-dot warn', offline = 'Sync issue: offline';
+const wide = 'ec-dot warn', offline = 'js.extchat.sync_issue: offline';
 
 test('a failed read shows in the status and on the handle until the same read works', async t => {
   const f = await fixture(t), c = await f.open('d1');

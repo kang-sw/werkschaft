@@ -7,7 +7,6 @@ import { coveringDetailOpen, detailPanel, ScrollMemory } from './detail-panel.ts
 import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, localDayKey, mergeMessages, messageKey, nearBottom, ReadCursor } from './state.ts';
 import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
-import { say } from './local-text.ts';
 import type { NoticePrefs, NoticeTarget } from './notifications.ts';
 import { hydratePeers, hydrateSenders, noteRoster, noteSenders, roomPerson, selfUser, unresolved } from './profiles.ts';
 import { ProposalTray } from './proposal-tray.ts';
@@ -32,7 +31,7 @@ type TimelineRow = Message | {divider:true} | {dateMs:number;before:string};
 const messageRowKey=(m:Message):string=>'msg:'+messageKey(m);
 const timelineKey=(row:TimelineRow):string=>'divider' in row?'unread':'dateMs' in row?'date:'+row.before:messageRowKey(row);
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
-const you=():string=>tr("js.extchat.you") || say('나','You');
+const you=():string=>tr("js.extchat.you");
 const clock=(ms:number):string=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 // One person's photo, or their initials. A room of several people has an icon.
 const roomPicture=(plugin:string,room:Conversation,person:User|undefined):Element=>person || room.kind==='dm'
@@ -101,7 +100,7 @@ export class RoomPane {
   toggleMute():void { this.options.notices?.toggleRoom(this.target(),!!this.options.room.is_muted); }
   syncMute():void {
     const {notices,room}=this.options;if(!notices || !this.mute)return;
-    const muted=notices.roomMuted(this.target(),!!room.is_muted),label=muted?say('이 대화 알림 켜기','Unmute this chat'):say('이 대화 알림 끄기','Mute this chat');
+    const muted=notices.roomMuted(this.target(),!!room.is_muted),label=muted?tr("js.extchat.unmute_chat"):tr("js.extchat.mute_chat");
     if(this.mute.title===label)return;
     this.mute.title=label;this.mute.setAttribute('aria-label',label);this.mute.setAttribute('aria-pressed',String(muted));this.mute.replaceChildren(icon(muted?'bell-off':'bell'));
   }
@@ -151,8 +150,8 @@ export class RoomPane {
       void api.call(api.room(plugin,room.conversation_ext_id)+'/prefs','PATCH',{workspace_id:workspace,[k]:next}).then(()=>{this.options.room[k]=next;show(next);},e=>{show(!!this.options.room[k]);report(e,this.error);}).finally(()=>b.removeAttribute('aria-busy'));
     };
     for(const [k,label,hint] of [
-      ['agent_read_opt_in',"js.extchat.agent_read",say('에이전트가 이 대화의 메시지를 읽을 수 있습니다','Agents can read the messages in this chat')],
-      ['allow_approval_mode',"js.extchat.allow_approval",say('에이전트가 이 대화로 보낼 메시지의 승인을 요청할 수 있습니다','Agents can ask you to approve messages to this chat')],
+      ['agent_read_opt_in',"js.extchat.agent_read",tr("js.extchat.agent_read_hint")],
+      ['allow_approval_mode',"js.extchat.allow_approval",tr("js.extchat.allow_approval_hint")],
     ] as const) {
       const b=button('',()=>save(b,k,show),'ec-switch'),show=(on:boolean):void=>{b.setAttribute('aria-checked',String(on));b.title=hint+' · '+tr(on?"js.dc.on":"js.dc.off");};
       b.setAttribute('role','switch');b.append(el('span','ec-switch-label',tr(label)),el('i','ec-switch-track'));show(!!room[k]);this.preferences.append(b);
@@ -289,7 +288,7 @@ export class RoomPane {
   memberRow(m:{ext_user_id:string;role:string},user:User|undefined,open:()=>void):HTMLElement {
     const name=user?.display_name || m.ext_user_id,row=button('',open,'ec-member-row'),text=el('span','ec-member-text'),line=el('span','ec-member-line');
     if(user?.is_self)line.append(el('strong','',you()),el('small','ec-muted ec-member-real',name));else line.append(el('strong','',name));
-    if(m.role==='owner' || m.role==='admin')line.append(el('span','ec-role',m.role==='owner'?say('소유자','Owner'):say('관리자','Admin')));
+    if(m.role==='owner' || m.role==='admin')line.append(el('span','ec-role',m.role==='owner'?tr("js.extchat.role_owner"):tr("js.extchat.role_admin")));
     const detail=[user?.department,user?.title].filter(Boolean).join(' · ');text.append(line);if(detail)text.append(el('small','ec-muted ec-member-detail',detail));
     row.append(avatar(this.options.plugin,name,user?.avatar_blob_id,user?.avatar_ext_ref),text);return row;
   }
@@ -496,7 +495,7 @@ export class ChatView extends PaneView<RoomPane> {
       const text=el('span','ec-room-text'),top=el('span','ec-room-line'),bottom=el('span','ec-room-line');
       top.append(el('strong','',(c.kind.startsWith('channel_')?'# ':'')+c.display_name));
       const mark=(name:string,label:string):void=>{const n=el('span','ec-room-mark ec-mark-'+name);n.title=label;n.setAttribute('role','img');n.setAttribute('aria-label',label);n.append(icon(name));top.append(n);};
-      if(c.pinned_local)mark('pin',tr("js.extchat.pin"));if(this.muted(c))mark('bell-off',say('알림 꺼짐','Muted'));
+      if(c.pinned_local)mark('pin',tr("js.extchat.pin"));if(this.muted(c))mark('bell-off',tr("js.extchat.muted"));
       const ts=c.last_activity_ts_ms || c.last_message_ts_ms;if(ts)top.append(el('time','ec-muted',new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));
       const sender=c.last_message_sender_name && c.last_message_sender_name===me?you():c.last_message_sender_name;
       const preview=c.last_message_preview?(c.kind!=='dm' && sender?sender+': ':'')+c.last_message_preview:c.topic;

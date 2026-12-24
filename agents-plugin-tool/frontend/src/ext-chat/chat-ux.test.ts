@@ -265,7 +265,7 @@ test('the list names the user the way the timeline does', async () => {
 test('an adapter that cannot hand files over gets a plain card and no request', async () => {
   const picture = attachment({ thumb_ext_ref: 'f:t' }), rows = [message('m1', { attachments: [picture] })];
   const closed = await chat({ rows, caps: ['send', 'dm'] }), card = one(closed.timeline, 'is-unavailable');
-  assert.equal(card.tag, 'span'); assert(card.title.includes('does not support')); assert(one(card, 'ec-muted').textContent.endsWith('Download unavailable'));
+  assert.equal(card.tag, 'span'); assert(card.title.includes('js.extchat.download_unsupported')); assert(one(card, 'ec-muted').textContent.endsWith('js.extchat.download_unavailable'));
   assert.equal(closed.timeline.all().filter(n => n.tag === 'a' || n.src?.includes('/blobs/')).length, 0);
   const open = await chat({ rows, caps: ['send', 'dm', 'attachments_in'] }); one(open.timeline, 'ec-image-card'); assert.equal(named(open.timeline, 'is-unavailable').length, 0);
   assert.equal(node(attachmentNode('p', attachment({ mime: 'text/html', external_link: true, url: 'https://example.com/a' } as Partial<Attachment>), false)).tag, 'a', 'an external link needs no adapter');

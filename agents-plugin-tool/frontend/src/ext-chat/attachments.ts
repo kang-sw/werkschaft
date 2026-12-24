@@ -1,6 +1,5 @@
-import { blobURL, button, el, icon } from './api.ts';
+import { blobURL, button, el, icon, tr } from './api.ts';
 import type { Attachment } from './api.ts';
-import { say } from './local-text.ts';
 import { byteText } from './mail-archive-trim.ts';
 import { safeURL } from './wsext-render.ts';
 
@@ -24,7 +23,7 @@ export class PendingFiles {
       const img = el('img', 'ec-file-thumb'); img.alt = ''; img.src = url; chip.append(img);
     } else { const glyph = el('span', 'ec-file-glyph'); glyph.append(icon('file')); chip.append(glyph); }
     const text = el('span', 'ec-file-text'); text.append(el('span', 'ec-file-name', file.name), el('small', 'ec-muted', byteText(file.size)));
-    const drop = button('×', () => this.remove(index), 'ec-file-remove'); drop.title = say('첨부 제거', 'Remove attachment'); drop.setAttribute('aria-label', drop.title + ': ' + file.name);
+    const drop = button('×', () => this.remove(index), 'ec-file-remove'); drop.title = tr("js.extchat.remove_attachment"); drop.setAttribute('aria-label', drop.title + ': ' + file.name);
     chip.append(text, drop); return chip;
   }
   release(): void { for (const url of this.urls.values()) URL.revokeObjectURL(url); this.urls.clear(); }
@@ -54,8 +53,8 @@ function fileChip(plugin: string, a: Attachment): HTMLElement {
 // What an adapter without attachments_in tells about a file it cannot hand over.
 function closedChip(a: Attachment): HTMLElement {
   const chip = el('span', 'ec-attachment ec-file-card is-unavailable'), glyph = el('span', 'ec-file-glyph'), text = el('span', 'ec-file-text'); glyph.append(icon('file'));
-  text.append(el('span', 'ec-file-name', a.filename), el('small', 'ec-muted', [sizeText(a.size_bytes), say('다운로드 미지원', 'Download unavailable')].filter(Boolean).join(' · ')));
-  chip.title = a.filename + '\n' + say('현재 메신저 어댑터가 첨부파일 다운로드를 지원하지 않습니다', 'This adapter does not support attachment downloads yet');
+  text.append(el('span', 'ec-file-name', a.filename), el('small', 'ec-muted', [sizeText(a.size_bytes), tr("js.extchat.download_unavailable")].filter(Boolean).join(' · ')));
+  chip.title = a.filename + '\n' + tr("js.extchat.download_unsupported");
   chip.append(glyph, text); return chip;
 }
 export function attachmentNode(plugin: string, a: Attachment, canFetch = true): HTMLElement {
@@ -69,7 +68,7 @@ export function attachmentNode(plugin: string, a: Attachment, canFetch = true): 
   img.onerror = () => { if (a.thumb_ext_ref && a.thumb_ext_ref !== ref && raster.has(a.mime) && !img.dataset.full) { img.dataset.full = '1'; img.src = blobURL(plugin, ref); } else card.replaceWith(fileChip(plugin, a)); };
   open.append(img);
   const caption = el('figcaption', 'ec-image-caption'), save = el('a', 'ec-image-save'); save.href = blobURL(plugin, ref, 'full', true); save.download = a.filename;
-  save.title = say('다운로드', 'Download'); save.setAttribute('aria-label', save.title + ': ' + a.filename); save.append(icon('download'));
+  save.title = tr("js.extchat.download"); save.setAttribute('aria-label', save.title + ': ' + a.filename); save.append(icon('download'));
   caption.append(el('span', 'ec-file-name', a.filename)); const size = sizeText(a.size_bytes); if (size) caption.append(el('small', 'ec-muted', size));
   caption.append(save); card.append(open, caption); return card;
 }

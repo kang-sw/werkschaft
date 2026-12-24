@@ -5,8 +5,8 @@ import { ChatNotifier, NoticePrefs, NoticeRing, noticePrefsKey, noticeTag, notic
 import type { NoticeTarget } from './notifications.ts';
 
 type Shown = { title: string; body: string; tag: string };
-interface Page { werkschaftSecondary?: boolean; WsToast?: { show(text: string): void }; werkschaftNotify?: { notify(title: string, body: string, tag: string): boolean; onClick(run: (payload: { tag?: string }) => void): () => void }; focus(): void; setTimeout(run: () => void): number; focused: number }
-const page: Page = { focused: 0, focus() { this.focused++; }, setTimeout(run) { queueMicrotask(run); return 1; } };
+interface Page { wsT(key: string): string; werkschaftSecondary?: boolean; WsToast?: { show(text: string): void }; werkschaftNotify?: { notify(title: string, body: string, tag: string): boolean; onClick(run: (payload: { tag?: string }) => void): () => void }; focus(): void; setTimeout(run: () => void): number; focused: number }
+const page: Page = { wsT: key => key, focused: 0, focus() { this.focused++; }, setTimeout(run) { queueMicrotask(run); return 1; } };
 Object.defineProperty(globalThis, 'window', { value: page, configurable: true });
 
 const memory = () => { const values = new Map<string, string>(); return { values, getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } }; };
@@ -127,5 +127,5 @@ test('a notice names the sender and the group, and an attachment stands in for m
   assert.deepEqual(noticeText(message('m', { plain_fallback: 'a &lt;b&gt;\n c' }), room()), { title: 'Alice', body: 'a <b> c' });
   assert.equal(noticeText(message('m'), room({ kind: 'channel_public', display_name: 'Team' })).title, 'Alice · Team');
   const files = noticeText(message('m', { text_md: '', plain_fallback: '', attachments: [{ filename: 'a.png', mime: 'image/png' }, { filename: 'b.txt', mime: 'text/plain' }] as Message['attachments'] }), room());
-  assert(files.body.endsWith(' · a.png +1')); assert.equal(Array.from(noticeText(message('m', { plain_fallback: '가'.repeat(500) }), room()).body).length, 160);
+  assert.deepEqual(files.body, 'js.extchat.photo · a.png +1'); assert.equal(Array.from(noticeText(message('m', { plain_fallback: '가'.repeat(500) }), room()).body).length, 160);
 });

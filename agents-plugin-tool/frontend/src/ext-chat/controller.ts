@@ -13,7 +13,6 @@ import type { MailSource, MailState } from './mail-list-model.ts';
 import { ContactsOrgView, profile } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { accentSelect } from './popover-add.ts';
-import { say } from './local-text.ts';
 import type { NoticePrefs, NoticeState, NoticeTarget } from './notifications.ts';
 import { captureView, restoreView } from './snapshot.ts';
 import type { ViewSnapshot } from './snapshot.ts';
@@ -41,7 +40,7 @@ const statusKey = (status: string, auth: string): string => {
 };
 export function statusLabel(status: string, auth: string): string { return tr(statusKey(status, auth)); }
 export function serviceOnline(status: string, auth: string): boolean { return statusKey(status, auth) === "js.extchat.online"; }
-export function syncIssueName(): string { return say('동기화 오류', 'Sync issue'); }
+export function syncIssueName(): string { return tr("js.extchat.sync_issue"); }
 export function errorText(e: unknown): string { return e instanceof Error && e.message || String(e); }
 
 // The reads that keep a drawer current. Each failure lasts until the same one
@@ -415,7 +414,7 @@ export class TargetController implements DockHandle {
     items.push({ act: 'rename', label: tr("js.extchat.rename"), run: () => this.rename() }, { act: 'refresh', label: tr("js.extchat.refresh"), run: () => { void this.sync(); } },
       { act: 'capabilities', label: tr("js.extchat.capabilities"), run: () => this.inspect() });
     if (docked && notices && state) items.push({ act: 'notices', label: this.noticeLabel(state), run: () => { void notices.toggle(); } });
-    if (notices && state !== 'off') items.push({ act: 'notices-off', label: say('데스크톱 알림 사용 안 함', 'Turn off desktop notifications'), run: () => notices.disable() });
+    if (notices && state !== 'off') items.push({ act: 'notices-off', label: tr("js.extchat.notices_disable"), run: () => notices.disable() });
     items.push({ act: 'remove-drawer', label: tr("js.extchat.remove_drawer"), cls: 'danger', hold: true, run: () => { void this.hub.remove(this); } });
     return items;
   }
@@ -460,7 +459,7 @@ export class TargetController implements DockHandle {
     more.append(summary, menu); return more;
   }
   noticeLabel(state: NoticeState): string {
-    return state === 'on' ? say('알림 켜짐 · 전체 채팅 음소거', 'Notifications on · Mute all chats') : state === 'muted' ? say('전체 음소거됨 · 음소거 해제', 'All chats muted · Unmute') : say('알림 꺼짐 · 채팅 알림 켜기', 'Notifications off · Turn on chat notifications');
+    return state === 'on' ? tr("js.extchat.notices_on") : state === 'muted' ? tr("js.extchat.notices_muted") : tr("js.extchat.notices_off");
   }
   bell(notices: NoticePrefs): HTMLButtonElement {
     const state = notices.state(), b = button('', () => { void notices.toggle(); }, 'ec-icon-button ec-bell');
