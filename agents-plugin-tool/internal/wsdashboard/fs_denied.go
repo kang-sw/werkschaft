@@ -201,7 +201,7 @@ func (s *denySet) prepareComparisonPaths() {
 	}
 	s.lowerPaths = make(credentialPathMatches, 0, len(s.lower))
 	for _, base := range s.lower {
-		s.lowerPaths = append(s.lowerPaths, newCredentialPathMatch(base))
+		s.lowerPaths = append(s.lowerPaths, newDeniedPathMatch(base))
 	}
 }
 
@@ -319,7 +319,7 @@ func (s *denySet) aliasRoots(roots []string) {
 				if rel, err := filepath.Rel(dir, base); err == nil {
 					base := strings.ToLower(filepath.Join(rootPaths[i], rel))
 					s.lower = append(s.lower, base)
-					s.lowerPaths = append(s.lowerPaths, newCredentialPathMatch(base))
+					s.lowerPaths = append(s.lowerPaths, newDeniedPathMatch(base))
 				}
 			}
 			if filepath.Dir(dir) == dir {
