@@ -429,7 +429,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
 				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
 			} else {
-				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
+				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, life), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
 			}
 			if err != nil {
 				c.r.revokeToken(rec.ReplyID)

@@ -484,7 +484,11 @@ func (s *Service) lookupLocked(id string) (*child, error) {
 	return nil, refusal("not_found", "unknown child")
 }
 func (s *Service) statusLocked(c *child) Status {
-	v := Status{StartedAt: c.startedAt, Acked: c.acked, ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, PayloadPID: c.payloadPID, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	v := Status{StartedAt: c.startedAt, Acked: c.acked, ChildID: c.id, Kind: c.kind, Session: append([]byte(nil), c.session...), State: c.state, PID: c.pid, PayloadPID: c.payloadPID, CPUAdvisory: c.cpuAdvisory, AttachmentEpoch: c.epoch, InputClosed: c.inputClosed, FirstSeq: c.ring.first(), NextSeq: c.ring.next, Totals: c.totals}
+	if c.cpuAdvisory != nil {
+		a := *c.cpuAdvisory
+		v.CPUAdvisory = &a
+	}
 	if c.skip != nil {
 		v.Audit = 1
 	}

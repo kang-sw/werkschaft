@@ -17,6 +17,7 @@ type subscription struct {
 	epoch, cursor, fence uint64
 	replayDone, ready    bool
 	payloadPIDPending    bool
+	cpuAdvisoryPending   bool
 	detached             bool
 }
 type outbound struct {
@@ -315,7 +316,7 @@ func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscr
 	if from == 0 {
 		from = ch.ring.first()
 	}
-	sub := &subscription{tenant: tenant, conn: conn, child: ch, epoch: ch.epoch, cursor: from, fence: ch.ring.next}
+	sub := &subscription{tenant: tenant, conn: conn, child: ch, epoch: ch.epoch, cursor: from, fence: ch.ring.next, cpuAdvisoryPending: ch.cpuAdvisory != nil}
 	if tenant != nil {
 		tenant.subscriptionSet[sub] = true
 	}
@@ -366,6 +367,7 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 		}
 		sub.fence = ch.ring.next
 		sub.replayDone = false
+		sub.cpuAdvisoryPending = ch.cpuAdvisory != nil
 		sub.ready = false
 	} else {
 		// The orphan check and the claim share this Service.mu critical section,
@@ -426,6 +428,8 @@ func (c *serverConn) nextOutputLocked() (outbound, bool) {
 			event = Event{Op: "detached"}
 		case sub.payloadPIDPending:
 			event = Event{Op: "payload_pid", PayloadPID: ch.payloadPID}
+		case sub.cpuAdvisoryPending:
+			event = Event{Op: "cpu_advisory", CPUAdvisory: ch.cpuAdvisory}
 		case len(ch.audit) > 0:
 			event = ch.audit[0]
 		case !sub.replayDone && sub.cursor >= sub.fence:
@@ -463,6 +467,8 @@ func (c *serverConn) nextOutputLocked() (outbound, bool) {
 			c.removeSubscriptionLocked(sub)
 		case sub.payloadPIDPending:
 			sub.payloadPIDPending = false
+		case sub.cpuAdvisoryPending:
+			sub.cpuAdvisoryPending = false
 		case len(ch.audit) > 0:
 			ch.audit[0] = Event{}
 			ch.audit = ch.audit[1:]

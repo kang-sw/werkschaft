@@ -1,13 +1,19 @@
 package wsdashboard
 
 import (
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/cpubudget"
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestParseExecNoticeMatchesExecjobGrammar(t *testing.T) {
@@ -280,3 +286,92 @@ func TestExecCompletionRowSSRAndLegacyParity(t *testing.T) {
 }
 
 func intPtr(n int) *int { return &n }
+
+// Restore an actual pending execjob completion so parser tests consume the
+// producer's notice grammar rather than a second hand-written format.
+type execCPUNoticeHolders struct{ execjob.HostedHolders }
+
+func (execCPUNoticeHolders) Scan()                  {}
+func (execCPUNoticeHolders) List() wsholder.Listing { return wsholder.Listing{} }
+
+type execCPUNoticeSessions struct {
+	execjob.HostedSessions
+	text chan string
+}
+
+func (s execCPUNoticeSessions) Notify(_ string, _ uint64, _, text string) (execjob.NoticeOutcome, error) {
+	s.text <- text
+	return execjob.NoticeAccepted, nil
+}
+
+func TestExecCPUNoticeProducerParserRoundTrip(t *testing.T) {
+	for _, available := range []bool{false, true} {
+		for _, command := range []string{"", "printf 'result'\ncpu_advisory: command-owned\nthird command"} {
+			for _, output := range []string{"", "cpu_advisory: output-owned\nresult\n"} {
+				t.Run(fmt.Sprintf("locked_%v/command_%v/output_%v", available, command != "", output != ""), func(t *testing.T) {
+					store, err := execjob.OpenHostedStore(filepath.Join(t.TempDir(), "jobs.db"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					zero := 0
+					row := execjob.HostedJobRow{ID: "exec_cpu_notice", Owner: "lead", Gen: 3, State: execjob.HostedExited, ExitCode: &zero, Notify: true, Notice: execjob.NoticePending, Command: command, StartedAt: 1000, EndedAt: 2000, ExecLockedAvailable: available, CPUAdvisory: cpubudget.Advisory{CPUTime: 23 * time.Second, Demoted: true}}
+					if output != "" {
+						row.Tails[execjob.StreamCombined] = []byte(output)
+						row.Written[execjob.StreamCombined] = int64(len(output))
+					}
+					if err := store.Put(row); err != nil {
+						store.Close()
+						t.Fatal(err)
+					}
+					sessions := execCPUNoticeSessions{text: make(chan string, 1)}
+					h, err := execjob.NewHosted(execjob.HostedOptions{Holders: execCPUNoticeHolders{}, Store: store, Sessions: sessions, ExitDir: t.TempDir()})
+					if err != nil {
+						store.Close()
+						t.Fatal(err)
+					}
+					defer h.Close()
+					h.Start()
+					ctx, cancel := wstestutil.WaitContext(t)
+					defer cancel()
+					var text string
+					select {
+					case text = <-sessions.text:
+					case <-ctx.Done():
+						t.Fatal("completion not delivered")
+					}
+					wantAdvisory := row.CPUAdvisoryText(available)
+					advisoryLine := "cpu_advisory: " + wantAdvisory + "\n"
+					if strings.Count(text, advisoryLine) != 1 || strings.Contains(wantAdvisory, "exec.locked") != available {
+						t.Fatalf("notice=%s", text)
+					}
+					if command != "" && strings.Index(text, advisoryLine) > strings.Index(text, "command: ") {
+						t.Fatal("CPU control metadata follows command")
+					}
+					for _, wrapped := range []bool{false, true} {
+						body := text
+						if wrapped {
+							body = (wsinbox.Entry{Parts: []string{text}, EventID: "exec:" + row.ID + ":exit"}).Text()
+						}
+						view, ok := parseExecNoticeEntry(body)
+						if !ok || view == nil {
+							t.Fatalf("producer notice rejected: %s", body)
+						}
+						if view.CPUAdvisory != wantAdvisory || view.Command != command || view.Output != strings.TrimSuffix(output, "\n") || view.NoOutput != (output == "") || view.ID != row.ID || view.ExitCode == nil || *view.ExitCode != 0 {
+							t.Fatalf("round-trip=%+v", view)
+						}
+					}
+					for name, bad := range map[string]string{
+						"leading_prose":     "untrusted\n" + text,
+						"trailing_prose":    text + "\nuntrusted",
+						"duplicate_control": strings.Replace(text, advisoryLine, advisoryLine+advisoryLine, 1),
+						"mismatched_id":     strings.Replace(text, "exec_id "+row.ID, "exec_id exec_other", 1),
+					} {
+						if view, ok := parseExecNotice(bad); ok || view != nil {
+							t.Errorf("accepted %s: %+v", name, view)
+						}
+					}
+				})
+			}
+		}
+	}
+}

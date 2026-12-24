@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9c6e0da18bbb26e8
 sage-review-completeness-reviewed: 9c6e0da18bbb26e8
+completed: 2026-12-24
 ---
 
 # exec.locked Local-First Guidance, Unlocked Local CPU Nudge, and Threshold Priority Safety Net
@@ -117,3 +118,21 @@ A 2026-12-24 dogfooding session observed a hosted Claude Opus (`no-repo-context`
    - Cross-OS compile checks (one package per `go test -c` invocation): `GOOS=linux go test -c ./internal/cpubudget`, `GOOS=linux go test -c ./internal/wsholdergo`, `GOOS=darwin go test -c ./internal/cpubudget`, and `GOOS=darwin go test -c ./internal/wsholdergo` (removing generated `*.test` binaries or using `-o`), plus Windows build/test verification.
    - Deterministic unit tests (fake clock + mock sampler, zero raw sleeps, passing `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` in `./internal/wstestutil`) covering cumulative and rolling-window trips, non-monotonic child-exit counter preservation, single-latch idempotency, post-exit burst detection arriving atomically on `exit` before notice delivery, detached-reattach recovery via `Status`/replay on an unlocked `exec.shell`/`exec.run` row (empty `LockDomain`), `wsholder.SpawnSpec` -> `holderhub.Hub.Spawn` -> `wsholdergo.SpawnSpec` mapping, Windows Job limit flag preservation, Unix one-way `nice` demotion + fail-open errors, exclusion of `exec.locked`/`exec.probe`/remote probes, T0 `HostedStore` pre-column v1 migration/old-writer survival (`hosted_store_test.go`), `holderhub` event translation, advisory rendering across sync, repeated `exec.tail`, and async `[ws exec]` completion notices (including sessions without `exec.locked` eligibility), and `wsdashboard.parseExecNotice` round-trip parsing.
    - Live-process smoke test confirming a short unlocked command produces zero advisory/demotion while a sustained CPU-bound unlocked child latches the advisory (and applies OS demotion where host permissions permit).
+
+### Result (41d16ada12) - 2026-12-24
+
+- Hosted prompts now give the same local-first guidance to eligible workers and leads across the five backends, including workers without repository context. Heavy local jobs use `cmd` or `exe`+`args` with a brief `reason` and no `profile`. The 23 locked inputs and optional reason contract are unchanged.
+- Only native hosted local unlocked agent shell/run jobs opt into one-second sampling. At 20 cumulative CPU seconds or a 150% average over ten seconds the holder latches one advisory and attempts to lower scheduling priority once. Exit accounting can latch a burst without reprioritizing a finished process. Mixed Unix nice values use per-member changes to protect already lower priorities. Windows preserves containment and breakaway flags on the private child job.
+- Status, attach replay, exit and the schema-1 store carry the advisory independently of lock fields. Sync replies and repeated tail reads use current reader eligibility. Async completion notices use owner eligibility captured at launch. The dashboard parses CPU metadata before the command. Updated the MCP manual to correct the previous byte-identical reply claim.
+- T0 evidence relative to `2e5c91efa0` uses paths under `agents-plugin-tool/internal/`. `mcp/toolsot/02_execution.d.ts:40-126` changes descriptions only. `wsholdergo/types.go:19,261,302,333` retains protocol 1 with omitted zero fields. The old holder ignores unknown spawn keys at `wsholdergo/protocol.go:86-91` and the old consumer ignores unknown events at `execjob/hosted.go:959-962`. Old named-column upserts at `execjob/hosted_store.go:94-104` preserve new values, and new code adds default-zero columns to old databases at `execjob/hosted_store.go:23,92-94,195-224`. Reopening after old writes retains the advisory. Legacy holders and pre-feature rows default to no advisory.
+
+Round 1 identified three Important issues. The Windows guard now inspects up to 64 Job members once and skips the priority update for an idle member, incomplete list or inspection failure (`c92700ce06`). Linux filters by process group before opening per-PID stat files and retains stat fallback for denied or unsupported lookups (`e5f715cd50`). Hosted legacy `exec.shell` using `command` now emits the advisory before the streams, preserving the legacy key and output (`41d16ada12`).
+
+Verification used Go 1.23.12 with no warnings or skipped tests in the final selections.
+
+- MCP schema caps, golden parity, generated freshness, catalog and execution checks passed (81 top-level tests). The largest `exec.locked` schema is 1,441 bytes in `wsflow` and 1,437 in `ws`, within the 1,450-byte cap.
+- Prompt byte counts, backend eligibility, notice parsing, `TestCommonCodeHasNoHarnessNameBranch`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed (51 tests).
+- Focused `go test -race -count=5` passed for CPU accounting and holder lifecycle (130 executions), hosted storage, delivery and recovery (185), and MCP advisory replies (15).
+- The live Darwin smoke left the short command unchanged. Two CPU-bound descendants took the group to 19.99 CPU seconds in 10.01 wall seconds. All three PIDs moved from nice 0 to 10.
+- Separate `go test -c` runs passed for all eight affected packages on Linux and Windows amd64, plus Darwin arm64 and amd64 for `cpubudget` and `wsholdergo`, and Windows 386 for `wsholdergo`. Platform-targeted vet passed. Linux sampler fixtures passed by named file on macOS. Native Linux process-group and Windows Job Object tests were unavailable on this Mac.
+- Round 2 closed all Important findings. Independent correctness, fit, test and performance reviewers recorded clean receipts over `2e5c91efa0270b69fa221893c2cba6e0b36fac52..41d16ada12acc17c3d9556032dddbe3e4eaa2c99`.
