@@ -508,12 +508,14 @@ var previewScriptFiles = []string{
 	"preview-edit-ui.js",
 	"preview-track.js",
 	"preview-region.js",
+	"preview-region-scale.js",
 	"preview-edit.js",
 }
 
 var filesScriptFiles = []string{
 	"files-dnd.js",
 	"files.js",
+	"files-arranged.js",
 	"files-views.js",
 	"files-search.js",
 	"files-write.js",

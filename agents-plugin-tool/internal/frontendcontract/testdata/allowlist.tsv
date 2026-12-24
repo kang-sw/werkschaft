@@ -100,11 +100,11 @@ raf	internal/wsdashboard/assets/dashboard.js	queueVisibilityRecheck	debt	Existin
 raf	internal/wsdashboard/assets/dashboard.js	restoreScroll	debt	Existing frame acquisition in restoreScroll	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard.js	scrollState	debt	Existing frame acquisition in scrollState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/files-dom.js	inlinePreview.schedule	debt	Existing frame acquisition in inlinePreview.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/files.js	create.reconcileMarks	debt	Existing frame acquisition in create.reconcileMarks	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/files-arranged.js	create.reconcileMarks	debt	Existing frame acquisition in create.reconcileMarks	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/md-editor.js	attach.schedule	debt	Existing frame acquisition in attach.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/overview.js	mountState	debt	Existing frame acquisition in mountState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-region.js	regionBind.schedule	debt	Existing frame acquisition in regionBind.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/preview-region.js	regionChromeHide	debt	Existing frame acquisition in regionChromeHide	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/preview-region-scale.js	regionChromeHide	debt	Existing frame acquisition in regionChromeHide	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-track.js	holdStart	debt	Existing frame acquisition in holdStart	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-track.js	holdStart.step	debt	Existing frame acquisition in holdStart.step	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/rail.js	topWatch.deferFit	debt	Existing frame acquisition in topWatch.deferFit	migrate this component to the document scheduler in follow-up work
