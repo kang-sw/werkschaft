@@ -561,7 +561,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T01:14:48Z"
+        "touched_at": "2026-12-24T01:15:05Z",
+        "impl": {
+          "branch": "impl/develop/pulse-yoyo-juice"
+        }
       }
     },
     "261224-refactor-split-wsext-wsmeta-holderhub-wsledger-wave2": {
