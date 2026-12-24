@@ -244,6 +244,7 @@ func flattenRotationAudit(audit compactionAuditCapture, ring []wslive.RingRecord
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
 		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
 		Ring: ring, Secrets: []string{secret}, Status: audit.tools.Status, Reason: audit.tools.Reason,
+		StripMedia: true,
 	})
 }
 

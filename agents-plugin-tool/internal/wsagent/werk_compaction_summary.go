@@ -140,6 +140,7 @@ func (r *Runner) werkSummarySpan(ctx context.Context, rec Record, ringDir string
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
 		PriorCut: audit.window.Compaction, Audit: audit.window.Events, AuditOK: audit.ok,
 		Ring: records, Secrets: []string{rec.WSKey}, Status: audit.tools.Status, Reason: audit.tools.Reason,
+		StripMedia: true,
 	})
 }
 
