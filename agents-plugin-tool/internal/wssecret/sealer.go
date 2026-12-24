@@ -141,7 +141,7 @@ func (s *Sealer) Open(sealed, aad []byte) ([]byte, error) {
 		return nil, s.authFailed("sealed value is empty")
 	}
 	if sealed[0] != sealedVersion {
-		return nil, s.authFailed(fmt.Sprintf("unsupported sealed value format 0x%02x", sealed[0]))
+		return nil, s.authFailed("unsupported sealed value format")
 	}
 	if len(sealed) < sealedHeaderSize+tagSize {
 		return nil, s.authFailed("sealed value is truncated")

@@ -79,7 +79,11 @@ var cache struct {
 // Open returns the process-wide handle for the keyring in the auth directory
 // dir (the directory holding credentials.json), using SystemProtector. Once
 // a keyring loads, later Opens of the same cleaned dir reuse it without
-// touching disk, so it unwraps at most once per process. A missing file
+// touching disk, so it unwraps at most once per process in production's
+// single-root use; a process opening more than maxCachedKeyrings distinct
+// directories may evict and re-unwrap a handle (the degraded warning stays
+// once per process regardless). A salt-only keyring logs its Warning once per
+// process on load or mint (see SetWarningWriter). A missing file
 // returns the handle together with an error satisfying errors.Is(err,
 // ErrAbsent) and creates nothing; an unreadable one returns the handle with
 // an ErrKeyringUnreadable error and is retried on the next call.
@@ -131,6 +135,7 @@ func newKeyring(dir string, p Protector) *Keyring {
 }
 
 func (k *Keyring) refresh() error {
+	defer k.logDegraded() // runs after the unlock below
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.state != nil {
@@ -154,6 +159,7 @@ func (k *Keyring) Ensure() error { return k.EnsureFor("") }
 // it fails as ErrMintRefused. Concurrent mints from any number of handles or
 // processes publish exactly one keyring; losers load the winner.
 func (k *Keyring) EnsureFor(store Store) error {
+	defer k.logDegraded() // runs after the unlock below
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.state != nil {
@@ -175,6 +181,7 @@ func (k *Keyring) Sealer(purpose string) (*Sealer, error) {
 	if _, ok := purposes[purpose]; !ok {
 		return nil, fmt.Errorf("wssecret: unknown purpose %q", purpose)
 	}
+	defer k.logDegraded() // runs after the unlock below
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.state == nil {
