@@ -464,7 +464,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
-      "registered_at": "2026-12-24T04:49:22Z"
+      "registered_at": "2026-12-24T04:49:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T05:16:21Z"
+      }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
