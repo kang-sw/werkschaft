@@ -57,7 +57,7 @@ test('every button says what it is, what is unread and what is current', () => {
   assert.deepEqual(said('folder:Notes'), ['Notes', '', null], 'own drafts are not unread mail');
   assert.deepEqual(['starred', 'unread'].map(key => [f.at(key).title, f.at(key).getAttribute('aria-pressed')]), [['mail_filter_starred', 'false'], ['mail_filter_unread', 'false']]);
   // Folders without a sign of their own differ by their first letter.
-  assert.deepEqual(['In', 'Zebra', 'Atlas'].map(id => f.at('folder:' + id).firstElementChild!.dataset.initial), ['', 'Z', 'A']);
+  assert.deepEqual(['In', 'Old', 'Spam', 'Zebra', 'Atlas'].map(id => f.at('folder:' + id).firstElementChild!.dataset.initial), ['', '', '', 'Z', 'A']);
   f.state.folder = 'Out'; f.state.filters.starred_only = true; f.rail.update(f.host);
   assert.deepEqual([f.at('folder:In').getAttribute('aria-current'), f.at('folder:Out').getAttribute('aria-current'), f.at('starred').getAttribute('aria-pressed')], [null, 'true', 'true']);
 });

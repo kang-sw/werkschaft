@@ -6,7 +6,7 @@ import { KeyedList } from './state.ts';
 
 export interface FolderHost { readonly listing: MailListing; readonly canCompose: boolean; pickFolder(folder: MailFolder): void; compose(): void; showDrafts(): void; allowAI(folder: MailFolder, on: boolean): Promise<void>; emptyFolder(folder: MailFolder): Promise<void>; createFolder(name: string): Promise<void> }
 
-const icons: Record<string, string> = { inbox: 'mail', sent: 'forward', drafts: 'edit', trash: 'trash' };
+const icons: Record<string, string> = { inbox: 'mail', sent: 'forward', drafts: 'edit', archive: 'archive', junk: 'junk', trash: 'trash' };
 /** Folders without a sign of their own share the plain one. */
 export const folderIcon = (role = ''): string => icons[role] || 'folder';
 
