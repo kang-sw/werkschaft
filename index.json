@@ -485,9 +485,6 @@
     "261224-feat-electron-renderer-freeze-and-crash-recovery-hardening": {
       "registered_at": "2026-12-24T07:05:07Z"
     },
-    "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
-      "registered_at": "2026-12-24T04:49:22Z"
-    },
     "261224-feat-ext-mail-ui-overhaul-person-search-html-copy-and-rail": {
       "registered_at": "2026-12-24T05:54:23Z",
       "lease": {
