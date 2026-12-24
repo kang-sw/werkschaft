@@ -469,6 +469,9 @@
         }
       }
     },
+    "261224-feat-desktop-v2-account-device-registration-and-addressbook": {
+      "registered_at": "2026-12-24T12:02:59Z"
+    },
     "261224-feat-electron-renderer-freeze-and-crash-recovery-hardening": {
       "registered_at": "2026-12-24T07:05:07Z"
     },
