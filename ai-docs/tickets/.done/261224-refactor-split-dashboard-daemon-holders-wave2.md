@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: ff0dea36025ff0ec
 sage-review-design-reviewed: ff0dea36025ff0ec
+completed: 2026-12-25
 ---
 
 # Wave 2 Mechanical Split: Dashboard Daemon & Holders Fragments (`daemon-confirm`, `daemon-bridge`, `holders`)
@@ -106,3 +107,11 @@ Loader exclusivity verified on HEAD `cd4cd4c11206`: all 3 files appear exclusive
 - `cd agents-plugin-tool && go test ./internal/frontendcontract/...`
 - `cd agents-plugin-tool && go test ./internal/wsagent -run TestCommonCodeHasNoHarnessNameBranch`
 - `cd agents-plugin-tool && node --test internal/wsdashboard/testdata/daemon-confirm-dock.test.cjs internal/wsdashboard/testdata/daemon-guide.test.cjs internal/wsdashboard/testdata/daemon-guide-intro.test.cjs internal/wsdashboard/testdata/daemon-guide-steps.test.cjs internal/wsdashboard/testdata/gallery-convo-glue.test.cjs internal/wsdashboard/testdata/holders-popup.test.cjs internal/wsdashboard/testdata/loaf-phase4-assets.test.cjs`
+
+### Result (73bc8e372c) - 2026-12-25
+
+Phase 1 landed: three JS files split verbatim into six fragments (confirm L577/578 after-parent; bridge and holders L406/407 before-parent). `dashboardScriptFiles`, `asset_source_test.go`, and `asset-source.cjs` register the fragments; `daemon-guide.test.cjs` (line budget over both bridge fragments, `bridgeHarness` via `readAssetSource`) and `holders-popup.test.cjs` updated.
+
+- Assembled `dashboard.js` SHA-256 unchanged (`be75ca7af350...`); all fragments <= 24,381 B, 0 CR; `allowlist.tsv` and `.gitattributes` untouched.
+- `go test -short -count=1 ./internal/wsdashboard ./internal/frontendcontract/...` ok; `TestCommonCodeHasNoHarnessNameBranch` ok; 7 node suites 86/86 pass.
+- Review: lite (`code-review-lite`) clean, 1 Minor (`daemon-guide.test.cjs:44` reads only the tail bridge fragment, which holds the `guide.highlight` slice, so correct). `code-review-performance:medium` not run: spawn refused (playbook tier above worker tier); verbatim cut has no runtime change.
