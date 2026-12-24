@@ -518,17 +518,7 @@
       "registered_at": "2026-12-24T02:54:30Z"
     },
     "261224-refactor-split-dashboard-cards-tracker-rem-wave2": {
-      "registered_at": "2026-12-24T01:45:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T05:34:32Z",
-        "impl": {
-          "branch": "impl/develop/vest-jelly-coach"
-        }
-      }
+      "registered_at": "2026-12-24T01:45:39Z"
     },
     "261224-refactor-split-dashboard-composer-core-wave2": {
       "registered_at": "2026-12-24T02:54:35Z"
