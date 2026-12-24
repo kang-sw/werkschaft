@@ -186,10 +186,14 @@ func (t curlRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			resp.Body = &curlCountReader{ReadCloser: resp.Body, count: t.bytes}
 		}
 		if t.managed && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			// net/http parses Location before invoking CheckRedirect. Suppress it here
-			// so even malformed managed locations return the original 3xx envelope.
-			if _, ok := resp.Header["Location"]; ok {
-				resp.Header["Location"] = []string{""}
+			// net/http parses Location before CheckRedirect. Preserve valid links
+			// for ErrUseLastResponse; suppress invalid ones to keep the original
+			// 3xx envelope without a parse error or automatic follow.
+			if location := resp.Header.Get("Location"); location != "" {
+				u, parseErr := req.URL.Parse(location)
+				if parseErr != nil || curlValidateURL(u) != nil {
+					resp.Header.Set("Location", curlRedactedSentinel)
+				}
 			}
 		}
 	}

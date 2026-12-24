@@ -170,7 +170,7 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	network.observe = func(resp *http.Response) {
 		out.Status = resp.StatusCode
 		out.StatusText = http.StatusText(resp.StatusCode)
-		out.Headers = curlResponseHeaders(resp.Header, nil)
+		out.Headers = curlResponseHeaders(resp.Header, redact)
 	}
 	client, transport := network.client(port, session, managed != nil, &received)
 	defer transport.CloseIdleConnections()
@@ -188,7 +188,7 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	out.Status = resp.StatusCode
 	// A peer controls the wire status phrase; expose only standard status text.
 	out.StatusText = http.StatusText(resp.StatusCode)
-	out.Headers = curlResponseHeaders(resp.Header, nil)
+	out.Headers = curlResponseHeaders(resp.Header, redact)
 	receivedRedacted = true
 	if receiveErr := p.receive(ctx, resp, &out, redact, secret); receiveErr != nil {
 		if ctx.Err() != nil {

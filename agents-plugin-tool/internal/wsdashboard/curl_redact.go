@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const curlRedactedSentinel = "[REDACTED]"
@@ -28,7 +31,7 @@ func curlSensitiveQueryName(key string) bool {
 		return true
 	}
 	lower := strings.ToLower(key)
-	for _, word := range []string{"signature", "passwd", "pwd"} {
+	for _, word := range []string{"signature", "passwd", "pwd", "private", "login"} {
 		if strings.Contains(lower, word) {
 			return true
 		}
@@ -237,7 +240,10 @@ func curlResponseHeaders(header http.Header, redact func(string) string) map[str
 	sort.Strings(keys)
 	for _, key := range keys {
 		value := strings.Join(header[key], ", ")
-		sensitive := curlSensitiveName(key) || strings.EqualFold(key, "Location") || strings.EqualFold(key, "Content-Location")
+		sensitive := curlSensitiveName(key)
+		if strings.EqualFold(key, "Location") || strings.EqualFold(key, "Content-Location") {
+			value = curlResponseLocation(value, redact)
+		}
 		if sensitive {
 			value = curlRedactedSentinel
 		}
@@ -280,4 +286,76 @@ func curlRedactHeaders(headers map[string]string, scrub func(string) string) map
 		out[outKey] = outVal
 	}
 	return out
+}
+
+// Keep usable polling/redirect links verbatim, but hide the entire link when
+// validation or secret checks fail. Relative links inherit the HTTP(S) scheme
+// of the request; the fixed base validates their authority without network I/O.
+func curlResponseLocation(value string, redact func(string) string) string {
+	u, err := url.Parse(value)
+	base := &url.URL{Scheme: "https", Host: "location.invalid", Path: "/"}
+	if err != nil || curlValidateURL(base.ResolveReference(u)) != nil {
+		return curlRedactedSentinel
+	}
+	// Parse validates path escapes but not all query escapes.
+	if _, err := url.PathUnescape(value); err != nil {
+		return curlRedactedSentinel
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) {
+			return curlRedactedSentinel
+		}
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || !curlLocationTextSafe(value, redact, false) {
+		return curlRedactedSentinel
+	}
+	for key, values := range query {
+		if !curlLocationTextSafe(key, redact, true) {
+			return curlRedactedSentinel
+		}
+		for _, value := range values {
+			// ParseQuery distinguishes literal %2B from a space encoded as +.
+			if !curlLocationTextSafe(value, redact, false) {
+				return curlRedactedSentinel
+			}
+		}
+	}
+	return value
+}
+
+func curlLocationTextSafe(value string, redact func(string) string, queryName bool) bool {
+	for depth := 0; depth < 8; depth++ {
+		if !utf8.ValidString(value) || strings.Contains(value, "\\") ||
+			(queryName && curlSensitiveQueryName(value)) ||
+			(redact != nil && redact(value) != value) {
+			return false
+		}
+		for _, r := range value {
+			if unicode.IsControl(r) {
+				return false
+			}
+		}
+		// Decode alternate spellings and nested encodings without letting a
+		// decoded literal percent hide a later encoded secret in the same text.
+		// The original URL's escapes have already been validated above.
+		var next strings.Builder
+		for i := 0; i < len(value); i++ {
+			if value[i] == '%' && i+2 < len(value) {
+				b, err := strconv.ParseUint(value[i+1:i+3], 16, 8)
+				if err == nil {
+					next.WriteByte(byte(b))
+					i += 2
+					continue
+				}
+			}
+			next.WriteByte(value[i])
+		}
+		decoded := next.String()
+		if decoded == value {
+			return true
+		}
+		value = decoded
+	}
+	return false
 }

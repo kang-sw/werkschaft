@@ -308,3 +308,60 @@ func TestCurlNetworkRedirectOtherLocalPort(t *testing.T) {
 		t.Fatal("redirect reached daemon port")
 	}
 }
+
+func TestCurlNetworkManagedLocationPreservation(t *testing.T) {
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		for _, tc := range []struct {
+			location string
+			valid    bool
+		}{
+			{"https://api.example.test/jobs/123?page=1", true},
+			{"/jobs/123?page=1", true},
+			{"://malformed", false},
+			{"https://example.test/%zz", false},
+			{"https://example.test:bad/jobs", false},
+		} {
+			t.Run(strconv.Itoa(status)+"/"+tc.location, func(t *testing.T) {
+				session, _ := curlFixture(t)
+				calls := 0
+				n := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+					calls++
+					resp := curlTestResponse(status, "redirect body")
+					resp.Header.Set("Location", tc.location)
+					return resp, nil
+				})
+				var received atomic.Int64
+				client, transport := n.client(1, session, true, &received)
+				defer transport.CloseIdleConnections()
+				req, err := http.NewRequest(http.MethodGet, "https://openrouter.ai/start", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := curlRedactedSentinel
+				if tc.valid {
+					want = tc.location
+				}
+				checked := false
+				checkRedirect := client.CheckRedirect
+				client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+					checked = true
+					if err := checkRedirect(next, via); err != http.ErrUseLastResponse {
+						t.Fatalf("managed redirect refusal = %v", err)
+					}
+					return http.ErrUseLastResponse
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil || calls != 1 || !checked || resp.StatusCode != status ||
+					resp.Header.Get("Location") != want || string(body) != "redirect body" {
+					t.Fatalf("calls=%d checked=%v status=%d location=%q body=%q err=%v",
+						calls, checked, resp.StatusCode, resp.Header.Get("Location"), body, err)
+				}
+			})
+		}
+	}
+}

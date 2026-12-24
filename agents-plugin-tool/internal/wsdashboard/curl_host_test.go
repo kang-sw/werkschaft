@@ -431,3 +431,87 @@ func TestCurlHostPostRedactionBodyCap(t *testing.T) {
 		t.Fatalf("JSON post-redaction cap or redaction failed: len=%d truncated=%v", len(out2.Body), out2.Truncated)
 	}
 }
+
+func TestCurlHostResponseLocations(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		statuses := []int{201, 202}
+		if managed {
+			statuses = append(statuses, 301, 302, 303, 307, 308)
+		}
+		for _, status := range statuses {
+			for _, tc := range []struct {
+				name, location, contentLocation string
+				safe                            bool
+			}{
+				{"absolute", "https://api.example.test/jobs/123?page=1", "http://api.example.test/jobs/123?page=1", true},
+				{"relative", "/jobs/123?page=1", "../jobs/123?page=1", true},
+				{"malformed", "://malformed", "/jobs?bad=%zz", false},
+				{"private", "https://evil.test/?private=untrusted-location", "/jobs?private=untrusted-content", false},
+				{"token", "https://evil.test/?token=untrusted-location", "/jobs?signature=untrusted-content", false},
+				{"caller-secret", "/jobs/%63aller-location-secret", "/jobs?q=%63aller-location-secret", false},
+				{"active-secret", "/jobs/%61ctive-location-secret", "/jobs?q=%61ctive-location-secret", false},
+			} {
+				t.Run(strconv.FormatBool(managed)+"/"+strconv.Itoa(status)+"/"+tc.name, func(t *testing.T) {
+					session, root := curlFixture(t)
+					calls := 0
+					n := curlFakeNetwork(func(r *http.Request) (*http.Response, error) {
+						calls++
+						wantAuth := ""
+						if managed {
+							wantAuth = "Bearer active-location-secret"
+						}
+						if r.Header.Get("Authorization") != wantAuth {
+							t.Fatal("credential injection changed")
+						}
+						resp := curlTestResponse(status, "")
+						resp.Header.Set("Location", tc.location)
+						resp.Header.Set("Content-Location", tc.contentLocation)
+						return resp, nil
+					})
+					req := CurlRequest{
+						URL: "https://example.test/start", Method: "POST",
+						Headers: map[string]string{"X-API-Key": "caller-location-secret"},
+					}
+					source := &curlTestSource{}
+					if managed {
+						req.URL = "https://openrouter.ai/start"
+						source.secret = "active-location-secret"
+						if status >= 300 {
+							req.OutputPath = "redirect.json"
+						}
+					} else if tc.name == "active-secret" {
+						// Exercise the same secret via caller auth for ordinary requests.
+						req.Headers["X-Other-Key"] = "active-location-secret"
+					}
+					out, audit, err := runCurl(context.Background(), session, req, source, 1, n)
+					if err != nil || calls != 1 || out.Status != status || out.StatusText != http.StatusText(status) {
+						t.Fatalf("response %+v audit %+v calls %d err %v", out, audit, calls, err)
+					}
+					wantLocation, wantContentLocation := curlRedactedSentinel, curlRedactedSentinel
+					if tc.safe {
+						wantLocation, wantContentLocation = tc.location, tc.contentLocation
+					}
+					if out.Headers["Location"] != wantLocation || out.Headers["Content-Location"] != wantContentLocation {
+						t.Fatalf("headers = %+v", out.Headers)
+					}
+					if audit.Host != strings.TrimPrefix(strings.TrimSuffix(req.URL, "/start"), "https://") ||
+						audit.Path != "/start" || audit.Method != "POST" || audit.RespBytes != 0 {
+						t.Fatalf("audit unexpectedly contains response links: %+v", audit)
+					}
+					raw, err := json.Marshal(audit)
+					if err != nil || strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "untrusted-") || strings.Contains(string(raw), "jobs") {
+						t.Fatalf("unsafe audit: %s %v", raw, err)
+					}
+					if status >= 300 {
+						if out.OutputPath != "" {
+							t.Fatalf("redirect published output: %+v", out)
+						}
+						if _, err := os.Stat(filepath.Join(root, "redirect.json")); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("redirect output exists: %v", err)
+						}
+					}
+				})
+			}
+		}
+	}
+}

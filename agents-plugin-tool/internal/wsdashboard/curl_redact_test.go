@@ -325,3 +325,71 @@ func TestCurlRedactConditionalJSONScrubbing(t *testing.T) {
 		t.Fatalf("numeric token leaked: %s", numClean)
 	}
 }
+
+func TestCurlRedactResponseLocations(t *testing.T) {
+	redact := curlRedactor(CurlRequest{
+		Headers: map[string]string{"Authorization": "Bearer caller-link-secret", "X-API-Key": "caller +/secret"},
+		Body:    map[string]any{"password": "body-link-secret"},
+	}, "active-link-secret")
+	for _, tc := range []struct {
+		name, value string
+		safe        bool
+	}{
+		{"absolute", "https://api.example.test/jobs/123?page=1", true},
+		{"http", "http://api.example.test/jobs/123?page=1", true},
+		{"root-relative", "/jobs/123?page=1", true},
+		{"path-relative", "../jobs/123?page=1", true},
+		{"query-relative", "?page=1", true},
+		{"network-relative", "//api.example.test/jobs/123?page=1", true},
+		{"escaped-path", "/jobs/a%20b?page=1&sort=asc", true},
+		{"escaped-percent-path", "/jobs/100%25?page=1", true},
+		{"escaped-percent-query", "/jobs?q=100%25", true},
+		{"escaped-hash", "/jobs/a%23b?page=1", true},
+		{"userinfo", "https://user:pass@example.test/jobs", false},
+		{"scheme", "javascript:alert(1)", false},
+		{"opaque", "https:jobs/123", false},
+		{"malformed", "://malformed", false},
+		{"bad-path-escape", "/jobs/%zz", false},
+		{"bad-query-escape", "/jobs?page=%zz", false},
+		{"control", "/jobs/\x7f", false},
+		{"unicode-control", "/jobs/\u0085", false},
+		{"escaped-control", "/jobs/%0a", false},
+		{"nested-control", "/jobs/%250d", false},
+		{"backslash", "https://example.test\\@evil.test/jobs", false},
+		{"private", "https://evil.test/?private=unknown-location-secret", false},
+		{"token", "https://evil.test/?token=unknown-token", false},
+		{"signature", "/jobs?X-Amz-Signature=unknown-signature", false},
+		{"login", "/jobs?login=unknown-login", false},
+		{"login-param", "/jobs?login_hint=unknown-login", false},
+		{"encoded-name", "/jobs?%74oken=unknown-token", false},
+		{"nested-name", "/jobs?%2574oken=unknown-token", false},
+		{"active", "/jobs/active-link-secret", false},
+		{"caller", "/jobs?q=caller-link-secret", false},
+		{"body-secret", "/jobs/body-link-secret", false},
+		{"encoded-active", "/jobs/%61ctive-link-secret", false},
+		{"nested-active", "/jobs/%2561ctive-link-secret", false},
+		{"literal-percent-before-active", "/jobs/100%25/%2561ctive-link-secret", false},
+		{"literal-percent-before-query-active", "/jobs?q=100%25%2561ctive-link-secret", false},
+		{"encoded-caller", "/jobs/%63aller-link-secret", false},
+		{"query-encoded-caller", "/jobs?q=caller+%2b%2fsecret", false},
+		{"path-encoded-caller", "/jobs/caller%20%2b%2fsecret", false},
+		{"fragment", "/jobs#token=fragment-secret", false},
+		{"fragment-active", "/jobs#%61ctive-link-secret", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			headers := http.Header{}
+			headers.Set("Location", tc.value)
+			headers.Set("Content-Location", tc.value)
+			got := curlResponseHeaders(headers, redact)
+			want := curlRedactedSentinel
+			if tc.safe {
+				want = tc.value
+			}
+			for _, name := range []string{"Location", "Content-Location"} {
+				if got[name] != want {
+					t.Fatalf("%s = %q, want %q", name, got[name], want)
+				}
+			}
+		})
+	}
+}
