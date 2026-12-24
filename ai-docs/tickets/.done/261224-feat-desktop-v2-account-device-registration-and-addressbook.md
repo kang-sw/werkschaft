@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6bf6d9598ae3d61c
 sage-review-completeness-reviewed: 6bf6d9598ae3d61c
+completed: 2026-12-24
 ---
 
 # Desktop v2 Account Device One-Click Registration and Multi-Host Address Book
@@ -141,3 +142,32 @@ Implement Desktop v2 account device registration, protect local host rows agains
    - Frontend build & tests: run the frontend test suite and bundle build under `agents-plugin-tool/frontend/` (bundle output `agents-plugin-tool/internal/wsdashboard/assets/generated/` per `build.mjs:3-4,27-30`), and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` if generated assets change.
    - Done when: all frontend tests above pass, the bundle build succeeds with generated assets in sync (`--check` clean), and both Go test commands below pass.
    - Go tests: run `go test ./internal/wsi18n/...` (includes `TestRemoteUITextKeysFollowLookupInputs`) and `go test ./internal/wsdashboard -run TestRemote` (e.g. `TestRemoteChatSecurityEveryEndpoint`, `TestRemoteChatHealthPairAndRevoke`) to verify i18n table parity and existing remote routes.
+
+### Result (134b492532) - 2026-12-24
+
+- Landed (`f5c1fc3829`, `134b492532`; client-only, no Go/wire/`remote_mesh` changes):
+  - `broker.registerPairedHost` now returns `RegisterPairedHostResult { keptLocal }`. When the paired `host_id` is the local `is_local` row, it keeps the local adapter and row, still records `account_id` and syncs, and reports `keptLocal: true`. `modals.pair()` and `modals.confirmPair()` then skip `onPairSuccess` and show the self-pair notice ((7385), (7389)).
+  - New `ui-account-enroll.ts` (one-way import from `ui-shell.ts`, (7382)) owns account discovery and the Desktop one-click `.rc-enroll-banner`. The banner is a `scroller` child directly before `directory.element` and is visible only on the Address Book tab ((7388)). It offers enrollment only when four conditions hold: the account is a member, the scope is account, an active device exists, and this Desktop is not enrolled ((7381), (7383), (7384)). Enrollment always sends `{scope:"account", approver:false}`. A host-scope downgrade is refused, and so is a redeemed record without the expected `account_id`. `deviceLabel` follows (7387).
+  - `account-runtime.ts` `createAccountDiscovery` handles the mount and foreground syncs. Drawer-open refresh is throttled (5 s) and shares any in-flight sync. The post-enrollment burst is an immediate sync plus retries at 1.5/3/6/12 s (22.5 s ≤ 30 s), cancelled on hide, a new burst, or teardown. `watchAccountDiscovery` stays as a wrapper.
+  - `ui-shell.ts` (30,300 B ≤ 30,720): only the approver loses its `pwa` gate, so Desktop reaches it through `approverRail` + `modals.panel` ((7386)). The zoom guard, backup nav, and SW notice stay PWA-only. `setVisible`, `openTab`, and `destroy` drive the enrollment module.
+  - 8 new `js.remote.text.*` keys in all 11 `wsi18n` tables; `.rc-enroll-*` styles; English fallbacks in `ui-strings-account.ts`.
+  - Tests: new `ui-shell.test.ts` and `broker-paired-host.test.ts`; extended `account-runtime.test.ts` and `account-service.test.ts`.
+- Verification:
+  - `npm run verify` (typecheck, test 5327 pass/0 fail/3 skip, test:node 2503+57 pass, contract ok): pass on `f5c1fc3829`.
+  - `node build.mjs`: pass, 0 warnings.
+  - `generate-package-assets.py --check`: rc 0.
+  - `go test ./internal/wsi18n/...` and `go test -run TestRemote ./internal/wsdashboard`: ok.
+  - After the test-only repair `134b492532`: both tsc configs pass, `ui-shell.test.ts` 9/9 (3 runs), `account-service.test.ts` 12/12, `npm run contract` ok.
+- Review: full four-lens review at large over `ab377d00d1..f5c1fc3829`.
+  - Round 1: correctness, fit, and performance were clean (Minor only). The test lens raised one Important: `setVisible(true)` drawer-open sync was untested.
+  - Repair `134b492532` added shell-level and enrollment-level `setVisible` tests.
+  - Round 2 (test lens, `f5c1fc3829..134b492532`): clean.
+- Decisions:
+  - Discovery now shares an in-flight sync, so the existing lifecycle test settles between triggers.
+  - Test fixtures compare `FixtureNode` identity with `assert.ok(a === b)`, because a failing `assert.equal` on cyclic nodes never finishes formatting.
+  - `broker.test.ts` shrank from 34,906 to 33,760 B. It was over the cap before this change and is still over.
+
+
+## Resolution (2026-12-24)
+
+Phase 1 landed: Desktop one-click account device registration, is_local pairing guard, Desktop approver panel, bounded grant discovery.
