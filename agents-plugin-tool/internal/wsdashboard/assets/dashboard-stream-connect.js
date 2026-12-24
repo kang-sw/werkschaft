@@ -409,8 +409,10 @@
       // showing the tab applies them (showRegions). The stream stays open, so
       // the light events (tracker) still arrive and act.
       if (pageHidden()) {
+        var forceHeldBoard = ev.name === "board" && (ev.forced || hiddenRegions.board?.forced);
         delete hiddenRegions[ev.name];
         hiddenRegions[ev.name] = { hash: ev.hash, html: ev.html };
+        if (forceHeldBoard) hiddenRegions.board.forced = true;
         tlHold(ev.name, ev.hash, ev.html);
         if (ev.name === "rail" || ev.name === "sessions") apScan(railFrag || frag(ev.html), ev.name);
         companionSettled(ev);

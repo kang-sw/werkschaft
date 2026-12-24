@@ -468,7 +468,7 @@ test('snapshot arrival also releases guard through production onBoardJSON', () =
 
 // Staging/morph host boundaries model DOM replacement. Protection, staging,
 // capture/restore ordering and forced stream delivery execute shipped functions.
-test('stream force-resync preserves unfocused drafts, answers, heights, lazy history and anchor', () => {
+function boardApplyWorld() {
   const w = streamWorld(), c = w.c, restored = [];
   const topic = key => element('section', { class: 'topic', 'data-topic': key });
   const composer = topic('composer'), note = topic('notes'), changed = topic('other');
@@ -533,16 +533,186 @@ test('stream force-resync preserves unfocused drafts, answers, heights, lazy his
   const originalSnap = c.boardStageSnap;
   c.boardStageSnap = input => { releaseDuringStage = c.boardRelease; return originalSnap(input); };
   w.doc.activeElement = element('button', {}, w.convo);
+  return { ...w, restored, input, popup, noteDraft, scroller, note, nextTopics,
+    mounted: () => mounted, releaseDuringStage: () => releaseDuringStage };
+}
+
+function coalescedBoardWorld() {
+  const w = boardApplyWorld(), c = w.c, frames = [], resets = [], applied = [], stagedForce = [];
+  const original = c.boardRendered.topics;
+  let liveTopics = original;
+  const topicHTML = (key, hash) => '<section class="topic" data-topic="' + key + '" data-th="' + hash + '"></section>';
+  const snapshot = hash => ['composer', 'notes', 'other'].map(key => topicHTML(key, hash)).join('');
+  // Only parsing/DOM installation are host fixtures; transport, patch, queue,
+  // prepareSwap and guarded staging below execute shipped code.
+  Object.assign(c, {
+    hiddenRegions: {}, docHidden: () => !!w.doc.hidden, tlHeld: {}, tlHold() {}, tlCount() {}, tlShown() {},
+    onSessionReset: fn => resets.push(fn), sessionRaf: fn => frames.push(fn),
+    frag(html) {
+      const nodes = Array.from(html.matchAll(/<section class="topic" data-topic="([^"]+)" data-th="([^"]+)"><\/section>/g),
+        m => element('section', { class: 'topic', 'data-topic': m[1], 'data-th': m[2] }));
+      return { childNodes: nodes, firstElementChild: nodes[0] || null };
+    },
+    topicSeen: n => n.getAttribute('data-th'),
+    anchorVisibleCards: () => [c.boardRendered.topics.other],
+    anchorNode: key => c.boardRendered.topics[key.slice(2)],
+    boardMotionDelta() {},
+    morphBoard(el, staged) {
+      assert.equal(el, w.boardEl);
+      // Like morphBoard, unchanged hashes retain their mounted topic nodes.
+      for (const key of staged.order) {
+        if (liveTopics[key] && c.topicSeen(staged.topics[key]) === c.topicSeen(liveTopics[key])) staged.topics[key] = liveTopics[key];
+      }
+      liveTopics = staged.topics;
+      assert.equal(staged.topics.composer, original.composer, 'live composer survives coalescing');
+      assert.equal(staged.topics.notes, original.notes, 'unfocused note survives coalescing');
+      applied.push(staged); return [staged.topics.other];
+    },
+    // applyRegions isolates runtime failures. Surface them as test failures.
+    console: { error(...args) { throw Error(args.map(String).join(' ')); } }
+  });
+  for (const n of Object.values(original)) n.setAttribute('data-th', 'old');
+  run(c, source('dashboard-stream-input.js') +
+    functions('dashboard-board.js', ['boardInputFull', 'applyRegions']));
+  const stream = source('dashboard-stream.js');
+  run(c, stream.slice(stream.indexOf('  var pendingRegions ='), stream.indexOf('  var lastBootId =')) +
+    functions('dashboard-session-swap.js', ['showRegions']));
+  const stage = c.boardStageInput;
+  c.boardStageInput = (input, force) => {
+    stagedForce.push(!!(force || input.forced));
+    return stage(input, force);
+  };
+  const frame = () => { assert.ok(frames.length, 'scheduled frame'); frames.shift()(); };
+  return { ...w, frames, resets, applied, stagedForce, snapshot, topicHTML, frame };
+}
+for (const successor of ['delta', 'full']) {
+  for (const visibility of ['visible', 'held', 'hidden-receive']) {
+    test('manual classic refresh survives ' + successor + ' coalescing while ' + visibility, () => {
+      const w = coalescedBoardWorld(), c = w.c;
+      assert.equal(w.key(w.bcol), true);
+      const events = w.streams[0].handlers.events;
+      if (visibility === 'hidden-receive') w.doc.hidden = true;
+      events.region({ name: 'board', hash: 'snapshot', html: w.snapshot('snapshot') });
+      assert.equal(c.boardResyncInFlight(), false, 'guard settles on first reception');
+      assert.equal(w.applied.length, 0, 'snapshot waits for staging');
+      if (visibility === 'held') { w.doc.hidden = true; c.pendingVisibility(); }
+      if (successor === 'delta') events['board-topics']({ hash: 'latest', order: ['composer', 'notes', 'other'],
+        topics: [{ key: 'other', hash: 'latest', html: w.topicHTML('other', 'latest') }] });
+      else events.region({ name: 'board', hash: 'latest', html: w.snapshot('latest') });
+      assert.equal(w.applied.length, 0);
+      if (visibility !== 'visible') {
+        assert.equal(c.hiddenRegions.board.hash, 'latest');
+        w.doc.hidden = false; c.showRegions();
+      }
+      while (w.frames.length) w.frame();
+      assert.equal(w.applied.length, 1, 'only newest coalesced input installs');
+      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'latest', 'soft visible hold bypassed');
+      assert.deepEqual(w.stagedForce, [true]);
+      assert.equal(c.boardRelease, false);
+      assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
+      assert.equal(w.input.value, 'unfocused textarea draft');
+      assert.equal(w.noteDraft.text, 'unfocused board note');
+      assert.equal(w.scroller.scrollTop, 240);
+      assert.equal(!!c.streamInputGet('board').forced, false, 'object marker consumed at staging');
+      events['board-topics']({ hash: 'ordinary', order: ['composer', 'notes', 'other'],
+        topics: [{ key: 'other', hash: 'ordinary', html: w.topicHTML('other', 'ordinary') }] });
+      w.frame();
+      assert.deepEqual(w.stagedForce, [true, false], 'ordinary successor stays unforced');
+      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other, 'ordinary visible hold restored');
+      assert.equal(c.boardPending.other, 'read');
+    });
+  }
+}
+
+
+test('ordinary board recovery does not acquire manual refresh intent', () => {
+  const w = coalescedBoardWorld(), c = w.c;
+  c.connect(true);
+  const events = w.streams[0].handlers.events;
+  events.region({ name: 'board', hash: 'snapshot', html: w.snapshot('snapshot') });
+  events['board-topics']({ hash: 'latest', order: ['composer', 'notes', 'other'],
+    topics: [{ key: 'other', hash: 'latest', html: w.topicHTML('other', 'latest') }] });
+  w.frame();
+  assert.deepEqual(w.stagedForce, [false]);
+  assert.equal(w.applied[0].topics.other.getAttribute('data-th'), 'old');
+  assert.equal(c.boardPending.other, 'read');
+});
+
+function jsonCoalescedWorld() {
+  const w = coalescedBoardWorld(), c = w.c;
+  let revision, projections = {}, adoptions = 0;
+  const order = ['composer', 'notes', 'other'];
+  const apply = (ev, snapshot) => {
+    revision = ev.rev;
+    const names = snapshot ? order : Object.keys(ev.changed || {});
+    if (snapshot) projections = {};
+    for (const name of names) projections[name] = { th: snapshot ? 'old' : ev.changed[name], after: '', nodes: {} };
+    return { ok: true, topics: order, changedTopics: names, orderChanged: snapshot, removedTopics: [] };
+  };
+  Object.assign(c, {
+    boardJsonInput: null, boardJsonLegacyApply: null, boardJsonShell: '', boardJsonShellRef: null,
+    boardJsonSlow: true, boardJsonOrderDirty: false, boardJsonFramePending: {},
+    boardJsonStats: { snapshots: 0, deltas: 0, slow: 0, rejections: 0, downgrades: 0, slowReasons: { coalesced: 0 } },
+    boardJsonSection: name => c.boardRendered.topics[name],
+    boardJsonAdoptAll() { adoptions++; },
+    boardJsonCtrl: {
+      applySnapshot: ev => apply(ev, true), applyDelta: ev => apply(ev, false),
+      resetProjection() {}, shell: () => ({ ref: 'shell' }), assembleShell: () => '',
+      order: () => order, topic: name => projections[name], applied: () => null, rev: () => revision,
+      captureTopic(name) { const html = w.topicHTML(name, projections[name].th); return () => html; }
+    }
+  });
+  run(c, functions('dashboard-board-json.js',
+    ['boardJsonLazyTopic', 'boardJsonLazyAfter', 'boardJsonReceive', 'boardJsonPrepare']));
+  // Keep this host on its legacy fallback: it has no keyed DOM patch adapter.
+  // The real prepare still decides whether matching initial SSR may be adopted.
+  return { ...w, adoptions: () => adoptions };
+}
+for (const successor of ['initial', 'revision', 'topic']) {
+  for (const hidden of [false, true]) {
+    test('manual JSON refresh bypasses matching adoption through ' + successor + (hidden ? ' hide/reveal' : ''), () => {
+      const w = jsonCoalescedWorld(), c = w.c;
+      assert.equal(w.key(w.bcol), true);
+      const events = w.streams[0].handlers.events;
+      events['board-json-snapshot']({ rev: 'snapshot' });
+      assert.equal(c.boardResyncInFlight(), false);
+      if (hidden) { w.doc.hidden = true; c.pendingVisibility(); }
+      if (successor !== 'initial') events['board-json-delta']({ rev: 'latest',
+        changed: successor === 'topic' ? { composer: 'latest', notes: 'latest', other: 'latest' } : {} });
+      assert.equal(w.applied.length, 0);
+      if (hidden) { w.doc.hidden = false; c.showRegions(); }
+      while (w.frames.length) w.frame();
+      assert.equal(w.applied.length, 1);
+      assert.equal(w.adoptions(), 0, 'manual matching snapshot reaches guarded staging');
+      assert.deepEqual(w.stagedForce, [true]);
+      assert.equal(w.applied[0].topics.other.getAttribute('data-th'), successor === 'topic' ? 'latest' : 'old');
+      assert.equal(c.boardJsonInput.forced, false);
+      if (successor === 'topic') {
+        assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
+      }
+      assert.equal(w.input.value, 'unfocused textarea draft');
+      assert.equal(w.noteDraft.text, 'unfocused board note');
+      events['board-json-delta']({ rev: 'ordinary', changed: { other: 'ordinary' } });
+      w.frame();
+      assert.deepEqual(w.stagedForce, [true, false], 'ordinary JSON update stays unforced');
+      assert.equal(w.applied[1].topics.other, w.applied[0].topics.other);
+      assert.equal(c.boardPending.other, 'read');
+    });
+  }
+}
+
+test('stream force-resync preserves unfocused drafts, answers, heights, lazy history and anchor', () => {
+  const w = boardApplyWorld(), { c, restored, input, popup, noteDraft, scroller, note, nextTopics } = w;
   assert.equal(w.key(w.bcol), true);
   w.streams[0].handlers.events.region({ name: 'board', hash: 'after', html: {
     topics: nextTopics, order: Object.keys(nextTopics), hashes: {}
   } });
-  assert.equal(releaseDuringStage, true);
+  assert.equal(w.releaseDuringStage(), true);
   assert.equal(c.boardRelease, false, 'temporary release restored');
   assert.equal(c.boardPending.composer, 'edit'); assert.equal(c.boardPending.notes, 'edit');
   assert.equal(input.value, 'unfocused textarea draft'); assert.equal(popup.text, 'popup draft');
   assert.equal(noteDraft.text, 'unfocused board note'); assert.equal(scroller.scrollTop, 240);
-  assert.equal(mounted.topics.notes, note);
+  assert.equal(w.mounted().topics.notes, note);
   for (const boundary of ['answers', 'heights', 'history', 'notes', 'popup', 'scroll', 'anchor', 'keep']) assert.ok(restored.includes(boundary), boundary);
   assert.equal(w.doc.activeElement.parentElement, w.convo, 'focus stays elsewhere');
 });
