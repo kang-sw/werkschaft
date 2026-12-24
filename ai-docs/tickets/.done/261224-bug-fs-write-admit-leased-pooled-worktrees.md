@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 7b7055fc9c17bba4
+completed: 2026-12-24
 ---
 
 # Admit actively-leased pooled worktrees in direct ws/fs.write and ws/fs.edit
@@ -99,3 +100,13 @@ Root cause confirmed in source (verified at `79c96673f692`):
   8. In-lease safety guards: `.git` metadata write refusal, symlink escaping outside the leased checkout refusal, and read-only session authority refusal remain enforced inside an admitted leased worktree.
   9. Fast-path I/O & grant isolation: ordinary writes inside `Root`, `CurrentGrants().WriteRoots`, or `ScratchWriteRoot` bypass lease lookup with zero lease-file reads, outside-target verification reads only the single candidate checkout (no pool directory scan), and `CurrentGrants().WriteRoots` remains unmodified before/after acquire and write (no `agent.grant` mutation).
 - Run `(cd agents-plugin-tool && go test ./internal/mcp ./internal/wsfs ./internal/wsagent)` cleanly.
+
+### Result (1ff837205e) - 2026-12-24
+
+- Direct and nested writes and edits now verify the authenticated connection against one checkout’s durable lease on the outside path. A successful check adds the canonical checkout only to that mutation’s roots. Ordinary approval still runs when required, and reacquisition rechecks the lease. Unowned targets retain the existing outside prompt or delegate refusal.
+- The verifier checks the Git common directory and the registration backlink. For untrusted Git pointers and the lease it uses bounded, handle-relative regular-file reads to reject symlinks and file swaps. A copied pointer cannot claim another checkout’s lease. No registry scan or grant mutation is involved.
+- T0 in both directions. Old and new callers send the same keyless requests. Old daemons keep the prior prompt. Both versions write the same v1 lease (`internal/mcp/worktree_tools.go:500–501`, `worktree_lease.go:23–35,55–86`). The new reader (`server_fs_write_lease.go:121–138`) reads it unchanged on reopen, including after a restart.
+- Twelve new top-level tests passed individually and together. The removal test advances the existing injected clock in `removeWorktree` because dispatch refuses a recently acquired lease. Root, grant and scratch mutations added zero counted lease operations. Each single-pass leased control used 20 verifier-site operations including six opens and no pool scans with one or two checkouts. These are wrapper counts on macOS.
+- `go test -timeout 30m ./internal/mcp ./internal/wsfs ./internal/wsagent -json` passed wsfs (101 pass, 1 skip) and wsagent (8,954 pass, 6 skips). MCP exceeded 30 minutes and hit the known process-wide counter failure in `TestCodeModeCatalogVisibilityParityAndMemoryCache` (base reproduction in 261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics). Five isolated retries passed. The full `go test -timeout 60m -parallel 8 ./internal/mcp -json` rerun passed (7,620 pass, 13 skips). The first run logged 36 warning-pattern lines including fixture output. All six matches on retry were passing test names. TestTestwaitRatchet and TestWindowsTestStaticGuards passed without warnings or skips.
+- Four large read-only reviewers returned clean receipts for `7382581732..1ff837205e` across correctness, fit, tests, and performance. Fit recorded one minor maintainability issue in `server_fs_write_lease.go:174–186`. Two identical counter calls distinguish the lease-open site from the other metadata opens.
+- The correctness reviewer withdrew provisional F1 after the lead accepted a non-blocking limitation for an absorbed submodule with an absolute custom pool outside Git metadata. If its primary gitfile has no `commondir`, `WorktreeCommonDirNoSpawn` cannot establish the trust root. Such a target retains `WriteTargetOutside` and the usual approval or refusal. Metadata under `.git` remains denied. No fallback Git process or inferred trust root was added.
