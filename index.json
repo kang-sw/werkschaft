@@ -454,7 +454,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-bug-superseded-core-holder-tenant-drain-and-turn-recycle": {
-      "registered_at": "2026-12-24T12:46:17Z"
+      "registered_at": "2026-12-24T12:46:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T13:01:19Z"
+      }
     },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z",
