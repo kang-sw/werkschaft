@@ -460,6 +460,9 @@
     "261225-feat-scenery-world-land-use-transport": {
       "registered_at": "2026-12-25T14:41:03Z"
     },
+    "261226-chore-capture-overlay-windows-harness-geometry": {
+      "registered_at": "2026-12-25T15:42:04Z"
+    },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z"
     }
