@@ -508,19 +508,6 @@
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
       "registered_at": "2026-12-24T15:32:30Z"
     },
-    "261225-feat-code-index-core-and-symbol-grep": {
-      "registered_at": "2026-12-24T17:23:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T22:28:58Z",
-        "impl": {
-          "branch": "impl/develop/share-clasp-chunk"
-        }
-      }
-    },
     "261225-feat-code-index-cpp-rust-3tier-extractor": {
       "registered_at": "2026-12-24T17:23:38Z"
     },
