@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fbc0699b61a1877e
 sage-review-completeness-reviewed: fbc0699b61a1877e
+completed: 2026-12-25
 ---
 
 # Sidecar Explore-to-Lead dedicated escalation tool (router.escalate_to_lead) with trusted verbatim original injection, T2 dedup, and Track 2 handoff UI
