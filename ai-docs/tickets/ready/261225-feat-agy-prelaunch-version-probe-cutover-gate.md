@@ -201,3 +201,46 @@ Implement opt-in pre-launch AGY CLI version discovery before the first cutover p
   - `go test ./cmd/ws-mcp -run 'TestSelfSpawnGuard'`
   - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (both defined in `internal/wstestutil`: `testwait_guard_test.go:98`, `wstestutil_test.go:206`; see `ai-docs/manuals/testing.md`)
   - Verify `ws/tickets.verify` passes on both this ticket and updated `261222-feat-v0561-agy-mcp-alias-stability-and-mux-default-on`.
+
+### Result (a6548b2839) - 2026-12-25
+
+- **Landed (cdb516b296..a6548b2839):** 1a1526977c spine; 33ebe43d6a probe implementation and AGY opt-in; c180da19e7 real-subprocess, test-binary safety and `#320` recycle tests; 9f7423e15f and 04a5dae627 review repairs; a6548b2839 Round 2 minors.
+- **Opt-in:** `ExecCutoverSupport.PreLaunchVersion *PreLaunchVersionProbe{Args, Parse}` (exec_cutover.go). Only AGY sets it, as `--version` + `parseAgyProbeVersion` (agy.go). Claude, Codex and Pi are untouched.
+- **Shared resolver (7963):** `harnessLaunchFor` returns `harnessLaunch{prog, pre, res, binary}`, and `harnessBinaryOfFor` delegates to it. The probe runs exactly the fingerprinted command.
+- **Probe (prelaunch_version_probe.go):**
+  - Runs only from `decideExecCutover`, on fresh starts, and only when the fingerprint is valid and has no stored version.
+  - `spawnHarnessVersionProbe`: 5s timeout under `r.startCtx`, `WaitDelay` 1s, `HideWindow`, stdin nil, 4096-byte stdout cap that cancels on overflow, stderr discarded. Env is `harnessBinaryEnvironmentFor(r.environ(), res, r.harnessResolver())`.
+  - TOCTOU: a result counts only if `fpAfter` equals `fpBefore`.
+  - Diagnostics carry the backend, fingerprint and a coarse reason only; raw output is never logged.
+- **Cache:** runner-scoped `preLaunchVersionCache`.
+  - One probe per fingerprint at a time (singleflight).
+  - Cap 64; FIFO evicts only completed entries; when all 64 are in flight, the start is not probed.
+  - Failed probes are cached for 60s (clock injectable).
+  - A cancelled probe is evicted before `ready` closes, and its waiters retry.
+  - A positive hit is re-saved through `noteIfAbsentForBinary` (7964).
+- **Store:** `harnessVersions.noteIfAbsentForBinary` never overwrites a record for the same fingerprint, and the 3-field `harness-versions.jsonl` schema is unchanged. Strict T0, so no compatibility row.
+- **Live ACP authority:** `noteHarnessVersion` calls `preLaunch.noteLive`.
+  - A completed cache entry for the binary is replaced by the live version.
+  - An in-flight probe adopts the live version when it finishes.
+  - If the stored version for the same binary differed, one diagnostic line is logged (fingerprint and reason, no versions).
+- **Test safety (7966):** `TestMain` saves the production probe and installs an always-error default before `m.Run`. The fake-AGY stand-in is selected only by the env var `WSAGENT_PRELAUNCH_PROBE_STANDIN`, never by argv; an AST guard enforces this.
+- **Item 8 (`#320` alignment, present on develop):**
+  - wsagent: `TestAgyWorkerMCPRecyclePreLaunch*` covers a verified cold launch (ON -> ON, zero rotation) and a failed probe (OFF -> ON, one rotation).
+  - cmd/ws-mcp timing: `TestAgyWorkerRecycleColdDiscoveryRotation` now uses a per-fixture fake agy whose `--version` fails, keeping OFF -> ON with one rotation. New `TestAgyWorkerRecycleVerifiedColdRetention` checks verified ON -> ON. `runRecycleDiscovery` now expects verified mode.
+- **Verification:**
+  - `go build` and `go vet ./internal/wsagent`: clean.
+  - Targeted `go test -race ./internal/wsagent -run '^(TestPreLaunch.*|TestAgyWorkerMCPRecycle.*|Test.*Cutover.*|Test.*HarnessVersion.*)$'`: ok (local).
+  - Targeted `-race` with `TestAgy.*` added: ok (local, at c180da19e7).
+  - Full non-race `go test ./internal/wsagent`: ok in 274.8s (wsl-build, at a6548b2839).
+  - `go test -tags timing ./cmd/ws-mcp -run '^(TestAgyWorkerRecycleColdDiscoveryRotation|TestAgyWorkerRecycleFakePhysicalRehearsal|TestAgyWorkerRecycleVerifiedColdRetention)$'`: ok. Before the fix, the cold-start assertion failed, as the review predicted.
+  - `TestSelfSpawnGuard`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`: ok.
+  - Full non-race `go test ./cmd/ws-mcp` (local Mac): 2 failures, neither caused by this change:
+    - `TestLauncherServesThroughTheDaemonItStartsFromTheStagedCopy` also fails at base cdb516b296 (stray `publish.lock` staging entry, launcher_proxy_test.go:380).
+    - `TestLockRemoteControllerRetainedTerminalBeforeWriteError` passes in isolation; it was a load timeout.
+- **Review:** full, four `:large` lenses over cdb516b296..c180da19e7, then Round 2 (correctness and test) over c180da19e7..04a5dae627.
+  - Round 1: performance clean; fit clean with 4 Minors (3 fixed); test raised one Important (post-upgrade coverage, fixed); correctness raised one Important (cmd/ws-mcp `#320` timing tests, fixed).
+  - Round 2: clean; its 2 Minors were fixed in a6548b2839.
+- **Follow-ups:**
+  - A shared capped `--version` spawn helper and a generic singleflight cache across codex_shard_version.go, harness_binary.go and prelaunch_version_probe.go (fit Minor, deferred).
+  - The env-gated live `TestAgyShardLiveWorkerIdleRecycleMCPTokenStability` (real agy, Owner-supervised) now expects verified ON -> ON but has not been run.
+- `261222-feat-v0561-agy-mcp-alias-stability-and-mux-default-on` already carried this ticket in `blocked-by` and `related` on develop (7961), so no edit was needed. The `agy.acp_multiplexer` default is unchanged.
