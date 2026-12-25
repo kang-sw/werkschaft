@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b4477587a46c33be
 sage-review-completeness-reviewed: b4477587a46c33be
+completed: 2026-12-25
 ---
 
 # whiteboard.execute zero-commit tool-failure turns must not settle as noop (silent write loss)
