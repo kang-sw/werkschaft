@@ -465,6 +465,9 @@
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z"
+    },
+    "261226-research-windows-fs-call-fixed-overhead": {
+      "registered_at": "2026-12-25T15:42:09Z"
     }
   }
 }
