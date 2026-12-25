@@ -146,3 +146,11 @@ Full four-lens review of 69dfc36323..b7fae9bcee cleared the tool, prompts and te
 Depends on Phase 2. Scope: `wsdashboard/router.go`, `frontend/src/router-stack.ts`, `internal/wsdashboard/assets/dashboard-router.css`, 11 `wsi18n/tables/*.json`, and the next free T0 row in `release-compatibility.md`. Implements `(7696)`, `(7697)`, and `(7703)`.
 
 Verification: frontend unit/browser tests, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and per-package `go test -race`.
+
+### Result (9e5a9435ba) - 2026-12-25
+
+The history snapshot now copies the optional escalation state under the router lock. Cards and history rows show localized sending, sent and failed badges in all 11 locales. Only sent cards suppress manual handoff. Compact cards keep a visible spinner, check or warning icon. Lite and performance reviewers cleared 68a2dfdca8..70cf3a8c84. Integrating develop at 99f1e3e7a1 preserved the external-directory grant at row 93 and assigned this T0 entry row 94. Every other file matched the automatic merge.
+
+Local verification on 9e5a9435ba passed the full locale suite (59 cases), focused MCP (77), runner (39) and dashboard tests (59), including Chromium at desktop, 390 px and 340 px. Desktop and compact captures matched the pre-merge images byte for byte. Tool generation, package asset parity and the 99-bundle rebuild passed. The build retained two existing size warnings for gallery-scenery and remote-chat.
+
+Before integration, targeted runner race tests passed five runs (145 cases) under the owner's targeted-race policy. The test-wait and Windows guards, frontend contracts, typecheck, frontend units (5,346 passed) and standalone Node tests (2,629 passed) passed with six unrelated skips. A Desktop drawer timeout passed in isolation and on rerun. The process-wide MCP file counter assertion passed five isolated runs and both subsequent selector runs.
