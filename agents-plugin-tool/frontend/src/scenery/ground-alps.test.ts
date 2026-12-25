@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSpruce, buildVillage, buildFalls } from './ground-alps-details.ts';
-import { axis, falls, floorY, mountain, wallPoint } from './ground-alps-terrain.ts';
+import { axis, falls, floorY, hamlet, mountain, spurY, wallPoint } from './ground-alps-terrain.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
 import { createSkyBase } from './sky-base.ts';
@@ -22,6 +22,38 @@ test('the village lies below the lookout and each hanging valley has a continuou
   const settlement = buildVillage();
   assert.ok(settlement.houses > 50);
   assert.deepEqual(settlement, buildVillage());
+});
+
+test('the opening trough joins both aprons without a vertical step', () => {
+  for (const side of [-1, 1]) for (const z of [770, 1030, 1270, 1560, 1880]) {
+    const at = wallPoint(side, z, 180), beyond = wallPoint(side, z, 180.001);
+    assert.ok(Math.abs(at[1] - beyond[1]) < .001);
+  }
+});
+
+test('the hillside hamlet has grounded buildings, a steeple and lit windows', () => {
+  const { vertices } = buildVillage();
+  const stride = 10; // position, normal, albedo, emission
+  assert.equal(vertices.length % (stride * 3), 0);
+  assert.ok(vertices.every(Number.isFinite));
+  const roofs = new Set<number>(), foundations = new Set<number>();
+  let lights = 0, highest = 0;
+  for (let i = 0; i < vertices.length; i += stride) {
+    const x = vertices[i]!, y = vertices[i + 1]!, z = vertices[i + 2]!;
+    if (z > 550) continue;
+    const height = y - spurY(x, z);
+    highest = Math.max(highest, height);
+    if (vertices[i + 9]! > 0) lights++;
+    const site = hamlet.findIndex(([a, b]) => Math.hypot(a - x, b - z) < 15);
+    if (site < 0) continue;
+    if (height > 4 && vertices[i + 4]! > .6) roofs.add(site);
+    if (height < 0) foundations.add(site);
+  }
+  assert.ok(hamlet.length >= 5);
+  assert.equal(roofs.size, hamlet.length);
+  assert.equal(foundations.size, hamlet.length);
+  assert.ok(highest > 35 && highest < 50);
+  assert.ok(lights > 0);
 });
 
 test('spruce and cascade meshes are finite with shared vertices and in-bounds indices', () => {

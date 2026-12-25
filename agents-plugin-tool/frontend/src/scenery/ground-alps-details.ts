@@ -1,6 +1,6 @@
 import { mulberry32, TAU, normalize3, cross3, sub3 } from './math-utils.ts';
 import type { Vec3 } from './types.ts';
-import { axis, falls, floorY, lane, river, wallPoint } from './ground-alps-terrain.ts';
+import { axis, falls, floorY, hamlet, lane, river, spurY, wallPoint } from './ground-alps-terrain.ts';
 
 // Distant crowns have overlapping tiers. Nearby each bough is a bowed
 // spine with fans of needles drooping on either side and a rising tip.
@@ -49,50 +49,107 @@ export function buildSpruce(close: boolean) {
   return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
 }
 
-// Small gabled dwellings and a steeple, at the same scale as the spruce.
+// Farmhouses on the high pasture share the valley's gable proportions.
+// Coordinates are in metres, with the ridge along the local z axis.
 export function buildVillage() {
   const rng = mulberry32(4406), vertices: number[] = [];
   const sites: [number, number][] = [];
+  function building(x: number, y: number, z: number, angle: number, church: boolean, near: boolean) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const p = (a: number, h: number, b: number): Vec3 => [x + c * a - s * b, y + h, z + c * b + s * a];
+    const glass: Vec3 = [.023, .035, .043];
+    function face(col: Vec3, a: Vec3, b: Vec3, c: Vec3, d?: Vec3) {
+      const normal = normalize3(cross3(sub3(b, a), sub3(c, a)));
+      const light = col === glass ? rng() : 0;
+      const lit = light < .31 ? 0 : light * light;
+      for (const v of d ? [a, b, c, a, c, d] : [a, b, c]) vertices.push(...v, ...normal, ...col, lit);
+    }
+    const plaster: Vec3 = [.796, .702, .529];
+    const timber: Vec3 = [.31, .124, .058];
+    const trim: Vec3 = [.114, .048, .024];
+    const wall = church || rng() < .45 ? plaster : timber;
+    const roof: Vec3 = church ? [.072, .091, .117] : rng() < .56 ? [.345, .124, .058] : [.185, .159, .121];
+    const r = church ? 6.5 : 5.5 + 2.6 * rng(), l = church ? 11 : 6 + 3.4 * rng();
+    const h = church ? 12 : 7.7 + 2.4 * rng(), g = h + r * (church ? .96 : .53);
+    for (const sign of [-1, 1]) {
+      const a = sign * r, b = sign * l;
+      const end = (col: Vec3, left: number, right: number, bottom: number, top: number, offset = 0) => {
+        const at = b + sign * offset;
+        face(col, p(left, bottom, at), p(right, bottom, at), p(right, top, at), p(left, top, at));
+      };
+      const side = (col: Vec3, left: number, right: number, bottom: number, top: number, offset = 0) => {
+        const at = a + sign * offset;
+        face(col, p(at, bottom, left), p(at, bottom, right), p(at, top, right), p(at, top, left));
+      };
+      const base = near && !church ? plaster : wall;
+      end(base, -a, a, -7, 3.8);
+      side(base, b, -b, -7, 3.8);
+      end(wall, -a, a, 3.8, h);
+      side(wall, b, -b, 3.8, h);
+      face(church ? wall : timber, p(-a, h, b), p(a, h, b), p(0, g, b));
+      const eave = h - (g - h) * .19;
+      const e = a * 1.19, f = b * 1.16;
+      face(roof, p(e, eave, f), p(e, eave, -f), p(0, g, -f), p(0, g, f));
+      if (near) {
+        face(trim, p(e, eave - .47, f), p(e, eave - .47, -f), p(e, eave, -f), p(e, eave, f));
+        face(trim, p(e, eave, f), p(0, g, f), p(0, g - .49, f), p(e, eave - .49, f));
+        face(trim, p(0, g, -f), p(e, eave, -f), p(e, eave - .49, -f), p(0, g - .49, -f));
+        if (!church) {
+          // Projecting balcony, its timber posts and an off-centre chimney.
+          side(trim, b, -b, 4.05, 4.87, .72);
+          for (const post of [-.81, .81]) {
+            side(trim, b * post + .19 * sign, b * post - .19 * sign, 3.95, h - .24, .72);
+          }
+          const brick: Vec3 = [.435, .284, .176];
+          const chimney = (u: number, v: number, h: number) => p(.43 * r + u, h, .36 * l + v);
+          const d = .78 * sign;
+          face(brick, chimney(-d, d, h), chimney(d, d, h), chimney(d, d, g + 1.3), chimney(-d, d, g + 1.3));
+          face(brick, chimney(d, d, h), chimney(d, -d, h), chimney(d, -d, g + 1.3), chimney(d, d, g + 1.3));
+          end(trim, -a, a, 3.55, 4.07, .14);
+          side(trim, b, -b, 3.55, 4.07, .14);
+          end(glass, -sign, sign, h - .5, h + 1.24, .13);
+          for (const v of [-.57, 0, .57]) {
+            end(glass, v * a - sign * .92, v * a + sign * .92, 1, 3.04, .1);
+            side(glass, v * b + sign, v * b - sign, 1, 3.04, .1);
+            side(glass, v * b + sign, v * b - sign, 4.92, 7.03, .1);
+          }
+        }
+      }
+      for (const v of [-.53, .53]) {
+        end(glass, v * a - sign, v * a + sign, 4.75, 7.18, .18);
+        if (!near || church) side(glass, v * b + sign, v * b - sign, 4.75, church ? 9.2 : 7.18, .18);
+      }
+    }
+    if (church) {
+      const tower = (i: number, y: number) => p(5.5 * Math.cos(i * TAU / 4), y, 5.5 * Math.sin(i * TAU / 4) - l);
+      for (let i = 0; i < 4; i++) {
+        face(plaster, tower(i, -5), tower(i, 21), tower(i + 1, 21), tower(i + 1, -5));
+        face(trim, tower(i, 21), tower(i, 24), tower(i + 1, 24), tower(i + 1, 21));
+        face(plaster, tower(i, 24), tower(i, 25), tower(i + 1, 25), tower(i + 1, 24));
+        face(roof, tower(i, 25), p(0, 42, -l), tower(i + 1, 25));
+        const angle = (i + .5) * TAU / 4;
+        const front = (u: number, h: number) => p(4 * Math.cos(angle) - u * Math.sin(angle), h,
+          4 * Math.sin(angle) + u * Math.cos(angle) - l);
+        face(trim, front(-1.3, 0), front(-1.3, 4.6), front(1.3, 4.6), front(1.3, 0));
+        face(glass, front(-.8, 16.5), front(-.8, 20), front(.8, 20), front(.8, 16.5));
+      }
+    }
+  }
   function house(u: number, z: number, church = false) {
     if (Math.abs(u - river(z)) < 21 || Math.abs(u - lane(z)) < 15 ||
         sites.some(([a, b]) => (a - u) ** 2 + (b - z) ** 2 < 24 ** 2)) return;
     sites.push([u, z]);
-    const x = axis(z) + u, y = floorY(u, z);
-    const angle = rng() * .84 - .59 + (rng() < .32 ? 1.571 : 0);
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const p = (a: number, h: number, b: number): Vec3 => [x + c * a - s * b, y + h, z + c * b + s * a];
-    function face(col: Vec3, a: Vec3, b: Vec3, c: Vec3, d?: Vec3) {
-      const normal = normalize3(cross3(sub3(b, a), sub3(c, a)));
-      for (const v of d ? [a, b, c, a, c, d] : [a, b, c]) vertices.push(...v, ...normal, ...col);
-    }
-    const wall: Vec3 = rng() < .36 || church ? [.86, .76, .57] : [.43, .23, .116];
-    const roof: Vec3 = rng() < .52 ? [.285, .08, .042] : [.12, .112, .103];
-    const r = church ? 8 : 4 + 4 * rng(), l = church ? 15 : 6 + 4 * rng();
-    const h = church ? 14 : 5 + 7 * rng(), g = h + r * .64;
-    for (const sign of [-1, 1]) {
-      const a = sign * r, b = sign * l;
-      face(wall, p(-a, -4, b), p(a, -4, b), p(a, h, b), p(-a, h, b));
-      face(wall, p(-a, h, b), p(a, h, b), p(0, g, b));
-      face(wall, p(a, -4, b), p(a, -4, -b), p(a, h, -b), p(a, h, b));
-      face(roof, p(a * 1.21, h - 1, b * 1.15), p(a * 1.21, h - 1, -b * 1.15),
-        p(0, g, -b * 1.15), p(0, g, b * 1.15));
-    }
-    if (church) {
-      for (let i = 0; i < 4; i++) {
-        const tower = (i: number, h: number) => p(6 * Math.cos(i * TAU / 4), h, 6 * Math.sin(i * TAU / 4) - l);
-        face(wall, tower(i, -4), tower(i, 27), tower(i + 1, 27), tower(i + 1, -4));
-        face([.065, .084, .081], tower(i, 27), p(0, 46, -l), tower(i + 1, 27));
-      }
-    }
+    building(axis(z) + u, floorY(u, z), z, rng() * .84 - .59 + (rng() < .32 ? 1.571 : 0), church, false);
   }
   house(lane(1880) - 48, 1880, true);
-  for (const [z, n] of [[1940, 205], [2750, 61], [4250, 47]] as const) {
+  for (const [z, n] of [[1810, 280], [2750, 61], [4250, 47]] as const) {
     for (let i = 0; i < n; i++) {
       const at = z + (rng() + rng() - 1) * 475;
       house(lane(at) + (rng() - .58) * 259, at);
     }
   }
-  return { vertices: new Float32Array(vertices), houses: sites.length };
+  for (const [x, z, yaw, church] of hamlet) building(x, spurY(x, z), z, yaw, !!church, true);
+  return { vertices: new Float32Array(vertices), houses: sites.length + hamlet.length };
 }
 
 // Trace each fall from the edge of the hanging valley to the scree fan.
@@ -106,7 +163,7 @@ export function buildFalls() {
       const [x, y] = wallPoint(side, z, s);
       edge = Math.min(edge, x * side);
       const drift = t * (21 + 14 * Math.sin(4.8 * t));
-      const w = width * (.64 + t * t * 1.45);
+      const w = width * (.67 + t * t * 2.3);
       for (const sign of [-1, 1]) {
         const k = v.length / 5;
         v.push(side * (edge - 3 - drift) + sign * w, y, z - sign * w * side, sign, t);

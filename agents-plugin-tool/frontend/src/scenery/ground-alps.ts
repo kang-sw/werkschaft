@@ -92,7 +92,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       const spruce = buildSpruce(close);
       solid(shader.SPRUCE, shader.NEEDLES, spruce.vertices, [4], spruce.indices, close ? trees.near : trees.forest);
     }
-    solid(shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 3]);
+    solid(shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 4]);
     const falls = buildFalls();
     const water = kit.pass(shader.FALL, shader.WATER, [[falls.vertices, [3, 2]]], 0, 1, falls.indices, undefined, configure);
     const ridge = buildLookout(), grass = buildGrassBladeMesh(), flowers = buildFlowerMesh(), d = generateMeadowInstances();

@@ -30,9 +30,9 @@ export const lane = (z: number) => -30 + 24 * Math.sin(z * .008 - 1) - 10 * Math
 export const floorY = (u: number, z: number) => -486 + .032 * z + .00029 * sq(u - 30) + 2 * n(u / 90, z / 160);
 
 export const falls = [
-  { side: 1, z: 2190, width: 13 },
-  { side: -1, z: 3140, width: 8 },
-  { side: 1, z: 4080, width: 9 },
+  { side: 1, z: 2190, width: 19 },
+  { side: -1, z: 3140, width: 12 },
+  { side: 1, z: 4080, width: 14 },
 ];
 
 // Snowmelt cuts runnels into the lip. Sediment spreads out on the apron.
@@ -49,10 +49,14 @@ function crossSection(z: number, side: number) {
   const ravine = drainage(t);
   const toe = 87 + 43 * ravine + 38 * n(t / 155, 17) + 25 * Math.sin(.007 * t);
   const lip = 388 - 38 * ravine + 90 * Math.sin(.0026 * t) + 56 * n(t / 435, 14) + 25 * n(t / 85, 8);
-  const base = floorY(side * w, z);
+  const base = floorY(side * w, z), floorEdge = floorY(side * 180, z);
   const centre = axis(z);
   const retreat = 550 * ss(1750, 610, z);
   const strength = ss(670, 1880, z);
+  let gorge = 0;
+  for (const fall of falls) {
+    if (side === fall.side) gorge += bell((z - fall.z) / (2.1 * fall.width));
+  }
   return (s: number): Vec3 => {
     if (s <= 180) return [centre + side * s, floorY(s * side, z), z];
     // The apron eases into the floor, then steepens towards the cliff.
@@ -62,17 +66,18 @@ function crossSection(z: number, side: number) {
     const rock = ss(320, 429, s) * ss(890, 709, s);
     const a = Math.min(r, 1);
     let x = 180 + (w + apron + retreat - 180) * a + 45 * f + over;
-    let y = lerp(floorY(180 * side, z), base + toe, a * a) + f * (lip - toe);
+    let y = lerp(floorEdge, base + toe, a * a) + f * (lip - toe);
     // Fluted buttresses with vertical joints. A dipping stack of harder
     // beds projects from the face under the forested terraces.
     if (rock > 0) {
       const joint = t + .067 * y + 12 * n(t / 77, y / 245) + 3 * n(t / 23, y / 58);
-      const bed = y + .19 * t + 21 * n(t / 143, 15);
+      const bed = y + .19 * t + 33 * n(t / 183, y / 307) + 6 * n(joint / 48, y / 120);
+      const shelf = ss(-.16, .21, n(bed / 62, joint / 94)) * ss(-.19, .41, n(t / 72, y / 109));
       const ribs = flutes(joint / 148, y / 485, 6);
       const cleft = 32 * ss(.32, .02, Math.abs(n(joint / 85, y / 640)));
       x += rock * (71 * ribs + 19 * n(joint / 56, y / 480) + cleft
-        + 2.8 * n(bed / 14, t / 55) + 1.6 * n(bed / 6, joint / 19)
-        + 13 * n(bed / 91, joint / 134) + 11 * Math.sin(f * 3.8));
+        + 5.8 * flutes(joint / 27, bed / 56, 3) + 1.1 * n(bed / 15, joint / 21) + 8 * shelf + 29 * gorge * ss(.99, .44, f)
+        + 8 * n(bed / 91, joint / 134) + 11 * Math.sin(f * 3.8));
     }
     if (over > 0) {
       const cut = t + .36 * over + 120 * n(t / 550, over / 780);
@@ -86,7 +91,9 @@ function crossSection(z: number, side: number) {
       y += cirque + ss(0, 280, over) * (92 * n(cut / 560, over / 980) - 107 * channels);
     }
     y += ss(0, .55, r) * (1 - rock) * (9 * n(t / 95, s / 68) + 3 * n(t / 28, s / 37) + n(t / 9, s / 11));
-    return [centre + side * x, lerp(base, y, strength), z];
+    // Fade the relief about the shared floor edge. Using the variable
+    // apron width as the pivot leaves a step where the trough opens.
+    return [centre + side * x, lerp(floorEdge, y, strength), z];
   };
 }
 
@@ -200,18 +207,50 @@ export function buildRange() {
   });
 }
 
-// The lookout's rolling spur drops into the main trough below the viewer.
+// Survey points on the high pasture, in metres, with ridge azimuth and chapel flag.
+export const hamlet = [
+  [131, 437, .29, true], [96, 414, -.58], [115, 395, .41], [160, 437, .23],
+  [188, 422, -.64], [144, 381, .52], [170, 394, -.31], [94, 377, .36],
+] as const;
+
+// The high pasture sits on a gentler bench in front of the tree line.
+// The building foundations and the spur mesh share this elevation function.
+export function spurY(x: number, z: number) {
+  const slope = x / z;
+  const bowl = .53 - .31 * ss(.14, .81, Math.abs(slope + .19));
+  // Roll the near edge down behind the lookout, including at the pan limits.
+  const foot = 34 * ss(205, 42, z);
+  const hillside = z * (-bowl + .043 * Math.sin(.012 * z + x * .009) + .08 * n(x / 191, z / 376))
+    - foot - 1080 * ss(640, 1430, z) + 4 * n(x / 61, z / 87);
+  const bench = ss(270, 364, z) * ss(546, 461, z) * ss(.013, .227, slope) * ss(.61, .46, slope);
+  const meadow = -114 + .26 * (x - 130) + .048 * (z - 410) + 2 * n(x / 49, z / 45);
+  return lerp(hillside, meadow, bench);
+}
+
+function clearing(x: number, z: number) {
+  const edge = x / z + .022 * n(x / 44, z / 42);
+  return ss(.148, .245, edge) * ss(.593, .49, edge) * ss(514, 458, z);
+}
+
 export function buildSpur() {
-  return surface(321, 321, j => 42 + 1.15 * j + .0105 * j * j, z => u => {
+  const spur = surface(321, 321, j => 42 + 1.15 * j + .0105 * j * j, z => u => {
     const x = u * z * 1.34;
-    const bowl = .53 - .31 * ss(.14, .81, Math.abs(x / z + .19));
-    // Roll the near edge down behind the lookout, including at the pan
-    // limits. Otherwise the first row exposes the underside of the spur.
-    const foot = 34 * ss(205, 42, z);
-    const y = z * (-bowl + .043 * Math.sin(.012 * z + x * .009) + .08 * n(x / 191, z / 376))
-      - foot - 1080 * ss(640, 1430, z) + 4 * n(x / 61, z / 87);
-    return [x, y, z];
+    return [x, spurY(x, z), z];
   });
+  const v = spur.vertices;
+  for (let i = 0; i < v.length; i += STRIDE) {
+    const x = v[i]!, z = v[i + 2]!;
+    v[i + 6] = v[i + 6]! * (1 - clearing(x, z));
+    if (x < 56 || x > 224 || z < 335 || z > 480) continue;
+    // Less open sky under the eaves. Keep the grass and the soil beneath
+    // it in the same light, and leave the building footprints clear.
+    for (const [hx, hz] of hamlet) {
+      const d2 = sq(x - hx) + sq(z - hz);
+      v[i + 7] = Math.min(v[i + 7]!, .41 + .59 * ss(30, 352, d2));
+      if (d2 < 20 * 20) v[i + 6] = 0;
+    }
+  }
+  return spur;
 }
 
 // Root the second meadow on the same triangulation as the wooded spur.
@@ -230,7 +269,7 @@ export function scatterTussocks({ vertices: v, indices }: LandMesh) {
       for (let k = 0; k < 3; k++) {
         roots.push(v[a + k]! * (1 - s) + v[b + k]! * t + v[c + k]! * (s - t));
       }
-      roots.push(rng(), v[a + 3]!, up, v[a + 5]!, rng());
+      roots.push(v[a + 7]!, v[a + 3]!, up, v[a + 5]!, rng());
     }
   }
   return new Float32Array(roots);
@@ -253,8 +292,21 @@ export function scatterTrees(land: LandMesh[], seed = 932) {
         const grove = noise(x / 82, z / 98);
         const h = (8 + 22 * rng()) * (.66 + .59 * grove) * (.63 + .37 * cover) * (1 - .31 * ss(322, 780, y));
         const r = h * (.115 + .154 * rng() + .061 * (1 - grove));
-        (z < 515 ? near : forest).push(x, y - 1, z, h, r, .46 * rng() + .54 * grove, rng(), cover);
+        // Keep the underlying slope as the lighting normal of a distant stand.
+        (z < 515 ? near : forest).push(x, y - 1, z, h, r, .31 * rng() + .69 * grove, interp(3), interp(5));
       }
+    }
+  }
+  // Windbreaks around the farmsteads and young trees along the track.
+  const copses = [
+    [79, 399, 18], [91, 451, 23], [115, 458, 16], [107, 427, 11], [147, 447, 14],
+    [171, 462, 24], [175, 429, 12], [208, 427, 22], [131, 378, 8], [103, 391, 7],
+    [76, 364, 16], [113, 354, 9], [109, 376, 6], [145, 424, 7], [156, 391, 5], [84, 165, 7], [77, 174, 4], [46, 147, 4],
+  ] as const;
+  for (const [cx, cz, size] of copses) {
+    for (let i = 0; i < 7; i++) {
+      const x = cx + 12 * (rng() - .5), z = cz + 13 * (rng() - .5), h = size * (.41 + .72 * rng());
+      near.push(x, spurY(x, z) - .39, z, h, h * (.16 + .18 * rng()), .18 + .72 * rng(), -.18, 0);
     }
   }
   return { near: new Float32Array(near), forest: new Float32Array(forest) };
