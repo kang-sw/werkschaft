@@ -102,11 +102,16 @@ func CurrentStatus() PublicationStatus {
 }
 
 // SwapWithStatus captures the result of Swap before a subsequent publication
-// can change the generation or its watcher diagnostics.
+// can change the generation or its watcher diagnostics. A non-nil root is
+// probed (Probe) before the publication lock is taken, so a dirty root mounts
+// already held; see SwapProbed.
 func SwapWithStatus(root *Root) PublicationStatus {
+	if root != nil {
+		return SwapProbed(Probe(root))
+	}
 	publication.Lock()
 	defer publication.Unlock()
-	publishLocked(root)
+	publishLocked(nil, nil)
 	return statusLocked()
 }
 
@@ -138,7 +143,11 @@ func (s *Snapshot) BuildError() error {
 	return nil
 }
 
-func publishLocked(root *Root) {
+// publishLocked publishes root (nil reverts). pre is root's preflight
+// verdict, computed outside the lock: a new mount starts held when it is
+// dirty, before the snapshot is stored. A same-root forced refresh that keeps
+// its live watcher keeps that mount's guard state and ignores pre.
+func publishLocked(root *Root, pre *Preflight) {
 	prev := current.Load()
 	if root == nil && prev.Root == nil {
 		return
@@ -155,14 +164,28 @@ func publishLocked(root *Root) {
 			retireWatcherLocked(publication.stop)
 			publication.stop = nil
 		}
-		if root != nil && publication.retiring < maxRetiringWatchers {
-			epoch := publication.epoch
-			stop, err := newRootWatcher(root, func() { contentChanged(root, epoch) })
-			snap.RecordError(err)
-			publication.stop = stop
-		} else if root != nil {
-			snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
+		if root != nil {
+			live := &liveState{}
+			var seed scanMemo
+			if pre != nil && pre.root == root {
+				live.gitDir = pre.gitDir
+				live.setHold(pre.reason)
+				seed, pre.scan = pre.scan, nil
+			}
+			snap.live = live
+			if publication.retiring < maxRetiringWatchers {
+				epoch := publication.epoch
+				m := &watchMount{root: root, live: live, memo: seed}
+				m.apply = func(v verdict) { applyVerdict(root, epoch, live, v) }
+				stop, err := newRootWatcher(m)
+				snap.RecordError(err)
+				publication.stop = stop
+			} else {
+				snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
+			}
 		}
+	} else if root != nil {
+		snap.live = prev.live
 	}
 	if prev.Root != nil && root == nil {
 		// Revert-to-nil (Swap(nil) while active, Revert, owner Close via
@@ -208,7 +231,7 @@ func (o WatchOwner) closeUntil(deadline <-chan time.Time) {
 		return
 	}
 	publication.owner++
-	publishLocked(nil)
+	publishLocked(nil, nil)
 	drained := publication.drained
 	publication.Unlock()
 	if drained != nil {

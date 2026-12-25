@@ -83,29 +83,29 @@ func watchDirectories(root *Root, add func(string) error) error {
 	return nil
 }
 
-func contentChanged(root *Root, epoch uint64) {
-	publication.Lock()
-	defer publication.Unlock()
-	prev := current.Load()
-	if prev.Root != root || publication.epoch != epoch {
-		return
-	}
-	// Advancing Gen also invalidates existing entry caches and wakes every
-	// stream. Revision distinguishes edits from explicit source publications.
-	next := &Snapshot{Root: root, Gen: prev.Gen + 1, Revision: prev.Revision + 1, changed: make(chan struct{})}
-	current.Store(next)
-	close(prev.changed)
-}
-
 // Debounce save/rename bursts off the request path. Stopping cancels pending
 // invalidation and joins both the OS watcher and its timer loop.
-func watchRoot(root *Root, changed func()) (watcherStop, error) {
-	return watchRootWith(root, changed, platformWatchRoot)
+func watchRoot(m *watchMount) (watcherStop, error) {
+	return watchMountWith(m, platformWatchRoot)
 }
 
-func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watcherStop, error)) (watcherStop, error) {
+// watchMountWith runs the mount's watcher. Every raw native event and every
+// poll-detected change bumps the mount's change sequence before the 40 ms
+// debounce; each debounced evaluation walks the tree once, stats the gitdir
+// operation markers, runs the memoized conflict scan over the walked files,
+// and delivers one verdict. Dirty verdicts hold the mount and withhold the
+// publication until a clean evaluation releases it. The 1 s poll also stats
+// the gitdir markers so a Git operation starting or ending without an asset
+// change is noticed.
+func watchMountWith(m *watchMount, native func(*Root, func()) (watcherStop, error)) (watcherStop, error) {
+	root, live := m.root, m.live
+	// seeded: the memo came from the preflight, so any file the arming
+	// scan must read changed between the preflight and arming.
+	memo, seeded := m.memo, m.memo != nil
+	m.memo = nil
 	events := make(chan struct{}, 1)
 	stopNative, err := native(root, func() {
+		live.seq.Add(1)
 		select {
 		case events <- struct{}{}:
 		default:
@@ -131,6 +131,10 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watch
 		defer timer.Stop()
 		var tick <-chan time.Time
 		nativeEvent := false
+		// pending: a content change was withheld while dirty, so the next
+		// clean evaluation must publish even without a further change.
+		pending := false
+		gitState := ""
 		poll := time.NewTicker(time.Second)
 		defer poll.Stop()
 		reset := func() {
@@ -143,6 +147,53 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watch
 			timer.Reset(40 * time.Millisecond)
 			tick = timer.C
 		}
+		// evaluate reports false when the watcher stopped mid-walk. drift
+		// treats any file read by the scan as a content change.
+		evaluate := func(drift bool) bool {
+			seqStart := live.seq.Load()
+			var files []fileMeta
+			// Native file notifications remain authoritative: replacements
+			// and in-place writes can preserve mtime, size and mode. Only
+			// polling changes are gated by the metadata fingerprint.
+			next, links := sourceStateCollect(root, roots, stop, filepath.WalkDir, &files)
+			polled = links
+			if fullScan {
+				polled = roots
+			}
+			// Keep the polling baseline until the next poll. Re-reading
+			// it here could absorb a target edit after the tree scan.
+			if stopped(stop) {
+				return false
+			}
+			gitState = gitOpReason(live.gitDir)
+			var conflicts []string
+			reads := 0
+			memo, conflicts = memo.update(root, files, func(path string) ([]byte, error) {
+				reads++
+				return readScanFile(path)
+			})
+			reason := holdReason(gitState, conflicts)
+			changed := nativeEvent || next != published || (drift && reads > 0)
+			nativeEvent = false
+			published = next
+			publish := false
+			if reason != "" {
+				pending = pending || changed
+			} else {
+				publish = changed || pending
+				pending = false
+			}
+			m.deliver(verdict{seq: seqStart, reason: reason, publish: publish})
+			return true
+		}
+		// Arming evaluation: native watches (if any) are in place, so scan
+		// against the seeded preflight memo, reading only files changed
+		// since the preflight. Such a write raised no event and predates the
+		// arming fingerprint; it holds the mount when dirty and otherwise
+		// publishes a fresh revision.
+		if !evaluate(seeded) {
+			return
+		}
 		for {
 			select {
 			case <-stop:
@@ -154,28 +205,20 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watch
 				if len(polled) != 0 {
 					if next, _ := sourceStateUntil(root, polled, stop); next != previous {
 						previous = next
+						live.seq.Add(1)
+						reset()
+					}
+				}
+				if live.gitDir != "" {
+					if git := gitOpReason(live.gitDir); git != gitState {
+						gitState = git
 						reset()
 					}
 				}
 			case <-tick:
 				tick = nil
-				// Native file notifications remain authoritative: replacements
-				// and in-place writes can preserve mtime, size and mode. Only
-				// polling changes are gated by the metadata fingerprint.
-				next, links := sourceStateUntil(root, roots, stop)
-				polled = links
-				if fullScan {
-					polled = roots
-				}
-				// Keep the polling baseline until the next poll. Re-reading
-				// it here could absorb a target edit after the tree scan.
-				if stopped(stop) {
+				if !evaluate(false) {
 					return
-				}
-				if nativeEvent || next != published {
-					nativeEvent = false
-					published = next
-					go changed()
 				}
 			}
 		}
