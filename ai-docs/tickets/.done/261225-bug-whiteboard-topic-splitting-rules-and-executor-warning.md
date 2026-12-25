@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 44b90421efedea7f
 sage-review-completeness-reviewed: 44b90421efedea7f
+completed: 2026-12-25
 ---
 
 # Restore whiteboard topic-splitting rules in sidecar manuals and strengthen executor routing warnings
@@ -134,3 +135,9 @@ In dogfooding, this caused unrelated bug RCAs and feature follow-ups to accumula
 - `go test ./internal/wsrsrc -count=1 -run 'TestShippedManifestUpToDate|TestLegacyWorkflowManualAssembledBytesPinned'`
 - `go test ./internal/mcp -count=1 -run 'TestWhiteboardSidecarExecutorPromptContract|TestWhiteboardSidecarLeadPrompts|TestWhiteboardSidecarPlaybooks|TestVanillaWorkflowModeManualAndContext|TestVanillaWorkflowModeWhiteboardSidecarManual|TestBoardSidecarPrompt|TestWhiteboardLeadBlocks'` (plus any existing `whiteboard_lead_blocks_test.go` / `whiteboard_router_test.go` tests)
 - `python3 -m pytest agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py` (or repo's standard Python test runner for `agents-plugin-wsflow/tests/`)
+
+### Result (b9935e39fa) - 2026-12-25
+
+- Restored no-default-reuse / new-stem topic-splitting and `[<topic>]^<note>` branching rules in `whiteboard-execute.md` (folded into existing bullets, still 12) and `vanilla-whiteboard-execute.md`; added lead-only parity lines in `whiteboard.md` (zero executor-visible growth); made the `## Editorial Notes` routing mismatch report mandatory post-hoc in `whiteboard-executor.md` (never pre-write refusal); regenerated `manifest.json`; added `TestWhiteboardTopicSplittingRules`.
+- Verification: `generate-package-assets.py --check` ok; wsrsrc manifest/legacy-manual tests ok; mcp whiteboard sidecar/vanilla/lead-blocks/router tests ok; new test ok.
+- Review: lite (clean receipt) over 7fd815851c..b9935e39fa.

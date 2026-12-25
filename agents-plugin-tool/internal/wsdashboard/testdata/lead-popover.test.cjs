@@ -196,7 +196,7 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k,
       model.listeners.input();
     },
     pickEffort(val) {
-      const dots = effort.children[0].children.filter(d => d.cls.includes('kdot'));
+      const dots = effort.children[0].children.filter(d => d.cls.split(/\s+/).includes('ns-jog-dot'));
       const idx = dots.findIndex(d => d.attrs['data-effort'] === val);
       assert(idx >= 0, 'effort dot exists: ' + val);
       effort.listeners.keydown({ key: 'Home', preventDefault() {} });
@@ -547,7 +547,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
       {id: 'same', provider: 'openrouter', efforts: ['minimal']},
       {id: 'same', provider: 'openai', efforts: ['none', 'xhigh']}
     ]}]);
-  const levels = () => f.effort.children[0].children.filter(n => n.cls.includes('kdot')).map(n => n.attrs['data-effort']);
+  const levels = () => f.effort.children[0].children.filter(n => n.cls.split(/\s+/).includes('ns-jog-dot')).map(n => n.attrs['data-effort']);
   f.pickModel('openai same');
   assert.deepEqual(levels(), ['', 'none', 'xhigh']);
   f.pickEffort('xhigh');
@@ -684,7 +684,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     },
     pickModel(val) { model.value = val; model.listeners.input(); },
     pickEffort(val) {
-      const dots = effort.children[0].children.filter(d => d.cls.includes('kdot'));
+      const dots = effort.children[0].children.filter(d => d.cls.split(/\s+/).includes('ns-jog-dot'));
       const idx = dots.findIndex(d => d.attrs['data-effort'] === val);
       assert.ok(idx >= 0, 'effort dot exists: ' + val);
       effort.listeners.keydown({ key: 'Home', preventDefault() {} });
@@ -1341,7 +1341,7 @@ test('New Session named tiers hide disabled harnesses live while direct Pi stays
     { name: 'retired-pi-tier', harness: 'pi', model: 'old', effort: 'high' }
   ];
   const f = tierFixture({ tiers });
-  const values = () => f.tierList.children.map(li => li.attrs['data-val']);
+  const values = () => f.tierList.children.filter(li => li.attrs.role === 'option').map(li => li.attrs['data-val']);
   f.openTierList();
   assert.deepEqual(values(), ['', 'claude-high', 'pi-direct', 'werk-tier', 'retired-pi-tier']);
   f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk'] } });

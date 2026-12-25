@@ -33,7 +33,7 @@ const regenConvBoardHint = envRegenReturnShapeBaseline + "=1 go test ./internal/
 
 // mailboxSendAttachmentDoc is the T0 guidance that attachments later added
 // after mailbox.send's pinned description.
-const mailboxSendAttachmentDoc = ` Remote sends attach local files (from the worktree, session inbox, review/report/prompt artifact folders, or an existing outbox/ folder in the session scratchpad) with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.`
+const mailboxSendAttachmentDoc = ` Remote sends attach files (worktree, inbox, artifacts, existing scratchpad outbox/) with <ws:attach path="..." name="..."/>; held transfers may add transfer_id/transfer_status.`
 
 // Captured from the exact implementation base before ReturnShape was added.
 // The do entry and brief hash include its later optional trace argument.
