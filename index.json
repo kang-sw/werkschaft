@@ -390,19 +390,6 @@
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
-    "261224-feat-owner-approved-external-dir-write-grant": {
-      "registered_at": "2026-12-24T04:49:26Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T11:00:52Z",
-        "impl": {
-          "branch": "impl/develop/shush-chaps-acts"
-        }
-      }
-    },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
@@ -415,19 +402,6 @@
     "261225-epic-scenery-world-engine": {
       "registered_at": "2026-12-25T11:33:19Z"
     },
-    "261225-feat-agy-prelaunch-version-probe-cutover-gate": {
-      "registered_at": "2026-12-25T07:51:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:58:27Z",
-        "impl": {
-          "branch": "impl/develop/rack-cache-flop"
-        }
-      }
-    },
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
       "registered_at": "2026-12-24T15:32:30Z",
       "lease": {
@@ -438,19 +412,6 @@
         "touched_at": "2026-12-25T10:30:48Z",
         "impl": {
           "branch": "impl/develop/smock-twirl-ecard"
-        }
-      }
-    },
-    "261225-feat-code-index-cpp-rust-3tier-extractor": {
-      "registered_at": "2026-12-24T17:23:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T11:59:27Z",
-        "impl": {
-          "branch": "impl/develop/quack-nylon-gown"
         }
       }
     },
@@ -489,7 +450,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-25T10:58:11Z",
         "impl": {
           "branch": "impl/develop/poem-slaw-saggy"
