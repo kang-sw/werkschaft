@@ -145,9 +145,15 @@ type LeadMail interface {
 
 // ClaimedMail is one message Drain claimed: the text the session reads,
 // and its sender's reply-id, "" for system mail or a sender with none.
+// Body is the raw message body before envelope formatting and Relation the
+// relation Drain computed for Sender ("parent", "child", "peer", "remote",
+// ...); both are in-memory only, and a Drain that leaves them empty falls
+// back to Text's envelope and Runner.mailRelation (parentMailInstruction).
 type ClaimedMail struct {
-	Text   string
-	Sender string
+	Text     string
+	Sender   string
+	Body     string
+	Relation string
 }
 
 // Env names the runner sets on a hosted lead session's harness. The flag

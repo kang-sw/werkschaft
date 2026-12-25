@@ -109,6 +109,16 @@ func (c *conv) mailChanged() {
 	if len(mail) > 0 {
 		c.stopIdleCompactionNudgeTimer()
 	}
+	if !rec.Lead {
+		// Record the parent's assignment at claim time, before any steer or
+		// hold, so every delivery exit (steer, kick, <held-mail>) and
+		// commitMailSteers' snapshot carry it into the next compaction's
+		// <task>. Advisory: a failed write stays dirty and never blocks
+		// delivery. The relation reads the pre-drain snapshot outside c.mu.
+		if text := parentMailInstruction(mail, relation); text != "" {
+			_ = c.update(func(rec *Record) { recordWorkerMailInstruction(rec, text) })
+		}
+	}
 	// A conversation whose checkout was released steers nothing into a
 	// turn that outlived the release. Its release state was settled when it
 	// was loaded, so a claim made before the first holder scan knows it too.
