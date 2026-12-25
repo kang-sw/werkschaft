@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 52b378e8aabf2c80
 sage-review-completeness-reviewed: 52b378e8aabf2c80
+completed: 2026-12-25
 ---
 # Fix AGY Multiplexer Persistent-Worker Idle-Recycle MCP Token Rotation and Double-Hash Suffix (`#320`)
 
@@ -179,3 +180,30 @@ From `agents-plugin-tool/`:
 7. Confirm `git diff --check` is clean and `agy.acp_multiplexer` builtin default remains `false`.
 
 Run heavy race/live jobs through the project's standard locked execution/build lane. New positive waits use the unified test wait helpers; elapsed-time assertions/measurement must follow the timing-lane rule in the testing manual.
+
+### Result (1d268a1bc7) - 2026-12-25
+
+A clean idle stop now parks the persistent AGY shard worker's live MCP entry and bearer while revoking its holder capability. Restart checks the physical host identity and static policy, binds fresh credentials and admits cached calls only after open succeeds. Parked calls cannot perform local writes or forward requests. Terminal cleanup, host loss, incompatible policy and failed reuse retire the old entry. Integration through `35a05f121c` preserved terminal handling of labelled `superseded_core` stops (`397b04bcc5`, `cc3bdb4c8d`). Compatibility is T0 (scenario 87). The production router is unchanged and `agy.acp_multiplexer` remains false. The related supervised canary stays on hold.
+
+#### Live regression and test corrections
+
+- Run 1 exposed a split response on the physical wire. The probe now matches streamed text inside the measured session and turn. Run 2 crossed the cold AGY version discovery boundary. Learning the version enables exec cutover, a static policy change that requires rotation under (6659). A separate discovery worker now precedes the measured pair. The offline cold regression proves exactly one rotation followed by reuse (`2d00631415`).
+- Run 3 at `2d00631415` reported a 24-byte inbound name or title as an extra hash. After matching the exact alias prefix, the checker tried the shorter `mcp_ws_` prefix and counted the alias's own eight hex digits again. The log did not preserve the raw spelling. Both dotted and sanitized 24-byte reproductions failed before the fix. The test-only range `2d00631415..1d268a1bc7` checks the most specific prefix and still rejects a 33-byte double hash, trailing hash, foreign alias and bare update leak.
+- Under (7982)/(7984), permission requests may keep the exact own-alias tool name. A `Run ` title must match the same object's permission name or canonical update name, tool and delimiter. Neither display text nor a permission frame proves canonical child use. Evidence requires a `session/update` update with the active tool name, its no-name title fallback or a paired canonical blob. The fake exercises the real router and permission response. Bounded diagnostics compare both turns on both wires even after the first failure.
+
+#### Step 6 evidence
+
+The Owner ran `agy-320-step6-live-worker-recycle-race` revision `1798182087442` with the disposable slot and the Step 6 command. Home Discuss confirmed the outer receipt for `exec_handstand-acutely-backwater` (exit 0, 68.1 s). Before creating the log, the card used `set -euo pipefail` and required exact HEAD `1d268a1bc7eaadfee8da2cbcb55020371297129a` and empty `git status --porcelain` in this worktree. The retained log began at 08:32:18 UTC after the re-pin and ends with lock exit 0. The reflog at that time and the clean checkout before recording this Result independently matched the pinned SHA. The inner log contains test output only.
+
+Verified `/tmp/ws-agy320-step6-20261225T083218Z.log` (Run 4) against the live assertions in `cmd/ws-mcp/agy_worker_recycle_live_test.go` at the pinned SHA.
+
+- Lines 1–6 show AGY 1.6.4, cold discovery, measured PID 99588, one initialize/list handshake and HTTP 200 on the first tools/call.
+- Lines 7–10 show live-entry retention, revoked capability 401, denied `fs.write` and `agent.list` with no side effects, 299 ms to resume and 337 ms to open, same PID and token, and fresh capability. Source lines 1933–1944 require holder release, physical `session/close` and unchanged binding/void channel before the park log. Lines 1995–2016 and 2039–2058 require the same session to resume and prompt, a new virtual holder and the retained entry.
+- Lines 11–16 show the single alias `ws_9d7ae21f` on new and resume, one measured server, both measured cutovers enabled, no repeat initialize/list, one HTTP 200 tools/call and one request forwarded with the fresh capability. Lines 17–23 show both wires passing both turns with equal identities, zero foreign or extra hashes, and four then three canonical update names on the child.
+- Lines 24–28 show exactly one `--- PASS: TestAgyShardLiveWorkerIdleRecycleMCPTokenStability` (56.61 s), package success (61.970 s), zero leaked direct children and lock success. The entire log has zero skips, failures, race reports, panics or warnings.
+
+#### Other verification and review
+
+- Builds, vet, command-package test compilation, static guards, race tests for shard/holder behavior and the cached-session regressions passed. Earlier broad runs needed retries after timeouts and macOS fork failures. MCP and dashboard coverage was aggregated across partitions and gap reruns. Three wsagent failures passed five isolated runs each. The old-mail residual failure also reproduced on `29068b82e0` (11/30). Four earlier compaction carryover warnings were recorded across two wsagent logs. There was no clean single-run full wsagent result.
+- At `1d268a1bc7`, timing vet, both wait/static guards, 22 focused race tests and both timing race fakes together and individually passed with zero skips, warnings, races or leaked children. `git diff --check` passed. The production default remains false in `internal/wsagent/agy_watchdog.go` and `agy-config-manifest.json`.
+- Independent large reviewers cleared all four lenses on `29068b82e0..fabc8d64b6` and `190b089d3d..2d00631415`. Correctness and test reviewers cleared `fabc8d64b6..190b089d3d` and `2d00631415..1d268a1bc7`. No Critical or Important findings remained. Both final reviewers noted that the first failure text can label a foreign single hash as extra. The verdict rejects it and the separate diagnostics identify it as foreign.
