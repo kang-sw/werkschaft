@@ -31,6 +31,22 @@ function treeBatches(trees: Float32Array, count: number) {
   return Array.from({ length: count }, (_, i) => trees.subarray(stride * i, stride * (i + 1)));
 }
 
+// Split at a fixed world depth once, independent of pan, time and canvas
+// size. Keep the closest crowns and blades in the live vertex wind pass.
+function splitFoliage(roots: Float32Array, depth: number) {
+  let end = 0;
+  for (let i = 0; i < roots.length; i += 8) {
+    if (roots[i + 2]! >= depth) continue;
+    for (let k = 0; k < 8; k++) {
+      const value = roots[i + k]!;
+      roots[i + k] = roots[end + k]!;
+      roots[end + k] = value;
+    }
+    end += 8;
+  }
+  return { live: roots.subarray(0, end), cached: roots.subarray(end) };
+}
+
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
   let forest: ReturnType<typeof createForest>;
@@ -97,38 +113,54 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const landCasters: PastureDraw[] = [], lit: PastureDraw[] = [];
-    const slices: PastureDraw[][] = [landCasters];
-    function solid(vs: string, fs: string | null, data: Float32Array, widths: number[],
+    const valleyCasters: PastureDraw[] = [];
+    const slices: PastureDraw[][] = [landCasters, valleyCasters];
+    const materials: PastureDraw[] = [];
+    function solid(passes: PastureDraw[], vs: string, fs: string, data: Float32Array, widths: number[],
       indices?: Uint16Array | Uint32Array, instances?: Float32Array, casters = landCasters) {
       const attrs: Parameters<typeof kit.pass>[2] = [[data, widths]];
       if (instances) attrs.push([instances, [4, 4], 1]);
       const draw = (frag: string) => kit.pass(vs, frag, attrs, indices ? 0 : data.length / widths.reduce((a, b) => a + b, 0),
         instances ? instances.length / 8 : 1, indices, undefined, configure);
       casters.push(draw(shader.DEPTH));
-      if (fs) lit.push(draw(fs));
+      passes.push(draw(fs));
     }
     const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3);
-    const spur = buildSpur(), land = [spur, buildValley(), buildRange()];
-    for (const mesh of land) solid(shader.LAND, null, mesh.vertices, [3, 3, 4, 2], mesh.indices);
+    const spur = buildSpur(), trough = buildValley(), land = [spur, trough, buildRange()];
+    // Keep the 1.6M-triangle trough out of the same refresh slice as
+    // the snow range and the spur. They share the same projection.
+    for (const mesh of land) {
+      solid(materials, shader.LAND, shader.TERRAIN, mesh.vertices, [3, 3, 4, 2], mesh.indices, undefined,
+        mesh === trough ? valleyCasters : landCasters);
+    }
     const tussocks = scatterTussocks(spur);
-    solid(shader.TUSSOCK, shader.SWARD, new Float32Array([
+    const clumpsOnSpur = splitFoliage(tussocks, 115);
+    const tuft = new Float32Array([
       -1, 0, -1, 1, 0, -1, 0, 1, -1,
       -1, 0,  0, 1, 0,  0, 0, 1,  0,
       -1, 0,  1, 1, 0,  1, 0, 1,  1,
-    ]), [3], new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), tussocks);
+    ]);
+    const blades = new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    solid(lit, shader.tussock(false), shader.SWARD, tuft, [3], blades, clumpsOnSpur.live);
+    // Share the smaller grass batch with the first tree slice, keeping
+    // the initial depth clear and landscape draw under the same budget.
+    const grassCasters: PastureDraw[] = [];
+    solid(materials, shader.tussock(true), shader.SWARD_MATERIAL, tuft, [3], blades, clumpsOnSpur.cached, grassCasters);
     const trees = scatterTrees(land), near = buildSpruce(true), far = buildSpruce(false);
-    for (const batch of treeBatches(trees.near, 3)) {
-      const casters: PastureDraw[] = [];
-      solid(shader.SPRUCE, shader.NEEDLES, near.vertices, [4], near.indices, batch, casters);
+    const stands = splitFoliage(trees.near, 160);
+    for (const [index, batch] of treeBatches(stands.cached, 3).entries()) {
+      const casters: PastureDraw[] = index === 0 ? grassCasters : [];
+      solid(materials, shader.spruce(true), shader.BOUGH_MATERIAL, near.vertices, [4], near.indices, batch, casters);
       slices.push(casters);
     }
-    const distant = treeBatches(trees.forest, 4);
-    for (const batch of distant) {
-      slices.push([kit.pass(shader.SPRUCE, shader.DEPTH, [[far.vertices, [4]], [batch, [4, 4], 1]],
-        0, batch.length / 8, far.indices, undefined, configure)]);
+    solid(lit, shader.spruce(false), shader.NEEDLES, near.vertices, [4], near.indices, stands.live);
+    for (const batch of treeBatches(trees.forest, 4)) {
+      const casters: PastureDraw[] = [];
+      solid(materials, shader.spruce(false), shader.FOREST_MATERIAL, far.vertices, [4], far.indices, batch, casters);
+      slices.push(casters);
     }
-    forest = createForest(gl, kit, scene, configure, far.vertices, far.indices, distant, land, limit);
-    solid(shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 4]);
+    forest = createForest(gl, kit, scene, configure, materials, limit);
+    solid(lit, shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 4]);
     const falls = buildFalls();
     const water = kit.pass(shader.FALL, shader.WATER, [[falls.vertices, [3, 2]]], 0, 1, falls.indices, undefined, configure);
     const ridge = buildLookout(), grass = buildGrassBladeMesh(), flowers = buildFlowerMesh(), d = generateMeadowInstances();

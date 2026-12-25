@@ -4,18 +4,13 @@
 import type { Frame } from '../companion-stage/renderer.ts';
 import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
 import { FULL_TRIANGLE } from './ground-pasture-draw.ts';
-import type { PastureDrawKit, PastureScene } from './ground-pasture-draw.ts';
-import type { LandMesh } from './ground-alps-terrain.ts';
-import { FOREST, TERRAIN, FOREST_MATERIAL, LAND, SPRUCE } from './ground-alps-shaders.ts';
+import type { PastureDraw, PastureDrawKit, PastureScene } from './ground-pasture-draw.ts';
+import { FOREST } from './ground-alps-shaders.ts';
 import { PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
 import { DEG } from './math-utils.ts';
 
 export function createForest(gl: WebGL2RenderingContext, kit: PastureDrawKit, scene: PastureScene,
-  configure: (program: WebGLProgram) => () => void, vertices: Float32Array, indices: Uint16Array,
-  batches: Float32Array[], land: LandMesh[], limit: number) {
-  const terrain = land.map(mesh => kit.pass(LAND, TERRAIN, [[mesh.vertices, [3, 3, 4, 2]]], 0, 1, mesh.indices));
-  const crowns = batches.map(instances => kit.pass(SPRUCE, FOREST_MATERIAL, [[vertices, [4]], [instances, [4, 4], 1]],
-    0, instances.length / 8, indices));
+  configure: (program: WebGLProgram) => () => void, passes: PastureDraw[], limit: number) {
   let w = 0, h = 0, scaleX = 0, scaleY = 0;
   let target: WebGLFramebuffer | null = null;
   let material: WebGLTexture | null = null, surface: WebGLTexture | null = null, depth: WebGLTexture | null = null;
@@ -90,14 +85,13 @@ export function createForest(gl: WebGL2RenderingContext, kit: PastureDrawKit, sc
       gl.clearDepth(1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       scene.parallax = [0, 0, 0, 0];
-      // Same pose as the shadow casters. Foliage within 515 m still sways.
+      // The wind phase of each plant on the spur is stored with its material.
       const rest: Frame = { ...frame, time: 0, w: tw, h: th, projection: [sx * scaleX, sy * scaleY,
         (tx + sx * shift[2]) * scaleX, (ty + sy * shift[3]) * scaleY] };
-      for (const bake of terrain) bake(rest);
-      for (const bake of crowns) bake(rest);
+      for (const bake of passes) bake(rest);
       w = frame.w;
       h = frame.h;
-      return terrain.length + crowns.length;
+      return passes.length;
     } catch (err) {
       dispose();
       throw err;

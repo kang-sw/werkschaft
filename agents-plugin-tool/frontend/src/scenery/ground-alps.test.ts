@@ -100,18 +100,26 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     const bake = draws.filter(c => c.framebuffer === forest);
     assert.ok(bake.slice(0, 3).every(c => c.args[2] === gl.UNSIGNED_INT && c.args[4] === 1));
     const far = buildSpruce(false).indices.length, near = buildSpruce(true).indices.length;
-    const batches = bake.slice(3);
-    assert.ok(batches.length > 1 && batches.every(c => c.args[1] === far));
-    assert.ok(batches.reduce((sum, c) => sum + Number(c.args[4]), 0) > 400000);
+    const cachedInstances = (indexCount: number) => bake.filter(c => c.args[1] === indexCount)
+      .reduce((sum, c) => sum + Number(c.args[4]), 0);
+    assert.ok(cachedInstances(far) > 400000);
+    assert.ok(cachedInstances(near) > 2000);
+    assert.ok(cachedInstances(9) > 200000);
     assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
     const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
     assert.ok(!meshes.some(c => c.args[1] === far || c.args[2] === gl.UNSIGNED_INT));
     assert.ok(calls.some(c => c.framebuffer === forest && c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT1));
-    assert.ok(meshes.some(c => c.args[1] === near));
+    const liveTrees = meshes.find(c => c.args[1] === near);
+    assert.ok(liveTrees && Number(liveTrees.args[4]) > 30);
+    const triangles = draws.filter(c => !c.framebuffer).reduce((sum, c) => {
+      if (c.name === 'drawElementsInstanced') return sum + Number(c.args[1]) * Number(c.args[4]) / 3;
+      return sum + Number(c.args[2]) * Number(c.args[3] ?? 1) / 3;
+    }, 0);
+    assert.ok(triangles < 240000, String(triangles));
     const sward = meshes.find(c => c.args[1] === 9), blades = meshes.find(c => c.args[1] === 15);
     assert.ok(sward && blades);
     assert.ok(Number(sward.args[4]) > 10000 && Number(blades.args[4]) > 5000);
-    assert.equal(stats.grassInstances, Number(sward.args[4]) + Number(blades.args[4]));
+    assert.equal(stats.grassInstances, cachedInstances(9) + Number(sward.args[4]) + Number(blades.args[4]));
     assert.equal(ground.getGrassCount(), stats.grassInstances);
     const pan = Math.tan(camera.yaw), tilt = Math.tan(camera.pitch);
     const motion = values(calls.filter(c => c.framebuffer !== forest), 'uParallax');
@@ -201,7 +209,7 @@ test('the shadow projection follows cumulative light rotation, independent of wi
     assert.deepEqual(next.shadow, first.shadow);
     assert.deepEqual(next.range, first.range);
     let work = next.triangles, lastWeight = 0, fading = false, complete = false;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 22; i++) {
       const part = render(45.03, i % 2 ? -3 : 3);
       if (part.cascades) {
         assert.equal(part.cascades, 1);

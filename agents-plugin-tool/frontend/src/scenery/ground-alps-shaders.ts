@@ -59,7 +59,18 @@ layout(location=3) in vec2 aBand;
 out vec2 vBand;
 void main() { vBand = aBand; vN = aNormal; vData = aData; place(aPos); }
 `;
-export const SPRUCE = VERT + MEADOW_WIND_GLSL + `
+// For cached plants store the phase of gustAt at the root and project
+// the middle of its excursion. Depth casters keep their time-zero pose.
+const foliage = (cached: boolean) => VERT + MEADOW_WIND_GLSL + `
+out float vPhase;
+float bendAt(vec2 root) {
+  float along = windAlong(root);
+  vPhase = fract((along * .55 + 1.4 * sin(root.x * .31)) / 6.2831853);
+  if (${cached} && uShadowSpan.y == 0.) return .5;
+  return gustAt(along,root.x);
+}
+`;
+export const spruce = (cached: boolean) => foliage(cached) + `
 layout(location=0) in vec4 aVert;
 layout(location=1) in vec4 aTree;
 layout(location=2) in vec4 aVar;
@@ -70,7 +81,7 @@ void main() {
   float angle = 6.283 * id + t * (2.0 + 3.6 * twist);
   vec2 spoke = mat2(cos(angle),sin(angle),-sin(angle),cos(angle)) * aVert.xz;
   float needle = hash21(spoke * 14.15 + vec2(t, id));
-  float bend = gustAt(windAlong(aTree.xz),aTree.x);
+  float bend = bendAt(aTree.xz);
   vec2 sway = WIND * (.13 + .41 * bend) + vec2(.7 * twist - .35, id - .5);
   vec3 p = aTree.xyz;
   p.xz += spoke * radius * (.77 + .47 * needle) + t * t * sway;
@@ -82,7 +93,7 @@ void main() {
   place(p);
 }
 `;
-export const TUSSOCK = VERT + MEADOW_WIND_GLSL + `
+export const tussock = (cached: boolean) => foliage(cached) + `
 layout(location=0) in vec3 aBlade;
 layout(location=1) in vec4 aRoot;
 layout(location=2) in vec4 aSlope;
@@ -90,7 +101,7 @@ void main() {
   float t = aBlade.y, tuft = aBlade.z;
   float a = hash21(aRoot.xz) * 6.283 + tuft * 2.4;
   vec2 dir = vec2(cos(a),sin(a));
-  float gust = gustAt(windAlong(aRoot.xz),aRoot.x);
+  float gust = bendAt(aRoot.xz);
   vec3 p = aRoot.xyz;
   p.xz += dir * ((.13 + .3 * t) * tuft + aBlade.x * .105);
   p.xz += WIND * t * t * (.12 + .34 * gust);
@@ -287,16 +298,27 @@ void main() {
 }
 `;
 
-export const SWARD = FRAG + MEADOW_WIND_GLSL + GRASS + SWEEP + `
-void main() {
+const BLADES = `
+vec4 blades(vec2 base, float t, float ao) {
   vec3 n = normalize(vN);
-  float t = vData.x;
   vec2 p = vPos.xz;
-  vec3 root = meadowColour(p,meadowBase(p,fbm3(p * .0084)),sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
+  vec3 root = meadowColour(p,base,sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
   vec3 blade = root * mix(vec3(.86,.92,.94),vec3(1.27,1.14,1.),ss(.12,.97,t));
   vec3 grass = mix(blade,root,.37 + .63 * ss(99.,332.,vPos.z));
   grass = mix(grass,vec3(.86,.92,.97),uWeatherEnv.y);
-  outColor = aerial(shade(grass,n,vData.y,visibility(n) * vData.y));
+  return aerial(shade(grass,n,ao,visibility(n) * ao));
+}
+`;
+export const SWARD = FRAG + MEADOW_WIND_GLSL + GRASS + SWEEP + BLADES + `
+void main() {
+  outColor = blades(meadowBase(vPos.xz,fbm3(vPos.xz * .0084)),vData.x,vData.y);
+}
+`;
+export const SWARD_MATERIAL = MATERIAL + MEADOW_WIND_GLSL + GRASS + `
+in float vPhase;
+void main() {
+  storeSurface(vN,vData.y,253.);
+  material = vec4(meadowBase(vPos.xz,fbm3(vPos.xz * .0084)),vData.x,vPhase);
 }
 `;
 const PINE = `
@@ -322,6 +344,13 @@ export const NEEDLES = FRAG + GROVE + CANOPY + PINE + `
 void main() { outColor = needles(); }
 `;
 
+export const BOUGH_MATERIAL = MATERIAL + `
+in float vPhase;
+void main() {
+  storeSurface(vN,1.,254.);
+  material = vec4(vData.x, (vData.y + 1.) / 2.25, vData.z,vPhase);
+}
+`;
 export const FOREST_MATERIAL = MATERIAL + `
 void main() {
   storeSurface(vN,1.,255.);
@@ -329,7 +358,7 @@ void main() {
 }
 `;
 
-export const FOREST = fragment('') + MEADOW_TERR_GLSL + MEADOW_WIND_GLSL + SWEEP + GROVE + CANOPY + PINE + `
+export const FOREST = fragment('') + MEADOW_TERR_GLSL + MEADOW_WIND_GLSL + SWEEP + BLADES + GROVE + CANOPY + PINE + `
 vec4 terrain(vec4 m, float ao, float tag) {
   vec2 p = vPos.xz;
   float cover = floor(tag / 15.);
@@ -363,6 +392,16 @@ vec4 weights(float f, float sharp) {
   vec4 spline = vec4(t.x*t.x*t.x, 4.+x.y*x.y*(3.*x.y-6.), 4.+x.z*x.z*(3.*x.z-6.), t.w*t.w*t.w)/6.;
   return mix(spline,cubic,sharp);
 }
+// Evaluate the same kernel at each moving sample's displaced position.
+// A crown tip follows its own root even where two trees overlap.
+float movingWeight(vec2 delta) {
+  vec2 x = min(vec2(2.),abs(delta));
+  vec2 t = 2. - x;
+  vec2 cubic = mix(1.+x*x*(1.5*x-2.5),-.5*t*t*(x-1.),step(vec2(1.),x));
+  vec2 spline = mix(4.+x*x*(3.*x-6.),t*t*t,step(vec2(1.),x))/6.;
+  vec2 w = mix(spline,cubic,.63);
+  return w.x * w.y;
+}
 void main() {
   vec2 size = vec2(textureSize(uForestDepth,0));
   vec2 rate = size * uForestScale / uRes;
@@ -374,7 +413,7 @@ void main() {
   centre = clamp(centre,vec2(1.5),size - 1.51);
   vec2 origin = floor(centre - .5);
   float nearest = 1., strongest = 0.;
-  vec4 total = vec4(0.);
+  vec4 total = vec4(0.), dominant = vec4(0.);
   // Shade before resolving, since adjacent texels often belong to
   // different crowns, sometimes kilometres apart.
   vec2 f = fract(centre - .5);
@@ -391,28 +430,54 @@ void main() {
     vec4 s = texelFetch(uSurface,texel,0);
     float tag = round(s.a * 255.);
     if (tag < 10.) weight = rockX[x] * rockY[y];
-    weightSum += weight;
-    // A grazing sample should not mask live roofs or waterfalls.
-    if (weight > strongest) { nearest = depth; strongest = weight; }
     float z = 1. / inverseZ(depth);
     vec2 ndc = (sampleAt / size - .5) * 2. / uForestScale;
     vec2 ray = (ndc - uProjection.zw) / uProjection.xy - uParallax.zw;
     ray.y -= meadowTilt(uWin.w) / F;
     vPos = vec3(ray,1.) * z + vec3(0.,meadowEye(uWin.w),0.);
+    if (tag == 253. || tag == 254.) {
+      float height = tag == 254. ? m.r : m.b;
+      float gust = gustAt(m.a * (6.2831853 / .55),0.) - .5;
+      // Reprojection hides motion between needles inside a texel. Give
+      // the middle boughs a larger share of tip travel, keeping the trunk
+      // fixed. Grass retains the vertex shader's quadratic response.
+      float rest = 1. - height;
+      float reach = tag == 254. ? (1. - rest * rest * rest) * .68 : height * height * .34;
+      vec2 shift = WIND * reach * gust;
+      vPos.xz += shift;
+      vec2 motion = focal * rate * (vec2(shift.x,0.) - ray * shift.y) / vPos.z;
+      // Keep the footprint inside the gather at very high pixel densities.
+      motion /= max(1.,length(motion));
+      // Ensure that separating tips still have a sample to fill the gap.
+      weight = max(.01 * weight,movingWeight(sampleAt - centre + motion));
+    }
+    weightSum += weight;
     vec2 oct = 2. * s.rg - 1.;
     vN = vec3(oct.x,1. - abs(oct.x) - abs(oct.y),oct.y);
     vN.xz -= sign(vN.xz) * max(0.,-vN.y);
     vN = normalize(vN);
-    if (tag == 255.) {
-      vData = vec4(m.r,2.25 * m.g - 1.,m.ba);
-      total += needles() * weight;
+    vec4 color;
+    if (tag >= 254.) {
+      vData = vec4(m.r,2.25 * m.g - 1.,m.b,tag == 255. ? m.a : 0.);
+      color = needles();
+    } else if (tag == 253.) {
+      color = blades(m.rg,m.b,s.b);
     } else {
-      total += terrain(m,s.b,tag) * weight;
+      color = terrain(m,s.b,tag);
+    }
+    total += color * weight;
+    // A grazing sample should not mask live roofs or waterfalls.
+    if (weight > strongest) {
+      nearest = depth;
+      strongest = weight;
+      dominant = color;
     }
   }
   if (nearest >= 1.) discard;
   gl_FragDepth = .5 + .5 * nearest;
-  outColor = total / max(.5,weightSum);
+  // Where two branches bend apart, fill missing coverage from the
+  // dominant surface so the sky cannot flash through the hillside.
+  outColor = (total + dominant * max(0.,.5 - weightSum)) / max(.5,weightSum);
 }
 `;
 export const HOUSES = FRAG + `
