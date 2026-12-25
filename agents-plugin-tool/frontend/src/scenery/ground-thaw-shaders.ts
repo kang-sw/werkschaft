@@ -138,9 +138,18 @@ void resolveShore(vec2 slope) {
 
 export const SKY = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CAMERA + COLOUR + SHORE + `
 uniform vec2 uMirrorSize;
+uniform highp sampler2D uReflectedIce;
 void main() {
   vec2 q = viewQ();
   if (uPass == 1) {
+    // Composite before the water filters the mirror, keeping the
+    // original subpixel contact between the ice and moving clouds.
+    vec4 ice = texelFetch(uReflectedIce,ivec2(gl_FragCoord.xy),0);
+    if (ice.a > 0.) {
+      outColor = ice;
+      gl_FragDepth = 1.;
+      return;
+    }
     vec2 fc = ((gl_FragCoord.xy/uMirrorSize-.5)/mirrorScale+.5)*uRes;
     q = vec2((fc.x-.5*uWin.x)/uWin.y,fc.y/uWin.y-HOR);
   }

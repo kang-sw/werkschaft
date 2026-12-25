@@ -112,7 +112,7 @@ test('one terrain capture feeds both views while season and pointer stay live', 
     const stats = ground.renderFrame!(camera, sky, input);
     const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
     assert.equal(stats.drawCalls, draws.length);
-    assert.equal(new Set(draws.map(c => c.framebuffer)).size, 5);
+    assert.equal(new Set(draws.map(c => c.framebuffer)).size, 6);
     assert.equal(draws.filter(c => !c.framebuffer).length, 3);
     assert.deepEqual(values(calls, 'uPass').flat(), [2, 3, 1, 1, 0, 0, 0]);
     const bake = draws[0]!;
@@ -198,6 +198,73 @@ test('depth maps follow the ice, while only the shadow follows the light', () =>
   }
 });
 
+test('only unchanged reflected ice skips its target while the sky, shore and water stay live', () => {
+  const { gl, calls } = lakeGL();
+  const ground = defaultGroundRegistry.create('thaw', gl);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const env = sky.getEnvironmentState();
+  const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  const input = { width: 826, height: 480, elapsed: 0, dt: .03, pointerX: 0, pointerY: 0, pointerActive: false,
+    dragging: false, reducedMotion: false, seasonPhase: evaluateSeasonPhase(new Date(2026, 2, 15)) };
+  function draw(yaw = 0, pitch = 0) {
+    calls.length = 0;
+    const camera = buildCamera({ ...ground.getCameraDefaults(), width: input.width, height: input.height, yaw, pitch });
+    input.elapsed += input.dt;
+    const stats = ground.renderFrame!(camera, view, input);
+    const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
+    assert.equal(stats.drawCalls, draws.length);
+    assert.equal(draws.filter(c => !c.framebuffer).length, 3);
+    return draws;
+  }
+  try {
+    const attachments = calls.filter(c => c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT0);
+    const first = draw();
+    const skyTarget = first[4]!.framebuffer, iceTarget = first[3]!.framebuffer;
+    assert.ok(iceTarget && skyTarget && skyTarget !== iceTarget);
+    const colourOf = (target: WebGLFramebuffer) => attachments.find(c => c.framebuffer === target)!.args[3];
+    const reflection = colourOf(iceTarget), composite = colourOf(skyTarget);
+    function check(refresh: boolean, yaw = 0, pitch = 0) {
+      const draws = draw(yaw, pitch);
+      assert.equal(draws.filter(c => c.framebuffer === skyTarget).length, 1);
+      assert.ok(calls.some(c => c.framebuffer === skyTarget && c.name === 'bindTexture' && c.args[1] === reflection));
+      assert.ok(calls.some(c => !c.framebuffer && c.name === 'bindTexture' && c.args[1] === composite));
+      assert.equal(draws.some(c => c.framebuffer === iceTarget), refresh);
+      assert.equal(calls.some(c => c.name === 'bindFramebuffer' && c.args[1] === iceTarget), refresh);
+      assert.equal(calls.some(c => c.name === 'clearBufferfv' && c.framebuffer === iceTarget), refresh);
+    }
+    check(false);
+    env.windVec[0] += .02;
+    env.rainIntensity = .4;
+    env.lightning = 1;
+    check(false);
+    check(true, DEG);
+    check(true, DEG, DEG);
+    check(false, DEG, DEG);
+    check(true);
+    input.width = 413; input.height = 240;
+    check(true);
+    check(false);
+    for (const colour of [env.keyCol, env.ambientColor, env.fogColor]) {
+      colour[1] += .001;
+      check(true);
+    }
+    for (const name of ['snowCover', 'nightFactor', 'overcast', 'fogBoost'] as const) {
+      env[name] += .001;
+      check(true);
+    }
+    env.keyDir = [1, .4, 0];
+    check(true);
+    env.keyDir = [1, .40001, 0];
+    check(true);
+    input.seasonPhase = evaluateSeasonPhase(new Date(2026, 6, 15));
+    check(true);
+    check(false);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+});
+
 test('a lost context stops draws and rebuilding on a new context does not reuse dead attachments', () => {
   const first = lakeGL(), replacement = lakeGL();
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
@@ -212,7 +279,7 @@ test('a lost context stops draws and rebuilding on a new context does not reuse 
     ground.onContextRestored!(replacement.gl);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
     assert.deepEqual(values(replacement.calls, 'uPass').flat().slice(0, 2), [2, 3]);
-    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 4);
+    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 5);
     assert.equal(replacement.calls.filter(c => c.name === 'drawElementsInstanced' && Number(c.args[1]) > 3_000_000).length, 1);
     assert.ok(!replacement.calls.some(c => c.name === 'bindTexture' && first.live.has(c.args[1] as object)));
   } finally {
