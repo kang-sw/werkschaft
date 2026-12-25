@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1426a167eab35c85
 sage-review-completeness-reviewed: 1426a167eab35c85
+completed: 2026-12-25
 ---
 
 # Hybrid On-Demand AST Usage, Possible-Call-Site, and Lexical-Zone Kinds for fs.grep (Slice 2)
