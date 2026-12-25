@@ -959,6 +959,35 @@ test("router-stack renders provisional routing cards ahead of server cards, surv
   }
 });
 
+test("router-stack reset() and dispose() invoke slot.dropped once; clearProvisional and the card cancel click do not", () => {
+  const h = setupRouterHarness(async () => Response.json({ generation: "g1", revision: 0, cards: [] }));
+  try {
+    const dropped: Record<string, number> = {};
+    const slot = (id: string, extra: Record<string, unknown> = {}) => ({
+      id, summary: id, startedAt: 1, dropped: () => { dropped[id] = (dropped[id] ?? 0) + 1; }, ...extra,
+    });
+    h.ctl.setProvisional(slot("c1"));
+    h.ctl.clearProvisional("c1");
+    h.ctl.setProvisional(slot("c2", { cancel: () => {} }));
+    const c2 = h.scroll.children.find(n => n.dataset.provisional === "c2")!;
+    h.scroll.dispatch("click", { target: c2.querySelectorAll("button")[0] });
+    assert.deepEqual({ ...dropped }, {}, "clear and cancel click never notify dropped");
+
+    h.ctl.setProvisional(slot("r1"));
+    h.ctl.setProvisional(slot("r2", { dropped: () => { dropped.r2 = (dropped.r2 ?? 0) + 1; throw new Error("x"); } }));
+    h.ctl.reset();
+    h.ctl.reset();
+    assert.deepEqual({ ...dropped }, { r1: 1, r2: 1 }, "reset notifies each slot once; a throwing callback is tolerated");
+
+    h.ctl.setProvisional(slot("d1"));
+    h.ctl.dispose();
+    h.ctl.dispose();
+    assert.equal(dropped.d1, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("router-stack provisional cancel button renders only with slot.cancel, removes the card first, and calls cancel once", () => {
   const h = setupRouterHarness(async () => Response.json({ generation: "g1", revision: 0, cards: [] }));
   try {

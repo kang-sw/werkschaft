@@ -423,10 +423,47 @@ test('routing: resend re-keys recoveryID; each card is cleared by the id it was 
   assert.deepEqual(f.active(), [m.recoveryID]);
   assert.equal(f.hidden(m), true);
   assert.deepEqual(f.prov.filter(c => c.op === 'clear').map(c => c.id), [first]);
+  const second = m.provisionalID;
+  // Re-key while still in flight: the clear must carry the id captured at set time.
+  m.recoveryID = 'rekeyed-while-in-flight';
   f.requests[1].resolve(200, { id: RID(3), routed: true });
   await f.flushMicrotasks();
   assert.deepEqual(f.active(), []);
-  assert.deepEqual(f.prov.filter(c => c.op === 'clear').map(c => c.id), [first, m.provisionalID]);
+  assert.deepEqual(f.prov.filter(c => c.op === 'clear').map(c => c.id), [first, second]);
+});
+
+test('routing: a stack reset drops the card; the row returns visible with its cancel and a later settle has no extra clear', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'reset me' });
+  assert.equal(f.hidden(m), true);
+  assert.equal(f.outboxContainer().hidden, true);
+  const clearsBefore = f.prov.filter(c => c.op === 'clear').length;
+  f.prov[0].slot.dropped();
+  assert.equal(f.hidden(m), false);
+  assert.equal(f.outboxContainer().hidden, false);
+  assert.equal(m.routingInFlight, false);
+  assert.ok(!m.cancel, 'unhide is not a cancel');
+  assert.equal(f.prov.filter(c => c.op === 'clear').length, clearsBefore, 'dropped issues no clear');
+  assert.ok(m.row.children.length >= 3, 'cancel control intact');
+  f.requests[0].resolve(200, { id: RID(4), routed: true });
+  await f.flushMicrotasks();
+  assert.equal(f.prov.filter(c => c.op === 'clear').length, clearsBefore, 'later settle issues no extra clear');
+  assert.equal(f.hidden(m), false);
+});
+
+test('routing: a stale dropped from an earlier attempt does not un-hide the resend row', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'stale' });
+  const staleDropped = f.prov[0].slot.dropped;
+  f.advance(305000);
+  f.context.window.wsConfirm = async () => true;
+  f.button('js.delivery.resend').click();
+  await f.flushMicrotasks();
+  assert.equal(f.hidden(m), true);
+  staleDropped();
+  assert.equal(f.hidden(m), true);
+  assert.equal(m.routingInFlight, true);
+  assert.deepEqual(f.active(), [m.provisionalID]);
 });
 
 test('routing: a response after the outbox was detached cannot orphan the card', async () => {
@@ -522,6 +559,17 @@ test('routing: the sweep clears any in-flight entry that is no longer posting', 
   f.context.showRecoveredDeliveries();
   assert.deepEqual(f.active(), [m.recoveryID]);
   assert.equal(f.hidden(m), true);
+  // A posting entry mutated out of posting is cleared by the recovered-deliveries sweep alone.
+  for (const change of [m => { m.recoveryState = 'unknown'; }, m => { m.paused = true; }]) {
+    const g = routingFixture();
+    const n = await g.enqueue({ text: 'recovered sweep' });
+    assert.equal(g.hidden(n), true);
+    change(n);
+    g.context.showRecoveredDeliveries();
+    assert.deepEqual(g.active(), []);
+    assert.equal(g.hidden(n), false);
+    assert.equal(n.routingInFlight, false);
+  }
 });
 
 test('enabled live pre-router send uses single pre-timer eligibility check, 305s watchdog, spinner aria-busy, and X-WS-Router', async () => {

@@ -164,12 +164,12 @@
     });
     return out.join(" ");
   }
-  // outboxRow is an unanswered send's place in the composer: its text on
-  // one line, or its image markers when it has no text, and its cancel.
   function outboxText(m) {
     var s = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
     return formatUcmdPreview(s);
   }
+  // outboxRow is an unanswered send's place in the composer: its text on
+  // one line, or its image markers when it has no text, and its cancel.
   function outboxRow(m) {
     var el = doc.createElement("div"), spin = animationSpinBlocks(), text = doc.createElement("span"), cancel = heldAct("cancel", "");
     el.className = "d-outbox-row";
@@ -212,15 +212,21 @@
     m.routingInFlight = true;
     m.provisionalID = m.recoveryID;
     m.row.classList.add("d-outbox-row--routing-hidden");
-    routerStack.setProvisional({ id: m.provisionalID, summary: outboxText(m), startedAt: Date.now(), cancel: function () { outboxCancel(m); } });
+    var pid = m.provisionalID;
+    routerStack.setProvisional({ id: pid, summary: outboxText(m), startedAt: Date.now(), cancel: function () { outboxCancel(m); }, dropped: function () { if (m.provisionalID === pid) outboxRouteUnhide(m); } });
+    outboxRowsRefresh();
+  }
+  // Only restores the row; the stack already dropped (or will clear) the card.
+  function outboxRouteUnhide(m) {
+    if (!m.routingInFlight) return;
+    m.routingInFlight = false;
+    m.row.classList.remove("d-outbox-row--routing-hidden");
     outboxRowsRefresh();
   }
   function outboxRouteClear(m) {
     if (!m.routingInFlight) return;
-    m.routingInFlight = false;
-    m.row.classList.remove("d-outbox-row--routing-hidden");
+    outboxRouteUnhide(m);
     if (typeof routerStack !== "undefined" && routerStack && typeof routerStack.clearProvisional === "function") routerStack.clearProvisional(m.provisionalID);
-    outboxRowsRefresh();
   }
   function outboxRouteSweep() {
     outbox.forEach(function (m) {

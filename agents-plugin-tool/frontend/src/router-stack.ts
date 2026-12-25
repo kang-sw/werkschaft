@@ -52,12 +52,15 @@ export type HandoffRef = { id: string; label: string; title: string; gist: strin
 // watchdog, retry and cancel authority; the stack only renders the slot.
 // setProvisional(slot) upserts by id; clearProvisional(id) is idempotent.
 // Slots survive snapshot refreshes and generation changes; reset() and
-// dispose() drop them all.
+// dispose() drop them all and notify each slot's dropped().
 export type ProvisionalRouteSlot = {
   id: string; // outbox provisional id captured when the slot is set
   summary: string; // message preview rendered as textContent; "" shows the label only
   startedAt: number; // client timestamp for newest-first ordering
   cancel?: () => void; // composer-bound outboxCancel(m); omitted => no cancel button
+  // Invoked once when reset()/dispose() drop the slot; never on clearProvisional
+  // or the card's own cancel click. The owner uses it to restore its own row.
+  dropped?: () => void;
 };
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
@@ -579,8 +582,12 @@ export function mount(bridge: Bridge) {
     setOffset(0);
   };
   const dropProvisional = () => {
-    for (const p of provisional.values()) p.node.remove();
+    const dropped = Array.from(provisional.values());
+    for (const p of dropped) p.node.remove();
     provisional.clear();
+    for (const p of dropped) {
+      try { p.slot.dropped?.(); } catch { /* owner callback must not break reset */ }
+    }
   };
   const setProvisional = (slot: ProvisionalRouteSlot) => {
     if (life.signal.aborted) return;
@@ -588,13 +595,13 @@ export function mount(bridge: Bridge) {
     provisional.set(slot.id, { slot, node: makeProvisional(slot) });
     render();
   };
-  function clearProvisional(id: string) {
+  const clearProvisional = (id: string) => {
     const entry = provisional.get(id);
     if (!entry) return;
     provisional.delete(id);
     entry.node.remove();
     render();
-  }
+  };
   const focusCard = (id: string) => {
     if (!rows.has(id)) return;
     setOpen(false, false);
