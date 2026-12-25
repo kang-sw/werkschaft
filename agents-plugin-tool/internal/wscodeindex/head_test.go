@@ -437,6 +437,69 @@ func assertFallbackPerQuery(t *testing.T, h *snapshotHarness, repo *gitRepo, rea
 	}
 }
 
+// TestHeadWarmSupportedToUnsupportedFallsBack covers the warm resolver
+// failing: a worktree that was supported (valid warm stamps) becomes
+// unsupported between refreshes with the object id unchanged. observeWarm
+// errors, that refresh counts the reason once and answers with one
+// rev-parse, and the next refresh (now without valid stamps) counts again.
+func TestHeadWarmSupportedToUnsupportedFallsBack(t *testing.T) {
+	cases := []struct {
+		name, reason string
+		breakLayout  func(r *gitRepo)
+	}{
+		{"HEAD to a tag ref", fallbackHeadRefTarget, func(r *gitRepo) {
+			r.git("tag", "v1")
+			r.git("symbolic-ref", "HEAD", "refs/tags/v1")
+		}},
+		{"branch symref chain", fallbackHeadSymref, func(r *gitRepo) {
+			r.git("branch", "other")
+			r.git("symbolic-ref", "refs/heads/main", "refs/heads/other")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useFakeClock(t)
+			h := newSnapshotHarness(t, "go")
+			repo := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n"})
+			setRefTimes(t, repo, staleMtime)
+			log := &gitProbeLog{}
+			want := headOID(repo)
+
+			s1 := h.refreshProbed(repo, nil, log)
+			log.takeSpawns()
+			if !s1.heads.valid || s1.head != want || want == "" {
+				t.Fatalf("cold head %q stamps %+v, want valid stamps and %q", s1.head, s1.heads, want)
+			}
+			if got := log.counts(); len(got) != 0 {
+				t.Fatalf("supported cold refresh fell back: %v", got)
+			}
+
+			tc.breakLayout(repo)
+			if got := headOID(repo); got != want {
+				t.Fatalf("layout change moved HEAD to %q, want %q", got, want)
+			}
+
+			prev := s1
+			for i := 1; i <= 2; i++ {
+				if i == 1 && !prev.heads.valid {
+					t.Fatal("precondition: previous snapshot must hold valid warm stamps")
+				}
+				s := h.refreshProbed(repo, prev, log)
+				if spawns := log.takeSpawns(); !reflect.DeepEqual(spawns, []string{"rev-parse"}) {
+					t.Fatalf("refresh %d git %q, want exactly one rev-parse", i, spawns)
+				}
+				if got := log.counts(); !reflect.DeepEqual(got, map[string]int{tc.reason: i}) {
+					t.Fatalf("fallbacks after refresh %d = %v, want %s %d times", i, got, tc.reason, i)
+				}
+				if s.head != want || s.heads.valid {
+					t.Fatalf("refresh %d: head %q (want %q) stamps %+v", i, s.head, want, s.heads)
+				}
+				prev = s
+			}
+		})
+	}
+}
+
 // TestHeadRacyRefRereadWithoutRevParse covers HEAD case 7: a commit that
 // rewrites a racy loose ref at the same size and mtime is still found,
 // because racy stamps are always re-read in process; once the stamps age
