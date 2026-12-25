@@ -780,7 +780,7 @@ func newPiEffortSilentFixture(t *testing.T, effort string, holdRestore bool) *pi
 	if s.lead.Backend != BackendPiRPC {
 		t.Fatalf("fixture lead backend=%s", s.lead.Backend)
 	}
-	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "which file?")
+	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}

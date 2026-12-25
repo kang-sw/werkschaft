@@ -91,11 +91,14 @@ func (c *conv) refreshAmbient() {
 // the ambient block once, model-only.
 func (c *conv) turnInput(text string, whiteboard bool) string {
 	whiteboardOnly := c.rec.Lead && (whiteboard || c.rec.WhiteboardOnly)
-	if block, took := c.passiveForSend(whiteboardOnly, !c.rec.Lead && c.rec.Parent != nil); block != "" {
+	if block, took := c.passiveForSend(whiteboardOnly, !c.rec.Lead && c.rec.Parent != nil); block != "" || len(took) > 0 {
 		// Passive receipts and board notices ride this send; they are
-		// acknowledged only once the send is accepted (passiveTook).
+		// acknowledged only once the send is accepted (passiveTook). Takes
+		// whose content was suppressed (an escalated card) still ack.
 		c.passiveTook = took
-		if strings.TrimSpace(text) == "" {
+		if block == "" {
+			// Nothing to render; the input stays as it was.
+		} else if strings.TrimSpace(text) == "" {
 			text = block
 		} else {
 			text = block + "\n\n" + text

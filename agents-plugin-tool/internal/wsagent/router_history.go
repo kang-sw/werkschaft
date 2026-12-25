@@ -52,7 +52,20 @@ type routerEntry struct {
 	card    wsdashboard.RouterCard // empty status until dispatch
 	bytes   int
 	pending int
+	// Escalation to the Lead, under passiveInput.mu. escID names the
+	// deterministic delivery; escRetryable marks a failure that provably
+	// wrote nothing.
+	esc          uint8
+	escID        string
+	escRetryable bool
 }
+
+const (
+	routerEscNone uint8 = iota
+	routerEscSending
+	routerEscSent
+	routerEscFailed
+)
 
 // Acknowledgements may arrive out of order. Inbox IDs sort by original send.
 type routerEvictions []*routerEntry

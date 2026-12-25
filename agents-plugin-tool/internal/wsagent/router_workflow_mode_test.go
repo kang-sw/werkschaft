@@ -197,7 +197,7 @@ func TestWorkflowModeRouterExploreLaunchFiltersToolsAndEnv(t *testing.T) {
 	stampLeadModeForRouterTest(t, f.runner, f.lead.ReplyID, wsflowmode.ModeVanilla)
 
 	n := f.backend.startCount()
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestWorkflowModeRouterExploreReuseRejectsRotatedLead(t *testing.T) {
 	if f.runner.RouterExploreActive(w.c.id, key) || f.runner.RouterTranscriptOwns(w.c.id, key, f.lead.ReplyID) {
 		t.Fatal("stale wsflow explorer binding survived the lead's vanilla rotation")
 	}
-	if _, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, w.c.id, "follow-up"); err == nil || ch != nil {
+	if _, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, w.c.id, "", "follow-up"); err == nil || ch != nil {
 		t.Fatalf("stale reuse accepted: ch=%v err=%v", ch, err)
 	}
 	if got := f.backend.startCount(); got != 1 {
@@ -380,7 +380,7 @@ func TestWorkflowModeRouterExploreNeverStartedReuseAfterFirstLaunch(t *testing.T
 	}
 
 	n := f.backend.startCount()
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestWorkflowModeRouterExploreNeverStartedReuseAfterFirstLaunch(t *testing.T
 	}
 
 	// Reuse resumes the idle explorer's existing process (no cold start).
-	_, ch2, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, id, "follow-up?")
+	_, ch2, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, id, "", "follow-up?")
 	if err != nil {
 		t.Fatal(err)
 	}

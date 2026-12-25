@@ -88,7 +88,7 @@ type silentWorker struct {
 func (f *silentFixture) explore(t *testing.T) silentWorker {
 	t.Helper()
 	n := f.backend.startCount()
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func (f *silentFixture) gone(t *testing.T, w silentWorker) {
 	if _, err := os.Stat(w.c.dir); !os.IsNotExist(err) {
 		t.Fatalf("private worker directory after teardown: %v", err)
 	}
-	if _, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, id, "stale"); err == nil || ch != nil {
+	if _, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, id, "", "stale"); err == nil || ch != nil {
 		t.Fatal("reused retired explorer")
 	}
 	f.quiet(t)
@@ -285,7 +285,7 @@ func TestSilentReportReuseAndEviction(t *testing.T) {
 	f := newSilentFixture(t)
 	w := f.explore(t)
 	r, id, lead := f.runner, w.c.id, f.lead.ReplyID
-	if _, ch, err := r.runRouterExplore(lead, f.lead.OpenGen, id, "busy"); err == nil || ch != nil {
+	if _, ch, err := r.runRouterExplore(lead, f.lead.OpenGen, id, "", "busy"); err == nil || ch != nil {
 		t.Fatal("busy reuse queued another turn")
 	}
 	if _, err := r.Deliver(id, Delivery{From: lead, Text: "incoming"}); err == nil {
@@ -304,7 +304,7 @@ func TestSilentReportReuseAndEviction(t *testing.T) {
 	w.p.reply("one.go:42")
 	silentReceipt(t, w.receipt, id, TurnDone, "one.go:42")
 	f.quiet(t)
-	next, ch, err := r.runRouterExplore(lead, f.lead.OpenGen, id, "follow-up")
+	next, ch, err := r.runRouterExplore(lead, f.lead.OpenGen, id, "", "follow-up")
 	if err != nil || next != id {
 		t.Fatalf("reuse = %q, %v", next, err)
 	}
@@ -448,7 +448,7 @@ func TestSilentReportLaunchFailure(t *testing.T) {
 	f.backend.mu.Lock()
 	f.backend.startErr = errors.New("fixture refused launch")
 	f.backend.mu.Unlock()
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,12 +468,12 @@ func TestSilentReportLaunchFailure(t *testing.T) {
 func TestRouterExploreAttachmentOnlyLaunch(t *testing.T) {
 	f := newSilentFixture(t)
 	r, lead, gen := f.runner, f.lead.ReplyID, f.lead.OpenGen
-	if _, ch, err := r.launchRouterExplore(lead, gen, "", routerExploreInput{Query: " \n"}); err == nil || ch != nil {
+	if _, ch, err := r.launchRouterExplore(lead, gen, "", "", routerExploreInput{Query: " \n"}); err == nil || ch != nil {
 		t.Fatal("launched an explorer for an empty request")
 	}
 	staged := "/state/sessions/" + lead + "/inbox/attachments/shot.png"
 	first := routerExploreInput{Attachments: []routerAttachment{{Kind: "image", Name: "shot.png", MIME: "image/png", Path: staged}}}
-	id, ch, err := r.launchRouterExplore(lead, gen, "", first)
+	id, ch, err := r.launchRouterExplore(lead, gen, "", "", first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestRouterExploreAttachmentOnlyLaunch(t *testing.T) {
 		Attachments: []routerAttachment{{Kind: "console_log", URL: "https://example.test/", Lines: 1}},
 		Excerpts:    `<wb:console url="https://example.test/">TypeError: boom</wb:console>`,
 	}
-	next, ch, err := r.launchRouterExplore(lead, gen, id, second)
+	next, ch, err := r.launchRouterExplore(lead, gen, id, "", second)
 	if err != nil || next != id {
 		t.Fatalf("reuse = %q, %v", next, err)
 	}
