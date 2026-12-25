@@ -42,6 +42,12 @@ func TestMain(m *testing.M) {
 	if out := os.Getenv(pirpcOneShotStandinEnv); out != "" {
 		pirpcOneShotStandin(out)
 	}
+	// The fake agy --version of the pre-launch probe tests: selected by the
+	// environment alone (never by an argv --version, which a test launching
+	// this binary as agy passes too), and exits before os.MkdirTemp below.
+	if mode := preLaunchProbeStandinMode(os.Getenv); mode != "" {
+		preLaunchProbeStandin(mode)
+	}
 	if out := os.Getenv(standinOutEnv); out != "" {
 		write := func(name, body string) {
 			if err := os.WriteFile(filepath.Join(out, name), []byte(body), 0o644); err != nil {
