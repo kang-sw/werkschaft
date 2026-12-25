@@ -431,16 +431,6 @@
         }
       }
     },
-    "261225-feat-exec-locked-race-group-multi-host": {
-      "registered_at": "2026-12-25T12:18:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T14:33:02Z"
-      }
-    },
     "261225-feat-scenery-world-engine-skeleton": {
       "registered_at": "2026-12-25T11:41:43Z",
       "lease": {
@@ -459,6 +449,9 @@
     },
     "261225-feat-scenery-world-land-use-transport": {
       "registered_at": "2026-12-25T14:41:03Z"
+    },
+    "261226-bug-electron-silent-beforeunload-veto-on-window-close": {
+      "registered_at": "2026-12-25T16:40:16Z"
     },
     "261226-chore-capture-overlay-windows-harness-geometry": {
       "registered_at": "2026-12-25T15:42:04Z"
