@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -282,4 +283,219 @@ func TestHTTPAuthConsumerRefusals(t *testing.T) {
 			t.Fatalf("transport error (quoted %v): %v", quote, err)
 		}
 	}
+}
+
+// httpAuthTrailerBody fills trailer, standing in for net/http, only once the
+// body reaches EOF.
+type httpAuthTrailerBody struct {
+	r       io.Reader
+	trailer http.Header
+	value   string
+}
+
+func (b *httpAuthTrailerBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err == io.EOF {
+		b.trailer.Set("X-Late", b.value)
+		b.trailer.Set("X-Late-"+b.value, "1")
+	}
+	return n, err
+}
+func (b *httpAuthTrailerBody) Close() error { return nil }
+
+// httpAuthFailingBody fails its read with an error quoting value.
+type httpAuthFailingBody struct{ value string }
+
+func (b httpAuthFailingBody) Read([]byte) (int, error) {
+	return 0, errors.New("malformed chunk near " + b.value)
+}
+func (b httpAuthFailingBody) Close() error { return errors.New("close failed near " + b.value) }
+
+// httpAuthLeaks reports whether any text carries any form, without printing.
+func httpAuthLeaks(forms []string, texts ...string) bool {
+	for _, text := range texts {
+		for _, form := range forms {
+			if form != "" && strings.Contains(text, form) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func httpAuthHeaderText(h http.Header) []string {
+	var out []string
+	for key, values := range h {
+		out = append(out, key)
+		out = append(out, values...)
+	}
+	return out
+}
+
+func TestHTTPAuthConsumerResponseMetadata(t *testing.T) {
+	bearer, query := httpAuthSecret(t, ""), httpAuthSecret(t, "+/ ")
+	user, pass := httpAuthSecret(t, ""), httpAuthSecret(t, "-p")
+	payload := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
+	store := newHTTPAuthTestStore()
+	store.put(wshttpauth.Slot{ID: "slt_fake", Name: "fake", TargetURL: "https://fake.example/", Visibility: wshttpauth.DefaultShared,
+		Method: wshttpauth.Bearer}, wshttpauth.Material{Value: wscred.NewSecret(bearer)})
+	store.put(wshttpauth.Slot{ID: "slt_fakeq", Name: "fakeq", TargetURL: "https://fake.example/q/", Visibility: wshttpauth.DefaultShared,
+		Method: wshttpauth.Query, Field: "api_key"}, wshttpauth.Material{Value: wscred.NewSecret(query)})
+	store.put(wshttpauth.Slot{ID: "slt_fakeb", Name: "fakeb", TargetURL: "https://fake.example/b/", Visibility: wshttpauth.DefaultShared,
+		Method: wshttpauth.Basic}, wshttpauth.Material{Username: wscred.NewSecret(user), Password: wscred.NewSecret(pass)})
+	forms := []string{bearer, query, url.QueryEscape(query), url.PathEscape(query), pass, url.QueryEscape(pass), payload, user + ":" + pass}
+
+	// The fake upstream reflects whatever credential it received into
+	// every metadata field, using the mode the request path names.
+	var mode string
+	var trailer http.Header
+	fake := curlFakeNetwork(func(r *http.Request) (*http.Response, error) {
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if key := r.URL.Query().Get("api_key"); key != "" {
+			got = key
+		}
+		// The reflected header name is set verbatim (not canonicalized).
+		name := got
+		if strings.HasPrefix(got, "Basic ") {
+			// Reflect the decoded pair and the bare password too.
+			name = strings.TrimPrefix(got, "Basic ")
+			got = name + " " + user + ":" + pass + " " + pass
+		}
+		resp := &http.Response{StatusCode: http.StatusOK, Status: "200 OK " + got, Header: http.Header{
+			"X-Echo":    {got, url.QueryEscape(got)},
+			"X-" + name: {"1"},
+		}, Body: io.NopCloser(strings.NewReader("ok"))}
+		switch mode {
+		case "redirect":
+			resp.StatusCode, resp.Status = http.StatusFound, "302 Found "+got
+			resp.Header.Set("Location", "/next?h="+url.QueryEscape(got))
+		case "hostile-location":
+			resp.StatusCode, resp.Status = http.StatusFound, "302 Found"
+			resp.Header.Set("Location", "https://fake.example:"+got+"/next")
+		case "trailer":
+			trailer = http.Header{"X-Late": nil}
+			resp.Trailer = trailer
+			resp.Body = &httpAuthTrailerBody{r: strings.NewReader("ok"), trailer: trailer, value: got}
+		case "read-error":
+			resp.Body = httpAuthFailingBody{value: got}
+		}
+		return resp, nil
+	})
+	a := newHTTPAuth(store, nil, 1, fake, nil)
+
+	do := func(slot, target string, header http.Header) *http.Response {
+		t.Helper()
+		// A literal request with a possibly nil Header map, as a consumer
+		// may build one by hand; http.Client would fill a nil map, so the
+		// transport is called directly.
+		req := &http.Request{Method: http.MethodGet, URL: httpAuthURL(t, target), Header: header}
+		resp, err := a.RoundTripper(slot).RoundTrip(req)
+		httpAuthNoSecret(t, err, forms...)
+		if err != nil {
+			t.Fatalf("%s %s: %v", slot, mode, err)
+		}
+		if resp.Request != req {
+			t.Fatalf("%s %s: caller request not returned", slot, mode)
+		}
+		if httpAuthLeaks(forms, append(httpAuthHeaderText(resp.Header), resp.Status)...) {
+			t.Fatalf("%s %s: response metadata carries a credential form", slot, mode)
+		}
+		return resp
+	}
+
+	targets := map[string]string{"fake": "https://fake.example/x", "fakeq": "https://fake.example/q/x?page=2", "fakeb": "https://fake.example/b/x"}
+	for _, slot := range []string{"fake", "fakeq", "fakeb"} {
+		for _, header := range []http.Header{nil, {}} {
+			mode = ""
+			resp := do(slot, targets[slot], header)
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if string(body) != "ok" || !strings.Contains(resp.Status, "[REDACTED]") || resp.Header.Get("X-Echo") == "" ||
+				len(resp.Header["X-[REDACTED]"]) != 1 {
+				t.Fatalf("%s: reflected metadata not masked in place", slot)
+			}
+		}
+
+		// A reflected Location stays a parseable relative link, so the 3xx
+		// is returned rather than followed.
+		mode = "redirect"
+		resp := do(slot, targets[slot], nil)
+		resp.Body.Close()
+		loc, err := resp.Location()
+		if resp.StatusCode != http.StatusFound || err != nil || loc.Host != "fake.example" || loc.Path != "/next" {
+			t.Fatalf("%s: masked Location unusable (%v)", slot, err)
+		}
+
+		// A Location the mask would leave unparseable is hidden whole.
+		mode = "hostile-location"
+		resp = do(slot, targets[slot], nil)
+		resp.Body.Close()
+		if resp.Header.Get("Location") != "[REDACTED]" {
+			t.Fatalf("%s: unparseable masked Location kept", slot)
+		}
+
+		// Trailers that arrive at EOF never reach the caller.
+		mode = "trailer"
+		resp = do(slot, targets[slot], nil)
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || string(body) != "ok" || resp.Trailer != nil || trailer.Get("X-Late") == "" {
+			t.Fatalf("%s: trailer handling (%v)", slot, err)
+		}
+
+		// Body read and close errors quoting the credential are withheld.
+		mode = "read-error"
+		resp = do(slot, targets[slot], nil)
+		_, err = io.ReadAll(resp.Body)
+		httpAuthNoSecret(t, err, forms...)
+		if !errors.Is(err, errHTTPAuthWithheld) {
+			t.Fatalf("%s: body read error not withheld", slot)
+		}
+		err = resp.Body.Close()
+		httpAuthNoSecret(t, err, forms...)
+		if !errors.Is(err, errHTTPAuthWithheld) {
+			t.Fatalf("%s: body close error not withheld", slot)
+		}
+	}
+}
+
+func TestHTTPAuthConsumerScopeRefusals(t *testing.T) {
+	f := newHTTPAuthConsumerFixture(t)
+	refused := func(name string, req *http.Request) {
+		t.Helper()
+		before, tokens := f.srv.api.Load(), f.srv.hits.Load()
+		_, err := f.a.RoundTripper("api").RoundTrip(req)
+		f.noSecret(t, err)
+		if !errors.Is(err, errHTTPAuthRequest) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if f.srv.api.Load() != before || f.srv.hits.Load() != tokens {
+			t.Fatalf("%s: a refused request reached the server", name)
+		}
+	}
+
+	req := f.request(t, http.MethodGet, "/api/echo")
+	req.URL.Opaque = "//" + req.URL.Host + "/other"
+	refused("opaque", req)
+
+	req = f.request(t, http.MethodGet, "/api/echo")
+	req.URL.RawPath = "/other/echo"
+	refused("raw path", req)
+
+	refused("connect", f.request(t, http.MethodConnect, "/api/echo"))
+
+	req = f.request(t, http.MethodPost, "/api/echo")
+	req.Body = io.NopCloser(strings.NewReader("x"))
+	req.Trailer = http.Header{"Authorization": {"Bearer x"}}
+	refused("trailer", req)
+
+	// A consistent escaped raw path is still accepted.
+	req = f.request(t, http.MethodGet, "/api/echo")
+	req.URL.RawPath = "/api/%65cho"
+	resp, err := f.a.RoundTripper("api").RoundTrip(req)
+	f.noSecret(t, err)
+	if err != nil {
+		t.Fatalf("consistent raw path: %v", err)
+	}
+	resp.Body.Close()
 }
