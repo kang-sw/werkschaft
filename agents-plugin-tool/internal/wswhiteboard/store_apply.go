@@ -34,7 +34,10 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 		// Diagnose the identifiable prefix on a private copy, never granting
 		// permission to commit it when a later boundary is uncertain.
 		validation := &problems{}
-		applyCommands(state, cmds, env, validation, nil, nil)
+		// The outcome is discarded: skip the ticket-status lookups.
+		validationEnv := env
+		validationEnv.Tickets = nil
+		applyCommands(state, cmds, validationEnv, validation, nil, nil)
 		for _, problem := range validation.List {
 			if !slices.Contains(p.List, problem) {
 				p.List = append(p.List, problem)
@@ -309,7 +312,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		out.PreExistingOpenAsks = append(out.PreExistingOpenAsks, TopicOpenAsks{Topic: topic, Items: items})
 	}
 	out.MockupBundles = pendingBundles
-	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), work.structuralWarnings(env.Tickets))
+	out.StructuralWarnings, out.WaitingReady = work.structuralWarnings(env.Tickets)
+	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), strings.Join(out.StructuralWarnings, "\n"))
 	return work, out, updates
 }
 

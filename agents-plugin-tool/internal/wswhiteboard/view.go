@@ -266,13 +266,15 @@ type TicketResolver interface {
 	TicketStatus(stem string) (status string, ok bool)
 }
 
-// TicketLeaseResolver is an optional TicketResolver extension that reports
-// whether a ticket's work has started. started is true when the host's
-// ticket index holds an active lease on the stem. known is false when the
-// host has no readable ticket index (a plain folder, an index-absent or
-// unreadable project); the board then falls back to its own evidence, an
-// open implementing topic linked to the stem. Like TicketStatus it must be
-// bounded, read-only and fail-open.
+// TicketLeaseResolver is a TicketResolver extension that reports whether a
+// ticket's work has started, for WaitingReadyUnstartedWarning. started is
+// true when the host's ticket index holds an active lease on the stem or
+// the ticket is already closed on origin. known is false when the host has
+// no readable ticket index (a plain folder, an index-absent, unreadable or
+// partially read project); the warning then falls back to the board's own
+// evidence, an open implementing topic linked to the stem. Hosts call it
+// outside every board lock; it must still be bounded, read-only and
+// fail-open.
 type TicketLeaseResolver interface {
 	TicketResolver
 	TicketStarted(stem string) (started, known bool)

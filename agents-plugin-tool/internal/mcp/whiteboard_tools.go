@@ -254,9 +254,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			}
 		}
 	}
+	// applyRoot is the board's project root, captured under the apply lock
+	// so the post-apply lease lookup needs no lock of its own.
+	var applyRoot string
 	batch := whiteboardBatch{
 		commands: commands,
 		env: func(rec *sessionRecord) wswhiteboard.Env {
+			applyRoot = rec.Root
 			env := wswhiteboard.Env{
 				Now:            time.Now(),
 				RelatableAgent: s.relatableAgent(key),
@@ -265,7 +269,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				SourceRoot:         rec.Root,
 				ResolvePanelSource: sourceResolver,
 				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
-				Tickets:            &whiteboardApplyTickets{root: rec.Root, load: func() *ownershipView { return s.loadOwnershipView(rec.Root, true) }},
+				Tickets:            &whiteboardTickets{root: rec.Root},
 			}
 			if sublead != nil && !sidecar {
 				env.StatusAuthor = sublead.author
@@ -288,6 +292,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
 	if sidecar {
 		err = update.finish(outcome, observed.Committed, problems, err)
+	}
+	// The lease view behind waiting_ready_unstarted costs local git reads,
+	// so it runs here, after every session, board and request lock is
+	// released, and only for a response that prints the warning (a sub-lead
+	// status write's result never carries Info).
+	if observed.Committed && err == nil && (sublead == nil || sidecar) {
+		s.appendWaitingReadyWarning(&outcome, applyRoot)
 	}
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
@@ -337,6 +348,11 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	}
 	if sidecar {
 		sb.WriteString(whiteboardAcceptedResult(outcome))
+		// Structural warnings only, for the executor to relay; the stale
+		// and transition nudges stay lead-only.
+		for _, line := range outcome.StructuralWarnings {
+			sb.WriteString("info: " + line + "\n")
+		}
 		sb.WriteString(whiteboardHeldPatchInfo(outcome.HeldPatches))
 		if len(problems) != 0 {
 			return toolErrorTextResponse(id, sb.String()+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
