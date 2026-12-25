@@ -8,7 +8,7 @@ import { buildCamera, DEG } from './math-utils.ts';
 import { evaluateSeasonPhase, evaluateRuntimeBlend } from './runtime-blend.ts';
 import { createSkyBase } from './sky-base.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
-import type { SeasonPhase } from './types.ts';
+import type { GroundFrameInput, SeasonPhase } from './types.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
 
 test('calendar ice opens continuously into March, melts by July and refreezes in autumn', () => {
@@ -88,11 +88,15 @@ test('the near raft has large plates, fragments and chips beneath one broad left
 const values = (calls: GLCall[], name: string) => calls.filter(c =>
   c.name.startsWith('uniform') && (c.args[0] as { name?: string })?.name === name).map(c => c.args.slice(1));
 
-function lakeGL() {
+function lakeGL(samples = 0) {
   const f = fakeGL({ trackTextures: true });
   const gl = new Proxy(f.gl, {
     get(target, key) {
-      if (key === 'getParameter') return (name: number) => name === target.MAX_TEXTURE_SIZE ? 4096 : target.getParameter(name);
+      if (key === 'getParameter') return (name: number) => {
+        if (name === target.SAMPLES) return samples;
+        return name === target.MAX_TEXTURE_SIZE ? 4096 : target.getParameter(name);
+      };
+      if (key === 'getInternalformatParameter') return () => new Int32Array([4, 2]);
       return Reflect.get(target, key);
     },
   });
@@ -198,7 +202,7 @@ test('depth maps follow the ice, while only the shadow follows the light', () =>
   }
 });
 
-test('only unchanged reflected ice skips its target while the sky, shore and water stay live', () => {
+test('reflected ice follows lighting, weather and pose while sky, shore and water stay live', () => {
   const { gl, calls } = lakeGL();
   const ground = defaultGroundRegistry.create('thaw', gl);
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
@@ -265,8 +269,90 @@ test('only unchanged reflected ice skips its target while the sky, shore and wat
   }
 });
 
+test('the resolved bank and mirror share a bounded clock drift and exact camera and weather invalidation', () => {
+  const { gl, calls, live } = lakeGL(4);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('thaw', gl);
+  const env = sky.getEnvironmentState();
+  const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  const input: GroundFrameInput = { width: 351, height: 558, elapsed: 0, dt: .03, pointerX: 0, pointerY: 0, pointerActive: false,
+    dragging: false, reducedMotion: false, seasonPhase: evaluateSeasonPhase(new Date(2026, 2, 15)) };
+  function check(expected: 'reuse' | 'refresh' | 'direct', yaw = 0) {
+    calls.length = 0;
+    const camera = buildCamera({ ...ground.getCameraDefaults(), width: input.width, height: input.height, yaw });
+    input.elapsed += input.dt;
+    const stats = ground.renderFrame!(camera, view, input);
+    const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
+    assert.equal(stats.drawCalls, draws.length);
+    const meshes = draws.filter(c => c.name === 'drawElementsInstanced');
+    const copies = calls.filter(c => c.name === 'blitFramebuffer');
+    assert.equal(copies.length, expected === 'refresh' ? 1 : 0);
+    assert.equal(meshes.some(c => !c.framebuffer), expected === 'direct');
+    if (expected === 'reuse') assert.equal(meshes.length, 0);
+    if (expected === 'refresh') {
+      assert.ok(meshes.length >= 2);
+      assert.notEqual(meshes.at(-2)!.framebuffer, meshes.at(-1)!.framebuffer);
+    }
+    assert.equal(gl.isEnabled(gl.BLEND), false);
+    assert.equal(gl.isEnabled(gl.SCISSOR_TEST), false);
+    assert.equal(gl.isEnabled(gl.DEPTH_TEST), true);
+  }
+  try {
+    assert.equal(calls.filter(c => c.name === 'renderbufferStorageMultisample' && c.args[1] === 4).length, 2);
+    env.weather = 'clear';
+    env.snowCover = .1;
+    check('refresh');
+    const baseline = env.ambientColor[0];
+    env.ambientColor[0] = baseline + .0000006;
+    env.snowCover += .0000001;
+    check('reuse');
+    env.ambientColor[0] = baseline + .0000012;
+    check('refresh'); // Compare with the drawn state, not the previous frame.
+    env.keyCol[1] += .000007;
+    check('reuse');
+    env.keyCol[1] += .000007;
+    check('refresh');
+    env.weather = 'overcast';
+    check('refresh');
+    check('reuse');
+    check('refresh', .0000001);
+    check('refresh');
+    input.reducedMotion = true;
+    env.snowCover += .0000001;
+    check('refresh');
+    input.reducedMotion = false;
+    env.lightning = .8;
+    check('direct');
+    env.lightning = 0;
+    check('refresh');
+    env.precipEnabled = true;
+    env.precipType = 1;
+    env.precipIntensity = .4;
+    check('direct');
+    env.precipEnabled = false;
+    check('refresh');
+    for (const season of ['winter', 'summer', 'spring'] as const) {
+      input.seasonPhase = { from: season, to: season, t: 0 };
+      check(season === 'winter' ? 'direct' : 'refresh');
+      check(season === 'winter' ? 'direct' : 'reuse');
+    }
+    input.width = 826; input.height = 480;
+    check('refresh');
+    check('reuse');
+    input.width = 2000;
+    check('direct');
+    input.height = 1000; input.width = 1024;
+    check('direct');
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+  assert.equal(live.size, 0);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+});
+
 test('a lost context stops draws and rebuilding on a new context does not reuse dead attachments', () => {
-  const first = lakeGL(), replacement = lakeGL();
+  const first = lakeGL(4), replacement = lakeGL(4);
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
   const ground = defaultGroundRegistry.create('thaw', first.gl);
   const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
@@ -279,7 +365,8 @@ test('a lost context stops draws and rebuilding on a new context does not reuse 
     ground.onContextRestored!(replacement.gl);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
     assert.deepEqual(values(replacement.calls, 'uPass').flat().slice(0, 2), [2, 3]);
-    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 5);
+    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 7);
+    assert.equal(replacement.calls.filter(c => c.name === 'createRenderbuffer').length, 2);
     assert.equal(replacement.calls.filter(c => c.name === 'drawElementsInstanced' && Number(c.args[1]) > 3_000_000).length, 1);
     assert.ok(!replacement.calls.some(c => c.name === 'bindTexture' && first.live.has(c.args[1] as object)));
   } finally {

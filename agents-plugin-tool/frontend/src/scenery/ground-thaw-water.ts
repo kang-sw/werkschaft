@@ -1,5 +1,23 @@
 import { LAKE_HEADER } from './ground-thaw-shaders.ts';
 
+// Use the same depth at the waterline when resolving plate coverage.
+// Snow relief moves this plane and stays in the direct rendering path.
+const WATER_HIT = `
+  vec3 eye = meadowCam(uWin.w);
+  vec3 ray = viewRay(viewQ()+F*uParallax.zw,meadowTilt(uWin.w));
+  if (ray.y>=0.) discard;
+  float dist = min(20000.,-eye.y/ray.y);
+  vec3 hit = eye+dist*ray;
+  gl_FragDepth = depthFromVz(hit.z,.75,18000.);
+`;
+
+export const WATER_DEPTH = LAKE_HEADER + `
+void main() {
+  ${WATER_HIT}
+  outColor = vec4(0.);
+}
+`;
+
 export const WATER = LAKE_HEADER + `
 uniform highp sampler2D uMirror;
 
@@ -76,12 +94,7 @@ float grease(vec2 p) {
 }
 
 void main() {
-  vec3 eye = meadowCam(uWin.w);
-  vec3 ray = viewRay(viewQ()+F*uParallax.zw,meadowTilt(uWin.w));
-  if (ray.y>=0.) discard;
-  float dist = min(20000.,-eye.y/ray.y);
-  vec3 hit = eye+dist*ray;
-  gl_FragDepth = depthFromVz(hit.z,.75,18000.);
+  ${WATER_HIT}
   vec2 p = hit.xz;
   vec2 uv = (gl_FragCoord.xy/uRes-.5)*mirrorScale+.5;
   float ao = occlusion(hit,vec3(0.,1.,0.)), sun = directAt(hit,vec3(0.,1.,0.));
