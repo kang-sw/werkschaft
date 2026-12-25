@@ -310,3 +310,137 @@ func TestAgyWorkerRecycleDiagnosticProbeLinesPerTurn(t *testing.T) {
 		t.Fatalf("turn 1 window must exclude turn 2 text: %q", lines)
 	}
 }
+
+// recycleAliasWire parses one tool_call session/update frame the way the
+// observer does; name/title and the args/rawInput blobs are optional.
+func recycleAliasWire(t *testing.T, name, title, args, rawInput string) recycleWireEvent {
+	t.Helper()
+	upd := map[string]any{"sessionUpdate": "tool_call"}
+	if name != "" {
+		upd["name"] = name
+	}
+	if title != "" {
+		upd["title"] = title
+	}
+	if args != "" {
+		upd["args"] = json.RawMessage(args)
+	}
+	if rawInput != "" {
+		upd["rawInput"] = json.RawMessage(rawInput)
+	}
+	line, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "method": "session/update",
+		"params": map[string]any{"sessionId": recycleTestSID, "update": upd},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, ok := parseRecycleWireEvent(line)
+	if !ok {
+		t.Fatalf("frame not parsed: %s", line)
+	}
+	return ev
+}
+
+func recycleAliasBlob(server, tool string) string {
+	return fmt.Sprintf(`{"ServerName":%q,"ToolName":%q}`, server, tool)
+}
+
+func TestAgyWorkerRecycleAliasPhysicalInbound(t *testing.T) {
+	const alias = "ws_fda85415"
+	const dbl = "mcp_ws_fda85415_fda85415_fs_write" // 33 bytes
+	if len(dbl) != 33 {
+		t.Fatalf("fixture length %d", len(dbl))
+	}
+	good := []string{"mcp_ws_fda85415_fs_write", "mcp_ws_fda85415_fs.write"}
+	bad := []string{
+		dbl, "mcp_ws_fda85415_fda85415_fs.write", // true double hash, both delimiters
+		"mcp_ws_fda85415_fs_write_deadbeef", "mcp_ws_fda85415_fs.write_deadbeef", // trailing hash
+		"mcp_ws_deadbeef_fs_write", "mcp_ws_deadbeef_fs.write", // wrong alias
+		"mcp_other_fs_write", "mcp_ws_fs_write_deadbeef", "mcp_ws_fs.write_deadbeef", // foreign prefix
+	}
+	type tc struct {
+		name   string
+		events []recycleWireEvent
+		ok     bool
+	}
+	var cases []tc
+	for _, g := range good {
+		cases = append(cases,
+			tc{"name only " + g, []recycleWireEvent{recycleAliasWire(t, g, "", "", "")}, true},
+			tc{"title only " + g, []recycleWireEvent{recycleAliasWire(t, "", g, "", "")}, true},
+			tc{"name+title " + g, []recycleWireEvent{recycleAliasWire(t, g, g, "", "")}, true},
+		)
+	}
+	for _, b := range bad {
+		g := good[0]
+		cases = append(cases,
+			tc{"bad name " + b, []recycleWireEvent{recycleAliasWire(t, b, "", "", "")}, false},
+			tc{"bad title " + b, []recycleWireEvent{recycleAliasWire(t, "", b, "", "")}, false},
+			tc{"good name bad title same event " + b, []recycleWireEvent{recycleAliasWire(t, g, b, "", "")}, false},
+			tc{"bad name good title same event " + b, []recycleWireEvent{recycleAliasWire(t, b, g, "", "")}, false},
+			tc{"good then bad separate " + b, []recycleWireEvent{recycleAliasWire(t, g, "", "", ""), recycleAliasWire(t, "", b, "", "")}, false},
+			tc{"bad then good separate " + b, []recycleWireEvent{recycleAliasWire(t, b, "", "", ""), recycleAliasWire(t, "", g, "", "")}, false},
+		)
+	}
+	for _, tool := range []string{"fs.write", "fs_write"} {
+		cases = append(cases,
+			tc{"args exact " + tool, []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, tool), "")}, true},
+			tc{"rawInput exact " + tool, []recycleWireEvent{recycleAliasWire(t, "", "", "", recycleAliasBlob(alias, tool))}, true},
+			tc{"args wrong server " + tool, []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob("ws_deadbeef", tool), "")}, false},
+			tc{"rawInput wrong server " + tool, []recycleWireEvent{recycleAliasWire(t, "", "", "", recycleAliasBlob("ws", tool))}, false},
+			tc{"args trailing hash " + tool, []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, tool+"_deadbeef"), "")}, false},
+			tc{"args exact + rawInput wrong", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, tool), recycleAliasBlob("ws_deadbeef", tool))}, false},
+			tc{"args exact then bad event", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, tool), ""), recycleAliasWire(t, "", "", "", recycleAliasBlob(alias, tool+"_deadbeef"))}, false},
+			tc{"blob exact + bad name", []recycleWireEvent{recycleAliasWire(t, dbl, "", recycleAliasBlob(alias, tool), "")}, false},
+		)
+	}
+	cases = append(cases,
+		tc{"blob double hash tool", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, "mcp_ws_fda85415_fda85415_fs_write"), "")}, false},
+		tc{"nothing observed", nil, false},
+	)
+	for _, c := range cases {
+		err := recycleInboundAliasErr(c.events, recycleTestSID, alias)
+		if c.ok && err != nil {
+			t.Errorf("%s: want pass, got %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: want error, got pass", c.name)
+		}
+	}
+}
+
+func TestAgyWorkerRecycleAliasChildCanonical(t *testing.T) {
+	const alias = "ws_fda85415"
+	type tc struct {
+		name   string
+		events []recycleWireEvent
+		ok     bool
+	}
+	cases := []tc{
+		{"canonical fs_write", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fs_write", "", "", "")}, true},
+		{"canonical fs.write title", []recycleWireEvent{recycleAliasWire(t, "", "mcp_ws_fs.write", "", "")}, true},
+		{"canonical blob", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob("ws", "fs.write"), "")}, true},
+		{"canonical blob rawInput", []recycleWireEvent{recycleAliasWire(t, "", "", "", recycleAliasBlob("ws", "fs_write"))}, true},
+		{"leaked alias fs_write", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fda85415_fs_write", "", "", "")}, false},
+		{"leaked alias fs.write title", []recycleWireEvent{recycleAliasWire(t, "", "mcp_ws_fda85415_fs.write", "", "")}, false},
+		{"leaked alias beside canonical", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fs_write", "mcp_ws_fda85415_fs_write", "", "")}, false},
+		{"leaked alias separate event", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fs_write", "", "", ""), recycleAliasWire(t, "mcp_ws_fda85415_fs.write", "", "", "")}, false},
+		{"extra hash after prefix", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_deadbeef_fs_write", "", "", "")}, false},
+		{"trailing hash", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fs_write_deadbeef", "", "", "")}, false},
+		{"double hash", []recycleWireEvent{recycleAliasWire(t, "mcp_ws_fda85415_fda85415_fs_write", "", "", "")}, false},
+		{"foreign prefix", []recycleWireEvent{recycleAliasWire(t, "mcp_other_fs_write", "", "", "")}, false},
+		{"physical server blob", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob(alias, "fs.write"), "")}, false},
+		{"canonical blob + wrong server", []recycleWireEvent{recycleAliasWire(t, "", "", recycleAliasBlob("ws", "fs.write"), recycleAliasBlob(alias, "fs.write"))}, false},
+		{"nothing observed", nil, false},
+	}
+	for _, c := range cases {
+		err := recycleCanonicalErr(c.events, alias)
+		if c.ok && err != nil {
+			t.Errorf("%s: want pass, got %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: want error, got pass", c.name)
+		}
+	}
+}

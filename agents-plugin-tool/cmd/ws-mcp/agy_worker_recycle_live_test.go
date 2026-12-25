@@ -422,12 +422,13 @@ func recycleHasExtraHash(name, alias string) bool {
 			return true
 		}
 	}
+	// Inspect only the most specific matching prefix: mcp_<alias>_ is
+	// legitimately followed by the tool, while its own hex segment also
+	// satisfies the shorter mcp_ws_ fallback and must not be flagged.
 	for _, p := range []string{"mcp_" + alias + "_", "mcp_ws_"} {
 		if strings.HasPrefix(name, p) {
 			rest := name[len(p):]
-			if len(rest) > 8 && rest[8] == '_' && recycleIsHex8(rest[:8]) {
-				return true
-			}
+			return len(rest) > 8 && rest[8] == '_' && recycleIsHex8(rest[:8])
 		}
 	}
 	return false
