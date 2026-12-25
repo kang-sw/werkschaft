@@ -316,8 +316,15 @@ func TestCompanionStdioHandoff(t *testing.T) {
 	expectCompanion(t, disconnected, want)
 	_ = disconnected.Close()
 
+	// The companion keys are global-only declared keys, so config.tune needs
+	// a lead session_key; register one in the cache the stdio child shares.
+	leadKey, err := (&sessionStore{cacheHome: opts.CacheHome}).mint(root, roleLead, "companion-stdio-parent")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tune := func(configHome, args string) {
 		t.Helper()
+		args = strings.Replace(args, "{", `{"session_key":"`+leadKey+`",`, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCompanionStdioHandoff$")
