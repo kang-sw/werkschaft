@@ -680,7 +680,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:59:47Z"
+        "touched_at": "2026-12-25T11:00:24Z",
+        "impl": {
+          "branch": "impl/develop/iron-swoop-crib"
+        }
       }
     },
     "261225-feat-self-metrics-runtime-heap-gc-breakdown": {
