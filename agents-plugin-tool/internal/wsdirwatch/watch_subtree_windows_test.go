@@ -135,6 +135,46 @@ func TestWatchSubtreeRejectsReparseCloudAndFileRootsAfterOpen(t *testing.T) {
 	}
 }
 
+func TestWatchSubtreeRejectsUnsupportedFinalTargetsAfterOpen(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	drives := map[string]uint32{`C:\`: windows.DRIVE_FIXED, `Z:\`: windows.DRIVE_REMOTE}
+	for _, tc := range []struct {
+		name  string
+		final string
+		err   error
+	}{
+		{name: "unc", final: `\\?\UNC\server\share\repo`},
+		{name: "volume_guid", final: `\\?\Volume{1234}\repo`},
+		{name: "remote_drive", final: `\\?\Z:\repo`},
+		{name: "onedrive", final: `\\?\C:\Users\u\OneDrive\repo`},
+		{name: "no_prefix", final: `C:\repo`},
+		{name: "lookup_failure", err: windows.ERROR_ACCESS_DENIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hooks := defaultSubtreeHooks()
+			hooks.finalPath = func(windows.Handle) (string, error) { return tc.final, tc.err }
+			hooks.driveType = func(p *uint16) uint32 { return drives[windows.UTF16PtrToString(p)] }
+			hooks.getenv = func(key string) string {
+				if key == "OneDrive" {
+					return `C:\Users\u\OneDrive`
+				}
+				return ""
+			}
+			hooks.readChanges = func(windows.Handle, *byte, uint32, bool, uint32, *uint32, *windows.Overlapped, uintptr) error {
+				t.Error("unsupported target armed a read")
+				return windows.ERROR_ACCESS_DENIED
+			}
+			s, err := startWindowsSubtree(root, nil, nil, hooks)
+			if s != nil || !errors.Is(err, ErrSubtreeUnsupported) {
+				if s != nil {
+					s.Close()
+				}
+				t.Fatalf("final %q = (%v, %v), want ErrSubtreeUnsupported", tc.final, s, err)
+			}
+		})
+	}
+}
+
 func TestWatchSubtreeNativeDeliversNestedChangesDrainsAndCloses(t *testing.T) {
 	root := wstestutil.CanonicalTempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o755); err != nil {
@@ -423,6 +463,76 @@ func TestSubtreeFakeOverflowAndReadFailuresReportOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Continuous ready batches must not starve Drain: it is served after the
+// in-flight callback, delivers at most maxDrainBatches more, then returns even
+// though completions keep arriving.
+func TestSubtreeDrainIsNotStarvedByContinuousReadyBatches(t *testing.T) {
+	gate := make(chan struct{})
+	stall := make(chan struct{})
+	gateEntered := make(chan struct{}, 1)
+	stallEntered := make(chan struct{}, 1)
+	var (
+		mu  sync.Mutex
+		got []string
+	)
+	s, f := startFakeSubtree(t, func(names []string) {
+		mu.Lock()
+		got = append(got, names...)
+		mu.Unlock()
+		switch names[0] {
+		case "gate":
+			notifySignal(gateEntered)
+			<-gate
+		case "stall":
+			notifySignal(stallEntered)
+			<-stall
+		}
+	}, func(err error) { t.Errorf("unexpected failure: %v", err) })
+	t.Cleanup(func() {
+		select {
+		case <-stall:
+		default:
+			close(stall)
+		}
+	})
+
+	completions := []fakeSubtreeCompletion{notifyCompletion(notifyEntry{windows.FILE_ACTION_MODIFIED, "gate"})}
+	for i := range maxDrainBatches {
+		completions = append(completions, notifyCompletion(notifyEntry{windows.FILE_ACTION_MODIFIED, fmt.Sprintf("n%d", i)}))
+	}
+	completions = append(completions, notifyCompletion(notifyEntry{windows.FILE_ACTION_MODIFIED, "stall"}))
+	for i := range 50 {
+		completions = append(completions, notifyCompletion(notifyEntry{windows.FILE_ACTION_MODIFIED, fmt.Sprintf("tail%d", i)}))
+	}
+	f.complete(t, completions...)
+	wstestutil.WaitSignal(t, "gate callback entered", gateEntered)
+
+	drained := make(chan struct{})
+	go func() { s.Drain(); close(drained) }()
+	wstestutil.Wait(t, "Drain registered while the gate callback is in flight", func() (bool, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.drainCh != nil, "drain request not registered"
+	})
+	close(gate)
+	// The next completion ("stall") blocks its callback, so this only returns
+	// if the owner serves Drain before dispatching it.
+	wstestutil.WaitSignal(t, "Drain returns despite continuous ready batches", drained)
+
+	mu.Lock()
+	delivered := slices.Clone(got)
+	mu.Unlock()
+	want := []string{"gate"}
+	for i := range maxDrainBatches {
+		want = append(want, fmt.Sprintf("n%d", i))
+	}
+	if len(delivered) < len(want) || !slices.Equal(delivered[:len(want)], want) {
+		t.Fatalf("Drain returned with delivered %v, want prefix %v", delivered, want)
+	}
+	wstestutil.WaitSignal(t, "owner continues with the next batch after Drain", stallEntered)
+	close(stall)
 }
 
 func TestSubtreeDrainDispatchesCompletedBatchesAndJoinsCallbacks(t *testing.T) {

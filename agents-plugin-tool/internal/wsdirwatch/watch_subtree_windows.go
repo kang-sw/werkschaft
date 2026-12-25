@@ -47,7 +47,10 @@ var oneDriveEnvKeys = []string{"OneDrive", "OneDriveCommercial", "OneDriveConsum
 // FILE_LIST_DIRECTORY opener and opens the root, the only directory handle.
 type subtreeHooks struct {
 	windowsIOHooks
-	fileInfo  func(h windows.Handle, fi *windows.ByHandleFileInformation) error
+	fileInfo func(h windows.Handle, fi *windows.ByHandleFileInformation) error
+	// finalPath resolves the opened handle's real target, following every
+	// reparse point the open followed; it needs no second directory handle.
+	finalPath func(h windows.Handle) (string, error)
 	driveType func(rootPathName *uint16) uint32
 	getenv    func(key string) string
 }
@@ -59,8 +62,23 @@ func defaultSubtreeHooks() subtreeHooks {
 			wsstate.CountFileIO("stat")
 			return windows.GetFileInformationByHandle(h, fi)
 		},
+		finalPath: finalWindowsHandlePath,
 		driveType: windows.GetDriveType,
 		getenv:    os.Getenv,
+	}
+}
+
+func finalWindowsHandlePath(h windows.Handle) (string, error) {
+	buf := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", err
+		}
+		if int(n) < len(buf) {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		buf = make([]uint16, n+1)
 	}
 }
 
@@ -155,22 +173,52 @@ func admitWindowsSubtreeRoot(root string, hooks subtreeHooks) (string, error) {
 	if len(vol) != 2 || vol[1] != ':' {
 		return "", subtreeUnsupported(abs, "no drive letter")
 	}
+	if err := admitWindowsSubtreeLocation(abs, vol, hooks); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+// admitWindowsSubtreeLocation applies the drive-type and OneDrive checks to a
+// drive-letter path; it is shared by the requested root and the opened target.
+func admitWindowsSubtreeLocation(abs, vol string, hooks subtreeHooks) error {
 	volRoot, err := windows.UTF16PtrFromString(vol + `\`)
 	if err != nil {
-		return "", err
+		return err
 	}
 	switch kind := hooks.driveType(volRoot); kind {
 	case windows.DRIVE_FIXED, windows.DRIVE_REMOVABLE, windows.DRIVE_RAMDISK:
 	default:
 		// DRIVE_REMOTE covers mapped network and WSL drives.
-		return "", subtreeUnsupported(abs, fmt.Sprintf("drive type %d", kind))
+		return subtreeUnsupported(abs, fmt.Sprintf("drive type %d", kind))
 	}
 	for _, key := range oneDriveEnvKeys {
 		if base := hooks.getenv(key); base != "" && windowsPathWithin(abs, base) {
-			return "", subtreeUnsupported(abs, "inside "+key)
+			return subtreeUnsupported(abs, "inside "+key)
 		}
 	}
-	return abs, nil
+	return nil
+}
+
+// admitTarget validates where the opened handle really points. The open
+// follows reparse points, so a symlink or junction at the root can land on UNC,
+// a remote or cloud-synced volume that the path checks never saw.
+func (s *windowsSubtree) admitTarget() error {
+	final, err := s.io.finalPath(s.h)
+	if err != nil {
+		return subtreeUnsupported(s.root, fmt.Sprintf("final path unavailable: %v", err))
+	}
+	const dosPrefix = `\\?\`
+	if !strings.HasPrefix(final, dosPrefix) {
+		return subtreeUnsupported(s.root, "unrecognized final path "+final)
+	}
+	target := final[len(dosPrefix):]
+	vol := filepath.VolumeName(target)
+	if len(vol) != 2 || vol[1] != ':' {
+		// \\?\UNC\server\share, \\?\Volume{...}, and other non-drive targets.
+		return subtreeUnsupported(s.root, "target outside a local drive letter: "+final)
+	}
+	return admitWindowsSubtreeLocation(filepath.Clean(target), vol, s.io)
 }
 
 func windowsPathWithin(path, base string) bool {
@@ -210,6 +258,10 @@ func (s *windowsSubtree) open() error {
 	case fi.FileAttributes&subtreeCloudAttrs != 0:
 		s.closeResources()
 		return subtreeUnsupported(s.root, "cloud placeholder root")
+	}
+	if err := s.admitTarget(); err != nil {
+		s.closeResources()
+		return err
 	}
 	for _, event := range []*windows.Handle{&s.dirEvent, &s.stopEvent, &s.drainEvent} {
 		if *event, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
@@ -298,9 +350,11 @@ func (s *windowsSubtree) run() {
 		s.closeResources()
 		close(s.done)
 	}()
-	// dirEvent precedes drainEvent so a completion that is already signaled is
-	// dispatched before a drain request is acknowledged.
-	handles := []windows.Handle{s.stopEvent, s.dirEvent, s.drainEvent}
+	// drainEvent precedes dirEvent so continuous ready batches cannot starve a
+	// Drain; serveDrain's post-registration poll of dirEvent still dispatches
+	// every completion signaled before it acknowledges, bounded by
+	// maxDrainBatches.
+	handles := []windows.Handle{s.stopEvent, s.drainEvent, s.dirEvent}
 	for {
 		ev, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
 		if err != nil || ev == windows.WAIT_FAILED {
@@ -314,11 +368,11 @@ func (s *windowsSubtree) run() {
 		case windows.WAIT_OBJECT_0:
 			return
 		case windows.WAIT_OBJECT_0 + 1:
-			if !s.collect() {
+			if !s.serveDrain() {
 				return
 			}
 		case windows.WAIT_OBJECT_0 + 2:
-			if !s.serveDrain() {
+			if !s.collect() {
 				return
 			}
 		default:
