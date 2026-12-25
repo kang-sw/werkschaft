@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { LOCAL_CHANNELS, isConnectUrl } = require('../electron/local-pages.cjs');
-const { FakeWebContents, senderEvent } = require('./e1-fakes.cjs');
+const { FakeWebContents, senderEvent, tick } = require('./e1-fakes.cjs');
 const { MENU } = require('../electron/tray-menu.cjs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -624,23 +624,239 @@ test('reload menu routes once to the focused document and reconnects local main 
       for (const [name, window, focusedCard] of [['main', main, null], ['secondary', secondary, card], ['card', main, card]]) {
         t.hooks.state.main.cards.focused = focusedCard;
         calls.length = 0;
+        const asked = t.draftReadyCalls.length;
         click({}, window);
+        // Secondary windows and focused cards reload directly; the healthy
+        // main dashboard asks for its drafts first (ready here).
+        assert.deepEqual(calls, name === 'main' ? [] : [name + ':' + suffix], platform);
+        await tick();
         assert.deepEqual(calls, [name + ':' + suffix], platform);
+        assert.equal(t.draftReadyCalls.length - asked, name === 'main' ? 1 : 0, `${platform} ${name}`);
       }
       t.hooks.state.main.cards.focused = null;
       main.webContents.navigate('file:///offline.html');
       calls.length = 0;
+      const asked = t.draftReadyCalls.length;
       click({}, main);
+      await tick();
       assert.deepEqual(calls, ['["connect",{"reload":true}]']);
+      assert.equal(t.draftReadyCalls.length, asked, 'a local page retries without a draft query');
       main.webContents.navigate(PIN + '/s/current');
     }
     card.isDestroyed = () => true;
     t.hooks.state.main.cards.focused = card;
     calls.length = 0;
     t.hooks.menuAction(MENU.RELOAD, main);
+    await tick();
     assert.deepEqual(calls, []);
+    assert.equal(t.syncDialogCalls.length + t.dialogCalls.length, 0, platform);
     t.app.emit('will-quit');
   }
+});
+
+// 261216: the healthy main-dashboard guard path and will-prevent-unload.
+const LEAVE_TITLE = 'Leave this page?';
+const leaveDialogs = (s) => s.dialogCalls.filter(([, options]) => options && options.title === LEAVE_TITLE);
+// Emits will-prevent-unload on `contents`; true when the unload proceeds.
+function unload(contents) {
+  let proceeded = 0;
+  contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
+  return proceeded === 1;
+}
+const RELOADS = [[MENU.RELOAD, 'normal', 'reload'], [MENU.FORCE_RELOAD, 'force', 'force-reload']];
+
+test('healthy main Reload/Force Reload with saved drafts reloads without a dialog', async (ctx) => {
+  for (const [id, kind] of RELOADS) {
+    const s = await startApp(ctx);
+    s.hooks.menuAction(id, s.main);
+    await tick();
+    assert.deepEqual(s.main.reloads, [kind]);
+    assert.deepEqual(s.draftReadyCalls.map((options) => options.requester), ['page']);
+    assert.equal(s.dialogCalls.length, 0);
+    assert.deepEqual(s.releaseDraftsCalls, []);
+    // Not marked: a late veto from the page still asks.
+    s.respondDialogSync(() => 1);
+    assert.equal(unload(s.contents), true);
+    assert.equal(s.syncDialogCalls.length, 1);
+  }
+});
+
+test('healthy main Reload/Force Reload with unsaved drafts asks once; Leave reloads and the page veto proceeds silently', async (ctx) => {
+  for (const platform of ['darwin', 'win32']) {
+    for (const [id, kind, action] of RELOADS) {
+      const s = await startApp(ctx, { platform, dialogResponder: async () => ({ response: 1 }) });
+      s.answerDrafts(async () => false);
+      s.hooks.menuAction(id, s.main);
+      await tick();
+      assert.equal(leaveDialogs(s).length, 1, `${platform} ${action}`);
+      const [parent, options] = leaveDialogs(s)[0];
+      assert.equal(parent, s.main, 'parented to the main window');
+      assert.deepEqual([...options.buttons], ['Stay', 'Leave']);
+      assert.equal(options.cancelId, 0);
+      assert.deepEqual(s.main.reloads, [kind]);
+      assert.deepEqual(s.releaseDraftsCalls, []);
+      // The leave mark: the page's own beforeunload veto proceeds once.
+      assert.equal(unload(s.contents), true);
+      assert.equal(s.syncDialogCalls.length, 0, 'no second dialog');
+      // Consumed: a later veto asks again (Stay by default).
+      assert.equal(unload(s.contents), false);
+      assert.equal(s.syncDialogCalls.length, 1);
+      assert.deepEqual(s.releasedDocuments, [s.contents]);
+    }
+  }
+});
+
+test('the leave mark is dropped when the reload commits without a veto', async (ctx) => {
+  const s = await startApp(ctx, { dialogResponder: async () => ({ response: 1 }) });
+  s.answerDrafts(async () => false);
+  s.hooks.menuAction(MENU.RELOAD, s.main);
+  await tick();
+  assert.deepEqual(s.main.reloads, ['normal']);
+  s.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: PIN + '/' });
+  assert.equal(unload(s.contents), false, 'a later veto is not pre-approved');
+  assert.equal(s.syncDialogCalls.length, 1);
+});
+
+test('Stay keeps the page: no reload, drafts released, one log line', async (ctx) => {
+  for (const [id, , action] of RELOADS) {
+    const s = await startApp(ctx);
+    s.answerDrafts(async () => false);
+    s.hooks.menuAction(id, s.main);
+    await tick();
+    assert.equal(leaveDialogs(s).length, 1);
+    assert.deepEqual(s.main.reloads, []);
+    assert.deepEqual(s.releaseDraftsCalls.map((options) => options.requester), ['page'], 'not left inert');
+    const lines = s.logs.filter((line) => line.includes(`${action} cancelled`));
+    assert.equal(lines.length, 1, s.logs.join('\n'));
+    assert.match(lines[0], /stay/);
+    // Not marked by the cancelled attempt.
+    assert.equal(unload(s.contents), false);
+    assert.equal(s.syncDialogCalls.length, 1);
+  }
+});
+
+test('a failing or throwing draft check asks instead of reloading silently', async (ctx) => {
+  for (const failure of [async () => { throw new Error('timeout'); }, () => { throw new Error('sync'); }]) {
+    const s = await startApp(ctx);
+    s.answerDrafts(failure);
+    s.hooks.menuAction(MENU.FORCE_RELOAD, s.main);
+    await tick();
+    assert.equal(leaveDialogs(s).length, 1);
+    assert.deepEqual(s.main.reloads, []);
+    assert.equal(s.releaseDraftsCalls.length, 1);
+    assert.ok(s.logs.some((line) => /draft check failed/.test(line)), s.logs.join('\n'));
+  }
+  const dialogFails = await startApp(ctx, { dialogResponder: async () => { throw new Error('no display'); } });
+  dialogFails.answerDrafts(async () => false);
+  dialogFails.hooks.menuAction(MENU.RELOAD, dialogFails.main);
+  await tick();
+  assert.deepEqual(dialogFails.main.reloads, [], 'a dialog failure is Stay');
+  assert.equal(dialogFails.releaseDraftsCalls.length, 1);
+});
+
+test('a second reload while the draft check is pending is dropped with one log line', async (ctx) => {
+  const s = await startApp(ctx);
+  let release;
+  s.answerDrafts(() => new Promise((resolve) => { release = resolve; }));
+  s.hooks.menuAction(MENU.RELOAD, s.main);
+  s.hooks.menuAction(MENU.FORCE_RELOAD, s.main);
+  assert.equal(s.draftReadyCalls.length, 1);
+  assert.equal(s.logs.filter((line) => /ignored: a draft check is already pending/.test(line)).length, 1);
+  release(true);
+  await tick();
+  assert.deepEqual(s.main.reloads, ['normal']);
+  // The flag is cleared: the next request asks again.
+  s.answerDrafts(async () => true);
+  s.hooks.menuAction(MENU.RELOAD, s.main);
+  await tick();
+  assert.equal(s.draftReadyCalls.length, 2);
+  assert.deepEqual(s.main.reloads, ['normal', 'normal']);
+});
+
+test('a page that is gone or turned unhealthy meanwhile is abandoned or handed to recovery without a dialog', async (ctx) => {
+  const gone = await startApp(ctx);
+  let release;
+  gone.answerDrafts(() => new Promise((resolve) => { release = resolve; }));
+  gone.hooks.menuAction(MENU.RELOAD, gone.main);
+  gone.main.destroy();
+  release(false);
+  await tick();
+  assert.equal(gone.dialogCalls.length, 0);
+  assert.deepEqual(gone.main.reloads, []);
+  assert.equal(gone.releaseDraftsCalls.length, 1);
+  assert.equal(gone.logs.filter((line) => /reload cancelled: the window was replaced/.test(line)).length, 1);
+
+  // Leave answered after the window went away: nothing reloads.
+  const late = await startApp(ctx);
+  late.answerDrafts(async () => false);
+  late.respondDialog(async () => { late.main.destroy(); return { response: 1 }; });
+  late.hooks.menuAction(MENU.FORCE_RELOAD, late.main);
+  await tick();
+  assert.deepEqual(late.main.reloads, []);
+  assert.equal(late.releaseDraftsCalls.length, 1);
+
+  const hung = await startApp(ctx);
+  hung.answerDrafts(() => new Promise((resolve) => { release = resolve; }));
+  hung.hooks.menuAction(MENU.RELOAD, hung.main);
+  hung.main.emit('unresponsive');
+  release(false);
+  await tick();
+  assert.equal(hung.dialogCalls.length, 0, 'unhealthy recovery never asks');
+  assert.equal(hung.main.kills, 1);
+  assert.equal(hung.draftReadyCalls.length, 1);
+  assert.equal(hung.releaseDraftsCalls.length, 1);
+  assert.equal(hung.logs.filter((line) => /handed to recovery/.test(line)).length, 1);
+});
+
+test('a throwing reload after Leave clears the mark, releases the page and logs', async (ctx) => {
+  const s = await startApp(ctx, { dialogResponder: async () => ({ response: 1 }) });
+  s.answerDrafts(async () => false);
+  s.contents.reload = () => { throw new Error('reload refused'); };
+  s.hooks.menuAction(MENU.RELOAD, s.main);
+  await tick();
+  assert.equal(s.logs.filter((line) => /Healthy reload failed: reload refused/.test(line)).length, 1);
+  assert.equal(s.releaseDraftsCalls.length, 1);
+  assert.equal(unload(s.contents), false, 'the mark was cleared');
+  assert.equal(s.syncDialogCalls.length, 1);
+});
+
+test('secondary windows and focused cards reload directly and rely on will-prevent-unload alone', async (ctx) => {
+  const s = await startApp(ctx);
+  s.main.openHandler({ url: PIN + '/s/a' });
+  const secondary = s.windows[1];
+  s.hooks.menuAction(MENU.RELOAD, secondary);
+  s.hooks.menuAction(MENU.FORCE_RELOAD, secondary);
+  assert.deepEqual(secondary.reloads, ['normal', 'force']);
+  assert.deepEqual(s.draftReadyCalls, []);
+  // The page vetoes: the native dialog asks, parented to its own window.
+  s.respondDialogSync(() => 1);
+  assert.equal(unload(secondary.webContents), true);
+  assert.equal(s.syncDialogCalls.at(-1)[0], secondary);
+  assert.equal(s.syncDialogCalls.at(-1)[1].title, LEAVE_TITLE);
+  s.respondDialogSync(() => 0);
+  assert.equal(unload(secondary.webContents), false, 'Stay keeps the window');
+  assert.deepEqual(s.releasedDocuments, [secondary.webContents]);
+  assert.ok(s.logs.some((line) => /Leave guard \(secondary\): the page stays/.test(line)), s.logs.join('\n'));
+
+  // A card page gets the guard through the cards hook.
+  const card = new FakeWebContents(PIN + '/');
+  card.reload = () => card.sent.push(['reload']);
+  card.reloadIgnoringCache = () => card.sent.push(['force']);
+  s.cardOptions.attachLeaveGuard(card);
+  s.hooks.state.main.cards.focused = card;
+  s.hooks.menuAction(MENU.RELOAD, s.main);
+  assert.deepEqual(card.sent, [['reload']]);
+  assert.deepEqual(s.draftReadyCalls, []);
+  const before = s.syncDialogCalls.length;
+  assert.equal(unload(card), false);
+  assert.equal(s.syncDialogCalls.length, before + 1);
+  assert.equal(s.syncDialogCalls.at(-1)[0], s.main, 'a card dialog is parented to the main window');
+  assert.ok(s.logs.some((line) => /Leave guard \(card\)/.test(line)));
+
+  // The main dashboard's own contents carry the guard as well.
+  s.respondDialogSync(() => 1);
+  assert.equal(unload(s.contents), true);
+  assert.equal(s.syncDialogCalls.at(-1)[0], s.main);
 });
 
 

@@ -126,6 +126,7 @@ class BrowserCards {
    * @param {Function} [o.dashboardUrl] () => pinned dashboard URL; default dashboard.getURL()
    * @param {Function} [o.contentOffset] () => { x, y } of the dashboard view in the window (DIP)
    * @param {Function} [o.onRendererIncident] (contents, details) => void on card gone/unresponsive
+   * @param {Function} [o.attachLeaveGuard] (contents) => void for each card page (will-prevent-unload)
    */
   constructor(o = {}) {
     this._window = o.window;
@@ -133,6 +134,7 @@ class BrowserCards {
     this._onCameraInput = o.onCameraInput;
     this._onTraceInput = o.onTraceInput;
     this._onRendererIncident = typeof o.onRendererIncident === 'function' ? o.onRendererIncident : null;
+    this._attachLeaveGuard = typeof o.attachLeaveGuard === 'function' ? o.attachLeaveGuard : null;
     this._suppressed = false;
     this._View = o.WebContentsView;
     this._sessionApi = o.session;
@@ -447,6 +449,9 @@ class BrowserCards {
       allowed: focusedLive,
     });
     this._onTraceInput?.(wc, focusedLive);
+    if (this._attachLeaveGuard) {
+      try { this._attachLeaveGuard(wc); } catch (e) { this._log(`browser: leave guard failed: ${e && e.message}`); }
+    }
     if (this._onCameraInput) wc.on('before-input-event', (event, input) => {
       if (focusedLive()) this._onCameraInput(this._dashboard, event, input);
     });
