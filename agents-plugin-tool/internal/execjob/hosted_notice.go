@@ -120,6 +120,10 @@ func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	if row.LockNotice != "" {
 		fmt.Fprintf(&b, "lock_notice: %s\n", row.LockNotice)
 	}
+	// race_cancelled: (winner) or race_failed: (all-fail) summary lines.
+	// raceDisp is written once under h.mu at the terminal transition, which
+	// deliverCompletion's h.mu section orders before this read.
+	b.WriteString(j.raceDisp.Extra)
 	h.writeOutputTail(&b, j)
 	fmt.Fprintf(&b, "Read more with exec.tail (exec_id %s).", row.ID)
 	return b.String()

@@ -33,6 +33,12 @@ type LockSpec struct {
 	Exclusive                    bool
 	Priority                     string
 	JobBreakaway                 bool
+	// RaceGroup joins this async run-mode attempt to a session-scoped
+	// race_group: at most one sibling proceeds past its lock gate.
+	// RaceGroupMax is the sibling cap (0 means
+	// wsracegroup.DefaultMaxSiblings).
+	RaceGroup    string `json:"race_group,omitempty"`
+	RaceGroupMax int    `json:"race_group_max,omitempty"`
 }
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
@@ -72,6 +78,9 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", errors.New("exec.locked: a legacy launch cannot request a lock")
 	}
 	spec := *req.Lock
+	if err := validateRaceGroup(req, &spec); err != nil {
+		return "", err
+	}
 	if spec.SyncMode != "" {
 		if spec.Profile == "" || (spec.SyncMode != "incremental" && spec.SyncMode != "ephemeral") {
 			return "", errors.New("sync_mode requires a profile and must be incremental or ephemeral")
@@ -179,11 +188,21 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 // lockedArgv is used only at the spawn boundary, after payload approval,
 // policy checks and, for local payloads, resolution and script spilling. Stored
 // Argv, Command and approval previews continue to describe the payload.
-func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) []string {
+// raceAddress and raceToken are the job's grant endpoint and secret; they are
+// forwarded only for a race_group row.
+func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec, raceAddress, raceToken string) []string {
 	if row.LockDomain == "" {
 		return payload
 	}
 	argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}
+	// finish closes the controller flags; a race_group sibling's grant
+	// endpoint and secret are the last controller flags before "--".
+	finish := func() []string {
+		if row.RaceGroup != "" && raceAddress != "" && raceToken != "" {
+			argv = append(argv, "--race-address", raceAddress, "--race-token", raceToken)
+		}
+		return append(append(argv, "--"), payload...)
+	}
 	if row.LockTimeoutSec > 0 && row.LockProfile == "" {
 		argv = append(argv, "--timeout", fmt.Sprintf("%ds", row.LockTimeoutSec))
 	}
@@ -236,7 +255,7 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		if h.opts.LockSSHProgram != "" {
 			argv = append(argv, "--ssh-program", h.opts.LockSSHProgram)
 		}
-		return append(append(argv, "--"), payload...)
+		return finish()
 	}
 	if h.opts.LockRoot != "" {
 		argv = append(argv, "--lock-root", h.opts.LockRoot)
@@ -244,7 +263,7 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	if h.opts.LockProfileFile != "" {
 		argv = append(argv, "--profile-file", h.opts.LockProfileFile)
 	}
-	return append(append(argv, "--"), payload...)
+	return finish()
 }
 
 // syncLockJobs serializes lifecycle observations without holding h.mu over
@@ -347,7 +366,7 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 	default:
 		v.LockState = "done"
 	}
-	return v
+	return h.raceView(v)
 }
 
 // mergeLockNotice combines a stored launch or fence notice with a runtime
