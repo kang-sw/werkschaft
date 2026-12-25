@@ -181,6 +181,44 @@ MIT, BSD, and Apache-2.0 licenses require reproducing copyright and license noti
 - Verify `agents-plugin-tool/scripts/build-release-assets.sh` (or dry-run/test harness) keeps `SHA256SUMS` byte-identical for `ws-mcp-*` lines and that `dist/` holds exactly the two new files, matching the updated canary count.
 - Run affected Go/Node/Python tests cleanly (`go test`, `node --test` over `desktop/test/`, `scripts/test_*.py`).
 
+### Result (db255f2925) - 2026-12-25
+
+Landed on `impl/develop/wagon-clone-jeep`, range `fd3f6f1d2e..db255f2925` (`65afd9e88a` generator, `a1425d4b79` packaging, `63f4ae7a55` Electron notice text, `d0fe2ce628` `aacc5dca6c` `4308210954` `db255f2925` review repairs).
+
+- **Generator:** `agents-plugin-tool/scripts/generate-third-party-notices.py` (stdlib only, Python >= 3.11). Run with no flag, it regenerates from the checked-in `agents-plugin-tool/third_party/notices/` files (`registry.json`, hand-maintained `policy.json`, and license texts deduplicated by content in `texts/`). `--check` verifies offline and fails closed, naming each entry and printing the regeneration and import commands. `--import` is for maintainers only: it refreshes from local caches (GOMODCACHE/GOROOT, `frontend/node_modules`, the cargo registry, and the rustc sysroot) and never touches the network.
+- **Coverage:**
+  - Go: 30 entries (every go.mod module, `std` go1.23.12, and the local `gotreesitter-runtime` replacement).
+  - npm: 88 packages, the package-lock closure of the shipped `frontend/src` bare imports. It walks dependencies, optionalDependencies and non-optional peers. Type-only `@types/*` edges are skipped. esbuild, typescript and @types/node fail if reached.
+  - Rust: 65 entries, the speech-addon Cargo.lock closure with the `napi-build` subtree pruned, plus Rust `std` keyed to `rust-version` 1.95.
+  - 10 vendored license files, with a scan for new unlisted LICENSE/NOTICE files under `internal/`.
+  - Code-index Core98 `THIRD_PARTY_NOTICES`, reproduced verbatim (sha256 identical). This keeps the authzed/brightscript audit notes, which record a manifest-only MIT declaration and no asserted holder, per (7532).
+  - Pi SDK: a 122-package summary plus a pointer to the full text embedded in the binary and materialized under `<cache root>/runtimes/pi-sdk/<bundle id>/NOTICES.txt`.
+  - An Electron 45.3.2 and Chromium section.
+- **Outputs:**
+  - Root `THIRD_PARTY_NOTICES.md`, about 540 KB.
+  - `agents-plugin-tool/internal/wsdashboard/assets/third-party-notices.md.gz`, about 72 KB, with header `1f8b08000000000002ff`. It is checked semantically (header, inflate, CRC/ISIZE, payload) so a different zlib build cannot cause a false failure.
+- **Provenance:** `wswhiteboard/assets/sprite.svg` (hand-drawn 16x16 symbols), `wsdashboard/assets/pwa/icon-*.png` (original glyph, ef612684fe) and `scenery-packs/official/midwater` (in-repo GLSL/JSON) are first-party, so they have no entries.
+- **CI and release:**
+  - `ws-mcp-ci.yml` runs `--check` and the unittest, and its PR paths now include root `THIRD_PARTY_NOTICES.md` and `LICENSE`.
+  - `build-release-assets.sh` runs `--check` and stages `LICENSE` and `THIRD_PARTY_NOTICES.md` into `dist/`. The `SHA256SUMS` glob `ws-mcp-*` is unchanged.
+  - `ws-canary.yml` now expects 35 assets instead of 33.
+  - `ai-docs/manuals/ws-mcp.md` documents the pre-release `--check` and the maintainer `--import` refresh.
+- **Desktop:**
+  - `assemble-daemon-input.cjs` puts both files in the runtime package directory.
+  - `package-app.cjs` `stageNotices(resources, {repoRoot})` stages `<resources>/LICENSE` and `<resources>/THIRD_PARTY_NOTICES.md` on macOS, Windows and Linux.
+  - macOS `assembleMacApp` copies Electron `LICENSE` as `Contents/Resources/LICENSE.electron`, so it does not collide with Werkschaft's `LICENSE`, and copies `LICENSES.chromium.html`. A missing source fails the build.
+  - `LEGAL_COPYRIGHT` ("Copyright (c) 2026 Seungwoo Kang (GitHub: kang-sw). Licensed under the Apache License, Version 2.0.", with no email) feeds `windows-version-info.cjs` `LegalCopyright` and the NSIS `/DLEGAL_COPYRIGHT` define. `Info.plist` `NSHumanReadableCopyright` keeps a literal, which a test pins to the constant.
+- **README:** an Open Source Notices pointer next to the license section.
+- **Verification:**
+  - Running the generator twice gives byte-identical output.
+  - `--check` exits 0.
+  - `test_generate_third_party_notices.py`: 28/28 OK.
+  - Desktop `npm test`: 1212 tests, 0 failed, 6 skipped.
+  - `go test ./internal/wsrsrc`: ok.
+  - `test_windows_version_info.py`: OK.
+- **Review:** full review with four `:large` lenses over `fd3f6f1d2e..63f4ae7a55`. All four were clean, with no Critical or Important findings and no escalation. The repairs fixed the real-world Minor findings: Rust std attribution, optional npm dependencies, single-source NSIS copyright, guard failure-path tests, CI paths, and the manual. Deferred Minor findings: regex root-scan edge forms, untested test-file name heuristics, an `@types/node` special-case test, tests for tampered texts and unused policy overrides, deriving the Pi cache path from `wsstate`, and a named helper for the macOS Electron copy.
+- **Not run:** real macOS/Windows/Linux packaging (only fixture tests ran) and a generator run on a Windows runner.
+
 ### Phase 2: Lazy-loaded Dashboard Settings About/Licenses UI and Desktop About menus
 
 **Dependency:** Builds directly on Phase 1's `agents-plugin-tool/internal/wsdashboard/assets/third-party-notices.md.gz` and packaged Desktop `<resources>/THIRD_PARTY_NOTICES.md` (+ macOS `LICENSES.chromium.html`).
