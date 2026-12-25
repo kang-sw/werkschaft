@@ -444,7 +444,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T11:00:00Z"
+        "touched_at": "2026-12-25T11:00:35Z",
+        "impl": {
+          "branch": "impl/develop/saga-chewy-carry"
+        }
       }
     },
     "261224-feat-erouter-routing-slot-provisional-card": {
