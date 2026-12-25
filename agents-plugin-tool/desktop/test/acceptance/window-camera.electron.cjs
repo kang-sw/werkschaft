@@ -1100,7 +1100,12 @@ async function runElectron() {
       try {
         await win.loadURL(peerBase); target.setZoomFactor(1.25); await paint(target);
         const declared = await js(target, `({rect:WsDesktopCaps.has('capture.rect.v1'),host:WsDesktopCaps.has('capture.window.v1'),
-          api:typeof window.wsWindowCamera?.arm==='function',density:devicePixelRatio,width:innerWidth,height:innerHeight})`);
+          api:typeof window.wsWindowCamera?.arm==='function',density:devicePixelRatio,width:innerWidth,height:innerHeight,
+          exact:[visualViewport.width,visualViewport.height]})`);
+        // innerWidth/innerHeight round a fractional CSS viewport (e.g. a work-area
+        // clamped window at Windows 150%: 603 px / 1.875 = 321.6); the native
+        // capture size follows the exact viewport. No scrollbar: exact ~ inner.
+        assert(declared.exact.every((v, i) => Math.abs(v - [declared.width, declared.height][i]) < 1), JSON.stringify(declared));
         assert(declared.rect); assert.equal(declared.host, host === 'current');
         assert.equal(declared.api, host === 'current' && preload === 'current');
         const availability = await js(target, `(async()=>{const m=await import(${JSON.stringify(peerBase + 'camera.mjs')});return m.cameraAvailability(WsDesktopCaps,window.wsWindowCamera,true)})()`);
@@ -1110,7 +1115,7 @@ async function runElectron() {
           assert.equal(answer.ok, true, answer.error);
           assert.deepEqual(Object.keys(answer).sort(), ['ok', 'png_base64']);
           const png = Buffer.from(answer.png_base64, 'base64');
-          const expected = (name === 'rect' ? [32, 40] : [declared.width, declared.height]).map(n => Math.round(n * declared.density));
+          const expected = (name === 'rect' ? [32, 40] : declared.exact).map(n => Math.round(n * declared.density));
           assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected);
           pixel(png, 1, 1, name === 'rect' ? [255, 0, 0, 255] : [0, 255, 0, 255]);
           if (name !== 'rect') pixel(png, 25 * declared.density, 25 * declared.density, [255, 0, 0, 255]);
