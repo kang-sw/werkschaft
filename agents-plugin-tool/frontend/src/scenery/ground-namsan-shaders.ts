@@ -221,9 +221,7 @@ void main() {
 }
 `;
 
-export const CITY = VERT + `
-layout(location=0) in vec3 aCorner;
-layout(location=1) in vec3 aNormal;
+const BLOCK = `
 layout(location=2) in vec4 aOrigin;
 layout(location=3) in vec4 aSize;
 layout(location=4) in vec4 aStyle;
@@ -233,7 +231,7 @@ out vec3 vLocal;
 vec3 rgb(float packedColor) {
   return mod(floor(packedColor/vec3(65536.,256.,1.)),256.)/255.;
 }
-void main() {
+void block(vec3 aCorner, vec3 aNormal) {
   mat2 turn = mat2(aStyle.x,aStyle.y,-aStyle.y,aStyle.x);
   vec3 corner = aCorner*aSize.xyz;
   vN = vec3(turn*aNormal.xz,aNormal.y).xzy;
@@ -243,6 +241,30 @@ void main() {
   vLot = vec4(aOrigin.w,aSize.w,aSize.y,dot(abs(aNormal.xz),aSize.zx));
   corner.xz = turn*corner.xz;
   place(aOrigin.xyz+corner);
+}
+`;
+
+export const CITY = VERT + BLOCK + `
+layout(location=0) in vec3 aCorner;
+layout(location=1) in vec3 aNormal;
+void main() { block(aCorner,aNormal); }
+`;
+
+// A convex block presents at most one face per axis. Turn the three
+// instanced quads toward the translated eye in the lot's local frame.
+export const FACADES = VERT + BLOCK + `
+layout(location=0) in vec3 aQuad;
+void main() {
+  vec3 eyeDelta = vec3(uParallax.xy+vec2(0.,eye),0.)-aOrigin.xyz;
+  vec2 local = mat2(aStyle.x,-aStyle.y,aStyle.y,aStyle.x)*eyeDelta.xz;
+  if (aQuad.z < 1.5) {
+    vec2 axis = aQuad.z < .5 ? vec2(0.,sign(local.y)) : vec2(sign(local.x),0.);
+    vec2 p = axis*.5 + vec2(-axis.y,axis.x)*aQuad.x;
+    block(vec3(p.x,aQuad.y,p.y),vec3(axis.x,0.,axis.y));
+  } else {
+    float top = step(aSize.y*.5,eyeDelta.y);
+    block(vec3(aQuad.x,top,aQuad.y-.5),vec3(0.,top*2.-1.,0.));
+  }
 }
 `;
 

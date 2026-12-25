@@ -9,6 +9,7 @@ import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, LENS } from './ground-namsan-land.ts';
 import { createCityView } from './ground-namsan-view.ts';
+import { visibleLandscape, visibleLots } from './ground-namsan-visible.ts';
 import * as shader from './ground-namsan-shaders.ts';
 import { DEG, dot3 } from './math-utils.ts';
 import type { GroundAdapter, GroundFrameInput, SeasonPhase, SkyBaseGroundView, SkyCameraState, Vec3, Vec4 } from './types.ts';
@@ -65,18 +66,23 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const city = buildCity(), land = buildLandscape(), tree = buildTree(), cube = prism(false), roof = prism(true);
-    const waterTankMesh = waterTank();
     const sky = kit.pass(FS_QUAD_VERT,shader.SKY,[[FULL_TRIANGLE,[2]]],3);
     const blocks = (shadow: boolean, mesh: typeof cube, instances: Float32Array) => kit.pass(shader.CITY,
       shadow ? shader.DEPTH : shader.CITY_FRAG, [[mesh.vertices,[3,3]], [instances,[4,4,4],1]],
       0,instances.length/12,mesh.indices,undefined,configure);
+    const quads = new Float32Array([0,1,2].flatMap(i => [-.5,0,i,0, .5,0,i,0, -.5,1,i,0, .5,1,i,0]));
+    const lots = visibleLots(city.blocks);
+    const facades = kit.pass(shader.FACADES,shader.CITY_FRAG,[[quads,[3,1]],[lots,[4,4,4],1]],
+      0,lots.length/12,cube.indices.subarray(0,18),undefined,configure);
     function passes(shadow: boolean) {
       return [
-        blocks(shadow,cube,city.blocks), blocks(shadow,roof,city.roofs), blocks(shadow,waterTankMesh,city.tanks),
+        shadow ? blocks(true,cube,city.blocks) : facades,
+        blocks(shadow,roof,shadow ? city.roofs : visibleLots(city.roofs)),
+        blocks(shadow,waterTank(!shadow),shadow ? city.tanks : visibleLots(city.tanks)),
         kit.pass(shader.TREE,shadow ? shader.DEPTH : shader.TREE_FRAG,
           [[tree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,tree.indices,undefined,configure),
         kit.pass(shader.LAND,shadow ? shader.DEPTH : shader.LAND_FRAG,
-          [[land.vertices,[3,3,2]]],0,1,land.indices,undefined,configure),
+          [[land.vertices,[3,3,2]]],0,1,shadow ? land.indices : visibleLandscape(land),undefined,configure),
       ];
     }
     const main = passes(false), shadows = passes(true);

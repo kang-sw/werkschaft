@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, hill, LENS, pathDistance, street, SUMMIT } from './ground-namsan-land.ts';
+import { visibleLandscape, visibleLots } from './ground-namsan-visible.ts';
 import { seasonWeights } from './ground-namsan.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, DEG } from './math-utils.ts';
@@ -12,7 +13,7 @@ import type { GLCall } from './testing/sky-fixture.ts';
 
 test('Namsan has a broad summit, a continuous rampart and a tower above the crest', () => {
   const land = buildLandscape();
-  for (const [mesh, stride] of [[land,8], [buildTree(),7], [prism(false),6], [prism(true),6], [waterTank(),6]] as const) {
+  for (const [mesh, stride] of [[land,8], [buildTree(),7], [prism(false),6], [prism(true),6], [waterTank(),6], [waterTank(true),6]] as const) {
     assert.equal(mesh.vertices.length % stride, 0);
     assert.equal(mesh.indices.length % 3, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
@@ -285,4 +286,35 @@ test('settled Namsan redraws sky and glass against retained depth and invalidate
   }
   assert.equal(live.size,0);
   assert.equal(gl.getError(),gl.NO_ERROR);
+});
+
+test('Namsan keeps the full pan envelope while culling hidden terrain and outlying lots', () => {
+  const land = buildLandscape(), visible = visibleLandscape(land);
+  assert.ok(visible.length < .4*land.indices.length);
+  // Preserve every original tower and rampart triangle.
+  const start = land.indices.findIndex(i => land.vertices[8*i+6]! > 1);
+  assert.ok(start > 0);
+  assert.deepEqual(visible.slice(start-land.indices.length),land.indices.slice(start));
+
+  const city = buildCity();
+  for (const lots of [city.blocks,city.roofs,city.tanks]) {
+    const kept = visibleLots(lots);
+    assert.ok(kept.length < lots.length);
+    const ids = new Set<number>();
+    for (let i = 0; i < kept.length; i += 12) ids.add(kept[i+7]!);
+    for (let i = 0; i < lots.length; i += 12) {
+      if (ids.has(lots[i+7]!)) continue;
+      // At the widest lens and both extreme eye shifts, every rejected
+      // lot must lie entirely beyond a side or the lower screen edge.
+      const x = lots[i]!, y = lots[i+1]!+lots[i+5]!, z = lots[i+2]!;
+      const c = lots[i+8]!, s = lots[i+9]!;
+      for (const dx of [-.5,.5]) for (const dz of [-.5,.5]) {
+        const u = dx*lots[i+4]!, v = dz*lots[i+6]!;
+        const px = x+c*u-s*v, pz = z+s*u+c*v;
+        const pan = Math.tan(3*DEG), tilt = Math.tan(2*DEG);
+        assert.ok(Math.abs(px) > pz*535/LENS+pan*(pz+85) ||
+          EYE-y > pz*.572*507/LENS+tilt*(pz+85));
+      }
+    }
+  }
 });
