@@ -8,15 +8,30 @@ import type { Frame } from '../companion-stage/renderer.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
 import type { PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
+import { DEG } from './math-utils.ts';
 import { buildIce, iceState } from './ground-thaw-ice.ts';
 import { buildShore } from './ground-thaw-range.ts';
 import * as shader from './ground-thaw-shaders.ts';
 import { WATER } from './ground-thaw-water.ts';
-import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec4 } from './types.ts';
+import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3, Vec4 } from './types.ts';
 
 const EYE = MEADOW_CAMERA.eye + MEADOW_CAMERA.climb * PASTURE_ELEVATION;
 const TILT = MEADOW_CAMERA.tilt + MEADOW_CAMERA.pitch * PASTURE_ELEVATION;
 const MAIN = 0, MIRROR = 1, SHADOW = 2, HEIGHT = 3;
+
+// Resolve the short contact shadows even as the key moves rapidly from
+// sun to moon. A larger step can make the thin edges flicker at dusk.
+const SHADOW_COS = Math.cos(.002 * DEG);
+
+function reuseShadow(baked: Vec3, key: Vec3, still: boolean, size: number) {
+  const [x, y, z] = key, [bx, by, bz] = baked;
+  if (x === bx && y === by && z === bz) return true;
+  if (still || y <= 0 || by <= 0 || x * bx + y * by + z * bz < SHADOW_COS) return false;
+  // Grazing light can stretch even a small angular drift into a visible
+  // jump. Bound the shift for a metre of relief to half a shadow texel
+  // on the shorter axis (24 m in sunSpace).
+  return Math.hypot(x / y - bx / by, z / y - bz / by) < 12 / size;
+}
 
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
@@ -65,10 +80,12 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const shadow = target(SHADOW, size, size);
     const height = target(HEIGHT, 2048, 2048);
     const mirror = target(MIRROR, 1792, 1280);
-    let mode = MAIN, ice: Vec4 = [0, 1, 0, 0];
+    let mode = MAIN, ice: Vec4;
+    let shadowDir: Vec3 = [0, 0, 0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p, name);
       const pass = loc('uPass'), phase = loc('uIce'), extent = loc('uMirrorSize');
+      const direction = loc('uShadowDir');
       const light = loc('uShadow'), top = loc('uHeight'), reflected = loc('uMirror');
       function sample(location: WebGLUniformLocation | null, unit: number, texture: WebGLTexture) {
         if (location === null) return;
@@ -79,6 +96,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       return () => {
         gl.uniform1i(pass, mode);
         gl.uniform4f(phase, ...ice);
+        gl.uniform3f(direction, ...shadowDir);
         gl.uniform2f(extent, mirror.w, mirror.h);
         if (mode === MAIN || mode === MIRROR) {
           sample(light, 10, shadow.texture);
@@ -98,16 +116,24 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       0, 1, range.indices, undefined, configure);
     const plates = floes(shader.ICE_FRAG), depth = floes(shader.DEPTH);
 
-    function draw(frame: Frame, current: Vec4) {
+    function draw(frame: Frame, current: Vec4, key: Vec3, still: boolean) {
+      // The mesh is immutable for this GL context. Both depth passes use
+      // world space and only the four uploaded ice weights deform the mesh.
+      const changed = !ice || current.some((v, i) => Math.fround(v) !== Math.fround(ice[i]!));
+      const refresh = changed || !reuseShadow(shadowDir, key, still, size);
+      if (refresh) shadowDir = key;
       ice = current;
+      let drawCalls = 7;
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
       for (const map of [shadow, height]) {
+        if (map === shadow ? !refresh : !changed) continue;
         mode = map.pass;
         gl.bindFramebuffer(gl.FRAMEBUFFER, map.fbo);
         gl.viewport(0, 0, map.w, map.h);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         depth(frame);
+        drawCalls++;
       }
       mode = MIRROR;
       gl.bindFramebuffer(gl.FRAMEBUFFER, mirror.fbo);
@@ -119,7 +145,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       sky(frame); shore(frame); water(frame); plates(frame);
-      return 9;
+      return drawCalls;
     }
     return { draw, dispose, forget: kit.forget };
   } catch (error) {
@@ -140,7 +166,8 @@ export function createThawGround(gl: WebGL2RenderingContext): GroundAdapter {
     if (!resources || gl.isContextLost()) return { drawCalls: 0, grassInstances: 0 };
     const env = sky.getEnvironmentFrame(), light = stageLighting(env);
     const [x, y, z] = light.keyDir, c = Math.cos(shader.HEADING), s = Math.sin(shader.HEADING);
-    light.keyDir = [x*c-z*s, y, x*s+z*c];
+    const key: Vec3 = [x*c-z*s, y, x*s+z*c];
+    light.keyDir = key;
     scene.lighting = light;
     scene.sky = sky;
     scene.env = env;
@@ -161,7 +188,7 @@ export function createThawGround(gl: WebGL2RenderingContext): GroundAdapter {
     gl.depthMask(true);
     try {
       const phase = input?.seasonPhase ?? { from: env.season, to: env.season, t: 0 };
-      let drawCalls = resources.draw(frame, iceState(phase));
+      let drawCalls = resources.draw(frame, iceState(phase), key, !!reduced);
       if (precipitationActive(env)) {
         precip ??= createStagePrecip(gl);
         precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [p[0], EYE + p[1], 0], [TILT, .15, MEADOW_CAMERA.far]);

@@ -8,6 +8,7 @@ import { buildCamera, DEG } from './math-utils.ts';
 import { evaluateSeasonPhase, evaluateRuntimeBlend } from './runtime-blend.ts';
 import { createSkyBase } from './sky-base.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
+import type { SeasonPhase } from './types.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
 
 test('calendar ice opens continuously into March, melts by July and refreezes in autumn', () => {
@@ -132,18 +133,66 @@ test('shadow, overhead, mirror and main passes share the season and pointer pose
   assert.equal(gl.getError(), gl.NO_ERROR);
 });
 
+test('depth maps follow the ice, while only the shadow follows the light', () => {
+  const { gl, calls } = lakeGL();
+  const ground = defaultGroundRegistry.create('thaw', gl);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const env = sky.getEnvironmentState();
+  const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  const march = evaluateSeasonPhase(new Date(2026, 2, 15));
+  function check(angle: number, passes: number[], seasonPhase: SeasonPhase = march, yaw = 0, reducedMotion = false) {
+    calls.length = 0;
+    env.keyDir = [Math.cos(angle * DEG), Math.sin(angle * DEG), 0];
+    const width = yaw ? 351 : 826, height = yaw ? 558 : 480;
+    const camera = buildCamera({ ...ground.getCameraDefaults(), width, height, yaw: yaw * DEG });
+    const stats = ground.renderFrame!(camera, view, { width, height, dt: .03, elapsed: angle, seasonPhase,
+      pointerX: .5, pointerY: .5, pointerActive: false, dragging: false, reducedMotion });
+    const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
+    assert.equal(stats.drawCalls, draws.length);
+    assert.deepEqual(values(calls, 'uPass').flat().filter(p => p === 2 || p === 3), passes);
+    const dirs = values(calls, 'uShadowDir');
+    assert.ok(dirs.length > 0);
+    for (const dir of dirs) assert.deepEqual(dir, dirs[0]);
+    if (passes.includes(2)) assert.deepEqual(dirs[0], values(calls, 'uKeyDir')[0]);
+    for (const v of values(calls, 'uIce')) assert.deepEqual(v, iceState(seasonPhase));
+    return dirs[0];
+  }
+  try {
+    const first = check(45, [2, 3]);
+    assert.deepEqual(check(45, [], { from: 'spring', to: 'spring', t: 0 }, 3), first);
+    assert.deepEqual(check(45.0015, [], march, -3), first);
+    assert.notDeepEqual(values(calls, 'uKeyDir')[0], first);
+    check(45.0025, [2]);
+    check(45.003, [2], march, 0, true);
+    check(2, [2]);
+    check(2.001, [2]); // Below .002 degrees but more than half a texel at grazing incidence.
+    for (const season of ['summer', 'autumn', 'winter', 'spring'] as const) {
+      const phase = { from: season, to: season, t: 0 };
+      check(2.001, [2, 3], phase);
+      check(2.001, [], phase);
+    }
+    check(2.001, [2, 3], { from: 'spring', to: 'summer', t: .1 });
+    check(2.001, [2, 3], { from: 'spring', to: 'summer', t: .2 });
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+});
+
 test('a lost context stops draws and rebuilding on a new context does not reuse dead attachments', () => {
   const first = lakeGL(), replacement = lakeGL();
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
   const ground = defaultGroundRegistry.create('thaw', first.gl);
   const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
   try {
+    ground.render(camera, sky);
     first.calls.length = 0;
     ground.onContextLost!();
     assert.equal(ground.render(camera, sky).drawCalls, 0);
     assert.equal(first.calls.length, 0);
     ground.onContextRestored!(replacement.gl);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
+    assert.deepEqual(values(replacement.calls, 'uPass').flat().slice(0, 2), [2, 3]);
     assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 3);
     assert.ok(!replacement.calls.some(c => c.name === 'bindTexture' && first.live.has(c.args[1] as object)));
   } finally {

@@ -16,11 +16,13 @@ vec4 lakeProject(vec3 p) {
 }
 `;
 const LIGHT = `
+// Keep the lookup basis paired with its depth map as uKeyDir moves.
+uniform vec3 uShadowDir;
 vec3 sunSpace(vec3 p) {
-  vec3 right = normalize(vec3(uKeyDir.z,0.,-uKeyDir.x));
-  vec3 up = cross(uKeyDir,right);
+  vec3 right = normalize(vec3(uShadowDir.z,0.,-uShadowDir.x));
+  vec3 up = cross(uShadowDir,right);
   vec3 v = p - vec3(0.,0.,9.);
-  return vec3(dot(v,right)/14.,dot(v,up)/12.,-dot(v,uKeyDir)/35.);
+  return vec3(dot(v,right)/14.,dot(v,up)/12.,-dot(v,uShadowDir)/35.);
 }
 vec3 plan(vec3 p) { return vec3(p.x/10.,(p.z-9.)/10.,-p.y); }
 `;
