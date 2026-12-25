@@ -331,7 +331,7 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
-		} else if !c.rec.matchesUnanswered() {
+		} else if rec := c.record(); !rec.matchesUnanswered() {
 			c.clearQueuedPendingCompaction()
 		}
 		return true
@@ -339,7 +339,7 @@ func (c *conv) compactIdle() bool {
 postCompact:
 	if c.compactResume && c.compactNote != "" {
 		if c.proc == nil && c.rec.PendingCompaction != nil {
-			if intent := workflowModeIntentOf(c.rec); intent != nil {
+			if intent := workflowModeIntentOf(c.record()); intent != nil {
 				// The checkpoint already landed; this continuation
 				// start may stamp directly on success.
 				c.beginWorkflowModeStart(intent.Target, false)

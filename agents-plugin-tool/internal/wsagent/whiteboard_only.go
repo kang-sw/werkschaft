@@ -212,7 +212,7 @@ func (c *conv) boardSteerIDs(recs []wsinbox.Record) []string {
 }
 
 func (c *conv) acceptBoardSteer(ids []string) {
-	if len(ids) == 0 || !c.rec.BoardSidecarEnabled || !c.rec.topLevelInteractiveLead() {
+	if len(ids) == 0 || !c.rec.BoardSidecarEnabled || !c.record().topLevelInteractiveLead() {
 		return
 	}
 	if c.rec.HolderID == "" {

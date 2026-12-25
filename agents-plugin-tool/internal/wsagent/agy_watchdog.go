@@ -236,10 +236,11 @@ func (c *conv) headerlessStall() bool {
 	if c.isShardHolder() {
 		return false
 	}
+	rec := c.record()
 	if c.agyLog == nil {
-		c.agyLog = c.newAgyLog(c.rec)
+		c.agyLog = c.newAgyLog(rec)
 	}
-	verdict, reason := c.agyLog.verdict(c.rec.SessionID, c.modelWaitBoundary)
+	verdict, reason := c.agyLog.verdict(rec.SessionID, c.modelWaitBoundary)
 	switch verdict {
 	case agyStallHeaderless:
 		return true
