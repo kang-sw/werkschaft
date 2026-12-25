@@ -23,7 +23,10 @@ import (
 // prose (261224-feat-lead-direct-mode-delegation-toggle-and-sidecar-default):
 // raw assembly keeps both `ws:delegation=on|off` blocks of
 // spawning-helpers, delegate-section, and run-section unselected, plus the
-// posture-neutral wsflow-on-invoke sentence.
+// posture-neutral wsflow-on-invoke sentence, and the +560-byte ticket-section.md
+// ready/-first promotion ask, post-promotion disposition signal, and
+// reverse-dependent close-notice clause
+// (261225-feat-ready-promotion-signal-and-wb-state-rules).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -31,9 +34,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 49831, "e5ab48b75f7f449b7353480a0528ca2e307025b447d78b66c01de687473685f3"},
-		{"codex", 50158, "96ff3d97cf347ef0dda9813e5110d2ec3daa2ec506d8ec3950d7f0b18975784e"},
-		{"claude", 50024, "71ab10a8f6ee2eb377cf6b9441e9e769ff36e775542d1ccf5e31faf3b62b99ad"},
+		{"", 50391, "18ab398fb130603c129fd02f3751b2d383328a62c63f7564d191e6d2989d9d14"},
+		{"codex", 50718, "b7473995163b8c48ceb9872cd8d3918ae3f4b7bf43a38b86b669ba9a4e7b99fa"},
+		{"claude", 50584, "13abbc76abb9831cfa9a52099c6aea9e4625314eea0042b83a23e8a59d04994a"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {

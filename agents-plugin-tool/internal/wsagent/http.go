@@ -41,6 +41,9 @@ import (
 //	POST /agents/<id>/approvals/<request-id>
 //	                              {behavior: "allow"|"deny", message?}
 //	                              answers a waiting tool permission prompt
+//	POST /agents/<id>/grants/revoke {grant_id}
+//	                              revokes an Owner-approved directory grant
+//	                              of a top-level lead and cascades it
 //	POST /agents/<id>/handoff     (Deprecated: see 261124-refactor-remove-terminal-handoff)
 //	                              hands the session to the terminal: its
 //	                              process ends and the answer carries the
@@ -322,7 +325,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return st
 	}
-	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || action == "apply-workflow-mode" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
+	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "grants/revoke" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
 		if !local {
 			http.Error(w, "unknown agent route", http.StatusNotFound)
 			return
@@ -797,6 +800,15 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		st, err := r.switchHarness(req.Context(), id, body, true)
 		writeAnswer(w, http.StatusOK, view(st), err)
+	case action == "grants/revoke":
+		var body struct {
+			GrantID string `json:"grant_id"`
+		}
+		if !decodeStrictFields(w, req, &body, "grant_id") {
+			return
+		}
+		st, err := r.RevokeOwnerGrant(id, body.GrantID)
+		writeAnswer(w, http.StatusOK, view(st), err)
 	case strings.HasPrefix(action, "approvals/"):
 		var body approvalRequest
 		if !decode(w, req, &body) {
@@ -816,7 +828,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 // leadControl reports whether action is one of a lead session's control
 // writes, which take the trusted gate; send and interrupt do not.
 func leadControl(action string) bool {
-	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
+	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "grants/revoke" || strings.HasPrefix(action, "approvals/")
 }
 
 // leadMove reports whether action moves a lead session between the daemon

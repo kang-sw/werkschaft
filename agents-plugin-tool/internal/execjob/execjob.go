@@ -241,7 +241,8 @@ func (st Store) Launch(opts LaunchOptions) (Response, error) {
 	var cmd *exec.Cmd
 	now := ts()
 	rec := Record{SchemaVersion: schemaVersion, ExecKey: key, Status: stateRunning, Root: filepath.Clean(opts.Root), WorkingDir: wd, StartedAt: now, UpdatedAt: now}
-	env := overlayEnv(opts.Environ, opts.Env)
+	// Legacy launches take the build's Go flags only: no per-job temp dir.
+	env := devLegacyLaunchEnv(overlayEnv(opts.Environ, opts.Env), st.State)
 	// A bare program name resolves on the PATH the job runs under, not on
 	// this process's: with Environ set (a server the dashboard daemon hosts
 	// for another process) exec.Command's own lookup would use the daemon's

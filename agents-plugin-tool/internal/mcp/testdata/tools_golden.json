@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind lists indexed definitions (limit 20, match_in default name) as grouped line ranges or JSON rows; text matches fill short pages. See ws/doc for limits.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind finds definitions, usages or code/comment/string zones (limit 20) as line-range rows; text fills short pages. See ws/doc.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1040,7 +1040,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions.",
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
         "kind": {
@@ -1054,22 +1054,19 @@
                 "const",
                 "var",
                 "macro",
-                "test"
+                "test",
+                "possible_call",
+                "import",
+                "type_ref",
+                "ref",
+                "code",
+                "comment",
+                "string"
               ],
               "type": "string"
             },
             {
               "items": {
-                "enum": [
-                  "def",
-                  "fn",
-                  "method",
-                  "type",
-                  "const",
-                  "var",
-                  "macro",
-                  "test"
-                ],
                 "type": "string"
               },
               "type": "array"
@@ -1102,7 +1099,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Path; absolute or root-relative unless split (refused; retry absolute).",
+          "description": "Absolute, or root-relative unless split.",
           "type": "string"
         },
         "pattern": {
@@ -3439,7 +3436,7 @@
     "name": "git.search"
   },
   {
-    "description": "Send to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers (nonblocking). Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files (from the worktree, session inbox, review/report/prompt artifact folders, or an existing outbox/ folder in the session scratchpad) with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
+    "description": "Send to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers (nonblocking). Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach files (worktree, inbox, artifacts, existing scratchpad outbox/) with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers may add transfer_id/transfer_status.",
     "inputSchema": {
       "properties": {
         "bcc": {
@@ -6602,19 +6599,19 @@
     "name": "agent.collection_release"
   },
   {
-    "description": "Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.",
+    "description": "Requires lead/forwarder with workdir-write or full. Adds paths, commands or authority for a descendant within your reach. Paths/commands apply to ws tools now; authority/native access at next idle restart. External write: explicit workdir-write top-level interactive hosted lead can request Owner approval for an existing directory (ws tool write/delegate until revoked or lead close). Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "address": {
-          "description": "Descendant address from agent.spawn or agent.list, including subtree rows.",
+          "description": "Descendant address (agent.spawn/list, incl. subtree).",
           "type": "string"
         },
         "authority": {
-          "description": "Raise to workdir-write or full, capped at your level and the parent's. Empty string leaves authority unset with paths or commands.",
+          "description": "Raise to workdir-write/full, capped by you and parent. Empty leaves unset.",
           "type": "string"
         },
         "extra_commands": {
-          "description": "Bare program names for a read-only descendant's ws exec.",
+          "description": "Bare program names for read-only ws exec.",
           "items": {
             "type": "string"
           },
@@ -6622,7 +6619,7 @@
           "type": "array"
         },
         "extra_paths": {
-          "description": "Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.",
+          "description": "Absolute existing paths; read admits external exec cwd, write for fs.write/edit.",
           "items": {
             "properties": {
               "access": {
@@ -6650,7 +6647,7 @@
           "type": "string"
         },
         "note": {
-          "description": "Reason shown to the descendant and kept in audit history.",
+          "description": "Audited reason shown to descendant.",
           "type": "string"
         },
         "session_key": {

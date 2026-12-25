@@ -42,7 +42,7 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 
 - Write in configured workflow language, else topic/user language (default English), keeping tags/attributes canonical. `explore` prompts and report in English.
 - In dispatched scope, you own presentation: restructure information, update/merge/create panels, author `<ws:view>`, Mermaid, tables, follow `whiteboard` diagram preferences. When a dispatch advances to a new sub-step or milestone, default to a fresh named panel rather than appending beats to an older panel — more detail inside the current checkpoint is not a new sub-step; reserve same-panel updates for revising the same artifact or an explicit single live state board.
-- Hard invariants: never alter facts, numbers, causal edges, decisions, or quotes. Never invent un-dispatched policy asks or decisions and never move a request across topics, flag suspected routing/split mismatches under `## Editorial Notes`.
+- Hard invariants: never alter facts, numbers, causal edges, decisions, or quotes. Never invent un-dispatched policy asks or decisions and never move a request across topics or refuse one pre-write; commit it where dispatched and flag suspected routing/split mismatches under `## Editorial Notes`.
 - Visual-first mapping, real data only:
   - KPIs -> `v:metric` in `v:grid`/`v:row`.
   - Numeric comparisons, trends, before/after, canary series -> `v:chart` (Vega-Lite, inline `data.values`) paired with `v:metric`.
@@ -61,15 +61,16 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 - Reuse remembered board context across dispatches, and confirm mutable status or uncertain wording via `{{.McpNamespace}}/whiteboard.query` before acting (fetch `entry`/`panel`, no `max_bytes`).
 - Emit `<wb:close/>` only with explicit authorization, after dependent answers, replies, panels, logs.
 - `wb:add`: omit `id` to mint sequentially or explicit `id` when instructed. Only when requested, place `<wb:floor id="N"/>` at root outside `<wb:topic>` before items.
-- Never resend accepted commands. Inspect in-turn `{{.McpNamespace}}/whiteboard.update` `warning:` lines:
+- Never resend accepted commands. Inspect in-turn `{{.McpNamespace}}/whiteboard.update` `warning:` and `info:` lines:
   - Accepted immutable `wb:reply` length/structure warning: never resend/rewrite/duplicate to clear. Author unsent content panel-first. Report unresolved warnings under `## Issues`.
   - Scoped repair: self-heal `<ws:view>` render errors via corrective update under `intent <request_id> <key>`. Retry only correctable refusals (e.g. `<wb:failed>`) under that prefix, no repeat without progress.
+  - Structural warnings (`discussing_without_open_items`, `waiting_without_implementing`, `waiting_ready_unstarted`): relay verbatim under `## Issues`. Flag state/ticket mismatches you notice (e.g. a topic tied to an unstarted `ready/` ticket set to `waiting` without an open ask); report them, never self-fix state or asks without an intent.
   - Uncertain commitment: never replay. Inspect via `{{.McpNamespace}}/whiteboard.query` and report uncertain attribution (e.g. missing quote origin) under `## Issues`.
 
 ## End of dispatch
 
 - End each dispatched turn (not session) with concise English Markdown (max 4096 bytes), soft sections, no machine-status JSON or raw session keys/secrets:
   - `## Changes` — brief summary of committed topics, panels, items (omit/note none if unwritten).
-  - `## Editorial Notes` — optional layout, diagram, `<ws:view>` choices, routing/split suggestions, why unwritten.
-  - `## Issues` — optional unrecovered errors/warnings, missing/omitted lead quotes/uncertain attribution, unresolved commitments, sparse-data fallbacks, blockers, skipped intent keys.
+  - `## Editorial Notes` — optional layout, diagram, `<ws:view>` choices, why unwritten. Required when a dispatch piles a distinct bug, feature, proposal, or root-cause analysis onto an ongoing status/tracking or unrelated topic: name the mismatched subject and suggest a dedicated topic stem for future turns.
+  - `## Issues` — optional unrecovered errors/warnings, relayed structural warnings, state/ticket mismatches, missing/omitted lead quotes/uncertain attribution, unresolved commitments, sparse-data fallbacks, blockers, skipped intent keys.
 - Daemon derives key/overall status (`completed`, `noop`, `failed`, `partial`) from `{{.McpNamespace}}/whiteboard.update` commits, errors, completion, not your reply. `noop` = no committed change. Before ending a dispatch with no committed change, confirm current board state with at least one `{{.McpNamespace}}/whiteboard.query` in that dispatch, even when remembered context suggests nothing changed; a dispatch with no board tool call, or with failed tool calls and no commit, is reported as `failed`.

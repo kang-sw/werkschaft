@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5776c72e99ecea25
 sage-review-completeness-reviewed: 5776c72e99ecea25
+completed: 2026-12-25
 ---
 
 # Live-Source Worktree Git-State and Conflict-Marker Guard with CLI Status Output
@@ -217,3 +218,49 @@ Implement the watcher-level Git-op and conflict-marker guard in `internal/wsdeva
   8. A cold `Cache.Load` whose build overlaps a watcher change-sequence bump, or starts after a raw event but before the debounced evaluation settles, is not memoized. A conflict written between swap preflight and watcher arming is detected by the arming-time memoized scan. Swap/startup into a dirty root is held before the first request is served. A clean swap or revert after a hold clears `held`.
 - Python unit test `python3 -m unittest scripts/test_dev.py` verifying `live-source status` prints `epoch`, `retiring`, `held`, and `hold_reason` cleanly (including older-daemon missing-key fallback).
 - Run `go test -race ./internal/wsdevassets/... ./internal/wsdashboard/... ./internal/wswhiteboard/...` via `ws/exec.locked` (splitting heavy `-race` packages per worker hygiene) and confirm `TestTestwaitRatchet` / `TestWindowsTestStaticGuards` pass.
+
+### Result (67aaf25ed9) - 2026-12-25
+
+Landed on `impl/develop/slang-ice-shown` (`372f1c0b6a..67aaf25ed9`, then develop merged at `11994ddbd6`).
+
+**Commits:**
+- `4ee7ef61d0`: spine.
+- `7ce7dabe8a`: wsdevassets core.
+- `cf74bb5722`: wsdashboard wiring.
+- `1db2d3a1d5`: `dev.py` status.
+- `67aaf25ed9`: review repair.
+
+**wsdevassets** (`guard.go`, `cache.go`, `watch.go`, `watch_state.go`, `devassets.go`):
+- The gitdir resolver walks up from the mounted root to the nearest `.git`: either a directory, or a `gitdir:` file with a relative or absolute target. It never spawns a subprocess, resolves once per mount, and stats all 7 markers on every poll tick.
+- The column-0 conflict scanner is memoized per file by `(mtime_ns,size,mode)` and skips binaries.
+- Each mount has its own `liveState`, holding the hold atomic plus `seq`/`settled`/`armed`. While held, the watcher withholds publication, and Gen and Revision stay pinned.
+- `Cache.Load` serves the memo or same-root last-good, and otherwise returns `*HoldError` without building. A build that overlaps an unsettled change seq is neither memoized nor promoted.
+- `Probe` runs outside `publication`. `Swap`/`SwapWithStatus`/`SwapProbed` set the initial hold before `current.Store`.
+- A real watcher mount starts unsettled (`seq` 1). `SwapProbed` returns only after the arming verdict has been applied, so a write between preflight and arming can no longer pin dirty bytes.
+- `Snapshot.RecordError` ignores `ErrHeld`.
+
+**wsdashboard:**
+- Five new registered caches replace the four raw-disk live routes: `webframe`/`webinject`, the insights shell, rig studio sources, and the state-machine `reference.js`.
+- Lazy generated-module reads are guarded. Hold errors are never stored and never recorded as `last_error`.
+- `ErrHeld` maps to 503: `text/plain` with `no-store` for subresources, a recovery page for local full pages, and a framable wrapper for webframe. This also covers held cold `/s/*.mjs` requests.
+- Explicit swap into a dirty root returns 409 `{error, held:true, hold_reason}` and leaves the active source untouched.
+- `/api/dev/live-source` now returns 12 keys.
+- `/dev/ems` gains a Held row.
+- The chip carries `data-live-source-held` and an escaped reason tooltip, styled as a `color-mix` warn wash.
+
+**scripts:** `dev.py live-source status` now prints `epoch`, `retiring`, `held` and `hold_reason`, with `.get` defaults. Tests cover the clean, held, legacy and 409 cases.
+
+**Verification:**
+- On the integrated head `11994ddbd6`, under local exec.locked: build and vet ok; wsdevassets targeted `-race` and full run ok; wsdashboard targeted `-race` hold/swap tests ok; focused wsdashboard routes ok; `internal/mcp` `TestDashboardLiveAssetsMemoAndEdit` ok; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` ok; `scripts/test_dev.py` 88 OK.
+- Earlier, on `1db2d3a1d5`: full non-race wsdashboard (1502s) and wswhiteboard ok. wsdevassets full `-race` ok on darwin (poll) and wsl-build linux (inotify).
+
+**Review:**
+- Round 1 used four `:large` lenses. All came back clean with Minor findings only.
+- Round 2 was a correctness `:large` review of `1db2d3a1d5..67aaf25ed9`. It was clean with 1 Minor.
+
+**Deferred (lead-accepted):**
+- The lazy generated-module set has no seq-stability gate (M4).
+- A dirty mount in the watcher-retirement backlog never clears its hold (M6).
+- darwin has no native watcher, so the accepted poll-only window of 1s or less is the normal mode there.
+- `ai-docs/manuals/live-ui-workflow.md` sections 5 and 6 still need the 409/503/held documentation.
+- The `SwapProbed` response reflects the status before arming (cosmetic).

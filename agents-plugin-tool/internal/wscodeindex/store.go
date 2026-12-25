@@ -34,8 +34,18 @@ const parserVersionPrefix = "gotreesitter@" + grammarModuleVersion + "+" + extra
 
 // parserVersion keys extraction output for one grammar. The language suffix
 // keeps identical bytes at a .ts and a .js path apart, since each grammar
-// yields different symbols for the same blob.
-func parserVersion(lang string) string { return parserVersionPrefix + lang }
+// yields different symbols for the same blob. A per-language revision
+// (parserRevisions) follows it, so one language's extractor change
+// re-extracts only that language's blobs.
+func parserVersion(lang string) string { return parserVersionPrefix + lang + parserRevisions[lang] }
+
+// parserRevisions is "+r<N>" for a language whose extraction changed since
+// generation 1 (the empty suffix) under the current extractorVersion. Bump a
+// language here instead of extractorVersion when no other language changed.
+var parserRevisions = map[string]string{
+	"c":   "+r2", // dedicated C/C++ extractor
+	"cpp": "+r2",
+}
 
 const (
 	storeBusyTimeoutMillis = 5000

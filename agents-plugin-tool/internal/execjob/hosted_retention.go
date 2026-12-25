@@ -247,7 +247,7 @@ func (h *Hosted) retentionUnparkLocked() {
 	idx.parked = idx.parked[:0]
 }
 func (h *Hosted) retentionGuardedLocked(j *hostedJob) bool {
-	return !j.row.Terminal() || j.scriptPath != "" || j.scriptCleaning || j.outputPending > 0 || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j)
+	return !j.row.Terminal() || j.scriptPath != "" || devPendingLocked(j) || j.scriptCleaning || j.outputPending > 0 || j.holderPinned || h.retiring[j.row.ID] > 0 || j.row.Notice == NoticePending || j.delivering || stopNoticeOwedLocked(j)
 }
 
 func compareRetentionAge(a, b *hostedJob) int {

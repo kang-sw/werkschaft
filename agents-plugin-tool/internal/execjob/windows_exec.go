@@ -108,19 +108,23 @@ func mergeLaunchEnv(base []string, env map[string]string, windows bool) []string
 	return out
 }
 
-// scriptCleanup owns one unlink. The job stays pinned until its result is
-// installed under h.mu, so failure always returns to a retained owner.
+// scriptCleanup owns a job's terminal file artifacts: its script unlink
+// (path, empty when none) and any build-tag artifact (dev). The job stays
+// pinned until each result is installed under h.mu, so failure always returns
+// to a retained owner.
 type scriptCleanup struct {
 	job  *hostedJob
+	dev  devArtifact
 	path string
 }
 
 // claimScriptLocked transfers ownership without performing file operations.
 func (h *Hosted) claimScriptLocked(j *hostedJob) *scriptCleanup {
-	if j == nil || j.scriptPath == "" || j.scriptCleaning {
+	if j == nil || j.scriptCleaning || j.scriptPath == "" && !devPendingLocked(j) {
 		return nil
 	}
 	c := &scriptCleanup{job: j, path: j.scriptPath}
+	devClaimLocked(j, c)
 	j.scriptPath, j.scriptCleaning = "", true
 	return c
 }
@@ -137,15 +141,23 @@ func (h *Hosted) finishScriptCleanup(c *scriptCleanup) {
 	if c == nil {
 		return
 	}
-	err := h.removeScript(c.path)
+	var err error
+	if c.path != "" {
+		err = h.removeScript(c.path)
+	}
 	failed := err != nil && !errors.Is(err, os.ErrNotExist)
+	devErr := h.removeDevArtifact(c)
 	h.mu.Lock()
 	c.job.scriptCleaning = false
 	retained := h.jobs[c.job.row.ID] == c.job
 	if failed && retained {
 		c.job.scriptPath = c.path
 	}
+	if retained {
+		devHandbackLocked(c, devErr)
+	}
 	h.mu.Unlock()
+	h.devCleanupFailed(c, devErr, retained)
 	if failed {
 		// Retention excludes claimed jobs. A caller that explicitly removed a job
 		// nonetheless must not silently lose its cleanup reference.

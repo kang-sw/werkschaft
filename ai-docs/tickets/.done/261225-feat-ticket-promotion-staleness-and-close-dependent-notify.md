@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 75003f9c2185b73a
 sage-review-completeness-reviewed: 75003f9c2185b73a
+completed: 2026-12-25
 ---
 
 # Ticket Promotion Timestamp, Unstarted Ready Soft Advisories, Close-Time Dependent Notifications, and Dropped-Blocker Alignment
@@ -39,6 +40,7 @@ Four data- and tool-layer gaps allow promoted `ready/` tickets to age invisibly 
 - **(8001) `.dropped/` reason refinement scope (auto-confirmed technical, grounding gap):** Refine only the whole-ticket branch (`edge.Phase == 0`, `tickets_deps.go:150-151`) by splitting out a `.dropped` case, and leave phase-scoped edges (`:153-160`, landed on the phase's `### Result` in any directory) unchanged - a phase with a recorded Result means its producer code already landed, so the `(7556)` missing-producer premise does not apply there, and other non-`.done` statuses keep the existing generic text.
 - **(8003) Held `ready/` tickets stay in the advisory counts (auto-confirmed technical, design-review autonomous):** Count every unleased `ready/` ticket, including ones whose `blocked-by:` is unlanded, over excluding them - `dispatch_blocked` is deliberately computed only on the single-stem point-resolve (`server_dispatch_tickets_playbook.go:63-73`) because it needs the whole-board `boardByStem` scan, which the bounded-performance constraint forbids on listing/move paths, and a frontmatter-only exclusion would also hide stale edges after `.done` closes. The advisory stays soft and silent below thresholds; held dispositions are communicated by the sibling's post-promotion signal.
 - **(8004) `promoted:` on re-promotion and downward moves (auto-confirmed technical, design-review autonomous):** Every `ready/` landing overwrites `promoted:` with the current date (`writeFrontmatterField` replaces an existing key), so a re-promoted ticket never looks old. A downward move out of `ready/` leaves the field untouched, over clearing it - downward moves never enter the rollback-protected settle window, and advisories scan only `ready/`, so a stale value on a `todo/`/`idea/` ticket is inert until the next promotion overwrites it.
+- **(impl 2026-12-25) Implementation-time technical decisions (worker, auto-confirmed):** (a) Compatibility re-graded **T0 vs `v0.56.2`** at landing; recorded as `release-compatibility.md` Row 94, skipping Row 93 because unmerged `impl/develop/smock-twirl-ecard` reserves it, so expect a pointer/number conflict at merge. (b) `promoted` is NOT added to the `tickets.query` `fields` projection allowlist. It appears only on unprojected JSON rows. The ws/doc detail must list every allowlisted field, and that text is hash-pinned by `testdata/return-shapes/baseline.json`, which this ticket forbids changing. `ticketQueryJSONOnlyFields` keeps the allowlist drift guard honest. (c) The (8000) unleased predicate is `OwnershipUnowned && !OriginClosed`; `OwnershipUnknown` stays quiet. (d) The `tickets.query` text advisory applies the listing's `assigned_to_me` omit filter and `unleased_or_mine` exclusion, so it never names a stem the listing omitted. Text `query`/`mentions_ticket_stem` filters stay board-level per (8003). (e) `tickets.move` reuses the ownership view `guardMoveClose` already loaded and never reloads it. (f) The whiteboard dropped-blocker marker uses the existing `amber` class and `ask` sprite icon.
 
 ## Constraints
 
@@ -118,3 +120,22 @@ Implement the four data- and tool-layer improvements as strict T0 changes:
      - `mcp` tests: `tickets.move` to `ready/` and `tickets.query` text mode emit soft advisories at `>=5` unleased or `>=3d` unstarted (including legacy `created:` fallback) and emit nothing below thresholds; `tickets.query(format: "json")` preserves bare array/object shape with optional `promoted`; `tickets.close` (`done` and `dropped`) surfaces reverse dependents when present and stays unchanged when none; `TestDocReturnShapePreservesExistingSurfaces` passes untouched.
      - `wswhiteboard` & `wsi18n` tests: waiting topic with a dropped blocker stays `Resolved=true` while surfacing the dropped-blocker marker in `WaitingView`, rendered summary/template, and `planUnblocked` nudge text; all 11 locales pass i18n completeness tests.
      - Run targeted `go test -race` across `./internal/wsdoc/...`, `./internal/wswhiteboard/...`, `./internal/wsi18n/...`, and `./internal/mcp/...` (ticket/return-shape suites).
+
+### Result (e126f71bb9) - 2026-12-25
+
+Landed on `impl/develop/xbox-fool-manor`, range `6b1c9111aa..e126f71bb9` (spine `fcfe3827cd`, wsdoc `8cf7480f10`, mcp `80a6f9d362`, whiteboard+i18n `2602514d60`, compat Row 94 `dd31bf9bd9`, review repairs `8dffaa234b`/`5c387a25ef`/`e126f71bb9`).
+
+- **`promoted:` date:** `TicketsMove` writes `promoted: <Today>` on every `ready/` landing. The write sits inside the settle/rollback window before `moveTicket`, and the MCP move handler passes `Today`. `TicketInfo.Promoted` is parsed (`promoted,omitempty`). Downward moves and an empty `Today` write nothing. `PartialMutationNotice` names only the writes that changed bytes (`settleMoveNotice`).
+- **Soft unstarted-ready advisory:** `wsdoc.UnstartedReadyAdvisory` and `ReadyTicketAgeOf` fire at `>=5` unleased or `>=3d` unstarted. They use `promoted:` when present, otherwise the stem date labelled `created:`. The line is bounded (at most 3 named stems, then `+K more`). It is appended to the `tickets.move` (to ready) `tip:` line through `wsdoc.AppendTip`, reusing the guard's ownership view. It is also a `tickets.query` text-mode `tip:` footer that respects the listing's `assigned_to_me` and `unleased_or_mine` filters. Nothing is printed below thresholds.
+- **Close-time dependents:** after `unlock()`, the close handler runs `wsdoc.FindOpenReverseDependents`, which scans only idea/todo/ready, never `boardByStem`, and fails open. It renders one `dependents:` line: "now satisfied" wording on `done`, repoint/remove/drop guidance on `dropped`. The list is capped at 10, and no line is printed when there are no dependents.
+- **Dropped blockers:** `edgeLanded` keeps `.dropped/` blocking and gives whole-ticket edges an actionable `.dropped` reason. On the whiteboard, `WaitingView.HasDropped` maps to `TopicView.WaitingDropped`. The topic button renders amber with the `ask` icon and the `wb.waiting.blockerDropped` summary (all 11 locales). The unblocked nudge appends `blocker dropped: ticket:<stem>`. `Resolved`, `Ready` and the receipts are unchanged.
+- **Compatibility:** T0 vs `v0.56.2`, recorded as `release-compatibility.md` Row 94 (Row 93 reserved by an unmerged branch).
+
+Verification (head `e126f71bb9`):
+- `go build ./...`: ok. `go vet` on wsdoc, mcp, wswhiteboard and wsi18n: clean.
+- `go test -count=1 ./internal/wswhiteboard/ ./internal/wsi18n/ ./internal/wsdoc/` (local exec.locked): ok (430s / 13s / 34s).
+- `go test -count=1 -timeout 50m ./internal/mcp/` (wsl-build, full non-race): ok (849s).
+- An earlier full mcp run at `dd31bf9bd9` failed `TestTicketsQueryCatalogSignature` and `TestTicketsQueryAssignedToMeOmitsOthers`. Both were fixed in `5c387a25ef`.
+- No `-race` run, per (7569): no concurrency, lock or shared-state code was touched.
+
+Review: full, four `:large` lenses over `6b1c9111aa..dd31bf9bd9`. Round 1 raised 3 Important findings (correctness notice accuracy, performance double ownership load, test unleased predicate), all fixed. Round 2 (correctness `:large`, fresh reviewer) over `dd31bf9bd9..e126f71bb9` was clean.
