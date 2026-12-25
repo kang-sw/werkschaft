@@ -608,14 +608,13 @@ func TestFSOwnerSharedCredentialGuardsStillDeny(t *testing.T) {
 // metadata, so every authenticated requester (the owner, a real daemon.curl
 // call, an agent-marked local request, a LAN token holder and a minted Tier B
 // render cookie) reads them, and a request with no credential gets 401.
-// daemon.curl keeps its response cap: the notices outgrow it, so curl answers
-// a truncated 200.
+// daemon.curl keeps its response contract: the redacted body capped at
+// daemonCurlMaxRespBytes, truncated exactly when the notices exceed the cap.
 func TestFSOwnerAboutAccessMatrix(t *testing.T) {
 	m := startOwnerMatrix(t)
 	notices := string(aboutRootNotices(t))
-	if len(notices) <= daemonCurlMaxRespBytes {
-		t.Fatalf("notices are %d bytes, within the daemon.curl cap %d: the truncation case no longer applies", len(notices), daemonCurlMaxRespBytes)
-	}
+	lead := notices[:min(len(notices), 64)]
+	curlNotices, curlTruncated := m.d.redactDaemonSecrets(notices[:min(len(notices), daemonCurlMaxRespBytes)]), len(notices) > daemonCurlMaxRespBytes
 	type reply struct {
 		code      int
 		body      string
@@ -665,7 +664,7 @@ func TestFSOwnerAboutAccessMatrix(t *testing.T) {
 				}
 				switch {
 				case r.code != http.StatusOK:
-					if strings.Contains(r.body, "Werkschaft") || strings.Contains(r.body, notices[:64]) {
+					if strings.Contains(r.body, "Werkschaft") || (lead != "" && strings.Contains(r.body, lead)) {
 						t.Errorf("%s leaked about content: %.80q", at, r.body)
 					}
 				case method == http.MethodHead:
@@ -677,8 +676,8 @@ func TestFSOwnerAboutAccessMatrix(t *testing.T) {
 						t.Errorf("%s = %q truncated=%v", at, r.body, r.truncated)
 					}
 				case rq.name == "daemon.curl":
-					if !r.truncated || len(r.body) > daemonCurlMaxRespBytes || !strings.HasPrefix(notices, r.body[:min(len(r.body), 64)]) || len(r.body) == 0 {
-						t.Errorf("%s = %d bytes truncated=%v, want a truncated prefix within %d", at, len(r.body), r.truncated, daemonCurlMaxRespBytes)
+					if r.body != curlNotices || r.truncated != curlTruncated {
+						t.Errorf("%s = %d bytes truncated=%v, want the %d-byte capped prefix truncated=%v", at, len(r.body), r.truncated, len(curlNotices), curlTruncated)
 					}
 				default:
 					if r.body != notices {
