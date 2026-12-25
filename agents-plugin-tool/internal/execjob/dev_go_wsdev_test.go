@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,9 +39,66 @@ func devMkdir(t *testing.T, path string) string {
 	return path
 }
 
+// devSetTempDir points the gotmp root's temp directory at dir for one test;
+// such tests must not run in parallel.
+func devSetTempDir(t *testing.T, dir string) {
+	t.Helper()
+	prev := devTempDir
+	devTempDir = func() string { return dir }
+	t.Cleanup(func() { devTempDir = prev })
+}
+
+// devLogBuf collects a Hosted's log lines.
+type devLogBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *devLogBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *devLogBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// count reports the log lines containing substr.
+func (l *devLogBuf) count(substr string) int {
+	n := 0
+	for _, line := range strings.Split(l.String(), "\n") {
+		if strings.Contains(line, substr) {
+			n++
+		}
+	}
+	return n
+}
+
+// devOpenLogged opens and starts a Hosted over exitDir, as hostedFixture.open
+// does, with its log captured; the Hosted closes at test end.
+func devOpenLogged(t *testing.T, exitDir string) (*hostedFixture, *devLogBuf) {
+	t.Helper()
+	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: exitDir}
+	logs := &devLogBuf{}
+	h, err := NewHosted(HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: exitDir, Window: time.Hour, Log: logs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.holders.mu.Lock()
+	fx.holders.sink = h
+	fx.holders.mu.Unlock()
+	fx.h = h
+	h.Start()
+	t.Cleanup(func() { _ = h.Close() })
+	return fx, logs
+}
+
 // devGoEnvChecked runs devGoEnv over a copy of environ whose spare capacity
 // holds sentinels, and fails if the input slice or its backing array changed.
-func devGoEnvChecked(t *testing.T, environ []string, owned, dir string) []string {
+func devGoEnvChecked(t *testing.T, environ []string, owned []string, dir string) []string {
 	t.Helper()
 	backing := make([]string, len(environ), len(environ)+4)
 	copy(backing, environ)
@@ -87,7 +145,7 @@ func TestDevGoEnvGoFlags(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := devGoEnvChecked(t, tc.in, "", ""); !slices.Equal(got, tc.want) {
+			if got := devGoEnvChecked(t, tc.in, nil, ""); !slices.Equal(got, tc.want) {
 				t.Fatalf("devGoEnv(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
@@ -95,15 +153,18 @@ func TestDevGoEnvGoFlags(t *testing.T) {
 }
 
 func TestDevGoEnvGoTmpDir(t *testing.T) {
-	owned := filepath.Join(t.TempDir(), "exec-exits", devGoTmpName)
-	dir := filepath.Join(owned, "job")
-	stale := filepath.Join(owned, "old")
+	root, old := devGoTmpRoots(filepath.Join(t.TempDir(), "exec-exits"))
+	owned := []string{root, old}
+	dir := filepath.Join(root, "job")
+	stale := filepath.Join(root, "old")
+	staleOld := filepath.Join(old, "job")
 	ext := filepath.Join(t.TempDir(), "ext")
 	cases := []struct {
-		name       string
-		in         []string
-		owned, dir string
-		want       []string
+		name  string
+		in    []string
+		owned []string
+		dir   string
+		want  []string
 	}{
 		{"unset gets dir", nil, owned, dir, []string{"GOTMPDIR=" + dir}},
 		{"empty gets dir", []string{"GOTMPDIR="}, owned, dir, []string{"GOTMPDIR=" + dir}},
@@ -111,10 +172,14 @@ func TestDevGoEnvGoTmpDir(t *testing.T) {
 		{"caller lower key canonical", []string{"gotmpdir=" + ext}, owned, dir, []string{"GOTMPDIR=" + ext}},
 		{"stale upper then caller lower", []string{"GOTMPDIR=" + stale, "gotmpdir=" + ext}, owned, dir, []string{"GOTMPDIR=" + ext}},
 		{"caller upper then stale lower", []string{"GOTMPDIR=" + ext, "gotmpdir=" + stale}, owned, dir, []string{"GOTMPDIR=" + dir}},
-		{"owned root replaced", []string{"GOTMPDIR=" + owned}, owned, dir, []string{"GOTMPDIR=" + dir}},
-		{"prefix sibling is caller", []string{"GOTMPDIR=" + owned + "2"}, owned, dir, []string{"GOTMPDIR=" + owned + "2"}},
+		{"owned root replaced", []string{"GOTMPDIR=" + root}, owned, dir, []string{"GOTMPDIR=" + dir}},
+		{"old root value replaced", []string{"GOTMPDIR=" + staleOld}, owned, dir, []string{"GOTMPDIR=" + dir}},
+		{"old root itself replaced", []string{"GOTMPDIR=" + old}, owned, dir, []string{"GOTMPDIR=" + dir}},
+		{"prefix sibling is caller", []string{"GOTMPDIR=" + root + "2"}, owned, dir, []string{"GOTMPDIR=" + root + "2"}},
+		{"old prefix sibling is caller", []string{"GOTMPDIR=" + old + "2"}, owned, dir, []string{"GOTMPDIR=" + old + "2"}},
 		{"owned without dir unset", []string{"GOTMPDIR=" + ext, "gotmpdir=" + stale}, owned, "", nil},
-		{"no owned root keeps value", []string{"GOTMPDIR=" + stale}, "", "", []string{"GOTMPDIR=" + stale}},
+		{"old root without dir unset", []string{"GOTMPDIR=" + staleOld}, owned, "", nil},
+		{"no owned root keeps value", []string{"GOTMPDIR=" + stale}, nil, "", []string{"GOTMPDIR=" + stale}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,13 +229,25 @@ func TestDevGoTmpOwnedBoundary(t *testing.T) {
 	}
 }
 
+// TestDevGoLegacyLaunchEnv: a legacy launch derives the same ws-owned roots
+// from the state options as a Hosted over that cache's ExitDir, and unsets an
+// inherited value under either.
 func TestDevGoLegacyLaunchEnv(t *testing.T) {
 	opts := wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")}
 	cache, err := wsstate.CacheRoot(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := filepath.Join(cache, "dashboard", "exec-exits", devGoTmpName, "job")
+	exitDir := devMkdir(t, filepath.Join(cache, "dashboard", "exec-exits"))
+	fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: exitDir}
+	fx.open(time.Hour)
+	defer fx.h.Close()
+	root, old := fx.h.dev.root, filepath.Join(exitDir, devGoTmpName)
+	if root == "" || devGoTmpOwned(root, cache, false) || !slices.Equal(fx.h.dev.owned, []string{root, old}) {
+		t.Fatalf("hosted roots root=%q owned=%q", root, fx.h.dev.owned)
+	}
+	stale := filepath.Join(root, "job")
+	staleOld := filepath.Join(old, "job")
 	ext := filepath.Join(t.TempDir(), "ext")
 	cases := []struct {
 		name     string
@@ -178,6 +255,7 @@ func TestDevGoLegacyLaunchEnv(t *testing.T) {
 	}{
 		{"no GOTMPDIR", []string{"A=1"}, []string{"A=1", "GOFLAGS=-trimpath"}},
 		{"owned unset", []string{"GOTMPDIR=" + stale}, []string{"GOFLAGS=-trimpath"}},
+		{"old root unset", []string{"GOTMPDIR=" + staleOld}, []string{"GOFLAGS=-trimpath"}},
 		{"owned lower overrides caller", []string{"GOTMPDIR=" + ext, "gotmpdir=" + stale}, []string{"GOFLAGS=-trimpath"}},
 		{"caller kept", []string{"GOTMPDIR=" + ext}, []string{"GOFLAGS=-trimpath", "GOTMPDIR=" + ext}},
 	}
@@ -211,7 +289,8 @@ func TestDevGoLegacyLaunchReachesChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := filepath.Join(cache, "dashboard", "exec-exits", devGoTmpName, "job")
+	gotmp, old := devGoTmpRoots(filepath.Join(cache, "dashboard", "exec-exits"))
+	stale := filepath.Join(gotmp, "job")
 	root := gitRoot(t)
 	base := devTestEnviron("DEVGO_HELPER_PROCESS=1", "GOFLAGS=-v", "GOTMPDIR="+stale)
 	if tmp := os.Getenv("TMPDIR"); tmp != "" {
@@ -225,7 +304,7 @@ func TestDevGoLegacyLaunchReachesChild(t *testing.T) {
 	if res.Status != stateSucceeded || strings.TrimSpace(res.Stdout) != "-v -trimpath||false" {
 		t.Fatalf("legacy launch = %#v", res)
 	}
-	if devExists(filepath.Dir(stale)) {
+	if devExists(gotmp) || devExists(old) {
 		t.Fatal("legacy launch created a Go temp root")
 	}
 }
@@ -267,14 +346,17 @@ func TestDevGoHostedLaunchBoundary(t *testing.T) {
 				t.Fatalf("request environ mutated: %q", req.Environ)
 			}
 			env := fx.holders.spawnOf(v.HolderID).Env
-			dir := filepath.Join(fx.exitDir, devGoTmpName, v.ID)
+			if root, _ := devGoTmpRoots(fx.exitDir); fx.h.dev.root != root {
+				t.Fatalf("root = %q, want %q", fx.h.dev.root, root)
+			}
+			dir := filepath.Join(fx.h.dev.root, v.ID)
 			if tc.local {
 				_, lower := env["goflags"]
 				if env["GOFLAGS"] != "-v -trimpath" || lower || env["GOTMPDIR"] != dir || !devExists(dir) {
 					t.Fatalf("local spawn env GOFLAGS=%q lower=%t GOTMPDIR=%q dir=%t", env["GOFLAGS"], lower, env["GOTMPDIR"], devExists(dir))
 				}
 			} else {
-				entries, _ := os.ReadDir(filepath.Join(fx.exitDir, devGoTmpName))
+				entries, _ := os.ReadDir(fx.h.dev.root)
 				if !maps.Equal(env, environMap(environ)) || len(entries) != 0 || strings.Contains(strings.Join(fx.holders.spawnOf(v.HolderID).Argv, " "), "-trimpath") {
 					t.Fatalf("remote spawn env=%v entries=%d", env, len(entries))
 				}
@@ -292,7 +374,7 @@ func TestDevGoHostedTerminalCleanup(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			fx := newHostedFixture(t, time.Hour)
 			defer fx.h.Close()
-			root := filepath.Join(fx.exitDir, devGoTmpName)
+			root := fx.h.dev.root
 			var atSpawn atomic.Int32
 			fx.holders.beforeSpawn = func(string) {
 				entries, _ := os.ReadDir(root)
@@ -420,7 +502,7 @@ func TestDevGoPrepareLaunch(t *testing.T) {
 // which its own end removes.
 func TestDevGoStartSweep(t *testing.T) {
 	exitDir := t.TempDir()
-	root := filepath.Join(exitDir, devGoTmpName)
+	root, _ := devGoTmpRoots(exitDir)
 	orphan := devMkdir(t, filepath.Join(root, "orphan", "go-build1"))
 	if err := os.WriteFile(filepath.Join(root, "loose"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -465,8 +547,9 @@ func TestDevGoStartSweep(t *testing.T) {
 }
 
 // TestDevGoUnsafeRootDisables: a linked gotmp root or ExitDir disables
-// per-job directories (-trimpath stays) and an inherited ws-owned GOTMPDIR
-// is unset rather than kept; nothing outside is swept or created.
+// per-job directories (-trimpath stays) with one log line, and an inherited
+// ws-owned GOTMPDIR is unset rather than kept; nothing outside is swept or
+// created.
 func TestDevGoUnsafeRootDisables(t *testing.T) {
 	for _, link := range []string{"root", "exitDir"} {
 		t.Run(link, func(t *testing.T) {
@@ -475,22 +558,23 @@ func TestDevGoUnsafeRootDisables(t *testing.T) {
 			orphan := devMkdir(t, filepath.Join(external, "orphan"))
 			exitDir := real
 			if link == "root" {
-				if os.Symlink(external, filepath.Join(real, devGoTmpName)) != nil {
+				root, _ := devGoTmpRoots(exitDir)
+				if os.Symlink(external, root) != nil {
 					t.Skip("symlinks unavailable")
 				}
+				t.Cleanup(func() { _ = os.Remove(root) })
 			} else {
 				exitDir = filepath.Join(t.TempDir(), "exits")
 				if os.Symlink(real, exitDir) != nil {
 					t.Skip("symlinks unavailable")
 				}
 			}
-			fx := &hostedFixture{t: t, holders: newFakeExecHolders(), sessions: newFakeExecSessions(), store: newMemHostedStore(), exitDir: exitDir}
-			fx.open(time.Hour)
-			defer fx.h.Close()
-			if fx.h.dev.root != "" || fx.h.dev.owned != filepath.Join(exitDir, devGoTmpName) {
-				t.Fatalf("dev state root=%q owned=%q", fx.h.dev.root, fx.h.dev.owned)
+			root, old := devGoTmpRoots(exitDir)
+			fx, logs := devOpenLogged(t, exitDir)
+			if fx.h.dev.root != "" || fx.h.dev.legacy != "" || !slices.Equal(fx.h.dev.owned, []string{root, old}) {
+				t.Fatalf("dev state root=%q legacy=%q owned=%q", fx.h.dev.root, fx.h.dev.legacy, fx.h.dev.owned)
 			}
-			stale := filepath.Join(exitDir, devGoTmpName, "old")
+			stale := filepath.Join(root, "old")
 			v, err := fx.launch(context.Background(), nil, HostedLaunch{Root: real, Environ: devTestEnviron("GOTMPDIR=" + stale), Async: true})
 			if err != nil {
 				t.Fatal(err)
@@ -501,17 +585,147 @@ func TestDevGoUnsafeRootDisables(t *testing.T) {
 			if env["GOFLAGS"] != "-trimpath" || tmp || !devExists(orphan) || len(entries) != 1 {
 				t.Fatalf("env=%v external entries=%d", env, len(entries))
 			}
-			if link == "exitDir" && devExists(filepath.Join(real, devGoTmpName)) {
-				t.Fatal("root created through a linked ExitDir")
+			if link == "exitDir" && (devExists(filepath.Join(real, devGoTmpName)) || devExists(root)) {
+				t.Fatal("root created for a linked ExitDir")
+			}
+			if n := logs.count("per-job GOTMPDIR disabled"); n != 1 {
+				t.Fatalf("refusal logged %d times: %q", n, logs.String())
 			}
 			fx.holders.exit(v.HolderID, 0)
 		})
 	}
 	h := &Hosted{opts: HostedOptions{ExitDir: filepath.Join("rel", "exits")}}
 	h.devInit()
-	if h.dev.root != "" || h.dev.owned != "" {
+	if h.dev.root != "" || len(h.dev.owned) != 0 {
 		t.Fatalf("relative ExitDir root=%q owned=%q", h.dev.root, h.dev.owned)
 	}
+}
+
+// TestDevGoRootUnderCacheRefused: a temp directory beneath a guarded cache
+// root (the cache above ExitDir, the default cache root, the home default
+// cache root, or a link resolving into one) disables per-job directories
+// with one log line, creates nothing inside the cache, and still unsets an
+// inherited ws-owned GOTMPDIR.
+func TestDevGoRootUnderCacheRefused(t *testing.T) {
+	for _, where := range []string{"exitCache", "defaultCache", "homeCache", "linkedCache"} {
+		t.Run(where, func(t *testing.T) {
+			cache := devMkdir(t, filepath.Join(t.TempDir(), "cache"))
+			exitDir := t.TempDir()
+			tmp := filepath.Join(cache, "tmp")
+			switch where {
+			case "exitCache":
+				exitDir = devMkdir(t, filepath.Join(cache, "dashboard", "exec-exits"))
+			case "defaultCache":
+				t.Setenv(wsstate.EnvCacheHome, cache)
+			case "homeCache":
+				home := t.TempDir()
+				t.Setenv(wsstate.EnvCacheHome, "")
+				t.Setenv("HOME", home)
+				t.Setenv("USERPROFILE", home)
+				cache = devMkdir(t, filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
+				tmp = filepath.Join(cache, "tmp")
+			case "linkedCache":
+				exitDir = devMkdir(t, filepath.Join(cache, "dashboard", "exec-exits"))
+				link := filepath.Join(t.TempDir(), "link")
+				if os.Symlink(cache, link) != nil {
+					t.Skip("symlinks unavailable")
+				}
+				tmp = filepath.Join(link, "tmp")
+			}
+			devSetTempDir(t, tmp)
+			root, old := devGoTmpRoots(exitDir)
+			fx, logs := devOpenLogged(t, exitDir)
+			if fx.h.dev.root != "" || !slices.Equal(fx.h.dev.owned, []string{root, old}) {
+				t.Fatalf("dev state root=%q owned=%q", fx.h.dev.root, fx.h.dev.owned)
+			}
+			if devExists(filepath.Join(cache, "tmp")) {
+				t.Fatal("refused root created inside the cache")
+			}
+			if n := logs.count("protected cache root"); n != 1 || logs.count(root) != 1 {
+				t.Fatalf("refusal logged %d times: %q", n, logs.String())
+			}
+			v, err := fx.launch(context.Background(), nil, HostedLaunch{Environ: devTestEnviron("GOTMPDIR=" + filepath.Join(root, "stale")), Async: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := fx.holders.spawnOf(v.HolderID).Env
+			if _, tmp := env["GOTMPDIR"]; tmp || env["GOFLAGS"] != "-trimpath" {
+				t.Fatalf("refused root launch env=%v", env)
+			}
+			fx.holders.exit(v.HolderID, 0)
+		})
+	}
+}
+
+// TestDevGoOldRootTransition: leftovers of the old <ExitDir>/gotmp root are
+// reclaimed with the sweep predicate (orphan and terminal removed, running
+// kept until its own end), the emptied old root is removed, and an inherited
+// value under it is replaced by the new per-job directory. A linked old root
+// is never swept.
+func TestDevGoOldRootTransition(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		exitDir := t.TempDir()
+		old := filepath.Join(exitDir, devGoTmpName)
+		orphan := devMkdir(t, filepath.Join(old, "orphan", "go-build1"))
+		loose := filepath.Join(old, "loose")
+		if err := os.WriteFile(loose, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fx, _ := devOpenLogged(t, exitDir)
+		if fx.h.dev.legacy != old || fx.h.dev.root == "" || devExists(filepath.Dir(orphan)) || !devExists(loose) {
+			t.Fatalf("startup sweep legacy=%q root=%q orphan=%t", fx.h.dev.legacy, fx.h.dev.root, devExists(filepath.Dir(orphan)))
+		}
+		if err := os.Remove(loose); err != nil {
+			t.Fatal(err)
+		}
+		admitRetentionJob(t, fx.h, "lead", "running", 1, 1, false)
+		admitRetentionJob(t, fx.h, "lead", "ended", 2, 2, true)
+		for _, id := range []string{"running", "ended", "unknown"} {
+			devMkdir(t, filepath.Join(old, id))
+		}
+		fx.h.sweepDevGoTmp()
+		fx.h.mu.Lock()
+		running, ended := fx.h.jobs["running"], fx.h.jobs["ended"]
+		adopted := running.dev.gotmp == filepath.Join(old, "running") && fx.h.retentionGuardedLocked(running)
+		settled := ended.dev.gotmp == "" && !ended.scriptCleaning
+		fx.h.mu.Unlock()
+		if !adopted || !settled || devExists(filepath.Join(old, "ended")) || devExists(filepath.Join(old, "unknown")) || !devExists(filepath.Join(old, "running")) {
+			t.Fatalf("old-root sweep adopted=%t settled=%t", adopted, settled)
+		}
+		fx.h.mu.Lock()
+		cleanup := fx.h.endLocked(running)
+		fx.h.mu.Unlock()
+		fx.h.finishScriptCleanup(cleanup)
+		if devExists(filepath.Join(old, "running")) || running.dev.gotmp != "" || devExists(old) {
+			t.Fatalf("old root after the running job's end: exists=%t", devExists(old))
+		}
+		v, err := fx.launch(context.Background(), nil, HostedLaunch{Environ: devTestEnviron("GOTMPDIR=" + filepath.Join(old, "stale")), Async: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(fx.h.dev.root, v.ID)
+		if got := fx.holders.spawnOf(v.HolderID).Env["GOTMPDIR"]; got != dir || devExists(old) {
+			t.Fatalf("old-root inherited GOTMPDIR became %q", got)
+		}
+		fx.holders.exit(v.HolderID, 0)
+		eventuallyExec(t, "the job's Go temp directory removed", func() bool { return !devExists(dir) })
+	})
+	t.Run("linked", func(t *testing.T) {
+		exitDir := t.TempDir()
+		external := devMkdir(t, filepath.Join(t.TempDir(), "external"))
+		orphan := devMkdir(t, filepath.Join(external, "orphan"))
+		old := filepath.Join(exitDir, devGoTmpName)
+		if os.Symlink(external, old) != nil {
+			t.Skip("symlinks unavailable")
+		}
+		fx, _ := devOpenLogged(t, exitDir)
+		if fx.h.dev.legacy != "" || fx.h.dev.root == "" || !devExists(orphan) || !devExists(old) {
+			t.Fatalf("linked old root legacy=%q root=%q orphan=%t", fx.h.dev.legacy, fx.h.dev.root, devExists(orphan))
+		}
+		if err := fx.h.removeDevGoTmp(filepath.Join(old, "orphan")); !errors.Is(err, errDevGoTmpForeign) || !devExists(orphan) {
+			t.Fatalf("removeDevGoTmp through a linked old root = %v", err)
+		}
+	})
 }
 
 // TestDevGoRemoveRootSwap: removal acts only on a direct child of the root
