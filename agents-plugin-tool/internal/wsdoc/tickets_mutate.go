@@ -331,6 +331,19 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 		}
 	}
 
+	// promoted: is frontmatter-only (sage body digests ignore it) and is
+	// written inside the settle window so the rollback `original` captured
+	// above covers it. Every to==ready move from idea/todo is upward, so
+	// settlesReview is true here; an empty Today writes nothing.
+	if to == "ready" && settlesReview && strings.TrimSpace(opts.Today) != "" {
+		if err := writeFrontmatterField(absOld, map[string]string{"promoted": strings.TrimSpace(opts.Today)}); err != nil {
+			if !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
+				return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
+			}
+			return TicketMutateResult{}, err
+		}
+	}
+
 	if err := moveTicket(root, scope, runner, opts.Plain, oldPath, newPath); err != nil {
 		// Two guards, both required. ticketBytesChanged keeps the notice to the
 		// frontmatter this call actually changed: reading the postures back off
