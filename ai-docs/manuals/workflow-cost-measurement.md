@@ -1,5 +1,5 @@
 ---
-summary: Qualitative before/after measurement of workflow cost from git history and the ticket tree; read-only, every indicator states its command, project-neutral
+summary: Read-only before/after workflow-cost measurement from git history and tickets
 ---
 
 # Workflow Cost Measurement

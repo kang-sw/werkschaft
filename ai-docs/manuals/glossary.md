@@ -1,5 +1,5 @@
 ---
-summary: Canonical Werkschaft and ws terminology, session identity, workspace boundaries, and ambient context
+summary: Canonical Werkschaft/ws terms - session identity, workspace boundaries, ambient context
 ---
 
 # Glossary

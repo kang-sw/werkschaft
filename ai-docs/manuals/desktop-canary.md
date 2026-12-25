@@ -1,5 +1,5 @@
 ---
-summary: Optional Desktop dry runs, canary publication, signing, native acceptance, and return to stable
+summary: Desktop dry runs, canary publication, signing, native acceptance, return to stable
 ---
 
 # Desktop dry runs and canaries

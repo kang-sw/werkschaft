@@ -36,7 +36,7 @@ Building on Track 1's common package manifest, `.werkschaft/` installation roots
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/config-settings-ui.md`
   - `ai-docs/manuals/dashboard-style.md`
-  - `ai-docs/manuals/frontend-typescript.md`
+  - `ai-docs/manuals/frontend-authoring.md`
   - `ai-docs/manuals/companion-pet-rigging.md`
   - `ai-docs/manuals/release-compatibility.md`
   - `ai-docs/manuals/performance.md`

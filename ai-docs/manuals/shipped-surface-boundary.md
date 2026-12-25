@@ -1,5 +1,5 @@
 ---
-summary: Required before editing any text that ships to a downstream project - playbooks, skills, templates, embedded conventions, and every string the MCP tooling emits to an agent
+summary: Before editing downstream-shipped text - playbooks, skills, templates, MCP output strings
 ---
 
 # Shipped Surface Boundary

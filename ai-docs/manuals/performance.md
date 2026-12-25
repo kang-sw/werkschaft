@@ -1,5 +1,5 @@
 ---
-summary: Required before changing how native tooling or the daemon stores data, touches files, or spawns processes - the five storage types (ring, SQLite, files), bounded hot/active working-set caches, lazy cold-data access, delta appends, whole-file retention, active-store handles, hot interactive paths free of redundant file I/O, and per-action file-operation measurement
+summary: Before changing storage, file I/O, or process spawns - store types, bounded caches, budgets
 ---
 
 # Performance

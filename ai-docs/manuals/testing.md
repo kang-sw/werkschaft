@@ -1,5 +1,5 @@
 ---
-summary: Required before changing Go tests or support code - unified 1m/3m wait criteria, 3-class escape taxonomy, full-surface AST wait ratchet, OS/CI-parity static guards, and opt-in timing/browser lanes
+summary: Before changing Go tests/support code - unified waits, ratchet, OS/CI-parity guards, lanes
 ---
 
 # Testing

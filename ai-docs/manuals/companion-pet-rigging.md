@@ -1,5 +1,5 @@
 ---
-summary: VRM companion manifests, Clip V2 sentinel defaults, and Rig Studio authoring and previews.
+summary: VRM companion manifests, Clip V2 sentinel defaults, Rig Studio authoring and previews
 ---
 
 # Werkschaft Lead Companion: VRM Rigging

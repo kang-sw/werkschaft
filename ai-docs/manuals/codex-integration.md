@@ -1,5 +1,5 @@
 ---
-summary: Probed Codex CLI behavior
+summary: Probed Codex CLI behavior - plugin refresh and plugin-managed MCP config
 ---
 
 # Codex CLI Integration Reference

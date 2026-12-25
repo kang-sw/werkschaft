@@ -1,5 +1,5 @@
 ---
-summary: Install and diagnose optional gotto-hando desktop control on Windows, including managed downloads and corporate security review.
+summary: Install/diagnose optional gotto-hando desktop control on Windows, incl. security review
 ---
 
 # gotto-hando on Windows

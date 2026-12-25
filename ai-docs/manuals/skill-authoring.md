@@ -1,5 +1,5 @@
 ---
-summary: Authoring standard for skills, playbooks, agent prompts, and conventions written for current-generation models — reader model, rule lifecycle, rule tests, layouts, audits
+summary: Authoring standard for skills, playbooks, agent prompts, conventions - rules, layouts, audits
 ---
 
 # Skill Authoring

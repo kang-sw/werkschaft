@@ -1,5 +1,5 @@
 ---
-summary: MCP operational runbook, launcher environment, release and verification steps
+summary: MCP operational runbook - launcher environment, release, verification
 ---
 
 # ws MCP Operations Runbook

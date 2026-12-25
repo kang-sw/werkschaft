@@ -1,10 +1,10 @@
 {
   "key": "rule.unified-test-wait-criteria",
-  "value": "Owner directive 2026-12-14 (261214-feat-unified-go-test-wait-criteria-and-static-guards): every NEW or MODIFIED test must use the unified wait criteria. Go: positive waits use wstestutil.Wait / WaitSignal / WaitContext / WaitDeadline (global 1m local / 3m CI budget, WS_TEST_WAIT_TIMEOUT override, clamped to t.Deadline()-5s, 30s stall logs); no new time.Sleep, time.After, raw time.NewTimer/NewTicker/Tick/AfterFunc, time.Now().Add deadline loops, non-browser context.WithTimeout/WithDeadline, or positive-budget WaitFor(t, >0)/Deadline(t, >0). Timeout-error paths use a fake clock or ShortTimeoutContext/ShortTimeoutTimer (<=2s); negative/quiescence checks use a causal barrier or an inline `// testwait:allow-negative <reason>`; elapsed-time measurements need //go:build timing. TestTestwaitRatchet fails on any new unbaselined site; never add baseline rows for new code. OS/CI parity (TestWindowsTestStaticGuards): no runtime.GOROOT() without exec.LookPath(\"go\") fallback, no POSIX Mode().Perm() assertions without a Windows guard, no node/npm/esbuild/node_modules requirement outside //go:build browser. JS/TS/Playwright: no new per-test timeout literals, fixed page.waitForTimeout sleeps, or node:test { timeout } values; use condition-based waits and inherited harness defaults. Full rules: ai-docs/manuals/testing.md and ai-docs/manuals/frontend-authoring.md.",
+  "value": "New/modified tests: Go positive waits use wstestutil.Wait*; no new raw sleep/timer/ticker, Now().Add deadline loops, non-browser context timeouts, or positive WaitFor/Deadline budgets. Timeout paths: fake clock or ShortTimeout* (<=2s). Negative checks: causal barrier or `// testwait:allow-negative <reason>`. Elapsed timing: //go:build timing. No new ratchet baselines. Windows parity: TestWindowsTestStaticGuards. JS/Playwright: condition-based waits only. Full: ai-docs/manuals/testing.md, frontend-authoring.md.",
   "priority": 90,
   "written_at": "2026-12-14T11:52:38Z",
   "visible": true,
   "expose_to_workers": true,
-  "updated_at": "2026-12-14T11:52:38Z",
-  "reason": "Owner directive 2026-12-14 19:44 KST: mandatory Day-1 unified test wait criteria for parallel workers (261214-feat-unified-go-test-wait-criteria-and-static-guards)"
+  "updated_at": "2026-12-25T10:35:13Z",
+  "reason": "Owner directive 2026-12-14: Day-1 unified test wait criteria (261214-feat-unified-go-test-wait-criteria-and-static-guards)"
 }

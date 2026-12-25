@@ -149,7 +149,7 @@ Source paths beginning `internal/` in this table are relative to `agents-plugin-
 - Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 - Convention: ai-docs/manuals/config-settings-ui.md (declared for agents-plugin-tool/internal/mcp/config_tuning_catalog.go)
 
-If dashboard frontend/assets change, apply the matching dashboard-style, frontend-typescript and live-ui-workflow conventions before editing. Catalog integration alone does not authorize a UI redesign.
+If dashboard frontend/assets change, apply the matching dashboard-style, frontend-authoring and live-ui-workflow conventions before editing. Catalog integration alone does not authorize a UI redesign.
 
 - Hard prerequisite: `261212-feat-worktree-squad-leader-and-star-deprecation` must land before hotfix runtime implementation depends on its interfaces; frontmatter `blocked-by:` records this landing gate. Do not fabricate its role or delivery API before it lands.
 - Coordinate with `261212-feat-review-watermark-non-blocking-immediate-sweep`. Inspect whichever behavior has landed; generic watermark scheduling must neither block reconciliation indefinitely nor satisfy the hotfix obligation without an actual full sweep.
