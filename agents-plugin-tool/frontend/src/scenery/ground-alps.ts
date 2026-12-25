@@ -8,7 +8,7 @@ import type { Frame } from '../companion-stage/renderer.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
 import type { PastureDraw, PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
-import { buildRange, buildValley, buildSpur, scatterTrees, scatterTussocks } from './ground-alps-terrain.ts';
+import { buildRange, buildValley, buildSpur, splitCliff, scatterTrees, scatterTussocks } from './ground-alps-terrain.ts';
 import { buildFalls, buildLookout, buildSpruce, buildVillage } from './ground-alps-details.ts';
 import { createForest } from './ground-alps-forest.ts';
 import * as shader from './ground-alps-shaders.ts';
@@ -129,10 +129,14 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const spur = buildSpur(), trough = buildValley(), land = [spur, trough, buildRange()];
     // Keep the 1.6M-triangle trough out of the same refresh slice as
     // the snow range and the spur. They share the same projection.
+    const cliff = splitCliff(trough);
     for (const mesh of land) {
-      solid(materials, shader.LAND, shader.TERRAIN, mesh.vertices, [3, 3, 4, 2], mesh.indices, undefined,
-        mesh === trough ? valleyCasters : landCasters);
+      solid(materials, shader.LAND, shader.TERRAIN, mesh.vertices, [3, 3, 4, 2],
+        mesh === trough ? cliff.cached : mesh.indices, undefined, mesh === trough ? valleyCasters : landCasters);
     }
+    materials.push(kit.pass(shader.LAND, shader.CLIFF_MATERIAL, [[cliff.patch, [3, 3, 4, 2]]],
+      0, 1, cliff.live, undefined, configure));
+    solid(lit, shader.LAND, shader.CLIFF, cliff.patch, [3, 3, 4, 2], cliff.live, undefined, valleyCasters);
     const tussocks = scatterTussocks(spur);
     const clumpsOnSpur = splitFoliage(tussocks, 115);
     const tuft = new Float32Array([

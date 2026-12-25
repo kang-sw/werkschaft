@@ -191,13 +191,54 @@ function surface(columns: number, rows: number, zAt: (j: number) => number,
   return { vertices, indices };
 }
 
+const VALLEY_COLUMNS = 721;
+
 export function buildValley() {
-  return surface(721, 1121, j => 420 + 3.9 * j + .00297 * j * j, z => {
+  return surface(VALLEY_COLUMNS, 1121, j => 420 + 3.9 * j + .00297 * j * j, z => {
     const left = crossSection(z, -1), right = crossSection(z, 1);
     return u => {
       return (u < 0 ? left : right)(traverse(u));
     };
   }, true);
+}
+
+// The main waterfall needs full pixel-frequency limestone and MSAA depth.
+// Give the two passes disjoint triangles with identical boundary vertices.
+// Keep the original traversal order for procedural tree placement.
+export function splitCliff({ vertices, indices }: LandMesh) {
+  const cells = VALLEY_COLUMNS - 1;
+  const row = cells * 6;
+  // On the right wall the toe and lip are at traverses 420 and 720.
+  // Include a narrow apron at each end of the vertical band.
+  const start = cells * 2 / 3, end = cells * .8 + 2;
+  const z = (j: number) => vertices[j * VALLEY_COLUMNS * STRIDE + 2]!;
+  let first = 0;
+  while (z(first) < 1540) first++;
+  let last = first;
+  while (z(last) < 2440) last++;
+
+  // Pack the narrow strip into contiguous rows for the live vertex pass.
+  const width = end - start + 1, height = last - first + 1;
+  const patch = new Float32Array(width * height * STRIDE);
+  const live = new Uint16Array((width - 1) * (height - 1) * 6);
+  const cached = new Uint32Array(indices.length - live.length);
+  let from = 0, to = 0, k = 0;
+  for (let j = first; j <= last; j++) {
+    const v = (j * VALLEY_COLUMNS + start) * STRIDE;
+    patch.set(vertices.subarray(v, v + width * STRIDE), (j - first) * width * STRIDE);
+    if (j === last) break;
+    const a = j * row + start * 6;
+    cached.set(indices.subarray(from, a), to);
+    to += a - from;
+    from = j * row + end * 6;
+    for (let i = 0; i < width - 1; i++) {
+      const p = (j - first) * width + i;
+      live[k++] = p; live[k++] = p + width; live[k++] = p + width + 1;
+      live[k++] = p + width + 1; live[k++] = p + 1; live[k++] = p;
+    }
+  }
+  cached.set(indices.subarray(from), to);
+  return { cached, live, patch };
 }
 
 export function buildRange() {

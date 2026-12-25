@@ -187,7 +187,10 @@ export function buildFalls() {
 // Sample the stage's curved lookout at blade-root spacing.
 export function buildLookout() {
   const v: number[] = [], idx: number[] = [];
-  for (let j = 0; j <= 120; j++) {
+  // Along a ray the knoll drops as .0115*z + eye/z plus its angular
+  // slope. Even at maximum eye shift, the crest is before 11.1 m.
+  // Retain the rows through 11.75 m, including a rasterization margin.
+  for (let j = 0; j <= 70; j++) {
     const z = .55 + j * .16;
     for (let i = 0; i <= 256; i++) {
       const k = v.length / 2;

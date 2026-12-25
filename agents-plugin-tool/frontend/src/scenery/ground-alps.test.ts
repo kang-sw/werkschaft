@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSpruce, buildVillage, buildFalls } from './ground-alps-details.ts';
-import { axis, falls, floorY, hamlet, mountain, spurY, wallPoint } from './ground-alps-terrain.ts';
+import { axis, falls, floorY, hamlet, mountain, spurY, wallPoint, buildValley, splitCliff } from './ground-alps-terrain.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
 import { createSkyBase } from './sky-base.ts';
@@ -29,6 +29,34 @@ test('the opening trough joins both aprons without a vertical step', () => {
     const at = wallPoint(side, z, 180), beyond = wallPoint(side, z, 180.001);
     assert.ok(Math.abs(at[1] - beyond[1]) < .001);
   }
+});
+
+test('limestone and valley meshes partition the original cells without overlap or gaps', () => {
+  const valley = buildValley();
+  const { cached, live, patch } = splitCliff(valley);
+  assert.equal(cached.length + live.length, valley.indices.length);
+  assert.ok(live instanceof Uint16Array);
+  const stride = 12;
+  // The live shader omits permanent snow, road, river and near-field turf.
+  for (let i = 0; i < patch.length; i += stride) {
+    assert.ok(patch[i + 1]! < 700 && patch[i + 2]! > 1170);
+    assert.ok(patch[i + 8]! > 7 && patch[i + 9]! > 204);
+  }
+  // Reassemble in the original order, checking every corner of each
+  // omitted cell against its packed counterpart, including edge normals.
+  let baked = 0, wall = 0;
+  for (let i = 0; i < valley.indices.length; i += 6) {
+    if (cached[baked] === valley.indices[i]) {
+      for (let j = 0; j < 6; j++) assert.equal(cached[baked++], valley.indices[i + j]);
+      continue;
+    }
+    for (let j = 0; j < 6; j++) {
+      const a = valley.indices[i + j]! * stride, b = live[wall++]! * stride;
+      assert.deepEqual(patch.subarray(b, b + stride), valley.vertices.subarray(a, a + stride));
+    }
+  }
+  assert.equal(baked, cached.length);
+  assert.equal(wall, live.length);
 });
 
 test('the hillside hamlet has grounded buildings, a steeple and lit windows', () => {
@@ -108,6 +136,9 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
     const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
     assert.ok(!meshes.some(c => c.args[1] === far || c.args[2] === gl.UNSIGNED_INT));
+    const wall = meshes.find(c => c.args[1] === 30380 * 3);
+    assert.ok(wall && wall.args[2] === gl.UNSIGNED_SHORT && wall.args[4] === 1);
+    assert.ok(bake.some(c => c.args[1] === wall.args[1] && c.args[2] === gl.UNSIGNED_SHORT));
     assert.ok(calls.some(c => c.framebuffer === forest && c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT1));
     const liveTrees = meshes.find(c => c.args[1] === near);
     assert.ok(liveTrees && Number(liveTrees.args[4]) > 30);

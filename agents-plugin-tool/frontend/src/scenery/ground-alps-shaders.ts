@@ -227,7 +227,7 @@ void storeSurface(vec3 n, float ao, float tag) {
   surface = vec4(.5 + .5 * oct,ao,tag / 255.);
 }
 `;
-export const TERRAIN = MATERIAL + GROVE + MEADOW_WIND_GLSL + GRASS + SWEEP + `
+const ROCK = `
 in vec2 vBand;
 void main() {
   vec3 n = normalize(vN);
@@ -263,6 +263,31 @@ void main() {
   float scree = ss(.25,.84,vBand.y + .22 * (grain - .5));
   turf *= 1. - scree;
   stone = mix(stone,vec3(.375,.33,.243) * (.46 + grain), scree);
+`;
+
+// Evaluate the wall at live pixel positions to preserve ledges and streaks.
+// This strip is below the snow line and clear of the river and paths. Only
+// its grassy shelves need the distant meadow colour and moving highlights.
+export const CLIFF = FRAG + CANOPY + GROVE + MEADOW_WIND_GLSL + SWEEP + ROCK + `
+  vec3 albedo = stone;
+  if (turf > 0.) {
+    float swath = fbm3(p * .0084) + .24 * (vn(p * vec2(.039,.076)) - .5);
+    vec3 grass = meadowColour(p,vec2(swath,0.),sweepAt(windAlong(p),windAcross(p)));
+    albedo = mix(stone,grass * uSeasonTint.rgb,turf);
+  }
+  float cover = ss(.02,.65,forest);
+  float sun = visibility(n);
+  if (cover > 0.) {
+    albedo = mix(albedo,.73 * woodland(p) * uSeasonTint.rgb,cover);
+    sun = canopyLight(n,sun,cover);
+  }
+  float snow = uWeatherEnv.y * ss(.13,.73,up);
+  albedo = mix(albedo * (1. - .26 * uWeatherEnv.x),vec3(.93,.98,1.05),snow);
+  outColor = aerial(shade(albedo,n,vData.y,sun));
+}
+`;
+
+const landscape = MATERIAL + GROVE + MEADOW_WIND_GLSL + GRASS + SWEEP + ROCK + `
   float field = hash21(floor(vec2((vData.w + .14 * p.y) * .011,(p.y + .32 * p.x) * .008)));
   float bottom = ss(204.,135.,abs(vData.w));
   float growth = fbm3(p * .0084);
@@ -295,6 +320,15 @@ void main() {
   }
   storeSurface(n,vData.y,tag);
   material = vec4(albedo,snow);
+`;
+export const TERRAIN = landscape + '}';
+
+// The bake and MSAA cover different subpixels. Fill the wall in the bake
+// too, but let the live wall supply its own depth. Here permanent snow is
+// always zero, so the alpha channel can carry the original terrain tag.
+export const CLIFF_MATERIAL = landscape + `
+  material.a = surface.a;
+  surface.a = 226. / 255.;
 }
 `;
 
@@ -429,6 +463,11 @@ void main() {
     vec4 m = texelFetch(uForestMaterial,texel,0);
     vec4 s = texelFetch(uSurface,texel,0);
     float tag = round(s.a * 255.);
+    bool wall = tag == 226.;
+    if (wall) {
+      tag = round(m.a * 255.);
+      m.a = 0.;
+    }
     if (tag < 10.) weight = rockX[x] * rockY[y];
     float z = 1. / inverseZ(depth);
     vec2 ndc = (sampleAt / size - .5) * 2. / uForestScale;
@@ -468,12 +507,12 @@ void main() {
     total += color * weight;
     // A grazing sample should not mask live roofs or waterfalls.
     if (weight > strongest) {
-      nearest = depth;
+      nearest = wall ? 1. : depth;
       strongest = weight;
       dominant = color;
     }
   }
-  if (nearest >= 1.) discard;
+  if (strongest == 0.) discard;
   gl_FragDepth = .5 + .5 * nearest;
   // Where two branches bend apart, fill missing coverage from the
   // dominant surface so the sky cannot flash through the hillside.
