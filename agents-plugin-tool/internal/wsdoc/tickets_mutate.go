@@ -75,9 +75,12 @@ type TicketMutateResult struct {
 	// comment), so TicketsMove only emits a soft warning there and never
 	// blocks — there is no write-then-reject window to report.
 	//
-	// The second is a git move that fails after those writes, and it is
-	// reported only when a sparse-checkout scope is active AND the file really
-	// differs from its pre-call bytes. Both conditions are load-bearing: with
+	// The second is a git move (or, landing at ready/, the promoted: stamp
+	// write) that fails after those writes, and it is reported only when a
+	// sparse-checkout scope is active AND the file really differs from its
+	// pre-call bytes (or, unscoped, when restoring them failed). The text names
+	// only the writes that changed bytes: the sage postures, the promoted:
+	// stamp, or both (settleMoveNotice). Both conditions are load-bearing: with
 	// the filter off this field stays empty exactly as before this feature
 	// existed (the ticket's byte-identical constraint), and a content-identical
 	// re-persist never claims a change it did not make. The window it does
@@ -198,7 +201,7 @@ func TicketsClose(root string, runner GitRunner, opts TicketCloseOptions) (Ticke
 	// .done/.dropped branch.
 	if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(newPath))); err == nil {
 		if warning := ticketUnresolvedPhaseWarning(string(raw)); warning != "" {
-			result.Tip = appendTip(result.Tip, warning)
+			result.Tip = AppendTip(result.Tip, warning)
 		}
 	}
 	return result, nil
@@ -288,19 +291,22 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	settlesReview := isUpwardMove(curStatus, to) && (to == "ready" || (designRequired && !completenessRequired))
 	var readySageWarning string
 	var readySageGateUnresolved bool
-	var written sageReviewPostures
-	// The only write before the move is the settlement below; see
-	// TicketsClose for why an unscoped move restores it on failure.
+	// partial tracks which writes this call actually changed, so a
+	// write-then-reject notice names exactly those (see settleMoveNotice).
+	var partial settleMoveWrites
+	// The only writes before the move are the settlement and the ready-landing
+	// promoted: stamp below; see TicketsClose for why an unscoped move
+	// restores them on failure.
 	var original []byte
 	if settlesReview {
 		original = captureUnscopedTicketBytes(scope, absOld)
-		postures, err := prepareSageReviewForUpwardMove(absOld, stem, opts.SageReview)
+		postures, changed, err := prepareSageReviewForUpwardMove(absOld, stem, opts.SageReview)
 		if err != nil {
 			return TicketMutateResult{}, err
 		}
-		// Remembered for the git-move failure path below: these are the values
-		// this call persisted, as opposed to whatever the file happens to carry.
-		written = postures
+		// Remembered for the failure paths below: these are the values this
+		// call persisted, as opposed to whatever the file happens to carry.
+		partial.postures, partial.posturesChanged = postures, changed
 		if to == "ready" {
 			// Recompute the ready-landing problem set from the postures
 			// prepareSageReviewForUpwardMove already resolved and persisted,
@@ -336,27 +342,34 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	// above covers it. Every to==ready move from idea/todo is upward, so
 	// settlesReview is true here; an empty Today writes nothing.
 	if to == "ready" && settlesReview && strings.TrimSpace(opts.Today) != "" {
-		if err := writeFrontmatterField(absOld, map[string]string{"promoted": strings.TrimSpace(opts.Today)}); err != nil {
-			if !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
-				return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
+		promoted := strings.TrimSpace(opts.Today)
+		changed, err := writeFrontmatterFieldChanged(absOld, map[string]string{"promoted": promoted})
+		if err != nil {
+			// Same two guards as the git-move failure below.
+			if ticketBytesChanged(absOld, before) || !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
+				return TicketMutateResult{PartialMutationNotice: settleMoveNotice(partial)}, err
 			}
 			return TicketMutateResult{}, err
+		}
+		if changed {
+			partial.promoted = promoted
 		}
 	}
 
 	if err := moveTicket(root, scope, runner, opts.Plain, oldPath, newPath); err != nil {
-		// Two guards, both required. ticketBytesChanged keeps the notice to the
-		// frontmatter this call actually changed: reading the postures back off
-		// disk (the previous shape) reported every ticket that merely *carries*
+		// Two guards, both required. ticketBytesChanged keeps the notice to a
+		// file this call actually changed: reading the postures back off disk
+		// (the previous shape) reported every ticket that merely *carries*
 		// postures, including one whose required stages were re-persisted
-		// byte-identically. And `written` is the value prepareSageReviewForUpwardMove
-		// returned, not a re-read, so the text cannot describe a stage this call
-		// never touched.
+		// byte-identically. And settleMoveNotice names only the writes that
+		// changed bytes (postures from prepareSageReviewForUpwardMove's return,
+		// not a re-read; the promoted: stamp when it moved), so the text cannot
+		// describe a stage this call never touched or omit one it did.
 		if ticketBytesChanged(absOld, before) {
-			return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
+			return TicketMutateResult{PartialMutationNotice: settleMoveNotice(partial)}, err
 		}
 		if settlesReview && !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
-			return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
+			return TicketMutateResult{PartialMutationNotice: settleMoveNotice(partial)}, err
 		}
 		return TicketMutateResult{}, err
 	}
@@ -365,18 +378,18 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	if settlesReview {
 		postures := currentSageReviewPostures(filepath.Join(root, filepath.FromSlash(newPath)), stem)
 		if tip := sageReviewPostureTip(postures); tip != "" {
-			result.Tip = appendTip(result.Tip, tip+epicSkippedDesignNote(designRequired, completenessRequired, postures.Design))
+			result.Tip = AppendTip(result.Tip, tip+epicSkippedDesignNote(designRequired, completenessRequired, postures.Design))
 		}
 	}
 	if to == "ready" {
 		if missingRouteFacts(filepath.Join(root, filepath.FromSlash(newPath)), stem) {
-			result.Tip = appendTip(result.Tip, routeFactsMoveTip)
+			result.Tip = AppendTip(result.Tip, routeFactsMoveTip)
 		}
 		// Soft warning only: ws/tickets.verify / ws/git.commit's
 		// ready-sage-posture guardrail is the sole HARD enforcement point
 		// (single chokepoint) — this call never blocks the move itself.
 		if readySageWarning != "" {
-			result.Tip = appendTip(result.Tip, readySageWarning)
+			result.Tip = AppendTip(result.Tip, readySageWarning)
 		}
 		// Promotion-time dependency advisory: the closure above already refused
 		// the idea/todo cases, so this soft layer covers only the in-between it
@@ -384,15 +397,43 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 		// code-landed. Non-blocking; fails open on a scan error since the
 		// dispatch gate backstops the hard cases.
 		if warning, werr := blockedByPromotionWarning(opts.Env, root, filepath.Join(root, filepath.FromSlash(newPath))); werr == nil && warning != "" {
-			result.Tip = appendTip(result.Tip, warning)
+			result.Tip = AppendTip(result.Tip, warning)
 		}
 	}
 	return result, nil
 }
 
-// appendTip joins advisory tip messages so multiple warnings from independent
+// settleMoveWrites records what TicketsMove's pre-move writes changed on disk.
+type settleMoveWrites struct {
+	postures        sageReviewPostures
+	posturesChanged bool
+	promoted        string // the promoted: date, set only when that write changed bytes
+}
+
+// settleMoveNotice is the PartialMutationNotice for a move that failed after
+// its pre-move writes: it names the sage postures only when their write
+// changed bytes, and the promoted: stamp when that write did. When the file
+// changed but neither write reports a change (e.g. a failed write left it
+// unreadable or truncated), it says so without attributing a field.
+func settleMoveNotice(w settleMoveWrites) string {
+	var notice string
+	if w.posturesChanged {
+		notice = sageReviewPostureTip(w.postures)
+	}
+	if w.promoted != "" {
+		notice = AppendTip(notice, "promoted: "+w.promoted+" written.")
+	}
+	if notice == "" {
+		notice = "the ticket file changed before the move failed."
+	}
+	return notice
+}
+
+// AppendTip joins advisory tip messages so multiple warnings from independent
 // checks all remain visible in the response instead of overwriting each other.
-func appendTip(existing, addition string) string {
+// Exported so the MCP layer's post-unlock ready-landing advisories share the
+// same join rule.
+func AppendTip(existing, addition string) string {
 	if existing == "" {
 		return addition
 	}

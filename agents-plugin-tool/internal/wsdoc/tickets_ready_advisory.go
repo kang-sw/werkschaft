@@ -131,8 +131,9 @@ type ReverseDependent struct {
 }
 
 // FindOpenReverseDependents scans only the open ticket directories (idea/,
-// todo/, ready/ — never .done/ or .dropped/, never boardByStem) with a
-// frontmatter-only projection and returns, sorted by status rank then stem,
+// todo/, ready/ — never .done/ or .dropped/ or the archive dirs, never
+// boardByStem, no git index lookup) through the stat-cached ticket parse (a
+// full parse on a cache miss) and returns, sorted by status rank then stem,
 // every ticket whose blocked-by edges reference closedStem. Callers treat an
 // error as "no notification" (fail-open).
 func FindOpenReverseDependents(root string, env []string, closedStem string) ([]ReverseDependent, error) {

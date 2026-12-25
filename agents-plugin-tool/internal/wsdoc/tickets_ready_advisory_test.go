@@ -69,6 +69,16 @@ func TestUnstartedReadyAdvisory(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	})
+	t.Run("two days below the age edge stays silent", func(t *testing.T) {
+		for _, ti := range []TicketInfo{
+			{Stem: "261201-feat-p", Status: "ready", Promoted: "2026-12-23"},
+			{Stem: "261223-bug-c", Status: "ready"}, // created fallback
+		} {
+			if got := UnstartedReadyAdvisory([]TicketInfo{ti}, nil, advisoryToday); got != "" {
+				t.Fatalf("%s: 2d must stay below the %dd edge, got %q", ti.Stem, UnstartedReadyAgeDays, got)
+			}
+		}
+	})
 	t.Run("legacy created label", func(t *testing.T) {
 		got := UnstartedReadyAdvisory([]TicketInfo{{Stem: "261218-bug-b", Status: "ready"}}, nil, advisoryToday)
 		if !strings.Contains(got, "261218-bug-b (created: 2026-12-18, 7d)") {
@@ -251,6 +261,24 @@ func TestTicketsMovePromotedStamp(t *testing.T) {
 		}
 		if got := at(root, "todo"); got != orig {
 			t.Fatalf("not restored:\n%s", got)
+		}
+	})
+	t.Run("verify round-trip with promoted", func(t *testing.T) {
+		root := t.TempDir()
+		plain := "ai-docs/tickets/ready/260723-feat-valid.md"
+		stamped := "ai-docs/tickets/ready/260723-feat-stamped.md"
+		mustWrite(t, root, plain, validReadyTicketBody)
+		mustWrite(t, root, stamped, strings.Replace(validReadyTicketBody, "---\n", "---\npromoted: 2026-12-25\n", 1))
+		base, err := TicketVerify(root, []string{plain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := TicketVerify(root, []string{stamped})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.OK || len(got.Findings) != 0 || len(got.Warnings) != len(base.Warnings) {
+			t.Fatalf("promoted: changed verify: got %#v, baseline %#v", got, base)
 		}
 	})
 	t.Run("sage freshness normalisation unaffected", func(t *testing.T) {
