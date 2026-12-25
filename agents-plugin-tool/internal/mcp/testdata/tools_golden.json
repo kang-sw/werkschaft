@@ -6940,5 +6940,29 @@
       "type": "object"
     },
     "name": "curl"
+  },
+  {
+    "description": "Only for a read-only explorer answering a routed user request. Hands the request you are answering to your owning lead once, when it needs edits, decisions, execution or the lead's conversation context. The server attaches the user's original request; summary and note are optional context for the lead. status is sent on the first delivery, already_escalated on a repeat call (both with delivery_id), failed when the delivery could not be written, or unavailable when this request cannot be escalated. On failed or unavailable, answer the request yourself.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "description": "Short context for the lead: what the request needs and what you found.",
+          "type": "string"
+        },
+        "session_key": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "One-line gist for the lead.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "router.escalate_to_lead"
   }
 ]

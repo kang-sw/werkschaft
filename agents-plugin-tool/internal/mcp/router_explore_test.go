@@ -279,7 +279,11 @@ func TestRouterExplorePrivateSession(t *testing.T) {
 	}
 	checkAbsent()
 	s := connect(h.Conversation, true)
-	if names := sortedCatalogNames(listToolNames(t, s)); !slices.Equal(names, strings.Split(routerReadTools, ",")) {
+	// The production launch allowlist also carries the plain explorer's
+	// one Lead hand-off.
+	wantCatalog := append(strings.Split(routerReadTools, ","), wsagent.RouterEscalateTool)
+	slices.Sort(wantCatalog)
+	if names := sortedCatalogNames(listToolNames(t, s)); !slices.Equal(names, wantCatalog) {
 		t.Fatalf("explorer catalog: %v", names)
 	}
 	for _, tool := range s.filteredTools() {

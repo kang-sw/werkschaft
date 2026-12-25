@@ -23,6 +23,10 @@ type silentReport struct {
 	gen     uint64
 	revoked atomic.Bool
 	board   *boardRoute // nil for reusable explorers
+	// cardID is the router card the current turn answers. The MCP handler
+	// goroutine reads it, so it is atomic: set on every new or reused turn,
+	// cleared under the child mutex at settle.
+	cardID atomic.Pointer[string]
 	// After publication only the child loop touches prompt and receipt.
 	prompt  string
 	receipt chan TurnResult
@@ -37,9 +41,15 @@ func IsRouterExploreKey(key string) bool {
 	return strings.HasPrefix(key, routerKeyPrefix)
 }
 
+// RouterEscalateTool is the plain explorer's only Lead-facing tool. It is
+// never a board executor's, and it is not mail: the runner resolves the
+// Lead and card from the caller's live binding (RouterEscalate).
+const RouterEscalateTool = "router.escalate_to_lead"
+
 var routerExploreTools = []string{
 	"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query",
 	"git.status", "git.diff", "git.log", "transcript.read", "transcript.search",
+	RouterEscalateTool,
 }
 
 // IsRouterExploreTool uses the same canonical names as the launch profile.
@@ -324,13 +334,13 @@ func (r *Runner) routerExploreReadiness(leadID string) (live, images bool, err e
 	return true, r.routerReadsImages(spec), nil
 }
 
-func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query string) (string, <-chan TurnResult, error) {
-	return r.launchRouterExplore(leadID, gen, reuseID, routerExploreInput{Query: query})
+func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, cardID, query string) (string, <-chan TurnResult, error) {
+	return r.launchRouterExplore(leadID, gen, reuseID, cardID, routerExploreInput{Query: query})
 }
 
 // launchRouterExplore accepts an empty query when attachments (including
 // picks and consoles) carry the request.
-func (r *Runner) launchRouterExplore(leadID string, gen uint64, reuseID string, in routerExploreInput) (string, <-chan TurnResult, error) {
+func (r *Runner) launchRouterExplore(leadID string, gen uint64, reuseID, cardID string, in routerExploreInput) (string, <-chan TurnResult, error) {
 	lead, _, ok := r.routerLead(leadID)
 	if !ok || lead.OpenGen != gen || in.empty() {
 		return "", nil, errClosed
@@ -346,6 +356,7 @@ func (r *Runner) launchRouterExplore(leadID string, gen uint64, reuseID string, 
 		if !c.doLoop(func() {
 			if c.silent.receipt == nil && !c.turn && c.proc != nil && r.routerExploreOwns(c.id, c.rec.WSKey, leadID) {
 				c.silent.prompt, c.silent.receipt = prompt, receipt
+				c.silent.cardID.Store(&cardID)
 				c.signalInbox()
 				accepted = true
 			}
@@ -358,6 +369,7 @@ func (r *Runner) launchRouterExplore(leadID string, gen uint64, reuseID string, 
 	if err != nil {
 		return "", nil, err
 	}
+	spec.silent.cardID.Store(&cardID)
 	return r.spawnRouterWorker(spec, prompt, receipt)
 }
 
@@ -531,6 +543,7 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 	now := c.r.now()
 	c.mu.Lock()
 	c.turn = false
+	s.cardID.Store(nil)
 	c.rec.DurableTurn = nil
 	stageTurnSettlement(&c.rec, res, now, false)
 	settleActivityIfWaitsInactive(&c.rec, now.UnixMilli(), waitsInactive)

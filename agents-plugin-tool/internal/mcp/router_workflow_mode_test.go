@@ -19,33 +19,50 @@ import (
 // explorer's MCP connection the way the daemon launch stamps it (worker
 // key plus, for a vanilla lead, the workflow-mode env) and pins both
 // surfaces: discovery drops tickets.query and git.status/diff/log under
-// vanilla, direct and inner calls refuse with the mode message, and the
-// legacy wsflow connection keeps the full router surface.
+// vanilla, direct and inner calls refuse with the mode message, the plain
+// explorer's Lead hand-off survives vanilla for launch allowlist, discovery
+// and call, and the legacy wsflow connection keeps the full router surface.
+// The allowlist is the production launch list, which (unlike the code-mode
+// routerReadTools fixture) names the hand-off.
 func TestWorkflowModeRouterExploreDiscoveryAndCall(t *testing.T) {
 	hidden := []string{"tickets.query", "git.status", "git.diff", "git.log"}
-	kept := []string{"fs.glob", "fs.grep", "fs.list", "fs.read", "transcript.read", "transcript.search"}
+	kept := []string{"fs.glob", "fs.grep", "fs.list", "fs.read", wsagent.RouterEscalateTool, "transcript.read", "transcript.search"}
+	sent := wsagent.RouterEscalationResult{Escalated: true, Status: wsagent.RouterEscalationSent, DeliveryID: "20261225T120000.000000000Z-0123abcd"}
 
-	build := func(t *testing.T, vanilla bool) (*Server, *hostedKeyFixture) {
+	build := func(t *testing.T, vanilla bool) (*Server, *routerEscalateSpy) {
 		t.Helper()
 		f := newHostedKeyFixture(t)
-		b := &routerTestBinding{stubCallerBinding: stubCallerBinding{backend: wsagent.BackendClaude}, fakeTranscriptHost: newFakeTranscriptHost(), childKey: f.child, leadID: wsmailbox.ReplyID(f.hosted), root: f.root}
+		b := newRouterEscalateSpy(f)
+		b.result = sent
 		env := map[string]string{
-			wsagent.EnvAgentSessionKey: f.child, wsagent.EnvAllowedTools: routerReadTools,
+			wsagent.EnvAgentSessionKey: f.child, wsagent.EnvAllowedTools: routerReadTools + "," + wsagent.RouterEscalateTool,
 			wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly), wsagent.EnvNoDashboard: "1",
 		}
 		if vanilla {
 			env[wsagent.EnvWorkflowMode] = string(wsflowmode.ModeVanilla)
 		}
 		h := wsdashboard.ProxyHello{Conversation: wsmailbox.ReplyID(f.child), Harness: wsagent.BackendClaude, ExecCutover: wsagent.BackendClaude, RouterExplore: true, Env: env}
-		s := routerTestServer(t, f, b, h)
+		s := routerEscalateServer(t, f, b, b.routerTestBinding, h)
 		if err := os.WriteFile(filepath.Join(f.root, "evidence.txt"), []byte("source evidence"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return s, f
+		return s, b
+	}
+	escalates := func(t *testing.T, s *Server, b *routerEscalateSpy) {
+		t.Helper()
+		if !s.routerTool(wsagent.RouterEscalateTool) {
+			t.Fatal("routerTool dropped the hand-off")
+		}
+		if got := callRouterEscalate(t, s, map[string]any{"summary": "edit"}); got != sent {
+			t.Fatalf("hand-off = %+v", got)
+		}
+		if len(b.calls) != 1 || b.calls[0] != (routerEscalateCall{wsmailbox.ReplyID(b.childKey), b.childKey, "", "edit"}) {
+			t.Fatalf("binding calls = %+v", b.calls)
+		}
 	}
 
 	t.Run("vanilla launch stamp hides software-workflow tools", func(t *testing.T) {
-		s, _ := build(t, true)
+		s, b := build(t, true)
 		if got := s.workflowMode().ID; got != wsflowmode.ModeVanilla {
 			t.Fatalf("workflowMode = %q, want the vanilla launch stamp", got)
 		}
@@ -61,6 +78,7 @@ func TestWorkflowModeRouterExploreDiscoveryAndCall(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "fs.read", map[string]any{"path": "evidence.txt"}); failed || !strings.Contains(text, "source evidence") {
 			t.Fatalf("kept fs.read under vanilla: %s (failed=%v)", text, failed)
 		}
+		escalates(t, s, b)
 		for _, name := range hidden {
 			if text, failed := rigStudioCallTool(t, s, name, map[string]any{}); !failed || !strings.Contains(text, "unavailable in vanilla mode") {
 				t.Errorf("vanilla %s call = %q failed=%v, want mode refusal", name, text, failed)
@@ -79,7 +97,7 @@ func TestWorkflowModeRouterExploreDiscoveryAndCall(t *testing.T) {
 	})
 
 	t.Run("legacy wsflow keeps the router surface", func(t *testing.T) {
-		s, _ := build(t, false)
+		s, b := build(t, false)
 		if got := s.workflowMode().ID; got != wsflowmode.ModeWSFlow {
 			t.Fatalf("workflowMode = %q, want legacy wsflow baseline", got)
 		}
@@ -95,5 +113,6 @@ func TestWorkflowModeRouterExploreDiscoveryAndCall(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "git.status", map[string]any{}); failed {
 			t.Fatalf("legacy git.status: %s", text)
 		}
+		escalates(t, s, b)
 	})
 }

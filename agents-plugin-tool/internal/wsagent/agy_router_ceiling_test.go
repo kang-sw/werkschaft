@@ -245,7 +245,7 @@ func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 func TestAgyLeadCeilingSilentWorkerLaunch(t *testing.T) {
 	f := newAgyLeadCeilingFixture(t)
 	n := f.backend.startCount()
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,9 @@ type Card = {
   // sandboxed doc-frame placeholder. answer stays the plain fallback.
   answer_html?: string;
   citations?: string[];
+  // Live Explore-to-Lead escalation: "sending", "sent" or "failed". Absent
+  // when none was claimed or the daemon predates it; unknown values show no badge.
+  escalation_state?: string;
 };
 type RuntimeFailure = {
   id: string;
@@ -106,6 +109,7 @@ export function validSnapshot(value: unknown): value is Snapshot {
         (c.dismissed !== undefined && typeof c.dismissed !== "boolean") ||
         (c.answer !== undefined && typeof c.answer !== "string") ||
         (c.answer_html !== undefined && typeof c.answer_html !== "string") ||
+        (c.escalation_state !== undefined && typeof c.escalation_state !== "string") ||
         (c.citations !== undefined && (!Array.isArray(c.citations) || c.citations.some(v => typeof v !== "string")))) return false;
     seen.add(c.id);
   }
@@ -121,6 +125,8 @@ const glyphs = {
   chevron: "m4.2 6.2 3.8 3.8 3.8-3.8",
   dismiss: "M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5",
   cite: "M6 4H3v9h9v-3M9 2h5v5M14 2 7 9",
+  check: "M3.4 8.4 6.5 11.4 12.6 4.6",
+  warn: "M8 2.4 14.2 13.2H1.8ZM8 6.4v3.1M8 11.4v.1",
 };
 function icon(kind: keyof typeof glyphs) {
   const ns = "http://www.w3.org/2000/svg";
@@ -159,6 +165,18 @@ function spinner() {
 }
 function sidecar(c: Card) {
   return c.route.startsWith("sidecar-");
+}
+const escalationKeys: Record<string, string> = {
+  sending: "js.router.escalation_sending",
+  sent: "js.router.escalation_sent",
+  failed: "js.router.escalation_failed",
+};
+// Each state keeps a distinct shape, not only a color, for the icon-only compact badge.
+const escalationGlyphs: Record<string, keyof typeof glyphs> = { sent: "check", failed: "warn" };
+// Known escalation state, or "" for none and forward-compatible unknowns.
+function escalation(c: Card) {
+  const s = c.escalation_state;
+  return s && Object.hasOwn(escalationKeys, s) ? s : "";
 }
 // View DSL is frame content, never summary text.
 function prose(value: string) {
@@ -363,6 +381,7 @@ export function mount(bridge: Bridge) {
       frames!.release(answer);
     }
   };
+  const handoffButton = (c: Card) => button("lead-handoff-btn", c.id, "handoff", "arrow", t("js.router.handoff"));
   const fillBody = (body: HTMLElement, c: Card, archive: boolean) => {
     if (c.status === "running") {
       const loading = el("div", "ecard-loading-box");
@@ -388,9 +407,38 @@ export function mount(bridge: Bridge) {
       }
       foot.append(chips);
     }
-    if (!archive) foot.append(button("lead-handoff-btn", c.id, "handoff", "arrow", t("js.router.handoff")));
+    // A sent escalation already reached the Lead; the manual handoff would duplicate it.
+    if (!archive && escalation(c) !== "sent") foot.append(handoffButton(c));
     body.append(foot);
     return rich;
+  };
+  // Escalation advances independently of settlement (sending while running),
+  // so the badge sits in the header beside the state and is patched in place.
+  const syncEscalation = (node: HTMLElement, c: Card, archive: boolean) => {
+    const head = node.querySelector<HTMLElement>(archive ? ".hrow-top" : ".ecard-bar")!;
+    const old = head.querySelector<HTMLElement>(".esc-badge");
+    const s = escalation(c);
+    if (!s) {
+      old?.remove();
+      return;
+    }
+    const title = t(escalationKeys[s]!);
+    const badge = el("span", "esc-badge is-" + s);
+    badge.title = title;
+    badge.setAttribute("aria-label", title);
+    badge.append(s === "sending" ? spinner() : icon(escalationGlyphs[s]!), el("span", "esc-label", title));
+    if (old) old.replaceWith(badge);
+    else head.insertBefore(badge, head.querySelector(".ecard-state, .hrow-time"));
+  };
+  // Toggle only the handoff control of an already-filled body, keeping
+  // mounted answer frames, citations and focus elsewhere untouched.
+  const syncHandoff = (body: HTMLElement, c: Card) => {
+    const foot = body.querySelector<HTMLElement>(".ecard-foot");
+    if (!foot) return;
+    const btn = foot.querySelector(".lead-handoff-btn");
+    const want = escalation(c) !== "sent";
+    if (want && !btn) foot.append(handoffButton(c));
+    else if (!want && btn) btn.remove();
   };
 
   const makeRow = (c: Card, archive: boolean): Row => {
@@ -435,6 +483,8 @@ export function mount(bridge: Bridge) {
       if (old) node.querySelector(".ecard-state, .hrow-time")!.replaceWith(state(c, archive));
       text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, summary(c));
     }
+    const escalated = !old || escalation(old.card) !== escalation(c);
+    if (escalated) syncEscalation(node, c, archive);
     if (archive && (!old || !!old.card.dismissed !== !!c.dismissed)) {
       const status = node.querySelector<HTMLElement>(".hrow-status")!;
       status.className = "hrow-status " + (c.dismissed ? "is-archived" : "is-pinned");
@@ -458,7 +508,7 @@ export function mount(bridge: Bridge) {
       release(row);
       body.replaceChildren();
       if (open) row.rich = !!fillBody(body, c, archive);
-    }
+    } else if (escalated && open && !archive) syncHandoff(body, c);
     row.expanded = open;
     row.card = c;
     map.set(c.id, row);
@@ -782,6 +832,8 @@ export function mount(bridge: Bridge) {
     if (action === "dismiss") mutate(id, true);
     else if (action === "handoff") {
       const c = row.card;
+      // A control rendered before the escalation landed must not hand off again.
+      if (escalation(c) === "sent") return;
       const text = t("js.router.prompt", label(c), gist(c.query), summary(c));
       const short = gist(c.query, 40);
       const ref: HandoffRef = { id: c.id, label: short ? label(c) + " · " + short : label(c), title: text, gist: text + " " };
