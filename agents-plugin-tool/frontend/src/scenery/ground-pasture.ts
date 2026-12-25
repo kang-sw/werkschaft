@@ -19,6 +19,8 @@ import { precipitationActive, stageLighting } from '../companion-stage/sky-adapt
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import { frameHeight, projection } from '../companion-stage/window-geometry.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
+import { smoothstep } from './math-utils.ts';
+import * as pasture from './ground-pasture-shaders.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
 import type { PastureDraw, PastureDrawKit, PastureScene } from './ground-pasture-draw.ts';
 import type {
@@ -41,15 +43,25 @@ interface PastureResources {
   grassN: number;
 }
 
-function buildScene(gl: WebGL2RenderingContext, scene: PastureScene): PastureResources {
+type Scene = PastureScene & { spring: number };
+
+function buildScene(gl: WebGL2RenderingContext, scene: Scene): PastureResources {
   const kit = createPastureDrawKit(gl, scene);
   try {
     const d = geometry.generateMeadowInstances(), view = geometry.MEADOW_CAMERA;
     const grass = geometry.buildGrassBladeMesh(), flower = geometry.buildFlowerMesh(), cypress = geometry.buildCypressMesh();
-    const draw = kit.layered(kit.pass(meadow.MEADOW_BASE_VERT, meadow.MEADOW_BASE_FRAG, [[FULL_TRIANGLE, [2]]], 3), [
-      kit.mesh(meadow.MEADOW_GRASS_VERT, meadow.MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
-      kit.mesh(meadow.MEADOW_CYPRESS_VERT, meadow.MEADOW_CYPRESS_FRAG, cypress.verts, [3], cypress.idx, d.treeN, d.tPos, d.tVar),
-      kit.mesh(meadow.MEADOW_FLOWER_VERT, meadow.MEADOW_FLOWER_FRAG, flower.verts, [3], flower.idx, d.flowerN, d.fPos, d.fVar),
+    const bindSpring = (program: WebGLProgram) => {
+      const spring = gl.getUniformLocation(program, 'uSpring');
+      return () => gl.uniform1f(spring, scene.spring);
+    };
+    const plants = (vert: string, mesh: typeof grass, count: number, pos: Float32Array, vars: Float32Array) =>
+      kit.pass(vert, meadow.MEADOW_GRASS_FRAG, [[mesh.verts, [3]], [pos, [4], 1], [vars, [4], 1]], 0,
+        count, mesh.idx, undefined, bindSpring);
+    const base = kit.pass(pasture.BASE_VERT, pasture.BASE_FRAG, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, bindSpring);
+    const draw = kit.layered(base, [
+      plants(pasture.GRASS_VERT, grass, d.grassN, d.gPos, d.gVar),
+      plants(pasture.CYPRESS_VERT, cypress, d.treeN, d.tPos, d.tVar),
+      plants(pasture.FLOWER_VERT, flower, d.flowerN, d.fPos, d.fVar),
     ], kit.billboard(meadow.MOTE_VERT, meadow.MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, view.eye, view.climb, view.pitch, view.far, view.tilt]),
     kit.billboard(meadow.MEADOW_SHADOW_VERT, meadow.MEADOW_SHADOW_FRAG, d.tPos, d.tVar, d.treeN));
     return { kit, draw, grassN: d.grassN };
@@ -76,7 +88,7 @@ export function pastureFrame(width: number, height: number, time: number, out?: 
 
 export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
   let context = gl;
-  const scene: PastureScene = { env: null, sky: null, lighting: null, parallax: [0, 0, 0, 0] };
+  const scene: Scene = { spring: 0, env: null, sky: null, lighting: null, parallax: [0, 0, 0, 0] };
   let resources: PastureResources | null = buildScene(context, scene);
   let precip: ReturnType<typeof createStagePrecip> | null = null;
   let disposed = false, lost = false;
@@ -96,6 +108,8 @@ export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
     scene.sky = skyBase;
     scene.env = env;
     scene.lighting = stageLighting(env);
+    const { from, to, t } = input?.seasonPhase ?? { from: env.season, to: env.season, t: 0 };
+    scene.spring = smoothstep(0.50, 0.95, (from === 'spring' ? 1 - t : 0) + (to === 'spring' ? t : 0));
     const w = input?.width ?? camera.width ?? width, h = input?.height ?? camera.height ?? height;
     const reduced = input?.reducedMotion ?? false;
     // prefers-reduced-motion holds every wind, blade and mote at time 0.
