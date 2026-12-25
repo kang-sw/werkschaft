@@ -116,6 +116,13 @@ before release, not discovered there.
 - T4 unreadable history: the new binary cannot read old data. Never ship it;
   migration must lower the change to T3 or below.
 
+Grade `T0–T3` against the latest officially released stable version (`main`
+release tag, now `v0.56.2`), not earlier unreleased `develop` snapshots:
+surfaces new since that tag are exempt until their first release tag ships,
+then join the baseline. `T4` stays forbidden on `develop` for durable user-data
+stores; regenerable caches may rebuild on version mismatch. Details:
+`ai-docs/manuals/release-compatibility.md` (`## Released Baseline`).
+
 T0–T2 permit patches. Prefer them to a T3 boundary. A minor bump currently
 locks out installed-plugin sessions on the previous minor when a newer-minor
 daemon replaces theirs (a dev rebuild, an upgraded plugin's start, or
