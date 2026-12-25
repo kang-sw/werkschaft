@@ -1,7 +1,7 @@
 // Gallery window from a high pasture looking up a glacial valley.
 import { buildGrassBladeMesh, buildFlowerMesh, generateMeadowInstances, MEADOW_CAMERA } from '../companion-stage/geometry.ts';
 import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
-import { MEADOW_FLOWER_VERT, MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG } from '../companion-stage/shader-meadow.ts';
+import { MEADOW_FLOWER_VERT, MEADOW_GRASS_FRAG } from '../companion-stage/shader-meadow.ts';
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
@@ -182,7 +182,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     }
     const lookout = [
       kit.mesh(shader.LOOKOUT, MEADOW_GRASS_FRAG, ridge.vertices, [2], ridge.indices, 1),
-      kit.mesh(MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
+      kit.mesh(shader.LOOKOUT_GRASS, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
       kit.mesh(MEADOW_FLOWER_VERT, MEADOW_GRASS_FRAG, flowers.verts, [3], flowers.idx, d.flowerN, d.fPos, d.fVar),
     ];
 

@@ -70,13 +70,22 @@ export function buildVillage() {
         // Fade into the grass at the foot of the wall, including downhill
         // where more stone shows. Keep the lamp emission independent.
         const rise = near ? v[1] - spurY(v[0], v[2]) : v[1] - y;
-        const value = patina * Math.min(1, Math.max(.27, .57 + .12 * rise));
+        let value = patina * Math.min(1, Math.max(.27, .57 + .12 * rise));
+        if (near && !church) {
+          // The ridge dries first. Shade the wall beneath the eave and
+          // the bottom of each gallery rail without tinting the glass.
+          const top = v[1] - y;
+          if (col === roof) value *= top > h ? 1.17 : .68;
+          if (col === wall && v[1] >= y + h) value *= .48;
+          if (col === rail && top < 4.5) value *= .34;
+        }
         vertices.push(...v, ...normal, col[0] * value, col[1] * value, col[2] * value, lit);
       }
     }
     const plaster: Vec3 = [.796, .702, .529];
     const timber: Vec3 = [.31, .124, .058];
     const trim: Vec3 = [.114, .048, .024];
+    const rail: Vec3 = [.257, .099, .043];
     const wall = church || rng() < .45 ? plaster : timber;
     const roof: Vec3 = church ? [.072, .091, .117] : rng() < .56 ? [.345, .124, .058] : [.185, .159, .121];
     const r = church ? 6.5 : 5.5 + 2.6 * rng(), l = church ? 11 : 6 + 3.4 * rng();
@@ -106,16 +115,16 @@ export function buildVillage() {
         face(trim, p(0, g, -f), p(e, eave, -f), p(e, eave - .49, -f), p(0, g - .49, -f));
         if (!church) {
           // Projecting balcony, its timber posts and an off-centre chimney.
-          side(trim, b, -b, 4.05, 4.87, .72);
+          side(rail, b, -b, 3.97, 5.03, .88);
           for (const post of [-.81, .81]) {
-            side(trim, b * post + .19 * sign, b * post - .19 * sign, 3.95, h - .24, .72);
+            side(trim, b * post + .26 * sign, b * post - .26 * sign, 3.95, h - .24, .88);
           }
           const brick: Vec3 = [.435, .284, .176];
           const chimney = (u: number, v: number, h: number) => p(.43 * r + u, h, .36 * l + v);
           const d = .78 * sign;
           face(brick, chimney(-d, d, h), chimney(d, d, h), chimney(d, d, g + 1.3), chimney(-d, d, g + 1.3));
           face(brick, chimney(d, d, h), chimney(d, -d, h), chimney(d, -d, g + 1.3), chimney(d, d, g + 1.3));
-          end(trim, -a, a, 3.55, 4.07, .14);
+          end(rail, -a, a, 3.88, 4.89, .88);
           side(trim, b, -b, 3.55, 4.07, .14);
           end(glass, -sign, sign, h - .5, h + 1.24, .13);
           for (const v of [-.57, 0, .57]) {
