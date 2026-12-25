@@ -72,8 +72,9 @@ const [base, workBase, root] = process.argv.slice(2);
    const saved = await response; assert.equal(saved.status(),200);
    assert.deepEqual((await saved.json()).held.sort(), ['1','2','3','4','5','7','8']);
    assert(posts[0].url.endsWith('/board/holds'));
-   assert.deepEqual(Object.keys(posts[0].body).sort(), ['all_open','held','topics']);
-   assert.equal(posts[0].body.all_open, true); assert.equal(posts[0].body.held, true);
+   // Virtualized E counts by head chip only, so the bound carries no max_id.
+   assert.deepEqual(Object.keys(posts[0].body).sort(), ['all_open','expect_count','held','topics']);
+   assert.equal(posts[0].body.all_open, true); assert.equal(posts[0].body.held, true); assert.equal(posts[0].body.expect_count, 7);
    assert.deepEqual(posts[0].body.topics.slice().sort(), ['A','B','C','E','F']);
    assert.deepEqual((await draftRelease).postDataJSON(), {id:'3', held:false});
    assert.equal(posts.length,2);
@@ -169,13 +170,24 @@ const [base, workBase, root] = process.argv.slice(2);
    await page.waitForFunction(() => !document.querySelector('section.topic[data-topic="D"]').hasAttribute('data-state-filtered'));
    await page.waitForFunction(() => document.querySelector('.board-hold-all').title === 'Hold 2 open asks for later');
    await open('Hold 2 open asks for later?');
-   const allResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
+   // Another tab releases #item-1 while the confirm is open: the confirmed bound
+   // no longer matches, so nothing is held until the user re-confirms 3.
+   const release = await context.request.post(base+'/s/'+theme+'/board/holds', {data:{ids:['1'],held:false},headers:{Origin:base}});
+   assert.equal(release.status(), 200);
+   const conflict = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
    await dialog.locator('.pbtn.go').click();
+   const stale = await conflict; assert.equal(stale.status(), 409);
+   assert.deepEqual(posts.at(-1).body, {all_open:true, held:true, expect_count:2, max_id:6});
+   assert.deepEqual(await stale.json(), {count:3, max_id:6});
+   await page.waitForFunction(() => Array.from(document.querySelectorAll('dialog.ws-confirm')).some(d => d.open && d.querySelector('h2').textContent === 'Hold 3 open asks for later?'));
+   for (const id of [3,6]) assert.equal(await page.locator('#item-'+id).evaluate(e => e.classList.contains('wb-held')), false);
+   const allResponse = tab.waitForResponse(r => r.url().endsWith('/board/holds') && r.request().method()==='POST');
+   await page.locator('dialog.ws-confirm[open] .pbtn.go').click();
    const all = await allResponse; assert.equal(all.status(),200);
-   assert.deepEqual(posts.at(-1).body, {all_open:true, held:true});
-   assert.deepEqual((await all.json()).changed.sort(), ['3','6']);
+   assert.deepEqual(posts.at(-1).body, {all_open:true, held:true, expect_count:3, max_id:6});
+   assert.deepEqual((await all.json()).changed.sort(), ['1','3','6']);
    await page.waitForFunction(() => document.querySelector('.board-hold-all').disabled);
-   for (const id of [3,6]) assert(await page.locator('#item-'+id).evaluate(e => e.classList.contains('wb-held')));
+   for (const id of [1,3,6]) assert(await page.locator('#item-'+id).evaluate(e => e.classList.contains('wb-held')));
    await tab.locator('.rs[data-rid="'+theme+'"] .qbn').waitFor({state:'detached'});
    assert.deepEqual(errors,[]);
    // Revealed again from server HTML, the folded, virtualized and closed-details asks render held.

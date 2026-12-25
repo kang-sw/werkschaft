@@ -463,7 +463,7 @@ test('holdAll modal confirms the all_open scope, discloses filtered-out asks, an
   await settle();
   assert.equal(h.fetches.length, 1);
   assert.match(h.fetches[0].url, /\/board\/holds$/);
-  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[0].body)), { all_open: true, held: true, topics: ['t1'] });
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[0].body)), { all_open: true, held: true, topics: ['t1'], expect_count: 3, max_id: 3 });
   // No optimistic flip: nothing reads as held until the server answers.
   for (const a of [a1, a2, a3, a4]) assert.equal(a.classList.contains('wb-held'), false);
 
@@ -486,12 +486,69 @@ test('holdAll modal confirms the all_open scope, discloses filtered-out asks, an
   dlg.querySelector('.pbtn.go').click();
   await settle();
   assert.equal(h.fetches.length, 2);
-  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[1].body)), { all_open: true, held: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[1].body)), { all_open: true, held: true, expect_count: 4, max_id: 4 });
   h.fetches[1].resolve({ ok: true, status: 200, json: () => Promise.resolve({ held: ['1', '2', '3', '4'], changed: ['1', '2', '3', '4'] }) });
   await settle(); await settle();
   for (const a of [a1, a2, a3, a4]) assert.equal(a.classList.contains('wb-held'), true);
   assert.equal(h.toasts.length, 1);
   assert.equal(btn.disabled, true);
+});
+
+test('holdAll holds only the confirmed scope: an ask arriving mid-modal answers 409 and re-prompts before anything is held', async () => {
+  const h = makeHarness();
+  const a1 = h.makeAsk(1);
+  const a2 = h.makeAsk(2);
+  const t1 = h.makeTopic('t1', [a1, a2]);
+  h.board.appendChild(t1);
+  h.mount();
+  h.bootPill();
+  const btn = h.board.querySelector('.board-hold-all');
+  const settle = () => new Promise((r) => setImmediate(r));
+  const openDialog = () => [...h.body.querySelectorAll('dialog.ws-confirm')].find((d) => d.open);
+
+  btn.click();
+  let dlg = openDialog();
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 2 open asks for later?');
+  // Ask 3 arrives while the confirm is open; the user confirmed 2.
+  const a3 = h.makeAsk(3);
+  t1.querySelector('.tbody').appendChild(a3);
+  dlg.querySelector('.pbtn.go').click();
+  await settle();
+  assert.equal(h.fetches.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[0].body)), { all_open: true, held: true, expect_count: 2, max_id: 2 });
+  // The server refuses the stale bound and names the current scope.
+  h.fetches[0].resolve({ ok: false, status: 409, json: () => Promise.resolve({ count: 3, max_id: 3 }) });
+  await settle(); await settle();
+  for (const a of [a1, a2, a3]) assert.equal(a.classList.contains('wb-held'), false);
+  assert.equal(h.toasts.length, 0, 'a 409 re-prompts instead of toasting');
+  dlg = openDialog();
+  assert.ok(dlg, 're-prompt opened');
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 3 open asks for later?');
+  assert.equal(h.fetches.length, 1, 'nothing is sent until the user re-confirms');
+  dlg.querySelector('.pbtn.go').click();
+  await settle();
+  assert.equal(h.fetches.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[1].body)), { all_open: true, held: true, expect_count: 3, max_id: 3 });
+  h.fetches[1].resolve({ ok: true, status: 200, json: () => Promise.resolve({ held: ['1', '2', '3'], changed: ['1', '2', '3'] }) });
+  await settle(); await settle();
+  for (const a of [a1, a2, a3]) assert.equal(a.classList.contains('wb-held'), true);
+
+  // Declining the re-prompt sends nothing more.
+  const a4 = h.makeAsk(4);
+  t1.querySelector('.tbody').appendChild(a4);
+  h.win.WsCards.syncHoldAll();
+  btn.click();
+  openDialog().querySelector('.pbtn.go').click();
+  await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[2].body)), { all_open: true, held: true, expect_count: 1, max_id: 4 });
+  h.fetches[2].resolve({ ok: false, status: 409, json: () => Promise.resolve({ count: 2, max_id: 5 }) });
+  await settle(); await settle();
+  dlg = openDialog();
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 2 open asks for later?');
+  [...dlg.querySelectorAll('.pbtn')].find((b) => !b.classList.contains('go')).click();
+  await settle(); await settle();
+  assert.equal(h.fetches.length, 3);
+  assert.equal(a4.classList.contains('wb-held'), false);
 });
 
 test('gallery document scroll capture ignores unrelated targets and preserves valid callers', () => {

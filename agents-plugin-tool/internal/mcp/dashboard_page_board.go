@@ -419,11 +419,11 @@ func (src *DashboardSessionSource) SetBoardHolds(reg wsdashboard.Registration, i
 var _ wsdashboard.BoardOpenHoldSource = (*DashboardSessionSource)(nil)
 
 // SetOpenBoardHolds holds every open unheld item (only in topics when
-// non-empty), resolved and written under the board's own lock, without
-// advancing board generation.
-func (src *DashboardSessionSource) SetOpenBoardHolds(reg wsdashboard.Registration, topics []string) ([]int, []int, bool, error) {
+// non-empty), resolved, bound-checked and written under the board's own
+// lock, without advancing board generation.
+func (src *DashboardSessionSource) SetOpenBoardHolds(reg wsdashboard.Registration, topics []string, bound *wswhiteboard.OpenHoldBound) ([]int, []int, bool, error) {
 	return src.applyBoardHolds(reg, func(board *wswhiteboard.BoardDB) ([]int, []int, error) {
-		return board.SetOpenHolds(topics)
+		return board.SetOpenHolds(topics, bound)
 	})
 }
 

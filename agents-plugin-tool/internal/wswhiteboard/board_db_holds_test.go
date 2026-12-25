@@ -525,17 +525,17 @@ func TestBoardDBSetOpenHolds(t *testing.T) {
 	if _, _, err := b.SetHolds([]int{4}, true); err != nil {
 		t.Fatal(err)
 	}
-	changed, held, err := b.SetOpenHolds([]string{"alpha", "nosuch"})
+	changed, held, err := b.SetOpenHolds([]string{"alpha", "nosuch"}, nil)
 	if err != nil || !slices.Equal(changed, []int{1, 3}) || !slices.Equal(held, []int{1, 3, 4}) {
 		t.Fatalf("topic scope: %v %v %v", changed, held, err)
 	}
-	if changed, held, err = b.SetOpenHolds([]string{"nosuch"}); err != nil || changed != nil || !slices.Equal(held, []int{1, 3, 4}) {
+	if changed, held, err = b.SetOpenHolds([]string{"nosuch"}, nil); err != nil || changed != nil || !slices.Equal(held, []int{1, 3, 4}) {
 		t.Fatalf("unknown topic: %v %v %v", changed, held, err)
 	}
-	if changed, held, err = b.SetOpenHolds(nil); err != nil || !slices.Equal(changed, []int{5}) || !slices.Equal(held, []int{1, 3, 4, 5}) {
+	if changed, held, err = b.SetOpenHolds(nil, nil); err != nil || !slices.Equal(changed, []int{5}) || !slices.Equal(held, []int{1, 3, 4, 5}) {
 		t.Fatalf("whole board: %v %v %v", changed, held, err)
 	}
-	if changed, _, err = b.SetOpenHolds(nil); err != nil || changed != nil || b.Revision() != rev {
+	if changed, _, err = b.SetOpenHolds(nil, nil); err != nil || changed != nil || b.Revision() != rev {
 		t.Fatalf("repeat: %v %v rev %d->%d", changed, err, rev, b.Revision())
 	}
 	if err := b.Close(); err != nil {
@@ -547,6 +547,61 @@ func TestBoardDBSetOpenHolds(t *testing.T) {
 	}
 	defer reopened.Close()
 	if !slices.Equal(reopened.HeldIDs(), []int{1, 3, 4, 5}) {
+		t.Fatal(reopened.HeldIDs())
+	}
+}
+
+// TestBoardDBSetOpenHoldsBound pins Hold all to the confirmed scope: an ask
+// added, or a held ask re-asked, after the confirm counted fails the bound
+// and writes nothing.
+func TestBoardDBSetOpenHoldsBound(t *testing.T) {
+	b, dir := createHoldTestBoard(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Done</wb:title></wb:add><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="announced"><wb:title>Note</wb:title></wb:add></wb:topic><wb:answer id="2" value="a">done</wb:answer>`)
+	if _, _, err := b.SetHolds([]int{4}, true); err != nil {
+		t.Fatal(err)
+	}
+	update := func(commands string) {
+		t.Helper()
+		if err := b.Update(func(st *State) error { mustApply(t, st, commands); return nil }); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+	}
+	// The confirm counted alpha's unheld 1 and 3; ask 6 arrives before the POST.
+	update(`<wb:topic name="alpha"><wb:add class="policy"><wb:title>Late</wb:title><wb:option>a</wb:option></wb:add></wb:topic>`)
+	holdRev := b.holdRev
+	for _, bound := range []OpenHoldBound{{Count: 2, MaxID: 3}, {Count: 2}, {Count: 3, MaxID: 5}} {
+		var mismatch *OpenHoldMismatchError
+		changed, held, err := b.SetOpenHolds([]string{"alpha"}, &bound)
+		if !errors.As(err, &mismatch) || *mismatch != (OpenHoldMismatchError{Count: 3, MaxID: 6}) || changed != nil || held != nil {
+			t.Fatalf("bound %+v: %v %v %v", bound, changed, held, err)
+		}
+	}
+	if !slices.Equal(b.HeldIDs(), []int{4}) || b.holdRev != holdRev {
+		t.Fatalf("mismatch wrote holds: %v rev %d->%d", b.HeldIDs(), holdRev, b.holdRev)
+	}
+	// Re-confirmed against the current scope, it holds exactly that scope.
+	changed, held, err := b.SetOpenHolds([]string{"alpha"}, &OpenHoldBound{Count: 3, MaxID: 6})
+	if err != nil || !slices.Equal(changed, []int{1, 3, 6}) || !slices.Equal(held, []int{1, 3, 4, 6}) {
+		t.Fatalf("reconfirmed: %v %v %v", changed, held, err)
+	}
+	// The whole-board confirm counted only 5; re-asking 3 clears its hold, so
+	// the scope no longer matches even though no ID exceeds the bound.
+	update(`<wb:patch id="3"><wb:title>Ack again</wb:title></wb:patch>`)
+	if !slices.Equal(b.HeldIDs(), []int{1, 4, 6}) {
+		t.Fatalf("re-ask kept hold: %v", b.HeldIDs())
+	}
+	var mismatch *OpenHoldMismatchError
+	if _, _, err = b.SetOpenHolds(nil, &OpenHoldBound{Count: 1, MaxID: 6}); !errors.As(err, &mismatch) || *mismatch != (OpenHoldMismatchError{Count: 2, MaxID: 5}) {
+		t.Fatalf("re-ask bound: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenBoardDB(dir, nil, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if !slices.Equal(reopened.HeldIDs(), []int{1, 4, 6}) {
 		t.Fatal(reopened.HeldIDs())
 	}
 }

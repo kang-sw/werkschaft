@@ -17,6 +17,26 @@ var ErrHoldItemNotFound = errors.New("whiteboard: hold item not found")
 // ErrHoldItemNotOpen reports a hold mutation targeting a non-open item ID.
 var ErrHoldItemNotOpen = errors.New("whiteboard: hold item is not open")
 
+// OpenHoldBound pins a Hold all write to the scope the user confirmed: Count
+// is the number of open, not-yet-held items in scope the confirm counted,
+// and MaxID, when positive, the highest item ID the page knew.
+type OpenHoldBound struct {
+	Count int
+	MaxID int
+}
+
+// OpenHoldMismatchError reports a bounded Hold all whose scope no longer
+// matches its bound; nothing was written. Count and MaxID describe the
+// scope's current open, not-yet-held items (MaxID 0 when there are none).
+type OpenHoldMismatchError struct {
+	Count int
+	MaxID int
+}
+
+func (e *OpenHoldMismatchError) Error() string {
+	return fmt.Sprintf("whiteboard: open hold scope changed (%d unheld, max id %d)", e.Count, e.MaxID)
+}
+
 type boardItemHold struct {
 	LoadedAt string
 	Changed  int
@@ -282,8 +302,11 @@ func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs 
 // limited to items whose topic stem is in topics when topics is non-empty.
 // Unknown stems match nothing. It resolves the IDs and writes them under the
 // same lock acquisition as SetHolds' transaction, so a concurrent board write
-// cannot open or settle an item between the resolve and the hold.
-func (b *BoardDB) SetOpenHolds(topics []string) (changedIDs []int, heldIDs []int, err error) {
+// cannot open or settle an item between the resolve and the hold. A non-nil
+// bound must match the scope's open, not-yet-held items (count, and no ID
+// above a positive MaxID); otherwise it writes nothing and returns an
+// *OpenHoldMismatchError.
+func (b *BoardDB) SetOpenHolds(topics []string, bound *OpenHoldBound) (changedIDs []int, heldIDs []int, err error) {
 	if b == nil {
 		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
 	}
@@ -300,10 +323,19 @@ func (b *BoardDB) SetOpenHolds(topics []string) (changedIDs []int, heldIDs []int
 		}
 	}
 	var ids []int
+	unheld, maxID := 0, 0
 	for _, item := range b.state.Items {
-		if item.Status == StatusOpen && (only == nil || only[item.Topic]) {
-			ids = append(ids, item.ID)
+		if item.Status != StatusOpen || only != nil && !only[item.Topic] {
+			continue
 		}
+		ids = append(ids, item.ID)
+		if h, ok := b.holds[item.ID]; !ok || h.LoadedAt != b.state.LoadedAt || h.Changed != item.Changed {
+			unheld++
+			maxID = max(maxID, item.ID)
+		}
+	}
+	if bound != nil && (unheld != bound.Count || bound.MaxID > 0 && maxID > bound.MaxID) {
+		return nil, nil, &OpenHoldMismatchError{Count: unheld, MaxID: maxID}
 	}
 	return b.setHoldsLocked(ids, true)
 }

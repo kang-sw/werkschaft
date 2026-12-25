@@ -880,9 +880,9 @@ func (s agentSessions) SetBoardHolds(reg Registration, itemIDs []int, held bool)
 	return nil, nil, false, nil
 }
 
-func (s agentSessions) SetOpenBoardHolds(reg Registration, topics []string) ([]int, []int, bool, error) {
+func (s agentSessions) SetOpenBoardHolds(reg Registration, topics []string, bound *wswhiteboard.OpenHoldBound) ([]int, []int, bool, error) {
 	if hs, ok := s.inner.(BoardOpenHoldSource); ok && !reg.Agent {
-		return hs.SetOpenBoardHolds(reg, topics)
+		return hs.SetOpenBoardHolds(reg, topics, bound)
 	}
 	return nil, nil, false, nil
 }

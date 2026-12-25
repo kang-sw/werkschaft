@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
@@ -188,11 +190,16 @@ func TestDashboardSetOpenBoardHoldsScopesWithoutNudge(t *testing.T) {
 	f.s.sessions.boards.SetChanged(func(_, _ string) { nudges.Add(1) })
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
-	changed, held, ok, err := src.SetOpenBoardHolds(reg, []string{"beta", "nosuch"})
+	// A stale bound reaches the route as the board's mismatch error, unwritten.
+	var mismatch *wswhiteboard.OpenHoldMismatchError
+	if _, _, _, err := src.SetOpenBoardHolds(reg, nil, &wswhiteboard.OpenHoldBound{Count: 2, MaxID: 2}); !errors.As(err, &mismatch) || *mismatch != (wswhiteboard.OpenHoldMismatchError{Count: 3, MaxID: 3}) {
+		t.Fatalf("stale bound: %v", err)
+	}
+	changed, held, ok, err := src.SetOpenBoardHolds(reg, []string{"beta", "nosuch"}, nil)
 	if err != nil || !ok || !slices.Equal(changed, []int{3}) || !slices.Equal(held, []int{3}) {
 		t.Fatalf("topic scope: %v %v %v %v", changed, held, ok, err)
 	}
-	changed, held, ok, err = src.SetOpenBoardHolds(reg, nil)
+	changed, held, ok, err = src.SetOpenBoardHolds(reg, nil, nil)
 	if err != nil || !ok || !slices.Equal(changed, []int{1, 2}) || !slices.Equal(held, []int{1, 2, 3}) {
 		t.Fatalf("whole board: %v %v %v %v", changed, held, ok, err)
 	}

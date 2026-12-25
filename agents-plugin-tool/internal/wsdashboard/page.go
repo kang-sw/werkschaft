@@ -72,9 +72,11 @@ type BoardHoldSource interface {
 // BoardOpenHoldSource holds every open, not-yet-held item of a session's
 // board (only items in topics when topics is non-empty; unknown stems match
 // nothing), resolving the IDs from board state in the same step as the write.
-// It answers like SetBoardHolds; ok is false when the session has no board.
+// A non-nil bound that no longer matches writes nothing and fails with
+// *wswhiteboard.OpenHoldMismatchError. It answers like SetBoardHolds; ok is
+// false when the session has no board.
 type BoardOpenHoldSource interface {
-	SetOpenBoardHolds(reg Registration, topics []string) (changedIDs []int, heldIDs []int, ok bool, err error)
+	SetOpenBoardHolds(reg Registration, topics []string, bound *wswhiteboard.OpenHoldBound) (changedIDs []int, heldIDs []int, ok bool, err error)
 }
 
 // BoardCloseSource directly closes a topic without inbox or wake side effects.

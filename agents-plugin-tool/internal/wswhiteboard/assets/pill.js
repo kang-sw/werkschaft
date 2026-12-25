@@ -544,9 +544,11 @@
   // carry no explicit answer (one the server holds gets cleared again below),
   // or, with none mounted, its server-rendered head chip counts. Topics the
   // state filter hides narrow the scope to the shown stems only while they
-  // still hold unheld asks; hidden is that excluded count.
+  // still hold unheld asks; hidden is that excluded count. bound is what the
+  // server checks before holding: every unheld ask in scope (explicit
+  // answers too) and, when every counted topic is mounted, the highest ID.
   function holdAllScope() {
-    var shown = {}, n = {}, chips = {}, seenIDs = {}, seenTopics = [];
+    var shown = {}, n = {}, e = {}, top = {}, chips = {}, seenIDs = {}, seenTopics = [];
     scanRoots().forEach(function (root) {
       if (!root || !root.querySelectorAll) return;
       Array.prototype.forEach.call(root.querySelectorAll("section.topic[data-topic]"), function (topic) {
@@ -559,8 +561,12 @@
           var nid = normItemId(itemKey(el));
           if (!nid || seenIDs[nid]) return;
           seenIDs[nid] = true;
-          if (!isHeldExternal(el) && !explicitAnswer(el)) n[name] = (n[name] || 0) + 1;
-          else n[name] = n[name] || 0;
+          n[name] = n[name] || 0;
+          e[name] = e[name] || 0;
+          if (isHeldExternal(el)) return;
+          e[name]++;
+          top[name] = Math.max(top[name] || 0, parseInt(nid, 10) || 0);
+          if (!explicitAnswer(el)) n[name]++;
         });
         if (asks.length) return;
         var c = 0;
@@ -577,6 +583,14 @@
       else scope.hidden += c;
     });
     if (!scope.hidden) scope.topics = null;
+    var bound = scope.bound = { count: 0, max: 0 };
+    Object.keys(shown).forEach(function (name) {
+      if (scope.topics && !shown[name]) return;
+      var c = name in n ? e[name] : chips[name] || 0;
+      bound.count += c;
+      if (!(name in n) && c) bound.max = -1;
+      else if (bound.max >= 0) bound.max = Math.max(bound.max, top[name] || 0);
+    });
     return scope;
   }
   function holdAllOpen(topics, opts) {
@@ -586,14 +600,25 @@
       return { ok: false, error: err };
     }
     if (!url || typeof window.fetch !== "function") return Promise.resolve(fail(new Error("batch hold unavailable")));
-    var body = { all_open: true, held: true };
+    var body = { all_open: true, held: true }, bound = opts && opts.bound;
     if (Array.isArray(topics)) body.topics = topics;
+    if (bound) {
+      body.expect_count = bound.count;
+      if (bound.max > 0) body.max_id = bound.max;
+    }
     return window.fetch(url, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     }).then(function (resp) {
+      // 409: the scope changed since the confirm; nothing was held and the
+      // body names the current {count, max_id} for a re-confirm.
+      if (bound && resp && resp.status === 409) {
+        return resp.json().then(function (data) {
+          return data && typeof data.count === "number" ? { ok: false, conflict: data } : fail(new Error("HTTP 409"));
+        }, function (err) { return fail(err); });
+      }
       if (!resp || !resp.ok) return fail(new Error("HTTP " + (resp ? resp.status : 0)));
       return resp.json().then(function (data) {
         if (st._holdRid !== reqRid) return { ok: false, error: new Error("session changed") };
