@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -610,4 +611,4 @@ var configRegistry = append(append(compactionConfigEntries(), []configKeyEntry{
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
 	},
-}...), configRegistryEntriesTail...)
+}...), slices.Concat(codeIndexConfigEntries(), configRegistryEntriesTail)...)

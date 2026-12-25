@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 858968a184262c3a
 sage-review-completeness-reviewed: 858968a184262c3a
+completed: 2026-12-25
 ---
 
 # Code Index Core, External Core100 Grammar Loader, and Group-A fs.grep Symbol Search (Slice 1)
@@ -279,6 +280,15 @@ Verification boundary: unit and race tests for `internal/wscodeindex` covering:
 - config registry and manifest parity tests;
 - `go test -race` on affected packages.
 
+### Result (c769e1ee52) - 2026-12-25
+
+- Added a daemon-owned index manager with per-clone writer queues, bounded parse slots, WAL, trigram FTS5 and a revision check on each worktree mapping. Git blobs and dirty overlays share extraction by content and language. Snapshot hits check HEAD and index mtime within a two-second TTL. Group A extraction, background collection and scoped paging are covered in `internal/wscodeindex`.
+- The Owner selected the upstream Core100 set minus GPL-3.0 caddy and disassembly, without replacements (7522). The deterministic Core98 archive has 98 grammars, LICENSE, README and THIRD_PARTY_NOTICES. The embedded SHA-256 is `7492be4621568cbbbb467f8bee25d008747bd1883c5acd980ec35d7a5269e3bb`. Under (7782), the generator supplies a local MIT-only runtime subset because importing upstream runtime retained excluded scanners at init. The lead published and verified the approved release under (7783).
+- Registered the three global settings once as Go builtins with transfer rules, dashboard catalog and translations. The adapter manifests stay unchanged because `config_manifest.go:193,230-256` rejects foreign or duplicate keys. T0 evidence is in Row 88 of the compatibility manual after parallel allocations.
+- Offline checks passed including the race detector on the index, grammar pack and affected configuration and server paths, static wait and process guards, and asset generation checks. The integrated run recorded 1,057 passes, 29 skips including subtests and zero warnings. The unchanged remote-chat drawer test timed out in the full frontend run and passed in isolation.
+- Zero-tag CGO-disabled builds for Darwin arm64, Linux amd64 and Windows amd64 had no Caddy, Disassembly or Nim external scanner symbols. Python retained 53 symbols per full binary and 29 in the smaller registration probe. Both normalized sets were unchanged across the runtime substitution.
+- Full review of `dddbc09ac9..9267eb0829` found two Important performance issues. Commit `57b8712059` bounds the FTS sort to 50,001 rows and resumes by key in the same read snapshot when excluded paths fill the window. Commit `c769e1ee52` counts the union of indexable changes and retains up to 4,096 dirty fingerprints through overflow. Vet and all 85 index tests passed under race with zero skips and warnings. All four large reviewers recorded clean receipts for `dddbc09ac9..c769e1ee52` after reviewing the repairs. Minor items include repeated ranking passes for broad matches with selective filters, incremental indexing costs, Go test-name heuristics, and optional test and maintenance improvements.
+
 ### Phase 2: fs.grep T0 additive kind/match_in surface, grouped YAML/tabular JSON output, Tier 3 fallback, and golden verification
 
 Depends on Phase 1's landed `internal/wscodeindex` store and query API.
@@ -304,3 +314,12 @@ Verification boundary: MCP handler tests (`server_fs_search_test.go`, `server_fs
 - the Owner-gated Core100 publish check per `(38)` (manual opt-in: embedded URL resolves and SHA-256 matches);
 - repo static/process guards (`TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestWindowsTestStaticGuards`, `TestTestwaitRatchet`);
 - a `CGO_ENABLED=0` cross-compile check for `GOOS=windows GOARCH=amd64`.
+
+### Result (91c2ae51b3) - 2026-12-25
+
+- Added optional `kind` and `match_in` to `fs.grep`. The handler dispatches symbol requests before the existing raw walker so raw defaults and output stay unchanged. Symbol pages default to 20, apply scope and RE2 filtering before paging, and return grouped signatures or tabular JSON. Short pages include text matches. Full definition pages skip that scan and report that text was not counted.
+- The text fallback uses git grep to narrow candidates and Go to check lines. The scope filters protected paths from results and counts. Commit `fb87a20c8d` resolves credential aliases once per operation and propagates credential scan budget errors. Tests exercise clean, dirty and untracked files after changing the protected root on a warm snapshot.
+- Merged `develop` at `47e5bc15dc` in `24bc46bb3c`. Regenerated Go schemas, both goldens and package assets with the project generators. Parity and asset checks passed. The schema measures 1,416 B for ws and 1,420 B for wsflow against the 1,450 B limit. Harness wording and the 33-asset canary contract stay unchanged. Row 88 records T0 evidence between unchanged rows 86 and 89.
+- Offline race checks passed for the index (98), affected MCP cases (246 passes, 12 skips including subtests for heavy fixtures and platform differences), dashboard (24) and daemon (3). The six static and release checks passed, including both wait and Windows guards. Zero-tag CGO-disabled Darwin arm64, Linux amd64 and Windows amd64 builds retained the Phase 1 scanner counts. These checks emitted zero warnings.
+- Full review of `6c182b4f52..f39652d27b` identified an offline fixture issue. Commit `91c2ae51b3` resolves the pinned grammar directory before isolating HOME and preserves timing overrides in timing builds. Vet, 52 affected race tests with GOPATH and GOMODCACHE unset, and both static guards passed with zero skips or warnings. On 17,522 files with local Core98 grammars, 100 warm calls measured 27.74 ms median and 45.07 ms p95 against the 50 ms target. Cold indexing took 23.13 s.
+- Four large reviewers cleared `6c182b4f52..91c2ae51b3` after reviewing the repair. Minor findings cover helper duplication, additional edge-case assertions, status and lower-bound note order, and one shared snapshot limitation. If one session denies a dirty path that another allows, the second session can miss its definitions for up to the two-second snapshot TTL.
