@@ -71,6 +71,9 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 	if err != nil {
 		return "", err
 	}
+	if err := sc.err(); err != nil {
+		return "", err
+	}
 
 	page := fsSymbolPage{Query: q}
 	defs := len(res.Rows)
@@ -91,6 +94,9 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 				Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 				Offset: textOffset, Limit: a.limit - defs, Include: sc.include,
 			}, a.respectIgnore)
+		if err := sc.err(); err != nil {
+			return "", err
+		}
 		switch {
 		case textErr == nil, errors.Is(textErr, wscodeindex.ErrTextIncomplete):
 			page.TextCounted, page.TextCount = true, count

@@ -172,6 +172,82 @@ func (p *ProviderCredentialProtection) DeniesName(path string) bool {
 	return p.deny.namePaths.contains(credentialComparisonPath(path))
 }
 
+// AliasNamesUnder extends DeniesName, for this operation only, with each
+// existing base's symlink-resolved spelling and, where that resolved base lies
+// by identity under one of roots, its spelling under the root as given. A
+// caller that joins candidate names onto a root spelled differently from a
+// configured base (a symlinked temp or home directory, or a base configured
+// through a link that points into the root) then keeps a name-only check
+// without per-name I/O. Only bases that already resolved to an identity are
+// followed, so resolution reaches no location their stat did not; network,
+// device, relative, and unresolvable spellings add nothing. It costs one
+// resolution per base and one stat per root and distinct resolved ancestor.
+func (p *ProviderCredentialProtection) AliasNamesUnder(roots ...string) {
+	p.deny.identities()
+	local := func(name string) bool {
+		return filepath.IsAbs(name) && !networkPath(name) && !deviceElement(filepath.Clean(name))
+	}
+	var rootInfos []os.FileInfo
+	var rootPaths []string
+	for _, root := range roots {
+		if !local(root) {
+			continue
+		}
+		root = filepath.Clean(root)
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			rootInfos, rootPaths = append(rootInfos, info), append(rootPaths, root)
+		}
+	}
+	have := make(map[string]bool, len(p.deny.namePaths))
+	for _, m := range p.deny.namePaths {
+		have[m.path] = true
+	}
+	add := func(name string) {
+		if !local(name) {
+			return
+		}
+		m := newCredentialPathMatch(name)
+		if !have[m.path] {
+			have[m.path] = true
+			p.deny.namePaths = append(p.deny.namePaths, m)
+		}
+	}
+	seen := map[string]os.FileInfo{}
+	for _, base := range p.deny.idPaths {
+		real, err := filepath.EvalSymlinks(base)
+		if err != nil || !local(real) {
+			continue
+		}
+		real = filepath.Clean(real)
+		add(real)
+		if len(rootInfos) == 0 {
+			continue
+		}
+		// Every ancestor of a resolved path is a real directory, so these
+		// stats follow no further link.
+		for dir := real; ; dir = filepath.Dir(dir) {
+			info, ok := seen[dir]
+			if !ok {
+				if fi, err := os.Stat(dir); err == nil {
+					info = fi
+				}
+				seen[dir] = info
+			}
+			for i, root := range rootInfos {
+				if info == nil || !os.SameFile(info, root) {
+					continue
+				}
+				if rel, err := filepath.Rel(dir, real); err == nil {
+					add(filepath.Join(rootPaths[i], rel))
+				}
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+	}
+}
+
 func (p *ProviderCredentialProtection) CheckPath(path string) error {
 	if p.DeniesName(path) {
 		return errProviderCredentialPath

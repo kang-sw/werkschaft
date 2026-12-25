@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wscodeindex"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -224,6 +225,9 @@ type fsSymbolScope struct {
 
 	mu   sync.Mutex
 	memo map[string]bool
+	// protectionErr is the first incomplete credential identity scan an
+	// opener met; the call fails with it rather than drop the file.
+	protectionErr error
 }
 
 // newFSSymbolScope resolves the clone layout from the authorized session
@@ -275,6 +279,13 @@ func (s *Server) newFSSymbolScope(grepRoot, target string, isDir bool, glob stri
 			return nil, fmt.Errorf("path %s is inside a nested git repository the session worktree's index does not cover; drop kind for raw text", target)
 		}
 		dir = filepath.Dir(dir)
+	}
+	// Include and the openers judge root-joined names lexically, so the
+	// credential bases are also spelled as they resolve and as they lie under
+	// root: a base configured through a symlinked spelling of the worktree,
+	// or through a link that points into it, is otherwise missed by name.
+	if protection != nil {
+		protection.cred.AliasNamesUnder(root)
 	}
 	return &fsSymbolScope{
 		root: root, layout: layout, sessionRoot: sessionRoot, prefix: rel, file: !isDir,
@@ -378,9 +389,24 @@ func (sc *fsSymbolScope) openGuarded(abs string) (*os.File, bool, error) {
 	}
 	if _, err := fsCheckOpened(f, sc.protection); err != nil {
 		f.Close()
+		// An incomplete identity scan is no verdict on the file: as in raw
+		// fs.grep, the call fails instead of silently dropping it.
+		if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
+			if sc.protectionErr == nil {
+				sc.protectionErr = err
+			}
+			return nil, false, err
+		}
 		return nil, true, nil
 	}
 	return f, false, nil
+}
+
+// err is the first credential scan budget error an opener met, if any.
+func (sc *fsSymbolScope) err() error {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.protectionErr
 }
 
 // openIndexed is the index's OpenDirty. A denied file reads as not found,
