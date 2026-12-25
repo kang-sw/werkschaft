@@ -57,6 +57,8 @@ Advisory Home Mac probe (2026-12-25, copy-only `devenv` DB: 150,916 syms, 12,694
 
 ## Decisions
 
+- `(8270)=a` — Owner WB `(7627)=a`, 2026-12-26 08:24 KST. Accept Slice 4 with a documented exception to the warm p95 target of <50 ms after the stop under `(7601)=b`. Office V3 measured 59.74 ms on devenv and 52.98 ms on Repo B. Both missed. Controls A and C passed at 41.44 and 41.49 ms. Post-idle and full post-edit passed at 30.03 and 46.17 ms, and all 23 query tests passed. Workdir-write post-edit measured 570.80 ms (advisory). The held ticket `261226-feat-code-index-scoped-staging-event-suppression` carries the remaining warm-latency and workdir-write work. This decision authorizes closure with the measured misses and leaves the 50 ms target unchanged.
+
 - (7601)=b / (8055)=b, Owner 2026-12-26 06:55 KST via HD. For Phase 2 this supersedes the Stage 2 remedy and post-miss closure in (57), (60) and (64). Keep the Office warm p95 gate below 50 ms. Allow 1–2 days plus review for an unsorted narrow candidate read, ordering in Go with a bounded SQL fallback and batched page hydration. Limit production edits to `internal/wscodeindex/query.go` and tests to direct coverage. No schema, migration, on-disk or Row 88 changes. If any Office repo still misses, stop with measurements and return for direction. See the Phase 2 edition.
 
 Owner-confirmed:
@@ -281,3 +283,25 @@ Invoke-IndexVerification refresh ./internal/mcp '^TestFSSymbolRefreshLatency$' '
 - Under `(7601)=b`, stop on any Office warm p95 at or above 50 ms. Report the measurements with Phase 2 open for direction.
 - On devenv with a healthy watcher, require p95 below 50 ms after idle and below 100 ms after in-place edits. Report scoped replacements separately under `(8045)`. If their p95 reaches 100 ms or more, record the gap explicitly and propose registering exact staging paths before creation for watched roots only, excluding them until publication and delivery while keeping the final target visible.
 - Carry this limitation into the Phase 2 Result. The watcher drops Git internals except observed `.git/info/exclude` and `.git/config` changes. All unknown and untracked paths go through Git. An external ignore source change alone can leave previously untracked paths visible or missing until a new in-root untracked or unknown path event, cold start or full status refresh. No extra warm stats are spent on external ignore files.
+
+### Result (bc107197bd) - 2026-12-26
+
+The Owner accepted the two warm latency misses under `(8270)=a`. Phase 2 delivered guarded write hints, bounded prefetch, targeted overlay refresh, Windows subtree watches and the query-only revision. Small, case-sensitive name-literal pages use an unsorted six-column FTS read, Go ordering and batched page hydration in one read snapshot. A probe beyond 16,384 candidates or 4 MiB of paths, or with unsupported text, falls back to ordered SQL before invoking Include. Compatibility remains T0 with no schema, cache filename or protocol change.
+
+Native Office Windows V3 ran on `becdac93e9` with Go 1.26.3, CGO disabled, the pinned Core98 v0.59.0 pack, V3 and DLP active. Latencies are in milliseconds. Prior p95 is from `be478a193b`. File operations are process-wide wrapper counts per search.
+
+| Cohort | n | p50 | Prior p95 | Final p95 | File ops | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| Warm devenv | 100 | 35.93 | 73.13 | 59.74 | 38.95 | Miss, accepted exception |
+| Warm B (C++) | 100 | 31.52 | 76.65 | 52.98 | 38.97 | Miss, accepted exception |
+| Warm A (C++) | 100 | 33.67 | 45.12 | 41.44 | 38.95 | Pass |
+| Warm C (Rust) | 100 | 29.00 | 42.89 | 41.49 | 38.96 | Pass |
+| Post-idle devenv | 24 | 25.78 | 42.85 | 30.03 | 38.96 | Pass, <50 ms |
+| Full post-edit | 40 | 36.21 | 55.34 | 46.17 | 41.02 | Pass, <100 ms |
+| Workdir-write post-edit | 40 | 538.07 | 557.60 | 570.80 | 40.95 | Advisory miss |
+
+Office passed 23/23 query tests including all seven probe tests. The watcher stayed healthy, advancing three generations per full edit and eight per scoped replacement, with no generation change over idle. All six commands reported zero lock errors, warnings or skips. Manager fallback maps were empty. They do not expose per-query probe fallback. The earlier native run also passed 22 subtree, 93 index and 99 MCP cases, with four symlink-related skips across index and MCP. The isolated Mac warm cohort at `becdac93e9` measured p50/p95 10.21/24.52 ms with 83.58 wrapper operations per search.
+
+Full review covered `f2817adc68..becdac93e9` with clean correctness, fit, test and performance receipts. The later merge of develop `9f2a5b2b2a` into `bc107197bd` left all reviewed Go paths unchanged. Local verification after that merge passed 497 index, 26 directory watcher and 101 targeted MCP cases, all four static/process guards, and targeted race checks (62 index and 9 MCP). One macOS basename test skipped because kqueue may omit entry names. Untagged vet and Windows test compilation passed for all three packages. CGO-free ws-mcp builds passed for darwin/arm64, linux/amd64 and windows/amd64. Zero Go warnings. The Office measurements above remain tied to the pre-merge reviewed commit.
+
+The held ticket `261226-feat-code-index-scoped-staging-event-suppression` carries the remaining warm-latency and workdir-write work. Under `(67)`, changes to an external ignore source alone can leave previously untracked paths visible or missing until an in-root untracked or unknown event, cold start or full status refresh. The watcher observes in-tree ignore changes, `.git/info/exclude` and `.git/config`, and sends unknown and untracked paths through Git without extra warm stats for external ignore files.
