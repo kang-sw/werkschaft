@@ -295,6 +295,7 @@ func (r *Runner) discardMigratedLead(id string) error {
 	parkStop := r.parkStop[id]
 	delete(r.parkStop, id)
 	delete(r.deadRefusals, id)
+	delete(r.mcpNamespaces, id)
 	r.mu.Unlock()
 	if parkStop != nil {
 		parkStop()
