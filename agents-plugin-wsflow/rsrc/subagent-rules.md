@@ -10,6 +10,10 @@ relevant sections into the prompt; delegates do not read this file directly.
   search boundaries; collect the answer, cited evidence, gaps, and follow-ups.
 - Over large Git-tracked repositories, prefer `git.search` when listed, or
   narrow `fs.grep` by `path`/`glob`.
+- Use `fs.grep` `kind` to filter definitions (`def`/narrow kinds, optional
+  `match_in`), usages (`ref`/`possible_call`/`import`/`type_ref`, syntactic
+  not LSP-resolved), or lexical zones (`code`/`comment`/`string`); drop `kind`
+  for raw text search.
 - For hosted exploration, use
   `agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only")`
   when advertised (`explore` defaults to `explore:small`; use `explore:medium`
