@@ -918,6 +918,13 @@ async function runElectron() {
       // which handler vetoed, then confirm Leave once. Every other close,
       // navigation and reload still stalls loudly on a veto.
       const vetoed = stage === 'frozen' ? new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto'))) : null;
+      // A post-veto probe finds every listener quiet (a transient hold), so
+      // the frozen stage also probes each listener just before close().
+      if (vetoed) {
+        const preClose = await step('beforeunload pre-close evidence', () => beforeunloadEvidence(secondary.webContents));
+        fs.writeFileSync(path.join(out, 'beforeunload-preclose.json'), JSON.stringify(preClose, null, 2));
+        console.log('BEFOREUNLOAD-PRECLOSE', JSON.stringify(preClose.map(f => ({ url: f.url, composerText: f.composerText, vetoing: f.handlers.filter(h => h.vetoed) }))));
+      }
       secondary.close();
       let unloadVeto = null;
       if (vetoed && await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
