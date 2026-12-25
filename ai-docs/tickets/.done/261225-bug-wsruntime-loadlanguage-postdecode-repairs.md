@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6f3359840d06e113
 sage-review-completeness-reviewed: 6f3359840d06e113
+completed: 2026-12-25
 ---
 
 # Code index: route vendored wsruntime grammar loading through the post-decode repairs (8 Core98 languages)
@@ -398,3 +399,49 @@ correct, only the post-decode step is missing.
 - Post-landing follow-up, not a Phase 1 completion gate: re-run the Office PC Rust benchmark and confirm the Repo 1
   parse error rate drops from 92.69% to ~0% and the 104.85s parse time
   returns to the Go-comparable range.
+
+### Result (19ebbe2f9c) - 2026-12-25
+
+**Landed** (range `cdb516b296..19ebbe2f9c`):
+- `649e3a4985`: new `wscodeindex/grammar_runtime.go`. It implements (73)=a:
+  - A `RegisterCatalog` reader (nil `canonical`) serves only the in-flight blob plus the resident SQL bytes. It reads atomics only.
+  - Every non-SQL load runs register, then `Language(name)` inside `recover`, then `UnloadEmbeddedLanguage`, all under one package mutex.
+  - SQL keeps a refcounted residency: one lease per LRU entry and one per handout. The last release unloads `sql.bin` and drops its bytes. A different SQL blob is refused while one is resident (`errGrammarSQLBusy`); no miss is recorded and no fetch starts.
+  - `grammarLoader.language` became `lease`, which also returns `release`. The 3-return wrapper is test-only. The refresher releases its leases in a `defer` placed after the pipeline joins its workers.
+  - A non-blank `GOTREESITTER_GRAMMARGEN_BLOB_DIR` fails closed (`errGrammarBlobDirOverride`, status partial) before any resolve or fetch, LRU hits included.
+  - `extractor-v1` became `extractor-v2`.
+  - The vendored module is untouched.
+- `7a6541998b`: Row 88 records the embedded-path load and `extractor-v2` as T0.
+- `b0db72e602` and `94353883f4` (test leaves): regression tests, a profile-parity test across 98 grammars (37 detected as profiled), residency, SQL-window, refresh-lease and env-guard tests, and the extractor-v1 staleness test.
+- `19ebbe2f9c` (review Minor repairs): adds the `grammarLoadRefused` helper and corrects the lease-status and residency comments.
+
+**Verification**:
+- `go test -count=1 ./internal/wscodeindex/...`: ok, 39s.
+- `go test -race -run '^(TestGrammar|TestSnapshot|TestManager|TestIntegration)'`: ok, 159s, no DATA RACE.
+- After the repair commit: `go vet` is clean and the focused run `^(TestGrammar|TestExtract|TestStore)` is ok.
+- `go test ./scripts/grammarpack`: ok, so the vendored copy is still byte-identical.
+- `CGO_ENABLED=0 go build ./...` for darwin/arm64, linux/amd64 and windows/amd64: ok.
+- `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`: ok.
+- Rust: all 8 comment cases are clean after the fix and all 8 error before it. `LexModes[3818..3824]` are repaired and `ReduceChainHints` has length 1.
+- The residency tests were mutation-checked: 6 injected faults, each caught.
+
+**Decisions and deviations**:
+- Upstream reference: the tests compare against `DecodeAndCertifyLanguageBlob`, the byte-identical copy of the vendored pipeline, instead of `grammars.RustLanguage()`. Importing the aggregate package would embed every blob and break the lean-import guard.
+- Python, PHP, Dart and TypeScript: no source errors before the fix and parses cleanly after it, because these repairs add C-parity tables and symbols. The tests pin the repaired tables and the reserved-word C-parity cases instead.
+- Remaining upstream divergence: TS/TSX `x ?.5 : 1;` still errors.
+- Dart `null` was already present in the blob.
+- Stale expectations updated: the python and javascript cases in `TestExtractParseErrorsDegradeToCandidates`.
+- Review: full scope (correctness, fit, test and performance, all at large) over `cdb516b296..94353883f4`. All four were clean, with 0 Critical, 0 Important and no escalation.
+
+**Follow-ups (not fixed here)**:
+- JS unclosed-brace extraction regression. A source such as `function open() {\n  if (x) {\n...` now recovers through MISSING nodes into `program > expression_statement > function_expression`. No ERROR node remains, so `extract` yields 0 symbols, where it used to yield t2 candidates. This needs extractor handling of MISSING-node recovery (Slice 2/3 territory).
+- Deferred review Minors:
+  - The parity test's 37-count assertion breaks when a single subtest is selected with `-run`; it also does not pin the profile names or `Language.Name`.
+  - Window (ii) overlap is best-effort.
+  - Some secondary SQL handouts are released inline instead of through `t.Cleanup`.
+  - The cancel-path test cannot detect a release that happens before the workers join.
+  - The residency tests duplicate the flat-write helper, and one `lease` call drops its `release`.
+  - The env guard runs before the `closed` check.
+  - The process-global intern-pool heap delta is unmeasured (capped upstream).
+  - Non-SQL decodes are serialized across clones and the wait ignores ctx.
+- Post-landing: re-run the Office PC Rust benchmark (from the Verification section above).

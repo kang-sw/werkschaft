@@ -343,7 +343,7 @@ func TestGrammarDecodeCorruptionMatrix(t *testing.T) {
 	f := newGuardFixture(t)
 	for kind, data := range corruptions(f.blobs["json"]) {
 		t.Run(kind, func(t *testing.T) {
-			lang, err := loadGrammarLanguage("json", data)
+			lang, _, err := loadGrammarLanguage("json", data)
 			if lang != nil || err == nil {
 				t.Fatalf("decoder accepted %s bytes: lang=%v err=%v", kind, lang != nil, err)
 			}
@@ -367,7 +367,7 @@ func TestGrammarDecodeCorruptionMatrix(t *testing.T) {
 			}
 		})
 	}
-	if lang, err := loadGrammarLanguage("json", f.blobs["json"]); err != nil || lang == nil {
+	if lang, _, err := loadGrammarLanguage("json", f.blobs["json"]); err != nil || lang == nil {
 		t.Fatalf("pristine blob: lang=%v err=%v", lang != nil, err)
 	}
 }
