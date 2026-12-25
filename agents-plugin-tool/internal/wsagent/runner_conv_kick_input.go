@@ -293,7 +293,7 @@ func (c *conv) kickInput() {
 		if c.owned.isPersistent() {
 			c.owned.persistent.trackSteeredInput(rec)
 		}
-		if c.rec.isBoardSidecar() && boardSidecarNotice(rec.Entry.Text()) &&
+		if cur := c.record(); cur.isBoardSidecar() && boardSidecarNotice(rec.Entry.Text()) &&
 			(!c.owned.isPersistent() || rec.Name != c.owned.persistent.inputName) {
 			if orphanClaims[rec.Name] {
 				_ = wsinbox.AcknowledgeClaims(c.inbox, []string{rec.Name})

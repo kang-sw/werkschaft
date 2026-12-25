@@ -106,7 +106,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	// reached, so a restart resurrects the accepted target instead of
 	// an ordinary compaction. The intent is the durable carrier; the
 	// mirror stage only selects how dispatch resumes.
-	intent := workflowModeIntentOf(c.rec)
+	intent := workflowModeIntentOf(c.record())
 	if pc.Stage == compactStageRetired {
 		// The old holder is gone; rotate processless on the next kick.
 		c.compactPending = &compactRequest{

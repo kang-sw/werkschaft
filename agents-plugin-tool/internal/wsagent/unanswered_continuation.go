@@ -106,12 +106,15 @@ func (c *conv) compactNativeContinue() bool {
 	}
 	input := c.continuationInput()
 	var startedAt int64
-	if input.journal != nil && c.rec.Parent != nil && !c.rec.TurnOpen {
+	if pre := c.record(); input.journal != nil && pre.Parent != nil && !pre.TurnOpen {
 		startedAt = c.r.opts.Now().UnixMilli()
 	}
 	c.compactResume = false
 	err := c.sendStandalonePrompt(true, func() error {
-		if !input.current(&c.rec) {
+		// Snapshot at admission (inputMu -> mu is the documented order) so
+		// the staleness check sees the record as admission finds it.
+		rec := c.record()
+		if !input.current(&rec) {
 			return errContinuationChanged
 		}
 		return c.proc.Send(input.text)

@@ -26,9 +26,31 @@ func startBootstrapTransaction(start func() error, childEnds, allEnds func()) er
 	return err
 }
 
+// holderLaunchAttempts bounds the opt-in PrepareLaunch self-heal: each attempt
+// re-enters PrepareLaunch after the previous attempt released it.
+const holderLaunchAttempts = 3
+
+// holderLaunchRetry classifies one PrepareLaunch attempt whose image did not
+// prove the expected identity. Only launchCore creates it, and only when the
+// hook is set. err is the attempt failure; a nil err carries a forwarded
+// preexisting record that the final attempt reports exactly as before.
+type holderLaunchRetry struct {
+	ready Record
+	err   error
+}
+
+func (e *holderLaunchRetry) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return "holder bootstrap forwarded a replaced generation"
+}
+func (e *holderLaunchRetry) Unwrap() error { return e.err }
+
 func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error) {
 	k := holderKind(o.Kind)
-	if _, err := instanceGeneration(o.Executable, string(k), o.InstanceID); err != nil {
+	gen, err := instanceGeneration(o.Executable, string(k), o.InstanceID)
+	if err != nil {
 		return Record{}, err
 	}
 	readyRead, readyWrite, err := os.Pipe()
@@ -130,7 +152,13 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 			closeAll()
 			_ = cmd.Process.Kill()
 			<-exited
-			return Record{}, fmt.Errorf("verify holder child identity: %w", err)
+			err = fmt.Errorf("verify holder child identity: %w", err)
+			if ctx.Err() != nil {
+				return Record{}, err
+			}
+			// The exec'd image did not prove the hash: an unlocked writer may
+			// have replaced the published path after PrepareLaunch restored it.
+			return Record{}, &holderLaunchRetry{err: err}
 		}
 		release()
 	}
@@ -140,7 +168,8 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		err = r.Validate("")
 	}
 	if err == nil {
-		if r.PID != cmd.Process.Pid {
+		fresh := r.PID == cmd.Process.Pid
+		if !fresh {
 			// A replacement image forwarded an already-running generation. It
 			// owns no service; join it before its executable can be replaced or
 			// removed on Windows. Control EOF releases its bootstrap cleanup.
@@ -153,6 +182,25 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		}
 		if k.isShard() && r.ID != o.InstanceID {
 			return Record{}, refusal("identity", "bootstrap shard id does not match request")
+		}
+		if o.PrepareLaunch != nil && r.BinaryHash != o.Executable.Hash && holderKind(r.Kind) == k {
+			if !fresh {
+				// The forwarded generation predates this attempt and its
+				// launcher has exited. Never signal or unlink it.
+				return Record{}, &holderLaunchRetry{ready: r}
+			}
+			// Only this attempt's own child is killed, through its process
+			// handle; the record PID merely proves the record is that child's.
+			closeAll()
+			_ = cmd.Process.Kill()
+			<-exited
+			replaced := &ErrBinaryReplaced{ExpectedHash: o.Executable.Hash, ObservedHash: r.BinaryHash, ExpectedGeneration: gen, ObservedGeneration: r.Generation()}
+			if err := reclaimKilledReplacement(dir, r, o.Observe); err != nil {
+				// The dead record stays for discovery reclamation; an
+				// uncertain cleanup never feeds another launch.
+				return Record{}, errors.Join(replaced, err)
+			}
+			return Record{}, &holderLaunchRetry{err: replaced}
 		}
 		// Publication won, even when cancellation raced readiness. Leave the
 		// detached service intact; the caller handles hash mismatch or cancel.
@@ -176,6 +224,33 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		return Record{}, ctx.Err()
 	}
 	return Record{}, errors.New("holder startup ended without valid private readiness")
+}
+
+// reclaimKilledReplacement unlinks the record that a killed and reaped fresh
+// child published under its own observed generation. The caller holds the
+// expected generation's startup lock, so the observed locks are only tried,
+// never awaited (no cross-generation ABBA). guardedUnlink preserves any other
+// incarnation; lock files are left in place.
+func reclaimKilledReplacement(dir string, r Record, observe Observer) error {
+	gen := r.Generation()
+	start, err := acquireLock(context.Background(), filepath.Join(dir, gen+".start.lock"), false, observe)
+	if err != nil {
+		return err
+	}
+	defer start.Close()
+	owner, err := acquireLock(context.Background(), filepath.Join(dir, gen+".owner.lock"), false, observe)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	dead, err := processDeadOrReused(r, observe)
+	if err != nil {
+		return err
+	}
+	if !dead {
+		return refusal("identity_uncertain", "replaced holder process is still alive; preserved")
+	}
+	return guardedUnlink(dir, r, observe)
 }
 
 // Only a missing generation record proves this failed startup is unpublished.

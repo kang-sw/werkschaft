@@ -19,7 +19,10 @@ func TestCutoverDetachedDashboardRetainsStarterParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := filepath.Join(dir, "ws-mcp-dashboard")
-	if err := os.WriteFile(child, []byte("#!/bin/sh\necho \"$PPID\" > parent\n"), 0700); err != nil {
+	// The launcher runs the published canonical copy and awaits its identity
+	// line before spawn returns; echo the expected hash it was handed.
+	script := "#!/bin/sh\necho \"WS_EXECUTABLE_IDENTITY $WS_DASHBOARD_EXPECTED_HASH\"\necho \"$PPID\" > parent\n"
+	if err := os.WriteFile(child, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
