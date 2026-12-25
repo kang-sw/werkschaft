@@ -421,6 +421,89 @@ func TestDirtyHintOverflowForcesStatus(t *testing.T) {
 	}
 }
 
+// Past maxDirtyPaths the pending set collapses to lost: the path list is
+// dropped while every later hint still moves the generation, and the next
+// search runs git status distrusting every previous dirty-file fingerprint,
+// so an unhinted same-size edit with a preserved mtime is still read.
+func TestDirtyHintOverflowDistrustsAllFingerprints(t *testing.T) {
+	useFakeClock(t)
+	log := &spawnLog{}
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{gitSpawn: log.add}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld")})
+	opts := h.opts(repo)
+	agedWrite(t, repo, "a.go", goFunc("AlphaOne"))
+	assertStrings(t, "dirty", rowNames(h.search(opts, "Alpha")), "a.go:AlphaOne")
+	// Same size, same mtime: only a distrusted fingerprint reads it again.
+	agedWrite(t, repo, "a.go", goFunc("AlphaTwo"))
+
+	c := h.clone(h.shared)
+	state := func() (lost, full bool, paths int) {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		e := c.dirty[repo.root]
+		return e.lost, e.full, len(e.paths)
+	}
+	gen0, _ := generation(t, h.m, repo.root, h.shared)
+	for i := 0; i <= maxDirtyPaths; i++ {
+		h.m.HintWrite(filepath.Join(repo.root, "gen", fmt.Sprintf("f%05d.go", i)), nil)
+	}
+	if lost, full, n := state(); !lost || !full || n != 0 {
+		t.Fatalf("overflowed root lost %v, full %v, %d paths kept", lost, full, n)
+	}
+	gen1, _ := generation(t, h.m, repo.root, h.shared)
+	h.m.HintWrite(filepath.Join(repo.root, "gen", "late.go"), nil)
+	gen2, _ := generation(t, h.m, repo.root, h.shared)
+	if gen1 <= gen0 || gen2 <= gen1 {
+		t.Fatalf("generations %d, %d, %d do not grow across the collapse", gen0, gen1, gen2)
+	}
+	if _, _, n := state(); n != 0 {
+		t.Fatalf("a lost root kept %d paths", n)
+	}
+	log.take()
+	assertStrings(t, "lost hints", rowNames(h.search(opts, "Alpha")), "a.go:AlphaTwo")
+	if got := log.take(); countSub(got, "status") != 1 {
+		t.Fatalf("search after a lost hint set started git %q, want one status", got)
+	}
+	if lost, full, n := state(); lost || full || n != 0 {
+		t.Fatalf("after the search lost %v, full %v, %d paths", lost, full, n)
+	}
+}
+
+// A failed or deferred refresh restores a lost set as lost, and a merge
+// past maxDirtyPaths collapses; neither moves the generation, and taking a
+// lost set asks the refresh to distrust every fingerprint.
+func TestDirtyRestoreKeepsLostCollapsed(t *testing.T) {
+	m := &Manager{}
+	e := &dirtyRoot{root: "/r", paths: map[string]struct{}{}}
+	m.markLocked(e, "a.go", false)
+	gen := e.gen
+	m.restoreLocked(e, takenHints{full: true, lost: true})
+	if !e.lost || !e.full || len(e.paths) != 0 || e.gen != gen {
+		t.Fatalf("restored lost set: lost %v, full %v, %d paths, gen %d (was %d)", e.lost, e.full, len(e.paths), e.gen, gen)
+	}
+	t1 := m.takeHints(e)
+	if !t1.lost || !t1.hints.full || !t1.hints.distrustAll || len(t1.hints.paths) != 0 || e.lost || e.full {
+		t.Fatalf("took lost set %+v, root left lost %v full %v", t1.hints, e.lost, e.full)
+	}
+	m.restoreLocked(e, t1)
+	if !e.lost || !e.full {
+		t.Fatal("a failed lost refresh did not restore lost")
+	}
+
+	full := &dirtyRoot{root: "/s", paths: map[string]struct{}{}}
+	for i := 0; i < maxDirtyPaths; i++ {
+		m.markLocked(full, fmt.Sprintf("f%05d.go", i), false)
+	}
+	gen = full.gen
+	if full.lost || full.full {
+		t.Fatal("maxDirtyPaths hints collapsed the set")
+	}
+	m.restoreLocked(full, takenHints{paths: map[string]struct{}{"x.go": {}}})
+	if !full.lost || !full.full || len(full.paths) != 0 || full.gen != gen {
+		t.Fatalf("overflowing restore: lost %v, full %v, %d paths, gen moved %v", full.lost, full.full, len(full.paths), full.gen != gen)
+	}
+}
+
 // prefetchGate blocks the OpenDirty of a prefetch's Options until released,
 // so a test holds a background refresh mid-read.
 type prefetchGate struct {

@@ -25,6 +25,13 @@ import (
 //   - full: the manager lost track of changes (watcher overflow or error, a
 //     hint queue that dropped entries): run git status. paths still name
 //     the touched paths, whose fingerprints are then distrusted.
+//   - distrustAll: the manager dropped its path list (more hints than it
+//     keeps), so no list names the touched paths; set with full, and every
+//     fingerprint of the previous overlay is distrusted.
+//   - admitStatus: when set, called once just before git status starts;
+//     false stops the refresh with errStatusDeferred before it writes any
+//     mapping, and the manager keeps previous and every hint. A warm hit
+//     or a path-targeted refresh never calls it.
 //   - paths: every worktree path written through this manager (fs.write,
 //     fs.edit) or reported by the watcher since previous, as clean
 //     '/'-separated paths relative to the root, spelled exactly as written
@@ -42,15 +49,30 @@ import (
 // the refresh stays pending for the next one). On error the manager drops
 // previous, as for refresh, and keeps the hints or sets full.
 type refreshHints struct {
-	watching, full bool
-	paths          []string
+	watching, full, distrustAll bool
+	paths                       []string
+	admitStatus                 func() bool
 }
 
+// errStatusDeferred stops a refresh whose hints.admitStatus refused git
+// status. Nothing was written to the mapping; previous stays valid.
+var errStatusDeferred = errors.New("wscodeindex: git status deferred")
+
 // distrustedPaths returns the hinted paths that hold a fingerprint in the
-// previous overlay. Their next read never trusts that fingerprint, so a
-// same-size edit within one timestamp tick is still seen, whether the
-// refresh is targeted or runs git status.
-func distrustedPaths(overlay map[string]overlayEntry, paths []string) map[string]bool {
+// previous overlay, or every overlay path when all is set. Their next read
+// never trusts that fingerprint, so a same-size edit within one timestamp
+// tick is still seen, whether the refresh is targeted or runs git status.
+func distrustedPaths(overlay map[string]overlayEntry, paths []string, all bool) map[string]bool {
+	if all {
+		if len(overlay) == 0 {
+			return nil
+		}
+		out := make(map[string]bool, len(overlay))
+		for p := range overlay {
+			out[p] = true
+		}
+		return out
+	}
 	var out map[string]bool
 	for _, p := range paths {
 		if _, ok := overlay[p]; !ok {

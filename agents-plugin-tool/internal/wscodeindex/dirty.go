@@ -2,6 +2,7 @@ package wscodeindex
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,8 +27,9 @@ import (
 
 const (
 	// maxDirtyPaths bounds the pending hint paths of one root. Past it the
-	// root is marked full: its next refresh runs git status, which lists
-	// every change itself.
+	// root collapses to lost: the path list is dropped, its next refresh
+	// runs git status, which lists every change itself, and distrusts every
+	// previous dirty-file fingerprint, since no list names the touched ones.
 	maxDirtyPaths = maxOverlayPaths
 	// prefetchOp is the clone queue op of a background prefetch.
 	prefetchOp = "prefetch"
@@ -43,6 +45,15 @@ const (
 //     watcher event; it never decreases for a root, even across records.
 //   - paths, full: the pending hints (root-relative, '/'-separated) and
 //     whether git status must run because a change was not tracked by path.
+//   - lost: more than maxDirtyPaths paths were hinted, so paths was
+//     dropped and stays empty; full is set, and the next refresh distrusts
+//     every previous dirty-file fingerprint.
+//   - statusSpent, deferred: a watcher-started background refresh already
+//     ran its git status since the last foreground refresh (see
+//     prefetchLocked), and a later one deferred its batch for want of git
+//     status, so no further watcher refresh starts until a refresh takes
+//     the pending set. Both reset when a foreground refresh prepares the
+//     root.
 //   - hasSnap, warm: the clone holds a snapshot for root, and it is not
 //     invalidated. Only a warm root is prefetched.
 //   - detached: the record left the registry (snapshot or clone eviction,
@@ -53,6 +64,9 @@ type dirtyRoot struct {
 	gen         uint64
 	paths       map[string]struct{}
 	full        bool
+	lost        bool
+	statusSpent bool
+	deferred    bool
 	hasSnap     bool
 	warm        bool
 	detached    bool
@@ -71,6 +85,7 @@ type takenHints struct {
 	hints refreshHints
 	paths map[string]struct{}
 	full  bool
+	lost  bool
 	gen   uint64
 	// w is the watcher that vouched at take time (nil when none did), and
 	// armed is true when a watcher was armed but had not yet vouched, so
@@ -129,25 +144,32 @@ func (m *Manager) detachAllLocked(c *cloneState) []wsdirwatch.Subtree {
 }
 
 // markLocked records one hint for e. rel "" (the root itself, or a change
-// not tracked by path) and full force git status. The caller holds
-// Manager.mu.
+// not tracked by path) and full force git status. Every hint bumps the
+// generation, even once the root is lost. The caller holds Manager.mu.
 func (m *Manager) markLocked(e *dirtyRoot, rel string, full bool) {
 	m.hintSeq++
 	e.gen = m.hintSeq
 	if full || rel == "" {
 		e.full = true
 	}
-	if rel == "" {
+	if rel == "" || e.lost {
 		return
 	}
 	if _, ok := e.paths[rel]; ok {
 		return
 	}
 	if len(e.paths) >= maxDirtyPaths {
-		e.full = true
+		collapseLocked(e)
 		return
 	}
 	e.paths[rel] = struct{}{}
+}
+
+// collapseLocked drops e's pending path list and marks it lost and full,
+// keeping its generation. The caller holds Manager.mu.
+func collapseLocked(e *dirtyRoot) {
+	e.paths = map[string]struct{}{}
+	e.full, e.lost = true, true
 }
 
 // takeHints detaches e's pending set for one refresh. A watcher vouches
@@ -157,11 +179,12 @@ func (m *Manager) markLocked(e *dirtyRoot, rel string, full bool) {
 func (m *Manager) takeHints(e *dirtyRoot) takenHints {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t := takenHints{full: e.full, gen: e.gen}
+	t := takenHints{full: e.full, lost: e.lost, gen: e.gen}
 	if len(e.paths) > 0 {
 		t.paths, e.paths = e.paths, map[string]struct{}{}
 	}
-	e.full = false
+	e.full, e.lost, e.deferred = false, false, false
+	t.hints.distrustAll = t.lost
 	if e.w != nil && e.healthy {
 		t.w = e.w
 		if e.vouch {
@@ -182,21 +205,26 @@ func (m *Manager) takeHints(e *dirtyRoot) takenHints {
 	return t
 }
 
-// restoreLocked merges a failed refresh's taken set back into e, keeping
-// every hint recorded since, so the root stays dirty until a refresh
-// succeeds. The caller holds Manager.mu.
+// restoreLocked merges a failed or deferred refresh's taken set back into
+// e, keeping every hint recorded since, so the root stays dirty until a
+// refresh succeeds. A lost set, or a merge past maxDirtyPaths, leaves e
+// lost. The generation is untouched. The caller holds Manager.mu.
 func (m *Manager) restoreLocked(e *dirtyRoot, t takenHints) {
 	if e.detached {
 		return
 	}
 	e.full = e.full || t.full
+	if e.lost || t.lost {
+		collapseLocked(e)
+		return
+	}
 	for p := range t.paths {
 		if _, ok := e.paths[p]; ok {
 			continue
 		}
 		if len(e.paths) >= maxDirtyPaths {
-			e.full = true
-			break
+			collapseLocked(e)
+			return
 		}
 		e.paths[p] = struct{}{}
 	}
@@ -436,14 +464,23 @@ func (m *Manager) runPrefetch(c *cloneState, job prefetchJob) error {
 		return err
 	}
 	defer m.unlock(c, prefetchOp)
-	return m.prefetchLocked(m.stop, c, job.root, opts)
+	return m.prefetchLocked(m.stop, c, job.root, opts, job.factory != nil)
 }
 
 // prefetchLocked refreshes root's warm snapshot with its pending hints, so
 // the next Search answers warm. A root that is no longer warm, whose
 // snapshot was made under another configuration, or that has no pending
 // hint is left alone. It runs on c's queue.
-func (m *Manager) prefetchLocked(ctx context.Context, c *cloneState, root string, opts Options) error {
+//
+// A watcher-started refresh (watcher) may run git status once per root
+// between foreground refreshes: the first spends the root's allowance just
+// before git status starts, and a later one that would need git status
+// stops right there (errStatusDeferred, before any mapping is written),
+// keeps previous, restores every taken hint, and marks the root deferred
+// so no further watcher refresh starts until a refresh takes the pending
+// set. Neither a path-targeted refresh nor a HintWrite refresh spends the
+// allowance or is deferred by it.
+func (m *Manager) prefetchLocked(ctx context.Context, c *cloneState, root string, opts Options, watcher bool) error {
 	prev := c.snapshot(root)
 	if c.db == nil || prev == nil || prev.invalid || prev.config != configOf(opts) {
 		return nil
@@ -459,7 +496,25 @@ func (m *Manager) prefetchLocked(ctx context.Context, c *cloneState, root string
 	if !t.hints.full && len(t.hints.paths) == 0 {
 		return nil
 	}
+	if watcher {
+		t.hints.admitStatus = func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if e.statusSpent {
+				return false
+			}
+			e.statusSpent = true
+			return true
+		}
+	}
 	snap, err := refreshWithHints(ctx, c.db, m.grammarLoader(), m.slots, opts, prev, m.probe(), t.hints)
+	if errors.Is(err, errStatusDeferred) {
+		m.mu.Lock()
+		m.restoreLocked(e, t)
+		e.deferred = !e.detached
+		m.mu.Unlock()
+		return nil
+	}
 	if err != nil {
 		m.dropSnapshot(c, root, t)
 		return err

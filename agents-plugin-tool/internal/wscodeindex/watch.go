@@ -17,6 +17,10 @@ import (
 // (see watchHint), and a refresh drains completed notifications, without
 // blocking on future ones, before it takes them. While the watcher stays
 // healthy, the root's snapshot answers past snapshotTTL with no git status.
+// Watcher batches on a warm root start background refreshes, of which at
+// most one runs git status between foreground refreshes of the root (see
+// prefetchLocked); the rest re-read tracked paths in process or stay
+// pending for the next search.
 // An overflow or failure marks the root full and unhealthy: its next
 // refresh closes the dead watcher, arms a new one, and runs git status.
 // Roots without a watcher (other OSes, unsupported paths, the cap) keep git
@@ -47,10 +51,13 @@ func defaultWatch() watchFunc {
 // prepareRoot registers root, replaces a dead watcher, arms one when none is
 // armed, retains factory only while a watcher is armed, and drains the
 // watcher's completed notifications. It runs on c's queue, before the root's
-// hints are taken, and holds Manager.mu only around bookkeeping.
+// hints are taken, and holds Manager.mu only around bookkeeping. Only a
+// foreground refresh calls it, so it also renews the root's background git
+// status allowance and lifts a deferral.
 func (m *Manager) prepareRoot(c *cloneState, root string, factory func() (Options, bool)) *dirtyRoot {
 	m.mu.Lock()
 	e, dead := m.rootLocked(c, root)
+	e.statusSpent, e.deferred = false, false
 	if e.w != nil && !e.healthy {
 		dead = append(dead, e.w)
 		e.w, e.vouch, e.factory = nil, false, nil
@@ -155,9 +162,11 @@ func (m *Manager) closeWatchers(ws []wsdirwatch.Subtree) {
 }
 
 // watchChanged records one delivered batch as hints for e and starts the
-// clone's background refresh when e is warm and a WatchPrefetch factory is
-// retained. It runs on the watcher's thread; it is bounded and never
-// blocks beyond Manager.mu.
+// clone's background refresh when e is warm, a WatchPrefetch factory is
+// retained, and e is not deferred. A batch that needs git status after the
+// root's background allowance is spent defers e without starting one. It
+// runs on the watcher's thread; it is bounded and never blocks beyond
+// Manager.mu.
 func (m *Manager) watchChanged(c *cloneState, e *dirtyRoot, seq uint64, names []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -173,9 +182,14 @@ func (m *Manager) watchChanged(c *cloneState, e *dirtyRoot, seq uint64, names []
 		m.markLocked(e, rel, full)
 		marked = true
 	}
-	if marked && e.warm && e.factory != nil {
-		m.startPrefetchLocked(c, prefetchJob{root: e.root, factory: e.factory})
+	if !marked || !e.warm || e.factory == nil || e.deferred {
+		return
 	}
+	if e.full && e.statusSpent {
+		e.deferred = true
+		return
+	}
+	m.startPrefetchLocked(c, prefetchJob{root: e.root, factory: e.factory})
 }
 
 // watchFailed marks e unhealthy and full after an overflow or a read

@@ -291,7 +291,7 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 		r.marker.Valid && r.marker.String == headMarker(info.head) &&
 		previous.overlayComplete && !previous.needsFull && !r.pendingLoaded(previous.pending)
 	if known {
-		r.distrust = distrustedPaths(previous.overlay, hints.paths)
+		r.distrust = distrustedPaths(previous.overlay, hints.paths, hints.distrustAll)
 	}
 	if vouched && incremental && !hints.full {
 		changes, carry, ok, err := r.targetedChanges(previous, hints.paths)
@@ -307,6 +307,9 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 			return r.snapshot(obs, stamp, previous.checkedAt, cfg), nil
 		}
 		r.existing = nil
+	}
+	if hints.admitStatus != nil && !hints.admitStatus() {
+		return nil, errStatusDeferred
 	}
 	changes, untracked, err := g.status(ctx)
 	if err != nil {
