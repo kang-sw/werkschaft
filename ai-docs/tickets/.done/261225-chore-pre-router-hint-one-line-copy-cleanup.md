@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8900d20b07fd763c
 sage-review-completeness-reviewed: 8900d20b07fd763c
+completed: 2026-12-25
 ---
 
 # Clean Up Pre-Router Toggle Hint Copy to One Line Across All 11 Locales
@@ -97,3 +98,7 @@ Because `261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff` (E
    - `go test -count=1 ./internal/wsi18n/...`
    - `go test -count=1 ./internal/wsi18n -run 'TestPreRouterHintInEveryLocale|TestEveryUsedKeyIsInTheEnglishTable|TestEveryEnglishKeyIsUsed|TestOtherTablesHoldOnlyEnglishKeysAndNames|TestOtherTablesHoldEveryEnglishKey|TestPlaceholdersMatchEnglish|TestLocaleTablesHaveNoDuplicateKeys'`
 
+
+### Result (d7db7234) - 2026-12-25
+
+Landed one-sentence `js.controls.pre_router_hint` in all 11 locales (sidecar-on condition kept per (7612)); `TestPreRouterHintInEveryLocale` drops the digit-5 check, adds no newline/`;`/`；` guard and English stale 5-minute guard. T0 copy-only. Verification: `go test -count=1 ./internal/wsi18n/...` ok. Review: lite (cdb516b296..d7db7234a9), clean receipt; Minor: stale-wording guard is English-only.
