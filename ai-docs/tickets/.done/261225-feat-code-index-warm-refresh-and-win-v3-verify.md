@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 56d6b6ad7b534fcc
 sage-review-completeness-reviewed: 56d6b6ad7b534fcc
+completed: 2026-12-26
 ---
 
 # Code Index Warm Refresh, SQLite Optimization, and Native Windows V3 Verification (Slice 4)
@@ -305,3 +306,8 @@ Office passed 23/23 query tests including all seven probe tests. The watcher sta
 Full review covered `f2817adc68..becdac93e9` with clean correctness, fit, test and performance receipts. The later merge of develop `9f2a5b2b2a` into `bc107197bd` left all reviewed Go paths unchanged. Local verification after that merge passed 497 index, 26 directory watcher and 101 targeted MCP cases, all four static/process guards, and targeted race checks (62 index and 9 MCP). One macOS basename test skipped because kqueue may omit entry names. Untagged vet and Windows test compilation passed for all three packages. CGO-free ws-mcp builds passed for darwin/arm64, linux/amd64 and windows/amd64. Zero Go warnings. The Office measurements above remain tied to the pre-merge reviewed commit.
 
 The held ticket `261226-feat-code-index-scoped-staging-event-suppression` carries the remaining warm-latency and workdir-write work. Under `(67)`, changes to an external ignore source alone can leave previously untracked paths visible or missing until an in-root untracked or unknown event, cold start or full status refresh. The watcher observes in-tree ignore changes, `.git/info/exclude` and `.git/config`, and sends unknown and untracked paths through Git without extra warm stats for external ignore files.
+
+
+## Resolution (2026-12-26)
+
+Owner WB (7627)=a / (8270)=a accepted the documented Office warm p95 exception. Four clean full-review receipts cover f2817adc68..becdac93e9. Post-review merge bc107197bd kept the reviewed code unchanged. Remaining latency work is carried by 261226-feat-code-index-scoped-staging-event-suppression.
