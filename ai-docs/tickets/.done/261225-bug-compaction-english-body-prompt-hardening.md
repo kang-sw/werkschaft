@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c8c280ee867a046d
 sage-review-completeness-reviewed: c8c280ee867a046d
+completed: 2026-12-25
 ---
 
 # Enforce Mandatory English Body with Verbatim User-Input Exception Across Compaction Summarizer Prompts
@@ -95,3 +96,19 @@ Read-only audits (`id:siltastutecatchingsixfold`, `id:fanciedgagjulyagreeing`) t
 - Run `go test -race ./internal/wsrsrc/... ./internal/wscompact/... ./internal/werk/...` and targeted `go test -race ./internal/mcp -run 'TestCompactionSummary'` plus `./internal/wsagent -run 'TestSummaryFold|TestFoldPool|TestExternalSummaryPrompt|TestWerkSummaryHint'` via `exec.locked` in `agents-plugin-tool/` (the earlier `TestCompactionFold|TestWorkflowModeShipped` filter matched no test in `internal/wsagent`).
 - Run `pytest agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py` (or repo Python test runner) to verify bundle contract parity.
 - Confirm `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` passes cleanly (both guards live in `agents-plugin-tool/internal/wstestutil/`).
+
+### Result (1e4ef75b37) - 2026-12-25
+
+**Landed** (`4d954f2fcc..1e4ef75b37`):
+- `42f40e1e38`: added the mandatory English-body rule, with an exception limited to short exact quotes of the user's verbatim input embedded in otherwise-English prose ((7826)), to `agents-plugin-wsflow/rsrc/compaction-summary/compaction-summary.md:17-21` (the pooled system prompt, in a slightly longer form that also says to render longer non-English passages in English), to `summaryClosingAnchor` in `agents-plugin-tool/internal/wscompact/summary_input.go:68`, and to `proseInstructions` in `agents-plugin-tool/internal/werk/compaction.go:336`. The anchor invariants from 8be16f3ea5 still hold: no transcript close tag, a trailing newline, and keys taken from `ProseFields()`. `agents-plugin-wsflow/rsrc/manifest.json` was regenerated with `--regen-manifest`.
+- `1e4ef75b37`: the tests now check fixed strings for the new rule on the loaded `ws`/`wsflow` SystemPrompts and the packaged/source md (`internal/mcp/compaction_summary_test.go`, whitespace-normalized fragments), on the closing anchor in both hint modes (`internal/mcp/compaction_summary_sandwich_test.go`, full sentence), and on lead and worker `proseInstructions` (`internal/werk/compaction_lossless_test.go`).
+
+**Werk path correction:** the review found that `proseInstructions` has no production caller; its only caller is `TestProseInstructionsDetailedContinuity`. Live Werk compaction goes through `werk.Config.SummarizeCompaction` -> `wsagent/werk_loop.go:280` -> `conv.werkCompactionSummarizer` (`wsagent/werk_compaction_summary.go:65`) -> `runSummaryFold`, which uses the pooled `compaction-summary.md` stage and `wscompact.SummaryInput`. The Werk path therefore gets the rule from the two pooled surfaces. The Background claim that Werk had no language instruction at runtime does not hold: the `proseInstructions` edit keeps the dead builder consistent but does not change runtime behavior. Possible follow-up: delete `proseInstructions` or wire it into the Werk path.
+
+**Ambient isolation check (step 6):** no leak found. `EphemeralPool.startSlot` (`wsagent/ephemeral_pool_start.go:215-222`) builds a `StartSpec` with `Ephemeral: true`, read-only permission, a scratch cwd, and no session key. `<ws-ambient>`/`workflow.lang` text is added only to hosted conversation turns, through `conv.appendAmbient` (`account_slots_conversations.go:528`, `unanswered_continuation.go:58`). Each ephemeral launcher also cuts off ws MCP and hooks. Claude runs with `--setting-sources "" --strict-mcp-config --tools ""` (`claude.go:360-379`). Codex disables the ws/wsflow MCP servers, apps, and plugins (`codex.go:175,434-440`). ACP sends `mcpServers: []` (`acp_process.go:197`). Pi-RPC sends no MCP frame or bridge (`pirpc_process.go:116,136`).
+
+**Known limitation:** sticky fields that the reply omits keep their `prior_summary` value, so Korean text already stored in existing checkpoints stays until a later window rewrites those fields.
+
+**Verification:** `go test -race -count=1 ./internal/wsrsrc/... ./internal/wscompact/... ./internal/werk/...` ok; `go test -race ./internal/mcp -run TestCompactionSummary` ok; `go test -race ./internal/wsagent -run 'TestSummaryFold|TestFoldPool|TestExternalSummaryPrompt|TestWerkSummaryHint'` ok; `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` ok (0 warnings); `generate-package-assets.py --check` rc=0; `python3 -m unittest` `test_wsflow_skill_bundle` (14 OK) and `test_shipped_surfaces_downstream_neutral` (11 OK).
+
+**Review:** full scope (lead-selected), 4 `:large` lenses (correctness, fit, test, performance) over `4d954f2fcc..1e4ef75b37`, all clean with no Critical/Important findings; Minor findings were recorded above or deferred.
