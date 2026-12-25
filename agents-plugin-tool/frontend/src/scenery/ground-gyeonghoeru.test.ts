@@ -194,6 +194,25 @@ test('renderFrame draws the mirrored reflection first, then the screen, each pro
   } finally { ground.dispose(); sky.dispose(); }
 });
 
+test('spring foliage follows the season phase once for both passes, with a fallback for direct renders', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    const env = { ...sky.view.getEnvironmentFrame(), season: 'spring' as const };
+    const view = { ...sky.view, getEnvironmentFrame: () => env };
+    const draw = (seasonPhase?: GroundFrameInput['seasonPhase']) =>
+      ground.renderFrame!(camera(), view, frameInput({ seasonPhase }));
+    draw();
+    draw({ from: 'winter', to: 'spring', t: 0.75 });
+    draw({ from: 'spring', to: 'spring', t: 0 });
+    draw({ from: 'spring', to: 'summer', t: 0.75 });
+    draw({ from: 'summer', to: 'summer', t: 0 });
+    draw({ from: 'autumn', to: 'winter', t: 0.5 });
+    assert.deepEqual(uniformValues(calls, 'uSpring'), [1, 0.75, 1, 0.25, 0, 0]);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
 test('the reflection target follows the quality tier', () => {
   const { gl, calls } = fakeGL();
   const sky = skyView();

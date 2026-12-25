@@ -94,6 +94,26 @@ void main(){
   body *= mix(0.6, 1.0, ss(0.0, 6.0, shore));
   vec3 tint = mix(vec3(0.80, 0.93, 0.95), vec3(0.92, 0.96, 0.97), cosi);
   vec3 col = body * (1.0 - R) + refl * R * tint * 0.92;
+  // At steep angles the smooth reflection sees almost only the dark zenith.
+  // Scatter some sky light and a longer, broken trail from the lit colonnade
+  // on the steeper wave faces. Project back into the actual mirrored scene so
+  // gaps, occluders and the positions of the lights follow the camera.
+  float night = ss(0.45, 1.0, uMisc.y) * (1.0 - ice) * ss(0.13, 0.29, -V.y);
+  if (night > 0.0) {
+    float range = max(length(uEye.xz) - HALL.y, 1.0);
+    float crest = vn(vec2(p.x * 4.6, length(p.xz) * 12.0) + g * 2.4 + uTime * vec2(0.3, -1.2));
+    float slope = dot(g, V.xz);
+    vec2 ray = normalize(Rw.xz);
+    vec2 target = uEye.xz + ray * range;
+    float height = clamp(4.0 + 7.0 * slope + 4.0 * (crest - 0.5), 0.0, UPPER_TOP);
+    vec4 clip = uViewProj * vec4(target.x, -height, target.y, 1.0);
+    vec2 tap = 0.5 + 0.5 * clip.xy / max(clip.w, 0.001);
+    vec3 lights = decodeRefl(textureLod(uRefl, clamp(tap, 0.0, 1.0), 0.0).rgb);
+    float trail = ss(0.42, 0.87, crest + 0.3 * slope) * ss(0.76, 0.20, -V.y);
+    float edge = max(abs(tap.x - 0.5), abs(tap.y - 0.5));
+    float scatter = trail * ss(0.5, 0.47, edge) * stir;
+    col += night * mix(lSky * (0.12 + 0.10 * crest), lights * 0.58, scatter);
+  }
   // glints of the sun on the ripples
   vec3 H = reflect(V, N);
   float glint = pow(max(dot(H, K), 0.0), 380.0) * 3.5 + pow(max(dot(H, K), 0.0), 40.0) * 0.08;
