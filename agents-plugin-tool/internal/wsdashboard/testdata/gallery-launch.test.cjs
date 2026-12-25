@@ -888,7 +888,7 @@ test('framed ground picker follows shell actions, persists the choice and publis
   assert.equal(find('gl-scenery-menu').hidden,true,'choosing closes the menu');
   assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
   assert.equal(last().groundId,'pasture');
-  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['meadow','pasture','gyeonghoeru','alps','thaw','granada','namsan','alhambra'],'menu order follows the registry ids');
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['meadow','pasture','gyeonghoeru','alps','thaw','granada','namsan','alhambra','gwangalli'],'menu order follows the registry ids');
   action({action:'ground-menu'}); action({action:'ground',ground:'gyeonghoeru'}); global.window.wsLayoutScheduler.flush();
   assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gyeonghoeru']); assert.equal(last().groundId,'gyeonghoeru');
   assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'true'); assert.equal(item('pasture').getAttribute('aria-checked'),'false');
@@ -907,6 +907,9 @@ test('framed ground picker follows shell actions, persists the choice and publis
   action({action:'ground-menu'}); action({action:'ground',ground:'alhambra'}); global.window.wsLayoutScheduler.flush();
   assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','alhambra']); assert.equal(last().groundId,'alhambra');
   assert.equal(item('alhambra').getAttribute('aria-checked'),'true'); assert.equal(item('namsan').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'gwangalli'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gwangalli']); assert.equal(last().groundId,'gwangalli');
+  assert.equal(item('gwangalli').getAttribute('aria-checked'),'true'); assert.equal(item('alhambra').getAttribute('aria-checked'),'false');
   find('gl-scenery-toggle').click(); assert.equal(find('gl-scenery-ground').hidden,true);
   ui.destroy(); delete global.localStorage;
 });
@@ -1006,6 +1009,8 @@ test('local ground picker reads the saved ground, opens by keyboard and remounts
   global.document.activeElement = El.focused;
   s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('alhambra'));
   global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gwangalli'));
+  global.document.activeElement = El.focused;
   s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'), 'ArrowDown wraps past the last ground');
   delete global.document.activeElement;
   s.find('gl-scenery-ground').fire('keydown', {key:'Escape'}); assert.equal(menu.hidden, true); assert.equal(El.focused, pick);
@@ -1019,8 +1024,8 @@ test('local ground picker reads the saved ground, opens by keyboard and remounts
 
 test('ground fallback labels cover every picker ground in ko and en', () => {
   const H = require('../assets/gal-launch-helpers.js'), doc = lang => ({documentElement: {getAttribute: a => a === 'lang' ? lang : null}});
-  assert.deepEqual(H.SCENERY_GROUNDS, ['meadow', 'pasture', 'gyeonghoeru', 'alps', 'thaw', 'granada', 'namsan', 'alhambra']);
-  const want = {ko: ['알프스 호수', '초원', '경회루', '알프스', '해빙', '그라나다', '남산', '알함브라'], en: ['Alpine lake', 'Pasture', 'Gyeonghoeru', 'Alps', 'Thaw', 'Granada', 'Namsan', 'Alhambra']};
+  assert.deepEqual(H.SCENERY_GROUNDS, ['meadow', 'pasture', 'gyeonghoeru', 'alps', 'thaw', 'granada', 'namsan', 'alhambra', 'gwangalli']);
+  const want = {ko: ['알프스 호수', '초원', '경회루', '알프스', '해빙', '그라나다', '남산', '알함브라', '광안리'], en: ['Alpine lake', 'Pasture', 'Gyeonghoeru', 'Alps', 'Thaw', 'Granada', 'Namsan', 'Alhambra', 'Gwangalli']};
   for (const lang of ['ko', 'en'])
     assert.deepEqual(H.SCENERY_GROUNDS.map(g => H.sceneryText(doc(lang), k => k, 'js.pins.launch.scenery.ground.' + g)), want[lang], lang);
   assert.equal(H.sceneryText(doc('ko'), () => '경회루 (t)', 'js.pins.launch.scenery.ground.gyeonghoeru'), '경회루 (t)', 'a real translation wins');
