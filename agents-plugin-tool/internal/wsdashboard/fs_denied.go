@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -54,6 +55,10 @@ func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 		add(filepath.Join(dir, "auth"))
 		add(filepath.Join(dir, "auth", "credentials.json"))
 		add(filepath.Join(dir, "auth", wssecret.KeyringName))
+		// The sealed HTTP auth store and its staged generation, like the keyring.
+		for _, name := range httpAuthStoreNames() {
+			add(filepath.Join(dir, "auth", name))
+		}
 		// Individual identities also protect hardlinks outside the directory.
 		for _, name := range []string{localhostSecretFile, LANTokenFileName, endpointFileName} {
 			add(filepath.Join(dir, name))
@@ -97,6 +102,12 @@ func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 	}
 
 	return bases
+}
+
+// httpAuthStoreNames are the sealed HTTP auth store's committed and staged
+// file names inside the auth directory, beside the shared keyring.
+func httpAuthStoreNames() []string {
+	return []string{wshttpauth.FileName, wshttpauth.FileName + ".staged"}
 }
 
 // nativeCredentialBases excludes dashboard state so MCP workflow artifacts remain
@@ -143,12 +154,12 @@ func nativeCredentialBases(homes []string) []string {
 		add(filepath.Join(slotDir, "auth.json"))
 		add(filepath.Join(slotDir, ".credentials.json"))
 	}
-	for _, key := range []string{"GH_CONFIG_DIR", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"} {
+	for _, key := range []string{"GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE"} {
 		add(os.Getenv(key))
 	}
 	for _, c := range []struct{ key, name string }{
-		{"XDG_CONFIG_HOME", "gh"}, {"XDG_CONFIG_HOME", "gcloud"},
-		{"APPDATA", "GitHub CLI"}, {"APPDATA", "gcloud"},
+		{"XDG_CONFIG_HOME", "gh"}, {"XDG_CONFIG_HOME", "glab-cli"}, {"XDG_CONFIG_HOME", "gcloud"},
+		{"APPDATA", "GitHub CLI"}, {"APPDATA", "glab-cli"}, {"APPDATA", "gcloud"},
 		// Retained name check: the providers' own credential locations, denied by name
 		// (TestFSLocalDeniedProviderCredentials).
 		{"CODEX_HOME", "auth.json"}, {"CLAUDE_CONFIG_DIR", ".credentials.json"}, {"PI_CODING_AGENT_DIR", "auth.json"},

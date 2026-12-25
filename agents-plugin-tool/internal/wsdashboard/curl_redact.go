@@ -12,9 +12,13 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
-const curlRedactedSentinel = "[REDACTED]"
+// curlRedactedSentinel is the shared credential mask, so caller-secret,
+// active-secret and token-shape masks are one atomic sentinel.
+const curlRedactedSentinel = wsredact.CredentialMask
 
 func curlSensitiveName(key string) bool {
 	key = strings.ToLower(key)

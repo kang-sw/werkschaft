@@ -2,11 +2,15 @@ package wsdashboard
 
 import (
 	"context"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -391,5 +395,164 @@ func TestCurlRedactResponseLocations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// httpRedactionCase is one case of the shared wsredact credential fixture,
+// with placeholders filled by fresh runtime values.
+type httpRedactionCase struct {
+	name, input, want string
+	active            []string
+	values            map[string]string
+}
+
+var httpRedactionPlaceholder = regexp.MustCompile(`\{\{([a-z_]+)\}\}`)
+
+func loadHTTPRedactionFixture(t *testing.T) []httpRedactionCase {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "wsredact", "testdata", "http_redaction.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Mask       string `json:"mask"`
+		Charset    string `json:"charset"`
+		Generators map[string]struct {
+			Prefix string `json:"prefix"`
+			Length int    `json:"length"`
+		} `json:"generators"`
+		Cases []struct {
+			Name   string   `json:"name"`
+			Input  string   `json:"input"`
+			Want   string   `json:"want"`
+			Active []string `json:"active"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Mask != curlRedactedSentinel || f.Charset == "" || len(f.Cases) == 0 {
+		t.Fatalf("fixture header: mask %q, charset %d bytes, %d cases", f.Mask, len(f.Charset), len(f.Cases))
+	}
+	var out []httpRedactionCase
+	for _, c := range f.Cases {
+		hc := httpRedactionCase{name: c.Name, want: c.Want, values: map[string]string{}}
+		hc.input = httpRedactionPlaceholder.ReplaceAllStringFunc(c.Input, func(m string) string {
+			name := m[2 : len(m)-2]
+			if v, ok := hc.values[name]; ok {
+				return v
+			}
+			gen, ok := f.Generators[name]
+			if !ok || gen.Length <= 0 {
+				t.Fatalf("%s: unknown generator %q", c.Name, name)
+			}
+			v := gen.Prefix + httpRedactionChars(t, f.Charset, gen.Length)
+			hc.values[name] = v
+			return v
+		})
+		for _, name := range c.Active {
+			v, ok := hc.values[name]
+			if !ok {
+				t.Fatalf("%s: active %q names no placeholder", c.Name, name)
+			}
+			hc.active = append(hc.active, v)
+		}
+		out = append(out, hc)
+	}
+	return out
+}
+
+// httpRedactionChars draws n characters from charset at runtime.
+func httpRedactionChars(t *testing.T, charset string, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := crand.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range buf {
+		buf[i] = charset[int(b)%len(charset)]
+	}
+	return string(buf)
+}
+
+// conceal puts generated values back as placeholders and hides any partial
+// run of one, so a failure message never prints synthetic secret material.
+func (c httpRedactionCase) conceal(s string) string {
+	for name, v := range c.values {
+		s = strings.ReplaceAll(s, v, "{{"+name+"}}")
+	}
+	return regexp.MustCompile(`[A-Za-z0-9_-]{6,}`).ReplaceAllStringFunc(s, func(run string) string {
+		for _, v := range c.values {
+			if strings.Contains(v, run) {
+				return "<partial>"
+			}
+		}
+		return run
+	})
+}
+
+func (c httpRedactionCase) leaked(s string) []string {
+	var names []string
+	for name, v := range c.values {
+		if strings.Contains(s, v) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// TestRedactCredentialsSharedFixture pins the dashboard redaction entry points
+// to the shared wsredact fixture.
+func TestRedactCredentialsSharedFixture(t *testing.T) {
+	for _, c := range loadHTTPRedactionFixture(t) {
+		var additional []string
+		if len(c.active) > 1 {
+			additional = c.active[1:]
+		}
+		first := ""
+		if len(c.active) > 0 {
+			first = c.active[0]
+		}
+		for label, got := range map[string]string{
+			"RedactCredentials": RedactCredentials(c.input, c.active...),
+			"curlRedactor":      curlRedactor(CurlRequest{}, first, additional...)(c.input),
+		} {
+			if got != c.want {
+				t.Errorf("%s: %s = %q, want %q", c.name, label, c.conceal(got), c.want)
+			}
+			if names := c.leaked(got); len(names) != 0 {
+				t.Errorf("%s: %s leaked %v", c.name, label, names)
+			}
+		}
+	}
+}
+
+// TestCurlRedactActiveSecretsRequestLocal proves active secrets belong to one
+// redactor: no shared mutable state carries them into another request.
+func TestCurlRedactActiveSecretsRequestLocal(t *testing.T) {
+	const charset = "abcdefghijklmnopqrstuvwxyz0123456789"
+	first := "opaque-" + httpRedactionChars(t, charset, 24)
+	second := "opaque-" + httpRedactionChars(t, charset, 24)
+	escaped := "opaque/" + httpRedactionChars(t, charset, 12) + "+\"" + httpRedactionChars(t, charset, 12)
+	c := httpRedactionCase{values: map[string]string{"first": first, "second": second, "escaped": escaped}}
+
+	redactFirst := curlRedactor(CurlRequest{}, first)
+	redactSecond := curlRedactor(CurlRequest{}, "", second, escaped)
+	text := "a " + first + " b " + second
+	if got := redactFirst(text); got != "a [REDACTED] b "+second {
+		t.Fatalf("first redactor = %q", c.conceal(got))
+	}
+	if got := redactSecond(text); got != "a "+first+" b [REDACTED]" {
+		t.Fatalf("second redactor = %q", c.conceal(got))
+	}
+	if got := RedactCredentials(text); got != text {
+		t.Fatalf("RedactCredentials without active values = %q", c.conceal(got))
+	}
+	encoded, _ := json.Marshal(escaped)
+	for _, variant := range []string{url.QueryEscape(escaped), url.PathEscape(escaped), string(encoded[1 : len(encoded)-1])} {
+		got := redactSecond("v=" + variant)
+		if got != "v=[REDACTED]" || strings.Contains(got, variant) {
+			t.Fatalf("additional secret variant = %q", c.conceal(got))
+		}
 	}
 }
