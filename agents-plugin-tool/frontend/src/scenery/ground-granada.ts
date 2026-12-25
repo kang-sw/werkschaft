@@ -5,7 +5,7 @@ import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import { focalLength, horizon, projection } from '../companion-stage/window-geometry.ts';
-import { buildCrown, buildLand, EYE } from './ground-granada-land.ts';
+import { buildCrown, buildLand, crownShadow, EYE } from './ground-granada-land.ts';
 import * as shader from './ground-granada-shaders.ts';
 import { buildTown, FIELD_DEPTH, FIELD_WIDTH } from './ground-granada-town.ts';
 import { createPastureDrawKit, FULL_TRIANGLE, QUAD } from './ground-pasture-draw.ts';
@@ -65,7 +65,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   try {
     const size = Math.min(3072, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     const depth = texture(gl.LINEAR);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, size, size);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
@@ -105,7 +105,6 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     solid(shader.TOWN, shader.HOUSES, town, [3, 3, 4, 2, 3]);
 
     // Once per context, keep surface data across the entire moving window.
-    // Both the sun and the reference eye see the original solid crowns.
     capture = gl.createFramebuffer();
     if (!capture) throw new Error('Granada grove framebuffer allocation failed');
     gl.bindFramebuffer(gl.FRAMEBUFFER, capture);
@@ -122,10 +121,18 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const crowns: PastureDraw[] = [];
     for (const trees of [town.olives, town.spires]) {
       const mesh = buildCrown(trees === town.spires);
-      const pass = (vs: string, fs: string, setup?: typeof configure) =>
-        kit.pass(vs, fs, [[mesh.vertices, [3, 3]], [trees, [4, 4], 1]], 0, trees.length / 8, mesh.indices, undefined, setup);
-      casters.push(pass(shader.TREE, shader.DEPTH, configure));
-      crowns.push(pass(shader.CAPTURE, shader.MATERIAL));
+      const pass = (shape: typeof mesh, roots: Float32Array, vs: string, fs: string, setup?: typeof configure) =>
+        kit.pass(vs, fs, [[shape.vertices, [3, 3]], [roots, [4, 4], 1]], 0, roots.length / 8, shape.indices, undefined, setup);
+      // The bank below the eye fills the bottom of the window. Preserve
+      // the individual shadows of its interlocking branches.
+      const bank: number[] = [], hill: number[] = [];
+      for (let k = 0; k < trees.length; k += 8) {
+        const group = trees[k + 2]! < 165 ? bank : hill;
+        group.push(...trees.subarray(k, k + 8));
+      }
+      if (bank.length) casters.push(pass(mesh, new Float32Array(bank), shader.TREE, shader.DEPTH, configure));
+      casters.push(pass(crownShadow(mesh.vertices), new Float32Array(hill), shader.TREE, shader.DEPTH, configure));
+      crowns.push(pass(mesh, trees, shader.CAPTURE, shader.MATERIAL));
     }
     const leaves = kit.pass(shader.GROVE_VIEW, shader.LEAVES, [[QUAD, [2]]], 6, 3, undefined, undefined, program => {
       const lighting = configure(program);

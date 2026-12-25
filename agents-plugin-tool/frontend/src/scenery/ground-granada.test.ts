@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seasonWeights } from './ground-granada.ts';
-import { buildCrown, buildLand, EYE, hillside } from './ground-granada-land.ts';
+import { buildCrown, buildLand, crownShadow, EYE, hillside } from './ground-granada-land.ts';
 import { buildTown, CELL, DATUM, FIELD_DEPTH, FIELD_WIDTH, SHOP, TILE, TOWER, TOWN_STRIDE, WALL } from './ground-granada-town.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, DEG } from './math-utils.ts';
@@ -30,7 +30,12 @@ test('Granada has solid rooftops, a raised belfry, plaza lights and gardens at m
     assert.equal(mesh.vertices.length % stride, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
     assert.ok(mesh.indices.every(i => i < mesh.vertices.length / stride));
-    if ('visible' in mesh) {
+    if (!('visible' in mesh)) {
+      const caster = crownShadow(mesh.vertices);
+      assert.ok(caster.indices.length > 0 && caster.indices.length < mesh.indices.length / 4);
+      assert.ok(caster.vertices.every(Number.isFinite));
+      assert.ok(caster.indices.every(i => i < caster.vertices.length / 6));
+    } else {
       assert.ok(mesh.visible.length > 0 && mesh.visible.length < mesh.indices.length);
       assert.equal(mesh.visible.length % 3, 0);
       assert.ok(mesh.visible.every(i => i < mesh.vertices.length / stride));
@@ -135,7 +140,10 @@ test('pan and season reuse sun depth, clock changes invalidate it, and context l
     const env = sky.getEnvironmentFrame();
     const changed = { ...sky, getEnvironmentFrame: () => ({ ...env, keyDir: env.moonDir, nightFactor: 1, wetness: .71, snowCover: .33 }) };
     ground.renderFrame!(pose, changed, { ...input, reducedMotion: true });
-    assert.equal(draws().filter(c => c.framebuffer).length, 4);
+    const shadow = draws().filter(c => c.framebuffer);
+    assert.equal(shadow.length, 5);
+    assert.ok(shadow.every(c => c.framebuffer !== capture));
+    assert.ok(shadow.some(c => c.args[1] === 1718 * 3 && c.args[4] === 220));
     assert.equal(draws().filter(c => !c.framebuffer).length, 5);
     for (const shift of uniforms(calls, 'uParallax')) assert.deepEqual(shift, [0, 0, 0, 0]);
     assert.ok(uniforms(calls, 'uWeatherEnv').some(([wet, snow]) => wet === .71 && snow === .33));

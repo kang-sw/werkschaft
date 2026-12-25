@@ -59,7 +59,9 @@ export function buildLand() {
         vertices.push(dx * (i - nx / 2), heights[k]!, near + j * dz, ...n);
         if (!i || !j) continue;
         const a = start + j * (nx + 1) + i;
-        indices.push(a - nx - 2, a - 1, a, a, a - nx - 1, a - nx - 2);
+        // No rotation can fit the far ranges inside the shadow box
+        // centred at z=472 with half diagonal hypot(790,790,1150).
+        if (z - dz <= 2080) indices.push(a - nx - 2, a - 1, a, a, a - nx - 1, a - nx - 2);
         const x = dx * (i - nx / 2);
         const left = x - dx - SHIFT_X, right = x + SHIFT_X;
         const first = Math.max(0, Math.floor(scale * (HALF_VIEW + left / (left < 0 ? z - dz : z))));
@@ -122,6 +124,35 @@ export function buildCrown(cypress: boolean) {
     if (!cypress) lobe(x * 1.35, h + (rand() - .45) * .24, z * 1.35, .11 + .19 * rand(), .12, 3, 5);
   }
   return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
+}
+
+// Form a closed shadow envelope from the tips of the same branches.
+// Measure in unit-crown space so every instance keeps its exact height,
+// lean, rotation and width in the sun projection.
+export function crownShadow(vertices: Float32Array) {
+  const points: number[] = [], indices: number[] = [];
+  const sides = 8;
+  const levels = [-.42, .04, .14, .26, .38, .52, .65, .78, .9, 1.05];
+  for (const [j, y] of levels.entries()) {
+    for (let i = 0; i < sides; i++) {
+      const angle = (i + j * .5) * TAU / sides;
+      const x = Math.cos(angle), z = Math.sin(angle);
+      let r = 0;
+      for (let k = 0; k < vertices.length; k += 6) {
+        const u = vertices[k]!, v = vertices[k + 2]!;
+        const side = u * z - v * x, dy = vertices[k + 1]! - y;
+        r = Math.max(r, u * x + v * z - 1.8 * side * side - 22 * dy * dy);
+      }
+      // Pinch the ends closed. Reduce the girth to allow for light
+      // reaching the gaps between the outermost tips.
+      r *= j > 0 && j < levels.length - 1 ? .92 : 0;
+      const a = j * sides + i, b = j * sides + (i + 1) % sides;
+      points.push(x * r, y, z * r, 0, 1, 0);
+      if (j > 1) indices.push(a - sides, a, b - sides);
+      if (j > 0 && j < levels.length - 1) indices.push(a, b, b - sides);
+    }
+  }
+  return { vertices: new Float32Array(points), indices: new Uint16Array(indices) };
 }
 
 export function buildGardens() {
