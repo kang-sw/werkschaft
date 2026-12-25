@@ -488,7 +488,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T07:13:39Z"
+        "touched_at": "2026-12-25T07:13:57Z",
+        "impl": {
+          "branch": "impl/develop/flop-panic-okay"
+        }
       }
     },
     "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
