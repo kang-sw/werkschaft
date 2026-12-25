@@ -62,6 +62,11 @@ func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
 }
 
 func (r *Runner) grantReasonWith(rec Record, g capabilityGrant, lookup func(string) (Record, bool)) string {
+	// The Owner origin decides before any granter lookup: its sentinel is
+	// never hosted, and a lead holds no other grant.
+	if reason, decided := ownerGrantReason(rec, g); decided {
+		return reason
+	}
 	by, hosted := lookup(g.By)
 	if !hosted {
 		// Only an actual lead ancestor may use the detached-lead fallback.
@@ -114,6 +119,9 @@ func (r *Runner) grantReasonWith(rec Record, g capabilityGrant, lookup func(stri
 		}
 		fits := root != "" && pathWithin(root, p.Path)
 		for _, own := range r.grantsOf(g.By, wsdashboard.SessionDir(r.opts.Dir, g.By)).Active {
+			if reason, decided := ownerGrantReason(by, own); decided && reason != "" {
+				continue
+			}
 			if issuer, ok := lookup(own.By); ok && issuer.ClosedAt != "" {
 				continue
 			}

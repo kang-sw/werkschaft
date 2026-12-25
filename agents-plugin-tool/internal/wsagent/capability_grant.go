@@ -11,9 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -142,12 +140,30 @@ func (r *Runner) grantAncestor(ancestor ParentRef, target Record) bool {
 // holdGrantAdmission acquires descendant first, then walks upward, matching
 // setPermissionLevel. It holds every intermediate parent stable as well.
 func (r *Runner) holdGrantAdmission(target Record, caller AgentCaller) func() {
+	return r.holdGrantAdmissionMode(target, caller, false)
+}
+
+// holdGrantAdmissionMode with exclusiveCaller takes the caller's own slot
+// exclusively, last (still descendant first, never upgraded from a read
+// lock), so an Owner lead grant commit serializes with every other lead
+// permission write and admission.
+func (r *Runner) holdGrantAdmissionMode(target Record, caller AgentCaller, exclusiveCaller bool) func() {
 	slot := r.permissionSlot(target.ReplyID, wsdashboard.SessionDir(r.opts.Dir, target.ReplyID))
 	slot.admission.Lock()
 	releases := []func(){slot.admission.Unlock}
+	holdCaller := func() {
+		top := r.permissionSlot(caller.Parent.ReplyID, wsdashboard.SessionDir(r.opts.Dir, caller.Parent.ReplyID))
+		top.admission.Lock()
+		releases = append(releases, top.admission.Unlock)
+	}
 	seen := map[string]bool{target.ReplyID: true}
 	for p := target.Parent; p != nil && !seen[p.ReplyID]; {
 		seen[p.ReplyID] = true
+		if exclusiveCaller && *p == caller.Parent {
+			holdCaller()
+			exclusiveCaller = false
+			break
+		}
 		releases = append(releases, r.holdParentAdmission(p))
 		if *p == caller.Parent {
 			break
@@ -157,6 +173,9 @@ func (r *Runner) holdGrantAdmission(target Record, caller AgentCaller) func() {
 			break
 		}
 		p = rec.Parent
+	}
+	if exclusiveCaller && !seen[caller.Parent.ReplyID] {
+		holdCaller()
 	}
 	return func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -261,7 +280,7 @@ func (r *Runner) grantWriteReach(caller AgentCaller, level PermissionLevel, path
 	}
 	g := r.grantsOf(caller.Parent.ReplyID, wsdashboard.SessionDir(r.opts.Dir, caller.Parent.ReplyID))
 	for _, grant := range g.Active {
-		if !r.granterLive(grant.By) {
+		if !r.grantLive(caller.Parent.ReplyID, grant) {
 			continue
 		}
 		for _, p := range grant.Paths {
@@ -273,7 +292,10 @@ func (r *Runner) grantWriteReach(caller AgentCaller, level PermissionLevel, path
 	return false
 }
 
-// AgentGrant persists one narrowed exception on a hosted descendant.
+// AgentGrant persists one narrowed exception on a hosted descendant. A
+// top-level interactive lead asking for write paths beyond its reach gets one
+// Owner approval card first (owner_grant_approval.go); on Allow the Owner
+// lead grant and the child grant commit together or not at all.
 func (r *Runner) AgentGrant(ctx context.Context, caller AgentCaller, req AgentGrantRequest) (AgentGrantResult, error) {
 	const tool = "agent.grant"
 	var result AgentGrantResult
@@ -290,123 +312,90 @@ func (r *Runner) AgentGrant(ctx context.Context, caller AgentCaller, req AgentGr
 	if err != nil {
 		return result, err
 	}
-	var notice capabilityGrant
-	_, err = r.act(target.ReplyID, func(c *conv) error {
-		rec := c.record()
-		release := r.holdGrantAdmission(rec, caller)
-		defer func() { release() }()
-		ceiling, err := r.grantCeiling(caller.Parent)
-		if err != nil || ceiling.rank() < PermissionWorkdirWrite.rank() {
-			return grantForbidden(tool, "caller must currently be workdir-write or full")
+	lead, ownerEligible := r.ownerGrantLead(caller)
+	var pending []string
+	result, notice, err := r.commitGrant(ctx, caller, req, target.ReplyID, ownerEligible, nil, lead, &pending)
+	if err == nil && len(pending) > 0 {
+		leadConv := r.resident(lead.ReplyID)
+		if leadConv == nil {
+			return AgentGrantResult{}, endedError(lead)
 		}
-		current, explicit, err := r.residentPermissionSelection(rec.ReplyID, c.dir)
-		if err != nil || !explicit {
-			return grantForbidden(tool, "target must have an explicit permission selection; legacy-derived targets are refused")
+		if err = leadConv.approveOwnerGrant(ctx, lead.OpenGen, target.ReplyID, pending); err != nil {
+			return AgentGrantResult{}, err
 		}
-		effective := current
-		next := PermissionLevel(req.Authority)
-		if req.Authority != "" {
-			if next != PermissionWorkdirWrite && next != PermissionFull {
-				return badRequest(tool + ": authority must be workdir-write or full")
-			}
-			parentLevel, err := r.grantCeiling(*rec.Parent)
-			if err != nil || next.rank() > ceiling.rank() || next.rank() > parentLevel.rank() {
-				return grantForbidden(tool, "authority must not exceed the granter or the target's direct parent")
-			}
-			if next.rank() <= current.rank() {
-				return grantForbidden(tool, "authority must be strictly above the target's current level")
-			}
-			delegated, _ := r.delegatedPermissionState(rec.ReplyID, c.dir)
-			if !delegated {
-				return grantForbidden(tool, "authority elevation requires agent.spawn delegated provenance")
-			}
-			effective = next
+		result, notice, err = r.commitGrant(ctx, caller, req, target.ReplyID, true, pending, lead, nil)
+		if err == nil && r.notify != nil {
+			r.notify(lead.ReplyID, lead.Root)
 		}
-		grant := capabilityGrant{By: caller.Parent.ReplyID, At: r.opts.Now().UTC().Format(time.RFC3339Nano), Authority: next, Note: req.Note}
-		for _, p := range req.ExtraPaths {
-			if p.Access != GrantAccessRead && p.Access != GrantAccessWrite {
-				return badRequest(tool + ": path access must be read or write")
-			}
-			path, err := r.canonicalGrantPath(p.Path)
-			if err != nil {
-				return err
-			}
-			if p.Access == GrantAccessWrite {
-				if effective.rank() < PermissionWorkdirWrite.rank() {
-					return grantForbidden(tool, "write paths require target workdir-write or an elevation in this call")
-				}
-				if !r.grantWriteReach(caller, ceiling, path) {
-					return grantForbidden(tool, "write paths must be inside the granter's root or active write grants")
-				}
-			}
-			grant.Paths = append(grant.Paths, GrantPath{Path: path, Access: p.Access})
-		}
-		if len(req.ExtraCommands) > 0 && effective != PermissionReadOnly {
-			return grantForbidden(tool, "extra commands require a read-only target")
-		}
-		for _, name := range req.ExtraCommands {
-			if !grantCommandName.MatchString(name) {
-				return badRequest(tool + ": commands must be bare names without paths, whitespace or shell metacharacters")
-			}
-			if grantCommandDenied(name) {
-				return grantForbidden(tool, "shells, launchers and interpreters are never grantable commands")
-			}
-			if execjob.ReadOnlyProgramAlias(name) {
-				return grantForbidden(tool, name+" is another spelling of an allowlisted read command; it is already allowed by its bare name")
-			}
-			if execjob.ReadOnlyProgramAllowed(name) {
-				result.NoOps = append(result.NoOps, name+": already on the read-only allowlist")
-			} else {
-				grant.Commands = append(grant.Commands, name)
-			}
-		}
-		grants := r.grantsOf(rec.ReplyID, c.dir)
-		paths, commands := len(grant.Paths), len(grant.Commands)
-		for _, g := range grants.Active {
-			paths += len(g.Paths)
-			commands += len(g.Commands)
-		}
-		if paths > maxActiveGrantPaths || commands > maxActiveGrantCommands {
-			return grantForbidden(tool, "target is limited to 32 active paths and 32 active commands")
-		}
-		if grants.BaseLevel == "" {
-			grants.BaseLevel = current
-		}
-		if grants.NextID < 1 {
-			grants.NextID = 1
-		}
-		grant.ID = fmt.Sprintf("g%d", grants.NextID)
-		grants.NextID++
-		grants.Active = append(grants.Active, grant)
-		grants.remember(capabilityGrantEvent{ID: grant.ID, Op: "grant", By: grant.By, At: grant.At, Summary: grantSummary(grant)})
-		if err := r.writePermissionGrants(rec.ReplyID, c.dir, current, grants); err != nil {
-			return err
-		}
-		if grant.Authority != "" {
-			c.armGrantLaunch()
-		}
-		release()
-		release = func() {}
-		if err := c.applyGrantLaunch(); err != nil {
-			return err
-		}
-		for _, stored := range r.grantsOf(rec.ReplyID, c.dir).Active {
-			if stored.ID == grant.ID {
-				grant = stored
-			}
-		}
-		current, _, _ = r.residentPermissionSelection(rec.ReplyID, c.dir)
-		result.Address = AgentAddress(rec.ReplyID)
-		result.Grant = r.grantView(rec, grant, current)
-		result.Native = result.Grant.Native
-		notice = grant
-		return nil
-	})
+	}
 	if err != nil {
 		return AgentGrantResult{}, err
 	}
 	r.capabilityGrantNotice(target.ReplyID, caller.Parent.ReplyID, notice, "added", result.Native)
 	return result, nil
+}
+
+// commitGrant runs one grant attempt on the target loop. Before a card
+// (approved nil) out-of-reach write paths of an eligible lead are only
+// validated and returned in pending, with nothing written. After Allow it
+// rechecks the target, the lead's identity and generation and that every
+// still-missing path is one the user approved, then writes any needed Owner
+// lead grant (none when a concurrent one now covers it) before the child
+// grant, rolling back exactly that lead grant if the child write fails.
+func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentGrantRequest, target string, collect bool, approved []string, lead Record, pending *[]string) (AgentGrantResult, capabilityGrant, error) {
+	const tool = "agent.grant"
+	var result AgentGrantResult
+	var notice capabilityGrant
+	_, err := r.act(target, func(c *conv) error {
+		rec := c.record()
+		release := r.holdGrantAdmissionMode(rec, caller, approved != nil)
+		defer func() { release() }()
+		if approved != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if rec.ClosedAt != "" || rec.Lead || !r.grantAncestor(caller.Parent, rec) {
+				return &requestError{status: http.StatusNotFound, msg: tool + ": target must be an open hosted worker strictly descended from this session"}
+			}
+			now, ok := r.ownerGrantLead(caller)
+			if !ok || now.OpenGen != lead.OpenGen {
+				return grantForbidden(tool, "the lead changed while the directory grant waited for approval")
+			}
+			lead = now
+		}
+		plan, err := r.planGrant(c, rec, caller, req, collect)
+		if err != nil {
+			return err
+		}
+		leadGrant := ""
+		if len(plan.outside) > 0 {
+			if err := r.ownerGrantFits(lead, plan.outside); err != nil {
+				return err
+			}
+			if approved == nil {
+				*pending = plan.outside
+				return nil
+			}
+			for _, p := range plan.outside {
+				if !slices.Contains(approved, p) {
+					return grantForbidden(tool, "write paths changed after the user approved them")
+				}
+			}
+			if leadGrant, err = r.writeOwnerLeadGrant(lead, plan.outside, rec.ReplyID); err != nil {
+				return err
+			}
+		}
+		grant, err := r.writeChildGrant(c, rec, plan)
+		if err != nil {
+			if leadGrant != "" {
+				r.rollbackOwnerLeadGrant(lead, leadGrant)
+			}
+			return err
+		}
+		result, notice, err = r.finishChildGrant(c, rec, grant, plan.noOps, &release)
+		return err
+	})
+	return result, notice, err
 }
 
 // AgentRevoke removes only grants issued by the caller or its descendants.
@@ -495,7 +484,13 @@ func (r *Runner) grantView(rec Record, g capabilityGrant, level PermissionLevel)
 	slot.mu.Lock()
 	bound := slot.grantLaunchLevel
 	slot.mu.Unlock()
-	return AgentGrantView{ID: g.ID, By: AgentAddress(g.By), At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound, r.lifecycle(rec.Backend))}
+	by, policy := AgentAddress(g.By), r.lifecycle(rec.Backend)
+	if g.By == ownerGrantBy {
+		// A lead's native harness keeps its launch reach (a Codex lead is
+		// never widened): only ws exec.* / fs.* serve an Owner grant.
+		by, policy.PerTurnWriteGrants = ownerGrantViewBy, false
+	}
+	return AgentGrantView{ID: g.ID, By: by, At: g.At, Paths: slices.Clone(g.Paths), Commands: slices.Clone(g.Commands), Authority: string(g.Authority), Applied: g.Applied, Note: g.Note, Native: grantNativeState(rec, g, level, bound, policy)}
 }
 
 func (r *Runner) grantViews(rec Record, dir string) []AgentGrantView {
@@ -556,7 +551,7 @@ func (r *Runner) liveCapabilityGrants(id, dir string) wsfs.CapabilityGrants {
 	level, _, _ := r.residentPermissionSelection(id, dir)
 	var out wsfs.CapabilityGrants
 	for _, g := range grants.Active {
-		if !r.granterLive(g.By) {
+		if !r.grantLive(id, g) {
 			continue
 		}
 		for _, p := range g.Paths {
