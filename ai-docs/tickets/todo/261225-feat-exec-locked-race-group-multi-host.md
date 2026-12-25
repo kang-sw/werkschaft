@@ -28,6 +28,17 @@ Code inspection confirmed that remote `exec.locked` already separates remote `ws
   - *Rejected:* Local-first deferral with a background probe before admitting unknown remotes (`(7573)=b`).
 - `(7574)=a` (**Draft in `todo/` now; promote to `ready/` after current wave settles**): Capture the settled design in `todo/` immediately and defer `populate-facts`, Sage review, and `ready/` promotion until the active parallel wave (including `261225-feat-dev-build-local-gocache-trimpath-gotmpdir`) lands.
   - *Rejected:* Immediate one-shot `ready/` promotion (`(7574)=b`); keeping the design only on the whiteboard (`(7574)=c`).
+- `(8080)=ok` / WB `(7577)=ok` (**Ticket placement & hold posture**): Standalone `feat` ticket at `ai-docs/tickets/todo/261225-feat-exec-locked-race-group-multi-host.md`, held in `todo/` until the active parallel wave (including `261225-feat-dev-build-local-gocache-trimpath-gotmpdir`) settles per `(7574)=a`.
+- `(8081)=ok` / WB `(7578)=ok` (**One-shot `race_group` lifecycle and reuse guard**): Scope `race_group` strictly to `(session_key, race_group)` and reject late submissions reusing an already-resolved group token with a clear error to prevent accidental double execution.
+  - *Rejected:* Silently starting a second independent race when a resolved token is reused.
+- `(8082)=a` / WB `(7579)=a` (**Suppress losing-sibling async mail by default**): Suppress separate async completion mail for `race_lost` siblings by default — record `race_lost: winner=<exec_id>` in `exec.list`, `exec.tail`, and Lock Monitor, and include a concise `race_cancelled:` summary line in the winner's notice so LLM callers never react to spurious cancellation wakeups.
+  - *Rejected:* Delivering normal async completion mail for every cancelled sibling (`(8082)`/`(7579)` b); suppressing loser mail only until all-fail (`(8082)`/`(7579)` c).
+- `(8083)=a` / WB `(7580)=a` (**Enforce configurable fan-out cap, default 2**): Enforce a configurable fan-out cap (default 2 active hedged siblings per `race_group`) in the daemon and reject the 3rd+ sibling immediately with a clear error naming the cap.
+  - *Rejected:* Raising the daemon ceiling (e.g. 4) while recommending 2 in guidance (`(8083)`/`(7580)` b); admitting all siblings with no hard cap (`(8083)`/`(7580)` c).
+- `(8084)=ok` / WB `(7581)=ok` (**Require `async: true` and forbid `mode: "hold"` with `race_group`**): Reject synchronous calls or `mode: "hold"` calls carrying `race_group` at envelope validation.
+  - *Rejected:* Silently forcing `async: true` when omitted.
+- `(8085)=ok` / WB `(7582)=ok` (**Strict T0 Lock Monitor and output shape**): Reuse the existing closed `OutcomeCancelled` enum (`internal/wslock/outcome.go`) with additive `lock_notice` (`race_lost: winner=<exec_id>`) for losing siblings, and emit additive `race_group:` and `race_outcome: winner|race_lost` lines in `formatHostedLock` (`internal/mcp/server_exec_locked.go`).
+  - *Rejected:* Introducing a new breaking Lock Monitor outcome enum value.
 
 ## Constraints
 
@@ -46,23 +57,6 @@ Code inspection confirmed that remote `exec.locked` already separates remote `ws
   - Live `sys_lock_profile.json` `mtime` reload inside `wslock` wait loops (tracked separately as Dogfood `#527`).
   - Racing `mode: "hold"` locks.
 
-## Open Decision Queue
-
-Last ID: (8085)
-
-- (8080) [open] [announced] Placement: standalone `feat` ticket at `ai-docs/tickets/todo/261225-feat-exec-locked-race-group-multi-host.md`, held in `todo/` until the active parallel wave (including `261225-feat-dev-build-local-gocache-trimpath-gotmpdir`) settles per `(7574)=a`.
-- (8081) [open] [technical] One-shot `race_group` lifecycle and reuse guard: scope `race_group` strictly to `(session_key, race_group)` and reject late submissions reusing an already-resolved group token with a clear error over silently starting a second independent race, preventing accidental double execution.
-- (8082) [open] [policy] Losing-sibling async completion notification behavior: when a sibling loses the race at the gate (0 bytes transferred, 0 execution), how should the daemon notify the calling session?
-  - (a) (Recommended) Suppress separate async completion mail for `race_lost` siblings by default — record `race_lost: winner=<exec_id>` in `exec.list`, `exec.tail`, and Lock Monitor, and include a concise `race_cancelled:` summary line in the winner's notice so LLM callers never react to spurious cancellation wakeups.
-  - (b) Deliver normal async completion mail for every cancelled sibling clearly tagged `race_outcome: race_lost (winner: <exec_id>)`.
-  - (c) Suppress loser mail unless every sibling in the group fails (in which case emit combined failure detail).
-- (8083) [open] [policy] Enforcement of the default-2 fan-out bound (`(7572)=a`) on caller-side `race_group`: when a caller submits more than 2 parallel `exec.locked` calls sharing the same `race_group` token, what should the daemon do?
-  - (a) (Recommended) Enforce a configurable cap (default 2) and reject the 3rd+ sibling immediately with a clear error naming the cap, guaranteeing bounded SSH/queue fan-out.
-  - (b) Enforce a higher ceiling (e.g. 4) while recommending 2 in tool guidance.
-  - (c) Admit all submitted siblings with no hard cap and rely on tool guidance only.
-- (8084) [open] [technical] Require `async: true` and forbid `mode: "hold"` when `race_group` is set: synchronous calls cannot be submitted in parallel within one turn and `mode: "hold"` has no execution payload; reject synchronous or `hold` calls carrying `race_group` at envelope validation over silently forcing `async: true`.
-- (8085) [open] [technical] Lock Monitor and `exec.locked` output shape: reuse existing closed `OutcomeCancelled` (`internal/wslock/outcome.go`) with additive `lock_notice` (`race_lost: winner=<exec_id>`) for losing siblings, and emit additive `race_group:` and `race_outcome: winner|race_lost` lines in `formatHostedLock` (`internal/mcp/server_exec_locked.go`) over introducing a breaking Lock Monitor outcome enum (strict T0).
-
 ## Phases
 
 ### Phase 1: Daemon-coordinated exec.locked race_group gate race
@@ -70,14 +64,14 @@ Last ID: (8085)
 Implement session-scoped `race_group` multi-host hedged execution for `exec.locked` so callers can race host-tailored local and remote commands while guaranteeing at most one winner proceeds past lock acquisition into `sync_dirs` and payload execution.
 
 **Scope:**
-1. **MCP schema and envelope validation:** Add optional string `race_group` to `exec.locked` in `internal/mcp/toolsot/02_execution.d.ts`, regenerate `tools_generated.go` and `testdata/tools_golden.json`, and validate `race_group` envelope rules in `server_exec_locked.go` / `execjob/hosted_lock.go` (non-empty bounded token, `async: true`, non-`hold`, fan-out bound per settled `(8083)`).
+1. **MCP schema and envelope validation:** Add optional string `race_group` to `exec.locked` in `internal/mcp/toolsot/02_execution.d.ts`, regenerate `tools_generated.go` and `testdata/tools_golden.json`, and validate `race_group` envelope rules in `server_exec_locked.go` / `execjob/hosted_lock.go` (non-empty bounded token, `async: true`, non-`hold`, enforcing the configurable default-2 cap and rejecting 3rd+ siblings per `(8083)=a`).
 2. **Daemon `(session_key, race_group)` atomic winner coordinator:** Track sibling controllers per `(session_key, race_group)` in the hosted exec coordinator. Expose an in-process read accessor to `wslockview.Projector.State()` so simultaneous acquisitions within the bounded tie-break window resolve by keeping the less-congested host (`(7571)=a`), treating unpopulated remote telemetry as normal candidates (`(7573)=a`).
 3. **Pre-sync / pre-exec winner-grant channel:**
    - *Remote:* Pause in `cmd/ws-mcp/lock_remote_controller.go` immediately after receiving worker `syncing` (while the remote worker is already paused in `BeforeRun` awaiting `ControlRun`) and request winner grant from the daemon before starting `pushSync` or `ControlRun`.
    - *Local:* Add a matching pre-payload `BeforeRun` winner-grant hook in `cmd/ws-mcp/lock.go` after `wslock` acquisition and before payload `admit`.
    - *Cancellation:* Losing siblings still queued cancel cleanly via `QueuedCancel`; losing siblings holding a gate release/cancel via `ControlCancel` / local lease release with zero `sync_dirs` transfer, zero payload start, and zero `fetch_paths`.
 4. **Pre-acquired failure isolation:** Treat candidate exits before `acquired` (e.g. exit 2/3 SSH dial/bootstrap failure) as per-candidate failover so surviving siblings in the same `race_group` continue; report failure only if all siblings fail. Once a sibling wins and enters sync/payload execution, normal job failure semantics apply.
-5. **Observability and compatibility:** Emit additive `race_group:` / `race_outcome:` fields in `formatHostedLock`, record `race_lost: winner=<exec_id>` notice on cancelled losing attempts while reusing `OutcomeCancelled`, honor settled `(8082)` wakeup behavior, and record the T0 row in `ai-docs/manuals/release-compatibility.md`.
+5. **Observability and compatibility:** Emit additive `race_group:` / `race_outcome:` fields in `formatHostedLock`, record `race_lost: winner=<exec_id>` notice on cancelled losing attempts while reusing `OutcomeCancelled`, suppress loser async mail by default and append a concise `race_cancelled:` summary line to the winner notice per `(8082)=a`, and record the T0 row in `ai-docs/manuals/release-compatibility.md`.
 
 **Pre-promotion verification notes (to confirm during `populate-facts` before `ready/`):**
 - Confirm remote `BeforeRun` `r.window("syncing", ...)` duration and remote lease heartbeat behavior during the brief daemon grant wait.
