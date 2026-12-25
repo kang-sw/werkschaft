@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T23:41:15Z"
+        "touched_at": "2026-12-25T23:41:31Z",
+        "impl": {
+          "branch": "impl/develop/aqua-hefty-fox"
+        }
       }
     },
     "261226-research-windows-fs-call-fixed-overhead": {
