@@ -8,6 +8,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 791ebce88971c4db
+completed: 2026-12-25
 ---
 
 # Fix Whiteboard Held-Question Leaks Across Agent, Client, Bulk-Hold, and Rail/Companion Paths
