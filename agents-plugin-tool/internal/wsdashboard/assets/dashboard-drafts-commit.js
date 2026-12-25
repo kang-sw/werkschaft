@@ -200,12 +200,16 @@
     // Protected caret motion has no recovery content change. Regular drafts
     // keep persisting selection so their historical caret restore is intact.
     if (desktop || draftCaptureProtected) delete inputDraft.sel;
-    var contentDraft = Object.assign({}, inputDraft);
-    delete contentDraft.sel;
+    var sel = inputDraft.sel;
+    delete inputDraft.sel;
     var parts = [images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
       savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries];
+    // Serialize the draft once (both keys are in-memory only): the input key
+    // is the content key plus the caret. JSON output never holds a raw
+    // newline, so the separator keeps the pair unambiguous.
+    var contentKey = JSON.stringify([row, inputDraft].concat(parts));
     return { images: images, savedTFiles: savedTFiles, deliveries: deliveries, desktop: desktop,
-      inputKey: JSON.stringify([row, inputDraft].concat(parts)), contentKey: JSON.stringify([row, contentDraft].concat(parts)) };
+      inputKey: contentKey + "\n" + JSON.stringify(sel), contentKey: contentKey };
   }
   function commitDraft(d) {
     clearTimeout(draftTimer);
