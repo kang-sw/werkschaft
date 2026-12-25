@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1bfad84d1abb382b
 sage-review-completeness-reviewed: 1bfad84d1abb382b
+completed: 2026-12-25
 ---
 
 # Split whiteboard-views out of sidecar playbook.read("whiteboard") so board-only executors stay under host truncation limits (#376)
