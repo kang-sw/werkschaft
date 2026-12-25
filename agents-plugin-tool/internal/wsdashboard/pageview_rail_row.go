@@ -103,9 +103,13 @@ type RailRow struct {
 	// CountPolicy is the board's open policy and check items.
 	CountPolicy int
 	// OpenAskIDs is the index's already-read set, exposed as data-asks.
-	OpenAskIDs      string
-	CountUnheldAcks int
-	OpenAckIDs      string
+	OpenAskIDs string
+	// OpenUnheldAskIDs is OpenAskIDs without daemon-held asks, exposed as
+	// data-unheld-asks for rail attention and the companion only when it
+	// differs (clients fall back to data-asks when the attribute is absent).
+	OpenUnheldAskIDs string
+	CountUnheldAcks  int
+	OpenAckIDs       string
 	// LastTool is the time of the lead's last tool call (epoch ms; 0 when
 	// unknown). An ended session's stale snapshot still supplies it.
 	LastTool int64
@@ -388,6 +392,7 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 		Retired:            retired,
 		CountPolicy:        in.Session.CountPolicy,
 		OpenAskIDs:         strings.TrimSpace(in.Session.OpenAskIDs + " " + in.Session.OpenAckIDs),
+		OpenUnheldAskIDs:   strings.TrimSpace(in.Session.OpenUnheldAskIDs + " " + in.Session.OpenAckIDs),
 		CountUnheldAcks:    in.Session.CountUnheldAcks,
 		Message:            in.Message.Text,
 		User:               in.Message.User,

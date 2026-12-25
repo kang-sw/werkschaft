@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -412,6 +413,82 @@ func TestFSJSONDocumentationAndDoParity(t *testing.T) {
 		got := fx.s.invokeDoTool(context.Background(), json.RawMessage("1"), nil, fx.key, 1, tool, args, wsdo.CallRequest{Step: 1, PauseTimer: func() {}, ResumeTimer: func() {}}, nil)
 		if _, ok := got.Value.(map[string]any); got.Err != nil || !ok {
 			t.Fatalf("%s do JSON: %+v", tool, got)
+		}
+	}
+}
+
+// Direct text and tabular JSON answer the same fs.grep kind page: counts,
+// next_offset, files, spans, and the (41)b text marker agree on a page
+// filled by definitions, a page crossing into text, and a text-only page.
+func TestFSGrepSymbolTextAndJSONAgree(t *testing.T) {
+	t.Parallel()
+	fx := fsSymbolGoFixture(t)
+	mustWrite(t, fx.root, "e.go", "package e\n\ntype Hello struct{}\n\nfunc (h Hello) Hello() {}\n\nfunc HelloWorld() {}\n\nfunc SayHello() {}\n")
+	mustWrite(t, fx.root, "e.txt", "Hello from text\nno match\nHello again\n")
+	fsSymbolCommit(t, fx.root)
+
+	for _, page := range []struct{ offset, limit int }{{0, 2}, {3, 3}, {6, 10}, {12, 5}} {
+		args := func() map[string]any {
+			return map[string]any{"path": ".", "pattern": "Hello", "kind": "def", "offset": page.offset, "limit": page.limit}
+		}
+		js := fsSymbolCall(t, fx, args())
+		text, failed := fx.call("fs.grep", args())
+		if failed {
+			t.Fatalf("page %+v text failed: %s", page, text)
+		}
+		head, body, ok := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
+		if !ok || !strings.HasPrefix(text, "---\nquery: \"Hello\"\nkind: [def]\n") {
+			t.Fatalf("page %+v frontmatter:\n%s", page, text)
+		}
+		count := "not_counted"
+		if js.TextCounted {
+			count = fmt.Sprint(*js.Counts.Text)
+		}
+		wantCounts := fmt.Sprintf("counts: {confirmed: %d, exact: %d, candidates: %d, text: %s}", js.Counts.Confirmed, js.Counts.Exact, js.Counts.Candidates, count)
+		if !strings.Contains(head, wantCounts) || js.Counts.Confirmed != 4 || js.Counts.Exact != 2 {
+			t.Fatalf("page %+v counts: JSON %+v, text:\n%s", page, js.Counts, head)
+		}
+		if gotNext := strings.Contains(head, fmt.Sprintf("next_offset: %d\n", js.NextOffset)); gotNext != (js.NextOffset > 0) ||
+			(js.NextOffset == 0 && strings.Contains(head, "next_offset:")) {
+			t.Fatalf("page %+v next_offset %d, text:\n%s", page, js.NextOffset, head)
+		}
+		if strings.Contains(head, "index_status:") || js.IndexStatus != "" {
+			t.Fatalf("page %+v healthy index reported a status:\n%s", page, head)
+		}
+		// Rows: one "  s-e  sig" (definition) or "  line: text" (text hit)
+		// line per JSON row, grouped under @file.
+		var spans []string
+		file := ""
+		for _, line := range strings.Split(body, "\n") {
+			switch {
+			case strings.HasPrefix(line, "@"):
+				file = line[1:]
+			case strings.HasPrefix(line, "  "):
+				span := strings.TrimPrefix(line, "  ")
+				span = span[:strings.IndexFunc(span, func(r rune) bool { return (r < '0' || r > '9') && r != '-' })]
+				spans = append(spans, file+":"+span)
+			}
+		}
+		var want []string
+		for _, row := range js.Rows {
+			span := fmt.Sprintf("%v-%v", row[1], row[2])
+			if fsSymbolRowTier(row) == 3 {
+				span = fmt.Sprint(row[1])
+			}
+			want = append(want, fsSymbolRowFile(js, row)+":"+span)
+		}
+		if fmt.Sprint(spans) != fmt.Sprint(want) {
+			t.Fatalf("page %+v rows: text %q, JSON %q", page, spans, want)
+		}
+		if len(js.Rows) == 0 && !strings.Contains(body, "no matches.") {
+			t.Fatalf("page %+v empty body:\n%s", page, body)
+		}
+		// (41)b: text skipped iff definitions filled the page; the footer
+		// and the JSON marker say so, and the skip note stays visible.
+		filled := page.offset+page.limit <= 4
+		if js.TextCounted == filled || (js.Counts.Text != nil) == filled ||
+			strings.Contains(body, "text not counted") != filled || slices.Contains(js.Notes, fsSymbolNoteTextSkipped) != filled {
+			t.Fatalf("page %+v text marker: JSON %+v, text:\n%s", page, js, text)
 		}
 	}
 }

@@ -188,6 +188,11 @@ check("the all-ok box ticks the ack alone", [reply(), box.checked], ["02=ok", fa
 tick(all, false);
 document.querySelectorAll("button[data-tbar-ask]").forEach(click);
 check("status buttons preserve answers", [reply(), box.checked], ["", false]);
+byId("item-2").classList.add("wb-held");
+tick(all, true);
+check("the all-ok box skips a held ack", [reply(), box.checked, all.checked, all.indeterminate], ["", false, false, false]);
+byId("item-2").classList.remove("wb-held");
+tick(all, false);
 var as = byId("check-6");
 check("the assumed check has a pen and no box", [!!as.querySelector("button.note-toggle"), as.querySelector("label.ck > input")], [true, null]);
 click(as.querySelector("button.note-toggle"));
@@ -212,6 +217,56 @@ process.stdout.write(bad.join("\n"));`
 	}
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Errorf("check staging cases failed:\n%s", s)
+	}
+}
+
+// TestCheckRowsAckAllCountsOnlyUnheldAcks runs answers.js and form.js over a
+// board holding one held and one unheld ack and pins the #ack-all master: it
+// tracks the unheld ack alone (checked, not indeterminate, once that ack is
+// ticked) and ticks only the unheld ack, never the held one. The cases
+// execute under node when it is installed.
+func TestCheckRowsAckAllCountsOnlyUnheldAcks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; ack-all cases not executed")
+	}
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:add class="announced"><wb:title>held</wb:title></wb:add><wb:add class="technical"><wb:title>open</wb:title></wb:add></wb:topic>`)
+	regions, err := RenderRegions(BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, _ := json.Marshal(string(regions.Board))
+	answers, err := embeddedAsset("answers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := embeddedAsset("form.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "var BOARD = " + string(board) + ";\n" + formPrelude + string(mustPopupAsset(t)) + "(function () {\n" + string(answers) + string(form) + "})();\n" + `
+var all = byId("ack-all"), held = byId("item-1"), open = byId("item-2");
+var hb = held.querySelector("label.ack > input"), ob = open.querySelector("label.ack > input");
+held.classList.add("wb-held");
+check("fixture has the master and both acks", [!!all, !!hb, !!ob], [true, true, true]);
+tick(ob, true);
+check("ticking the only unheld ack checks the master", [all.checked, all.indeterminate], [true, false]);
+tick(ob, false);
+check("unticking it clears the master", [all.checked, all.indeterminate], [false, false]);
+tick(all, true);
+check("the master ticks only the unheld ack", [hb.checked, ob.checked, reply()], [false, true, ob.getAttribute("data-id") + "=ok"]);
+check("the master stays whole", [all.checked, all.indeterminate], [true, false]);
+process.stdout.write(bad.join("\n"));`
+	out, err := nodeScript(node, script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if s := strings.TrimSpace(string(out)); s != "" {
+		t.Errorf("ack-all cases failed:\n%s", s)
 	}
 }
 

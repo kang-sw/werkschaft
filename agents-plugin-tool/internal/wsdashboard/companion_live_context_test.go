@@ -72,8 +72,9 @@ func startLiveDaemon(t *testing.T) (*Daemon, *liveFakeSource, string) {
 		t.Fatal(err)
 	}
 	src := &liveFakeSource{data: map[string]SessionData{
-		liveLeadA:     {HasBoard: true, CountPolicy: 2, OpenAskIDs: "q1 q2", Fingerprint: "a"},
-		liveCompanion: {HasBoard: true, OpenAskIDs: "c1", Fingerprint: "c"},
+		// q3 is daemon-held: raw OpenAskIDs keeps it, companions never see it.
+		liveLeadA:     {HasBoard: true, CountPolicy: 2, OpenAskIDs: "q1 q2 q3", OpenUnheldAskIDs: "q1 q2", Fingerprint: "a"},
+		liveCompanion: {HasBoard: true, OpenAskIDs: "c1", OpenUnheldAskIDs: "c1", Fingerprint: "c"},
 	}}
 	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Version: "test", Sessions: src, LockWait: 200 * time.Millisecond})
 	if err != nil {
@@ -232,7 +233,11 @@ func TestCompanionLivePureProjections(t *testing.T) {
 			t.Errorf("companionRosterStatus(%+v) = %q, want %q", tc.s, got, tc.want)
 		}
 	}
-	if openAskCount(Session{OpenAskIDs: "a  b", CountPolicy: 9}) != 2 || openAskCount(Session{CountPolicy: 3}) != 3 || openAskCount(Session{CountPolicy: -1}) != 0 {
+	if openAskCount(Session{OpenAskIDs: "a b c", OpenUnheldAskIDs: "a  b", CountPolicy: 9}) != 2 || openAskCount(Session{CountPolicy: 3}) != 3 || openAskCount(Session{CountPolicy: -1}) != 0 {
+		t.Error("openAskCount mismatch")
+	}
+	// Every open ask held: raw IDs never count.
+	if openAskCount(Session{OpenAskIDs: "a b", CountPolicy: 0}) != 0 {
 		t.Error("openAskCount mismatch")
 	}
 	for reg, want := range map[Registration]bool{

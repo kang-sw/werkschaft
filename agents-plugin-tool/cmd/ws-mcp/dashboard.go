@@ -177,6 +177,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	defer closeDoStates()
 	rationaleCache, closeRationaleCache := newDaemonRationaleCache(logw)
 	defer closeRationaleCache()
+	codeIndex, closeCodeIndex := newDaemonCodeIndex(logw)
+	defer closeCodeIndex()
 	// One daemon-owned corpus cache shared by every hosted server (proxy
 	// and hosted CLI), alongside the commit manager above; cleared when the
 	// daemon command returns. No single server owns or clears it.
@@ -383,7 +385,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,

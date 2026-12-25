@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -81,6 +82,12 @@ type ServerOptions struct {
 	// default/path/text query and clears it on Close. Pickaxe and site
 	// queries never consult it.
 	RationaleCorpusCache *wsrationale.CorpusCache
+	// CodeIndex is the daemon's code index manager, owned and closed by the
+	// daemon and shared by every hosted server (one store handle and queue
+	// per clone, one parse cap). nil on a daemon-hosted server (Live set)
+	// means no code index; a standalone server creates and owns one on its
+	// first code index query and closes it on Close.
+	CodeIndex *wscodeindex.Manager
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -358,6 +365,8 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.rationaleCache = opts.RationaleCache
 	s.rationaleCorpus = opts.RationaleCorpusCache
 	s.rationaleCacheHosted = opts.Live != nil
+	s.codeIndex = opts.CodeIndex
+	s.codeIndexHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
@@ -822,6 +831,7 @@ func (s *Server) Close() {
 		_ = stores.Close()
 	}
 	s.closeRationaleCache()
+	s.closeCodeIndex()
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

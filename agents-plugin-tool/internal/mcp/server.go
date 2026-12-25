@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -48,13 +49,21 @@ type Server struct {
 	// corpus cache (rationaleCorpus*) follows the same lifecycle/guard flags:
 	// daemon-injected, or lazily created and owned by a standalone server and
 	// cleared (only when owned) by Close.
-	rationaleCacheMu         sync.Mutex
-	rationaleCache           *wsrationalecache.Manager
-	rationaleCacheOwned      bool
-	rationaleCacheHosted     bool
-	rationaleCacheClosed     bool
-	rationaleCorpus          *wsrationale.CorpusCache
-	rationaleCorpusOwned     bool
+	rationaleCacheMu     sync.Mutex
+	rationaleCache       *wsrationalecache.Manager
+	rationaleCacheOwned  bool
+	rationaleCacheHosted bool
+	rationaleCacheClosed bool
+	rationaleCorpus      *wsrationale.CorpusCache
+	rationaleCorpusOwned bool
+	// codeIndex* is the code index manager (code_index.go), with the same
+	// lifecycle as rationaleCache: daemon-injected, or created on first use
+	// and owned (closed by Close) by a standalone server.
+	codeIndexMu              sync.Mutex
+	codeIndex                *wscodeindex.Manager
+	codeIndexOwned           bool
+	codeIndexHosted          bool
+	codeIndexClosed          bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool

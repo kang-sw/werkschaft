@@ -517,6 +517,8 @@
   st.toggleHold = toggleHold;
   st.visibleOpenAsks = visibleOpenAsks;
   st.holdVisibleOpenAsks = holdVisibleOpenAsks;
+  st.holdAllScope = holdAllScope;
+  st.holdAllOpen = holdAllOpen;
   st.onBulkHoldState = onBulkHoldState;
   if (window.WsCards && window.WsCards.syncHoldAll) window.WsCards.syncHoldAll();
   var stopped = false;
@@ -565,7 +567,7 @@
     stopped = true;
     clearUnread();
     offNotes();
-    st.update = st.syncTopicBars = st.isHeld = st.toggleHold = st.visibleOpenAsks = st.holdVisibleOpenAsks = st.onBulkHoldState = null;
+    st.update = st.syncTopicBars = st.isHeld = st.toggleHold = st.visibleOpenAsks = st.holdVisibleOpenAsks = st.holdAllScope = st.holdAllOpen = st.onBulkHoldState = null;
     io.disconnect();
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();

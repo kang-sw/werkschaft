@@ -52,6 +52,9 @@ type boardDisplayCache struct {
 	indexBase       *BoardIndex `json:"-"`
 	indexTouchedKey []string    `json:"-"`
 	indexTouched    *BoardIndex `json:"-"`
+	// indexHoldRev is the holdRev the memos were built under; hold writes
+	// keep this cache, so a mismatch drops the memos (items carry Held).
+	indexHoldRev uint64 `json:"-"`
 }
 
 type seqInputOverride struct {

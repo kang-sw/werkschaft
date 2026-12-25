@@ -197,13 +197,18 @@ func (s *State) OpenAskCountExcluding(held []int) int {
 // OpenAskIDs is the space-separated set of open policy/check item IDs for
 // the dashboard rail. It uses the already-read state, never board files.
 // A nil state has none.
-func (s *State) OpenAskIDs() string {
-	if s == nil {
+func (s *State) OpenAskIDs() string { return s.OpenAskIDsExcluding(nil) }
+
+// OpenAskIDsExcluding is OpenAskIDs without the daemon-held IDs in held, for
+// rail attention and companion consumers. It uses already-read state only.
+func (s *State) OpenAskIDsExcluding(held []int) string {
+	if s == nil || len(s.Items) == 0 {
 		return ""
 	}
+	heldSet := makeHeldSet(held)
 	var ids []int
 	for _, item := range s.Items {
-		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) {
+		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) && !heldSet[item.ID] {
 			ids = append(ids, item.ID)
 		}
 	}
@@ -417,8 +422,16 @@ type Outcome struct {
 	// SeenIDs includes accepted adds, patches (even no-ops), and answers.
 	SeenIDs []int
 	// PreExistingOpenAsks is sorted by topic and item ID, excluding explicit
-	// accepted touches and items no longer open. Info stays independent.
+	// accepted touches and items no longer open. BoardDB.Apply also drops
+	// items on user hold. Info stays independent.
 	PreExistingOpenAsks []TopicOpenAsks
+	// HeldPatches reports, sorted by ID, every accepted wb:patch target that
+	// was on user hold before the batch: whether the hold was kept (a
+	// non-question edit) and whether the item is still open. Only
+	// BoardDB.Apply fills it.
+	HeldPatches []HeldPatch
+	// patched holds accepted wb:patch target IDs in command order.
+	patched []int
 	// Withdrawn holds the ID of every item a wb:close withdrew, in command
 	// order.
 	Withdrawn []int
@@ -430,6 +443,13 @@ type Outcome struct {
 	// full-HTML wb:panel src commands in this batch so BoardDB can commit them
 	// in the same transaction without putting binary blobs into State.
 	MockupBundles []MockupBundle
+}
+
+// HeldPatch is one wb:patch target that was on user hold before the batch.
+type HeldPatch struct {
+	ID   int
+	Kept bool
+	Open bool
 }
 
 // FormatID renders an item ID as the board shows it: (nn), three digits

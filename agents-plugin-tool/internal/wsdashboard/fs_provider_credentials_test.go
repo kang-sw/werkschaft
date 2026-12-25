@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestProviderCredentialProtectionMissingName(t *testing.T) {
@@ -114,5 +115,55 @@ func TestProviderCredentialKeyringCommittedSymlinkTarget(t *testing.T) {
 	}
 	if err := guard.CheckGitWorktreeCredentials(); err == nil {
 		t.Error("git guard missed keyring symlink")
+	}
+}
+
+// AliasNamesUnder lets a caller that joins names onto one root spelling deny
+// a base configured through another: a symlinked spelling of the root, the
+// resolved base under a symlinked root, and a link outside the root that
+// points straight at a directory inside it.
+func TestProviderCredentialAliasNamesUnderSymlinkSpellings(t *testing.T) {
+	isolateCredentialComparisonEnvironment(t)
+	real := wstestutil.CanonicalTempDir(t)
+	if err := os.MkdirAll(filepath.Join(real, "gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	links := wstestutil.CanonicalTempDir(t)
+	alias := filepath.Join(links, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(links, "outside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	direct := filepath.Join(links, "outside", "gh-link")
+	if err := os.Symlink(filepath.Join(real, "gh"), direct); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, base, root string }{
+		{"base through symlinked root", filepath.Join(alias, "gh"), real},
+		{"resolved base under symlinked root", filepath.Join(real, "gh"), alias},
+		{"direct link outside root, canonical root", direct, real},
+		{"direct link outside root, symlinked root", direct, alias},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GH_CONFIG_DIR", tc.base)
+			p := NewFileCredentialProtection()
+			hosts := filepath.Join(tc.root, "gh", "hosts.yml")
+			if p.DeniesName(hosts) {
+				t.Fatalf("fixture already denies %s by name; the case proves nothing", hosts)
+			}
+			p.AliasNamesUnder(tc.root, "relative", `//server/share`)
+			for _, denied := range []string{hosts, filepath.Join(tc.root, "gh"), filepath.Join(real, "gh", "hosts.yml")} {
+				if !p.DeniesName(denied) {
+					t.Errorf("DeniesName(%s) = false after AliasNamesUnder(%s)", denied, tc.root)
+				}
+			}
+			for _, ordinary := range []string{filepath.Join(tc.root, "a.go"), filepath.Join(tc.root, "gh-other", "x"), tc.root} {
+				if p.DeniesName(ordinary) {
+					t.Errorf("DeniesName(%s) = true for an ordinary path", ordinary)
+				}
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
@@ -77,7 +78,7 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		if x.opts.LabelLookup != nil {
 			label = x.opts.LabelLookup(id)
 		}
-		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, CountUnheldAcks: row.CountUnheldAcks, OpenAckIDs: row.OpenAckIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
+		data := SessionData{HasBoard: row.HasBoard, CountPolicy: row.CountPolicy, OpenAskIDs: row.OpenAskIDs, OpenUnheldAskIDs: hydratedUnheldAskIDs(row.OpenAskIDs, row.CountPolicy), CountUnheldAcks: row.CountUnheldAcks, OpenAckIDs: row.OpenAckIDs, Resumable: row.Resumable, Fingerprint: row.Fingerprint, NonLiveFingerprint: row.NonLiveFingerprint, LiveStores: live, SnapshotUpdatedAt: indexTime(row.SnapshotUpdatedAt), SnapshotStaleAt: indexTime(row.SnapshotStaleAt)}
 		owned := x.opts.OwnedLive != nil && x.opts.OwnedLive(id)
 		parked := x.opts.OwnedParked != nil && x.opts.OwnedParked(id)
 		coldReg, cachedLive := eff, row.CachedLive
@@ -88,7 +89,7 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		}
 		cold := !coldReg.Live(now) && !cachedLive && !owned && (data.SnapshotStaleAt.IsZero() || !now.Before(data.SnapshotStaleAt))
 		retry := row.DirIdentity == "" || eff.EndedAt != reg.EndedAt || (eff.EndedAt == "" && !cold)
-		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, pendingHydration: row.DirIdentity == "", observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
+		entry := &indexEntry{raw: reg.clone(), session: Session{Registration: eff, Live: row.CachedLive, Hidden: row.Hidden, Lifecycle: DeriveSessionLifecycle(eff, row.Hidden, now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, OpenUnheldAskIDs: data.OpenUnheldAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Rev: 1}, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: row.CachedSnapshotStale, retry: retry, pendingHydration: row.DirIdentity == "", observedStamp: indexStamp(row), dirStamp: indexStamp(row), dirStampPersisted: row.DirIdentity != "", validatedAt: now}
 		x.lanesMu.Lock()
 		lane := x.hold(id)
 		x.lanesMu.Unlock()
@@ -115,6 +116,18 @@ func (x *Index) HydrateFromSnapshot(snap *wsmeta.Snapshot) {
 		// A boot anchor bounds subsequent revalidation from this verification pass,
 		// rather than expiring every row together because the daemon was offline.
 	}
+}
+
+// hydratedUnheldAskIDs rebuilds the unpersisted OpenUnheldAskIDs projection
+// from a persisted row, whose CountPolicy already excludes daemon holds. It is
+// exact when none or all open asks are unheld; otherwise which IDs were held
+// is unknown, and it withholds every ID rather than surface a held one until
+// the next board read (count-based consumers fall back to CountPolicy).
+func hydratedUnheldAskIDs(asks string, unheld int) string {
+	if unheld <= 0 || unheld < len(strings.Fields(asks)) {
+		return ""
+	}
+	return asks
 }
 
 // seedRegistrationCache has no file metadata for point reads; those still stat

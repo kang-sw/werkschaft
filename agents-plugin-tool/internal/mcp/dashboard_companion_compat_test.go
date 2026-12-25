@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -91,9 +92,28 @@ func v0510WriteMode(t *testing.T, opts wsconfig.Options, mode string) {
 	wsconfig.InvalidatePath(path)
 }
 
+// companionLeadKeys holds each compat server's registered lead session key:
+// the companion keys are global-only declared keys, so config.tune admits a
+// write to them only with a lead session_key.
+var companionLeadKeys sync.Map // *Server -> string
+
 func companionCompatServer(t *testing.T) *Server {
 	t.Helper()
-	return dashboardServer(t, dashboardPackages[0].dashboard)
+	s := dashboardServer(t, dashboardPackages[0].dashboard)
+	companionLeadKeys.Store(s, configTuneLeadKey(t, s))
+	t.Cleanup(func() { companionLeadKeys.Delete(s) })
+	return s
+}
+
+// companionLeadKey returns the lead session key companionCompatServer
+// registered for s.
+func companionLeadKey(t *testing.T, s *Server) string {
+	t.Helper()
+	key, ok := companionLeadKeys.Load(s)
+	if !ok {
+		t.Fatal("server was not built by companionCompatServer")
+	}
+	return key.(string)
 }
 
 func tuneCompanion(t *testing.T, s *Server, key, value string) string {
@@ -102,6 +122,7 @@ func tuneCompanion(t *testing.T, s *Server, key, value string) string {
 	if value == "" {
 		args = map[string]any{"key": key, "reset": true}
 	}
+	args["session_key"] = companionLeadKey(t, s)
 	resp := dashCall(t, s, "config.tune", args)
 	if toolIsError(t, resp) {
 		t.Fatalf("config.tune %s=%q refused: %s", key, value, resp)
@@ -154,8 +175,8 @@ func TestCompanionLegacyModeTuneIsAnAlias(t *testing.T) {
 	}
 
 	// An invalid legacy value is still refused with the legacy enum.
-	resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_mode", "value": "on"})
-	if !toolIsError(t, resp) || !strings.Contains(resp, "off, visual, full") {
+	resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_mode", "value": "on", "session_key": companionLeadKey(t, s)})
+	if !toolIsError(t, resp) || !strings.Contains(resp, "off, visual, full") || strings.Contains(resp, "session_key") {
 		t.Errorf("tune companion_mode=on: %s, want a refusal listing off, visual, full", resp)
 	}
 
@@ -191,8 +212,8 @@ func TestCompanionLegacyDirectorValuesAreAccepted(t *testing.T) {
 	if got := effectiveCompanion(t, s); got.Director != "agent" {
 		t.Errorf("director = %q, want agent", got.Director)
 	}
-	if resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_director", "value": "other"}); !toolIsError(t, resp) {
-		t.Errorf("tune director=other was accepted: %s", resp)
+	if resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_director", "value": "other", "session_key": companionLeadKey(t, s)}); !toolIsError(t, resp) || !strings.Contains(resp, "rules, agent") || strings.Contains(resp, "session_key") {
+		t.Errorf("tune director=other: %s, want an enum refusal listing rules, agent", resp)
 	}
 }
 
@@ -336,9 +357,34 @@ func TestCompanionLegacyModeIsGlobalOnlyAndNotifies(t *testing.T) {
 		t.Fatal("companion_mode must be a global-only companion key")
 	}
 	s := companionCompatServer(t)
-	resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_mode", "value": "visual", "scope": "project"})
-	if !toolIsError(t, resp) || !strings.Contains(resp, "global") {
-		t.Errorf("project-scope companion_mode tune: %s, want a global-only refusal", resp)
+	opts := s.configOptions()
+	projectOpts := opts
+	projectOpts.RepoRoot = s.root
+	projectPath, err := wsconfig.Path(projectOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectBefore, err := os.ReadFile(projectPath)
+	projectBeforeExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_mode", "value": "visual", "scope": "project", "session_key": companionLeadKey(t, s)})
+	// A lead key clears the authority gate, so the refusal must come from
+	// the scope check, not the session_key requirement.
+	if !toolIsError(t, resp) || !strings.Contains(resp, "is global-only") || strings.Contains(resp, "session_key") {
+		t.Errorf("project-scope companion_mode tune: %s, want a global-only scope refusal", resp)
+	}
+	if stored := rawCompanionOverrides(t, opts); len(stored) != 0 {
+		t.Errorf("refused project-scope tune stored %v", stored)
+	}
+	projectAfter, err := os.ReadFile(projectPath)
+	projectAfterExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if projectBeforeExists != projectAfterExists || string(projectBefore) != string(projectAfter) {
+		t.Errorf("refused project-scope tune changed %s", projectPath)
 	}
 }
 
@@ -436,8 +482,8 @@ func TestCompanionLevelKeepsOldBinariesInStep(t *testing.T) {
 			t.Errorf("tune level=%s: shell %+v", tc.level, got)
 		}
 	}
-	if resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_level", "value": "on"}); !toolIsError(t, resp) {
-		t.Errorf("tune level=on was accepted: %s", resp)
+	if resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_level", "value": "on", "session_key": companionLeadKey(t, s)}); !toolIsError(t, resp) || !strings.Contains(resp, "off, messenger, avatar") || strings.Contains(resp, "session_key") {
+		t.Errorf("tune level=on: %s, want an enum refusal listing off, messenger, avatar", resp)
 	}
 
 	// An old binary turns the companion off under messenger: honoured.

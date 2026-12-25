@@ -241,6 +241,9 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		case "wb:add", "wb:patch":
 			touched[id] = true
 			out.SeenIDs = append(out.SeenIDs, id)
+			if cmd.Tag == "wb:patch" {
+				out.patched = append(out.patched, id)
+			}
 		case "wb:answer":
 			for _, answerID := range answerIDs(&problems{}, cmd) {
 				touched[answerID] = true

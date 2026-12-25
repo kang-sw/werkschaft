@@ -75,6 +75,16 @@ func (c *hostedCLI) runner() wsgit.ExecRunner {
 	return wsgit.ExecRunner{Environ: func() []string { return c.env }}
 }
 func (c *hostedCLI) server(root string) *mcp.Server {
+	server := mcp.NewServerWithOptions(c.serverOptions(root))
+	if c.serverReady != nil {
+		c.serverReady(server)
+	}
+	return server
+}
+
+// serverOptions is the daemon context a hosted CLI server is built from,
+// sharing the daemon-owned stores and caches its proxy siblings use.
+func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 	if c.host == nil {
 		panic("ws-mcp: hostedCLI.server requires dashboard daemon host")
 	}
@@ -90,6 +100,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	opts.DoStates = c.host.doStates
 	opts.RationaleCache = c.host.rationaleCache
 	opts.RationaleCorpusCache = c.host.rationaleCorpusCache
+	opts.CodeIndex = c.host.codeIndex
 	opts.WhiteboardSeen = c.host.whiteboardSeen
 	opts.LeadDelegationGate = c.host.leadDelegationGate
 	opts.Notes = c.host.notes
@@ -120,11 +131,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 			opts.GeneratedPathTokens = store
 		}
 	}
-	server := mcp.NewServerWithOptions(opts)
-	if c.serverReady != nil {
-		c.serverReady(server)
-	}
-	return server
+	return opts
 }
 func (c *hostedCLI) failed(command string, err error) int {
 	fmt.Fprintf(c.stderr, "ws-mcp %s: %v\n", command, err)

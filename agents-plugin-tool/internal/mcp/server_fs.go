@@ -155,6 +155,14 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 			text, err = fsRead(lim, guard, path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], defaultLines))
 		}
 	case "fs.grep":
+		// A non-null kind selects symbol mode; raw mode below is unchanged.
+		if symbol, symErr := fsSymbolRequested(args); symErr != nil {
+			err = symErr
+			break
+		} else if symbol {
+			text, err = s.fsGrepSymbol(ctx, entry, grepRoot, path, guard, lim, args)
+			break
+		}
 		pattern, _ := args["pattern"].(string)
 		advanced := false
 		for _, key := range []string{"mode", "before", "after", "context_lines", "case_insensitive", "literal", "respect_gitignore", "offset", "limit", "format"} {
