@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 75003f9c2185b73a
 sage-review-completeness-reviewed: 75003f9c2185b73a
+completed: 2026-12-25
 ---
 
 # Ticket Promotion Timestamp, Unstarted Ready Soft Advisories, Close-Time Dependent Notifications, and Dropped-Blocker Alignment
