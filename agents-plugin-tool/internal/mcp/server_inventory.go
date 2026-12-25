@@ -719,6 +719,12 @@ func (s *Server) toolAllowed(name string) bool {
 	if s.routerExplore && !s.routerTool(name) {
 		return false
 	}
+	// Only a plain explorer connection may hand its request to a Lead;
+	// every other connection (board executor, Lead, worker) never sees it,
+	// whatever its allowlist names.
+	if name == routerEscalateTool && (!s.routerExplore || s.routerBoard != nil) {
+		return false
+	}
 	// Only a descriptor opting into fallback exposes the envelope. The
 	// inner tool is still checked separately, including its allowlist.
 	if name == "call" {

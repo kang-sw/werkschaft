@@ -41,9 +41,15 @@ func IsRouterExploreKey(key string) bool {
 	return strings.HasPrefix(key, routerKeyPrefix)
 }
 
+// RouterEscalateTool is the plain explorer's only Lead-facing tool. It is
+// never a board executor's, and it is not mail: the runner resolves the
+// Lead and card from the caller's live binding (RouterEscalate).
+const RouterEscalateTool = "router.escalate_to_lead"
+
 var routerExploreTools = []string{
 	"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query",
 	"git.status", "git.diff", "git.log", "transcript.read", "transcript.search",
+	RouterEscalateTool,
 }
 
 // IsRouterExploreTool uses the same canonical names as the launch profile.

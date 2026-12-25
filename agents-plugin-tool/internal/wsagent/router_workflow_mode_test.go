@@ -68,7 +68,7 @@ func TestWorkflowModeRouterWorkerSpecPropagatesLeadMode(t *testing.T) {
 			t.Fatalf("vanilla explorer tools %v still contain %s", filtered, hidden)
 		}
 	}
-	for _, kept := range []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"} {
+	for _, kept := range []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search", "router.escalate_to_lead"} {
 		if !slices.Contains(filtered, kept) {
 			t.Fatalf("vanilla explorer tools %v lost %s", filtered, kept)
 		}
@@ -225,7 +225,7 @@ func TestWorkflowModeRouterExploreLaunchFiltersToolsAndEnv(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 
-	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"}
+	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search", "router.escalate_to_lead"}
 	spec := f.backend.start(n)
 	if spec.parentWorkflowMode != wsflowmode.ModeVanilla {
 		t.Fatalf("launch spec mode = %q, want vanilla", spec.parentWorkflowMode)
@@ -411,7 +411,7 @@ func TestWorkflowModeRouterExploreNeverStartedReuseAfterFirstLaunch(t *testing.T
 	if spec.parentWorkflowMode != wsflowmode.ModeVanilla {
 		t.Fatalf("never-started explorer spec mode = %q, want vanilla", spec.parentWorkflowMode)
 	}
-	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"}
+	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search", "router.escalate_to_lead"}
 	if !slices.Equal(spec.Profile.WSTools, want) || !slices.Equal(spec.workerDirectTools, want) {
 		t.Fatalf("never-started explorer tools = %v / %v, want restricted %v", spec.Profile.WSTools, spec.workerDirectTools, want)
 	}
