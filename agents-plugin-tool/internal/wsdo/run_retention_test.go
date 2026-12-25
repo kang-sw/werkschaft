@@ -12,9 +12,11 @@ import (
 
 // runRetentionProbe is a per-call sentinel captured only by the Invoke and
 // StaticCheck closures. The VM's host bridge holds those closures, so the
-// probe stays reachable exactly as long as any per-call VM, bridge, script,
-// or blob state does. Its size keeps it out of the tiny allocator, whose
-// shared blocks can delay finalizers.
+// probe stays reachable as long as the per-call VM, host bridge, callback
+// graph, or the opts value itself survives. It does not detect retention of
+// state that never references those closures (for example a standalone
+// blob string or a code-keyed compiled-program cache). Its size keeps it
+// out of the tiny allocator, whose shared blocks can delay finalizers.
 type runRetentionProbe struct{ pad [1 << 16]byte }
 
 func runWithRetentionProbe(t *testing.T, blob string) <-chan struct{} {

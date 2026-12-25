@@ -100,7 +100,7 @@ func newDarwinSnapshotCache(snapshot func() ([]unix.KinfoProc, error), now func(
 var darwinWatchSnapshots = newDarwinSnapshotCache(
 	func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") },
 	time.Now,
-	darwinSnapshotInterval,
+	darwinSnapshotTTL,
 )
 
 // get returns a snapshot whose capture began at or after notBefore and at

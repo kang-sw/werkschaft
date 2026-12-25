@@ -19,8 +19,13 @@ import (
 // macOS <sys/proc.h> SZOMB: process has exited and cannot execute code,
 // awaiting waitpid collection by its parent or launchd.
 const (
-	darwinSZOMB                   = 5
-	darwinSnapshotInterval        = 250 * time.Millisecond
+	darwinSZOMB            = 5
+	darwinSnapshotInterval = 250 * time.Millisecond
+	// darwinSnapshotTTL sits below the watcher tick interval so a lone
+	// watcher whose ticks wake with scheduling jitter (< 50ms) never
+	// re-consumes its own previous capture; only watchers with other phases
+	// share. Process-wide watcher sysctls stay bounded at <= 1/TTL (5 Hz).
+	darwinSnapshotTTL             = darwinSnapshotInterval - 50*time.Millisecond
 	darwinMaxTrackedDescendants   = 1024
 	darwinMaxEmptySnapshotRetries = 16
 )
@@ -141,9 +146,12 @@ type darwinDomain struct {
 	// snapshots. This catches descendants observed before a setsid(2) escape;
 	// a descendant that forks and calls setsid(2) between observations can
 	// still escape (inherent Unix session limitation). Watchers share one
-	// process-wide snapshot that may be up to one TTL old when a tick
+	// process-wide snapshot that may be up to one TTL (200ms) old when a tick
 	// consumes it, so the worst-case unobserved fork+setsid window is about
-	// two snapshot intervals (~500ms) rather than one (~250ms).
+	// one tick interval plus one TTL (~450ms) rather than one interval
+	// (~250ms); a lone watcher still observes a fresh capture every tick.
+	// Fence/Empty re-verify tracked pids with an uncached scan but cannot
+	// recover a descendant the watcher never observed.
 	tracked map[int]uint64
 	// snapshots is the shared watcher snapshot cache (nil selects
 	// darwinWatchSnapshots). created is read from the same cache clock once

@@ -15,8 +15,11 @@ import (
 // map handed to handleDo. handleDo's Invoke closure captures meta (together
 // with callState, images, blobs and the dispatch descriptor) and the ws/do
 // VM's host bridge holds that closure, so the probe is collectable only once
-// no per-call VM, script, blob, or dispatch state survives the call. Its
-// unexported payload marshals as {} wherever meta is re-encoded.
+// the per-call VM, host bridge, and Invoke callback graph no longer survive
+// the call. It does not detect retention of state that never references
+// meta (for example doCallState, a standalone blob string, or a code-keyed
+// compiled-program cache). Its unexported payload marshals as {} wherever
+// meta is re-encoded.
 type doRetentionProbe struct{ pad [1 << 16]byte }
 
 func runDoWithRetentionProbe(t *testing.T, s *Server, key string, caller sessionEntry, blob string) <-chan struct{} {

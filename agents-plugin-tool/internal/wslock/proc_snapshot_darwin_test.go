@@ -114,7 +114,6 @@ func TestDarwinSnapshotCacheCoalescesConcurrentWatchers(t *testing.T) {
 	entered := make(chan struct{})
 	gate := make(chan struct{})
 	var release sync.Once
-	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	cache := newDarwinSnapshotCache(func() ([]unix.KinfoProc, error) {
 		if calls.Add(1) == 1 {
 			close(entered)
@@ -128,6 +127,9 @@ func TestDarwinSnapshotCacheCoalescesConcurrentWatchers(t *testing.T) {
 	for i := range domains {
 		domains[i], tickChans[i] = newFakeWatchedDomain(t, cache, 100+i)
 	}
+	// Registered after the domains so it runs before their Close cleanups
+	// (LIFO): Close joins watchers that may be parked on the gated refresh.
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	var sent sync.WaitGroup
 	for i := range domains {
 		sent.Add(1)
@@ -265,7 +267,6 @@ func TestDarwinWatcherCreatedDuringInflightRefreshRefreshes(t *testing.T) {
 	entered := make(chan struct{})
 	gate := make(chan struct{})
 	var release sync.Once
-	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	cache := newDarwinSnapshotCache(func() ([]unix.KinfoProc, error) {
 		if calls.Add(1) == 1 {
 			close(entered)
@@ -285,6 +286,9 @@ func TestDarwinWatcherCreatedDuringInflightRefreshRefreshes(t *testing.T) {
 	wstestutil.WaitSignal(t, "older refresh entered the provider", entered)
 	clock.Advance(time.Millisecond)
 	d, ticks := newFakeWatchedDomain(t, cache, 10)
+	// Registered after the domain so it runs before d.Close (LIFO); the
+	// older getter goroutine is unblocked by the same release.
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
@@ -310,6 +314,115 @@ func TestDarwinWatcherCreatedDuringInflightRefreshRefreshes(t *testing.T) {
 	tickWatcher(t, d, ticks)
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("provider calls = %d, want 2", got)
+	}
+}
+
+// A provider panic must hand joined waiters errDarwinSnapshotAborted (never
+// a nil snapshot with a nil error), leave the last good index and no
+// in-flight call behind, and let the next get retry.
+func TestDarwinSnapshotCacheProviderPanicAbortsWaiters(t *testing.T) {
+	clock := newDarwinFakeClock()
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(gate) }) })
+	cache := newDarwinSnapshotCache(func() ([]unix.KinfoProc, error) {
+		switch calls.Add(1) {
+		case 2:
+			close(entered)
+			<-gate
+			panic("provider exploded")
+		default:
+			return []unix.KinfoProc{fakeTreeProc(10, 1, 1)}, nil
+		}
+	}, clock.Now, darwinSnapshotInterval)
+
+	good, err := cache.get(time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(darwinSnapshotInterval)
+
+	var recovered any
+	refresherDone := make(chan struct{})
+	go func() {
+		defer close(refresherDone)
+		defer func() { recovered = recover() }()
+		_, _ = cache.get(time.Time{})
+	}()
+	wstestutil.WaitSignal(t, "panicking refresh entered the provider", entered)
+
+	var waiterIdx *darwinProcIndex
+	var waiterErr error
+	waiterDone := make(chan struct{})
+	go func() {
+		defer close(waiterDone)
+		waiterIdx, waiterErr = cache.get(time.Time{})
+	}()
+	wstestutil.Wait(t, "waiter joins the in-flight refresh", func() (bool, string) {
+		n := cache.waitingCount()
+		return n == 1, fmt.Sprintf("waiting=%d", n)
+	})
+	release.Do(func() { close(gate) })
+	wstestutil.WaitSignal(t, "refresher goroutine unwound", refresherDone)
+	wstestutil.WaitSignal(t, "waiter returned", waiterDone)
+
+	if recovered == nil {
+		t.Fatal("provider panic was swallowed; want it to propagate to the refreshing caller")
+	}
+	if waiterIdx != nil || !errors.Is(waiterErr, errDarwinSnapshotAborted) {
+		t.Fatalf("waiter got idx=%v err=%v, want nil, errDarwinSnapshotAborted", waiterIdx, waiterErr)
+	}
+	cache.mu.Lock()
+	inflight, current := cache.inflight, cache.current
+	cache.mu.Unlock()
+	if inflight != nil {
+		t.Fatal("aborted refresh left an in-flight call behind")
+	}
+	if current != good {
+		t.Fatal("aborted refresh replaced the last good index")
+	}
+	next, err := cache.get(time.Time{})
+	if err != nil || next == nil || next == good || calls.Load() != 3 {
+		t.Fatalf("get after abort: idx=%v err=%v calls=%d, want a fresh retry", next, err, calls.Load())
+	}
+}
+
+// Production constructors must wire the shared cache and stamp created from
+// its clock only after the supervisor exists; hand-built test domains cannot
+// catch a dropped stamp (zero created accepts any cached capture).
+func TestDarwinDomainConstructorsWireSharedSnapshotCache(t *testing.T) {
+	if darwinWatchSnapshots.ttl >= darwinSnapshotInterval {
+		t.Fatalf("production TTL %v must stay below the tick interval %v", darwinWatchSnapshots.ttl, darwinSnapshotInterval)
+	}
+	before := darwinWatchSnapshots.now()
+	owned, _, _ := startDarwinProbeSupervisor(t)
+	od, ok := owned.(*darwinDomain)
+	if !ok {
+		t.Fatalf("owned domain type %T, want *darwinDomain", owned)
+	}
+	if od.snapshots != darwinWatchSnapshots {
+		t.Fatal("startDomain did not wire darwinWatchSnapshots")
+	}
+	if od.created.Before(before) {
+		t.Fatalf("startDomain created=%v predates the call (%v)", od.created, before)
+	}
+	beforePeer := darwinWatchSnapshots.now()
+	peer, err := openDomain(owned.Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	pd, ok := peer.(*darwinDomain)
+	if !ok {
+		t.Fatalf("peer domain type %T, want *darwinDomain", peer)
+	}
+	if pd.snapshots != darwinWatchSnapshots {
+		t.Fatal("openDomain did not wire darwinWatchSnapshots")
+	}
+	if pd.created.Before(beforePeer) {
+		t.Fatalf("openDomain created=%v predates the call (%v)", pd.created, beforePeer)
 	}
 }
 
