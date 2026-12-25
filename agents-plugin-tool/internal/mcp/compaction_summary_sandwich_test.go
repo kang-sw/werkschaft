@@ -38,6 +38,7 @@ func TestCompactionSummarySandwichAnchorMatchesSchemaKeys(t *testing.T) {
 	}
 
 	hintedSection := wscompact.HintSection("keep key context", "wsk_test_0123456789")
+	const wantEnglishRule = "Write every summary field strictly in English regardless of transcript language; keep non-English text only for short exact quotes of the user's verbatim input embedded in otherwise-English prose."
 	for _, tc := range []struct {
 		name     string
 		hint     string
@@ -65,6 +66,9 @@ func TestCompactionSummarySandwichAnchorMatchesSchemaKeys(t *testing.T) {
 			}
 			if !strings.HasPrefix(anchor, "Closing reminder: ") {
 				t.Fatalf("closing anchor missing:\n%s", anchor)
+			}
+			if !strings.Contains(anchor, wantEnglishRule) {
+				t.Fatalf("closing anchor missing English-only summary rule:\n%s", anchor)
 			}
 			if gotHintGuide := strings.Contains(anchor, "The <hint> block"); gotHintGuide != tc.wantHint {
 				t.Fatalf("anchor <hint> guidance = %v, want %v:\n%s", gotHintGuide, tc.wantHint, anchor)

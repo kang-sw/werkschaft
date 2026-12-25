@@ -167,8 +167,10 @@ func TestWhiteboardExecuteInterrupted(t *testing.T) {
 				f.detach(t, call, w, mode == "timeout")
 			}
 			if mode == "async failure" {
-				// The reply is loose prose now: with no commits and no tool
-				// error the clean turn settles noop and preserves the text.
+				// The reply is loose prose now: after a board read with no
+				// commits and no tool error the clean turn settles noop and
+				// preserves the text.
+				w.readBoard(t)
 				w.proc.reply(`{"plan":"failed: missing context"}`)
 				got := f.mailed(t, w)
 				if got.Status != "noop" || got.Results["plan"].Status != "noop" || got.Results["plan"].Error != "" ||
@@ -258,6 +260,7 @@ func TestWhiteboardExecuteFirstUseBusy(t *testing.T) {
 	if got.RequestID != w.request || got.Status != "in_flight" || got.AgentID != "id:"+w.id || busy.RequestID == w.request || busy.Status != "failed" || !strings.Contains(busy.Error, "busy") {
 		t.Fatalf("results=%+v %+v", got, busy)
 	}
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := f.mailed(t, w); got.Status != "noop" {
 		t.Fatal(got)
@@ -369,6 +372,9 @@ func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 			}
 			next := f.execute(t, context.Background(), executeArgs())
 			w.next(t)
+			w.key = start.spec.WSMCP.Env[wsagent.EnvAgentSessionKey]
+			w.Server = f.connect(t, w.id, start.spec.WSMCP.Env, false)
+			w.readBoard(t)
 			w.proc.reply(`{"plan":"noop"}`)
 			if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || w.request == result.RequestID {
 				t.Fatal(got)
@@ -403,6 +409,7 @@ func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 			w := f.worker(t, call)
 			timer := receiveMCPResearch(t, "timer registration", f.clock.registered)
 			if mode != "cancel and expire" {
+				w.readBoard(t)
 				w.proc.reply(`{"plan":"noop"}`)
 				wstestutil.Wait(t, "runner claimed inline before expiry", func() (bool, string) { return len(w.spawn.req.Owned.Done()) == 1, "waiting for claim" })
 			}
@@ -437,6 +444,7 @@ func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 			f.server.whiteboardExecuteTimer = f.clock.timer
 			next := f.execute(t, context.Background(), executeArgs())
 			w.next(t)
+			w.readBoard(t)
 			w.proc.reply(`{"plan":"noop"}`)
 			if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request {
 				t.Fatal(got)
@@ -494,6 +502,7 @@ func TestWhiteboardExecuteStartupSteer(t *testing.T) {
 	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[1], []string{"plan"}, map[string]string{"plan": "Add a check and panel."}); id != w.request || id == previous {
 		t.Fatalf("steered follow-up request id %q != %q or reused %q", id, w.request, previous)
 	}
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || got.RequestID == previous {
 		t.Fatal(got)

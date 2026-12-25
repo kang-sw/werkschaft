@@ -360,7 +360,7 @@ func (c *conv) restartIfDue() bool {
 	}
 	// Held, not dropped: mcpStale and the broken list stay as they are, and
 	// BindExecJobs has every conversation reconsider its restart.
-	if c.execNotBound(c.rec) != nil {
+	if c.execNotBound(c.record()) != nil {
 		return false
 	}
 	if c.mcpStale {
@@ -416,7 +416,7 @@ func (c *conv) restartProcess() error {
 	}
 	// Before the stop: a refused start after it would leave no process to
 	// retry from (restartIfDue needs one).
-	if err := c.execNotBound(c.rec); err != nil {
+	if err := c.execNotBound(c.record()); err != nil {
 		return err
 	}
 	c.requestStop("")

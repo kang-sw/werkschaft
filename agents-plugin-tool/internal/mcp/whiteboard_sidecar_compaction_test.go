@@ -361,6 +361,7 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 	if !strings.Contains(text, "queued") {
 		t.Fatalf("default-argument compact = %q, want queued", text)
 	}
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatalf("resume=false dispatch = %+v, want noop settlement", got)
@@ -378,6 +379,7 @@ func TestWhiteboardSidecarCompactionQueuedAfterUpdateSurvivesRotation(t *testing
 	// The rotated executor serves the next dispatch cleanly.
 	call = f.execute(t, context.Background(), executeArgs())
 	scNextDispatch(t, f, w)
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatalf("post-rotation dispatch = %+v", got)
@@ -428,6 +430,7 @@ func TestWhiteboardSidecarCompactionNaturalHardSettlesAtIdle(t *testing.T) {
 
 	call = f.execute(t, context.Background(), executeArgs())
 	scNextDispatch(t, f, w)
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"done"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatalf("post-hard-rotation dispatch = %+v", got)
@@ -443,6 +446,7 @@ func TestWhiteboardSidecarCompactionStandaloneNudgeBetweenDispatches(t *testing.
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
 	w.Server = tokenlessExecutorServer(t, f, w)
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatalf("first dispatch = %+v", got)
@@ -489,6 +493,7 @@ func TestWhiteboardSidecarCompactionStandaloneNudgeBetweenDispatches(t *testing.
 
 	call = f.execute(t, context.Background(), executeArgs())
 	scNextDispatch(t, f, w)
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatalf("post-nudge dispatch = %+v", got)

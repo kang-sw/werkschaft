@@ -139,3 +139,63 @@ func TestWhiteboardExecuteCompatOptionalFieldsVisibility(t *testing.T) {
 		},
 	})
 }
+
+// failure_reason (261225, T0): a dispatched public turn that committed
+// nothing despite failure evidence settles failed with the optional field.
+// A legacy reader sees the familiar failed status and error and ignores the
+// field; a current reader tolerates its absence (an older server's noop or
+// failed payload) without inventing it, and retryable stays absent.
+const failureReasonBoardExecutePayload = `{"status":"failed","request_id":"req-zero","agent_id":"id:agent","results":{"plan":{"status":"failed","error":"executor made no board tool calls"}},"error":"executor made no board tool calls","failure_reason":"no_board_tool_calls","report":"Nothing applied."}`
+
+func TestWhiteboardExecuteCompatFailureReason(t *testing.T) {
+	t.Parallel()
+
+	var legacy legacyBoardExecuteResult
+	if err := json.Unmarshal([]byte(failureReasonBoardExecutePayload), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Status != "failed" || legacy.RequestID != "req-zero" || legacy.Error != "executor made no board tool calls" ||
+		legacy.Results["plan"].Status != "failed" || legacy.Results["plan"].Error == "" {
+		t.Fatalf("legacy reader lost the failed settlement: %+v", legacy)
+	}
+
+	var got boardExecuteResult
+	if err := json.Unmarshal([]byte(failureReasonBoardExecutePayload), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.FailureReason != "no_board_tool_calls" || got.Retryable {
+		t.Fatalf("current reader decoded failure_reason=%q retryable=%v", got.FailureReason, got.Retryable)
+	}
+
+	// An older server omits the field on both noop and failed payloads.
+	for _, payload := range []string{
+		legacyBoardExecutePayload,
+		`{"status":"failed","request_id":"req-old","results":{"plan":{"status":"failed","error":"executor turn failed"}},"error":"executor turn failed"}`,
+	} {
+		var old boardExecuteResult
+		if err := json.Unmarshal([]byte(payload), &old); err != nil {
+			t.Fatal(err)
+		}
+		if old.FailureReason != "" {
+			t.Fatalf("absent failure_reason decoded as %q", old.FailureReason)
+		}
+		if text := old.format(false); strings.Contains(text, "failure_reason") {
+			t.Fatalf("absent failure_reason rendered in text:\n%s", text)
+		}
+		raw, err := json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "failure_reason") {
+			t.Fatalf("absent failure_reason re-encoded: %s", raw)
+		}
+	}
+
+	detail, ok := ToolCatalogMetadata(whiteboardExecuteTool)
+	if !ok {
+		t.Fatal("missing whiteboard.execute catalog metadata")
+	}
+	if !strings.Contains(detail.ReturnShape, "failure_reason?: string") || !strings.Contains(detail.CatalogReturn, "failure_reason?: string") {
+		t.Fatalf("failure_reason must stay optional in the return shape:\n%s\n%s", detail.ReturnShape, detail.CatalogReturn)
+	}
+}

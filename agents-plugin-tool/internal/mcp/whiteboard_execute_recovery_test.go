@@ -320,6 +320,7 @@ func (f *executeRecovery) continued(t *testing.T, w *executeWorker, call *mcpRes
 
 func completeRecoveryCall(t *testing.T, w *executeWorker, call *mcpResearchCall) {
 	t.Helper()
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	got := executeResult(t, call.await(t), false)
 	if got.RequestID != w.request || got.AgentID != "id:"+w.id || got.Status != "noop" || got.Results["plan"].Status != "noop" {

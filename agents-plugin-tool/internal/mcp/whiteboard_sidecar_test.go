@@ -322,9 +322,12 @@ func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
 	authority = "" // A revoked live binding is also treated as read-only by the general gate.
 	denied(s, key)
 	authority = wsfs.AuthorityReadOnly
-	for _, step := range []struct{ code, reply, status string }{
-		{execute, `{"plan":"noop"}`, "noop"},
-		{explore, "Plan found.", "completed"},
+	// The fake executor replies without any board call, so the public
+	// dispatch settles failed with no_board_tool_calls; the point here is
+	// that the read-only gate admits both board children.
+	for _, step := range []struct{ code, reply, status, reason string }{
+		{execute, `{"plan":"noop"}`, "failed", boardFailureNoBoardCalls},
+		{explore, "Plan found.", "completed", ""},
 	} {
 		call := startExecuteRPC(t, context.Background(), s, "do", map[string]any{"code": step.code})
 		start, ok := wstestutil.WaitSignalOr(t, "board child dispatch", call.done, f.backend.started)
@@ -333,7 +336,7 @@ func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
 		}
 		wstestutil.WaitSignal(t, "board child received prompt", start.proc.inputSent)
 		start.proc.reply(step.reply)
-		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status {
+		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status || (step.reason != "" && got["failure_reason"] != step.reason) {
 			t.Fatal(got)
 		}
 	}
@@ -423,8 +426,11 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 	if !responseIsError(w.update("plan", executeCommands)) || !responseIsError(w.rpc("whiteboard.query", map[string]any{})) {
 		t.Fatal("dead lead still admitted")
 	}
+	// Every executor board call was refused before reaching the daemon's
+	// counters, so the clean turn settles failed, not a silent noop.
 	w.proc.reply(`{"plan":"noop"}`)
-	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
+	if got := executeResult(t, call.await(t), false); got.Status != "failed" || got.FailureReason != boardFailureNoBoardCalls ||
+		got.Retryable || got.Results["plan"].Status != "failed" || got.Results["plan"].Error != got.Error {
 		t.Fatal(got)
 	}
 	f.checkDelivery(t, w, 0)

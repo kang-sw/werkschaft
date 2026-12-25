@@ -231,7 +231,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactFailHold = false
 	case wslive.CompactFailed:
 		cut := c.compactCutResume || c.frozenCut()
-		if intent := workflowModeIntentOf(c.rec); intent != nil && c.turnDaemonInternal {
+		if intent := workflowModeIntentOf(c.record()); intent != nil && c.turnDaemonInternal {
 			// A daemon-dispatched compaction failed: a queued apply
 			// whose checkpoint dispatch this was terminates here
 			// instead of lingering as an orphan intent. Native
@@ -299,7 +299,10 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
 		}
-		if intent := workflowModeIntentOf(c.rec); intent != nil && !c.compactRotated && !c.replaying && c.r.durableProcess(c.rec.Backend) {
+		// Send stamps c.rec.Sends/LastActiveAt from outside the loop under
+		// mu, so the actor copies the record only through c.record().
+		rec := c.record()
+		if intent := workflowModeIntentOf(rec); intent != nil && !c.compactRotated && !c.replaying && c.r.durableProcess(rec.Backend) {
 			// The durable checkpoint landed; queue the same-session
 			// restart that installs the accepted mode. The restore
 			// note above stays pending for the next genuine input.
@@ -319,7 +322,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 }
 
 func (c *conv) appendRestoreInstructions() {
-	if workflowModeIntentOf(c.rec) != nil {
+	if workflowModeIntentOf(c.record()) != nil {
 		// An accepted apply installs fresh instructions at its
 		// rotation start; appending the currently applied manual here
 		// would deliver the stale mode (and its tool catalog) inside

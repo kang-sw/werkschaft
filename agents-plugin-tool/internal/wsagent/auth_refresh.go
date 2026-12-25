@@ -208,7 +208,7 @@ func (c *conv) recycleStaleChild(released string) bool {
 	if !c.credentialStaleLocked() || c.compactPending != nil || c.compactResume || !c.idleNow() {
 		return false
 	}
-	if c.execNotBound(c.rec) != nil {
+	if c.execNotBound(c.record()) != nil {
 		return false
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: restart to refresh credentials before its next input\n", c.rec.ReplyID)
