@@ -605,7 +605,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:58:41Z"
+        "touched_at": "2026-12-25T10:59:23Z",
+        "impl": {
+          "branch": "impl/develop/alone-chug-trump"
+        }
       }
     },
     "261225-feat-erouter-sidecar-escalate-to-lead": {
