@@ -515,6 +515,9 @@
     },
     "261225-feat-oss-third-party-notices-and-about-ui": {
       "registered_at": "2026-12-25T01:23:31Z"
+    },
+    "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
+      "registered_at": "2026-12-25T07:09:37Z"
     }
   }
 }
