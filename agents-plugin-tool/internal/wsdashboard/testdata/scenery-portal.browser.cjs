@@ -376,8 +376,23 @@ async function shellRun(browser, render) {
     assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryWeather.v1')),'snow');
     assert.equal(await page.locator('#bgal [data-weather][aria-checked="true"]').getAttribute('data-weather'),'snow');
     await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
-    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'a city or weather choice never remounts');
-    console.log('ok - portal city badge forwards city and weather and sends localized gallery weather ('+render+')');
+    // The season section is the third group; an explicit season beats snow weather's winter anchor.
+    await portal.locator('.gl-scenery-place').click();
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="summer"]').waitFor();
+    assert.equal(await portal.locator('.gl-scenery-citymenu:not([hidden]) > .gl-scenery-group').count(),3,'city, weather and season groups');
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="summer"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='snow' && w.season==='summer' && w.utcOffsetMin===0));
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.scenerySeason.v1')),'summer');
+    assert.equal(await page.locator('#bgal [data-season][aria-checked="true"]').getAttribute('data-season'),'summer');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    // Season only on the current location keeps the live weather instead of forcing clear.
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-city="here"]').click();
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-weather="auto"]').click();
+    await tab.waitForFunction(() => { const w = window.__wx.at(-1); return !!w && w.season==='summer' && w.weather!=='clear' && w.weather!=='snow'; });
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="auto"]').click();
+    await page.waitForFunction(() => localStorage.getItem('ws.gallery.scenerySeason.v1')==='auto' && document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'a city, weather or season choice never remounts');
+    console.log('ok - portal city badge forwards city, weather and season and sends localized gallery weather ('+render+')');
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
 }
@@ -418,9 +433,12 @@ async function standaloneRun(browser, render) {
     }, localCanvas);
     await local.locator('#bgal .gl-scenery-place').click(); await local.locator('#bgal [data-city="tokyo"]').click();
     await local.locator('#bgal .gl-scenery-citymenu').waitFor({state:'hidden'});
+    await local.locator('#bgal .gl-scenery-place').click(); await local.locator('#bgal [data-season="autumn"]').click();
+    await local.locator('#bgal .gl-scenery-citymenu').waitFor({state:'hidden'});
     await local.reload(); await showLauncher(local);
     assert.equal(await local.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'),'pasture','the choice survives a reload');
     assert.equal(await local.locator('#bgal [data-city][aria-checked="true"]').getAttribute('data-city'),'tokyo','the city survives a reload');
+    assert.equal(await local.locator('#bgal [data-season][aria-checked="true"]').getAttribute('data-season'),'autumn','the season survives a reload');
     await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
     console.log('ok - standalone ground picker: keyboard, outside close, remount and reload persistence ('+render+')');
     console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF ('+render+')');

@@ -10,7 +10,7 @@
     return null;
   }
   function adaptState(raw) { var coordinator = feed(); return coordinator ? coordinator.adaptState(raw) : null; }
-  // Gallery-only city and weather override; "here" + "auto" keeps the live feed untouched.
+  // Gallery-only city, weather and season override; "here" + "auto" + "auto" keeps the live feed untouched.
   var CITIES = [{id:"here"}, {id:"seoul", tz:"Asia/Seoul", lat:37.5665, lon:126.978}, {id:"tokyo", tz:"Asia/Tokyo", lat:35.6762, lon:139.6503},
     {id:"sydney", tz:"Australia/Sydney", lat:-33.8688, lon:151.2093}, {id:"dubai", tz:"Asia/Dubai", lat:25.2048, lon:55.2708},
     {id:"paris", tz:"Europe/Paris", lat:48.8566, lon:2.3522}, {id:"london", tz:"Europe/London", lat:51.5074, lon:-0.1278},
@@ -19,20 +19,24 @@
   CITIES.forEach(function (c) { c.label = "js.pins.launch.scenery.city." + c.id; });
   var CITY_IDS = CITIES.map(function (c) { return c.id; });
   var PRESETS = {auto:null, clear:"clear", cloudy:"overcast", rain:"rain", snow:"snow", fog:"fog", storm:"thunderstorm"}, PRESET_IDS = Object.keys(PRESETS);
-  var PLACE_KEYS = {city:"ws.gallery.sceneryCity.v1", weather:"ws.gallery.sceneryWeather.v1"};
+  var SEASON_IDS = ["auto", "spring", "summer", "autumn", "winter"];
+  var PLACE_KEYS = {city:"ws.gallery.sceneryCity.v1", weather:"ws.gallery.sceneryWeather.v1", season:"ws.gallery.scenerySeason.v1"};
   // Temporary JS-local labels until these keys move to the wsi18n tables.
   var TEXT = {
-    ko: {"city.pick":"도시와 날씨 고르기", "city.heading":"도시", "city.here":"현재 위치", "city.seoul":"서울", "city.tokyo":"도쿄", "city.sydney":"시드니", "city.dubai":"두바이",
+    ko: {"city.pick":"도시·날씨·계절 고르기", "city.heading":"도시", "city.here":"현재 위치", "city.seoul":"서울", "city.tokyo":"도쿄", "city.sydney":"시드니", "city.dubai":"두바이",
       "city.paris":"파리", "city.london":"런던", "city.reykjavik":"레이캬비크", "city.new-york":"뉴욕", "city.los-angeles":"로스앤젤레스",
-      "weather.heading":"날씨", "weather.auto":"자동", "weather.clear":"맑음", "weather.cloudy":"흐림", "weather.rain":"비", "weather.snow":"눈", "weather.fog":"안개", "weather.storm":"뇌우"},
-    en: {"city.pick":"Choose city and weather", "city.heading":"City", "city.here":"Current location", "city.seoul":"Seoul", "city.tokyo":"Tokyo", "city.sydney":"Sydney", "city.dubai":"Dubai",
+      "weather.heading":"날씨", "weather.auto":"자동", "weather.clear":"맑음", "weather.cloudy":"흐림", "weather.rain":"비", "weather.snow":"눈", "weather.fog":"안개", "weather.storm":"뇌우",
+      "season.heading":"계절", "season.auto":"자동", "season.spring":"봄", "season.summer":"여름", "season.autumn":"가을", "season.winter":"겨울"},
+    en: {"city.pick":"Choose city, weather and season", "city.heading":"City", "city.here":"Current location", "city.seoul":"Seoul", "city.tokyo":"Tokyo", "city.sydney":"Sydney", "city.dubai":"Dubai",
       "city.paris":"Paris", "city.london":"London", "city.reykjavik":"Reykjavík", "city.new-york":"New York", "city.los-angeles":"Los Angeles",
-      "weather.heading":"Weather", "weather.auto":"Auto", "weather.clear":"Clear", "weather.cloudy":"Cloudy", "weather.rain":"Rain", "weather.snow":"Snow", "weather.fog":"Fog", "weather.storm":"Thunderstorm"}
+      "weather.heading":"Weather", "weather.auto":"Auto", "weather.clear":"Clear", "weather.cloudy":"Cloudy", "weather.rain":"Rain", "weather.snow":"Snow", "weather.fog":"Fog", "weather.storm":"Thunderstorm",
+      "season.heading":"Season", "season.auto":"Auto", "season.spring":"Spring", "season.summer":"Summer", "season.autumn":"Autumn", "season.winter":"Winter"}
   };
   Object.keys(TEXT).forEach(function (l) { var o = {}; Object.keys(TEXT[l]).forEach(function (k) { o["js.pins.launch.scenery." + k] = TEXT[l][k]; }); TEXT[l] = o; });
-  // Reads (value == null) or stores a city/weather choice; unknown stored values read as the default.
+  // Reads (value == null) or stores a city/weather/season choice; unknown stored values read as the default.
+  function placeIds(kind) { return kind === "city" ? CITY_IDS : kind === "season" ? SEASON_IDS : PRESET_IDS; }
   function placePreference(kind, value) {
-    var ids = kind === "city" ? CITY_IDS : PRESET_IDS;
+    var ids = placeIds(kind);
     try {
       var store = typeof localStorage !== "undefined" && localStorage;
       if (value != null) { if (store && ids.indexOf(value) >= 0) store.setItem(PLACE_KEYS[kind], value); return value; }
@@ -65,11 +69,18 @@
     return {sunriseHour:rise, sunsetHour:set, month:local.getUTCMonth()};
   }
   var SOUTH = ["summer","summer","autumn","autumn","autumn","winter","winter","winter","spring","spring","spring","summer"];
-  // Merges the gallery city/preset into an adapted feed payload (accepted adaptState fields only).
-  function localize(payload, cityId, presetId, date) {
-    var city = null, mode = PRESETS[presetId] || null, out = {};
+  // Merges the gallery city/preset/season into an adapted feed payload (accepted adaptState fields only).
+  // An explicit season is applied last: it beats the southern table and the live feed season.
+  function localize(payload, cityId, presetId, date, seasonId) {
+    var city = null, mode = PRESETS[presetId] || null, out = {}, season = seasonId !== "auto" && SEASON_IDS.indexOf(seasonId) > 0 ? seasonId : null;
     CITIES.forEach(function (c) { if (c.id === cityId && c.tz) city = c; });
-    if (!city && !mode) return payload;
+    if (!city && !mode) {
+      if (!season) return payload;
+      // Season only: keep the live weather and overlay the season.
+      if (payload) Object.keys(payload).forEach(function (k) { out[k] = payload[k]; });
+      out.season = season;
+      return out;
+    }
     if (payload && typeof payload.style === "string") out.style = payload.style;
     if (!city) ["sunriseHour","sunsetHour","utcOffsetMin","season"].forEach(function (k) { if (payload && payload[k] !== undefined) out[k] = payload[k]; });
     else {
@@ -81,6 +92,7 @@
       }
     }
     out.weather = mode || "clear";
+    if (season) out.season = season;
     return out;
   }
   function attach(o) {
@@ -88,8 +100,8 @@
     if (!W || !D || !o.host.classList || !o.host.classList.contains("gal-plus")) return null;
     var active = false, dead = false, handle = null, pending, known = false, hint, unsubscribe;
     function apply() {
-      var p = o.place ? o.place() : null, local = p && (p.city !== "here" || p.weather !== "auto");
-      if ((known || local) && handle && handle.applyWeatherState) handle.applyWeatherState(local ? localize(pending, p.city, p.weather, new Date()) : pending);
+      var p = o.place ? o.place() : null, local = p && (p.city !== "here" || p.weather !== "auto" || (p.season != null && p.season !== "auto"));
+      if ((known || local) && handle && handle.applyWeatherState) handle.applyWeatherState(local ? localize(pending, p.city, p.weather, new Date(), p.season) : pending);
     }
     function showHint(value) {
       if (value && !hint) {
@@ -113,7 +125,7 @@
         if (changed) apply();
         if (!was && coordinator) unsubscribe = coordinator.subscribe(receive);
       },
-      // A city/weather choice re-applies the last feed delivery; there is no timer.
+      // A city/weather/season choice re-applies the last feed delivery; there is no timer.
       refresh: function () { if (active && !dead) apply(); },
       dispose: function () {
         dead = true; active = false; handle = null;
@@ -122,8 +134,8 @@
       }
     };
   }
-  var api = {attach:attach, adaptState:adaptState, CITIES:CITIES, CITY_IDS:CITY_IDS, PRESET_IDS:PRESET_IDS, TEXT:TEXT,
-    placePreference:placePreference, utcOffsetMin:utcOffsetMin, sunWindow:sunWindow, localize:localize};
+  var api = {attach:attach, adaptState:adaptState, CITIES:CITIES, CITY_IDS:CITY_IDS, PRESET_IDS:PRESET_IDS, SEASON_IDS:SEASON_IDS, TEXT:TEXT,
+    placeIds:placeIds, placePreference:placePreference, utcOffsetMin:utcOffsetMin, sunWindow:sunWindow, localize:localize};
   if (typeof window !== "undefined") window.WsGalLaunchWeather = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })();
