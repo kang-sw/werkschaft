@@ -139,3 +139,72 @@ Source investigation against `develop` (`29068b82e0cf` / `18858d7ea04f`) separat
 - **Post-merge measurement seam (next Home Mac Canary `#80+`, not a Phase 1 completion gate):** Compare `SysctlKinfoProcSlice` allocation rate/share (expect drop from ~`29 MB/s` / `25-28.5%` to at most one shared `kern.proc.all` watcher snapshot per `250ms` TTL process-wide for steady-state watchers, independent of the number of live domains, plus `(7870)` creation-forced refreshes), `RSS`, `HeapAlloc`, `goroutines`, `FDs`, `file_io/s`, and Row 63 `<= 3` against Canary `#78`/`#79`.
 
 **Completion:** Phase 1 is complete when the Darwin `wslock` shared snapshot fix and regression tests pass, the Canary `#79` `ws/do` and `conv.loop`/`mailbox.wakeLoop` diagnostic verdicts (plus any contained T0 fix or concrete follow-up note) are recorded in `### Result`, and all verification commands above pass.
+
+### Result (048993e27f) - 2026-12-25
+
+Commits `fd3f6f1d2e..048993e27f`: `2ad0758613` (shared snapshot cache), `b41ef29a61` (ws/do retention guards), `6ffa4ad8c6` (Round-1 repairs), `048993e27f` (Round-2 comment wording).
+
+**Hotspot 1: fixed.**
+- `internal/wslock/proc_snapshot_darwin.go` adds `darwinSnapshotCache`, an injectable struct with a package default `darwinWatchSnapshots`.
+- Each refresh takes one coalesced `kern.proc.all` capture and builds an immutable `darwinProcIndex` (live/zombie start times plus the parent->children map). Each `darwinDomain` watcher walks only its own subtree in that index (`domain_darwin.go` `snapshotDescendants`).
+- Errors are never cached. A provider panic hands joined waiters `errDarwinSnapshotAborted`, never a nil snapshot. The cache runs no goroutines. `scanWindow` (Fence/Empty) stays uncached.
+- (7870) freshness: `created` is stamped from the cache clock after `startDomain`/`openDomain` confirm the supervisor exists. `get(notBefore)` never returns a capture that began before `created`, and waits out a predating in-flight refresh before refreshing.
+- **Deviation from (7860)/(7871):** the production TTL is `darwinSnapshotTTL = 250ms - 50ms = 200ms`, not 250ms. Correctness review found that a TTL equal to the tick makes a lone watcher re-consume its own capture on about half of its ticks because of wake jitter. That averages ~375ms between distinct observations instead of 250ms. The lead's decision (7948) allowed bounding this.
+  - Steady-state watcher sysctl rate is now at most 5 Hz process-wide, independent of the number of watchers N. Before, it was 4·N Hz. For example, N=16 gave 64 calls/s with an O(P) index rebuild per watcher. Creation-forced refreshes and post-error retries can exceed the cap.
+  - A lone watcher observes a fresh capture every tick.
+- **Accepted residual for (7871)/(7948c):** the worst-case unobserved fork+setsid window for a watcher sharing snapshots is about one tick plus one TTL (~450ms), previously ~250ms.
+  - A descendant whose ppid chain stays intact only for (250ms, 450ms] before it daemonizes can now escape `tracked`. The old scan always caught it.
+  - The uncached Fence/Empty scan re-verifies only pids already in `tracked`, so it cannot recover a descendant the watcher never saw. This corrects the `2ad0758613` AI Context, which overstated fence coverage.
+  - Descendants that daemonize in under 250ms escaped before as well. This is documented in the `darwinDomain.tracked` comment.
+- Tests are in `proc_snapshot_darwin_test.go`, next to the new file, rather than in the ticket-named `domain_darwin_test.go`. All use a fake clock and an injected tick channel:
+  - `TestDarwinSnapshotCacheCoalescesConcurrentWatchers`, `TTLExpiryRefreshesOnce`, `ErrorsAreNotCached`, `ErrorKeepsWatcherAlive`, `ProviderPanicAbortsWaiters`
+  - `TestDarwinWatcherCreatedInsideTTLWindowRefreshes`, `CreatedDuringInflightRefreshRefreshes`
+  - `TestDarwinScanWindowBypassesWatcherCache`, `TestDarwinDomainConstructorsWireSharedSnapshotCache`
+
+**Hotspot 2: diagnosed. No ws/do cross-call retention, no contained fix.**
+- **Ticket premise corrected:** `literalStore` is `encoding/json.(*decodeState).literalStore` from the Go standard library, not goja.
+- In the canary #79 inuse profile, `literalStore` totals 113MB, spread across long-lived daemon stores:
+  - whiteboard BoardDB/WhiteboardNudges ~37MB
+  - wsauditstore metadata 22.5MB
+  - wslive ring 15.6MB
+  - mailbox OpenPersistent ~13-15MB
+  - only ~10.5MB under `handleDo`
+- `handleDo`'s cumulative 250MB is allocation-site attribution:
+  - 207MB is `wsrationale.Query`, which fills the bounded corpus LRU (out of scope, (7863)).
+  - 26MB is transcript search going into wsauditstore `cacheSegment`/`readAuditCursor`.
+- `stringslite.Clone` 62MB: 55.5MB is wsrationale `snapshotRawCommits`/`cloneStrings`, 3MB is wsdoc `detachTicketInfo`, 2MB is `panelDiffCache`.
+- `io.ReadAll` 47MB: 46.8MB is wsdashboard `readCompanionLocalFile` (`companion_pack_store.go:272`).
+- Regression guards for (7872):
+  - `wsdo` `TestRunReleasesPerCallStateAfterCompletion` and `mcp` `TestDoCompletedCallReleasesPerCallState` use finalizer probes and a goroutine baseline.
+  - A mutation check that leaked `opts` failed 8/8 probes.
+  - Probe coverage is the per-call VM, host bridge and callback graph. It does not cover a standalone blob string or a code-keyed program cache.
+
+**Hotspot 3: diagnosed. Load-proportional, no leak, no change.**
+- `conv.loop` counts: canary #78=64, #79=79, #80=66; live pre-reload=64; post-reload +1min=67, +20min=76.
+- `mailbox.wakeLoop` tracks `conv.loop` 1:1 (79/79, 76/76), with no orphan wakeLoop and no monotonic growth.
+- `parkEligibleLocked` (`runner_park.go:820-845`) requires `proc==nil`. Children with live harness processes are never parked, by policy.
+- The existing `park_race_regression_test.go:1153-1232` subtest already covers park -> `conv.loop` exit (`stopMailWatch`) -> `WatchParked` handoff. No gap was found, so no test was added.
+- dirwatch kevent goroutines (154-265), `holderhub.deliver` (9-32) and `startWithNamespace.func4` (28-39) fluctuate with load.
+
+**Verification (exit 0):**
+- `go test -race ./internal/wslock/...` (56s)
+- `-race -count=10 -run '^TestDarwin(SnapshotCache|Watcher|ScanWindow|DomainConstructors)' ./internal/wslock/`
+- `go test -race ./internal/wsdo/...`
+- anchored `-race` runs of both retention tests and the wsagent park tests
+- `./internal/wstestutil ^Test(TestwaitRatchet|WindowsTestStaticGuards)$`, with no new baseline rows
+- `go vet` on wslock/wsdo/mcp/wsagent; `GOOS=linux` and `GOOS=windows` builds of wslock
+
+**Review:** full scope (lead decision 7948).
+- Round 1: four large lenses (correctness, fit, test, performance) over `fd3f6f1d2e..b41ef29a61`. All were clean, with Minor findings only.
+- Round 2: correctness:large over the repair range `b41ef29a61..6ffa4ad8c6`. Clean; all six Round 1 repairs closed. Its one Minor (comment wording) was fixed in `048993e27f`.
+- Deferred Minors:
+  - The idle cache keeps the last index (~100-300KB, bounded by the process count) by design, since no background goroutine is allowed.
+  - The `snapshotCache()` nil fallback is redundant but harmless.
+  - The `waiting` counter exists only for test observability.
+
+**follow_ups** (for ticket drafting):
+- Audit the wsauditstore `cacheSegment` bound (~37.5MB inuse).
+- Check `wsdashboard.readCompanionLocalFile` retention (~47MB `io.ReadAll`, `companion_pack_store.go:272`).
+- Look at whiteboard BoardDB decoded entries (~40MB via `queryEntriesLocked`).
+- Out-of-scope note: about 207MB of `handleDo` cumulative allocation is wsrationale's bounded corpus LRU (4 entries / 256MiB, `rationale_cache.go:47`). That is allocation-site attribution, not a leak.
+- Post-merge: compare Canary #80+ against #78/#79 on `SysctlKinfoProcSlice` share, RSS, HeapAlloc, goroutines, FDs, file_io/s and Row 63 <= 3.
