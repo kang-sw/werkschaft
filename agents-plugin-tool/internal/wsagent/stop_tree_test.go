@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fakeTreeExec is a treeExecJobs + ExecJobs fake for StopTree tests: it
@@ -228,14 +229,29 @@ type treeStopFixture struct {
 	leadHolder string
 }
 
+// treeStopFixtureOption configures the harness before its runner
+// starts: options that touch Options must apply here, because each
+// conversation loop reads them once at loop start.
+type treeStopFixtureOption func(*leadHarness)
+
+// withoutAmbientHeartbeat pins the loop heartbeat to an hour. A test
+// that parks a conversation behind a hand-set pendingSettlement needs
+// it: the default 50ms heartbeat retries that settlement, an empty
+// settlementRetry completes, and the buffered inbox signal then kicks
+// a turn that consumes the held input before the test's barrier.
+func withoutAmbientHeartbeat(h *leadHarness) { h.opts.heartbeat = time.Hour }
+
 // newTreeStopFixture builds a settled lead with a live ParentLead child
 // and a live ParentConversation grandchild, all with processes under
 // fake holders, plus the fake originating exec counts bound.
-func newTreeStopFixture(t *testing.T) *treeStopFixture {
+func newTreeStopFixture(t *testing.T, opts ...treeStopFixtureOption) *treeStopFixture {
 	t.Helper()
 	h, _ := configureHeldWorkerHarness(t)
 	fake := newFakeTreeExec()
 	h.execJobs = fake
+	for _, opt := range opts {
+		opt(h)
+	}
 	h.start()
 	leadID, leadHolder := h.settledLead()
 	spawn := func(parent *ParentRef, label string) string {

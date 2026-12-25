@@ -4,114 +4,49 @@ summary: Read-only before/after workflow-cost measurement from git history and t
 
 # Workflow Cost Measurement
 
-Measures what a workflow costs to run, from the history it already leaves:
-the ticket tree, commit messages, and phase `### Result` sections. It is
-applied once before and once after a workflow change, at two commits chosen in
-advance, and the two runs are compared indicator by indicator. It produces no
-score and no threshold; it produces figures with stated limits.
+Measures workflow run cost from history already left behind: ticket tree, commit messages, phase `### Result` sections. Run once before and once after a workflow change at two pre-chosen commits; compare indicator by indicator. Output = figures with stated limits; no score, no threshold.
 
-The before-commit is the one immediately preceding the change. The after-commit
-is taken once the intended number of tickets has closed under the new workflow.
-Record both choices and the reason for each: when most of the after-window is
-still shared with the before-window, the partition in step 5 of the procedure
-is the honest reading and the whole-window figures are damped.
+- Before-commit = immediately preceding the change. After-commit = once the intended number of tickets closed under the new workflow. Record both choices + reasons. If the after-window mostly overlaps the before-window, procedure step 6 partition is the honest reading; whole-window figures are damped.
 
 ## Rules
 
-- **Read-only.** No branch is created, no ticket moved, no history rewritten,
-  no tracked file changed. The one thing a run writes is the scratch tree the
-  setup block materializes under `mktemp -d`, which the run deletes when it
-  ends. Every other command prints.
-- **Pinned to a commit, not to a branch.** A branch name is a moving ref: a
-  retroactive run that reads `develop` reads whatever `develop` means today,
-  and then counts commits made after the change it is supposed to precede.
-  Every command below reads `$COMMIT`, an immutable hash fixed before the run,
-  and the ticket tree is materialized from that same hash. Record the branch
-  the commit sat on, but never read history through it.
-- **One window shape for both halves.** Both runs use the same selector,
-  size, and exclusions. A run whose window shape differs from its
-  counterpart is not comparable; record that and do not compare.
-- **Record the run.** Each run records the commit hash, branch, date, the
-  window definition, the commit convention in force, the exact commands as
-  run, every indicator's value or `unavailable`, and any place this manual's
-  wording proved ambiguous. `## Record` below states where and in what shape.
-- **Missing conventions are `unavailable`, never substituted.** A project
-  whose commits carry no `## AI Context`, or whose tickets carry no phases,
-  records those indicators as unavailable for that window. Do not invent a
-  proxy; a proxy silently changes what the comparison compares. Every
-  indicator below states its own unavailable condition, because an empty
-  command output is not a zero. Where a count of zero and an absent
-  convention print the same integer, the run answers the convention question
-  before it reads the integer — indicator 6 makes that answer an explicit
-  input.
-- **Indicators, not a score.** Do not combine them. The sample is small and
-  the window is confounded by model changes and topic mix.
-- **Record the commit convention in force.** Who commits (lead, per-phase
-  delegate, one worker per ticket) and at what granularity. Indicators 1, 2,
-  3, and 6 all count commits, so a change in convention moves them without
-  any change in abort or re-work; a comparison across conventions reports
-  that first.
+- **Read-only.** No branch created, ticket moved, history rewritten, tracked file changed. Only write: scratch tree under `mktemp -d` (setup), deleted at run end.
+- **Pinned to a commit, never a branch.** Branch = moving ref. All commands read `$COMMIT` (immutable hash fixed before the run); ticket tree materialized from the same hash. Record the branch the commit sat on; never read history through it.
+- **One window shape for both halves** (same selector, size, exclusions). Differing shape = not comparable; record and do not compare.
+- **Record the run** (see `## Record`): commit hash, branch, date, window definition, commit convention, exact commands as run, every indicator value or `unavailable`, ambiguities in this manual.
+- **Missing convention = `unavailable`, never a proxy** (no `## AI Context` in commits, no phases in tickets, etc.). Empty output is not zero; each indicator states its unavailable condition. Where zero and absent convention print the same integer, answer the convention question first (indicator 6 makes it an explicit input).
+- **Indicators, not a score.** Never combine. Small sample; window confounded by model changes and topic mix.
+- **Record commit convention in force** (who commits: lead / per-phase delegate / one worker per ticket; granularity). Indicators 1, 2, 3, 6 count commits, so a convention change moves them without any abort/re-work change; a cross-convention comparison reports that first.
 
 ## Window
 
-Default: the **20 most recently closed actionable tickets** in the ticket tree
-at the measured commit, where closed means present under
-`ai-docs/tickets/.done/`, actionable means the stem's second dash-delimited
-field — its category, the `<category>` of `YYMMDD-<category>-<name>` — is not
-one of `epic`, `workset`, `research`, `idea`, or `design`, and recency is the
-frontmatter `completed:` date, ties broken by stem. Change the size only when
-both halves change together.
+Default: **20 most recently closed actionable tickets** at the measured commit.
 
-The window has four sizes that mean different things, and the run states
-which it hit. The block below prints the verdict, so it is a command and not
-a reading:
+- closed = present under `ai-docs/tickets/.done/`
+- actionable = stem category (2nd dash field of `YYMMDD-<category>-<name>`) not in `epic`, `workset`, `research`, `idea`, `design`
+- recency = frontmatter `completed:` date, ties by stem
+- Change size only when both halves change together.
 
-- **Zero stems** — the selector matched nothing: no `.done/` directory, no
-  actionable stem in it, or no `completed:` frontmatter anywhere. The whole
-  run is `unavailable (no closed actionable ticket window)`. No indicator is
-  reported, and an empty run is never written up as a result: a project
-  without these conventions is not measured by this manual, it is out of
-  scope for it.
-- **Fewer than `FLOOR` stems (default 5)** — below the execution floor. Run
-  and record every indicator, mark the run `below floor (<n> of <FLOOR>)`,
-  and do not perform the comparison step's indicator-by-indicator reading:
-  place the two records side by side and read them as anecdote. One or two
-  tickets move every figure in a five-ticket window.
-- **Fewer than `SIZE` but at least `FLOOR`** — `short`: records all of them
-  and says so. This is a smaller window, not a broken one; both halves must
-  still use the same `SIZE` setting.
-- **Exactly `SIZE`** — `full`: the normal case, the window the default
-  describes.
+Size verdicts (run states which it hit; the block below prints it):
 
-Shell setup used by every command below, run from the repository root. The
-checkout does not have to be at the measured commit and does not have to be on
-the measured branch: the commands read `$COMMIT`, and the ticket tree is
-materialized from `$COMMIT` too, so the working tree is never read and cannot
-disagree with the history.
+| Verdict | Condition | Handling |
+|---|---|---|
+| zero stems | selector matched nothing (no `.done/`, no actionable stem, no `completed:`) | whole run `unavailable (no closed actionable ticket window)`; no indicator reported; project out of scope, never written up as a result |
+| below floor | `N < FLOOR` (default 5) | run + record all indicators, mark `below floor (<n> of <FLOOR>)`; skip indicator-by-indicator comparison; place records side by side as anecdote |
+| short | `FLOOR <= N < SIZE` | record all, say so; both halves must use same `SIZE` |
+| full | `N == SIZE` | normal |
 
-`COMMIT` is the measured commit, a hash. Take it from the environment: a
-retroactive run — the usual shape for the second half of a comparison, and for
-any before-run reconstructed after the change landed — exports the hash its
-counterpart recorded, and the setup block then reads that and nothing else.
-Only a run taken at the branch tip may let the block resolve the hash itself,
-and that resolution is the act that fixes it: record the resolved value at once,
-because it is the input the other half will need. The block derives `AT_TIP`
-from the two, and indicator 6 reads it. `BRANCH` records which line that commit sat
-on — it is a record field and the one input to indicator 6's branch listing,
-never a revision the history is read through. Pick it as the branch the
-project's work lands on; some projects declare a tracked branch in their
-agent-context file, and if yours does, use that.
+### Shell setup
 
-`TICKETS` is the materialized ticket tree, `SIZE` is the window size, `FLOOR`
-is the execution floor above, and `first_impl` is the shared
-implementation-commit selector that indicators 3 and 6 both use — defined once
-so the two indicators cannot drift apart.
+Run from repo root. Working tree is never read; checkout need not be at the measured commit/branch.
+
+- `COMMIT` = measured hash, from the environment. Retroactive run (usual for the 2nd half, or any before-run reconstructed after landing) exports the hash its counterpart recorded. Only a tip run may let the block resolve it; that resolution fixes it, so record it at once (the other half needs it). `AT_TIP` derived; indicator 6 reads it.
+- `BRANCH` = record field + input to indicator 6's branch listing only; pick the branch the project's work lands on (use the tracked branch from the agent-context file if declared).
+- `TICKETS` = materialized ticket tree; `SIZE`; `FLOOR`; `first_impl` = shared implementation-commit selector for indicators 3 and 6 (defined once to prevent drift).
 
 ```sh
 BRANCH=develop                 # record only; never read history through it
-                               # retroactive run: COMMIT=<recorded hash> in the
-                               # environment. Tip run: leave it unset, then
-                               # record the hash this resolves to.
+                               # retroactive: COMMIT=<recorded hash> in env; tip: leave unset, record resolved hash
 COMMIT=${COMMIT:-$(git rev-parse --verify "$BRANCH^{commit}")}
 AT_TIP=no
 [ "$COMMIT" = "$(git rev-parse --verify --quiet "$BRANCH^{commit}")" ] && AT_TIP=yes
@@ -121,12 +56,10 @@ FLOOR=5
 TREE=$(mktemp -d); git archive "$COMMIT" ai-docs/tickets | tar -x -C "$TREE"
 TICKETS=$TREE/ai-docs/tickets
 FPCHAIN=$TREE/first-parent-chain; git rev-list --first-parent "$COMMIT" > "$FPCHAIN"
-# the teardown block after the Procedure removes $TREE; it is the run's last command
+# teardown (after Procedure) removes $TREE; it is the run's last command
 
 completed_date() { awk '/^---$/{c++; next} c==1 && /^completed:/{sub(/^completed:/,""); gsub(/[^0-9-]/,""); print; exit}' "$1"; }
-epoch() {   # $1 = a bare YYYY-MM-DD; prints seconds, or nothing at all.
-            # The shape test comes first: without it the BSD branch accepts
-            # junk and answers with a value derived from the current clock.
+epoch() {   # $1 = bare YYYY-MM-DD; prints seconds or nothing. Shape test first: BSD date accepts junk otherwise.
   case "$1" in
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
     *) return 0;;
@@ -151,7 +84,7 @@ count_marker() {   # $1 = ERE; rest = files. Counts matching lines outside fence
     !fence && $0 ~ pat  { n++ }
     END                 { print n+0 }' "$@"
 }
-first_impl() {   # $1 = stem; prints the first implementation commit, or nothing
+first_impl() {   # $1 = stem; prints first implementation commit, or nothing
   git log "$COMMIT" --reverse --format='%h %s' --grep="$1" | awk -v stem="$1" '
     { s = substr($0, index($0, " ") + 1) }
     s !~ /^(feat|fix|refactor|perf|test|build|ci|style|revert)[(:!]/ { next }
@@ -178,31 +111,11 @@ window() {
 }
 ```
 
-`fp_pos` is the one piece of machinery worth explaining. Indicator 1 wants the
-distance between two commits *along the measured line*, and neither endpoint is
-reliably on that line: work that landed through a merge sits on a side branch.
-`git rev-list --count --first-parent A..B` does not give that distance — when
-`A` is inside a merged branch the exclusion trims almost nothing and the count
-becomes the distance back to where that branch forked, which is a fact about
-merge topology and not about the ticket. `fp_pos` instead maps a commit to a
-position on `$COMMIT`'s first-parent chain: its own position if it sits on the
-chain, otherwise the position of the oldest chain commit that has it as an
-ancestor — the point where it was integrated. Two positions subtract to a
-distance that means the same thing for every row. Positions run oldest-largest,
-so the subtraction is normally positive; it inverts when the ticket's `.done/`
-addition was integrated onto the measured line *before* the first commit that
-names the stem, which a long-lived side branch merged after the close can
-produce. That row is reported `inverted`, not as a negative number, and is
-excluded from the distribution.
+`fp_pos`: `git rev-list --count --first-parent A..B` yields fork distance (merge topology), not ticket distance, when `A` sits in a merged side branch. `fp_pos` maps a commit to a position on `$COMMIT`'s first-parent chain (own position, else the oldest chain commit having it as ancestor = integration point). Positions run oldest-largest; subtraction normally positive; negative (`.done/` addition integrated *before* the first stem-naming commit) → report `inverted`, exclude from distribution.
 
-`$TICKETS` is a filesystem path, used only to read ticket files. Git pathspecs
-stay repo-relative (`ai-docs/tickets/...`) in every command below; do not
-substitute `$TICKETS` into a `git log -- <path>` argument, or the pathspec
-matches nothing and the row reports `unavailable` for the wrong reason.
+`$TICKETS` is a filesystem path for reading ticket files only. Git pathspecs stay repo-relative (`ai-docs/tickets/...`); never substitute `$TICKETS` into `git log -- <path>` (matches nothing → wrong `unavailable`).
 
-`window` prints the stems, oldest first, and names on stderr every closed
-actionable ticket it skipped for lacking `completed:`. Capture the window once
-and let the block below name the size it hit:
+`window` prints stems oldest first; names on stderr each closed actionable ticket skipped for lacking `completed:`. Capture once; block prints the size verdict:
 
 ```sh
 STEMS=$(window)
@@ -219,46 +132,26 @@ if [ "$SKIPPED" -gt "$SIZE" ]; then
 fi
 ```
 
-The skip count is a second axis, independent of the size: a skipped ticket
-pulls an older one into the window, so the window's span silently widens, and
-if the two halves skip different numbers the two windows span different
-periods. Above `SIZE` the window is drawn from a minority of the project's
-closures, and the honest reading compares the two halves over the calendar
-period they share rather than over their whole spans. Record the size verdict,
-the skip count, and the stems.
+Skip count = second axis independent of size: a skipped ticket pulls an older one in, silently widening the span; if halves skip different numbers the windows span different periods. Above `SIZE`, the window comes from a minority of closures; compare the halves over the calendar period they share. Record size verdict, skip count, stems.
 
 ## Indicators
 
-Each indicator states its command, its unit, its unavailable condition, and
-what a movement in it does not license. Indicators 1 through 5 loop over
-`$STEMS`, captured once in step 2 of the procedure, so those five measure the
-same window even if the tree changes mid-run. Indicator 6 is not a window
-indicator at all: it counts over the whole tree at the measured commit and is
-compared only as a before/after difference.
+Each states command, unit, unavailable condition, and what movement does not license. Indicators 1-5 loop over `$STEMS` (captured once, procedure step 2). Indicator 6 counts over the whole tree at the measured commit; compared only as before/after difference.
 
-What "the distribution" means differs by indicator, so each one names it:
+Distribution per indicator:
 
-- **Indicator 1** emits two values per stem and therefore two distributions:
-  one over calendar days, one over the first-parent gap. Report minimum,
-  median, maximum and the per-ticket values for each, separately; never the
-  mean alone and never the two mixed.
-- **Indicator 2** emits a per-type count row per stem. No distribution; report
-  the rows and the window totals per type.
-- **Indicator 3** emits a pair per stem, and a pair does not reduce to one
-  number without becoming the percentage this indicator forbids. Report the
-  per-ticket pairs and the window pair (corrective total of post-implementation
-  total), plus the counts of `unavailable` and `n/a` rows.
-- **Indicator 4** emits two numbers per stem: lines printed and lines judged to
-  record an actual stop. The distribution is over the judged number; the
-  printed number is reported beside it as the count the judgment started from.
-- **Indicator 5** emits window-wide bullet counts. No distribution.
-- **Indicator 6** emits whole-tree counts. No distribution.
+| # | Emits | Report |
+|---|---|---|
+| 1 | two values/stem | two distributions (calendar days; first-parent gap): min, median, max + per-ticket values, separately; never mean alone, never mixed |
+| 2 | per-type count row/stem | rows + window totals per type; no distribution |
+| 3 | pair/stem | per-ticket pairs + window pair (corrective total of post-implementation total) + counts of `unavailable` and `n/a` rows; never a percentage |
+| 4 | lines printed + lines judged actual stop | distribution over judged number; printed number beside it |
+| 5 | window-wide bullet counts | no distribution |
+| 6 | whole-tree counts | no distribution |
 
 ### 1. Ticket latency
 
-Calendar gap between creation (the stem's `YYMMDD` prefix) and `completed:`,
-and the first-parent gap, along the measured line, between the first commit
-that references the stem and the commit that added the ticket under `.done/`.
+Calendar gap creation (stem `YYMMDD`) → `completed:`; and first-parent gap along the measured line between first commit referencing the stem and the commit adding the ticket under `.done/`.
 
 ```sh
 for stem in $STEMS; do
@@ -278,33 +171,13 @@ for stem in $STEMS; do
 done
 ```
 
-Unit: days; first-parent commits along the measured line. Unavailable:
-`days=unavailable` when either date is unparseable (`completed:` must be a bare
-`YYYY-MM-DD`); `commits=unavailable` when no commit names the stem, when the
-ticket file's addition is not reachable from `$COMMIT`, or when either endpoint
-does not resolve to a position on the measured first-parent chain;
-`commits=inverted` when the close integrated onto the measured line before the
-first stem-naming commit did. An `inverted` row is excluded from the gap
-distribution and counted separately, like an `unavailable` one.
-
-Limits: a ticket that sat in `idea/` for weeks inflates days without any
-workflow cost, so read days together with the commit gap and read neither as
-effort. The commit gap is a first-parent distance while indicators 2, 3, and 6
-count every reachable stem-matching commit — the two counts are different
-quantities and must not be compared to each other. `first` is a bare
-`--grep=<stem>` over every reachable commit, so it carries indicator 2's
-selection limit: a commit for a *different* ticket that names this stem, in
-`## Ticket Updates` or in prose, can be selected as the first reference, and
-the row then starts earlier than the work did. And a positive gap does not
-license reading the interval as this ticket's cost: the measured line carries
-every other ticket's commits during the same interval.
+- Unit: days; first-parent commits along the measured line.
+- Unavailable: `days=unavailable` when either date unparseable (`completed:` must be bare `YYYY-MM-DD`); `commits=unavailable` when no commit names the stem, ticket addition unreachable from `$COMMIT`, or an endpoint has no position on the first-parent chain; `commits=inverted` when close integrated before the first stem-naming commit. `inverted` and `unavailable` rows are excluded from the gap distribution and counted separately.
+- Limits: weeks in `idea/` inflate days without workflow cost; read days with the commit gap, neither as effort. Gap is first-parent distance; indicators 2, 3, 6 count every reachable stem-matching commit — different quantities, never compare. `first` is bare `--grep=<stem>` (indicator 2's selection limit): a commit for a *different* ticket naming this stem (`## Ticket Updates`, prose) can be selected, starting the row too early. A positive gap is not this ticket's cost: the line carries other tickets' commits in the interval.
 
 ### 2. Commits per ticket, by type
 
-A subject that carries no conventional-commit prefix is normalized rather
-than printed whole: a `Merge ...` subject becomes `merge`, anything else
-becomes `other`. Without that step one unprefixed subject is reported as if
-it were a type and the row becomes unreadable.
+Unprefixed subjects are normalized: `Merge ...` → `merge`, anything else → `other`.
 
 ```sh
 for stem in $STEMS; do
@@ -321,64 +194,18 @@ for stem in $STEMS; do
 done
 ```
 
-Each row reads `<stem> docs=6 fix=1 merge=2`. Unit: commits, per
-conventional-commit type prefix, plus `other` for unprefixed subjects.
-Unavailable: a stem no commit names reports `unavailable (no commit names the
-stem)` rather than an empty row; a project whose commits carry no type prefix
-at all reports the whole indicator as unavailable rather than as one `other`
-column. Limits: a ticket dominated by `docs` commits is distinguishable from
-one dominated by `fix`, but the count itself says nothing about size; and
-`git log --grep=<stem>` matches any commit whose message names the stem,
-including a commit for a different ticket that lists this stem under
-`## Ticket Updates`, so a row can carry commits the ticket did not cause. A
-window total is a sum of per-row counts, so a commit naming two stems is
-counted twice; report the distinct-commit count beside it (indicator 5's
-command prints it).
+- Row shape: `<stem> docs=6 fix=1 merge=2`. Unit: commits per conventional-commit type, plus `other`.
+- Unavailable: stem named by no commit → `unavailable (no commit names the stem)`; project with no type prefixes at all → whole indicator unavailable (not one `other` column).
+- Limits: count says nothing about size. `--grep=<stem>` matches any commit naming the stem, including other tickets' commits listing it under `## Ticket Updates`. Window total = sum of rows, so a commit naming two stems counts twice; report distinct-commit count beside it (indicator 5's command prints it).
 
 ### 3. Corrective share
 
-Among a ticket's commits after its first implementation commit, the share
-that are corrective.
+Among a ticket's commits after its first implementation commit, the share that are corrective. Rule applied verbatim by `first_impl` (setup) and the `awk`/`grep` below.
 
-Matching rule, applied verbatim, by `first_impl` in the setup block and the
-`awk` below.
-
-The **first implementation commit** is the earliest stem-matching commit whose
-conventional-commit type is one of `feat`, `fix`, `refactor`, `perf`, `test`,
-`build`, `ci`, `style`, `revert` — the types that change the product — *and*
-whose scope, when that scope looks like a ticket stem, belongs to this ticket.
-Types that administer the workflow rather than change the product (`docs`,
-`chore`, `plan`, `ticket`, `merge`, and any other type outside the product
-list) are never the implementation commit: a `chore(<stem>): promote ... to
-ready` or `chore(tickets): drop ...` is lifecycle bookkeeping, and a
-`chore(<other-stem>)` commit that merely lists this stem under
-`## Ticket Updates` belongs to a different ticket.
-
-"Belongs to this ticket" is a prefix test on a stem boundary, not a date
-comparison: a scope of `<stem>` matches that stem, a scope of just the
-`YYMMDD` date matches every ticket created that day, and a scope naming a
-*different* full stem with the same date does not match. The date-only scope
-is a real convention and cannot be rejected, so its ambiguity is a stated
-residual: on a day that created several tickets, a date-scoped commit is
-credited to each of them, and the run says how many rows that affected.
-
-A later commit is **corrective** when its **subject line** — never the body —
-is typed `fix` or `revert`. That is the whole automatic rule. Relay and
-re-review evidence is counted by hand: the command prints every
-post-implementation subject, the measurer marks the ones that are repairs, and
-the run records how many were marked and on what reading.
-
-The automatic rule is deliberately narrow because free-text matching cannot be
-made safe here. A commit that references a ticket reproduces that ticket's own
-words — the stem and title appear in `## Ticket Updates` and usually in the
-subject — so matching `relay` or `review round` anywhere counts a ticket named
-`...-review-relay` as corrective against every one of its own lifecycle
-commits. Stripping the stem's words before matching does not rescue it either:
-the strip is a substring operation, so a ticket whose stem contains `review`
-also destroys `re-review` and `review round` in unrelated subjects and turns
-false positives into silent false negatives. Typed `fix`/`revert` is the only
-part a machine can get right; the rest is a read, and the manual says so
-instead of pretending otherwise.
+- **First implementation commit** = earliest stem-matching commit whose type ∈ `feat fix refactor perf test build ci style revert` *and* whose scope, when it looks like a ticket stem, belongs to this ticket. Workflow-administration types (`docs`, `chore`, `plan`, `ticket`, `merge`, any non-product type) are never it (e.g. `chore(<stem>): promote ... to ready`; `chore(<other-stem>)` merely listing this stem under `## Ticket Updates`).
+- **"Belongs"** = prefix test on a stem boundary, not a date comparison: scope `<stem>` matches that stem; scope of only `YYMMDD` matches every ticket created that day; scope naming a *different* full stem with the same date does not match. Date-only scope is a real convention and cannot be rejected; residual ambiguity: on a day that created several tickets a date-scoped commit is credited to each; the run states how many rows were affected.
+- **Corrective** = later commit whose **subject line** (never body) is typed `fix` or `revert`. That is the whole automatic rule. Relay/re-review repairs are counted by hand: command prints every post-implementation subject, measurer marks repairs, run records how many were marked and on what reading.
+- Why narrow: commits reproduce the ticket's own words, so free-text `relay`/`review round` matching flags a `...-review-relay` ticket against all its own commits; stripping stem words causes silent false negatives. Only typed `fix`/`revert` is machine-safe; the rest is a read.
 
 ```sh
 for stem in $STEMS; do
@@ -394,53 +221,16 @@ for stem in $STEMS; do
 done
 ```
 
-Read the printed `anchor=` line for every stem and say whether that commit is
-plausibly the ticket's first implementation; read the indented subject list and
-mark any further repairs the typed rule missed. Both reads are part of the
-indicator, not optional colour.
+Mandatory reads (part of the indicator): for every stem, judge whether the printed `anchor=` commit is plausibly the first implementation; read the indented subject list and mark repairs the typed rule missed.
 
-Unit: corrective commits out of post-implementation commits, reported as that
-pair, not as a percentage. Unavailable: `unavailable (no implementation
-commit)` when every stem-naming commit carries a workflow-administration type
-(`docs`, `chore`, `plan`, `ticket`, `merge`, or any other type outside the
-product list) or is scoped to a different ticket; `n/a (no post-implementation
-commits)` when the implementation commit is the last stem-naming commit — an
-`n/a` row has no pair, is excluded from the window pair, and the count of such
-rows is reported. Limits: a `fix` commit is also how a ticket titled as a bug
-lands, so read the pair against the ticket's category; a window of few tickets
-is anecdote; and a project whose implementation commits do not name the stem —
-because the work landed on a branch whose commits name it only in the merge —
-fills up with `unavailable` rows. Count them and report them: a rise in that
-count between the two halves is a change in the commit convention, not in
-re-work.
-
-The anchor carries the same weakness in a quieter form. When a ticket's real
-first implementation commit does not name the stem, the selector does not
-always fall through to `unavailable`: it anchors on whatever *later*
-product-typed commit does name it. That later commit is typically one of two
-things, and the reading differs. It may be a second or third phase's
-implementation, in which case the anchor sits well after the work began and the
-denominator shrinks to the tail of the ticket. Or it may itself be a repair —
-a `fix` that closes the phase it belongs to — in which case the anchor is a
-corrective commit excluded from its own corrective count, and the row reports
-zero repairs for a ticket whose visible history is a repair. Both readings
-understate the ticket, and only the printed `anchor=` line makes the difference
-visible, which is why reading it is required. Judge each anchor against the
-ticket's phase count and against its own subject: an anchor whose subject
-describes a late phase on a ticket with earlier phases, and an anchor typed
-`fix` or `revert`, are both `unavailable` rows in disguise, and the second is
-the stronger signal of the two. The `unavailable` count is the window's visible
-proxy for how often the convention hides implementation commits; the
-wrong-anchor rows are the invisible remainder of the same gap.
+- Unit: corrective commits out of post-implementation commits, as that pair, not a percentage.
+- Unavailable: `unavailable (no implementation commit)` when every stem-naming commit is a workflow-administration type or scoped to a different ticket. `n/a (no post-implementation commits)` when the implementation commit is the last stem-naming commit; `n/a` rows have no pair, are excluded from the window pair, and their count is reported.
+- Limits: a `fix` is also how a bug ticket lands; read against ticket category. Few-ticket window = anecdote. Implementation commits not naming the stem (stem only in the merge) pile up `unavailable` rows; report the count: a rise between halves is a convention change, not re-work.
+- **Wrong-anchor risk.** If the real first implementation commit does not name the stem, the selector may anchor on a *later* product-typed commit: (a) a later phase's implementation (denominator shrinks to the tail); (b) a repair `fix` (excluded from its own count → zero repairs). Both understate the ticket; only the printed `anchor=` line exposes it. An anchor describing a late phase on a multi-phase ticket, or typed `fix`/`revert` (stronger), is an `unavailable` row in disguise. The `unavailable` count is the visible proxy for convention-hidden implementation commits; wrong-anchor rows are the invisible remainder.
 
 ### 4. Escalations recorded in `### Result`
 
-Phase Results whose text records a stop that reached the lead or the user.
-Vocabulary matched, case-insensitive: `escalat`, `asked the user`,
-`user decision`, `stopped for`, `blocked on`, `awaiting approval`. Text under a
-level-4 subsection inside a Result (for example `#### Edition (<short-hash>)`)
-is read as part of that Result, and any level-1 through level-3 heading ends
-it.
+Phase Results recording a stop that reached lead or user. Vocabulary (case-insensitive): `escalat`, `asked the user`, `user decision`, `stopped for`, `blocked on`, `awaiting approval`. A level-4 subsection inside a Result (e.g. `#### Edition (<short-hash>)`) is part of that Result; any level-1..3 heading ends it.
 
 ```sh
 for stem in $STEMS; do
@@ -455,33 +245,13 @@ for stem in $STEMS; do
 done
 ```
 
-The matched lines are printed, not just counted, because the count on its own
-is not reportable. Report two numbers per stem: `escalation_lines` as printed,
-and the number of those lines you judged to record an actual stop. The second
-is the indicator.
-
-Unit: matching lines, after reading them. Unavailable: a ticket with no
-`### Result` section records `unavailable`, never `0` — a project whose tickets
-carry no phases has this indicator unavailable for the whole window.
-
-Limits. This is a lower bound by construction: a stop nobody wrote down is
-invisible. It is also an upper bound in the other direction, from the same
-self-reference that breaks free-text matching in indicator 3 — a ticket whose
-*deliverable* is escalation behaviour writes the vocabulary all over its own
-Result while recording no stop at all, and there is no automatic mitigation for
-that here. A fall in the judged number does not license "fewer stops
-happened": it is equally consistent with stops that stopped being written
-down, which is why the printed number is reported beside it.
+- Matched lines are printed, not just counted. Report per stem `escalation_lines` as printed AND the number judged to record an actual stop; the judged number is the indicator.
+- Unit: matching lines after reading. Unavailable: no `### Result` section → `unavailable`, never `0`; a project with no phases → unavailable for the whole window.
+- Limits: lower bound (unwritten stops invisible) and upper bound (a ticket whose *deliverable* is escalation behaviour writes the vocabulary all over its Result with no stop; no automatic mitigation). A fall in the judged number does not license "fewer stops happened" — equally consistent with stops no longer written down; hence report the printed number beside it.
 
 ### 5. Judgment items in `## AI Context`
 
-Bullets in the window's commit bodies that record a choice among workable
-alternatives, separated from bullets that restate what changed. The
-separation is a judgment call: a bullet is a judgment item when it names an
-alternative that was not taken, or a constraint that forced the choice; a
-bullet that only narrates the diff is not. The run records how many bullets
-it read and how many it classified as judgment, and quotes up to two
-borderline cases with their classification, stating when there were none.
+Bullets in the window's commit bodies recording a choice among workable alternatives, vs bullets restating what changed. Judgment item = names an alternative not taken, or a constraint that forced the choice; a bullet that only narrates the diff is not. Run records bullets read and bullets classified judgment; quotes up to two borderline cases with classification (or states there were none).
 
 ```sh
 commits=$(for stem in $STEMS; do git log "$COMMIT" --format=%H --grep="$stem"; done | sort -u | grep -c .)
@@ -504,63 +274,28 @@ else printf '%s\n' "$bullets"
 fi
 ```
 
-Four details of that command are load-bearing. The `@@commit@@` prefix marks
-the commit boundary; a plain `@@` would be, because commit bodies quote diff
-hunks and a quoted `@@ -1,4 +1,4 @@` line would then split a bullet in half.
-The `awk '!seen[$0]++'` deduplicates while preserving the order the bullets
-arrive in: stem by stem in window order, and within one stem newest commit
-first, because that is `git log`'s order and this command does not reverse it.
-A plain `sort -u` would both deduplicate and scramble the argument a commit's
-`## AI Context` makes. The continuation
-branch rejoins wrapped bullets: commit bodies are hard-wrapped, so a rule that
-emits only lines starting with `- ` truncates most bullets mid-sentence and the
-classification is then made on half a sentence. That same branch folds an
-indented sub-bullet into its parent, deliberately: a sub-bullet qualifies the
-item above it and is not a second decision, so the unit counted is the
-top-level bullet.
+Load-bearing details:
+- `@@commit@@` boundary prefix (plain `@@` would split on quoted diff hunks `@@ -1,4 +1,4 @@`).
+- `awk '!seen[$0]++'` dedups preserving order (stem by stem in window order; within a stem newest commit first = `git log` order, not reversed). `sort -u` would scramble a commit's argument.
+- Continuation branch rejoins hard-wrapped bullets (else classification runs on half a sentence) and folds indented sub-bullets into the parent: unit = top-level bullet.
 
-Unit: bullets, classified by hand. Unavailable: two different empty results,
-distinguished by the printed commit count — `unavailable (no commit in the
-window names a stem)` when the window's stems appear in no commit message at
-all, and `unavailable (no ## AI Context in the window's commits)` when commits
-exist but none carries the section. Empty output is not zero judgment items.
-
-Limits: the classification is the measurer's, and two runs by different people
-are comparable only if both quote their borderline cases — a movement between
-two halves classified by different readers licenses nothing at all, and the
-run must say who classified. Fixing the classifier does not make the count a
-measure of decision quality either: a rise in judgment bullets is equally
-consistent with better recording and with more churn to justify.
+- Unit: bullets, classified by hand. Unavailable (distinguished by printed commit count): `unavailable (no commit in the window names a stem)` vs `unavailable (no ## AI Context in the window's commits)`. Empty output ≠ zero judgment items.
+- Limits: classification is the measurer's; runs by different people are comparable only if both quote borderline cases, and a movement between halves classified by different readers licenses nothing; the run states who classified. A rise is equally consistent with better recording and with more churn to justify; not a measure of decision quality.
 
 ### 6. Aborted-run indicators
 
-Counted over the whole tree at the measured commit, not per window ticket.
+Whole tree at the measured commit, not per window ticket. Reads four project conventions: `## Blocked` note heading in ticket files; `[dropped]` phase marker; `merge(goal)` merge subjects; `goal/*` branch namespace for multi-ticket runs. An unused convention records `unavailable`, not zero.
 
-This indicator reads four project conventions: a `## Blocked` note heading in
-ticket files, a `[dropped]` phase marker, `merge(goal)` merge subjects, and a
-`goal/*` branch namespace for a multi-ticket run. A project that does not use
-one of them records that line as `unavailable`, not zero.
-
-A count of zero and an absent convention print the same integer, so the
-question is answered before the counting, not from it: check each convention
-against the project's ticket conventions and export the four flags below. They
-carry no default, because a default is not an answer — a run that has not
-checked prints `unavailable` four times, which is the truthful output for a
-run that has not checked. A flag set to `yes` makes a printed zero a real zero.
-Record the four answers and where you checked them.
+Zero and absent convention print the same integer, so answer first: check each convention against the project's ticket conventions and export the four flags. No defaults (unset prints `unavailable` — truthful for an unchecked run); `yes` makes a printed zero real. Record the four answers and where you checked.
 
 ```sh
-# Answer these first, from the project's ticket conventions, and export them.
-# Unset is the correct state until you have checked, and prints `unavailable`.
 USES_BLOCKED=${USES_BLOCKED:-}              # tickets carry a `## Blocked` note heading
 USES_DROPPED_PHASE=${USES_DROPPED_PHASE:-}  # tickets mark a dropped phase `[dropped]`
 USES_GOAL_MERGE=${USES_GOAL_MERGE:-}        # run merges are typed `merge(goal)`
 USES_GOAL_BRANCH=${USES_GOAL_BRANCH:-}      # multi-ticket work runs on `goal/*` branches
 
-# Every ticket file that exists, in every status directory. The filter is not
-# optional: an unmatched glob survives as a literal word in POSIX sh, and a
-# nonexistent filename is fatal to awk. Built here, not in a function, because
-# a function's positional parameters do not reach its caller.
+# Every ticket file in every status dir. Filter is mandatory: unmatched glob stays a literal word
+# in POSIX sh and a nonexistent filename is fatal to awk. Built inline (function positionals don't reach caller).
 set --
 for f in "$TICKETS"/*/*.md "$TICKETS"/.done/*.md "$TICKETS"/.dropped/*.md; do
   if [ -f "$f" ]; then set -- "$@" "$f"; fi
@@ -597,104 +332,26 @@ else
 fi
 ```
 
-The `set --` loop filters the three globs down to files that exist, because an
-unmatched glob survives as a literal word in POSIX sh and a nonexistent
-filename is a *fatal* error to awk — the count would abort before printing
-anything, and a project that has dropped nothing yet has no `.dropped/`
-directory. `count_marker` counts *lines*, not files, and skips fenced code
-blocks. Both matter: a ticket carrying two `## Blocked` rounds is two aborts and one file,
-and a ticket that documents the convention by showing it — a fenced
-`## Blocked (YYYY-MM-DD)` template, a sentence containing `[dropped]` in
-backticks — matches itself and inflates the count. The heading patterns are
-anchored for the same reason: an unanchored `[dropped]` matches every mention
-of the marker in prose, and in a workflow repository the manual describing the
-marker is itself one of the false positives. The `## Blocked` pattern accepts a
-bare heading as well as a dated one, because both are written.
+Counting details:
+- `set --` filter covers every status dir (visible dirs + `.done/` + `.dropped/`, which `*/` misses); a project that dropped nothing has no `.dropped/`.
+- `count_marker` counts *lines* (two `## Blocked` rounds = two aborts, one file) and skips fenced blocks (a ticket documenting the convention in a fenced template or backticked `[dropped]` would self-match). Heading patterns are anchored (unanchored `[dropped]` matches every prose mention, including this kind of manual). `## Blocked` accepts bare and dated headings.
+- Unbalanced fence in a ticket suppresses all matches below it in *that* file only (`FNR==1` re-zeroes); count becomes a lower bound. For exact counts, check fence parity per file first and report.
 
-The file list covers every status directory: the visible ones plus `.done/`
-and `.dropped/`, which the `*/` glob does not reach. The fence skip has one
-failure direction worth knowing: an unbalanced fence inside a ticket file
-suppresses every match below it in *that* file — `FNR==1` re-zeroes the toggle
-so the damage cannot spread to the next file, but the count is then a lower
-bound. A run that wants the counts exactly checks fence parity per file first
-and says what it found.
-
-Unit: counts. Unavailable: any line whose convention the project does not use,
-declared by the flags above.
-
-Limits. These counts are cumulative over the whole tree and grow with project
-age, so compare the after-run against the before-run only as a difference
-(after minus before), and state that the difference covers all work between the
-two commits, not only the window's tickets.
-
-The two goal lines count different populations and must not be divided into
-each other. `merge(goal)` is written both when a run's work lands and when a
-running goal branch absorbs an update, and the subject does not say which; the
-split above uses topology instead of wording, counting a merge as landed only
-when it sits on the measured commit's first-parent chain. That is a lower
-bound: a run whose landing merge was later re-parented, or which landed on
-another line that was itself merged in, falls into the second count. Read the
-second count as "merge traffic around goal branches", not as abandoned runs.
-Neither line is a completion rate, because the branch listing is not history:
-`git branch --list` reads the live local ref set, so it reports the branches
-this checkout happens to have today, not the branches that existed at the
-measured commit. `--no-merged "$COMMIT"` pins the merged-ness test, not the
-ref set. A run taken at the tip of `$BRANCH` can record the listing as
-observed; a retroactive run records it as `unavailable (live ref set, run is
-retroactive)`, because a branch deleted or created since the measured commit is
-invisible either way. A branch that is not merged may be in flight rather than
-abandoned; the listing is printed so the run can say which.
-
-The dropped-ticket loop reuses `first_impl` because a bare `--grep` counts a
-stem merely listed under another ticket's `## Ticket Updates` and counts an
-administrative `chore(tickets): drop ...` sweep once per ticket it closes. That
-removes the sweeps but not the rest: a `fix`/`feat`/`refactor` commit that
-implements something else while naming this stem as a follow-up, a
-forward-dependency, or the reason the ticket is being dropped still selects,
-and so does a `feat(ticket): <stem> — ...` commit that only creates the ticket.
-Expect more than half the rows to be one of those; the loop therefore prints
-each stem with its selected subject, and the reported number is the count
-*after* reading them. Report both numbers — rows printed and rows judged real —
-because the gap between them is a property of the commit convention, not noise.
-A dropped ticket with real implementation commits is the strongest abort signal
-available here, which is exactly why it must not be reported unread.
+- Unit: counts. Unavailable: any line whose convention is unused per the flags.
+- Limits: counts are cumulative over the whole tree and grow with project age; compare after − before only, stating the difference covers all work between the two commits, not just the window's tickets.
+- The two goal lines count different populations; never divide. `merge(goal)` is written both when a run lands and when a running goal branch absorbs an update; the split uses topology (landed = on the measured commit's first-parent chain). Lower bound: a re-parented landing merge, or a landing on another line later merged in, falls in the second count. Read the second as "merge traffic around goal branches", not abandoned runs. Neither is a completion rate: `git branch --list` reads the live local ref set, not the refs at the measured commit; `--no-merged "$COMMIT"` pins only merged-ness. Tip run records the listing as observed; retroactive run records `unavailable (live ref set, run is retroactive)`. An unmerged branch may be in flight, not abandoned; the printed listing lets the run say which.
+- Dropped-ticket loop uses `first_impl` because bare `--grep` counts a stem listed under another ticket's `## Ticket Updates` and counts an administrative `chore(tickets): drop ...` sweep once per ticket. Residual false selections: a `fix`/`feat`/`refactor` implementing something else while naming this stem (follow-up, forward-dependency, reason for dropping), and `feat(ticket): <stem> — ...` that only creates the ticket. Expect >50% of rows to be these; the loop prints each stem with its selected subject. Report both numbers — rows printed and rows judged real (gap is a commit-convention property, not noise). A dropped ticket with real implementation commits is the strongest abort signal here; never report it unread.
 
 ## Procedure
 
-1. Fix the measured commit. A retroactive run exports the hash its counterpart
-   recorded; a tip run leaves `COMMIT` unset and lets the setup block resolve
-   it. Either way, record the resolved hash, the branch it sat on, the date of
-   the run, the `AT_TIP` the block derived, and the commit convention in
-   force. Nothing after this step reads a branch name as a revision.
-2. Run the shell setup, then the window block. It prints the size verdict —
-   `unavailable`, `below floor`, `short`, or `full` — and the skip count, and
-   flags `window unrepresentative` when the skips exceed `SIZE`. Record all of
-   it with the stem list. An `unavailable` verdict ends the run here.
-3. Answer indicator 6's four convention questions against the project's ticket
-   conventions, export its four flags, and record both the answers and where
-   you checked.
-4. Run indicators 1 through 5 over `$STEMS` and record each per-ticket value,
-   plus the distribution each indicator defines, or `unavailable`/`n/a` with
-   the reason. Run indicator 6 once for the tree and record its counts and the
-   printed branch listing. Do the reads the indicators mandate: indicator 3's
-   anchors and post-implementation subjects, indicator 4's matched lines,
-   indicator 5's classification, indicator 6's dropped-ticket rows.
-5. Record every place a command's output did not match the shape described
-   here, and every judgment call made in indicators 3, 4, 5, and 6. Then tear
-   the scratch tree down with the block below.
-6. For the after-run, place the before-run's record beside it. Partition the
-   after-window by stem — the new partition is the after-window's stems minus
-   the before-window's stems, `comm -13 before-stems after-stems` with both
-   files lexically sorted first, because `window` emits date order and `comm`
-   requires `sort` order — and report indicators 1 through 5 for the new
-   partition on its own as well as for the whole window: a window mostly
-   shared with the before-run damps every movement, and the shared tickets ran
-   under the old workflow. Compare per indicator, stating whether the window
-   shapes match and whether the commit convention changed between the runs. A
-   half marked `below floor` is not compared this way; a half marked
-   `unavailable` is not compared at all.
+1. Fix the measured commit (retroactive: export counterpart's recorded hash; tip: leave `COMMIT` unset, setup resolves). Record resolved hash, branch, run date, derived `AT_TIP`, commit convention in force. Nothing afterward reads a branch name as a revision.
+2. Run shell setup, then the window block. Record size verdict (`unavailable` / `below floor` / `short` / `full`), skip count, `window unrepresentative` flag, stem list. `unavailable` ends the run.
+3. Answer indicator 6's four convention questions, export the flags, record answers and where checked.
+4. Run indicators 1-5 over `$STEMS`; record per-ticket values, each indicator's distribution, or `unavailable`/`n/a` with reason. Run indicator 6 once; record counts + printed branch listing. Do the mandated reads: indicator 3 anchors and post-implementation subjects, indicator 4 matched lines, indicator 5 classification, indicator 6 dropped-ticket rows.
+5. Record every place output deviated from the shape described here, and every judgment call in indicators 3-6. Then run teardown.
+6. After-run: place the before-run's record beside it. Partition the after-window by stem: new partition = after-stems minus before-stems, `comm -13 before-stems after-stems` with both files `sort`ed first (`window` emits date order; `comm` needs lexical order). Report indicators 1-5 for the new partition on its own and for the whole window (shared tickets ran under the old workflow; shared windows damp movement). Compare per indicator, stating whether window shapes match and whether commit convention changed. `below floor` half: not compared this way; `unavailable` half: not compared at all.
 
-Teardown, step 5's last action and the run's last command:
+Teardown (step 5's last action; the run's last command):
 
 ```sh
 rm -rf "$TREE"
@@ -702,41 +359,17 @@ rm -rf "$TREE"
 
 ## Record
 
-Write each run wherever the project keeps durable records of a completed unit
-of work — a ticket phase's `### Result`, a project note, or a file beside this
-manual — one record per run, with these sections:
+One record per run, written wherever the project keeps durable records of completed work (a ticket phase's `### Result`, a project note, or a file beside this manual). Sections:
 
-- **Run header** — commit hash, the branch it sat on, date, tip or
-  retroactive, commit convention in force, and why this commit was chosen as
-  the before- or after-commit.
-- **Commands as run** — the setup block's variable values (`BRANCH`,
-  `COMMIT`, `SIZE`, `FLOOR`, the four indicator-6 flags), and every place the
-  run departed from the commands as written here, quoted.
-- **Window** — the stems, oldest first; the skipped count; the window size
-  verdict the block printed (`unavailable`, `below floor`, `short`, or
-  `full`); and whether the skips tripped `window unrepresentative`.
-- **Indicators 1–6** — per-ticket rows, the distribution each indicator
-  defines, the count of `unavailable` rows and of `n/a` rows per indicator
-  with their reasons, and for the indicators that mandate a read, both
-  numbers: printed and judged.
-- **Judgments** — who did indicator 5's classification and under what
-  protocol; indicator 3's anchor verdicts and how many of its rows were
-  selected through a date-only scope that several same-day tickets share;
-  indicator 4's judged stops; indicator 6's real-versus-printed dropped rows.
-- **Ambiguities** — every place this manual's wording proved unclear during
-  the run, and how the run resolved it.
+- **Run header** — commit hash, branch, date, tip or retroactive, commit convention in force, why this commit was chosen as before/after.
+- **Commands as run** — setup variable values (`BRANCH`, `COMMIT`, `SIZE`, `FLOOR`, the four indicator-6 flags) and every departure from the commands here, quoted.
+- **Window** — stems oldest first; skipped count; size verdict printed; whether `window unrepresentative` tripped.
+- **Indicators 1–6** — per-ticket rows, each indicator's distribution, counts of `unavailable` and `n/a` rows with reasons; for mandated-read indicators, both printed and judged numbers.
+- **Judgments** — who classified indicator 5 and under what protocol; indicator 3 anchor verdicts + number of rows selected via a date-only scope shared by same-day tickets; indicator 4 judged stops; indicator 6 real-vs-printed dropped rows.
+- **Ambiguities** — every unclear place in this manual and how the run resolved it.
 
-A run is complete when the window's stem list is recorded verbatim, every
-indicator has a value or a stated reason, and every mandated read has a
-recorded judgment. A record whose indicators are present but whose judged
-numbers are missing is an incomplete run, not a fast one: the printed numbers
-alone are the input to the reads, not the result. Step 6 of the procedure
-compares two such records.
+Complete run = window stem list recorded verbatim + every indicator has a value or stated reason + every mandated read has a recorded judgment. Printed-only numbers without judged numbers = incomplete, not fast (printed numbers are input to the reads, not the result). Step 6 compares two such records.
 
 ## What This Does Not Measure
 
-Wall-clock time, token cost, the number of lead turns, the commit
-convention itself, and the quality of the result. A run with fewer corrective
-commits may have been slower or worse; a run with more escalations may have
-caught more. Read the figures as evidence about the shape of the work, not as
-a verdict on it.
+Wall-clock time, token cost, number of lead turns, the commit convention itself, result quality. Fewer corrective commits may mean slower/worse; more escalations may mean more caught. Figures are evidence about the shape of the work, not a verdict.

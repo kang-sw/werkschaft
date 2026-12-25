@@ -466,7 +466,7 @@ function makeEnv(opts = {}) {
     return optionsOf(pop).map((o) => o.dataset.value);
   }
   function effortDots() {
-    return effortKnob.children[0].children.filter(d => d.cls.split(/\s+/).includes('kdot')).map(d => d.attrs['data-effort']);
+    return effortKnob.children[0].children.filter(d => d.cls.split(/\s+/).includes('ns-jog-dot')).map(d => d.attrs['data-effort']);
   }
   function pickEffort(val) {
     if (!val) { effortKnob.events.keydown({ key: 'Backspace', preventDefault() {} }); return; }
