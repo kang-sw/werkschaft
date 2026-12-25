@@ -30,14 +30,16 @@ import (
 //go:embed SHA256SUMS
 var grammarSumsFile string
 
-// The aggregate grammars package normally registers external scanners from
-// its init. The lean import must do it once itself, before any LoadLanguage,
-// because the runtime's registries are unsynchronized maps. Never import the
-// aggregate, standalone, or grammar_blobs packages: they embed .bin blobs.
-func init() { grammarruntime.RegisterBuiltinScanners() }
+// The aggregate grammars package normally registers every external scanner
+// from its init. The lean import instead registers, once and before any
+// LoadLanguage (the runtime's registries are unsynchronized maps), only the
+// scanners of the selected grammars, through the generated
+// registerGrammarScanners. Never call grammarruntime.RegisterBuiltinScanners,
+// and never import the aggregate, standalone, or grammar_blobs packages: they
+// embed .bin blobs.
+func init() { registerGrammarScanners() }
 
 const (
-	grammarPackName   = "gotreesitter-core100-" + grammarModuleVersion + ".tar.gz"
 	grammarReleaseURL = "https://github.com/kang-sw/werkschaft/releases/download/grammar-assets-gotreesitter-" +
 		grammarModuleVersion + "/" + grammarPackName
 
@@ -125,7 +127,7 @@ func validGrammarName(name string) bool {
 	return true
 }
 
-// grammarName returns the Core100 grammar for a path, or "" when none applies.
+// grammarName returns the Core98 grammar for a path, or "" when none applies.
 // It mirrors the module's detection order: exact base name, the longest of up
 // to four dot suffixes, then the lowercased linguist extension.
 func grammarName(p string) string {
@@ -200,7 +202,7 @@ func grammarCacheDir(cacheRoot string) string {
 	return filepath.Join(cacheRoot, "grammars", "gotreesitter-"+grammarModuleVersion)
 }
 
-// grammarLoader resolves Core100 languages from a verified local override,
+// grammarLoader resolves Core98 languages from a verified local override,
 // the machine-shared cache, or one background pack download per cache dir.
 // It holds no request state: fetches see only URLs and paths, and close
 // cancels and joins them.
@@ -357,7 +359,7 @@ func (l *grammarLoader) grammarNotes(opts Options) []string {
 	return out
 }
 
-// language returns the named Core100 grammar. A non-empty status explains a
+// language returns the named Core98 grammar. A non-empty status explains a
 // nil language: downloading (a fetch is running), offline (no source until the
 // retry window ends), or partial (this grammar's bytes are unusable). Callers
 // report opts.Disabled themselves; a disabled request reads and fetches nothing.
@@ -373,7 +375,7 @@ func (l *grammarLoader) language(ctx context.Context, opts Options, name string)
 	}
 	want, ok := l.sums.blobs[name]
 	if !ok {
-		return nil, grammarPartial, fmt.Errorf("grammar %q is not in the Core100 pack", name)
+		return nil, grammarPartial, fmt.Errorf("grammar %q is not in the Core98 pack", name)
 	}
 	key := grammarKeyFor(opts, name)
 	for {

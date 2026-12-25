@@ -99,7 +99,7 @@ func genericKind(typ string) string {
 	return ""
 }
 
-// visitGeneric extracts definitions from any Core100 grammar by node-type
+// visitGeneric extracts definitions from any Core98 grammar by node-type
 // shape: functions and methods (Owner::name inside types), types, consts, and
 // macros. Function bodies are not walked.
 func (x *extractor) visitGeneric(n *gotreesitter.Node, s scope) {

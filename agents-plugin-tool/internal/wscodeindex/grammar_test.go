@@ -8,11 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -76,18 +80,22 @@ func TestGrammarPackSumsMatchPinnedModule(t *testing.T) {
 		t.Fatalf("go.mod pins %s %s, generated sums are for %s; rerun scripts/grammarpack -embed", grammarModulePath, version, grammarModuleVersion)
 	}
 	sums := embeddedGrammarSums(t)
-	// The builder may exclude Core100 grammars, so the set is checked against
-	// the pinned module rather than a fixed count; scripts/grammarpack pins the
-	// exact selection and pack digest byte for byte.
-	if len(sums.blobs) == 0 || len(sums.blobs) > 100 {
-		t.Fatalf("SHA256SUMS lists %d grammars, want 1..100", len(sums.blobs))
+	// scripts/grammarpack pins the exact selection and pack digest byte for
+	// byte; here the embedded set must be the Core98 selection.
+	if len(sums.blobs) != grammarPackCount {
+		t.Fatalf("SHA256SUMS lists %d grammars, want %d", len(sums.blobs), grammarPackCount)
+	}
+	for _, name := range excludedGrammarNames {
+		if _, ok := sums.blobs[name]; ok {
+			t.Errorf("SHA256SUMS lists excluded grammar %s", name)
+		}
 	}
 	for name, want := range sums.blobs {
 		if got := sha256.Sum256(pinnedGrammarBlob(t, moduleDir, name)); got != want {
 			t.Errorf("%s.bin digest %s differs from SHA256SUMS", name, hex.EncodeToString(got[:]))
 		}
 	}
-	if !strings.HasPrefix(grammarReleaseURL, "https://") || !strings.HasSuffix(grammarReleaseURL, "/grammar-assets-gotreesitter-v0.59.0/gotreesitter-core100-v0.59.0.tar.gz") {
+	if !strings.HasPrefix(grammarReleaseURL, "https://") || !strings.HasSuffix(grammarReleaseURL, "/grammar-assets-gotreesitter-v0.59.0/gotreesitter-core98-v0.59.0.tar.gz") {
 		t.Fatalf("release URL %q does not name the pinned asset", grammarReleaseURL)
 	}
 }
@@ -103,6 +111,10 @@ func TestGrammarPackNameDetection(t *testing.T) {
 		"Makefile":           "make",
 		"go.mod":             "gomod",
 		"include/x.h":        "c",
+		"Caddyfile":          "",
+		"site.caddyfile":     "",
+		"prog.dis":           "",
+		"core.dump":          "",
 		"notes.unknownext":   "",
 		".gitignore-nomatch": "",
 		"noext":              "",
@@ -115,7 +127,7 @@ func TestGrammarPackNameDetection(t *testing.T) {
 	for _, table := range []map[string]string{grammarFilenames, grammarExtensions, grammarLinguistExtensions} {
 		for key, name := range table {
 			if _, ok := sums.blobs[name]; !ok {
-				t.Errorf("detection key %q maps to %q outside Core100", key, name)
+				t.Errorf("detection key %q maps to %q outside Core98", key, name)
 			}
 		}
 	}
@@ -166,7 +178,7 @@ func TestGrammarPackLocalDirOverride(t *testing.T) {
 	}
 }
 
-// buildTestGrammarPack writes a flat tar.gz of the pinned Core100 blobs.
+// buildTestGrammarPack writes a flat tar.gz of the pinned Core98 blobs.
 func buildTestGrammarPack(t *testing.T, moduleDir string, sums grammarSums) []byte {
 	t.Helper()
 	names := make([]string, 0, len(sums.blobs))
@@ -236,14 +248,101 @@ func TestGrammarPackInstallOverTLS(t *testing.T) {
 	}
 }
 
-// TestGrammarPackBuiltinScanners checks that the lean import registers the
-// external scanners the aggregate package would otherwise attach.
-func TestGrammarPackBuiltinScanners(t *testing.T) {
+// grammarPackCount is the size of the Core98 selection: the module's
+// upstream core100 list minus excludedGrammarNames, with no backfill.
+const grammarPackCount = 98
+
+// excludedGrammarNames are the GPL-3.0 grammars scripts/grammarpack drops.
+var excludedGrammarNames = []string{"caddy", "disassembly"}
+
+// forbiddenScannerNames must never be registered: the excluded GPL-3.0
+// grammars and nim, whose runtime scanner is an MPL-2.0 port.
+var forbiddenScannerNames = []string{"caddy", "disassembly", "nim"}
+
+// TestGrammarScannerRegistrationSelectedOnly checks that the lean import
+// registers exactly the generated selected scanners and nothing else.
+func TestGrammarScannerRegistrationSelectedOnly(t *testing.T) {
+	sums := embeddedGrammarSums(t)
+	if len(grammarScannerNames) == 0 {
+		t.Fatal("no scanner registrations generated; the guard would be vacuous")
+	}
 	for _, name := range []string{"python", "typescript", "tsx", "javascript"} {
+		if !slices.Contains(grammarScannerNames, name) {
+			t.Errorf("generated registrations miss %s", name)
+		}
+	}
+	if !slices.IsSorted(grammarScannerNames) || len(slices.Compact(slices.Clone(grammarScannerNames))) != len(grammarScannerNames) {
+		t.Error("grammarScannerNames is not sorted and unique")
+	}
+	for _, name := range grammarScannerNames {
+		if _, ok := sums.blobs[name]; !ok {
+			t.Errorf("scanner registered for %s, which is not in the Core98 pack", name)
+		}
 		if grammarruntime.LookupExternalScanner(name) == nil {
 			t.Errorf("no external scanner registered for %s", name)
 		}
 	}
+	for _, name := range forbiddenScannerNames {
+		if slices.Contains(grammarScannerNames, name) {
+			t.Errorf("generated registrations include forbidden %s", name)
+		}
+		if grammarruntime.LookupExternalScanner(name) != nil {
+			t.Errorf("external scanner registered for forbidden %s", name)
+		}
+	}
+}
+
+// TestGrammarScannerRegistrationSourceGuard keeps every runtime scanner
+// registration in the generated file and limits that file to one direct
+// Register<X>Support call per listed grammar, in list order.
+func TestGrammarScannerRegistrationSourceGuard(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden := map[string]bool{"RegisterBuiltinScanners": true, "RegisterExternalScanner": true, "RegisterExternalLexStates": true}
+	for _, name := range forbiddenScannerNames {
+		forbidden[runtimeSupportFunc(name)] = true
+	}
+	var generated []string
+	for _, file := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "grammarruntime" {
+				return true
+			}
+			name := sel.Sel.Name
+			switch {
+			case forbidden[name]:
+				t.Errorf("%s references grammarruntime.%s", file, name)
+			case strings.HasPrefix(name, "Register") && strings.HasSuffix(name, "Support"):
+				if file != "grammar_scanners_gen.go" {
+					t.Errorf("%s registers grammarruntime.%s outside the generated file", file, name)
+				}
+				generated = append(generated, name)
+			}
+			return true
+		})
+	}
+	want := make([]string, len(grammarScannerNames))
+	for i, name := range grammarScannerNames {
+		want[i] = runtimeSupportFunc(name)
+	}
+	if !slices.Equal(generated, want) {
+		t.Fatalf("scanner registrations = %v, want %v", generated, want)
+	}
+}
+
+// runtimeSupportFunc names the runtime's per-grammar registration function.
+func runtimeSupportFunc(name string) string {
+	return "Register" + strings.ToUpper(name[:1]) + name[1:] + "Support"
 }
 
 // TestGrammarPackLeanImports keeps the aggregate grammar catalog, which embeds

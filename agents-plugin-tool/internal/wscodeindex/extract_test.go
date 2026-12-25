@@ -11,7 +11,7 @@ import (
 )
 
 // fixtureLanguage loads a real grammar from the pinned module cache, so every
-// extraction test parses with the same bytes the Core100 pack ships.
+// extraction test parses with the same bytes the Core98 pack ships.
 func fixtureLanguage(t *testing.T, name string) *gotreesitter.Language {
 	t.Helper()
 	moduleDir, _ := pinnedGrammarModule(t)
@@ -372,7 +372,7 @@ class Later { m() {} }
 	}
 }
 
-func TestExtractGenericCore100(t *testing.T) {
+func TestExtractGenericCore98(t *testing.T) {
 	cases := []struct {
 		lang, src string
 		want      []string

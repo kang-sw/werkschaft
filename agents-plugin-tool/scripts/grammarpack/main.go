@@ -1,4 +1,4 @@
-// Command grammarpack builds the external Core100 grammar pack from the pinned
+// Command grammarpack builds the external Core98 grammar pack from the pinned
 // gotreesitter module. Its outputs are deterministic for one module version:
 // the per-blob SHA-256 lines come from the module bytes, and the archive uses
 // sorted ustar entries with zeroed metadata and a pinned gzip encoder, so the
@@ -9,12 +9,18 @@
 //	go run ./scripts/grammarpack -embed internal/wscodeindex
 //	go run ./scripts/grammarpack -out DIR [-extract DIR]
 //
-// -embed refreshes the committed SHA256SUMS and grammar_names_gen.go. -out
-// writes the release asset and its SHA256SUMS. -extract writes the verified
-// blobs for use as code_index.grammar_local_dir. The tool never downloads or
-// uploads anything; it reads the module from the local module cache.
+// -embed refreshes the committed SHA256SUMS, THIRD_PARTY_NOTICES,
+// grammar_names_gen.go, and grammar_scanners_gen.go. -out writes the release
+// asset with its SHA256SUMS and THIRD_PARTY_NOTICES. -extract writes the
+// verified blobs for use as code_index.grammar_local_dir. The tool never
+// downloads or uploads anything; it reads the module from the local module
+// cache.
 //
-// The pack holds the module's Core100 list minus excludedGrammars.
+// The selection is data driven: the module's upstream core100 language list
+// minus excludedGrammars, with no backfill. Every selected grammar must carry a
+// positive permissive license in the module's licenses/grammars.json audit, and
+// every generated scanner registration must reach only permissive runtime
+// sources; any other outcome fails the build.
 package main
 
 import (
@@ -45,29 +51,36 @@ const modulePath = "github.com/odvcencio/gotreesitter"
 
 var grammarNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
 
-// excludedGrammars lists Core100 grammars left out of every output: the
-// archive, SHA256SUMS, -extract, and the detection maps. Empty keeps the full
-// Core100 pack. Excluding a grammar is an Owner decision: it changes the
-// committed SHA256SUMS and pack digest, so the release asset must be rebuilt
-// and republished under the new digest.
-var excludedGrammars = []string{}
+// excludedGrammars lists upstream core100 grammars left out of every output:
+// the archive, SHA256SUMS, THIRD_PARTY_NOTICES, -extract, the detection maps,
+// and the scanner registrations. Both are GPL-3.0 upstream (Owner decisions
+// (7522)=a and (7523)=a). Excluding a grammar is an Owner decision: it changes
+// the pack name, the committed SHA256SUMS, and the pack digest, so the release
+// asset must be rebuilt and republished under the new digest.
+var excludedGrammars = []string{"caddy", "disassembly"}
 
-const core100Count = 100
+// upstreamSetCount is the length of the module's core100LanguageNames.
+const upstreamSetCount = 100
 
 type pack struct {
-	version string
-	names   []string // sorted selected Core100 grammar names
-	blobs   map[string][]byte
-	archive []byte
-	sums    []byte
-	gen     []byte
+	version  string
+	name     string   // release archive file name
+	names    []string // sorted selected grammar names
+	blobs    map[string][]byte
+	licenses []licenseEntry // one per selected name, sorted by name
+	scanners []scannerReg   // selected grammars with runtime scanner support
+	archive  []byte
+	sums     []byte
+	notices  []byte
+	gen      []byte // grammar_names_gen.go
+	scanGen  []byte // grammar_scanners_gen.go
 }
 
 func main() {
 	moduleDir := flag.String("module-dir", "", "pinned gotreesitter module directory (default: go list -m)")
-	outDir := flag.String("out", "", "write the release archive and SHA256SUMS here")
-	embedDir := flag.String("embed", "", "write SHA256SUMS and grammar_names_gen.go here")
-	extractDir := flag.String("extract", "", "write the Core100 .bin blobs here")
+	outDir := flag.String("out", "", "write the release archive, SHA256SUMS, and THIRD_PARTY_NOTICES here")
+	embedDir := flag.String("embed", "", "write SHA256SUMS, THIRD_PARTY_NOTICES, and the generated Go files here")
+	extractDir := flag.String("extract", "", "write the selected .bin blobs here")
 	flag.Parse()
 	if *outDir == "" && *embedDir == "" && *extractDir == "" {
 		fmt.Fprintln(os.Stderr, "grammarpack: pass at least one of -out, -embed, -extract")
@@ -89,12 +102,17 @@ func run(moduleDir, outDir, embedDir, extractDir string, exclude []string) error
 		return err
 	}
 	if outDir != "" {
-		if err := writeFiles(outDir, map[string][]byte{archiveName(p.version): p.archive, "SHA256SUMS": p.sums}); err != nil {
+		if err := writeFiles(outDir, map[string][]byte{p.name: p.archive, "SHA256SUMS": p.sums, "THIRD_PARTY_NOTICES": p.notices}); err != nil {
 			return err
 		}
 	}
 	if embedDir != "" {
-		if err := writeFiles(embedDir, map[string][]byte{"SHA256SUMS": p.sums, "grammar_names_gen.go": p.gen}); err != nil {
+		if err := writeFiles(embedDir, map[string][]byte{
+			"SHA256SUMS":              p.sums,
+			"THIRD_PARTY_NOTICES":     p.notices,
+			"grammar_names_gen.go":    p.gen,
+			"grammar_scanners_gen.go": p.scanGen,
+		}); err != nil {
 			return err
 		}
 	}
@@ -110,7 +128,13 @@ func run(moduleDir, outDir, embedDir, extractDir string, exclude []string) error
 	return nil
 }
 
-func archiveName(version string) string { return "gotreesitter-core100-" + version + ".tar.gz" }
+// packSetName names the selection by its size, so a changed selection can
+// never reuse a published asset name.
+func packSetName(count int) string { return fmt.Sprintf("core%d", count) }
+
+func archiveName(version string, count int) string {
+	return "gotreesitter-" + packSetName(count) + "-" + version + ".tar.gz"
+}
 
 // locateModule resolves the module directory and version. An explicit
 // directory must still carry the version suffix the module cache assigns.
@@ -133,11 +157,12 @@ func locateModule(explicit string) (string, string, error) {
 	return explicit, version, nil
 }
 
-// buildPack validates the module's full Core100 list, removes exclude, and
-// builds every output from the remaining names only.
+// buildPack validates the module's upstream list, removes exclude, audits the
+// licenses and scanner sources of what remains, and builds every output from
+// the remaining names only.
 func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 	grammarsDir := filepath.Join(moduleDir, "grammars")
-	names, err := core100Names(grammarsDir)
+	names, err := upstreamNames(grammarsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +174,13 @@ func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 	for _, name := range selected {
 		core[name] = true
 	}
-	p := &pack{version: version, names: selected, blobs: make(map[string][]byte, len(selected))}
+	p := &pack{version: version, name: archiveName(version, len(selected)), names: selected, blobs: make(map[string][]byte, len(selected))}
+	if p.licenses, err = auditLicenses(moduleDir, selected); err != nil {
+		return nil, err
+	}
+	if p.scanners, err = scannerRegistrations(filepath.Join(grammarsDir, "runtime"), selected); err != nil {
+		return nil, err
+	}
 	for _, name := range selected {
 		data, err := os.ReadFile(filepath.Join(grammarsDir, "grammar_blobs", name+".bin"))
 		if err != nil {
@@ -164,25 +195,31 @@ func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 		return nil, err
 	}
 	p.sums = writeSums(p)
-	if p.gen, err = writeNames(grammarsDir, version, core); err != nil {
+	if p.notices, err = writeNotices(moduleDir, p, exclude); err != nil {
+		return nil, err
+	}
+	if p.gen, err = writeNames(grammarsDir, p, core); err != nil {
+		return nil, err
+	}
+	if p.scanGen, err = writeScanners(p); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-// core100Names reads and validates the module's full Core100 list.
-func core100Names(grammarsDir string) ([]string, error) {
+// upstreamNames reads and validates the module's upstream core100 list.
+func upstreamNames(grammarsDir string) ([]string, error) {
 	names, err := stringSliceVar(filepath.Join(grammarsDir, "core100_languages.go"), "core100LanguageNames")
 	if err != nil {
 		return nil, err
 	}
-	if len(names) != core100Count {
-		return nil, fmt.Errorf("core100LanguageNames has %d entries, want %d", len(names), core100Count)
+	if len(names) != upstreamSetCount {
+		return nil, fmt.Errorf("core100LanguageNames has %d entries, want %d", len(names), upstreamSetCount)
 	}
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
 		if !grammarNamePattern.MatchString(name) || seen[name] {
-			return nil, fmt.Errorf("invalid or duplicate Core100 name %q", name)
+			return nil, fmt.Errorf("invalid or duplicate upstream grammar name %q", name)
 		}
 		seen[name] = true
 	}
@@ -190,7 +227,7 @@ func core100Names(grammarsDir string) ([]string, error) {
 }
 
 // selectGrammars returns the sorted names minus exclude. Every excluded name
-// must be a Core100 name, listed once, and at least one grammar must remain.
+// must be an upstream name, listed once, and at least one grammar must remain.
 func selectGrammars(names, exclude []string) ([]string, error) {
 	drop := make(map[string]bool, len(exclude))
 	for _, name := range exclude {
@@ -213,10 +250,10 @@ func selectGrammars(names, exclude []string) ([]string, error) {
 			unknown = append(unknown, name)
 		}
 		sort.Strings(unknown)
-		return nil, fmt.Errorf("excluded grammars are not in Core100: %s", strings.Join(unknown, ", "))
+		return nil, fmt.Errorf("excluded grammars are not in the upstream core100 list: %s", strings.Join(unknown, ", "))
 	}
 	if len(selected) == 0 {
-		return nil, errors.New("every Core100 grammar is excluded")
+		return nil, errors.New("every upstream grammar is excluded")
 	}
 	sort.Strings(selected)
 	return selected, nil
@@ -262,14 +299,14 @@ func writeSums(p *pack) []byte {
 	for _, name := range p.names {
 		line(p.blobs[name], name+".bin")
 	}
-	line(p.archive, archiveName(p.version))
+	line(p.archive, p.name)
 	return []byte(b.String())
 }
 
-// writeNames derives Core100 file detection from the module's registry and
-// linguist tables. Registry suffixes keep the module's first-registration-wins
-// order, restricted to Core100 grammars.
-func writeNames(grammarsDir, version string, core map[string]bool) ([]byte, error) {
+// writeNames derives file detection from the module's registry and linguist
+// tables. Registry suffixes keep the module's first-registration-wins order,
+// restricted to the selected grammars.
+func writeNames(grammarsDir string, p *pack, core map[string]bool) ([]byte, error) {
 	exts, err := registryExtensions(filepath.Join(grammarsDir, "registry_builtin_gen.go"), core)
 	if err != nil {
 		return nil, err
@@ -283,12 +320,14 @@ func writeNames(grammarsDir, version string, core map[string]bool) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	set := packSetName(len(p.names))
 	var b strings.Builder
 	b.WriteString("// Code generated by scripts/grammarpack; DO NOT EDIT.\n\npackage wscodeindex\n\n")
-	fmt.Fprintf(&b, "// grammarModuleVersion pins the gotreesitter module whose blobs SHA256SUMS lists.\nconst grammarModuleVersion = %q\n\n", version)
-	writeMap(&b, "grammarFilenames maps exact base names to Core100 grammars.", "grammarFilenames", filenames)
-	writeMap(&b, "grammarExtensions maps case-sensitive dot suffixes to Core100 grammars.", "grammarExtensions", exts)
-	writeMap(&b, "grammarLinguistExtensions maps lowercased fallback extensions to Core100 grammars.", "grammarLinguistExtensions", lingExts)
+	fmt.Fprintf(&b, "// grammarModuleVersion pins the gotreesitter module whose blobs SHA256SUMS lists.\nconst grammarModuleVersion = %q\n\n", p.version)
+	fmt.Fprintf(&b, "// grammarPackName is the release asset holding the %d selected grammar blobs.\nconst grammarPackName = %q\n\n", len(p.names), p.name)
+	writeMap(&b, "grammarFilenames maps exact base names to "+set+" grammars.", "grammarFilenames", filenames)
+	writeMap(&b, "grammarExtensions maps case-sensitive dot suffixes to "+set+" grammars.", "grammarExtensions", exts)
+	writeMap(&b, "grammarLinguistExtensions maps lowercased fallback extensions to "+set+" grammars.", "grammarLinguistExtensions", lingExts)
 	return format.Source([]byte(b.String()))
 }
 
@@ -440,7 +479,7 @@ func registryExtensions(path string, core map[string]bool) (map[string]string, e
 		return false
 	})
 	if seen == 0 {
-		return nil, fmt.Errorf("%s: no Core100 Register calls found", path)
+		return nil, fmt.Errorf("%s: no selected grammar Register calls found", path)
 	}
 	return out, nil
 }

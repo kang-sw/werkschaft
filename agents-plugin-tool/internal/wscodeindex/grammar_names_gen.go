@@ -5,7 +5,10 @@ package wscodeindex
 // grammarModuleVersion pins the gotreesitter module whose blobs SHA256SUMS lists.
 const grammarModuleVersion = "v0.59.0"
 
-// grammarFilenames maps exact base names to Core100 grammars.
+// grammarPackName is the release asset holding the 98 selected grammar blobs.
+const grammarPackName = "gotreesitter-core98-v0.59.0.tar.gz"
+
+// grammarFilenames maps exact base names to core98 grammars.
 var grammarFilenames = map[string]string{
 	".Rprofile":           "r",
 	".all-contributorsrc": "json",
@@ -68,7 +71,6 @@ var grammarFilenames = map[string]string{
 	"Buildfile":           "ruby",
 	"CITATION.cff":        "yaml",
 	"CMakeLists.txt":      "cmake",
-	"Caddyfile":           "caddy",
 	"Capfile":             "ruby",
 	"Cargo.lock":          "toml",
 	"Cargo.toml.orig":     "toml",
@@ -172,7 +174,7 @@ var grammarFilenames = map[string]string{
 	"zshrc":               "bash",
 }
 
-// grammarExtensions maps case-sensitive dot suffixes to Core100 grammars.
+// grammarExtensions maps case-sensitive dot suffixes to core98 grammars.
 var grammarExtensions = map[string]string{
 	".R":            "r",
 	".adb":          "ada",
@@ -222,13 +224,11 @@ var grammarExtensions = map[string]string{
 	".desktop":      "desktop",
 	".di":           "d",
 	".diff":         "diff",
-	".dis":          "disassembly",
 	".djot":         "djot",
 	".dsp":          "faust",
 	".dtd":          "dtd",
 	".dts":          "devicetree",
 	".dtsi":         "devicetree",
-	".dump":         "disassembly",
 	".ebnf":         "ebnf",
 	".editorconfig": "editorconfig",
 	".edn":          "clojure",
@@ -313,7 +313,7 @@ var grammarExtensions = map[string]string{
 	".zig":          "zig",
 }
 
-// grammarLinguistExtensions maps lowercased fallback extensions to Core100 grammars.
+// grammarLinguistExtensions maps lowercased fallback extensions to core98 grammars.
 var grammarLinguistExtensions = map[string]string{
 	".4dform":          "json",
 	".4dproject":       "json",
@@ -357,7 +357,6 @@ var grammarLinguistExtensions = map[string]string{
 	".builds":          "xml",
 	".c":               "c",
 	".c++":             "cpp",
-	".caddyfile":       "caddy",
 	".cairo":           "cairo",
 	".cake":            "c_sharp",
 	".capnp":           "capnp",
