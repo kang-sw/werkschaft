@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -263,5 +266,192 @@ func TestStoreMapFileRequiresBlob(t *testing.T) {
 	}
 	if again := seedWorktree(t, db, "/w/a"); again != wt {
 		t.Fatalf("upsert worktree id changed %d -> %d", wt, again)
+	}
+}
+
+func TestStoreCacheSizePerConnection(t *testing.T) {
+	ctx := context.Background()
+	db := openTestStore(t)
+	// Every pooled connection runs the DSN pragmas, so hold the whole pool.
+	conns := make([]*sql.Conn, storeMaxOpenConns)
+	for i := range conns {
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		conns[i] = c
+	}
+	for i, c := range conns {
+		var cacheSize, mmapSize int64
+		if err := c.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&cacheSize); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.QueryRowContext(ctx, `PRAGMA mmap_size`).Scan(&mmapSize); err != nil {
+			t.Fatal(err)
+		}
+		if cacheSize != -storeCacheSizeKiB || mmapSize != 0 {
+			t.Fatalf("conn %d: cache_size=%d mmap_size=%d, want %d and 0", i, cacheSize, mmapSize, -storeCacheSizeKiB)
+		}
+	}
+	if storeCacheSizeKiB != 20000 || storeMaxOpenConns != 4 {
+		t.Fatalf("cache bound %d KiB x %d connections changed", storeCacheSizeKiB, storeMaxOpenConns)
+	}
+}
+
+func TestStoreSchemaVersionOne(t *testing.T) {
+	ctx := context.Background()
+	if storeSchemaVersion != 1 || storeFileName != "code-index.sqlite" {
+		t.Fatalf("schema version %d file %q", storeSchemaVersion, storeFileName)
+	}
+	dir := t.TempDir()
+	for open := 0; open < 2; open++ {
+		db, err := openStore(ctx, dir)
+		if err != nil {
+			t.Fatalf("open %d: %v", open, err)
+		}
+		var v string
+		if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if v != "1" {
+			t.Fatalf("open %d: schema_version %q, want 1", open, v)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, storeFileName)); err != nil {
+		t.Fatalf("store file: %v", err)
+	}
+}
+
+// walSize is the size of the store's WAL file; a missing file counts as
+// empty.
+func walSize(t *testing.T, sharedDir string) int64 {
+	t.Helper()
+	fi, err := os.Stat(filepath.Join(sharedDir, storeFileName+"-wal"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
+}
+
+func TestStoreCheckpointTruncatesWAL(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := openStore(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	seedBlob(t, db, "b1", "go", sym(kindFn, "F", "F", "func F()", 1, 1, tierConfirmed))
+	if walSize(t, dir) == 0 {
+		t.Fatal("a commit left an empty WAL")
+	}
+
+	// A reader holding an older snapshot makes the checkpoint return busy at
+	// once (busy_timeout 0), leaving the WAL in place.
+	reader, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
+		t.Fatal(err)
+	}
+	if n := 0; reader.QueryRowContext(ctx, `SELECT count(*) FROM symbols`).Scan(&n) != nil || n != 1 {
+		t.Fatalf("reader snapshot: %d symbols", n)
+	}
+	seedBlob(t, db, "b2", "go", sym(kindFn, "G", "G", "func G()", 1, 1, tierConfirmed))
+	checkpointStore(ctx, db)
+	if walSize(t, dir) == 0 {
+		t.Fatal("checkpoint truncated the WAL under a live reader")
+	}
+	// The checkpoint connection went back to the pool with busy_timeout
+	// restored: every other pooled connection still waits 5000 ms.
+	others := make([]*sql.Conn, storeMaxOpenConns-1)
+	for i := range others {
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		others[i] = c
+		var busy int
+		if err := c.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&busy); err != nil {
+			t.Fatal(err)
+		}
+		if busy != storeBusyTimeoutMillis {
+			t.Fatalf("pooled conn %d: busy_timeout %d after a busy checkpoint", i, busy)
+		}
+	}
+	for _, c := range others {
+		_ = c.Close()
+	}
+	if _, err := reader.ExecContext(ctx, `ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without readers the checkpoint resets the WAL to zero bytes.
+	checkpointStore(ctx, db)
+	if n := walSize(t, dir); n != 0 {
+		t.Fatalf("WAL holds %d bytes after an uncontended checkpoint", n)
+	}
+	if n := countRows(t, db, `SELECT count(*) FROM symbols`); n != 2 {
+		t.Fatalf("symbols after checkpoint = %d, want 2", n)
+	}
+	// A cancelled context skips the checkpoint.
+	seedBlob(t, db, "b3", "go", sym(kindFn, "H", "H", "func H()", 1, 1, tierConfirmed))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	checkpointStore(cancelled, db)
+	if walSize(t, dir) == 0 {
+		t.Fatal("a cancelled checkpoint truncated the WAL")
+	}
+}
+
+// TestStoreBulkRefreshTruncatesWAL pins where the refresh checkpoints: a
+// cold refresh that flushes a full write batch leaves an empty WAL, while a
+// small cold refresh and an incremental refresh leave theirs to SQLite.
+func TestStoreBulkRefreshTruncatesWAL(t *testing.T) {
+	clock := useFakeClock(t)
+	h := newManagerHarness(t, managerConfig{}, "go")
+	files := map[string]string{}
+	for i := 0; i <= writeBatchBlobs; i++ { // writeBatchBlobs+1 distinct blobs
+		files[fmt.Sprintf("p/f%03d.go", i)] = fmt.Sprintf("package p\n\nfunc F%03d() {}\n", i)
+	}
+	bulk := newGitRepo(t, files)
+	opts := h.opts(bulk)
+	if got := h.search(opts, "F000"); got.Confirmed != 1 {
+		t.Fatalf("bulk search: %+v", got)
+	}
+	if n := walSize(t, h.shared); n != 0 {
+		t.Fatalf("bulk cold refresh left %d WAL bytes", n)
+	}
+
+	// An incremental refresh of the same clone writes without a checkpoint.
+	bulk.write("p/f000.go", "package p\n\nfunc F000() {}\n\nfunc Extra() {}\n")
+	clock.advance(snapshotTTL)
+	if got := h.search(opts, "Extra"); got.Confirmed != 1 {
+		t.Fatalf("incremental search: %+v", got)
+	}
+	if walSize(t, h.shared) == 0 {
+		t.Fatal("incremental refresh checkpointed the WAL")
+	}
+
+	// A small cold refresh of another clone flushes no full batch.
+	small := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n"})
+	smallOpts := h.opts(small)
+	smallOpts.SharedDir = filepath.Join(t.TempDir(), "small-shared")
+	if got := h.search(smallOpts, "Alpha"); got.Confirmed != 1 {
+		t.Fatalf("small search: %+v", got)
+	}
+	if walSize(t, smallOpts.SharedDir) == 0 {
+		t.Fatal("small cold refresh checkpointed the WAL")
 	}
 }
