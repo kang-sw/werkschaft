@@ -322,81 +322,99 @@ func (r *Runner) sendAdmitted(id, text string, operator, user bool, sender strin
 // enqueueInputLocked shares Send's inbox write and coverage stamps with
 // owned delivery. Caller holds wmu and mu. Returns with mu released.
 func (c *conv) enqueueInputLocked(text string, operator, user bool, sender string, systemNotice bool) (string, error) {
-	r := c.r
-	if err := r.migrationAdmissionError(c.id); err != nil {
+	if err := c.enqueueRefusalLocked(); err != nil {
 		c.mu.Unlock()
 		return "", err
-	}
-	if err := r.checkStoredHarness(c.rec.Backend); err != nil {
-		c.mu.Unlock()
-		return "", err
-	}
-	if c.closed {
-		err := endedError(c.rec)
-		c.mu.Unlock()
-		return "", err
-	}
-	if c.boardReplace.Load() != nil {
-		// A replacement reservation holds the predecessor idle until
-		// its binding CAS retires it: refuse here, under the write
-		// locks, instead of queueing input a close would silently drop.
-		c.mu.Unlock()
-		return "", ErrConversationBusy
 	}
 	entry := wsinbox.Entry{Parts: []string{text}, Operator: operator && c.rec.Lead, User: user}
 	if systemNotice {
 		entry.Steer, entry.SystemNotice = true, true
 	}
-	name, _, err := wsinbox.Send(c.inbox, entry, r.opts.Now())
+	name, _, err := wsinbox.Send(c.inbox, entry, c.r.opts.Now())
 	if err == nil {
-		// After the write, under the lock kick drains with: a turn whose
-		// drain counted this send holds its message (Wait). These rec
-		// stamps come from outside the loop, so the loop copies the whole
-		// record under mu (conv.record), never as a bare c.rec value.
-		c.sends++
-		if sender != "" {
-			if c.deliverySenders == nil {
-				c.deliverySenders = map[uint64]pendingDelivery{}
-			}
-			c.deliverySenders[c.sends] = pendingDelivery{name: name, sender: sender}
-		}
-		c.held++
-		c.rec.Sends = c.sends
-		if !systemNotice {
-			// A fresh admitted message is the wake a tree stop waits
-			// for. System notices never wake a latched conversation.
-			// While a tree-stop barrier bars this conversation the
-			// message is kept and marked fresh instead: no processless
-			// start runs during the cascade, and the barrier release
-			// wakes it (see stop_tree.go). Without a barrier it clears
-			// the latch before signaling below.
-			// A spawn's own first Send (spawnPending until spawned()
-			// enqueues it) is pre-stop admitted work when its
-			// reservation predates a tree fence: sealing it fresh
-			// would resurrect the latched child at barrier release.
-			if !c.spawnPending {
-				c.noteTreeFreshInputLocked()
-			}
-		}
-		c.syncStateLocked()
-		c.cancelModelWaitBackoffForInput()
-		c.cancelQuotaContinuationForInput()
-		if c.rec.Parent != nil || c.rec.Lead {
-			// Any message resets a spawned child's waiting expiry and tracks
-			// a hosted lead's last activity in memory (riding recordDirty).
-			c.rec.LastActiveAt = r.opts.Now().UTC().Format(time.RFC3339)
-		}
+		c.noteEnqueuedLocked(name, sender, systemNotice)
 	}
 	c.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
+	c.publishEnqueued()
+	return name, nil
+}
+
+// enqueueRefusalLocked is the inbox write admission every enqueue shares.
+// Caller holds wmu and mu; it neither writes nor releases them.
+func (c *conv) enqueueRefusalLocked() error {
+	r := c.r
+	if err := r.migrationAdmissionError(c.id); err != nil {
+		return err
+	}
+	if err := r.checkStoredHarness(c.rec.Backend); err != nil {
+		return err
+	}
+	if c.closed {
+		return endedError(c.rec)
+	}
+	if c.boardReplace.Load() != nil {
+		// A replacement reservation holds the predecessor idle until
+		// its binding CAS retires it: refuse here, under the write
+		// locks, instead of queueing input a close would silently drop.
+		return ErrConversationBusy
+	}
+	return nil
+}
+
+// noteEnqueuedLocked stamps one newly created inbox entry exactly once.
+// Caller holds wmu and mu, right after the write succeeded.
+func (c *conv) noteEnqueuedLocked(name, sender string, systemNotice bool) {
+	r := c.r
+	// After the write, under the lock kick drains with: a turn whose
+	// drain counted this send holds its message (Wait). These rec
+	// stamps come from outside the loop, so the loop copies the whole
+	// record under mu (conv.record), never as a bare c.rec value.
+	c.sends++
+	if sender != "" {
+		if c.deliverySenders == nil {
+			c.deliverySenders = map[uint64]pendingDelivery{}
+		}
+		c.deliverySenders[c.sends] = pendingDelivery{name: name, sender: sender}
+	}
+	c.held++
+	c.rec.Sends = c.sends
+	if !systemNotice {
+		// A fresh admitted message is the wake a tree stop waits
+		// for. System notices never wake a latched conversation.
+		// While a tree-stop barrier bars this conversation the
+		// message is kept and marked fresh instead: no processless
+		// start runs during the cascade, and the barrier release
+		// wakes it (see stop_tree.go). Without a barrier it clears
+		// the latch before signaling below.
+		// A spawn's own first Send (spawnPending until spawned()
+		// enqueues it) is pre-stop admitted work when its
+		// reservation predates a tree fence: sealing it fresh
+		// would resurrect the latched child at barrier release.
+		if !c.spawnPending {
+			c.noteTreeFreshInputLocked()
+		}
+	}
+	c.syncStateLocked()
+	c.cancelModelWaitBackoffForInput()
+	c.cancelQuotaContinuationForInput()
+	if c.rec.Parent != nil || c.rec.Lead {
+		// Any message resets a spawned child's waiting expiry and tracks
+		// a hosted lead's last activity in memory (riding recordDirty).
+		c.rec.LastActiveAt = r.opts.Now().UTC().Format(time.RFC3339)
+	}
+}
+
+// publishEnqueued follows noteEnqueuedLocked once mu is released (wmu
+// may still be held) and signals the loop.
+func (c *conv) publishEnqueued() {
 	c.inboxMutated(1)
 	// The inbox already owns the text durably. Coverage and the child's
 	// activity stamp ride the next immediate record write or shutdown flush.
 	c.recordDirty = true
 	c.signalInbox()
-	return name, nil
 }
 
 // Interrupt stops the running turn, if any, and takes back the held

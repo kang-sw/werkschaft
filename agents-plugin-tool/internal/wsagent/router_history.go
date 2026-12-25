@@ -90,6 +90,11 @@ func (c *conv) withRouter(fn func(*passiveInput) bool) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.withRouterLocked(fn)
+}
+
+// withRouterLocked is withRouter for a caller already holding c.mu.
+func (c *conv) withRouterLocked(fn func(*passiveInput) bool) bool {
 	if c.closed || c.parkedOut || c.rec.handedOff() || c.isForeign() || !c.rec.topLevelInteractiveLead() {
 		return false
 	}
