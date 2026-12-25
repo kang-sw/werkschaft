@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { generateMeadowInstances } from '../companion-stage/geometry.ts';
 import * as meadow from '../companion-stage/shader-meadow.ts';
 import { focalLength } from '../companion-stage/window-geometry.ts';
+import * as pasture from './ground-pasture-shaders.ts';
 import { createPastureGround, pastureFrame, PASTURE_ELEVATION, PASTURE_GROUND_ID, PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
 import { createDefaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import { createSkyBase } from './sky-base.ts';
@@ -59,6 +60,44 @@ test('renderFrame draws the stage meadow and samples the baked sky in its base p
     assert.equal(draws[0]!.program, sky.bound[0], 'the sky-sampling base pass is drawn first');
     const viewport = calls.filter(c => c.name === 'viewport').at(-1)!;
     assert.deepEqual(viewport.args, [0, 0, 702, 1116]);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('the gallery spring variants still match the stage shader insertion points', () => {
+  for (const shader of Object.values(pasture)) {
+    assert.equal(shader.split('uniform float uSpring;').length, 2);
+  }
+  for (const shader of [pasture.BASE_VERT, pasture.GRASS_VERT, pasture.CYPRESS_VERT]) {
+    assert.match(shader, /pCrest = mix\(pCrest, .*newLeaf\)/);
+  }
+  assert.match(pasture.BASE_FRAG, /uSpring \* spray .*1.0 - lane/);
+  assert.match(pasture.CYPRESS_VERT, /uSpring \* blossom/);
+  assert.match(pasture.FLOWER_VERT, /p \*= 1.0 \+ uSpring/);
+  assert.match(pasture.FLOWER_VERT, /petal = mix\(petal, .*uSpring\)/);
+});
+
+test('pasture spring peaks at the pin, fades out on both sides and leaves the other seasons alone', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createPastureGround(gl);
+  try {
+    const env: SkyEnvironmentFrame = { ...sky.view.getEnvironmentFrame(), season: 'spring' };
+    const view = { ...sky.view, getEnvironmentFrame: () => env };
+    function spring(seasonPhase?: GroundFrameInput['seasonPhase']) {
+      calls.length = 0;
+      ground.renderFrame!(camera(), view, frameInput({ seasonPhase }));
+      const weights = uniformValues(calls, 'uSpring');
+      assert.equal(weights.length, 4, 'terrain, grass, shrubs and flower cups');
+      assert.ok(weights.every(w => w === weights[0]));
+      return Number(weights[0]);
+    }
+    assert.equal(spring(), 1);
+    assert.equal(spring({ from: 'spring', to: 'spring', t: 0 }), 1);
+    const opening = spring({ from: 'winter', to: 'spring', t: 0.75 });
+    assert.ok(opening > 0 && opening < 1);
+    assert.equal(spring({ from: 'spring', to: 'summer', t: 0.25 }), opening);
+    assert.equal(spring({ from: 'spring', to: 'summer', t: 0.5 }), 0);
+    for (const s of ['summer', 'autumn', 'winter'] as const) assert.equal(spring({ from: s, to: s, t: 0 }), 0);
   } finally { ground.dispose(); sky.dispose(); }
 });
 
