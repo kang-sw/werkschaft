@@ -250,3 +250,63 @@ Landed on `impl/develop/wagon-clone-jeep`, range `fd3f6f1d2e..db255f2925` (`65af
 - Full `go test ./internal/wsi18n/...` verifying all 11 locale parity tests (`TestEveryUsedKeyIsInTheEnglishTable`, `TestEveryEnglishKeyIsUsed`, `TestOtherTablesHoldOnlyEnglishKeysAndNames`, `TestOtherTablesHoldEveryEnglishKey`, `TestPlaceholdersMatchEnglish`, `TestSettingsStringsAreCompleteWithoutFallback`).
 - Frontend/dashboard verification: `internal/frontendcontract`, `internal/wsdashboard` tests (Settings navigation, `/settings?section=about`, search matching `about`, lazy-fetch behavior), and a new test asserting notice text is not inlined into the rendered dashboard page or the Settings script bundle (no such size/content test exists today).
 - Desktop tests (`node --test` over `desktop/test/tray-menu.test.cjs` and main-harness tests) covering macOS/Windows/Linux About menu items, `setAboutPanelOptions`, dashboard deep-link dispatch, and packaged-file fallback.
+
+### Result (8bcbcc7736) - 2026-12-25
+
+Landed on `impl/develop/wagon-clone-jeep`, range `63f4ae7a55..8bcbcc7736`:
+- `7f19378f21`: the About API.
+- `3e74cbbaca`: adds the `open_settings` `about` enum value.
+- `25eaa748ab`: the Settings About UI and its 11 locale tables.
+- `1de642965f`: the Desktop Help > About menu.
+- `91b99dd7d8`: records Decision (7994).
+- `8bcbcc7736`: review repairs.
+
+- **API (`internal/wsdashboard/about.go`):**
+  - `GET/HEAD /api/about` and `GET/HEAD /api/about/notices` are registered next to `/api/release-notes` on the mux that `accessGuard` wraps (`daemon_http.go`). Neither route is in `accessExempt`.
+  - The notices text is stored as a dedicated `//go:embed` of `third-party-notices.md.gz`.
+  - `/api/about` returns `version`, `license`, `repository_url` (built from `releaseRepository`), `notices_url` and `notices_bytes`. `notices_bytes` is read from the gzip ISIZE trailer, so this route never decompresses.
+  - Only a GET of `/api/about/notices` decompresses the text, via `readAboutNotices`, its single call site. HEAD sets Content-Length from ISIZE.
+  - Both routes send `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Any other method gets 405 with `Allow: GET, HEAD`.
+- **MCP:** the `daemon.ui` `open_settings` section enum and `allowedUISettingsSection` now accept `about`. Per Decision (7994) this is T0 additive. The golden and generated tool files were updated together.
+- **Settings About:**
+  - `about` is a machine section in the `system-adapters` group. It is wired the same way as `extensions` across the settings nav, render, sections, search and main scripts.
+  - The panel ships as the classic script `dashboard-settings-about.js` plus `.css`. They are appended to `dashboardSettingsScriptFiles` and `SettingsCSS`.
+  - The panel shows the name, a version pill, an Apache-2.0 badge and text, and a repository link.
+  - `/api/about` is fetched on the first open and cached for the life of the page.
+  - The notices text is fetched only when the user expands it or clicks Retry. It is shown in a bounded `<pre>` (`max-height: min(60vh,560px)`, `contain: content`).
+  - The notices filter has a 200 ms debounce. It splits the text into blocks at package headings and ignores heading-like lines inside fenced license text, so each package keeps its license text. It shows "N of M sections".
+  - Leaving the section, starting a search, or `pagehide` aborts both requests and drops the text.
+  - The `/settings?section=about` deep link works.
+  - All 11 locale tables have 18 new keys each.
+- **Desktop:**
+  - The Help submenu contains `MENU.ABOUT`. On macOS it follows the app menu; on Windows and Linux it is the last menu. Its labels are in `i18n-en` and `i18n-ko`.
+  - `showAbout` calls `revealForDialog` and then loads `new URL('/settings?section=about', state.pin)`.
+  - If the dashboard has never connected or is unhealthy, `showAbout` instead calls `shell.openPath(<resources>/THIRD_PARTY_NOTICES.md)`. When the app is unpackaged, it falls back to the repository root copy, and logs when no file is found. Every path is fixed.
+  - On macOS only, `setAboutPanelOptions` is set, using `LEGAL_COPYRIGHT` from `electron/about.cjs`. A test pins that value to the one in `package-app.cjs`.
+- **Verification** (integrated, at `8bcbcc7736` unless stated):
+  - `generate-third-party-notices.py --check` exits 0, and its unittest passes 29/29.
+  - `go build ./...` passes.
+  - `go vet` on wsdashboard and mcp reports 0 warnings.
+  - `go test ./internal/wsi18n/...` passes.
+  - Anchored wsdashboard tests pass: `TestAbout*`, `TestSettingsAbout*`, `TestOpenSettingsAllowsEverySidebarSection` and `TestDashboardAssetSource*`.
+  - With `-tags browser`, `TestSettingsAboutBrowser` and `TestSettingsIAReorgBrowser` pass.
+  - The mcp golden, enum and byte-cap tests pass.
+  - The wstestutil ratchet and static-guard tests pass.
+  - frontendcontract passes.
+  - `node --test frontend-settings-*.test.js` exits 0.
+  - Desktop `npm test`: 1220 tests, 1214 passed, 0 failed, 6 skipped.
+  - Four settings browser tests fail identically on base `develop` `57229b62a7` and on this branch, so they are pre-existing failures: `TestSettingsProductionBrowser`, `TestSettingsAndEmptyRootBrowser`, `TestSettingsGearScopeBrowser` and `TestSettingsSectionTabBrowser`.
+  - Dark-theme screenshots of the About section, collapsed and with notices expanded, were captured.
+- **Review:** full review with four `:large` lenses over `63f4ae7a55..1de642965f`. That range also covers the Phase 1 repairs.
+  - Round 1: all four lenses clean. No Critical or Important findings and no escalation.
+  - The repair in `8bcbcc7736` fixed the real-world Minor findings: the repository URL now comes from a single source, HEAD no longer decompresses, the filter split is fence-aware, and tests were added for abort-then-reopen, real handler registration, missing `rust-version`, and the never-connected and openPath-failure fallbacks. A comment in `package-app.cjs` now names the second copy of the copyright string.
+  - Round 2: four fresh `:large` lenses over `1de642965f..8bcbcc7736` were all clean, with no escalation.
+  - Deferred Minor findings:
+    - GET could pass the embedded gzip through instead of decompressing.
+    - Collapsing the notices keeps the text until the section is left.
+    - The macOS About credits are English only.
+    - A Help > About navigation vetoed by `beforeunload` fails silently.
+    - The `loadURL` rejection log has no test.
+    - `handleAbout` writes JSON with its own code instead of `writeJSON`.
+    - The filter's fence toggle does not match fence length (latent: no current entry uses a 4+ backtick fence).
+- **Not run:** real OS packaging (only fixture tests ran) and a generator run on a Windows runner.
