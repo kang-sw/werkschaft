@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -697,7 +698,7 @@ func TestDirtyDeniedPathRecheckedForAdmittingSearch(t *testing.T) {
 	clock.advance(2 * snapshotTTL)
 	assertStrings(t, "admitting", find("admitting", permitted, nil, "Secret"), "sec/secret.go:SecretNew")
 	assertGit(t, "admitting", log, 0, 1)
-	if got := opener.take(repo.root); !containsString(got, "sec/secret.go") {
+	if got := opener.take(repo.root); !slices.Contains(got, "sec/secret.go") {
 		t.Fatalf("admitting search opened %q, want sec/secret.go", got)
 	}
 	denied("admitting")
@@ -756,15 +757,6 @@ func TestDirtyDeniedUnguardedCallerKeepsTTLFallback(t *testing.T) {
 	clock.advance(2 * snapshotTTL)
 	assertStrings(t, "unguarded TTL", rowNames(h.search(unguarded, "Secret")), "secret.go:SecretDirty")
 	assertGit(t, "unguarded TTL", log, 0, 1)
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // The denied marker stays bounded by the overlay: a denied entry the bound
