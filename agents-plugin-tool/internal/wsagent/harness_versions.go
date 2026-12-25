@@ -3,7 +3,11 @@
 // version gate (execCutoverFor). A version stands for a binary only while
 // that binary is unchanged: a downgrade, upgrade or reinstall since the
 // report leaves the version unknown until a process of the new binary
-// reports.
+// reports. A harness that opts into ExecCutoverSupport.PreLaunchVersion has
+// a second source: its pre-launch probe (prelaunch_version_probe.go) fills
+// a cold or changed binary's gap before its first start
+// (noteIfAbsentForBinary), never replacing a record of the same binary; a
+// live process report stays authoritative and overwrites it (note).
 //
 // Storage (ai-docs/manuals/performance.md): memory is the source of truth;
 // the file is read once when the runner is made, and each change is one
@@ -104,25 +108,29 @@ func (s *harnessVersions) get(backend string) harnessSeen {
 // note keeps a process's report of backend's version, launched from
 // binary, and appends it to the log when it changed anything. A report
 // with no version, no known binary (a rejoined process this daemon did not
-// launch) or an unresolved one is not kept.
-func (s *harnessVersions) note(backend, version, binary string) {
+// launch) or an unresolved one is not kept. It returns the record the
+// report replaced (zero when none, or when the report was not kept), read
+// under the same hold of s.mu as the write.
+func (s *harnessVersions) note(backend, version, binary string) (prev harnessSeen) {
 	if s == nil || version == "" || binary == "" || strings.HasPrefix(binary, harnessUnresolved) {
-		return
+		return harnessSeen{}
 	}
 	v := harnessSeen{Backend: backend, Version: version, Binary: binary}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.seen[backend] == v {
-		return
+	prev = s.seen[backend]
+	if prev == v {
+		return prev
 	}
 	s.seen[backend] = v
 	if s.path == "" {
-		return
+		return prev
 	}
 	raw, _ := json.Marshal(v)
 	if err := appendLine(s.path, append(raw, '\n')); err != nil {
 		fmt.Fprintf(s.log, "agent runner: save harness version: %v\n", err)
 	}
+	return prev
 }
 
 // noteIfAbsentForBinary keeps a pre-launch probe's version of backend's

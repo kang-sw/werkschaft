@@ -1,6 +1,8 @@
 package wsagent
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -74,6 +76,13 @@ func TestMain(m *testing.M) {
 	_ = os.Setenv("WS_CONFIG_HOME", filepath.Join(home, "config"))
 	_ = os.Setenv("WS_CACHE_HOME", filepath.Join(home, "cache"))
 	legacyHarnessHome = home
+	// A test that launches this binary (or an installed agy) as a harness
+	// opted into the pre-launch version probe must never spawn it with
+	// --version: its flag parsing would exit 2. Tests inject
+	// Options.probeHarnessVersion instead.
+	defaultHarnessVersionProbe = func(context.Context, string, []string, []string) (string, error) {
+		return "", errors.New("pre-launch version probe disabled in tests; inject Options.probeHarnessVersion")
+	}
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)
