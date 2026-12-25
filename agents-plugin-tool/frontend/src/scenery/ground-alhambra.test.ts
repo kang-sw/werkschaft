@@ -106,8 +106,11 @@ test('mirror follows the current pose and light, with instant season changes and
     const warm = draw('summer',12);
     assert.equal(warm.snow, 0);
     assert.ok(warm.eye[0] === 0);
-    assert.equal(warm.count, cold.count-1);
-    assert.equal(draw('autumn',18).count, cold.count);
+    // Only the first draw bakes the material lattice. A new sun
+    // direction redraws shadow depth without rebaking the materials.
+    assert.equal(cold.count, 7);
+    assert.equal(warm.count, 5);
+    assert.equal(draw('autumn',18).count, 6);
   } finally {
     ground.dispose();
     ground.dispose();
@@ -128,7 +131,14 @@ test('context loss stops draws and restoration creates fresh court and pool atta
     assert.equal(ground.render(camera, sky).drawCalls, 0);
     assert.equal(a.calls.length, 0);
     ground.onContextRestored!(b.gl);
-    assert.ok(ground.render(camera, sky).drawCalls > 0);
+    sky.stepBake(0, 0);
+    assert.equal(ground.render(camera, sky).drawCalls, 7);
+    const baked = b.calls.find(c => c.name === 'drawArrays');
+    assert.ok(baked?.framebuffer);
+    assert.ok(b.calls.some(c => c.name === 'texStorage2D' && c.framebuffer === baked.framebuffer && c.args[2] === b.gl.RG8));
+    b.calls.length = 0;
+    ground.render(camera, sky);
+    assert.ok(!b.calls.some(c => c.framebuffer === baked.framebuffer));
     assert.ok(!b.calls.some(c => c.name === 'bindTexture' && a.live.has(c.args[1] as object)));
   } finally {
     ground.dispose();

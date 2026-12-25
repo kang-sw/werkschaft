@@ -29,7 +29,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     for (const fbo of buffers) gl.deleteFramebuffer(fbo);
     for (const tex of textures) gl.deleteTexture(tex);
   }
-  function target(w: number, h: number, shadow: boolean) {
+  function target(w: number, h: number, kind: 'shadow' | 'mirror' | 'lattice') {
+    const shadow = kind === 'shadow';
     const fbo = gl.createFramebuffer();
     if (!fbo) throw new Error('Alhambra framebuffer allocation failed');
     buffers.push(fbo);
@@ -39,7 +40,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       if (!tex) throw new Error('Alhambra texture allocation failed');
       textures.push(tex);
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, depth ? gl.DEPTH_COMPONENT24 : gl.RGBA8, w, h);
+      const format = depth ? gl.DEPTH_COMPONENT24 : kind === 'lattice' ? gl.RG8 : gl.RGBA8;
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
       const filter = depth && !shadow ? gl.NEAREST : gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -54,8 +56,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         gl.TEXTURE_2D, tex, 0);
       return tex;
     }
-    const depth = attach(true);
-    const texture = shadow ? depth : attach(false);
+    if (kind === 'mirror') attach(true);
+    const texture = attach(shadow);
     if (shadow) {
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
@@ -65,14 +67,19 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     return { w, h, fbo, texture };
   }
   try {
-    const shadow = target(2048, 2048, true), mirror = target(1536, 1152, false);
+    const shadow = target(2048, 2048, 'shadow'), mirror = target(1536, 1152, 'mirror');
+    // The court and its rotated noise octaves fit the integer grid
+    // [-1024,512) × [-256,1024). No repeating or screen-space detail.
+    const lattice = target(1536, 1280, 'lattice');
+    const bake = kit.pass(shader.SKY_VERT, shader.BAKE, [[FULL_TRIANGLE, [2]]], 3);
+    let baked = false;
     let reflected = false;
     let season: Vec3 = [1, 1, 1], shadowDir: Vec3 = [0, 0, 0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p, name);
       const pass = loc('uMirrorPass'), size = loc('uTarget'), tint = loc('uSeason');
       const wind = loc('uBreeze'), direction = loc('uShadowDir');
-      const depth = loc('uShadow'), image = loc('uReflection');
+      const depth = loc('uShadow'), image = loc('uReflection'), noise = loc('uLattice');
       function sampler(name: WebGLUniformLocation, unit: number, texture: WebGLTexture) {
         gl.activeTexture(gl.TEXTURE0+unit);
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -87,6 +94,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         if (wind && scene.env) gl.uniform2f(wind, ...scene.env.windVec);
         if (depth) sampler(depth, 10, shadow.texture);
         if (image) sampler(image, 11, mirror.texture);
+        if (noise) sampler(noise, 12, lattice.texture);
       };
     }
     const mesh = buildCourt();
@@ -113,6 +121,13 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
       let draws = 5;
+      if (!baked) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, lattice.fbo);
+        gl.viewport(0, 0, lattice.w, lattice.h);
+        bake(frame);
+        baked = true;
+        draws++;
+      }
       // The architecture is static. Reuse the light-space depth until a
       // 30 m shadow would move about one texel. Both views sample that pose.
       if (Math.hypot(light[0]-shadowDir[0], light[1]-shadowDir[1], light[2]-shadowDir[2]) > .0006) {

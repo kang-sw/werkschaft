@@ -68,13 +68,42 @@ void main() {
 }
 `;
 
+// Precompute the integer samples used by the two low-frequency fbm3
+// layers. RG8 holds the whole and fractional parts of 255*hash so that
+// bilinear filtering followed by a dot product approximates vn().
+const LATTICE = 'const vec2 origin = vec2(1024.,256.);';
+export const BAKE = GL3_COMMON_HEADER + LATTICE + `
+out vec4 outColor;
+void main() {
+  float t = hash21(floor(gl_FragCoord.xy)-origin)*255.;
+  outColor = vec4(floor(t)/255., fract(t),0.,1.);
+}
+`;
 const FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + VIEW;
-export const COURT_FRAG = FRAG + LIGHT + `
+export const COURT_FRAG = FRAG + LIGHT + LATTICE + `
 in vec3 vPosition,vNormal,vColor;
 flat in highp int vMaterial;
 uniform highp sampler2DShadow uShadow;
+uniform highp sampler2D uLattice;
 uniform vec3 uSeason;
 out vec4 outColor;
+
+float grainAt(vec2 p) {
+  vec2 f = fract(p);
+  vec2 q = floor(p)+f*f*(3.-2.*f);
+  vec2 value = textureLod(uLattice,(q+origin+.5)/vec2(textureSize(uLattice,0)),0.).rg;
+  return dot(value,vec2(1.,1./255.));
+}
+
+float patina(vec2 p) {
+  float v = 0., a = .5;
+  for (int i=0;i<3;i++) {
+    v += a*grainAt(p);
+    p = ROT*p+3.1;
+    a *= .5;
+  }
+  return v/.875;
+}
 
 float sunlight(vec3 p,vec3 n) {
   vec3 q = sunSpace(p+.021*n)*.5+.5;
@@ -180,10 +209,12 @@ void main() {
   vec2 uv = abs(n.x)>.78 ? p.zy : p.xy;
   if (abs(n.y)>.79) uv = p.xz;
   float scale = length(fwidth(uv));
-  float grain = vn(uv*31.6);
-  float wear = fbm3(uv*.812+vn(uv*4.5)*.29);
+  // Fine grain can extend beyond the lattice on the long side walls.
+  vec2 fine = uv*31.6;
+  float grain = fine.x < 511. && fine.y < 1023. ? grainAt(fine) : vn(fine);
+  float wear = patina(uv*.812+grainAt(uv*4.5)*.29);
   vec3 albedo = vColor * (.778+.307*wear+.116*grain);
-  albedo *= 1.-.14*ss(.669,.871,fbm3(uv*3.614))-.07*vn(uv*vec2(.31,1.327));
+  albedo *= 1.-.14*ss(.669,.871,patina(uv*3.614))-.07*grainAt(uv*vec2(.31,1.327));
   float cavity = 1.;
   float night = ss(.065,.92,uMisc.y);
   float exterior = ss(30.61,29.57,p.z);
@@ -199,7 +230,7 @@ void main() {
   } else if (mat == ${M.earth}) {
     vec2 blocks = uv*vec2(.491,1.218);
     float seam = ss(.07,.0,abs(fract(blocks.y+.084*wear)-.5));
-    albedo *= .77+.243*wear+.196*vn(uv*3.37)-.116*seam+.071*hash21(floor(blocks));
+    albedo *= .77+.243*wear+.196*grainAt(uv*3.37)-.116*seam+.071*hash21(floor(blocks));
     float limewash = ss(.654,.78,wear+.152*(grain-.5));
     albedo += vec3(.141,.135,.117)*limewash;
   } else if (mat == ${M.cedar}) {
@@ -217,7 +248,7 @@ void main() {
     cavity *= .865+.135*ss(.144,.433,p.y);
   } else if (mat == ${M.myrtle}) {
     greenery = 1.;
-    albedo *= uSeason*(.444+.81*grain+.398*vn(p.zy*9.73));
+    albedo *= uSeason*(.444+.81*grain+.398*grainAt(p.zy*9.73));
     cavity *= .51+.49*ss(.187,1.25,p.y);
   } else if (mat == ${M.stone}) {
     vec2 joint = abs(fract(uv*1.432)-.5);
