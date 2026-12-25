@@ -42,10 +42,12 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
   const target = gl.createFramebuffer();
   if (!target) throw new Error('Granada shadow framebuffer allocation failed');
+  let capture: WebGLFramebuffer | null = null;
   const textures: WebGLTexture[] = [];
   function dispose() {
     kit.dispose();
     gl.deleteFramebuffer(target);
+    if (capture) gl.deleteFramebuffer(capture);
     for (const map of textures) gl.deleteTexture(map);
   }
   function texture(filter: number) {
@@ -94,25 +96,68 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const casters: PastureDraw[] = [], lit: PastureDraw[] = [];
-    function solid(vs: string, fs: string, mesh: { vertices: Float32Array; indices: Uint16Array | Uint32Array; visible?: Uint32Array },
-      widths: number[], instances?: Float32Array) {
-      const attrs: Parameters<typeof kit.pass>[2] = [[mesh.vertices, widths]];
-      if (instances) attrs.push([instances, [4, 4], 1]);
-      const pass = (frag: string) => kit.pass(vs, frag, attrs, 0, instances ? instances.length / 8 : 1,
-        frag === shader.DEPTH ? mesh.indices : mesh.visible ?? mesh.indices, undefined, configure);
-      casters.push(pass(shader.DEPTH));
-      lit.push(pass(fs));
+    function solid(vs: string, fs: string, mesh: ReturnType<typeof buildLand> | ReturnType<typeof buildTown>, widths: number[]) {
+      const pass = (frag: string, indices: Uint32Array) => kit.pass(vs, frag, [[mesh.vertices, widths]], 0, 1, indices, undefined, configure);
+      casters.push(pass(shader.DEPTH, mesh.indices));
+      lit.push(pass(fs, mesh.visible));
     }
     solid(shader.LAND, shader.HILL, buildLand(), [3, 3]);
     solid(shader.TOWN, shader.HOUSES, town, [3, 3, 4, 2, 3]);
-    solid(shader.TREE, shader.LEAVES, buildCrown(false), [3, 3], town.olives);
-    solid(shader.TREE, shader.LEAVES, buildCrown(true), [3, 3], town.spires);
+
+    // Once per context, keep surface data across the entire moving window.
+    // Both the sun and the reference eye see the original solid crowns.
+    capture = gl.createFramebuffer();
+    if (!capture) throw new Error('Granada grove framebuffer allocation failed');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, capture);
+    const width = Math.min(2688, size), height = 1600;
+    function attach(format: number, attachment: number) {
+      const map = texture(gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, attachment, gl.TEXTURE_2D, map, 0);
+      return map;
+    }
+    const data = attach(gl.RGBA8, gl.COLOR_ATTACHMENT0), distance = attach(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Granada grove map incomplete');
+    const crowns: PastureDraw[] = [];
+    for (const trees of [town.olives, town.spires]) {
+      const mesh = buildCrown(trees === town.spires);
+      const pass = (vs: string, fs: string, setup?: typeof configure) =>
+        kit.pass(vs, fs, [[mesh.vertices, [3, 3]], [trees, [4, 4], 1]], 0, trees.length / 8, mesh.indices, undefined, setup);
+      casters.push(pass(shader.TREE, shader.DEPTH, configure));
+      crowns.push(pass(shader.CAPTURE, shader.MATERIAL));
+    }
+    const leaves = kit.pass(shader.GROVE_VIEW, shader.LEAVES, [[QUAD, [2]]], 6, 3, undefined, undefined, program => {
+      const lighting = configure(program);
+      const material = gl.getUniformLocation(program, 'uCrownMaterial'), z = gl.getUniformLocation(program, 'uCrownDepth');
+      return () => {
+        lighting();
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, data);
+        gl.uniform1i(material, 3);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, distance);
+        gl.uniform1i(z, 4);
+        gl.activeTexture(gl.TEXTURE0);
+      };
+    });
     const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3);
     const flare = kit.pass(shader.FLARE, shader.HALO, [[QUAD, [2]], [town.lights, [4], 1]], 6, town.lights.length / 4);
 
     function draw(frame: Frame, direction: Vec3, current: Vec4) {
       seasons = current;
       let draws = 0;
+      if (capture) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, capture);
+        gl.viewport(0, 0, width, height);
+        gl.clearDepth(1);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.depthFunc(gl.LESS);
+        for (const pass of crowns) pass(frame);
+        gl.deleteFramebuffer(capture);
+        capture = null;
+        draws += crowns.length;
+      }
       if (dot3(direction, sun) < Math.cos(.02 * DEG)) {
         sun = direction;
         casting = true;
@@ -137,6 +182,11 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, depth);
       for (const pass of lit) pass(frame);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      leaves(frame);
+      gl.disable(gl.BLEND);
+      draws++;
       if (scene.env!.nightFactor > .09) {
         gl.depthMask(false);
         gl.enable(gl.BLEND);

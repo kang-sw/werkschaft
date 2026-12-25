@@ -110,13 +110,23 @@ test('pan and season reuse sun depth, clock changes invalidate it, and context l
     assert.equal(ground.label, '그라나다');
     const frame = ground.renderFrame!(camera, sky, input);
     assert.equal(frame.drawCalls, draws().length);
-    assert.ok(draws().some(c => c.framebuffer));
+    const capture = draws()[0]!.framebuffer;
+    assert.ok(capture);
+    assert.equal(draws().filter(c => c.framebuffer === capture).length, 2);
+    assert.ok(calls.some(c => c.name === 'deleteFramebuffer' && c.args[0] === capture));
     calls.length = 0;
     ground.renderFrame!(pose, sky, { ...input, seasonPhase: { from: 'summer', to: 'autumn', t: .25 } });
     assert.ok(draws().every(c => !c.framebuffer));
-    assert.ok(!calls.some(c => c.name === 'bufferData'));
-    assert.equal(uniforms(calls, 'uSeasons').length, 4);
-    assert.deepEqual(uniforms(calls, 'uMasonry'), [[2], [2], [2], [2]]);
+    assert.ok(!calls.some(c => c.name === 'bufferData' || c.name === 'texStorage2D'));
+    assert.deepEqual(uniforms(calls, 'uCrownMaterial'), [[3]]);
+    assert.deepEqual(uniforms(calls, 'uCrownDepth'), [[4]]);
+    const triangles = draws().reduce((sum, c) => {
+      const elements = c.name === 'drawElementsInstanced';
+      return sum + Number(c.args[elements ? 1 : 2]) * Number(c.args[elements ? 4 : 3] ?? 1) / 3;
+    }, 0);
+    assert.ok(triangles > 100000 && triangles + 500 < 240000);
+    assert.equal(uniforms(calls, 'uSeasons').length, 3);
+    assert.deepEqual(uniforms(calls, 'uMasonry'), [[2], [2], [2]]);
     for (const weights of uniforms(calls, 'uSeasons')) assert.deepEqual(weights, [0, .75, .25, 0]);
     const x = Math.tan(pose.yaw), y = Math.tan(pose.pitch);
     for (const shift of uniforms(calls, 'uParallax')) assert.deepEqual(shift, [22*x, 22*y, x, y]);
@@ -125,8 +135,8 @@ test('pan and season reuse sun depth, clock changes invalidate it, and context l
     const env = sky.getEnvironmentFrame();
     const changed = { ...sky, getEnvironmentFrame: () => ({ ...env, keyDir: env.moonDir, nightFactor: 1, wetness: .71, snowCover: .33 }) };
     ground.renderFrame!(pose, changed, { ...input, reducedMotion: true });
-    assert.ok(draws().some(c => c.framebuffer));
-    assert.equal(draws().filter(c => !c.framebuffer).length, 6);
+    assert.equal(draws().filter(c => c.framebuffer).length, 4);
+    assert.equal(draws().filter(c => !c.framebuffer).length, 5);
     for (const shift of uniforms(calls, 'uParallax')) assert.deepEqual(shift, [0, 0, 0, 0]);
     assert.ok(uniforms(calls, 'uWeatherEnv').some(([wet, snow]) => wet === .71 && snow === .33));
     calls.length = 0;
