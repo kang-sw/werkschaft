@@ -539,6 +539,12 @@ func TestPreLaunchCacheNoteLive(t *testing.T) {
 		t.Fatalf("an empty live report changed the negative result: ok=%v calls=%d", ok, calls.Load())
 	}
 	c.noteLive("bad", "1.6.5")
+	c.mu.Lock()
+	afterBad := slices.Clone(c.order)
+	c.mu.Unlock()
+	if !slices.Equal(afterBad, []string{"other", "bad"}) {
+		t.Fatalf("FIFO order after replacing bad = %q, want it moved to the newest slot", afterBad)
+	}
 	if v, ok := c.lookupOrProbe(ctx, "bad", clock.Now, fail); !ok || v != "1.6.5" || calls.Load() != 2 {
 		t.Fatalf("after a live report over a failure: %q %v calls=%d", v, ok, calls.Load())
 	}

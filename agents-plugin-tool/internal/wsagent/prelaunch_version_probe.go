@@ -208,8 +208,10 @@ func (c *preLaunchVersionCache) lookupOrProbe(ctx context.Context, binary string
 			e.version = ""
 			e.failedAt = now()
 		}
-		// order lists only completed entries still in the cache: never one
-		// a live report replaced.
+		// order lists only completed entries still in the cache. Defensive:
+		// nothing removes an in-flight entry but its own prober's cancel
+		// branch above (noteLive only sets e.live on one), so e is still
+		// cached here.
 		if c.entries[binary] == e {
 			c.order = append(c.order, binary)
 		}
