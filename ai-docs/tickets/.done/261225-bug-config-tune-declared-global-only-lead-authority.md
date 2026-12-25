@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8b272d62abe74701
 sage-review-completeness-reviewed: 8b272d62abe74701
+completed: 2026-12-25
 ---
 
 # Enforce RequiresLeadAuthority on GlobalOnly Declared config.tune Keys
@@ -105,3 +106,14 @@ Dogfood `#417` identified a local privilege-boundary gap in MCP `config.tune` fo
 - Confirm `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new violations.
 
 **Done when:** `declaredConfigKey.entry()` derives `RequiresLeadAuthority` from `wsconfig.GlobalOnly`, the refusal/positive/`ws/do`/invariant tests above pass alongside the updated companion tests, the full-package `-race` runs and static guards are green, and Scenario Sheet Row 91 plus the `ws-mcp.md` note are committed.
+
+### Result (733fee25c8) - 2026-12-25
+
+**Landed** (`c8f5d4b3a5..733fee25c8`):
+- `89fb2a4f24` — `declaredConfigKey.entry()` (`agents-plugin-tool/internal/mcp/config_manifest.go`) sets `RequiresLeadAuthority: wsconfig.GlobalOnly(k.Key)`; the only reader for `config.tune` is `handleConfigTune` (`server_dispatch_config.go:100`). Static `configRegistry` rows built via `entry()` (`computer_use.*`) see their GlobalOnly registration because `wsconfig` `init` runs before `mcp` var init; `mcp`-registered manifest keys resolve `entry()` at call time.
+- `7931f1a95b`, `733fee25c8` — keyless companion tests (`dashboard_companion_compat_test.go`, `dashboard_companion_test.go` `TestCompanionStdioHandoff`) pass a registered lead key; enum/scope negatives assert the enum or `is global-only` text and the absence of `session_key`, and the project-scope refusal proves zero write to both global and project files; the stdio child moved to `wstestutil.WaitContext`. No other keyless GlobalOnly `config.tune` test callers were found. New `config_tune_declared_lead_authority_test.go`: `TestDeclaredGlobalOnlyEntriesRequireLeadAuthority` (invariant over `configRegistry`, `extraDeclaredConfigKeys`, `manifestGlobalOnlyKeys`, the shipped dashboard manifest, and `wsconfig.RegisteredItemKeys()`, with exemptions `workflow.skeptical_posture` / `agent.harness_instructions.*` / `ItemCompanionWorkBinding` asserted refused with zero write), `TestConfigTuneDeclaredGlobalOnlyRefusalMatrix`, `TestConfigTuneDeclaredGlobalOnlyLeadPaths` (lead key, hosted autofill omitted/blank, keyless non-GlobalOnly), `TestDoConfigTuneDeclaredGlobalOnlyMatrix`.
+- `26b8dfcadb`, `ded5bb545a` — `release-compatibility.md` Row 91 (T0; Rows 85/87/88/90 reserved in flight, 86/89 landed) and the `ws-mcp.md` `WS_MCP_CONFIG_MANIFESTS` note.
+
+**Verification:** focused `go test` (new authority tests, `TestCompanion*`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`) 35 top-level PASS / 0 FAIL at HEAD; focused `-race` of the new tests + `TestCompanion*` + deadline-clamped tests 116 PASS / 0 FAIL; full `go test ./internal/mcp/` (non-race) only `TestCodeModeCatalogVisibilityParityAndMemoryCache` failed — intermittent, reproduced 1/6 on base via `-overlay`; `go test -race ./internal/wsconfig/...` ok. Full `-race` runs of `internal/mcp` and `internal/wsdashboard` hit 45m/40m package deadlines under lock-pool saturation; failures near the deadline pass in isolation. `TestDaemonCloseUnregistersNotifySuppressionAndClosesWatchers` fails only with `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` overridden and passes with temp `TMPDIR` only (test-env artifact, not this change).
+
+**Decisions:** `workflow.skeptical_posture` stays unexposed (not resolvable via `resolveConfigEntryForKey` or manifests; `config.tune` refuses it as an unknown key). Review: full (four `:large` lenses) clean on `c8f5d4b3a5..7931f1a95b` with 5 Minor, all closed in Round 2 (`7931f1a95b..733fee25c8`, clean).
