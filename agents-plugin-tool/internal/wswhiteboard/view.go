@@ -266,6 +266,18 @@ type TicketResolver interface {
 	TicketStatus(stem string) (status string, ok bool)
 }
 
+// TicketLeaseResolver is an optional TicketResolver extension that reports
+// whether a ticket's work has started. started is true when the host's
+// ticket index holds an active lease on the stem. known is false when the
+// host has no readable ticket index (a plain folder, an index-absent or
+// unreadable project); the board then falls back to its own evidence, an
+// open implementing topic linked to the stem. Like TicketStatus it must be
+// bounded, read-only and fail-open.
+type TicketLeaseResolver interface {
+	TicketResolver
+	TicketStarted(stem string) (started, known bool)
+}
+
 // TicketBadge is one linked ticket as a topic bar shows it.
 type TicketBadge struct {
 	// Stem is the full stem; Name is the stem without its date prefix, the

@@ -22,4 +22,11 @@ type Env struct {
 	// existing open topic are accepted, and each log line and panel recap
 	// is stored behind the attribution prefix naming StatusAuthor.
 	StatusAuthor string
+	// Tickets, when non-nil, lets the response-only structural warnings
+	// resolve the ticket:<stem> targets of waiting topics. It runs under
+	// the board lock and must do bounded, read-only, fail-open lookups
+	// without acquiring session or board locks. A resolver that also
+	// implements TicketLeaseResolver supplies lease awareness. Nil skips
+	// every ticket-aware warning.
+	Tickets TicketResolver
 }
