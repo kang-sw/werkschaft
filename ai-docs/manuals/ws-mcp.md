@@ -1321,16 +1321,17 @@ refuses previews as its source (`internal/wsdashboard/fs_capability.go`
 states the rules). Static web cards retain `webCardDenied`: dot paths and
 gitignored files are refused, and gitignore errors fail closed inside a
 repository. A file outside the root offers the copies only, not the file view,
-with two exceptions. For a viewer on this machine, a link to one anywhere on
-the dashboard opens in the preview card, and an HTML file also in a sandboxed
-tab of its own: the click posts `POST /s/<reply-id>/fs/outside {"path"}`,
-which answers only a loopback (`localViewer`; 404 otherwise, a LAN token
-holder included), same-origin (`sameOrigin`; 403 otherwise) POST with no
-board/live-ring provenance check (older messages, user messages, tool output,
-and file mentions work alike), and mints a 15-minute capability for the linked
-file's folder, served to this machine only on `/s/<reply-id>/fs/ocap/` and
-`/fs/oview/`. A volume root, the home, a folder directly under either, or a path
-checked when the daemon cannot determine its home grants the linked file alone. `~/.ssh`,
+with two exceptions. A local viewer can preview a file linked anywhere on the
+dashboard. HTML files also open in a sandboxed tab. Clicking the link sends
+`POST /s/<reply-id>/fs/outside {"path"}`. The route answers only a loopback
+request (`localViewer`), returning 404 otherwise, including to a LAN token
+holder. It also requires a same-origin request (`sameOrigin`), returning 403
+otherwise. There is no board or live-ring provenance check, so older messages,
+user messages, tool output, and file mentions work alike. The POST mints a
+15-minute capability for the linked file's folder. That capability is served
+only to this machine on `/s/<reply-id>/fs/ocap/` and `/fs/oview/`. A volume
+root, the home, a folder directly under either, or a path checked when the
+daemon cannot determine its home grants the linked file alone. `~/.ssh`,
 `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.netrc`, and `~/.docker` stay denied
 to agent-reachable local requesters (`daemon.curl` and `daemon.screenshot`
 renderers, including cookie-free screenshot capability fetches) through
