@@ -163,3 +163,32 @@ Verification:
 - Schema budget: `TestListedToolSchemasFitByteCap` and `TestAllToolSchemasFitByteCapRatchet` pass with the 1450 B cap and `nil` exemptions; `ws` and `wsflow` `fs.grep` schemas measure about 1356 B / 1360 B; `ws/doc` for `fs.grep` still shows the full 15-value union with `Array<...>`; an array containing an invalid element is rejected pre-handler with the 15-value message.
 - The shipped prompt docs, `manifest.json`, and `testdata/harness-wording/*` goldens are updated together; `TestHarnessWordingGolden` (`internal/mcp/playbook_harness_golden_test.go:74`) and the wsflow mirroring and skill-authoring checks pass.
 - Static and wait guards pass: `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestWindowsTestStaticGuards`, `TestTestwaitRatchet`.
+
+### Result (25ff758746) - 2026-12-25
+
+Landed on `impl/develop/steep-unify-poppy` over `cdb516b296..25ff758746`, integrated with develop 18c8a9466b:
+
+- `df19785e39` wscodeindex usage contract spine (`usage.go`, `LowerBoundNote` extended in `index.go`).
+- `2471c163ae` `SearchUsage` hybrid pipeline and classifier (`usage.go`, `usage_classify.go`), with `runTextGrep` visit hook in `text.go`. Behavior: text prefilter, on-demand gotreesitter classification under daemon-wide `min(4, NumCPU)` parse slots, 200-file candidate cap, Tier 1 early exit, Group B canonical kind priority `possible_call` > `import` > `type_ref` > `ref`, Group C zones, and Tier 3 fallback with `index_status`. No SQLite schema change.
+- `683b43cdac` MCP wiring for `fs.grep` `kind` Group B/C: `toolsot/02_execution.d.ts` `@rawSchema` anyOf, plus `fs_symbol_{scope,search,format,page}.go`, golden, and return-shape baseline. Schema measures 1345 B (ws) / 1349 B (wsflow) under the 1450 B cap.
+- `c4e15c75c9` shipped prose: `explore.md`, `code-reviewer.md`, `subagent-rules.md`, `wsflow-guide-capabilities-and-flows.md`. Also `manifest.json`, the harness-wording goldens, and `release-compatibility.md` Row 88 (T0; combined with the P0 extractor-v2 text at the develop merge).
+- `5787f5187e` merge of develop 3e16a0f86e (P0 grammar lease API). `usage.go` now leases grammars and releases them after the pipeline workers join (`releaseLanguages`).
+- `f20638c512` lease-residency tests (`TestSearchUsageReleasesGrammarLeases`, `TestSearchUsageSQLBusyDegradesToText`).
+- `2a6b28c7b6` TypeScript `TgErr` expectation moves to Tier 1. Since the P0 grammar repairs, `let = ;` is confined to its own statement, so the following call parses cleanly; the Go fixture still covers the ERROR-touching Tier 2 path.
+- `112673224f` merge of develop 18c8a9466b (mailbox.send byte-cap hotfix).
+- `25ff758746` review repair: Python `definition()` mirrors Group A extractor reachability. Module and class-body assignments and `type_alias_statement` left identifiers are now definition sites; function-body assignments stay refs. Covered by `TestSearchUsagePythonGroupB`.
+
+Verification on the integrated head `25ff758746`:
+
+- `go build ./...` and `go vet` (wscodeindex, mcp): clean.
+- `go test ./internal/wscodeindex/`: ok (38.3s). Targeted `-race -run '^(TestUsage.*|TestSearchUsage.*|TestSearchText.*|TestManager.*)$'`: ok.
+- mcp focused `-run '^(TestFSSymbol.*|TestFSGrep.*|TestDoFSGrepSymbol.*|TestListedToolSchemasFitByteCap|TestAllToolSchemasFitByteCapRatchet|TestToolsGoldenParity|TestDocReturnShape.*|TestHarnessWordingGolden.*)$'`: ok.
+- Full `go test ./internal/mcp/` on wsl-build: ok except `TestSkillAuthoringRelocatedOutOfRsrc`. That test needs `ai-docs/manuals`, which the remote tree lacks; the lead accepted it as an environment artifact, and it passes locally.
+- Guards passed earlier on the branch (`TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`), as did `generate-package-assets.py --check`.
+
+Review: full four-lens review at `:large` over `cdb516b296..2a6b28c7b6`. Correctness, fit, and performance were clean with Minors only. The test lens found one Important issue (Python definition sites emitted as Group B rows), repaired in `25ff758746`; a fresh Round 2 test reviewer over `2a6b28c7b6..25ff758746` was clean. Minors are deferred per lead policy.
+
+Deviations:
+
+- `ws/doc` renders `kind`'s array branch as `Array<string>`, not the 15-value union (`tool_catalog.go` `catalogSchemaType` display limitation; lead accepted option (a); no toolgen change in this ticket).
+- An invalid array element is refused by the handler with the full 15-value message, not in ws/do preflight.
