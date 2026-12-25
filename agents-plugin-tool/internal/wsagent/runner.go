@@ -135,7 +135,8 @@ type LeadMail interface {
 	// Drain claims every message waiting for key and returns each as the
 	// text the session's model reads for it, oldest first. relation, when
 	// not nil, names how a sender (its reply-id) relates to the session
-	// ("parent", "child", "peer"; "" for none), for the message's head.
+	// ("parent", "child", "peer"; "" for none), for the message's head
+	// and ClaimedMail.Relation.
 	Drain(root, key string, relation func(sender string) string) ([]ClaimedMail, error)
 	// Return puts texts, mail a Drain claimed and the session never read,
 	// back in key's mailbox for its next claim: the session moved to a
@@ -147,8 +148,9 @@ type LeadMail interface {
 // and its sender's reply-id, "" for system mail or a sender with none.
 // Body is the raw message body before envelope formatting and Relation the
 // relation Drain computed for Sender ("parent", "child", "peer", "remote",
-// ...); both are in-memory only, and a Drain that leaves them empty falls
-// back to Text's envelope and Runner.mailRelation (parentMailInstruction).
+// ...); both are in-memory only. The daemon's Drain always sets them; when a
+// Drain (a test fake) leaves them empty, parentMailInstruction falls back to
+// Runner.mailRelation and strips a formatMailEnvelope-shaped Text.
 type ClaimedMail struct {
 	Text     string
 	Sender   string

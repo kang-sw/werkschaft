@@ -109,7 +109,7 @@ func (c *conv) mailChanged() {
 	if len(mail) > 0 {
 		c.stopIdleCompactionNudgeTimer()
 	}
-	if !rec.Lead {
+	if !rec.Lead && !rec.isBoardSidecar() {
 		// Record the parent's assignment at claim time, before any steer or
 		// hold, so every delivery exit (steer, kick, <held-mail>) and
 		// commitMailSteers' snapshot carry it into the next compaction's
