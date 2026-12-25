@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5c427ce5747642d5
 sage-review-design-reviewed: 5c427ce5747642d5
+completed: 2026-12-25
 ---
 
 # Post-Promotion Disposition Signal, Restored Whiteboard State Rules, and Ticket-Aware Structural Warnings
@@ -108,3 +109,39 @@ Implement the three-layer promotion-signal and whiteboard state/ticket hygiene g
      - Prompt/golden/manifest guards pass (`TestWhiteboardSidecar*` incl. `TestWhiteboardSidecarLeadPrompts` and `TestWhiteboardSidecarExecutorPromptContract`, `TestVanillaWorkflowModeManualAndContext` and the other `workflow_mode_manual_test.go` tests, `TestHarnessWordingGolden`, the 9600 B read-cap tests in `whiteboard_views_read_test.go`, the prompt-digest tests in `whiteboard_prompt_digest_test.go`, `TestDocReturnShapePreservesExistingSurfaces`).
      - Unit & MCP tests cover: (a) `waiting` topic on unleased `ready/` ticket with no open ask emits the new `structuralWarnings` string in `Outcome.Info` and `mcp/whiteboard_tools.go` outputs it under `info:`; (b) `waiting` topic on leased `ready/` ticket does not warn; (c) `waiting` topic with open ask does not warn; (d) plain-folder fallback without origin ticket index behaves cleanly without false warnings or I/O errors; (e) existing `discussing_without_open_items` and `waiting_without_implementing` tests remain green.
      - Run targeted `go test -race` across `./internal/wswhiteboard/...`, `./internal/mcp/...` (prompt/whiteboard/return-shape suites), and `./internal/wsdoc/...`.
+
+### Result (3b0acb7936) - 2026-12-25
+
+Landed on `impl/develop/silk-penny-genre` (`6b1c9111aa..3b0acb7936`; develop `78cf9b7446` merged at `17b0552ed2`).
+
+- **Lead promotion signal (`ticket-section.md`):** the `Next:` line proposes `ready/` promotion as the default through a policy ask (`todo/` only on an explicit backlog choice). After promotion the lead must report one of four dispositions: start now; queued into a named parallel batch or execution queue; held on a named prerequisite or policy; retained in backlog. `Start Run` is scoped to tickets dispositioned to start now. After `tickets.close`, the lead reviews and relays any reverse-dependent notices it reports. No execution-slot or WIP-cap wording.
+- **Whiteboard state rules restored:** `whiteboard-execute.md` bullet 7 (appended after the sibling's text) and `vanilla-whiteboard-execute.md` restore three rules: keep ticketed topics open through `ready/` promotion; never park an unstarted `ready/` ticket in `waiting` without an open ask; move merged work to `awaiting-confirmation` with a final `check`. Still 12 bullets; the 342 B wref line is untouched; pinned by `TestWhiteboardStateTicketHygieneRules`.
+- **Executor relay:** `whiteboard-executor.md:64-67` inspects `info:` lines and relays the structural warnings verbatim under `## Issues`. It also flags state/ticket mismatches. The sibling's `## Editorial Notes` line is kept verbatim. The sidecar `whiteboard.update` success response previously never printed `outcome.Info`. It now emits one `info:` line per structural warning, never the lead's stale or transition nudges.
+- **Server warning `waiting_ready_unstarted: "<topic>" (ticket:<stem>)`:** fires for a non-closed `waiting` topic with no `StatusOpen` item whose `ticket:` waiting target is in `ready/` and not started.
+  - Under the board lock, Apply only collects `Outcome.WaitingReady` candidates, using the stat-based `Env.Tickets` status resolver.
+  - After all locks are released, the MCP handler loads the cache-only ownership view at most once per committed update that has candidates.
+  - A ticket counts as started when it has a self/local/remote lease or is closed on origin. When the index is absent, unknown or partial, it counts as started only if an open `implementing` topic links it.
+  - The warning is then formatted with `wswhiteboard.WaitingReadyUnstartedWarning`.
+  - Response-only: no refusals and no synthesized asks. The `Info` text of the two existing warnings is byte-identical.
+- **Artifacts:** `rsrc/manifest.json` and the three harness goldens were regenerated. The `wsrsrc` legacy-manual pin moved by +560 B, which equals the `ticket-section.md` delta.
+- **Compatibility:** release-compatibility Row 94, T0 `(7560)`. Pointer 95; Row 93 is reserved by an unmerged branch, and whichever lands second renumbers.
+
+Verification (on `d9f12cf185`; `3b0acb7936` is docs-only):
+- `go build ./...` and `go vet` (wswhiteboard, mcp): ok, 0 warnings. gofmt is clean on touched files.
+- `generate-package-assets.py --check`: ok. `go test ./internal/wsrsrc/...`: ok.
+- wswhiteboard anchored structural, topic-state, waiting and nudge suites: ok. The full package passed pre-merge.
+- internal/mcp anchored `TestWhiteboard.*|TestBoardSidecar.*|TestHarnessWordingGolden|TestDocReturnShapePreservesExistingSurfaces|TestVanilla.*|TestWorkflowMode.*`: ok (243 s).
+- Targeted `-race` on the new resolver and handler tests: ok.
+- `wsdoc` is untouched, so it was not run.
+
+Review: full, four `:large` lenses over `6b1c9111aa..f21d1049db`.
+- Round 1: correctness, fit and test clean (Minor only); performance had one Important (lock-held lease load).
+- Repair: `45d5b6bfcb` and `d9f12cf185`.
+- Round 2: fresh correctness and performance reviewers, clean over `6b1c9111aa..3b0acb7936`.
+
+Performance rationale: the remaining ~15-20 cache-only git spawns (~200-300 ms) run only on updates with candidates, and only after every lock is released, so they delay only the caller's own response. Fetch-free and log-free.
+
+Decisions:
+- Lease awareness happens in the host after the lock, not inside Apply, to meet the Bounded performance constraint. `TicketLeaseResolver` remains the exported lease contract.
+- The sidecar relays structural warnings as `info:` lines, because the executor path never received `Info`, which the ticket background had assumed.
+- The lighter lease-only loader is not done (Minor).
