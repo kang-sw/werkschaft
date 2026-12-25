@@ -432,7 +432,14 @@
       }
     },
     "261225-feat-exec-locked-race-group-multi-host": {
-      "registered_at": "2026-12-25T12:18:13Z"
+      "registered_at": "2026-12-25T12:18:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T14:33:02Z"
+      }
     },
     "261225-feat-scenery-world-engine-skeleton": {
       "registered_at": "2026-12-25T11:41:43Z",
