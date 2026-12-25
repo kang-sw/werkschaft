@@ -29,6 +29,8 @@ on:
       - "scripts/dev.py"
       - "scripts/test_dev*.py"
       - "agents-plugin-wsflow/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "LICENSE"
   workflow_call:
     inputs:
       retry_deadline:
