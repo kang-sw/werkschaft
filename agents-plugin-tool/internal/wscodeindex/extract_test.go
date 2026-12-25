@@ -529,6 +529,7 @@ int proto(void);
 			"type t1 5-5 point | struct point | map[doc_lines:1]",
 			"type t1 6-6 point_t | typedef struct point point_t",
 			"fn t1 7-7 make | static int *make(int n)",
+			"fn t1 8-8 proto | int proto(void) | map[decl:true]",
 		}},
 		{"rust", `macro_rules! sq { ($x:expr) => { $x * $x }; }
 pub struct W { a: i32 }
