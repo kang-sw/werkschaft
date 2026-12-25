@@ -200,6 +200,12 @@ def run_daemon_start(dev, launcher, staged, build_time: int, plugin_dir,
         "WS_MCP_AGENT_SESSION_KEY",
     ):
         env.pop(name, None)
+    # A restart from inside a job can inherit that job's per-job GOTMPDIR
+    # (<exec-exits>/gotmp/<id>), which terminal cleanup deletes. Compare
+    # normalized, separator-agnostic segments so Windows paths match too.
+    tmp_segments = dev.os.path.normcase(env.get("GOTMPDIR", "")).replace("\\", "/").split("/")
+    if any(a == "exec-exits" and b == "gotmp" for a, b in zip(tmp_segments, tmp_segments[1:])):
+        env.pop("GOTMPDIR", None)
     # restart_daemon retains the starter lock through start and rollback.
     env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
     # Dev daemon reloads suppress the standalone Win32 startup splash.
