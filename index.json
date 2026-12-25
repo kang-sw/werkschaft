@@ -412,19 +412,6 @@
     "261225-feat-code-index-rust-3tier-extractor": {
       "registered_at": "2026-12-25T10:16:01Z"
     },
-    "261225-feat-code-index-warm-refresh-and-win-v3-verify": {
-      "registered_at": "2026-12-24T17:23:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:56:38Z",
-        "impl": {
-          "branch": "impl/develop/until-duh-twirl"
-        }
-      }
-    },
     "261225-feat-scenery-world-engine-skeleton": {
       "registered_at": "2026-12-25T11:41:43Z",
       "lease": {
@@ -448,7 +435,14 @@
       "registered_at": "2026-12-25T23:30:49Z"
     },
     "261226-bug-whiteboard-only-toggle-only-and-init-race": {
-      "registered_at": "2026-12-25T23:19:49Z"
+      "registered_at": "2026-12-25T23:19:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T23:37:34Z"
+      }
     },
     "261226-bug-wsconfig-dir-watchers-outlive-released-worktrees": {
       "registered_at": "2026-12-25T23:30:44Z"
