@@ -63,10 +63,17 @@ type SelfCounters struct {
 	AuditRingReloads     uint64
 }
 
-// SelfRuntime are Go runtime gauges at one sample.
+// SelfRuntime are Go runtime gauges at one sample, read STW-free from
+// runtime/metrics. Unavailable metrics read as 0.
 type SelfRuntime struct {
-	HeapAllocBytes uint64 // /memory/classes/heap/objects:bytes
-	Goroutines     uint64 // /sched/goroutines:goroutines
+	HeapAllocBytes    uint64 // /memory/classes/heap/objects:bytes
+	HeapInuseBytes    uint64 // heap objects + /memory/classes/heap/unused:bytes
+	HeapIdleBytes     uint64 // /memory/classes/heap/free:bytes + released
+	HeapReleasedBytes uint64 // /memory/classes/heap/released:bytes
+	HeapStacksBytes   uint64 // /memory/classes/heap/stacks:bytes
+	GCHeapGoalBytes   uint64 // /gc/heap/goal:bytes
+	GCCyclesTotal     uint64 // /gc/cycles/total:gc-cycles
+	Goroutines        uint64 // /sched/goroutines:goroutines
 }
 
 // SelfSample is one stored sample. Rates are per second over the interval
