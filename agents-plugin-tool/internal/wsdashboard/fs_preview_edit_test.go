@@ -762,7 +762,7 @@ func TestFSPreviewEditMidSaveReplacement(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest("POST", "/", nil)
 			req.Host, req.RemoteAddr = "127.0.0.1:9000", "127.0.0.1:1234"
-			savePreviewFileAttempt(rec, req, "livesession", f.project, "replacement.txt", true,
+			savePreviewFileAttempt(rec, req, fileViewerPolicy{}, "livesession", f.project, "replacement.txt", true,
 				fsPreviewEditRequest{Content: "draft\n", ExpectedSHA256: previewSHA([]byte("old")), Force: tc.force}, true, hook)
 			previewEditJSON(t, rec, tc.status)
 			disk, err := os.ReadFile(path)

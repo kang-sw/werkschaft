@@ -96,7 +96,7 @@ func (d *Daemon) handleFSWatch(w http.ResponseWriter, r *http.Request, replyID s
 		http.Error(w, "local same-origin browser required", http.StatusForbidden)
 		return
 	}
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		fsNotFound(w)

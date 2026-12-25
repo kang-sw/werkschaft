@@ -62,7 +62,7 @@ func (d *Daemon) handleFSGitMarks(w http.ResponseWriter, r *http.Request, replyI
 
 func (d *Daemon) readFSGitMarks(r *http.Request, replyID string, generation uint64) (fsGitMarksAnswer, bool, error) {
 	var a fsGitMarksAnswer
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		return a, false, os.ErrPermission

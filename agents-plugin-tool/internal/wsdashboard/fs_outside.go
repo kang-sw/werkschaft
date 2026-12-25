@@ -51,9 +51,11 @@ import (
 //   - a folder too wide to hand out grants the linked file alone
 //     (wideFolder): a volume root, the user's home, or a folder directly
 //     under either;
-//   - a path at or under an always-denied credential location (outsideDenied)
-//     never opens, by written/resolved path or file identity, whatever links
-//     it; Linux process environment files are denied too;
+//   - for an agent-reachable local requester (fileViewer), a path at or
+//     under an always-denied credential location (outsideDenied) never
+//     opens, by written/resolved path or file identity, whatever links it;
+//     the local owner is not held to that list. Linux process environment
+//     files are denied to both;
 //   - below the granted folder, a path with a dot-named segment is refused
 //     as the in-root capability route refuses it for every viewer
 //     (dotDenied), so a
@@ -226,7 +228,7 @@ func grantOutside(deny *denySet, abs string) (outsideGrant, bool) {
 	if len(g.Root)+len(g.Name) > fsOutsidePathMax {
 		return outsideGrant{}, false
 	}
-	g.Only = wideFolder(g.Root, deny.homeDirs())
+	g.Only = wideFolder(g.Root, deny.guardHomes())
 	return g, true
 }
 
@@ -322,8 +324,9 @@ type fsOutsideAnswer struct {
 }
 
 // handleFSOutside serves the mint route of one session (see the file
-// comment). Authenticated local viewers receive 403 for protected paths and
-// 404 for missing files. Remote viewers learn neither.
+// comment). The local owner (fileViewer) is refused only by path hygiene;
+// agent-reachable local requesters receive 403 for protected paths. Both
+// receive 404 for missing files. Remote viewers learn neither.
 func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -356,9 +359,10 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		fsNotFound(w)
 		return
 	}
-	deny := newDenySet()
+	viewer := d.fileViewer(r)
+	deny := viewer.newDenySet()
 	attachment := false
-	if allowed, status := attachmentAccess(req.Path); status == http.StatusOK {
+	if allowed, status := viewer.attachmentAccess(req.Path); status == http.StatusOK {
 		deny, attachment = allowed, true
 	} else if status == http.StatusNotFound {
 		fsNotFound(w)
@@ -467,8 +471,11 @@ func (d *Daemon) handleFSOutsideCapability(w http.ResponseWriter, r *http.Reques
 		fsNotFound(w)
 		return
 	}
-	deny := newDenySet()
-	if g.Only && path == g.Name {
+	// The redeeming request's own policy, never the minting one's: a
+	// capability minted for the owner still refuses an agent's request.
+	viewer := d.fileViewer(r)
+	deny := viewer.newDenySet()
+	if !viewer.owner && g.Only && path == g.Name {
 		if allowed, ok := attachmentDenySet(entrySpelling(g.Root, path)); ok {
 			deny = allowed
 		}

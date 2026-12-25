@@ -27,7 +27,8 @@ import (
 //     holds one or a moved folder with a .git entry of its own.
 //   - Every source and the target folder lie inside the browsing root
 //     lexically and once resolved through every symlink (containedEntry),
-//     and pass the sensitive-path denylist (denySet.localPath) for the very
+//     and pass the request's sensitive-path denylist (fileViewer: none for
+//     the local owner; denySet.localPath) for the very
 //     path the write uses. Below a copied folder each entry passes it too:
 //     by string under the root as written and as resolved (aliasRoots), and
 //     by identity (denySet.opened), so a hardlink of a credential or an

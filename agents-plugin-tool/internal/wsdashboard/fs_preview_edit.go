@@ -156,7 +156,7 @@ func previewEditPolicyWithReal(r *http.Request, deny *denySet, root, rel, real, 
 		if deny.denied(full) || deny.denied(real) {
 			return "", "sensitive_path"
 		}
-		guard := previewPersistGuard(deny.homeDirs(), root, filepath.Dir(real))
+		guard := previewPersistGuard(deny.guardHomes(), root, filepath.Dir(real))
 		if guard.blocks(full, false) || guard.blocks(real, false) {
 			return "", "startup_guard"
 		}
@@ -225,7 +225,7 @@ func previewEditLocation(deny *denySet, root, rel string) (string, string) {
 	if deny.denied(full) || deny.denied(real) {
 		return "", "sensitive_path"
 	}
-	guard := newPersistGuard(deny.homeDirs(), append(roots, filepath.Dir(real))...)
+	guard := newPersistGuard(deny.guardHomes(), append(roots, filepath.Dir(real))...)
 	if guard.blocks(full, false) || guard.blocks(real, false) {
 		return "", "startup_guard"
 	}
@@ -251,7 +251,7 @@ func (d *Daemon) fsWritePreview(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (d *Daemon) previewEditRoot(w http.ResponseWriter, replyID, raw string, resolve bool) (root string, session, ok bool) {
+func (d *Daemon) previewEditRoot(w http.ResponseWriter, viewer fileViewerPolicy, replyID, raw string, resolve bool) (root string, session, ok bool) {
 	project := ""
 	if replyID != LocalBrowseAnchor {
 		if d.index == nil || !ValidReplyID(replyID) {
@@ -271,7 +271,7 @@ func (d *Daemon) previewEditRoot(w http.ResponseWriter, replyID, raw string, res
 	root = project
 	if raw != "" {
 		var problem *rootProblem
-		root, problem = validateBrowseRoot(newDenySet(), raw)
+		root, problem = validateBrowseRoot(viewer.newDenySet(), raw)
 		if problem != nil {
 			reason := ""
 			if problem.code == "root_protected" {
@@ -390,11 +390,12 @@ func (d *Daemon) handleFSSource(w http.ResponseWriter, r *http.Request, replyID 
 		previewEditError(w, 400, "invalid relative path", "")
 		return
 	}
-	root, _, ok := d.previewEditRoot(w, replyID, r.URL.Query().Get("root"), true)
+	viewer := d.fileViewer(r)
+	root, _, ok := d.previewEditRoot(w, viewer, replyID, r.URL.Query().Get("root"), true)
 	if !ok {
 		return
 	}
-	f, info, _, ok := openPreviewEdit(w, r, newDenySet(), root, rel)
+	f, info, _, ok := openPreviewEdit(w, r, viewer, root, rel)
 	if !ok {
 		return
 	}
@@ -434,7 +435,9 @@ func (d *Daemon) handleFSSource(w http.ResponseWriter, r *http.Request, replyID 
 
 // openPreviewEdit keeps authorization between openContainedVia's identity
 // checks. A missing file returns nil with ok=true for save's conflict path.
-func openPreviewEdit(w http.ResponseWriter, r *http.Request, deny *denySet, root, rel string) (*os.File, os.FileInfo, string, bool) {
+// Each check builds a fresh set under the viewer's policy.
+func openPreviewEdit(w http.ResponseWriter, r *http.Request, viewer fileViewerPolicy, root, rel string) (*os.File, os.FileInfo, string, bool) {
+	deny := viewer.newDenySet()
 	info, err := os.Lstat(filepath.Join(root, rel))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		if _, reason := previewEditLocation(deny, root, rel); reason != "" {
@@ -454,7 +457,7 @@ func openPreviewEdit(w http.ResponseWriter, r *http.Request, deny *denySet, root
 	}
 	var refused string
 	f, _, info, ok := openContainedVia(root, rel, func(full, resolved string) bool {
-		_, refused = previewEditLocation(newDenySet(), root, rel)
+		_, refused = previewEditLocation(viewer.newDenySet(), root, rel)
 		return refused == "" && sameLocalSpelling(real, resolved)
 	}, func(info os.FileInfo) bool {
 		if deny.opened(info) {
@@ -538,12 +541,13 @@ func (d *Daemon) handleFSSave(w http.ResponseWriter, r *http.Request, replyID st
 		previewEditError(w, 400, "invalid relative path", "")
 		return
 	}
-	root, session, ok := d.previewEditRoot(w, replyID, req.Root, true)
+	viewer := d.fileViewer(r)
+	root, session, ok := d.previewEditRoot(w, viewer, replyID, req.Root, true)
 	if !ok {
 		return
 	}
 	defer d.beginFSGitMarksWrite()()
-	savePreviewFile(w, r, replyID, root, rel, session, req, true)
+	savePreviewFile(w, r, viewer, replyID, root, rel, session, req, true)
 }
 
 // References include waiters, so an entry cannot be removed while another
@@ -583,22 +587,23 @@ func lockPreviewSave(target string) func() {
 	}
 }
 
-func savePreviewFile(w http.ResponseWriter, r *http.Request, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool) {
-	target, reason := previewEditLocation(newDenySet(), root, rel)
+func savePreviewFile(w http.ResponseWriter, r *http.Request, viewer fileViewerPolicy, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool) {
+	target, reason := previewEditLocation(viewer.newDenySet(), root, rel)
 	if reason != "" {
 		previewPolicyError(w, reason)
 		return
 	}
 	unlock := lockPreviewSave(target)
 	defer unlock()
-	savePreviewFileAttempt(w, r, replyID, root, rel, session, req, retry, nil)
+	savePreviewFileAttempt(w, r, viewer, replyID, root, rel, session, req, retry, nil)
 }
 
 // A force request may retry once after an external replacement, re-reading
 // its EOL/BOM and permissions. Continued churn returns a fresh conflict rather
-// than spinning or applying conventions from a superseded file.
-func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool, beforeReplace func()) {
-	f, info, target, ok := openPreviewEdit(w, r, newDenySet(), root, rel)
+// than spinning or applying conventions from a superseded file. Every recheck,
+// including the retry's, builds a fresh set under the viewer's policy.
+func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, viewer fileViewerPolicy, replyID, root, rel string, session bool, req fsPreviewEditRequest, retry bool, beforeReplace func()) {
+	f, info, target, ok := openPreviewEdit(w, r, viewer, root, rel)
 	if !ok {
 		return
 	}
@@ -690,7 +695,7 @@ func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, replyID, roo
 		previewIOError(w, statErr)
 		return
 	}
-	checked, reason := previewEditLocation(newDenySet(), root, rel)
+	checked, reason := previewEditLocation(viewer.newDenySet(), root, rel)
 	if reason != "" {
 		previewPolicyError(w, reason)
 		return
@@ -707,10 +712,10 @@ func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, replyID, roo
 				previewIOError(w, err)
 				return
 			}
-			savePreviewFileAttempt(w, r, replyID, root, rel, session, req, false, beforeReplace)
+			savePreviewFileAttempt(w, r, viewer, replyID, root, rel, session, req, false, beforeReplace)
 			return
 		}
-		latest, latestInfo, _, ok := openPreviewEdit(w, r, newDenySet(), root, rel)
+		latest, latestInfo, _, ok := openPreviewEdit(w, r, viewer, root, rel)
 		if !ok {
 			return
 		}
@@ -739,9 +744,9 @@ func savePreviewFileAttempt(w http.ResponseWriter, r *http.Request, replyID, roo
 		return
 	}
 	finalFile, _, final, contained := openContainedVia(root, rel, func(full, real string) bool {
-		checked, reason := previewEditLocation(newDenySet(), root, rel)
+		checked, reason := previewEditLocation(viewer.newDenySet(), root, rel)
 		return reason == "" && sameLocalSpelling(checked, real) && sameLocalSpelling(real, target)
-	}, newDenySet().opened)
+	}, viewer.newDenySet().opened)
 	if !contained {
 		previewPolicyError(w, "symlink_escape")
 		return

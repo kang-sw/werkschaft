@@ -66,7 +66,7 @@ func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID s
 			raw = s.Project
 		}
 	}
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, problem := validateBrowseRoot(deny, raw)
 	if problem != nil {
 		fail(problem.status, "invalid_root", problem.message)

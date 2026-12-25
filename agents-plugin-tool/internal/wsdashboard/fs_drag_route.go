@@ -21,7 +21,8 @@ import (
 //     the page's call. It runs the clipboard route's whole gate once for every
 //     path (hostFileTargets, fs_clipboard_route.go: localViewer, sameOrigin,
 //     crossSiteFetch, containment in the browsing root lexically and through
-//     every symlink, the sensitive-path denylist as written and as resolved,
+//     every symlink, the request's sensitive-path denylist (fileViewer) as
+//     written and as resolved,
 //     files and folders only). It answers {"ticket": <32 hex>, "count": n} and
 //     keeps the validated request under that ticket. It answers no path.
 //   - POST /s/<reply-id>/fs/drag-redeem {"ticket": ...} is the shell's call,
@@ -164,7 +165,7 @@ func (d *Daemon) handleFSDragRedeem(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown or expired ticket", http.StatusNotFound)
 		return
 	}
-	real, ok := clipboardTargets(newDenySet(), t.root, t.req)
+	real, ok := clipboardTargets(d.fileViewer(r).newDenySet(), t.root, t.req)
 	if !ok || !slices.Equal(real, t.real) {
 		http.Error(w, "the entries changed since the drag was prepared", http.StatusConflict)
 		return

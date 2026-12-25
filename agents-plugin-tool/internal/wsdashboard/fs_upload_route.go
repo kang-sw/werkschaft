@@ -250,7 +250,7 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, fsUploadBodyLimit)
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	q := r.URL.Query()
 	root, ok := fsWriteRoot(w, deny, project, q.Get("root"))
 	if !ok {

@@ -359,7 +359,7 @@ func (d *Daemon) handleFSCapability(w http.ResponseWriter, r *http.Request, repl
 	}
 	open := openContained
 	if localViewer(r) {
-		open = openLocalContained
+		open = d.fileViewer(r).newDenySet().openLocal
 	}
 	f, rel, info, ok := open(s.Project, path)
 	if !ok {

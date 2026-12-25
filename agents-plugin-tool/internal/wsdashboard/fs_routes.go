@@ -49,8 +49,10 @@ import (
 // (browseRootParam).
 //
 // LAN reads stay inside the chosen root (containedDir, openContained).
-// Local reads may follow symlinks and leave it, but check the sensitive-path
-// denylist on both the written and resolved path (fs_local.go). Every
+// Local reads may follow symlinks and leave it, but check the request's
+// sensitive-path denylist on both the written and resolved path (fs_local.go;
+// fileViewer gives the local owner none and an agent-reachable local
+// requester the full list). Every
 // refusal answers 404, so the routes tell nothing about which paths exist.
 
 const (
@@ -590,7 +592,7 @@ func (d *Daemon) handleFSList(w http.ResponseWriter, r *http.Request, replyID st
 	w, r = tw, tr
 	defer finish()
 	timing := requestTiming(r)
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		fsNotFound(w)
@@ -760,7 +762,7 @@ func patchSide(s string) string {
 
 // handleFSPreview serves the preview route.
 func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID string) {
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		fsNotFound(w)
@@ -901,7 +903,7 @@ const pdfContentSecurityPolicy = "default-src 'none'; object-src 'self'; frame-s
 // is served as the image route serves one, so an SVG opened on its own runs
 // no script in the daemon's origin.
 func (d *Daemon) handleFSRaw(w http.ResponseWriter, r *http.Request, replyID string) {
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, _, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		fsNotFound(w)

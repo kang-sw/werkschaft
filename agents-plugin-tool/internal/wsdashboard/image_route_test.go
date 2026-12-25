@@ -229,12 +229,12 @@ func TestImageRouteAttachmentCarveOutKeepsTheStateDirDenied(t *testing.T) {
 	attach := o.write(t, attachDir, "0123456789abcdef-1.png", "PNG-ATTACHMENT")
 	o.write(t, d.dir, "secret.png", "PNG-STATE")
 	o.write(t, attachDir, "secret.png", "PNG-STATE")
-	f, ctype, _, ok := d.openImage(o.project, filepath.ToSlash(attach), true)
+	f, ctype, _, ok := d.openImage(o.project, filepath.ToSlash(attach), true, fileViewerPolicy{})
 	if !ok || ctype != "image/png" {
 		t.Fatalf("attachment = %v %q", ok, ctype)
 	}
 	f.Close()
-	if f, _, _, ok := d.openImage(o.project, filepath.ToSlash(attach), false); ok {
+	if f, _, _, ok := d.openImage(o.project, filepath.ToSlash(attach), false, fileViewerPolicy{}); ok {
 		f.Close()
 		t.Error("an attachment opened for a LAN viewer")
 	}
@@ -251,7 +251,7 @@ func TestImageRouteAttachmentCarveOutKeepsTheStateDirDenied(t *testing.T) {
 		paths = append(paths, filepath.ToSlash(path))
 	}
 	for _, path := range paths {
-		if f, _, _, ok := d.openImage(o.project, path, true); ok {
+		if f, _, _, ok := d.openImage(o.project, path, true, fileViewerPolicy{}); ok {
 			f.Close()
 			t.Errorf("state-directory file %q opened", path)
 		}

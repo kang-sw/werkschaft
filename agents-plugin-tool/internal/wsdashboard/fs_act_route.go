@@ -225,7 +225,7 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 	if req.Root != "" || replyID == LocalBrowseAnchor {
 		rawRoot = req.Root
 	}
-	deny, attachmentStatus := entryDenySet(rawRoot, req.Path)
+	deny, attachmentStatus := d.fileViewer(r).entryDenySet(rawRoot, req.Path)
 	if attachmentStatus != 0 && attachmentStatus != http.StatusOK {
 		if attachmentStatus == http.StatusNotFound {
 			fsNotFound(w)

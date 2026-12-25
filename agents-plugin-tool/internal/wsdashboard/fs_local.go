@@ -35,13 +35,29 @@ func (d *Daemon) fileViewer(r *http.Request) fileViewerPolicy {
 
 // newDenySet selects the credential bases for one check. An explicitly
 // empty base list keeps all ordinary path and handle checks, including the
-// Linux process environment rule. Keep the real home spellings for wideFolder
-// and the startup guard. Never share a set across requests or save retries.
+// Linux process environment rule. Never share a set across requests or save
+// retries.
+//
+// The owner set's single empty home is a sentinel, never a real home: a home
+// list that is not empty disables lexical's name-only rule for a daemon that
+// cannot tell its home, which would otherwise still refuse credential folder
+// names to the owner. Callers that need real homes (wideFolder and the
+// startup guard) read guardHomes, which resolves them only when asked.
 func (v fileViewerPolicy) newDenySet() *denySet {
 	if v.owner {
-		return &denySet{loaded: true, homes: homeDirs()}
+		return &denySet{loaded: true, homes: []string{""}}
 	}
 	return newDenySet()
+}
+
+// guardHomes are the real homes for wideFolder and the startup guard: an
+// owner set's sentinel resolves the current homes (none when the daemon
+// cannot tell), any other set reports the homes it checks against.
+func (s *denySet) guardHomes() []string {
+	if s.loaded && !s.fixed && len(s.homes) == 1 && s.homes[0] == "" {
+		return homeDirs()
+	}
+	return s.homeDirs()
 }
 
 // homePath is expanded only by local request handlers, never while rendering
@@ -56,8 +72,9 @@ func homePath(path string) string {
 }
 
 // localPath checks both spellings before a local viewer reads a file or
-// directory. Network/device paths and sensitive home paths stay closed even
-// when reached through a symlink or a .. step.
+// directory. Network/device paths and, under a set with credential bases,
+// sensitive home paths stay closed even when reached through a symlink or a
+// .. step.
 func localPath(root, path string) (full, real string, ok bool) {
 	return newDenySet().localPath(root, path)
 }
@@ -101,6 +118,8 @@ func openViewerFile(r *http.Request, deny *denySet, root, path string) (*os.File
 	return f, rel, info, ok
 }
 
+// openLocalContained opens under the full protections, for callers without a
+// request policy.
 func openLocalContained(root, path string) (*os.File, string, os.FileInfo, bool) {
 	return newDenySet().openLocal(root, path)
 }

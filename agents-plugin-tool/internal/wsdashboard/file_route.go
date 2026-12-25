@@ -246,7 +246,7 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 		return
 	}
 	path := r.URL.Query().Get("path")
-	f, rel, info, ok := openViewerFile(r, newDenySet(), s.Project, path)
+	f, rel, info, ok := openViewerFile(r, d.fileViewer(r).newDenySet(), s.Project, path)
 	if !ok {
 		http.Error(w, "file not found", http.StatusNotFound)
 		return

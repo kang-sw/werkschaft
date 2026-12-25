@@ -46,9 +46,10 @@ import (
 // A LAN viewer, token or not, gets the 404 every other refusal gets.
 // Local viewers are also served the images the user attached to messages,
 // by their absolute path in a session's inbox attachments directory
-// (attachmentImage), which the deny set would refuse with the rest of the
-// daemon's state directory; LAN viewers see those only through the
-// attachment route.
+// (attachmentImage), which an agent-reachable local requester's deny set
+// would refuse with the rest of the daemon's state directory (fileViewer;
+// the local owner's set protects no credential location); LAN viewers see
+// those only through the attachment route.
 //
 // The route streams the file as it is, never re-encoded: a served page
 // points at it by URL and no response inlines image bytes. The ETag is the
@@ -396,8 +397,9 @@ func imageMissing(root, path string, local bool) bool {
 // openImage opens the image file the image route serves for path in the
 // session whose project root is root, with its content type; false for every
 // refusal. A local viewer is served an attachment image, and an image outside
-// root under the deny set (localPath); a LAN viewer only an image inside root.
-func (d *Daemon) openImage(root, path string, local bool) (*os.File, string, os.FileInfo, bool) {
+// root under the viewer's deny set (localPath); a LAN viewer only an image
+// inside root.
+func (d *Daemon) openImage(root, path string, local bool, viewer fileViewerPolicy) (*os.File, string, os.FileInfo, bool) {
 	if local {
 		if file, ok := attachmentImage(d.dir, path); ok {
 			ctype, _ := imageType(file)
@@ -409,7 +411,7 @@ func (d *Daemon) openImage(root, path string, local bool) (*os.File, string, os.
 		return nil, "", nil, false
 	}
 	file, ctype, ok := containedImage(root, path)
-	deny := newDenySet()
+	deny := viewer.newDenySet()
 	if local {
 		_, real, allowed := deny.localPath(root, path)
 		if !allowed {
@@ -447,7 +449,7 @@ func (d *Daemon) handleImage(w http.ResponseWriter, r *http.Request, replyID str
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
-	f, ctype, info, ok := d.openImage(s.Project, r.URL.Query().Get("path"), localViewer(r))
+	f, ctype, info, ok := d.openImage(s.Project, r.URL.Query().Get("path"), localViewer(r), d.fileViewer(r))
 	if !ok {
 		http.Error(w, "image not found", http.StatusNotFound)
 		return
