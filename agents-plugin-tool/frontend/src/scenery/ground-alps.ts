@@ -1,7 +1,7 @@
 // Gallery window from a high pasture looking up a glacial valley.
 import { buildGrassBladeMesh, buildFlowerMesh, generateMeadowInstances, MEADOW_CAMERA } from '../companion-stage/geometry.ts';
 import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
-import { MEADOW_FLOWER_VERT, MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG } from '../companion-stage/shader-meadow.ts';
+import { MEADOW_GRASS_FRAG } from '../companion-stage/shader-meadow.ts';
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
@@ -92,7 +92,13 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     let valleyDir: Vec3 = [0, 0, 0], rangeDir = valleyDir;
     let baking = valleyDir, slice = 0, spareClear = false;
     let previous = valleyDir, fade = 0;
+    let spring = 0;
+    function season(program: WebGLProgram) {
+      const weight = gl.getUniformLocation(program, 'uSpring');
+      return () => gl.uniform1f(weight, spring);
+    }
     function configure(program: WebGLProgram) {
+      const bindSeason = season(program);
       const u = (name: string) => gl.getUniformLocation(program, name);
       const direction = u('uShadowDir'), rangeDirection = u('uRangeDir');
       const old = u('uPreviousMap'), oldDirection = u('uPreviousDir'), weight = u('uPreviousWeight');
@@ -102,6 +108,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         gl.uniform3f(direction, ...(shadow ? baking : valleyDir));
         gl.uniform2f(span, shadow?.centre ?? 0, shadow?.radius ?? 0);
         if (shadow) return;
+        bindSeason();
         gl.uniform3f(rangeDirection, ...rangeDir);
         gl.uniform1f(weight, fade / VALLEY_FADE_FRAMES);
         gl.uniform1i(old, fade ? 4 : 0);
@@ -181,9 +188,11 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       d.gVar[i + 2] = d.gVar[i + 2]! * .33 + .67 * tuft;
     }
     const lookout = [
-      kit.mesh(shader.LOOKOUT, MEADOW_GRASS_FRAG, ridge.vertices, [2], ridge.indices, 1),
-      kit.mesh(MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
-      kit.mesh(MEADOW_FLOWER_VERT, MEADOW_GRASS_FRAG, flowers.verts, [3], flowers.idx, d.flowerN, d.fPos, d.fVar),
+      kit.pass(shader.LOOKOUT, MEADOW_GRASS_FRAG, [[ridge.vertices, [2]]], 0, 1, ridge.indices, undefined, season),
+      kit.pass(shader.LOOKOUT_GRASS, MEADOW_GRASS_FRAG, [[grass.verts, [3]], [d.gPos, [4], 1], [d.gVar, [4], 1]],
+        0, d.grassN, grass.idx, undefined, season),
+      kit.pass(shader.FLOWERS, MEADOW_GRASS_FRAG, [[flowers.verts, [3]], [d.fPos, [4], 1], [d.fVar, [4], 1]],
+        0, d.flowerN, flowers.idx, undefined, season),
     ];
 
     function updateShadows(frame: Frame, light: Vec3, reduced: boolean) {
@@ -246,7 +255,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       return draws;
     }
 
-    function draw(frame: Frame, light: Vec3, reduced: boolean) {
+    function draw(frame: Frame, light: Vec3, reduced: boolean, springWeight: number) {
+      spring = springWeight;
       const shadowDraws = updateShadows(frame, light, reduced);
       const baked = forest.prepare(frame);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -322,7 +332,9 @@ export function createAlpsGround(gl: WebGL2RenderingContext): GroundAdapter {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     try {
-      let drawCalls = resources.draw(frame, light, !!reduced);
+      const phase = input?.seasonPhase ?? { from: env.season, to: env.season, t: 0 };
+      const spring = (phase.from === 'spring' ? 1 - phase.t : 0) + (phase.to === 'spring' ? phase.t : 0);
+      let drawCalls = resources.draw(frame, light, !!reduced, spring);
       if (precipitationActive(env)) {
         precip ??= createStagePrecip(gl);
         precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [p[0], EYE + p[1], 0], [TILT, .15, MEADOW_CAMERA.far]);

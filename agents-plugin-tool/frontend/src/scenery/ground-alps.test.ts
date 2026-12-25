@@ -7,6 +7,7 @@ import { fakeGL } from './testing/sky-fixture.ts';
 import { createSkyBase } from './sky-base.ts';
 import { buildCamera, DEG } from './math-utils.ts';
 import { PASTURE_PARALLAX_SHIFT, pastureFrame } from './ground-pasture.ts';
+import type { SeasonPhase } from './types.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
 
 test('the village lies below the lookout and each hanging valley has a continuous limestone drop', () => {
@@ -37,9 +38,9 @@ test('limestone and valley meshes partition the original cells without overlap o
   assert.equal(cached.length + live.length, valley.indices.length);
   assert.ok(live instanceof Uint16Array);
   const stride = 12;
-  // The live shader omits permanent snow, road, river and near-field turf.
+  // The live shader omits permanent and spring snow, road, river and near-field turf.
   for (let i = 0; i < patch.length; i += stride) {
-    assert.ok(patch[i + 1]! < 700 && patch[i + 2]! > 1170);
+    assert.ok(patch[i + 1]! < 300 && patch[i + 2]! > 1170);
     assert.ok(patch[i + 8]! > 7 && patch[i + 9]! > 204);
   }
   // Reassemble in the original order, checking every corner of each
@@ -182,6 +183,40 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
   }
   assert.equal(live.size, 0);
   assert.equal(gl.getError(), gl.NO_ERROR);
+});
+
+test('Alps spring follows both seasonal transitions and pins without rebaking the terrain', () => {
+  const { gl, calls } = valleyGL(2048);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alps', gl);
+  const env = sky.getEnvironmentState();
+  const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  const width = 351, height = 558;
+  const camera = buildCamera({ ...ground.getCameraDefaults(), width, height });
+  const input = { width, height, dt: 0, elapsed: 0, pointerX: .5, pointerY: .5,
+    pointerActive: false, dragging: false, reducedMotion: true };
+  function check(weight: number, seasonPhase?: SeasonPhase) {
+    calls.length = 0;
+    ground.renderFrame!(camera, view, { ...input, seasonPhase });
+    assert.ok(!calls.some(c => c.framebuffer && c.name.startsWith('draw')));
+    const weights = values(calls, 'uSpring');
+    assert.ok(weights.length >= 6); // landscape, wall, live tussocks, lookout, blades, flowers
+    for (const w of weights) assert.deepEqual(w, [weight]);
+  }
+  try {
+    env.season = 'summer';
+    ground.render(camera, view);
+    check(.25, { from: 'winter', to: 'spring', t: .25 });
+    check(1, { from: 'spring', to: 'spring', t: 0 });
+    check(.75, { from: 'spring', to: 'summer', t: .25 });
+    check(0);
+    env.season = 'spring';
+    check(1);
+    check(0, { from: 'summer', to: 'summer', t: 0 });
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
 });
 
 test('the shadow projection follows cumulative light rotation, independent of wind and camera', () => {

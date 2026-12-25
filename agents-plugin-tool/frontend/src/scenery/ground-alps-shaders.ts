@@ -126,7 +126,10 @@ uniform highp sampler2DShadow uValleyMap, uRangeMap;
 uniform vec2 uValleySpan, uRangeSpan;
 uniform vec3 uRangeDir, uPreviousDir;
 uniform highp sampler2DShadow uPreviousMap;
-uniform float uPreviousWeight;
+uniform float uPreviousWeight, uSpring;
+vec3 newGrowth(vec3 grass) {
+  return grass * (1. + uSpring * vec3(.14,.12,.84));
+}
 float visibilityAt(vec3 p, vec3 n) {
   vec3 close = towardsSun(p + 1.6 * n, uValleySpan, uShadowDir);
   float inner = 1. - ss(.86,.98,max(abs(close.x),abs(close.y)));
@@ -260,9 +263,34 @@ void main() {
   float bench = ss(.0,-1.,vBand.x);
   float turf = ss(.27,.64,up + .13 * (chalk - .5) - .29 * vBand.x) * ss(1430.,750.,y - 225. * joint);
   turf = mix(turf, 1., bench * ss(1310.,880.,y) * ss(.0,.24,up));
-  float scree = ss(.25,.84,vBand.y + .22 * (grain - .5));
-  turf *= 1. - scree;
-  stone = mix(stone,vec3(.375,.33,.243) * (.46 + grain), scree);
+  // Break the noses along the vertical joints and tilted bedding. Shade
+  // the two sides of a fracture differently, leaving the wet chutes alone.
+  float wall = ss(.12,.86,vBand.x) * (1. - wet) * ss(.66,.14,up);
+  if (wall > 0.) {
+    float block = .71 * joint + .29 * runnel;
+    float face = ss(.44,.53,block) - .5;
+    float seam = ss(.069,.008,abs(block - .46)) * ss(.19,.58,bed);
+    float bedding = bed + .27 * (joint - .5) + .14 * (veins - .5);
+    float lip = ss(.15,.03,abs(bedding - .49)) * ss(.33,.74,runnel);
+    float recess = ss(.12,.02,abs(bedding - .33)) * ss(.29,.66,joint);
+    stone *= 1. + wall * (.19 * face + .15 * lip - .29 * seam - .18 * recess);
+    n = normalize(n + wall * vec3(0.,.21 * lip - .17 * recess,.52 * face));
+  }
+
+  // The drainage band also clears trees. Narrow its head under the
+  // chute, then let gravel spread and coarse blocks collect downslope.
+  if (vBand.y > 0.) {
+    float runout = ss(150.,22.,y + 486. - .032 * p.y);
+    float debris = vn(p * .084);
+    float chute = vn(vec2(p.y * .041 + .002 * p.x, p.x * .009));
+    float extent = vBand.y + .29 * (chute - .5) + .23 * (debris - .5);
+    float scree = ss(.52,.88,extent + .35 * runout);
+    float stones = mix(grain,debris,.17 + .44 * runout);
+    vec3 gravel = vec3(.408,.356,.279) * (.34 + .88 * stones + .34 * chute);
+    turf *= 1. - scree;
+    stone = mix(stone,gravel,scree);
+    n = normalize(n + scree * (debris - .5) * vec3(.87,0.,.74));
+  }
 `;
 
 // Evaluate the wall at live pixel positions to preserve ledges and streaks.
@@ -273,7 +301,7 @@ export const CLIFF = FRAG + CANOPY + GROVE + MEADOW_WIND_GLSL + SWEEP + ROCK + `
   if (turf > 0.) {
     float swath = fbm3(p * .0084) + .24 * (vn(p * vec2(.039,.076)) - .5);
     vec3 grass = meadowColour(p,vec2(swath,0.),sweepAt(windAlong(p),windAcross(p)));
-    albedo = mix(stone,grass * uSeasonTint.rgb,turf);
+    albedo = mix(stone,newGrowth(grass) * uSeasonTint.rgb,turf);
   }
   float cover = ss(.02,.65,forest);
   float sun = visibility(n);
@@ -336,7 +364,7 @@ const BLADES = `
 vec4 blades(vec2 base, float t, float ao) {
   vec3 n = normalize(vN);
   vec2 p = vPos.xz;
-  vec3 root = meadowColour(p,base,sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
+  vec3 root = newGrowth(meadowColour(p,base,sweepAt(windAlong(p),windAcross(p)))) * uSeasonTint.rgb;
   vec3 blade = root * mix(vec3(.86,.92,.94),vec3(1.27,1.14,1.),ss(.12,.97,t));
   vec3 grass = mix(blade,root,.37 + .63 * ss(99.,332.,vPos.z));
   grass = mix(grass,vec3(.86,.92,.97),uWeatherEnv.y);
@@ -400,13 +428,23 @@ vec4 terrain(vec4 m, float ao, float tag) {
   float direct = visibility(vN);
   vec3 albedo;
   if (tag == 225.) {
-    albedo = meadowColour(p,m.rg,sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
+    albedo = newGrowth(meadowColour(p,m.rg,sweepAt(windAlong(p),windAcross(p)))) * uSeasonTint.rgb;
     direct *= mix(1.,ao,m.b);
   } else {
     albedo = m.rgb * mix(vec3(1.),uSeasonTint.rgb,tint);
+    if (uSpring > 0.) albedo = mix(albedo,newGrowth(albedo),max(0.,tint - cover / 14.));
     if (cover > 0.) direct = canopyLight(vN,direct,cover / 14. * ss(515.,1170.,p.y));
   }
   float snow = max(m.a,uWeatherEnv.y * ss(.13,.73,vN.y));
+  // Keep the permanent cap in the bake. Raise the thaw line through
+  // exposed slopes first, leaving drifts in concave folds (low AO).
+  if (uSpring > 0. && vPos.y > 300.) {
+    float drift = vn(p * vec2(.011,.018) + .003 * vPos.y);
+    float height = vPos.y + 710. * (1. - ao) + 530. * (drift - .5) + 286. * (vN.y - .65);
+    float line = mix(1560.,705.,uSpring);
+    float patchSnow = ss(line - 85.,line + 72.,height) * ss(.34,.72,vN.y) * ss(300.,510.,vPos.y);
+    snow = max(snow,patchSnow * ss(0.,.51,uSpring));
+  }
   albedo = mix(albedo * (1. - .26 * uWeatherEnv.x),vec3(.93,.98,1.05),snow);
   return aerial(shade(albedo,vN,ao,direct));
 }
@@ -546,16 +584,101 @@ void main() {
 }
 `;
 
-export const LOOKOUT = HEADER + STAGE_WEATHER_UNIFORMS + MEADOW_TERR_GLSL + `
+const KNOLL = HEADER + STAGE_WEATHER_UNIFORMS + MEADOW_TERR_GLSL + `
 vec3 pDeep, pMid, pCrest, pGold, pSnow, pLane, pKey, pSky, pMist, pSlate;
 vec4 pSeason;
+uniform float uSpring;
 ` + MEADOW_PALETTE_GLSL + `
+void lookoutPalette() {
+  meadowPalette();
+  pDeep *= 1. + uSpring * vec3(.48,.28,.07);
+  pMid *= 1. + uSpring * vec3(.39,.26,.71);
+  pCrest *= 1. + uSpring * vec3(.02,.16,.94);
+  pGold *= 1. + uSpring * vec3(-.14,.12,1.48);
+}
+`;
+export const LOOKOUT = KNOLL + `
 layout(location=0) in vec2 aRoot;
 out vec3 vColor;
 void main() {
-  meadowPalette();
+  lookoutPalette();
   vColor = knollCol(aRoot);
   vec3 p = vec3(aRoot.x, meadowH(aRoot), aRoot.y);
   gl_Position = projectWin(p, meadowCam(uWin.w), meadowTilt(uWin.w), ZNEAR, ZFAR);
+}
+`;
+
+// The lookout uses the meadow's five-triangle blade. Fold its two
+// shoulders towards the tip and catch the light on just the facing edge.
+export const LOOKOUT_GRASS = KNOLL + MEADOW_WIND_GLSL + `
+layout(location=0) in vec3 aVert;
+layout(location=1) in vec4 aPos;
+layout(location=2) in vec4 aVar;
+out vec3 vColor;
+void main() {
+  lookoutPalette();
+  float t = aVert.y, hue = aVar.z, seed = aVar.w, dist = aPos.y;
+  vec2 root = aPos.xy;
+  vec3 eye = meadowCam(uWin.w);
+  float melt = ss(2.8,8.,dist - 4.2 * uWin.w + 2.4 * (hue - .5) - 5.2 * ss(.8,.98,hue));
+  float height = aPos.z * (1. + .5 * uWin.w) * (1. - melt) * (1. - .45 * pSeason.y);
+  float width = aPos.w * (1. + .12 * dist) * (1. - .45 * melt) * (1. - t * (.97 - .39 * seed));
+  float along = windAlong(root), gust = gustAt(along,root.x);
+  float flutter = sin(uTime * 3.8 + seed * 28. + along * 1.8);
+  float bend = (aVar.y + .22 + .24 * pSeason.x + .52 * gust + .039 * flutter) * t * t;
+  vec2 right = vec2(cos(aVar.x),-sin(aVar.x)), face = vec2(-right.y,right.x);
+  vec3 p = vec3(root.x,meadowH(root) - .03 + height * t * max(.45,1. - .32 * bend * bend),dist);
+  p.xz += right * (aVert.x * width + (.5 - seed) * height * .18 * t * t)
+        + face * (aVert.z * width * .42 + bend * height * .35) + WIND * (bend * height * .72);
+
+  vec3 alb = mix(pDeep * mix(.62,1.10,pSeason.x), mix(pMid,pCrest,.35 * hue),ss(.05,.70,t));
+  alb = mix(alb,mix(pCrest,pGold,.5 * hue),.62 * ss(.55,1.,t));
+  float frost = max(pSeason.x * .34 * ss(.30,1.,t),pSeason.y * (.62 + .30 * t));
+  alb = mix(alb,pSnow,frost);
+  float side = .5 + .5 * dot(normalize(vec3(face.x,.9,face.y)),uKeyDir);
+  vec3 col = alb * groundLight(t * (.30 + .62 * side) + .26 * ss(2.,8.,dist) + .10 * pSeason.x,.92);
+  float back = max(dot(normalize(p - eye),uKeyDir),0.);
+  float rim = max(0.,dot(right,uKeyDir.xz) * aVert.x);
+  float tip = ss(.42,1.,t) * (.13 + .58 * seed) + .94 * aVert.z * rim;
+  col += pKey * alb * (t * t * (.25 + 1.5 * back * back * back) + tip * (1. - uMisc.y) * ss(8.,4.,dist)) * (1. - frost);
+  vColor = air(mix(col,knollCol(root),max(melt,.85 * ss(.36,0.,t))),pMist,dist);
+  gl_Position = projectWin(p,eye,meadowTilt(uWin.w),ZNEAR,ZFAR);
+}
+`;
+
+// Open the existing cups into crocuses and primroses above the grass.
+// The same stem motion and dormancy as the meadow keep them out of snow.
+export const FLOWERS = KNOLL + MEADOW_WIND_GLSL + `
+layout(location=0) in vec3 aVert;
+layout(location=1) in vec4 aPos;
+layout(location=2) in vec4 aVar;
+out vec3 vColor;
+void main() {
+  meadowPalette();
+  float elev = uWin.w;
+  vec2 xz = aPos.xy;
+  float gust = gustAt(windAlong(xz),xz.x);
+  // The blades draw down towards the crest. Lower the far flowers with
+  // them so there is always grass beneath the cup to hide its stem.
+  float near = 1. - ss(3.6,6.7,xz.y + .34 * aVar.z);
+  float lift = uSpring * ((.78 * aPos.z + .072 + .048 * aVar.z) * near - aPos.z);
+  float bend = .14 + .34 * gust + .06 * sin(uTime * 3.1 + aVar.z * 20.);
+  float sway = bend * aPos.z;
+  float c = cos(aVar.x), s = sin(aVar.x);
+  float bloom = (1. - pSeason.x) * (1. - .75 * pSeason.z) * (1. - ss(4.5,8.,xz.y - 2.5 * elev));
+  bloom *= 1. + uSpring * (.34 + .57 * aVar.z);
+  // Widen the petal bases and vary the inclination of each cup.
+  vec3 p = vec3(aVert.x * c - aVert.z * s,aVert.y,aVert.x * s + aVert.z * c) * aPos.w * bloom;
+  p.xz *= 1. + .42 * uSpring * (1. - step(.6,length(aVert.xz)));
+  p.y += uSpring * (p.z * (.09 + .39 * aVar.z) + .27 * s * p.x);
+  vec3 wp = vec3(xz.x + WIND.x * sway + p.x,meadowH(xz) + aPos.z + p.y,xz.y + WIND.y * sway + p.z);
+  // Offset the bloom vertically so opening it leaves the meadow wind unchanged.
+  wp.y += lift;
+  float k = aVar.y;
+  vec3 petal = k < .48 ? vec3(.42,.30,.72) : k < .80 ? vec3(.86,.66,.12) : vec3(.80,.78,.72);
+  petal = mix(vec3(.80,.60,.12),petal,ss(.18,.45,length(aVert.xz)));
+  petal *= 1. + uSpring * vec3(.75,.72,.98);
+  vColor = petal * (.65 + .35 * clamp(aVert.y * 2.5 + .5,0.,1.)) * groundLight(.62,.9);
+  gl_Position = projectWin(wp,meadowCam(elev),meadowTilt(elev),ZNEAR,ZFAR);
 }
 `;
