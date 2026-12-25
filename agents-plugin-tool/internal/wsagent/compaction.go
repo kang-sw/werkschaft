@@ -106,7 +106,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	// reached, so a restart resurrects the accepted target instead of
 	// an ordinary compaction. The intent is the durable carrier; the
 	// mirror stage only selects how dispatch resumes.
-	intent := workflowModeIntentOf(c.rec)
+	intent := workflowModeIntentOf(c.record())
 	if pc.Stage == compactStageRetired {
 		// The old holder is gone; rotate processless on the next kick.
 		c.compactPending = &compactRequest{
@@ -383,6 +383,8 @@ type compactRequest struct {
 
 // recordWorkerInstruction persists a worker's whole original prompt and
 // latest distinct parent/user instruction on Record alongside existing writes.
+// An instruction equal to the original prompt clears LatestInstruction, so an
+// older superseded instruction never outlives a recurrence of the original.
 func recordWorkerInstruction(rec *Record, text string) {
 	if rec == nil || rec.Lead || rec.isBoardSidecar() {
 		return
@@ -395,9 +397,27 @@ func recordWorkerInstruction(rec *Record, text string) {
 		rec.InitialPrompt = trimmed
 		return
 	}
-	if trimmed != rec.InitialPrompt {
-		rec.LatestInstruction = trimmed
+	setLatestInstruction(rec, trimmed)
+}
+
+// recordWorkerMailInstruction is recordWorkerInstruction for a parent mailbox
+// assignment: it never seeds InitialPrompt, so a legacy record without one
+// keeps recovering the spawn prompt from the ring at rotation.
+func recordWorkerMailInstruction(rec *Record, text string) {
+	if rec == nil || rec.Lead || rec.isBoardSidecar() {
+		return
 	}
+	if trimmed := strings.TrimSpace(text); trimmed != "" {
+		setLatestInstruction(rec, trimmed)
+	}
+}
+
+func setLatestInstruction(rec *Record, trimmed string) {
+	if rec.InitialPrompt != "" && trimmed == rec.InitialPrompt {
+		rec.LatestInstruction = ""
+		return
+	}
+	rec.LatestInstruction = trimmed
 }
 
 // workerTaskFromRing scans full ring history (oldest to newest, including

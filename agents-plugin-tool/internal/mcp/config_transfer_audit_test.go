@@ -24,6 +24,9 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 
 		"computer_use.gotto_hando_path":       "/excluded",
 		"computer_use.gotto_hando_mirror_url": "/excluded",
+		"code_index.enabled":                  "agents/portable",
+		"code_index.grammar_mirror_url":       "/excluded",
+		"code_index.grammar_local_dir":        "/excluded",
 		"dashboard.weather_enabled":           "/excluded",
 		"dashboard.weather_location_mode":     "/excluded",
 		"dashboard.weather_city":              "/excluded",

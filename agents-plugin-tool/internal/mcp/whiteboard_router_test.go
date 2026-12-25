@@ -15,7 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -225,6 +224,20 @@ func (f *boardRouteFixture) route(t *testing.T, e wsinbox.Entry) (*routedWorker,
 	}
 	if strings.Contains(instructions, "Reuse remembered board context across dispatches, and confirm") {
 		t.Fatal("private prompt retained persistent-executor lifetime wording")
+	}
+	// The no-commit query-confirmation rule survives the private slice with
+	// query-only wording; the private prompt bans whiteboard.explore.
+	const noCommitRule = "Before ending a dispatch with no committed change, confirm current board state with at least one "
+	// Direct-answer routes (no checkpoint) replace the End section entirely.
+	_, ruleTail, hasRule := strings.Cut(instructions, noCommitRule)
+	if direct := strings.Contains(instructions, "Give the user a direct answer"); direct == hasRule {
+		t.Fatalf("no-commit rule present=%v on direct-answer route=%v", hasRule, direct)
+	}
+	if hasRule {
+		rule, _, _ := strings.Cut(ruleTail, "\n")
+		if !strings.Contains(rule, "whiteboard.query") || strings.Contains(rule, "explore") {
+			t.Fatalf("private no-commit rule must be query-only: %q", rule)
+		}
 	}
 	// The public executor's self-compaction timing rule lives in its
 	// Surface section, before the Dispatch slice the private prompt
@@ -452,7 +465,7 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			// parent, while caller-local emoji must not (the public-executor
 			// fixture covers the caller-emoji-on side). Lead-only blocks are
 			// omitted whole; shared grammar plus the appended command
-			// syntax and full ws-view convention remain.
+			// syntax remain; ws-view and recipes come from whiteboard-views.
 			setRouterSession := func(key, item, value string) {
 				t.Helper()
 				res := f.server.sessionResolver(key, builtinConfigDefaults())
@@ -470,9 +483,16 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			if !strings.Contains(wbBody, preferDiagramRule) || strings.Contains(wbBody, whiteboardLogEmojiRule) {
 				t.Fatal("private-router read must inherit parent diagram but not parent emoji")
 			}
-			views, err := wsdoc.ReadConvention("ws-view")
-			if err != nil || !strings.Contains(wbBody, strings.TrimSpace(views)) {
-				t.Fatalf("private-router read lost full ws-view convention: %v", err)
+			// The private router passes routerExploreRefusal's playbook.read
+			// name gate for both names and gets the split views read.
+			viewsRes := executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": whiteboardViewsPlaybookName})
+			assertViewsSplit(t, "private-router", wbBody, mcpResearchText(t, viewsRes, false))
+			assertSidecarReadsUnderHostCap(t, "private-router", wbBody, viewsRes)
+			for _, name := range []string{"workflow_manual", "lead-ticket"} {
+				refused := executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": name})
+				if !responseIsError(refused) || !strings.Contains(doResponseText(refused), "tool unavailable to this read-only exploration worker") {
+					t.Fatalf("private router admitted playbook.read(%q): %s", name, doResponseText(refused))
+				}
 			}
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
 			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`

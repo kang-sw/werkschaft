@@ -17,6 +17,7 @@ type returnShapeNode struct {
 	fields   map[string]returnShapeField
 	elem     *returnShapeNode
 	branches []*returnShapeNode
+	elems    []*returnShapeNode // positional element types of a tuple literal
 }
 type returnShapeField struct {
 	optional bool
@@ -80,6 +81,21 @@ func (p *returnShapeParser) atom() (*returnShapeNode, error) {
 		if err = p.want(")"); err != nil {
 			return nil, err
 		}
+	case "[":
+		n.kind = "tuple"
+		for p.peek() != "]" {
+			elem, err := p.expr()
+			if err != nil {
+				return nil, err
+			}
+			n.elems = append(n.elems, elem)
+			if p.peek() == "," {
+				p.take()
+			} else if p.peek() != "]" {
+				return nil, fmt.Errorf("missing tuple separator at %q", p.peek())
+			}
+		}
+		p.take()
 	case "{":
 		n.kind = "object"
 		n.fields = map[string]returnShapeField{}
@@ -275,6 +291,20 @@ func (c *returnShapeContract) check(n *returnShapeNode, v any, path string) erro
 			}
 			return nil
 		}
+	case "tuple":
+		list, ok := v.([]any)
+		if !ok {
+			return mismatch()
+		}
+		if len(list) != len(n.elems) {
+			return fmt.Errorf("%s: tuple arity %d does not match documented %d", path, len(list), len(n.elems))
+		}
+		for i, item := range list {
+			if err := c.check(n.elems[i], item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "record":
 		if obj, ok := v.(map[string]any); ok {
 			for key, item := range obj {
@@ -308,6 +338,10 @@ func (c *returnShapeContract) check(n *returnShapeNode, v any, path string) erro
 		if strings.HasPrefix(n.kind, "\"") {
 			value, err := strconv.Unquote(n.kind)
 			if err == nil && v == value {
+				return nil
+			}
+		} else if lit, err := strconv.ParseFloat(n.kind, 64); err == nil {
+			if f, ok := v.(float64); ok && f == lit {
 				return nil
 			}
 		} else if def, ok := c.defs[n.kind]; ok {
@@ -458,5 +492,49 @@ func TestReturnShapeValidatorNamedRecordAndNamespaces(t *testing.T) {
 	bad := []any{map[string]any{"left": map[string]any{"count": float64(1)}, "right": map[string]any{"count": float64(1)}}}
 	if err = c.check(c.root, bad, "$"); err == nil {
 		t.Fatal("accepted wrong namespace value")
+	}
+}
+
+func TestReturnShapeTupleLiterals(t *testing.T) {
+	t.Parallel()
+
+	c, err := parseReturnShape("{ rows: [number, string, 1 | 2 | 3][]; pair: [string, number] }")
+	if err != nil {
+		t.Fatalf("parse tuple shape: %v", err)
+	}
+	row := func(n float64, s string, k float64) []any { return []any{n, s, k} }
+	valid := map[string]any{
+		"rows": []any{row(1, "a", 1), row(2, "b", 3)},
+		"pair": []any{"x", float64(7)},
+	}
+	if err := c.check(c.root, valid, "$"); err != nil {
+		t.Fatalf("valid tuple payload rejected: %v", err)
+	}
+	if err := c.check(c.root, map[string]any{"rows": []any{}, "pair": []any{"x", float64(0)}}, "$"); err != nil {
+		t.Fatalf("empty tuple array rejected: %v", err)
+	}
+
+	rejects := []struct {
+		name string
+		rows any
+		pair any
+		want string
+	}{
+		{"arity too short", []any{[]any{float64(1), "a"}}, []any{"x", float64(1)}, "arity 2"},
+		{"arity too long", []any{[]any{float64(1), "a", float64(1), "z"}}, []any{"x", float64(1)}, "arity 4"},
+		{"element type", []any{[]any{"1", "a", float64(1)}}, []any{"x", float64(1)}, "$.rows[0][0]"},
+		{"union literal", []any{row(1, "a", 4)}, []any{"x", float64(1)}, "$.rows[0][2]"},
+		{"pair element", []any{}, []any{float64(1), "x"}, "$.pair[0]"},
+		{"not an array", []any{}, "x", "$.pair"},
+	}
+	for _, tc := range rejects {
+		err := c.check(c.root, map[string]any{"rows": tc.rows, "pair": tc.pair}, "$")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: want error containing %q, got %v", tc.name, tc.want, err)
+		}
+	}
+
+	if _, err := parseReturnShape("[number string]"); err == nil {
+		t.Error("tuple without separator parsed")
 	}
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -84,22 +83,12 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 	if names := sidecarListed(t, w.Server); !reflect.DeepEqual(names, want) {
 		t.Fatalf("executor wire=%v", names)
 	}
-	views, err := wsdoc.ReadConvention("ws-view")
-	if err != nil {
-		t.Fatal(err)
-	}
 	body := mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": "whiteboard"}), false)
-	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+	if !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference missing grammar")
 	}
-	recipes, err := wsdoc.ReadConvention("ws-view-recipes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	viewsAt, recipesAt := strings.Index(body, strings.TrimSpace(views)), strings.Index(body, strings.TrimSpace(recipes))
-	if recipesAt < 0 || recipesAt < viewsAt {
-		t.Fatalf("executor board reference lacks recipes after ws-view (view@%d recipes@%d)", viewsAt, recipesAt)
-	}
+	viewsBody := mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}), false)
+	assertViewsSplit(t, "executor", body, viewsBody)
 	mcpResearchText(t, w.update("plan", executeCommands), false)
 	prompt := map[string]any{"session_key": w.key, "prompt": "Read the plan.", "format": "json"}
 	nested := startExecuteRPC(t, context.Background(), w.Server, whiteboardExploreTool, prompt)
@@ -173,10 +162,6 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	f := newExecuteFixture(t)
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
-	views, err := wsdoc.ReadConvention("ws-view")
-	if err != nil {
-		t.Fatal(err)
-	}
 	setSession := func(key, item, value string) {
 		t.Helper()
 		res := f.server.sessionResolver(key, builtinConfigDefaults())
@@ -210,11 +195,14 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	if !strings.Contains(body, whiteboardLogEmojiRule) {
 		t.Fatal("caller log-emoji=on lost when diagram inherited from parent")
 	}
-	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+	if !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference lost grammar")
 	}
+	assertViewsSplit(t, "executor", body, mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}), false))
 	// Authenticated public executor read: lead-only blocks omitted whole,
-	// shared guards retained, command syntax once, full ws-view appended.
+	// shared guards retained, command syntax once, ws-view served separately.
+	// Host-truncation guard runs with prefer_diagram and log-emoji both on.
+	assertSidecarReadsUnderHostCap(t, "executor prefer_diagram+emoji", body, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}))
 	assertWhiteboardGuardSamples(t, "public executor read", body, false, false)
 	if n := strings.Count(body, "## Command syntax"); n != 1 {
 		t.Fatalf("public executor read command syntax sections = %d, want 1", n)
@@ -322,9 +310,12 @@ func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
 	authority = "" // A revoked live binding is also treated as read-only by the general gate.
 	denied(s, key)
 	authority = wsfs.AuthorityReadOnly
-	for _, step := range []struct{ code, reply, status string }{
-		{execute, `{"plan":"noop"}`, "noop"},
-		{explore, "Plan found.", "completed"},
+	// The fake executor replies without any board call, so the public
+	// dispatch settles failed with no_board_tool_calls; the point here is
+	// that the read-only gate admits both board children.
+	for _, step := range []struct{ code, reply, status, reason string }{
+		{execute, `{"plan":"noop"}`, "failed", boardFailureNoBoardCalls},
+		{explore, "Plan found.", "completed", ""},
 	} {
 		call := startExecuteRPC(t, context.Background(), s, "do", map[string]any{"code": step.code})
 		start, ok := wstestutil.WaitSignalOr(t, "board child dispatch", call.done, f.backend.started)
@@ -333,7 +324,7 @@ func TestWhiteboardSidecarReadOnlyWerkCodeMode(t *testing.T) {
 		}
 		wstestutil.WaitSignal(t, "board child received prompt", start.proc.inputSent)
 		start.proc.reply(step.reply)
-		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status {
+		if got := doValue(t, call.await(t)).(map[string]any); got["status"] != step.status || (step.reason != "" && got["failure_reason"] != step.reason) {
 			t.Fatal(got)
 		}
 	}
@@ -415,6 +406,15 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 		if !responseIsError(executeRPC(context.Background(), s, "whiteboard.query", map[string]any{"session_key": key})) {
 			t.Fatal(tc.name)
 		}
+		viewsRes := s.handlePlaybookRead(json.RawMessage("1"), map[string]any{"name": whiteboardViewsPlaybookName, "session_key": key})
+		viewsText := doResponseText(viewsRes)
+		if !responseIsError(viewsRes) || !strings.Contains(viewsText, "served only to live board-sidecar") {
+			t.Fatalf("%s playbook.read was not refused as a dead sidecar: %s", tc.name, viewsText)
+		}
+		_, recipes := trimmedViewConventions(t)
+		if strings.Contains(viewsText, recipes) {
+			t.Fatalf("%s playbook.read leaked ws-view-recipes text", tc.name)
+		}
 	}
 	f.owner.mu.Lock()
 	f.owner.lead.BoardSidecarKey = w.key
@@ -423,8 +423,20 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 	if !responseIsError(w.update("plan", executeCommands)) || !responseIsError(w.rpc("whiteboard.query", map[string]any{})) {
 		t.Fatal("dead lead still admitted")
 	}
+	viewsRes := w.handlePlaybookRead(json.RawMessage("1"), map[string]any{"name": whiteboardViewsPlaybookName, "session_key": w.key})
+	viewsText := doResponseText(viewsRes)
+	if !responseIsError(viewsRes) || !strings.Contains(viewsText, "served only to live board-sidecar") {
+		t.Fatalf("closed lead playbook.read was not refused: %s", viewsText)
+	}
+	_, recipes := trimmedViewConventions(t)
+	if strings.Contains(viewsText, recipes) {
+		t.Fatal("closed lead playbook.read leaked ws-view-recipes text")
+	}
+	// Every executor board call was refused before reaching the daemon's
+	// counters, so the clean turn settles failed, not a silent noop.
 	w.proc.reply(`{"plan":"noop"}`)
-	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
+	if got := executeResult(t, call.await(t), false); got.Status != "failed" || got.FailureReason != boardFailureNoBoardCalls ||
+		got.Retryable || got.Results["plan"].Status != "failed" || got.Results["plan"].Error != got.Error {
 		t.Fatal(got)
 	}
 	f.checkDelivery(t, w, 0)

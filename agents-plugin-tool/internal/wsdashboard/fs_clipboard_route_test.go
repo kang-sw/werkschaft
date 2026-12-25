@@ -46,7 +46,7 @@ func (c *clipRecorder) take() [][]string {
 	return out
 }
 
-func clipRequestAs(d *Daemon, method, peer, host, origin, cookie, body string) *httptest.ResponseRecorder {
+func clipRequestAs(d *Daemon, method, peer, host, origin, cookie, body string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/s/livesession/fs/clipboard-copy", strings.NewReader(body))
 	req.RemoteAddr = peer
 	req.Host = host
@@ -58,7 +58,7 @@ func clipRequestAs(d *Daemon, method, peer, host, origin, cookie, body string) *
 		req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: cookie})
 	}
 	rec := httptest.NewRecorder()
-	localhostTestHandler(nil, d).ServeHTTP(rec, req)
+	localhostTestHandler(nil, d).ServeHTTP(rec, marked(req, marks))
 	return rec
 }
 
@@ -214,6 +214,10 @@ func TestFSClipboardCopyRefusesSensitivePaths(t *testing.T) {
 	post := func(paths ...string) *httptest.ResponseRecorder {
 		return clipRequestAs(f.d, http.MethodPost, "127.0.0.1:50000", local, "http://"+local, "", clipBody(home, paths...))
 	}
+	// Credential refusals are pinned for an agent's ws/daemon.curl request.
+	agentPost := func(paths ...string) *httptest.ResponseRecorder {
+		return clipRequestAs(f.d, http.MethodPost, "127.0.0.1:50000", local, "http://"+local, "", clipBody(home, paths...), agentCurl)
+	}
 	if r := post("plain.txt"); r.Code != http.StatusOK || len(rec.take()) != 1 {
 		t.Fatalf("plain file under home = %d, want 200 and one write", r.Code)
 	}
@@ -222,7 +226,7 @@ func TestFSClipboardCopyRefusesSensitivePaths(t *testing.T) {
 		refused = append(refused, []string{"harmless.txt"})
 	}
 	for _, paths := range refused {
-		if r := post(paths...); r.Code != http.StatusBadRequest || len(rec.take()) != 0 {
+		if r := agentPost(paths...); r.Code != http.StatusBadRequest || len(rec.take()) != 0 {
 			t.Errorf("copy %q = %d, want 400 and no write", paths, r.Code)
 		}
 	}

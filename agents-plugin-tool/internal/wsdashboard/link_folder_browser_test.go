@@ -19,8 +19,9 @@ import (
 )
 
 // TestLinkFolderBrowser drives folder vs file file-link probing, explorer
-// reveal, context menu filtering, ~/ path handling, and 403 protected vs
-// 404 gone preview/tab error states against a live daemon in Chromium.
+// reveal, context menu filtering, ~/ path handling, the verified local
+// owner's preview and new-tab access to formerly protected ~/.ssh files, and
+// the 404 gone preview state against a fixture daemon in Chromium.
 func TestLinkFolderBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium fixture")

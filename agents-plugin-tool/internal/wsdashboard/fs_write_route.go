@@ -101,7 +101,7 @@ func fsWriteDest(w http.ResponseWriter, deny *denySet, root, dest string) (strin
 		http.Error(w, "dest must name a folder inside the root, outside .git", http.StatusBadRequest)
 		return "", nil, false
 	}
-	guard := newPersistGuard(deny.homeDirs(), append(roots, real)...)
+	guard := newPersistGuard(deny.guardHomes(), append(roots, real)...)
 	if guard.blocks(real, false) {
 		http.Error(w, errWritePersist.Error(), http.StatusBadRequest)
 		return "", nil, false
@@ -146,7 +146,7 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 		http.Error(w, fmt.Sprintf("paths must hold 1 to %d entries", fsClipboardMax), http.StatusBadRequest)
 		return
 	}
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, ok := fsWriteRoot(w, deny, project, req.Root)
 	if !ok {
 		return

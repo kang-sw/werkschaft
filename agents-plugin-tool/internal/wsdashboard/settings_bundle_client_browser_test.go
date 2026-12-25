@@ -62,6 +62,14 @@ func TestFrontendSettingsSearch(t *testing.T) {
 	runNodeTestSuite(t, "frontend-settings-search.test.js")
 }
 
+func TestFrontendSettingsAbout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "frontend-settings-about.test.js")
+}
+
 func TestTierRoutingBundleOps(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

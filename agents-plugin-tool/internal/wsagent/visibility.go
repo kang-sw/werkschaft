@@ -41,15 +41,18 @@ func (r *Runner) canArchiveHolder(id string) bool {
 }
 
 func (c *conv) setHidden(hidden bool) error {
+	// setHidden runs on the actor without mu while Send stamps
+	// c.rec.Sends/LastActiveAt under mu: read the record through a copy.
+	rec := c.record()
 	if !hidden {
-		if err := c.r.retiredByMoveError(c.rec.ReplyID, &c.rec); err != nil {
+		if err := c.r.retiredByMoveError(rec.ReplyID, &rec); err != nil {
 			return err
 		}
 	}
-	if !c.rec.Lead {
+	if !rec.Lead {
 		return badRequest("archive applies to a hosted lead session only")
 	}
-	if hidden && c.rec.HolderID != "" && !c.r.canArchiveHolder(c.rec.HolderID) {
+	if hidden && rec.HolderID != "" && !c.r.canArchiveHolder(rec.HolderID) {
 		return conflict("the session is rejoining its holder; archive again after the holder scan")
 	}
 	unlock, ok := c.lockRow()

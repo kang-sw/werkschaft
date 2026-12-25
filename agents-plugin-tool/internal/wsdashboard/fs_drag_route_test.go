@@ -17,7 +17,7 @@ type dragClock struct{ now time.Time }
 
 func (c *dragClock) read() time.Time { return c.now }
 
-func dragRequestAs(d *Daemon, route, peer, host, origin, cookie, bearer, body string) *httptest.ResponseRecorder {
+func dragRequestAs(d *Daemon, route, peer, host, origin, cookie, bearer, body string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/s/"+route, strings.NewReader(body))
 	req.RemoteAddr = peer
 	req.Host = host
@@ -32,7 +32,7 @@ func dragRequestAs(d *Daemon, route, peer, host, origin, cookie, bearer, body st
 		req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: cookie})
 	}
 	rec := httptest.NewRecorder()
-	localhostTestHandler(nil, d).ServeHTTP(rec, req)
+	localhostTestHandler(nil, d).ServeHTTP(rec, marked(req, marks))
 	return rec
 }
 

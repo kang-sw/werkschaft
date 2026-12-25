@@ -12,10 +12,11 @@ import (
 	"testing"
 )
 
-// findAs runs a name search under root as the local viewer.
+// findAs runs a name search under root as an agent's ws/daemon.curl
+// request, which keeps the credential deny set these tests pin.
 func findAs(t *testing.T, o *outsideFixture, root, q string) []fileItem {
 	t.Helper()
-	rec := o.read("/s/livesession/fs/find?root=" + url.QueryEscape(root) + "&q=" + url.QueryEscape(q))
+	rec := o.readAs(o.agent, "/s/livesession/fs/find?root="+url.QueryEscape(root)+"&q="+url.QueryEscape(q))
 	var a fsFindAnswer
 	if err := json.Unmarshal(rec.Body.Bytes(), &a); rec.Code != http.StatusOK || err != nil {
 		t.Fatalf("find %q under %s = %d %s", q, root, rec.Code, rec.Body.String())
@@ -99,14 +100,14 @@ func TestFSLinkedCredentialRefusedAtReadTime(t *testing.T) {
 	for _, name := range aliases {
 		for _, route := range []string{"fs/preview", "fs/raw"} {
 			target := "/s/livesession/" + route + "?" + root + "&path=" + name
-			if r := o.read(target); r.Code != http.StatusNotFound || strings.Contains(r.Body.String(), "needle-secret") {
+			if r := o.readAs(o.agent, target); r.Code != http.StatusNotFound || strings.Contains(r.Body.String(), "needle-secret") {
 				t.Errorf("linked credential %s = %d %s", target, r.Code, r.Body.String())
 			}
 		}
 		assertSensitiveReadsRefused(t, o, filepath.Join(o.away, name))
 	}
 	before := deniedBasePathBuilds.Load()
-	code, a := fsSearch(t, o.pageFixture, root+"&q=needle")
+	code, a := fsSearchAs(t, o.pageFixture, o.agent, root+"&q=needle")
 	if code != http.StatusOK || len(a.Files) != 1 || a.Files[0].Path != "plain.txt" {
 		t.Errorf("search past linked credentials = %d %+v", code, a)
 	}

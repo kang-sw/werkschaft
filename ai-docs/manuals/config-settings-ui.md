@@ -1,5 +1,5 @@
 ---
-summary: Maintain the dashboard settings catalog, adapter declarations, and translations together so every supported setting remains inspectable.
+summary: Keep dashboard settings catalog, adapter declarations, and translations in sync
 ---
 
 # Dashboard Settings Catalog

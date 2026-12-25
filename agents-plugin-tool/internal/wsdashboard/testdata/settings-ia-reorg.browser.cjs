@@ -39,7 +39,7 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     await nav(enabled === 'true' ? 'account' : 'tiers').and(frame().locator('[aria-current=true]')).waitFor();
     await open('workflow');
     await shot('live-1440-workflow.png');
-    const sections = ['account','voice','tiers','tier_routing','agents','workflow','execution','compaction','review','prompts','appearance','scenery','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
+    const sections = ['account','voice','tiers','tier_routing','agents','workflow','execution','compaction','review','prompts','appearance','scenery','companion','companion_avatars','companion_soul','hosted','adapters','extensions','about'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
     assert.deepEqual(await frame().locator('[data-settings-section]').evaluateAll(ns => ns.map(n => n.dataset.settingsSection)), present);
     assert.equal(await frame().locator('.snav-group-lbl').count(), enabled === 'true' ? 6 : 5);

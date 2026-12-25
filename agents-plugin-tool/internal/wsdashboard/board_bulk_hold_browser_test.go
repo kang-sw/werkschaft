@@ -24,7 +24,7 @@ func TestBoardBulkHoldBrowser(t *testing.T) {
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	boards := map[string]*wswhiteboard.BoardDB{}
 	for _, theme := range []string{"dark", "light"} {
-		boards[theme] = newTestBoardDB(t, `<wb:topic name="A"><wb:body>`+strings.Repeat("Context paragraph.<br/><br/>", 80)+`</wb:body><wb:add class="policy"><wb:title>Policy</wb:title><wb:option>Yes</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="policy"><wb:title>Draft</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="B"><wb:add class="policy"><wb:title>Gallery</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="C"><wb:add class="policy"><wb:title>Folded</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="D"><wb:add class="policy"><wb:title>Filtered</wb:title><wb:option>Yes</wb:option></wb:add><wb:state value="waiting"/></wb:topic>`)
+		boards[theme] = newTestBoardDB(t, `<wb:topic name="A"><wb:body>`+strings.Repeat("Context paragraph.<br/><br/>", 80)+`</wb:body><wb:add class="policy"><wb:title>Policy</wb:title><wb:option>Yes</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="policy"><wb:title>Draft</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="B"><wb:add class="policy"><wb:title>Gallery</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="C"><wb:add class="policy"><wb:title>Folded</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="D"><wb:add class="policy"><wb:title>Filtered</wb:title><wb:option>Yes</wb:option></wb:add><wb:state value="waiting"/></wb:topic><wb:topic name="E"><wb:add class="policy"><wb:title>Virtual</wb:title><wb:option>Yes</wb:option></wb:add></wb:topic><wb:topic name="F"><wb:add class="technical"><wb:title>Closed details ack</wb:title></wb:add></wb:topic>`)
 	}
 	_, base, _ := startHoldDaemonFixture(t, boards)
 	f, root, _ := worktreePageFixture(t)
@@ -39,7 +39,7 @@ func TestBoardBulkHoldBrowser(t *testing.T) {
 	}
 	for theme, b := range boards {
 		_, _, held := b.SnapshotWithHolds()
-		if !reflect.DeepEqual(held, []int{1, 2, 3, 4, 5, 6}) {
+		if !reflect.DeepEqual(held, []int{1, 2, 3, 4, 5, 6, 7, 8}) {
 			t.Fatalf("%s final persisted holds: %v", theme, held)
 		}
 	}

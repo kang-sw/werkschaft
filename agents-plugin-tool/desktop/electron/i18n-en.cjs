@@ -135,6 +135,8 @@ module.exports = {
   'tray.replaceDaemon': 'Replace background service (same version)',
   'tray.copyLogin': 'Copy Browser Login Link to Clipboard',
   'tray.view': 'View',
+  'tray.help': 'Help',
+  'tray.about': 'About Werkschaft',
   'tray.reload': 'Reload',
   'tray.forceReload': 'Force Reload',
   'tray.reopenWindow': 'Reopen Window',

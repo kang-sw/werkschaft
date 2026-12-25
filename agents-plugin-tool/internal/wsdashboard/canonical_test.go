@@ -20,6 +20,9 @@ func TestCanonicalHolderRestoreDeferDecision(t *testing.T) {
 		{name: "missing with starter", own: "own", deferLaunch: true, probed: true},
 		{name: "missing without starter", own: "own", free: true, restore: true, probed: true},
 		{name: "probe error", current: "other", own: "own", probeErr: failure, deferLaunch: true, probed: true},
+		{name: "probe error on missing", own: "own", probeErr: failure, deferLaunch: true, probed: true},
+		// An uncaptured own hash never counts as already published.
+		{name: "empty own and current", deferLaunch: true, probed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probed := false

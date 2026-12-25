@@ -115,20 +115,51 @@ func TestRailOpenAsksReaskSettledAndBoardHolds(t *testing.T) {
 	}
 	s := Session{Registration: Registration{ReplyID: "rail"}, OpenAskIDs: "1 2 3", CountPolicy: 2}
 	ctx := railAskContext{held: map[int]bool{3: true}}
-	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "3" || got.CountPolicy != 0 {
+	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "3" || got.CountPolicy != 0 || got.OpenUnheldAskIDs != "" {
 		t.Fatalf("mixed board hold: %+v", got)
 	}
 	ctx.reasked = map[int]int64{1: 200}
-	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "1 3" || got.CountPolicy != 1 {
+	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "1 3" || got.CountPolicy != 1 || got.OpenUnheldAskIDs != "1" {
 		t.Fatalf("reask: %+v", got)
 	}
 	if _, err := wsinbox.Drain(dir); err != nil {
 		t.Fatal(err)
 	}
 	ctx.settled = 200
-	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "1 2 3" || got.CountPolicy != 2 {
+	if got := c.railOpenAsks(s, dir, ctx); got.OpenAskIDs != "1 2 3" || got.CountPolicy != 2 || got.OpenUnheldAskIDs != "1 2" {
 		t.Fatalf("settled note: %+v", got)
 	}
+}
+
+// OpenUnheldAskIDs loses answered IDs like OpenAskIDs; fresh board holds
+// recompute it from the kept raw IDs, and data-unheld-asks renders beside the
+// unchanged raw data-asks whenever the two differ.
+func TestRailOpenAsksUnheldProjection(t *testing.T) {
+	dir := wsinbox.Dir(t.TempDir())
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "1", Answer: "ok", SentAt: 100}}}, time.UnixMilli(100)); err != nil {
+		t.Fatal(err)
+	}
+	c := newEntryFiles()
+	s := Session{Registration: Registration{ReplyID: "rail"}, OpenAskIDs: "1 2 3", OpenUnheldAskIDs: "1 2", CountPolicy: 2, CountUnheldAcks: 1, OpenAckIDs: "4"}
+	if got := c.railOpenAsks(s, dir); got.OpenAskIDs != "2 3" || got.OpenUnheldAskIDs != "2" {
+		t.Fatalf("session projection: %+v", got)
+	}
+	// A withheld (hydrated) projection is rebuilt from fresh board holds.
+	s.OpenUnheldAskIDs = ""
+	got := c.railOpenAsks(s, dir, railAskContext{held: map[int]bool{2: true}})
+	if got.OpenAskIDs != "2 3" || got.OpenUnheldAskIDs != "3" || got.CountPolicy != 1 {
+		t.Fatalf("board holds: %+v", got)
+	}
+	row := railRow(railInput{Session: got}, true, time.Now())
+	if row.OpenAskIDs != "2 3 4" || row.OpenUnheldAskIDs != "3 4" {
+		t.Fatalf("row: %+v", row)
+	}
+	contains(t, "unheld rail row", renderNamed(t, "rrow", row), `data-asks="2 3 4" data-unheld-asks="3 4"`)
+	contains(t, "unheld notification row", renderNamed(t, "r-notif-row", row), `data-asks="2 3 4" data-unheld-asks="3 4"`)
+	// Every ask held still renders the attribute, empty, so clients never
+	// fall back to raw data-asks.
+	got = c.railOpenAsks(Session{Registration: Registration{ReplyID: "rail"}, OpenAskIDs: "2", CountPolicy: 0}, dir, railAskContext{held: map[int]bool{2: true}})
+	contains(t, "all-held rail row", renderNamed(t, "rrow", railRow(railInput{Session: got}, true, time.Now())), `data-asks="2" data-unheld-asks=""`)
 }
 
 func TestRailOpenAsksLiveSubmitProjection(t *testing.T) {
@@ -361,4 +392,8 @@ func TestRailAckOpenCount(t *testing.T) {
 	}
 	html := renderNamed(t, "rrow", row)
 	contains(t, "rail acknowledgement badge", html, `data-asks="1 4"`, `class="qbn"`, `>×2</span>`)
+	// Equal unheld and raw sets omit data-unheld-asks; clients fall back.
+	if strings.Contains(html, `data-unheld-asks`) {
+		t.Fatalf("unchanged unheld set rendered data-unheld-asks:\n%s", html)
+	}
 }

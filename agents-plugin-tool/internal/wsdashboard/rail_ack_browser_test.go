@@ -34,7 +34,7 @@ func TestRailAckRollupBrowser(t *testing.T) {
 	}}
 	second := &wswhiteboard.State{Items: []wswhiteboard.Item{{ID: 4, Class: wswhiteboard.ClassAnnounced, Status: wswhiteboard.StatusOpen}}}
 	set := func(id string, state *wswhiteboard.State, held []int, fingerprint string) {
-		src.set(id, SessionData{HasBoard: true, CountPolicy: state.OpenAskCountExcluding(held), OpenAskIDs: state.OpenAskIDs(), CountUnheldAcks: state.OpenAckCountExcluding(held), OpenAckIDs: state.OpenAckIDsExcluding(held), Fingerprint: fingerprint})
+		src.set(id, SessionData{HasBoard: true, CountPolicy: state.OpenAskCountExcluding(held), OpenAskIDs: state.OpenAskIDs(), OpenUnheldAskIDs: state.OpenAskIDsExcluding(held), CountUnheldAcks: state.OpenAckCountExcluding(held), OpenAckIDs: state.OpenAckIDsExcluding(held), Fingerprint: fingerprint})
 	}
 	for _, id := range []string{"ackfirst", "acksecond"} {
 		register(t, dir, id, linked, now)

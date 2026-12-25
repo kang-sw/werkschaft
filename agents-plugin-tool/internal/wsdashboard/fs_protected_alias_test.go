@@ -29,7 +29,7 @@ func TestFSProtectedAliasDoesNotRevealChildExistence(t *testing.T) {
 			var first string
 			for _, child := range []string{"id_rsa", "missing-key", "missing-parent/missing-key"} {
 				query := url.Values{"root": {root}, "path": {"key-alias/" + child}}.Encode()
-				r := serve(o.d, o.local, http.MethodGet, "/s/"+rid+"/fs/stat?"+query, "")
+				r := serve(o.d, o.agent, http.MethodGet, "/s/"+rid+"/fs/stat?"+query, "")
 				if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") || strings.Contains(r.Body.String(), "SECRET-CONTENT") {
 					t.Errorf("probe %s root=%q child=%q = %d %s", rid, root, child, r.Code, r.Body.String())
 				}
@@ -49,7 +49,7 @@ func TestFSProtectedAliasDoesNotRevealChildExistence(t *testing.T) {
 				raw, _ := json.Marshal(fsOutsideRequest{Path: filepath.Join(alias, filepath.FromSlash(child))})
 				body = string(raw)
 			}
-			r := serve(o.d, o.local, http.MethodPost, "/s/livesession/"+route, body)
+			r := serve(o.d, o.agent, http.MethodPost, "/s/livesession/"+route, body)
 			if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") || strings.Contains(r.Body.String(), "SECRET-CONTENT") {
 				t.Errorf("%s child=%q = %d %s", route, child, r.Code, r.Body.String())
 			}
@@ -65,7 +65,7 @@ func TestFSProtectedAliasDoesNotRevealChildExistence(t *testing.T) {
 	}
 	// The root itself can be a missing descendant of the alias, too.
 	query := url.Values{"root": {"~/key-alias/missing-parent"}, "path": {"key"}}.Encode()
-	if r := serve(o.d, o.local, http.MethodGet, "/s/"+LocalBrowseAnchor+"/fs/stat?"+query, ""); r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") {
+	if r := serve(o.d, o.agent, http.MethodGet, "/s/"+LocalBrowseAnchor+"/fs/stat?"+query, ""); r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") {
 		t.Errorf("missing root under alias = %d %s", r.Code, r.Body.String())
 	}
 }
@@ -101,25 +101,29 @@ func TestFSEndpointInvalidEntrySyntaxDoesNotInspectRoot(t *testing.T) {
 		cases = append(cases, struct{ name, path string }{"reserved device", "NUL"},
 			struct{ name, path string }{"nested reserved device", "docs/CON.txt"})
 	}
-	for _, c := range cases {
-		for _, rid := range []string{"livesession", LocalBrowseAnchor} {
-			for _, route := range []string{"fs/stat", "fs/act"} {
-				t.Run(c.name+"/"+rid+"/"+route, func(t *testing.T) {
-					method, body, target := http.MethodGet, "", "/s/"+rid+"/"+route
-					if route == "fs/stat" {
-						target += "?" + url.Values{"root": {o.home}, "path": {c.path}}.Encode()
-					} else {
-						method, body = http.MethodPost, actBody(c.path, "open", o.home)
-					}
-					before := deniedBasePathBuilds.Load()
-					r := serve(o.d, o.local, method, target, body)
-					if r.Code != http.StatusBadRequest {
-						t.Errorf("invalid entry = %d %s, want400", r.Code, r.Body.String())
-					}
-					if builds := deniedBasePathBuilds.Load() - before; builds != 0 {
-						t.Errorf("invalid request inspected filesystem deny identities: builds=%d", builds)
-					}
-				})
+	// Syntax rejection precedes any deny-set build for the owner and for an
+	// agent's ws/daemon.curl request alike.
+	for _, v := range []viewer{o.local, o.agent} {
+		for _, c := range cases {
+			for _, rid := range []string{"livesession", LocalBrowseAnchor} {
+				for _, route := range []string{"fs/stat", "fs/act"} {
+					t.Run(v.name+"/"+c.name+"/"+rid+"/"+route, func(t *testing.T) {
+						method, body, target := http.MethodGet, "", "/s/"+rid+"/"+route
+						if route == "fs/stat" {
+							target += "?" + url.Values{"root": {o.home}, "path": {c.path}}.Encode()
+						} else {
+							method, body = http.MethodPost, actBody(c.path, "open", o.home)
+						}
+						before := deniedBasePathBuilds.Load()
+						r := serve(o.d, v, method, target, body)
+						if r.Code != http.StatusBadRequest {
+							t.Errorf("invalid entry = %d %s, want400", r.Code, r.Body.String())
+						}
+						if builds := deniedBasePathBuilds.Load() - before; builds != 0 {
+							t.Errorf("invalid request inspected filesystem deny identities: builds=%d", builds)
+						}
+					})
+				}
 			}
 		}
 	}
@@ -187,7 +191,7 @@ func TestFSProtectedDanglingBaseAlias(t *testing.T) {
 			raw, _ := json.Marshal(fsOutsideRequest{Path: path})
 			body = string(raw)
 		}
-		r := serve(o.d, o.local, method, target, body)
+		r := serve(o.d, o.agent, method, target, body)
 		if r.Code != http.StatusForbidden || !strings.Contains(r.Body.String(), "root_protected") {
 			t.Fatalf("%s: got %d %s", route, r.Code, r.Body.String())
 		}
@@ -242,7 +246,7 @@ func TestFSProtectedSymlinkChainBoundary(t *testing.T) {
 						raw, _ := json.Marshal(fsOutsideRequest{Path: path})
 						body = string(raw)
 					}
-					r := serve(o.d, o.local, method, target, body)
+					r := serve(o.d, o.agent, method, target, body)
 					codes[leaf], bodies[leaf] = r.Code, r.Body.String()
 				}
 				if codes["existing"] != codes["missing"] {
@@ -323,7 +327,7 @@ func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 					raw, _ := json.Marshal(fsOutsideRequest{Path: path})
 					body = string(raw)
 				}
-				r := serve(o.d, o.local, method, target, body)
+				r := serve(o.d, o.agent, method, target, body)
 				want := http.StatusForbidden
 				if name == "broken" || name == "loop1" {
 					want = http.StatusNotFound

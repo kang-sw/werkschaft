@@ -197,8 +197,11 @@ func TestImageRouteAccessRule(t *testing.T) {
 		{"loopback out-of-root, relative", filepath.ToSlash(rel), "PNG-OUTSIDE", o.local},
 		{"loopback attachment", filepath.ToSlash(attach), "PNG-ATTACHMENT", o.local},
 		{"loopback attachment, native", attach, "PNG-ATTACHMENT", o.local},
-		{"loopback credential", filepath.ToSlash(key), "", o.local},
-		{"loopback credential, home path", "~/.ssh/key.png", "", o.local},
+		// Credential refusals are pinned for an agent's ws/daemon.curl request,
+		// the loopback caller that keeps the deny set and its attachment carve-out.
+		{"agent attachment", filepath.ToSlash(attach), "PNG-ATTACHMENT", o.agent},
+		{"agent credential", filepath.ToSlash(key), "", o.agent},
+		{"agent credential, home path", "~/.ssh/key.png", "", o.agent},
 	} {
 		rec := serve(o.d, c.v, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(c.path), "")
 		if c.want != "" {
@@ -226,12 +229,12 @@ func TestImageRouteAttachmentCarveOutKeepsTheStateDirDenied(t *testing.T) {
 	attach := o.write(t, attachDir, "0123456789abcdef-1.png", "PNG-ATTACHMENT")
 	o.write(t, d.dir, "secret.png", "PNG-STATE")
 	o.write(t, attachDir, "secret.png", "PNG-STATE")
-	f, ctype, _, ok := d.openImage(o.project, filepath.ToSlash(attach), true)
+	f, ctype, _, ok := d.openImage(o.project, filepath.ToSlash(attach), true, fileViewerPolicy{})
 	if !ok || ctype != "image/png" {
 		t.Fatalf("attachment = %v %q", ok, ctype)
 	}
 	f.Close()
-	if f, _, _, ok := d.openImage(o.project, filepath.ToSlash(attach), false); ok {
+	if f, _, _, ok := d.openImage(o.project, filepath.ToSlash(attach), false, fileViewerPolicy{}); ok {
 		f.Close()
 		t.Error("an attachment opened for a LAN viewer")
 	}
@@ -248,7 +251,7 @@ func TestImageRouteAttachmentCarveOutKeepsTheStateDirDenied(t *testing.T) {
 		paths = append(paths, filepath.ToSlash(path))
 	}
 	for _, path := range paths {
-		if f, _, _, ok := d.openImage(o.project, path, true); ok {
+		if f, _, _, ok := d.openImage(o.project, path, true, fileViewerPolicy{}); ok {
 			f.Close()
 			t.Errorf("state-directory file %q opened", path)
 		}
@@ -315,7 +318,8 @@ func TestImageRouteMissBuildsNoDenySet(t *testing.T) {
 	builds := func(path string, want int) int64 {
 		t.Helper()
 		before := deniedBasePathBuilds.Load()
-		rec := serve(o.d, o.local, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(path), "")
+		// An agent's ws/daemon.curl request keeps the deny set this cost pins.
+		rec := serve(o.d, o.agent, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(path), "")
 		if rec.Code != want {
 			t.Errorf("image %q = %d, want %d", path, rec.Code, want)
 		}

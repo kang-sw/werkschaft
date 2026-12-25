@@ -321,20 +321,23 @@ func returnShapeFileHandlers(t *testing.T, samples *returnShapeSamples) {
 		}), branch)
 	}
 	for _, tc := range []struct {
-		name string
-		args map[string]any
+		name     string
+		args     map[string]any
+		expected []int
 	}{
-		{"fs.list", map[string]any{"path": "."}},
-		{"fs.glob", map[string]any{"pattern": "*.txt"}},
-		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "context_lines": 1}},
-		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "mode": "count"}},
+		{"fs.list", map[string]any{"path": "."}, nil},
+		{"fs.glob", map[string]any{"pattern": "*.txt"}, nil},
+		// fs.grep root is TextGrep | SymbolGrep: branch 0 is text, 1 is kind search.
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "context_lines": 1}, []int{0}},
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "mode": "count"}, []int{0}},
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "kind": "fn"}, []int{1}},
 	} {
 		tc.args["format"] = "json"
 		raw, failed := fx.call(tc.name, tc.args)
 		if failed {
 			t.Fatal(raw)
 		}
-		samples.raw(tc.name, raw)
+		samples.raw(tc.name, raw, tc.expected...)
 	}
 
 	s, _, binding := doFileServer(t)

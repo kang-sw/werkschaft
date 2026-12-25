@@ -427,6 +427,8 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 	for _, want := range []string{
 		"## Dispatch and updates",
 		"## End of dispatch",
+		`{{.McpNamespace}}/playbook.read(name: "whiteboard"`,
+		`{{.McpNamespace}}/playbook.read(name: "whiteboard-views"`,
 		"Reuse remembered board context across dispatches, and confirm",
 		"Use only your own `session_key` and only these `{{.McpNamespace}}/` tools:",
 		"`playbook.read`, `compact`, plus owning lead `transcript.search`/`transcript.read` only when exposed",
@@ -464,6 +466,10 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"prune completed/superseded items",
 		"Never fabricate numbers or placeholder metrics",
 		"with sparse data, compact prose or a short Markdown table is the honest fallback",
+		"Before ending a dispatch with no committed change, confirm current board state with at least one `{{.McpNamespace}}/whiteboard.query` in that dispatch",
+		"a dispatch with no board tool call, or with failed tool calls and no commit, is reported as `failed`",
+		"Open items marked `held: true` (`[held]` in query output) are deferred by the user: leave them unchanged (no patch, tidy, or supersede) unless the intent names them",
+		"An intent targeting only held items is a no-change dispatch: confirm them via `{{.McpNamespace}}/whiteboard.query` and note the skip under `## Issues`.",
 	} {
 		if !strings.Contains(string(executor), want) {
 			t.Errorf("shipped executor prompt lost %q", want)
@@ -493,6 +499,49 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 	for _, stale := range []string{"ai-docs/", "261219", "(6133)", "(6134)"} {
 		if strings.Contains(string(lead), stale) || strings.Contains(string(executor), stale) {
 			t.Errorf("shipped sidecar prompt leaked repo-local reference %q", stale)
+		}
+	}
+}
+
+// Topic-splitting rules must survive the compressed sidecar lead fragments,
+// and the executor's post-hoc routing warning must stay mandatory without
+// becoming a pre-write refusal.
+func TestWhiteboardTopicSplittingRules(t *testing.T) {
+	resources, err := wsrsrc.PackageResources("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(p string) string {
+		b, err := fs.ReadFile(resources, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, p := range []string{
+		"lead-workflow-manual/whiteboard-execute.md",
+		"lead-workflow-manual/vanilla-whiteboard-execute.md",
+	} {
+		text := read(p)
+		for _, want := range []string{
+			"new stem",
+			"never onto an ongoing status/tracking topic by default",
+			"when unsure, open a new stem",
+			"one-sentence",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lost topic-splitting clause %q", p, want)
+			}
+		}
+	}
+	executor := read("whiteboard-executor/whiteboard-executor.md")
+	for _, want := range []string{
+		"Required when a dispatch piles a distinct bug, feature, proposal, or root-cause analysis onto an ongoing status/tracking or unrelated topic",
+		"suggest a dedicated topic stem for future turns",
+		"commit it where dispatched",
+	} {
+		if !strings.Contains(executor, want) {
+			t.Errorf("executor prompt lost routing warning %q", want)
 		}
 	}
 }

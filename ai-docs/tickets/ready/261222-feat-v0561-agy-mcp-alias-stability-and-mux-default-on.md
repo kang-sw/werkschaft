@@ -1,9 +1,10 @@
 ---
 title: "AGY MCP 별칭 고정(Boundary 4) 및 v0.56.2+ Phase 2 멀티플렉싱 기본값 활성화"
 blocked-by:
-  - 261222-feat-v056-codex-mux-default-on
+  - 261225-feat-agy-prelaunch-version-probe-cutover-gate
 related:
   261222-feat-v056-codex-mux-default-on: prerequisite
+  261225-feat-agy-prelaunch-version-probe-cutover-gate: Phase 2 agy.acp_multiplexer default-ON gate per Owner (7539)=b / (7946)=b
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2bbeb5d157507970

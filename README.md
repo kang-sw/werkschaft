@@ -244,3 +244,5 @@ contributions follow the ticket workflow in [AGENTS.md](AGENTS.md).
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
+
+Open Source Notices: third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

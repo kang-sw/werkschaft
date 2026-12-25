@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
@@ -38,8 +40,8 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ReadSession baseline = (%v, %v)", ok, err)
 	}
-	if s0.CountPolicy != 3 || s0.OpenAskIDs != "1 2 4" {
-		t.Fatalf("baseline CountPolicy=%d OpenAskIDs=%q, want 3 / \"1 2 4\"", s0.CountPolicy, s0.OpenAskIDs)
+	if s0.CountPolicy != 3 || s0.OpenAskIDs != "1 2 4" || s0.OpenUnheldAskIDs != "1 2 4" {
+		t.Fatalf("baseline CountPolicy=%d OpenAskIDs=%q OpenUnheldAskIDs=%q, want 3 / \"1 2 4\" / \"1 2 4\"", s0.CountPolicy, s0.OpenAskIDs, s0.OpenUnheldAskIDs)
 	}
 	p0 := readPageOK(t, src, reg)
 	if p0.Board.CountPolicy != s0.CountPolicy {
@@ -86,8 +88,8 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 	if s1.NonLiveFingerprint == s0.NonLiveFingerprint {
 		t.Fatalf("NonLiveFingerprint did not change on hold toggle")
 	}
-	if s1.CountPolicy != 2 || s1.OpenAskIDs != "1 2 4" {
-		t.Fatalf("after hold: CountPolicy=%d OpenAskIDs=%q, want 2 / \"1 2 4\"", s1.CountPolicy, s1.OpenAskIDs)
+	if s1.CountPolicy != 2 || s1.OpenAskIDs != "1 2 4" || s1.OpenUnheldAskIDs != "2 4" {
+		t.Fatalf("after hold: CountPolicy=%d OpenAskIDs=%q OpenUnheldAskIDs=%q, want 2 / \"1 2 4\" / \"2 4\"", s1.CountPolicy, s1.OpenAskIDs, s1.OpenUnheldAskIDs)
 	}
 
 	// Board render memo invalidates for the held board, renders alpha (affected),
@@ -176,6 +178,35 @@ func TestDashboardBoardHoldsQueryVisibility(t *testing.T) {
 	}
 	f.update(t, `<wb:topic name="alpha"><wb:close/></wb:topic>`)
 	if text := queryWhiteboardForTest(t, f, map[string]any{"topic": "alpha", "depth": "full"}); strings.Contains(text, "[held]") {
+		t.Fatal(text)
+	}
+}
+
+func TestDashboardSetOpenBoardHoldsScopesWithoutNudge(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic>`)
+	var nudges atomic.Int32
+	f.s.sessions.boards.SetChanged(func(_, _ string) { nudges.Add(1) })
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	// A stale bound reaches the route as the board's mismatch error, unwritten.
+	var mismatch *wswhiteboard.OpenHoldMismatchError
+	if _, _, _, err := src.SetOpenBoardHolds(reg, nil, &wswhiteboard.OpenHoldBound{Count: 2, MaxID: 2}); !errors.As(err, &mismatch) || *mismatch != (wswhiteboard.OpenHoldMismatchError{Count: 3, MaxID: 3}) {
+		t.Fatalf("stale bound: %v", err)
+	}
+	changed, held, ok, err := src.SetOpenBoardHolds(reg, []string{"beta", "nosuch"}, nil)
+	if err != nil || !ok || !slices.Equal(changed, []int{3}) || !slices.Equal(held, []int{3}) {
+		t.Fatalf("topic scope: %v %v %v %v", changed, held, ok, err)
+	}
+	changed, held, ok, err = src.SetOpenBoardHolds(reg, nil, nil)
+	if err != nil || !ok || !slices.Equal(changed, []int{1, 2}) || !slices.Equal(held, []int{1, 2, 3}) {
+		t.Fatalf("whole board: %v %v %v %v", changed, held, ok, err)
+	}
+	if nudges.Load() != 0 {
+		t.Fatal("open holds nudged agent")
+	}
+	if text := queryWhiteboardForTest(t, f, map[string]any{}); !strings.Contains(text, "open 2 (2 held)") || !strings.Contains(text, "open 1 (1 held)") {
 		t.Fatal(text)
 	}
 }

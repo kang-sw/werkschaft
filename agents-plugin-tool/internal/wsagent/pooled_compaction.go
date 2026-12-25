@@ -179,7 +179,7 @@ func (c *conv) pooledSummaryEnabledFor(rec Record, req *compactRequest) bool {
 }
 
 func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
-	return c.pooledSummaryEnabledFor(c.rec, req)
+	return c.pooledSummaryEnabledFor(c.record(), req)
 }
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {

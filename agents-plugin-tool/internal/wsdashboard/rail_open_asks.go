@@ -75,6 +75,21 @@ func (c *entryFiles) railOpenAsksComplete(s Session, dir string, contexts ...rai
 		}
 	}
 	s.OpenAskIDs = strings.Join(kept, " ")
+	// Fresh board holds recompute the unheld projection from the kept raw IDs
+	// (covering a hydrated row whose projection was withheld); otherwise the
+	// session's own projection only loses answered IDs.
+	unheldIDs := strings.Fields(s.OpenUnheldAskIDs)
+	if context.held != nil {
+		unheldIDs = kept
+	}
+	unheld := make([]string, 0, len(unheldIDs))
+	for _, id := range unheldIDs {
+		n, _ := strconv.Atoi(id)
+		if !answered[id] && !context.held[n] {
+			unheld = append(unheld, id)
+		}
+	}
+	s.OpenUnheldAskIDs = strings.Join(unheld, " ")
 	// CountPolicy already excludes board-held items; never increase that count.
 	if context.held != nil {
 		s.CountPolicy = count

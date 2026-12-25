@@ -311,31 +311,41 @@
           stageFill: toggleStageFill,
           holdAll: worktree ? null : async function (_e, opener) {
             var pill = window.wbPill;
-            if (!pill || !pill.visibleOpenAsks || !pill.holdVisibleOpenAsks) return;
-            var captured = pill.visibleOpenAsks();
-            if (!captured.length) return;
-            var capturedIDs = {};
-            captured.forEach(function (entry) { if (entry && entry.id) capturedIDs[entry.id] = true; });
-            var confirmed = typeof window.wsConfirm === "function"
-              ? await window.wsConfirm(wsTn("js.board.hold_all.confirm", captured.length), {
-                  accept: wsT("js.board.hold_all.confirm.accept"),
-                  opener: opener,
-                  tone: "primary",
-                  backdropClose: true
-                })
-              : false;
-            if (!confirmed) return;
-            var targets = pill.visibleOpenAsks().filter(function (entry) {
-              return entry && entry.id && capturedIDs[entry.id];
-            });
-            if (!targets.length) return;
-            return pill.holdVisibleOpenAsks(targets, {
-              onError: function () {
-                var msg = wsT("js.board.hold_all.error");
-                if (typeof toast === "function") toast(msg, { kind: "warn" });
-                else if (window.WsToast && window.WsToast.show) window.WsToast.show(msg, { kind: "warn" });
+            if (!pill || !pill.holdAllScope) return;
+            // Server-backed (all_open): folded/virtualized topics are held too;
+            // a filter-narrowed scope discloses what it leaves open. The
+            // confirmed count bounds the write: a scope that changed while the
+            // dialog was open answers 409 and the user re-confirms its count.
+            var sid = pill.sessionID, stale = null;
+            for (;;) {
+              var scope = pill.holdAllScope(), bound = scope.bound, count = scope.count;
+              if (stale) {
+                count = Math.max(0, stale.count - (bound.count - scope.count));
+                bound = { count: stale.count, max: stale.max_id };
               }
-            });
+              if (!count) return;
+              var msg = wsTn("js.board.hold_all.confirm", count);
+              if (scope.hidden) msg += " " + wsTn("js.board.hold_all.confirm.hidden", scope.hidden);
+              var confirmed = typeof window.wsConfirm === "function"
+                ? await window.wsConfirm(msg, {
+                    accept: wsT("js.board.hold_all.confirm.accept"),
+                    opener: opener,
+                    tone: "primary",
+                    backdropClose: true
+                  })
+                : false;
+              if (!confirmed || pill.sessionID !== sid || !pill.holdAllOpen) return;
+              var res = await pill.holdAllOpen(scope.topics, {
+                bound: bound,
+                onError: function () {
+                  var msg = wsT("js.board.hold_all.error");
+                  if (typeof toast === "function") toast(msg, { kind: "warn" });
+                  else if (window.WsToast && window.WsToast.show) window.WsToast.show(msg, { kind: "warn" });
+                }
+              });
+              if (!res || !res.conflict) return res;
+              stale = res.conflict;
+            }
           }
         },
         reveal: function (where) {

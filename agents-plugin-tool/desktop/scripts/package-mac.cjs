@@ -124,7 +124,7 @@ function renameHelpers(frameworks, version) {
 
 // Builds `<work>/Werkschaft.app` from the Electron dist. Returns its path.
 function assembleMacApp({ dist, work, daemon, version, pubkey, evaluation, speechAddon, run = execFileSync,
-  root = app.desktop }) {
+  root = app.desktop, repoRoot = app.repoRoot }) {
   const source = path.join(dist, ELECTRON_BUNDLE);
   if (!fs.existsSync(path.join(source, 'Contents', 'Info.plist'))) throw new Error(`No Electron.app in ${dist}`);
   const target = path.join(work, IDENTITY.bundle);
@@ -146,6 +146,13 @@ function assembleMacApp({ dist, work, daemon, version, pubkey, evaluation, speec
   require('./daemon-stage.cjs').copyPackage(daemon, path.join(resources, 'daemon'), 'bundled', 'darwin');
   app.openDirectories(path.join(resources, 'daemon'));
   app.stageSpeechAddon(resources, speechAddon);
+  app.stageNotices(resources, { repoRoot });
+  // The whole-dist copy keeps these on Windows/Linux; only Electron.app lacks them.
+  for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
+    const license = path.join(dist, name);
+    if (!fs.existsSync(license)) throw new Error(`Electron dist has no ${name}: ${license}`);
+    fs.copyFileSync(license, path.join(resources, name === 'LICENSE' ? 'LICENSE.electron' : name));
+  }
   app.writeBundleType(resources, app.BUNDLE_TYPES.app);
   return target;
 }

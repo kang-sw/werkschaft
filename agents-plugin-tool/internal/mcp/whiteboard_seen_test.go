@@ -304,3 +304,33 @@ func TestWhiteboardQueryPageOnlyMarksPrintedItemsSeen(t *testing.T) {
 		t.Fatalf("page visibility: %s", line)
 	}
 }
+
+// holdBoardItems places user holds on the fixture board's open items.
+func (f *whiteboardFixture) holdBoardItems(t *testing.T, ids ...int) {
+	t.Helper()
+	if err := f.s.sessions.boards.use(f.root, f.key, nil, true, func(slot *whiteboardSlot) error {
+		if slot.board == nil {
+			return fmt.Errorf("fixture has no board")
+		}
+		_, _, err := slot.board.SetHolds(ids, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// User-held asks are deferred by the user: the stale-ask reminder never
+// names them, and a topic whose open asks are all held is not reminded.
+func TestWhiteboardStaleAsksSkipHeldItems(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	f.update(t, staleAskSeed)
+	f.holdBoardItems(t, 1)
+	if got := staleAskLine(t, f.update(t, staleAskPanel)); strings.Contains(got, "(01)") || !strings.Contains(got, "edit: (02) —") {
+		t.Fatalf("held ask in reminder: %s", got)
+	}
+	f.holdBoardItems(t, 2)
+	if text := f.update(t, staleAskPanel); strings.Contains(text, "already had open asks before this edit") {
+		t.Fatalf("all-held topic reminded:\n%s", text)
+	}
+}

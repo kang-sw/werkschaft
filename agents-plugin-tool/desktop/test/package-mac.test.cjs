@@ -230,6 +230,8 @@ function fakeElectronDist(root) {
     write(`Frameworks/Electron Helper${suffix}.app/Contents/MacOS/Electron Helper${suffix}`, machO, 0o755);
   }
   write('Frameworks/Electron Framework.framework/Electron Framework', 'framework');
+  fs.writeFileSync(path.join(root, 'LICENSE'), 'electron license');
+  fs.writeFileSync(path.join(root, 'LICENSES.chromium.html'), 'chromium licenses');
   return root;
 }
 
@@ -280,6 +282,13 @@ test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon
   assert.ok(!fs.existsSync(path.join(resources, 'electron.icns')));
   assert.ok(fs.existsSync(path.join(resources, 'Werkschaft.icns')));
   assert.equal(fs.readFileSync(path.join(resources, 'bundle-type'), 'utf8'), 'app');
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    assert.deepEqual(fs.readFileSync(path.join(resources, name)), fs.readFileSync(path.join(desktop, '..', '..', name)), name);
+  }
+  assert.equal(fs.readFileSync(path.join(resources, 'LICENSE.electron'), 'utf8'), 'electron license');
+  assert.equal(fs.readFileSync(path.join(resources, 'LICENSES.chromium.html'), 'utf8'), 'chromium licenses');
+  assert.equal(plist.parse(fs.readFileSync(path.join(contents, 'Info.plist'))).NSHumanReadableCopyright,
+    require('../scripts/package-app.cjs').LEGAL_COPYRIGHT);
   assert.equal(fs.readFileSync(path.join(resources, 'native', 'werkschaft-speech.node'), 'utf8'), 'addon');
   assert.equal(fs.readFileSync(path.join(resources, 'daemon', 'bin', 'ws-mcp'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'app', 'package.json'), 'utf8'));
@@ -293,6 +302,13 @@ test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon
   // electron/update-install.cjs reads the marker the way the shipped app will.
   assert.equal(detectBundleType({ platform: 'darwin', execPath: path.join(contents, 'MacOS', 'Werkschaft') }), 'app');
   assert.throws(() => mac.assembleMacApp({ dist, work, daemon, version: '0.55.0', run: fakeRun([]) }), /Remove the previous app/);
+  fs.rmSync(path.join(dist, 'LICENSES.chromium.html'));
+  fs.mkdirSync(path.join(root, 'work2'));
+  assert.throws(() => mac.assembleMacApp({ dist, work: path.join(root, 'work2'), daemon, version: '0.55.0', run: fakeRun([]) }), /Electron dist has no LICENSES\.chromium\.html/);
+  // The Electron LICENSE guard runs first, so removing it fails ahead of the chromium file.
+  fs.rmSync(path.join(dist, 'LICENSE'));
+  fs.mkdirSync(path.join(root, 'work3'));
+  assert.throws(() => mac.assembleMacApp({ dist, work: path.join(root, 'work3'), daemon, version: '0.55.0', run: fakeRun([]) }), /Electron dist has no LICENSE:/);
 
   calls.length = 0;
   mac.signMacApp(bundle, { work, run: fakeRun(calls) });

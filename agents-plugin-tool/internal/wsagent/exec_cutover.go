@@ -357,7 +357,7 @@ func cutoverHolder(on bool, id string) string {
 func (r *Runner) markMCPCutover(id, backend string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.cutover = backend
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -81,6 +82,12 @@ type ServerOptions struct {
 	// default/path/text query and clears it on Close. Pickaxe and site
 	// queries never consult it.
 	RationaleCorpusCache *wsrationale.CorpusCache
+	// CodeIndex is the daemon's code index manager, owned and closed by the
+	// daemon and shared by every hosted server (one store handle and queue
+	// per clone, one parse cap). nil on a daemon-hosted server (Live set)
+	// means no code index; a standalone server creates and owns one on its
+	// first code index query and closes it on Close.
+	CodeIndex *wscodeindex.Manager
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -226,6 +233,14 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// WorkerMCP is the trusted runtime binding of a token-resolved worker
+	// session (wsdashboard.ProxyHello.WorkerMCP): dispatch admission for
+	// tools/call and, for forwarding workers only, the current credential
+	// lookup. Credentials is present only for forwarding workers and
+	// yields that worker's current capability; local-only workers carry
+	// Admit with nil Credentials. In-process only, never decoded from a
+	// hello; nil keeps ordinary behavior.
+	WorkerMCP *wsdashboard.WorkerMCPBinding
 	// RouterExplore is a deny-only launch fact supplied by the daemon.
 	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
@@ -350,6 +365,8 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.rationaleCache = opts.RationaleCache
 	s.rationaleCorpus = opts.RationaleCorpusCache
 	s.rationaleCacheHosted = opts.Live != nil
+	s.codeIndex = opts.CodeIndex
+	s.codeIndexHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
@@ -415,6 +432,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.computerUse = opts.ComputerUse
 	s.curlHost, s.curlAccessReader = opts.CurlHost, opts.CurlAccessReader
 	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.workerMCP = opts.WorkerMCP
 	s.connectionCwd = opts.ConnectionCwd
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
@@ -813,6 +831,7 @@ func (s *Server) Close() {
 		_ = stores.Close()
 	}
 	s.closeRationaleCache()
+	s.closeCodeIndex()
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

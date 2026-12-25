@@ -200,7 +200,7 @@ func (c *conv) recordDurableCutCheckpoint() {
 	if !c.r.durableProcess(c.rec.Backend) {
 		return
 	}
-	if intent := workflowModeIntentOf(c.rec); intent != nil && !c.compactRotated && !c.replaying {
+	if intent := workflowModeIntentOf(c.record()); intent != nil && !c.compactRotated && !c.replaying {
 		// A workflow apply's fresh CompactEnd checkpoint landed (the
 		// queued restart is already staged): persist the completed
 		// mirror now so the queued stage is cleared durably, instead

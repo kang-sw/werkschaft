@@ -1,6 +1,5 @@
 ---
 title: 사이드카 Explore -> 리드 전용 에스컬레이션 도구(router.escalate_to_lead) 및 원문 신뢰 주입·중복 억제·Track 2 카드 핸드오프 연동
-blocked-by: 261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff
 related:
   261224-feat-erouter-routing-slot-provisional-card: sibling pre-router UI ticket also depending on Track 2
   261225-chore-pre-router-hint-one-line-copy-cleanup: sibling pre-router copy cleanup

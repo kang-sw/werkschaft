@@ -21,6 +21,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wscron"
@@ -58,12 +59,15 @@ type proxyHost struct {
 	// cache shared by every hosted server (proxy and hosted CLI alike);
 	// the daemon clears it on shutdown, never a single server on Close.
 	rationaleCorpusCache *wsrationale.CorpusCache
-	dir                  string
-	port                 int
-	lan                  bool
-	buildTime            int64
-	contentHash          string
-	logw                 io.Writer
+	// codeIndex is the daemon-owned code index manager shared by every
+	// hosted server; the daemon closes it on shutdown, never a server.
+	codeIndex   *wscodeindex.Manager
+	dir         string
+	port        int
+	lan         bool
+	buildTime   int64
+	contentHash string
+	logw        io.Writer
 	// configPath is the global config file this daemon's own environment
 	// resolves to; a session anchored at another one (its WS_CONFIG_HOME)
 	// reads a dashboard.lan_enabled that is not this daemon's to follow.
@@ -827,6 +831,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		DoStates:             h.doStates,
 		RationaleCache:       h.rationaleCache,
 		RationaleCorpusCache: h.rationaleCorpusCache,
+		CodeIndex:            h.codeIndex,
 		WhiteboardSeen:       h.whiteboardSeen,
 		LeadDelegationGate:   h.leadDelegationGate,
 		Root:                 root,
@@ -874,7 +879,12 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		}
 		// A worker now connects through the launcher too. Its capability
 		// token, not a lead runner handle, scopes its nested pi.* calls.
-		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {
+		// A forwarding-bound worker whose hello snapshot lost that token
+		// still scopes through its binding's per-call credentials, so it
+		// never receives the lead runner handle either; a launcher hello
+		// (no binding) keeps the legacy grant below.
+		forwardingBound := hello.WorkerMCP != nil && hello.WorkerMCP.Credentials != nil
+		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" && !forwardingBound {
 			opts.Agents = h.agents
 		}
 	}
@@ -887,6 +897,11 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.UserAlerts = h
 	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 	opts.Conversation = hello.Conversation
+	// The token-resolved worker binding rides in-process only (a launcher
+	// hello can never decode it): it gates tools/call admission for the
+	// cached session and, for forwarding workers, supplies the current
+	// credential per call instead of the hello's original snapshot.
+	opts.WorkerMCP = hello.WorkerMCP
 	opts.RouterExplore = hello.RouterExplore
 	opts.ExecCutover = hello.ExecCutover
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved

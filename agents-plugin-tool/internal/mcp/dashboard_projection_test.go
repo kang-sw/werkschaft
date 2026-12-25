@@ -289,7 +289,7 @@ func TestDashboardSessionUnheldAcknowledgements(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read: %v %v", ok, err)
 	}
-	if got.CountPolicy != 1 || got.OpenAskIDs != "1" || got.CountUnheldAcks != 1 || got.OpenAckIDs != "3" {
+	if got.CountPolicy != 1 || got.OpenAskIDs != "1" || got.OpenUnheldAskIDs != "1" || got.CountUnheldAcks != 1 || got.OpenAckIDs != "3" {
 		t.Fatalf("counts: %+v", got)
 	}
 }

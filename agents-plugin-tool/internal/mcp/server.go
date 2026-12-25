@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -48,13 +49,21 @@ type Server struct {
 	// corpus cache (rationaleCorpus*) follows the same lifecycle/guard flags:
 	// daemon-injected, or lazily created and owned by a standalone server and
 	// cleared (only when owned) by Close.
-	rationaleCacheMu         sync.Mutex
-	rationaleCache           *wsrationalecache.Manager
-	rationaleCacheOwned      bool
-	rationaleCacheHosted     bool
-	rationaleCacheClosed     bool
-	rationaleCorpus          *wsrationale.CorpusCache
-	rationaleCorpusOwned     bool
+	rationaleCacheMu     sync.Mutex
+	rationaleCache       *wsrationalecache.Manager
+	rationaleCacheOwned  bool
+	rationaleCacheHosted bool
+	rationaleCacheClosed bool
+	rationaleCorpus      *wsrationale.CorpusCache
+	rationaleCorpusOwned bool
+	// codeIndex* is the code index manager (code_index.go), with the same
+	// lifecycle as rationaleCache: daemon-injected, or created on first use
+	// and owned (closed by Close) by a standalone server.
+	codeIndexMu              sync.Mutex
+	codeIndex                *wscodeindex.Manager
+	codeIndexOwned           bool
+	codeIndexHosted          bool
+	codeIndexClosed          bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
@@ -167,8 +176,13 @@ type Server struct {
 	// exec returns the daemon's hosted exec jobs and conversation is the
 	// hosted conversation this connection's trusted binding names
 	// (server_exec_hosted.go); nil and empty where there is none.
-	exec          func() *execjob.Hosted
-	conversation  string
+	exec         func() *execjob.Hosted
+	conversation string
+	// workerMCP is the token-resolved worker binding of this connection
+	// (ServerOptions.WorkerMCP): a runtime-only admission and credential
+	// source bound to conversation, never decoded from a hello. Nil keeps
+	// ordinary launcher/local behavior.
+	workerMCP     *wsdashboard.WorkerMCPBinding
 	routerExplore bool
 	routerBoard   *boardExecution // pinned at authenticated connection setup, never downgraded to an explorer
 	// cron returns the daemon's scheduler (ServerOptions.Cron); nil where

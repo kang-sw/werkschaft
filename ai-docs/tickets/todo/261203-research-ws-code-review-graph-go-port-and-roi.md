@@ -166,7 +166,7 @@ Actual local symbol chain (vanilla browser JS IIFE + `Object.assign` + factory +
   - `Tagger` runs query captures (`definition.*`/`reference.*`) with no semantic alias resolution (`tagger.go:2-30,55-85`). A custom Go Tree-sitter query *could* index `member_expression` property names (making a custom Go indexer able to surface `.pin` reads lexically), but still without type inference on polymorphic `o`.
 - **Gap note:** `scoped_resolver.py` in upstream CRG was not retrievable during the pass; verify it at a pinned SHA if absolute confirmation of any post-pass alias rewrite is needed.
 
-**ROI implication:** In Go and TypeScript (explicit imports, static declarations, typed interfaces/modules), a Tree-sitter graph + FTS5 index has strong structural signal. In vanilla IIFE/window-global browser JS with `Object.assign`, factory forwarding, local aliasing (`var w = window.wbHistory`), and non-call property reads (`!o.pin`), static AST call graphs have fundamental blind spots and cannot replace `rg` lexical sweeps, contract-change checklists, or TypeScript migration (`ai-docs/manuals/frontend-typescript.md`).
+**ROI implication:** In Go and TypeScript (explicit imports, static declarations, typed interfaces/modules), a Tree-sitter graph + FTS5 index has strong structural signal. In vanilla IIFE/window-global browser JS with `Object.assign`, factory forwarding, local aliasing (`var w = window.wbHistory`), and non-call property reads (`!o.pin`), static AST call graphs have fundamental blind spots and cannot replace `rg` lexical sweeps, contract-change checklists, or TypeScript migration (`ai-docs/manuals/frontend-authoring.md`).
 
 ---
 

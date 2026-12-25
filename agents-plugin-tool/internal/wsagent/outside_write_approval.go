@@ -63,7 +63,7 @@ func (c *conv) approveOutsideWrite(ctx context.Context, call wsfs.FileCall, targ
 			refusal = endedError(c.record())
 			return
 		}
-		if !c.rec.topLevelInteractiveLead() {
+		if !c.record().topLevelInteractiveLead() {
 			refusal = errors.New("outside-worktree writes require a top-level interactive hosted lead")
 			return
 		}

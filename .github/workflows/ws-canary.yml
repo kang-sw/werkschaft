@@ -494,8 +494,8 @@ jobs:
           fi
           shopt -s nullglob
           files=( "$RUNNER_TEMP/ws-mcp-assets/"* "$RUNNER_TEMP/tauri-release/"* "$RUNNER_TEMP/runtime-release/"* )
-          if [ "${#files[@]}" -ne 33 ]; then
-            echo "::error::Expected exactly 33 release assets, found ${#files[@]}."
+          if [ "${#files[@]}" -ne 35 ]; then
+            echo "::error::Expected exactly 35 release assets, found ${#files[@]}."
             exit 1
           fi
           published=0

@@ -156,26 +156,73 @@ func (d *Daemon) handleBoardHolds(w http.ResponseWriter, r *http.Request, replyI
 		}
 		return
 	}
+	// all_open/topics is an additive mode: the server resolves every open
+	// unheld item (in topics, when given) itself, so items the page never
+	// mounted (folded, virtualized, collapsed) are held too. It holds only;
+	// it never combines with explicit ids, and topics needs all_open.
+	// expect_count (with optional max_id) bounds it to the confirmed scope:
+	// a mismatch writes nothing and answers 409 {"count","max_id"} with the
+	// scope's current unheld open items, so the page can re-confirm.
 	var body struct {
-		IDs  []json.RawMessage `json:"ids"`
-		Held *bool             `json:"held"`
+		IDs         []json.RawMessage `json:"ids"`
+		Held        *bool             `json:"held"`
+		AllOpen     bool              `json:"all_open,omitempty"`
+		Topics      []string          `json:"topics,omitempty"`
+		ExpectCount *int              `json:"expect_count,omitempty"`
+		MaxID       *int              `json:"max_id,omitempty"`
 	}
-	if err := json.Unmarshal(raw, &body); err != nil || body.Held == nil || len(body.IDs) == 0 || len(body.IDs) > 1000 {
+	if err := json.Unmarshal(raw, &body); err != nil || body.Held == nil {
 		http.Error(w, "malformed request body", 400)
 		return
 	}
-	ids := make([]int, 0, len(body.IDs))
-	for _, rawID := range body.IDs {
-		// Reuse the single-item route's strict integer/string parser.
-		request, _ := json.Marshal(boardHoldRequest{ID: rawID, Held: body.Held})
-		id, _, err := parseBoardHoldRequest(request)
-		if err != nil {
-			http.Error(w, "invalid item id", 400)
+	var changed, held []int
+	if body.AllOpen {
+		if !*body.Held || len(body.IDs) > 0 || len(body.Topics) > 1000 ||
+			body.ExpectCount != nil && *body.ExpectCount < 0 ||
+			body.MaxID != nil && (body.ExpectCount == nil || *body.MaxID <= 0) {
+			http.Error(w, "malformed request body", 400)
 			return
 		}
-		ids = append(ids, id)
+		openSrc, isOpenSrc := d.source.(BoardOpenHoldSource)
+		if !isOpenSrc {
+			http.Error(w, "board hold unavailable", 404)
+			return
+		}
+		var bound *wswhiteboard.OpenHoldBound
+		if body.ExpectCount != nil {
+			bound = &wswhiteboard.OpenHoldBound{Count: *body.ExpectCount}
+			if body.MaxID != nil {
+				bound.MaxID = *body.MaxID
+			}
+		}
+		changed, held, ok, err = openSrc.SetOpenBoardHolds(sess.Registration, body.Topics, bound)
+		var mismatch *wswhiteboard.OpenHoldMismatchError
+		if errors.As(err, &mismatch) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusConflict, struct {
+				Count int `json:"count"`
+				MaxID int `json:"max_id"`
+			}{mismatch.Count, mismatch.MaxID})
+			return
+		}
+	} else {
+		if len(body.Topics) > 0 || body.ExpectCount != nil || body.MaxID != nil || len(body.IDs) == 0 || len(body.IDs) > 1000 {
+			http.Error(w, "malformed request body", 400)
+			return
+		}
+		ids := make([]int, 0, len(body.IDs))
+		for _, rawID := range body.IDs {
+			// Reuse the single-item route's strict integer/string parser.
+			request, _ := json.Marshal(boardHoldRequest{ID: rawID, Held: body.Held})
+			id, _, err := parseBoardHoldRequest(request)
+			if err != nil {
+				http.Error(w, "invalid item id", 400)
+				return
+			}
+			ids = append(ids, id)
+		}
+		changed, held, ok, err = src.SetBoardHolds(sess.Registration, ids, *body.Held)
 	}
-	changed, held, ok, err := src.SetBoardHolds(sess.Registration, ids, *body.Held)
 	if err != nil {
 		http.Error(w, "the board hold could not be saved", 500)
 		return

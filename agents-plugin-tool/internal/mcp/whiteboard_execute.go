@@ -58,8 +58,17 @@ type boardExecution struct {
 	inputs      *boardInputSnapshot
 	answerTimes map[int]int64
 	items       map[string]*boardIntentEvidence
-	project     func(string, []wswhiteboard.Effect)
-	checkpoint  func(board, child, request, report string) error
+	// Executor board-tool evidence for this request, charged under mu only
+	// while the same executor owns the unsealed execution
+	// (noteBoardExecutorCall). Reads count whiteboard.query and
+	// whiteboard.explore; updates count every whiteboard.update entry, and
+	// unattributedUpdates the subset that reached no intent key. Public
+	// settlement reads them in prepare; routed executions ignore them.
+	boardReadCalls           int
+	boardUpdateCalls         int
+	boardUnattributedUpdates int
+	project                  func(string, []wswhiteboard.Effect)
+	checkpoint               func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a
@@ -511,7 +520,26 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			// A digest mismatch (including a legacy empty digest) on an
 			// available snapshot replaces the sidecar instead of continuing
 			// it; an empty base or a match keeps ordinary continuation.
+			replace := false
 			if base := s.boardSidecarPromptBase; base != "" && lead.BoardSidecarPromptDigest != base.BoundTo(child) {
+				replace = true
+			} else {
+				runner, ok := s.agents.(interface {
+					ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
+				})
+				if !ok {
+					return errors.New("whiteboard executor continuation unavailable")
+				}
+				err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
+				// A rotated MCP tool namespace takes the digest path's fresh
+				// spawn; the fresh executor gets its prompt through spawn,
+				// never Continue, so one call replaces at most once.
+				replace = errors.Is(err, wsagent.ErrBoardSidecarMCPNamespaceRotated)
+				if !replace && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+					return err
+				}
+			}
+			if replace {
 				reserver, ok := s.agents.(interface {
 					ReserveBoardSidecarReplacement(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) (func(), error)
 				})
@@ -524,17 +552,6 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 					defer release()
 				}
 				if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
-					return err
-				}
-			} else {
-				runner, ok := s.agents.(interface {
-					ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
-				})
-				if !ok {
-					return errors.New("whiteboard executor continuation unavailable")
-				}
-				err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
-				if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
 					return err
 				}
 			}

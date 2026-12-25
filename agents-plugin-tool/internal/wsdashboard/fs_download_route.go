@@ -18,8 +18,9 @@ import (
 // same local open for a browser on this machine (openViewerFile), and the
 // confined open for a LAN viewer with the denylist and secret names added
 // (openDownloadFile). Both refuse a traversal, a NUL, a directory, a device,
-// a FIFO, a symlink out of the root, and a sensitive path both as written and
-// once resolved. Every refusal answers 404, as the
+// a FIFO, and a symlink out of the root; the LAN open and an agent-reachable
+// local requester (fileViewer) also refuse a sensitive path both as written
+// and once resolved. Every refusal answers 404, as the
 // other file routes do. The bytes stream from the open handle through
 // http.ServeContent (Range included); the file is never read whole.
 //
@@ -33,7 +34,7 @@ func (d *Daemon) handleFSDownload(w http.ResponseWriter, r *http.Request, replyI
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, _, ok := d.browseRootWith(r, replyID, deny)
 	if !ok {
 		fsNotFound(w)

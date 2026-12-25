@@ -10,23 +10,26 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
+// assertSensitiveReadsRefused pins the credential deny set for an agent's
+// ws/daemon.curl request, the loopback caller that keeps it.
 func assertSensitiveReadsRefused(t *testing.T, o *outsideFixture, path string) {
 	t.Helper()
 	for _, route := range []string{"file", "fs/preview", "fs/raw", "image"} {
 		target := "/s/livesession/" + route + "?path=" + url.QueryEscape(path)
-		if r := o.read(target); r.Code != http.StatusNotFound {
+		if r := o.readAs(o.agent, target); r.Code != http.StatusNotFound {
 			t.Errorf("sensitive %s = %d %s", target, r.Code, r.Body.String())
 		}
 	}
-	if code, a := o.open(t, o.local, path); code != http.StatusForbidden {
+	if code, a := o.open(t, o.agent, path); code != http.StatusForbidden {
 		t.Errorf("sensitive mint %q = %d %+v", path, code, a)
 	}
 }
 
+// assertSensitiveDirRefused is assertSensitiveReadsRefused for listings.
 func assertSensitiveDirRefused(t *testing.T, o *outsideFixture, path string) {
 	t.Helper()
 	for _, query := range []string{"dir=" + url.QueryEscape(path), "root=" + url.QueryEscape(path)} {
-		if r := o.read("/s/livesession/fs/list?" + query); r.Code != http.StatusNotFound {
+		if r := o.readAs(o.agent, "/s/livesession/fs/list?"+query); r.Code != http.StatusNotFound {
 			t.Errorf("sensitive listing %s = %d %s", query, r.Code, r.Body.String())
 		}
 	}
