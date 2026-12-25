@@ -165,7 +165,10 @@ func (s *Server) handleTicketsQuery(ctx context.Context, id json.RawMessage, arg
 		text += ticketScopeAnnotation(root, effectiveTicketStatuses(args))
 		for _, st := range effectiveTicketStatuses(args) {
 			if st == "ready" {
-				if line := s.unstartedReadyAdvisory(root, ownership); line != "" {
+				// The listing's caller-omission filters apply so the footer never
+				// names a ticket the listing deliberately omitted; the text
+				// query/mentions filters stay board-level (decision 8003).
+				if line := s.unstartedReadyAdvisory(root, ownership, assignedToEmail, excludeOwned); line != "" {
 					text += "tip: " + line + "\n"
 				}
 				break
@@ -406,12 +409,8 @@ func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args
 	}
 	unlock()
 	if strings.TrimSpace(to) == "ready" {
-		if line := s.unstartedReadyAdvisory(root, s.loadOwnershipView(root, false)); line != "" {
-			if result.Tip != "" {
-				result.Tip += " "
-			}
-			result.Tip += line
-		}
+		// Reuses the guard's ownership view: the move changed no lease.
+		result.Tip = wsdoc.AppendTip(result.Tip, s.unstartedReadyAdvisory(root, guard.view, "", nil))
 	}
 	return toolTextResponse(id, formatTicketMutate("moved", result)+guard.text()+s.indexPiggyback(ctx, root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override, caller), nil)
 }

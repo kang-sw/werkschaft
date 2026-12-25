@@ -25,12 +25,37 @@ func freshStem(n int) string {
 	return time.Now().Format("060102") + "-feat-fresh-" + string(rune('a'+n))
 }
 
-func seedFreshReady(t *testing.T, root string, n int) {
+// seedFreshReady writes n ready/ tickets promoted today and returns the
+// seeded date, so assertions compare against it instead of a later clock read.
+func seedFreshReady(t *testing.T, root string, n int) string {
 	t.Helper()
 	today := time.Now().Format("2006-01-02")
 	for i := 0; i < n; i++ {
 		readyAdvisoryWrite(t, root, "ready", freshStem(i), "promoted: "+today+"\n")
 	}
+	return today
+}
+
+// tipLine returns the single `tip: ` line of a mutate response.
+func tipLine(t *testing.T, out string) string {
+	t.Helper()
+	var found []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "tip: ") {
+			found = append(found, line)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want exactly one tip line, got %d in:\n%s", len(found), out)
+	}
+	return found[0]
+}
+
+// promotedOneOf reports whether raw carries `promoted:` stamped on the day
+// captured before the call or the next one (the call may cross midnight).
+func promotedOneOf(raw string, before time.Time) bool {
+	return strings.Contains(raw, "promoted: "+before.Format("2006-01-02")+"\n") ||
+		strings.Contains(raw, "promoted: "+before.AddDate(0, 0, 1).Format("2006-01-02")+"\n")
 }
 
 func TestTicketsMoveReadyWritesPromotedAndAdvisoryAtThreshold(t *testing.T) {
@@ -39,16 +64,21 @@ func TestTicketsMoveReadyWritesPromotedAndAdvisoryAtThreshold(t *testing.T) {
 	mover := time.Now().Format("060102") + "-feat-mover"
 	readyAdvisoryWrite(t, root, "todo", mover, "")
 
+	before := time.Now()
 	out := callToolWithKey(t, server, 1, key, "tickets.move", map[string]any{"stem": mover, "to": "ready"})
-	if !strings.Contains(out, "tip: ") || !strings.Contains(out, "unstarted-ready (soft): 5 unleased ready/") {
-		t.Fatalf("expected advisory on tip line: %s", out)
+	// The bare mover has no Route Facts section, so the move already carries
+	// a tip; the advisory must join that same line, after it.
+	tip := tipLine(t, out)
+	if !strings.Contains(tip, "Route Facts") || !strings.HasSuffix(tip, "this never blocks promotion.") ||
+		!strings.Contains(tip, " unstarted-ready (soft): 5 unleased ready/") {
+		t.Fatalf("advisory not joined onto the existing tip line: %q\n%s", tip, out)
 	}
 	raw, err := os.ReadFile(filepath.Join(root, "ai-docs", "tickets", "ready", mover+".md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "promoted: " + time.Now().Format("2006-01-02"); !strings.Contains(string(raw), want) {
-		t.Fatalf("missing %q in\n%s", want, raw)
+	if !promotedOneOf(string(raw), before) {
+		t.Fatalf("missing promoted: stamp for %s in\n%s", before.Format("2006-01-02"), raw)
 	}
 }
 
@@ -82,22 +112,31 @@ func TestTicketsQueryReadyAdvisoryStaleLegacyCreated(t *testing.T) {
 	if err := json.Unmarshal([]byte(js), &rows); err != nil || len(rows) != 1 {
 		t.Fatalf("json not a bare array: %v %s", err, js)
 	}
+	// An undated legacy row has no promoted key: the created-date fallback
+	// never leaks into the promoted field.
+	if _, ok := rows[0]["promoted"]; ok {
+		t.Fatalf("undated legacy row carries promoted: %v", rows[0])
+	}
 }
 
 func TestTicketsQueryReadyAdvisoryCountAndPromotedJSON(t *testing.T) {
 	root, server, key := plainFolderServer(t, 904103)
-	seedFreshReady(t, root, 5)
+	seeded := seedFreshReady(t, root, 5)
 	out := callToolWithKey(t, server, 1, key, "tickets.query", map[string]any{})
 	if !strings.Contains(out, "tip: unstarted-ready (soft): 5 unleased") {
 		t.Fatalf("expected count advisory: %s", out)
 	}
-	js := callToolWithKey(t, server, 2, key, "tickets.query", map[string]any{"format": "json", "fields": []string{"stem", "promoted"}})
+	// promoted rides the unprojected JSON rows only; it is not a projection
+	// field (the fields allowlist is pinned by the catalog signature).
+	js := callToolWithKey(t, server, 2, key, "tickets.query", map[string]any{"format": "json"})
 	var rows []map[string]any
 	if err := json.Unmarshal([]byte(js), &rows); err != nil || len(rows) != 5 {
-		t.Fatalf("projection: %v %s", err, js)
+		t.Fatalf("json rows: %v %s", err, js)
 	}
-	if rows[0]["promoted"] != time.Now().Format("2006-01-02") || len(rows[0]) != 2 {
-		t.Fatalf("promoted projection: %v", rows[0])
+	for _, row := range rows {
+		if row["promoted"] != seeded {
+			t.Fatalf("unprojected row promoted = %v, want %s: %v", row["promoted"], seeded, row)
+		}
 	}
 	if strings.Contains(js, "unstarted-ready") {
 		t.Fatalf("advisory in JSON: %s", js)
@@ -141,5 +180,55 @@ func TestTicketsCloseNoDependentsLineWhenNone(t *testing.T) {
 	out := callToolWithKey(t, server, 1, key, "tickets.close", map[string]any{"stem": stem, "status": "done", "resolution": "ok"})
 	if strings.Contains(out, "dependents:") {
 		t.Fatalf("unexpected dependents line: %s", out)
+	}
+}
+
+// indexFreshReady rewrites the seeded ready/ tickets and adds fresh ones so
+// the checkout holds five ready/ tickets promoted today: only the count edge
+// can fire, never the age edge.
+func indexFreshReady(t *testing.T, x *ixCheckout) {
+	t.Helper()
+	today := time.Now().Format("2006-01-02")
+	for _, stem := range []string{stemAlpha, stemBeta, "260102-feat-r1", "260102-feat-r2", "260102-feat-r3"} {
+		mustWrite(t, x.root, "ai-docs/tickets/ready/"+stem+".md", "---\ntitle: "+stem+"\npromoted: "+today+"\n---\n# "+stem+"\n")
+	}
+}
+
+// Decision (8000) against a real ownership view: the caller's own (Self)
+// lease is started work, not backlog, on both the query and the move path.
+func TestUnstartedReadyAdvisoryIndexSelfLeaseNotCounted(t *testing.T) {
+	t.Parallel()
+
+	_, x := newInitializedIxEnv(t)
+	indexFreshReady(t, x)
+	if out := x.query(); !strings.Contains(out, "tip: unstarted-ready (soft): 5 unleased ready/") {
+		t.Fatalf("all five unowned must fire:\n%s", out)
+	}
+	x.acquire(stemAlpha)
+	if out := x.query(); strings.Contains(out, "unstarted-ready") {
+		t.Fatalf("a Self lease was counted as unleased:\n%s", out)
+	}
+	// The move path reads the lease guard's view: gamma lands as the fifth
+	// unleased ticket (six in ready/, alpha still the caller's).
+	out := x.mustCall("tickets.move", map[string]any{"stem": stemGamma, "to": "ready"})
+	if !strings.Contains(tipLine(t, out), "unstarted-ready (soft): 5 unleased ready/") {
+		t.Fatalf("move advisory must count 5 unleased (Self excluded):\n%s", out)
+	}
+}
+
+// A ready/ ticket already closed on origin is a stale local copy, not
+// unstarted backlog, so it is not counted.
+func TestUnstartedReadyAdvisoryIndexOriginClosedNotCounted(t *testing.T) {
+	t.Parallel()
+
+	e, x := newInitializedIxEnv(t)
+	indexFreshReady(t, x)
+	if out := x.query(); !strings.Contains(out, "tip: unstarted-ready (soft): 5 unleased ready/") {
+		t.Fatalf("all five unowned must fire:\n%s", out)
+	}
+	e.landOnDevelop(stemAlpha, "ready", ".done")
+	x.git("fetch", "--quiet", "origin")
+	if out := x.query(); strings.Contains(out, "unstarted-ready") {
+		t.Fatalf("an origin-closed ticket was counted as unleased:\n%s", out)
 	}
 }

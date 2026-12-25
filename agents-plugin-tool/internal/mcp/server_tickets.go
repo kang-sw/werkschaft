@@ -107,15 +107,24 @@ func formatTicketMutate(verb string, result wsdoc.TicketMutateResult) string {
 
 // unstartedReadyAdvisory scans ready/ only and returns the soft backlog line,
 // or "" below thresholds. Fail-open: any error yields "". A ticket counts as
-// unleased when no ownership view exists or its level is Unowned; Unknown
-// lease state stays quiet.
-func (s *Server) unstartedReadyAdvisory(root string, ownership *ownershipView) string {
-	ready, _, err := wsdoc.TicketsFindPage(root, wsdoc.TicketFindOptions{Env: s.environ(), Statuses: []string{"ready"}})
+// unleased when no ownership view exists or its level is Unowned and it is
+// not already closed on origin (a stale local copy, not backlog); Unknown
+// lease state stays quiet. The query handler passes its listing view and the
+// listing's caller-omission filters (assignedToEmail, exclude: the
+// assigned_to_me omit-filter and the unleased_or_mine predicate) so the
+// footer never names a ticket the listing omitted; the move handler passes
+// the view its lease guard already read and no filters.
+func (s *Server) unstartedReadyAdvisory(root string, ownership *ownershipView, assignedToEmail string, exclude func(wsdoc.TicketInfo) bool) string {
+	ready, _, err := wsdoc.TicketsFindPage(root, wsdoc.TicketFindOptions{Env: s.environ(), Statuses: []string{"ready"}, AssignedToEmail: assignedToEmail, Exclude: exclude})
 	if err != nil {
 		return ""
 	}
 	unleased := func(t wsdoc.TicketInfo) bool {
-		return ownership == nil || ownership.ownership(t.Stem, t.Status).Level == wsdoc.OwnershipUnowned
+		if ownership == nil {
+			return true
+		}
+		o := ownership.ownership(t.Stem, t.Status)
+		return o.Level == wsdoc.OwnershipUnowned && !o.OriginClosed
 	}
 	return wsdoc.UnstartedReadyAdvisory(ready, unleased, time.Now())
 }
@@ -560,8 +569,10 @@ func effectiveTicketStatuses(args map[string]any) []string {
 
 // ticketDiscoveryTextBudget caps default (no explicit limit) tickets.query
 // text discovery output so routine board listings stay safely under ~8 KiB
-// (leaving headroom for the truncation footer, ownership trailer, and scope
-// annotation) and avoid host-side ~10 KB MCP tool-result truncation.
+// (leaving headroom for the truncation footer, ownership trailer, scope
+// annotation, and the bounded `tip: unstarted-ready (soft): ...` footer, which
+// names at most three stems) and avoid host-side ~10 KB MCP tool-result
+// truncation.
 const ticketDiscoveryTextBudget = 7680
 
 func formatTicketsBounded(tickets []wsdoc.TicketInfo, offset, total, budget int) string {
