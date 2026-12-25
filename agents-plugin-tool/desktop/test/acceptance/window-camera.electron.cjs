@@ -702,6 +702,16 @@ async function runElectron() {
       dbg.detach();
     }
   }
+  // Test hygiene, not a veto bypass: the shared livesession draft carries
+  // the capture capsule from secondary Apply, and every draft save holds
+  // the page's leaveGuard (draftUnsaved) until it commits (run-0XdQZf
+  // attributed the veto to dashboard-drafts-recovery.js:415). Wait for the
+  // save to settle before a navigation; a veto that still fires stalls.
+  async function draftSettled(target) {
+    await until('session draft saved', () => js(target, `(async()=>{const w=document.querySelector('iframe.sframe.on')?.contentWindow;
+      if(!w||typeof w.wsPrepareSessionLeave!=='function')return true;
+      const s=await w.wsPrepareSessionLeave({status:true});return s.saved===true})()`));
+  }
   async function frozen(start) {
     const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
     assert.equal(ev.type, 'frozen', ev.reason);
@@ -947,12 +957,14 @@ async function runElectron() {
     for (const stage of ['armed', 'frozen']) {
       start = await step('navigation arm ' + stage, () => arm(secondary));
       if (stage === 'frozen') { key(secondary.webContents); await step('navigation freeze', () => frozen(start)); }
+      await step('draft settled before navigation ' + stage, () => draftSettled(secondary.webContents));
       await step('navigation load ' + stage, () => secondary.loadURL(base + '/s/livesession?navigation=' + stage));
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       pass('4.renderer-navigation-' + stage);
     }
     start = await step('reload arm main', () => arm(main));
+    await step('draft settled before reload', () => draftSettled(wc));
     const reloaded = once(wc, 'did-finish-load');
     wc.reload(); await step('main reload', () => reloaded); await step('ready after reload', ready); await installObserver();
     assert.equal(await state(), 'idle');
