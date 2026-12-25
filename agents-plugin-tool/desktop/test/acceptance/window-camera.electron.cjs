@@ -865,28 +865,30 @@ async function runElectron() {
     before = reads; key(wc); await noFreezeSince(start, 0); assert.equal(reads, before);
     pass('4.status-control-cancel-cleans-listener');
     for (const stage of ['armed', 'frozen']) {
-      start = await arm(secondary);
-      if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
+      start = await step('source close arm ' + stage, () => arm(secondary));
+      if (stage === 'frozen') { key(secondary.webContents); await step('source close freeze', () => frozen(start)); }
       const sourceClosed = once(secondary, 'closed');
-      secondary.close(); await sourceClosed;
+      secondary.close(); await step('source closed ' + stage, () => sourceClosed);
       await until('source close cancels ' + stage, async () => await state() === 'idle');
       assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.source === 'secondary'));
       pass('4.source-close-' + stage);
-      secondary = make(); observe(secondary); await secondary.loadURL(base + '/s/livesession');
+      secondary = make(); observe(secondary);
+      await step('replacement secondary load ' + stage, () => secondary.loadURL(base + '/s/livesession'));
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       registered(secondary);
-      await decorate(secondary.webContents);
+      await step('replacement secondary decorate ' + stage, () => decorate(secondary.webContents));
     }
     for (const stage of ['armed', 'frozen']) {
-      start = await arm(secondary);
-      if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
-      await secondary.loadURL(base + '/s/livesession?navigation=' + stage);
+      start = await step('navigation arm ' + stage, () => arm(secondary));
+      if (stage === 'frozen') { key(secondary.webContents); await step('navigation freeze', () => frozen(start)); }
+      await step('navigation load ' + stage, () => secondary.loadURL(base + '/s/livesession?navigation=' + stage));
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       pass('4.renderer-navigation-' + stage);
     }
-    start = await arm(main);
-    wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
+    start = await step('reload arm main', () => arm(main));
+    const reloaded = once(wc, 'did-finish-load');
+    wc.reload(); await step('main reload', () => reloaded); await step('ready after reload', ready); await installObserver();
     assert.equal(await state(), 'idle');
     registered(main); await decorate(wc);
     pass('4.main-renderer-reload');
