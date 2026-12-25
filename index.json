@@ -546,7 +546,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:57:58Z"
+        "touched_at": "2026-12-25T10:58:27Z",
+        "impl": {
+          "branch": "impl/develop/rack-cache-flop"
+        }
       }
     },
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
