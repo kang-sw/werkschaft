@@ -13,8 +13,8 @@ import { DEG } from './math-utils.ts';
 import { buildIce, iceState } from './ground-thaw-ice.ts';
 import { buildShore } from './ground-thaw-range.ts';
 import * as shader from './ground-thaw-shaders.ts';
-import { WATER } from './ground-thaw-water.ts';
-import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3, Vec4 } from './types.ts';
+import { WATER, WATER_DEPTH } from './ground-thaw-water.ts';
+import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3, Vec4, WeatherModeId } from './types.ts';
 
 const EYE = MEADOW_CAMERA.eye + MEADOW_CAMERA.climb * PASTURE_ELEVATION;
 const TILT = MEADOW_CAMERA.tilt + MEADOW_CAMERA.pitch * PASTURE_ELEVATION;
@@ -34,15 +34,42 @@ function reuseShadow(baked: Vec3, key: Vec3, still: boolean, size: number) {
   return Math.hypot(x / y - bx / by, z / y - bz / by) < 12 / size;
 }
 
+// Accommodate the 826 x 480 gallery at 1.25 DPR, including maximum
+// down-tilt. Only the rows below the horizon can contain plates.
+const BANK_WIDTH = 1056, BANK_HEIGHT = 384;
+const BANK_FRAG = `#version 300 es
+precision highp float;
+uniform highp sampler2D uBank;
+out vec4 outColor;
+void main() { outColor = texelFetch(uBank,ivec2(gl_FragCoord.xy),0); }
+`;
+
+// Allow the small clock-driven changes in daylight and calendar snow
+// that survive float32 upload. Measure against the last draw, so many
+// small steps cannot walk away from it. Keep the camera exact.
+function sameIceView(inputs: Float32Array, drawn: Float32Array, still: boolean) {
+  for (let i = 0; i < inputs.length; i++) {
+    if (inputs[i] === drawn[i]) continue;
+    if (still || i < 8 || i >= 24) return false;
+    // HDR key RGB spans several times the ambient range. A 1e-5
+    // step there is attenuated by the ice's diffuse coefficient.
+    const tolerance = i >= 11 && i < 14 ? 1e-5 : 1e-6;
+    if (Math.abs(inputs[i]! - drawn[i]!) > tolerance) return false;
+  }
+  return true;
+}
+
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
   const terrain = createPastureDrawKit(gl, scene);
   const textures: WebGLTexture[] = [], targets: WebGLFramebuffer[] = [];
+  const buffers: WebGLRenderbuffer[] = [];
   function dispose() {
     terrain.dispose();
     kit.dispose();
     for (const fbo of targets) gl.deleteFramebuffer(fbo);
     for (const tex of textures) gl.deleteTexture(tex);
+    for (const buffer of buffers) gl.deleteRenderbuffer(buffer);
   }
   function target(pass: number, w: number, h: number) {
     const fbo = gl.createFramebuffer();
@@ -78,7 +105,48 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     return { pass, w, h, texture, depth, fbo };
   }
 
+  function createBank() {
+    // Match the drawing buffer's coverage samples exactly. With four
+    // samples the two renderbuffers and resolved colour cost 13.92 MiB.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const samples = gl.getParameter(gl.SAMPLES);
+    if (!samples || samples > 4) return null;
+    for (const format of [gl.RGBA8, gl.DEPTH_COMPONENT24]) {
+      if (!gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES).includes(samples)) return null;
+    }
+    const colour = target(BACKDROP, BANK_WIDTH, BANK_HEIGHT);
+    const ms = gl.createFramebuffer();
+    if (!ms) throw new Error('Thaw multisample framebuffer allocation failed');
+    targets.push(ms);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
+    for (const depth of [false, true]) {
+      const buffer = gl.createRenderbuffer();
+      if (!buffer) throw new Error('Thaw renderbuffer allocation failed');
+      buffers.push(buffer);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depth ? gl.DEPTH_COMPONENT24 : gl.RGBA8,
+        BANK_WIDTH, BANK_HEIGHT);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, depth ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0,
+        gl.RENDERBUFFER, buffer);
+    }
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    const plane = kit.pass(FS_QUAD_VERT, WATER_DEPTH, [[FULL_TRIANGLE, [2]]], 3);
+    const resolve = kit.pass(FS_QUAD_VERT, BANK_FRAG, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, p => {
+      const bank = gl.getUniformLocation(p, 'uBank');
+      return () => {
+        gl.activeTexture(gl.TEXTURE0 + 12);
+        gl.bindTexture(gl.TEXTURE_2D, colour.texture);
+        gl.uniform1i(bank, 12);
+        gl.activeTexture(gl.TEXTURE0);
+      };
+    });
+    return { ms, colour, plane, resolve };
+  }
+
   try {
+    const bank = createBank();
+    let bankReady = false, weather: WeatherModeId | undefined;
     const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const size = Math.min(3072, limit);
     const shadow = target(SHADOW, size, size);
@@ -86,7 +154,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const mirror = target(MIRROR, 1792, 1280);
     const backdrop = target(BACKDROP, mirror.w, mirror.h);
     const clear = new Float32Array(4);
-    // Compare float32 values with the last successful ice draw. Sky
+    // Snapshot both views together after an ice draw. Sky
     // and weather vectors can be mutated in place between frames.
     const inputs = new Float32Array(26), reflectedIce = new Float32Array(26);
     const shore = target(SHORE, Math.min(8192, limit), 384);
@@ -157,7 +225,15 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       inputs[23] = env.snowCover;
       inputs[24] = frame.w;
       inputs[25] = frame.h;
-      const redraw = refresh || inputs.some((v, i) => v !== reflectedIce[i]);
+      // Match the water shader's snow relief threshold. Rain and snow
+      // particles need per-sample ice depth in the drawing buffer.
+      // Lightning varies the exposed surface only, so draw it directly.
+      const line = (horizon + TILT - focalLength * scene.parallax[3]) * frame.win[1] / frame.h;
+      const bankRows = Math.min(frame.h, Math.ceil(frame.h * line) + 2);
+      const useBank = bank && frame.w <= BANK_WIDTH && bankRows > 0 && bankRows <= BANK_HEIGHT
+        && current[0] + env.snowCover * .12 < .32 && !precipitationActive(env) && !env.lightning;
+      const redraw = refresh || weather !== env.weather || (useBank && !bankReady)
+        || !sameIceView(inputs, reflectedIce, still);
       let drawCalls = 4;
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
@@ -191,6 +267,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         gl.clear(gl.DEPTH_BUFFER_BIT);
         plates(frame);
         reflectedIce.set(inputs);
+        weather = env.weather;
         drawCalls++;
       }
       // Refresh the sky on uncovered rays only. The mirror guard
@@ -198,15 +275,40 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       // all fit within a .12 margin above the projected horizon.
       gl.bindFramebuffer(gl.FRAMEBUFFER, backdrop.fbo);
       gl.viewport(0, 0, backdrop.w, backdrop.h);
-      const line = (horizon + TILT - focalLength * scene.parallax[3]) * frame.win[1] / frame.h;
       const rows = Math.ceil(backdrop.h * Math.min(1, Math.max(0, line + .12)));
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0, 0, backdrop.w, rows);
       try { sky(frame); } finally { gl.disable(gl.SCISSOR_TEST); }
       mode = MAIN;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
-      sky(frame); water(frame); plates(frame);
+      if (!useBank) bankReady = false;
+      else if (redraw) {
+        // Resolve RGBA against transparent black. Draw the water plane
+        // into depth first, so submerged MSAA samples stay transparent.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, bank.ms);
+        gl.clearBufferfv(gl.COLOR, 0, clear);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        bank.plane(frame);
+        plates(frame);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bank.colour.fbo);
+        gl.blitFramebuffer(0, 0, frame.w, bankRows, 0, 0, frame.w, bankRows, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        bankReady = true;
+        drawCalls += 2;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      sky(frame); water(frame);
+      if (useBank) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 0, frame.w, bankRows);
+        try { bank.resolve(frame); } finally {
+          gl.disable(gl.SCISSOR_TEST);
+          gl.disable(gl.BLEND);
+          gl.enable(gl.DEPTH_TEST);
+        }
+      } else plates(frame);
       return drawCalls;
     }
     return { draw, dispose, forget() { kit.forget(); terrain.forget(); } };
