@@ -100,6 +100,51 @@ ticket-scoped execution to spawned playbooks:
   `fs.write` and `fs.edit` denied. Legacy `exec.spawn` and legacy `exec.shell`
   `command` calls stay confined to the session root regardless of path grants.
 
+## Code Search (`fs.grep` `kind`)
+
+Passing `kind` (a string or non-empty array) switches `fs.grep` to symbol mode:
+default `limit` 20 (max 1000); `offset`/`next_offset` page exactly over tier 1
+confirmed, tier 2 candidate, then tier 3 text rows; `mode`, `before`, `after`,
+and `context_lines` must stay at their defaults. Drop `kind` for raw text
+search.
+
+- **Group A — definitions (code index):** `def` (umbrella over all), `fn`,
+  `method`, `type`, `const`, `var`, `macro`, `test`. Optional `match_in`:
+  `name` (default; name and qualified name), `signature`, or `all`.
+- **Group B — usages (hybrid live-file):** `possible_call`, `import`,
+  `type_ref`, `ref`. Every non-definition hit gets exactly one kind by priority
+  `possible_call` > `import` > `type_ref` > `ref`; `kind: "ref"` is the
+  umbrella returning all four (rows carry the concrete kind). Definition-name
+  sites are never Group B. `possible_call` rows are tagged `[syntactic-call]`
+  (tier 1: direct calls, member calls `x.Foo()`, `new Foo()`) or
+  `[possible-call]` (tier 2: indirect callee, callback argument, macro, or
+  parse-error-adjacent). Classification is syntactic, not LSP/type-resolved:
+  indirect, callback, and macro calls may be missed or over-reported (the reply
+  carries that caveat as a note).
+- **Group C — lexical zones (hybrid live-file):** `code`, `comment`, `string`
+  (zone of the match's start). Groups B and C are independent: an import path
+  string is both `import` and `string`.
+- **`match_in` and mixed arrays:** `match_in` applies to Group A only. On pure
+  Group B/C queries, `signature` and `all` return an argument error while `name`
+  is accepted as a no-op. Mixed Group A + B/C arrays union both paths,
+  deduplicate, and apply `match_in` to definition kinds only (with a note).
+- **Hybrid execution and bounds:** Group B/C runs a text prefilter over live
+  worktree files (dirty edits are seen immediately; nothing is indexed), then
+  on-demand AST classification of each regex match. Tuned rules cover Go,
+  TypeScript/TSX, JavaScript, and Python; other code grammars use generic
+  node-type rules; data/markup files and unavailable grammars are answered only
+  by tier 3 text rows. At most 200 candidate files are classified, and
+  classification may stop early once tier 1 rows fill the page; either case (or
+  a row cap) makes counts lower bounds with a leading note—narrow `pattern`,
+  `path`, or `glob`. Tier 2 also covers rows touching parse errors. Tier 3 text
+  rows (`k: text`) fill short pages and may include lines outside the requested
+  zone.
+- **Output shape:** Text replies carry YAML frontmatter (`counts`, `showing`,
+  `next_offset`, `notes`) and `@path` groups of `start-end line [tags]` rows;
+  Group B/C rows show their kind as a tag (`possible_call` shows
+  `[syntactic-call]`/`[possible-call]`). `format: "json"` gives tabular rows
+  `cols: [fi, s, e, k, t, qname, sig]`.
+
 ## Whiteboard and Interactive Views
 
 - **Session whiteboard:** shared live workspace between a top-level lead and

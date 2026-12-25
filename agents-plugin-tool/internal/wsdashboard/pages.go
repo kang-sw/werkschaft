@@ -879,10 +879,7 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 				}
 				return root.ReadFile(devAssetDir + "/" + name)
 			})
-		}, func(err error) {
-			snap.RecordError(err)
-			recordLiveBuildError(snap, snap.BuildError())
-		})
+		}, liveBuildReporter(snap))
 	}
 	dashboardAssetsOnce.Do(func() {
 		loadedDashboard, dashboardAssetsErr = buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)

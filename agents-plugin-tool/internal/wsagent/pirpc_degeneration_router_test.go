@@ -158,7 +158,7 @@ func newRouterDegenerationFixture(t *testing.T, configure func(*routerDegenerati
 	if s.lead.Backend != BackendPiRPC {
 		t.Fatalf("fixture lead backend=%s", s.lead.Backend)
 	}
-	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "which file?")
+	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestRouterExploreDegenerationFastSuccessAndReuse(t *testing.T) {
 	})
 	f.timer <- time.Time{} // A stopped deadline cannot affect a successor.
 	// The old send result must not consume the next turn's private receipt.
-	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, f.c.id, "follow-up")
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, f.c.id, "", "follow-up")
 	if err != nil || id != f.c.id {
 		t.Fatalf("warm reuse: %q %v", id, err)
 	}

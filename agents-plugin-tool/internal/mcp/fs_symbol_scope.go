@@ -30,20 +30,34 @@ const (
 	fsSymbolIncludeMemo = 1 << 16
 )
 
+// fsSymbolKindValues is Group A, the definition kinds the code index
+// answers; fsSymbolKindAccepted adds the Group B/C usage and zone kinds
+// wscodeindex.SearchUsage answers.
 var fsSymbolKindValues = map[string]bool{
 	"def": true, "fn": true, "method": true, "type": true,
 	"const": true, "var": true, "macro": true, "test": true,
 }
 
+func fsSymbolKindAccepted(k string) bool {
+	return fsSymbolKindValues[k] || wscodeindex.UsageKind(k)
+}
+
 var fsSymbolMatchInValues = map[string]bool{"name": true, "signature": true, "all": true}
+
+// errFSSymbolMatchInDefsOnly is the (50) refusal of a non-default match_in
+// without any definition kind.
+var errFSSymbolMatchInDefsOnly = errors.New(`match_in "signature" and "all" apply to definition kinds (def, fn, method, type, const, var, macro, test) only; drop match_in or add a definition kind`)
 
 // errFSSymbolRawOnly is the (36)/(45) refusal of raw-only arguments.
 var errFSSymbolRawOnly = errors.New(`mode, before, after and context_lines apply to raw text search only; with kind they must stay at their defaults (mode "content", 0) — drop them or drop kind`)
 
 // fsSymbolArgs is one validated symbol mode request.
 type fsSymbolArgs struct {
-	pattern, glob, matchIn                          string
-	kinds                                           []string
+	pattern, glob, matchIn string
+	kinds                  []string
+	// defKinds and usageKinds split kinds into Group A and Group B/C, each
+	// in request order.
+	defKinds, usageKinds                            []string
 	literal, insensitive, respectIgnore, jsonFormat bool
 	offset, limit                                   int
 }
@@ -72,7 +86,7 @@ func parseFSSymbolMatchIn(v any) (string, error) {
 }
 
 func parseFSSymbolKinds(v any) ([]string, error) {
-	bad := errors.New(`kind must be one of def, fn, method, type, const, var, macro, test, or a non-empty array of them`)
+	bad := errors.New(`kind must be one of def, fn, method, type, const, var, macro, test, possible_call, import, type_ref, ref, code, comment, string, or a non-empty array of them`)
 	var raw []any
 	switch typed := v.(type) {
 	case string:
@@ -92,7 +106,7 @@ func parseFSSymbolKinds(v any) ([]string, error) {
 	kinds := make([]string, 0, len(raw))
 	for _, item := range raw {
 		s, ok := item.(string)
-		if !ok || !fsSymbolKindValues[s] {
+		if !ok || !fsSymbolKindAccepted(s) {
 			return nil, bad
 		}
 		kinds = append(kinds, s)
@@ -122,10 +136,22 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 	if a.kinds, err = parseFSSymbolKinds(args["kind"]); err != nil {
 		return a, err
 	}
+	for _, k := range a.kinds {
+		if fsSymbolKindValues[k] {
+			a.defKinds = append(a.defKinds, k)
+		} else {
+			a.usageKinds = append(a.usageKinds, k)
+		}
+	}
 	a.matchIn = "name"
 	if v, ok := args["match_in"]; ok && v != nil {
 		if a.matchIn, err = parseFSSymbolMatchIn(v); err != nil {
 			return a, err
+		}
+		// (50): without a definition kind an explicit "name" is a no-op,
+		// but signature and all would silently do nothing.
+		if len(a.defKinds) == 0 && a.matchIn != "name" {
+			return a, errFSSymbolMatchInDefsOnly
 		}
 	}
 	if v, ok := args["mode"]; ok && v != nil {

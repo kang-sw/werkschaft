@@ -220,6 +220,73 @@ class SeedPackageTest(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(self.launcher.read_runtime_metadata(out)["version"], "1.2.9-dev")
 
+    def test_dev_builds_pass_wsdev_tag_and_shipped_launcher_stays_untagged(self):
+        launcher = mock.Mock()
+        launcher.host_os.return_value = "linux"
+        launcher.source_runtime_metadata.return_value = {"version": "1.2.3"}
+        launcher.local_devenv_build_env.return_value = {}
+        with mock.patch.object(dev.shutil, "which", return_value="fake-go"), \
+             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            out = dev.build_local(launcher, self.root)
+        self.assertEqual(run.call_args.args[0],
+                         ["fake-go", "build", "-trimpath", "-tags", "wsdev", "-o", str(out), "./cmd/ws-mcp"])
+
+        def fake_remote(argv, **kwargs):
+            out = self.root / dev.binary_name(self.launcher)
+            out.write_bytes(b"cross-build")
+            self.launcher.write_runtime_metadata(out, {"version": "1.2.9-dev"})
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(dev.subprocess, "run", side_effect=fake_remote) as run:
+            dev.build_remote(self.launcher, self.root)
+        remote_cmd = run.call_args.args[0][-1]
+        self.assertIn(" go build -tags wsdev -o dist-x/", remote_cmd)
+        self.assertEqual(remote_cmd.count("go build"), 1)
+        # (7936): the downstream-shipped launcher's source build carries no dev tag.
+        self.assertNotIn("wsdev", dev.LAUNCHER.read_text(encoding="utf-8"))
+
+    def test_daemon_start_drops_only_job_owned_gotmpdir(self):
+        dropped = (
+            "/Users/u/.cache/ws/dashboard/exec-exits/gotmp/exec_a",
+            "/x/exec-exits/gotmp",
+            "C:\\Users\\u\\ws\\exec-exits\\gotmp\\exec_b",
+            "C:/Users/u/ws/exec-exits/gotmp/exec_c",
+        )
+        kept = (
+            "/tmp/custom-gotmp",
+            "/x/exec-exits/scripts/exec_a",
+            "/x/exec-exits-old/gotmp/exec_a",
+            "/x/gotmp/exec-exits/exec_a",
+            "/x/my-exec-exits/gotmp",
+        )
+        for value, expect_drop in [*((v, True) for v in dropped), *((v, False) for v in kept)]:
+            with self.subTest(value=value), \
+                 mock.patch.dict(dev.os.environ, {"GOTMPDIR": value, "GOFLAGS": "-trimpath"}), \
+                 mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                dev.run_daemon_start(self.launcher, self.built, 123)
+                self.assertEqual(dev.os.environ["GOTMPDIR"], value)
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["GOFLAGS"], "-trimpath")
+                if expect_drop:
+                    self.assertNotIn("GOTMPDIR", env)
+                else:
+                    self.assertEqual(env["GOTMPDIR"], value)
+
+    def test_daemon_start_gotmpdir_match_uses_normcase(self):
+        # Windows normcase folds case and separators; simulate it on any host.
+        import ntpath
+        value = "C:\\Users\\U\\WS\\Exec-Exits\\GoTmp\\exec_d"
+        with mock.patch.dict(dev.os.environ, {"GOTMPDIR": value}), \
+             mock.patch.object(dev.os.path, "normcase", ntpath.normcase), \
+             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+            dev.run_daemon_start(self.launcher, self.built, 123)
+        self.assertNotIn("GOTMPDIR", run.call_args.kwargs["env"])
+        with mock.patch.dict(dev.os.environ, {"GOTMPDIR": value}), \
+             mock.patch.object(dev.os.path, "normcase", lambda path: path), \
+             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+            dev.run_daemon_start(self.launcher, self.built, 123)
+        self.assertEqual(run.call_args.kwargs["env"]["GOTMPDIR"], value)
+
     def test_explicit_daemon_start_is_still_the_lifecycle_exception(self):
         with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
             self.assertEqual(dev.run_daemon_start(self.launcher, self.built, 123), {"outcome": "started"})
@@ -1318,6 +1385,21 @@ class OutOfJobTest(unittest.TestCase):
 
 
 class LiveSourceTest(unittest.TestCase):
+    def assert_status_output(self, payload, expected):
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
+        auth = mock.Mock(status=200)
+        auth.read.return_value = b'{"name":"ws_dashboard_localhost","value":"local-cookie"}'
+        status = mock.Mock(status=200)
+        status.read.return_value = json.dumps(payload).encode()
+        conn = mock.Mock()
+        conn.getresponse.side_effect = [auth, status]
+        with mock.patch.object(dev, "load_launcher", return_value=launcher), \
+             mock.patch.object(dev.http.client, "HTTPConnection", return_value=conn), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(dev.main(["live-source", "status"]), 0)
+        self.assertEqual(out.getvalue(), expected)
+
     def test_status_uses_cookie_exchange_before_get(self):
         launcher = mock.Mock()
         launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
@@ -1338,6 +1420,95 @@ class LiveSourceTest(unittest.TestCase):
                       headers={"Cookie": "ws_dashboard_localhost=local-cookie"}),
         ])
         self.assertEqual(conn.close.call_count, 2)
+
+    def test_status_prints_all_fields_for_clean_payload(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "epoch": 3,
+            "retiring": 1,
+            "build": "dev",
+            "swap_allowed": True,
+            "swap_refusal": "",
+            "ems_url": "/dev/ems",
+            "held": False,
+            "hold_reason": "",
+            "last_error": None,
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: 3\n"
+            "retiring: 1\n"
+            "build: dev\n"
+            "swap_allowed: True\n"
+            "held: False\n"
+            "hold_reason: \n"
+            "last_error: None\n"
+        ))
+
+    def test_status_prints_hold_state(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "epoch": 3,
+            "retiring": 0,
+            "build": "dev",
+            "swap_allowed": False,
+            "swap_refusal": "git merge in progress (MERGE_HEAD)",
+            "ems_url": "/dev/ems",
+            "held": True,
+            "hold_reason": "git merge in progress (MERGE_HEAD)",
+            "last_error": "",
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: 3\n"
+            "retiring: 0\n"
+            "build: dev\n"
+            "swap_allowed: False\n"
+            "held: True\n"
+            "hold_reason: git merge in progress (MERGE_HEAD)\n"
+            "last_error: \n"
+        ))
+
+    def test_status_prints_defaults_for_older_daemon(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "build": "dev",
+            "swap_allowed": True,
+            "last_error": None,
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: None\n"
+            "retiring: None\n"
+            "build: dev\n"
+            "swap_allowed: True\n"
+            "held: False\n"
+            "hold_reason: \n"
+            "last_error: None\n"
+        ))
+
+    def test_swap_409_surfaces_hold_reason(self):
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
+        auth = mock.Mock(status=200)
+        auth.read.return_value = b'{"name":"ws_dashboard_localhost","value":"local-cookie"}'
+        refusal = mock.Mock(status=409)
+        refusal.read.return_value = b'{"held":true,"hold_reason":"git merge in progress (MERGE_HEAD)"}'
+        conn = mock.Mock()
+        conn.getresponse.side_effect = [auth, refusal]
+        with mock.patch.object(dev, "load_launcher", return_value=launcher), \
+             mock.patch.object(dev.http.client, "HTTPConnection", return_value=conn):
+            with self.assertRaisesRegex(RuntimeError, r"git merge in progress \(MERGE_HEAD\)"):
+                dev.live_source_request("swap", dev.REPO)
 
 
 class PerfTest(unittest.TestCase):

@@ -23,7 +23,7 @@ func (s *Server) handleAgentGrant(ctx context.Context, id json.RawMessage, tool 
 		}
 		var res wsagent.AgentGrantResult
 		if caller != nil {
-			res, err = s.agents.AgentGrant(*caller, req)
+			res, err = s.agents.AgentGrant(ctx, *caller, req)
 		} else {
 			err = s.workerCall(ctx, tool, req, workerForwardTimeout, &res)
 		}

@@ -114,6 +114,12 @@ type selfMetricsCurrent struct {
 	IOOtherBytesS        float64               `json:"io_other_bytes_s"`
 	RSSBytes             uint64                `json:"rss_bytes"`
 	HeapAllocBytes       uint64                `json:"heap_alloc_bytes"`
+	HeapInuseBytes       uint64                `json:"heap_inuse_bytes"`
+	HeapIdleBytes        uint64                `json:"heap_idle_bytes"`
+	HeapReleasedBytes    uint64                `json:"heap_released_bytes"`
+	HeapStacksBytes      uint64                `json:"heap_stacks_bytes"`
+	GCHeapGoalBytes      uint64                `json:"gc_heap_goal_bytes"`
+	GCCyclesTotal        uint64                `json:"gc_cycles_total"`
 	Goroutines           uint64                `json:"goroutines"`
 	WSFileIOOpsS         float64               `json:"ws_file_io_ops_s"`
 	AuditRetentionPasses uint64                `json:"audit_retention_passes"`
@@ -195,7 +201,7 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	s, _ := m.sampler.Latest()
+	s, rt, _ := m.sampler.LatestWithRuntime()
 	caps := m.sampler.Capabilities()
 	series := m.sampler.Window(m.clock.now(), window, maxPoints)
 	m.mu.Unlock()
@@ -209,6 +215,8 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		IOReadOpsS: tenth(s.IOReadOpsS), IOWriteOpsS: tenth(s.IOWriteOpsS), IOOtherOpsS: tenth(s.IOOtherOpsS),
 		IOReadBytesS: tenth(s.IOReadBytesS), IOWriteBytesS: tenth(s.IOWriteBytesS), IOOtherBytesS: tenth(s.IOOtherBytesS),
 		RSSBytes: s.RSSBytes, HeapAllocBytes: s.HeapAllocBytes, Goroutines: s.Goroutines, WSFileIOOpsS: tenth(s.WSFileIOOpsS),
+		HeapInuseBytes: rt.HeapInuseBytes, HeapIdleBytes: rt.HeapIdleBytes, HeapReleasedBytes: rt.HeapReleasedBytes,
+		HeapStacksBytes: rt.HeapStacksBytes, GCHeapGoalBytes: rt.GCHeapGoalBytes, GCCyclesTotal: rt.GCCyclesTotal,
 		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),

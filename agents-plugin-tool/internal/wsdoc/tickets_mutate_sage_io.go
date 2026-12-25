@@ -153,8 +153,10 @@ const sageReviewNonWaivableAdvisory = "sage review is not waivable per ticket (s
 // warning instead (built by the caller via readyPostureProblems +
 // readySagePostureWarning, since this function no longer needs to know the
 // destination status). The only error this function can still return is a
-// genuine I/O failure from the persisted-write below.
-func prepareSageReviewForUpwardMove(ticketAbsPath, stem string, sageReview SageReviewConfig) (sageReviewPostures, error) {
+// genuine I/O failure from the persisted-write below. changed reports whether
+// that write altered the file's bytes (false for a byte-identical re-persist),
+// so a later write-then-reject notice claims the postures only when they moved.
+func prepareSageReviewForUpwardMove(ticketAbsPath, stem string, sageReview SageReviewConfig) (postures sageReviewPostures, changed bool, err error) {
 	designRequired, completenessRequired := sageReviewStageRequirement(stem)
 	fm := frontmatter(ticketAbsPath)
 	design, completeness := effectiveSageReviewPostures(fm)
@@ -183,8 +185,8 @@ func prepareSageReviewForUpwardMove(ticketAbsPath, stem string, sageReview SageR
 		writes["sage-review-completeness"] = completeness
 	}
 	if len(writes) > 0 {
-		if err := writeFrontmatterField(ticketAbsPath, writes); err != nil {
-			return sageReviewPostures{}, err
+		if changed, err = writeFrontmatterFieldChanged(ticketAbsPath, writes); err != nil {
+			return sageReviewPostures{}, false, err
 		}
 	}
 	if !designRequired {
@@ -194,7 +196,7 @@ func prepareSageReviewForUpwardMove(ticketAbsPath, stem string, sageReview SageR
 		completeness = ""
 	}
 
-	return sageReviewPostures{Design: design, Completeness: completeness}, nil
+	return sageReviewPostures{Design: design, Completeness: completeness}, changed, nil
 }
 
 // readyPostureProblem describes one required sage-review stage that is not
@@ -384,13 +386,22 @@ func findTicketPath(root string, scope *ticketScope, stem string) (path string, 
 // writeFrontmatterField updates or inserts scalar key/value pairs inside the
 // leading --- frontmatter fences, preserving all other content verbatim.
 func writeFrontmatterField(path string, fields map[string]string) error {
+	_, err := writeFrontmatterFieldChanged(path, fields)
+	return err
+}
+
+// writeFrontmatterFieldChanged is writeFrontmatterField that also reports
+// whether the new content differs from the bytes it read. It still always
+// writes (callers' mtime expectations are unchanged); changed only feeds
+// write-then-reject notices that must not claim a byte-identical re-persist.
+func writeFrontmatterFieldChanged(path string, fields map[string]string) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	text := string(raw)
 	if !strings.HasPrefix(text, "---") {
-		return fmt.Errorf("no frontmatter fences in %s", path)
+		return false, fmt.Errorf("no frontmatter fences in %s", path)
 	}
 	lines := strings.Split(text, "\n")
 	end := -1
@@ -401,7 +412,7 @@ func writeFrontmatterField(path string, fields map[string]string) error {
 		}
 	}
 	if end == -1 {
-		return fmt.Errorf("no closing frontmatter fence in %s", path)
+		return false, fmt.Errorf("no closing frontmatter fence in %s", path)
 	}
 
 	for key, value := range fields {
@@ -420,7 +431,11 @@ func writeFrontmatterField(path string, fields map[string]string) error {
 		}
 	}
 
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+	updated := strings.Join(lines, "\n")
+	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+		return false, err
+	}
+	return updated != text, nil
 }
 
 func appendResolution(path, today, resolution string) error {
