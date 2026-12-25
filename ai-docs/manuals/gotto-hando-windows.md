@@ -16,9 +16,10 @@ Local installation and desktop-session sections below apply only to local
 control; remote-only sessions do not require a local `gotto-hando` binary or
 local desktop setup (see **Remote desktop control over SSH**).
 
-Toggling off cancels that lead's running or queued Computer Use operation. Normal
-cancellation asks gotto-hando to release held input; a forced kill can leave keys
-held. Read the tool result for cancellation and held-key diagnostics.
+Toggling off either toggle cancels only that target's running or queued
+Computer Use operation. Normal cancellation asks gotto-hando to release held
+input; a forced kill can leave keys held. Read the tool result for cancellation
+and held-key diagnostics.
 
 ## Installation and status
 
@@ -121,17 +122,17 @@ auth (`BatchMode=yes`, `-T`). Remote runs cap `KeepaliveSec` at 15 s
 `.ws-computer-use/<utc-unix-seconds>-<32-hex>` under the login home without an
 OS probe or `mktemp`.
 
-Keep the remote login home private regardless of OS; the model trusts other
+Keep the remote login home private regardless of OS. This design trusts other
 processes running under the same account and does not guard against concurrent
 same-account swaps. Before creating any per-call directory, batch `sftp` checks
 `.ws-computer-use` without following symlinks (`ls -lan .`, reading `lstat`
 attributes) and refuses a symlink, non-directory, group- or other-writable
 directory, unrecognized mode, or ambiguous, malformed, or overflowing (> 256 KiB)
-listing. If `.ws-computer-use` is missing, a non-tolerant `mkdir` and
-`chmod 700` create it in the same batch (so an existing entry is never
-`chmod`-ed), and the fresh directory must then pass the same no-follow check.
+listing. If `.ws-computer-use` is missing, `mkdir` and `chmod 700` create it in
+the same batch, failing immediately on any existing entry so nothing existing is
+modified, and the fresh directory must then pass the same no-follow check.
 Refusal for a group- or other-writable parent names `remote ~/.ws-computer-use`
-and the mode. On POSIX hosts run `chmod 700 ~/.ws-computer-use`; if refused on
+and the mode. On POSIX hosts, run `chmod 700 ~/.ws-computer-use`. If refused on
 Windows (where `chmod` may leave inherited ACL write grants), restrict the
 directory ACL by disabling inheritance as needed, removing write ACEs for
 `Everyone`, `Users`, and `Authenticated Users`, and granting access only to your
@@ -217,9 +218,9 @@ Run these steps manually to verify a Windows host from macOS.
 3. Call `ws/computer_use({ target: "remote", args: ["local", "cap"] })` and
    expect 1 to 4 validated PNG attachments (<= 10 MiB each).
 4. In PowerShell on the remote host, check that no per-call directory remains
-   under the login home. Relative paths (`.ws-computer-use/<id>`) resolve from
-   the SSH login home, even when the bridge runs from a scheduled task with a
-   different working directory.
+   under the login home. Check that relative paths (`.ws-computer-use/<id>`)
+   resolve from the SSH login home, even when the bridge runs from a scheduled
+   task with a different working directory.
    ```powershell
    Get-ChildItem -Path "$HOME\.ws-computer-use" -Force -ErrorAction SilentlyContinue
    ```
