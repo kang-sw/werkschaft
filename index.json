@@ -431,19 +431,6 @@
         }
       }
     },
-    "261225-feat-dev-build-local-gocache-trimpath-gotmpdir": {
-      "registered_at": "2026-12-25T07:09:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:59:23Z",
-        "impl": {
-          "branch": "impl/develop/alone-chug-trump"
-        }
-      }
-    },
     "261225-feat-erouter-sidecar-escalate-to-lead": {
       "registered_at": "2026-12-24T17:32:22Z",
       "lease": {
