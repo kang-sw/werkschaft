@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -113,5 +114,127 @@ func TestSFTPComputerUseExecHonorsCallerContext(t *testing.T) {
 	}
 	if _, statErr := os.Stat(argvFile); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("canceled sweep still spawned sftp: %v", statErr)
+	}
+}
+
+func TestSFTPComputerUseExecParentPreflightHonorsCallerContext(t *testing.T) {
+	program, argvFile, _ := writeFakeSFTPClient(t, "", "", 0)
+	p := SyncPlan{SftpProgram: program, SSHProgram: "/usr/bin/ssh", Profile: Profile{Host: "host"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := SFTPEnsureCallDirParent(ctx, p); !errors.Is(err, context.Canceled) {
+		t.Fatalf("preflight with canceled ctx = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(argvFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("canceled preflight still spawned sftp: %v", statErr)
+	}
+}
+
+// localSFTPServer returns a client stand-in that ignores the ssh options and
+// drives a real local OpenSSH sftp-server (`sftp -D`) rooted at the plan's
+// LocalRoot, so the preflight runs against real lstat attributes without SSH.
+func localSFTPServer(t *testing.T) string {
+	t.Helper()
+	client, err := exec.LookPath("sftp")
+	if err != nil {
+		t.Skip("OpenSSH sftp client not installed")
+	}
+	server := ""
+	for _, c := range []string{"/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sftp-server"} {
+		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+			server = c
+			break
+		}
+	}
+	if server == "" {
+		t.Skip("OpenSSH sftp-server not installed")
+	}
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	program := filepath.Join(t.TempDir(), "local-sftp")
+	script := "#!/bin/sh\nexec " + q(client) + " -b - -D " + q(server) + "\n"
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return program
+}
+
+func TestSFTPComputerUseExecParentPreflightLocalServer(t *testing.T) {
+	program := localSFTPServer(t)
+	plan := func(home string) SyncPlan {
+		return SyncPlan{SftpProgram: program, SSHProgram: "/usr/bin/ssh", LocalRoot: home,
+			Env: []string{"PATH=/usr/bin:/bin", "HOME=" + home}, Profile: Profile{Host: "host"}}
+	}
+	refusal := func(t *testing.T, err error, reason SFTPParentRefusal, mode string) {
+		t.Helper()
+		var pe *SFTPParentError
+		if !errors.As(err, &pe) || pe.Reason != reason || pe.Mode != mode {
+			t.Fatalf("err = %v, want reason %d mode %q", err, reason, mode)
+		}
+	}
+	t.Run("absent-created-private-then-child-lifecycle", func(t *testing.T) {
+		home := t.TempDir()
+		if err := SFTPEnsureCallDirParent(context.Background(), plan(home)); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(filepath.Join(home, SFTPCallDirParent))
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("created parent: %v %v", info, err)
+		}
+		if err := SFTPEnsureCallDirParent(context.Background(), plan(home)); err != nil {
+			t.Fatalf("safe existing parent: %v", err)
+		}
+		if err := SFTPCreateCallDir(context.Background(), plan(home), testCallDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := SFTPRemoveCallDir(context.Background(), plan(home), testCallDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, filepath.FromSlash(testCallDir))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("child not removed: %v", err)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		home, target := t.TempDir(), t.TempDir()
+		if err := os.Chmod(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(home, SFTPCallDirParent)); err != nil {
+			t.Fatal(err)
+		}
+		refusal(t, SFTPEnsureCallDirParent(context.Background(), plan(home)), SFTPParentSymlink, "")
+		info, err := os.Stat(target)
+		if err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target touched: %v %v", info, err)
+		}
+		if entries, _ := os.ReadDir(target); len(entries) != 0 {
+			t.Fatalf("symlink target written: %v", entries)
+		}
+	})
+	t.Run("regular-file", func(t *testing.T) {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, SFTPCallDirParent), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refusal(t, SFTPEnsureCallDirParent(context.Background(), plan(home)), SFTPParentNotDirectory, "")
+	})
+	for mode, want := range map[os.FileMode]string{0o770: "drwxrwx---", 0o702: "drwx----w-"} {
+		t.Run(want, func(t *testing.T) {
+			home := t.TempDir()
+			parent := filepath.Join(home, SFTPCallDirParent)
+			if err := os.Mkdir(parent, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, mode); err != nil {
+				t.Fatal(err)
+			}
+			err := SFTPEnsureCallDirParent(context.Background(), plan(home))
+			refusal(t, err, SFTPParentGroupOtherWritable, want)
+			if !strings.Contains(err.Error(), "~/"+SFTPCallDirParent) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("refusal lacks path or mode: %v", err)
+			}
+			if info, _ := os.Lstat(parent); info.Mode().Perm() != mode {
+				t.Fatalf("existing parent chmod-ed: %v", info.Mode())
+			}
+		})
 	}
 }

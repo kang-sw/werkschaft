@@ -17,6 +17,9 @@ import (
 // fake so no real connection is ever opened.
 type remoteTransport interface {
 	sshProgram() (string, error)
+	// ensureParent verifies (or creates) the call-dir parent; it must succeed
+	// before a call dir is generated, created, removed, or swept.
+	ensureParent(ctx context.Context, plan wslockremote.SyncPlan) error
 	createDir(ctx context.Context, plan wslockremote.SyncPlan, dir string) error
 	upload(ctx context.Context, plan wslockremote.SyncPlan, localPath, remotePath string) error
 	download(ctx context.Context, plan wslockremote.SyncPlan, dir, localDir string) error
@@ -43,6 +46,10 @@ func (openSSHTransport) sshProgram() (string, error) {
 		return "", errors.New("remote Computer Use requires the OpenSSH ssh client on PATH")
 	}
 	return p, nil
+}
+
+func (openSSHTransport) ensureParent(ctx context.Context, plan wslockremote.SyncPlan) error {
+	return wslockremote.SFTPEnsureCallDirParent(ctx, plan)
 }
 
 func (openSSHTransport) createDir(ctx context.Context, plan wslockremote.SyncPlan, dir string) error {

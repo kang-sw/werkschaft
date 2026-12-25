@@ -3,6 +3,7 @@ package wscomputeruse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,7 +66,7 @@ func TestRemoteFixedTokenCommandLineSeqUploadAndCaptures(t *testing.T) {
 	ops := f.opList()
 	dir := mkdirOp(t, ops)
 	seq := dir + "/seq.txt"
-	if want := []string{"mkdir " + dir, "put " + seq, "get " + dir, "rm " + dir}; !reflect.DeepEqual(ops, want) {
+	if want := []string{"parent", "mkdir " + dir, "put " + seq, "get " + dir, "rm " + dir}; !reflect.DeepEqual(ops, want) {
 		t.Fatalf("ops = %q, want %q", ops, want)
 	}
 	assertRemoved(t, f, ops, dir)
@@ -681,5 +682,207 @@ func TestCloseConversationCancelsRemoteAndClearsHeldState(t *testing.T) {
 	m.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("held state survived close: %d", n)
+	}
+}
+
+// seedSweepDebt marks the default remote target as owing a stale-dir sweep,
+// so a cleanup that wrongly ran under a refused parent would also sweep.
+func seedSweepDebt(m *Manager) string {
+	m.init()
+	key := remoteTarget("host-a").Profile.IdentityFingerprint()
+	m.mu.Lock()
+	m.remoteSweep[key] = true
+	m.mu.Unlock()
+	return key
+}
+
+// assertPreflightOnly checks that a failed parent preflight ran exactly once
+// and nothing after it: no call dir, upload, fetch, removal, sweep, or
+// control ssh, and the sweep debt is untouched.
+func assertPreflightOnly(t *testing.T, h *fakeHarness, m *Manager, f *fakeRemote, key string, res Result, err error) {
+	t.Helper()
+	if err == nil || res.Text != err.Error() || strings.Contains(res.Text, "[exit") {
+		t.Fatalf("preflight failure not reported as the result: %q %v", res.Text, err)
+	}
+	if ops := f.opList(); !reflect.DeepEqual(ops, []string{"parent"}) {
+		t.Fatalf("ops = %q, want the single parent preflight", ops)
+	}
+	if kinds := drainKinds(h); kinds["ssh"] != 0 || kinds["ssh-version"] != 1 {
+		t.Fatalf("events = %v, want the version probe only", kinds)
+	}
+	m.mu.Lock()
+	owed := m.remoteSweep[key]
+	m.mu.Unlock()
+	if !owed {
+		t.Fatal("sweep debt consumed under an unverified parent")
+	}
+}
+
+func TestRemoteParentRefusalsNeverCreateOrClean(t *testing.T) {
+	parentPath := "~/" + wslockremote.SFTPCallDirParent
+	injected := func(reason wslockremote.SFTPParentRefusal) func(*testing.T, *fakeRemote) func(*testing.T) {
+		return func(_ *testing.T, f *fakeRemote) func(*testing.T) {
+			f.ensureErr = &wslockremote.SFTPParentError{Reason: reason}
+			return nil
+		}
+	}
+	chmodParent := func(mode os.FileMode) func(*testing.T, *fakeRemote) func(*testing.T) {
+		return func(t *testing.T, f *fakeRemote) func(*testing.T) {
+			parent := f.local(wslockremote.SFTPCallDirParent)
+			if err := os.Mkdir(parent, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, mode); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		}
+	}
+	cases := map[string]struct {
+		posixOnly bool
+		prepare   func(*testing.T, *fakeRemote) func(*testing.T)
+		reason    wslockremote.SFTPParentRefusal
+		want      []string
+	}{
+		"symlink": {prepare: func(t *testing.T, f *fakeRemote) func(*testing.T) {
+			target := t.TempDir()
+			if err := os.WriteFile(filepath.Join(target, "keep.txt"), []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, f.local(wslockremote.SFTPCallDirParent)); err != nil {
+				t.Skipf("symlink unsupported: %v", err)
+			}
+			return func(t *testing.T) {
+				entries, err := os.ReadDir(target)
+				if err != nil || len(entries) != 1 || entries[0].Name() != "keep.txt" {
+					t.Fatalf("symlink target touched: %v %v", entries, err)
+				}
+			}
+		}, reason: wslockremote.SFTPParentSymlink, want: []string{parentPath, "symbolic link", "remove the link"}},
+		"not-directory": {prepare: func(t *testing.T, f *fakeRemote) func(*testing.T) {
+			if err := os.WriteFile(f.local(wslockremote.SFTPCallDirParent), []byte("file"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		}, reason: wslockremote.SFTPParentNotDirectory, want: []string{parentPath, "not a directory"}},
+		"group-writable": {posixOnly: true, prepare: chmodParent(0770), reason: wslockremote.SFTPParentGroupOtherWritable,
+			want: []string{parentPath, "drwxrwx---", "chmod 700", "Windows host restrict the folder's ACL"}},
+		"other-writable": {posixOnly: true, prepare: chmodParent(0702), reason: wslockremote.SFTPParentGroupOtherWritable,
+			want: []string{parentPath, "drwx----w-", "chmod 700", "ACL"}},
+		// The server accepted chmod 700 but the fresh entry stays writable
+		// (inherited Windows ACL): the post-create check refuses it.
+		"created-but-writable": {posixOnly: true, prepare: func(_ *testing.T, f *fakeRemote) func(*testing.T) {
+			f.createMode = 0770
+			return nil
+		}, reason: wslockremote.SFTPParentGroupOtherWritable, want: []string{parentPath, "drwxrwx---", "ACL"}},
+		"unknown-mode":     {prepare: injected(wslockremote.SFTPParentUnknownMode), reason: wslockremote.SFTPParentUnknownMode, want: []string{parentPath, "unrecognized file mode"}},
+		"ambiguous":        {prepare: injected(wslockremote.SFTPParentAmbiguous), reason: wslockremote.SFTPParentAmbiguous, want: []string{parentPath, "more than once"}},
+		"malformed":        {prepare: injected(wslockremote.SFTPParentMalformed), reason: wslockremote.SFTPParentMalformed, want: []string{parentPath, "could not be parsed"}},
+		"listing-overflow": {prepare: injected(wslockremote.SFTPParentListingOverflow), reason: wslockremote.SFTPParentListingOverflow, want: []string{parentPath, "exceeds 256 KiB"}},
+		"unverified":       {prepare: injected(wslockremote.SFTPParentUnverified), reason: wslockremote.SFTPParentUnverified, want: []string{parentPath, "does not report it"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if c.posixOnly && runtime.GOOS == "windows" {
+				t.Skip("POSIX permission bits")
+			}
+			h, f, _ := newRemoteHarness(t)
+			m := newRemoteManager(t, f)
+			key := seedSweepDebt(m)
+			verify := c.prepare(t, f)
+			res, err := m.Run(context.Background(), remoteRequest(t, "local", "captures"))
+			var refusal *wslockremote.SFTPParentError
+			if !errors.As(err, &refusal) || refusal.Reason != c.reason {
+				t.Fatalf("err = %v, want parent refusal %d", err, c.reason)
+			}
+			for _, w := range append([]string{`profile "winbox"`, "nothing ran"}, c.want...) {
+				if !strings.Contains(res.Text, w) {
+					t.Fatalf("refusal lacks %q: %s", w, res.Text)
+				}
+			}
+			assertPreflightOnly(t, h, m, f, key, res, err)
+			if verify != nil {
+				verify(t)
+			}
+		})
+	}
+}
+
+func TestRemoteParentAbsentCreatedPrivateThenReused(t *testing.T) {
+	_, f, _ := newRemoteHarness(t)
+	m := newRemoteManager(t, f)
+	parent := f.local(wslockremote.SFTPCallDirParent)
+	for run := 0; run < 2; run++ {
+		before := len(f.opList())
+		if res, err := m.Run(context.Background(), remoteRequest(t, "local", "captures")); err != nil {
+			t.Fatalf("run %d: %s %v", run, res.Text, err)
+		}
+		ops := f.opList()[before:]
+		if len(ops) < 2 || ops[0] != "parent" || !strings.HasPrefix(ops[1], "mkdir ") {
+			t.Fatalf("run %d ops = %q, want the parent preflight before the child", run, ops)
+		}
+		parents := 0
+		for _, op := range ops {
+			if op == "parent" {
+				parents++
+			}
+		}
+		if parents != 1 {
+			t.Fatalf("run %d preflight ran %d times (no replay)", run, parents)
+		}
+		info, err := os.Lstat(parent)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("run %d parent: %v %v", run, info, err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0700 {
+			t.Fatalf("run %d parent mode = %v, want 0700", run, info.Mode().Perm())
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// Preflight and child creation share one setup budget.
+	if len(f.deadlines) != 4 || f.deadlines[0].IsZero() || !f.deadlines[0].Equal(f.deadlines[1]) {
+		t.Fatalf("setup deadlines = %v, want preflight and create on one budget", f.deadlines)
+	}
+}
+
+func TestRemoteParentPreflightCancelTimeoutAndTransportNoReplay(t *testing.T) {
+	cases := map[string]struct {
+		prepare func(m *Manager, f *fakeRemote, cancel context.CancelCauseFunc)
+		class   string
+	}{
+		"remote-off": {prepare: func(m *Manager, f *fakeRemote, _ context.CancelCauseFunc) {
+			f.onEnsure = func() { m.CancelRemote("lead") }
+		}, class: "(cancelled)"},
+		"caller-cancel": {prepare: func(_ *Manager, f *fakeRemote, cancel context.CancelCauseFunc) {
+			f.onEnsure = func() { cancel(context.Canceled) }
+		}, class: "(cancelled)"},
+		"timeout": {prepare: func(_ *Manager, f *fakeRemote, _ context.CancelCauseFunc) {
+			f.ensureErr = fmt.Errorf("sftp list remote login home: sftp transport timeout/cancel: %w: Load key \"/keys/id_secret\" drwx------ secret-entry", context.DeadlineExceeded)
+		}, class: "(timed out)"},
+		"transport": {prepare: func(_ *Manager, f *fakeRemote, _ context.CancelCauseFunc) {
+			f.ensureErr = errors.New("sftp list remote login home: sftp transport: client failed to run: drwx------ secret-entry")
+		}, class: "(sftp transport failure)"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			h, f, _ := newRemoteHarness(t)
+			m := newRemoteManager(t, f)
+			key := seedSweepDebt(m)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			c.prepare(m, f, cancel)
+			res, err := m.Run(ctx, remoteRequest(t, "local", "captures"))
+			want := `remote call directory parent check failed over profile "winbox" ` + c.class
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			for _, leak := range []string{"id_secret", "secret-entry", "Load key"} {
+				if strings.Contains(res.Text, leak) {
+					t.Fatalf("raw preflight output leaked %q: %s", leak, res.Text)
+				}
+			}
+			assertPreflightOnly(t, h, m, f, key, res, err)
+		})
 	}
 }

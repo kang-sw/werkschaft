@@ -153,16 +153,28 @@ func (m *Manager) runRemote(ctx context.Context, r Request) (res Result, err err
 		return Result{}, err
 	}
 	defer m.releaseCaptureDir(localDir)
+	// The SFTP helpers must use the same approved ssh as the control run.
+	plan := wslockremote.SyncPlan{Profile: rr.prof, LocalRoot: localDir, SSHProgram: rr.ssh}
+	// One setup budget covers the parent preflight, the call-dir creation and
+	// the sequence upload.
+	setupCtx, cancelSetup := context.WithTimeout(ctx, remoteSetupBudget)
+	defer cancelSetup()
+	// The parent is verified before any child is generated. A refused or
+	// unverified parent returns here, before the cleanup defer exists, so no
+	// child write, removal or sweep ever runs under it.
+	if err = rr.tr.ensureParent(setupCtx, plan); err != nil {
+		err = rr.parentError(err)
+		return Result{Text: err.Error()}, err
+	}
 	remoteDir, err := wslockremote.NewSFTPCallDir(m.clock())
 	if err != nil {
 		return Result{}, err
 	}
-	// The SFTP helpers must use the same approved ssh as the control run.
-	plan := wslockremote.SyncPlan{Profile: rr.prof, LocalRoot: localDir, SSHProgram: rr.ssh}
 	var out remoteOutcome
 	// Deferred so every exit after allocation (success, error, timeout,
-	// cancel, disconnect, panic) removes the remote dir. It runs before the
-	// capture-dir and queue releases above and puts its warning before [exit].
+	// cancel, disconnect, panic, including a failed or partial child create)
+	// removes the remote dir. It runs before the capture-dir and queue
+	// releases above and puts its warning before [exit].
 	defer func() {
 		out.body += rr.cleanup(ctx, plan, remoteDir, out.healthy)
 		res = Result{Text: out.body, Images: out.images}
@@ -171,7 +183,7 @@ func (m *Manager) runRemote(ctx context.Context, r Request) (res Result, err err
 		}
 		err = out.err
 	}()
-	out = rr.execute(ctx, plan, spec, p, remoteDir, localDir, callDeadline, admitted)
+	out = rr.execute(ctx, setupCtx, plan, spec, p, remoteDir, localDir, callDeadline, admitted)
 	return res, err
 }
 
@@ -217,10 +229,10 @@ type remoteOutcome struct {
 
 func (rr *remoteRun) name() string { return rr.target.Name }
 
-func (rr *remoteRun) execute(ctx context.Context, plan wslockremote.SyncPlan, spec remoteSpec, p parsedArgs, remoteDir, localDir string, callDeadline, admitted time.Time) (o remoteOutcome) {
+// execute runs one call under an already verified parent. setupCtx carries
+// the remaining shared SFTP setup budget.
+func (rr *remoteRun) execute(ctx, setupCtx context.Context, plan wslockremote.SyncPlan, spec remoteSpec, p parsedArgs, remoteDir, localDir string, callDeadline, admitted time.Time) (o remoteOutcome) {
 	m, r := rr.m, rr.r
-	setupCtx, cancelSetup := context.WithTimeout(ctx, remoteSetupBudget)
-	defer cancelSetup()
 	if err := rr.tr.createDir(setupCtx, plan, remoteDir); err != nil {
 		o.err = rr.sftpError("call directory setup", err)
 		o.body = o.err.Error()
@@ -518,6 +530,16 @@ func (rr *remoteRun) missingError() error {
 		osName = "unknown"
 	}
 	return fmt.Errorf("[remote diagnostic] gotto-hando was not found on the remote PATH of profile %q (os: %s). Install gotto-hando >= %s on that host so `gotto-hando --version` succeeds over SSH; nothing ran.", rr.name(), osName, remoteMinVersion)
+}
+
+// parentError forwards an actionable parent refusal verbatim (its text is
+// fixed and listing-free); any other failure is reduced to its class.
+func (rr *remoteRun) parentError(err error) error {
+	var refusal *wslockremote.SFTPParentError
+	if errors.As(err, &refusal) {
+		return fmt.Errorf("remote Computer Use over profile %q refused before creating a call directory: %w; nothing ran", rr.name(), refusal)
+	}
+	return rr.sftpError("call directory parent check", err)
 }
 
 // sftpError reports a remote file step without raw client output or config.

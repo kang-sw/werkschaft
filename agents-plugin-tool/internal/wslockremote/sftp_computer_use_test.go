@@ -135,8 +135,9 @@ func TestSFTPCreateCallDirBatch(t *testing.T) {
 	if err := sftpCreateCallDir(context.Background(), testCallDir, f.run); err != nil {
 		t.Fatal(err)
 	}
-	want := `-mkdir ".ws-computer-use"` + "\n" +
-		`mkdir ".ws-computer-use/` + testCallID + `"` + "\n" +
+	// The parent is verified by SFTPEnsureCallDirParent beforehand; the child
+	// batch never creates or touches it.
+	want := `mkdir ".ws-computer-use/` + testCallID + `"` + "\n" +
 		`-chmod 700 ".ws-computer-use/` + testCallID + `"` + "\n"
 	if len(f.batches) != 1 || f.batches[0] != want {
 		t.Fatalf("batches = %q, want %q", f.batches, want)
@@ -391,5 +392,146 @@ func TestSFTPComputerUseDiagnosticExcerptRedacts(t *testing.T) {
 	}
 	if sftpDiagnosticExcerpt(" \n", prof) != "" {
 		t.Fatal("blank diagnostics must not add an excerpt")
+	}
+}
+
+// homeListing renders an `ls -lan .` listing of the login home with a private
+// foreign entry that must never reach an error.
+func homeListing(lines ...string) string {
+	return "sftp> ls -lan .\n" +
+		lsLine("drwxr-xr-x", 160, "./.") +
+		lsLine("drwxr-xr-x", 96, "./..") +
+		lsLine("-rw-------", 12, "./secret-home-entry") +
+		lsLine("drwx------", 64, "./.ws-computer-use2") +
+		strings.Join(lines, "")
+}
+
+const (
+	ensureListBatch   = "ls -lan .\n"
+	ensureCreateBatch = `mkdir ".ws-computer-use"` + "\n" + `chmod 700 ".ws-computer-use"` + "\n"
+)
+
+func TestSFTPEnsureCallDirParentAcceptsPrivateDirectory(t *testing.T) {
+	for _, line := range []string{
+		lsLine("drwx------", 64, "./"+SFTPCallDirParent),
+		lsLine("drwx--x--x", 64, "./"+SFTPCallDirParent),
+		lsLine("drwxr-xr-x", 64, SFTPCallDirParent),
+		// Windows client CRLF and an undated line.
+		"drwx------    ? 197609   197121          0  ./" + SFTPCallDirParent + "\r\n",
+	} {
+		f := &fakeSFTP{t: t, outputs: []string{homeListing(line)}}
+		if err := sftpEnsureCallDirParent(context.Background(), f.run); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		if len(f.batches) != 1 || f.batches[0] != ensureListBatch {
+			t.Fatalf("%q: batches = %q, want one no-follow listing", line, f.batches)
+		}
+	}
+}
+
+func TestSFTPEnsureCallDirParentCreatesAbsentThenVerifies(t *testing.T) {
+	private := homeListing(lsLine("drwx------", 64, "./"+SFTPCallDirParent))
+	f := &fakeSFTP{t: t, outputs: []string{homeListing(), "", private}}
+	if err := sftpEnsureCallDirParent(context.Background(), f.run); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{ensureListBatch, ensureCreateBatch, ensureListBatch}; fmt.Sprint(f.batches) != fmt.Sprint(want) {
+		t.Fatalf("batches = %q, want %q", f.batches, want)
+	}
+
+	// The server accepted chmod but the fresh entry stays writable (an
+	// inherited Windows ACL): refused by the same check, never retried.
+	f = &fakeSFTP{t: t, outputs: []string{homeListing(), "", homeListing(lsLine("drwxrwxrwx", 0, "./"+SFTPCallDirParent))}}
+	err := sftpEnsureCallDirParent(context.Background(), f.run)
+	var refusal *SFTPParentError
+	if !errors.As(err, &refusal) || refusal.Reason != SFTPParentGroupOtherWritable || refusal.Mode != "drwxrwxrwx" || len(f.batches) != 3 {
+		t.Fatalf("created-writable: err=%v batches=%q", err, f.batches)
+	}
+
+	f = &fakeSFTP{t: t, outputs: []string{homeListing(), "", homeListing()}}
+	err = sftpEnsureCallDirParent(context.Background(), f.run)
+	if !errors.As(err, &refusal) || refusal.Reason != SFTPParentUnverified || len(f.batches) != 3 {
+		t.Fatalf("missing after create: err=%v batches=%q", err, f.batches)
+	}
+
+	// A failed mkdir (an entry appeared, or the server refused) fails closed
+	// without chmod reaching anything else and without a replay.
+	f = &fakeSFTP{t: t, outputs: []string{homeListing()}, errs: []error{nil, errors.New("exit status 1")}}
+	err = sftpEnsureCallDirParent(context.Background(), f.run)
+	if err == nil || errors.As(err, &refusal) || len(f.batches) != 2 || f.batches[1] != ensureCreateBatch {
+		t.Fatalf("mkdir failure: err=%v batches=%q", err, f.batches)
+	}
+
+	f = &fakeSFTP{t: t, outputs: []string{homeListing(), "", "x"}, errs: []error{nil, nil, errors.New("exit status 255")}}
+	if err = sftpEnsureCallDirParent(context.Background(), f.run); err == nil || errors.As(err, &refusal) || len(f.batches) != 3 {
+		t.Fatalf("verify transport failure: err=%v batches=%q", err, f.batches)
+	}
+}
+
+func TestSFTPEnsureCallDirParentRefusals(t *testing.T) {
+	entry := func(mode string) string { return lsLine(mode, 64, "./"+SFTPCallDirParent) }
+	cases := []struct {
+		name   string
+		out    string
+		reason SFTPParentRefusal
+		mode   string
+	}{
+		{"symlink", homeListing(entry("lrwxr-xr-x")), SFTPParentSymlink, ""},
+		{"symlink-rwx", homeListing(entry("lrwxrwxrwx")), SFTPParentSymlink, ""},
+		{"regular", homeListing(entry("-rw-------")), SFTPParentNotDirectory, ""},
+		{"socket", homeListing(entry("srwx------")), SFTPParentNotDirectory, ""},
+		{"fifo", homeListing(entry("prw-------")), SFTPParentNotDirectory, ""},
+		{"group-writable", homeListing(entry("drwxrwx---")), SFTPParentGroupOtherWritable, "drwxrwx---"},
+		{"other-writable", homeListing(entry("drwx----w-")), SFTPParentGroupOtherWritable, "drwx----w-"},
+		{"sticky-world", homeListing(entry("drwxrwxrwt")), SFTPParentGroupOtherWritable, "drwxrwxrwt"},
+		{"acl-suffix", homeListing(entry("drwx------+")), SFTPParentUnknownMode, ""},
+		{"unknown-type", homeListing(entry("?rwx------")), SFTPParentUnknownMode, ""},
+		{"bad-perm-letter", homeListing(entry("drwz------")), SFTPParentUnknownMode, ""},
+		{"short-mode", homeListing(entry("drwx-----")), SFTPParentUnknownMode, ""},
+		{"ambiguous", homeListing(entry("drwx------"), lsLine("drwx------", 64, SFTPCallDirParent)), SFTPParentAmbiguous, ""},
+		{"duplicate", homeListing(entry("drwx------"), entry("drwx------")), SFTPParentAmbiguous, ""},
+		{"bad-size", homeListing(strings.Replace(entry("drwx------"), "64", "x4", 1)), SFTPParentMalformed, ""},
+		{"not-last", homeListing("drwx------    ? 1000 1000 64 Dec 25 10:00 ./" + SFTPCallDirParent + " -> /tmp\n"), SFTPParentMalformed, ""},
+		{"spaced-name", homeListing("drwx------    ? 1000 1000 64 Dec 25 10:00 ./" + SFTPCallDirParent + " x\n"), SFTPParentMalformed, ""},
+		{"overflow", homeListing(entry("drwx------")) + strings.Repeat("x", sftpListingLimit), SFTPParentListingOverflow, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeSFTP{t: t, outputs: []string{c.out}}
+			err := sftpEnsureCallDirParent(context.Background(), f.run)
+			var refusal *SFTPParentError
+			if !errors.As(err, &refusal) || refusal.Reason != c.reason || refusal.Mode != c.mode {
+				t.Fatalf("err = %#v, want reason %d mode %q", err, c.reason, c.mode)
+			}
+			// Refused or unverifiable: no mkdir, chmod, or anything else.
+			if len(f.batches) != 1 || f.batches[0] != ensureListBatch {
+				t.Fatalf("batches = %q, want the listing only", f.batches)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "~/"+SFTPCallDirParent) || strings.Contains(msg, "secret-home-entry") || strings.Contains(msg, "1000") {
+				t.Fatalf("refusal must name the parent and never echo the listing: %s", msg)
+			}
+			if c.mode != "" && (!strings.Contains(msg, "(mode "+c.mode+")") || !strings.Contains(msg, "chmod 700") || !strings.Contains(msg, "ACL")) {
+				t.Fatalf("writable refusal lacks mode or POSIX/Windows guidance: %s", msg)
+			}
+		})
+	}
+}
+
+func TestSFTPEnsureCallDirParentListingFailure(t *testing.T) {
+	f := &fakeSFTP{t: t, outputs: []string{homeListing()}, errs: []error{errors.New("exit status 255")}}
+	err := sftpEnsureCallDirParent(context.Background(), f.run)
+	var refusal *SFTPParentError
+	if err == nil || errors.As(err, &refusal) || len(f.batches) != 1 || strings.Contains(err.Error(), "secret-home-entry") {
+		t.Fatalf("listing failure: err=%v batches=%q", err, f.batches)
+	}
+}
+
+func TestSFTPParentErrorMessagesAreActionable(t *testing.T) {
+	for r := SFTPParentSymlink; r <= SFTPParentUnverified; r++ {
+		msg := (&SFTPParentError{Reason: r, Mode: "drwxrwx---"}).Error()
+		if !strings.Contains(msg, "~/"+SFTPCallDirParent) || strings.HasSuffix(msg, "was refused") {
+			t.Fatalf("reason %d: %q", r, msg)
+		}
 	}
 }

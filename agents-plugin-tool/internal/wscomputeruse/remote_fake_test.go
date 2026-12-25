@@ -3,6 +3,7 @@ package wscomputeruse
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -166,7 +167,11 @@ type fakeRemote struct {
 	failCreate bool
 	failRemove bool
 	onCreate   func()
-	planSSH    []string // SSHProgram of every SyncPlan the SFTP seam received
+	onEnsure   func()
+	ensureErr  error       // injected parent preflight failure (listing-level refusals, transport)
+	createMode os.FileMode // mode a created parent ends with (0 = 0700); models a chmod the server ignores
+	deadlines  []time.Time // setup ctx deadline seen by ensureParent and createDir, in call order
+	planSSH    []string    // SSHProgram of every SyncPlan the SFTP seam received
 }
 
 func (f *fakeRemote) notePlan(plan wslockremote.SyncPlan) {
@@ -216,9 +221,63 @@ func (f *fakeRemote) local(remote string) string {
 
 func (f *fakeRemote) sshProgram() (string, error) { return f.ssh, nil }
 
+func (f *fakeRemote) noteDeadline(ctx context.Context) {
+	d, _ := ctx.Deadline()
+	f.mu.Lock()
+	f.deadlines = append(f.deadlines, d)
+	f.mu.Unlock()
+}
+
+// ensureParent mirrors SFTPEnsureCallDirParent on the fake login home: it
+// never follows a link, refuses a symlink, a non-directory, or (POSIX only, as
+// the fake's Windows dirs report 0777) a group/other-writable directory, and
+// creates an absent parent 0700, then re-checks the fresh entry.
+func (f *fakeRemote) ensureParent(ctx context.Context, plan wslockremote.SyncPlan) error {
+	f.record("parent")
+	f.notePlan(plan)
+	f.noteDeadline(ctx)
+	if f.onEnsure != nil {
+		f.onEnsure()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.ensureErr != nil {
+		return f.ensureErr
+	}
+	parent := f.local(wslockremote.SFTPCallDirParent)
+	info, err := os.Lstat(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.Mkdir(parent, 0700); err != nil {
+			return err
+		}
+		mode := f.createMode
+		if mode == 0 {
+			mode = 0700
+		}
+		if err = os.Chmod(parent, mode); err != nil {
+			return err
+		}
+		info, err = os.Lstat(parent)
+	}
+	switch {
+	case err != nil:
+		return err
+	case info.Mode()&os.ModeSymlink != 0:
+		return &wslockremote.SFTPParentError{Reason: wslockremote.SFTPParentSymlink}
+	case !info.IsDir():
+		return &wslockremote.SFTPParentError{Reason: wslockremote.SFTPParentNotDirectory}
+	case runtime.GOOS != "windows" && info.Mode().Perm()&0o022 != 0:
+		return &wslockremote.SFTPParentError{Reason: wslockremote.SFTPParentGroupOtherWritable, Mode: info.Mode().String()}
+	}
+	return nil
+}
+
+// createDir needs a parent created by ensureParent, like the real helper.
 func (f *fakeRemote) createDir(ctx context.Context, plan wslockremote.SyncPlan, dir string) error {
 	f.record("mkdir " + dir)
 	f.notePlan(plan)
+	f.noteDeadline(ctx)
 	if f.onCreate != nil {
 		f.onCreate()
 	}
@@ -227,9 +286,6 @@ func (f *fakeRemote) createDir(ctx context.Context, plan wslockremote.SyncPlan, 
 	}
 	if f.failCreate {
 		return fmt.Errorf(`sftp create remote call dir: exit status 255: Load key "/keys/id_secret"`)
-	}
-	if err := os.MkdirAll(f.local(wslockremote.SFTPCallDirParent), 0700); err != nil {
-		return err
 	}
 	return os.Mkdir(f.local(dir), 0700)
 }

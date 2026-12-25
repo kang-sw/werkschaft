@@ -92,9 +92,190 @@ func validateSFTPCallDir(dir string) (string, error) {
 // batch's standard output (nil discards it).
 type sftpBatchFunc func(ctx context.Context, batch string, stdout io.Writer) error
 
-// SFTPCreateCallDir ensures the `.ws-computer-use` parent exists and creates
-// dir as a fresh child (an existing child fails). dir must match
+// SFTPParentRefusal names why the remote `.ws-computer-use` parent was refused.
+type SFTPParentRefusal int
+
+const (
+	// SFTPParentSymlink: the parent is a symbolic link (never followed).
+	SFTPParentSymlink SFTPParentRefusal = iota + 1
+	// SFTPParentNotDirectory: the parent exists but is not a directory.
+	SFTPParentNotDirectory
+	// SFTPParentGroupOtherWritable: the parent directory is group- or
+	// other-writable.
+	SFTPParentGroupOtherWritable
+	// SFTPParentUnknownMode: the parent's listed mode is not recognized.
+	SFTPParentUnknownMode
+	// SFTPParentAmbiguous: the login-home listing names the parent twice.
+	SFTPParentAmbiguous
+	// SFTPParentMalformed: a listing line naming the parent does not parse.
+	SFTPParentMalformed
+	// SFTPParentListingOverflow: the login-home listing exceeds the cap.
+	SFTPParentListingOverflow
+	// SFTPParentUnverified: a freshly created parent is absent from the
+	// verifying listing.
+	SFTPParentUnverified
+)
+
+// SFTPParentError is an actionable refusal of the remote `.ws-computer-use`
+// parent. Its message is fixed text plus, for a writable parent, the parsed
+// and validated mode string; it never carries the login listing, a remote
+// path, or client output, so callers may show it verbatim.
+type SFTPParentError struct {
+	Reason SFTPParentRefusal
+	Mode   string // validated listing mode, set for SFTPParentGroupOtherWritable
+}
+
+func (e *SFTPParentError) Error() string {
+	const p = "remote ~/" + SFTPCallDirParent
+	switch e.Reason {
+	case SFTPParentSymlink:
+		return p + " is a symbolic link, which Computer Use never follows; remove the link on the remote host (the next call creates a private 0700 directory)"
+	case SFTPParentNotDirectory:
+		return p + " exists but is not a directory; move or remove it on the remote host (the next call creates a private 0700 directory)"
+	case SFTPParentGroupOtherWritable:
+		return p + " is group- or other-writable (mode " + e.Mode + "); on a POSIX host run `chmod 700 ~/" + SFTPCallDirParent + "`, on a Windows host restrict the folder's ACL (disable inherited permissions and grant only your account and SYSTEM, no write for Everyone, Users or Authenticated Users)"
+	case SFTPParentUnknownMode:
+		return p + " has an unrecognized file mode; inspect it on the remote host, it must be a real directory with mode 700"
+	case SFTPParentAmbiguous:
+		return "the remote login-home listing reports ~/" + SFTPCallDirParent + " more than once, so it cannot be verified; inspect it on the remote host, it must be a real directory with mode 700"
+	case SFTPParentMalformed:
+		return "the remote login-home listing entry for ~/" + SFTPCallDirParent + " could not be parsed, so it cannot be verified; inspect it on the remote host, it must be a real directory with mode 700"
+	case SFTPParentListingOverflow:
+		return fmt.Sprintf("the remote login-home listing exceeds %d KiB, so ~/%s cannot be verified; reduce the number of entries directly in the remote login home", sftpListingLimit>>10, SFTPCallDirParent)
+	case SFTPParentUnverified:
+		return p + " was created but the login-home listing does not report it, so it cannot be verified; inspect it on the remote host, it must be a real directory with mode 700"
+	}
+	return p + " was refused"
+}
+
+// SFTPEnsureCallDirParent verifies the login-home-relative `.ws-computer-use`
+// parent before any per-call child is generated, without following links: it
+// lists the login home with `ls -lan .` (the sftp client reports each entry's
+// lstat attributes) and refuses, with an *SFTPParentError, a symlink, a
+// non-directory, a group/other-writable directory, an unrecognized mode, and
+// an ambiguous, malformed, or overflowing listing. An absent parent is created
+// by a non-tolerant `mkdir` followed by `chmod 700` in the same batch, so an
+// existing entry is never chmod-ed, and the fresh entry then passes the same
+// no-follow listing check (a Windows server may accept chmod while inherited
+// ACL write grants remain). The model trusts a private login home; concurrent
+// same-account swaps are out of scope. Nothing is retried.
+func SFTPEnsureCallDirParent(ctx context.Context, p SyncPlan) error {
+	return sftpEnsureCallDirParent(ctx, sftpBatchRunner(p))
+}
+
+func sftpEnsureCallDirParent(ctx context.Context, run sftpBatchFunc) error {
+	mode, found, err := sftpListCallDirParent(ctx, run)
+	if err != nil {
+		return err
+	}
+	if found {
+		return checkSFTPParentMode(mode)
+	}
+	parent, err := sftpQuoteRemote(SFTPCallDirParent)
+	if err != nil {
+		return err
+	}
+	// Both lines abort the batch on failure: mkdir fails on any existing
+	// entry (including a symlink), so chmod only reaches the fresh directory.
+	if err := run(ctx, "mkdir "+parent+"\nchmod 700 "+parent+"\n", nil); err != nil {
+		return fmt.Errorf("sftp create remote %s: %w", SFTPCallDirParent, err)
+	}
+	mode, found, err = sftpListCallDirParent(ctx, run)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &SFTPParentError{Reason: SFTPParentUnverified}
+	}
+	return checkSFTPParentMode(mode)
+}
+
+// sftpListCallDirParent lists the login home once (`ls -lan .`, lstat
+// attributes, bounded) and returns the parent's listed mode. The listing
+// itself never reaches an error.
+func sftpListCallDirParent(ctx context.Context, run sftpBatchFunc) (string, bool, error) {
+	listing := &sftpListingBuffer{limit: sftpListingLimit}
+	if err := run(ctx, "ls -lan .\n", listing); err != nil {
+		return "", false, fmt.Errorf("sftp list remote login home: %w", err)
+	}
+	if listing.overflow {
+		return "", false, &SFTPParentError{Reason: SFTPParentListingOverflow}
+	}
+	return findSFTPParentEntry(string(listing.b))
+}
+
+// findSFTPParentEntry returns the listed mode of exactly `./.ws-computer-use`
+// (or the bare basename) from an `ls -lan .` listing. Any line carrying that
+// name as a field must be a well-formed entry naming it last; a second such
+// line is ambiguous.
+func findSFTPParentEntry(out string) (mode string, found bool, err error) {
+	isParent := func(s string) bool { return s == SFTPCallDirParent || s == "./"+SFTPCallDirParent }
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		mentions := false
+		for _, f := range fields {
+			if isParent(f) {
+				mentions = true
+				break
+			}
+		}
+		if !mentions {
+			continue
+		}
+		if len(fields) != 9 && len(fields) != 6 || !isParent(fields[len(fields)-1]) {
+			return "", false, &SFTPParentError{Reason: SFTPParentMalformed}
+		}
+		if size, perr := strconv.ParseInt(fields[4], 10, 64); perr != nil || size < 0 {
+			return "", false, &SFTPParentError{Reason: SFTPParentMalformed}
+		}
+		if found {
+			return "", false, &SFTPParentError{Reason: SFTPParentAmbiguous}
+		}
+		mode, found = fields[0], true
+	}
+	return mode, found, nil
+}
+
+// checkSFTPParentMode accepts only a strmode-shaped directory mode without
+// group or other write permission.
+func checkSFTPParentMode(mode string) error {
+	if !validSFTPMode(mode) {
+		return &SFTPParentError{Reason: SFTPParentUnknownMode}
+	}
+	switch mode[0] {
+	case 'l':
+		return &SFTPParentError{Reason: SFTPParentSymlink}
+	case 'd':
+	default:
+		return &SFTPParentError{Reason: SFTPParentNotDirectory}
+	}
+	if mode[5] == 'w' || mode[8] == 'w' {
+		return &SFTPParentError{Reason: SFTPParentGroupOtherWritable, Mode: mode}
+	}
+	return nil
+}
+
+// validSFTPMode reports whether mode is exactly a 10-character strmode string:
+// a known type and per-position r/w/x (with setuid/setgid/sticky) letters.
+func validSFTPMode(mode string) bool {
+	if len(mode) != 10 || !strings.ContainsRune("-dlcbps", rune(mode[0])) {
+		return false
+	}
+	search := [3]string{"-xsS", "-xsS", "-xtT"}
+	for i := 0; i < 3; i++ {
+		r, w, x := mode[1+3*i], mode[2+3*i], mode[3+3*i]
+		if r != 'r' && r != '-' || w != 'w' && w != '-' || !strings.ContainsRune(search[i], rune(x)) {
+			return false
+		}
+	}
+	return true
+}
+
+// SFTPCreateCallDir creates dir as a fresh child (an existing child fails) of
+// the `.ws-computer-use` parent. dir must match
 // `.ws-computer-use/<utc unix seconds>-<32 lowercase hex>` (see NewSFTPCallDir).
+// Precondition: SFTPEnsureCallDirParent succeeded earlier in the same call;
+// this helper neither creates nor re-verifies the parent.
 func SFTPCreateCallDir(ctx context.Context, p SyncPlan, dir string) error {
 	return sftpCreateCallDir(ctx, dir, sftpBatchRunner(p))
 }
@@ -104,18 +285,13 @@ func sftpCreateCallDir(ctx context.Context, dir string, run sftpBatchFunc) error
 	if err != nil {
 		return err
 	}
-	parent, err := sftpQuoteRemote(SFTPCallDirParent)
-	if err != nil {
-		return err
-	}
 	child, err := sftpQuoteRemote(dir)
 	if err != nil {
 		return err
 	}
-	// `-` suppresses batch abort: the parent may already exist, and chmod is
-	// best-effort on Windows servers. The child mkdir must succeed.
-	batch := "-mkdir " + parent + "\n" +
-		"mkdir " + child + "\n" +
+	// The child mkdir must succeed; `-` keeps chmod best-effort on Windows
+	// servers.
+	batch := "mkdir " + child + "\n" +
 		"-chmod 700 " + child + "\n"
 	if err := run(ctx, batch, nil); err != nil {
 		return fmt.Errorf("sftp create remote call dir %s: %w", dir, err)
@@ -128,7 +304,8 @@ func sftpCreateCallDir(ctx context.Context, dir string, run sftpBatchFunc) error
 // call dir into the existing absolute localDir as remote-<n>.png, preserving
 // name order. Remote names only reach the batch after a strict safe-name check
 // and never reach local paths. No PNG is not an error. The caller still
-// validates content (image/png sniffing) before use.
+// validates content (image/png sniffing) before use. Precondition: the parent
+// passed SFTPEnsureCallDirParent earlier in the same call.
 func SFTPDownloadCaptures(ctx context.Context, p SyncPlan, dir, localDir string) error {
 	return sftpDownloadCaptures(ctx, dir, localDir, sftpBatchRunner(p))
 }
@@ -295,6 +472,8 @@ func selectSFTPCaptures(entries []sftpListEntry) []string {
 // SFTPRemoveCallDir removes the non-hidden direct children of dir and then dir
 // itself. Child removal uses sftp rm (unlink, never following a symlink);
 // subdirectories are not descended, so a non-empty dir fails the final rmdir.
+// Precondition: the parent passed SFTPEnsureCallDirParent earlier in the same
+// call; a caller must never remove under an unverified or refused parent.
 func SFTPRemoveCallDir(ctx context.Context, p SyncPlan, dir string) error {
 	return sftpRemoveCallDir(ctx, dir, sftpBatchRunner(p))
 }
@@ -335,7 +514,8 @@ func sftpRemoveBatch(dir string, tolerant bool) (string, error) {
 // before. Only entries listed as real directories with a valid generated name
 // are touched; symlinks and foreign names are skipped. A missing parent is not
 // an error; per-directory removal failures are left for a later sweep, and only
-// listing or transport failures are returned.
+// listing or transport failures are returned. Precondition: the parent passed
+// SFTPEnsureCallDirParent earlier in the same call.
 func SFTPSweepCallDirs(ctx context.Context, p SyncPlan, before time.Time) error {
 	return sftpSweepCallDirs(ctx, before, sftpBatchRunner(p))
 }
