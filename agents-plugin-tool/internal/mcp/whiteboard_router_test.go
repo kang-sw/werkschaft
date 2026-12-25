@@ -465,7 +465,7 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			// parent, while caller-local emoji must not (the public-executor
 			// fixture covers the caller-emoji-on side). Lead-only blocks are
 			// omitted whole; shared grammar plus the appended command
-			// syntax and full ws-view convention remain.
+			// syntax remain; ws-view and recipes come from whiteboard-views.
 			setRouterSession := func(key, item, value string) {
 				t.Helper()
 				res := f.server.sessionResolver(key, builtinConfigDefaults())
@@ -483,15 +483,11 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			if !strings.Contains(wbBody, preferDiagramRule) || strings.Contains(wbBody, whiteboardLogEmojiRule) {
 				t.Fatal("private-router read must inherit parent diagram but not parent emoji")
 			}
-			// The whiteboard read no longer inlines ws-view / recipes. The
-			// router's whiteboard-views read is refused by routerExploreRefusal
-			// (router_explore.go: only "whiteboard" passes the playbook.read name
-			// gate); see the lead report. assertViewsSplit must be added here
-			// once that gate admits whiteboardViewsPlaybookName.
-			viewsText, recipesText := trimmedViewConventions(t)
-			if strings.Contains(wbBody, viewsText) || strings.Contains(wbBody, recipesText) {
-				t.Fatal("private-router whiteboard read still inlines ws-view / recipes")
-			}
+			// The private router passes routerExploreRefusal's playbook.read
+			// name gate for both names and gets the split views read.
+			viewsRes := executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": whiteboardViewsPlaybookName})
+			assertViewsSplit(t, "private-router", wbBody, mcpResearchText(t, viewsRes, false))
+			assertSidecarReadsUnderHostCap(t, "private-router", wbBody, viewsRes)
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
 			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`
 			if writable {
