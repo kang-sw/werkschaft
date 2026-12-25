@@ -471,21 +471,11 @@
     "261225-bug-companion-stage-tools-lead-authority-guard": {
       "registered_at": "2026-12-25T00:35:58Z"
     },
-    "261225-bug-config-tune-declared-global-only-lead-authority": {
-      "registered_at": "2026-12-25T00:20:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T00:30:22Z",
-        "impl": {
-          "branch": "impl/develop/rover-foyer-tulip"
-        }
-      }
-    },
     "261225-bug-darwin-wslock-sysctl-churn-and-canary-heap-diagnosis": {
       "registered_at": "2026-12-25T01:45:00Z"
+    },
+    "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
+      "registered_at": "2026-12-25T02:41:52Z"
     },
     "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
       "registered_at": "2026-12-24T18:04:09Z"
