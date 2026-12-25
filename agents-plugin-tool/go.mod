@@ -11,6 +11,8 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.18.4
+	github.com/odvcencio/gotreesitter v0.59.0
+	github.com/odvcencio/gotreesitter/grammars/wsruntime v0.0.0
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/crypto v0.35.0
 	golang.org/x/net v0.35.0
@@ -35,3 +37,7 @@ require (
 	modernc.org/strutil v1.2.0 // indirect
 	modernc.org/token v1.1.0 // indirect
 )
+
+// The selected MIT subset of gotreesitter's grammars/runtime package, generated
+// by scripts/grammarpack; see third_party/gotreesitter-runtime/PROVENANCE.
+replace github.com/odvcencio/gotreesitter/grammars/wsruntime => ./third_party/gotreesitter-runtime

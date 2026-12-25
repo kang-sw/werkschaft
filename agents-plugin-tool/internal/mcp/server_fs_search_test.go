@@ -573,3 +573,60 @@ func TestFSGlobDepthPruning(t *testing.T) {
 		})
 	}
 }
+
+// Raw fs.grep is unchanged by the kind surface: an absent or null kind and
+// an ignored match_in give byte-identical text and JSON with the 100-match
+// default page, and never reach the code index.
+func TestFSGrepRawModeUnchangedWithoutKind(t *testing.T) {
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
+	var b strings.Builder
+	for i := 1; i <= 150; i++ {
+		fmt.Fprintf(&b, "func needle%d() {}\n", i)
+	}
+	mustWrite(t, fx.root, "a.go", b.String())
+	runGit(t, fx.root, "add", "-A")
+	runGit(t, fx.root, "commit", "-qm", "fixture")
+
+	for _, format := range []string{"text", "json"} {
+		var replies []string
+		for _, extra := range []map[string]any{{}, {"kind": nil}, {"match_in": "all"}, {"kind": nil, "match_in": "signature"}} {
+			args := map[string]any{"path": ".", "pattern": "needle", "format": format}
+			for k, v := range extra {
+				args[k] = v
+			}
+			text, failed := fx.call("fs.grep", args)
+			if failed {
+				t.Fatalf("%s %v: %s", format, extra, text)
+			}
+			replies = append(replies, text)
+		}
+		for i, r := range replies[1:] {
+			if r != replies[0] {
+				t.Fatalf("%s reply %d differs:\n%s\nwant:\n%s", format, i+1, r, replies[0])
+			}
+		}
+		if format == "text" {
+			if strings.HasPrefix(replies[0], "---\n") || strings.Count(replies[0], "a.go:") != 100 ||
+				!strings.HasSuffix(replies[0], "[truncated: continue with offset=100]\n") {
+				t.Fatalf("raw text changed:\n%s", replies[0])
+			}
+			continue
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(replies[0]), &raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"counts", "cols", "rows", "text_counted"} {
+			if _, ok := raw[key]; ok {
+				t.Fatalf("raw JSON grew symbol key %q: %s", key, replies[0][:min(len(replies[0]), 300)])
+			}
+		}
+		if got := decodeGrep(t, replies[0]); got.Matches == nil || len(*got.Matches) != 100 {
+			t.Fatalf("raw JSON page = %v", got.Matches)
+		}
+	}
+	if fsSymbolManagerCreated(fx.s) {
+		t.Fatal("raw mode created the code index manager")
+	}
+}

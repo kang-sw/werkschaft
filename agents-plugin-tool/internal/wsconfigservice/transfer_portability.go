@@ -58,6 +58,7 @@ var transferPortableKeys = map[string]string{
 	"agent.werk_web_search_max_results":           "agents",
 	"agent.werk_web_search_engine":                "agents",
 	"agent.werk_web_search_siwc":                  "agents",
+	"code_index.enabled":                          "agents",
 	"compaction.lead_mode":                        "compaction",
 	"compaction.summary_mode":                     "compaction",
 	"compaction.worker_mode":                      "compaction",
@@ -175,6 +176,9 @@ func transferExcludedKey(key string) bool {
 	switch key {
 	case "computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url":
 		// Executable selection and corporate mirrors belong to this machine.
+		return true
+	case "code_index.grammar_mirror_url", "code_index.grammar_local_dir":
+		// Grammar mirrors and local blob directories belong to this machine.
 		return true
 	case "exec.lock_profiles", "exec.lock_sync_excludes":
 		// SSH destinations and workspace paths belong to this machine.
