@@ -21,6 +21,15 @@ const TILT = MEADOW_CAMERA.tilt + MEADOW_CAMERA.pitch * PASTURE_ELEVATION;
 // At 0.02 degrees, a kilometre of separation between caster and receiver
 // moves the shadow by ~35 cm, well under one valley texel (1.63 m).
 const SHADOW_COS = Math.cos(.02 * DEG);
+const JUMP_COS = Math.cos(DEG);
+const VALLEY_FADE_FRAMES = 6;
+
+// The main and caster passes share the same subarrays and GL buffers.
+// Split on whole trees so each slice has bounded vertex work.
+function treeBatches(trees: Float32Array, count: number) {
+  const stride = Math.ceil(trees.length / (8 * count)) * 8;
+  return Array.from({ length: count }, (_, i) => trees.subarray(stride * i, stride * (i + 1)));
+}
 
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
@@ -60,33 +69,42 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
 
   try {
     const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-    const valley = cascade(Math.min(4096, limit), 2940, 3330);
+    let valley = cascade(Math.min(4096, limit), 2940, 3330);
     const range = cascade(Math.min(3072, limit), 8540, 10400);
+    let spare = cascade(valley.size, valley.centre, valley.radius);
     let shadow: typeof valley | null = null;
-    let shadowDir: Vec3 = [0, 0, 0]; // invalid until both maps have been drawn
+    let valleyDir: Vec3 = [0, 0, 0], rangeDir = valleyDir;
+    let baking = valleyDir, slice = 0, spareClear = false;
+    let previous = valleyDir, fade = 0;
     function configure(program: WebGLProgram) {
       const u = (name: string) => gl.getUniformLocation(program, name);
-      const direction = u('uShadowDir');
+      const direction = u('uShadowDir'), rangeDirection = u('uRangeDir');
+      const old = u('uPreviousMap'), oldDirection = u('uPreviousDir'), weight = u('uPreviousWeight');
       const span = u('uShadowSpan'), a = u('uValleyMap'), b = u('uRangeMap');
       const near = u('uValleySpan'), far = u('uRangeSpan');
       return () => {
-        gl.uniform3f(direction, ...shadowDir);
+        gl.uniform3f(direction, ...(shadow ? baking : valleyDir));
         gl.uniform2f(span, shadow?.centre ?? 0, shadow?.radius ?? 0);
         if (shadow) return;
+        gl.uniform3f(rangeDirection, ...rangeDir);
+        gl.uniform1f(weight, fade / VALLEY_FADE_FRAMES);
+        gl.uniform1i(old, fade ? 4 : 0);
+        if (fade) gl.uniform3f(oldDirection, ...previous);
         gl.uniform2f(near, valley.centre, valley.radius);
         gl.uniform2f(far, range.centre, range.radius);
         gl.uniform1i(a, 0);
         gl.uniform1i(b, 1);
       };
     }
-    const casts: PastureDraw[] = [], lit: PastureDraw[] = [];
+    const landCasters: PastureDraw[] = [], lit: PastureDraw[] = [];
+    const slices: PastureDraw[][] = [landCasters];
     function solid(vs: string, fs: string, data: Float32Array, widths: number[],
-      indices?: Uint16Array | Uint32Array, instances?: Float32Array) {
+      indices?: Uint16Array | Uint32Array, instances?: Float32Array, casters = landCasters) {
       const attrs: Parameters<typeof kit.pass>[2] = [[data, widths]];
       if (instances) attrs.push([instances, [4, 4], 1]);
       const draw = (frag: string) => kit.pass(vs, frag, attrs, indices ? 0 : data.length / widths.reduce((a, b) => a + b, 0),
         instances ? instances.length / 8 : 1, indices, undefined, configure);
-      casts.push(draw(shader.DEPTH));
+      casters.push(draw(shader.DEPTH));
       lit.push(draw(fs));
     }
     const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3);
@@ -99,10 +117,17 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       -1, 0,  1, 1, 0,  1, 0, 1,  1,
     ]), [3], new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), tussocks);
     const trees = scatterTrees(land), near = buildSpruce(true), far = buildSpruce(false);
-    solid(shader.SPRUCE, shader.NEEDLES, near.vertices, [4], near.indices, trees.near);
-    casts.push(kit.pass(shader.SPRUCE, shader.DEPTH, [[far.vertices, [4]], [trees.forest, [4, 4], 1]],
-      0, trees.forest.length / 8, far.indices, undefined, configure));
-    forest = createForest(gl, kit, scene, configure, far.vertices, far.indices, trees.forest, land, limit);
+    for (const batch of treeBatches(trees.near, 3)) {
+      const casters: PastureDraw[] = [];
+      solid(shader.SPRUCE, shader.NEEDLES, near.vertices, [4], near.indices, batch, casters);
+      slices.push(casters);
+    }
+    const distant = treeBatches(trees.forest, 4);
+    for (const batch of distant) {
+      slices.push([kit.pass(shader.SPRUCE, shader.DEPTH, [[far.vertices, [4]], [batch, [4, 4], 1]],
+        0, batch.length / 8, far.indices, undefined, configure)]);
+    }
+    forest = createForest(gl, kit, scene, configure, far.vertices, far.indices, distant, land, limit);
     solid(shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 4]);
     const falls = buildFalls();
     const water = kit.pass(shader.FALL, shader.WATER, [[falls.vertices, [3, 2]]], 0, 1, falls.indices, undefined, configure);
@@ -125,33 +150,78 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       kit.mesh(MEADOW_FLOWER_VERT, MEADOW_GRASS_FRAG, flowers.verts, [3], flowers.idx, d.flowerN, d.fPos, d.fVar),
     ];
 
-    function draw(frame: Frame, light: Vec3) {
-      // Both cascades are fixed in world space. Compare unit vectors against
-      // the last bake, never against the previous frame, so slow drift adds up.
-      const alignment = shadowDir[0] * light[0] + shadowDir[1] * light[1] + shadowDir[2] * light[2];
-      const refresh = alignment < SHADOW_COS;
-      if (refresh) {
-        gl.depthFunc(gl.LESS);
-        gl.clearDepth(1);
-        shadowDir = light;
-        // Wind deflects the foliage by less than one depth texel. Keep the
-        // caster pose stable across refreshes while visible branches sway.
-        const still = { ...frame, time: 0 };
-        for (const map of [valley, range]) {
-          shadow = map;
-          gl.bindFramebuffer(gl.FRAMEBUFFER, map.target);
-          gl.viewport(0, 0, map.size, map.size);
+    function updateShadows(frame: Frame, light: Vec3, reduced: boolean) {
+      const alignment = rangeDir[0] * light[0] + rangeDir[1] * light[1] + rangeDir[2] * light[2];
+      if (!slice && alignment >= SHADOW_COS) {
+        // Metal's first reuse of the spare after the initial frame can cost
+        // more than the entire refresh. Prepare it on the first free frame,
+        // then leave it untouched until the next valley bake starts.
+        if (!spareClear && !reduced) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, spare.target);
+          gl.clearDepth(1);
           gl.clear(gl.DEPTH_BUFFER_BIT);
-          for (const pass of casts) pass(still);
+          spareClear = true;
         }
-        shadow = null;
+        return 0;
       }
+      // A reduced-motion draw may be the last one. Initial setup and large
+      // jumps in the clock also need both projections available immediately.
+      const immediate = reduced || alignment < JUMP_COS;
+      // Long sunset shadows can sparkle at a hard swap. Keep the previous
+      // valley in the spare for a brief dissolve before reusing it for the range.
+      if (immediate) fade = 0;
+      if (fade && --fade) return 0;
+      if (!slice || immediate) baking = light;
+      const still = { ...frame, time: 0 };
+      gl.depthFunc(gl.LESS);
+      gl.clearDepth(1);
+      const count = slices.length;
+      if (immediate) slice = 0;
+      let draws = 0;
+      do {
+        const map = slice < count ? valley : range;
+        const batch = slices[slice % count]!;
+        shadow = map;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, spare.target);
+        gl.viewport(0, 0, map.size, map.size);
+        if (slice % count === 0 && !spareClear) gl.clear(gl.DEPTH_BUFFER_BIT);
+        spareClear = false;
+        for (const pass of batch) pass(still);
+        draws += batch.length;
+        shadow = null;
+        slice++;
+        // Never expose partial depths. Both maps use the pinned light but
+        // each receiver follows its own published projection until the swap.
+        if (slice === count) {
+          [valley, spare] = [spare, valley];
+          previous = valleyDir;
+          valleyDir = baking;
+          if (!immediate) fade = VALLEY_FADE_FRAMES - 1;
+        } else if (slice === 2 * count) {
+          // Reuse the released valley target for the smaller range. Only
+          // its bottom-left viewport contains range depths.
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, range.target);
+          const s = range.size;
+          gl.blitFramebuffer(0, 0, s, s, 0, 0, s, s, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+          rangeDir = baking;
+          slice = 0;
+        }
+      } while (immediate && slice);
+      return draws;
+    }
+
+    function draw(frame: Frame, light: Vec3, reduced: boolean) {
+      const shadowDraws = updateShadows(frame, light, reduced);
       const baked = forest.prepare(frame);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       gl.depthFunc(gl.ALWAYS);
       sky(frame);
       gl.depthFunc(gl.LEQUAL);
+      if (fade) {
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, spare.texture);
+      }
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, range.texture);
       gl.activeTexture(gl.TEXTURE0);
@@ -170,7 +240,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.disable(gl.BLEND);
       gl.depthRange(0, .5);
       for (const pass of lookout) pass(frame);
-      return (refresh ? 2 * casts.length : 0) + baked + lit.length + 3 + lookout.length;
+      return shadowDraws + baked + lit.length + 3 + lookout.length;
     }
     return { draw, dispose, forget: kit.forget, grass: d.grassN + tussocks.length / 8 };
   } catch (err) {
@@ -214,7 +284,7 @@ export function createAlpsGround(gl: WebGL2RenderingContext): GroundAdapter {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     try {
-      let drawCalls = resources.draw(frame, light);
+      let drawCalls = resources.draw(frame, light, !!reduced);
       if (precipitationActive(env)) {
         precip ??= createStagePrecip(gl);
         precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [p[0], EYE + p[1], 0], [TILT, .15, MEADOW_CAMERA.far]);

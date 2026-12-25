@@ -86,7 +86,7 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
   const ground = defaultGroundRegistry.create('alps', gl);
   try {
     assert.equal(ground.label, '알프스');
-    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), [[4096, 4096], [3072, 3072]]);
+    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), [[4096, 4096], [3072, 3072], [4096, 4096]]);
     const width = 826, height = 480;
     const camera = buildCamera({ ...ground.getCameraDefaults(), width, height, yaw: 3 * DEG, pitch: -1.8 * DEG });
     const input = { width, height, elapsed: 4, dt: .03, pointerX: 1, pointerY: 0,
@@ -98,11 +98,11 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     assert.ok(forest);
     assert.equal(new Set(draws.filter(c => c.framebuffer && c.framebuffer !== forest).map(c => c.framebuffer)).size, 2);
     const bake = draws.filter(c => c.framebuffer === forest);
-    assert.equal(bake.length, 4);
-    assert.ok(bake.slice(0, -1).every(c => c.args[2] === gl.UNSIGNED_INT && c.args[4] === 1));
+    assert.ok(bake.slice(0, 3).every(c => c.args[2] === gl.UNSIGNED_INT && c.args[4] === 1));
     const far = buildSpruce(false).indices.length, near = buildSpruce(true).indices.length;
-    assert.equal(bake.at(-1)!.args[1], far);
-    assert.ok(Number(bake.at(-1)!.args[4]) > 10000);
+    const batches = bake.slice(3);
+    assert.ok(batches.length > 1 && batches.every(c => c.args[1] === far));
+    assert.ok(batches.reduce((sum, c) => sum + Number(c.args[4]), 0) > 400000);
     assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
     const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
     assert.ok(!meshes.some(c => c.args[1] === far));
@@ -132,7 +132,7 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     ground.renderFrame!(camera, sky, { ...input, width: 351, height: 558 });
     assert.ok(calls.some(c => c.name === 'deleteFramebuffer' && c.args[0] === forest));
     assert.equal(calls.filter(c => c.name === 'deleteTexture').length, 2);
-    assert.equal(calls.filter(c => c.framebuffer && c.name === 'clear').length, 1);
+    assert.equal(calls.filter(c => c.framebuffer && c.name === 'clear' && c.args[0] !== gl.DEPTH_BUFFER_BIT).length, 1);
     assert.notDeepEqual(values(calls, 'uForestScale'), [[sx, sy]]);
     assert.equal(gl.getError(), gl.NO_ERROR);
   } finally {
@@ -151,17 +151,20 @@ test('the shadow projection follows cumulative light rotation, independent of wi
   const env = sky.getEnvironmentState();
   const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
   let forest: WebGLFramebuffer | null = null;
-  function render(angle: number, yaw: number) {
+  function render(angle: number, yaw: number, reducedMotion = false) {
     calls.length = 0;
     env.keyDir = [Math.cos(angle * DEG), Math.sin(angle * DEG), 0];
     const camera = buildCamera({ ...ground.getCameraDefaults(), width: 826, height: 480, yaw: yaw * DEG });
     ground.update?.(angle, .03, env);
-    const stats = ground.render(camera, view);
+    const stats = ground.renderFrame!(camera, view, { width: 826, height: 480, dt: .03, elapsed: angle,
+      pointerX: .5, pointerY: .5, pointerActive: false, dragging: false, reducedMotion });
     const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
     assert.equal(stats.drawCalls, draws.length);
-    const directions = values(calls, 'uShadowDir');
-    assert.ok(directions.length > 0);
+    const receivers = calls.filter(c => !c.framebuffer);
+    const directions = values(receivers, 'uShadowDir'), ranges = values(receivers, 'uRangeDir');
+    assert.ok(directions.length > 0 && ranges.length > 0);
     for (const dir of directions) assert.deepEqual(dir, directions[0]);
+    for (const dir of ranges) assert.deepEqual(dir, ranges[0]);
     const bake = calls.find(c => c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT0);
     if (!forest) {
       assert.ok(bake?.framebuffer);
@@ -170,8 +173,14 @@ test('the shadow projection follows cumulative light rotation, independent of wi
       assert.equal(bake, undefined);
       assert.ok(!draws.some(d => d.framebuffer === forest));
     }
-    return { cascades: new Set(draws.filter(d => d.framebuffer && d.framebuffer !== forest).map(d => d.framebuffer)).size,
-      shadow: directions[0], light: values(calls, 'uKeyDir')[0] };
+    const casters = draws.filter(d => d.framebuffer && d.framebuffer !== forest);
+    const triangles = casters.reduce((sum, d) => sum + (d.name === 'drawElementsInstanced'
+      ? Number(d.args[1]) * Number(d.args[4]) : Number(d.args[2]) * Number(d.args[3])) / 3, 0);
+    return { cascades: new Set(casters.map(d => d.framebuffer)).size, triangles,
+      weight: Number(values(receivers, 'uPreviousWeight')[0]![0]),
+      caster: values(calls.filter(c => !!c.framebuffer), 'uShadowDir')[0],
+      published: calls.some(c => c.name === 'blitFramebuffer'),
+      shadow: directions[0], range: ranges[0], light: values(receivers, 'uKeyDir')[0] };
   }
   try {
     const first = render(45, 0);
@@ -183,12 +192,45 @@ test('the shadow projection follows cumulative light rotation, independent of wi
       assert.deepEqual(hit.shadow, first.shadow);
       if (angle > 45) assert.notDeepEqual(hit.light, hit.shadow);
     }
+    // The two projections publish independently. While a cascade is under
+    // construction its receivers must still use the old map and direction.
     const next = render(45.027, 0);
-    assert.equal(next.cascades, 2);
-    assert.deepEqual(next.shadow, next.light);
-    assert.notDeepEqual(next.shadow, first.shadow);
-    assert.equal(render(45.027, 3).cascades, 0);
-    assert.equal(render(140, 0).cascades, 2);
+    assert.equal(next.cascades, 1);
+    assert.deepEqual(next.caster, next.light);
+    assert.deepEqual(next.shadow, first.shadow);
+    assert.deepEqual(next.range, first.range);
+    let work = next.triangles, lastWeight = 0, fading = false, complete = false;
+    for (let i = 0; i < 20; i++) {
+      const part = render(45.03, i % 2 ? -3 : 3);
+      if (part.cascades) {
+        assert.equal(part.cascades, 1);
+        assert.deepEqual(part.caster, next.light);
+        assert.notDeepEqual(part.caster, part.light);
+        work += part.triangles;
+      } else {
+        assert.ok(lastWeight > 0 && part.weight > 0 && part.weight < lastWeight);
+        fading = true;
+      }
+      if (work === first.triangles / 2) assert.ok(part.weight > 0 && part.weight < 1);
+      else assert.equal(part.weight, 0);
+      lastWeight = part.weight;
+      assert.deepEqual(part.shadow, work >= first.triangles / 2 ? next.light : first.shadow);
+      assert.deepEqual(part.range, part.published ? next.light : first.range);
+      if (part.published) { complete = true; break; }
+    }
+    assert.ok(complete && fading);
+    assert.equal(work, first.triangles);
+    assert.equal(render(45.03, 3).cascades, 0);
+    assert.equal(render(45.06, 0).cascades, 1);
+    const jump = render(140, 0);
+    assert.equal(jump.cascades, 2);
+    assert.deepEqual(jump.range, jump.light);
+    assert.equal(render(140.03, 0).cascades, 1);
+    const frozen = render(140.035, 0, true);
+    assert.equal(frozen.cascades, 2);
+    assert.deepEqual(frozen.shadow, frozen.light);
+    assert.deepEqual(frozen.range, frozen.light);
+    assert.equal(render(140.035, 0, true).cascades, 0);
   } finally {
     ground.dispose();
     sky.dispose();
@@ -208,7 +250,7 @@ test('context loss stops drawing and rebuilds both shadow maps within the replac
     assert.equal(original.calls.length, 0);
     ground.onContextRestored!(replacement.gl);
     assert.deepEqual(replacement.calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)),
-      [[2048, 2048], [2048, 2048]]);
+      [[2048, 2048], [2048, 2048], [2048, 2048]]);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
     const clears = replacement.calls.filter(c => c.name === 'clear' && c.framebuffer);
     assert.equal(new Set(clears.map(c => c.framebuffer)).size, 3);

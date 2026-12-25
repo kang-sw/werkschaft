@@ -33,11 +33,11 @@ const LIGHT = `
 // Receivers must sample in the projection that wrote the shadow maps.
 // uKeyDir still tracks the current sun or moon for surface lighting.
 uniform vec3 uShadowDir;
-vec3 towardsSun(vec3 point, vec2 span) {
-  vec3 across = normalize(vec3(uShadowDir.z, 0., -uShadowDir.x));
-  vec3 up = cross(uShadowDir, across);
+vec3 towardsSun(vec3 point, vec2 span, vec3 dir) {
+  vec3 across = normalize(vec3(dir.z, 0., -dir.x));
+  vec3 up = cross(dir, across);
   vec3 d = point - vec3(0.,0.,span.x);
-  return vec3(dot(d, across)/span.y, dot(d, up)/span.y, -dot(d, uShadowDir)/23000.);
+  return vec3(dot(d, across)/span.y, dot(d, up)/span.y, -dot(d, dir)/23000.);
 }
 `;
 
@@ -47,7 +47,7 @@ out vec3 vPos, vN;
 out vec4 vData;
 void place(vec3 p) {
   vPos = p;
-  if (uShadowSpan.y > 0.) gl_Position = vec4(towardsSun(p, uShadowSpan), 1.);
+  if (uShadowSpan.y > 0.) gl_Position = vec4(towardsSun(p, uShadowSpan, uShadowDir), 1.);
   else gl_Position = projectWin(p, meadowCam(uWin.w), meadowTilt(uWin.w), 16., 24000.);
 }
 `;
@@ -113,13 +113,22 @@ ${input} vec4 vData;
 out vec4 outColor;
 uniform highp sampler2DShadow uValleyMap, uRangeMap;
 uniform vec2 uValleySpan, uRangeSpan;
+uniform vec3 uRangeDir, uPreviousDir;
+uniform highp sampler2DShadow uPreviousMap;
+uniform float uPreviousWeight;
 float visibilityAt(vec3 p, vec3 n) {
-  vec3 close = towardsSun(p + 1.6 * n, uValleySpan);
+  vec3 close = towardsSun(p + 1.6 * n, uValleySpan, uShadowDir);
   float inner = 1. - ss(.86,.98,max(abs(close.x),abs(close.y)));
-  vec3 farP = towardsSun(p + 5.5 * n, uRangeSpan);
+  vec3 farP = towardsSun(p + 5.5 * n, uRangeSpan, uRangeDir);
   float farLight = texture(uRangeMap, farP * .5 + vec3(.5,.5,.49989));
   farLight = mix(farLight, 1., ss(.94, .99, max(abs(farP.x),abs(farP.y))));
-  return mix(farLight, texture(uValleyMap, close * .5 + vec3(.5,.5,.499966)), inner);
+  vec3 bias = vec3(.5,.5,.499966);
+  float valleyLight = texture(uValleyMap, close * .5 + bias);
+  if (uPreviousWeight > 0.) {
+    vec3 old = towardsSun(p + 1.6 * n, uValleySpan, uPreviousDir);
+    valleyLight = mix(valleyLight,texture(uPreviousMap,old * .5 + bias),uPreviousWeight);
+  }
+  return mix(farLight, valleyLight, inner);
 }
 float visibility(vec3 n) { return visibilityAt(vPos, n); }
 float sunset() { return (1. - ss(.13,.47,uKeyDir.y)) * (1. - uMisc.y); }

@@ -11,10 +11,10 @@ import { DEG } from './math-utils.ts';
 
 export function createForest(gl: WebGL2RenderingContext, kit: PastureDrawKit, scene: PastureScene,
   configure: (program: WebGLProgram) => () => void, vertices: Float32Array, indices: Uint16Array,
-  instances: Float32Array, land: LandMesh[], limit: number) {
+  batches: Float32Array[], land: LandMesh[], limit: number) {
   const masks = land.map(mesh => kit.pass(LAND, FOREST_MASK, [[mesh.vertices, [3, 3, 4, 2]]], 0, 1, mesh.indices));
-  const bake = kit.pass(SPRUCE, FOREST_MATERIAL, [[vertices, [4]], [instances, [4, 4], 1]],
-    0, instances.length / 8, indices);
+  const crowns = batches.map(instances => kit.pass(SPRUCE, FOREST_MATERIAL, [[vertices, [4]], [instances, [4, 4], 1]],
+    0, instances.length / 8, indices));
   let w = 0, h = 0, scaleX = 0, scaleY = 0;
   let target: WebGLFramebuffer | null = null;
   let material: WebGLTexture | null = null, depth: WebGLTexture | null = null;
@@ -46,14 +46,14 @@ export function createForest(gl: WebGL2RenderingContext, kit: PastureDrawKit, sc
   function prepare(frame: Frame) {
     if (frame.w === w && frame.h === h) return 0;
     dispose();
-    // Two samples per axis to match the gallery's multisampled edges.
+    // At 1.5x per axis the crown gradients stay within 3% of live MSAA.
     // Include the full pointer range and a guard for the eye and filter.
     const [sx, sy, tx, ty] = frame.projection;
     const width = frame.w + 2 * (Math.ceil(frame.w * sx * .5 * Math.tan(3 * DEG)) + 2);
     const height = frame.h + 2 * (Math.ceil(frame.h * sy * .5 * Math.tan(2 * DEG)) + 2);
     scaleX = frame.w / width;
     scaleY = frame.h / height;
-    const tw = Math.min(limit, 2 * width), th = Math.min(limit, 2 * height);
+    const tw = Math.min(limit, Math.ceil(1.5 * width)), th = Math.min(limit, Math.ceil(1.5 * height));
     const shift = scene.parallax;
     try {
       target = gl.createFramebuffer();
@@ -83,10 +83,10 @@ export function createForest(gl: WebGL2RenderingContext, kit: PastureDrawKit, sc
       const rest: Frame = { ...frame, time: 0, w: tw, h: th, projection: [sx * scaleX, sy * scaleY,
         (tx + sx * shift[2]) * scaleX, (ty + sy * shift[3]) * scaleY] };
       for (const mask of masks) mask(rest);
-      bake(rest);
+      for (const bake of crowns) bake(rest);
       w = frame.w;
       h = frame.h;
-      return masks.length + 1;
+      return masks.length + crowns.length;
     } catch (err) {
       dispose();
       throw err;
