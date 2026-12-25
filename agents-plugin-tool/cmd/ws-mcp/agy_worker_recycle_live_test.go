@@ -508,6 +508,14 @@ func recycleChildTolerated(ev recycleWireEvent, i int, alias string) string {
 	return ""
 }
 
+// recycleActiveName reports whether ev.toolNames[i] is the tool name the
+// mapper and router act on: a name, or a title only when no name is
+// present (acpshard rewriteToolInputs, first nonempty). A title beside a
+// name is display text and never direct-name evidence.
+func recycleActiveName(ev recycleWireEvent, i int) bool {
+	return i < len(ev.toolSrc) && (!ev.toolSrc[i].title || ev.toolSrc[i].name == "")
+}
+
 // recycleToleratedCounts counts child-side tolerated entries per class
 // (recycleChildTolerated) across events.
 func recycleToleratedCounts(events []recycleWireEvent, alias string) map[string]int {
@@ -574,7 +582,7 @@ func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) er
 					return fmt.Errorf("physical inbound display title (%s) not paired with its exact mcp_<alias>_%s name (method=%s)", recycleShape(name), recycleScenarioTool, recycleAllow(recycleDiagMethods, ev.method))
 				}
 			}
-			if name == wantTool || name == wantSanitized {
+			if recycleActiveName(ev, i) && (name == wantTool || name == wantSanitized) {
 				seen = true
 			}
 			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
@@ -630,7 +638,7 @@ func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_ws_") {
 				return fmt.Errorf("child observed non-canonical tool name (%s), want mcp_ws_*", recycleShape(name))
 			}
-			fromUpdate := i < len(ev.toolSrc) && !ev.toolSrc[i].toolCall
+			fromUpdate := recycleActiveName(ev, i) && !ev.toolSrc[i].toolCall
 			if evidenceFrame && fromUpdate && (name == "mcp_ws_"+recycleScenarioTool || name == "mcp_ws_fs_write") {
 				seen = true
 			}

@@ -751,6 +751,10 @@ func TestAgyWorkerRecycleAliasEvidenceSource(t *testing.T) {
 		"other method params.update canonical":       {frame("session/prompt", nil, tool("tool_call", "mcp_ws_fs.write", "", canonBlob))},
 		"hand-built canonical without source":        {{method: recycleTestUpd, toolNames: []string{"mcp_ws_fs.write"}, mcpCalls: []recycleMCPCallRef{{serverName: "ws", toolName: "fs.write"}}}},
 		"non-scenario update tool":                   {recycleUpdFrame(t, "tool_call", "mcp_ws_fs.read", "", recycleAliasBlob("ws", "fs.read"))},
+		// Display text never counts: only the active name (or a
+		// no-name title fallback) is the tool (router first nonempty).
+		"update inactive paired title":           {recycleUpdFrame(t, "tool_call", "mcp_ws_fs.read", "mcp_ws_fs.write", "")},
+		"update inactive paired sanitized title": {recycleUpdFrame(t, "tool_call_update", "mcp_ws_fs.read", "mcp_ws_fs_write", "")},
 	}
 	for name, events := range permOnly {
 		if err := recycleCanonicalErr(events, alias); err == nil {
@@ -770,6 +774,33 @@ func TestAgyWorkerRecycleAliasEvidenceSource(t *testing.T) {
 			if err := recycleCanonicalErr(events, alias); err != nil {
 				t.Errorf("%s with %s: want pass, got %v", pname, ename, err)
 			}
+		}
+	}
+}
+
+// TestAgyWorkerRecycleAliasActiveNamePhysical: on the physical wire a
+// title beside a different name is display text and never alias
+// evidence; only the active name or a no-name title fallback is.
+func TestAgyWorkerRecycleAliasActiveNamePhysical(t *testing.T) {
+	const alias = recycleTestAlias
+	p, ps := "mcp_"+alias+"_fs.write", "mcp_"+alias+"_fs_write"
+	other := "mcp_" + alias + "_fs.read"
+	for name, events := range map[string][]recycleWireEvent{
+		"update inactive paired title":           {recycleUpdFrame(t, "tool_call", other, p, "")},
+		"update inactive paired sanitized title": {recycleUpdFrame(t, "tool_call_update", other, ps, "")},
+		"permission inactive paired title":       {recyclePermFrame(t, other, p, "")},
+	} {
+		if err := recycleInboundAliasErr(events, recycleTestSID, alias); err == nil {
+			t.Errorf("%s: want no-evidence error, got pass", name)
+		}
+	}
+	for name, events := range map[string][]recycleWireEvent{
+		"active name":          {recycleUpdFrame(t, "tool_call", p, "", "")},
+		"no-name title":        {recycleUpdFrame(t, "tool_call_update", "", ps, "")},
+		"inactive title, blob": {recycleUpdFrame(t, "tool_call", other, p, recycleAliasBlob(alias, "fs.write"))},
+	} {
+		if err := recycleInboundAliasErr(events, recycleTestSID, alias); err != nil {
+			t.Errorf("%s: want pass, got %v", name, err)
 		}
 	}
 }
