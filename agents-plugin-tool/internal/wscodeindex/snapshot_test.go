@@ -235,6 +235,25 @@ func (h *snapshotHarness) names(root, pattern string) []string {
 	return out
 }
 
+// warmReused reports whether got is a warm hit on prev: prev itself, or the
+// copy a warm hit returns when only its HEAD metadata changed (a static
+// revalidation, or racy ref stamps re-read after they aged). A warm hit keeps
+// prev's checkedAt, mapping state, and overlay map; every other refresh
+// builds a new overlay map. Prefer it to pointer equality wherever a ref
+// stamp may cross the wall-clock racy window between two refreshes.
+func warmReused(prev, got *snapshot) bool {
+	if prev == nil || got == nil {
+		return false
+	}
+	if got == prev {
+		return true
+	}
+	return got.checkedAt.Equal(prev.checkedAt) && !got.invalid && !prev.invalid && got.root == prev.root &&
+		got.worktreeID == prev.worktreeID && got.revision == prev.revision && got.head == prev.head &&
+		got.index == prev.index && got.config == prev.config && got.status == prev.status &&
+		reflect.ValueOf(got.overlay).Pointer() == reflect.ValueOf(prev.overlay).Pointer()
+}
+
 func assertStrings(t *testing.T, what string, got []string, want ...string) {
 	t.Helper()
 	if len(got) == 0 && len(want) == 0 {
@@ -355,32 +374,32 @@ func TestSnapshotWarmReuseAndInvalidation(t *testing.T) {
 	h := newSnapshotHarness(t, "go")
 	repo := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc A() {}\n"})
 	s1 := h.refresh(repo, nil)
-	if s2 := h.refresh(repo, s1); s2 != s1 {
+	if s2 := h.refresh(repo, s1); !warmReused(s1, s2) {
 		t.Fatal("unchanged worktree within the TTL was not reused")
 	}
 
 	// An unstaged edit changes neither HEAD nor the index; it shows once
 	// the TTL passes, and an unchanged dirty file is not read again.
 	repo.write("a.go", "package a\n\nfunc B() {}\n")
-	if s := h.refresh(repo, s1); s != s1 {
+	if s := h.refresh(repo, s1); !warmReused(s1, s) {
 		t.Fatal("snapshot within the TTL was not reused")
 	}
 	clock.advance(snapshotTTL)
 	s3 := h.refresh(repo, s1)
-	if s3 == s1 || !reflect.DeepEqual(h.names(repo.root, "B"), []string{"a.go:B"}) {
+	if warmReused(s1, s3) || !reflect.DeepEqual(h.names(repo.root, "B"), []string{"a.go:B"}) {
 		t.Fatalf("TTL expiry did not refresh: names=%q", h.names(repo.root, "B"))
 	}
 	assertStrings(t, "first dirty read", h.opener.take(repo.root), "a.go")
 
 	repo.git("add", "a.go") // rewrites the index file
 	s4 := h.refresh(repo, s3)
-	if s4 == s3 {
+	if warmReused(s3, s4) {
 		t.Fatal("index change within the TTL was not detected")
 	}
 
 	repo.git("commit", "-q", "-m", "b")
 	s5 := h.refresh(repo, s4)
-	if s5 == s4 || s5.head == s4.head {
+	if warmReused(s4, s5) || s5.head == s4.head {
 		t.Fatal("HEAD change within the TTL was not detected")
 	}
 	if got := h.mapping(repo.root)["a.go"]; got != repo.git("rev-parse", "HEAD:a.go") {
@@ -388,13 +407,13 @@ func TestSnapshotWarmReuseAndInvalidation(t *testing.T) {
 	}
 
 	clock.advance(-time.Second)
-	if s := h.refresh(repo, s5); s == s5 {
+	if s := h.refresh(repo, s5); warmReused(s5, s) {
 		t.Fatal("a clock that moved backwards reused the snapshot")
 	}
 	other := h.opts(repo)
 	other.LocalDir = t.TempDir()
 	s6, err := refresh(context.Background(), h.db, h.loader, h.slots, other, s5)
-	if err != nil || s6 == s5 {
+	if err != nil || warmReused(s5, s6) {
 		t.Fatalf("config change reused the snapshot: err=%v", err)
 	}
 	if s6.config.localDir != other.LocalDir {
@@ -454,7 +473,7 @@ func TestSnapshotPendingGrammarRecovers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.local, "python.bin"), pinnedGrammarBlob(t, moduleDir, "python"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := h.refresh(repo, s1); s != s1 {
+	if s := h.refresh(repo, s1); !warmReused(s1, s) {
 		t.Fatal("snapshot within the TTL was not reused")
 	}
 	clock.advance(snapshotTTL)
@@ -477,8 +496,8 @@ func TestSnapshotMirrorNoteDisabledAndRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2, err := refresh(ctx, h.db, h.loader, h.slots, opts, s1)
-	if err != nil || s2 != s1 || len(s2.notes) != 1 || !strings.Contains(s2.notes[0], "mirror") || s2.status != "" {
-		t.Fatalf("warm hit with an invalid mirror: same=%v notes=%q status=%q err=%v", s2 == s1, s2.notes, s2.status, err)
+	if err != nil || !warmReused(s1, s2) || len(s2.notes) != 1 || !strings.Contains(s2.notes[0], "mirror") || s2.status != "" {
+		t.Fatalf("warm hit with an invalid mirror: reused=%v notes=%q status=%q err=%v", warmReused(s1, s2), s2.notes, s2.status, err)
 	}
 
 	disabled := Options{Root: filepath.Join(t.TempDir(), "not-a-repo"), Disabled: true}

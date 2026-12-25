@@ -91,6 +91,9 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		releaseWrite()
 	}
 	files := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }}
+	// hinted is the committed mutation's canonical target for the code
+	// index write hint; Rig Studio writes never hint.
+	hinted := ""
 	if rigStudio && s.fileWrites == nil {
 		// A Studio session without a durable write binding writes directly,
 		// confined to its pack Root.
@@ -177,6 +180,15 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 					}
 				}
 			}
+			// Compose the write hint after scratch tracking: it only records
+			// the target, and the hint runs once authority is released.
+			scratchWritten := files.Written
+			files.Written = func(target string, delta int64) {
+				if scratchWritten != nil {
+					scratchWritten(target, delta)
+				}
+				hinted = target
+			}
 		}
 		if binding.Record != nil {
 			files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
@@ -204,6 +216,12 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	// closeDurableIf). Deferred releaseNow above remains the safety net for
 	// every early/error return and is a no-op after this call.
 	releaseNow()
+	// Mark the code index dirty for the written path so a same-script
+	// fs.grep sees it; this never creates a manager or indexes a cold root.
+	if hinted != "" {
+		key, _ := args["session_key"].(string)
+		s.hintCodeIndexWrite(hinted, key)
+	}
 	// Refresh the Studio pack snapshot synchronously so same-turn (including
 	// same ws/do script) inspect and preview calls observe the write right
 	// away. Non-Rig-Studio writes skip this entirely. A nil studio or an

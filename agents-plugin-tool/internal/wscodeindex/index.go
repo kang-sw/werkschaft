@@ -51,6 +51,21 @@ type Options struct {
 	// revealing it. Any other error marks the result partial with a generic
 	// note that names no path and carries no error text.
 	OpenDirty func(string) (*os.File, error)
+	// WatchPrefetch, when supplied, lets a manager whose subtree watcher
+	// (Windows only) vouches for Root refresh it in the background after a
+	// watcher event, so the next Search answers warm. Search retains it only
+	// while that watcher is armed for Root, replaces it with each Search's
+	// value, and drops it with the watcher. The manager calls it outside
+	// every lock, once per background refresh, which owns the returned
+	// Options until it returns; Close joins it. Each call must return
+	// independently owned Options for the same Root and SharedDir with a
+	// fresh OpenDirty host guard and a cloned Env, built only from detached,
+	// immutable inputs: never this request's OpenDirty, Query.Include, or any
+	// other request-scoped callback, context, or server object. ok false, a
+	// nil OpenDirty, Disabled, or another Root or SharedDir skips the refresh
+	// and the root stays dirty for the next Search. Its own WatchPrefetch is
+	// ignored. It must return promptly and must not call the manager.
+	WatchPrefetch func() (Options, bool)
 }
 
 // Query applies Include to slash-separated paths relative to Root, before
