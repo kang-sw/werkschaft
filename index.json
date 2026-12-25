@@ -515,7 +515,14 @@
       "registered_at": "2026-12-25T00:09:20Z"
     },
     "261225-bug-wsagent-stop-tree-pre-barrier-mail-residual-flake": {
-      "registered_at": "2026-12-25T00:29:58Z"
+      "registered_at": "2026-12-25T00:29:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:59:16Z"
+      }
     },
     "261225-bug-wsruntime-loadlanguage-postdecode-repairs": {
       "registered_at": "2026-12-25T10:12:56Z",
