@@ -111,6 +111,11 @@ type refresher struct {
 	lost          int
 	parseFailures int
 	truncated     bool
+
+	// full is set by runFull; bulk records that the pipeline flushed a
+	// batch on its size threshold. Together they mark a bulk cold index,
+	// which checkpoints the WAL once after its final commit.
+	full, bulk bool
 }
 
 // langState is one grammar's availability for the duration of a refresh.
@@ -155,6 +160,7 @@ func (r *refresher) ref() worktreeRef {
 
 // runFull lists all of HEAD and diffs it with the stored mapping.
 func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[string]overlayEntry) error {
+	r.full = true
 	clean := map[string]treeEntry{}
 	if r.info.head != "" {
 		truncated, err := r.git.lsTree(r.ctx, r.info.objectFormat, nil, func(p string, e treeEntry) {
@@ -287,7 +293,15 @@ func (r *refresher) apply(clean map[string]treeEntry, changes map[string]overlay
 	if err := r.pipeline(changes, prevOverlay, missing, kept); err != nil {
 		return err
 	}
-	return r.finish()
+	if err := r.finish(); err != nil {
+		return err
+	}
+	// Only a bulk full refresh pays for the checkpoint; incremental and
+	// small refreshes leave the WAL to SQLite's automatic checkpoints.
+	if r.full && r.bulk {
+		checkpointStore(r.ctx, r.db)
+	}
+	return nil
 }
 
 func (r *refresher) blobExists(ctx context.Context, key blobKey) (bool, error) {
@@ -357,6 +371,7 @@ func (r *refresher) pipeline(changes map[string]overlayAction, prevOverlay map[s
 			batch = append(batch, res)
 			symbols += len(res.symbols)
 			if len(batch) >= writeBatchBlobs || symbols >= writeBatchSymbols {
+				r.bulk = true
 				if writeErr = r.commitBatch(ctx, batch); writeErr != nil {
 					cancel(writeErr)
 				}

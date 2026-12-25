@@ -87,11 +87,11 @@ func runQuery(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap 
 // run feeds the pager every scoped statement in result order until the
 // row cap is reached or the rowset ends.
 //
-// The FTS path needs a sort (bm25 rank is computed per match), so each
+// The FTS path needs a sort (its order keys are computed per match), so each
 // statement is a bounded top-N window of rowCap+1 rows: SQLite never sorts
 // more than that. A window that fills while Include excluded some of its rows
 // cannot prove the cap, so the next window continues strictly after the last
-// row's (tier, rank, path, start_line, id) key in the same read snapshot. No
+// row's ftsKey in the same read snapshot. No
 // row is read twice or skipped, and only rows passing Include count toward
 // the cap. Each window re-enumerates the trigram matches but holds at most
 // rowCap+1 rows, and a window only follows one that returned rowCap+1 rows,
@@ -306,19 +306,127 @@ func ftsExpression(literals []string, matchIn string) string {
 type queryStatement struct {
 	sql  string
 	args []any
-	// keyed statements also select symbols_fts.rank and s.id after
-	// queryColumns, so the pager can record the row's ftsKey.
+	// keyed statements also select the exact, prefix, and name-length keys
+	// and s.id after queryColumns, so the pager can record the row's ftsKey.
 	keyed bool
 }
 
 // ftsKey is a row's position in the FTS order; it is unique per row because
-// a worktree maps each path once and s.id names one symbol.
+// a worktree maps each path once and s.id names one symbol. exact and prefix
+// are 0 for a match and 1 otherwise; they are order keys only when the plan
+// has an exact literal.
 type ftsKey struct {
-	tier  int
-	rank  float64
-	path  string
-	start int
-	id    int64
+	tier    int
+	exact   int
+	prefix  int
+	nameLen int
+	path    string
+	start   int
+	id      int64
+}
+
+// sqlExpr is an SQL fragment with its positional arguments in text order.
+type sqlExpr struct {
+	sql  string
+	args []any
+}
+
+// orderKeys returns the exact-leaf and prefix key expressions of the FTS
+// order, each 0 for a matching row and 1 otherwise, and whether they order
+// at all. They exist only when the plan has an exact literal, so a regex or
+// multi-literal plan never picks an arbitrary literal as its reference.
+//
+// The comparisons are GLOB patterns whose every rune is a literal or a
+// character class of its simple-fold orbit under the plan's fold mode, so they
+// agree with exactLeaf (strings.EqualFold or ==) without SQLite's ASCII-only
+// case folding and without any user rune acting as a wildcard. The exact key
+// is true exactly when exactLeaf holds for name or qname (see
+// exactLeafGlobForms); the prefix key is true when name or qname starts with
+// the literal. A literal containing NUL, which GLOB cannot express, matches
+// no row.
+func (p *queryPlan) orderKeys() (exact, prefix sqlExpr, ok bool) {
+	if p.exact == "" {
+		return sqlExpr{}, sqlExpr{}, false
+	}
+	lit, valid := globLiteral(p.exact, p.exactFold)
+	if !valid {
+		return sqlExpr{sql: "1"}, sqlExpr{sql: "1"}, true
+	}
+	key := func(patterns []string) sqlExpr {
+		if len(patterns) == 0 {
+			return sqlExpr{sql: "1"}
+		}
+		var conds []string
+		var args []any
+		for _, col := range []string{"s.name", "s.qname"} {
+			for _, pat := range patterns {
+				conds = append(conds, col+" GLOB ?")
+				args = append(args, pat)
+			}
+		}
+		return sqlExpr{sql: "(CASE WHEN " + strings.Join(conds, " OR ") + " THEN 0 ELSE 1 END)", args: args}
+	}
+	var leaf []string
+	for _, form := range exactLeafGlobForms(p.exact) {
+		leaf = append(leaf, form+lit)
+	}
+	return key(leaf), key([]string{lit + "*"}), true
+}
+
+// exactLeafGlobForms returns the GLOB prefixes F for which s GLOB F+e holds
+// exactly when leafName(s) equals e (rune-wise under folding; ':' and '.'
+// have no fold partners, so the structure is fold-independent):
+//   - "": s is e itself, when leafName(e) == e;
+//   - "*::": the last "::" precedes e, when e has no "::", does not start
+//     with ':', and has no '.' before its last byte;
+//   - "*.": the last '.' precedes e, when e has no '.' and either no "::" or
+//     ends with "::" (then leafName skips the trailing "::").
+func exactLeafGlobForms(e string) []string {
+	var forms []string
+	if leafName(e) == e {
+		forms = append(forms, "")
+	}
+	dot := strings.LastIndexByte(e, '.')
+	colons := strings.Contains(e, "::")
+	if !colons && !strings.HasPrefix(e, ":") && (dot < 0 || dot == len(e)-1) {
+		forms = append(forms, "*::")
+	}
+	if dot < 0 && (!colons || strings.HasSuffix(e, "::")) {
+		forms = append(forms, "*.")
+	}
+	return forms
+}
+
+// globLiteral returns a GLOB pattern matching exactly s, rune by rune: each
+// rune with a simple-fold orbit becomes a class of the orbit when fold is set,
+// and the GLOB metacharacters * ? [ become one-rune classes. Fold orbits hold
+// only cased letters, so no class contains ] ^ or -. It reports false for a
+// NUL rune, which ends a GLOB pattern.
+func globLiteral(s string, fold bool) (string, bool) {
+	var b strings.Builder
+	for _, r := range s {
+		if r == 0 {
+			return "", false
+		}
+		if fold && unicode.SimpleFold(r) != r {
+			b.WriteByte('[')
+			b.WriteRune(r)
+			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+				b.WriteRune(f)
+			}
+			b.WriteByte(']')
+			continue
+		}
+		switch r {
+		case '*', '?', '[':
+			b.WriteByte('[')
+			b.WriteRune(r)
+			b.WriteByte(']')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), true
 }
 
 func (p *queryPlan) kindFilter() (string, []any) {
@@ -333,28 +441,48 @@ func (p *queryPlan) kindFilter() (string, []any) {
 }
 
 // ftsStatement returns one bounded window of the FTS path in result order:
-// at most window rows, strictly after after when it is set. It drives from
-// symbols_fts through CROSS JOINs, so the planner cannot start from
-// worktree_files, and LIMIT keeps the sort a top-N of window rows. It never
-// uses OFFSET; the keyset predicate resumes the order instead.
+// at most window rows, strictly after after when it is set. The order is
+// s.tier, then (only with an exact literal) the exact-leaf and prefix keys,
+// then length(s.name), wf.path, s.start_line, s.id; every key is cheap and
+// deterministic, and the keyset predicate compares exactly that tuple. It
+// drives from symbols_fts through CROSS JOINs, so the planner cannot start
+// from worktree_files, and LIMIT keeps the sort a top-N of window rows. It
+// never uses OFFSET; the keyset predicate resumes the order instead.
 func (p *queryPlan) ftsStatement(worktreeID int64, window int, after *ftsKey) queryStatement {
 	kindSQL, kindArgs := p.kindFilter()
-	args := append([]any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
+	exact, prefix, ordered := p.orderKeys()
+	selectKeys := "1 AS exact_key, 1 AS prefix_key"
+	orderKeys := "s.tier, name_len, wf.path, s.start_line, s.id"
+	var args []any
+	if ordered {
+		selectKeys = exact.sql + " AS exact_key, " + prefix.sql + " AS prefix_key"
+		orderKeys = "s.tier, exact_key, prefix_key, name_len, wf.path, s.start_line, s.id"
+		args = append(append(args, exact.args...), prefix.args...)
+	}
+	args = append(args, worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix)
+	args = append(args, kindArgs...)
 	afterSQL := ""
 	if after != nil {
-		afterSQL = `
-  AND (s.tier, symbols_fts.rank, wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?)`
-		args = append(args, after.tier, after.rank, after.path, after.start, after.id)
+		if ordered {
+			afterSQL = `
+  AND (s.tier, ` + exact.sql + `, ` + prefix.sql + `, length(s.name), wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?, ?, ?)`
+			args = append(append(args, exact.args...), prefix.args...)
+			args = append(args, after.tier, after.exact, after.prefix, after.nameLen, after.path, after.start, after.id)
+		} else {
+			afterSQL = `
+  AND (s.tier, length(s.name), wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?)`
+			args = append(args, after.tier, after.nameLen, after.path, after.start, after.id)
+		}
 	}
 	args = append(args, window)
-	return queryStatement{keyed: true, args: args, sql: `SELECT ` + queryColumns + `, symbols_fts.rank, s.id
+	return queryStatement{keyed: true, args: args, sql: `SELECT ` + queryColumns + `, ` + selectKeys + `, length(s.name) AS name_len, s.id
 FROM symbols_fts
 CROSS JOIN symbols s ON s.id = symbols_fts.rowid
 CROSS JOIN worktree_files wf
   ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
 WHERE symbols_fts MATCH ?
   AND substr(s.parser_version, 1, ?) = ?` + kindSQL + afterSQL + `
-ORDER BY s.tier, symbols_fts.rank, wf.path, s.start_line, s.id
+ORDER BY ` + orderKeys + `
 LIMIT ?`}
 }
 
@@ -406,12 +534,12 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		kind, name, qname, sig sql.RawBytes
 		meta                   sql.RawBytes
 		path                   string
-		rank                   float64
+		exact, prefix, nameLen int
 		id                     int64
 	)
 	dest := []any{&tier, &kind, &name, &qname, &sig, &start, &end, &meta, &path}
 	if stmt.keyed {
-		dest = append(dest, &rank, &id)
+		dest = append(dest, &exact, &prefix, &nameLen, &id)
 	}
 	p := pg.plan
 	n := 0
@@ -422,7 +550,7 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		n++
 		pg.fetched++
 		if stmt.keyed {
-			pg.last = ftsKey{tier: tier, rank: rank, path: path, start: start, id: id}
+			pg.last = ftsKey{tier: tier, exact: exact, prefix: prefix, nameLen: nameLen, path: path, start: start, id: id}
 		}
 		if pg.include != nil && !pg.include(path) {
 			continue

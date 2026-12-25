@@ -114,7 +114,7 @@ func TestQueryFTSFirstPlan(t *testing.T) {
 		t.Fatalf("literal query did not take the FTS path: %q", p.ftsMatch)
 	}
 	first := p.ftsStatement(wt, RowCap+1, nil)
-	next := p.ftsStatement(wt, RowCap+1, &ftsKey{tier: tierConfirmed, rank: -1.5, path: "a.go", start: 1, id: 1})
+	next := p.ftsStatement(wt, RowCap+1, &ftsKey{tier: tierConfirmed, exact: 0, prefix: 0, nameLen: 12, path: "a.go", start: 1, id: 1})
 	for _, stmt := range []queryStatement{first, next} {
 		if !strings.HasSuffix(stmt.sql, "\nLIMIT ?") || stmt.args[len(stmt.args)-1] != RowCap+1 || strings.Contains(stmt.sql, "OFFSET") {
 			t.Fatalf("FTS statement is not bounded by the cap window: %s %v", stmt.sql, stmt.args)
@@ -281,8 +281,8 @@ func simulateWindows(full []Row, include func(string) bool, rowCap int) (fetched
 func TestQueryFTSKeysetMatchesSingleWindow(t *testing.T) {
 	db := openTestStore(t)
 	wt := seedWorktree(t, db, "/w/a")
-	// Two ranks per tier and a same-rank duplicate name, so windows break
-	// across tier, rank, path, and start_line ties.
+	// Exact, prefix, and other names per tier and a duplicate name, so windows
+	// break across tier, exact, prefix, name length, path, and start_line ties.
 	seedBlob(t, db, "m", "go",
 		sym(kindFn, "Hot", "Hot", "", 1, 1, tierConfirmed),
 		sym(kindFn, "Hot", "Hot", "", 5, 5, tierConfirmed),
@@ -386,7 +386,7 @@ func TestQueryOneBlobAtDuplicatePathsAndLanguages(t *testing.T) {
 		res := mustSearch(t, db, "/w/a", Query{Pattern: pattern})
 		want := []string{"a.ts:1:Widget:1", "b.ts:1:Widget:1", "c.js:1:WidgetJS:1"}
 		if pattern == "Widget" {
-			// FTS order: tier, rank, path; all three share tier 1.
+			// FTS order: tier, exact, prefix, name length, path; all three share tier 1.
 			got := rowKeys(res.Rows)
 			if len(got) != 3 || res.Confirmed != 3 || res.Exact != 2 {
 				t.Fatalf("%q: rows %v counts %+v", pattern, got, res)
@@ -436,7 +436,7 @@ func TestQueryKindsMatchInAndExact(t *testing.T) {
 		if len(got) == 0 {
 			got = nil
 		}
-		// FTS rank orders within a tier; compare as sets per tier.
+		// The FTS and scan paths order differently within a tier; compare as sets per tier.
 		if !sameSet(got, tc.want) || res.Confirmed != tc.confirmed || res.Exact != tc.exact || res.Candidates != tc.can {
 			t.Errorf("%s: rows %v counts c=%d e=%d p=%d; want %v c=%d e=%d p=%d",
 				tc.name, got, res.Confirmed, res.Exact, res.Candidates, tc.want, tc.confirmed, tc.exact, tc.can)
