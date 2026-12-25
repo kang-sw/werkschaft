@@ -135,12 +135,39 @@ meaning. Cosmetic renames are allowed; record them in the leaf's commit.
 4. Count ≤ 8.
 
 Roots come from the MCP layer: the session's worktree root, its session
-inbox directory, and its review, report and prompt cache-artifact
-directories. There is no separate mockup root, because tracked whiteboard
-mockups are stored as SQLite blobs rather than as filesystem directories. Errors are `*wsremote.Error{Code: "attachment_rejected"}` with
-path-free details naming the display name (`outside the allowed folders`,
-`protected location`, `not a regular file`, `too large (max 25 MiB)`,
-`too many attachments (max 8)`).
+inbox directory, its review, report and prompt cache-artifact directories,
+and—when explicitly created and valid—an existing shared `outbox/` folder
+in the session scratchpad (`<SessionDir>/outbox`, appended last so the
+worktree stays `roots[0]`). There is no separate mockup root, because
+tracked whiteboard mockups are stored as SQLite blobs rather than as
+filesystem directories. Scratchpad root files, `do-out/`, and `agents/`
+stay outside `roots`, and `outbox/` is never auto-created during send;
+unbound sessions (nil or disabled scratchpad binding) omit it silently.
+Before adding `outbox/`, MCP requires `os.Lstat` to report an ordinary
+directory (no symlink or irregular bits) and `wsfs.CheckScratchBoundary` to
+pass; an existing but refused `outbox/` is logged daemon-side and omitted
+while agent-facing errors stay path-free.
+
+Residual swap risk: swapping `<SessionDir>/outbox` to a symlink between
+the MCP pre-check and `Resolve`'s root `EvalSymlinks` is not re-verified
+after `Resolve` (post-open re-resolution covers the file path only). The
+sensitive denylist, `.git`, single-link, and size checks still apply.
+Sensitive-path checks take precedence over root membership, so a session
+inbox under the protected dashboard cache may still be refused; this
+behavior predates the `outbox/` root (`mcp/dashboard_inbox.go:62-67`,
+`wsattach/resolve.go:64,71,167`).
+
+`wsattach.Resolve` returns `*wsattach.Error{Code: "attachment_rejected"}`
+with path-free details, and `wsremote` maps it (`attachmentTagError`) to
+its own `attachment_rejected` refusal with the sender's sanitized display
+name. Allowed-folder rejection details come from a single static constant
+in `wsattach`: `"outside the allowed folders (worktree, session inbox, review/report/prompt artifact folders, or an existing outbox/ folder in the session scratchpad). Use an absolute path outside the worktree."`
+Because the list is static, sessions without a scratchpad binding still
+see the `outbox/` label and fail closed. Relative paths join onto
+`roots[0]` (the worktree), so files outside the worktree require an
+absolute path. Other rejection details are `protected location`,
+`not a regular file`, `too large (max 25 MiB)`, and
+`too many attachments (max 8)`.
 
 ### Snapshot and staging
 
