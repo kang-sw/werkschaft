@@ -567,6 +567,9 @@
     },
     "261225-feat-self-metrics-runtime-heap-gc-breakdown": {
       "registered_at": "2026-12-25T08:15:05Z"
+    },
+    "261225-feat-ticket-promotion-staleness-and-close-dependent-notify": {
+      "registered_at": "2026-12-25T10:39:58Z"
     }
   }
 }
