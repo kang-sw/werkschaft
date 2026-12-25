@@ -262,7 +262,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.
+     * Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. For external write paths, an explicitly workdir-write top-level interactive hosted lead can request Owner approval for an existing directory, granting the lead ws-tool write and delegation for that session until revoked or closed. Direct MCP defaults to text.
      * @returnsGo wsagent.AgentGrantResult
      * @tier 2
      * @brief Grant a descendant paths, read-only commands or authority within your reach.
