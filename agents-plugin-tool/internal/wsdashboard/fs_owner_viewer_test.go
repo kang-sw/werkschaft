@@ -92,12 +92,18 @@ func (m *ownerMatrix) curl(t *testing.T, req DaemonCurlRequest) DaemonCurlRespon
 // and no localhost credential; header adds the render context's marker.
 func (m *ownerMatrix) render(t *testing.T, target string, header bool) *httptest.ResponseRecorder {
 	t.Helper()
+	return m.renderAs(t, http.MethodGet, target, header)
+}
+
+// renderAs is render with any method, such as HEAD.
+func (m *ownerMatrix) renderAs(t *testing.T, method, target string, header bool) *httptest.ResponseRecorder {
+	t.Helper()
 	tok, revoke, err := m.d.screenshotAuth.mint(time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer revoke()
-	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req := httptest.NewRequest(method, target, nil)
 	req.RemoteAddr, req.Host = m.local.peer, m.local.host
 	req.AddCookie(&http.Cookie{Name: daemonScreenshotCookieName, Value: tok})
 	if header {
@@ -594,5 +600,140 @@ func TestFSOwnerSharedCredentialGuardsStillDeny(t *testing.T) {
 	}
 	if got := ReadWorktreeTextFiles(home, paths, 1<<20); len(got) != 1 || got["plain.txt"] != "PLAIN\n" {
 		t.Errorf("ReadWorktreeTextFiles = %q, want only plain.txt", got)
+	}
+}
+
+// TestFSOwnerAboutAccessMatrix pins /api/about and its notices as ordinary
+// authenticated reads, like /api/release-notes: they carry only embedded
+// metadata, so every authenticated requester (the owner, a real daemon.curl
+// call, an agent-marked local request, a LAN token holder and a minted Tier B
+// render cookie) reads them, and a request with no credential gets 401.
+// daemon.curl keeps its response cap: the notices outgrow it, so curl answers
+// a truncated 200.
+func TestFSOwnerAboutAccessMatrix(t *testing.T) {
+	m := startOwnerMatrix(t)
+	notices := string(aboutRootNotices(t))
+	if len(notices) <= daemonCurlMaxRespBytes {
+		t.Fatalf("notices are %d bytes, within the daemon.curl cap %d: the truncation case no longer applies", len(notices), daemonCurlMaxRespBytes)
+	}
+	type reply struct {
+		code      int
+		body      string
+		truncated bool
+	}
+	got := func(r *httptest.ResponseRecorder) reply { return reply{r.Code, r.Body.String(), false} }
+	bare := func(v viewer, renderHeader bool) func(method, path string) reply {
+		return func(method, path string) reply {
+			req := httptest.NewRequest(method, path, nil)
+			req.RemoteAddr, req.Host = v.peer, v.host
+			if renderHeader {
+				req.Header.Set(screenshotRenderHeader, "1")
+			}
+			rec := httptest.NewRecorder()
+			m.d.Handler().ServeHTTP(rec, req)
+			return got(rec)
+		}
+	}
+	as := func(v viewer) func(method, path string) reply {
+		return func(method, path string) reply { return got(serve(m.d, v, method, path, "")) }
+	}
+	requesters := []struct {
+		name string
+		want int
+		send func(method, path string) reply
+	}{
+		{"owner", http.StatusOK, as(m.local)},
+		{"daemon.curl", http.StatusOK, func(method, path string) reply {
+			r := m.curl(t, DaemonCurlRequest{Method: method, Path: path})
+			return reply{r.Status, r.Body, r.Truncated}
+		}},
+		{"agent-marked local", http.StatusOK, as(m.agent)},
+		{"LAN token", http.StatusOK, as(m.lan)},
+		{"Tier B render cookie", http.StatusOK, func(method, path string) reply { return got(m.renderAs(t, method, path, false)) }},
+		{"Tier B render cookie and header", http.StatusOK, func(method, path string) reply { return got(m.renderAs(t, method, path, true)) }},
+		{"anonymous LAN", http.StatusUnauthorized, bare(m.bare, false)},
+		{"anonymous local", http.StatusUnauthorized, bare(m.local, false)},
+		{"cookie-free render header", http.StatusUnauthorized, bare(m.local, true)},
+	}
+	for _, path := range []string{"/api/about", "/api/about/notices"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			for _, rq := range requesters {
+				r, at := rq.send(method, path), method+" "+path+" as "+rq.name
+				if r.code != rq.want {
+					t.Errorf("%s = %d, want %d", at, r.code, rq.want)
+					continue
+				}
+				switch {
+				case r.code != http.StatusOK:
+					if strings.Contains(r.body, "Werkschaft") || strings.Contains(r.body, notices[:64]) {
+						t.Errorf("%s leaked about content: %.80q", at, r.body)
+					}
+				case method == http.MethodHead:
+					if r.body != "" || r.truncated {
+						t.Errorf("%s body = %d bytes truncated=%v, want empty", at, len(r.body), r.truncated)
+					}
+				case path == "/api/about":
+					if !strings.Contains(r.body, `"name":"Werkschaft"`) || r.truncated {
+						t.Errorf("%s = %q truncated=%v", at, r.body, r.truncated)
+					}
+				case rq.name == "daemon.curl":
+					if !r.truncated || len(r.body) > daemonCurlMaxRespBytes || !strings.HasPrefix(notices, r.body[:min(len(r.body), 64)]) || len(r.body) == 0 {
+						t.Errorf("%s = %d bytes truncated=%v, want a truncated prefix within %d", at, len(r.body), r.truncated, daemonCurlMaxRespBytes)
+					}
+				default:
+					if r.body != notices {
+						t.Errorf("%s = %d bytes, want the full %d-byte notices", at, len(r.body), len(notices))
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestFSOwnerCurlMarkerResistsSpoofing pins the daemon.curl marker as a
+// private request-context value: no query parameter, header, cookie or
+// forwarding header supplies it to an owner request or erases it from an
+// agent one, and daemon.curl itself refuses caller headers beyond Accept and
+// Content-Type.
+func TestFSOwnerCurlMarkerResistsSpoofing(t *testing.T) {
+	m := startOwnerMatrix(t)
+	cookie, err := m.d.localhostCookieValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		agent bool
+		spoof string
+		want  int
+	}{
+		{"owner claiming curl", false, "1", http.StatusOK},
+		{"agent disclaiming curl", true, "0", http.StatusForbidden},
+	} {
+		q := url.Values{"root": {m.ssh}, "path": {"note.txt"}, "daemon_curl": {c.spoof}, "curl": {c.spoof}}
+		req := httptest.NewRequest(http.MethodGet, "/s/livesession/fs/source?"+q.Encode(), nil)
+		req.RemoteAddr, req.Host = m.local.peer, m.local.host
+		req.AddCookie(&http.Cookie{Name: localhostCookieName, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: "ws_daemon_curl", Value: c.spoof})
+		req.Header.Set("X-Ws-Daemon-Curl", c.spoof)
+		req.Header.Set("Forwarded", "for=127.0.0.1;proto=http")
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		if c.agent {
+			req = agentCurl(req)
+		}
+		rec := httptest.NewRecorder()
+		m.d.Handler().ServeHTTP(rec, req)
+		if rec.Code != c.want || (c.want != http.StatusOK) == strings.Contains(rec.Body.String(), "OWNER-NOTE") {
+			t.Errorf("%s = %d %.80q, want %d", c.name, rec.Code, rec.Body.String(), c.want)
+		}
+	}
+	query := map[string]string{"root": m.ssh, "path": "note.txt", "daemon_curl": "0", "curl": "0"}
+	if r := m.curl(t, DaemonCurlRequest{Method: http.MethodGet, Path: "/s/livesession/fs/source", Query: query}); r.Status != http.StatusForbidden || strings.Contains(r.Body, "OWNER-NOTE") {
+		t.Errorf("daemon.curl disclaiming by query = %d %.80q, want 403", r.Status, r.Body)
+	}
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Ws-Daemon-Curl", "Cookie"} {
+		if _, err := m.d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: http.MethodGet, Path: "/s/livesession/fs/source", Query: query, Headers: map[string]string{h: "0"}}); err == nil {
+			t.Errorf("daemon.curl accepted caller header %s", h)
+		}
 	}
 }
