@@ -484,7 +484,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T03:13:22Z"
+        "touched_at": "2026-12-25T03:13:41Z",
+        "impl": {
+          "branch": "impl/develop/mop-lard-poet"
+        }
       }
     },
     "261225-bug-whiteboard-held-question-leak-and-patch-preservation": {
