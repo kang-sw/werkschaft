@@ -366,7 +366,7 @@ func TestLauncherServesThroughTheDaemonItStartsFromTheStagedCopy(t *testing.T) {
 		slices.Sort(wantEntries)
 	}
 	if runtime.GOOS == "darwin" {
-		wantEntries = append(wantEntries, "ws-mcp-dashboard")
+		wantEntries = append(wantEntries, "ws-mcp-dashboard", "ws-mcp-dashboard.publish.lock")
 		if plain := "ws-mcp-dashboard-" + sum16; plain != wantStaged {
 			wantEntries = append(wantEntries, plain)
 		}
