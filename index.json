@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:59:04Z"
+        "touched_at": "2026-12-25T11:00:14Z",
+        "impl": {
+          "branch": "impl/develop/blob-purge-spud"
+        }
       }
     },
     "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
