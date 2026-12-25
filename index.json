@@ -441,7 +441,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T23:37:34Z"
+        "touched_at": "2026-12-25T23:37:54Z",
+        "impl": {
+          "branch": "impl/develop/folk-relax-sedan"
+        }
       }
     },
     "261226-bug-wsconfig-dir-watchers-outlive-released-worktrees": {
