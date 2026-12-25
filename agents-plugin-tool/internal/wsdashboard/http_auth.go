@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -114,6 +115,22 @@ func httpAuthLabels(slots []wshttpauth.Slot) string {
 	return strings.Join(names, ", ")
 }
 
+// httpAuthLinkedScope refuses a linked provider slot's host off its own
+// scheme and port.
+func httpAuthLinkedScope(s wshttpauth.Slot) error {
+	target, err := url.Parse(s.TargetURL)
+	if err != nil || target.Host == "" {
+		return errHTTPAuthUnavailable
+	}
+	return fmt.Errorf("managed HTTP provider slot %s requires %s on port %s", httpAuthLabel(s), strings.ToUpper(target.Scheme), curlURLPort(target))
+}
+
+// httpAuthLinkedUnavailable is the linked provider slot's fail-closed error;
+// it names the slot and where its key is configured, never the key.
+func httpAuthLinkedUnavailable(s wshttpauth.Slot) error {
+	return fmt.Errorf("managed HTTP provider credential for HTTP auth slot %s is unavailable; configure it in Settings Account", httpAuthLabel(s))
+}
+
 func httpAuthNotGranted(slots []wshttpauth.Slot) error {
 	return fmt.Errorf("HTTP auth slot %s matches this target but is not granted to this session; grant it in Session Controls (curl access slots)", httpAuthLabels(slots))
 }
@@ -188,11 +205,15 @@ func (a *HTTPAuth) resolve(u *url.URL, requested string, usable func(wshttpauth.
 		out.Scheme, out.Host = target.Scheme, target.Host
 	}
 	var matched []wshttpauth.Slot
+	var linked *wshttpauth.Slot
 	managedHost, httpsHost := false, false
-	for _, s := range slots {
+	for i, s := range slots {
 		if wshttpauth.SameHost(s, &out) {
 			managedHost = true
 			httpsHost = httpsHost || strings.HasPrefix(s.TargetURL, "https:")
+			if s.ProviderRef != "" && linked == nil {
+				linked = &slots[i]
+			}
 		}
 		if wshttpauth.Matches(s, &out) {
 			matched = append(matched, s)
@@ -203,6 +224,12 @@ func (a *HTTPAuth) resolve(u *url.URL, requested string, usable func(wshttpauth.
 	}
 	if managedHost && len(matched) == 0 && httpsHost && !strings.EqualFold(out.Scheme, "https") {
 		return nil, nil, errHTTPAuthDowngrade
+	}
+	if linked != nil && len(matched) == 0 {
+		// A linked provider host (openrouter.ai) is reachable only on its
+		// slot's own scheme and port unless a stored slot governs the other
+		// port, never as an unauthenticated pass-through.
+		return nil, nil, httpAuthLinkedScope(*linked)
 	}
 	if alias != nil {
 		if requested != "" && requested != alias.ID && requested != alias.Name {
@@ -366,7 +393,10 @@ func (t *httpAuthTarget) CheckCaller(header http.Header, rawQuery string) error 
 
 // Network returns base adjusted for this slot's sends: a plaintext http
 // destination never goes through a proxy (the guarded direct dial still
-// refuses the daemon's own port).
+// refuses the daemon's own port), and localhost names resolve only to
+// loopback addresses at every resolve and dial (the base resolver accepts
+// whatever a name lookup answers), so a managed localhost credential cannot
+// be steered to a non-loopback host by DNS.
 func (t *httpAuthTarget) Network(base curlNetwork) curlNetwork {
 	proxy := base.proxy
 	base.proxy = func(req *http.Request) (*url.URL, error) {
@@ -375,7 +405,33 @@ func (t *httpAuthTarget) Network(base curlNetwork) curlNetwork {
 		}
 		return proxy(req)
 	}
+	lookup := base.lookup
+	base.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		if lookup == nil {
+			return nil, errors.New("HTTP destination cannot be resolved")
+		}
+		ips, err := lookup(ctx, host)
+		if err != nil || !httpAuthLocalName(host) {
+			return ips, err
+		}
+		var pinned []netip.Addr
+		for _, ip := range ips {
+			if ip.IsValid() && ip.WithZone("").Unmap().IsLoopback() {
+				pinned = append(pinned, ip)
+			}
+		}
+		if len(pinned) == 0 {
+			return nil, errors.New("HTTP auth pins localhost to loopback addresses")
+		}
+		return pinned, nil
+	}
 	return base
+}
+
+// httpAuthLocalName reports localhost or a *.localhost name (RFC 6761).
+func httpAuthLocalName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
 // httpAuthCredential is one request's injection. Its value and masks are
@@ -443,18 +499,18 @@ func (t *httpAuthTarget) Credential(ctx context.Context) (httpAuthCredential, er
 	}
 	if slot.ID == wshttpauth.LinkedOpenRouterID {
 		if t.a.source == nil {
-			return httpAuthCredential{}, errors.New("managed HTTP provider credential is unavailable; configure it in Settings Account")
+			return httpAuthCredential{}, httpAuthLinkedUnavailable(slot)
 		}
 		cred, err := t.a.source.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouter, AgentSession: t.session})
 		if err != nil || cred.Secret.IsZero() {
 			if ctx.Err() != nil {
 				return httpAuthCredential{}, curlContextError(ctx)
 			}
-			return httpAuthCredential{}, errors.New("managed HTTP provider credential is unavailable; configure it in Settings Account")
+			return httpAuthCredential{}, httpAuthLinkedUnavailable(slot)
 		}
 		secret := cred.Secret.Reveal()
 		if !curlHeaderText(secret) {
-			return httpAuthCredential{}, errors.New("managed HTTP provider credential is invalid")
+			return httpAuthCredential{}, fmt.Errorf("managed HTTP provider credential for HTTP auth slot %s is invalid", httpAuthLabel(slot))
 		}
 		if err := t.authorize(); err != nil {
 			return httpAuthCredential{}, err

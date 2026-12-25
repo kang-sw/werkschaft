@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -62,6 +63,14 @@ func (s *httpAuthTestStore) put(slot wshttpauth.Slot, m wshttpauth.Material) wsh
 	}
 	s.slots[slot.ID] = &httpAuthTestEntry{slot: slot, m: m, gen: gen}
 	return slot
+}
+
+// remove deletes a slot the way a completed Store.Delete does (the session
+// grant purge is the caller's concern).
+func (s *httpAuthTestStore) remove(id string) {
+	s.mu.Lock()
+	delete(s.slots, id)
+	s.mu.Unlock()
 }
 
 func (s *httpAuthTestStore) setDeleting(id string) {
@@ -557,5 +566,109 @@ func TestHTTPAuthDaemonWiring(t *testing.T) {
 	var nilAuth *HTTPAuth
 	if nilAuth.explicitGrantable(explicit.ID) {
 		t.Fatal("nil service admitted a grant")
+	}
+}
+
+func TestHTTPAuthLinkedProviderScope(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	a := newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil)
+	session := httpAuthSession(&httpAuthGrants{}, nil)
+	resolve := func(raw string) (*httpAuthTarget, error) {
+		_, target, err := a.resolveSession(httpAuthURL(t, raw), "", session)
+		return target, err
+	}
+	// The linked provider host is refused off its own scheme and port, even
+	// with no slot on that port, and never passes through unauthenticated.
+	for _, raw := range []string{"https://openrouter.ai:444/api", "https://openrouter.ai:8443/", "https://OPENROUTER.AI:444/x"} {
+		target, err := resolve(raw)
+		if err == nil || target != nil || !strings.Contains(err.Error(), "requires HTTPS on port 443") ||
+			!strings.Contains(err.Error(), "[provider:openrouter]") {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	if _, err := resolve("http://openrouter.ai/api"); !errors.Is(err, errHTTPAuthDowngrade) {
+		t.Fatalf("linked downgrade: %v", err)
+	}
+	if target, err := resolve("https://openrouter.ai:443/api"); err != nil || target == nil || target.Slot().ID != wshttpauth.LinkedOpenRouterID {
+		t.Fatalf("linked effective port: %v", err)
+	}
+	// A stored slot governing the other port is used instead.
+	other := store.put(wshttpauth.Slot{ID: "slt_or", Name: "mirror", TargetURL: "https://openrouter.ai:444/", Visibility: wshttpauth.DefaultShared, Method: wshttpauth.Bearer},
+		wshttpauth.Material{Value: wscred.NewSecret(httpAuthSecret(t, ""))})
+	if target, err := resolve("https://openrouter.ai:444/api"); err != nil || target == nil || target.Slot().ID != other.ID {
+		t.Fatalf("stored slot on the linked host: %v", err)
+	}
+	// The linked credential's fail-closed errors name the slot.
+	var source curlTestSource
+	source.err = wscred.ErrNotConfigured
+	b := newHTTPAuth(store, &source, 8123, curlTestNetwork(), nil)
+	_, target, err := b.resolveSession(httpAuthURL(t, "https://openrouter.ai/api"), "", session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), `"default" [provider:openrouter]`) ||
+		!strings.Contains(err.Error(), "Settings Account") {
+		t.Fatalf("unconfigured linked slot: %v", err)
+	}
+	_, target, _ = newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil).resolveSession(httpAuthURL(t, "https://openrouter.ai/api"), "", session)
+	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), "[provider:openrouter]") {
+		t.Fatalf("missing provider source: %v", err)
+	}
+}
+
+func TestHTTPAuthNetworkLocalhostPin(t *testing.T) {
+	target := &httpAuthTarget{slot: wshttpauth.Slot{ID: "slt_l", Name: "l"}}
+	answers := map[string][]netip.Addr{
+		"localhost":      {netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")},
+		"app.localhost":  {netip.MustParseAddr("::ffff:127.0.0.2"), netip.MustParseAddr("198.51.100.4")},
+		"LocalHost":      {netip.MustParseAddr("127.0.0.3")},
+		"evil.localhost": {netip.MustParseAddr("192.0.2.8")},
+		"example.test":   {netip.MustParseAddr("192.0.2.9")},
+	}
+	base := curlTestNetwork()
+	base.lookup = func(_ context.Context, host string) ([]netip.Addr, error) { return answers[host], nil }
+	n := target.Network(base)
+	for host, want := range map[string]string{
+		"localhost": "127.0.0.1 ::1", "app.localhost": "::ffff:127.0.0.2", "LocalHost": "127.0.0.3", "example.test": "192.0.2.9",
+	} {
+		ips, err := n.lookup(context.Background(), host)
+		var got []string
+		for _, ip := range ips {
+			got = append(got, ip.String())
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Fatalf("%s: %v %v", host, got, err)
+		}
+	}
+	if _, err := n.lookup(context.Background(), "evil.localhost"); err == nil {
+		t.Fatal("localhost name pinned to a non-loopback answer")
+	}
+	// Every resolve and dial goes through the pinned lookup.
+	if _, _, err := n.resolve(context.Background(), "evil.localhost", "3000", 1); err == nil {
+		t.Fatal("resolve accepted a non-loopback localhost answer")
+	}
+	if ips, local, err := n.resolve(context.Background(), "localhost", "3000", 1); err != nil || !local || len(ips) != 2 {
+		t.Fatalf("pinned resolve: %v %v %v", ips, local, err)
+	}
+	// The unpinned base keeps its baseline behavior for unmanaged requests.
+	if ips, _, err := base.resolve(context.Background(), "evil.localhost", "3000", 1); err != nil || len(ips) != 1 {
+		t.Fatalf("baseline changed: %v %v", ips, err)
+	}
+	base.lookup = nil
+	if _, err := target.Network(base).lookup(context.Background(), "localhost"); err == nil {
+		t.Fatal("missing lookup resolved")
+	}
+	// Plaintext http never consults a proxy.
+	base = curlTestNetwork()
+	var proxied atomic.Int64
+	base.proxy = func(*http.Request) (*url.URL, error) { proxied.Add(1); return url.Parse("http://proxy.test:3128") }
+	n = target.Network(base)
+	plain, _ := http.NewRequest(http.MethodGet, "http://192.168.0.10/x", nil)
+	secure, _ := http.NewRequest(http.MethodGet, "https://api.example.test/x", nil)
+	if p, err := n.proxy(plain); p != nil || err != nil || proxied.Load() != 0 {
+		t.Fatalf("plaintext proxied: %v %v", p, err)
+	}
+	if p, err := n.proxy(secure); p == nil || err != nil || proxied.Load() != 1 {
+		t.Fatalf("https proxy lost: %v %v", p, err)
 	}
 }
