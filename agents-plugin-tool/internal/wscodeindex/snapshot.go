@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sort"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -50,7 +52,7 @@ type fileStamp struct {
 }
 
 func statStamp(p string) fileStamp {
-	fi, err := os.Stat(p)
+	fi, err := wsstate.Stat(p)
 	if err != nil {
 		return fileStamp{}
 	}
@@ -147,6 +149,21 @@ func (s *snapshot) invalidated() *snapshot {
 	return &c
 }
 
+// withHeadMetadata keeps a warm hit's HEAD metadata current: after a
+// rev-parse revalidation or a re-read of racy stamps the observation holds
+// newer staticAt and heads than s, and returning s unchanged would repeat
+// that work on every later refresh. Unchanged metadata returns s itself;
+// otherwise a shallow copy carries the new metadata and keeps checkedAt and
+// the mapping, so s stays immutable.
+func (s *snapshot) withHeadMetadata(obs worktreeState, info gitWorktreeInfo) *snapshot {
+	if s.staticAt.Equal(obs.staticAt) && s.heads == obs.heads && s.gitDir == info.gitDir && s.indexPath == info.indexPath {
+		return s
+	}
+	c := *s
+	c.staticAt, c.heads, c.gitDir, c.indexPath = obs.staticAt, obs.heads, info.gitDir, info.indexPath
+	return &c
+}
+
 // refresh returns a snapshot of the worktree at opts.Root whose mapping is
 // committed to db. A warm previous is returned unchanged (see snapshot).
 // Otherwise git status is overlaid on HEAD: at the same HEAD only the paths
@@ -197,7 +214,7 @@ func refreshWith(ctx context.Context, db *sql.DB, loader *grammarLoader, slots c
 	if known && !previous.invalid && previous.config == cfg && previous.commonDir == info.commonDir &&
 		previous.objectFormat == info.objectFormat && previous.head == info.head && previous.index == stamp &&
 		!now.Before(previous.checkedAt) && now.Sub(previous.checkedAt) < snapshotTTL {
-		return previous, nil
+		return previous.withHeadMetadata(obs, info), nil
 	}
 	r := &refresher{
 		ctx: ctx, db: db, loader: loader, slots: slots, opts: opts, git: g, info: info, root: root,

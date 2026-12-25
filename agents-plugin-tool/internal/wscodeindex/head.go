@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // The warm HEAD fast path. One cold git rev-parse caches a worktree's static
@@ -118,6 +120,7 @@ type worktreeState struct {
 // otherwise (or on any unsupported layout) runs git rev-parse, then captures
 // fresh HEAD stamps that agree with it.
 func observeWorktree(ctx context.Context, g *codeGit, previous *snapshot, root string, now time.Time, probe refreshProbe) (worktreeState, error) {
+	recorded := false // one fallback count per observation, warm or cold
 	if previous != nil && previous.root == root && previous.heads.valid &&
 		!now.Before(previous.staticAt) && now.Sub(previous.staticAt) < staticRevalidateInterval {
 		st, err := previous.observeWarm()
@@ -125,6 +128,7 @@ func observeWorktree(ctx context.Context, g *codeGit, previous *snapshot, root s
 			return st, nil
 		}
 		probe.record(fallbackReason(err))
+		recorded = true
 	}
 	info, err := g.worktreeInfo(ctx)
 	if err != nil {
@@ -133,7 +137,9 @@ func observeWorktree(ctx context.Context, g *codeGit, previous *snapshot, root s
 	st := worktreeState{info: info, staticAt: now}
 	heads, index, err := captureHead(info)
 	if err != nil {
-		probe.record(fallbackReason(err))
+		if !recorded {
+			probe.record(fallbackReason(err))
+		}
 		st.index = statStamp(info.indexPath)
 		return st, nil
 	}
@@ -147,7 +153,7 @@ func (s *snapshot) observeWarm() (worktreeState, error) {
 	if err != nil {
 		return worktreeState{}, err
 	}
-	index, err := strictStamp(s.indexPath, os.Stat)
+	index, err := strictStamp(s.indexPath, wsstate.Stat)
 	if err != nil {
 		return worktreeState{}, err
 	}
@@ -166,7 +172,7 @@ func captureHead(info gitWorktreeInfo) (headStamps, fileStamp, error) {
 	if !filepath.IsAbs(info.gitDir) || !filepath.IsAbs(info.commonDir) || !filepath.IsAbs(info.indexPath) {
 		return headStamps{}, fileStamp{}, headFail(fallbackHeadLayout)
 	}
-	if _, err := os.Lstat(filepath.Join(info.commonDir, "reftable")); err == nil {
+	if _, err := wsstate.Lstat(filepath.Join(info.commonDir, "reftable")); err == nil {
 		return headStamps{}, fileStamp{}, headFail(fallbackHeadReftable)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return headStamps{}, fileStamp{}, headFail(fallbackHeadStat)
@@ -178,7 +184,7 @@ func captureHead(info gitWorktreeInfo) (headStamps, fileStamp, error) {
 	if head != info.head {
 		return headStamps{}, fileStamp{}, headFail(fallbackHeadMismatch)
 	}
-	index, err := strictStamp(info.indexPath, os.Stat)
+	index, err := strictStamp(info.indexPath, wsstate.Stat)
 	if err != nil {
 		return headStamps{}, fileStamp{}, err
 	}
@@ -260,7 +266,7 @@ func resolveHead(gitDir, commonDir, format string, prev headStamps, prevHead str
 	// git writes packed-refs before deleting the loose copy, and a new
 	// commit writes a loose ref: a loose ref appearing during the packed
 	// read is a concurrent update, never a missing branch.
-	again, err := strictStamp(loosePath, os.Lstat)
+	again, err := strictStamp(loosePath, wsstate.Lstat)
 	if err != nil {
 		return "", headStamps{}, err
 	}
@@ -274,28 +280,41 @@ func resolveHead(gitDir, commonDir, format string, prev headStamps, prevHead str
 // sameStamps compares the current lstat stamps with prev in resolution
 // order and stops at the first file that decides the ref.
 func sameStamps(headPath, commonDir string, prev headStamps) (bool, error) {
-	st, err := strictStamp(headPath, os.Lstat)
+	st, err := strictStamp(headPath, wsstate.Lstat)
 	if err != nil || st != prev.head {
 		return false, err
 	}
 	if prev.ref == "" {
 		return true, nil
 	}
-	st, err = strictStamp(filepath.Join(commonDir, filepath.FromSlash(prev.ref)), os.Lstat)
+	st, err = strictStamp(filepath.Join(commonDir, filepath.FromSlash(prev.ref)), wsstate.Lstat)
 	if err != nil || st != prev.loose {
 		return false, err
 	}
 	if st.exists {
 		return true, nil
 	}
-	st, err = strictStamp(filepath.Join(commonDir, "packed-refs"), os.Lstat)
+	return packedStampUnchanged(filepath.Join(commonDir, filepath.FromSlash(prev.ref)), commonDir, prev)
+}
+
+// packedStampUnchanged is the extra check for a ref that was packed or
+// unborn when read (loose absent): packed-refs still carries prev's stamp,
+// and the loose path is still absent afterwards, so a loose ref created
+// while packed-refs was stamped is never mistaken for an unchanged ref.
+// With HEAD and the first loose stat this is four path stats.
+func packedStampUnchanged(loosePath, commonDir string, prev headStamps) (bool, error) {
+	st, err := strictStamp(filepath.Join(commonDir, "packed-refs"), wsstate.Lstat)
 	if err != nil || st != prev.packed {
+		return false, err
+	}
+	again, err := strictStamp(loosePath, wsstate.Lstat)
+	if err != nil || again.exists {
 		return false, err
 	}
 	return true, nil
 }
 
-// strictStamp stamps p with stat (os.Stat or os.Lstat). Only a not-exist
+// strictStamp stamps p with stat (wsstate.Stat or wsstate.Lstat). Only a not-exist
 // error means absent; any other error, and with Lstat any non-regular file,
 // falls back.
 func strictStamp(p string, stat func(string) (os.FileInfo, error)) (fileStamp, error) {
@@ -318,14 +337,14 @@ func strictStamp(p string, stat func(string) (os.FileInfo, error)) (fileStamp, e
 // file's, and it must equal the path's lstat stamp, so a file replaced
 // between the two is reported as a race instead of being trusted.
 func readRefFile(p string, limit int64, oversize string) ([]byte, fileStamp, error) {
-	before, err := strictStamp(p, os.Lstat)
+	before, err := strictStamp(p, wsstate.Lstat)
 	if err != nil || !before.exists {
 		return nil, fileStamp{}, err
 	}
 	if before.size > limit {
 		return nil, fileStamp{}, headFail(oversize)
 	}
-	f, err := os.Open(p)
+	f, err := wsstate.Open(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fileStamp{}, headFail(fallbackHeadRace)
@@ -333,6 +352,7 @@ func readRefFile(p string, limit int64, oversize string) ([]byte, fileStamp, err
 		return nil, fileStamp{}, headFail(fallbackHeadStat)
 	}
 	defer f.Close()
+	wsstate.CountFileIO("stat")
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, fileStamp{}, headFail(fallbackHeadStat)
