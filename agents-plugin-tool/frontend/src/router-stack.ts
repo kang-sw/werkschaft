@@ -47,6 +47,18 @@ type Bridge = {
 };
 export type FrameHost = { mount(scope: HTMLElement): void; release(scope: HTMLElement): void };
 export type HandoffRef = { id: string; label: string; title: string; gist: string };
+// A client-owned "Routing session…" card shown while a router-eligible
+// composer POST is in flight. The composer outbox stays the transport,
+// watchdog, retry and cancel authority; the stack only renders the slot.
+// setProvisional(slot) upserts by id; clearProvisional(id) is idempotent.
+// Slots survive snapshot refreshes and generation changes; reset() and
+// dispose() drop them all.
+export type ProvisionalRouteSlot = {
+  id: string; // outbox provisional id captured when the slot is set
+  summary: string; // message preview rendered as textContent; "" shows the label only
+  startedAt: number; // client timestamp for newest-first ordering
+  cancel?: () => void; // composer-bound outboxCancel(m); omitted => no cancel button
+};
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
 const TIER_CLASSIFIER_REASONS = new Set([
