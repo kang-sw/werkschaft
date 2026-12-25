@@ -119,19 +119,78 @@ function labelEnv() {
     open: () => { p.open('root', 'name', btn); answerOpen(); } };
 }
 
-test('the session label field sits directly after Start inside the CTA wrapper and is not a combobox or knob', () => {
+test('the session label field sits in the footer bar directly left of Start and is not a combobox or knob', () => {
   const env = labelEnv();
-  const wrap = env.start.parentNode;
-  assert.equal(wrap.cls, 'ns-cta-w');
-  assert.equal(wrap.children[0], env.start);
-  assert.equal(wrap.children[1], env.input);
+  const launch = env.start.parentNode, nameBox = env.input.parentNode;
+  assert.equal(launch.cls, 'ns-launch');
+  assert.equal(launch.parentNode.cls, 'ns-ft');
+  assert.equal(launch.parentNode.parentNode, env.p.el, 'the footer bar is a direct child of the modal');
+  assert.equal(launch.parentNode, env.p.el.children[env.p.el.children.length - 1], 'the footer bar follows both wells');
+  assert.equal(nameBox.cls, 'ns-name');
+  assert.deepEqual([launch.children[0], launch.children[1]], [nameBox, env.start]);
+  assert.equal(nameBox.children[0], env.input);
+  assert.equal(nameBox.children[1].cls, 'ns-name-cnt');
+  assert.equal(nameBox.children[1].textContent, '0/64');
   assert.equal(env.input.tag, 'input');
   assert.equal(env.input.cls, 'ns-label-in');
   assert.equal(env.input.type, 'text');
   assert.equal(env.input.maxLength, 64);
   assert.equal(env.input.placeholder, 'js.lead.label.placeholder');
   assert.equal(env.input.attrs['aria-label'], 'js.lead.label.aria');
-  assert.equal(wrap.children[2].cls, 'ns-ctahint');
+  assert.equal(env.find(env.p.el, e => e.cls === 'ns-cta-sum'), undefined, 'the duplicate model/effort summary is gone');
+});
+
+test('the footer session name counts characters and flags a double quote inline and on submit', () => {
+  const env = labelEnv();
+  const nameBox = env.input.parentNode, cnt = nameBox.children[1];
+  const err = env.find(env.p.el, e => e.cls === 'spnote err');
+  env.input.value = '라벨 ok';
+  env.input.events.input();
+  assert.equal(cnt.textContent, '5/64');
+  assert.equal(env.input.attrs['aria-invalid'], undefined);
+  env.input.value = 'say "hi"';
+  env.input.events.input();
+  assert.equal(cnt.textContent, '8/64');
+  assert.equal(env.input.attrs['aria-invalid'], 'true');
+  assert.equal(nameBox.classList.contains('invalid'), true);
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'js.session.label.no_double_quotes');
+  env.start.events.click();
+  assert.deepEqual(env.log, [], 'a quoted name never launches');
+  env.input.value = 'say hi';
+  env.input.events.input();
+  assert.equal(env.input.attrs['aria-invalid'], undefined);
+  assert.equal(nameBox.classList.contains('invalid'), false);
+  assert.equal(err.hidden, true, 'removing the quote clears its message');
+  env.start.events.click();
+  env.answerPreflight();
+  assert.equal(env.posted().label, 'say hi');
+  env.open();
+  assert.equal(cnt.textContent, '0/64', 'every open starts with an empty counter');
+});
+
+test('the modal body holds two wells and accessible accordion triggers that reset on every open', () => {
+  const env = labelEnv();
+  const all = [];
+  (function walk(n) { all.push(n); (n.children || []).forEach(walk); })(env.p.el);
+  const body = all.find(n => n.cls === 'ns-body');
+  assert.deepEqual(body.children.map(n => n.cls), ['ns-col ns-col-l', 'ns-col ns-col-r']);
+  assert.equal(body.parentNode, env.p.el);
+  const tgs = all.filter(n => n.cls === 'ns-acc-tg');
+  assert.equal(tgs.length, 2, 'workflow and session controls are the narrow accordion sections');
+  for (const tg of tgs) {
+    const part = tg.parentNode.children[1];
+    assert.equal(tg.tag, 'button');
+    assert.equal(part.cls, 'ns-acc-body');
+    assert.ok(part.id);
+    assert.equal(tg.attrs['aria-controls'], part.id);
+    assert.equal(tg.attrs['aria-expanded'], 'false');
+    tg.events.click();
+    assert.equal(tg.attrs['aria-expanded'], 'true');
+  }
+  assert.ok(all.find(n => n.cls === 'ns-controls').parentNode === tgs[1].parentNode.children[1], 'the session controls live in the second section');
+  env.open();
+  assert.deepEqual(tgs.map(tg => tg.attrs['aria-expanded']), ['false', 'false'], 'every open starts collapsed');
 });
 
 test('a typed label is included atomically in creation and never remembered', () => {
@@ -260,7 +319,7 @@ test('a named tier fills harness, model and effort; a hand edit returns to manua
   pending.shift()(200, { harnesses: hs, tiers });
   assert.equal(tierBox.hidden, false);
   assert.deepEqual(
-    tierList.children.map(o => [o.attrs['data-val'], o.attrs['aria-disabled'] === 'true']),
+    tierList.children.filter(o => o.attrs.role === 'option').map(o => [o.attrs['data-val'], o.attrs['aria-disabled'] === 'true']),
     [['', false], ['broken', true], ['deep', false], ['far', true]]
   );
   assert.equal(p.harness, 'claude');
@@ -305,6 +364,164 @@ test('a named tier fills harness, model and effort; a hand edit returns to manua
   assert.equal('tier' in body, false, 'the launch carries no tier name');
 });
 
+function groupedTierEnv() {
+  const pending = [], posts = [];
+  const hs = [
+    { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] },
+    { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['low', 'medium', 'high'], permission_modes: ['read-only'] }
+  ];
+  const env = makeEnv({
+    tkFetch(path, opt, cb) { pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  return { env, pending, posts, hs };
+}
+
+function tierRows(list) {
+  return list.children.map(o => o.attrs.role === 'option'
+    ? 'opt:' + o.attrs['data-val'] + (o.attrs['data-tier-group'] ? '@' + o.attrs['data-tier-group'] : '')
+    : (o.cls.split(/\s+/).includes('ns-cb-grp') ? 'hdr:' + o.attrs['data-tier-group'] : 'other:' + o.cls));
+}
+
+test('the tier dropdown lists custom bundles first and native tiers second under labeled group headers', () => {
+  const { env, pending, hs } = groupedTierEnv();
+  const { p, btn, tierInput, tierBox, tierList } = env;
+  // Daemon order interleaves groups; an entry without group is a bundle (older daemons).
+  const tiers = [
+    { name: 'claude.small', group: 'native', harness: 'claude', model: 'opus' },
+    { name: 'deep', group: 'bundle', bundle: 'deep', harness: 'codex', model: 'gpt-5', effort: 'high' },
+    { name: 'codex.medium', group: 'native', harness: 'codex', model: 'gpt-5', effort: 'medium' },
+    { name: 'legacy', harness: 'codex', model: 'gpt-5' }
+  ];
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers });
+  assert.equal(tierBox.hidden, false);
+  tierInput.events.focus({ target: tierInput });
+  assert.deepEqual(tierRows(tierList), [
+    'opt:', 'hdr:bundle', 'opt:deep@bundle', 'opt:legacy@bundle', 'hdr:native', 'opt:claude.small@native', 'opt:codex.medium@native'
+  ]);
+  const heads = tierList.children.filter(o => o.cls.split(/\s+/).includes('ns-cb-grp'));
+  assert.deepEqual(heads.map(h => h.attrs.role), ['presentation', 'presentation'], 'headers are not selectable options');
+  assert.match(env.texts(heads[0]), /js\.lead\.tier\.group\.bundle\s+2/);
+  assert.match(env.texts(heads[1]), /js\.lead\.tier\.group\.native\s+2/);
+  const nativeOpt = tierList.children.find(o => o.attrs['data-val'] === 'codex.medium');
+  assert.equal(nativeOpt.attrs['aria-describedby'], heads[1].id, 'an option names its group header');
+
+  // Search spans token/name/model/harness; a group with no match loses its header.
+  tierInput.value = 'claude';
+  tierInput.events.input({ target: tierInput });
+  assert.deepEqual(tierRows(tierList), ['hdr:native', 'opt:claude.small@native']);
+  tierInput.value = 'deep';
+  tierInput.events.input({ target: tierInput });
+  assert.deepEqual(tierRows(tierList), ['hdr:bundle', 'opt:deep@bundle']);
+  tierInput.value = 'gpt-5';
+  tierInput.events.input({ target: tierInput });
+  assert.deepEqual(tierRows(tierList), ['hdr:bundle', 'opt:deep@bundle', 'opt:legacy@bundle', 'hdr:native', 'opt:codex.medium@native']);
+});
+
+test('a native-only tier list keeps the picker visible, an empty list hides it, and a native pick sends no bundle provenance', () => {
+  const { env, pending, posts, hs } = groupedTierEnv();
+  const { p, btn, tierInput, tierBox, tierList, modelInput, start } = env;
+  const natives = [
+    { name: 'claude.small', group: 'native', harness: 'claude', model: 'opus' },
+    { name: 'codex.large', group: 'native', harness: 'codex', model: 'gpt-5', effort: 'high' },
+    { name: 'codex.xlarge', group: 'native', error: 'tier "codex.xlarge": no model' }
+  ];
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  assert.equal(tierBox.hidden, true, 'an empty tier list hides the picker');
+
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs, tiers: natives });
+  assert.equal(tierBox.hidden, false, 'native tiers alone keep the picker visible');
+  assert.equal(tierInput.disabled, false);
+  tierInput.events.focus({ target: tierInput });
+  assert.deepEqual(tierRows(tierList), ['opt:', 'hdr:native', 'opt:claude.small@native', 'opt:codex.large@native', 'opt:codex.xlarge@native']);
+  const broken = tierList.children.find(o => o.attrs['data-val'] === 'codex.xlarge');
+  assert.equal(broken.attrs['aria-disabled'], 'true', 'an erroring native tier stays flagged and unpickable');
+  env.pickTier('codex.xlarge');
+  assert.equal(tierInput.value, '');
+
+  env.pickTier('codex.large');
+  assert.equal(p.harness, 'codex');
+  assert.equal(modelInput.value, 'gpt-5');
+  assert.equal(p.effort, 'high');
+  start.events.click({ target: start });
+  if (pending.length) pending.shift()(200, { harnesses: hs, tiers: natives });
+  assert.equal(posts.length, 1);
+  const body = posts[0].body;
+  assert.equal(body.harness, 'codex');
+  assert.equal(body.model, 'gpt-5');
+  assert.equal(body.effort, 'high');
+  assert.equal('tier_bundle' in body, false, 'a native pick carries no tier_bundle');
+  assert.equal('tier_bundle_tier' in body, false);
+  assert.equal('tier' in body, false);
+});
+
+test('the effort jog derives its stops from the selected model, steps by keyboard, and exposes slider semantics', () => {
+  const pending = [];
+  const hs = [
+    { harness: 'codex', lead: true, available: true, efforts: ['low', 'medium', 'high'], permission_modes: ['read-only'],
+      models: [{ id: 'gpt-5' }, { id: 'gpt-5-mini', efforts: ['low', 'high'] }] },
+    { harness: 'werk', lead: true, available: true, models: [{ id: 'm', provider: 'openrouter' }], efforts: [], permission_modes: ['read-only'] }
+  ];
+  const env = makeEnv({ tkFetch(path, opt, cb) { pending.push(cb); } });
+  const { p, btn, effortKnob: jog } = env;
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs });
+  env.pickHarness('codex');
+  env.pickModel('gpt-5');
+  assert.deepEqual(env.effortDots(), ['', 'low', 'medium', 'high'], 'default stop plus the model efforts');
+  assert.equal(jog.attrs.role, 'slider');
+  assert.equal(jog.attrs['aria-orientation'], 'horizontal');
+  assert.equal(jog.attrs['aria-valuemin'], '0');
+  assert.equal(jog.attrs['aria-valuemax'], '3');
+  assert.equal(jog.attrs['aria-valuenow'], '0');
+  assert.equal(jog.attrs['aria-valuetext'], 'js.sup.default');
+  assert.equal(jog.attrs['aria-disabled'], 'false');
+  const lbls = jog.children[1].children;
+  assert.deepEqual(lbls.map(l => l.attrs['data-jog-stop']), ['', 'low', 'medium', 'high'], 'every stop has a clickable label');
+
+  const key = (k) => { let prevented = false; jog.events.keydown({ key: k, preventDefault() { prevented = true; } }); return prevented; };
+  assert.ok(key('ArrowRight'));
+  assert.equal(p.effort, 'low');
+  key('ArrowUp');
+  assert.equal(p.effort, 'medium');
+  assert.equal(jog.attrs['aria-valuenow'], '2');
+  assert.equal(jog.attrs['aria-valuetext'], 'medium');
+  key('End');
+  assert.equal(p.effort, 'high');
+  key('ArrowRight');
+  assert.equal(p.effort, 'high', 'the last stop clamps');
+  key('ArrowLeft');
+  assert.equal(p.effort, 'medium');
+  key('ArrowDown');
+  assert.equal(p.effort, 'low');
+  key('Home');
+  assert.equal(p.effort, '');
+  key('End');
+  assert.ok(key('Backspace'), 'Backspace is consumed');
+  assert.equal(p.effort, '', 'Backspace returns to the default stop');
+  assert.equal(key('a'), false, 'other keys pass through');
+
+  // A model with its own effort list has fewer stops.
+  env.pickModel('gpt-5-mini');
+  assert.deepEqual(env.effortDots(), ['', 'low', 'high']);
+  assert.equal(jog.attrs['aria-valuemax'], '2');
+  key('End');
+  assert.equal(p.effort, 'high');
+
+  // A harness without efforts: only the disabled default stop and the note.
+  env.pickHarness('werk');
+  assert.equal(p.effort, '');
+  assert.equal(jog.attrs['aria-disabled'], 'true');
+  assert.equal(jog.tabIndex, -1);
+  const note = env.find(p.el, e => (e.cls || '').split(/\s+/).includes('ns-note') && e.text === 'js.sup.noefforts');
+  assert.ok(note && !note.hidden, 'the no-effort note is shown');
+  key('End');
+  assert.equal(p.effort, '', 'a disabled jog ignores keys');
+});
+
 test('the tier picker offers only the defined slots of a multi-tier bundle', () => {
   const harnesses = [
     { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['low', 'medium', 'high'], permission_modes: ['read-only'] }
@@ -324,7 +541,7 @@ test('the tier picker offers only the defined slots of a multi-tier bundle', () 
   });
   p.open('root', 'name', btn);
   assert.deepEqual(
-    tierList.children.map(option => [option.attrs['data-val'], option.attrs['aria-disabled'] === 'true']),
+    tierList.children.filter(o => o.attrs.role === 'option').map(option => [option.attrs['data-val'], option.attrs['aria-disabled'] === 'true']),
     [['', false], ['legacy', false], ['route:small', false], ['route:medium', false], ['route:xlarge', false]]
   );
 });
@@ -954,12 +1171,13 @@ test('claude import bottom-right trigger dispatches exact launch spec for normal
   });
   const { p, btn, dialogs, docEvents, find } = env;
   const importBtn = find(p.el, e => e.attrs['data-claude-import-trigger'] === '1');
-  const footBot = importBtn && importBtn.parentNode;
+  const footAux = importBtn && importBtn.parentNode;
   assert.ok(importBtn, 'claude import trigger exists');
   assert.equal(importBtn.attrs['data-testid'], 'ns-claude-import-btn');
-  assert.equal(footBot.cls, 'ns-foot-bot', 'trigger sits inside bottom footer row opposite Advanced');
-  assert.equal(footBot.children[0].tag, 'details');
-  assert.equal(footBot.children[1], importBtn);
+  assert.equal(footAux.cls, 'ns-ft-aux', 'trigger sits in the footer bar beside the warning badge');
+  assert.equal(footAux.parentNode.cls, 'ns-ft');
+  assert.equal(footAux.children[0], importBtn);
+  assert.equal(footAux.children[1].cls, 'ns-cta-warn');
 
   p.open('/work/demo', 'demo', btn);
   assert.equal(importBtn.disabled, true, 'disabled while choices are loading');

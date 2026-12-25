@@ -1,5 +1,8 @@
-  // --- new-session modal controls: combobox, named-tier pill, effort knob ---
+  // --- new-session modal controls: combobox, named-tier pill, effort jog ---
   // Named-tier text filters the list. Blur restores the picked value.
+  // Items may carry a group key: o.groups maps it to a header label, and a
+  // header (with the group's match count) precedes the first shown item of
+  // each group, so a group the filter empties shows no header.
   function nsCombo(root, o) {
     var inBox = root.appendChild(mk("div", "ns-cb-in"));
     if (o.prefix) inBox.appendChild(mk("span", "ns-tl", o.prefix));
@@ -30,10 +33,10 @@
       var q = filtering ? input.value.trim().toLowerCase() : "";
       var all = o.items();
       items = all.filter(function (it) {
-        return !q || (it.val + " " + it.label + " " + (it.sub || "")).toLowerCase().indexOf(q) >= 0;
+        return !q || (it.val + " " + it.label + " " + (it.sub || "") + " " + (it.search || "")).toLowerCase().indexOf(q) >= 0;
       });
       var cur = o.current();
-      var sig = JSON.stringify([q, cur, hi, items.map(function (it) { return [it.val, it.label, it.sub || "", !!it.disabled, it.title || "", it.badge || null]; })]);
+      var sig = JSON.stringify([q, cur, hi, items.map(function (it) { return [it.val, it.label, it.sub || "", !!it.disabled, it.title || "", it.badge || null, it.group || ""]; })]);
       if (!force && sig === listSig) return;
       listSig = sig;
       ul.textContent = "";
@@ -42,10 +45,25 @@
         none.setAttribute("aria-disabled", "true");
         return;
       }
+      var groups = o.groups || null, lastGroup = "", headId = "";
       items.forEach(function (it, i) {
+        var g = groups && it.group && groups[it.group] ? it.group : "";
+        if (g && g !== lastGroup) {
+          var n = items.filter(function (x) { return x.group === g; }).length;
+          var hd = ul.appendChild(mk("li", "ns-cb-grp"));
+          hd.id = headId = rpId();
+          hd.setAttribute("role", "presentation");
+          hd.setAttribute("data-tier-group", g);
+          hd.appendChild(mk("span", null, groups[g]));
+          hd.appendChild(mk("span", "ns-cb-grp-n", String(n)));
+        }
+        if (!g) headId = "";
+        lastGroup = g;
         var cls = [i === hi ? "hi" : "", it.disabled ? "dis" : ""].filter(Boolean).join(" ");
         var li = ul.appendChild(mk("li", cls));
         li.setAttribute("role", "option");
+        if (g) li.setAttribute("data-tier-group", g);
+        if (headId) li.setAttribute("aria-describedby", headId);
         li.setAttribute("data-val", it.val);
         li.setAttribute("aria-selected", String(it.val === cur));
         if (it.disabled) li.setAttribute("aria-disabled", "true");
@@ -176,11 +194,16 @@
   }
 
   // --- named-tier picker (new-session modal header pill) -------------------
-  // Inline searchable combobox for agent.tier_routing named bundles from
-  // /support/choices (supChoices.tiers). Picking one calls fill(tier),
-  // which fills harness, model, and effort; launch sends those concrete fields,
-  // and permission + plugin isolation stay the user's own. manual() returns to
-  // manual selection when the user edits any of the three fields.
+  // Inline searchable combobox for the /support/choices tiers
+  // (supChoices.tiers), in two labeled groups: custom bundles first, then
+  // native harness tiers ("<harness>.<size>"). An entry without group comes
+  // from an older daemon and is a bundle. Picking one calls fill(tier),
+  // which fills harness, model, and effort; launch sends those concrete fields
+  // (a native tier carries no bundle, so no tier_bundle provenance), and
+  // permission + plugin isolation stay the user's own. manual() returns to
+  // manual selection when the user edits any of the three fields. The picker
+  // hides only when the returned list is empty.
+  function tierGroup(t) { return t && t.group === "native" ? "native" : "bundle"; }
   function leadTierPicker(box, usable, fill) {
     var T = { name: "", busy: false, note: "" };
     function isPinToken(name) {
@@ -196,7 +219,10 @@
     }
     function tiers() {
       var list = supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : [];
-      return list.filter(function (t) { return !isPinToken(t && t.name) && !tierDisabled(t && t.harness); });
+      list = list.filter(function (t) { return !isPinToken(t && t.name) && !tierDisabled(t && t.harness); });
+      // Bundles first, natives second; each group keeps the daemon's order.
+      return list.filter(function (t) { return tierGroup(t) === "bundle"; })
+        .concat(list.filter(function (t) { return tierGroup(t) === "native"; }));
     }
     function find(name) { return tiers().filter(function (t) { return t.name === name; })[0]; }
     function shown(t) { return [t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" · "); }
@@ -206,6 +232,8 @@
     var BG = { gen: 0, at: -1, map: null, tiers: null };
     function badgeOf(t) {
       var B = window.WsBundleBadge;
+      // A native tier is its harness: the plain harness chip, no bundle badge.
+      if (tierGroup(t) === "native") return B && t.harness ? { native: true, harness: t.harness, title: t.harness } : null;
       if (!B || (!BG.map && !BG.tiers)) return null;
       var slug = t.bundle || t.name;
       var size = typeof t.tier_bundle_tier === "string" ? t.tier_bundle_tier : "";
@@ -242,11 +270,15 @@
       ariaLabel: wsT("js.lead.tier"),
       placeholder: wsT("js.lead.tier.manual"),
       inputAttr: ["data-tier-picker", "1"],
+      groups: { bundle: wsT("js.lead.tier.group.bundle"), native: wsT("js.lead.tier.group.native") },
       items: function () {
         var a = [{ val: "", label: wsT("js.lead.tier.manual"), manual: true }];
         tiers().forEach(function (t) {
           var reason = why(t);
-          a.push({ val: t.name, label: t.name, sub: reason || shown(t), disabled: !!reason, title: reason || t.trace || "", badge: badgeOf(t) });
+          a.push({
+            val: t.name, label: t.name, sub: reason || shown(t), disabled: !!reason, title: reason || t.trace || "", badge: badgeOf(t),
+            group: tierGroup(t), search: [t.bundle, t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" ")
+          });
         });
         return a;
       },
@@ -269,8 +301,10 @@
       var cur = T.name && find(T.name);
       if (!cur || why(cur)) T.name = "";
       cur = T.name && find(T.name);
+      // Native tiers keep the picker visible with no custom bundles; only an
+      // empty list (invalid routing graph, every lead harness disabled) hides it.
       box.hidden = !list.length;
-      if (list.length) loadBadges();
+      if (list.some(function (t) { return tierGroup(t) === "bundle"; })) loadBadges();
       combo.setDisabled(T.busy || !list.length);
       if (combo.input.classList) combo.input.classList.toggle("set", !!T.name);
       T.note = cur ? wsT("js.lead.tier.picked", cur.name, shown(cur)) : wsT("js.lead.tier.hint");
@@ -293,48 +327,93 @@
     return T;
   }
 
-  // --- horizontal effort knob (new-session modal) --------------------------
-  // Reuses tracker chat's .lmenu-knob/.ktrack/.kdot/.kthumb + lmenuEffort pointer
-  // capture and snap-to-nearest mechanics, plus Arrow/Home/End keyboard steps.
-  function nsEffortKnob(el, onPick, onPreview) {
+  // --- discrete horizontal effort Jog slider (new-session modal) -----------
+  // Stops are the caller's levels (the default "" first, then the model's
+  // efforts), so their count follows the harness and model. A filled primary
+  // rail runs up to a circular thumb over discrete stop dots; dots and stop
+  // labels are clickable, and a pointer drag previews live and commits on
+  // release. Pointer listeners only record intent: the rail is measured in a
+  // read phase and painted in a write phase, and one drag's move/up/cancel
+  // listeners share an AbortController aborted when the drag ends (no
+  // document listeners). Keyboard: Arrow keys step, Home/End jump, and
+  // Backspace/Delete return to the default stop; focus stays on the slider.
+  // Fill and thumb motion use transforms driven by --jog-p (0..1).
+  function nsEffortJog(el, onPick, onPreview) {
     el.setAttribute("role", "slider");
     el.setAttribute("data-effort-knob", "1");
+    el.setAttribute("data-effort-jog", "1");
     el.setAttribute("aria-label", wsT("js.sup.effort"));
-    var track = el.appendChild(mk("div", "ktrack"));
+    el.setAttribute("aria-orientation", "horizontal");
+    var rail = el.appendChild(mk("div", "ns-jog-rail"));
+    var fill = rail.appendChild(mk("span", "ns-jog-fill"));
+    var thumbTrack = rail.appendChild(mk("span", "ns-jog-tt"));
+    var thumb = thumbTrack.appendChild(mk("span", "ns-jog-thumb"));
+    thumb.setAttribute("aria-hidden", "true");
+    var lbls = el.appendChild(mk("div", "ns-jog-lbls"));
+    lbls.setAttribute("aria-hidden", "true");
     var K = { levels: [], value: "", disabled: false };
-    var drag = null;
-    function pct(i, n) { return n < 2 ? 50 : i / (n - 1) * 100; }
+    var dots = [], labels = [], stopSig = null, drag = null;
+    function off() { return K.disabled || !K.levels.length; }
+    function frac(i, n) { return n < 2 || i < 0 ? 0 : i / (n - 1); }
+    function name(l) { return l || wsT("js.sup.default"); }
+    // Read phase only: the nearest stop under clientX.
     function idxAt(x) {
-      var r = track.getBoundingClientRect ? track.getBoundingClientRect() : { left: 0, width: 100 };
-      return Math.round(Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (K.levels.length - 1));
+      var n = K.levels.length;
+      if (n < 2 || !rail.getBoundingClientRect) return 0;
+      var r = rail.getBoundingClientRect();
+      return Math.round(Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (n - 1));
+    }
+    function hitIdx(t) {
+      var hit = t && t.closest ? t.closest("[data-jog-idx]") : null;
+      var i = hit ? Number(hit.getAttribute("data-jog-idx")) : -1;
+      return i >= 0 && i < K.levels.length ? i : -1;
+    }
+    function buildStops() {
+      var lv = K.levels, sig = JSON.stringify(lv);
+      if (sig === stopSig) return;
+      stopSig = sig;
+      rail.textContent = "";
+      lbls.textContent = "";
+      rail.appendChild(fill);
+      dots = lv.map(function (l, i) {
+        var d = rail.appendChild(mk("span", "ns-jog-dot"));
+        if (d.style) d.style.left = frac(i, lv.length) * 100 + "%";
+        d.setAttribute("data-effort", l);
+        d.setAttribute("data-jog-idx", String(i));
+        d.title = name(l);
+        return d;
+      });
+      rail.appendChild(thumbTrack);
+      labels = lv.map(function (l, i) {
+        var s = lbls.appendChild(mk("span", "ns-jog-lbl" + (l ? "" : " is-def"), name(l)));
+        if (s.style) s.style.left = frac(i, lv.length) * 100 + "%";
+        s.setAttribute("data-jog-idx", String(i));
+        s.setAttribute("data-jog-stop", l);
+        return s;
+      });
     }
     function render(pv) {
-      var lv = K.levels, off = K.disabled || !lv.length;
+      var lv = K.levels, isOff = off();
       var at = pv != null ? pv : lv.indexOf(K.value);
-      if (el.toggleAttribute) el.toggleAttribute("data-off", off);
-      else if (off) el.setAttribute("data-off", "");
+      if (el.toggleAttribute) el.toggleAttribute("data-off", isOff);
+      else if (isOff) el.setAttribute("data-off", "");
       else if (el.removeAttribute) el.removeAttribute("data-off");
-      el.setAttribute("aria-disabled", String(off));
-      el.tabIndex = off ? -1 : 0;
+      el.setAttribute("aria-disabled", String(isOff));
+      el.tabIndex = isOff ? -1 : 0;
       el.setAttribute("aria-valuemin", "0");
       el.setAttribute("aria-valuemax", String(Math.max(0, lv.length - 1)));
       el.setAttribute("aria-valuenow", String(Math.max(at, 0)));
       el.setAttribute("aria-valuetext", at >= 0 && lv[at] ? lv[at] : wsT("js.sup.default"));
-      el.title = off ? "" : wsT("js.lead.ns.effort.tip", lv.join(" · "));
-      track.textContent = "";
-      if (!off) {
-        lv.forEach(function (l, i) {
-          var d = track.appendChild(mk("span", "kdot" + (i === at ? " on" : "")));
-          if (d.style) d.style.left = pct(i, lv.length) + "%";
-          d.setAttribute("data-effort", l);
-          d.title = l;
-        });
-        if (at >= 0) {
-          var th = track.appendChild(mk("span", "kthumb"));
-          if (th.style) th.style.left = pct(at, lv.length) + "%";
-        }
-      }
-      if (onPreview) onPreview(off ? "" : (at >= 0 && lv[at] ? lv[at] : ""), off);
+      el.title = isOff ? "" : wsT("js.lead.ns.effort.tip", lv.map(name).join(" · "));
+      buildStops();
+      if (el.style && el.style.setProperty) el.style.setProperty("--jog-p", String(frac(at, lv.length)));
+      thumbTrack.hidden = at < 0;
+      dots.forEach(function (d, i) {
+        d.classList.toggle("passed", at >= 0 && i < at);
+        d.classList.toggle("on", i === at);
+      });
+      labels.forEach(function (s, i) { s.classList.toggle("on", i === at); });
+      if (onPreview) onPreview(isOff ? "" : (at >= 0 && lv[at] ? lv[at] : ""), isOff);
     }
     function choose(i) {
       if (i < 0 || i >= K.levels.length) return;
@@ -343,44 +422,93 @@
       render();
       onPick(v);
     }
+    function endDrag(d) {
+      if (!d || drag !== d) return false;
+      drag = null;
+      if (d.ac) d.ac.abort();
+      else {
+        el.removeEventListener("pointermove", onMove);
+        el.removeEventListener("pointerup", onUp);
+        el.removeEventListener("pointercancel", onCancel);
+        el.removeEventListener("lostpointercapture", onCancel);
+      }
+      if (el.classList) el.classList.remove("dragging");
+      return true;
+    }
+    // Coalesced per drag: one pending read, then one paint of the preview.
+    function queueMeasure(d) {
+      if (d.queued) return;
+      d.queued = true;
+      window.wsReadPhase(function () {
+        d.queued = false;
+        if (drag !== d) return;
+        var i = idxAt(d.x);
+        window.wsWritePhase(function () {
+          if (drag !== d || i === d.i) return;
+          d.i = i;
+          render(i);
+        });
+      });
+    }
+    function onMove(e) {
+      var d = drag;
+      if (!d || e.pointerId !== d.id) return;
+      d.x = e.clientX;
+      if (d.fixed >= 0 && Math.abs(d.x - d.sx) <= 3) return;
+      d.fixed = -1;
+      queueMeasure(d);
+    }
+    function onUp(e) {
+      var d = drag;
+      if (!d || e.pointerId !== d.id || !endDrag(d)) return;
+      if (d.fixed >= 0) { choose(d.fixed); return; }
+      var x = e.clientX, sig = stopSig;
+      window.wsReadPhase(function () {
+        var i = idxAt(x);
+        window.wsWritePhase(function () {
+          // A newer drag, a disabled slider, or new stops drop the release.
+          if (drag) return;
+          if (off() || sig !== stopSig) { render(); return; }
+          choose(i);
+        });
+      });
+    }
+    function onCancel(e) {
+      var d = drag;
+      if (!d || (e && e.pointerId != null && e.pointerId !== d.id) || !endDrag(d)) return;
+      render();
+    }
     el.addEventListener("pointerdown", function (e) {
-      if ((e && e.button) || K.disabled || !K.levels.length) return;
-      drag = { i: idxAt(e.clientX) };
+      if ((e && e.button) || off() || drag) return;
+      var d = {
+        id: e.pointerId, x: e.clientX, sx: e.clientX, fixed: hitIdx(e.target), i: -1, queued: false,
+        ac: typeof AbortController === "function" ? new AbortController() : null
+      };
+      drag = d;
+      var opt = d.ac ? { signal: d.ac.signal } : false;
+      el.addEventListener("pointermove", onMove, opt);
+      el.addEventListener("pointerup", onUp, opt);
+      el.addEventListener("pointercancel", onCancel, opt);
+      el.addEventListener("lostpointercapture", onCancel, opt);
       if (el.setPointerCapture && e.pointerId != null) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
-      render(drag.i);
+      if (el.classList) el.classList.add("dragging");
+      if (d.fixed >= 0) { d.i = d.fixed; render(d.fixed); } else queueMeasure(d);
       if (e.preventDefault) e.preventDefault();
       if (el.focus) el.focus({ preventScroll: true });
     });
-    el.addEventListener("pointermove", function (e) {
-      if (!drag) return;
-      var i = idxAt(e.clientX);
-      if (i !== drag.i) { drag.i = i; render(i); }
-    });
-    el.addEventListener("pointerup", function () {
-      if (!drag) return;
-      var i = drag.i;
-      drag = null;
-      choose(i);
-    });
-    el.addEventListener("pointercancel", function () {
-      if (!drag) return;
-      drag = null;
-      render();
-    });
     el.addEventListener("keydown", function (e) {
-      if (K.disabled || !K.levels.length) return;
-      var n = K.levels.length, cur = K.levels.indexOf(K.value), i = cur;
-      if (e.key === "ArrowRight" || e.key === "ArrowUp") i = cur < 0 ? 0 : Math.min(n - 1, cur + 1);
-      else if (e.key === "ArrowLeft" || e.key === "ArrowDown") i = cur < 0 ? 0 : Math.max(0, cur - 1);
-      else if (e.key === "Home") i = 0;
-      else if (e.key === "End") i = n - 1;
-      else if (e.key === "Backspace" || e.key === "Delete") {
-        e.preventDefault();
-        if (K.value) { K.value = ""; render(); onPick(""); }
-        return;
-      } else return;
+      if (off() || drag || (e && e.isComposing)) return;
+      var lv = K.levels, n = lv.length, cur = Math.max(0, lv.indexOf(K.value)), i;
+      switch (e.key) {
+        case "ArrowRight": case "ArrowUp": i = Math.min(n - 1, cur + 1); break;
+        case "ArrowLeft": case "ArrowDown": i = Math.max(0, cur - 1); break;
+        case "Home": i = 0; break;
+        case "End": i = n - 1; break;
+        case "Backspace": case "Delete": i = Math.max(0, lv.indexOf("")); break;
+        default: return;
+      }
       e.preventDefault();
-      if (i !== cur) choose(i);
+      if (lv[i] !== K.value) choose(i);
     });
     K.set = function (levels, value, disabled) {
       var list = (levels || []).slice();
@@ -388,8 +516,8 @@
       K.levels = list;
       K.value = value || "";
       K.disabled = !!disabled || !list.length;
-      if (drag && K.disabled) drag = null;
-      render();
+      if (drag && (K.disabled || JSON.stringify(list) !== stopSig)) endDrag(drag);
+      render(drag && drag.i >= 0 ? drag.i : null);
     };
     return K;
   }

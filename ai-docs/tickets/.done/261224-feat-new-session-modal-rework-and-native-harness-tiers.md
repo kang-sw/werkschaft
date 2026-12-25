@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b7d8b06073f11200
 sage-review-completeness-reviewed: b7d8b06073f11200
+completed: 2026-12-25
 ---
 
 # New Session Modal Responsive UI Rework and Native Harness Tier Selection
@@ -115,4 +116,41 @@ In addition, the `.ns-tier` picker only lists configured custom bundles because 
   - Fast frontend gates: `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python scripts/generate-package-assets.py --check` (or regenerate + verify clean), `go test ./internal/frontendcontract/...`.
   - Targeted browser/Playwright checks covering grouped `.ns-tier` search and selection, a "no bundles, native only" case where the picker stays visible with only the native group (7340), Effort Jog slider click/drag/keyboard interaction (including models with fewer stops and no-effort models), AgY-only caption toggling, hidden `Hiring` on `surface=new` vs visible on active session controls, footer Session Name validation and Start submission, and responsive auto-collapse at `<= 820px`.
   - **Side-by-side visual capture comparison** against the tracked approved mockup `ai-docs/assets/mockups/261224/new-session-modal-rework/index.html` at desktop wide (`1280x800` / `1920x1080`) and narrow (`760x800`) viewports verifying balanced column heights, zero unwanted body scroll, zero horizontal clipping, and tonal contrast parity.
+
+### Result (af53cf7542) - 2026-12-25
+
+Landed on `impl/develop/food-pout-salsa`, range `372f1c0b6a..af53cf7542`:
+
+- **Backend (e75656cff2, cbd454ed03):** `SupportTier` gains optional `group` (`bundle` | `native`, T0 additive `omitempty`). `namedTiers(leadHarnesses)` emits bundles first (unchanged order), then native `<harness>.<size>` tokens in `Choices().Harnesses` lead order x `wsconfig.TierSizes`, resolved via `graph.Resolve` + `Routed` + `ProviderGap`; failures carry `error`; no `bundle`/`tier_bundle_tier`. Disabled and non-lead harnesses are excluded; present-but-unavailable harnesses keep their native tiers (the dashboard reads `Available`). An invalid graph still returns no tiers plus the error (7342).
+- **Hiring (f580ef4a75):** the Hiring row is not rendered on `surface=new`; the meter and the rights-column count follow the visible toggles (draft 5, active 6). `js.controls.hiring_new` is removed from all 11 tables.
+- **Picker + Jog (17b3b3abf1, 59a16bfd83):** `.ns-tier` popover groups custom bundles, then native tiers, under localized headers (`js.lead.tier.group.bundle` / `.native`). Entries without `group` count as bundles. Search hides empty groups. A native-only list keeps the picker visible and an empty list hides it (7340). Native picks send no `tier_bundle`. `nsEffortJog` replaces the knob: stops are the default plus `leadEfforts`, with click, drag live preview, label click, Arrow/Home/End/Backspace and role=slider ARIA. The no-effort and disabled states are kept. Drag reads use `window.wsReadPhase`/`wsWritePhase` with inline callbacks, as `TestFrontendSourceContract` requires.
+- **Layout (1d8b971171, af53cf7542):** a 928px balanced two-well modal collapses at `<=820px` to a 600px column where the workflow and Session Controls cards become accordions (`aria-expanded`/`aria-controls`, pure CSS breakpoint). Session Name (0/64, quote refusal) moved into the footer left of Start. The model/effort footer summary is removed. Import and the compact danger badge sit in the footer aux group. The AgY caption shows only for AgY. New keys `js.lead.ns.col.core`, `js.lead.ns.col.session`, `js.lead.ns.sec.workflow` are in all 11 tables. The `/* Redesigned New Session modal` header prefix is kept because `pincol_width_test.go:75-77` uses it as a boundary.
+
+Verification:
+- `go test ./internal/wsagent/` (local exec.locked, non-race): ok.
+- wsl-build `go test ./internal/wsdashboard/ ./internal/wsconfig/ ./internal/wsi18n/ ./internal/frontendcontract/...`: wsconfig, wsi18n and frontendcontract ok. wsdashboard had 7 FAIL: 6 environment failures (`THIRD_PARTY_NOTICES.md`, `scripts/dev.py` and an ai-docs manual are outside `sync_dirs`) and 1 real failure (`TestGalleryNoReservedColumnWithoutAPage`, fixed in af53cf7542). All 7 pass locally.
+- `npm run --prefix frontend verify` (local exec.locked): pass, 0 warnings.
+- `-tags browser` `TestNewSessionModalBrowser`, `TestClaudeImportPickerBrowser`, `TestRailSessionRowBrowser`, `TestSessionControlsBrowser`, `TestLeadPopoverLaunchBehavior`: PASS.
+- `generate-package-assets.py --check`: ok.
+- Visual comparison (captures under the session scratchpad `ns-visual/real/ns-responsive-{1280x800,1920x1080,760x800}.png` vs `ns-visual/mock-*.png`): structure matches at all three viewports (proportions, two wells, stacked Model/Effort, footer composition, narrow accordions with a 2-row footer).
+
+Review: full, four `:large` lenses over `372f1c0b6a..af53cf7542`, all clean, no escalation signal.
+
+Deviations from the mockup for the Owner post-landing check (decoration, not bound by a Decision):
+- Harness pills have no brand badges.
+- Cards have no header count/state chips.
+- Narrow accordion rows show titles without summary chips.
+- The modes switches stay inside the Session Controls console card instead of the workflow card. As a result the right well fills the modal (783px vs the mockup's about 695px), and at 1280x800 the left well has about 260px of empty recessed space.
+
+Deferred review Minors:
+- (perf) `tierUsable` recomputes `leadModels` per item on each keystroke (`dashboard-new-session.js:577`).
+- (perf) The native loop rebuilds the harness tier map once per size (`support_answers.go:114-137`).
+- (test) The invalid-graph and no-routing native assertions are vacuous because `routingHarness` registers no `LeadProfile` (`support_tiers_test.go:11,29-35`).
+- (test) No forced native `Routed` error or `ProviderGap` test, and no `Provider` assertion (`support_tiers_test.go:165-172`).
+- (correctness) The Session Name counter counts code points while `maxLength` counts UTF-16 units (`dashboard-new-session.js:147,162`).
+- (correctness) A swallowed `setPointerCapture` failure can leave a drag that blocks input until the stops change (`dashboard-tier-picker.js:485-501`).
+- (fit) The resolution tail is duplicated between the bundle and native loops (`support_answers.go:127-135`).
+- (fit) The host CSS reaches into about 20 internal `.d-sc-*` rules; it belongs as a `[data-surface="new"]` variant in `dashboard-session-controls.css` (`dashboard-new-session.css:1024-1067`).
+- (fit) `ns-has-wm`/`ns-has-tiers` are dead layout hooks (`dashboard-new-session.js:363,755`).
+- (fit) Left-well slack at 1280x800, which follows from the modes-placement deviation above.
 
