@@ -257,10 +257,11 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
   shard's `2400s`. `verify_shards` checks package coverage and CI partitions
   (`mcp` 6, `wsdashboard` 3 and 6, `ws-mcp` 2, `wsagent` 4), not the local
   two-way `mcp` split.
-- Step 6 runs the `//go:build wsdev` tests no shard lane selects: the
-  dev-build Go env hooks in `internal/execjob` (`dev_go_wsdev*_test.go`) and
-  the ws exec `GOTMPDIR` guarded-fs regression test in `internal/mcp`. It is
-  sweep-only; `scripts/ci-test-shard.sh` and CI stay unchanged.
+- Step 6 runs selected `//go:build wsdev` tests, which no shard lane selects:
+  the dev-build Go env hooks in `internal/execjob` (`dev_go_wsdev*_test.go`)
+  and the ws exec `GOTMPDIR` guarded-fs regression test in `internal/mcp`.
+  Other wsdev-tagged tests (e.g. `internal/wsdashboard`) stay outside every
+  lane. It is sweep-only; `scripts/ci-test-shard.sh` and CI stay unchanged.
 - One `ws/exec.locked` call per shard (`policy.exec-locked-discipline`). GitHub
   Actions (`.github/workflows/ws-mcp-ci.yml`) runs `lite all`; changing that
   requires `scripts/ci-test-shard.sh` and `internal/wsrsrc/ci_contract_test.go`
