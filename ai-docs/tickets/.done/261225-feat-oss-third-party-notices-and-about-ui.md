@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 95dcfa5343e7803d
 sage-review-completeness-reviewed: 95dcfa5343e7803d
+completed: 2026-12-25
 ---
 
 # Unified Third-Party Open-Source Notices, Release/Desktop Bundling, and About UI
@@ -100,6 +101,12 @@ MIT, BSD, and Apache-2.0 licenses require reproducing copyright and license noti
 - **(7855) [technical, confirmed by lead `7855=a`]:** Attribute the shipped Desktop native speech addon's Rust crate closure in the root `THIRD_PARTY_NOTICES.md`. `werkschaft-speech.node` ships in `<resources>/native/` (`desktop/scripts/package-app.cjs:20,111-117` `stageSpeechAddon`), built from `agents-plugin-tool/desktop/native/speech/` (`Cargo.lock` lists 66 packages; normal deps `napi`, `napi-derive`, `serde`, `serde_json`, macOS `block2`/`dispatch2`/`objc2*`, Windows `windows`; build-only `napi-build`; links only OS speech APIs, no bundled models/runtimes). `desktop/package.json` has no runtime `dependencies`, so this is the only Desktop-only third-party code besides Electron/Chromium. Include the `Cargo.lock` closure of non-build dependencies (both target-specific sets; proc-macro crates included conservatively as in (7848)) with checked-in license texts; `--check` parses `Cargo.lock` offline and fails on any crate lacking notice metadata. `Cargo.lock` carries no dev/build flag, so the generator derives the closure by walking dependency edges from the addon root package and pruning the `napi-build` subtree except crates also reachable through a non-build edge (Cargo.toml `[build-dependencies]` is the source of the pruned roots).
   - *Rejected:* Separate Desktop-only notice file beside the addon (second source to keep in sync) (`b`); deferring to a follow-up, which would ship unattributed Rust code in Desktop 0.57.0 (`c`).
 
+- **(7994) [technical, lead]:** Adding `about` to the `daemon.ui` `open_settings` section enum is compatibility tier **T0 (transparent additive)**. It supersedes the (7841) "touches no MCP surface" premise for this one enum value only. `ai-docs/manuals/config-settings-ui.md` and the pinning tests `TestDaemonUIOpenSettingsEnumMatchesAllowlist` (`internal/mcp/daemon_ui_sections_test.go:12`) and `TestOpenSettingsAllowsEverySidebarSection` (`internal/wsdashboard/settings_bundle_client_test.go:7`) require every sidebar section to be openable.
+  - **Writers and readers:** the new daemon advertises `about` in `internal/mcp/toolsot/17_daemon.d.ts:148` and the generated `internal/mcp/tools_generated.go:640` schema. It accepts `about` through `allowedUISettingsSection` (`internal/wsdashboard/daemon_dom_ui.go:134-137`) and forwards it as `ui.open_settings`.
+  - **Old daemon:** it advertises only its own enum, and its `open_settings` branch (`daemon_dom_ui.go:578-592`) rejects an unknown section with `invalid_request` before any bridge request, navigation, or state change.
+  - **Legacy calls:** every existing section value behaves unchanged.
+  - Per "Tools and Protocol Mapping" in `ai-docs/manuals/release-compatibility.md`, a new optional value whose legacy calls still work is T0. No Scenario Sheet row is required, because the refusal sub-rule's row requirement applies to tightened inputs, not additions. Row 93, which was reserved for this ticket, stays unallocated.
+
 ## Constraints
 
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
@@ -181,6 +188,44 @@ MIT, BSD, and Apache-2.0 licenses require reproducing copyright and license noti
 - Verify `agents-plugin-tool/scripts/build-release-assets.sh` (or dry-run/test harness) keeps `SHA256SUMS` byte-identical for `ws-mcp-*` lines and that `dist/` holds exactly the two new files, matching the updated canary count.
 - Run affected Go/Node/Python tests cleanly (`go test`, `node --test` over `desktop/test/`, `scripts/test_*.py`).
 
+### Result (db255f2925) - 2026-12-25
+
+Landed on `impl/develop/wagon-clone-jeep`, range `fd3f6f1d2e..db255f2925` (`65afd9e88a` generator, `a1425d4b79` packaging, `63f4ae7a55` Electron notice text, `d0fe2ce628` `aacc5dca6c` `4308210954` `db255f2925` review repairs).
+
+- **Generator:** `agents-plugin-tool/scripts/generate-third-party-notices.py` (stdlib only, Python >= 3.11). Run with no flag, it regenerates from the checked-in `agents-plugin-tool/third_party/notices/` files (`registry.json`, hand-maintained `policy.json`, and license texts deduplicated by content in `texts/`). `--check` verifies offline and fails closed, naming each entry and printing the regeneration and import commands. `--import` is for maintainers only: it refreshes from local caches (GOMODCACHE/GOROOT, `frontend/node_modules`, the cargo registry, and the rustc sysroot) and never touches the network.
+- **Coverage:**
+  - Go: 30 entries (every go.mod module, `std` go1.23.12, and the local `gotreesitter-runtime` replacement).
+  - npm: 88 packages, the package-lock closure of the shipped `frontend/src` bare imports. It walks dependencies, optionalDependencies and non-optional peers. Type-only `@types/*` edges are skipped. esbuild, typescript and @types/node fail if reached.
+  - Rust: 65 entries, the speech-addon Cargo.lock closure with the `napi-build` subtree pruned, plus Rust `std` keyed to `rust-version` 1.95.
+  - 10 vendored license files, with a scan for new unlisted LICENSE/NOTICE files under `internal/`.
+  - Code-index Core98 `THIRD_PARTY_NOTICES`, reproduced verbatim (sha256 identical). This keeps the authzed/brightscript audit notes, which record a manifest-only MIT declaration and no asserted holder, per (7532).
+  - Pi SDK: a 122-package summary plus a pointer to the full text embedded in the binary and materialized under `<cache root>/runtimes/pi-sdk/<bundle id>/NOTICES.txt`.
+  - An Electron 45.3.2 and Chromium section.
+- **Outputs:**
+  - Root `THIRD_PARTY_NOTICES.md`, about 540 KB.
+  - `agents-plugin-tool/internal/wsdashboard/assets/third-party-notices.md.gz`, about 72 KB, with header `1f8b08000000000002ff`. It is checked semantically (header, inflate, CRC/ISIZE, payload) so a different zlib build cannot cause a false failure.
+- **Provenance:** `wswhiteboard/assets/sprite.svg` (hand-drawn 16x16 symbols), `wsdashboard/assets/pwa/icon-*.png` (original glyph, ef612684fe) and `scenery-packs/official/midwater` (in-repo GLSL/JSON) are first-party, so they have no entries.
+- **CI and release:**
+  - `ws-mcp-ci.yml` runs `--check` and the unittest, and its PR paths now include root `THIRD_PARTY_NOTICES.md` and `LICENSE`.
+  - `build-release-assets.sh` runs `--check` and stages `LICENSE` and `THIRD_PARTY_NOTICES.md` into `dist/`. The `SHA256SUMS` glob `ws-mcp-*` is unchanged.
+  - `ws-canary.yml` now expects 35 assets instead of 33.
+  - `ai-docs/manuals/ws-mcp.md` documents the pre-release `--check` and the maintainer `--import` refresh.
+- **Desktop:**
+  - `assemble-daemon-input.cjs` puts both files in the runtime package directory.
+  - `package-app.cjs` `stageNotices(resources, {repoRoot})` stages `<resources>/LICENSE` and `<resources>/THIRD_PARTY_NOTICES.md` on macOS, Windows and Linux.
+  - macOS `assembleMacApp` copies Electron `LICENSE` as `Contents/Resources/LICENSE.electron`, so it does not collide with Werkschaft's `LICENSE`, and copies `LICENSES.chromium.html`. A missing source fails the build.
+  - `LEGAL_COPYRIGHT` ("Copyright (c) 2026 Seungwoo Kang (GitHub: kang-sw). Licensed under the Apache License, Version 2.0.", with no email) feeds `windows-version-info.cjs` `LegalCopyright` and the NSIS `/DLEGAL_COPYRIGHT` define. `Info.plist` `NSHumanReadableCopyright` keeps a literal, which a test pins to the constant.
+- **README:** an Open Source Notices pointer next to the license section.
+- **Verification:**
+  - Running the generator twice gives byte-identical output.
+  - `--check` exits 0.
+  - `test_generate_third_party_notices.py`: 28/28 OK.
+  - Desktop `npm test`: 1212 tests, 0 failed, 6 skipped.
+  - `go test ./internal/wsrsrc`: ok.
+  - `test_windows_version_info.py`: OK.
+- **Review:** full review with four `:large` lenses over `fd3f6f1d2e..63f4ae7a55`. All four were clean, with no Critical or Important findings and no escalation. The repairs fixed the real-world Minor findings: Rust std attribution, optional npm dependencies, single-source NSIS copyright, guard failure-path tests, CI paths, and the manual. Deferred Minor findings: regex root-scan edge forms, untested test-file name heuristics, an `@types/node` special-case test, tests for tampered texts and unused policy overrides, deriving the Pi cache path from `wsstate`, and a named helper for the macOS Electron copy.
+- **Not run:** real macOS/Windows/Linux packaging (only fixture tests ran) and a generator run on a Windows runner.
+
 ### Phase 2: Lazy-loaded Dashboard Settings About/Licenses UI and Desktop About menus
 
 **Dependency:** Builds directly on Phase 1's `agents-plugin-tool/internal/wsdashboard/assets/third-party-notices.md.gz` and packaged Desktop `<resources>/THIRD_PARTY_NOTICES.md` (+ macOS `LICENSES.chromium.html`).
@@ -206,3 +251,63 @@ MIT, BSD, and Apache-2.0 licenses require reproducing copyright and license noti
 - Full `go test ./internal/wsi18n/...` verifying all 11 locale parity tests (`TestEveryUsedKeyIsInTheEnglishTable`, `TestEveryEnglishKeyIsUsed`, `TestOtherTablesHoldOnlyEnglishKeysAndNames`, `TestOtherTablesHoldEveryEnglishKey`, `TestPlaceholdersMatchEnglish`, `TestSettingsStringsAreCompleteWithoutFallback`).
 - Frontend/dashboard verification: `internal/frontendcontract`, `internal/wsdashboard` tests (Settings navigation, `/settings?section=about`, search matching `about`, lazy-fetch behavior), and a new test asserting notice text is not inlined into the rendered dashboard page or the Settings script bundle (no such size/content test exists today).
 - Desktop tests (`node --test` over `desktop/test/tray-menu.test.cjs` and main-harness tests) covering macOS/Windows/Linux About menu items, `setAboutPanelOptions`, dashboard deep-link dispatch, and packaged-file fallback.
+
+### Result (8bcbcc7736) - 2026-12-25
+
+Landed on `impl/develop/wagon-clone-jeep`, range `63f4ae7a55..8bcbcc7736`:
+- `7f19378f21`: the About API.
+- `3e74cbbaca`: adds the `open_settings` `about` enum value.
+- `25eaa748ab`: the Settings About UI and its 11 locale tables.
+- `1de642965f`: the Desktop Help > About menu.
+- `91b99dd7d8`: records Decision (7994).
+- `8bcbcc7736`: review repairs.
+
+- **API (`internal/wsdashboard/about.go`):**
+  - `GET/HEAD /api/about` and `GET/HEAD /api/about/notices` are registered next to `/api/release-notes` on the mux that `accessGuard` wraps (`daemon_http.go`). Neither route is in `accessExempt`.
+  - The notices text is stored as a dedicated `//go:embed` of `third-party-notices.md.gz`.
+  - `/api/about` returns `version`, `license`, `repository_url` (built from `releaseRepository`), `notices_url` and `notices_bytes`. `notices_bytes` is read from the gzip ISIZE trailer, so this route never decompresses.
+  - Only a GET of `/api/about/notices` decompresses the text, via `readAboutNotices`, its single call site. HEAD sets Content-Length from ISIZE.
+  - Both routes send `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Any other method gets 405 with `Allow: GET, HEAD`.
+- **MCP:** the `daemon.ui` `open_settings` section enum and `allowedUISettingsSection` now accept `about`. Per Decision (7994) this is T0 additive. The golden and generated tool files were updated together.
+- **Settings About:**
+  - `about` is a machine section in the `system-adapters` group. It is wired the same way as `extensions` across the settings nav, render, sections, search and main scripts.
+  - The panel ships as the classic script `dashboard-settings-about.js` plus `.css`. They are appended to `dashboardSettingsScriptFiles` and `SettingsCSS`.
+  - The panel shows the name, a version pill, an Apache-2.0 badge and text, and a repository link.
+  - `/api/about` is fetched on the first open and cached for the life of the page.
+  - The notices text is fetched only when the user expands it or clicks Retry. It is shown in a bounded `<pre>` (`max-height: min(60vh,560px)`, `contain: content`).
+  - The notices filter has a 200 ms debounce. It splits the text into blocks at package headings and ignores heading-like lines inside fenced license text, so each package keeps its license text. It shows "N of M sections".
+  - Leaving the section, starting a search, or `pagehide` aborts both requests and drops the text.
+  - The `/settings?section=about` deep link works.
+  - All 11 locale tables have 18 new keys each.
+- **Desktop:**
+  - The Help submenu contains `MENU.ABOUT`. On macOS it follows the app menu; on Windows and Linux it is the last menu. Its labels are in `i18n-en` and `i18n-ko`.
+  - `showAbout` calls `revealForDialog` and then loads `new URL('/settings?section=about', state.pin)`.
+  - If the dashboard has never connected or is unhealthy, `showAbout` instead calls `shell.openPath(<resources>/THIRD_PARTY_NOTICES.md)`. When the app is unpackaged, it falls back to the repository root copy, and logs when no file is found. Every path is fixed.
+  - On macOS only, `setAboutPanelOptions` is set, using `LEGAL_COPYRIGHT` from `electron/about.cjs`. A test pins that value to the one in `package-app.cjs`.
+- **Verification** (integrated, at `8bcbcc7736` unless stated):
+  - `generate-third-party-notices.py --check` exits 0, and its unittest passes 29/29.
+  - `go build ./...` passes.
+  - `go vet` on wsdashboard and mcp reports 0 warnings.
+  - `go test ./internal/wsi18n/...` passes.
+  - Anchored wsdashboard tests pass: `TestAbout*`, `TestSettingsAbout*`, `TestOpenSettingsAllowsEverySidebarSection` and `TestDashboardAssetSource*`.
+  - With `-tags browser`, `TestSettingsAboutBrowser` and `TestSettingsIAReorgBrowser` pass.
+  - The mcp golden, enum and byte-cap tests pass.
+  - The wstestutil ratchet and static-guard tests pass.
+  - frontendcontract passes.
+  - `node --test frontend-settings-*.test.js` exits 0.
+  - Desktop `npm test`: 1220 tests, 1214 passed, 0 failed, 6 skipped.
+  - Four settings browser tests fail identically on base `develop` `57229b62a7` and on this branch, so they are pre-existing failures: `TestSettingsProductionBrowser`, `TestSettingsAndEmptyRootBrowser`, `TestSettingsGearScopeBrowser` and `TestSettingsSectionTabBrowser`.
+  - Dark-theme screenshots of the About section, collapsed and with notices expanded, were captured.
+- **Review:** full review with four `:large` lenses over `63f4ae7a55..1de642965f`. That range also covers the Phase 1 repairs.
+  - Round 1: all four lenses clean. No Critical or Important findings and no escalation.
+  - The repair in `8bcbcc7736` fixed the real-world Minor findings: the repository URL now comes from a single source, HEAD no longer decompresses, the filter split is fence-aware, and tests were added for abort-then-reopen, real handler registration, missing `rust-version`, and the never-connected and openPath-failure fallbacks. A comment in `package-app.cjs` now names the second copy of the copyright string.
+  - Round 2: four fresh `:large` lenses over `1de642965f..8bcbcc7736` were all clean, with no escalation.
+  - Deferred Minor findings:
+    - GET could pass the embedded gzip through instead of decompressing.
+    - Collapsing the notices keeps the text until the section is left.
+    - The macOS About credits are English only.
+    - A Help > About navigation vetoed by `beforeunload` fails silently.
+    - The `loadURL` rejection log has no test.
+    - `handleAbout` writes JSON with its own code instead of `writeJSON`.
+    - The filter's fence toggle does not match fence length (latent: no current entry uses a 4+ backtick fence).
+- **Not run:** real OS packaging (only fixture tests ran) and a generator run on a Windows runner.

@@ -60,7 +60,8 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       return { then(fn) { started = Promise.resolve().then(fn); return started; } };
     },
     isPackaged: true, getVersion: () => '1.0.0', getLocale: () => (typeof locale === 'function' ? locale() : locale),
-    exit: code => exits.push(code), isReady: () => true });
+    exit: code => exits.push(code), isReady: () => true,
+    setAboutPanelOptions: options => aboutPanelCalls.push(options) });
   class Window extends FakeWindow {
     constructor(options) {
       const contents = new FakeWebContents(); super(contents); windows.push(this);
@@ -126,14 +127,16 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     }
     setBounds(bounds) { this.bounds = bounds; }
   }
-  const clipboardTexts = [];
+  const clipboardTexts = [], aboutPanelCalls = [], openPathCalls = [];
+  let openPathResult = '';
   let dialogResponder = initialDialogResponder || (async () => ({ response: 0 }));
   const dialogCalls = [];
   const allowQuitCalls = [], exitCalls = [], draftReadyCalls = [], cardInstances = [];
   let draftAnswer = async () => true;
   const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
     dialog: { showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); } },
-    clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    clipboard: { writeText: p => clipboardTexts.push(p) },
+    shell: { openPath: async p => { openPathCalls.push(p); return openPathResult; }, openExternal: async () => {} }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
       startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
     } },
@@ -181,7 +184,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
     './devtools-shortcut.cjs', './card-reload-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
-    './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs',
+    './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {
@@ -205,7 +208,7 @@ Object.assign(hooks, {
   return { ring, windows, Window, exits, logs, waitForLog, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
-    bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
+    bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
 

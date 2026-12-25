@@ -581,6 +581,11 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.rec.forgetMCP()
 	c.syncStateLocked()
 	c.mu.Unlock()
+	// The rollback forgets the persisted MCP fields above; the RAM
+	// entry (a parked-retained one included, whose source process may
+	// already be gone) is terminal too and must not stay resolvable
+	// under the rolled-back record.
+	c.r.revokeToken(c.rec.ReplyID)
 	c.deferRecordPersist = false
 	// Retiring the source holder can also leave recordDirty set before the
 	// target launch. Flush that source-side state together with any record

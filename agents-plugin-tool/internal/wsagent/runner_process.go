@@ -581,6 +581,35 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			spec.MCPSession = c.r.attachMCP(rec.ReplyID, "", env, rec.workDir(), 0, rec.Backend)
 		}
 	}
+	if !attach && c.silent == nil && spec.MCPSession == nil {
+		// No hosted MCP session this launch (no tool surface, or a backend
+		// without WorkerHTTPMCP, so attachMCP never ran): retire a stale
+		// parked bearer and its persisted metadata instead of leaving them
+		// resolvable. forgetMCP never touches Capability, so a capability
+		// issued above for the standalone MCP command stays valid.
+		if c.r.voidParkedMCP(rec.ReplyID) || rec.MCPToken != "" {
+			c.update(func(stored *Record) { stored.forgetMCP() })
+			rec.forgetMCP()
+		}
+	}
+	if !attach && !durable && c.silent == nil && (spec.MCPSession != nil || rec.Capability != "") {
+		// A failed launch after this point must not leak its staged
+		// provisional entry, park its retained candidate across a
+		// failed start, or leave the issued capability and persisted
+		// MCP fields behind: revokeToken voids the staged entry and
+		// its candidate together, and the record wipe runs only when
+		// a field is still set (an installed process, or a failure
+		// path that already rolled the holder start back, skips it).
+		defer func() {
+			if installed {
+				return
+			}
+			c.r.revokeToken(rec.ReplyID)
+			if cur := c.record(); cur.Capability != "" || cur.MCPToken != "" {
+				c.update(func(stored *Record) { stored.Capability = ""; stored.forgetMCP() })
+			}
+		}()
+	}
 	if c.silent != nil && spec.MCPSession == nil {
 		return errors.New("routing requires an authenticated MCP session")
 	}
@@ -674,7 +703,10 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		var err error
 		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved}
 		c.r.mu.Lock()
-		if token := c.r.mcpTokens[c.r.mcpTokenOf[rec.ReplyID]]; token != nil {
+		// The staged provisional carries this launch's policy while a
+		// parked candidate awaits selection; the candidate's old
+		// FileWrites must not drive this launch's exposure.
+		if token := c.r.mcpMarkTargetLocked(rec.ReplyID); token != nil {
 			exposure.FileWrites = token.fileWrites
 		}
 		c.r.mu.Unlock()

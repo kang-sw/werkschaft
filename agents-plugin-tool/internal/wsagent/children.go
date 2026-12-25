@@ -152,14 +152,28 @@ func (r *Runner) restoreToken(rec Record) {
 
 func (r *Runner) revokeToken(id string) {
 	r.mu.Lock()
-	if old, ok := r.tokenOf[id]; ok {
-		delete(r.tokens, old)
-		delete(r.tokenOf, id)
-	}
+	r.revokeCapabilityLocked(id)
 	// The hosted ws-mcp session token ends with the same process.
 	r.voidMCPLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
 	r.mu.Unlock()
+}
+
+// revokeCapabilityToken revokes only the capability credential, keeping a
+// parked retained MCP entry resolvable: its next launch mints a fresh
+// capability while the bearer and HTTP session stay parked fail-closed.
+func (r *Runner) revokeCapabilityToken(id string) {
+	r.mu.Lock()
+	r.revokeCapabilityLocked(id)
+	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.mu.Unlock()
+}
+
+func (r *Runner) revokeCapabilityLocked(id string) {
+	if old, ok := r.tokenOf[id]; ok {
+		delete(r.tokens, old)
+		delete(r.tokenOf, id)
+	}
 }
 
 // tokenHolder is the open conversation token was issued to.

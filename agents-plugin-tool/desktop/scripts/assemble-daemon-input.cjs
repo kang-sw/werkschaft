@@ -34,7 +34,7 @@ const { validateDaemonRoot } = require('./daemon-selection.cjs');
 const repo = path.resolve(__dirname, '../../..');
 
 function assemble({ binary, out, package: product = 'wsflow', metadata, platform = process.platform,
-  python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3') } = {}) {
+  python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), noticeRoot = repo } = {}) {
   if (!['ws', 'wsflow'].includes(product)) throw new Error('Package must be wsflow or ws');
   // ws is a legacy selection alias; new outputs always carry wsflow identities.
   product = 'wsflow';
@@ -70,6 +70,12 @@ function assemble({ binary, out, package: product = 'wsflow', metadata, platform
     fs.copyFileSync(binary, target);
     fs.chmodSync(target, platform === 'win32' ? 0o644 : 0o755);
     fs.copyFileSync(metadata, target + '.metadata.json');
+    // The runtime archive carries the license files; the CI job has the full checkout.
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      const notice = path.join(noticeRoot, name);
+      if (!fs.existsSync(notice)) throw new Error(`Missing notice file: ${notice}`);
+      fs.copyFileSync(notice, path.join(out, name));
+    }
     return validateDaemonRoot(out, 'bundled', platform);
   } catch (error) {
     fs.rmSync(out, { recursive: true, force: true });

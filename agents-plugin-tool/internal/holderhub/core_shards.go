@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +21,65 @@ type CoreShardHost struct{ *Hub }
 
 var _ wsholder.ShardHost = (*CoreShardHost)(nil)
 
+// ShardHostIdentity is the local physical-host identity view consumed
+// through wsagent's optional shardHostIdentityReader contract. The method
+// lives on Hub and is promoted to CoreShardHost via the embedded *Hub.
+var _ interface {
+	ShardHostIdentity(id string) (coreGenID, tenantIncarnationID string, physicalPID int, ok bool)
+} = (*CoreShardHost)(nil)
+
 func (h *Hub) CoreShardHost() *CoreShardHost {
 	h.mu.Lock()
 	h.coreShards = true
 	h.mu.Unlock()
 	return &CoreShardHost{Hub: h}
+}
+
+// ShardHostIdentity returns the proven local tuple (core generation ID,
+// tenant incarnation ID, physical PID) for a virtual shard child. It is
+// purely local: no RPC and no additional I/O, only state already published
+// under Hub.mu by the authenticated launch reply or a correlated census.
+// The coreShard flag is that authenticated-membership record; the identity
+// is refused unless the entry is a running coreShard child on the current
+// live generation (map identity, not retiring, no generation error, and a
+// live tenant-capable harness client for that generation), the raw child
+// ID is an allocated child of the tenant incarnation derived from it (and
+// not of the generation itself, which is the ordinary-child shape), and
+// the status carries a positive physical PID. Any unproven identity
+// reports ok=false so callers fall back to a fresh attachment.
+func (h *Hub) ShardHostIdentity(id string) (coreGenID, tenantIncarnationID string, physicalPID int, ok bool) {
+	if h == nil || id == "" {
+		return "", "", 0, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || h.stopping {
+		return "", "", 0, false
+	}
+	e := h.entries[id]
+	if e == nil || !e.coreShard || e.id != id || h.rawIDs[e.raw] != id {
+		return "", "", 0, false
+	}
+	g := e.generation
+	if g == nil || g.record.ID == "" || g.retiring || g.err != nil || h.generations[g.record.ID] != g {
+		return "", "", 0, false
+	}
+	c := g.clients[harnessRole]
+	if c == nil || c.Err() != nil || c.Endpoint().ID != g.record.ID || !tenantCapable(c) {
+		return "", "", 0, false
+	}
+	if e.status.State != "running" || e.status.PID <= 0 {
+		return "", "", 0, false
+	}
+	cut := strings.LastIndexByte(e.raw, ':')
+	if cut <= 0 {
+		return "", "", 0, false
+	}
+	tenant := e.raw[:cut]
+	if !allocatedChild(tenant, e.raw) || allocatedChild(g.record.ID, e.raw) {
+		return "", "", 0, false
+	}
+	return g.record.ID, tenant, e.status.PID, true
 }
 
 // Match Core's bounded candidate replay window. Keep the oldest outstanding

@@ -176,8 +176,13 @@ type Server struct {
 	// exec returns the daemon's hosted exec jobs and conversation is the
 	// hosted conversation this connection's trusted binding names
 	// (server_exec_hosted.go); nil and empty where there is none.
-	exec          func() *execjob.Hosted
-	conversation  string
+	exec         func() *execjob.Hosted
+	conversation string
+	// workerMCP is the token-resolved worker binding of this connection
+	// (ServerOptions.WorkerMCP): a runtime-only admission and credential
+	// source bound to conversation, never decoded from a hello. Nil keeps
+	// ordinary launcher/local behavior.
+	workerMCP     *wsdashboard.WorkerMCPBinding
 	routerExplore bool
 	routerBoard   *boardExecution // pinned at authenticated connection setup, never downgraded to an explorer
 	// cron returns the daemon's scheduler (ServerOptions.Cron); nil where

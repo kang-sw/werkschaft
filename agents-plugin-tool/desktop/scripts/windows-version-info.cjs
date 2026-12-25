@@ -2,6 +2,7 @@
 // Build-time only. Retain manifests and arbitrary resources; replace icons only when requested.
 // Rebranding invalidates upstream Authenticode; the generated image is unsigned.
 const fs = require('node:fs');
+const { LEGAL_COPYRIGHT } = require('./package-app.cjs');
 const { NtExecutable, NtExecutableResource, Resource, Data } = require('resedit');
 
 function numericVersion(version) {
@@ -18,7 +19,7 @@ function strings(version, kind) {
     FileDescription: kind === 'daemon' ? 'Werkschaft ws-mcp runtime' : 'Werkschaft Desktop',
     InternalName: kind === 'daemon' ? 'ws-mcp' : 'werkschaft-desktop',
     OriginalFilename: kind === 'daemon' ? 'ws-mcp.exe' : 'werkschaft-desktop.exe',
-    FileVersion: version, ProductVersion: version,
+    FileVersion: version, ProductVersion: version, LegalCopyright: LEGAL_COPYRIGHT,
   };
 }
 

@@ -97,7 +97,7 @@ const APP_RUN = [
   '',
 ].join('\n');
 
-function assembleLinuxApp({ dist, work, daemon, version, pubkey, evaluation, root = app.desktop }) {
+function assembleLinuxApp({ dist, work, daemon, version, pubkey, evaluation, root = app.desktop, repoRoot = app.repoRoot }) {
   app.checkArchitecture(path.join(dist, 'electron'), 'linux');
   const target = path.join(work, 'Werkschaft.AppDir');
   if (fs.existsSync(target)) throw new Error(`Remove the previous app first: ${target}`);
@@ -107,6 +107,7 @@ function assembleLinuxApp({ dist, work, daemon, version, pubkey, evaluation, roo
   fs.rmSync(path.join(resources, 'default_app.asar'), { force: true });
   app.stageApp(path.join(resources, 'app'), { version, pubkey, evaluation }, root);
   require('./daemon-stage.cjs').copyPackage(daemon, path.join(resources, 'daemon'), 'bundled', 'linux');
+  app.stageNotices(resources, { repoRoot });
   app.openDirectories(target);
   for (const file of [EXE, 'chrome_crashpad_handler', 'chrome-sandbox', 'resources/daemon/ws-mcp'])
     fs.chmodSync(path.join(target, file), 0o755);

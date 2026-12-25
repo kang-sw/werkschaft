@@ -43,6 +43,9 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     assert.equal(assembled.binary, selected.binary);
     assert.equal(path.basename(selected.binary), platform === 'win32' ? 'ws-mcp.exe' : 'ws-mcp');
     assert.deepEqual(fs.readFileSync(selected.binary), bytes);
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      assert.deepEqual(fs.readFileSync(path.join(out, name)), fs.readFileSync(path.join(repo, name)), name);
+    }
     if (platform !== 'win32' && process.platform !== 'win32') assert(fs.statSync(selected.binary).mode & 0o111);
     const plugin = JSON.parse(fs.readFileSync(path.join(out, '.claude-plugin', 'plugin.json'), 'utf8'));
     assert.equal(plugin.version, contract.plugin_version);
@@ -79,6 +82,22 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     assert.throws(select, /version\/contract mismatch/);
   });
 }
+
+test('assembly refuses a checkout without the notice files and cleans its output', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop notice test '));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const contract = JSON.parse(fs.readFileSync(path.join(repo, 'agents-plugin-wsflow', 'runtime.json'), 'utf8'));
+  const binary = path.join(base, 'release-asset'), metadata = path.join(base, 'identity.json');
+  const bytes = Buffer.concat([Buffer.from('fake ws-mcp bytes; never execute'), inventory]);
+  fs.writeFileSync(binary, bytes);
+  fs.writeFileSync(metadata, JSON.stringify({ schema_version: 1, version: contract.plugin_version,
+    binary_sha256: crypto.createHash('sha256').update(bytes).digest('hex'), mcp_protocol: contract.mcp_protocol }));
+  const noticeRoot = path.join(base, 'empty-checkout');
+  fs.mkdirSync(noticeRoot);
+  const out = path.join(base, 'daemon');
+  assert.throws(() => assemble({ binary, metadata, out, platform: 'linux', noticeRoot }), /Missing notice file: .*LICENSE/);
+  assert.equal(fs.existsSync(out), false, 'failed owned output was cleaned');
+});
 
 test('assembly rejects unsupported packages and targets before writing output', () => {
   assert.throws(() => assemble({ package: 'pi' }), /Package must be wsflow or ws/);

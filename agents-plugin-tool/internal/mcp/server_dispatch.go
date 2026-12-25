@@ -80,11 +80,76 @@ func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, gua
 	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs})
 }
 
+// workerMCPAdmissionKey carries an outermost dispatch's admission to
+// its nested ws/do and ws/call re-entries through ctx. The marker names
+// the exact server, binding pointer, and conversation admitted, so a
+// nested delivery riding it never double-admits, while a nested
+// delivery arriving without it admits fresh below.
+type workerMCPAdmissionKey struct{}
+
+type workerMCPAdmission struct {
+	server       *Server
+	binding      *wsdashboard.WorkerMCPBinding
+	conversation string
+}
+
+// workerMCPAdmitted reports whether ctx already carries this server's
+// admission for its current binding and conversation.
+func (s *Server) workerMCPAdmitted(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	binding := s.workerMCP
+	if binding == nil || binding.Admit == nil || s.conversation == "" {
+		return false
+	}
+	adm, ok := ctx.Value(workerMCPAdmissionKey{}).(*workerMCPAdmission)
+	return ok && adm.server == s && adm.binding == binding && adm.conversation == s.conversation
+}
+
+// admitWorkerMCP joins one outermost tools/call dispatch to the
+// token-resolved worker binding before any gate or handler can produce
+// a side effect. A nested ws/do or ws/call re-entry rides the outer
+// call's admission only when ctx carries its marker (see
+// workerMCPAdmitted); without one it admits here, so no side-effecting
+// delivery bypasses the gate merely by arriving nested. Preflight
+// checks never execute handlers, so they never admit. The release is
+// deferred through the whole dispatch, so a call whose client
+// disconnected mid-flight stays admitted (or stays refused) until its
+// handler completes. A nil binding admits freely (ordinary behavior);
+// a binding without Admit, an empty bound conversation, or a nil
+// release refuses.
+func (s *Server) admitWorkerMCP() (release func(), admitted bool) {
+	binding := s.workerMCP
+	if binding == nil {
+		return func() {}, true
+	}
+	if binding.Admit == nil || s.conversation == "" {
+		return nil, false
+	}
+	if release = binding.Admit(s.conversation); release == nil {
+		return nil, false
+	}
+	return release, true
+}
+
 // callToolInternal is the single gate sequence for direct calls and ws/do's
 // static and dynamic checks. Execution hooks are explicitly excluded in
 // preflight mode; do not add policy gates in a second script-only dispatcher.
 // Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
 func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatchOptions) (resp response) {
+	if !opts.preflight && !s.workerMCPAdmitted(ctx) {
+		release, admitted := s.admitWorkerMCP()
+		if !admitted {
+			return toolErrorTextResponse(req.ID, "session parked: tool calls are unavailable")
+		}
+		defer release()
+		if s.workerMCP != nil && ctx != nil {
+			ctx = context.WithValue(ctx, workerMCPAdmissionKey{}, &workerMCPAdmission{
+				server: s, binding: s.workerMCP, conversation: s.conversation,
+			})
+		}
+	}
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
