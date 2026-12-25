@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 313c695c36494549
 sage-review-completeness-reviewed: 313c695c36494549
+completed: 2026-12-25
 ---
 
 # Fix Child Compaction Latest Instruction Ignoring Parent Mailbox Assignments
