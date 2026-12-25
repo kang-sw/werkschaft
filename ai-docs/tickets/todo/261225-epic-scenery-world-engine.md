@@ -8,7 +8,7 @@ sage-review-design: required
 
 Add a procedural world engine to the gallery scenery as a new `자동` entry in the scene picker, next to the hand-curated grounds. One fixed world per device; every day the device travels to a new location inside it. Generation runs in Rust compiled to WASM inside background workers. The world is a cube-sphere planet streamed as per-face quadtree tiles; rivers and watersheds are computed coarsely at globe scale and followed by detail tiles; settlements are placed by WFC inside a tile. Results are cached in browser storage and tomorrow's location is pre-generated today. A physical, altitude-aware sky applies to `자동` only.
 
-Authority: Owner decisions (79)-(89) on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST); panels p61 world-engine, p63 compute-budget, p64 atmosphere, p65 travel-gesture, p62 opt-lessons.
+Authority: Owner decisions (79)-(91) on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST); panels p61 world-engine, p63 compute-budget, p64 atmosphere, p65 travel-gesture, p62 opt-lessons.
 
 ## Non-Scope
 
@@ -22,13 +22,13 @@ Authority: Owner decisions (79)-(89) on whiteboard topic `scenery-daily-procedur
 
 Planned; stems are minted at creation and checked unique against `develop` via `tickets.query`.
 
-1. Skeleton (first, alone): date seed -> Rust cube-sphere globe/terrain (deterministic integer RNG, own math) -> WASM inlined in the scenery worker bundle -> `자동` entry draws with the existing sky. Includes the generation-stage backend seam that a later GPU backend plugs into ((85)). One Codex `xlarge` worker ((83) item 5). Its build path depends on (91).
+1. Skeleton (first, alone): date seed -> Rust cube-sphere globe/terrain (deterministic integer RNG, own math) -> WASM inlined in the scenery worker bundle -> `자동` entry draws with the existing sky. Includes the generation-stage backend seam that a later GPU backend plugs into ((85)). One Codex `xlarge` worker ((83) item 5). Build per (91)=b: no committed `.wasm`; `Cargo.lock` is committed.
 2. Hydrology and erosion: globe-scale rivers/watersheds; tile erosion with edge overlap.
 3. Biomes and vegetation.
 4. Settlements: WFC inside a tile (villages, fields, buildings).
 5. Location, camera, daily travel, `새 세계` / `새 위치` buttons, per-device persistence, next-day pre-generation.
 6. Bake pipeline / shared optimization library (lessons in p62).
-7. Travel gesture ("projection cursor", panel p65): details are not settled until the Owner confirms understanding check (90).
+7. Travel gesture ("projection cursor", panel p65), understanding confirmed by (90)=ok: after the skeleton, starting with a mockup before implementation; the child ticket copies the p65 gesture details literally.
 8. Altitude-aware physical atmosphere (`자동` only, (86)).
 9. Clouds seen from above.
 10. GPU generation backend (later; plugs into the skeleton's seam without structural change, (85)).
@@ -54,6 +54,9 @@ Owner decisions on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST).
   Rejected: shared-memory threads via `SharedArrayBuffer` (needs page security-header changes).
 - (84)=b: Memory budget 150 MiB best-effort, 200 MiB hard cap. Owner: "느슨한 제약으로, 150MiB best effort, 200MiB 하드 캡으로요."
 - (89)=a: The 200 MiB hard cap includes generation-time memory; the worker count adapts to stay inside it.
+- (90)=ok: The lead's understanding of the travel gesture in panel p65 is confirmed; it becomes a child after the skeleton and starts with a mockup.
+- (91)=b: The built `.wasm` is not committed; builders that build the engine need Rust; `Cargo.lock` is committed. Owner: "cargo lock을 커밋하는 방향으로 해요"
+  Rejected: committing the built `.wasm` plus a source-hash stamp so builders without Rust keep working (option a).
 - (85)=a: Time budget: first screen about 10 s, the full world within 3 min at full CPU load. GPU acceleration must attach later without structural change; this is a hard constraint, so the seam exists from the skeleton. Owner: "네, GPU 붙일 때 "구조를 바꾸지 않고" 이거 강한 제약으로- 즉 room은 지금부터 뚫어놓아주세요."
 - (86)=a: The physical, altitude-aware sky applies only to `자동` scenes; existing scenes keep their sky.
 - (87)=ok, world structure:
@@ -77,7 +80,6 @@ Owner decisions on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST).
 
 Last ID: (92)
 
-- (91) [open] [policy] Build artifact policy for the Rust crate. Options: (a, recommended by the lead and Main) commit the built `.wasm` plus a source-hash stamp over the crate sources and `rust-toolchain.toml`, so builders without Rust keep working; drift check in the existing frontend/asset check path without Rust; `.gitattributes` binary `-diff`; size-guard exemption if needed; check shipped-surface and frontend budgets because the shipped package carries the `.wasm`. (b) Do not commit it; require Rust on every builder. Repo convention change, so the Owner decides. Blocks the skeleton's build path.
 - (92) [open] [technical] Browser storage (generation cache, per-device world) is compatibility tier T0 over T1/T2 - the data is browser-only and regenerable. Conditions: versioned DB and key names; forward-tolerant parsing that ignores unknown fields; bounded cache with eviction; on a broken cache regenerate, and with no stored world fall back to the default world. Agreed with Main.
 
 ## Completion Criteria
