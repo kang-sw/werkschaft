@@ -56,9 +56,11 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   // prompt for the login Keychain on every launch of this unsigned binary.
   // On a live macOS desktop other apps cover these windows; Chromium's native
   // occlusion tracking then stops rAF despite backgroundThrottling=false.
+  // On Windows, Chromium exits -1 silently when a URL argument is followed by
+  // more positional arguments; `--` ends switch parsing so base/out/old pass.
   const electronArgs = ['--use-mock-keychain', '--password-store=basic',
     `--user-data-dir=${path.join(out, 'user-data')}`, '--disable-backgrounding-occluded-windows',
-    __filename, base, out, old];
+    __filename, '--', base, out, old];
   if (noSandbox) electronArgs.unshift('--no-sandbox');
   const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: suiteBudgetMs(), maxBuffer: 8 * 1024 * 1024 });
   const log = ((child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '')).replace(/([?&]login=)[^&\s"']+/gi, '$1[redacted]');
