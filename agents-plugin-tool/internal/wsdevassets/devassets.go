@@ -33,6 +33,8 @@ type Snapshot struct {
 	// Revision increases for in-place edits; Gen advances on every publication.
 	Revision uint64
 	problem  atomic.Pointer[error]
+	// live is the mount's guard state (nil while inactive); see guard.go.
+	live *liveState
 	// changed is closed when a newer snapshot replaces this one. The pinned
 	// Embedded snapshot has none, so its Changed channel never fires.
 	changed chan struct{}
@@ -83,10 +85,13 @@ func Swap(root *Root) *Snapshot {
 
 // PublicationStatus describes one instant of the live-source publication.
 // Epoch fences watcher callbacks across mounts and reverts. Gen also advances on edits.
+// Held and HoldReason mirror the current mount's guard state (guard.go).
 type PublicationStatus struct {
-	Snapshot *Snapshot
-	Epoch    uint64
-	Retiring int
+	Snapshot   *Snapshot
+	Epoch      uint64
+	Retiring   int
+	Held       bool
+	HoldReason string
 }
 
 // CurrentStatus pairs the active or embedded generation with watcher state.
@@ -106,7 +111,9 @@ func SwapWithStatus(root *Root) PublicationStatus {
 }
 
 func statusLocked() PublicationStatus {
-	return PublicationStatus{Snapshot: current.Load(), Epoch: publication.epoch, Retiring: publication.retiring}
+	snap := current.Load()
+	reason, held := snap.HoldReason()
+	return PublicationStatus{Snapshot: snap, Epoch: publication.epoch, Retiring: publication.retiring, Held: held, HoldReason: reason}
 }
 
 // Revert publishes {nil, prev.Gen+1} when a root is active and returns it.
