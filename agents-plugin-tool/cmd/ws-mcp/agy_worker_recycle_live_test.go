@@ -2063,7 +2063,9 @@ def handle_prompt(sid, params):
             blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
             result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "status": "completed", "rawInput": blob, "args": blob}}})
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": token}}}})
+    cut1, cut2 = len(token) // 3, 2 * len(token) // 3
+    for part in (token[:cut1], token[cut1:cut2], token[cut2:]):
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}}}})
     return {"stopReason": "end_turn"}
 
 def main():
