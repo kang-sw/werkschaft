@@ -304,7 +304,11 @@ test('assembleMacApp: rebrands Electron.app into Werkschaft.app with app, daemon
   assert.throws(() => mac.assembleMacApp({ dist, work, daemon, version: '0.55.0', run: fakeRun([]) }), /Remove the previous app/);
   fs.rmSync(path.join(dist, 'LICENSES.chromium.html'));
   fs.mkdirSync(path.join(root, 'work2'));
-  assert.throws(() => mac.assembleMacApp({ dist, work: path.join(root, 'work2'), daemon, version: '0.55.0', run: fakeRun([]) }), /no LICENSES\.chromium\.html|ENOENT/);
+  assert.throws(() => mac.assembleMacApp({ dist, work: path.join(root, 'work2'), daemon, version: '0.55.0', run: fakeRun([]) }), /Electron dist has no LICENSES\.chromium\.html/);
+  // The Electron LICENSE guard runs first, so removing it fails ahead of the chromium file.
+  fs.rmSync(path.join(dist, 'LICENSE'));
+  fs.mkdirSync(path.join(root, 'work3'));
+  assert.throws(() => mac.assembleMacApp({ dist, work: path.join(root, 'work3'), daemon, version: '0.55.0', run: fakeRun([]) }), /Electron dist has no LICENSE:/);
 
   calls.length = 0;
   mac.signMacApp(bundle, { work, run: fakeRun(calls) });

@@ -83,6 +83,22 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
   });
 }
 
+test('assembly refuses a checkout without the notice files and cleans its output', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop notice test '));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const contract = JSON.parse(fs.readFileSync(path.join(repo, 'agents-plugin-wsflow', 'runtime.json'), 'utf8'));
+  const binary = path.join(base, 'release-asset'), metadata = path.join(base, 'identity.json');
+  const bytes = Buffer.concat([Buffer.from('fake ws-mcp bytes; never execute'), inventory]);
+  fs.writeFileSync(binary, bytes);
+  fs.writeFileSync(metadata, JSON.stringify({ schema_version: 1, version: contract.plugin_version,
+    binary_sha256: crypto.createHash('sha256').update(bytes).digest('hex'), mcp_protocol: contract.mcp_protocol }));
+  const noticeRoot = path.join(base, 'empty-checkout');
+  fs.mkdirSync(noticeRoot);
+  const out = path.join(base, 'daemon');
+  assert.throws(() => assemble({ binary, metadata, out, platform: 'linux', noticeRoot }), /Missing notice file: .*LICENSE/);
+  assert.equal(fs.existsSync(out), false, 'failed owned output was cleaned');
+});
+
 test('assembly rejects unsupported packages and targets before writing output', () => {
   assert.throws(() => assemble({ package: 'pi' }), /Package must be wsflow or ws/);
   assert.throws(() => assemble({ platform: 'freebsd' }), /Target platform/);
