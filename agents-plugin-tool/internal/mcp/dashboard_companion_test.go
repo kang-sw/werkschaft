@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"golang.org/x/net/websocket"
 )
 
@@ -316,14 +317,25 @@ func TestCompanionStdioHandoff(t *testing.T) {
 	expectCompanion(t, disconnected, want)
 	_ = disconnected.Close()
 
-	tune := func(configHome, args string) {
+	// The companion keys are global-only declared keys, so config.tune needs
+	// a lead session_key; register one in the cache the stdio child shares.
+	leadKey, err := (&sessionStore{cacheHome: opts.CacheHome}).mint(root, roleLead, "companion-stdio-parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tune := func(configHome string, args map[string]any) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		args["session_key"] = leadKey
+		rawArgs, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCompanionStdioHandoff$")
 		cmd.Env = append(os.Environ(), "WS_TEST_COMPANION_ROOT="+root,
 			"WS_TEST_COMPANION_CACHE="+opts.CacheHome, "WS_TEST_COMPANION_CONFIG="+configHome)
-		cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":` + args + "}}\n")
+		cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"config.tune","arguments":` + string(rawArgs) + "}}\n")
 		raw, err := cmd.CombinedOutput()
 		line, _, _ := strings.Cut(string(raw), "\n")
 		var reply struct {
@@ -333,11 +345,11 @@ func TestCompanionStdioHandoff(t *testing.T) {
 			t.Fatalf("stdio config.tune: %v, %s", err, raw)
 		}
 	}
-	tune(opts.ConfigHome, `{"key":"dashboard.companion_stage_scene","value":"midwater"}`)
+	tune(opts.ConfigHome, map[string]any{"key": "dashboard.companion_stage_scene", "value": "midwater"})
 	want.StageScene = "midwater"
 	expectCompanion(t, stream, want)
 
-	tune(opts.ConfigHome, `{"key":"dashboard.companion_enabled","value":"true"}`)
+	tune(opts.ConfigHome, map[string]any{"key": "dashboard.companion_enabled", "value": "true"})
 	want.Level, want.Enabled = "messenger", true
 	expectCompanion(t, stream, want)
 	reconnected := open()
@@ -363,20 +375,20 @@ func TestCompanionStdioHandoff(t *testing.T) {
 	expectCompanion(t, stream, want)
 	expectCompanion(t, reconnected, want)
 
-	tune(t.TempDir(), `{"key":"dashboard.companion_enabled","value":"true"}`)
-	tune(opts.ConfigHome, `{"key":"dashboard.companion_enabled","reset":true}`)
+	tune(t.TempDir(), map[string]any{"key": "dashboard.companion_enabled", "value": "true"})
+	tune(opts.ConfigHome, map[string]any{"key": "dashboard.companion_enabled", "reset": true})
 	want.Level, want.Enabled = "off", false
 	expectCompanion(t, stream, want)
 	expectCompanion(t, reconnected, want)
 
 	// A 0.51.0 stdio client's deprecated companion_mode write reaches the
 	// daemon's shells the same way and resets the same way.
-	tune(opts.ConfigHome, `{"key":"dashboard.companion_mode","value":"full"}`)
+	tune(opts.ConfigHome, map[string]any{"key": "dashboard.companion_mode", "value": "full"})
 	// The pack is stored now, so the legacy on picks avatar.
 	want.Level, want.Enabled = "avatar", true
 	expectCompanion(t, stream, want)
 	expectCompanion(t, reconnected, want)
-	tune(opts.ConfigHome, `{"key":"dashboard.companion_mode","reset":true}`)
+	tune(opts.ConfigHome, map[string]any{"key": "dashboard.companion_mode", "reset": true})
 	want.Level, want.Enabled = "off", false
 	expectCompanion(t, stream, want)
 	expectCompanion(t, reconnected, want)

@@ -96,7 +96,8 @@
         parent: row.closest(".rkids")?.dataset.parent, busy: row.dataset.busy === "1",
         top: !row.hasAttribute("data-g"), active: row.dataset.active === "1",
         kap: !!row.querySelector(".kap"), err: !!row.querySelector(".hb.err"),
-        asks: row.dataset.asks === undefined ? null : row.dataset.asks, title: row
+        asks: row.dataset.asks === undefined ? null : row.dataset.asks,
+        unheldAsks: row.dataset.unheldAsks === undefined ? null : row.dataset.unheldAsks, title: row
       })), next = new Map();
       const childApprovals = new Set();
       inactiveRids = new Set();
@@ -125,7 +126,10 @@
         const active = busy && (working || !!(previous?.busy && previous.active));
         const approval = row.ap || top && !childApprovals.has(id) && row.kap;
         const failure = row.err;
-        const asks = row.asks === null ? null : new Set(row.asks.trim().split(/\s+/).filter(Boolean));
+        // Held asks are user-deferred: prefer data-unheld-asks (empty means
+        // none) and fall back to raw asks only when an older server omits it.
+        const rawAsks = row.unheldAsks != null ? row.unheldAsks : row.asks;
+        const asks = rawAsks == null ? null : new Set(rawAsks.trim().split(/\s+/).filter(Boolean));
         next.set(id, { busy, active, working, top, approval, failure, asks });
         if (baseline) continue;
         if (failure && !previous?.failure) offer(id, "session.error", 70, 0);

@@ -106,6 +106,7 @@ type ConvBoardRequest struct {
 // ConvBoardResponse is a read-only board peek.
 type ConvBoardResponse struct {
 	ConvPeekTarget
+	// OpenAskIDs excludes daemon-held (user-deferred) asks.
 	OpenAskIDs []string `json:"open_ask_ids,omitempty"`
 	Board      string   `json:"board,omitempty"`
 }
@@ -134,7 +135,8 @@ func (d *Daemon) ConvBoard(ctx context.Context, req ConvBoardRequest) (ConvBoard
 	}
 	res := ConvBoardResponse{ConvPeekTarget: t}
 	if s, ok := d.index.Session(t.SessionID); ok {
-		res.OpenAskIDs = strings.Fields(s.OpenAskIDs)
+		// Held asks are user-deferred; the companion never surfaces them.
+		res.OpenAskIDs = strings.Fields(s.OpenUnheldAskIDs)
 		if !s.HasBoard {
 			return res, nil
 		}

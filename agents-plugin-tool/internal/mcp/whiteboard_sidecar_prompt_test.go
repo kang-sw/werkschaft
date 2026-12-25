@@ -464,6 +464,10 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"prune completed/superseded items",
 		"Never fabricate numbers or placeholder metrics",
 		"with sparse data, compact prose or a short Markdown table is the honest fallback",
+		"Before ending a dispatch with no committed change, confirm current board state with at least one `{{.McpNamespace}}/whiteboard.query` in that dispatch",
+		"a dispatch with no board tool call, or with failed tool calls and no commit, is reported as `failed`",
+		"Open items marked `held: true` (`[held]` in query output) are deferred by the user: leave them unchanged (no patch, tidy, or supersede) unless the intent names them",
+		"An intent targeting only held items is a no-change dispatch: confirm them via `{{.McpNamespace}}/whiteboard.query` and note the skip under `## Issues`.",
 	} {
 		if !strings.Contains(string(executor), want) {
 			t.Errorf("shipped executor prompt lost %q", want)

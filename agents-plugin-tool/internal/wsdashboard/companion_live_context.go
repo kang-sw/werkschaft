@@ -92,10 +92,11 @@ func companionRosterStatus(s Session) string {
 	return ""
 }
 
-// openAskCount counts a session's open policy/check asks from its in-memory
-// space-separated id set, falling back to the policy count.
+// openAskCount counts a session's unheld open policy/check asks from its
+// in-memory space-separated id set, falling back to the (hold-excluding)
+// policy count.
 func openAskCount(s Session) int {
-	if n := len(strings.Fields(s.OpenAskIDs)); n > 0 {
+	if n := len(strings.Fields(s.OpenUnheldAskIDs)); n > 0 {
 		return n
 	}
 	return max(s.CountPolicy, 0)

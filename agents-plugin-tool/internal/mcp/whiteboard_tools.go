@@ -170,11 +170,24 @@ func whiteboardDirtyingTool(name string) bool {
 // or claims inputs from the lead's current inbox.
 func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.update"
+	sidecar := sublead != nil && sublead.sidecar
+	// Every executor entry counts toward the request's board-tool
+	// evidence; a refusal that charges no intent key also counts as
+	// unattributed so prepare cannot settle it as a clean noop. The deferred
+	// charge runs after update.unlock (LIFO), never under p.mu.
+	attributed := false
+	if sidecar {
+		s.noteBoardExecutorCall(sublead, boardExecutorUpdate)
+		defer func() {
+			if !attributed {
+				s.noteBoardExecutorCall(sublead, boardExecutorUnattributedUpdate)
+			}
+		}()
+	}
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	sidecar := sublead != nil && sublead.sidecar
 	refusal := func(problems []string) string {
 		if sublead != nil && !sidecar {
 			return s.commandRefusal(tool, problems, whiteboardStatusPlaybookName)
@@ -193,6 +206,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				if commandText, ok := raw.(string); ok {
 					if update := s.boardIntentCandidateForCommands(sublead, commandText); update != nil {
 						update.chargeRefusal(problems)
+						attributed = true
 					}
 				}
 			}
@@ -214,7 +228,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		if sublead.boardKey != key {
 			return toolErrorTextResponse(id, "whiteboard executor owner mismatch")
 		}
-		update, commands, err = s.boardIntentUpdate(sublead, commands)
+		update, commands, attributed, err = s.boardIntentUpdate(sublead, commands)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -319,6 +333,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	}
 	if sidecar {
 		sb.WriteString(whiteboardAcceptedResult(outcome))
+		sb.WriteString(whiteboardHeldPatchInfo(outcome.HeldPatches))
 		if len(problems) != 0 {
 			return toolErrorTextResponse(id, sb.String()+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
 		}
@@ -342,6 +357,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	if outcome.Info != "" {
 		sb.WriteString("info: " + outcome.Info + "\n")
 	}
+	sb.WriteString(whiteboardHeldPatchInfo(outcome.HeldPatches))
 	if len(problems) == 0 {
 		sb.WriteString(s.whiteboardSeen.remind(key, outcome.PreExistingOpenAsks))
 	}
@@ -381,6 +397,41 @@ func (s *Server) subleadWhiteboardResult(id json.RawMessage, out wswhiteboard.Ou
 	return toolErrorTextResponse(id, sb.String())
 }
 
+// whiteboardHeldPatchInfo is one line naming the patched items that were on
+// user hold and whether each hold survived: a non-question edit keeps it; a
+// re-ask or a status change away from open clears it.
+func whiteboardHeldPatchInfo(patches []wswhiteboard.HeldPatch) string {
+	if len(patches) == 0 {
+		return ""
+	}
+	var kept, reasked, closed []string
+	for _, p := range patches {
+		label := wswhiteboard.FormatID(p.ID)
+		switch {
+		case p.Kept:
+			kept = append(kept, label)
+		case p.Open:
+			reasked = append(reasked, label)
+		default:
+			closed = append(closed, label)
+		}
+	}
+	var parts []string
+	for _, group := range []struct {
+		ids  []string
+		text string
+	}{
+		{kept, "hold kept (non-question edit)"},
+		{reasked, "hold cleared (question changed)"},
+		{closed, "hold cleared (no longer open)"},
+	} {
+		if len(group.ids) > 0 {
+			parts = append(parts, strings.Join(group.ids, ", ")+" "+group.text)
+		}
+	}
+	return "info: patched items on user hold: " + strings.Join(parts, "; ") + ".\n"
+}
+
 func whiteboardFailedRetry(out wswhiteboard.Outcome) string {
 	if out.Failed == "" {
 		return ""
@@ -411,6 +462,9 @@ func (s *Server) handleWhiteboardQuery(ctx context.Context, id json.RawMessage, 
 	if sublead != nil && sublead.explorer {
 		return s.handleExplorerQuery(ctx, id, args, sublead)
 	}
+	// An executor read counts even when refused, as a daemon-observed
+	// board-tool call for this request.
+	s.noteBoardExecutorCall(sublead, boardExecutorRead)
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)

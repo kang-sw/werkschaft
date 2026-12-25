@@ -150,7 +150,8 @@ func TestDoCallbacksNeverExitTheLoopGoroutine(t *testing.T) {
 // updates Sends and LastActiveAt under mu; the copy goes through c.record()
 // instead, as 340acfb0a settled. It does not see an alias (`r := c.rec; f(r)`)
 // or a copy in a loop handler not reached through do, and single-field reads
-// of loop-written fields stay unlocked by design.
+// of loop-written fields stay unlocked by design. TestConvRecStaticGuard
+// (conv_rec_guard_test.go) is the broader, type-checked guard for this rule.
 func TestDoCallbacksPassNoRecordFieldAsCallArgument(t *testing.T) {
 	t.Parallel()
 	if found := scanPackage(t, false, doCallbackRecordCopies); len(found) > 0 {

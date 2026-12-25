@@ -147,6 +147,7 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 		return Outcome{}, nil, false, fmt.Errorf("whiteboard board DB has no state")
 	}
 	beforeEntry := b.state.EntrySeq
+	heldBefore := b.heldIDsLocked()
 	work, out, problems := applyWork(b.state, commands, env)
 	if work == nil || (len(problems) > 0 && (out.Accepted == 0 || out.Unpartitioned)) {
 		return out, problems, false, nil
@@ -159,7 +160,55 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 	if err := b.commitWorkLocked(work, out.MockupBundles); err != nil {
 		return out, problems, false, err
 	}
+	if len(heldBefore) > 0 {
+		b.applyHoldOutcomeLocked(&out, heldBefore)
+	}
 	return out, problems, true, nil
+}
+
+// applyHoldOutcomeLocked reconciles a committed batch's outcome with the
+// in-memory holds (no SQLite read): user-held asks leave the stale-ask
+// reminder, and every patched item held before the batch reports whether
+// its hold survived the commit.
+func (b *BoardDB) applyHoldOutcomeLocked(out *Outcome, heldBefore []int) {
+	heldAfter := b.heldIDsLocked()
+	if len(heldAfter) > 0 && len(out.PreExistingOpenAsks) > 0 {
+		kept := out.PreExistingOpenAsks[:0]
+		for _, topic := range out.PreExistingOpenAsks {
+			items := topic.Items[:0]
+			for _, item := range topic.Items {
+				if _, held := slices.BinarySearch(heldAfter, item.ID); !held {
+					items = append(items, item)
+				}
+			}
+			if len(items) > 0 {
+				topic.Items = items
+				kept = append(kept, topic)
+			}
+		}
+		if len(kept) == 0 {
+			kept = nil
+		}
+		out.PreExistingOpenAsks = kept
+	}
+	var open map[int]bool
+	for _, id := range out.patched {
+		if _, wasHeld := slices.BinarySearch(heldBefore, id); !wasHeld {
+			continue
+		}
+		if slices.ContainsFunc(out.HeldPatches, func(h HeldPatch) bool { return h.ID == id }) {
+			continue
+		}
+		if open == nil {
+			open = make(map[int]bool, len(b.state.Items))
+			for _, item := range b.state.Items {
+				open[item.ID] = item.Status == StatusOpen
+			}
+		}
+		_, kept := slices.BinarySearch(heldAfter, id)
+		out.HeldPatches = append(out.HeldPatches, HeldPatch{ID: id, Kept: kept, Open: open[id]})
+	}
+	slices.SortFunc(out.HeldPatches, func(a, c HeldPatch) int { return a.ID - c.ID })
 }
 
 type entryLoc struct{ topic, entry, seq int }
@@ -275,12 +324,12 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if b.revisionSlot == 1 {
 		nextRevisionSlot = 2
 	}
-	clearAllHolds, clearHoldIDs := boardHoldClears(b.state, work, b.holds)
+	clearAllHolds, clearHoldIDs, holdRebinds := boardHoldClears(b.state, work, b.holds)
 	insertedBundles, err := boardWriteDelta(tx, beforeRows, afterRows, b.generation+1, b.importedGeneration, nextRevisionSlot, b.state, work, bundleMap)
 	if err != nil {
 		return err
 	}
-	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs); err != nil {
+	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs, holdRebinds); err != nil {
 		return err
 	}
 	if err := writeBoardDisplay(tx, prepared.display, priorDisplay, afterRows.Dirs, b.generation+1); err != nil {
@@ -301,7 +350,15 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 		for _, id := range clearHoldIDs {
 			delete(b.holds, id)
 		}
+		for _, r := range holdRebinds {
+			h := b.holds[r.ID]
+			h.Changed = r.Changed
+			b.holds[r.ID] = h
+		}
 	}
+	// A rebind leaves the held set unchanged, so holdRev stays: the patched
+	// item's topic already invalidates through its items revision, and a bump
+	// would needlessly drop every other topic's cached timeline view.
 	if clearAllHolds || len(clearHoldIDs) > 0 {
 		b.holdRev++
 	}

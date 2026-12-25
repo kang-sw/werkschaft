@@ -1254,3 +1254,28 @@ func TestConvBoardPeekSourceByteCap(t *testing.T) {
 		t.Fatalf("conv.board source: ok=%v problems=%v err=%v bytes=%d text=%s", ok, problems, err, len(text), text)
 	}
 }
+
+// A wb:patch on a user-held item reports whether the hold survived: a
+// non-question edit keeps it, a re-ask or a move off open clears it.
+// Patches on unheld items add no hold line.
+func TestWhiteboardUpdateHeldPatchInfo(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="t"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="policy"><wb:title>Reword</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>Drop</wb:title></wb:add><wb:add class="check"><wb:title>Free</wb:title></wb:add></wb:topic>`)
+	if text := f.update(t, `<wb:patch id="4"><wb:why>context</wb:why></wb:patch>`); strings.Contains(text, "on user hold") {
+		t.Fatalf("unheld patch reported a hold:\n%s", text)
+	}
+	f.holdBoardItems(t, 1, 2, 3)
+	text := f.update(t, `<wb:patch id="1"><wb:recommend>b</wb:recommend></wb:patch><wb:patch id="2"><wb:title>Reworded</wb:title></wb:patch><wb:patch id="3" status="withdrawn"/>`)
+	want := "patched items on user hold: (01) hold kept (non-question edit); (02) hold cleared (question changed); (03) hold cleared (no longer open)."
+	if got := resultLine(t, text, "info: patched items on user hold"); "patched items on user hold"+got != want {
+		t.Fatalf("hold line = %q, want %q\n%s", "patched items on user hold"+got, want, text)
+	}
+	text = f.update(t, `<wb:topic name="t"><wb:panel recap="progress">progress</wb:panel></wb:topic><wb:patch id="1"><wb:why>more context</wb:why></wb:patch>`)
+	if got := resultLine(t, text, "info: patched items on user hold: "); got != "(01) hold kept (non-question edit)." {
+		t.Fatalf("second hold line = %q\n%s", got, text)
+	}
+	if line := staleAskLine(t, f.update(t, `<wb:topic name="t"><wb:panel recap="again">again</wb:panel></wb:topic>`)); strings.Contains(line, "(01)") || !strings.Contains(line, "(02)") {
+		t.Fatalf("kept hold leaked into the stale-ask nudge: %s", line)
+	}
+}

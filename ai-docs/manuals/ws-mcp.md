@@ -809,10 +809,13 @@ under `<cache root>/dashboard/`:
   the lock-owning daemon: schema 1, retained executable path, version, SHA-256
   and build time. Still written and retained alongside its hashed
   `ws-mcp-dashboard-<sha256[:16]><ext>` twin for older launchers (and on
-  Windows as verified restore bytes if a running daemon detects canonical
-  drift); new Windows launches execute only `bin/ws-mcp-dashboard.exe` and
-  never the twin. Hosted launchers reread and validate it only when a daemon
-  start is needed. Older daemons ignore it; settled binaries remain available.
+  Windows and macOS as verified restore bytes if a running daemon detects
+  canonical drift). New Windows launches execute only
+  `bin/ws-mcp-dashboard.exe` and never the twin. On macOS, the Python starter
+  runs the staged twin when canonical does not match, while winning daemons and
+  holders execute only `bin/ws-mcp-dashboard`. Hosted launchers reread and
+  validate it only when a daemon start is needed. Older daemons ignore it;
+  settled binaries remain available.
   The retired `hosted-plugin-roots.json` registry is ignored, not migrated.
 - `hosted-packages/<ws|wsflow>/<hash>/` - retained launcher plus that package's
   five embedded manifests.
@@ -820,9 +823,11 @@ under `<cache root>/dashboard/`:
   pid, version, and the shutdown token; `launcher-start.lock` - the persistent
   advisory lock updated Python launchers and `scripts/dev.py` hold across a
   necessary daemon start (Electron's Go child joins it via `JoinStarterLock`);
-  `bin/ws-mcp-dashboard.exe` and `bin/ws-mcp-dashboard.publish.lock` - on
-  Windows, the single canonical daemon executable and its exclusive
-  share-mode-zero publication lock;
+  `bin/ws-mcp-dashboard[.exe]` and `bin/ws-mcp-dashboard.publish.lock` - on
+  Windows and macOS, the single canonical daemon executable (single-link `0755`
+  on macOS) and its publisher lock (Windows exclusive share-mode-zero open;
+  macOS Go-only `gofrs/flock` on the persistent empty file, never unlinked, no
+  Node/Python change);
   `dashboard.log` - the running daemon's
   log, including one line per session added to or removed from its index;
   `lan-token` - the LAN access token (LAN mode only), kept across daemon
@@ -3182,11 +3187,24 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    `keepRunning`) and only a winning replacement publishes. The hashed
    `ws-mcp-dashboard-<sha256[:16]><ext>` twin (`StageExecutable` /
    `LaunchCandidate`) is still written and retained with schema-1
-   `last-running-executable.json` for older launchers (and used on Windows by
-   `PrepareHolderLaunch` to restore canonical bytes if a running daemon sees
-   canonical drift when no starter holds `launcher-start.lock`), but new Windows
-   code never executes the twin. On macOS, callers execute the stable
-   `<daemon dir>/bin/ws-mcp-dashboard` path when matching; on Linux, callers
+   `last-running-executable.json` for older launchers (and used on Windows and
+   macOS by `PrepareHolderLaunch` to restore canonical bytes if a running daemon
+   sees canonical drift when no starter holds `launcher-start.lock`). New
+   Windows code never executes the twin. On macOS, the Python starter still runs
+   the staged twin when `bin/ws-mcp-dashboard` does not match
+   (`agents-plugin-wsflow/bin/ws-mcp-launcher.py:1954-1959,1996-2006`), while
+   winning daemons and holders execute only canonical `bin/ws-mcp-dashboard`.
+   `LaunchCandidate` stages only the twin without taking the publisher lock.
+   Go's winning detached launch (`internal/wsdashboard/spawn_launch_darwin.go`
+   / `spawn_launch_canonical.go`) acquires the Go-only `gofrs/flock`
+   `bin/ws-mcp-dashboard.publish.lock` (lock order `launcher-start.lock`, then
+   `ws-mcp-dashboard.publish.lock`, no Node/Python changes), publishes the
+   canonical single-link `0755` `<daemon dir>/bin/ws-mcp-dashboard`, and spawns
+   via direct `setsid` to preserve kernel starter ancestry while holding the
+   lock through `wsexecidentity.Await` (`WS_DASHBOARD_EXPECTED_HASH`). Core,
+   PTY, and Shard holder launches share `PrepareHolderLaunch` without handle
+   pinning and retry bounded `wsexecidentity.Await`/fresh-or-forwarded mismatch
+   races up to 3 total attempts (`internal/wsholdergo`). On Linux, callers
    execute their own launch image.
 
    Callers pass `WS_MCP_DAEMON_START_SERVE=1` (consumed and scrubbed
@@ -3523,7 +3541,7 @@ Current launcher inputs:
 | `WS_MCP_PI_ENDPOINT` | Set beside `WS_MCP_PI_TOKEN`: the dashboard daemon's loopback base URL. `WS_MCP_PI_TOKEN`, `WS_MCP_PI_ENDPOINT`, and `WS_MCP_AGENT_SESSION_KEY` are scrubbed from child process environments. |
 | `WS_MCP_NAMESPACE` | Caller-visible MCP namespace. Empty/unset, legacy `ws`, `wsflow`, and custom display namespaces all resolve the canonical wsflow resources; the namespace does not select capability policy. |
 | `WS_MCP_SETUP_TOOL` | Advertised setup tool name override; empty or unset defaults to `ws.setup`. |
-| `WS_MCP_CONFIG_MANIFESTS` | Caller-owned adapter config manifests, separated by the platform path-list separator (`:` POSIX, `;` Windows); `;` is accepted everywhere. Declared keys become `config.tune`-writable, cataloged by `config.list`, and typed in `config.get`; rejected manifests appear in stderr and `config.list`. Both wsflow launch configs list `config-manifest.json` (`claude.`; conservative defaults pinned by `TestShippedClaudePackageDefaults`), `agy-config-manifest.json` (`agy.`; model wait 0, retries 3, stall log check on, HTTP/2 frame trace off), and `dashboard-config-manifest.json` (`dashboard.`; enabled on, port 29417, global-only LAN off). Hosted stored `ws` selections use these same defaults; explicit user overrides remain effective. Stall log checking cuts a hosted agy model wait only when its worker log has no response headers; HTTP/2 tracing uses `GODEBUG=http2debug=2` and `agy-http2-frames.log`. Codex paths are relative to plugin-root `cwd: "."`; Claude paths use `${CLAUDE_PLUGIN_ROOT}`. Package resource selection leaves this caller-supplied list intact. Missing paths leave their keys undeclared; check `config.list` after changing the list. |
+| `WS_MCP_CONFIG_MANIFESTS` | Caller-owned adapter config manifests, separated by the platform path-list separator (`:` POSIX, `;` Windows); `;` is accepted everywhere. Declared keys become `config.tune`-writable, cataloged by `config.list`, and typed in `config.get`; rejected manifests appear in stderr and `config.list`. Manifest-declared (and `extraDeclaredConfigKeys`) keys that are global-only automatically require a lead `session_key` for `config.tune` (`RequiresLeadAuthority` derived from `wsconfig.GlobalOnly`), matching hand-written global-only rows. Both wsflow launch configs list `config-manifest.json` (`claude.`; conservative defaults pinned by `TestShippedClaudePackageDefaults`), `agy-config-manifest.json` (`agy.`; model wait 0, retries 3, stall log check on, HTTP/2 frame trace off), and `dashboard-config-manifest.json` (`dashboard.`; enabled on, port 29417, global-only LAN off). Hosted stored `ws` selections use these same defaults; explicit user overrides remain effective. Stall log checking cuts a hosted agy model wait only when its worker log has no response headers; HTTP/2 tracing uses `GODEBUG=http2debug=2` and `agy-http2-frames.log`. Codex paths are relative to plugin-root `cwd: "."`; Claude paths use `${CLAUDE_PLUGIN_ROOT}`. Package resource selection leaves this caller-supplied list intact. Missing paths leave their keys undeclared; check `config.list` after changing the list. |
 | `WS_MCP_CLI_NAME` | Declared `ws-cli` / `wsflow-cli` shim or Python launcher command used in printed mailbox wait and re-arm guidance when it matches the supported safe form. The launcher sets it unless already set; an absent or unrecognized value uses an illustrative Python launcher path, never the runtime binary. |
 
 Launcher diagnostics must go to stderr. Stdout belongs to the MCP JSON-RPC

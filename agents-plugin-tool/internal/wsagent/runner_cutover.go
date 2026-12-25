@@ -209,7 +209,7 @@ func (r *Runner) settleCutoverCandidate(id string) error {
 		return nil
 	}
 	var settleErr error
-	if !c.do(func() { settleErr = c.settleCutoverLocked() }) {
+	if !c.do(func() { settleErr = c.settleCutoverOnLoop() }) {
 		// The loop ended (closed at startup or retired): settlement is
 		// complete only if the durable record no longer shows an open
 		// ordinary turn or a dead binding.
@@ -222,19 +222,20 @@ func (r *Runner) settleCutoverCandidate(id string) error {
 	return settleErr
 }
 
-// settleCutoverLocked runs on the conversation loop. It preserves the
+// settleCutoverOnLoop runs on the conversation loop without c.mu (so it
+// reads the whole record only through c.record()). It preserves the
 // checkReattach -> processGone -> processEnded sequence the holder scan
 // already ran (checkReattach here is idempotent after it) and settles the
 // residual processless cases that sequence never reaches: a stale HostPID
 // with no HolderID, an ordinary open turn whose identity a crash cleared
 // before interrupted(), and unconfirmed steers on a processless candidate.
-func (c *conv) settleCutoverLocked() error {
-	if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.rec.handedOff() {
+func (c *conv) settleCutoverOnLoop() error {
+	if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.record().handedOff() {
 		return nil
 	}
 	if c.replaying && c.proc != nil {
 		c.checkReattach()
-		if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.rec.handedOff() {
+		if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.record().handedOff() {
 			return nil
 		}
 	}
@@ -319,7 +320,7 @@ func (c *conv) cutoverSettlementErr() error {
 	if dirty {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: record write pending", c.rec.ReplyID)
 	}
-	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closedMirror.Load() && c.rec.ClosedAt == "" && !c.rec.handedOff() {
+	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closedMirror.Load() && c.rec.ClosedAt == "" && !c.record().handedOff() {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: turn still open", c.rec.ReplyID)
 	}
 	if c.rec.HolderID != "" || c.rec.HostPID != 0 {

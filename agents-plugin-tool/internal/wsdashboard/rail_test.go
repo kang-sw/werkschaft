@@ -1665,7 +1665,7 @@ func TestRailUnregisteredWorkspaceSessionsKeepNotificationRows(t *testing.T) {
 	pend.Approval = &ApprovalWait{Tool: "Bash", Args: "make"}
 	pend.Busy, pend.Active = true, true
 	rej := &view.RejectedWorkspaces[0].Sessions[0]
-	rej.OpenAskIDs = "q1 q2"
+	rej.OpenAskIDs, rej.OpenUnheldAskIDs = "q1 q2", "q1 q2"
 	view.CanAdd = true
 
 	reg, err := renderRailRegion(view, "en")

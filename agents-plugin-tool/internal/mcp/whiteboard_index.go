@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -44,18 +45,24 @@ type boardIndexItem struct {
 	ID    int    `json:"id"`
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
+	Held  bool   `json:"held,omitempty"`
 }
+
+// boardIndexTopicSummary's HeldItemIDs is the user-held subset of the kept
+// OpenItemIDs.
 type boardIndexTopicSummary struct {
 	Topic            string `json:"topic"`
 	Title            string `json:"title,omitempty"`
 	State            string `json:"state"`
 	OpenItemIDs      []int  `json:"open_item_ids,omitempty"`
+	HeldItemIDs      []int  `json:"held_item_ids,omitempty"`
 	OmittedOpenItems int    `json:"omitted_open_items,omitempty"`
 }
 type idxPanel struct{ id, title string }
 type idxItem struct {
 	id          int
 	kind, title string
+	held        bool
 }
 
 // idxTopic is the normalized topic both codecs allocate from; omit*
@@ -89,7 +96,7 @@ func idxTopics(in []wswhiteboard.IndexTopic) []idxTopic {
 			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
 		}
 		for _, it := range t.OpenItems {
-			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title)})
+			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title), it.Held})
 		}
 		out = append(out, nt)
 	}
@@ -110,6 +117,8 @@ type idxPlan struct {
 // including the omitted-topics marker at its worst-case upper count;
 // markerCost reserves each topic's markers at total counts (actuals
 // only shrink); identity/panel/item costs include their separator byte.
+// itemCost also charges a held item's own marker or held-ID list entry,
+// with firstHeld adding that list's frame once per topic.
 type idxCodec struct {
 	overhead     func(topics []idxTopic, omittedUpper int) int
 	identityCost func(t idxTopic) int
@@ -117,7 +126,7 @@ type idxCodec struct {
 	fitTitle     func(t idxTopic, avail int) string
 	titleCost    func(fitted string) int
 	panelCost    func(p idxPanel, first bool) int
-	itemCost     func(it idxItem, first bool, detailed bool) int
+	itemCost     func(it idxItem, first, firstHeld, detailed bool) int
 }
 
 // allocateIdx drops over-budget identities wherever they sit, then tail
@@ -164,6 +173,7 @@ func allocateIdx(topics []idxTopic, omitted int, c idxCodec) idxPlan {
 		remaining += c.titleCost(plan.titles[i])
 	}
 	for i, t := range topics {
+		keptHeld := 0
 		if t.detailed {
 			for _, p := range t.panels {
 				cost := c.panelCost(p, plan.keptPanel[i] == 0)
@@ -174,11 +184,14 @@ func allocateIdx(topics []idxTopic, omitted int, c idxCodec) idxPlan {
 			}
 		}
 		for _, it := range t.items {
-			cost := c.itemCost(it, plan.keptItem[i] == 0, t.detailed)
+			cost := c.itemCost(it, plan.keptItem[i] == 0, keptHeld == 0, t.detailed)
 			if remaining+cost > boardIndexMaxBytes {
 				break
 			}
 			remaining, plan.keptItem[i] = remaining+cost, plan.keptItem[i]+1
+			if it.held {
+				keptHeld++
+			}
 		}
 	}
 	return plan
@@ -265,11 +278,15 @@ func jsonIdxCodec() idxCodec {
 		panelCost: func(p idxPanel, first bool) int {
 			return elem(boardIndexPanel{ID: p.id, Title: p.title}, `,"panels":[]`, first)
 		},
-		itemCost: func(it idxItem, first bool, detailed bool) int {
+		itemCost: func(it idxItem, first, firstHeld, detailed bool) int {
 			if detailed {
-				return elem(boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title}, `,"open_items":[]`, first)
+				return elem(boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title, Held: it.held}, `,"open_items":[]`, first)
 			}
-			return elem(it.id, `,"open_item_ids":[]`, first)
+			n := elem(it.id, `,"open_item_ids":[]`, first)
+			if it.held {
+				n += elem(it.id, `,"held_item_ids":[]`, firstHeld)
+			}
+			return n
 		},
 	}
 }
@@ -313,7 +330,7 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 				topic.Panels = append(topic.Panels, boardIndexPanel{ID: p.id, Title: p.title})
 			}
 			for _, it := range t.items[:plan.keptItem[i]] {
-				topic.OpenItems = append(topic.OpenItems, boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title})
+				topic.OpenItems = append(topic.OpenItems, boardIndexItem{ID: it.id, Kind: it.kind, Title: it.title, Held: it.held})
 			}
 			snap.Touched = append(snap.Touched, topic)
 		} else {
@@ -323,6 +340,9 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 			}
 			for _, it := range t.items[:plan.keptItem[i]] {
 				summary.OpenItemIDs = append(summary.OpenItemIDs, it.id)
+				if it.held {
+					summary.HeldItemIDs = append(summary.HeldItemIDs, it.id)
+				}
 			}
 			snap.OtherOpen = append(snap.OtherOpen, summary)
 		}
@@ -363,6 +383,9 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 	}
 	itemElem := func(it idxItem, detailed bool) string {
 		s := wswhiteboard.FormatID(it.id)
+		if it.held {
+			s += "[held]"
+		}
 		if !detailed {
 			return s
 		}
@@ -410,7 +433,7 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 			return cost(" " + fitted)
 		},
 		panelCost: func(p idxPanel, first bool) int { return seg(" panels=", panelElem(p), first) },
-		itemCost: func(it idxItem, first bool, detailed bool) int {
+		itemCost: func(it idxItem, first, _, detailed bool) int {
 			return seg(" items=", itemElem(it, detailed), first)
 		},
 	}
@@ -463,7 +486,7 @@ func (idx *boardIndexSnapshot) text() string {
 			nt.panels = append(nt.panels, idxPanel{idxLine(p.ID), idxLine(p.Title)})
 		}
 		for _, it := range t.OpenItems {
-			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title)})
+			nt.items = append(nt.items, idxItem{it.ID, idxLine(it.Kind), idxLine(it.Title), it.Held})
 		}
 		topics = append(topics, nt)
 	}
@@ -473,7 +496,7 @@ func (idx *boardIndexSnapshot) text() string {
 			omitItems: max(s.OmittedOpenItems, 0),
 		}
 		for _, id := range s.OpenItemIDs {
-			nt.items = append(nt.items, idxItem{id: id})
+			nt.items = append(nt.items, idxItem{id: id, held: slices.Contains(s.HeldItemIDs, id)})
 		}
 		topics = append(topics, nt)
 	}

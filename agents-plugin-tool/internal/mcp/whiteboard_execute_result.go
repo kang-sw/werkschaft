@@ -21,14 +21,18 @@ import (
 const maxBoardReportBytes = 4096
 
 type boardExecuteResult struct {
-	Status     string                       `json:"status"`
-	RequestID  string                       `json:"request_id"`
-	AgentID    string                       `json:"agent_id,omitempty"`
-	Results    map[string]boardIntentResult `json:"results,omitempty"`
-	Error      string                       `json:"error,omitempty"`
-	Retryable  bool                         `json:"retryable,omitempty"`
-	Report     string                       `json:"report,omitempty"`
-	BoardIndex *boardIndexSnapshot          `json:"board_index,omitempty"`
+	Status    string                       `json:"status"`
+	RequestID string                       `json:"request_id"`
+	AgentID   string                       `json:"agent_id,omitempty"`
+	Results   map[string]boardIntentResult `json:"results,omitempty"`
+	Error     string                       `json:"error,omitempty"`
+	Retryable bool                         `json:"retryable,omitempty"`
+	// FailureReason classifies a dispatched public execution whose
+	// uncommitted keys were promoted from noop to failed
+	// (zeroCommitFailureLocked); retryable stays false.
+	FailureReason string              `json:"failure_reason,omitempty"`
+	Report        string              `json:"report,omitempty"`
+	BoardIndex    *boardIndexSnapshot `json:"board_index,omitempty"`
 }
 
 type boardIntentResult struct {
@@ -188,6 +192,36 @@ func (p *boardExecution) interruptionLocked() string {
 	return p.clean(r.format(p.json))
 }
 
+// Zero-commit failure reasons for public executions, in precedence order.
+const (
+	boardFailureUnmatchedHeader = "unmatched_update_header"
+	boardFailureToolFailures    = "tool_failures_without_commit"
+	boardFailureNoBoardCalls    = "no_board_tool_calls"
+)
+
+// zeroCommitFailureLocked returns the turn-wide reason, and the lead's
+// recovery guidance, for promoting a clean public turn's uncommitted keys
+// from noop to failed, or "" when a noop is legitimate. The caller holds
+// p.mu. Precedence: a board write that reached no intent key, then
+// harness-reported tool failures, then no daemon-observed board call at
+// all (which also catches client-side tool rejections that never reach
+// the daemon). Routed executions never promote: read-only and direct
+// answers legitimately make no board call.
+func (p *boardExecution) zeroCommitFailureLocked(turn wsagent.TurnResult) (reason, guidance string) {
+	if p.route != nil || turn.Status != wsagent.TurnDone {
+		return "", ""
+	}
+	switch {
+	case p.boardUnattributedUpdates > 0:
+		return boardFailureUnmatchedHeader, "executor board writes matched no intent of this request, and nothing was committed for the affected keys. Inspect report and the board before dispatching again; if this repeats, retry with replace_executor: true"
+	case turn.ToolFailures > 0:
+		return boardFailureToolFailures, "executor tool calls failed, and nothing was committed for the affected keys. Inspect report and the board first; use replace_executor: true only if failures repeat across dispatches or the report shows the executor cannot reach board tools"
+	case p.boardReadCalls == 0 && p.boardUpdateCalls == 0:
+		return boardFailureNoBoardCalls, "executor made no board tool calls, so nothing was applied. Inspect report and the board, then retry with replace_executor: true"
+	}
+	return "", ""
+}
+
 // prepare runs on the runner's child loop. Seal writes before taking
 // the snapshot, but leave the reservation in place until checkpoint/settle.
 // Per-key and overall status derive solely from daemon-observed commits,
@@ -227,7 +261,8 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	}
 	r.Results = make(map[string]boardIntentResult, len(p.items))
 	var failed int
-	var anyChange bool
+	var anyChange, promoted bool
+	reason, guidance := p.zeroCommitFailureLocked(turn)
 	for key, e := range p.items {
 		item := e.boardIntentResult
 		anyChange = anyChange || e.changed
@@ -239,6 +274,11 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 			item.Error = e.refusal
 		case e.changed:
 			item.Status = "completed"
+		case reason != "":
+			// Failure evidence turns a silent noop into a visible failure,
+			// including the uncommitted keys of a mixed turn.
+			item.Error = guidance
+			promoted = true
 		default:
 			item.Status = "noop" // Clean turn, no committed change for this key.
 		}
@@ -259,6 +299,9 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		r.Status = "failed"
 	case anyChange:
 		r.Status = "completed"
+	}
+	if promoted {
+		r.Error, r.FailureReason = guidance, reason
 	}
 	touched := p.touchedTopicsLocked()
 	cleanse := []string{p.boardKey, p.childKey}
@@ -345,6 +388,9 @@ func (r boardExecuteResult) format(asJSON bool) string {
 	}
 	if r.Retryable {
 		fmt.Fprintf(&b, "\nretryable: true")
+	}
+	if r.FailureReason != "" {
+		fmt.Fprintf(&b, "\nfailure_reason: %s", r.FailureReason)
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Results)) {
 		item := r.Results[k]

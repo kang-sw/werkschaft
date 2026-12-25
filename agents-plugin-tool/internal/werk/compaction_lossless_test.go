@@ -148,6 +148,7 @@ func TestProseInstructionsDetailedContinuity(t *testing.T) {
 			"agent IDs",
 			"settled decisions with their rationale",
 			"verification status",
+			"Write every summary field strictly in English regardless of transcript language; keep non-English text only for short exact quotes of the user's verbatim input embedded in otherwise-English prose.",
 			"Omit credentials and raw tool output.",
 		} {
 			if !strings.Contains(got, want) {

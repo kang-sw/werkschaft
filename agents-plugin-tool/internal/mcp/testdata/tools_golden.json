@@ -2974,7 +2974,7 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop. Inspect errors and committed IDs before retrying partial work.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop and failure_reason on failed. Inspect errors and committed IDs before retrying partial work.",
     "inputSchema": {
       "properties": {
         "async": {

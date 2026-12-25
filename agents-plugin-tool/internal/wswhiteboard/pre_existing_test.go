@@ -119,3 +119,47 @@ func TestPreExistingOpenAsksOnlyEditedTopic(t *testing.T) {
 		t.Fatalf("sibling leaked: %+v", out.PreExistingOpenAsks)
 	}
 }
+
+// TestBoardDBApplyHeldAsksAndHeldPatches pins the BoardDB.Apply handoff:
+// user-held asks leave PreExistingOpenAsks (no stale-ask nudge), and each
+// patched item held before the batch reports whether its hold survived.
+func TestBoardDBApplyHeldAsksAndHeldPatches(t *testing.T) {
+	b, _ := createHoldTestBoard(t, preExistingSeed+`<wb:topic name="u"><wb:add class="policy"><wb:title>Policy</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="check"><wb:title>Unheld</wb:title></wb:add></wb:topic>`)
+	apply := func(commands string) Outcome {
+		t.Helper()
+		out, problems, committed, err := b.Apply(commands, Env{Now: testNow}, nil)
+		if err != nil || !committed || len(problems) > 0 {
+			t.Fatalf("Apply(%s) = committed %v err %v problems %v", commands, committed, err, problems)
+		}
+		return out
+	}
+	if _, _, err := b.SetHolds([]int{1}, true); err != nil {
+		t.Fatal(err)
+	}
+	out := apply(preExistingPanel)
+	if want := []TopicOpenAsks{{Topic: "t", Items: []OpenAsk{{2, "Second ask"}}}}; !reflect.DeepEqual(out.PreExistingOpenAsks, want) {
+		t.Fatalf("held ask reached the reminder: %+v", out.PreExistingOpenAsks)
+	}
+	if out.HeldPatches != nil {
+		t.Fatalf("HeldPatches without patches = %+v", out.HeldPatches)
+	}
+	if _, _, err := b.SetHolds([]int{2}, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := apply(preExistingPanel); out.PreExistingOpenAsks != nil {
+		t.Fatalf("all-held topic still reminded: %+v", out.PreExistingOpenAsks)
+	}
+
+	if _, _, err := b.SetHolds([]int{3, 4}, true); err != nil {
+		t.Fatal(err)
+	}
+	out = apply(`<wb:patch id="1"><wb:why>context only</wb:why></wb:patch><wb:patch id="1"><wb:why>again</wb:why></wb:patch>` +
+		`<wb:patch id="3"><wb:title>Policy reworded</wb:title></wb:patch><wb:patch id="4" status="withdrawn"/><wb:patch id="5"><wb:why>not held</wb:why></wb:patch>`)
+	want := []HeldPatch{{ID: 1, Kept: true, Open: true}, {ID: 3, Kept: false, Open: true}, {ID: 4, Kept: false, Open: false}}
+	if !reflect.DeepEqual(out.HeldPatches, want) {
+		t.Fatalf("HeldPatches = %+v, want %+v", out.HeldPatches, want)
+	}
+	if got := b.HeldIDs(); !reflect.DeepEqual(got, []int{1, 2}) {
+		t.Fatalf("HeldIDs = %v, want [1 2]", got)
+	}
+}

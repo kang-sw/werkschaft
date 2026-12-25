@@ -17,6 +17,26 @@ var ErrHoldItemNotFound = errors.New("whiteboard: hold item not found")
 // ErrHoldItemNotOpen reports a hold mutation targeting a non-open item ID.
 var ErrHoldItemNotOpen = errors.New("whiteboard: hold item is not open")
 
+// OpenHoldBound pins a Hold all write to the scope the user confirmed: Count
+// is the number of open, not-yet-held items in scope the confirm counted,
+// and MaxID, when positive, the highest item ID the page knew.
+type OpenHoldBound struct {
+	Count int
+	MaxID int
+}
+
+// OpenHoldMismatchError reports a bounded Hold all whose scope no longer
+// matches its bound; nothing was written. Count and MaxID describe the
+// scope's current open, not-yet-held items (MaxID 0 when there are none).
+type OpenHoldMismatchError struct {
+	Count int
+	MaxID int
+}
+
+func (e *OpenHoldMismatchError) Error() string {
+	return fmt.Sprintf("whiteboard: open hold scope changed (%d unheld, max id %d)", e.Count, e.MaxID)
+}
+
 type boardItemHold struct {
 	LoadedAt string
 	Changed  int
@@ -193,38 +213,71 @@ func (b *BoardDB) loadHoldsLocked() error {
 	return tx.Commit()
 }
 
-// boardHoldClears determines which item holds must be deleted in the same
-// transaction as a board state mutation: all holds when LoadedAt changed,
-// or individual holds whose item vanished, left StatusOpen, or advanced
-// Changed.
-func boardHoldClears(beforeState, afterState *State, holds map[int]boardItemHold) (clearAll bool, clearIDs []int) {
+// boardHoldRebind moves a kept hold onto an item's new Changed mark.
+type boardHoldRebind struct {
+	ID      int
+	Changed int
+}
+
+// boardHoldClears determines, in the same transaction as a board state
+// mutation, which item holds are deleted and which are rebound. All holds
+// clear when LoadedAt changed; a hold clears when its item vanished or left
+// StatusOpen, or when the edit re-asked it (ReaskedAt/Asked advanced: reopen,
+// retitle, class or options change). A hold whose open item changed only in
+// non-question fields (recommendation, rationale, links) is rebound to the
+// item's new Changed mark and stays held.
+func boardHoldClears(beforeState, afterState *State, holds map[int]boardItemHold) (clearAll bool, clearIDs []int, rebinds []boardHoldRebind) {
 	if len(holds) == 0 {
-		return afterState.LoadedAt != beforeState.LoadedAt, nil
+		return afterState.LoadedAt != beforeState.LoadedAt, nil, nil
 	}
 	if afterState.LoadedAt != beforeState.LoadedAt {
-		return true, nil
+		return true, nil, nil
 	}
 	afterByID := make(map[int]Item, len(afterState.Items))
 	for _, item := range afterState.Items {
 		afterByID[item.ID] = item
 	}
+	var beforeByID map[int]Item
 	for id, h := range holds {
 		item, ok := afterByID[id]
-		if !ok || item.Status != StatusOpen || item.Changed != h.Changed || h.LoadedAt != afterState.LoadedAt {
+		if !ok || item.Status != StatusOpen || h.LoadedAt != afterState.LoadedAt {
 			clearIDs = append(clearIDs, id)
+			continue
 		}
+		if item.Changed == h.Changed {
+			continue
+		}
+		if beforeByID == nil {
+			beforeByID = make(map[int]Item, len(beforeState.Items))
+			for _, prev := range beforeState.Items {
+				beforeByID[prev.ID] = prev
+			}
+		}
+		prev, ok := beforeByID[id]
+		if ok && prev.Status == StatusOpen && prev.Changed == h.Changed &&
+			prev.ReaskedAt == item.ReaskedAt && prev.Asked == item.Asked {
+			rebinds = append(rebinds, boardHoldRebind{ID: id, Changed: item.Changed})
+			continue
+		}
+		clearIDs = append(clearIDs, id)
 	}
 	sort.Ints(clearIDs)
-	return false, clearIDs
+	slices.SortFunc(rebinds, func(a, b boardHoldRebind) int { return a.ID - b.ID })
+	return false, clearIDs, rebinds
 }
 
-func boardApplyHoldClears(tx *sql.Tx, clearAll bool, clearIDs []int) error {
+func boardApplyHoldClears(tx *sql.Tx, clearAll bool, clearIDs []int, rebinds []boardHoldRebind) error {
 	if clearAll {
 		_, err := tx.Exec(`DELETE FROM item_holds`)
 		return err
 	}
 	for _, id := range clearIDs {
 		if _, err := tx.Exec(`DELETE FROM item_holds WHERE item_id=?`, id); err != nil {
+			return err
+		}
+	}
+	for _, r := range rebinds {
+		if _, err := tx.Exec(`UPDATE item_holds SET item_changed=? WHERE item_id=?`, r.Changed, r.ID); err != nil {
 			return err
 		}
 	}
@@ -241,6 +294,53 @@ func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs 
 	if b.closed || b.db == nil || b.state == nil {
 		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
 	}
+	return b.setHoldsLocked(itemIDs, held)
+}
+
+// SetOpenHolds holds every open item not yet held, of any class (policy,
+// check, and technical/announced acks: the items a board's Hold all offers),
+// limited to items whose topic stem is in topics when topics is non-empty.
+// Unknown stems match nothing. It resolves the IDs and writes them under the
+// same lock acquisition as SetHolds' transaction, so a concurrent board write
+// cannot open or settle an item between the resolve and the hold. A non-nil
+// bound must match the scope's open, not-yet-held items (count, and no ID
+// above a positive MaxID); otherwise it writes nothing and returns an
+// *OpenHoldMismatchError.
+func (b *BoardDB) SetOpenHolds(topics []string, bound *OpenHoldBound) (changedIDs []int, heldIDs []int, err error) {
+	if b == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.db == nil || b.state == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	var only map[string]bool
+	if len(topics) > 0 {
+		only = make(map[string]bool, len(topics))
+		for _, topic := range topics {
+			only[topic] = true
+		}
+	}
+	var ids []int
+	unheld, maxID := 0, 0
+	for _, item := range b.state.Items {
+		if item.Status != StatusOpen || only != nil && !only[item.Topic] {
+			continue
+		}
+		ids = append(ids, item.ID)
+		if h, ok := b.holds[item.ID]; !ok || h.LoadedAt != b.state.LoadedAt || h.Changed != item.Changed {
+			unheld++
+			maxID = max(maxID, item.ID)
+		}
+	}
+	if bound != nil && (unheld != bound.Count || bound.MaxID > 0 && maxID > bound.MaxID) {
+		return nil, nil, &OpenHoldMismatchError{Count: unheld, MaxID: maxID}
+	}
+	return b.setHoldsLocked(ids, true)
+}
+
+func (b *BoardDB) setHoldsLocked(itemIDs []int, held bool) (changedIDs []int, heldIDs []int, err error) {
 	openByID := make(map[int]Item)
 	for _, item := range b.state.Items {
 		if item.Status == StatusOpen {
