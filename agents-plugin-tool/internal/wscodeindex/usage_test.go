@@ -96,6 +96,25 @@ const usageTSFixture = "import { TgImp } from \"./TgMod\";\n" +
 	"}\n" +
 	"function h() { let = ; TgErr(4); }\n"
 
+const usagePythonFixture = `import TgImport
+from m import TgImp
+# TgComment
+"TgString"
+TG_MAX = 3
+def TgFn(tg_param):
+    TgLocal = 1
+    print(TG_MAX)
+class TgClass(TgBase):
+    tg_attr = 1
+    def TgMethod(self):
+        return TgClass
+type TgAlias = int
+x: TgAlias
+TgCall()
+run(TgCb)
+TgH[k]()
+`
+
 func TestSearchUsageGoGroupB(t *testing.T) {
 	h := newUsageHarness(t, "go")
 	repo := newGitRepo(t, map[string]string{"a.go": usageGoFixture})
@@ -174,6 +193,26 @@ func TestSearchUsageTypeScriptGroupB(t *testing.T) {
 		"a.ts:2 import t1 TgReq",
 		"a.ts:2 string t1",
 	)
+}
+
+func TestSearchUsagePythonGroupB(t *testing.T) {
+	h := newUsageHarness(t, "python")
+	repo := newGitRepo(t, map[string]string{"a.py": usagePythonFixture})
+	res := h.usage(h.usageOpts(repo), Query{Pattern: `Tg\w+|TG_MAX|tg_attr`, Kinds: []string{KindRef}, Limit: 100})
+	assertStrings(t, "python rows", usageLines(res),
+		"a.py:1 import t1 TgImport",
+		"a.py:2 import t1 TgImp",
+		"a.py:7 ref t1 TgLocal",
+		"a.py:9 type_ref t1 TgBase",
+		"a.py:12 ref t1 TgClass",
+		"a.py:14 type_ref t1 TgAlias",
+		"a.py:15 possible_call t1 TgCall syntactic-call",
+		"a.py:8 possible_call t2 TG_MAX possible-call",
+		"a.py:16 possible_call t2 TgCb possible-call",
+		"a.py:17 possible_call t2 TgH possible-call",
+	)
+	zones := h.usage(h.usageOpts(repo), Query{Pattern: `TgComment|TgString`, Kinds: []string{KindComment, KindString}, Limit: 100})
+	assertStrings(t, "python zones", usageLines(zones), "a.py:3 comment t1", "a.py:4 string t1")
 }
 
 func TestSearchUsageGroupCZones(t *testing.T) {

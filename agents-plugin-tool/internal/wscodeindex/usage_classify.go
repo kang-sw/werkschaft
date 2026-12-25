@@ -634,7 +634,10 @@ func (c *usageClassifier) definition(n *gotreesitter.Node) bool {
 	case "js":
 		return usageJSDefs[t] && f == "name"
 	case "python":
-		return usagePythonDefs[t] && f == "name"
+		if usagePythonDefs[t] && f == "name" {
+			return true
+		}
+		return c.pythonAssignmentDefinition(n) || c.pythonTypeAliasDefinition(n)
 	}
 	// A C declarator chain: function_definition > function_declarator >
 	// identifier, through pointer and other declarators.
@@ -650,6 +653,39 @@ func (c *usageClassifier) definition(n *gotreesitter.Node) bool {
 	}
 	kind := genericKind(t)
 	return kind != "" && kind != genericImpl
+}
+
+func (c *usageClassifier) pythonClassBody(n *gotreesitter.Node) bool {
+	return c.typ(n) == "block" && c.typ(n.Parent()) == "class_definition" && c.field(n.Parent(), n) == "body"
+}
+
+func (c *usageClassifier) pythonBodyScope(n *gotreesitter.Node, expression bool) bool {
+	p := n.Parent()
+	if expression && c.typ(p) == "expression_statement" {
+		p = p.Parent()
+	}
+	return c.typ(p) == "module" || c.pythonClassBody(p)
+}
+
+// Mirrors extract_lang.go pythonAssignment; function bodies are intentionally not walked.
+func (c *usageClassifier) pythonAssignmentDefinition(n *gotreesitter.Node) bool {
+	p := n.Parent()
+	if c.typ(p) != "assignment" || c.field(p, n) != "left" || c.typ(n) != "identifier" {
+		return false
+	}
+	return c.pythonBodyScope(p, true)
+}
+
+func (c *usageClassifier) pythonTypeAliasDefinition(n *gotreesitter.Node) bool {
+	alias, child := n, n
+	for alias != nil && c.typ(alias) != "type_alias_statement" {
+		child = alias
+		alias = alias.Parent()
+	}
+	if alias == nil || c.field(alias, child) != "left" {
+		return false
+	}
+	return c.pythonBodyScope(alias, false)
 }
 
 // typeRef reports whether n is in a type position.
