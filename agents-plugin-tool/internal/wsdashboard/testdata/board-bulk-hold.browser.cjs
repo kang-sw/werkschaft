@@ -190,6 +190,20 @@ const [base, workBase, root] = process.argv.slice(2);
    for (const id of [1,3,6]) assert(await page.locator('#item-'+id).evaluate(e => e.classList.contains('wb-held')));
    await tab.locator('.rs[data-rid="'+theme+'"] .qbn').waitFor({state:'detached'});
    assert.deepEqual(errors,[]);
+   // A draft note and sent marks on held asks are not explicit answers: after a
+   // pill update and redraw they stay held and post no unhold.
+   const marked = posts.length;
+   await page.evaluate(() => {
+    window.WsBoardNotes.set('item:' + document.getElementById('item-1').getAttribute('data-id'), 'looks good');
+    document.getElementById('item-3').classList.add('sent-held');
+    document.getElementById('item-6').classList.add('sent-sent');
+    window.wbPill.update();
+   });
+   // Barrier: frames for the redraw, then a page request ordered after any unhold POST.
+   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+   await page.evaluate(() => fetch(location.href, {method:'HEAD'}).then(r => r.status));
+   for (const id of [1,3,6]) assert(await page.locator('#item-'+id).evaluate(e => e.classList.contains('wb-held')), 'draft/sent mark kept the hold on #item-'+id);
+   assert.deepEqual(posts.slice(marked), []);
    // Revealed again from server HTML, the folded, virtualized and closed-details asks render held.
    await tab.reload();
    await tab.waitForFunction(() => document.querySelector('iframe.sframe.on')?.contentDocument?.querySelector('#item-7'));

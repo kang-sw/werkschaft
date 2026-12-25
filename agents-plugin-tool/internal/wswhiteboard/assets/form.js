@@ -241,10 +241,10 @@
     build();
   });
   // Held ack rows are neither ticked (which would un-hold them) nor counted.
+  // The box carries data-id itself, so the row lookup starts at its label.
   function heldAck(c) {
-    var row = c.parentNode;
-    while (row && !(row.getAttribute && row.getAttribute("data-id"))) row = row.parentNode;
-    return !!row && (row.classList.contains("wb-held") || !!(window.wbPill && window.wbPill.isHeld && window.wbPill.isHeld(row)));
+    var row = c.parentNode && c.parentNode.closest("[data-id]");
+    return !!row && (window.wbPill && window.wbPill.isHeld ? window.wbPill.isHeld(row) : row.classList.contains("wb-held"));
   }
   function syncAll() {
     if (!all) return;
