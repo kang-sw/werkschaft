@@ -81,6 +81,9 @@ test('mirror follows the current pose and light, with instant season changes and
     const court = draws.filter(c => c.name === 'drawElementsInstanced').slice(-2);
     assert.ok(court[0]!.framebuffer);
     assert.equal(court[1]!.framebuffer, null);
+    const clip = calls.find(c => c.name === 'scissor' && c.framebuffer === court[0]!.framebuffer);
+    assert.ok(clip && Number(clip.args[3]) > 0 && Number(clip.args[3]) < 1152);
+    assert.equal(gl.isEnabled(gl.SCISSOR_TEST), false);
     assert.equal(court[0]!.program, court[1]!.program);
     const passes = calls.filter(c => c.program === court[0]!.program);
     assert.deepEqual(uniforms(passes,'uMirrorPass').flat(), [1,0]);

@@ -1,5 +1,4 @@
 // Court of the Myrtles, viewed from just above the south end of the pool.
-import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
@@ -94,7 +93,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       0, 1, mesh.indices, undefined, configure);
     const caster = solids(shader.DEPTH_VERT, shader.DEPTH_FRAG);
     const court = solids(shader.COURT_VERT, shader.COURT_FRAG);
-    const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
+    const sky = kit.pass(shader.SKY_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
     const x = poolWidth/2;
     const plane = new Float32Array([-x, 0, x, 0, x, poolEnd, -x, 0, x, poolEnd, -x, poolEnd]);
     const pool = kit.pass(shader.POOL_VERT, shader.POOL_FRAG, [[plane, [2]]], 6, 0, undefined, undefined, configure);
@@ -118,10 +117,20 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       reflected = true;
       gl.bindFramebuffer(gl.FRAMEBUFFER, mirror.fbo);
       gl.viewport(0, 0, mirror.w, mirror.h);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      court(frame);
-      sky(frame);
-      reflected = false;
+      // Water is below the projected horizon. Leave 6% for the mirror
+      // inset (1.55%), maximum ripple offset (<4%) and bilinear taps.
+      const horizon = .5 + frame.projection[3]*.5;
+      const top = scene.parallax[1] > 0 ? Math.min(1, Math.max(0, horizon+.06)) : 1;
+      gl.enable(gl.SCISSOR_TEST);
+      try {
+        gl.scissor(0, 0, mirror.w, Math.ceil(top*mirror.h));
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        court(frame);
+        sky(frame);
+      } finally {
+        gl.disable(gl.SCISSOR_TEST);
+        reflected = false;
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       court(frame);

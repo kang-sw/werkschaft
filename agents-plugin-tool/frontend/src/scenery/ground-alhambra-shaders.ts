@@ -24,6 +24,12 @@ vec3 sunSpace(vec3 p) {
 }
 `;
 
+// Far-plane depth in the vertex stage lets the GPU reject occluded
+// fragments before sampling the sky, including over reused mirror depth.
+export const SKY_VERT = `#version 300 es
+layout(location=0) in vec2 aPos;
+void main(){ gl_Position = vec4(aPos,1.,1.); }
+`;
 export const SKY = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + VIEW + `
 uniform vec2 uTarget;
 out vec4 outColor;
@@ -36,7 +42,6 @@ void main() {
   ray.xz = mat2(c,-s,s,c)*ray.xz;
   vec3 sky = sampleStageSkyLinear(ray);
   outColor = vec4(pow(aces(sky),vec3(.92)),1.);
-  gl_FragDepth = 1.;
 }
 `;
 export const DEPTH_VERT = GL3_COMMON_HEADER + LIGHT + `
@@ -221,30 +226,37 @@ void main() {
   float frost = ss(.147,.794,uWeatherEnv.y*catchment*(.79+.51*grain));
   albedo = mix(albedo,vec3(.927,.962,1.),frost);
 
-  float deep = ss(30.03,34.467,p.z)*ss(7.16,6.501,p.y);
-  cavity *= 1.-.327*deep-.214*ss(34.28,39.47,p.z)*ss(6.,5.,p.y);
-  cavity *= 1.-.326*ss(6.244,6.799,p.y)*ss(7.335,6.832,p.y);
-  float shadow = sunlight(p,n);
-  float diffuse = max(dot(n,uKeyDir),0.);
-  float sky = .736+.241*n.y;
-  float cloud = uAtmosphereExt.y;
-  vec3 indirect = (.537*uAmb+vec3(.359,.296,.227))*(sky+.187*cloud);
-  indirect *= mix(vec3(1.),uSeason,.29)*cavity;
-  vec3 direct = uKeyCol*(.205*diffuse*shadow*(1.-.85*cloud));
-  vec3 bounce = vec3(.161,.111,.067)*deep*ss(37.,33.,p.z);
-  vec3 sunlightColor = albedo*(indirect+direct+bounce);
-  vec3 view = normalize(eye()-p);
-  float sheen = pow(max(dot(n,normalize(view+uKeyDir)),0.),18.);
-  sunlightColor += wet*(.176*sheen*shadow*uKeyCol+.087*max(0.,n.y)*uAmb);
-  vec3 warm = flood(p,n);
-  warm *= mix(1.,.245,greenery);
-  if (mat == ${M.stone}) warm *= .25+.623*ss(19.,30.,p.z);
-  if (mat == ${M.roof}) warm *= .541+.65*max(dot(n,normalize(vec3(-.53,.641,-.42))),0.);
-  if (mat == ${M.cedar}) warm *= .647;
-  warm *= 1.-.286*ss(8.414,11.862,abs(p.x))*ss(29.497,29.7,p.z)*ss(31.,30.,p.z);
-  if (mat == ${M.marble}) warm *= .648+.404*max(-n.x,0.)+.268*ss(.64,.07,p.y);
-  vec3 lamps = albedo*(warm+uAmb*.108+vec3(.025,.01,.007));
-  lamps += vec3(1.,.543,.233)*interior;
+  // Night is uniform across the whole draw. During twilight both
+  // sources contribute. At either endpoint skip the unused lighting.
+  vec3 sunlightColor = vec3(0.), lamps = vec3(0.);
+  if (night < 1.) {
+    float deep = ss(30.03,34.467,p.z)*ss(7.16,6.501,p.y);
+    cavity *= 1.-.327*deep-.214*ss(34.28,39.47,p.z)*ss(6.,5.,p.y);
+    cavity *= 1.-.326*ss(6.244,6.799,p.y)*ss(7.335,6.832,p.y);
+    float shadow = sunlight(p,n);
+    float diffuse = max(dot(n,uKeyDir),0.);
+    float sky = .736+.241*n.y;
+    float cloud = uAtmosphereExt.y;
+    vec3 indirect = (.537*uAmb+vec3(.359,.296,.227))*(sky+.187*cloud);
+    indirect *= mix(vec3(1.),uSeason,.29)*cavity;
+    vec3 direct = uKeyCol*(.205*diffuse*shadow*(1.-.85*cloud));
+    vec3 bounce = vec3(.161,.111,.067)*deep*ss(37.,33.,p.z);
+    sunlightColor = albedo*(indirect+direct+bounce);
+    vec3 view = normalize(eye()-p);
+    float sheen = pow(max(dot(n,normalize(view+uKeyDir)),0.),18.);
+    sunlightColor += wet*(.176*sheen*shadow*uKeyCol+.087*max(0.,n.y)*uAmb);
+  }
+  if (night > 0.) {
+    vec3 warm = flood(p,n);
+    warm *= mix(1.,.245,greenery);
+    if (mat == ${M.stone}) warm *= .25+.623*ss(19.,30.,p.z);
+    if (mat == ${M.roof}) warm *= .541+.65*max(dot(n,normalize(vec3(-.53,.641,-.42))),0.);
+    if (mat == ${M.cedar}) warm *= .647;
+    warm *= 1.-.286*ss(8.414,11.862,abs(p.x))*ss(29.497,29.7,p.z)*ss(31.,30.,p.z);
+    if (mat == ${M.marble}) warm *= .648+.404*max(-n.x,0.)+.268*ss(.64,.07,p.y);
+    lamps = albedo*(warm+uAmb*.108+vec3(.025,.01,.007));
+    lamps += vec3(1.,.543,.233)*interior;
+  }
   vec3 col = mix(sunlightColor,lamps,night);
   col += vec3(.49,.63,.96)*uWeatherEnv.w;
   col = mix(col,uStageFog.rgb,(.022+uAtmosphereExt.x*.538)*ss(14.,46.,p.z));
