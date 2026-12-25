@@ -119,9 +119,7 @@
     }
     h.appendChild(mk("span", "row-chevron")).appendChild(gIcon("chev"));
     var body = row.appendChild(mk("div", "row-details"));
-    if (a.description) body.appendChild(mk("div", "apdesc", String(a.description)));
-    var text = WsRail.approvalText(a.input);
-    if (text) body.appendChild(mk("pre", "apin", text));
+    apBody(body, a);
     if (message) body.appendChild(mk("div", "apdesc", message));
     // Preserve already-linked audit nodes when the pending card becomes a trace.
     var audit = pending.querySelector(".conv-audit-items") || mk("div", "conv-audit-items");
@@ -159,9 +157,8 @@
     }
     h.appendChild(mk("span", "row-chevron"));
     el.appendChild(mk("div", "conv-audit-items"));
-    var b = el.appendChild(mk("div", "apb")), text = WsRail.approvalText(a.input);
-    if (a.description) b.appendChild(mk("div", "apdesc", String(a.description)));
-    if (text) b.appendChild(mk("pre", "apin", text));
+    var b = el.appendChild(mk("div", "apb"));
+    apBody(b, a);
     // A child's folded escalation carries a deadline and a nonce.
     var F = C.fold = apFold(a, el, content, b);
     if (!can) {
@@ -235,6 +232,49 @@
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); denying(false); }
     });
     return C;
+  }
+  // apBody shows approval a's description and input preview in box. The
+  // daemon's directory grant card gets localized copy and its complete
+  // directory list instead; every other approval keeps the daemon's
+  // description and the capped preview.
+  function apBody(box, a) {
+    var g = ownerGrantAsk(a);
+    if (g) {
+      box.appendChild(mk("div", "apdesc", wsT("js.ap.grant.ask", grantPathText(g.child))));
+      box.appendChild(grantPaths(g.dirs));
+      box.appendChild(mk("div", "apdesc", wsT("js.ap.grant.reach")));
+      box.appendChild(mk("div", "apdesc", wsT("js.ap.grant.lasts")));
+      return;
+    }
+    if (a.description) box.appendChild(mk("div", "apdesc", String(a.description)));
+    var text = WsRail.approvalText(a.input);
+    if (text) box.appendChild(mk("pre", "apin", text));
+  }
+  // ownerGrantAsk reads a when it is the daemon's own directory grant card
+  // (tool ws/agent.grant, id grant-<hex>, no child fold, input {child,
+  // directories}): {child, dirs}; null for any other approval, so a harness
+  // tool call can never show as a grant.
+  function ownerGrantAsk(a) {
+    var x = a && a.input;
+    if (!a || a.tool !== "ws/agent.grant" || !/^grant-[0-9a-f]+$/.test(String(a.id)) || a.agent_id || a.nonce ||
+        !x || typeof x !== "object" || Array.isArray(x) || typeof x.child !== "string" || !x.child ||
+        !Array.isArray(x.directories) || !x.directories.length) return null;
+    if (!x.directories.every(function (d) { return typeof d === "string" && d; })) return null;
+    return { child: x.child, dirs: x.directories };
+  }
+  // grantPathText is a path or address as plain text with every control,
+  // line-break and bidi-format character spelled \uXXXX, so one entry can
+  // neither pose as several nor reorder what is shown around it.
+  function grantPathText(s) {
+    return String(s).replace(/[\u{0}-\u{1f}\u{7f}-\u{9f}\u{61c}\u{200e}\u{200f}\u{2028}-\u{202e}\u{2066}-\u{2069}]/gu, function (c) {
+      return "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4);
+    });
+  }
+  // grantPaths lists every path in full (no preview cap), one per line.
+  function grantPaths(paths) {
+    var ul = mk("ul", "grant-paths");
+    paths.forEach(function (p) { ul.appendChild(mk("li")).appendChild(mk("code", null, grantPathText(p))); });
+    return ul;
   }
   // leadDraw shows the read state: the open session menu, one
   // card per waiting approval (oldest first, numbered when several wait),
