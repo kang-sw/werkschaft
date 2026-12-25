@@ -462,6 +462,34 @@ dialog.pv-rc-layer.wcam-layer {
 .wcam-layer .wcam-full:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
 .wcam-layer .wcam-full:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .wcam-layer .wcam-full:disabled { opacity: .5; cursor: default; }
+/* Clipboard copy (bundle / image only): neutral pills beside the primary full-window attach. */
+.wcam-layer .wcam-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 5px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 92%, transparent);
+  color: var(--wb-fg);
+  font: 600 11.5px/1 var(--wb-sans);
+  white-space: nowrap;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  cursor: pointer;
+  flex: none;
+}
+.wcam-layer .wcam-copy:hover:not(:disabled) { background: var(--wb-card); }
+.wcam-layer .wcam-copy:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.wcam-layer .wcam-copy:disabled { opacity: .5; cursor: default; }
+.wcam-layer .wcam-copy-kbd {
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font: 600 10.5px/1 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+}
 .wcam-layer .wcam-x {
   display: grid;
   place-items: center;

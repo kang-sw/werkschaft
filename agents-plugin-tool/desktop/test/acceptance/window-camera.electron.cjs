@@ -52,7 +52,15 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   // An isolated Linux container may forbid Chromium sandbox namespaces. This
   // explicit test-only opt-in never changes the macOS launch or production app.
   const noSandbox = process.platform === 'linux' && process.env.WS_ELECTRON_NO_SANDBOX === '1';
-  const electronArgs = [__filename, base, out, old];
+  // Keep macOS Keychain out of the run: Chromium's Safe Storage would otherwise
+  // prompt for the login Keychain on every launch of this unsigned binary.
+  // On a live macOS desktop other apps cover these windows; Chromium's native
+  // occlusion tracking then stops rAF despite backgroundThrottling=false.
+  // On Windows, Chromium exits -1 silently when a URL argument is followed by
+  // more positional arguments; `--` ends switch parsing so base/out/old pass.
+  const electronArgs = ['--use-mock-keychain', '--password-store=basic',
+    `--user-data-dir=${path.join(out, 'user-data')}`, '--disable-backgrounding-occluded-windows',
+    __filename, '--', base, out, old];
   if (noSandbox) electronArgs.unshift('--no-sandbox');
   const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: suiteBudgetMs(), maxBuffer: 8 * 1024 * 1024 });
   const log = ((child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '')).replace(/([?&]login=)[^&\s"']+/gi, '$1[redacted]');
@@ -70,7 +78,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
 }
 
 async function runElectron() {
-  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen } = require('electron');
+  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen, clipboard, ClipboardItem, Menu } = require('electron');
   const [base, out, old] = process.argv.slice(-3);
   const composerOnly = process.env.CAMERA_FIXTURE_COMPOSER_ONLY === '1';
   app.setPath('userData', path.join(out, 'user-data'));
@@ -80,6 +88,12 @@ async function runElectron() {
   console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
+  // Assertions hardcoded to macOS window metrics are reported as not run on
+  // Windows (fractional display scale rounds content sizes), never passed.
+  const notRun = [];
+  const MAC_GEOMETRY = 'mac-geometry: Windows harness port follow-up';
+  const macGeometry = process.platform !== 'win32';
+  const skipped = (name, reason, detail = {}) => { notRun.push({ name, reason, ...detail }); console.log('NOT-RUN', name, reason, JSON.stringify(detail)); };
   async function deadline(label, work, budget = waitBudgetMs()) {
     let timer;
     try {
@@ -144,6 +158,9 @@ async function runElectron() {
   function make(width = 1100, preload = path.join(desktop, 'electron/preload.cjs')) {
     const win = new BrowserWindow({ show: true, useContentSize: true, width, height: 720,
       webPreferences: { ...policy.webPreferences({ preload, devTools: true }), backgroundThrottling: false } });
+    // Diagnostic only: a page beforeunload veto silently keeps close() from
+    // completing; log it so a stalled 'closed' wait names the cause.
+    win.webContents.on('will-prevent-unload', () => console.log('WILL-PREVENT-UNLOAD window', win.id));
     windows.push(win);
     return win;
   }
@@ -177,7 +194,7 @@ async function runElectron() {
   ipcMain.on(DASHBOARD.INIT, init);
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
-  const bridges = installNativeBridges({ ipcMain, runtime, screen, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
+  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
     isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
     isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
   const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
@@ -280,9 +297,16 @@ async function runElectron() {
   }
   async function hover(target) {
     const owner = BrowserWindow.fromWebContents(target);
-    owner.focus(); target.focus();
-    // The live editor may still own iframe focus on activation.
-    await until('target window active', async () => owner.isFocused() && await js(target, 'document.hasFocus()'));
+    app.focus({ steal: true }); owner.focus(); target.focus();
+    // The live editor may still own iframe focus on activation, and on an
+    // in-use desktop another app can take activation back; re-assert both
+    // like focusMain() does instead of relying on a single focus request.
+    await until('target window active', async () => {
+      if (!owner.isFocused()) { app.focus({ steal: true }); owner.focus(); }
+      const focused = await js(target, 'document.hasFocus()');
+      if (!focused) target.focus();
+      return owner.isFocused() && focused;
+    });
     assert.equal(await js(target, `document.elementFromPoint(100,125)?.id`), 'native-hover', 'top-level fixture patch wins hit testing');
     await js(target, `document.querySelector('#native-hover').focus()`);
     await until('top-level hover target focused', () => owner.isFocused() && target.isFocused());
@@ -302,6 +326,7 @@ async function runElectron() {
       const settings = document.querySelector('#workflow-settings:modal')?.getBoundingClientRect();
       return { dialog:rect(layer), image:rect(img), fit:getComputedStyle(img).objectFit,
         natural:[img.naturalWidth,img.naturalHeight], viewport:[innerWidth,innerHeight], dpr:devicePixelRatio,
+        exact:[visualViewport.width,visualViewport.height],
         focus:document.activeElement === layer,
         inner:[...document.querySelectorAll('iframe.sframe')].some(f=>!!f.contentDocument?.querySelector('.wcam-layer')),
         bar:rect(bar), covered:[1,Math.floor(innerWidth/2),innerWidth-2].every(x=>
@@ -309,12 +334,24 @@ async function runElectron() {
         aboveSettings:!settings || hit(settings.x+settings.width/2,settings.y+settings.height/2) };
     })()`);
     const [width, height] = layout.viewport;
-    assert.deepEqual(layout.dialog, [0, 0, width, height]);
+    // innerWidth/innerHeight round the CSS viewport to integers; at a fractional
+    // device scale (Windows 125%: 903 px / 1.25 = 722.4) the full-viewport modal
+    // is fractional. Compare layout boxes with the exact viewport within one
+    // LayoutUnit at the modal's current zoom; hit-test coverage stays exact.
+    const unit = 1 / 64 / wc.getZoomFactor();
+    const [exactWidth, exactHeight] = layout.exact;
+    assert(Math.abs(exactWidth - width) < 1 && Math.abs(exactHeight - height) < 1, JSON.stringify(layout));
+    const near = (got, want) => got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= unit);
+    assert(near(layout.dialog, [0, 0, exactWidth, exactHeight]), JSON.stringify({ dialog: layout.dialog, exact: layout.exact }));
     assert.deepEqual(layout.image, layout.dialog);
     assert.equal(layout.fit, 'contain');
     assert.equal(layout.inner, false);
     assert(layout.focus && layout.covered && layout.aboveSettings, JSON.stringify(layout));
-    assert.deepEqual(layout.bar, [0, height - 26, width, 26]);
+    // At fractional zoom (0.8) the 26 CSS px bar is 20.8 DIP, which Chromium's
+    // 1/64 px LayoutUnit snaps to 20.796875 (25.99609375 CSS px); the same
+    // one-LayoutUnit tolerance applies.
+    const barWant = [0, exactHeight - 26, exactWidth, 26];
+    assert(near(layout.bar, barWant), JSON.stringify({ bar: layout.bar, want: barWant }));
     const png = Buffer.from(frame.png_base64, 'base64');
     assert.deepEqual(layout.natural, [png.readUInt32BE(16), png.readUInt32BE(20)]);
     if (frame.source === 'main') {
@@ -328,7 +365,113 @@ async function runElectron() {
     const actions = (await events()).slice(start);
     assert.deepEqual(actions.map(e => e.type), ['shortcut', 'frozen']);
     assert.equal(actions[0].target, target.id);
-    assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + 1);
+    // The target's capture listener, plus the review copy listener on the owner (main).
+    assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + (target === main ? 2 : 1));
+    assert.equal(wc.listenerCount('before-input-event'), inputBaseline.get(wc.id) + (target === main ? 2 : 1));
+  }
+  // Electron 45's clipboard is the async ClipboardItem API. Items read back
+  // cannot be rewritten as-is, so each saved type is rebuilt from its blob.
+  async function saveClipboard() {
+    const items = [];
+    for (const item of await clipboard.read()) {
+      const record = {};
+      for (const type of item.types) {
+        try { record[type] = await item.getType(type); } catch {}
+      }
+      if (Object.keys(record).length) items.push(new ClipboardItem(record));
+    }
+    return items;
+  }
+  async function readClipboard() {
+    const items = await clipboard.read();
+    const types = [...new Set(items.flatMap(item => [...item.types]))];
+    const imageItem = items.find(item => item.types.includes('image/png'));
+    const size = imageItem
+      ? nativeImage.createFromBuffer(Buffer.from(await (await imageItem.getType('image/png')).arrayBuffer())).getSize()
+      : null;
+    return { types, size, hasImage: await clipboard.has('image/png'), text: await clipboard.readText() };
+  }
+  // Review copy chords and CAMERA_COPY against the real OS clipboard, with the
+  // shipped application menu (Edit > Copy accelerator) installed. This runs on
+  // the live desktop, so the prior clipboard is restored on every path.
+  // Relayed copy events are held at the owner frame's native send so the
+  // review stays open whichever frontend generation is served.
+  async function clipboardCopy() {
+    const saved = await saveClipboard();
+    let completed = false;
+    const priorMenu = Menu.getApplicationMenu();
+    const { appMenuTemplate } = require(path.join(desktop, 'electron/tray-menu.cjs'));
+    const frame = wc.mainFrame, originalSend = frame.send, relayed = [];
+    frame.send = function(channel, payload) {
+      if (channel === DASHBOARD.CAMERA_EVENT && payload?.type === 'copy') return void relayed.push(payload);
+      return originalSend.call(this, channel, payload);
+    };
+    try {
+      Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform: process.platform, updateLabel: 'Check for Updates', click: () => {}, devTools: true })));
+      const mod = process.platform === 'darwin' ? 'meta' : 'control';
+      const sentinel = 'ws-camera-acceptance-sentinel';
+      await clipboard.writeText(sentinel);
+      const start = (await events()).length;
+      await pick(main);
+      const capture = await frozen(start);
+      await js(wc, `window.copyKeys=[];addEventListener('keydown',e=>{if(e.code==='KeyC'||e.key.toLowerCase()==='c')copyKeys.push(e.key)},true);true`);
+      const devtools = wc.isDevToolsOpened();
+      const inputStart = inputs.get(wc.id).length;
+      const chord = shift => {
+        const modifiers = shift ? [mod, 'shift'] : [mod];
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'C', modifiers });
+      };
+      chord(false);
+      await until('bundle copy chord relayed', () => relayed.length === 1);
+      chord(true);
+      await until('image-only copy chord relayed', () => relayed.length === 2);
+      await paint(wc);
+      assert.deepEqual(relayed, [{ type: 'copy', id: capture.id, mode: 'bundle' }, { type: 'copy', id: capture.id, mode: 'image-only' }]);
+      const nativeKeys = inputs.get(wc.id).slice(inputStart).filter(i => i.type === 'keyDown' && i.key.toLowerCase() === 'c');
+      assert.equal(nativeKeys.length, 2, 'native before-input-event saw both chords');
+      assert.deepEqual(await js(wc, 'copyKeys'), [], 'main consumed the chords before the renderer');
+      assert.equal(await clipboard.readText(), sentinel, 'Edit menu Copy did not preempt the chord');
+      assert.equal(wc.isDevToolsOpened(), devtools, 'Cmd/Ctrl+Shift+C did not open the inspector');
+      assert.equal(await state(), 'review');
+
+      const png = nativeImage.createFromBitmap(Buffer.alloc(64 * 48 * 4, 0x80), { width: 64, height: 48 }).toPNG();
+      const text = 'Window capture acceptance [Image #1]\nNote (JSON): ""\nEnd window capture';
+      const copy = payload => js(wc, `(()=>{const png=Uint8Array.from(atob('${png.toString('base64')}'),c=>c.charCodeAt(0));return wsWindowCamera.copy(${payload})})()`);
+      assert.deepEqual(await copy('{png:new Uint8Array(8)}'), { ok: false, code: 'invalid-png' });
+      assert.deepEqual(await copy('{png,text:"a\\u0000b"}'), { ok: false, code: 'invalid-text' });
+      assert.equal(await clipboard.readText(), sentinel, 'refused copies leave the clipboard');
+      assert.deepEqual(await copy(`{png,text:${JSON.stringify(text)}}`), { ok: true });
+      const bundle = await readClipboard();
+      assert(bundle.hasImage && bundle.size, 'bundle image readable');
+      assert.deepEqual(bundle.size, { width: 64, height: 48 });
+      assert.equal(bundle.text.replace(/\r\n/g, '\n'), text);
+      assert(bundle.types.includes('text/plain') && bundle.types.includes('image/png'), JSON.stringify(bundle.types));
+      assert.deepEqual(await copy('{png}'), { ok: true });
+      const imageOnly = await readClipboard();
+      assert(imageOnly.hasImage && imageOnly.size, 'image-only image readable');
+      assert.deepEqual(imageOnly.size, { width: 64, height: 48 });
+      assert(!imageOnly.types.includes('text/plain'), JSON.stringify(imageOnly.types));
+      assert.equal(imageOnly.text, '');
+      await cancelReview();
+      assert.deepEqual(await copy('{png,text:"late"}'), { ok: false, code: 'unavailable' });
+      assert.equal(await clipboard.readText(), '', 'no write outside review');
+      pass('6.review-clipboard-copy', { mod, bundleFormats: bundle.types, imageOnlyFormats: imageOnly.types,
+        crlf: bundle.text.includes('\r\n'), devtoolsOpened: wc.isDevToolsOpened() });
+      completed = true;
+    } finally {
+      frame.send = originalSend;
+      Menu.setApplicationMenu(priorMenu);
+      // A restore failure must not mask the step's own assertion failure.
+      try {
+        if (saved.length) await clipboard.write(saved);
+        else clipboard.clear();
+      } catch (error) {
+        clipboard.clear();
+        if (completed) throw error;
+        console.error('clipboard restore failed', error);
+      }
+    }
   }
   function press(keyCode, modifiers = []) {
     for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers });
@@ -390,16 +533,19 @@ async function runElectron() {
     assert.deepEqual((await events()).slice(start).map(e => e.type), ['frozen']);
     drag(380, 250, 660, 440);
     await drawing();
-    // Hold the real request at the receiving window. Retire the pinned
-    // generation while Apply is outstanding, then deliver it after returning.
+    // Hold the real request before it is posted to the receiving window.
+    // Retire the pinned generation while Apply is outstanding, then deliver
+    // it after returning. A capture listener with stopImmediatePropagation on
+    // the receiver did not reliably keep its own bridge listener from acking
+    // under Windows Electron 45, so the shell's post itself is intercepted.
     await js(wc, `(() => {
       const target = ${receiver}.defaultView;
-      target.addEventListener('message', function hold(e) {
-        if (e.origin !== location.origin || e.source !== window || e.data?.wsShell !== 'camera-attach') return;
-        e.stopImmediatePropagation();
-        target.removeEventListener('message',hold,true);
-        window.heldRequest = e.data;
-      },true);
+      const post = target.postMessage;
+      target.postMessage = function hold(data, ...rest) {
+        if (data?.wsShell !== 'camera-attach') return post.call(this, data, ...rest);
+        target.postMessage = post;
+        window.heldRequest = data;
+      };
     })()`);
     press('Enter');
     await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
@@ -436,12 +582,22 @@ async function runElectron() {
     key(secondary.webContents);
     const capture = await frozen(start);
     await assertShortcut(start, secondary);
-    assert.deepEqual(capture.viewport, { width: 576, height: 576 });
-    assert.deepEqual(await js(wc, '[innerWidth,innerHeight]'), [880, 576]);
+    const mainViewport = await js(wc, '[innerWidth,innerHeight]');
+    if (macGeometry) {
+      assert.deepEqual(capture.viewport, { width: 576, height: 576 });
+      assert.deepEqual(mainViewport, [880, 576]);
+    }
     drag(192, 96, 320, 160);
     await drawing();
     // Drop the first real reply after insertion. The shell must keep the
-    // review open until the pinned composer acknowledges the retry.
+    // review open until the pinned composer acknowledges the retry. The drop
+    // intercepts the receiver's post to the shell (window.parent.postMessage
+    // resolves to this own property): a shell capture listener with
+    // stopImmediatePropagation did not reliably keep the shell's own listener
+    // from consuming the ack under Windows Electron 45 (run-QITsEv). The
+    // native post is restored on that first ack: forwarding through this
+    // shell-realm wrapper would make the shell the incumbent, so the retry
+    // would arrive with e.source === shell window and be ignored (run-2Xw6aX).
     await js(wc, `(() => {
       const target = ${receiver}.defaultView;
       window.requests = [];
@@ -450,10 +606,17 @@ async function runElectron() {
         if (e.origin === location.origin && e.source === window && e.data?.wsShell === 'camera-attach') requests.push(e.data);
       },true);
       addEventListener('message', e => {
-        if (e.origin !== location.origin || e.source !== target || e.data?.wsShell !== 'camera-ack') return;
-        acks.push(e.data);
-        if (acks.length === 1) e.stopImmediatePropagation();
+        if (e.origin === location.origin && e.source === target && e.data?.wsShell === 'camera-ack') acks.push(e.data);
       },true);
+      // While installed, non-ack receiver posts forwarded here arrive with the
+      // shell as incumbent (e.source === shell) and are dropped by the shell's
+      // source gates; nothing asserted between Enter and the first ack uses them.
+      const post = window.postMessage;
+      window.postMessage = function dropFirstAck(data, ...rest) {
+        if (data?.wsShell !== 'camera-ack') return post.call(this, data, ...rest);
+        window.postMessage = post;
+        acks.push(data);
+      };
     })()`);
     press('Enter');
     await waitFor('pinned frame acknowledgement', 'acks.length===1');
@@ -475,9 +638,11 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'acks[0]'), ack);
     assert.equal(request.source, 'secondary');
     assert.equal(request.note, '');
-    assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
     const density = await js(secondary.webContents, 'devicePixelRatio');
-    assert.deepEqual([request.width, request.height], [128*density, 64*density]);
+    if (macGeometry) {
+      assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
+      assert.deepEqual([request.width, request.height], [128*density, 64*density]);
+    }
     assert.deepEqual(request.corner, [0,255,0,255]);
     assert.deepEqual(request.center, [0,0,255,255]);
     await waitFor('bounded lost-ack retry', `!document.querySelector('.wcam-layer[aria-busy]') && !!document.querySelector('dialog.wcam-layer:modal .wcam-feedback[role="alert"]')?.textContent`);
@@ -492,9 +657,71 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
     assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['']);
     assert.equal(await js(wc, `(${receiver}.activeElement === ${receiver}.querySelector('#ctext + .wsc-editor'))`), true);
-    pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
+    if (macGeometry) pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
+    else skipped('4.secondary-zoom-crop-geometry', MAC_GEOMETRY, { viewport:capture.viewport, mainViewport, rect:request.rect,
+      size:[request.width, request.height], density, rest:'pinned ack/retry assertions ran' });
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);
+  }
+  // Attributes a page beforeunload veto without touching product code: lists
+  // each realm's beforeunload listeners over CDP and invokes each one alone
+  // with a synthetic cancelable event, plus the realm's visible draft state.
+  async function beforeunloadEvidence(target) {
+    const dbg = target.debugger, contexts = [], scripts = new Map();
+    const onMessage = (_event, method, params) => {
+      if (method === 'Runtime.executionContextCreated') contexts.push(params.context);
+      if (method === 'Debugger.scriptParsed') scripts.set(params.scriptId, params.url);
+    };
+    dbg.attach('1.3');
+    dbg.on('message', onMessage);
+    try {
+      await dbg.sendCommand('Runtime.enable');
+      await dbg.sendCommand('Debugger.enable');
+      const frames = [];
+      for (const context of contexts.filter(c => c.auxData?.isDefault)) {
+        const { result: win } = await dbg.sendCommand('Runtime.evaluate', { expression: 'window', contextId: context.id, objectGroup: 'veto' });
+        // handler objects are only returned when an objectGroup is named.
+        const { listeners } = await dbg.sendCommand('DOMDebugger.getEventListeners', { objectId: win.objectId, objectGroup: 'veto' });
+        const handlers = [];
+        for (const listener of listeners.filter(l => l.type === 'beforeunload')) {
+          const { result } = await dbg.sendCommand('Runtime.callFunctionOn', { objectId: listener.handler.objectId, returnByValue: true,
+            functionDeclaration: `function(){const e=new Event('beforeunload',{cancelable:true});let r;try{r=this.call(window,e)}catch(x){return {error:String(x)}}return {vetoed:e.defaultPrevented||typeof r==='string'}}` });
+          handlers.push({ script: scripts.get(listener.scriptId) || listener.scriptId, line: listener.lineNumber + 1, column: listener.columnNumber + 1,
+            source: String(listener.handler.description || '').slice(0, 160), ...result.value });
+        }
+        const { result: draft } = await dbg.sendCommand('Runtime.evaluate', { contextId: context.id, returnByValue: true, awaitPromise: true, expression: `(async()=>{
+          const out={url:location.href.split('?')[0]};
+          try{const c=document.querySelector('#ctext');if(c){out.composerText=String(c.value||'').slice(0,200);out.composerTextLength=String(c.value||'').length;
+            out.capsules=c.wsc?.snapshot?.().map(r=>r.kind)||null;}}catch(x){out.composerError=String(x)}
+          try{if(window.ExtDockHub?.hasUnsavedDrafts)out.extDockUnsaved=!!window.ExtDockHub.hasUnsavedDrafts()}catch(x){out.extDockError=String(x)}
+          try{if(window.WsPreview?.hasDirty)out.previewDirty=!!window.WsPreview.hasDirty()}catch(x){}
+          try{if(window.wsPrepareSessionLeave){const s=await window.wsPrepareSessionLeave({status:true});out.draft={saved:s.saved,needsDecision:s.needsDecision,answerKeys:Object.keys(s.answers||{})}}}catch(x){out.draftError=String(x)}
+          return out})()` });
+        frames.push({ ...draft.value, handlers });
+      }
+      return frames;
+    } finally {
+      dbg.removeListener('message', onMessage);
+      dbg.detach();
+    }
+  }
+  const stillOpen = stage => stage === 'frozen' ? 'review' : 'armed';
+  // Only the drafts leaveGuard (rail.js leaveGuard, registered at
+  // dashboard-drafts-recovery.js:415) may veto the confirmed-Leave close; any
+  // other vetoing beforeunload handler (e.g. a new camera hold) fails here.
+  function knownVeto(frames) {
+    const unknown = frames.flatMap(f => f.handlers.filter(h => h.vetoed && !h.source.includes('if (!holds()) return undefined;')));
+    assert.deepEqual(unknown, [], 'unexpected beforeunload veto source');
+  }
+  // Test hygiene, not a veto bypass: the shared livesession draft carries
+  // the capture capsule from secondary Apply, and every draft save holds
+  // the page's leaveGuard (draftUnsaved) until it commits (run-0XdQZf
+  // attributed the veto to dashboard-drafts-recovery.js:415). Wait for the
+  // save to settle before a navigation; a veto that still fires stalls.
+  async function draftSettled(target) {
+    await until('session draft saved', () => js(target, `(async()=>{const w=document.querySelector('iframe.sframe.on')?.contentWindow;
+      if(!w||typeof w.wsPrepareSessionLeave!=='function')return true;
+      const s=await w.wsPrepareSessionLeave({status:true});return s.saved===true})()`));
   }
   async function frozen(start) {
     const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
@@ -634,6 +861,8 @@ async function runElectron() {
     }
     wc.setZoomFactor(1);
     await focusMain();
+    await step('review clipboard copy', clipboardCopy);
+    await focusMain();
     await step('current picker and stale Apply', staleApply);
     await step('secondary Apply', applySecondary);
     await focusMain();
@@ -702,28 +931,60 @@ async function runElectron() {
     before = reads; key(wc); await noFreezeSince(start, 0); assert.equal(reads, before);
     pass('4.status-control-cancel-cleans-listener');
     for (const stage of ['armed', 'frozen']) {
-      start = await arm(secondary);
-      if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
+      start = await step('source close arm ' + stage, () => arm(secondary));
+      if (stage === 'frozen') { key(secondary.webContents); await step('source close freeze', () => frozen(start)); }
       const sourceClosed = once(secondary, 'closed');
-      secondary.close(); await sourceClosed;
+      // Lead decision (8141): only this frozen-stage close may meet a page
+      // beforeunload veto (pre-existing, outside the camera diff). Record
+      // which handler vetoed, then confirm Leave once. Every other close,
+      // navigation and reload still stalls loudly on a veto.
+      const vetoed = stage === 'frozen' ? new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto'))) : null;
+      // A post-veto probe finds every listener quiet (a transient hold), so
+      // the frozen stage also probes each listener just before close().
+      if (vetoed) {
+        const preClose = await step('beforeunload pre-close evidence', () => beforeunloadEvidence(secondary.webContents));
+        fs.writeFileSync(path.join(out, 'beforeunload-preclose.json'), JSON.stringify(preClose, null, 2));
+        console.log('BEFOREUNLOAD-PRECLOSE', JSON.stringify(preClose.map(f => ({ url: f.url, composerText: f.composerText, vetoing: f.handlers.filter(h => h.vetoed) }))));
+        knownVeto(preClose);
+      }
+      // The probe must not have cancelled the camera: the cancel asserted
+      // below has to come from the source close itself.
+      assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before source close');
+      secondary.close();
+      let unloadVeto = null;
+      if (vetoed && await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
+        unloadVeto = await step('beforeunload veto evidence', () => beforeunloadEvidence(secondary.webContents));
+        fs.writeFileSync(path.join(out, 'beforeunload-veto.json'), JSON.stringify(unloadVeto, null, 2));
+        console.log('BEFOREUNLOAD-VETO', JSON.stringify(unloadVeto));
+        knownVeto(unloadVeto);
+        secondary.webContents.once('will-prevent-unload', event => event.preventDefault());
+        secondary.close();
+      }
+      await step('source closed ' + stage, () => sourceClosed);
       await until('source close cancels ' + stage, async () => await state() === 'idle');
       assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.source === 'secondary'));
-      pass('4.source-close-' + stage);
-      secondary = make(); observe(secondary); await secondary.loadURL(base + '/s/livesession');
+      pass('4.source-close-' + stage, unloadVeto ? { beforeunloadVeto: unloadVeto.map(f => ({ url: f.url, vetoing: f.handlers.filter(h => h.vetoed) })) } : {});
+      secondary = make(); observe(secondary);
+      await step('replacement secondary load ' + stage, () => secondary.loadURL(base + '/s/livesession'));
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       registered(secondary);
-      await decorate(secondary.webContents);
+      await step('replacement secondary decorate ' + stage, () => decorate(secondary.webContents));
     }
     for (const stage of ['armed', 'frozen']) {
-      start = await arm(secondary);
-      if (stage === 'frozen') { key(secondary.webContents); await frozen(start); }
-      await secondary.loadURL(base + '/s/livesession?navigation=' + stage);
+      start = await step('navigation arm ' + stage, () => arm(secondary));
+      if (stage === 'frozen') { key(secondary.webContents); await step('navigation freeze', () => frozen(start)); }
+      await step('draft settled before navigation ' + stage, () => draftSettled(secondary.webContents));
+      assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before navigation');
+      await step('navigation load ' + stage, () => secondary.loadURL(base + '/s/livesession?navigation=' + stage));
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       pass('4.renderer-navigation-' + stage);
     }
-    start = await arm(main);
-    wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
+    start = await step('reload arm main', () => arm(main));
+    await step('draft settled before reload', () => draftSettled(wc));
+    assert.equal(await state(), 'armed', 'camera still armed just before reload');
+    const reloaded = once(wc, 'did-finish-load');
+    wc.reload(); await step('main reload', () => reloaded); await step('ready after reload', ready); await installObserver();
     assert.equal(await state(), 'idle');
     registered(main); await decorate(wc);
     pass('4.main-renderer-reload');
@@ -856,7 +1117,12 @@ async function runElectron() {
   function finish() {
     ipcMain.removeHandler(DASHBOARD.TITLEBAR_REPORT);
     fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
-      platform: process.platform, arch: process.arch, results }, null, 2));
+      platform: process.platform, arch: process.arch, results, notRun }, null, 2));
+    if (notRun.length) {
+      console.log(`ACCEPTANCE INCOMPLETE ${results.length} named checks passed; ${notRun.length} not run: ${notRun.map(n => n.name + ' (' + n.reason + ')').join(', ')}`);
+      app.exit(2);
+      return;
+    }
     console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
     app.exit(0);
   }

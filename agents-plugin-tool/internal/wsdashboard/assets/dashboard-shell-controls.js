@@ -61,8 +61,9 @@
     shCamBtn.title = label;
     shCamBtn.setAttribute("aria-label", label);
   }
-  function shCamToast(text) {
-    if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
+  // Camera notices are failures by default; a completed copy says "info".
+  function shCamToast(text, kind) {
+    if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: kind === "info" ? "info" : "warn" });
   }
   // The shell permits one Apply at a time. A queued postMessage cannot
   // outlive this synchronous check on the same-origin frame element, even
@@ -156,7 +157,7 @@
     shCamLoading = import(url).then(function (mod) {
       shCamCtl = mod.mountShellCamera({
         collect: function (target, guards) { return dcCollectCamera(mod, target, guards); },
-        doc: doc, button: shCamBtn, camera: window.wsWindowCamera, t: wsT,
+        doc: doc, button: shCamBtn, camera: window.wsWindowCamera, caps: window.WsDesktopCaps || null, t: wsT,
         mac: typeof isMacPlatform !== "undefined" && !!isMacPlatform,
         onState: function (state) { if (state === "idle") shCamSync(); },
         host: {

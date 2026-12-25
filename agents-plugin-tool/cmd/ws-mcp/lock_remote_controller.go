@@ -274,6 +274,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	}
 	var syncDrivers []wslockremote.SyncDriver
 	var syncPlan wslockremote.SyncPlan
+	// raceGate is nil for an ungated attempt; a race_group sibling asks for
+	// the winner grant inside the sync stage, before any sync byte moves.
+	raceGate := opts.raceGate()
+	raceLost := false
 	type transferResult struct {
 		next  string
 		err   error
@@ -363,6 +367,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	resultRetainedSent := false
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	result := func() string {
+		if raceLost {
+			// The sibling was cancelled at its winner gate after acquisition:
+			// no sync, no payload, no fetch.
+			return wslock.OutcomeCancelled
+		}
 		if localFailure != nil {
 			return wslock.OutcomeFail
 		}
@@ -468,6 +477,18 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
 				}
 				send(wslockremote.Control{Type: result.next})
+				continue
+			}
+			var lostRace raceLostError
+			if errors.As(result.err, &lostRace) {
+				// Not a failure: cancel through the ordinary stop path, which
+				// sends ControlCancel and releases the remote lease. The
+				// cause is no lockStopped, so the stop code stays 1.
+				raceLost = true
+				text := lostRace.notice()
+				wakes.notice(text)
+				fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+strings.Join(strings.Fields(text), " "))
+				cancel(lostRace)
 				continue
 			}
 			if stopped || ctx.Err() != nil {
@@ -734,6 +755,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					go func() {
 						defer active.Done()
 						err, _ := runLockSyncStage(transfers, deps.Clock, start.Transport, func(syncCtx context.Context) error {
+							if raceGate != nil {
+								// Only a granted win may move sync bytes.
+								if err := raceGate(syncCtx); err != nil {
+									return err
+								}
+							}
 							return pushSync(syncCtx, syncDrivers, syncPlan)
 						})
 						completed <- transferResult{next: wslockremote.ControlRun, err: err}

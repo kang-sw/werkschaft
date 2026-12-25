@@ -213,6 +213,30 @@
       else if (protectedRows) e.clipboardData.clearData("application/x-wsc-capsules+json");
       if (e.type === "cut") { var before = valid(s.text, s.ranges); ops.replace("", a, b); ops.notify(before, "remove"); }
     }
+    // One PNG plus exactly one slot-1 window capture block (an overlay copy)
+    // restores a native composer capsule. Any mismatch or refusal returns false
+    // before side effects, so the ordinary paste chain runs untouched.
+    function restoreCapture(dt) {
+      var codec = window.WsCaptureSerialization, composer = window.WsComposer;
+      if (!dt || field.id !== "ctext" || !codec || !composer || typeof composer.addPreviewRegionCapture !== "function" ||
+          typeof codec.returnedWindowCaptureSlots !== "function" || typeof codec.projectCaptureContext !== "function" ||
+          typeof codec.captureLineageState !== "function") return false;
+      var files = dt.files, items = Array.prototype.filter.call(dt.items || [], function (i) { return i.kind === "file"; });
+      if (!files || files.length !== 1 || items.length !== 1 || files[0].type !== "image/png") return false;
+      try {
+        var text = dt.getData("text/plain").replace(/\r\n/g, "\n").trim();
+        var found = codec.returnedWindowCaptureSlots({ text: text, images: ["clipboard.png"], nums: [1] });
+        var c = found.length === 1 && found[0].start === 0 && found[0].end === text.length ? found[0].capture : null;
+        if (!c || c.image !== 1 || !c.context) return false;
+        var projection = codec.projectCaptureContext(c.context);
+        var state = codec.captureLineageState(projection, { answered: !c.context.partial, hits: c.context.hits.length });
+        // The capsule insert replaces the same expanded selection a normal paste
+        // would (insertGeneric), and only once Apply has succeeded.
+        var r = composer.addPreviewRegionCapture({ card: "window", rect: c.rect, image: files[0], raster: "ok", lineage: null,
+          context: c.context, projection: projection, lineageState: state, note: c.note });
+        return !!(r && r.ok);
+      } catch (_) { return false; }
+    }
     function bindClipboard() {
       listen("paste", function (e) {
         e.stopPropagation();
@@ -229,6 +253,7 @@
           if (rich && Array.isArray(rich.ranges) && rich.ranges.some(windowCapture)) {
             e.preventDefault(); clipboardBlocked("paste"); return;
           }
+          if (!bypass && restoreCapture(e.clipboardData)) { e.preventDefault(); return; }
           var forward = new Event("paste", { bubbles: true, cancelable: true });
           Object.defineProperty(forward, "clipboardData", { value: e.clipboardData }); field.dispatchEvent(forward);
           e.preventDefault();

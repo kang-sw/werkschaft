@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 )
 
 const (
@@ -51,6 +52,11 @@ type lockControllerOptions struct {
 	Stdout, Stderr                           io.Writer
 	Timeout                                  time.Duration
 	MaxCPUCount                              int
+	// RaceAddress and RaceToken name a race_group sibling's daemon grant
+	// endpoint; both empty means the attempt is ungated. Local and remote
+	// controllers ask for the winner grant after acquisition and before any
+	// sync byte or payload admission.
+	RaceAddress, RaceToken string
 	// clock drives the queue drain, BeforeRun guard and separate payload timer.
 	clock wslockremote.Clock
 	// admitContext bounds each anchor admission independently of the payload
@@ -117,6 +123,8 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 	fs.StringVar(&opts.Remote.EnvJSON, "env-json", "", "explicit remote environment overlay")
 	fs.StringVar(&opts.Remote.CancelAddress, "cancel-address", "", "")
 	fs.StringVar(&opts.Remote.CancelToken, "cancel-token", "", "")
+	fs.StringVar(&opts.RaceAddress, "race-address", "", "")
+	fs.StringVar(&opts.RaceToken, "race-token", "", "")
 	var timeoutSec int
 	fs.IntVar(&timeoutSec, "timeout-sec", 0, "payload execution timeout in seconds")
 	fs.BoolVar(&opts.Remote.Hold, "hold", false, "hold a remote slot while running the command locally")
@@ -189,11 +197,20 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 	if err := loadLockCommandFile(&opts, cmdFile); err != nil {
 		return lockError(stderr, 2, err)
 	}
+	raceSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "race-address" || f.Name == "race-token" {
+			raceSet = true
+		}
+	})
+	if raceSet && (opts.RaceAddress == "" || opts.RaceToken == "") {
+		return lockError(stderr, 2, errors.New("race_group gate requires both --race-address and --race-token"))
+	}
 	if probe {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway", "exclusive", "priority", "owner", "hold", "timeout", "lock-root", "profile-file", "eta":
+			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway", "exclusive", "priority", "owner", "hold", "timeout", "lock-root", "profile-file", "eta", "race-address", "race-token":
 				bad = f.Name
 			}
 		})
@@ -231,7 +248,7 @@ func runLockCommand(ctx context.Context, argv []string, rt lockRuntime) (code in
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway":
+			case "sync", "sync-exclude", "fetch", "fetch-dest", "sync-mode", "job-breakaway", "race-address", "race-token":
 				bad = f.Name
 			}
 		})
@@ -337,7 +354,51 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	return runLockControllerCore(parent, opts, stops, lockControllerHooks{
 		OnPayloadPID: rt.OnPayloadPID,
 		RetainResult: true,
+		// nil without race flags; otherwise the winner gate runs after
+		// acquisition and before the payload is admitted.
+		BeforeRun: opts.raceGate(),
 	})
+}
+
+// raceLostError cancels a race_group sibling at its winner gate: another
+// sibling won, or (err set) no decision could be obtained and the sibling
+// fails closed. Either way the payload never runs.
+type raceLostError struct {
+	winner string
+	err    error
+}
+
+func (e raceLostError) Error() string { return e.notice() }
+
+// notice is the lock_notice recorded on the cancelled sibling.
+func (e raceLostError) notice() string {
+	if e.err != nil {
+		return "race_group: winner grant unavailable (" + strings.Join(strings.Fields(e.err.Error()), " ") + "); cancelled without running"
+	}
+	return wsracegroup.LostNotice(e.winner)
+}
+
+// raceGate returns the race_group winner gate, or nil for an ungated attempt.
+// It returns nil only on a granted win; a caller stop or a sync watchdog
+// cancellation surfaces as the context error so existing stop handling owns
+// it, and every other failure is a raceLostError (fail closed, never ungated).
+func (o lockControllerOptions) raceGate() func(context.Context) error {
+	if o.RaceAddress == "" && o.RaceToken == "" {
+		return nil
+	}
+	address, token := o.RaceAddress, o.RaceToken
+	return func(ctx context.Context) error {
+		d, err := wsracegroup.RequestGrant(ctx, address, token)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return raceLostError{err: err}
+		case !d.Win:
+			return raceLostError{winner: d.Winner}
+		}
+		return nil
+	}
 }
 
 // Called during resolved remote preparation before SSH or any acquisition.
@@ -752,7 +813,13 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	code = lockPayloadCode(payloadErr)
 	var guardBlocked remoteGuardBlockedError
+	var raceLost raceLostError
 	switch {
+	case !started && errors.As(hookErr, &raceLost):
+		// A losing (or fail-closed) race_group sibling never admitted its
+		// payload; it ends as a clean non-signal cancellation, not a failure.
+		outcome, code = wslock.OutcomeCancelled, 1
+		emitNotice(raceLost.notice())
 	case guardProcess != "":
 		outcome, code = wslock.OutcomeFenced, wslock.GuardTerminatedExitCode
 	case timedOut:

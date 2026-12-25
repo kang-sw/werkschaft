@@ -32,6 +32,7 @@ const DASHBOARD = Object.freeze({
   CAMERA_PREPARED: 'ws:window-camera:prepared',
   CAMERA_RESULT: 'ws:window-camera:result',
   CAMERA_EVENT: 'ws:window-camera:event',
+  CAMERA_COPY: 'ws:window-camera:copy', // invoke { png, text? } -> { ok } | { ok: false, code }
   CAPTURE: 'ws:capture', // invoke request -> result
   DRAG: 'ws:drag', // invoke request -> result
   THEME: 'ws:theme', // send theme payload

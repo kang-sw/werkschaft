@@ -248,6 +248,14 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		ValueFields: remoteEntry.ValueFields,
 		Current:     currentWorkflowPreference(resolver, sessionKey, remoteEntry.Key),
 	})
+	raceEntry := raceGroupMaxSiblingsKey.entry()
+	appendKnob(raceEntry, tuningKnob{
+		ID: raceEntry.Key, Kind: "workflow_preference", Description: raceGroupMaxSiblingsKey.Description,
+		Writer:         tuningWriter{Tool: raceEntry.WriterTool, FixedArguments: map[string]string{"key": raceEntry.Key}},
+		Reset:          &tuningWriter{Tool: raceEntry.ResetTool, FixedArguments: map[string]string{"key": raceEntry.Key, "reset": "true"}},
+		SelectorFields: raceEntry.SelectorFields, ValueFields: raceEntry.ValueFields,
+		Current: currentWorkflowPreference(resolver, sessionKey, raceEntry.Key),
+	})
 
 	gitRootsEntry := registryEntryByKey(wsconfig.ItemAgentGitSearchRoots)
 	appendKnob(gitRootsEntry, tuningKnob{
