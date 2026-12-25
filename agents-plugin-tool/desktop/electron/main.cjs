@@ -82,6 +82,7 @@ const state = {
 let runtime = null;
 let updater = null;
 let exitCtl = null;
+let leaveGuard = null;
 let bridges = null;
 let menus = null;
 let traceCapture = null;
@@ -187,7 +188,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
   if (fullScreen) { try { window.setFullScreen(true); } catch {} }
   const host = {
     window, contents: window.webContents, strip: null, cards: null,
-    crashes: [], crashRecovery: null, reloadPending: false, reopenPending: false,
+    crashes: [], crashRecovery: null, reloadPending: false, guardPending: false,
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
     unresponsive: false, rendererGone: false, loadFailed: false, userKill: false,
   };
@@ -229,6 +230,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
         },
         onCameraInput: bridges?.camera.cardInput,
         onTraceInput: attachTraceInput,
+        attachLeaveGuard: (contents) => leaveGuard?.attach(contents, { view: 'card' }),
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
       });
@@ -348,6 +350,8 @@ function onRendererIncident(contents, details) {
 // navigation.rs on_navigation / on_new_window plus main.rs page events.
 function wireContents(window, isMainWindow) {
   const contents = window.webContents;
+  // A beforeunload veto is never silent: close, reload and navigation ask.
+  leaveGuard?.attach(contents, { view: isMainWindow ? 'main' : 'secondary' });
   if (isMainWindow) {
     attachTraceInput(contents);
     devToolsShortcut.attach(contents, { platform: PLATFORM });
@@ -731,54 +735,101 @@ function dashboardUnhealthy() {
     navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard;
 }
 
-// The single healthy-state reload seam: the 261216 draftReady guard plugs in
-// here once it lands (7366); unhealthy recovery never comes through it (7348).
-function healthyReload(contents, force) {
-  try {
-    if (force) contents.reloadIgnoringCache();
-    else contents.reload();
-  } catch (error) { log('Renderer reload failed', error); }
-}
-
-// The healthy-state reopen seam (7348); 261216 may replace it with its own
-// guard. A healthy dashboard is asked for drafts first (close.cjs draftReady:
-// inert while waiting, released again when not ready; local pages answer
-// true). A renderer that turns unhealthy meanwhile is the user's consent.
-// Unhealthy Reopen (dialog choice, tray while hung/gone/on the card) never
-// comes through here.
-function healthyReopen() {
-  const host = state.main;
-  if (!exitCtl || typeof exitCtl.draftReady !== 'function') return reopenMainWindow();
-  if (host.reopenPending) return;
-  host.reopenPending = true;
-  let check;
-  try { check = Promise.resolve(exitCtl.draftReady({ requester: 'page' })); } catch (error) { check = Promise.reject(error); }
-  check.then((ready) => ready === true, (error) => {
-    log('Could not check drafts before reopening the window', error);
-    return false;
-  }).then((ready) => {
-    host.reopenPending = false;
-    if (state.main !== host || state.quitting || state.finalized) return;
-    if (ready || dashboardUnhealthy()) reopenMainWindow();
-    else {
-      // The page stays live; reveal it so its draft state is visible.
-      log('Reopen Window cancelled: the dashboard did not release its drafts');
-      restoreMain();
+// The one healthy-state guard path (7348)/(8149): menu Reload / Force Reload
+// on the main dashboard, tray Force Reload and healthy Reopen Window. The
+// page is asked for its drafts first (close.cjs draftReady: inert while
+// waiting, released again when not ready; local pages answer true); any
+// answer but true asks Leave/Stay natively (8151). Leave marks the contents
+// so the page's own beforeunload veto proceeds without a second dialog
+// (8152). Every exit that does not proceed releases the document and logs
+// one line (8153). Unhealthy recovery never comes through here.
+async function healthyGuarded(action) {
+  const host = state.main, contents = mainContents();
+  if (!host || !contents || state.quitting || state.finalized) return;
+  const proceed = () => {
+    try {
+      if (action === 'reopen') reopenMainWindow();
+      else if (action === 'force-reload') contents.reloadIgnoringCache();
+      else contents.reload();
+      return true;
+    } catch (error) {
+      leaveGuard?.clear(contents);
+      log(`Healthy ${action} failed: ${error && error.message ? error.message : error}`);
+      return false;
     }
-  });
+  };
+  if (!exitCtl || typeof exitCtl.draftReady !== 'function') return void proceed();
+  if (host.guardPending) {
+    log(`Healthy ${action} ignored: a draft check is already pending`);
+    return;
+  }
+  host.guardPending = true;
+  const abandoned = () => {
+    if (state.main !== host) return 'the window was replaced';
+    if (state.quitting || state.finalized) return 'the app is quitting';
+    if (!alive(contents) || mainContents() !== contents) return 'the page is gone';
+    return null;
+  };
+  // reason: the one log line of a non-proceeding exit (null: already logged).
+  let settled = false, reason = null;
+  try {
+    let ready = false;
+    try {
+      ready = (await exitCtl.draftReady({ requester: 'page' })) === true;
+    } catch (error) {
+      log(`Healthy ${action}: the draft check failed: ${error && error.message ? error.message : error}`);
+    }
+    reason = abandoned();
+    if (reason) return;
+    // A renderer that turned unhealthy meanwhile goes to the unhealthy
+    // recovery, which never asks (7348).
+    const handOff = () => {
+      host.guardPending = false;
+      settled = true;
+      try { exitCtl.releaseDrafts({ requester: 'page' }); } catch {}
+      log(`Healthy ${action} handed to recovery: the dashboard turned unhealthy`);
+      recoverMain(action);
+    };
+    if (dashboardUnhealthy()) return handOff();
+    if (!ready) {
+      // Reveal the page first: the dialog is parented to the main window, and
+      // a darwin sheet on a tray-hidden window never shows (the request would
+      // pend unseen). Stay then leaves the page visible with its draft state.
+      if (state.main === host) restoreMain();
+      const leave = leaveGuard ? await leaveGuard.confirm(contents, { action }) : false;
+      if (!leaveGuard) reason = 'drafts not saved and the leave guard is unavailable';
+      if (!leave) return;
+      reason = abandoned();
+      if (reason) return;
+      if (dashboardUnhealthy()) return handOff();
+      leaveGuard.markLeave(contents);
+    }
+    settled = proceed();
+  } catch (error) {
+    reason = `failed: ${error && error.message ? error.message : error}`;
+  } finally {
+    host.guardPending = false;
+    if (!settled) {
+      try { exitCtl.releaseDrafts({ requester: 'page' }); } catch {}
+      if (reason) log(`Healthy ${action} cancelled: ${reason}`);
+    }
+  }
 }
 
 function recoverMain(action) {
   if (action === 'reopen') {
-    if (state.main?.reopenPending) return;
-    return mainContents() && !dashboardUnhealthy() ? healthyReopen() : reopenMainWindow();
+    if (state.main?.guardPending) {
+      log('Healthy reopen ignored: a draft check is already pending');
+      return;
+    }
+    return mainContents() && !dashboardUnhealthy() ? void healthyGuarded('reopen') : reopenMainWindow();
   }
   const host = state.main, contents = mainContents();
   if (!contents || state.quitting || state.finalized) return;
   if (host.unresponsive) killAndReload(host);
   else if (host.crashRecovery || navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) retry();
   else if (host.rendererGone || host.loadFailed) recover({ reload: true });
-  else healthyReload(contents, action === 'force-reload');
+  else void healthyGuarded(action === 'force-reload' ? 'force-reload' : 'reload');
 }
 
 // (7349) Reload in a fresh renderer: the hung one is killed first and its
@@ -887,7 +938,9 @@ function menuAction(id, focused) {
       const card = !secondary && state.main?.cards?.focusedContents();
       const contents = secondary ? window.webContents : card || mainContents();
       if (!contents || contents.isDestroyed()) break;
-      if (!secondary && !card) healthyReload(contents, id === MENU.FORCE_RELOAD);
+      // Secondary windows and focused cards reload directly: their page's
+      // beforeunload veto alone asks (will-prevent-unload, leave-guard.cjs).
+      if (!secondary && !card) void healthyGuarded(id === MENU.FORCE_RELOAD ? 'force-reload' : 'reload');
       else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
       else contents.reload();
       break;
@@ -1137,6 +1190,17 @@ async function start() {
   if (closeModule) {
     exitCtl = closeModule.createExitController({
       app, dialog, getWindows: allHandles, getMainWindow: mainHandle, runtime, log, quit: quitNow, setTitle, locale,
+    });
+  }
+  const leaveModule = optional('leave-guard');
+  if (leaveModule) {
+    leaveGuard = leaveModule.createLeaveGuard({
+      dialog, t, log: (line) => log(line),
+      parentFor: (contents) => {
+        try { return BrowserWindow.fromWebContents?.(contents) || mainHandle(); } catch { return mainHandle(); }
+      },
+      // A Stay must never leave a page inert from an earlier draft handshake.
+      release: (contents) => { if (typeof closeModule?.releaseDocument === 'function') closeModule.releaseDocument(contents); },
     });
   }
   const updaterModule = optional('shell-updater');

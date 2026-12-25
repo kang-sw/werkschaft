@@ -266,6 +266,9 @@
     var stripLostTxt = typeof stripLostTextMarkers === "function" ? stripLostTextMarkers : function (t, m) { return { text: t, mentions: (m || []).slice() }; };
     var stripLostTxtCap = typeof stripLostTextCapsules === "function" ? stripLostTextCapsules : function (_t, r) { return r || []; };
     if (!d) return;
+    // The editor now holds the restored draft, not this renderer's last commit.
+    draftCommittedContent = null;
+    var lossless = false;
     var savedText = typeof d.text === "string" ? d.text : "";
     restoring = true;
     var bound = function (p) { return !mine || mine.has(p.id); };
@@ -404,9 +407,22 @@
       if (lost.length) noteWarn(wsT("js.draft.imgslost", lost.length));
       if (lostTF.text.length) noteWarn(wsT("js.draft.textfileslost", lostTF.text.length));
       if (lostTF.binary.length) noteWarn(wsT("js.draft.binfileslost", lostTF.binary.length));
+      lossless = !lost.length && !lostTF.text.length && !lostTF.binary.length;
     } finally {
       restoring = false;
     }
+    draftSeedRestored(saved, lossless);
+  }
+  // A restore that put the stored draft back whole leaves the editor at
+  // committed content: its untouched re-save is no unsaved change. Any
+  // stripping, renumbering, merge with typed input, board reset or held
+  // version shows as a serialized difference, and the seed stays empty.
+  function draftSeedRestored(saved, lossless) {
+    if (!lossless || draftExitHeld || draftActiveAmbiguity || draftCaptureRow && captureHeldItems(draftCaptureRow).length) return;
+    if (boardDraft(saved) !== saved) return;
+    var editor = draftInputSnapshot(readDraft(), rid);
+    var stored = draftInputSnapshot(Object.assign({}, saved), rid);
+    if (editor.contentKey === stored.contentKey) draftCommittedContent = editor.contentKey;
   }
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
@@ -414,7 +430,10 @@
     doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
       persistCancelRestores(true); saveDraft();
-      return !draftDetached && draftUnsaved;
+      if (draftDetached || !draftUnsaved) return false;
+      if (draftExitHeld) return true;
+      // Only an in-flight re-save of exactly the last cleanly committed content is exempt.
+      return !(draftWrite && draftWriteContent !== null && draftWriteContent === draftCommittedContent);
     }));
   }
   async function persistForWindowClose() {

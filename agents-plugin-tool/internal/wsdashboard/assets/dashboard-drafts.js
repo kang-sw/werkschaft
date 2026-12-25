@@ -46,6 +46,10 @@
   // database stays at version 1; old pages never open this separate database.
   var draftCaptureDB = null, draftCaptureOpening = null, draftCaptureReadFailed = false, draftCaptureObserved = false;
   var draftCaptureRow = null, draftCaptureBase = null, draftInputKey = null, draftCaptureProtected = false;
+  // Content keys (draftInputSnapshot; the caret is not content) of the last
+  // write that committed cleanly and of the write in flight. The leave guard
+  // exempts only an in-flight re-save of exactly that committed content.
+  var draftCommittedContent = null, draftWriteContent = null;
   var draftCaptureBlobs = new Map(), draftCaptureBlobBytes = 0;
   var draftRecoveryAction = false, draftActiveAmbiguity = null, draftExitHeld = false;
   var draftCaptureModule = null, draftCaptureLoading = null, draftHeldView = null;

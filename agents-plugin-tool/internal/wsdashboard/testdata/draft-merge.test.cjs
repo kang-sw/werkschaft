@@ -18,6 +18,11 @@ const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel
 const delivery = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(delivery)[0];
 const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
+// The page's beforeunload veto (its listener is registered past the block):
+// compiled in a renderer's context, it reads that renderer's draft state.
+const guardSource = /window\.addEventListener\("beforeunload", WsRail\.leaveGuard\((function \(\) \{[\s\S]*?\n    \})\)\);/.exec(lifecycle);
+assert.ok(guardSource, 'the beforeunload guard is found');
+const leaveGuard = ctx => vm.runInContext('(' + guardSource[1] + ')', ctx);
 const railWindow = {};
 vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -265,6 +270,24 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     assert.match(d.ctext.value, /^Latest text of the second window \[Image #1\]/, 'B\'s newer draft is restored: ' + d.ctext.value);
     assert.deepEqual(d.imgs.find(p => p.n === 1).name, 'b.png');
     assert.deepEqual(d.imgs.map(p => p.name).sort(), ['a.png', 'b.png', 'old.png']);
+
+    // 261216: the superseded clean completion commits no content of A's, so
+    // A's same-content re-save still vetoes while it is in flight; once that
+    // re-save commits un-superseded, the next one passes.
+    assert.equal(a.draftUnsaved, false);
+    assert.equal(a.draftCommittedContent, null, 'a superseded completion commits no content');
+    const resave = () => {
+      a.draftInputKey = null;
+      const saving = a.save();
+      assert.deepEqual([!!a.draftWrite, a.draftUnsaved], [true, true], 'the same-content re-save is in flight');
+      return [leaveGuard(a)(), saving];
+    };
+    const [vetoed, first] = resave();
+    assert.equal(vetoed, true, 'a same-content re-save after a superseded completion vetoes');
+    assert.equal(await first, true);
+    const [vetoedAgain, second] = resave();
+    assert.equal(vetoedAgain, false, 'a re-save of cleanly committed content passes');
+    assert.equal(await second, true);
   }
 
   // 7. A's write commits but its completion reaches A only after B, opened
