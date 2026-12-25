@@ -9,6 +9,12 @@ const path = require('node:path');
 const { shellRevision, validShellRevision } = require('./shell-revision.cjs');
 
 const desktop = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(desktop, '..', '..');
+
+// Single copyright string for Info.plist, Windows VERSIONINFO and the NSIS installer.
+const LEGAL_COPYRIGHT = "Copyright (c) 2026 Seungwoo Kang (GitHub: kang-sw). Licensed under the Apache License, Version 2.0.";
+// License files staged beside every packaged app (<resources>/ on every OS).
+const NOTICE_FILES = ['LICENSE', 'THIRD_PARTY_NOTICES.md'];
 
 // Whole directories that ship as-is; the require closure of electron/ adds
 // the scripts it loads (release-signature, daemon-stage, daemon-selection).
@@ -116,6 +122,17 @@ function stageSpeechAddon(resources, addon) {
   return target;
 }
 
+// Copies the repository LICENSE and THIRD_PARTY_NOTICES.md to `<resources>/`
+// (the Electron process.resourcesPath). A missing source is a packaging error.
+function stageNotices(resources, { repoRoot: root = repoRoot } = {}) {
+  for (const name of NOTICE_FILES) {
+    const source = path.join(root, name);
+    if (!fs.existsSync(source) || !fs.statSync(source).isFile()) throw new Error(`Missing notice file: ${source}`);
+    copyFile(source, path.join(resources, name));
+  }
+  return NOTICE_FILES.map(name => path.join(resources, name));
+}
+
 // Native release architectures: arm64 Mach-O, x64 PE32+, x64 ELF64.
 function checkArchitecture(binary, platform) {
   const bytes = fs.readFileSync(binary);
@@ -180,7 +197,7 @@ function electronDist({ explicit, env = process.env, root = desktop, resolve = r
 }
 
 module.exports = {
-  desktop, APP_DIRS, BUNDLE_TYPES, BUNDLE_TYPE_FILE, SPEECH_ADDON_FILE,
+  desktop, repoRoot, LEGAL_COPYRIGHT, NOTICE_FILES, stageNotices, APP_DIRS, BUNDLE_TYPES, BUNDLE_TYPE_FILE, SPEECH_ADDON_FILE,
   walkFiles, requireClosure, appSourceFiles, packagedManifest, stageApp, writeBundleType, stageSpeechAddon,
   expectedElectronVersion, electronDist, copyFile, checkArchitecture, openDirectories,
 };

@@ -43,6 +43,11 @@ dist_dir=$tool_dir/dist
 rm -rf "$dist_dir"
 mkdir -p "$dist_dir"
 
+# License and open-source notices ship beside the binaries. The SHA256SUMS glob
+# below stays ws-mcp-*, so these two files are not checksummed.
+cp "$tool_dir/../LICENSE" "$dist_dir/LICENSE"
+cp "$tool_dir/../THIRD_PARTY_NOTICES.md" "$dist_dir/THIRD_PARTY_NOTICES.md"
+
 # Build-only PE editor; Electron is downloaded by native packaging jobs.
 npm ci --prefix "$tool_dir/desktop" --ignore-scripts --no-audit --no-fund
 

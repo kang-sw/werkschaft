@@ -35,6 +35,10 @@ test('Linux AppDir embeds shell/daemon and restores executable permissions, with
   assert.equal(fs.existsSync(path.join(tree, 'electron')), false);
   assert.equal(fs.existsSync(path.join(tree, 'resources', 'default_app.asar')), false);
   assert.equal(fs.existsSync(path.join(tree, 'resources', 'native')), false);
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    assert.deepEqual(fs.readFileSync(path.join(tree, 'resources', name)),
+      fs.readFileSync(path.join(__dirname, '..', '..', '..', name)), name);
+  }
   assert.match(fs.readFileSync(path.join(tree, 'AppRun'), 'utf8'), /exec "\$appdir\/werkschaft-desktop" --disable-setuid-sandbox "\$@"/);
   const appRun = fs.readFileSync(path.join(tree, 'AppRun'), 'utf8');
   assert.equal(appRun.includes('\r'), false);

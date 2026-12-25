@@ -43,6 +43,9 @@ for (const product of ['wsflow', 'ws']) for (const platform of ['darwin', 'win32
     assert.equal(assembled.binary, selected.binary);
     assert.equal(path.basename(selected.binary), platform === 'win32' ? 'ws-mcp.exe' : 'ws-mcp');
     assert.deepEqual(fs.readFileSync(selected.binary), bytes);
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      assert.deepEqual(fs.readFileSync(path.join(out, name)), fs.readFileSync(path.join(repo, name)), name);
+    }
     if (platform !== 'win32' && process.platform !== 'win32') assert(fs.statSync(selected.binary).mode & 0o111);
     const plugin = JSON.parse(fs.readFileSync(path.join(out, '.claude-plugin', 'plugin.json'), 'utf8'));
     assert.equal(plugin.version, contract.plugin_version);
