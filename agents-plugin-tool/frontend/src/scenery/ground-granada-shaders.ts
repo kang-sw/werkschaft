@@ -1,7 +1,7 @@
 import { GL3_COMMON_HEADER as HEADER, GL3_FRAG_HELPERS as HELPERS } from '../companion-stage/shader-common.ts';
 import { STAGE_WEATHER_UNIFORMS, TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS } from '../companion-stage/sky-adapter.ts';
 import { EYE } from './ground-granada-land.ts';
-import { PAVING, SHOP, STONE, TILE, TOWER, WALL } from './ground-granada-town.ts';
+import { CELL, DATUM, FIELD_DEPTH, FIELD_WIDTH, PAVING, PLINTH, SHOP, STONE, TAPIA, TILE, TOWER, WALL } from './ground-granada-town.ts';
 
 export const HEADING = .095;
 export const SKY = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + `
@@ -53,7 +53,12 @@ void main() { place(aPosition,aNormal,vec4(0.),vec2(0.)); }
 export const TOWN = BASE + `
 layout(location=2) in vec4 aData;
 layout(location=3) in vec2 aUV;
-void main() { place(aPosition,aNormal,aData,aUV); }
+layout(location=4) in vec3 aExtent;
+flat out vec3 vExtent;
+void main() {
+  vExtent = aExtent;
+  place(aPosition,aNormal,aData,aUV);
+}
 `;
 export const TREE = BASE + `
 layout(location=2) in vec4 aRoot;
@@ -63,6 +68,11 @@ void main() {
   mat2 spin = mat2(c,-s,s,c);
   vec3 offset = aPosition;
   offset.x += (.48 - aShape.z) * aPosition.y;
+  if (aShape.w < .5) {
+    // Break the circular silhouette into uneven, spreading branches.
+    offset.z *= .79 + .43 * aShape.z;
+    offset.y += .11 * offset.x * sin(offset.z * 3. + aShape.y);
+  }
   offset.xz = spin * offset.xz * aShape.x;
   offset.y *= aRoot.w;
   vec3 n = aNormal;
@@ -85,7 +95,26 @@ in vec2 vUV;
 uniform vec4 uSeasons; // spring, summer, autumn, winter
 uniform highp sampler2DShadow uShade;
 uniform highp sampler2D uLanterns;
+uniform highp sampler2D uMasonry;
 out vec4 outColor;
+float obstruction(vec3 p, vec2 delta) {
+  vec2 uv = (p.xz + delta) / vec2(${FIELD_WIDTH * CELL}.,${FIELD_DEPTH * CELL}.) + vec2(.5,0.);
+  float roof = texture(uMasonry,uv).r * 255. - ${DATUM}.;
+  return ss(-.6,3.8,roof - p.y);
+}
+float enclosure(vec3 p, vec3 n) {
+  // Look out over the nearest two walls of the alley. On paving, sample
+  // all around the footing so evening contact persists after sunset.
+  if (p.z < 160. || p.z > 715.) return 1.;
+  vec2 d = n.xz, s = vec2(-d.y,d.x);
+  if (abs(n.y) < .1) {
+    float flank = obstruction(p,1.8*d+2.1*s) + obstruction(p,1.8*d-2.1*s);
+    return 1. - .19*flank - .22*obstruction(p,4.2*d) - .11*obstruction(p,7.5*d);
+  }
+  vec2 e = vec2(1.35,0.);
+  vec4 sides = vec4(obstruction(p,e), obstruction(p,-e), obstruction(p,e.yx), obstruction(p,-e.yx));
+  return max(.18,1. - .19*dot(sides,vec4(1.)) - .27*max(max(sides.x,sides.y),max(sides.z,sides.w)));
+}
 float visibility(vec3 p, vec3 n) {
   if (p.z > 1000.) return 1.;
   vec3 q = sunSpace(p + .42*n + .19*uShadowDir) * .5 + .5;
@@ -98,7 +127,7 @@ vec3 sodium(vec3 p, vec3 n) {
   vec3 d = lamp.xyz - p;
   float d2 = dot(d,d);
   float cone = ss(4.5,-1.,-d.y);
-  float energy = (1. - ss(64.,196.,d2)) * lamp.w / (4. + d2);
+  float energy = (1. - ss(64.,196.,d2)) * lamp.w / (7. + d2);
   return vec3(1.,.459,.14) * energy * 39. * (.22+.78*max(0.,dot(n,d)*inversesqrt(.01+d2))) * (1.-.82*cone);
 }
 void surface(vec3 colour, float ao, float powder, vec3 emission) {
@@ -121,6 +150,10 @@ void surface(vec3 colour, float ao, float powder, vec3 emission) {
   float range = max(0.,length(p)-150.);
   float fog = 1. - exp(-range * (.059*uStageFog.w + .0025*uAtmosphereExt.x));
   vec3 air = mix(uStageFog.rgb, vec3(.53,.404,.60), blue*(1.-ss(.45,1.,night)));
+  if (p.z > 1800.) {
+    float distanceFog = mix(.61,.86,ss(3400.,6100.,p.z));
+    fog *= mix(distanceFog,1.,ss(.03,.31,uAtmosphereExt.x));
+  }
   vec3 radiance = mix(colourLit, air, fog * .88) + vec3(.43,.51,.76)*uWeatherEnv.w;
   vec3 exposed = pow(aces(max(radiance,vec3(0.))),vec3(.84));
   vec2 screen = gl_FragCoord.xy/uRes - .5;
@@ -137,13 +170,22 @@ void main() {
   vec3 dry = uSeasons.x * vec3(.32,.42,.12) + uSeasons.y * vec3(.63,.41,.18)
     + uSeasons.z * vec3(.525,.255,.091) + uSeasons.w * vec3(.38,.316,.26);
   vec3 earth = mix(dry,vec3(.105,.123,.055),ss(.52,.77,grain));
+  // Worn stone paths give way to dry scrub at the upper edge of town.
+  float path = ss(165.,205.,p.z) * ss(646.,509.,p.z + 90.*(texture1-.5));
+  vec2 course = p.xz * vec2(1.31,2.27);
+  course.x += .5*mod(floor(course.y),2.);
+  float cobble = vn(floor(course)) * ss(1.21,.38,fwidth(course.x));
+  earth = mix(earth,vec3(.377,.326,.276)*(.86+.29*cobble),path * .93);
   earth *= (.5 + .7*stones) * (1.-.32*uWeatherEnv.x);
   float snow = uWeatherEnv.y * ss(.25,.72,grain);
   if (p.z > 1800.) {
-    earth = vec3(.22,.187,.24) * (.67+grain);
-    snow = (uSeasons.w + .73*uSeasons.x) * ss(210.,325.,p.y + 148.*(texture1-.5));
+    float flanks = .78 + .42*vNormal.x + .15*texture1;
+    earth = vec3(.185,.16,.225) * flanks;
+    snow = (uSeasons.w + .73*uSeasons.x) * ss(206.,299.,p.y + 148.*(texture1-.5));
   }
-  surface(earth,.84,snow,vec3(0.));
+  float shade = enclosure(p,normalize(vNormal));
+  earth *= mix(vec3(.54,.56,.38),vec3(1.),ss(.31,.78,shade + .15*stones));
+  surface(earth,.84*shade,snow,vec3(0.));
 }
 `;
 
@@ -151,18 +193,23 @@ export const LEAVES = LIT + `
 void main() {
   vec3 p = vPosition;
   float shade = vData.z, evergreen = vData.w;
-  float fleck = fbm3((p.xy + p.z * vec2(.58,.49)) * 2.);
+  vec2 cluster = p.xy + p.z * vec2(.58,.49);
+  float fleck = fbm3(cluster * 2.);
+  float leaf = vn(cluster * 8.);
   vec3 base = uSeasons.x * vec3(.155,.31,.067) + uSeasons.y * vec3(.16,.199,.072)
     + uSeasons.z * mix(vec3(.16,.165,.05), vec3(.62,.188,.031), ss(.3,.95,shade))
     + uSeasons.w * vec3(.14,.147,.099);
   vec3 col = mix(base, vec3(.047,.085,.045), evergreen);
   if (vUV.y < .085) col = vec3(.165,.092,.055);
-  col *= (.48 + .79*shade) * (.36+1.13*fleck) * (1.-.31*uWeatherEnv.x);
-  surface(col, .61+.42*vUV.y, .39*uWeatherEnv.y, vec3(0.));
+  col *= (.48 + .79*shade) * (.26+1.19*fleck) * (1.-.31*uWeatherEnv.x);
+  col += vec3(.14,.153,.096) * ss(.48,.84,fleck) * leaf * vUV.y * (1.-evergreen);
+  surface(col, .48+.55*vUV.y, .39*uWeatherEnv.y, vec3(0.));
 }
 `;
 
 export const HOUSES = LIT + `
+flat in vec3 vExtent;
+uniform vec4 uParallax;
 void main() {
   vec3 p = vPosition, base = vData.rgb, emission = vec3(0.);
   int finishId = int(vData.w+.5);
@@ -183,30 +230,73 @@ void main() {
     base += vec3(.035,.05,.066) * patina * (1.-wet);
     snow *= ss(.14,.51,wear);
   } else if (finishId == ${PAVING}) {
-    base *= (.69 + .32*grit)*(1.-.45*wet);
+    vec2 paving = uv * vec2(2.1,3.4);
+    paving.x += .5*mod(floor(paving.y),2.);
+    vec2 seam = abs(fract(paving)-.5);
+    float joint = ss(.37,.49,max(seam.x,seam.y))*ss(.76,.29,edge.x);
+    base *= (.67 + .34*grit - .21*joint)*(1.-.45*wet);
+    ao = max(.26,enclosure(p,vNormal));
+  } else if (finishId == ${PLINTH} || finishId == ${TAPIA}) {
+    float limestone = step(.78,fract(p.y*2.21)) * ss(1.,.31,fwidth(p.y));
+    base *= (.66+.42*wear+.11*grit)*(1.-.18*wet);
+    if (finishId == ${PLINTH}) base *= .82-.21*limestone;
+    ao = max(.29,enclosure(p,vNormal)) * (.53+.47*ss(.08,.88,uv.y));
   } else if (finishId >= ${WALL} && abs(vNormal.y) < .1) {
     float store = finishId == ${SHOP} && uv.y < 1. ? 1. : 0.;
     float church = finishId == ${TOWER} ? 1. : 0.;
     float palace = finishId == ${STONE} ? 1. : 0.;
-    vec2 style = floor(vData.rg*241.);
+    vec2 style = floor(vData.rg*241.) + vec2(vExtent.z, floor(vNormal.x*6.));
     float seed = hash21(floor(uv) + style + vec2(3.76,1.79));
+    float variation = hash21(style + floor(uv).yx + 13.);
+    float door = (uv.y < 1. && floor(uv.x) == floor(hash21(style)*vExtent.x)) ? 1. : 0.;
+    door *= 1.-max(church,palace);
     vec2 cell = fract(uv);
-    vec2 span = vec2(.125+.077*hash21(style), .21+.096*hash21(style.yx)) + vec2(.132,.117)*store - vec2(.051,.086)*palace - vec2(.065,.109)*church;
-    vec2 offset = abs(cell - vec2(.5,.47-store*.063));
-    vec2 win = 1.-smoothstep(span-edge*.46,span+edge*.46,offset);
-    float pane = win.x * win.y * ss(.05,.08,seed+church+store);
-    float lintel = ss(.48,.07,edge.y)*ss(.065,.02,abs(cell.y-.77))*ss(.27,.15,offset.x);
-    base *= 1.-lintel*.27;
-    vec2 frame = 1.-smoothstep(span+.052-edge*.46,span+.052+edge*.46,offset);
-    float beam = ss(.96,.99,cell.y)*ss(.27,.05,edge.y);
-    base *= (.84+.20*wear+.073*grit) * (1.-.25*beam);
-    base *= 1.-.26*frame.x*frame.y;
-    vec3 glass = mix(vec3(.056,.049,.063),vec3(.235,.281,.318),ss(.52,.73,seed));
-    base = mix(base,glass,pane);
-    ao = (.62+.38*ss(0.,2.,uv.y)) * (1.-.31*ss(.84,1.,cell.y)*ss(.5,.12,edge.y));
-    float on = ss(.864 - store*.51,.914-store*.51,seed);
+    vec2 boundary = min(uv,vExtent.xy-uv);
+    float eave = vExtent.y-uv.y;
+    float domestic = 1.-max(church,palace);
+    float bay = mod(vExtent.z*7. + floor(uv.x)*3. + floor(uv.y)*11.,17.);
+    float openBay = max(step(3.,bay),max(max(store,door),max(church,palace)));
+    vec2 span = vec2(.119+.052*hash21(style), .196+.081*hash21(style.yx))
+      + vec2(.093,.065)*store - vec2(.033,.068)*palace - vec2(.048,.097)*church;
+    span = mix(span,vec2(.184,.347),door);
+    span.x *= .85 + .26*variation;
+    vec2 offset = cell - vec2(.5,mix(.495,.359,door)-store*.022);
+    vec2 dist = abs(offset);
+    vec2 opening = 1.-smoothstep(span-edge*.43,span+edge*.43,dist);
+    float reveal = opening.x*opening.y*openBay;
+    // Project a recessed pane through the near jamb. Its shadowed head
+    // stays fixed while the visible side changes with the viewing angle.
+    vec3 eye = vec3(uParallax.x,${EYE}.+uParallax.y,0.);
+    vec3 view = normalize(eye-p);
+    float side = dot(view,vec3(vNormal.z,0.,-vNormal.x));
+    vec2 recess = offset - .113*vec2(side,view.y)/max(.55,dot(view,vNormal));
+    vec2 glassEdge = 1.-smoothstep(span-.022-edge*.31,span-.022+edge*.31,abs(recess));
+    float pane = reveal * glassEdge.x * glassEdge.y;
+    float sill = ss(.064+.3*edge.y,.0,abs(offset.y+span.y+.026))*ss(span.x+.082,span.x,dist.x)*openBay;
+    float bar = 1.-ss(.0,.028+edge.x*.33,abs(recess.x));
+    float shade = ss(.18-.28*variation,.21-.28*variation,recess.y)*ss(.42,.09,edge.y);
+    vec3 glass = mix(vec3(.047,.035,.029), vec3(.186,.212,.227), ss(.51,.79,seed));
+    glass = mix(glass,base*.39,shade);
+    glass = mix(glass,vec3(.11,.073,.053),bar*ss(.29,.07,edge.x));
+    float grille = ss(.38,.76,variation)*ss(.22,.029,edge.x);
+    float reja = grille * (.51+.49*cos(recess.x*76.));
+    glass = mix(glass,vec3(.147,.071,.021),door);
+    float drip = ss(.0,-.14,offset.y+span.y)*ss(.084,.027,abs(dist.x-span.x));
+    float streaks = vn(vec2(uv.x*21.,uv.y*1.54));
+    base *= (.81+.24*wear+.12*grit) * (1.-.31*drip*streaks*openBay);
+    base *= mix(vec3(.5,.434,.361),vec3(1.),ss(.16,.22,uv.y)) * vec3(1.07,1.025,.996);
+    float shadow = ss(.46+.16*wear,.056,eave);
+    base *= 1.-domestic*(.46*shadow+.12*streaks*ss(.75,.21,eave));
+    base *= 1.+domestic*.38*ss(.062+.38*edge.x,.0,boundary.x);
+    float head = ss(-.08,.13,offset.y);
+    base *= 1. - (.49+.31*head)*reveal;
+    base += vec3(.41,.327,.213) * sill * (1.-door);
+    base = mix(base,glass*(1.-.67*reja),pane);
+    ao = (.53+.47*ss(.0,1.16,uv.y)) * max(.32,enclosure(p,vNormal));
+    float on = ss(.853 - store*.63,.907-store*.63,seed)*(1.-.83*door);
     vec3 bulbs = mix(vec3(1.48,.46,.093), vec3(1.58,1.08,.61), hash21(floor(uv)+.34));
-    emission = bulbs * on * (pane + frame.x * frame.y * .12);
+    float throughGlass = (1.-.64*shade)*(1.-.53*bar*ss(.27,.05,edge.x))*(1.-.81*reja);
+    emission = bulbs * on * (pane*throughGlass + reveal*.16);
     if (church > 0.) {
       float beam = .74 + .26*cos(p.x*.99+p.z*.47);
       emission += vec3(1.73,.562,.062) * beam * (1.-pane) * (.82-.39*vNormal.x);

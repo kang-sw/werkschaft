@@ -7,7 +7,7 @@ import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import { focalLength, horizon, projection } from '../companion-stage/window-geometry.ts';
 import { buildCrown, buildLand, EYE } from './ground-granada-land.ts';
 import * as shader from './ground-granada-shaders.ts';
-import { buildTown } from './ground-granada-town.ts';
+import { buildTown, FIELD_DEPTH, FIELD_WIDTH } from './ground-granada-town.ts';
 import { createPastureDrawKit, FULL_TRIANGLE, QUAD } from './ground-pasture-draw.ts';
 import type { PastureDraw, PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
@@ -72,6 +72,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     gl.readBuffer(gl.NONE);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Granada shadow map incomplete');
     const town = buildTown();
+    const masonry = texture(gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, FIELD_WIDTH, FIELD_DEPTH, 0, gl.RED, gl.UNSIGNED_BYTE, town.heights);
     const lights = texture(gl.NEAREST);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, COLS, ROWS, 0, gl.RGBA, gl.FLOAT, lightGrid(town.lights));
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -79,7 +81,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     function configure(program: WebGLProgram) {
       const u = (name: string) => gl.getUniformLocation(program, name);
       const direction = u('uShadowDir'), cast = u('uCasting'), weights = u('uSeasons');
-      const shade = u('uShade'), lamps = u('uLanterns');
+      const shade = u('uShade'), lamps = u('uLanterns'), heights = u('uMasonry');
       return () => {
         gl.uniform3f(direction, ...sun);
         gl.uniform1f(cast, casting ? 1 : 0);
@@ -87,6 +89,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
           gl.uniform4f(weights, ...seasons);
           gl.uniform1i(shade, 0);
           gl.uniform1i(lamps, 1);
+          gl.uniform1i(heights, 2);
         }
       };
     }
@@ -101,7 +104,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       lit.push(pass(fs));
     }
     solid(shader.LAND, shader.HILL, buildLand(), [3, 3]);
-    solid(shader.TOWN, shader.HOUSES, town, [3, 3, 4, 2]);
+    solid(shader.TOWN, shader.HOUSES, town, [3, 3, 4, 2, 3]);
     solid(shader.TREE, shader.LEAVES, buildCrown(false), [3, 3], town.olives);
     solid(shader.TREE, shader.LEAVES, buildCrown(true), [3, 3], town.spires);
     const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3);
@@ -127,6 +130,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.depthFunc(gl.ALWAYS);
       sky(frame);
       gl.depthFunc(gl.LEQUAL);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, masonry);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, lights);
       gl.activeTexture(gl.TEXTURE0);

@@ -3,8 +3,33 @@ import { cross3, mulberry32, normalize3, sub3 } from './math-utils.ts';
 import type { Vec3 } from './types.ts';
 
 // Vertex attributes are position, outward normal, albedo + finish, and
-// coordinates in bays/storeys for walls, metres along/across pitch for tile.
-export const WALL = 1, TILE = 2, SHOP = 3, STONE = 4, TOWER = 5, PAVING = 6;
+// coordinates in bays/storeys for walls, metres along/across pitch for tile,
+// followed by face extents and a stable building seed.
+export const TOWN_STRIDE = 15;
+export const WALL = 1, TILE = 2, SHOP = 3, STONE = 4, TOWER = 5, PAVING = 6, PLINTH = 7, TAPIA = 8;
+
+// A top-down field of masonry heights in metres supplies local occlusion
+// even in shaded alleys and after dark. Leave zero for open ground.
+export const FIELD_WIDTH = 2048, FIELD_DEPTH = 1024, CELL = .75, DATUM = 18;
+function masonryField() {
+  const heights = new Uint8Array(FIELD_WIDTH * FIELD_DEPTH);
+  function stamp(a: Vec3, b: Vec3, d: Vec3, width: number, depth: number) {
+    const ux = (b[0] - a[0]) / width, uz = (b[2] - a[2]) / width;
+    const cx = (b[0] + d[0]) / 2, cz = (b[2] + d[2]) / 2;
+    const extent = (width + depth) / 2, height = Math.round(a[1] + DATUM);
+    const left = Math.max(0, Math.floor((cx - extent) / CELL) + FIELD_WIDTH / 2);
+    const right = Math.min(FIELD_WIDTH, Math.ceil((cx + extent) / CELL) + FIELD_WIDTH / 2);
+    const near = Math.max(0, Math.floor((cz - extent) / CELL));
+    const far = Math.min(FIELD_DEPTH, Math.ceil((cz + extent) / CELL));
+    for (let j = near; j < far; j++) for (let i = left; i < right; i++) {
+      const x = (i + .5 - FIELD_WIDTH / 2) * CELL - cx, z = (j + .5) * CELL - cz;
+      if (Math.abs(x * ux + z * uz) > width / 2 || Math.abs(z * ux - x * uz) > depth / 2) continue;
+      const index = j * FIELD_WIDTH + i;
+      heights[index] = Math.max(heights[index]!, height);
+    }
+  }
+  return { heights, stamp };
+}
 const iron: Vec3 = [.075, .068, .067], stone: Vec3 = [.51, .38, .28];
 const lime: Vec3 = [.94, .865, .745], trim: Vec3 = [.72, .59, .44];
 const clay: Vec3 = [.46, .205, .125];
@@ -15,17 +40,54 @@ function local(x: number, y: number, z: number, angle: number): Point {
   return (u, v, w) => [x + u * c - w * s, y + v, z + u * s + w * c];
 }
 
+function footprint(x: number, z: number, angle: number, width: number, depth: number) {
+  return { x, z, c: Math.cos(angle), s: Math.sin(angle), w: width / 2, d: depth / 2 };
+}
+type Plot = ReturnType<typeof footprint>;
+
+// A street may meet another at any angle. Test both pairs of edge normals
+// so a narrow corner can tuck into a gap beside an angled row.
+function overlaps(a: Plot, b: Plot) {
+  const x = b.x - a.x, z = b.z - a.z;
+  if (Math.max(Math.abs(x), Math.abs(z)) >= a.w + a.d + b.w + b.d) return false;
+  const c = Math.abs(a.c * b.c + a.s * b.s), s = Math.abs(a.s * b.c - a.c * b.s);
+  return Math.abs(x * a.c + z * a.s) < a.w + b.w * c + b.d * s
+    && Math.abs(z * a.c - x * a.s) < a.d + b.d * c + b.w * s
+    && Math.abs(x * b.c + z * b.s) < b.w + a.w * c + a.d * s
+    && Math.abs(z * b.c - x * b.s) < b.d + a.d * c + a.w * s;
+}
+
 export function buildTown() {
   const rand = mulberry32(18513), plan = mulberry32(3839);
-  const gardens = buildGardens(), detail = mulberry32(3281);
+  const gardens = buildGardens(), detail = mulberry32(3281), masonry = mulberry32(3429);
   const v: number[] = [], idx: number[] = [], lights: number[] = [];
   let houses = 0;
+  const plots: Plot[] = [], buildings: Plot[] = [];
+  const field = masonryField();
+  function reserve(x: number, z: number, angle: number, w: number, d: number, use: 'garden' | 'shop' | 'house') {
+    // Include the hip caps at the sides and the projecting balconies or
+    // canvas awnings on the street side. Move uphill before giving up a bay.
+    const front = use === 'shop' ? 1.2 : .85, rear = .36;
+    for (const [scale, dx, dz] of [[1, 0, 0], [.94, 0, 1.5], [.85, 1.6, 0], [.85, -1.6, 0],
+      [.8, 0, -1.8], [.74, 0, 2.5], [.64, 2.6, 1], [.64, -2.6, 1], [.62, 0, 0]] as const) {
+      const width = w * scale, depth = d * scale;
+      if (width < 5.5 || depth < 5.6) continue;
+      const shift = (front - rear) / 2;
+      const plot = footprint(x + dx + shift * Math.sin(angle), z + dz - shift * Math.cos(angle),
+        angle, width + 1, depth + front + rear);
+      if (plots.some(other => overlaps(plot, other))) continue;
+      plots.push(plot);
+      if (use !== 'garden') buildings.push(plot);
+      return { x: x + dx, z: z + dz, width, depth };
+    }
+  }
+
   function face(a: Vec3, b: Vec3, c: Vec3, d: Vec3, colour: Vec3, finish = 0,
     w = 1, h = 1, inset = 0) {
     const n = normalize3(cross3(sub3(b, a), sub3(d, a)));
-    const k = v.length / 12;
-    v.push(...a, ...n, ...colour, finish, 0, 0, ...b, ...n, ...colour, finish, w, 0,
-      ...c, ...n, ...colour, finish, w - inset, h, ...d, ...n, ...colour, finish, inset, h);
+    const k = v.length / TOWN_STRIDE;
+    v.push(...a, ...n, ...colour, finish, 0, 0, w, h, houses, ...b, ...n, ...colour, finish, w, 0, w, h, houses,
+      ...c, ...n, ...colour, finish, w - inset, h, w, h, houses, ...d, ...n, ...colour, finish, inset, h, w, h, houses);
     idx.push(k, k + 1, k + 2);
     if (c !== d) idx.push(k, k + 2, k + 3);
   }
@@ -36,12 +98,15 @@ export function buildTown() {
     const l = x - w / 2, r = x + w / 2, f = z - depth / 2, b = z + depth / 2;
     const corners = (t: number) => [p(r, t, f), p(l, t, f), p(l, t, b), p(r, t, b)];
     const ground = corners(y), top = corners(y + h);
+    if (finish === WALL || finish === SHOP || finish === PLINTH || finish === TAPIA || levels && (finish === STONE || finish === TOWER)) {
+      field.stamp(top[0]!, top[1]!, top[3]!, w, depth);
+    }
     for (let i = 0; i < 4; i++) {
       const next = (i + 1) % 4;
       face(ground[i]!, ground[next]!, top[next]!, top[i]!, colour, finish,
         Math.max(1, Math.round((i % 2 ? depth : w) / spacing)), levels || 1);
     }
-    face(top[0]!, top[1]!, top[2]!, top[3]!, colour, finish === TOWER || finish === PAVING ? finish : 0);
+    face(top[0]!, top[1]!, top[2]!, top[3]!, colour, finish === TOWER || finish === PAVING ? finish : 0, w, depth);
   }
 
   function roof(p: Point, width: number, depth: number, base: number, rise: number, hip: number,
@@ -60,8 +125,14 @@ export function buildTown() {
         face(p(x, base, s * d), p(x, base, -s * d), tip, tip, wall);
       }
     }
+    if (width > 3) {
+      // Rolled clay edge, timber fascia and a shaded soffit underneath.
+      block(p, 0, base - .33, 0, 2 * r - .05, .24, 2 * d - .05, [.195, .098, .055]);
+      block(p, 0, base - .11, 0, 2 * r, .13, 2 * d, tiles);
+      const under = base - .33;
+      face(p(-r, under, -d), p(r, under, -d), p(r, under, d), p(-r, under, d), iron);
+    }
     if (detail) {
-      block(p, 0, base - .22, 0, 2 * r - .06, .21, 2 * d - .06, [.29, .15, .105]);
       if (end > .2) block(p, 0, peak - .09, 0, end * 2, .24, .36, clay);
       if (hip > 0) {
         // Raised rows of ridge caps along all four hips.
@@ -82,26 +153,80 @@ export function buildTown() {
     lights.push(x, y + 4.54, z, power);
   }
 
+  function lantern(p: Point, x: number, y: number, z: number, power: number) {
+    block(p, x, y + .32, z - .36, .105, .12, .79, iron);
+    block(p, x, y + .2, z - .64, .46, .15, .41, iron);
+    block(p, x, y - .29, z - .64, .32, .09, .3, iron);
+    lights.push(...p(x, y, z - .64), power);
+  }
+
   function house(x: number, y: number, z: number, angle: number, w: number, d: number, shops = false) {
     houses++;
-    const p = local(x, y, z, angle);
-    const storeys = shops ? (rand() < .29 ? 4 : 3) : 2 + Math.floor(rand() * 1.33);
+    const plot = local(x, y, z, angle);
+    const split = w > 11.5 && d > 8 && masonry() < (shops ? .54 : .44);
+    const wing = split ? w * (.33 + .12 * masonry()) : 0;
+    const side = masonry() < .5 ? -1 : 1;
+    w -= wing;
+    const p = local(...plot(-side * wing / 2, 0, 0), angle);
+    const storeys = 2 + Math.floor(rand() * (shops ? 2.86 : 1.33));
     const h = storeys * (2.95 + .62 * rand());
-    const ochre = rand(), white = .77 + .3 * rand();
-    const walls: Vec3 = ochre < .088 ? [.81, .485, .263] : ochre < .21 ? [.69, .49, .398] :
-      [white, white * (.89 + .105 * rand()), white * (.76 + .22 * rand())];
+    const ochre = rand(), white = .94 + .24 * rand();
+    const walls: Vec3 = ochre < .075 ? [.86, .495, .256] : ochre < .14 ? [.76, .347, .216] :
+      ochre < .25 ? [.91, .695, .466] : [white, white * (.87 + .09 * rand()), white * (.716 + .155 * rand())];
     const aged = rand(), shade = .27 + .27 * rand();
     const tiles: Vec3 = [shade, shade * (.4 + .31 * aged), shade * (.24 + .39 * aged)];
-    const close = z < 365, spacing = 2.45 + rand() * 1.15;
-    block(p, 0, -6, 0, w, 6.04, d, stone);
+    const close = z < 365, spacing = 3.05 + rand() * 1.55;
+    // Expose stone foundations on the downhill side. Step the outer ledge
+    // with the terrain instead of leaving the corners above a drop.
+    function footing(base: Point, width: number, depth: number) {
+      block(base, 0, -9, 0, width + .08, 9.09, depth + .08, stone, PLINTH);
+      for (let i = -1; i <= 1; i++) {
+        const u = i * width / 3, [a, , b] = base(u, 0, -depth / 2);
+        const rise = y - hillside(a, b);
+        if (rise > .53) block(base, u, -rise - 3, -depth / 2, width / 3, 3 + .48 * rise, .68, stone, PLINTH);
+      }
+    }
+    footing(p, w, d);
+    if (split) {
+      // A lower cross wing joins the main house around an open courtyard.
+      const depth = d * (.48 + masonry() * .28);
+      const wingBase = local(...plot(side * w / 2, 0, (masonry() < .64 ? 1 : -1) * (d - depth) / 2), angle);
+      const levels = storeys - 1, height = h - 3.48;
+      footing(wingBase, wing, depth);
+      block(wingBase, 0, 0, 0, wing, height, depth, walls, WALL, levels, 3.3);
+      if (masonry() < .57) {
+        roof(wingBase, wing, depth, height, 1.18, wing * .42, walls, tiles, close);
+      } else {
+        for (const edge of [-1, 1]) {
+          block(wingBase, 0, height, edge * (depth - .26) / 2, wing, .76, .26, walls, TAPIA);
+        }
+        block(wingBase, side * (wing - .26) / 2, height, 0, .26, .76, depth, walls, TAPIA);
+      }
+      block(plot, side * w / 2, -4, 0, wing, 4.13, d, trim, PAVING);
+      block(plot, side * (w + wing - .32) / 2, -4, 0, .32, 5.21, d, walls, TAPIA);
+    }
+    if (shops && y > .6) {
+      for (let j = 0; j < 4; j++) {
+        block(p, 0, -y, -d / 2 - .14 - j * .29, w * .72, y - .18 * j, .29, trim);
+      }
+    }
     block(p, 0, 0, 0, w, h, d, walls, shops ? SHOP : WALL, storeys, spacing);
-    if (rand() < .088 && !shops) {
+    if (rand() < (shops ? .22 : .17)) {
       // A recessed azotea behind a white parapet.
       for (const s of [-1, 1]) {
         block(p, 0, h, s * (d - .22) / 2, w, .85, .22, walls);
         block(p, s * (w - .22) / 2, h, 0, .22, .85, d - .44, walls);
       }
-      block(p, -.2 * w, h, .26 * d, w * .36, 1.9, d * .34, trim);
+      if (w > 7 && d > 7 && masonry() < .7) {
+        const lookout = local(...p(.18 * w, h, .17 * d), angle);
+        block(lookout, 0, 0, 0, w * .48, 3.65, d * .48, walls, WALL, 1, 2.5);
+        roof(lookout, w * .48, d * .48, 3.65, 1.25, .22 * w, walls, tiles, close);
+      } else {
+        const skylight = local(...p(-.19 * w, h, .18 * d), angle);
+        block(skylight, 0, 0, 0, w * .38, 1.86, d * .37, walls, TAPIA);
+        roof(skylight, w * .38, d * .37, 1.86, .67, .14 * w, walls, clay, false);
+        block(p, w * .27, h, -d * .2, .79, 1.2, .78, clay);
+      }
     } else {
       const hip = rand() < .41 ? 0 : Math.min(.49 * w, d * (.25 + rand() * .29));
       const rise = Math.min(w, d) * (.124 + .117 * rand());
@@ -112,6 +237,8 @@ export function buildTown() {
         if (close) block(p, chimney, h + rise + .8, .14 * d, 1, .2, 1, clay);
       }
     }
+    // The same integral bay rule is used in the plaster shader.
+    const blank = (i: number, j: number) => (houses * 7 + i * 3 + j * 11) % 17 < 3;
     if (shops || close && detail() < .49) {
       // Projecting stone cornices and pairs of painted timber shutters.
       const wood: Vec3 = detail() < .47 ? [.112, .181, .143] : [.262, .115, .064];
@@ -120,22 +247,17 @@ export function buildTown() {
       block(p, 0, floor - .29, -d / 2, w, .22, .58, cornice);
       for (let j = 1; j < storeys; j++) for (let i = 0; i < bays; i++) {
         const u = w * ((i + .5) / bays - .5), v = floor * j + .21 * floor;
+        if (blank(i, j)) continue;
         if (detail() < .66) block(p, u, v - .16, -d / 2, 1.62, .15, .53, trim);
         if (detail() < .47) for (const side of [-1, 1]) {
           block(p, u + side * .73, v, -d / 2 - .12, .41, floor * .53, .24, wood);
         }
       }
     }
-    if (shops && detail() < .59) {
-      // A small roof terrace at the back of some shops.
-      const rooftop = local(...p(-.21 * w, h, .24 * d), angle);
-      block(rooftop, 0, 0, 0, w * .43, 3.3, d * .39, walls, WALL, 1);
-      roof(rooftop, w * .43, d * .39, 3.3, .91, Math.min(w * .2, 1.9), walls, tiles, false);
-    }
     if (close && (shops || rand() < .51)) {
       const count = Math.round(w / spacing);
       for (let i = 0; i < count; i++) {
-        if (rand() < .36) continue;
+        if (rand() < .36 || blank(i, 1)) continue;
         const u = (i + .5) * w / count - w / 2, f = -d / 2;
         const sill = h / storeys + .42;
         block(p, u, sill - .15, f - .36, 1.95, .18, .82, trim);
@@ -144,9 +266,8 @@ export function buildTown() {
         if (shops && rand() < .68) block(p, u, 2.72, f - .55, 2.4, .23, 1.18, rand() < .6 ? clay : [.17, .28, .21]);
       }
     }
-    if (!shops && rand() < .29) {
-      const [u, , t] = p(w * .37, 0, -d / 2 - 1.04);
-      lamp(u, hillside(u, t), t, .52 + .78 * rand());
+    if (!shops && rand() < .26) {
+      lantern(p, w * .445, 3.6 + rand(), -d / 2, .51 + .79 * rand());
     }
   }
 
@@ -156,6 +277,8 @@ export function buildTown() {
     const w = lit ? 9.3 : 10.8, h = lit ? 24 : 17;
     const [nx, , nz] = q(lit ? -18 : 23, 0, 6);
     const nave = local(nx, y, nz, angle);
+    const [mx, , mz] = nave(0, 0, -2);
+    buildings.push(footprint(mx, mz, angle, 37, 22), footprint(x, z, angle, w + 2, w + 2));
     block(nave, 0, -6, 0, 36, 19, 17, colour, finish, 2, 5);
     roof(nave, 36, 17, 13, 5, 5, colour, clay, true);
     block(nave, 0, -6, -10, 32, 14, 5, colour, finish, 1, 4);
@@ -191,6 +314,8 @@ export function buildTown() {
 
   church(75, 551, -.24, true);
   church(-106, 650, .15, false);
+  buildings.push(footprint(-48, 370, -.11, 60, 22), footprint(-18, 364, .19, 14, 14));
+  plots.push(...buildings);
   const cloister = local(-48, 25, 370, -.11);
   block(cloister, 0, -5, 0, 59, 21, 21, [.57, .405, .314], STONE, 4, 4);
   roof(cloister, 59, 21, 16, 3.5, 6, stone, clay, true);
@@ -200,18 +325,29 @@ export function buildTown() {
 
   // The promenade widens into a pocket plaza on the right.
   const plaza = local(0, 0, 194, 0);
-  block(plaza, 0, -.6, 0, 395, .71, 21, [.61, .55, .47], PAVING);
+  block(plaza, 0, -.6, 4.5, 395, .71, 30, [.46, .395, .33], PAVING);
   block(plaza, 0, .11, 6, 395, .18, 6, trim);
   block(plaza, 0, .11, -7, 395, .28, 5, stone);
   block(plaza, 0, -.42, -17, 386, .61, 15, [.38, .32, .27], PAVING);
-  for (let x = -151; x < 144; x += 17 + 4 * detail()) {
-    if (x > 34 && x < 58) continue;
-    const hedge = 4 + 3 * detail();
-    block(plaza, x, .19, -9, hedge * 2 + 2, .64, 2.4, trim);
-    for (let k = -hedge; k <= hedge; k += 1.4) gardens.plant(x + k, .72, 185, 1.65 + detail(), 1.26);
-    if (detail() < .68) gardens.plant(x - 5, 1.7, 185, 4 + 8 * detail(), 2.6 + detail());
-    lamp(x + 5.8, .24, 187, .68 + detail() * .6);
+  // Leave openings in the low parapets for footpaths to the cafe tables.
+  const terrace = mulberry32(648);
+  for (const [x, span, z] of [[-108, 19, 184], [-79, 28, 185], [-47, 16, 187],
+    [-25, 12, 185], [3, 23, 184], [28, 17, 186], [61, 7, 185], [87, 29, 184], [119, 16, 185]] as const) {
+    const edge = local(x, .39, z, (terrace() - .5) * .13);
+    const height = .42 + terrace() * .72;
+    block(edge, 0, -.4, 0, span, height + .4, 1.72, stone);
+    block(edge, 0, height, 0, span + .09, .13, 1.91, trim);
+    if (x === -25 || x === 61 || x === 119) {
+      block(edge, 0, height + 1.16, 0, span, .12, .14, iron);
+      for (let k = 0; k <= span; k++) block(edge, k - span / 2, height, 0, .085, 1.16, .093, iron);
+    } else {
+      for (let k = 1; k < span; k += 1.3 + terrace() * 2.1) {
+        const [u, , t] = edge(k - span / 2, 0, terrace() - .5);
+        gardens.plant(u, height + .33, t, 1.4 + 2.65 * terrace(), 1.07 + terrace() * 1.56);
+      }
+    }
   }
+  for (const x of [-114, -64, -36, -7, 13, 48, 66, 97, 121]) lamp(x, .24, 187 + terrace() * 3, .65 + terrace() * .72);
   // Tables and canvas parasols in small groups by the steps.
   for (const x of [-81, -21, 4, 19, 32, 68, 84]) {
     for (let i = 0; i < 4; i++) {
@@ -224,30 +360,79 @@ export function buildTown() {
       roof(table, 2.97, 2.97, 2.41, .65, 1.795, lime, x > 20 ? trim : lime, false);
     }
   }
-  for (let x = -186; x < 185; x += 14 + 10 * plan()) lamp(x, .25, 199.8, 1.1 + plan());
+  for (let x = -186; x < 185; x += 12 + 16 * terrace()) lamp(x, .25, 198 + terrace() * 2, 1.1 + terrace());
+
+  // The staircase turns behind the roofs. Reserve its bends before placing
+  // buildings to keep the walk narrow and continuous even at a switchback.
+  const lane = (z: number) => {
+    const t = .5 * (z - 218 + Math.hypot(z - 218, 4));
+    return 44 + .39 * t + 11 * Math.sin(t / 43) + 3.8 * Math.sin(t / 21);
+  };
+  const street = mulberry32(248);
+  let lanternAt = 227, side = 1;
+  for (let z = 204; z < 577; z += 1.38) {
+    const x = lane(z), y = hillside(x, z);
+    const angle = -Math.atan((lane(z + 1) - lane(z - 1)) / 2);
+    const step = local(x, y, z, angle), run = 1.38 / Math.cos(angle) + .13;
+    const half = 1.48 + .19 * Math.sin(z / 9);
+    plots.push(footprint(x, z, angle, 4.35, run));
+    const landing = Math.sin(z * .31) > .78;
+    block(step, 0, -2, 0, half * 2, 2.31, run, landing ? trim : stone, PAVING);
+    block(step, 0, .31, 0, .16, .018, run, [.22, .173, .14]);
+    if (!landing) block(step, 0, .24, -run / 2, half * 2, .11, .17, trim);
+    for (const edge of [-1, 1]) {
+      const u = edge * (half + .2);
+      const high = 2.12 + .72 * Math.sin(z / 7 + edge) + .32 * Math.cos(z / 4);
+      const colour = Math.sin((z + 7 * edge) / 11) > -.5 ? lime : trim;
+      const gate = landing && Math.sin(z / 6 + edge) > .49;
+      const wall = high * (gate ? .22 : 1);
+      block(step, u, -3, 0, .46, 3 + wall, run + .16, colour, TAPIA);
+      block(step, u, wall, 0, .55, .14, run + .16, gate ? stone : trim);
+      if (edge === side && z >= lanternAt && !gate) {
+        const pier = local(...step(u, 0, 0), angle - side * Math.PI / 2);
+        block(pier, 0, -2, 0, .79, 6.65, .55, colour, TAPIA);
+        block(pier, 0, 4.65, 0, .95, .19, .8, clay);
+        lantern(pier, 0, 3.88, -.26, .85 + .53 * street());
+        lanternAt = z + 26 + 26 * street();
+        side = -side;
+      } else if (landing && street() < .25) {
+        block(step, u - edge * .58, .31, 0, .53, .61, .54, clay);
+        gardens.plant(...step(u - edge * .58, .91, 0), .6 + street(), .48);
+      }
+    }
+  }
   for (let x = -165; x < 165;) {
-    // Preserve a gateway where the stepped lane meets the promenade.
-    if (x >= 39 && x < 49) x = 49;
-    const span = 11 + 14 * plan();
-    const width = x < 39 ? Math.min(39 - x, span) : span;
-    if (width < 6) { x = 49; continue; }
-    const offset = x < 0 ? 4 * Math.cos(x / 13) : .8;
-    house(x + width / 2, .28, 211.5 + offset + plan(), plan() * .23 - .115 + .035 * offset, width - .25, 14, true);
-    x += width + (plan() < .22 ? 5 : .25);
+    // Leave the mouth of the lane open between the two frontages.
+    if (x > 32 && x < 49) x = 49;
+    const width = Math.min(9 + 15 * terrace(), x < 40 ? 40 - x : Infinity), depth = 12 + 6 * terrace();
+    const angle = .17 * Math.sin(x / 12) + (terrace() - .5) * .21;
+    const setback = 1.7 + 3.8 * Math.sin(x / 21) + 3 * terrace();
+    const shop = reserve(x + width / 2, 205 + depth / 2 + setback, angle, width, depth, 'shop');
+    if (shop) {
+      const level = terrace() < .43 ? .94 : .29;
+      house(shop.x, level, shop.z, angle, shop.width, shop.depth, true);
+    }
+    x += width + (terrace() < .21 ? 5.8 : .8);
   }
 
-  const lane = (z: number) => 46 + 15 * Math.sin(Math.max(0, z - 218) / 60) + Math.max(0, z - 218) * .36;
-  for (let z = 204; z < 577; z += 1.7) {
-    const x = lane(z) - 2, y = hillside(x, z);
-    const step = local(x, y, z, -Math.atan((lane(z + 1) - lane(z - 1)) / 2));
-    block(step, 0, -2, 0, 6.5, 2.31, 2.21, trim, PAVING);
-    for (const side of [-1, 1]) block(step, side * 3.2, -2, 0, .4, 2.86, 2.28, stone);
+  function carmen(p: Point, width: number, depth: number, angle: number) {
+    // A raised patio cut into the slope behind limewashed perimeter walls.
+    block(p, 0, -7, 0, width, 7.65, depth, stone, PLINTH);
+    const height = 2.18 + masonry() * 1.34;
+    for (const side of [-1, 1]) {
+      block(p, 0, .65, side * (depth - .44) / 2, width, height, .44, lime, TAPIA);
+      block(p, 0, .65 + height, side * (depth - .44) / 2, width, .18, .55, clay);
+      block(p, side * (width - .4) / 2, .65, 0, .4, height, depth - .88, trim, TAPIA);
+    }
+    block(p, -.15 * width, .65, -depth / 2, 1.33, 2.11, .16, [.17, .093, .052]);
+    if (width > 10 && depth > 8) {
+      const shed = local(...p(.24 * width, .65, .21 * depth), angle);
+      block(shed, 0, 0, 0, 4, 3.38, 3.48, lime, TAPIA);
+      roof(shed, 4, 3.48, 3.38, .81, 0, lime, clay, false);
+    }
   }
-  for (let z = 219; z < 576; z += 17) {
-    const x = lane(z) + .68;
-    lamp(x, hillside(x, z), z, 1.26);
-  }
-  // Each block shares a street angle and cornice line. Vary the plot depths,
+
+  // Each block follows a street angle. Vary the plot depths,
   // break around the monuments and plant the larger gaps as walled gardens.
   for (let row = 226; row < 674;) {
     const depth = 11 + plan() * 6;
@@ -260,29 +445,76 @@ export function buildTown() {
         const x = left + width / 2;
         left += width;
         const z = row + Math.sin(angle) * (x - u - length / 2) + (plan() - .5) * 3;
-        if (z < 222 || Math.abs(x - lane(z)) < width * .5 + 1.6 && z < 582) continue;
-        if (Math.abs(x + 46) < 42 && Math.abs(z - 370) < 17 ||
-          Math.abs(x - 63) < 38 && Math.abs(z - 551) < 25 ||
-          Math.abs(x + 89) < 39 && Math.abs(z - 650) < 19) continue;
-        const y = hillside(x, z);
+        if (z < 222) continue;
         if (z > 617 && x > 160 + plan() * 160 || z > 515 && x < -180 - plan() * 170) {
           gardens.garden(x, z, .57);
           continue;
         }
-        const garden = z < 270 ? .046 : z < 395 ? .13 : .28;
-        if (plan() < garden) {
-          const wall = local(x, y, z, angle);
-          block(wall, 0, -5, 0, width, 6.2, depth, plan() < .6 ? stone : lime);
-          for (let j = 0; j < 2 + 3 * plan(); j++) gardens.garden(x + width * (plan() - .5), z + depth * (plan() - .5));
+        const garden = plan() < (z < 270 ? .046 : z < 395 ? .13 : .28);
+        const turn = angle + .18 * (plan() - .5);
+        const lot = reserve(x, z, turn, width - .55, depth * (.74 + .3 * plan()), garden ? 'garden' : 'house');
+        if (!lot) {
+          const gap = footprint(x, z, turn, 2.6, 2.6);
+          if (!plots.some(other => overlaps(gap, other))) gardens.garden(x, z, .77);
+          continue;
+        }
+        const y = hillside(lot.x, lot.z);
+        if (garden) {
+          const wall = local(lot.x, y, lot.z, turn);
+          carmen(wall, lot.width, lot.depth, turn);
+          for (let j = 0; j < 2 + 3 * plan(); j++) {
+            const [u, , t] = wall(lot.width * (plan() - .5) * .72, 0, lot.depth * (plan() - .5) * .72);
+            gardens.garden(u, t);
+          }
         } else {
-          house(x, y, z, angle + .18 * (plan() - .5), width - .55, depth * (.74 + .3 * plan()));
-          if (plan() < .15 && z > 264) gardens.garden(x + width / 2, z - depth / 2, .84);
+          house(lot.x, y, lot.z, turn, lot.width, lot.depth);
+          if (plan() < .15 && z > 264) gardens.garden(lot.x + lot.width / 2, lot.z - lot.depth / 2, .84);
         }
       }
       u += length + 1.4 + 4 * plan();
     }
     row += depth + 2.1 + 2 * plan();
   }
+  // Enclose leftover wedges after fitting the main houses. Local service
+  // rooms and courtyards along the cuesta follow its bends on both sides.
+  function infill(x: number, z: number, angle: number, width: number, depth: number) {
+    const plot = footprint(x, z, angle, width + .76, depth + .76);
+    if (plots.some(other => overlaps(plot, other))) return;
+    plots.push(plot);
+    const p = local(x, hillside(x, z), z, angle);
+    if (street() < .57) {
+      carmen(p, width, depth, angle);
+      gardens.garden(x, z, .57 + .24 * street());
+    } else {
+      buildings.push(plot);
+      const height = 3.6 + 2.61 * street();
+      const walls = street() < .74 ? lime : trim;
+      block(p, 0, -6, 0, width, 6.4, depth, stone, PLINTH);
+      block(p, 0, .4, 0, width, height, depth, walls, TAPIA);
+      block(p, -.17 * width, .4, -depth / 2, 1.16, 2.18, .13, [.108, .062, .036]);
+      roof(p, width, depth, height + .4, .94, .38 * width, walls, clay, false);
+    }
+  }
+  for (let z = 220; z < 566; z += 3.3) for (const edge of [-1, 1]) {
+    const angle = -Math.atan((lane(z + 1) - lane(z - 1)) / 2);
+    for (const width of [7.4, 4.2, 2.7]) {
+      const u = edge * (2.85 + width / 2);
+      infill(lane(z) + u * Math.cos(angle), z + u * Math.sin(angle), angle, width, width + 1.8);
+    }
+  }
+  for (let z = 225; z < 540; z += 7) {
+    for (let x = -.68 * z; x < .68 * z; x += 8.2) {
+      infill(x, z, .37 * Math.sin(z / 37 + x / 71), 5.2 + 1.3 * street(), 5.21 + 2.7 * street());
+    }
+  }
+  // A pair of cypresses in the triangular garden at the foot of the steps.
+  gardens.plant(49, .15, 211, 14, 1.36, true);
+  gardens.plant(51, .15, 216, 10, 1.36, true);
+  gardens.plant(39.5, .15, 214, 6.4, 2.51);
+  function clearOfBuildings(x: number, z: number) {
+    const trunk = footprint(x, z, 0, .5, .5);
+    return !buildings.some(plot => overlaps(plot, trunk));
+  }
   return { vertices: new Float32Array(v), indices: new Uint32Array(idx), lights: new Float32Array(lights),
-    houses, ...gardens.finish() };
+    houses, heights: field.heights, ...gardens.finish(clearOfBuildings) };
 }

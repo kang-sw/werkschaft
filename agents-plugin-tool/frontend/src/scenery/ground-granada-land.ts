@@ -23,11 +23,15 @@ export function hillside(x: number, z: number) {
 }
 
 function sierra(x: number, z: number) {
-  const crease = fbm2D(noise, (x + .22 * z) / 520, z / 1480, 6);
-  const high = 103 + 207 * bell((x + 2900) / 1260) + 107 * bell((x + 4430) / 960);
-  const ridge = high * bell((z - 6100 - 330 * crease) / 1130);
-  const foot = (120 + 65 * Math.cos(x / 500)) * bell((z - 3650) / 880);
-  return Math.max(ridge, foot) * (1 + .34 * crease) + 91 * fbm2D(noise, x / 500, z / 570, 5) - 55;
+  // The higher range breaks through a nearer line of foothills. Cut the
+  // ridges with oblique gullies so they catch light across the valley.
+  const crease = fbm2D(noise, (x + .33 * z) / 380, z / 1480, 6);
+  const high = 97 + 200 * bell((x + 3050) / 1080) + 140 * bell((x + 4620) / 735);
+  const ridge = high * bell((z - 6100 - 380 * crease) / 940);
+  const foot = (103 + 53 * Math.cos(x / 341)) * bell((z - 3500) / 740);
+  const gullies = Math.abs(fbm2D(noise, (x - .45 * z) / 191, z / 410, 4));
+  return Math.max(ridge, foot) * (1 + .54 * crease - .42 * gullies)
+    + 103 * fbm2D(noise, x / 377, z / 454, 5) - 40 - 55 * smoothstep(-1200, 100, x);
 }
 
 export function buildLand() {
@@ -77,13 +81,14 @@ export function buildCrown(cypress: boolean) {
     }
   }
   lobe(0, .05, 0, cypress ? .075 : .061, .47, 4, 5);
-  lobe(0, .55, 0, .89, .45, 9, 11);
-  const branches = cypress ? 17 : 23;
+  lobe(0, .55, 0, cypress ? .89 : .75, .415, 9, 11);
+  const branches = cypress ? 17 : 27;
   for (let i = 0; i < branches; i++) {
     const y = i / branches, a = 2.4 * i + .5 * rand();
     const d = (.57 + .24 * rand()) * Math.sin(Math.PI * (.13 + .75 * y)) * (cypress ? 1.1 - .56 * y : 1);
-    lobe(Math.cos(a) * d, .22 + y * .65, Math.sin(a) * d,
-      cypress ? .21 + .16 * (1 - y) : .31 + .22 * rand(), .09 + .12 * rand(), 4, 6);
+    const x = Math.cos(a) * d, z = Math.sin(a) * d, h = .22 + y * .65;
+    lobe(x, h, z, cypress ? .21 + .16 * (1 - y) : .24 + .31 * rand(), .09 + .12 * rand(), 4, 6);
+    if (!cypress) lobe(x * 1.35, h + (rand() - .45) * .24, z * 1.35, .11 + .19 * rand(), .12, 3, 5);
   }
   return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
 }
@@ -113,13 +118,27 @@ export function buildGardens() {
   }
 
   // Street trees and a near bank of overlapping pine crowns under the camera.
-  for (const x of [-59, -32, -24, 1, 5, 23, 36, 43, 79, 85, 101]) {
-    plant(x, 1.47, 197 + rng() * 4, 5 + 6 * rng(), 2.2 + 2.5 * rng());
+  for (const [x, z, h, r] of [[-59, 194, 13, 4], [-32, 198, 7, 3], [-23, 201, 9, 3.1],
+    [1, 198, 17, 6], [4, 193, 10, 4], [28, 194, 6, 2.3], [32, 193, 10, 4.2],
+    [40, 195, 7, 2.6], [74, 194, 12, 3.7], [86, 196, 7, 2.4], [103, 194, 15, 5]] as const) {
+    plant(x, .36, z, h, r);
   }
   for (let i = 0; i < 220; i++) {
     const x = -150 + rng() * 290, z = 89 + 47 * rng();
     const h = 16 + 8 * rng();
     plant(x, Math.max(-3, bank(x, z) - h), z, h, lerp(4, 10, rng()));
   }
-  return { garden, plant, finish: () => ({ olives: new Float32Array(olives), spires: new Float32Array(spires) }) };
+  // The ridge and church groves are planted before the streets. Resolve
+  // their trunks against the finished town without disturbing other seeds.
+  function finish(clear: (x: number, z: number) => boolean) {
+    function trees(points: number[]) {
+      const instances: number[] = [];
+      for (let i = 0; i < points.length; i += 8) {
+        if (clear(points[i]!, points[i + 2]!)) instances.push(...points.slice(i, i + 8));
+      }
+      return new Float32Array(instances);
+    }
+    return { olives: trees(olives), spires: trees(spires) };
+  }
+  return { garden, plant, finish };
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { seasonWeights } from './ground-granada.ts';
 import { buildCrown, buildLand, EYE, hillside } from './ground-granada-land.ts';
-import { buildTown, SHOP, TILE, TOWER, WALL } from './ground-granada-town.ts';
+import { buildTown, CELL, DATUM, FIELD_DEPTH, FIELD_WIDTH, SHOP, TILE, TOWER, TOWN_STRIDE, WALL } from './ground-granada-town.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, DEG } from './math-utils.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
@@ -25,7 +25,7 @@ test('Granada has solid rooftops, a raised belfry, plaza lights and gardens at m
   const town = buildTown();
   assert.ok(town.houses > 500);
   assert.ok(hillside(308, 785) > EYE && hillside(-308, 785) < EYE);
-  for (const [mesh, stride] of [[town, 12], [buildLand(), 6], [buildCrown(true), 6], [buildCrown(false), 6]] as const) {
+  for (const [mesh, stride] of [[town, TOWN_STRIDE], [buildLand(), 6], [buildCrown(true), 6], [buildCrown(false), 6]] as const) {
     assert.equal(mesh.indices.length % 3, 0);
     assert.equal(mesh.vertices.length % stride, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
@@ -33,7 +33,7 @@ test('Granada has solid rooftops, a raised belfry, plaza lights and gardens at m
   }
   let roof = 0, tower = 0, front = 0, back = 0, plaza = 0;
   const v = town.vertices;
-  for (let i = 0; i < v.length; i += 12) {
+  for (let i = 0; i < v.length; i += TOWN_STRIDE) {
     const finish = v[i + 9], z = v[i + 2]!;
     if (finish === TILE && v[i + 4]! > 0 && v[i + 4]! < 1) roof++;
     if (finish === TOWER && v[i + 1]! > EYE + 12) tower++;
@@ -44,6 +44,37 @@ test('Granada has solid rooftops, a raised belfry, plaza lights and gardens at m
   for (let i = 0; i < town.lights.length; i += 4) if (town.lights[i + 2]! < 204) plaza++;
   assert.ok(plaza > 10 && town.lights.length > 400);
   assert.ok(town.olives.length > 8 * 180 && town.spires.length > 8 * 12);
+});
+
+test('rotated Granada houses and shops clear neighbouring eaves at all four corners', () => {
+  const { vertices: v, houses, heights } = buildTown();
+  assert.equal(heights.length, FIELD_WIDTH * FIELD_DEPTH);
+  // Read the emitted wall quads directly. Wings and rooftop rooms share
+  // the seed of their parent building and may meet at the same wall.
+  const walls: number[][] = [];
+  const quad = 4 * TOWN_STRIDE;
+  for (let i = 0; i < v.length; i += quad) {
+    if (v[i + 9] === SHOP || v[i + 9] === WALL) {
+      walls.push([i, i + quad, i + 2 * quad, i + 3 * quad]);
+      const x = Math.floor((v[i]! + v[i + 2 * quad]!) / (2 * CELL)) + FIELD_WIDTH / 2;
+      const z = Math.floor((v[i + 2]! + v[i + 2 * quad + 2]!) / (2 * CELL));
+      assert.ok(heights[z * FIELD_WIDTH + x]! >= Math.floor(v[i + 2 * TOWN_STRIDE + 1]! + DATUM));
+      i += 3 * quad;
+    }
+  }
+  assert.equal(new Set(walls.map(a => v[a[0]! + 14])).size, houses);
+  assert.ok(walls.length > houses * 1.1);
+  // At least one wall must face all four corners of the other building
+  // across a gap wide enough for two 31 cm overhangs.
+  const clear = (a: number[], b: number[]) => a.some(i => b.every(j =>
+    (v[j]! - v[i]!) * v[i + 3]! + (v[j + 2]! - v[i + 2]!) * v[i + 5]! >= .62));
+  for (const [i, a] of walls.entries()) {
+    for (let j = 0; j < i; j++) {
+      const b = walls[j]!;
+      if (v[a[0]! + 14] === v[b[0]! + 14]) continue;
+      assert.ok(clear(a, b) || clear(b, a), `overlapping houses ${i} and ${j}`);
+    }
+  }
 });
 
 function context() {
@@ -80,6 +111,7 @@ test('pan and season reuse sun depth, clock changes invalidate it, and context l
     assert.ok(draws().every(c => !c.framebuffer));
     assert.ok(!calls.some(c => c.name === 'bufferData'));
     assert.equal(uniforms(calls, 'uSeasons').length, 4);
+    assert.deepEqual(uniforms(calls, 'uMasonry'), [[2], [2], [2], [2]]);
     for (const weights of uniforms(calls, 'uSeasons')) assert.deepEqual(weights, [0, .75, .25, 0]);
     const x = Math.tan(pose.yaw), y = Math.tan(pose.pitch);
     for (const shift of uniforms(calls, 'uParallax')) assert.deepEqual(shift, [22*x, 22*y, x, y]);
