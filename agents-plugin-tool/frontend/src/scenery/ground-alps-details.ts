@@ -54,15 +54,25 @@ export function buildSpruce(close: boolean) {
 export function buildVillage() {
   const rng = mulberry32(4406), vertices: number[] = [];
   const sites: [number, number][] = [];
+  const weathering = mulberry32(8549);
   function building(x: number, y: number, z: number, angle: number, church: boolean, near: boolean) {
     const c = Math.cos(angle), s = Math.sin(angle);
     const p = (a: number, h: number, b: number): Vec3 => [x + c * a - s * b, y + h, z + c * b + s * a];
     const glass: Vec3 = [.023, .035, .043];
+    const limewash = church ? 1 : .64 + .43 * weathering();
+    const tiles = church ? 1 : .56 + .57 * weathering();
     function face(col: Vec3, a: Vec3, b: Vec3, c: Vec3, d?: Vec3) {
       const normal = normalize3(cross3(sub3(b, a), sub3(c, a)));
       const light = col === glass ? rng() : 0;
       const lit = light < .31 ? 0 : light * light;
-      for (const v of d ? [a, b, c, a, c, d] : [a, b, c]) vertices.push(...v, ...normal, ...col, lit);
+      const patina = col === roof ? tiles : col === plaster || col === timber ? limewash : 1;
+      for (const v of d ? [a, b, c, a, c, d] : [a, b, c]) {
+        // Fade into the grass at the foot of the wall, including downhill
+        // where more stone shows. Keep the lamp emission independent.
+        const rise = near ? v[1] - spurY(v[0], v[2]) : v[1] - y;
+        const value = patina * Math.min(1, Math.max(.27, .57 + .12 * rise));
+        vertices.push(...v, ...normal, col[0] * value, col[1] * value, col[2] * value, lit);
+      }
     }
     const plaster: Vec3 = [.796, .702, .529];
     const timber: Vec3 = [.31, .124, .058];

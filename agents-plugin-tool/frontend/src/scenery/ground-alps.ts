@@ -11,6 +11,7 @@ import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP
 import { buildRange, buildValley, buildSpur, scatterTrees, scatterTussocks } from './ground-alps-terrain.ts';
 import { buildFalls, buildLookout, buildSpruce, buildVillage } from './ground-alps-details.ts';
 import * as shader from './ground-alps-shaders.ts';
+import { createNoise2D } from './math-utils.ts';
 import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState } from './types.ts';
 
 const EYE = MEADOW_CAMERA.eye + MEADOW_CAMERA.climb * PASTURE_ELEVATION;
@@ -96,6 +97,18 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const falls = buildFalls();
     const water = kit.pass(shader.FALL, shader.WATER, [[falls.vertices, [3, 2]]], 0, 1, falls.indices, undefined, configure);
     const ridge = buildLookout(), grass = buildGrassBladeMesh(), flowers = buildFlowerMesh(), d = generateMeadowInstances();
+    // The exposed lookout grows in wind-combed clumps. Modify only this
+    // ground's fresh instance arrays so the shared pasture stays unchanged.
+    const clumps = createNoise2D(5519);
+    for (let i = 0; i < d.grassN * 4; i += 4) {
+      const x = d.gPos[i]!, z = d.gPos[i + 1]!;
+      const tuft = clumps(1.6 * x + .7 * z, .8 * z - .6 * x);
+      d.gPos[i + 2] = d.gPos[i + 2]! * (.71 + .44 * tuft);
+      d.gPos[i + 3] = d.gPos[i + 3]! * 1.36;
+      d.gVar[i] = d.gVar[i]! * .69 + 1.4 * tuft;
+      d.gVar[i + 1] = d.gVar[i + 1]! * .38 - .1;
+      d.gVar[i + 2] = d.gVar[i + 2]! * .33 + .67 * tuft;
+    }
     const lookout = [
       kit.mesh(shader.LOOKOUT, MEADOW_GRASS_FRAG, ridge.vertices, [2], ridge.indices, 1),
       kit.mesh(MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),

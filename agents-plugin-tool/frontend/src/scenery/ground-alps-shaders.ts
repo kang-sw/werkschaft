@@ -61,7 +61,8 @@ layout(location=0) in vec4 aVert;
 layout(location=1) in vec4 aTree;
 layout(location=2) in vec4 aVar;
 void main() {
-  float t = aVert.y, id = aVar.y, radius = aVar.x;
+  float distant = ss(515., 1170., aTree.z);
+  float t = aVert.y, id = aVar.y, radius = aVar.x * (1. + .33 * distant);
   float twist = hash21(aTree.xz);
   float angle = 6.283 * id + t * (2.0 + 3.6 * twist);
   vec2 spoke = mat2(cos(angle),sin(angle),-sin(angle),cos(angle)) * aVert.xz;
@@ -71,10 +72,9 @@ void main() {
   vec3 p = aTree.xyz;
   p.xz += spoke * radius * (.77 + .47 * needle) + t * t * sway;
   p.y += aTree.w * (t + .033 * (needle - .5) * length(spoke));
-  float distant = ss(505., 1860., aTree.z);
   vec3 crown = normalize(vec3(spoke.x, .23 + .31 * needle, spoke.y));
   vec3 slope = vec3(aVar.z,sqrt(max(.04,1. - dot(aVar.zw,aVar.zw))),aVar.w);
-  vN = mix(crown, slope, .82 * distant);
+  vN = mix(crown, slope, .94 * distant);
   vData = vec4(t, aVert.w, id, distant);
   place(p);
 }
@@ -93,7 +93,7 @@ void main() {
   p.xz += WIND * t * t * (.12 + .34 * gust);
   p.y += (.4 + .41 * aSlope.w - .1 * abs(tuft)) * t - .09;
   vN = normalize(aSlope.xyz + vec3(dir.x,0.,dir.y) * .07);
-  vData = vec4(t, aRoot.w, aSlope.w, gust);
+  vData = vec4(t, aRoot.w, 0., 0.);
   place(p);
 }
 `;
@@ -110,14 +110,15 @@ in vec4 vData;
 out vec4 outColor;
 uniform highp sampler2DShadow uValleyMap, uRangeMap;
 uniform vec2 uValleySpan, uRangeSpan;
-float visibility(vec3 n) {
-  vec3 close = towardsSun(vPos + 1.6 * n, uValleySpan);
+float visibilityAt(vec3 p, vec3 n) {
+  vec3 close = towardsSun(p + 1.6 * n, uValleySpan);
   float inner = 1. - ss(.86,.98,max(abs(close.x),abs(close.y)));
-  vec3 farP = towardsSun(vPos + 5.5 * n, uRangeSpan);
+  vec3 farP = towardsSun(p + 5.5 * n, uRangeSpan);
   float farLight = texture(uRangeMap, farP * .5 + vec3(.5,.5,.49989));
   farLight = mix(farLight, 1., ss(.94, .99, max(abs(farP.x),abs(farP.y))));
   return mix(farLight, texture(uValleyMap, close * .5 + vec3(.5,.5,.499966)), inner);
 }
+float visibility(vec3 n) { return visibilityAt(vPos, n); }
 float sunset() { return (1. - ss(.13,.47,uKeyDir.y)) * (1. - uMisc.y); }
 vec3 shade(vec3 albedo, vec3 n, float ao, float sun) {
   float direct = max(dot(n,uKeyDir),0.);
@@ -147,17 +148,41 @@ const wetChannels = falls.map(({ side, z, width }) =>
   `ss(${(width * 4.8).toFixed(1)},${(width * 1.5).toFixed(1)},abs(p.y - ${z}. + 9. * (joint - .5)))` +
   ` * step(0.,${side}. * (p.x - ${axis(z).toFixed(1)}))`).join(' + ');
 
+// Sample the same pools of colour on the crowns and the ground glimpsed
+// between them. Much of the light in a distant stand reaches it from above
+// the tree tops. Retain the shadows of intervening ridges in that sample.
+const WOOD = `
+vec3 woodland(vec2 p) {
+  vec2 q = vec2(p.x + .37 * p.y, p.y - .31 * p.x);
+  float grove = .7 * vn(q * vec2(.012,.019)) + .3 * vn(q * vec2(.031,.049));
+  return mix(vec3(.022,.092,.042),vec3(.119,.257,.057),ss(.16,.86,grove)) * uSeasonTint.rgb;
+}
+float canopyLight(vec3 n, float sun, float weight) {
+  float above = visibilityAt(vPos + vec3(0.,23.,0.),n);
+  return mix(sun,above,.7 * weight);
+}
+`;
+
 const TURF = MEADOW_WIND_GLSL + `
 vec3 hillside(vec2 p, float growth) {
   float sweep = sweepAt(windAlong(p),windAcross(p));
   float tuft = vn(p * vec2(.039,.076));
   float comb = ss(585.,240.,p.y) * vn(vec2(windAlong(p) * .082,windAcross(p) * .28));
   float swath = ss(.18,.85,growth + .24 * (tuft - .5) + .17 * sweep - .24 * comb);
-  return mix(vec3(.086,.235,.025),vec3(.54,.704,.084),swath) * uSeasonTint.rgb;
+  vec3 field = mix(vec3(.086,.235,.025),vec3(.54,.704,.084),swath);
+  // Ribbon-like bands of light break across the grass on the spur in gusts.
+  float hill = ss(540.,292.,p.y);
+  vec2 blades = vec2(windAlong(p),windAcross(p));
+  float clump = fbm3(blades * vec2(.089,.206));
+  float wisps = vn(blades * vec2(.29,.91) + 1.7 * clump);
+  float glint = ss(.13,.86,.38 * growth + .46 * clump + .16 * tuft + .17 * sweep - .12 * comb
+    + .19 * (wisps - .5));
+  vec3 local = mix(vec3(.057,.172,.042),vec3(.63,.749,.077),glint);
+  return mix(field,local,hill) * uSeasonTint.rgb;
 }
 `;
 
-export const TERRAIN = FRAG + TURF + `
+export const TERRAIN = FRAG + WOOD + TURF + `
 in vec2 vBand;
 void main() {
   vec3 n = normalize(vN);
@@ -174,11 +199,14 @@ void main() {
   float veins = vn(vec2((along + 6. * runnel) * .184, h * .019));
   float split = ss(.21,.07,bed) * ss(.45,.72,joint);
   float grain = vn((p + vec2(.66,.88) * y) * .42);
-  float chalk = .37 * joint + .16 * bed + .31 * veins + .16 * grain;
-  float seep = ss(.36,.13,joint + .21 * (runnel - .5)) + .61 * (1. - vData.y);
-  float iron = ss(.22,.84, vn(vec2(cut.x * .008, h * .013)) + .19 * (grain - .5));
-  vec3 limestone = mix(vec3(.338,.393,.415),vec3(.68,.572,.42),iron);
-  vec3 stone = mix(limestone,vec3(.068,.095,.119),min(1.,seep)) * (.46 + 1.14 * chalk - .32 * split);
+  float chalk = .17 * joint + .2 * bed + .49 * veins + .14 * grain;
+  // Fine vertical streaks below the ledges. Only the actual falls have
+  // saturated rock. Elsewhere the exposed limestone stays pale even when wet.
+  float drain = p.y + .024 * y + 3. * vn(vec2(p.y * .029,y * .009));
+  float seep = ss(.46,.15,vn(vec2(drain * .18,y * .004))) * (.46 + .54 * runnel);
+  float iron = ss(.13,.89, vn(vec2(cut.x * .008, h * .013)) + .19 * (grain - .5));
+  vec3 limestone = mix(vec3(.358,.404,.427),vec3(.63,.547,.441),iron);
+  vec3 stone = limestone * (.67 + .74 * chalk - .16 * split - .21 * seep);
   float lichen = ss(.05,.48,up) * ss(.63,.25,joint) * ss(.81,.32,bed);
   float ledge = ss(.14,.37,up) * ss(.55,.23,runnel) * ss(.61,.37,bed) * ss(.4,.9,vBand.x);
   stone = mix(stone,vec3(.091,.171,.037),max(lichen,ledge) * ss(1530.,457.,y));
@@ -197,8 +225,10 @@ void main() {
   float light = mix(growth,field,bottom * .62);
   vec3 grass = hillside(p, light);
   vec3 albedo = mix(stone,grass,turf);
-  vec3 undergrowth = mix(vec3(.03,.098,.04),vec3(.098,.217,.05),growth);
-  albedo = mix(albedo,undergrowth,ss(.08,.86,forest));
+  float cover = ss(.02,.65,forest);
+  vec3 undergrowth = .73 * woodland(p);
+  albedo = mix(albedo,undergrowth,cover);
+  sunny = canopyLight(n,sunny,cover * ss(515.,1170.,p.y));
   float lane = 1. - ss(3., 5. + .4 * fwidth(vData.w),abs(vData.w));
   float river = 1. - ss(5., 7. + .35 * fwidth(vData.z),abs(vData.z));
   float spur = ss(60.,80.,p.x) * ss(236.,182.,p.x) * ss(485.,448.,p.y);
@@ -221,15 +251,13 @@ void main() {
   vec3 n = normalize(vN);
   float t = vData.x;
   vec3 root = hillside(vPos.xz,fbm3(vPos.xz * .0084));
-  vec3 deep = root * vec3(.69,.84,.89);
-  vec3 tip = mix(root,vec3(.68,.74,.124) * uSeasonTint.rgb,.32 + .22 * vData.z);
-  vec3 blade = mix(deep,tip,ss(.12,.97,t)) * (.89 + .19 * vData.w);
-  vec3 grass = mix(blade,root,.5 + .5 * ss(99.,332.,vPos.z));
+  vec3 blade = root * mix(vec3(.86,.92,.94),vec3(1.27,1.14,1.),ss(.12,.97,t));
+  vec3 grass = mix(blade,root,.37 + .63 * ss(99.,332.,vPos.z));
   grass = mix(grass,vec3(.86,.92,.97),uWeatherEnv.y);
-  outColor = aerial(shade(grass,n,(.9 + .1 * t) * vData.y,visibility(n) * vData.y));
+  outColor = aerial(shade(grass,n,vData.y,visibility(n) * vData.y));
 }
 `;
-export const NEEDLES = FRAG + `
+export const NEEDLES = FRAG + WOOD + `
 void main() {
   vec3 n = normalize(vN);
   float t = vData.x, id = vData.z, distant = vData.w;
@@ -239,9 +267,9 @@ void main() {
   pine *= (.68 + foliage * 1.07) * (.48 + .7 * vData.y);
   // Broad changes of colour follow the stands, while individual crowns
   // still break the silhouette and catch light on their upper boughs.
-  float grove = fbm3(vPos.xz * .009);
-  vec3 canopy = mix(vec3(.023,.103,.046),vec3(.143,.279,.052),ss(.21,.86,grove));
-  pine = mix(pine,canopy * (.83 + .36 * foliage),distant) * uSeasonTint.rgb;
+  vec3 canopy = woodland(vPos.xz) * (.77 + .52 * foliage);
+  pine = mix(pine * uSeasonTint.rgb,canopy,distant);
+  sun = canopyLight(n,sun,distant);
   pine = mix(pine, vec3(.83,.87,.93), uWeatherEnv.y * ss(.39,1.,n.y));
   if (vData.y < 0.) pine = vec3(.091,.053,.03);
   vec3 col = shade(pine,n,mix(.58 + .42 * t,.91,distant),sun);
@@ -267,7 +295,10 @@ void main() {
   float core = ss(.58,.16,stream) * (.67 + .51 * froth) * ss(.89,.42,t);
   float spray = ss(1.,.1,abs(x)) * ss(.1,.96,t) * (.19 + 1.03 * fbm3(flow * .65));
   float alpha = min(1.,core + spray) * ss(1.,.87,t);
-  vec3 foam = uAmb * 1.94 + uKeyCol * .44 * visibility(vN);
+  float sun = visibility(vN);
+  vec3 foam = uAmb * 1.94 + uKeyCol * .44 * sun;
+  // Under moonlight the spray receives the same diffuse light as the wall.
+  foam = mix(foam, shade(vec3(.76,.88,.98),vN,1.,sun), ss(.04,.93,uMisc.y));
   outColor = vec4(aerial(foam * (.89 + .36 * froth)).rgb,alpha);
 }
 `;
