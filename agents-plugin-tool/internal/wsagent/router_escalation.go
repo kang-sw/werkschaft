@@ -31,7 +31,8 @@ const routerEscalationNoteMaxBytes = 2 << 10
 // query is resolved server-side from the caller's live binding; note and
 // summary are untrusted and only ever rendered inside an escaped block.
 // Every identity, card or lifecycle refusal is unavailable and leaves nothing
-// behind. A durable write whose wake the Lead refuses is still sent.
+// behind; a known dead Lead binding is one. A durable write whose wake is
+// only transiently refused is still sent.
 func (r *Runner) RouterEscalate(callerID, callerKey, note, summary string) RouterEscalationResult {
 	unavailable := RouterEscalationResult{Status: RouterEscalationUnavailable}
 	if r == nil {
@@ -70,10 +71,11 @@ func (r *Runner) RouterEscalate(callerID, callerKey, note, summary string) Route
 			return false
 		}
 		switch {
+		case e.card.Status != "running":
+			// A settled card is a lifecycle refusal, escalated or not.
+			return false
 		case e.esc == routerEscSending || e.esc == routerEscSent:
 			out = RouterEscalationResult{Escalated: true, Status: RouterEscalationAlready, DeliveryID: e.escID}
-			return false
-		case e.card.Status != "running":
 			return false
 		case e.esc == routerEscFailed && !e.escRetryable:
 			out = RouterEscalationResult{Status: RouterEscalationFailed}
@@ -99,8 +101,10 @@ func (r *Runner) RouterEscalate(callerID, callerKey, note, summary string) Route
 	// Blocking work, outside every lock: the attachment sweep check stats
 	// files and the wake admission may read checkout markers.
 	text := routerEscalationText(card, wsdashboard.RouterHandoffAttachments(card, wsinbox.AttachmentsDir(inbox)), summary, note)
-	_, _, wakeRefusal := r.deliveryAdmission(lead)
-	if !r.routerEscalationCallerLive(child, callerID, callerKey, binding) {
+	_, dead, wakeRefusal := r.deliveryAdmission(lead)
+	if dead != nil || !r.routerEscalationCallerLive(child, callerID, callerKey, binding) {
+		// A dead binding is no transient wake refusal: the processless
+		// Lead closes on its kick and discards the held entry.
 		esc.settle(routerEscNone, false)
 		return unavailable
 	}
@@ -112,10 +116,12 @@ func (r *Runner) RouterEscalate(callerID, callerKey, note, summary string) Route
 	defer releaseInput()
 
 	// Same write serialization as Deliver: wmu then mu, so the durable
-	// write, the Lead's drain and its lifecycle cannot interleave.
+	// write, the Lead's drain and its lifecycle cannot interleave. A
+	// release noted since the admission above still refuses here.
 	lead.wmu.Lock()
 	lead.mu.Lock()
 	live := r.resident(lead.id) == lead && !lead.parkedOut && lead.enqueueRefusalLocked() == nil &&
+		lead.releasedLocked() == "" &&
 		lead.rec.OpenGen == gen && !s.revoked.Load() && s.cardID.Load() == binding &&
 		lead.withRouterLocked(func(p *passiveInput) bool {
 			h := &p.router

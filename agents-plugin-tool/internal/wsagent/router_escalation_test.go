@@ -403,27 +403,68 @@ func TestRouterEscalationPayloadAndPendingT1(t *testing.T) {
 	}
 }
 
-// A released checkout refuses the Lead's wake only after the durable write:
-// the result stays sent, no sender is told, the Lead does not start, and a
-// router diagnostic records it.
-func TestRouterEscalationReleasedCheckoutRefusesWake(t *testing.T) {
+// A released checkout is a known dead Lead binding, a pre-write lifecycle
+// refusal: the processless Lead would close on its kick and discard a held
+// entry. Nothing is written or woken, no sender is told, no wake diagnostic
+// is recorded, and the claim reverts.
+func TestRouterEscalationReleasedCheckoutRefusesBeforeWrite(t *testing.T) {
 	f, w := newEscalationFixture(t)
 	card, _ := f.dispatch(t, "explore_new", "Please bump the version?", 0)
 	child, key := escalationCaller(t, f, card.ID)
 	w.watch(card.ID)
 	base := escSnapshot(f.c, card.ID)
 	f.c.noteReleased(filepath.Join(t.TempDir(), "released-checkout"))
+	if res := f.runner.RouterEscalate(child.id, key, "bump", ""); res != (RouterEscalationResult{Status: RouterEscalationUnavailable}) {
+		t.Fatalf("dead Lead binding = %+v", res)
+	}
+	w.expect(t, base.revision, routerEscSending, routerEscNone)
+	if s := escSnapshot(f.c, card.ID); s.esc != routerEscNone || s.escID != "" || s.status != "running" {
+		t.Fatalf("refusal left claim %+v", s)
+	}
+	if held := escalationHeld(t, f.c.inbox); len(held) != 0 || f.c.record().Sends != 0 {
+		t.Fatalf("dead binding refusal wrote %v (sends %d)", held, f.c.record().Sends)
+	}
+	f.c.mu.Lock()
+	wakeRefused := f.c.wakeRefused
+	f.c.mu.Unlock()
+	if wakeRefused || f.backend.startCount() != 1 || !leadAsleep(f.c) {
+		t.Fatalf("dead binding refusal woke the Lead: refused=%v starts=%d", wakeRefused, f.backend.startCount())
+	}
+	if got := f.reports.list(); len(got) != 0 {
+		t.Fatalf("dead binding refusal told a sender: %+v", got)
+	}
+	if d := f.runner.RouterPreExecute(f.c.id); d != nil && d.Counts[routerSkipEscalationWakeRefused] != 0 {
+		t.Fatalf("pre-write refusal recorded a wake diagnostic %+v", d)
+	}
+}
+
+// A transient wake refusal (the Lead's profile does not resolve for now)
+// after the durable write is still sent: the entry stays queued for the
+// Lead's next admitted start, a router diagnostic records the refusal, and
+// no sender is told.
+func TestRouterEscalationTransientWakeRefusalKeepsEntry(t *testing.T) {
+	f, w := newEscalationFixture(t)
+	card, _ := f.dispatch(t, "explore_new", "Please bump the version?", 0)
+	child, key := escalationCaller(t, f, card.ID)
+	w.watch(card.ID)
+	base := escSnapshot(f.c, card.ID)
+	const missing = "missing-lead-profile"
+	profile := f.c.record().Profile
+	f.c.setStatus(func() { f.c.rec.Profile = missing })
 	res := f.runner.RouterEscalate(child.id, key, "bump", "")
 	if res != (RouterEscalationResult{Escalated: true, Status: RouterEscalationSent, DeliveryID: card.ID}) {
-		t.Fatalf("refused wake = %+v", res)
+		t.Fatalf("transient wake refusal = %+v", res)
 	}
 	w.expect(t, base.revision, routerEscSending, routerEscSent)
-	wstestutil.Wait(t, "lead wake refused", func() (bool, string) {
+	wstestutil.Wait(t, "lead start refused", func() (bool, string) {
 		f.c.mu.Lock()
 		defer f.c.mu.Unlock()
-		return f.c.wakeRefused, f.c.lastErr
+		return strings.Contains(f.c.lastErr, missing), f.c.lastErr
 	})
-	if f.backend.startCount() != 1 || f.c.record().Sends != 1 {
+	if held := escalationHeld(t, f.c.inbox); len(held) != 1 || held[0].ID() != card.ID || f.c.record().Sends != 1 {
+		t.Fatalf("durable entry not kept: held=%v sends=%d", held, f.c.record().Sends)
+	}
+	if f.backend.startCount() != 1 || !leadAsleep(f.c) {
 		t.Fatalf("refused wake started the Lead: starts=%d", f.backend.startCount())
 	}
 	if got := f.reports.list(); len(got) != 0 {
@@ -433,6 +474,52 @@ func TestRouterEscalationReleasedCheckoutRefusesWake(t *testing.T) {
 	if diag == nil || diag.Counts[routerSkipEscalationWakeRefused] != 1 || len(diag.Recent) == 0 ||
 		diag.Recent[0].Stage != routerStageEscalation || diag.Recent[0].Reason != routerSkipEscalationWakeRefused {
 		t.Fatalf("diagnostics %+v", diag)
+	}
+
+	// The next admitted start takes the kept entry, once.
+	f.c.setStatus(func() { f.c.rec.Profile = profile })
+	if _, err := f.runner.Deliver(f.c.id, Delivery{Text: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := f.backend.waitProc(t, 1).nextSent(t)
+	if escalationBlock(t, prompt, card.ID) == "" || strings.Count(prompt, card.Query) != 1 {
+		t.Fatalf("lead prompt after admission %q", prompt)
+	}
+	if got := f.reports.list(); len(got) != 0 {
+		t.Fatalf("admitted wake told a sender: %+v", got)
+	}
+}
+
+// A card settled while its explorer's turn is still open is a lifecycle
+// refusal even after it was escalated: unavailable, not already_escalated.
+func TestRouterEscalationSettledCardIsUnavailable(t *testing.T) {
+	f, w := newEscalationFixture(t)
+	card, _ := f.dispatch(t, "explore_new", "Please rename the module?", 0)
+	child, key := escalationCaller(t, f, card.ID)
+	w.watch(card.ID)
+	base := escSnapshot(f.c, card.ID)
+	if res := f.runner.RouterEscalate(child.id, key, "", ""); res.Status != RouterEscalationSent {
+		t.Fatalf("first call = %+v", res)
+	}
+	// Barrier: the woken Lead took its turn and acknowledged the card's
+	// T1, so no wake-side router notification can land after the watch.
+	f.backend.waitProc(t, 1).nextSent(t)
+	wstestutil.Wait(t, "dropped T1 acknowledged", func() (bool, string) {
+		s := escSnapshot(f.c, card.ID)
+		return s.takes == 0 && s.pending == 0, "T1 still pending"
+	})
+	if !f.c.finishRouter(child.silent.gen, card.ID, "done", "Rename go.mod:1", nil) {
+		t.Fatal("card did not settle")
+	}
+	w.watch(card.ID)
+	if res := f.runner.RouterEscalate(child.id, key, "", ""); res != (RouterEscalationResult{Status: RouterEscalationUnavailable}) {
+		t.Fatalf("settled escalated card = %+v", res)
+	}
+	if got, _ := w.states(); len(got) != 0 {
+		t.Fatalf("refusal notified %v", got)
+	}
+	if s := escSnapshot(f.c, card.ID); s.esc != routerEscSent || s.escID != card.ID || s.status != "done" || s.revision <= base.revision {
+		t.Fatalf("settled card state %+v", s)
 	}
 }
 
