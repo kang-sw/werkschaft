@@ -147,11 +147,12 @@ void main() {
   float radius = aCell.z, seed = aCell.w;
   vec2 d = aPos.xz - aCell.xy;
   float nearBank = ss(10.,3.,aCell.y);
-  float erosion = uIce.z*(1.42-.53*nearBank+.62*seed-.48*ss(.10,.48,radius));
+  float erosion = uIce.z*(1.42-.52*nearBank+.62*seed-.37*ss(.10,.48,radius));
   // A raft of new ice expands as nearby pancakes weld together. Preserve
   // part of the original fracture and let the rim follow its eroded outline.
   float cluster = vn(aCell.xy*1.81);
-  float loss = .41+.48*seed+.47*(1.-nearBank)-.72*ss(.38,.86,cluster);
+  float loss = .49+.49*seed+.41*(1.-nearBank)-.44*ss(.38,.86,cluster);
+  loss += nearBank*ss(.12,.45,radius)*.39;
   float scale = max(0.,1.-erosion-uIce.w*loss);
   vec2 dir = d / max(.00001,length(d));
   float roll = .87+.29*vn(dir*1.82+seed*41.)+.16*(dir.x*dir.y);
@@ -161,7 +162,7 @@ void main() {
   thickness *= .86+.14*uIce.y;
   float melt = ss(.0,.49,scale);
   float ridge = ss(.57,.91,aData.w)*ss(.45,.95,aData.y);
-  float rim = ridge*(.016+.027*seed)*uIce.w*ss(.0,.33,scale)*ss(.0,.14,radius);
+  float rim = ridge*(.009+.018*seed)*uIce.w*ss(.0,.33,scale)*ss(.0,.14,radius);
   float y = aPos.y*thickness*melt + rim - .005*(1.-ss(.01,.14,scale));
   // The pressure bank remains visible longest under the winter cover.
   float bank = ss(.09,.38,aCell.z)*ss(.0,.46,aCell.x/aCell.y+.2);
@@ -169,7 +170,7 @@ void main() {
   vec2 xz = aCell.xy + scale*d;
   vPos = vec3(xz.x,y,xz.y);
   vNormal = vec3(aNormal.x*thickness,aNormal.y*max(scale,.01),aNormal.z*thickness);
-  vNormal.xz -= dir*ridge*uIce.w*.26*aNormal.y;
+  vNormal.xz -= dir*ridge*uIce.w*.18*aNormal.y;
   vData = aData;
   vSeed = seed;
   if (uPass == 2) gl_Position = vec4(sunSpace(vPos),1.);
@@ -223,34 +224,42 @@ void main() {
   float crystal = vn(p*147.);
   float flakes = fbm3(p*19.);
   float wind = fbm3(vec2(p.x*3.3+p.y,p.y*13.4));
-  float cover = vData.x + .33*uIce.x - .83*uIce.w - .63*uIce.z + .28*uWeatherEnv.y;
-  float frost = ss(.31,.76,cover + .21*(wind-.5) + .18*(flakes-.5));
-  float snow = frost*ss(.11,.83,vData.z + .35*(flakes-.5));
+  // Wind cuts across neighbouring plates, stripping exposed crests
+  // clean and leaving a thin broken skin of snow in their lee.
+  vec2 drift = vec2(vPos.x-.22*vPos.z,vPos.z+.22*vPos.x);
+  float scud = fbm3(drift*vec2(1.87,2.6)+vSeed);
+  float scour = fbm4(drift*vec2(2.7,6.8)+.78*scud+.23*wind);
+  float streak = vn(vec2(drift.x*3.6,drift.y*31.+2.5*scour));
+  float cover = vData.x+.33*uIce.x-.81*uIce.w-.63*uIce.z+.28*uWeatherEnv.y;
+  float film = cover+.31*(scour-.5)+.38*(scud-.5)+.12*(streak-.5)+.15*(flakes-.5);
+  float frost = ss(.33,.825,film-.135*ss(.79,.99,vData.w));
+  float snow = frost*ss(.58,.95,vData.z+.25*(flakes-.5));
   snow = mix(snow,1.,uIce.x*uIce.x);
-  snow = max(snow,uIce.w*ss(.76,.97,vData.w)*ss(.43,.93,vData.y));
+  float rim = ss(.76,.97,vData.w)*ss(.43,.93,vData.y);
+  snow = max(snow,uIce.w*rim*(.23+.32*wind+.19*flakes));
   float ndl = max(0.,dot(n,uKeyDir));
   vec3 key = mix(uKeyCol,vec3(uKeyCol.g),low*.72)*sun;
   vec3 soft = skylight() * (.51+.65*up+.19*uAtmosphereExt.y) * (1.+.52*low);
   vec3 cap = vec3(.87,.94,1.04)*(soft*ao+key*ndl*(.154-.023*low));
-  cap *= .93+.086*wind+.068*crystal+.042*(flakes-.5);
-  cap *= .86+.14*ss(.995,.62,vData.w)+.04*ss(.0,.087,vPos.y);
+  cap *= .826+.071*wind+.055*crystal+.12*scour+.052*streak+.056*(flakes-.5);
+  cap *= .87+.064*vSeed+.09*ss(.995,.62,vData.w)+.045*ss(.0,.087,vPos.y);
   float seam = fbm3(vec2((p.x+.74*p.y)*49.+vPos.y*9.,vPos.y*64.));
   float split = fbm3(p*vec2(16.,29.)+vec2(14.,52.)*vPos.y);
   float facet = ss(.31,.73,split+.37*(seam-.5));
-  float glaze = (1.-snow)*ss(.41,.84,vData.z);
+  float glaze = (1.-snow)*ss(.51,.92,vData.z);
   vec3 eye = meadowCam(uWin.w);
   if (uPass == 1) eye.y = -eye.y;
   vec3 view = normalize(eye-vPos);
   float grazing = pow(1.-abs(clamp(dot(view,n),-1.,1.)),4.);
   float scatter = (.46+.76*vData.y+.23*seam) * (.87+.13*up);
-  vec3 glass = skylight() * vec3(.2,.62,.76) * scatter;
+  vec3 glass = skylight() * vec3(.155,.53,.69) * scatter;
   float transmitted = max(0.,dot(-n,uKeyDir));
   glass += vec3(.036,.102,.134)*transmitted*(.35+.65*sun)*(1.-uMisc.y);
-  glass += skylight()*vec3(.26,.32,.23)*ss(.54,.86,vData.y)*(.76+.35*facet);
+  glass += skylight()*vec3(.19,.28,.215)*ss(.54,.86,vData.y)*(.76+.35*facet);
   glass *= .79+.31*facet;
   // Blue light transmitted through the side gives way to the colour of
   // the cloud deck on a wet, upward-facing plane.
-  vec3 lacquer = skylight()*vec3(.49,.66,.75)*(.94+.052*facet+.063*wind);
+  vec3 lacquer = skylight()*vec3(.42,.59,.69)*(.92+.052*facet+.063*wind);
   glass = mix(glass,lacquer,glaze*.88);
   glass += skylight()*vec3(.33,.46,.58)*(.17+grazing)*up;
   glass += skylight()*vec3(.13,.17,.21)*glaze*ss(.71,.97,crystal);
@@ -258,7 +267,7 @@ void main() {
   glass += skylight()*vec3(.08,.26,.37)*ss(.63,.83,seam)*vData.y*(1.-glaze);
   glass *= (.55+.45*ao)*(1.-wet*.32);
   float rime = ss(.41,.88,facet)*ss(.6,.94,vData.y);
-  vec3 col = mix(glass,cap,max(snow,.34*rime*cover));
+  vec3 col = mix(glass,cap,max(snow,.20*rime*cover));
   col *= 1.-wet*.23*(1.-uIce.w);
   vec3 crust = skylight()*(.79+.21*up+.06*flakes)
     + uKeyCol*sun*max(.0,.75*uKeyDir.y+.25*ndl)*.20;

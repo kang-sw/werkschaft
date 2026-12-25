@@ -97,8 +97,12 @@ void main() {
   vec2 offset = uProjection.xy * slope;
   vec3 reflected = blurred(uv+offset,vec2(.14,1.)*chop*.18);
   float fresnel = .021+.96*pow(1.-abs(ray.y),5.);
-  vec3 body = skylight() * vec3(.18,.40,.61) * (.92+.08*sun);
-  vec3 water = mix(body,reflected * vec3(.82,.91,.985),fresnel);
+  // At sunset the cold body of the lake goes grey. Let the grazing
+  // reflection carry the peach and lavender of the low cloud deck.
+  float low = dusk();
+  vec3 body = mix(skylight()*vec3(.18,.40,.61),uAmb.g*vec3(.43,.56,.82),low)*(.92+.08*sun);
+  vec3 tint = mix(vec3(.82,.91,.985),vec3(.98,.95,.96),low);
+  vec3 water = mix(body,reflected*tint,fresnel);
   float mist = ss(6.,31.,dist);
   vec3 horizon = mix(uStageFog.rgb,skylight()*vec3(1.06,1.28,1.45),.46+.36*dusk());
   water = mix(water,horizon,mist*.37);
@@ -177,9 +181,14 @@ void main() {
   vec3 powder = skylight()*vec3(.96,1.,1.08)+key*ndl*.16;
   slab = mix(slab,powder,(.038+.37*dust+.13*scratches*dust)*resolved);
   if (uIce.w > 0.) {
-    float concentration = grease(p)+.28*(scour-.5)+.26*(grain-.5);
-    float slush = ss(.027,.5,concentration)*ss(.17,.84,uIce.w);
-    water = mix(water,mix(clearIce,powder,.45*dust),slush*.84);
+    float clumps = grease(p);
+    float suspension = ss(13.,4.,p.y)*ss(-.19,.4,p.x+.16*p.y);
+    float concentration = clumps+.24*suspension+.24*(scour-.5)+.23*(grain-.5);
+    float slush = ss(.036,.57,concentration)*ss(.19,.81,uIce.w);
+    float needles = vn(vec2(wind.x*11.,groove*83.+scour*2.));
+    float frazil = ss(.47,.86,grain+.48*(needles-.5)+.13*(frost-.5));
+    vec3 greaseIce = mix(clearIce*.76,powder,.14*dust+.47*frazil);
+    water = mix(water,greaseIce,slush*.79);
   }
   if (white > 0.) {
     vec3 surface = vec3(p.x,depth*level,p.y);
