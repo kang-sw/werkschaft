@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b7d8b06073f11200
 sage-review-completeness-reviewed: b7d8b06073f11200
+completed: 2026-12-25
 ---
 
 # New Session Modal Responsive UI Rework and Native Harness Tier Selection
