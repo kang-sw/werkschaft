@@ -67,6 +67,20 @@ const (
 	routerEscFailed
 )
 
+// routerEscalationState projects the live state onto the wire; none and
+// unknown values stay empty so the field is omitted.
+func routerEscalationState(esc uint8) string {
+	switch esc {
+	case routerEscSending:
+		return "sending"
+	case routerEscSent:
+		return "sent"
+	case routerEscFailed:
+		return "failed"
+	}
+	return ""
+}
+
 // Acknowledgements may arrive out of order. Inbox IDs sort by original send.
 type routerEvictions []*routerEntry
 
@@ -137,6 +151,7 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 			if card.Status != "" {
 				card.Citations = slices.Clone(card.Citations)
 				card.Attachments = slices.Clone(card.Attachments)
+				card.EscalationState = routerEscalationState(e.esc)
 				out.Cards = append(out.Cards, card)
 			}
 		}

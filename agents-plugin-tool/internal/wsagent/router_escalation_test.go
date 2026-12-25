@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -683,6 +684,80 @@ func TestRouterEscalationCardSettlesWhileSending(t *testing.T) {
 	input, took := leadTurnInput(t, f.c, "next")
 	if took != 2 || !strings.Contains(input, "<ws-router>") || !strings.Contains(input, "T2 ["+card.ID+"]") || !strings.Contains(input, "router.go:9") {
 		t.Fatalf("aborted escalation input took=%d %q", took, input)
+	}
+}
+
+// escalationStateOf reads the card's projected state from a detached snapshot.
+func escalationStateOf(t *testing.T, f *routerFixture, id string) string {
+	t.Helper()
+	for _, c := range f.runner.RouterHistory(f.c.id).Cards {
+		if c.ID == id {
+			return c.EscalationState
+		}
+	}
+	t.Fatalf("card %s missing from snapshot", id)
+	return ""
+}
+
+func TestRouterEscalationStateProjection(t *testing.T) {
+	for esc, want := range map[uint8]string{
+		routerEscNone: "", routerEscSending: "sending", routerEscSent: "sent",
+		routerEscFailed: "failed", 99: "",
+	} {
+		if got := routerEscalationState(esc); got != want {
+			t.Fatalf("state %d = %q, want %q", esc, got, want)
+		}
+	}
+}
+
+func TestRouterEscalationSnapshotStateBeforeAndAfterSettlement(t *testing.T) {
+	f, w := newEscalationFixture(t)
+	card, p := f.dispatch(t, "explore_new", "Can you refactor router.go?", 0)
+	child, key := escalationCaller(t, f, card.ID)
+	if got := escalationStateOf(t, f, card.ID); got != "" {
+		t.Fatalf("unclaimed state = %q", got)
+	}
+	raw, err := json.Marshal(f.runner.RouterHistory(f.c.id).Cards)
+	if err != nil || strings.Contains(string(raw), "escalation_state") {
+		t.Fatalf("none must omit the key: %s %v", raw, err)
+	}
+	w.watch(card.ID)
+	hold := w.holdSending(t)
+	done := make(chan RouterEscalationResult, 1)
+	go func() { done <- f.runner.RouterEscalate(child.id, key, "refactor", "") }()
+	wstestutil.WaitSignal(t, "escalation reached sending", hold.entered)
+	snap := f.runner.RouterHistory(f.c.id)
+	if got := escalationStateOf(t, f, card.ID); got != "sending" {
+		t.Fatalf("in-flight state = %q", got)
+	}
+	f.answer(t, card, p, "See router.go:9")
+	if got := escalationStateOf(t, f, card.ID); got != "sending" {
+		t.Fatalf("state before settlement of the claim = %q", got)
+	}
+	hold.open()
+	wstestutil.WaitSignalOr(t, "held escalation", nil, done)
+	// The earlier snapshot is detached and unaffected by later transitions.
+	for _, c := range snap.Cards {
+		if c.ID == card.ID && c.EscalationState != "sending" {
+			t.Fatalf("detached snapshot mutated: %q", c.EscalationState)
+		}
+	}
+	if got := escalationStateOf(t, f, card.ID); got != "" {
+		t.Fatalf("aborted claim state = %q", got)
+	}
+}
+
+func TestRouterEscalationSnapshotSentAndFailed(t *testing.T) {
+	f, _ := newEscalationFixture(t)
+	card, _ := f.dispatch(t, "explore_new", "Can you refactor router.go?", 0)
+	for want, esc := range map[string]uint8{"sent": routerEscSent, "failed": routerEscFailed} {
+		f.c.withRouter(func(p *passiveInput) bool {
+			p.router.entries[card.ID].esc = esc
+			return true
+		})
+		if got := escalationStateOf(t, f, card.ID); got != want {
+			t.Fatalf("state = %q, want %q", got, want)
+		}
 	}
 }
 
