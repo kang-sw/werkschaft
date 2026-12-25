@@ -472,7 +472,14 @@
       "registered_at": "2026-12-25T00:35:58Z"
     },
     "261225-bug-darwin-wslock-sysctl-churn-and-canary-heap-diagnosis": {
-      "registered_at": "2026-12-25T01:45:00Z"
+      "registered_at": "2026-12-25T01:45:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T07:13:48Z"
+      }
     },
     "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
       "registered_at": "2026-12-25T02:41:52Z",
