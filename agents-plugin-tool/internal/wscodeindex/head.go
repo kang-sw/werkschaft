@@ -287,21 +287,19 @@ func sameStamps(headPath, commonDir string, prev headStamps) (bool, error) {
 	if prev.ref == "" {
 		return true, nil
 	}
-	st, err = strictStamp(filepath.Join(commonDir, filepath.FromSlash(prev.ref)), wsstate.Lstat)
-	if err != nil || st != prev.loose {
-		return false, err
+	loosePath := filepath.Join(commonDir, filepath.FromSlash(prev.ref))
+	if !prev.loose.exists {
+		return packedStampUnchanged(loosePath, commonDir, prev)
 	}
-	if st.exists {
-		return true, nil
-	}
-	return packedStampUnchanged(filepath.Join(commonDir, filepath.FromSlash(prev.ref)), commonDir, prev)
+	st, err = strictStamp(loosePath, wsstate.Lstat)
+	return st == prev.loose, err
 }
 
 // packedStampUnchanged is the extra check for a ref that was packed or
 // unborn when read (loose absent): packed-refs still carries prev's stamp,
 // and the loose path is still absent afterwards, so a loose ref created
 // while packed-refs was stamped is never mistaken for an unchanged ref.
-// With HEAD and the first loose stat this is four path stats.
+// Including HEAD and index this costs four path stats on a stable hit.
 func packedStampUnchanged(loosePath, commonDir string, prev headStamps) (bool, error) {
 	st, err := strictStamp(filepath.Join(commonDir, "packed-refs"), wsstate.Lstat)
 	if err != nil || st != prev.packed {

@@ -165,7 +165,7 @@ func (s *snapshot) withHeadMetadata(obs worktreeState, info gitWorktreeInfo) *sn
 }
 
 // refresh returns a snapshot of the worktree at opts.Root whose mapping is
-// committed to db. A warm previous is returned unchanged (see snapshot).
+// committed to db. A warm hit reuses the mapping and updates only HEAD metadata.
 // Otherwise git status is overlaid on HEAD: at the same HEAD only the paths
 // in the previous and current status are revisited; else all of HEAD is
 // listed and diffed against the stored mapping. Missing blobs are read with
