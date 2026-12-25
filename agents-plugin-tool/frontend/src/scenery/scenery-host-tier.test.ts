@@ -73,10 +73,13 @@ for (const [w, h, tier, cap, maxDpr] of [[2560, 1440, 2, 4_000_000, 1.5], [1920,
   });
 }
 
-for (const [width, height, limit, backing] of [
-  [420, 820, 8192, [840, 1640]],     // narrow, tier 1
-  [1440, 900, 8192, [2529, 1581]],   // tier 2 at the 4 MP ceiling
-  [420, 820, 2048, [525, 1025]],     // low-capability tier 1
+for (const [width, height, limit, backing, tier] of [
+  [420, 820, 8192, [525, 1025], 1],
+  [1440, 900, 8192, [1800, 1125], 1],
+  [1600, 900, 8192, [1932, 1086], 1],  // 2.1 MP ceiling
+  [1728, 1117, 8192, [2160, 1396], 2],
+  [2560, 1440, 8192, [2666, 1500], 2], // 4 MP ceiling
+  [420, 820, 2048, [525, 1025], 1],    // low-capability tier 1
 ] as const) {
   test(`meadow backing at DPR 2, ${width}×${height}, texture limit ${limit}`, () => {
     const f = fixture(0, 0, false, limit);
@@ -84,7 +87,9 @@ for (const [width, height, limit, backing] of [
     f.size(width, height);
     f.frame(0);
     assert.deepEqual([f.canvas.width, f.canvas.height], backing);
-    assert.equal(f.sky.getProfile().burstTiles, width === 1440 ? 9 : 4);
+    assert.equal(f.host.getStats().tier, tier);
+    assert.equal(f.sky.getProfile().burstTiles, tier === 2 ? 9 : 4);
+    assert.equal(f.timers.size, 0, 'the candidate agrees with the initial tier at capped DPR');
     f.host.dispose();
   });
 }
@@ -170,7 +175,35 @@ test('async creation uses presentation delivered during its initial yield', asyn
   f.host.dispose();
 });
 
-test('capable native cadence: interaction 60, transition 60, weather-only 30, dry idle 6', t => {
+test('native pointer bursts share a frame slot and wake dry idle promptly', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  for (const dom of [false, true]) {
+    const f = fixture(800, 600, false, 8192, [8192, 8192], dom);
+    t.after(() => f.host.dispose());
+    const move = (x: number) => {
+      if (dom) f.canvas.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: x, clientY: 300 }));
+      else f.host.setPointer(x / 400 - 1, 0);
+    };
+    f.frame(0);
+    f.sky.isTransitioning = () => false;
+    const env = f.sky.getEnvironmentFrame();
+    f.sky.getEnvironmentFrame = () => ({ ...env, precipEnabled: false });
+    f.frame(6000);
+    assert.equal(f.host.getStats().fpsMode, 6);
+    const frames = f.host.getStats().frames;
+    move(420); f.frame(6001);
+    assert.equal(f.host.getStats().fpsMode, 30);
+    assert.equal(f.host.getStats().frames, frames + 1);
+    for (const time of [6008, 6017, 6025, 6033]) {
+      move(time - 5500); f.frame(time);
+    }
+    assert.equal(f.host.getStats().frames, frames + 1);
+    f.frame(6034);
+    assert.equal(f.host.getStats().frames, frames + 2);
+  }
+});
+
+test('capable native cadence: interaction, transition and weather-only 30, dry idle 6', t => {
   t.mock.method(performance, 'now', () => 1000);
   const f = fixture(); t.after(() => f.host.dispose());
   f.frame(0);
@@ -183,20 +216,21 @@ test('capable native cadence: interaction 60, transition 60, weather-only 30, dr
     assert.equal(stats.fpsMode, fps); assert.equal(stats.idle, idle);
     assert.deepEqual((f.canvas as unknown as { __wsSceneryStats: unknown }).__wsSceneryStats, stats);
   };
-  f.frame(4999); check(60, false);
+  f.frame(4999); check(30, false);
   f.frame(5000); check(30, false);
   let frames = f.host.getStats().frames;
   f.frame(5017); assert.equal(f.host.getStats().frames, frames);
   f.frame(5034); assert.equal(f.host.getStats().frames, frames + 1);
-  transitioning = true; f.frame(5051); check(60, false);
+  transitioning = true; f.frame(5051); check(30, false);
   transitioning = false; f.frame(5068); check(30, false);
-  f.host.setPointer(1, 1); check(60, false);
-  f.frame(5085); check(60, false);
+  wet = false;
+  f.host.setPointer(1, 1); check(30, false);
+  f.frame(5085); check(30, false);
   // Recent input expires, but camera convergence still holds active cadence.
-  f.frame(11000); check(60, false);
+  f.frame(11000); check(30, false);
   for (let time = 11017; time < 14000; time += 17) f.frame(time);
-  check(30, false);
-  wet = false; f.frame(14000); check(6, true);
+  check(6, true);
+  f.frame(14000); check(6, true);
   frames = f.host.getStats().frames;
   f.frame(14017); assert.equal(f.host.getStats().frames, frames);
   f.frame(14167); assert.equal(f.host.getStats().frames, frames + 1);
