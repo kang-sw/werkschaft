@@ -477,7 +477,14 @@
       }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
-      "registered_at": "2026-12-24T04:49:26Z"
+      "registered_at": "2026-12-24T04:49:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T11:00:12Z"
+      }
     },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
