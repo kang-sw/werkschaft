@@ -608,6 +608,9 @@ async function runElectron() {
       addEventListener('message', e => {
         if (e.origin === location.origin && e.source === target && e.data?.wsShell === 'camera-ack') acks.push(e.data);
       },true);
+      // While installed, non-ack receiver posts forwarded here arrive with the
+      // shell as incumbent (e.source === shell) and are dropped by the shell's
+      // source gates; nothing asserted between Enter and the first ack uses them.
       const post = window.postMessage;
       window.postMessage = function dropFirstAck(data, ...rest) {
         if (data?.wsShell !== 'camera-ack') return post.call(this, data, ...rest);
@@ -701,6 +704,14 @@ async function runElectron() {
       dbg.removeListener('message', onMessage);
       dbg.detach();
     }
+  }
+  const stillOpen = stage => stage === 'frozen' ? 'review' : 'armed';
+  // Only the drafts leaveGuard (rail.js leaveGuard, registered at
+  // dashboard-drafts-recovery.js:415) may veto the confirmed-Leave close; any
+  // other vetoing beforeunload handler (e.g. a new camera hold) fails here.
+  function knownVeto(frames) {
+    const unknown = frames.flatMap(f => f.handlers.filter(h => h.vetoed && !h.source.includes('if (!holds()) return undefined;')));
+    assert.deepEqual(unknown, [], 'unexpected beforeunload veto source');
   }
   // Test hygiene, not a veto bypass: the shared livesession draft carries
   // the capture capsule from secondary Apply, and every draft save holds
@@ -934,13 +945,18 @@ async function runElectron() {
         const preClose = await step('beforeunload pre-close evidence', () => beforeunloadEvidence(secondary.webContents));
         fs.writeFileSync(path.join(out, 'beforeunload-preclose.json'), JSON.stringify(preClose, null, 2));
         console.log('BEFOREUNLOAD-PRECLOSE', JSON.stringify(preClose.map(f => ({ url: f.url, composerText: f.composerText, vetoing: f.handlers.filter(h => h.vetoed) }))));
+        knownVeto(preClose);
       }
+      // The probe must not have cancelled the camera: the cancel asserted
+      // below has to come from the source close itself.
+      assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before source close');
       secondary.close();
       let unloadVeto = null;
       if (vetoed && await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
         unloadVeto = await step('beforeunload veto evidence', () => beforeunloadEvidence(secondary.webContents));
         fs.writeFileSync(path.join(out, 'beforeunload-veto.json'), JSON.stringify(unloadVeto, null, 2));
         console.log('BEFOREUNLOAD-VETO', JSON.stringify(unloadVeto));
+        knownVeto(unloadVeto);
         secondary.webContents.once('will-prevent-unload', event => event.preventDefault());
         secondary.close();
       }
@@ -958,6 +974,7 @@ async function runElectron() {
       start = await step('navigation arm ' + stage, () => arm(secondary));
       if (stage === 'frozen') { key(secondary.webContents); await step('navigation freeze', () => frozen(start)); }
       await step('draft settled before navigation ' + stage, () => draftSettled(secondary.webContents));
+      assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before navigation');
       await step('navigation load ' + stage, () => secondary.loadURL(base + '/s/livesession?navigation=' + stage));
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
@@ -965,6 +982,7 @@ async function runElectron() {
     }
     start = await step('reload arm main', () => arm(main));
     await step('draft settled before reload', () => draftSettled(wc));
+    assert.equal(await state(), 'armed', 'camera still armed just before reload');
     const reloaded = once(wc, 'did-finish-load');
     wc.reload(); await step('main reload', () => reloaded); await step('ready after reload', ready); await installObserver();
     assert.equal(await state(), 'idle');
