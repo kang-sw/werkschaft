@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsgocache"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -39,6 +40,7 @@ type devHostedState struct {
 	// directories. Both, and rootInfo, are immutable after NewHosted.
 	owned, root string
 	rootInfo    os.FileInfo
+	rootID      wsgocache.FileID
 	// remove is an unexported test seam replacing os.RemoveAll after the
 	// root identity check.
 	remove      func(string) error
@@ -59,21 +61,45 @@ func (h *Hosted) devInit() {
 	if exits == "" || !filepath.IsAbs(exits) {
 		return
 	}
-	owned := filepath.Join(filepath.Clean(exits), devGoTmpName)
+	exits = filepath.Clean(exits)
+	owned := filepath.Join(exits, devGoTmpName)
 	h.dev.owned = owned
+	// A linked ExitDir is never entered: MkdirAll would create the root
+	// through it.
+	if info, err := os.Lstat(exits); err == nil && !devPlainDir(exits, info) {
+		h.logf("prepare Go temp root %s: ExitDir is not a plain directory; per-job GOTMPDIR disabled", owned)
+		return
+	}
 	if err := os.MkdirAll(owned, 0o700); err != nil {
 		h.logf("prepare Go temp root %s: %v; per-job GOTMPDIR disabled", owned, err)
 		return
 	}
-	info, err := os.Lstat(owned)
-	if err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+	// Re-check ExitDir after creation, then capture the root identity eagerly
+	// (os.SameFile loads Windows file ids lazily and would compare a
+	// replacement with itself).
+	info, err := os.Lstat(exits)
+	if err == nil && !devPlainDir(exits, info) {
+		err = errors.New("ExitDir is not a plain directory")
+	}
+	var id wsgocache.FileID
+	if err == nil {
+		info, id, err = wsgocache.LstatIdentity(owned)
+	}
+	if err == nil && !devPlainDir(owned, info) {
 		err = errors.New("not a plain directory")
 	}
 	if err != nil {
 		h.logf("prepare Go temp root %s: %v; per-job GOTMPDIR disabled", owned, err)
 		return
 	}
-	h.dev.root, h.dev.rootInfo = owned, info
+	h.dev.root, h.dev.rootInfo, h.dev.rootID = owned, info, id
+}
+
+// devPlainDir reports a directory that is neither a symlink nor a reparse
+// point.
+func devPlainDir(path string, info os.FileInfo) bool {
+	return info != nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 &&
+		!wslockremote.IsReparsePoint(path, info)
 }
 
 func (h *Hosted) devStart() { h.sweepDevGoTmp() }
@@ -89,6 +115,9 @@ func (h *Hosted) sweepDevGoTmp() {
 	}
 	entries, _ := os.ReadDir(h.dev.root)
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
 		id := entry.Name()
 		dir := filepath.Join(h.dev.root, id)
 		var cleanup *scriptCleanup
@@ -166,23 +195,37 @@ func devLegacyLaunchEnv(environ []string, state wsstate.Options) []string {
 //go:noinline
 func devGoEnv(environ []string, owned, dir string) []string {
 	out := environ
-	if devEnvLast(out, "WS_LOCK_DISABLE_TRIMPATH") != "1" {
-		if flags := devEnvLast(out, "GOFLAGS"); !wsgocache.GoFlagsTrimpath(flags) {
-			if flags = strings.TrimSpace(flags); flags != "" {
-				flags += " "
-			}
-			out = devEnvCanonical(out, "GOFLAGS", flags+"-trimpath", true)
+	flags := devEnvLast(out, "GOFLAGS")
+	if devEnvLast(out, "WS_LOCK_DISABLE_TRIMPATH") != "1" && !wsgocache.GoFlagsTrimpath(flags) {
+		if flags = strings.TrimSpace(flags); flags != "" {
+			flags += " "
 		}
+		flags += "-trimpath"
+		out = devEnvCanonical(out, "GOFLAGS", flags, true)
+	} else if devEnvCount(out, "GOFLAGS") > 0 {
+		// Collapse spellings so the effective (last) value is the only one.
+		out = devEnvCanonical(out, "GOFLAGS", flags, true)
 	}
 	tmp := devEnvLast(out, "GOTMPDIR")
-	if tmp == "" || devGoTmpOwned(tmp, owned, goruntime.GOOS == "windows") {
-		if dir != "" {
-			out = devEnvCanonical(out, "GOTMPDIR", dir, true)
-		} else if tmp != "" {
-			out = devEnvCanonical(out, "GOTMPDIR", "", false)
-		}
+	switch {
+	case (tmp == "" || devGoTmpOwned(tmp, owned, goruntime.GOOS == "windows")) && dir != "":
+		out = devEnvCanonical(out, "GOTMPDIR", dir, true)
+	case tmp != "" && devGoTmpOwned(tmp, owned, goruntime.GOOS == "windows"):
+		out = devEnvCanonical(out, "GOTMPDIR", "", false)
+	case devEnvCount(out, "GOTMPDIR") > 0:
+		out = devEnvCanonical(out, "GOTMPDIR", tmp, true)
 	}
 	return out
+}
+
+func devEnvCount(environ []string, key string) int {
+	n := 0
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, key) {
+			n++
+		}
+	}
+	return n
 }
 
 func devCallerGoTmp(environ []string, owned string) bool {
@@ -247,7 +290,7 @@ func (h *Hosted) removeDevGoTmp(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, h.dev.rootInfo) {
+	if !devPlainDir(root, info) || !wsgocache.SameIdentity(root, info, h.dev.rootID) {
 		return errDevGoTmpForeign
 	}
 	if h.dev.remove != nil {
