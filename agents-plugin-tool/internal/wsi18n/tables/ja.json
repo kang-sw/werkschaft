@@ -558,6 +558,8 @@
   "js.router.stack": "補助応答スタック",
   "js.router.density": "密度 A",
   "js.router.count": "{0}件",
+  "js.router.routing_session": "セッションをルーティング中…",
+  "js.router.routing_cancel": "ルーティングをキャンセル",
   "js.router.close": "サイドカー履歴を閉じる",
   "js.router.filters": "カテゴリで絞り込む",
   "js.router.all": "すべて",

@@ -558,6 +558,8 @@
   "js.router.stack": "輔助回覆堆疊",
   "js.router.density": "密度 A",
   "js.router.count": "{0} 則",
+  "js.router.routing_session": "正在路由工作階段…",
+  "js.router.routing_cancel": "取消路由",
   "js.router.close": "關閉邊車歷程",
   "js.router.filters": "依類別篩選",
   "js.router.all": "全部",

@@ -558,6 +558,8 @@
   "js.router.stack": "辅助回复栈",
   "js.router.density": "密度 A",
   "js.router.count": "{0} 条",
+  "js.router.routing_session": "正在路由会话…",
+  "js.router.routing_cancel": "取消路由",
   "js.router.close": "关闭边车历史",
   "js.router.filters": "按类别筛选",
   "js.router.all": "全部",

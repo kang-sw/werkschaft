@@ -558,6 +558,8 @@
   "js.router.stack": "Respostas auxiliares",
   "js.router.density": "Densidade A",
   "js.router.count": "{0}",
+  "js.router.routing_session": "Roteando sessão…",
+  "js.router.routing_cancel": "Cancelar roteamento",
   "js.router.close": "Fechar histórico do sidecar",
   "js.router.filters": "Filtrar por categoria",
   "js.router.all": "Tudo",
