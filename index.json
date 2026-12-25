@@ -478,7 +478,14 @@
       "registered_at": "2026-12-25T02:41:52Z"
     },
     "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
-      "registered_at": "2026-12-24T18:04:09Z"
+      "registered_at": "2026-12-24T18:04:09Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T03:13:22Z"
+      }
     },
     "261225-bug-whiteboard-held-question-leak-and-patch-preservation": {
       "registered_at": "2026-12-24T23:08:47Z",
