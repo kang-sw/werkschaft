@@ -377,14 +377,20 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text (RE2), skipping binaries and .git dirs. Legacy text uses path:line:text with a 100-match cap. Direct text defaults to 100 matches (max 1000) within 4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed. In JSON, root is the session root. Paths are relative inside it and absolute outside. Direct JSON cuts lines at a UTF-8 boundary at 4096 bytes with a note. In ws/do lines stay intact and oversized replies fail. next_offset requires more records. Scan caps can truncate without it. Only stopped scans include scan_* fields. The frontier is slash-relative to the search path and counters include ignore reads.
-     * @wireDesc Skip binaries and .git. Direct text defaults to 100 matches (max 1000) in 4 KiB. Git ignore rules apply. Scan caps may truncate JSON without next_offset. Narrow path/glob or use git.search if listed. See ws/doc for limits.
-     * @returnShape { root: string; mode: "content" | "files" | "count"; matches?: { path: string; line: number; text: string; before?: GrepLine[]; after?: GrepLine[] }[]; files?: { path: string; count?: number }[]; truncated: boolean; next_offset?: number; scan_stopped?: boolean; scan_frontier?: string; scan_stats?: { bytes_read: number; files_scanned: number; entries_visited: number; stop_reason?: string }; notes?: string[] }; type GrepLine = { line: number; text: string }
+     * Search text (RE2), skipping binaries and .git dirs. Legacy text uses path:line:text with a 100-match cap. Direct text defaults to 100 matches (max 1000) within 4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed. In JSON, root is the session root. Paths are relative inside it and absolute outside. Direct JSON cuts lines at a UTF-8 boundary at 4096 bytes with a note. In ws/do lines stay intact and oversized replies fail. next_offset requires more records. Scan caps can truncate without it. Only stopped scans include scan_* fields. The frontier is slash-relative to the search path and counters include ignore reads. Setting kind switches to symbol mode over the clone's code index (Group A definitions): pattern is matched against the fields match_in selects, path/glob/respect_gitignore scope the caller worktree's files, limit defaults to 20 and offset/next_offset page exactly. Text output is YAML frontmatter (query, kind, counts, showing, next_offset, index_status when degraded, tip) followed by @relative/path groups of start-end signature lines and a +N possible / +M text footer. JSON returns interned rows: files, cols (fi file index, s start line, e end line, k kind, t tier 1 confirmed or 2 candidate, qname, sig), rows, meta, counts, text_counted and notes. When index tiers already fill limit the text tier is skipped: text shows text: not_counted and JSON omits counts.text with text_counted false. When the index is downloading, offline, disabled or partial, results fall back to git grep text matches with index_status and a notice, never a silent empty result. Non-default mode, before, after or context_lines with kind is an argument error; their defaults are accepted.
+     * @wireDesc RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind lists indexed definitions (limit 20, match_in default name) as grouped line ranges or JSON rows, else text fallback with notes. See ws/doc for limits.
+     * @returnShape TextGrep | SymbolGrep;
+     * type TextGrep = { root: string; mode: "content" | "files" | "count"; matches?: { path: string; line: number; text: string; before?: GrepLine[]; after?: GrepLine[] }[]; files?: { path: string; count?: number }[]; truncated: boolean; next_offset?: number; scan_stopped?: boolean; scan_frontier?: string; scan_stats?: { bytes_read: number; files_scanned: number; entries_visited: number; stop_reason?: string }; notes?: string[] };
+     * type GrepLine = { line: number; text: string };
+     * type SymbolGrep = { counts: { confirmed: number; exact: number; candidates: number; text?: number }; files: string[]; cols: string[]; rows: (string | number)[][]; meta?: Record<string, Record<string, unknown>>; next_offset?: number; text_counted: boolean; index_status?: "downloading" | "offline" | "disabled" | "partial"; notes: string[] }
      * @tier 2
      * @brief Search text with context, per-file counts or file lists. Request JSON for paging.
      */
     function grep(args: {
-      /** RE2 pattern; exact text if literal=true. */
+      /**
+       * RE2 pattern; exact text if literal=true.
+       * @wireOmit
+       */
       pattern: string;
       /** Path; absolute or root-relative unless split (refused; retry absolute). */
       path: string;
@@ -392,9 +398,15 @@ declare namespace ws {
       session_key: string;
       /** Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions. */
       glob?: string;
-      /** Default content; count gives matching-line counts per file. */
+      /**
+       * Default content; count gives matching-line counts per file.
+       * @wireOmit
+       */
       mode?: "content" | "files" | "count";
-      /** Lines per side, clamped 0..20; before/after override their side. */
+      /**
+       * Lines per side, clamped 0..20; before/after override their side.
+       * @wireOmit
+       */
       context_lines?: int;
       /**
        * Context lines before each match, clamped to 0..20. Overrides context_lines on this side.
@@ -426,10 +438,26 @@ declare namespace ws {
        * @wireOmit
        */
       offset?: int;
-      /** Page size: default 100, max 1000. */
+      /**
+       * Page size: default 100, or 20 when kind is set; max 1000.
+       * @wireOmit
+       */
       limit?: int;
-      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
+      /**
+       * Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object.
+       * @wireOmit
+       */
       format?: "text" | "json";
+      /**
+       * Definition kind or list of kinds; setting it switches to symbol mode over the code index. def matches every definition kind; fn, method, type, const, var, macro and test narrow to one. Default limit 20; mode, before, after and context_lines must stay at their defaults.
+       * @wireOmit
+       */
+      kind?: ("def" | "fn" | "method" | "type" | "const" | "var" | "macro" | "test") | Array<"def" | "fn" | "method" | "type" | "const" | "var" | "macro" | "test">;
+      /**
+       * Symbol fields pattern matches when kind is set: name (name and qualified name, default), signature, or all of them. Ignored without kind.
+       * @wireOmit
+       */
+      match_in?: "name" | "signature" | "all";
     }): string;
   }
 }

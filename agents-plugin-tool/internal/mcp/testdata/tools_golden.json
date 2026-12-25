@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Skip binaries and .git. Direct text defaults to 100 matches (max 1000) in 4 KiB. Git ignore rules apply. Scan caps may truncate JSON without next_offset. Narrow path/glob or use git.search if listed. See ws/doc for limits.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind lists indexed definitions (limit 20, match_in default name) as grouped line ranges or JSON rows, else text fallback with notes. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1030,11 +1030,9 @@
           "type": "boolean"
         },
         "context_lines": {
-          "description": "Lines per side, clamped 0..20; before/after override their side.",
           "type": "integer"
         },
         "format": {
-          "description": "Defaults to text even in ws/do. Set format: \"json\". Direct MCP: JSON text; ws/do: object.",
           "enum": [
             "text",
             "json"
@@ -1045,15 +1043,54 @@
           "description": "Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "def",
+                "fn",
+                "method",
+                "type",
+                "const",
+                "var",
+                "macro",
+                "test"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "enum": [
+                  "def",
+                  "fn",
+                  "method",
+                  "type",
+                  "const",
+                  "var",
+                  "macro",
+                  "test"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
         "limit": {
-          "description": "Page size: default 100, max 1000.",
           "type": "integer"
         },
         "literal": {
           "type": "boolean"
         },
+        "match_in": {
+          "enum": [
+            "name",
+            "signature",
+            "all"
+          ],
+          "type": "string"
+        },
         "mode": {
-          "description": "Default content; count gives matching-line counts per file.",
           "enum": [
             "content",
             "files",
@@ -1069,7 +1106,6 @@
           "type": "string"
         },
         "pattern": {
-          "description": "RE2 pattern; exact text if literal=true.",
           "type": "string"
         },
         "respect_gitignore": {
