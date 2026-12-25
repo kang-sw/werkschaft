@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,9 +274,12 @@ func (r *Runner) grantWriteReach(caller AgentCaller, level PermissionLevel, path
 }
 
 // AgentGrant persists one narrowed exception on a hosted descendant.
-func (r *Runner) AgentGrant(caller AgentCaller, req AgentGrantRequest) (AgentGrantResult, error) {
+func (r *Runner) AgentGrant(ctx context.Context, caller AgentCaller, req AgentGrantRequest) (AgentGrantResult, error) {
 	const tool = "agent.grant"
 	var result AgentGrantResult
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if len(req.ExtraPaths)+len(req.ExtraCommands) == 0 && req.Authority == "" {
 		return result, badRequest(tool + ": at least one capability dimension is required")
 	}

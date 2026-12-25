@@ -45,7 +45,7 @@ func TestExternalWorkerMCPGrantsAcrossRejoin(t *testing.T) {
 				}
 				grant := func() string {
 					t.Helper()
-					got, err := h.runner.AgentGrant(caller, AgentGrantRequest{
+					got, err := h.runner.AgentGrant(context.Background(), caller, AgentGrantRequest{
 						Address: AgentAddress(id), ExtraCommands: commands,
 						ExtraPaths: []GrantPath{{Path: path, Access: access}},
 					})
