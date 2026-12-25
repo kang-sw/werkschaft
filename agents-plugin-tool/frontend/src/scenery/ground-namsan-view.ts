@@ -64,7 +64,7 @@ export function createCityView(gl: WebGL2RenderingContext, kit: PastureDrawKit, 
   let view: ReturnType<typeof allocate> = null;
   let width = 0, height = 0, yaw = 0, pitch = 0;
   let lighting: number[] | null = null;
-  let failed = false;
+  let failed = false, valid = false;
   const copy = kit.pass(FS_QUAD_VERT,COPY,[[FULL_TRIANGLE,[2]]],3,0,undefined,undefined,p => {
     const sampler = gl.getUniformLocation(p,'uView');
     return () => {
@@ -104,8 +104,16 @@ export function createCityView(gl: WebGL2RenderingContext, kit: PastureDrawKit, 
       e.wetness,e.snowCover,e.lightning,e.fogBoost,e.overcast];
     const previous = lighting;
     const reuse = previous !== null && state.every((v,i) => Math.abs(v-previous[i]!) < 1/16384);
-    if (!reuse) lighting = state;
-    return { target: view.target, reuse };
+    if (!reuse) {
+      lighting = state;
+      valid = false;
+      // Bypass the resolve when a changing sky invalidates successive
+      // frames. Populate the retained view when lighting settles again.
+      if (previous) return null;
+    }
+    const hit = valid;
+    valid = true;
+    return { target: view.target, reuse: hit };
   }
   function present(frame: Frame) {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,view!.resolved);

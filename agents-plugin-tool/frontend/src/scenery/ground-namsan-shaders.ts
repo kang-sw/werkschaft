@@ -47,7 +47,11 @@ void main() {}
 
 const SURFACE = LIGHT + `
 uniform highp sampler2DShadow uDepth;
+#ifdef TREE_RELIEF
+vec3 vPos;
+#else
 in vec3 vPos, vN;
+#endif
 out vec4 outColor;
 float night() { return ss(.13,.81,uMisc.y); }
 float gold() { return ss(.48,.14,uKeyDir.y)*(1.-night())*(1.-uAtmosphereExt.y); }
@@ -183,6 +187,8 @@ layout(location=1) in vec3 aN;
 layout(location=2) in float aLeaf;
 layout(location=3) in vec4 aRoot;
 layout(location=4) in vec4 aVar;
+layout(location=5) in vec4 aTile;
+layout(location=6) in vec4 aBounds;
 out vec4 vTree;
 void main() {
   float a = aVar.x*6.283;
@@ -198,13 +204,79 @@ void main() {
   p.xz = spin*p.xz;
   vTree = vec4(aVar.z,aVar.w,step(.001,aLeaf),p.y);
   vN = vec3(spin*aN.xz,aN.y).xzy;
-  place(aRoot.xyz+p*aRoot.w);
+  if (uCaster) {
+    place(aRoot.xyz+p*aRoot.w);
+  } else {
+    vec2 centre = aRoot.xy-vec2(0.,eye);
+    vec2 rest = (p.xy*aRoot.z-centre*p.z)/(aRoot.z+p.z*aRoot.w);
+    vec2 uv = (rest-aBounds.xy)/aBounds.zw;
+    gl_Position = vec4(2.*(aTile.xy+uv*aTile.zw)/uRes-1.,p.z,1.);
+  }
 }
 `;
-export const TREE_FRAG = SHADE + `
+export const TREE_MATERIAL = `#version 300 es
+precision highp float;
 in vec4 vTree;
+in vec3 vN;
+out vec4 outColor;
+void main() { outColor = vec4(normalize(vN)*.5+.5,vTree.z); }
+`;
+
+export const CROWN = VERT + `
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 aRoot;
+layout(location=2) in vec4 aVar;
+layout(location=3) in vec4 aTile;
+layout(location=4) in vec4 aBounds;
+flat out vec4 vRoot, vTile;
+flat out vec2 vTint, vScale;
+out vec2 vUv;
 void main() {
-  vec3 n = normalize(vN);
+  vRoot = aRoot;
+  vTile = aTile;
+  vScale = aTile.zw/aBounds.zw;
+  vTint = aVar.zw;
+  vUv = aCorner;
+  vec2 p = aBounds.xy+aCorner*aBounds.zw;
+  place(aRoot.xyz+vec3(aRoot.w*p,0.));
+}
+`;
+
+export const TREE_FRAG = HEADER + STAGE_WEATHER_UNIFORMS + '\n#define TREE_RELIEF\n' + SURFACE + `
+flat in vec4 vRoot, vTile;
+flat in vec2 vTint, vScale;
+in vec2 vUv;
+uniform highp sampler2D uTreeNormal, uTreeDepth;
+float readDepth(vec2 at) {
+  if (any(lessThan(at,vec2(0.))) || any(greaterThanEqual(at,vTile.zw))) return 1.;
+  return texelFetch(uTreeDepth,ivec2(vTile.xy+at),0).r;
+}
+void main() {
+  vec2 scale = vScale;
+  vec2 pixel = scale*vRoot.z/(vRoot.w*.5*uRes*uProjection.xy);
+  vec2 uv = vUv*vTile.zw;
+  // A sample at depth z shifts relative to the root plane as the eye moves.
+  float pz = readDepth(uv)*2.-1.;
+  if (pz < 1.) uv -= scale*uParallax.xy*pz/(vRoot.z+vRoot.w*pz);
+  vec4 material = vec4(0.);
+  float depth = 0., coverage = 0.;
+  const vec2 taps[4] = vec2[4](vec2(-1,-3),vec2(3,-1),vec2(-3,1),vec2(1,3));
+  for (int i=0; i<4; ++i) {
+    vec2 q = uv+pixel*taps[i]*.125;
+    float d = readDepth(q);
+    if (d >= 1.) continue;
+    material += texelFetch(uTreeNormal,ivec2(vTile.xy+q),0);
+    depth += d;
+    coverage++;
+  }
+  if (coverage == 0.) discard;
+  material /= coverage;
+  float z = vRoot.z+vRoot.w*(2.*depth/coverage-1.);
+  vec2 ray = (gl_FragCoord.xy/uRes*2.-1.-uProjection.zw)/uProjection.xy;
+  vPos = vec3(ray*z+uParallax.xy+vec2(0.,eye),z);
+  gl_FragDepth = depthFromVz(z,24.,20000.);
+  vec4 vTree = vec4(vTint,material.w,(vPos.y-vRoot.y)/vRoot.w);
+  vec3 n = normalize(material.xyz*2.-1.);
   float sun = visibility(n);
   vec2 p = vPos.xy+vPos.z*vec2(.19,.82);
   float leaf = fbm3(1.23*p);
@@ -218,6 +290,9 @@ void main() {
   // Adjacent trees occlude the low sun on densely wooded slopes.
   sun *= (.39+.57*light)*(1.-.38*ridge);
   outColor = finishCity(illuminate(surface,n,sun,cavity,max(n.y,0.)));
+  // Overlapping bare branches often cover different subpixels. Compensate
+  // for the correlated hardware coverage masks in dense leafless stands.
+  outColor.a = min(1.,coverage*.25+(1.-material.w)*.115);
 }
 `;
 

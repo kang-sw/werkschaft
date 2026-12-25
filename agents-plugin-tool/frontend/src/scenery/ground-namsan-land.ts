@@ -197,7 +197,7 @@ export function buildLandscape() {
 
 // Branches and the deciduous crown share a single instanced mesh. At leaf
 // fall the lobes contract to the branch tips, leaving the woody forks.
-export function buildTree() {
+export function buildTree(shadow = false) {
   const vertices: number[] = [], indices: number[] = [];
   const rng = mulberry32(7240);
   function branch(a: Vec3,b: Vec3,width: number) {
@@ -214,6 +214,21 @@ export function buildTree() {
   }
   function leaves(x: number, y: number, z: number, size: number) {
     const start = vertices.length/7;
+    if (shadow) {
+      // A crown lobe occupies only a handful of sun texels. Retain its
+      // centre, spread and leaf-fall response with an octahedron. Advance
+      // the same two six-point rings of jitter to keep later lobes aligned.
+      for (let i = 0; i < 12; i++) rng();
+      const r = size*1.21;
+      for (const [a,b,c] of [[0,-1,0],[0,1,0],[1,0,0],[0,0,1],[-1,0,0],[0,0,-1]] as const) {
+        vertices.push(x+a*r,y+1.2*b*r,z+c*r,a,b,c,r);
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = start+i+2, b = start+(i+1)%4+2;
+        indices.push(start,a,b,start+1,b,a);
+      }
+      return;
+    }
     for (let j = 0; j < 4; j++) {
       const h = [-1,-.37,.46,1][j]!;
       for (let i = 0; i < 6; i++) {
@@ -232,8 +247,8 @@ export function buildTree() {
     const theta = i*2.4, h = .41+.051*i+.054*rng();
     const c = Math.cos(theta), s = Math.sin(theta), r = .32-.0053*i*i;
     const joint: Vec3 = [c*r*.57,h-.091,s*r*.57];
-    branch([0,.24+.041*i,0],joint,.012);
-    for (const q of [-1,1]) {
+    if (!shadow) branch([0,.24+.041*i,0],joint,.012);
+    if (!shadow) for (const q of [-1,1]) {
       const tip: Vec3 = [r*c-.078*s*q,h+.076+.043*q,r*s+.078*c*q];
       branch(joint,tip,.0067);
       branch(tip,[tip[0]+.053*c,tip[1]+.095,tip[2]+.053*s],.0036);

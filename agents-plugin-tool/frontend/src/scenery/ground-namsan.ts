@@ -8,6 +8,7 @@ import type { PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, LENS } from './ground-namsan-land.ts';
+import { createForest } from './ground-namsan-forest.ts';
 import { createCityView } from './ground-namsan-view.ts';
 import { visibleLandscape, visibleLots } from './ground-namsan-visible.ts';
 import * as shader from './ground-namsan-shaders.ts';
@@ -23,7 +24,9 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
   const texture = gl.createTexture(), target = gl.createFramebuffer();
   let disposeView: (() => void) | undefined;
+  let disposeForest: (() => void) | undefined;
   function dispose() {
+    disposeForest?.();
     disposeView?.();
     kit.dispose();
     gl.deleteFramebuffer(target);
@@ -49,7 +52,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       throw new Error('Namsan shadow framebuffer incomplete');
     }
 
-    let caster = false, winter = -1, season: Vec4 = [1,0,0,0], direction: Vec3 = [0,0,0];
+    let caster = false, season: Vec4 = [1,0,0,0], direction: Vec3 = [0,0,0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p,name);
       const mode = loc('uCaster'), depth = loc('uDepth'), sun = loc('uShadowDir'), weights = loc('uSeason');
@@ -74,13 +77,16 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const lots = visibleLots(city.blocks);
     const facades = kit.pass(shader.FACADES,shader.CITY_FRAG,[[quads,[3,1]],[lots,[4,4,4],1]],
       0,lots.length/12,cube.indices.subarray(0,18),undefined,configure);
+    const shadowTree = buildTree(true);
+    const forest = createForest(gl,kit,city.trees,tree,configure,size);
+    disposeForest = forest.dispose;
     function passes(shadow: boolean) {
       return [
         shadow ? blocks(true,cube,city.blocks) : facades,
         blocks(shadow,roof,shadow ? city.roofs : visibleLots(city.roofs)),
         blocks(shadow,waterTank(!shadow),shadow ? city.tanks : visibleLots(city.tanks)),
-        kit.pass(shader.TREE,shadow ? shader.DEPTH : shader.TREE_FRAG,
-          [[tree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,tree.indices,undefined,configure),
+        shadow ? kit.pass(shader.TREE,shader.DEPTH,
+          [[shadowTree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,shadowTree.indices,undefined,configure) : forest.draw,
         kit.pass(shader.LAND,shadow ? shader.DEPTH : shader.LAND_FRAG,
           [[land.vertices,[3,3,2]]],0,1,shadow ? land.indices : visibleLandscape(land),undefined,configure),
       ];
@@ -94,12 +100,12 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
       const retained = view.begin(frame,season);
-      let count = 0;
+      const changed = !retained?.reuse && forest.prepare(frame,season[3]);
+      let count = changed ? 1 : 0;
       // Each texel spans about 0.8 m. Keep the same projection for
       // sampling and casting until the moving sun shifts by .02 degrees.
-      if (!retained?.reuse && (dot3(key,direction) < Math.cos(.02*DEG) || winter !== season[3])) {
+      if (!retained?.reuse && (dot3(key,direction) < Math.cos(.02*DEG) || changed)) {
         direction = key;
-        winter = season[3];
         caster = true;
         gl.bindFramebuffer(gl.FRAMEBUFFER,target);
         gl.viewport(0,0,size,size);

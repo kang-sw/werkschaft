@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, hill, LENS, pathDistance, street, SUMMIT } from './ground-namsan-land.ts';
+import { packTrees } from './ground-namsan-forest.ts';
 import { visibleLandscape, visibleLots } from './ground-namsan-visible.ts';
 import { seasonWeights } from './ground-namsan.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
@@ -13,7 +14,7 @@ import type { GLCall } from './testing/sky-fixture.ts';
 
 test('Namsan has a broad summit, a continuous rampart and a tower above the crest', () => {
   const land = buildLandscape();
-  for (const [mesh, stride] of [[land,8], [buildTree(),7], [prism(false),6], [prism(true),6], [waterTank(),6], [waterTank(true),6]] as const) {
+  for (const [mesh, stride] of [[land,8], [buildTree(),7], [buildTree(true),7], [prism(false),6], [prism(true),6], [waterTank(),6], [waterTank(true),6]] as const) {
     assert.equal(mesh.vertices.length % stride, 0);
     assert.equal(mesh.indices.length % 3, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
@@ -249,17 +250,21 @@ test('settled Namsan redraws sky and glass against retained depth and invalidate
     env.keyCol[0] += .00004;
     assert.equal(draw(),3);
     env.keyCol[0] += .00004;
+    assert.equal(draw(),6);
     assert.equal(draw(),7);
     for (const key of ['nightFactor','wetness','snowCover','lightning','fogBoost','overcast'] as const) {
       env[key] += .01;
+      assert.equal(draw(),6,key);
       assert.equal(draw(),7,key);
       assert.equal(draw(),3,key);
     }
     input.seasonPhase = evaluateRuntimeBlend(new Date(2026,3,15),0,{ season: 'autumn' }).seasonPhase;
+    assert.equal(draw(),6);
     assert.equal(draw(),7);
     assert.equal(draw(),3);
     env.keyDir = [0,.8,.6];
     assert.ok(draw() > 7);
+    assert.equal(draw(),7);
     assert.equal(draw(),3);
 
     camera.yaw = .05;
@@ -317,4 +322,64 @@ test('Namsan keeps the full pan envelope while culling hidden terrain and outlyi
       }
     }
   }
+});
+
+test('tree relief tiles do not overlap or leave the texture on smaller WebGL devices', () => {
+  const city = buildCity(), tree = buildTree();
+  for (const limit of [2048,3072]) {
+    const { width, height, tiles, boxes } = packTrees(city.trees,tree,limit);
+    assert.ok(width <= limit && height <= limit);
+    assert.equal(tiles.length,city.trees.length/2);
+    const rows = new Map<number,number>();
+    let bottom = 0;
+    const order = Array.from({length: tiles.length/4},(_,i) => i*4);
+    order.sort((a,b) => tiles[a+1]!-tiles[b+1]! || tiles[a]!-tiles[b]!);
+    for (const i of order) {
+      const x = tiles[i]!, y = tiles[i+1]!, w = tiles[i+2]!, h = tiles[i+3]!;
+      assert.ok(w > 0 && h > 0 && x+w <= width && y+h <= height);
+      if (!rows.has(y)) assert.ok(y >= bottom);
+      assert.ok(x >= (rows.get(y) ?? 0));
+      rows.set(y,x+w);
+      bottom = Math.max(bottom,y+h);
+      assert.ok(boxes[i]! < 0 && boxes[i+1]! < 0 && boxes[i+2]! > 0 && boxes[i+3]! > 0);
+    }
+  }
+});
+
+test('direct pan stays under budget even in snow and shares relief until the tree shape changes', () => {
+  const { gl, calls, live } = cityGL();
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('namsan',gl);
+  const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
+  const env = { ...sky.getEnvironmentFrame(), precipEnabled: true, precipType: 2 as const, precipIntensity: 1 };
+  const source = { ...sky, getEnvironmentFrame: () => env };
+  const input = { width: 351, height: 558, elapsed: 0, dt: .03, pointerX: 0, pointerY: 0,
+    pointerActive: false, dragging: false, reducedMotion: false };
+  function pan(t: number) {
+    camera.yaw += .001;
+    calls.length = 0;
+    const stats = ground.renderFrame!(camera,source,{ ...input, seasonPhase: { from: 'autumn', to: 'winter', t } });
+    const draws = calls.filter(c => c.name.startsWith('draw'));
+    assert.equal(stats.drawCalls,draws.length);
+    const main = draws.filter(c => !c.framebuffer);
+    const triangles = main.reduce((n,c) => n + (c.name === 'drawElementsInstanced'
+      ? Number(c.args[1])*Number(c.args[4]) : Number(c.args[2])*Number(c.args[3] ?? 1))/3,0);
+    assert.ok(triangles > 0 && triangles < 240000, String(triangles));
+    assert.ok(main.some(c => c.name === 'drawArraysInstanced'));
+    return draws.length-main.length;
+  }
+  try {
+    const initial = pan(0);
+    assert.ok(initial > 1);
+    assert.equal(pan(.3),0);
+    assert.equal(pan(.7),initial);
+    assert.equal(pan(.700001),0);
+    assert.equal(pan(1),initial);
+    assert.equal(pan(1),0);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+  assert.equal(live.size,0);
+  assert.equal(gl.getError(),gl.NO_ERROR);
 });
