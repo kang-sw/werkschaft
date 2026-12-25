@@ -581,7 +581,14 @@
       }
     },
     "261225-feat-ready-promotion-signal-and-wb-state-rules": {
-      "registered_at": "2026-12-25T10:39:50Z"
+      "registered_at": "2026-12-25T10:39:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T11:38:26Z"
+      }
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
       "registered_at": "2026-12-25T07:09:37Z",
