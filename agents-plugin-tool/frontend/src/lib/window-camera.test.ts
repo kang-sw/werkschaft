@@ -3,7 +3,8 @@ import { resolveObjectURL } from "node:buffer";
 import test from "node:test";
 import { CAMERA_ACK_TIMEOUT_MS, CAPTURE_IMAGE_MAX_BYTES, openFrozenOverlay, regionContext } from "./window-camera.ts";
 import type { CameraApply, CameraReply, CameraReviewHost, CaptureSpec } from "./window-camera.ts";
-import type { FrozenDOM } from "./window-capture-contract.ts";
+import { returnedWindowCaptureSlots } from "./capture-serialization.ts";
+import type { CameraCopyRequest, CameraCopyResult, FrozenDOM } from "./window-capture-contract.ts";
 
 // A local DOM/canvas stand-in drives pointer events, Step 2 annotation, crop
 // completion, the note, and Apply. No browser, shared host globals, or
@@ -304,6 +305,7 @@ function createHarness(opts?: {
   blobSize?: () => number;
   deferAck?: boolean;
   deferToBlob?: boolean;
+  copy?: { mac?: boolean; write?: (payload: CameraCopyRequest) => Promise<CameraCopyResult> };
   setup?: (ctx: {
     doc: ElementStub & { defaultView: EventTarget; body: ElementStub; documentElement: ElementStub; activeElement: ElementStub | null };
     body: ElementStub;
@@ -319,6 +321,8 @@ function createHarness(opts?: {
   const elements: ElementStub[] = [];
   const drawCalls: unknown[][] = [];
   const toasts: string[] = [];
+  const toastKinds: (string | undefined)[] = [];
+  const copyWrites: CameraCopyRequest[] = [];
   const closedReasons: string[] = [];
   const attachedSpecs: CaptureSpec[] = [];
   const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
@@ -402,11 +406,20 @@ function createHarness(opts?: {
       viewport,
       png: new Blob(["png"], { type: "image/png" }),
       snapshot: opts?.snapshot ?? null,
+      ...(opts?.copy ? {
+        copy: {
+          mac: !!opts.copy.mac,
+          write: (payload: CameraCopyRequest) => {
+            copyWrites.push(payload);
+            return opts.copy!.write ? opts.copy!.write(payload) : Promise.resolve<CameraCopyResult>({ ok: true });
+          },
+        },
+      } : {}),
     },
     recipient: "Receiver",
     host,
     t: (key) => key,
-    toast: (text) => { toasts.push(text); },
+    toast: (text, kind) => { toasts.push(text); toastKinds.push(kind); },
     onClose: (reason) => { closedReasons.push(reason); },
   });
   const layer = overlay.layer as unknown as ElementStub;
@@ -416,7 +429,7 @@ function createHarness(opts?: {
   const closeBtn = findByClass(layer, "wcam-x")!;
   const box = findByClass(layer, "pv-rc-box")!;
   return {
-    overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, attachedSpecs,
+    overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, toastKinds, copyWrites, closedReasons, attachedSpecs,
     attempts, timers, pendingBlobs,
     expireAck() {
       assert.equal(timers.size, 1);
@@ -1467,4 +1480,246 @@ test("focus restoration failure does not strand onClose release or Blob URL clea
       for (const url of urls) assert.equal(resolveObjectURL(url), undefined);
     } finally { h.overlay.close("test-cleanup"); }
   }
+});
+
+// --- review-stage clipboard copy ------------------------------------------------
+
+async function until(cond: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200 && !cond(); i++) await flush();
+  assert.ok(cond(), what);
+}
+
+function dragSelect(h: ReturnType<typeof createHarness>, x0: number, y0: number, x1: number, y1: number): void {
+  pointer(h.layer, "pointerdown", x0, y0);
+  pointer(h.layer, "pointermove", x1, y1);
+  pointer(h.layer, "pointerup", x1, y1);
+}
+
+function copyBtn(h: ReturnType<typeof createHarness>, mode: "bundle" | "image-only"): ElementStub {
+  const b = findByAttr(h.bar, "data-copy", mode);
+  assert.ok(b, "copy button " + mode);
+  return b;
+}
+
+for (const mac of [false, true]) {
+  test("copy buttons sit between source and full-window, show the " + (mac ? "mac" : "Ctrl") + " chord, and enable after load", () => {
+    const h = createHarness({ copy: { mac } });
+    try {
+      assert.deepEqual(h.bar.children.map((c) => c.className), ["wcam-src", "wcam-copy", "wcam-copy", "wcam-full", "wcam-x"]);
+      const bundle = copyBtn(h, "bundle"), image = copyBtn(h, "image-only");
+      assert.equal(bundle.tagName, "BUTTON");
+      assert.equal(bundle.type, "button");
+      assert.equal(findByClass(bundle, "wcam-copy-lbl")?.textContent, "js.camera.copy.bundle");
+      assert.equal(findByClass(image, "wcam-copy-lbl")?.textContent, "js.camera.copy.image");
+      assert.equal(findByClass(bundle, "wcam-copy-kbd")?.textContent, mac ? "⌘C" : "Ctrl+C");
+      assert.equal(findByClass(image, "wcam-copy-kbd")?.textContent, mac ? "⌘⇧C" : "Ctrl+Shift+C");
+      assert.equal(bundle.getAttribute("aria-keyshortcuts"), mac ? "Meta+C" : "Control+C");
+      assert.equal(image.getAttribute("aria-keyshortcuts"), mac ? "Meta+Shift+C" : "Control+Shift+C");
+      assert.equal(bundle.title, "js.camera.copy.bundle.title");
+      assert.equal(image.title, "js.camera.copy.image.title");
+      assert.equal(bundle.disabled, true);
+      assert.equal(image.disabled, true);
+      h.loadImage();
+      assert.equal(bundle.disabled, false);
+      assert.equal(image.disabled, false);
+      // Still offered with a settled selection (Step 2).
+      dragSelect(h, 10, 10, 60, 60);
+      assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+      assert.equal(bundle.disabled, false);
+      assert.equal(image.disabled, false);
+    } finally { h.overlay.close("test-cleanup"); }
+  });
+}
+
+test("without a copy bridge the overlay shows no copy buttons and ignores copy requests and chords", async () => {
+  const h = createHarness();
+  try {
+    h.loadImage();
+    assert.equal(findByClass(h.bar, "wcam-copy"), null);
+    h.overlay.copy?.("bundle");
+    assert.equal(keydown(h.view, "c", { ctrlKey: true, code: "KeyC" }), false);
+    await flush();
+    assert.deepEqual(h.closedReasons, []);
+    assert.equal(h.drawCalls.length, 0);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("bundle copy of the initial frozen view writes the full window PNG plus slot-1 block and closes without attaching", async () => {
+  const snapshot: FrozenDOM = {
+    viewport: { width: 100, height: 100 }, partial: false, truncated: false,
+    nodes: [{ id: 1, parent: null, segment: "button#save", text: "Save", rank: 1,
+      rect: { x: 10, y: 10, width: 20, height: 20 }, textRect: { x: 12, y: 12, width: 5, height: 5 } }],
+  };
+  const h = createHarness({ snapshot, natural: { width: 200, height: 200 }, copy: {} });
+  try {
+    h.loadImage();
+    clickEl(copyBtn(h, "bundle"));
+    await until(() => h.closedReasons.length > 0, "copy closes the overlay");
+    assert.deepEqual(h.closedReasons, ["copied"]);
+    assert.equal(h.attachedSpecs.length, 0, "copy never attaches");
+    assert.deepEqual(h.drawCalls[0]!.slice(1), [0, 0, 200, 200, 0, 0, 200, 200]);
+    assert.equal(h.copyWrites.length, 1);
+    const payload = h.copyWrites[0]!;
+    assert.ok(payload.png instanceof Uint8Array && payload.png.byteLength > 0);
+    assert.equal(typeof payload.text, "string");
+    const rows = returnedWindowCaptureSlots({ text: payload.text, images: ["clip.png"], nums: [1] });
+    assert.equal(rows.length, 1);
+    const cap = rows[0]!.capture;
+    assert.equal(cap.note, "");
+    assert.equal(cap.image, 1);
+    assert.deepEqual(cap.rect, { x: 0, y: 0, width: 100, height: 100 });
+    assert.deepEqual(cap.context, regionContext(snapshot, { x: 0, y: 0, width: 100, height: 100 }, "main"));
+    assert.deepEqual(h.toasts, ["js.camera.copy.done"]);
+    assert.deepEqual(h.toastKinds, ["info"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("image-only chord copies the settled annotated crop without a text key", async () => {
+  const h = createHarness({ copy: {} });
+  try {
+    h.loadImage();
+    dragSelect(h, 10, 10, 60, 60);
+    dragSelect(h, 20, 20, 40, 40); // a Step 2 stroke
+    assert.equal(h.actionBtn("undo").disabled, false);
+    assert.equal(keydown(h.view, "C", { ctrlKey: true, shiftKey: true, code: "KeyC" }), true);
+    await until(() => h.closedReasons.length > 0, "copy closes the overlay");
+    assert.deepEqual(h.closedReasons, ["copied"]);
+    assert.equal(h.attachedSpecs.length, 0);
+    assert.equal(h.copyWrites.length, 1);
+    assert.equal("text" in h.copyWrites[0]!, false, "image-only omits the text key");
+    assert.deepEqual(h.drawCalls[0]!.slice(1), [10, 10, 50, 50, 0, 0, 50, 50]);
+    const exported = h.exportCanvases().at(-1)!;
+    assert.ok(exported.canvasOps.some((op) => op.op === "stroke"), "settled strokes are composited");
+    assert.deepEqual(h.toasts, ["js.camera.copy.done.image"]);
+    assert.deepEqual(h.toastKinds, ["info"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+for (const failure of ["write-failed", "too-large", "throw", "oversize"] as const) {
+  test("copy failure (" + failure + ") keeps overlay, selection and strokes and refuses inline", async () => {
+    let mode: "fail" | "ok" = "fail";
+    const h = createHarness({
+      blobSize: () => (failure === "oversize" && mode === "fail" ? CAPTURE_IMAGE_MAX_BYTES + 1 : 2048),
+      copy: {
+        write: () => {
+          if (mode === "ok") return Promise.resolve({ ok: true });
+          if (failure === "throw") return Promise.reject(new Error("boom"));
+          return Promise.resolve({ ok: false, code: failure === "too-large" ? "too-large" : "write-failed" });
+        },
+      },
+    });
+    try {
+      h.loadImage();
+      dragSelect(h, 10, 10, 60, 60);
+      dragSelect(h, 20, 20, 40, 40);
+      clickEl(copyBtn(h, "bundle"));
+      const message = failure === "too-large" || failure === "oversize" ? "js.camera.copy.toolarge" : "js.camera.copy.failed";
+      await until(() => findByClass(h.layer, "wcam-feedback")?.textContent === message, "refusal shown");
+      assertFeedback(h.layer, message);
+      assert.equal(h.copyWrites.length, failure === "oversize" ? 0 : 1, "oversize never reaches IPC");
+      assert.deepEqual(h.closedReasons, []);
+      assert.deepEqual(h.toasts, []);
+      assert.equal(h.box.hidden, false, "selection kept");
+      assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+      assert.equal(h.actionBtn("undo").disabled, false, "strokes kept");
+      assert.equal(copyBtn(h, "bundle").disabled, false);
+      assert.equal(h.full.disabled, false);
+      // A retry after the failure succeeds.
+      mode = "ok";
+      clickEl(copyBtn(h, "bundle"));
+      await until(() => h.closedReasons.length > 0, "retry closes");
+      assert.deepEqual(h.closedReasons, ["copied"]);
+      assert.equal(h.attachedSpecs.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  });
+}
+
+test("guard-blocked copy requests are silent: before load, mid-drag, pending attach, and in flight", async () => {
+  const writes: ((res: CameraCopyResult) => void)[] = [];
+  const h = createHarness({
+    deferAck: true,
+    copy: { write: () => new Promise<CameraCopyResult>((resolve) => { writes.push(resolve); }) },
+  });
+  try {
+    h.overlay.copy!("bundle");
+    assert.equal(keydown(h.view, "c", { ctrlKey: true, code: "KeyC" }), true, "the chord is still owned by the overlay");
+    await flush();
+    assert.equal(h.copyWrites.length, 0, "not ready");
+    h.loadImage();
+
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 30, 30);
+    h.overlay.copy!("bundle");
+    await flush();
+    assert.equal(h.copyWrites.length, 0, "mid-drag");
+    pointer(h.layer, "pointerup", 30, 30);
+    assert.equal(findByClass(h.layer, "wcam-feedback")?.textContent ?? "", "");
+
+    // In flight: a relayed copy plus a chord run exactly one copy.
+    h.overlay.copy!("bundle");
+    h.overlay.copy!("image-only");
+    keydown(h.view, "c", { ctrlKey: true, code: "KeyC" });
+    await until(() => writes.length > 0, "first copy reaches IPC");
+    await flush();
+    assert.equal(h.copyWrites.length, 1);
+    clickEl(h.actionBtn("next"));
+    await flush();
+    assert.equal(h.attachedSpecs.length, 0, "Attach waits for the copy");
+    writes[0]!({ ok: false, code: "write-failed" });
+    await until(() => findByClass(h.layer, "wcam-feedback")?.textContent === "js.camera.copy.failed", "refusal");
+
+    // Pending attach: copy stays silent.
+    clickEl(h.actionBtn("next"));
+    await until(() => h.attachedSpecs.length === 1, "attach starts");
+    h.overlay.copy!("bundle");
+    await flush();
+    assert.equal(h.copyWrites.length, 1, "sending");
+    assert.deepEqual(h.closedReasons, []);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("DOM chord fallback follows the host key rules and leaves text editing alone", async () => {
+  const cases: { mac: boolean; key: string; opts: Record<string, unknown>; hit: boolean; why: string }[] = [
+    { mac: false, key: "c", opts: { ctrlKey: true, code: "KeyC" }, hit: true, why: "Ctrl+C" },
+    { mac: false, key: "ㅊ", opts: { ctrlKey: true, code: "KeyC" }, hit: true, why: "non-Latin layout falls back to KeyC" },
+    { mac: false, key: "с", opts: { ctrlKey: true, code: "KeyC" }, hit: true, why: "Cyrillic layout falls back to KeyC" },
+    { mac: false, key: "j", opts: { ctrlKey: true, code: "KeyC" }, hit: false, why: "a Latin remap wins over the physical key" },
+    { mac: false, key: "c", opts: { ctrlKey: true, code: "KeyC", isComposing: true }, hit: false, why: "IME composing" },
+    { mac: false, key: "c", opts: { ctrlKey: true, code: "KeyC", keyCode: 229 }, hit: false, why: "IME keyCode 229" },
+    { mac: false, key: "c", opts: { ctrlKey: true, code: "KeyC", repeat: true }, hit: false, why: "autorepeat" },
+    { mac: false, key: "c", opts: { ctrlKey: true, altKey: true, code: "KeyC" }, hit: false, why: "Alt" },
+    { mac: false, key: "c", opts: { metaKey: true, code: "KeyC" }, hit: false, why: "Meta off mac" },
+    { mac: false, key: "c", opts: { ctrlKey: true, metaKey: true, code: "KeyC" }, hit: false, why: "Ctrl+Meta off mac" },
+    { mac: true, key: "c", opts: { metaKey: true, code: "KeyC" }, hit: true, why: "Cmd+C on mac" },
+    { mac: true, key: "c", opts: { ctrlKey: true, code: "KeyC" }, hit: false, why: "Ctrl on mac" },
+    { mac: true, key: "c", opts: { metaKey: true, ctrlKey: true, code: "KeyC" }, hit: false, why: "Cmd+Ctrl on mac" },
+  ];
+  for (const c of cases) {
+    const h = createHarness({ copy: { mac: c.mac } });
+    try {
+      h.loadImage();
+      assert.equal(keydown(h.view, c.key, c.opts), c.hit, c.why);
+      await until(() => !c.hit || h.closedReasons.length > 0, c.why);
+      assert.equal(h.copyWrites.length, c.hit ? 1 : 0, c.why);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  const editableHost = createHarness({ copy: {} });
+  try {
+    editableHost.loadImage();
+    const field = new ElementStub("textarea");
+    editableHost.doc.activeElement = field;
+    assert.equal(keydown(editableHost.view, "c", { ctrlKey: true, code: "KeyC" }), false, "editable focus");
+    editableHost.doc.activeElement = null;
+    const onField = new Event("keydown", { cancelable: true, bubbles: true });
+    Object.assign(onField, { key: "c", ctrlKey: true, code: "KeyC" });
+    Object.defineProperty(onField, "target", { value: field });
+    editableHost.view.wsCameraKey!(onField as KeyboardEvent);
+    assert.equal(onField.defaultPrevented, false, "editable target");
+    Object.assign(editableHost.doc, { getSelection: () => ({ isCollapsed: false }) });
+    assert.equal(keydown(editableHost.view, "c", { ctrlKey: true, code: "KeyC" }), false, "text selection");
+    await flush();
+    assert.equal(editableHost.copyWrites.length, 0);
+    assert.deepEqual(editableHost.closedReasons, []);
+  } finally { editableHost.overlay.close("test-cleanup"); }
 });

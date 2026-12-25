@@ -354,7 +354,7 @@ test('camera requires the dashboard document and arm needs transient user activa
   }
   const h = cameraPage({ activation: { isActive: false } });
   const camera = h.exposed.wsWindowCamera;
-  assert.deepEqual(Object.keys(camera).sort(), ['arm', 'cancel', 'capture', 'list', 'onCollect', 'onEvent']);
+  assert.deepEqual(Object.keys(camera).sort(), ['arm', 'cancel', 'capture', 'copy', 'list', 'onCollect', 'onEvent']);
   assert.ok(Object.isFrozen(camera));
   assert.equal(await camera.arm('a', 4), false);
   assert.equal(h.invoked.length, 0);
@@ -446,6 +446,43 @@ test('camera capture consumes a matching shortcut grant even when user activatio
   assert.deepEqual(plain(h.invoked.at(-1)), [DASHBOARD.CAMERA_CAPTURE, { id: 'preserved-after-expiry', target: 5 }]);
   assert.equal(await camera.capture('preserved-reused', 5), false);
   assert.equal(h.invoked.length, 4);
+});
+
+test('camera copy needs no activation and forwards only png and an optional text', async () => {
+  let reply = { ok: true };
+  const h = cameraPage({ activation: { isActive: false },
+    invoke: () => (reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply)) });
+  const camera = h.exposed.wsWindowCamera;
+  const unavailable = { ok: false, code: 'unavailable' };
+  const png = new Uint8Array([137, 80, 78, 71]);
+  for (const payload of [undefined, null, 'x', {}, { png: 'abc' }, { png: [137, 80] }, { png: new Uint16Array(2) },
+    { png: new DataView(new ArrayBuffer(2)) }, { png, text: 5 }, { png, text: null }]) {
+    assert.deepEqual(plain(await camera.copy(payload)), unavailable);
+  }
+  assert.equal(h.invoked.length, 0);
+
+  assert.deepEqual(plain(await camera.copy({ png, text: 'ctx', extra: true })), { ok: true });
+  let [channel, sent] = h.invoked.at(-1);
+  assert.equal(channel, DASHBOARD.CAMERA_COPY);
+  assert.deepEqual(Object.keys(sent), ['png', 'text']);
+  assert.equal(sent.png, png);
+  assert.equal(sent.text, 'ctx');
+  const buffer = new ArrayBuffer(4);
+  for (const payload of [{ png: buffer }, { png, text: undefined }]) {
+    assert.deepEqual(plain(await camera.copy(payload)), { ok: true });
+    [channel, sent] = h.invoked.at(-1);
+    assert.deepEqual(Object.keys(sent), ['png']);
+    assert.equal(sent.png, payload.png);
+  }
+  reply = { ok: false, code: 'too-large' };
+  assert.deepEqual(plain(await camera.copy({ png })), reply);
+  for (reply of [true, null, new Error('no handler')]) {
+    assert.deepEqual(plain(await camera.copy({ png })), unavailable);
+  }
+  const count = h.invoked.length;
+  h.document.documentElement.setAttribute('data-login-gate', '');
+  assert.deepEqual(plain(await camera.copy({ png, text: 'ctx' })), unavailable);
+  assert.equal(h.invoked.length, count);
 });
 
 test('preload sends private paint confirmation only after two frames with camera controls hidden', async () => {

@@ -44,10 +44,22 @@ export type FrozenWindow = {
 // "shortcut" is the host's in-app freeze key pressed from idle: target names
 // the focused eligible window. It carries no capture; the shell answers it
 // with capture(id, target) like a picker click, under the same guards.
+// "copy" is main's relayed Cmd/Ctrl+C (bundle) or Cmd/Ctrl+Shift+C
+// (image-only) during the review stage of capture id; older shells never
+// send it and older frontends ignore it.
+export type CopyMode = "bundle" | "image-only";
 export type CaptureEvent =
   | { type: "frozen"; frame: FrozenWindow }
   | { type: "cancelled" | "failed"; id: string; reason: string }
-  | { type: "shortcut"; target: number };
+  | { type: "shortcut"; target: number }
+  | { type: "copy"; id: string; mode: CopyMode };
+// Clipboard write through the Desktop shell. png <= 10 MiB, edge <= 16384,
+// pixels <= 32 Mi; text (bundle mode only) <= 64 KiB UTF-8 without NUL.
+// Image-only copies omit text entirely.
+export type CameraCopyRequest = { png: Uint8Array | ArrayBuffer; text?: string };
+export type CameraCopyResult =
+  | { ok: true }
+  | { ok: false; code: "unavailable" | "invalid-png" | "too-large" | "invalid-text" | "write-failed" };
 export type CaptureResponder = {
   onCollect(collect: (id: string) => Promise<FrozenDOM | null>): () => void;
 };
@@ -58,6 +70,9 @@ export type WindowCamera = CaptureResponder & {
   // frozen/failed/cancelled events as an armed capture. Optional: an older
   // Desktop host lacks it and the shell falls back to arm.
   capture?(id: string, target: number): Promise<boolean>;
+  // Optional OS clipboard write (capability "capture.clipboard.v1"). Never
+  // required by isWindowCamera(): older Desktop hosts lack it.
+  copy?(payload: CameraCopyRequest): Promise<CameraCopyResult>;
   cancel(id: string): void;
   onEvent(listener: (event: CaptureEvent) => void): () => void;
 };

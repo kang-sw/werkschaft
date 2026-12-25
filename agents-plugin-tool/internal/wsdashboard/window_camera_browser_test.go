@@ -41,7 +41,7 @@ func TestWindowCameraBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"layout", "fit", "order", "text", "owner", "nosession", "older", "picker",
 		"flow", "annotate", "escape", "reload", "receiver", "recovery", "full",
-		"modal", "secondary", "lostack", "lateack",
+		"modal", "secondary", "lostack", "lateack", "copy",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
