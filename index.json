@@ -580,19 +580,6 @@
         }
       }
     },
-    "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
-      "registered_at": "2026-12-25T07:09:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T11:00:24Z",
-        "impl": {
-          "branch": "impl/develop/iron-swoop-crib"
-        }
-      }
-    },
     "261225-feat-scenery-world-engine-skeleton": {
       "registered_at": "2026-12-25T11:41:43Z"
     },
