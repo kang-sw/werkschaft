@@ -513,11 +513,17 @@ const t = ws.fs.grep({path: ".", pattern: "Hello", kind: "fn"});
 out.textType = typeof t;
 out.text = t;
 return out;`)
-	for _, name := range []string{"kind", "array", "match_in", "limit"} {
+	for _, name := range []string{"kind", "match_in", "limit"} {
 		msg, _ := got[name].(string)
 		if !strings.Contains(msg, "fs.grep: invalid arguments; the tool did not run.") {
 			t.Errorf("ws/do preflight %s = %q", name, msg)
 		}
+	}
+	// (49): the wire array branch is a plain string list, so an invalid
+	// element is refused by the handler's argument check, before any side
+	// effect, with the full 15-value message.
+	if msg, _ := got["array"].(string); !strings.Contains(msg, "kind must be one of def, fn, method, type, const, var, macro, test, possible_call, import, type_ref, ref, code, comment, string, or a non-empty array of them") {
+		t.Errorf("ws/do array element = %q", msg)
 	}
 	if got["jsonType"] != "object" || fmt.Sprint(got["cols"]) != "[fi s e k t qname sig]" || got["confirmed"] != float64(2) ||
 		got["next"] != float64(1) || got["textCounted"] != false || fmt.Sprint(got["first"]) != "[a.go:3-3 fn t1 Hello]" {

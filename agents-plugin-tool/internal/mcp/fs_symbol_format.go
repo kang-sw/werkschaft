@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,12 @@ import (
 //
 // A Tier 3 row is one text hit: Start (and End) is its one-based line and
 // Sig is the line's text. Kind may be empty.
+//
+// A Tier 1 or 2 row of a usage or zone kind (wscodeindex.UsageKind) is one
+// classified match: Sig is its line and QName the callee or target
+// identifier. Text shows the line, never an owner prefix, tagged with its
+// kind; a possible_call row's [syntactic-call] or [possible-call] meta tag
+// names it instead.
 
 const (
 	fsSymbolTierConfirmed = 1
@@ -73,7 +80,14 @@ func formatFSSymbolPage(page fsSymbolPage, jsonFormat bool, lim fsLimits) (strin
 func fsSymbolNotes(page fsSymbolPage) []string {
 	notes := make([]string, 0, len(page.Result.Notes)+1)
 	if status := page.Result.Status; status != "" {
-		notes = append(notes, fmt.Sprintf("code index %s: definitions may be missing; text matches are the fallback", status))
+		what := "definitions"
+		if page.Usage {
+			what = "classified rows"
+			if slices.ContainsFunc(page.Query.Kinds, func(k string) bool { return fsSymbolKindValues[k] }) {
+				what = "definitions or classified rows"
+			}
+		}
+		notes = append(notes, fmt.Sprintf("code index %s: %s may be missing; text matches are the fallback", status, what))
 	}
 	return append(notes, page.Result.Notes...)
 }
@@ -202,6 +216,16 @@ func (st *fsSymbolTextState) chunk(r wscodeindex.Row, n int) string {
 		b.WriteString(fsSymbolCut(fmt.Sprintf("  %d: %s", r.Start, fsSymbolEscape(r.Sig)), n) + "\n")
 		return b.String()
 	}
+	if wscodeindex.UsageKind(r.Kind) {
+		st.owner = ""
+		text := r.Sig
+		if text == "" {
+			text = r.QName
+		}
+		line := fmt.Sprintf("  %d-%d  %s  [%s]", r.Start, max(r.End, r.Start), fsSymbolEscape(text), fsSymbolUsageTags(r, n))
+		b.WriteString(fsSymbolCut(line, n) + "\n")
+		return b.String()
+	}
 	line := fmt.Sprintf("  %d-%d  %s", r.Start, max(r.End, r.Start), st.display(r))
 	if tags := fsSymbolMetaTags(r.Meta, n); tags != "" {
 		line += "  [" + tags + "]"
@@ -242,6 +266,20 @@ func (st *fsSymbolTextState) display(r wscodeindex.Row) string {
 		text = owner + sep + text
 	}
 	return fsSymbolEscape(text)
+}
+
+// fsSymbolUsageTags is a usage or zone row's tag list: its kind, then its
+// meta tags, except that a possible_call row's meta tag alone
+// ([syntactic-call] or [possible-call]) already names it.
+func fsSymbolUsageTags(r wscodeindex.Row, n int) string {
+	tags := fsSymbolMetaTags(r.Meta, n)
+	if r.Kind == wscodeindex.KindPossibleCall && tags != "" {
+		return tags
+	}
+	if tags == "" {
+		return r.Kind
+	}
+	return r.Kind + " " + tags
 }
 
 // fsSymbolOwner splits a "::"-qualified name into owner and leaf.
