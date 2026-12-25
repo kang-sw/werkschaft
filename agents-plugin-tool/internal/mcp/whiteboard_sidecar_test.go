@@ -406,6 +406,15 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 		if !responseIsError(executeRPC(context.Background(), s, "whiteboard.query", map[string]any{"session_key": key})) {
 			t.Fatal(tc.name)
 		}
+		viewsRes := s.handlePlaybookRead(json.RawMessage("1"), map[string]any{"name": whiteboardViewsPlaybookName, "session_key": key})
+		viewsText := doResponseText(viewsRes)
+		if !responseIsError(viewsRes) || !strings.Contains(viewsText, "served only to live board-sidecar") {
+			t.Fatalf("%s playbook.read was not refused as a dead sidecar: %s", tc.name, viewsText)
+		}
+		_, recipes := trimmedViewConventions(t)
+		if strings.Contains(viewsText, recipes) {
+			t.Fatalf("%s playbook.read leaked ws-view-recipes text", tc.name)
+		}
 	}
 	f.owner.mu.Lock()
 	f.owner.lead.BoardSidecarKey = w.key
@@ -413,6 +422,15 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 	f.owner.mu.Unlock()
 	if !responseIsError(w.update("plan", executeCommands)) || !responseIsError(w.rpc("whiteboard.query", map[string]any{})) {
 		t.Fatal("dead lead still admitted")
+	}
+	viewsRes := w.handlePlaybookRead(json.RawMessage("1"), map[string]any{"name": whiteboardViewsPlaybookName, "session_key": w.key})
+	viewsText := doResponseText(viewsRes)
+	if !responseIsError(viewsRes) || !strings.Contains(viewsText, "served only to live board-sidecar") {
+		t.Fatalf("closed lead playbook.read was not refused: %s", viewsText)
+	}
+	_, recipes := trimmedViewConventions(t)
+	if strings.Contains(viewsText, recipes) {
+		t.Fatal("closed lead playbook.read leaked ws-view-recipes text")
 	}
 	// Every executor board call was refused before reaching the daemon's
 	// counters, so the clean turn settles failed, not a silent noop.

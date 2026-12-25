@@ -59,7 +59,7 @@ func assertSidecarReadsUnderHostCap(t *testing.T, label, whiteboardBody string, 
 		}
 		t.Logf("%s %s read: %d bytes on wire", label, name, wire)
 		if wire > whiteboardReadHostCapBytes {
-			t.Errorf("%s %s read is %d bytes, over the %d B host-truncation guard", label, name, wire, whiteboardReadHostCapBytes)
+			t.Errorf("%s %s read is %d bytes, over the %d B host-truncation guard; trim or move executor-irrelevant text in whiteboard.md behind <!-- lead-only -->, or trim ws-view.md / ws-view-recipes.md / the shared command-syntax part; never raise the cap", label, name, wire, whiteboardReadHostCapBytes)
 		}
 	}
 }

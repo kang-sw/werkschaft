@@ -318,21 +318,6 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	return withRecommendedTier(body, recommendedTier), nil
 }
 
-// liveBoardSidecarCaller is the live board-sidecar proof: an authenticated
-// executor worker connection (boardSidecarCaller) whose session is a live
-// bound sidecar or the private board-router session (boardSidecarFor).
-func (s *Server) liveBoardSidecarCaller(callerKey string) bool {
-	if !s.boardSidecarCaller(callerKey) {
-		return false
-	}
-	entry, found := s.lookupSession(callerKey)
-	if !found {
-		return false
-	}
-	_, live := s.boardSidecarFor(callerKey, entry)
-	return live
-}
-
 // readWhiteboardViews serves the ws-view grammar plus the executor-only
 // view recipes as their own playbook.read response. Executors have no
 // convention.read tool; splitting these out of the whiteboard read keeps

@@ -488,6 +488,12 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			viewsRes := executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": whiteboardViewsPlaybookName})
 			assertViewsSplit(t, "private-router", wbBody, mcpResearchText(t, viewsRes, false))
 			assertSidecarReadsUnderHostCap(t, "private-router", wbBody, viewsRes)
+			for _, name := range []string{"workflow_manual", "lead-ticket"} {
+				refused := executeRPC(f.ctx, w.Server, "playbook.read", map[string]any{"name": name})
+				if !responseIsError(refused) || !strings.Contains(doResponseText(refused), "tool unavailable to this read-only exploration worker") {
+					t.Fatalf("private router admitted playbook.read(%q): %s", name, doResponseText(refused))
+				}
+			}
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
 			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`
 			if writable {

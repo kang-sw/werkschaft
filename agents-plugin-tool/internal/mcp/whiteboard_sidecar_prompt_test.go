@@ -427,6 +427,8 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 	for _, want := range []string{
 		"## Dispatch and updates",
 		"## End of dispatch",
+		`{{.McpNamespace}}/playbook.read(name: "whiteboard"`,
+		`{{.McpNamespace}}/playbook.read(name: "whiteboard-views"`,
 		"Reuse remembered board context across dispatches, and confirm",
 		"Use only your own `session_key` and only these `{{.McpNamespace}}/` tools:",
 		"`playbook.read`, `compact`, plus owning lead `transcript.search`/`transcript.read` only when exposed",
