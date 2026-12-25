@@ -136,9 +136,8 @@ meaning. Cosmetic renames are allowed; record them in the leaf's commit.
 
 The MCP layer passes five baseline roots to `Resolve`. Those roots are
 the session worktree, the session inbox, and the review, report, and
-prompt cache-artifact folders. Tracked whiteboard mockups live in SQLite
-rather than on disk, so they have no separate root. To share a file from
-the session scratchpad, create `<SessionDir>/outbox` and stage the file
+prompt cache-artifact folders. Tracked whiteboard mockups are SQLite blobs
+and have no separate root. To share a file from the session scratchpad, create `<SessionDir>/outbox` and stage the file
 inside it. When that folder exists and passes validation, MCP appends it
 last so the worktree remains `roots[0]`.
 
