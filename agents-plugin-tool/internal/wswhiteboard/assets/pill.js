@@ -539,6 +539,80 @@
       return rollbackBatch(netErr || new Error("batch hold request failed"));
     });
   }
+  // Hold all is server-backed (all_open), so folded, virtualized and closed
+  // <details> asks are held too. A topic counts its mounted unheld asks that
+  // carry no explicit answer (one the server holds gets cleared again below),
+  // or, with none mounted, its server-rendered head chip counts. Topics the
+  // state filter hides narrow the scope to the shown stems only while they
+  // still hold unheld asks; hidden is that excluded count.
+  function holdAllScope() {
+    var shown = {}, n = {}, chips = {}, seenIDs = {}, seenTopics = [];
+    scanRoots().forEach(function (root) {
+      if (!root || !root.querySelectorAll) return;
+      Array.prototype.forEach.call(root.querySelectorAll("section.topic[data-topic]"), function (topic) {
+        if (seenTopics.indexOf(topic) >= 0) return;
+        seenTopics.push(topic);
+        var name = topic.getAttribute("data-topic");
+        shown[name] = shown[name] || !(topic.hidden || topic.hasAttribute("data-state-filtered"));
+        var asks = topic.querySelectorAll(ASK_SELECTOR);
+        Array.prototype.forEach.call(asks, function (el) {
+          var nid = normItemId(itemKey(el));
+          if (!nid || seenIDs[nid]) return;
+          seenIDs[nid] = true;
+          if (!isHeldExternal(el) && !explicitAnswer(el)) n[name] = (n[name] || 0) + 1;
+          else n[name] = n[name] || 0;
+        });
+        if (asks.length) return;
+        var c = 0;
+        Array.prototype.forEach.call(topic.querySelectorAll(".tophead .chip.policy, .tophead .chip.ok"), function (chip) {
+          c += parseInt(chip.getAttribute("data-status-count"), 10) || 0;
+        });
+        chips[name] = Math.max(chips[name] || 0, c);
+      });
+    });
+    var scope = { count: 0, hidden: 0, topics: [] };
+    Object.keys(shown).forEach(function (name) {
+      var c = name in n ? n[name] : chips[name] || 0;
+      if (shown[name]) { scope.count += c; scope.topics.push(name); }
+      else scope.hidden += c;
+    });
+    if (!scope.hidden) scope.topics = null;
+    return scope;
+  }
+  function holdAllOpen(topics, opts) {
+    var seq = ++st._holdSeq, reqRid = currentRid, url = holdBatchRouteURL();
+    function fail(err) {
+      if (opts && typeof opts.onError === "function") opts.onError(err);
+      return { ok: false, error: err };
+    }
+    if (!url || typeof window.fetch !== "function") return Promise.resolve(fail(new Error("batch hold unavailable")));
+    var body = { all_open: true, held: true };
+    if (Array.isArray(topics)) body.topics = topics;
+    return window.fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      if (!resp || !resp.ok) return fail(new Error("HTTP " + (resp ? resp.status : 0)));
+      return resp.json().then(function (data) {
+        if (st._holdRid !== reqRid) return { ok: false, error: new Error("session changed") };
+        var list = data && Array.isArray(data.held) ? data.held : [];
+        var changed = data && Array.isArray(data.changed) ? data.changed : [];
+        // Same guards as a batch: pending or newer per-item flips win.
+        (st._applyServerHeld || applyServerHeld)(list, seq, changed);
+        // An explicit answer outranks Hold all: clear its new hold once.
+        var byId = collectAskElsById();
+        changed.forEach(function (id) {
+          var nid = normItemId(id);
+          if (!nid || !(byId[nid] || []).some(explicitAnswer)) return;
+          holdDraftCleared[nid] = true;
+          postHold(nid, false, false, true);
+        });
+        return { ok: true, held: list, changed: changed };
+      }, function (err) { return fail(err || new Error("invalid batch hold response")); });
+    }, function (err) { return fail(err || new Error("batch hold request failed")); });
+  }
   function toggleHold(el) {
     var rawId = itemKey(el);
     var nid = normItemId(rawId);
