@@ -57,7 +57,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, oid, version, s.Kind, s.Tier, s.Name, s.QNa
 func seedWorktree(t *testing.T, db *sql.DB, root string) int64 {
 	t.Helper()
 	var id int64
-	if err := db.QueryRow(upsertWorktreeSQL, root, "head0", 1).Scan(&id); err != nil {
+	if err := db.QueryRow(`INSERT INTO worktrees(root, revision, head_oid, last_seen) VALUES (?, ?, 'head0', 1)
+ON CONFLICT(root) DO UPDATE SET last_seen = excluded.last_seen RETURNING id`, root, newRevision()).Scan(&id); err != nil {
 		t.Fatalf("upsert worktree %s: %v", root, err)
 	}
 	return id

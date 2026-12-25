@@ -74,7 +74,14 @@ type overlayEntry struct {
 //   - root: the cleaned absolute Options.Root, which is the worktrees.root
 //     key search scopes by; toplevel and commonDir are git's spelling of
 //     the worktree and of the clone's shared git dir.
-//   - worktreeID: the worktrees row id (0 while disabled).
+//   - worktreeID, revision: the worktrees row id (0 while disabled) and
+//     the revision this refresh committed or observed. A query answers
+//     from the snapshot only while the row still holds both and the head
+//     marker; an incremental refresh needs the same revision, so another
+//     writer's mapping or a sweep forces a full listing.
+//   - invalid: a query found the row changed. The snapshot only lends its
+//     dirty-file fingerprints to the next refresh, which lists the whole
+//     tree and is never served warm.
 //   - head, objectFormat, index: the warm key observed before git status
 //     ran (head is "" while HEAD is unborn); checkedAt is snapshotNow() at
 //     the same moment, and config is the request configuration. A refresh
@@ -94,6 +101,8 @@ type overlayEntry struct {
 type snapshot struct {
 	root, toplevel, commonDir string
 	worktreeID                int64
+	revision                  string
+	invalid                   bool
 	head, objectFormat        string
 	index                     fileStamp
 	checkedAt                 time.Time
@@ -109,6 +118,19 @@ type snapshot struct {
 // head under the current parser versions. NULL marks a partial mapping.
 func headMarker(head string) string { return parserVersionPrefix + " " + head }
 
+// ref is the worktree state a query must find to answer from s.
+func (s *snapshot) ref() worktreeRef {
+	return worktreeRef{root: s.root, id: s.worktreeID, revision: s.revision, marker: headMarker(s.head)}
+}
+
+// invalidated returns a copy of s that is neither reused warm nor refreshed
+// incrementally.
+func (s *snapshot) invalidated() *snapshot {
+	c := *s
+	c.invalid = true
+	return &c
+}
+
 // refresh returns a snapshot of the worktree at opts.Root whose mapping is
 // committed to db. A warm previous is returned unchanged (see snapshot).
 // Otherwise git status is overlaid on HEAD: at the same HEAD only the paths
@@ -120,9 +142,11 @@ func headMarker(head string) string { return parserVersionPrefix + " " + head }
 // The caller serializes refresh and GC per clone, and supplies one
 // process-wide empty buffered slots channel; a parse holds a slot by sending
 // to it. On error the caller must drop previous: the store may hold a
-// partial mapping, marked by a NULL head_oid, that the next full refresh
-// repairs. Cancellation stops git, parsing, and the open transaction;
-// committed batches stay.
+// partial mapping, marked by a NULL head_oid and a new revision, that the
+// next full refresh repairs. errWorktreeChanged means another writer or a
+// sweep changed the row mid-refresh; nothing was written after that point.
+// Cancellation stops git, parsing, and the open transaction; committed
+// batches stay.
 func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot) (*snapshot, error) {
 	if db == nil || loader == nil {
 		return nil, errors.New("wscodeindex: refresh needs a store and a grammar loader")
@@ -147,7 +171,7 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		return nil, fmt.Errorf("wscodeindex: %s is not a worktree root (top level %s)", root, info.toplevel)
 	}
 	stamp := statStamp(info.indexPath)
-	if known && previous.config == cfg && previous.commonDir == info.commonDir &&
+	if known && !previous.invalid && previous.config == cfg && previous.commonDir == info.commonDir &&
 		previous.objectFormat == info.objectFormat && previous.head == info.head && previous.index == stamp &&
 		!now.Before(previous.checkedAt) && now.Sub(previous.checkedAt) < snapshotTTL {
 		return previous, nil
@@ -162,9 +186,10 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 	if err := r.attachWorktree(); err != nil {
 		return nil, err
 	}
-	incremental := known && previous.config == cfg && previous.commonDir == info.commonDir &&
+	incremental := known && !previous.invalid && previous.config == cfg && previous.commonDir == info.commonDir &&
 		previous.objectFormat == info.objectFormat && previous.head == info.head &&
-		previous.worktreeID == r.worktreeID && r.marker.Valid && r.marker.String == headMarker(info.head) &&
+		previous.worktreeID == r.worktreeID && previous.revision == r.revision &&
+		r.marker.Valid && r.marker.String == headMarker(info.head) &&
 		previous.overlay != nil && !previous.needsFull && !r.pendingLoaded(previous.pending)
 	changes, err := g.status(ctx)
 	if err != nil {
@@ -186,7 +211,7 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		return nil, err
 	}
 	s := &snapshot{
-		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID,
+		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID, revision: r.revision,
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: now, config: cfg,
 		pending: r.pending, needsFull: r.lost > 0,
 	}

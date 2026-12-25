@@ -27,6 +27,9 @@ const (
 	maxGCBatchesPerCycle = 64
 	// maxResultNotes bounds the notes one search returns.
 	maxResultNotes = 16
+	// maxSearchAttempts bounds the refresh-and-query rounds of one search
+	// when another writer or a sweep keeps changing its worktree mapping.
+	maxSearchAttempts = 3
 
 	searchOp = "search"
 	gcOp     = "gc"
@@ -125,7 +128,10 @@ func newManager(cfg managerConfig) *Manager {
 //
 // A refresh error discards the worktree's snapshot and returns the error
 // without querying, so rows of a partially written mapping are never
-// returned. Close cancels a running search.
+// returned. When another process's writer or sweep changed the mapping
+// under the snapshot, the snapshot is invalidated and the worktree is
+// listed in full again, at most maxSearchAttempts times. Close cancels a
+// running search.
 func (m *Manager) Search(ctx context.Context, opts Options, q Query) (Result, error) {
 	if ctx == nil {
 		return Result{}, errors.New("wscodeindex: nil context")
@@ -192,19 +198,33 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 	}
 	loader := m.grammarLoader()
 	root := filepath.Clean(opts.Root)
-	snap, err := refresh(ctx, c.db, loader, m.slots, opts, c.snapshot(root))
-	if err != nil {
-		c.dropSnapshot(root)
-		return Result{}, err
+	for attempt := 1; ; attempt++ {
+		snap, err := refresh(ctx, c.db, loader, m.slots, opts, c.snapshot(root))
+		if err != nil {
+			c.dropSnapshot(root)
+			if errors.Is(err, errWorktreeChanged) && attempt < maxSearchAttempts {
+				continue
+			}
+			return Result{}, err
+		}
+		res, err := search(ctx, c.db, snap.ref(), q)
+		if errors.Is(err, errWorktreeChanged) {
+			// Keep only the dirty-file fingerprints; the next round lists
+			// the whole tree.
+			c.putSnapshot(root, snap.invalidated())
+			if attempt < maxSearchAttempts {
+				continue
+			}
+			return Result{}, err
+		}
+		c.putSnapshot(root, snap)
+		if err != nil {
+			return Result{}, err
+		}
+		res.Status = snap.status
+		res.Notes = mergeNotes(snap.notes, loader.grammarNotes(opts), res.Notes)
+		return res, nil
 	}
-	c.putSnapshot(root, snap)
-	res, err := search(ctx, c.db, snap.root, q)
-	if err != nil {
-		return Result{}, err
-	}
-	res.Status = snap.status
-	res.Notes = mergeNotes(snap.notes, loader.grammarNotes(opts), res.Notes)
-	return res, nil
 }
 
 // enter registers one in-flight call unless Close has begun.

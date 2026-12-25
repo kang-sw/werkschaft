@@ -41,8 +41,12 @@ type gcBlob struct {
 // worktrees missing from liveRoots (then the emptied worktree rows), mappings
 // of blobs under a non-current parser version, then blobs that no mapping
 // references with their symbols (and, through the trigger, their FTS rows).
-// The blob walk resumes from gcCursorKey. more reports that a limit was hit
-// or the walk has not finished its cycle.
+// Each worktree whose mappings the batch deletes gets a new revision and a
+// NULL marker in the same transaction (see integrity.go), so a refresher
+// that attached earlier fails its next claim and no snapshot keeps
+// answering from a partly pruned mapping. The blob walk resumes from
+// gcCursorKey. more reports that a limit was hit or the walk has not
+// finished its cycle.
 func sweepBatch(ctx context.Context, db *sql.DB, liveRoots []string, lim gcLimits) (more bool, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -97,6 +101,9 @@ func gcPruneRoots(ctx context.Context, tx *sql.Tx, liveRoots []string, budget *i
 	for _, id := range dead {
 		if *budget <= 0 {
 			return true, nil
+		}
+		if _, err := tx.ExecContext(ctx, invalidateWorktreeSQL, newRevision(), id); err != nil {
+			return false, fmt.Errorf("wscodeindex: gc pruned worktree: %w", err)
 		}
 		allowed := *budget
 		res, err := tx.ExecContext(ctx, `DELETE FROM worktree_files WHERE worktree_id = ?1 AND path IN
@@ -196,12 +203,12 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, gcCursorKey, next)
 }
 
 // gcUnmapStale drops mappings to a blob under a non-current parser version
-// and clears head_oid of their worktrees, so the indexer refreshes those
-// snapshots under the current version. It reports whether no mapping remains.
+// and invalidates their worktrees, so the indexer refreshes those snapshots
+// under the current version. It reports whether no mapping remains.
 func gcUnmapStale(ctx context.Context, tx *sql.Tx, b gcBlob, budget *int) (bool, error) {
-	if _, err := tx.ExecContext(ctx, `UPDATE worktrees SET head_oid = NULL
-WHERE head_oid IS NOT NULL AND id IN (SELECT worktree_id FROM worktree_files WHERE blob_oid = ? AND parser_version = ?)`,
-		b.oid, b.version); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE worktrees SET revision = ?, head_oid = NULL
+WHERE id IN (SELECT worktree_id FROM worktree_files WHERE blob_oid = ? AND parser_version = ?)`,
+		newRevision(), b.oid, b.version); err != nil {
 		return false, fmt.Errorf("wscodeindex: gc stale worktrees: %w", err)
 	}
 	allowed := *budget

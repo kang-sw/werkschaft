@@ -93,6 +93,7 @@ END;
 CREATE TABLE IF NOT EXISTS worktrees (
   id        INTEGER PRIMARY KEY,
   root      TEXT NOT NULL UNIQUE,
+  revision  TEXT NOT NULL,
   head_oid  TEXT,
   last_seen INTEGER NOT NULL
 );
@@ -110,15 +111,9 @@ CREATE INDEX IF NOT EXISTS worktree_files_blob ON worktree_files(blob_oid, parse
 // Mapping writer SQL. The indexer runs these on the per-clone single writer;
 // blob rows and the mapping that references them commit in one transaction
 // (insertBlob, then mapFileSQL), so a GC sweep never sees a parsed blob
-// without its mapping.
+// without its mapping. Every such transaction first claims the worktree
+// row (claimWorktree in integrity.go).
 const (
-	// upsertWorktreeSQL registers root (absolute) and returns its id. Args:
-	// root, head_oid (NULL forces the next query to refresh), last_seen (Unix
-	// seconds).
-	upsertWorktreeSQL = `INSERT INTO worktrees(root, head_oid, last_seen) VALUES (?, ?, ?)
-ON CONFLICT(root) DO UPDATE SET head_oid = excluded.head_oid, last_seen = excluded.last_seen
-RETURNING id`
-
 	// mapFileSQL maps a worktree-relative, '/'-separated path to a blob under
 	// parserVersion(lang). Args: worktree_id, path, blob_oid, parser_version,
 	// dirty. It inserts only when that blob row exists, so a mapping never

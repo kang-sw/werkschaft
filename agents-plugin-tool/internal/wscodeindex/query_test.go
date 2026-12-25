@@ -3,15 +3,29 @@ package wscodeindex
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 )
 
+// currentRef names root's current mapping state, as a snapshot that just
+// committed or observed it would.
+func currentRef(t *testing.T, db *sql.DB, root string) worktreeRef {
+	t.Helper()
+	ref := worktreeRef{root: root}
+	var marker sql.NullString
+	if err := db.QueryRow(`SELECT id, revision, head_oid FROM worktrees WHERE root = ?`, root).Scan(&ref.id, &ref.revision, &marker); err != nil {
+		t.Fatalf("worktree %s: %v", root, err)
+	}
+	ref.marker = marker.String
+	return ref
+}
+
 func mustSearch(t *testing.T, db *sql.DB, root string, q Query) Result {
 	t.Helper()
-	res, err := search(context.Background(), db, root, q)
+	res, err := search(context.Background(), db, currentRef(t, db, root), q)
 	if err != nil {
 		t.Fatalf("search %+v: %v", q, err)
 	}
@@ -133,8 +147,9 @@ func TestQueryWorktreeScopingAndDirtyOverlay(t *testing.T) {
 			t.Fatalf("%q in B: rows %v", pattern, got)
 		}
 	}
-	if res := mustSearch(t, db, "/w/missing", Query{Pattern: "Handler"}); len(res.Rows) != 0 || res.Confirmed != 0 {
-		t.Fatalf("unregistered worktree returned %+v", res)
+	// An unregistered root has no mapping state to answer from.
+	if res, err := search(context.Background(), db, worktreeRef{root: "/w/missing"}, Query{Pattern: "Handler"}); !errors.Is(err, errWorktreeChanged) || len(res.Rows) != 0 || res.Confirmed != 0 {
+		t.Fatalf("unregistered worktree returned %+v, %v", res, err)
 	}
 }
 
@@ -362,7 +377,7 @@ func TestQueryRowCapAfterInclude(t *testing.T) {
 	include := func(p string) bool { return strings.HasPrefix(p, "keep/") }
 	for _, pattern := range []string{`Match\d`, `M.t.h\d`} { // FTS path, then scan path
 		// 12 kept rows of 24 scoped: a cap of 12 is not reached.
-		res, err := searchCapped(ctx, db, "/w/a", Query{Pattern: pattern, Include: include, Limit: 3}, 12)
+		res, err := searchCapped(ctx, db, currentRef(t, db, "/w/a"), Query{Pattern: pattern, Include: include, Limit: 3}, 12)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,7 +392,7 @@ func TestQueryRowCapAfterInclude(t *testing.T) {
 		// A cap of 5 stops after five kept rows, deterministically.
 		var prev []string
 		for run := 0; run < 2; run++ {
-			res, err = searchCapped(ctx, db, "/w/a", Query{Pattern: pattern, Include: include, Limit: 10}, 5)
+			res, err = searchCapped(ctx, db, currentRef(t, db, "/w/a"), Query{Pattern: pattern, Include: include, Limit: 10}, 5)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -436,7 +451,7 @@ func TestQueryArgumentErrors(t *testing.T) {
 		{Pattern: "x", Offset: -1},
 		{Pattern: "("},
 	} {
-		if _, err := search(context.Background(), db, "/w/a", q); err == nil {
+		if _, err := search(context.Background(), db, currentRef(t, db, "/w/a"), q); err == nil {
 			t.Errorf("%+v accepted", q)
 		}
 	}

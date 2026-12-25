@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"regexp/syntax"
@@ -38,23 +37,25 @@ var queryKinds = map[string]bool{
 // it in this order.
 const queryColumns = `s.tier, s.kind, s.name, s.qname, s.sig, s.start_line, s.end_line, s.meta, wf.path`
 
-// search returns q's Tier 1 and Tier 2 definitions in the snapshot of the
-// worktree registered at root, with exact counts and Go-side paging. A root
-// without a registered snapshot yields an empty result.
-func search(ctx context.Context, db *sql.DB, root string, q Query) (Result, error) {
-	return searchCapped(ctx, db, root, q, RowCap)
+// search returns q's Tier 1 and Tier 2 definitions in the worktree mapping
+// ref names, with exact counts and Go-side paging. It returns
+// errWorktreeChanged, and no rows, when the store no longer holds that
+// mapping state.
+func search(ctx context.Context, db *sql.DB, ref worktreeRef, q Query) (Result, error) {
+	return searchCapped(ctx, db, ref, q, RowCap)
 }
 
 // searchCapped is search with an explicit scoped-row cap. The cap counts rows
 // that pass q.Include, before RE2 filtering, in the query's stable order.
-func searchCapped(ctx context.Context, db *sql.DB, root string, q Query, rowCap int) (Result, error) {
+func searchCapped(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap int) (Result, error) {
 	plan, err := compileQuery(q)
 	if err != nil {
 		return Result{}, err
 	}
 	// One deferred read transaction gives every statement the same WAL
 	// snapshot, so the per-tier scans count and page one consistent state.
-	// It never takes the write lock.
+	// It never takes the write lock. The worktree check is its first read,
+	// so the rows come from exactly the mapping state it validated.
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("wscodeindex: query connection: %w", err)
@@ -64,16 +65,11 @@ func searchCapped(ctx context.Context, db *sql.DB, root string, q Query, rowCap 
 		return Result{}, fmt.Errorf("wscodeindex: query snapshot: %w", err)
 	}
 	defer conn.ExecContext(context.Background(), `ROLLBACK`)
-	var worktreeID int64
-	err = conn.QueryRowContext(ctx, `SELECT id FROM worktrees WHERE root = ?`, root).Scan(&worktreeID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Result{}, nil
-	}
-	if err != nil {
-		return Result{}, fmt.Errorf("wscodeindex: resolve worktree: %w", err)
+	if err := checkWorktree(ctx, conn, ref); err != nil {
+		return Result{}, err
 	}
 	pg := &pager{plan: plan, include: q.Include, rowCap: rowCap}
-	for _, stmt := range plan.statements(worktreeID) {
+	for _, stmt := range plan.statements(ref.id) {
 		if err := pg.consume(ctx, conn, stmt); err != nil {
 			return Result{}, err
 		}

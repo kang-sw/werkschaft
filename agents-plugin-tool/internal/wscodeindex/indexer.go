@@ -83,7 +83,10 @@ type refresher struct {
 	info   gitWorktreeInfo
 	root   string
 
+	// worktreeID and revision are the row this refresh attached to and
+	// the revision it last committed or observed; every write claims them.
 	worktreeID int64
+	revision   string
 	marker     sql.NullString
 	lastSeen   int64
 	langs      map[string]*langState
@@ -92,7 +95,6 @@ type refresher struct {
 	existing  map[string]mapping
 	mapped    map[string]bool
 	finalMaps []finalMap
-	wrote     bool
 
 	// Written by the producer while the pipeline runs.
 	overlay      map[string]overlayEntry
@@ -124,19 +126,27 @@ func (r *refresher) language(name string) *langState {
 	return st
 }
 
-// attachWorktree reads or registers the worktree row without rewriting an
-// existing one.
+// attachWorktree reads, or registers and then reads, the worktree row in one
+// statement each, never rewriting an existing row. The (id, revision) read
+// here is what every later write of this refresh claims.
 func (r *refresher) attachWorktree() error {
-	err := r.db.QueryRowContext(r.ctx, `SELECT id, head_oid, last_seen FROM worktrees WHERE root = ?`, r.root).
-		Scan(&r.worktreeID, &r.marker, &r.lastSeen)
+	scan := func() error {
+		return r.db.QueryRowContext(r.ctx, readWorktreeSQL, r.root).Scan(&r.worktreeID, &r.revision, &r.marker, &r.lastSeen)
+	}
+	err := scan()
 	if errors.Is(err, sql.ErrNoRows) {
-		r.lastSeen = time.Now().Unix()
-		err = r.db.QueryRowContext(r.ctx, upsertWorktreeSQL, r.root, nil, r.lastSeen).Scan(&r.worktreeID)
+		if _, err = r.db.ExecContext(r.ctx, registerWorktreeSQL, r.root, newRevision(), time.Now().Unix()); err == nil {
+			err = scan()
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("wscodeindex: register worktree: %w", err)
 	}
 	return nil
+}
+
+func (r *refresher) ref() worktreeRef {
+	return worktreeRef{root: r.root, id: r.worktreeID, revision: r.revision}
 }
 
 // runFull lists all of HEAD and diffs it with the stored mapping.
@@ -589,18 +599,19 @@ func gitBlobOID(format string, data []byte) string {
 }
 
 // commitBatch stores parsed blobs together with the mappings that reference
-// them in one transaction. The first batch clears the head marker, so an
-// interrupted refresh is repaired by the next full one.
+// them in one transaction. Its claim clears the head marker, so an
+// interrupted refresh is repaired by the next full one, and fails with
+// errWorktreeChanged when another writer or a sweep changed the row.
 func (r *refresher) commitBatch(ctx context.Context, batch []parseResult) error {
+	beforeWrite(ctx, writeStageBatch)
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("wscodeindex: write batch: %w", err)
 	}
 	defer tx.Rollback()
-	if !r.wrote {
-		if _, err := tx.ExecContext(ctx, `UPDATE worktrees SET head_oid = NULL WHERE id = ?`, r.worktreeID); err != nil {
-			return fmt.Errorf("wscodeindex: write batch: %w", err)
-		}
+	next := newRevision()
+	if err := claimWorktree(ctx, tx, r.ref(), next); err != nil {
+		return err
 	}
 	mapStmt, err := tx.PrepareContext(ctx, mapFileSQL)
 	if err != nil {
@@ -624,14 +635,14 @@ func (r *refresher) commitBatch(ctx context.Context, batch []parseResult) error 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("wscodeindex: write batch: %w", err)
 	}
-	r.wrote = true
-	r.marker = sql.NullString{}
+	r.revision, r.marker = next, sql.NullString{}
 	return nil
 }
 
 // finish maps paths to stored blobs, unmaps stored paths that are gone, and
-// records the head marker, in one transaction. An unchanged state writes
-// nothing.
+// records the head marker, in one transaction that first claims the row. An
+// unchanged state writes nothing, and a last_seen-only update keeps the
+// revision.
 func (r *refresher) finish() error {
 	var unmaps []string
 	for p := range r.existing {
@@ -646,11 +657,19 @@ func (r *refresher) finish() error {
 		now-r.lastSeen < int64(lastSeenRefresh/time.Second) {
 		return nil
 	}
+	beforeWrite(r.ctx, writeStageFinish)
 	tx, err := r.db.BeginTx(r.ctx, nil)
 	if err != nil {
 		return fmt.Errorf("wscodeindex: write mapping: %w", err)
 	}
 	defer tx.Rollback()
+	next := r.revision
+	if len(unmaps) > 0 || len(r.finalMaps) > 0 || !r.marker.Valid || r.marker.String != want {
+		next = newRevision()
+	}
+	if err := claimWorktree(r.ctx, tx, r.ref(), next); err != nil {
+		return err
+	}
 	mapStmt, err := tx.PrepareContext(r.ctx, mapFileSQL)
 	if err != nil {
 		return fmt.Errorf("wscodeindex: write mapping: %w", err)
@@ -684,7 +703,11 @@ func (r *refresher) finish() error {
 	if _, err := tx.ExecContext(r.ctx, `UPDATE worktrees SET head_oid = ?, last_seen = ? WHERE id = ?`, want, now, r.worktreeID); err != nil {
 		return fmt.Errorf("wscodeindex: write head: %w", err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("wscodeindex: write mapping: %w", err)
+	}
+	r.revision, r.marker, r.lastSeen = next, sql.NullString{String: want, Valid: true}, now
+	return nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
