@@ -28,13 +28,10 @@ Impact: every worker or sweep that runs Go tests through `ws/exec.locked` or
 `GOTMPDIR`, which is a hidden trap (recorded as dogfood #564 and as an
 important review follow-up on `153fb9c563`).
 
-## Open Decision Queue
+## Decisions
 
-Last ID: (8146)
-
-(8145) [open] [technical] Move the per-job `GOTMPDIR` outside the guarded daemon state directory (a per-job directory under the OS temp or the job's scratch root, still removed on job exit) over exempting the `gotmp` subtree from the fs cache guard - the guard is a protection boundary for daemon state; widening it to keep a convenience path would weaken it.
-
-(8146) [open] [technical] Add a regression test that runs a guarded fs write from a `go test` binary launched with the ws exec environment over relying on the full-suite to catch it - the full-suite only caught this by chance through a specific shard path.
+- **(8145) Relocate per-job `GOTMPDIR` outside the guarded daemon state directory (`(7617)=ok`):** Confirmed by Owner. Place the per-job `GOTMPDIR` in a per-job directory under the OS temp or the job's scratch root, preserving removal on job exit. *Rejected:* exempting the `gotmp` subtree from the fs cache guard (the guard is a protection boundary for daemon state; widening it to keep a convenience path would weaken it).
+- **(8146) Add a dedicated ws-exec `go test` guarded-fs regression test (`(7618)=ok`):** Confirmed by Owner. Add a regression test that runs a guarded fs write from a `go test` binary launched with the ws exec environment. *Rejected:* relying on the full-suite to catch it (the full-suite only caught this by chance through a specific shard path).
 
 ## Constraints
 

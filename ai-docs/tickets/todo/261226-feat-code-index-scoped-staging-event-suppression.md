@@ -14,15 +14,13 @@ A changed scoped target takes the replacement path: on Windows it exclusive-crea
 
 Evidence: Office RTM packet 2026-12-25 14:52Z, section 5 (`slice4-office-v3-rtm-1452Z.md` in the Home Main scratch; summarised here).
 
-## Open Decision Queue
+## Decisions
 
-Last ID: (8137)
-
-- (8133) [open] [announced] Compatibility tier T0 against `v0.56.2`. Citation: AGENTS.md `### Compatibility Tiers`. The hook and registration live in process only, with no wire, store, manifest, configuration or durable intent change.
-- (8134) [open] [policy] First-implementation scope. Options: (a) Windows MCP `fs.write` and `fs.edit` only, leaving other callers unchanged; (b) also streamed writers and other platforms. Recommend (a): only Windows has the subtree watcher that delivers these events, and on Darwin the private ACL staging directory may be created before the proposed hook could register it.
-- (8135) [open] [technical] Registration lifetime: register synchronously at staging-name selection, with MCP finishing (drain, then retire) outside write authority on every exit path, over a hook returning a release function with a success/failure disposition. Reason: it keeps lock order explicit and lets failure paths restore conservative invalidation. Uncertain: ownership and lock order must be settled in design review before coding.
-- (8136) [open] [policy] Acceptance gate. Options: (a) record scoped p95 <100 ms as this ticket's Office target, keeping the original in-place (<100 ms) and idle (<50 ms) gates hard, and require zero status scans attributable solely to proven staging names in the controlled case; (b) make scoped p95 <100 ms a hard Office acceptance gate. Recommend (a).
-- (8137) [open] [announced] Placement: standalone `todo/` backlog ticket, stem `261226-feat-code-index-scoped-staging-event-suppression`, related to the origin ticket. It is not a child of it, because the origin's Phase 2 closes independently.
+- **(8133) Compatibility tier T0 against `v0.56.2` (`(7605)=ok`):** Confirmed by Owner. Citation: `AGENTS.md` `### Compatibility Tiers`. The hook and registration live in process only, with no wire, store, manifest, configuration, or durable intent change.
+- **(8134) First-implementation scope: Windows MCP `fs.write` and `fs.edit` only (`(7606)=a`):** Confirmed by Owner. Suppress proven staging events for Windows MCP `fs.write` and `fs.edit` only, leaving other callers unchanged. *Rejected:* `(8134)` (b) also streamed writers and other platforms (only Windows has the subtree watcher delivering these events, and on Darwin the private ACL staging directory may be created before the proposed hook could register it).
+- **(8135) Synchronous registration with drain-then-retire outside write authority (`(7607)=ok`):** Confirmed by Owner. Register synchronously at staging-name selection, with MCP finishing (drain, then retire) outside write authority on every exit path (exact ownership and lock order to be confirmed during design review before coding). *Rejected:* a hook returning a release function with a success/failure disposition (synchronous registration with explicit MCP finish keeps lock order explicit and lets failure paths restore conservative invalidation).
+- **(8136) Acceptance gate: scoped p95 <100 ms as Office target (`(7608)=a`):** Confirmed by Owner. Record scoped p95 <100 ms as this ticket's Office target, keeping the original in-place (<100 ms) and idle (<50 ms) gates hard, and require zero status scans attributable solely to proven staging names in the controlled case. *Rejected:* `(8136)` (b) making scoped p95 <100 ms a hard Office acceptance gate.
+- **(8137) Placement (`(7609)=ok`):** Confirmed by Owner. Standalone `todo/` backlog ticket, stem `261226-feat-code-index-scoped-staging-event-suppression`, related to `261225-feat-code-index-warm-refresh-and-win-v3-verify` (not a child, because the origin's Phase 2 closes independently).
 
 ## Constraints
 
