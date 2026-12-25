@@ -56,6 +56,7 @@ const CHANNELS = Object.freeze({
   CAMERA_PREPARED: 'ws:window-camera:prepared',
   CAMERA_RESULT: 'ws:window-camera:result',
   CAMERA_EVENT: 'ws:window-camera:event',
+  CAMERA_COPY: 'ws:window-camera:copy',
   CAPTURE: 'ws:capture',
   DRAG: 'ws:drag',
   THEME: 'ws:theme',
