@@ -149,7 +149,7 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 		return ""
 	}
 	if !s.routerTool(name) || !s.routerExploreActive() ||
-		s.routerBoard != nil && name == "playbook.read" && args["name"] != whiteboardPlaybookName ||
+		s.routerBoard != nil && name == "playbook.read" && args["name"] != whiteboardPlaybookName && args["name"] != whiteboardViewsPlaybookName ||
 		raw != nil && (!valid || key != "" && key != s.connectionSessionKey()) {
 		if isTranscriptTool(name) {
 			return transcriptNotOwnedRefusal(name)

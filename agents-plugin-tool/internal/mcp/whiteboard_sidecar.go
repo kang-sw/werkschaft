@@ -305,6 +305,21 @@ func (s *Server) boardSidecarCaller(key string) bool {
 	return key != "" && s.conversation == wsmailbox.ReplyID(key) && s.connectionSessionKey() == key && s.readOnlyAuthority()
 }
 
+// liveBoardSidecarCaller is the live board-sidecar proof: an authenticated
+// executor worker connection (boardSidecarCaller) whose session is a live
+// bound sidecar or the private board-router session (boardSidecarFor).
+func (s *Server) liveBoardSidecarCaller(callerKey string) bool {
+	if !s.boardSidecarCaller(callerKey) {
+		return false
+	}
+	entry, found := s.lookupSession(callerKey)
+	if !found {
+		return false
+	}
+	_, live := s.boardSidecarFor(callerKey, entry)
+	return live
+}
+
 func isBoardSidecarTool(name string) bool {
 	return slices.Contains(wsagent.BoardSidecarWSTools, name)
 }

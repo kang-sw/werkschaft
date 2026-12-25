@@ -25,6 +25,9 @@ import (
 
 const (
 	whiteboardPlaybookName = "whiteboard"
+	// whiteboardViewsPlaybookName is a playbook.read-only name, served only
+	// to live board-sidecar executors (see readWhiteboardViews).
+	whiteboardViewsPlaybookName = "whiteboard-views"
 	// legacyWhiteboardDirRel is retained for legacy migration and retirement.
 	legacyWhiteboardDirRel = "ai-docs/whiteboards"
 	whiteboardOnValue      = "on"
