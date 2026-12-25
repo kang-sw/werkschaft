@@ -759,6 +759,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			d.gcDone = make(chan struct{})
 		}
 	}
+	// The development-build Go cache pruner publishes its done channel here
+	// for the same reason; release builds compile this to nothing.
+	d.prepareDevGoCache(opts.Dir, opts.devGoCache)
 	// The rationale cache warm-up's join channel and cancel likewise exist
 	// before Serve; it only waits (initial refresh, then the post-boot delay)
 	// before any git, so it never delays startup or InitialRefreshDone.
@@ -797,6 +800,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if gcCfg != nil {
 		go d.cacheGCLoop(*gcCfg)
 	}
+	d.startDevGoCache()
 	// The holder scans start only now, under the single-instance lock: a
 	// predecessor has let go of its holders before this daemon attaches.
 	if d.holders != nil {
