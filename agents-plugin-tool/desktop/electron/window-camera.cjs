@@ -122,7 +122,7 @@ function snapshotOf(json, viewport) {
 }
 
 function createWindowCamera({
-  mainWindow, getWindows, getCards, isTracked, pinned, platform, screen, clipboard, nativeImage,
+  mainWindow, getWindows, getCards, isTracked, pinned, platform, screen, clipboard, nativeImage, ClipboardItem,
   timers = { setTimeout, clearTimeout }, now = timers.now || (() => performance.now()),
 }) {
   const documents = new WeakMap();
@@ -346,9 +346,11 @@ function createWindowCamera({
   }
 
   // Only the reviewing shell document may write, and only while it reviews.
-  function copy(event, payload) {
+  // Electron 45's main clipboard is the async ClipboardItem API: write()
+  // takes an item array and rejects (never throws) on a malformed request.
+  async function copy(event, payload) {
     const s = active;
-    if (!clipboard || !nativeImage || s?.stage !== 'review' || event.sender !== s.owner ||
+    if (!clipboard || !nativeImage || !ClipboardItem || s?.stage !== 'review' || event.sender !== s.owner ||
         event.senderFrame !== s.receiver || !senderIs(event, mainWindow()) || !valid(s)) {
       return { ok: false, code: 'unavailable' };
     }
@@ -359,10 +361,14 @@ function createWindowCamera({
     if (!copyText(text)) return { ok: false, code: 'invalid-text' };
     let image;
     try { image = nativeImage.createFromBuffer(png); } catch { return { ok: false, code: 'invalid-png' }; }
+    // An undecodable PNG write resolves without changing the clipboard, so
+    // the decode check is the only guard against a silent no-op.
     if (!image || image.isEmpty()) return { ok: false, code: 'invalid-png' };
     try {
       // Image-only must not carry an empty text/plain slot.
-      clipboard.write(text === undefined ? { image } : { image, text });
+      const record = { 'image/png': new Blob([png], { type: 'image/png' }) };
+      if (text !== undefined) record['text/plain'] = text;
+      await clipboard.write([new ClipboardItem(record)]);
     } catch { return { ok: false, code: 'write-failed' }; }
     return { ok: true };
   }

@@ -49,9 +49,18 @@ function setup(t, platform = 'linux') {
   const windows = [main, aux];
   const event = win => senderEvent(win.webContents);
   const cards = { suppressForCamera(value) { calls.push(value ? 'hide' : 'restore'); return true; } };
-  const clipboard = { writes: [], fail: false, write(data) {
-    if (this.fail) throw new Error('clipboard busy');
-    this.writes.push(data);
+  // Electron 45 shape: write() takes ClipboardItem[] and settles async.
+  class ClipboardItem {
+    constructor(record) { this.record = record; }
+  }
+  const clipboard = { writes: [], attempts: 0, fail: false, write(items) {
+    this.attempts++;
+    if (this.fail) return Promise.reject(new Error('clipboard busy'));
+    if (!Array.isArray(items) || !items.every(item => item instanceof ClipboardItem)) {
+      return Promise.reject(new TypeError('clipboard.write expects an array of ClipboardItem'));
+    }
+    this.writes.push(...items.map(item => item.record));
+    return Promise.resolve();
   } };
   const nativeImage = { empty: false, createFromBuffer(buf) {
     const empty = this.empty;
@@ -61,7 +70,7 @@ function setup(t, platform = 'linux') {
     ipcMain: ipc, getMainWindow: () => main, getWindows: () => windows, getCards: () => cards,
     isDashboardSender: e => e.sender === main.webContents,
     isCaptureSender: e => windows.some(w => w.webContents === e.sender),
-    runtime, screen, timers, platform, clipboard, nativeImage,
+    runtime, screen, timers, platform, clipboard, nativeImage, ClipboardItem,
   });
   t.after(() => bridges.dispose());
   const ready = win => ipc.deliver(C.CAMERA_READY, event(win));
@@ -777,12 +786,16 @@ test('copy validates PNG bounds and text, then writes image-only without a text 
     [{ png: png(), text: 'a\u0000b' }, 'invalid-text'], [{ png: png(), text: 'x'.repeat(65537) }, 'invalid-text'],
     [{ png: png(), text: '가'.repeat(21846) }, 'invalid-text'],
   ]) assert.deepEqual(await copy(request), { ok: false, code }, JSON.stringify(request)?.slice(0, 80));
+  assert.equal(clipboard.attempts, 0);
+  // An undecodable PNG never reaches write(): Electron would resolve it as a no-op.
   nativeImage.empty = true;
   assert.deepEqual(await copy({ png: png(), text: 'ctx' }), { ok: false, code: 'invalid-png' });
   nativeImage.empty = false;
+  assert.equal(clipboard.attempts, 0);
   clipboard.fail = true;
   assert.deepEqual(await copy({ png: png(), text: 'ctx' }), { ok: false, code: 'write-failed' });
   clipboard.fail = false;
+  assert.equal(clipboard.attempts, 1);
   assert.equal(clipboard.writes.length, 0);
 
   // Bounds are inclusive; a Uint8Array view keeps its own offset.
@@ -794,17 +807,21 @@ test('copy validates PNG bounds and text, then writes image-only without a text 
     { png: png(16384, 2048), text: '' }, { png: arrayBuffer }, { png: png(), text: undefined }]) {
     assert.deepEqual(await copy(request), { ok: true });
   }
+  assert.equal(clipboard.writes.length, 5);
+  const bytes = async blob => Buffer.from(await blob.arrayBuffer());
   const [bundle, sized, boundary, imageOnly, undefinedText] = clipboard.writes;
-  assert.deepEqual(Object.keys(bundle).sort(), ['image', 'text']);
-  assert.equal(bundle.text, 'ctx');
-  assert.deepEqual(bundle.image.bytes, png());
-  assert.equal(sized.image.bytes.length, 10 * 1024 * 1024);
-  assert.equal(boundary.text, '');
+  assert.deepEqual(Object.keys(bundle).sort(), ['image/png', 'text/plain']);
+  assert.equal(bundle['text/plain'], 'ctx');
+  assert.ok(bundle['image/png'] instanceof Blob);
+  assert.equal(bundle['image/png'].type, 'image/png');
+  assert.deepEqual(await bytes(bundle['image/png']), png(), 'view offset honored');
+  assert.equal(sized['image/png'].size, 10 * 1024 * 1024);
+  assert.equal(boundary['text/plain'], '');
   for (const write of [imageOnly, undefinedText]) {
-    assert.deepEqual(Object.keys(write), ['image']);
-    assert.ok(!('text' in write));
+    assert.deepEqual(Object.keys(write), ['image/png']);
+    assert.ok(!('text/plain' in write));
   }
-  assert.deepEqual(imageOnly.image.bytes, png());
+  assert.deepEqual(await bytes(imageOnly['image/png']), png());
 });
 
 test('review copy chords relay bundle or image-only from the owner and detach on every exit', async t => {

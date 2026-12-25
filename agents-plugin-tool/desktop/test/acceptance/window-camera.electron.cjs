@@ -78,7 +78,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
 }
 
 async function runElectron() {
-  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen, clipboard, Menu } = require('electron');
+  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen, clipboard, ClipboardItem, Menu } = require('electron');
   const [base, out, old] = process.argv.slice(-3);
   const composerOnly = process.env.CAMERA_FIXTURE_COMPOSER_ONLY === '1';
   app.setPath('userData', path.join(out, 'user-data'));
@@ -185,7 +185,7 @@ async function runElectron() {
   ipcMain.on(DASHBOARD.INIT, init);
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
-  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
+  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
     isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
     isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
   const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
@@ -360,13 +360,36 @@ async function runElectron() {
     assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + (target === main ? 2 : 1));
     assert.equal(wc.listenerCount('before-input-event'), inputBaseline.get(wc.id) + (target === main ? 2 : 1));
   }
+  // Electron 45's clipboard is the async ClipboardItem API. Items read back
+  // cannot be rewritten as-is, so each saved type is rebuilt from its blob.
+  async function saveClipboard() {
+    const items = [];
+    for (const item of await clipboard.read()) {
+      const record = {};
+      for (const type of item.types) {
+        try { record[type] = await item.getType(type); } catch {}
+      }
+      if (Object.keys(record).length) items.push(new ClipboardItem(record));
+    }
+    return items;
+  }
+  async function readClipboard() {
+    const items = await clipboard.read();
+    const types = [...new Set(items.flatMap(item => [...item.types]))];
+    const imageItem = items.find(item => item.types.includes('image/png'));
+    const size = imageItem
+      ? nativeImage.createFromBuffer(Buffer.from(await (await imageItem.getType('image/png')).arrayBuffer())).getSize()
+      : null;
+    return { types, size, hasImage: await clipboard.has('image/png'), text: await clipboard.readText() };
+  }
   // Review copy chords and CAMERA_COPY against the real OS clipboard, with the
   // shipped application menu (Edit > Copy accelerator) installed. This runs on
   // the live desktop, so the prior clipboard is restored on every path.
   // Relayed copy events are held at the owner frame's native send so the
   // review stays open whichever frontend generation is served.
   async function clipboardCopy() {
-    const saved = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+    const saved = await saveClipboard();
+    let completed = false;
     const priorMenu = Menu.getApplicationMenu();
     const { appMenuTemplate } = require(path.join(desktop, 'electron/tray-menu.cjs'));
     const frame = wc.mainFrame, originalSend = frame.send, relayed = [];
@@ -378,7 +401,7 @@ async function runElectron() {
       Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform: process.platform, updateLabel: 'Check for Updates', click: () => {}, devTools: true })));
       const mod = process.platform === 'darwin' ? 'meta' : 'control';
       const sentinel = 'ws-camera-acceptance-sentinel';
-      clipboard.writeText(sentinel);
+      await clipboard.writeText(sentinel);
       const start = (await events()).length;
       await pick(main);
       const capture = await frozen(start);
@@ -399,7 +422,7 @@ async function runElectron() {
       const nativeKeys = inputs.get(wc.id).slice(inputStart).filter(i => i.type === 'keyDown' && i.key.toLowerCase() === 'c');
       assert.equal(nativeKeys.length, 2, 'native before-input-event saw both chords');
       assert.deepEqual(await js(wc, 'copyKeys'), [], 'main consumed the chords before the renderer');
-      assert.equal(clipboard.readText(), sentinel, 'Edit menu Copy did not preempt the chord');
+      assert.equal(await clipboard.readText(), sentinel, 'Edit menu Copy did not preempt the chord');
       assert.equal(wc.isDevToolsOpened(), devtools, 'Cmd/Ctrl+Shift+C did not open the inspector');
       assert.equal(await state(), 'review');
 
@@ -408,33 +431,37 @@ async function runElectron() {
       const copy = payload => js(wc, `(()=>{const png=Uint8Array.from(atob('${png.toString('base64')}'),c=>c.charCodeAt(0));return wsWindowCamera.copy(${payload})})()`);
       assert.deepEqual(await copy('{png:new Uint8Array(8)}'), { ok: false, code: 'invalid-png' });
       assert.deepEqual(await copy('{png,text:"a\\u0000b"}'), { ok: false, code: 'invalid-text' });
-      assert.equal(clipboard.readText(), sentinel, 'refused copies leave the clipboard');
+      assert.equal(await clipboard.readText(), sentinel, 'refused copies leave the clipboard');
       assert.deepEqual(await copy(`{png,text:${JSON.stringify(text)}}`), { ok: true });
-      const bundle = { formats: clipboard.availableFormats(), text: clipboard.readText(), image: clipboard.readImage() };
-      assert(!bundle.image.isEmpty(), 'bundle image readable');
-      assert.deepEqual(bundle.image.getSize(), { width: 64, height: 48 });
+      const bundle = await readClipboard();
+      assert(bundle.hasImage && bundle.size, 'bundle image readable');
+      assert.deepEqual(bundle.size, { width: 64, height: 48 });
       assert.equal(bundle.text.replace(/\r\n/g, '\n'), text);
-      assert(bundle.formats.includes('text/plain'), JSON.stringify(bundle.formats));
+      assert(bundle.types.includes('text/plain') && bundle.types.includes('image/png'), JSON.stringify(bundle.types));
       assert.deepEqual(await copy('{png}'), { ok: true });
-      const imageOnly = { formats: clipboard.availableFormats(), image: clipboard.readImage() };
-      assert(!imageOnly.image.isEmpty(), 'image-only image readable');
-      assert(!imageOnly.formats.includes('text/plain'), JSON.stringify(imageOnly.formats));
-      assert.equal(clipboard.readText(), '');
+      const imageOnly = await readClipboard();
+      assert(imageOnly.hasImage && imageOnly.size, 'image-only image readable');
+      assert.deepEqual(imageOnly.size, { width: 64, height: 48 });
+      assert(!imageOnly.types.includes('text/plain'), JSON.stringify(imageOnly.types));
+      assert.equal(imageOnly.text, '');
       await cancelReview();
       assert.deepEqual(await copy('{png,text:"late"}'), { ok: false, code: 'unavailable' });
-      assert.equal(clipboard.readText(), '', 'no write outside review');
-      pass('6.review-clipboard-copy', { mod, bundleFormats: bundle.formats, imageOnlyFormats: imageOnly.formats,
+      assert.equal(await clipboard.readText(), '', 'no write outside review');
+      pass('6.review-clipboard-copy', { mod, bundleFormats: bundle.types, imageOnlyFormats: imageOnly.types,
         crlf: bundle.text.includes('\r\n'), devtoolsOpened: wc.isDevToolsOpened() });
+      completed = true;
     } finally {
       frame.send = originalSend;
       Menu.setApplicationMenu(priorMenu);
-      const restore = {};
-      if (saved.text) restore.text = saved.text;
-      if (saved.html) restore.html = saved.html;
-      if (saved.rtf) restore.rtf = saved.rtf;
-      if (!saved.image.isEmpty()) restore.image = saved.image;
-      if (Object.keys(restore).length) clipboard.write(restore);
-      else clipboard.clear();
+      // A restore failure must not mask the step's own assertion failure.
+      try {
+        if (saved.length) await clipboard.write(saved);
+        else clipboard.clear();
+      } catch (error) {
+        clipboard.clear();
+        if (completed) throw error;
+        console.error('clipboard restore failed', error);
+      }
     }
   }
   function press(keyCode, modifiers = []) {

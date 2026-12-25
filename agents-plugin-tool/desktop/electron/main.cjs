@@ -16,7 +16,7 @@ const electron = require('electron');
 
 const {
   app, BrowserWindow, WebContentsView, ipcMain, Menu, Tray, Notification, nativeImage,
-  nativeTheme, shell, clipboard, dialog, session, powerMonitor,
+  nativeTheme, shell, clipboard, ClipboardItem, dialog, session, powerMonitor,
 } = electron;
 
 const identity = require('./identity.cjs');
@@ -1164,7 +1164,7 @@ async function start() {
   if (native) {
     bridges = native.installNativeBridges({
       ipcMain, isDashboardSender, isAudioDuckSender, isCaptureSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
-      Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
+      Notification, clipboard, ClipboardItem, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
       traceCapture: { status: () => traceCapture?.status() ?? null, toggle: toggleTrace },
       getWindows: allHandles, getCards: () => state.main?.cards, screen: electron.screen,
