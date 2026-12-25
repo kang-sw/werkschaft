@@ -587,7 +587,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T11:38:26Z"
+        "touched_at": "2026-12-25T11:38:46Z",
+        "impl": {
+          "branch": "impl/develop/silk-penny-genre"
+        }
       }
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
