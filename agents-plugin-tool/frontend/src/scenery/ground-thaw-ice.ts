@@ -45,6 +45,41 @@ function fracture(p: Polygon, a: number, b: number, offset: number) {
   return halves;
 }
 
+type Rim = {
+  a: number; b: number; nx: number; nz: number; u: number; v: number;
+  // Horizontal position after shear, and on a fully rounded autumn rim.
+  x: number; roundX: number; roundZ: number;
+  high: number; edge: number; lip: number; scallop: number;
+};
+
+// Closed Douglas-Peucker walk. Measure both the cut in plan and the
+// undulation in the snow lip, including the rounded freeze-up shape.
+// Retain tiny splinters if the whole outline fits under the tolerance.
+function simplify(rim: Rim[], tolerance: number) {
+  const kept: Rim[] = [];
+  function span(first: number, end: number) {
+    const l = rim[first]!, r = rim[end % rim.length]!;
+    const dx = r.x - l.x, dz = r.v - l.v;
+    const len = Math.max(1e-12, dx * dx + dz * dz);
+    let best = tolerance * tolerance, split = 0;
+    for (let i = first + 1; i < end; i++) {
+      const p = rim[i]!;
+      const x = p.x - l.x, z = p.v - l.v;
+      const t = Math.max(0, Math.min(1, (x * dx + z * dz) / len));
+      const cut = (x - t * dx) ** 2 + (z - t * dz) ** 2;
+      const round = (p.roundX - mix(l.roundX, r.roundX, t)) ** 2 + (p.roundZ - mix(l.roundZ, r.roundZ, t)) ** 2;
+      const err = Math.max(cut, round) + (p.high - mix(l.high, r.high, t)) ** 2;
+      if (err > best) { split = i; best = err; }
+    }
+    if (split) {
+      span(first, split);
+      span(split, end);
+    } else kept.push(l);
+  }
+  span(0, rim.length);
+  return kept.length < 3 ? rim : kept;
+}
+
 // World metres. Each ring walks a chipped perimeter. The top two rings
 // represent a film of snow, with a short, freshly cut lip over the glass.
 // Layout: position, normal, centre/radius/seed, snow/depth/top/radial fraction.
@@ -72,10 +107,13 @@ export function buildIce() {
     // Shear the outline and apply the inverse transpose to its normals.
     const shear = smoothstep(5.8, 11, z) * smoothstep(0, .28, x / z) * (.32 + .61 * seed);
     const far = z > 28;
+    // Small chips thrown onto the raft shed their sharpest corners
+    // on impact. Tighten their footprint without moving the contact.
+    const crush = 1 - .1 * smoothstep(.04, .09, lift) * (1 - smoothstep(.045, .12, radius));
     function vertex(u: number, y: number, v: number, nx: number, ny: number, nz: number,
       layer: number, cap: number, radial: number) {
       const normalX = nx - ny * dx;
-      vertices.push(x + u + shear * v, y + u * dx + v * dz, z + v, normalX, ny, nz - ny * dz - shear * normalX,
+      vertices.push(x + (u + shear * v) * crush, y + (u * dx + v * dz) * crush, z + v * crush, normalX, ny, nz - ny * dz - shear * normalX,
         x, z, radius, seed, snow, layer, cap, radial);
     }
     const start = vertices.length / 14;
@@ -92,7 +130,8 @@ export function buildIce() {
       }
     }
     const count = walk.length;
-    const rings = far ? 3 : 8;
+    const rim: Rim[] = [];
+    let reach = 0;
     for (let i = 0; i < count; i++) {
       const [a, b] = walk[i]!, [l, m] = walk[(i + count - 1) % count]!, [e, f] = walk[(i + 1) % count]!;
       const inv = 1 / Math.max(.00001, Math.hypot(f - m, e - l));
@@ -103,15 +142,36 @@ export function buildIce() {
       const high = top + (chip() - .59 + .45 * Math.sin(23 * a - 17 * b)) * rough * .61;
       const lip = bevel * (.93 + .27 * chip() + .29 * scallop);
       const edge = high - Math.min(.011, .003 + .073 * radius) * (.5 + .68 * snow + .27 * scallop);
-      const col = start + 1 + rings * i, next = start + 1 + rings * ((i + 1) % count);
+      // Draw every random sample before reduction. The same fracture
+      // seeds then feed later plates regardless of the retained detail.
+      const sx = u + shear * v;
+      const radial = radius / Math.max(.00001, Math.hypot(sx, v));
+      rim.push({ a, b, nx, nz, u, v, high, edge, lip, scallop,
+        x: sx, roundX: sx * radial, roundZ: v * radial });
+      reach = Math.max(reach, Math.abs(v));
+    }
+    // Use the nearest rim across melt and refreeze. Pan shifts the eye
+    // in XY only. The wider 480px view has the larger focal scale (576
+    // vs 337px), so one mesh works for both poses and both views.
+    const nearest = Math.max(1, z - Math.max(reach, radius * 1.3));
+    const pixel = nearest / 576;
+    const pixels = radius / pixel;
+    const rings = far ? 3 : pixels > 28 ? 7 : pixels > 16 ? 6 : pixels > 7 ? 5 : pixels > 3.5 ? 4 : 3;
+    const outline = far ? rim : simplify(rim, pixel * .65);
+    const n = outline.length;
+    for (let i = 0; i < n; i++) {
+      const { a, b, nx, nz, u, v, high, edge, lip, scallop } = outline[i]!;
+      const col = start + 1 + rings * i, next = start + 1 + rings * ((i + 1) % n);
       indices.push(start, next, col);
       for (let k = 1; k < rings; k++) {
         indices.push(col + k - 1, next + k - 1, col + k, col + k, next + k - 1, next + k);
       }
-      if (!far) {
-        const r = 1 - 1.7 * lip;
-        vertex(u * r, mix(top, high, .38), v * r, .02 * nx, 1, .02 * nz, 1, 1, r);
-        vertex(u * (1 - lip), high, v * (1 - lip), .08 * nx, .998, .08 * nz, 1, .99, 1 - lip);
+      if (rings > 3) {
+        if (rings === 7) {
+          const r = 1 - 1.7 * lip;
+          vertex(u * r, mix(top, high, .38), v * r, .02 * nx, 1, .02 * nz, 1, 1, r);
+        }
+        if (rings >= 5) vertex(u * (1 - lip), high, v * (1 - lip), .08 * nx, .998, .08 * nz, 1, .99, 1 - lip);
         vertex(u * (1 - lip * .31), mix(high, edge, .3), v * (1 - lip * .31),
           .34 * nx, .94, .34 * nz, .97, .94, 1 - lip * .31);
         vertex(u, edge, v, .998 * nx, .08, .998 * nz, .91, .29, 1);
@@ -120,16 +180,15 @@ export function buildIce() {
         const cutback = Math.max(.004, lip * (.48 + .47 * scallop));
         const waist = 1 - cutback;
         const foot = waist + lip * (.13 - .36 * scallop);
-        vertex(u * waist, edge - .013, v * waist, nx, -.14, nz, .86, .11, waist);
+        if (rings >= 6) vertex(u * waist, edge - .013, v * waist, nx, -.14, nz, .86, .11, waist);
         vertex(u * foot, mix(edge, top - depth, .38), v * foot, nx, .1 - .33 * scallop, nz, .51, 0, foot);
-        vertex(a * .95, top - depth, b * .95, nx, -.34, nz, 0, 0, .95);
       } else {
         vertex(u, high, v, 0, 1, 0, 1, 1, 1);
         vertex(u, edge, v, nx, .16, nz, .78, .25, 1);
       }
       vertex(a * .89, top - depth - .023, b * .89, nx, -.56, nz, 0, 0, .89);
     }
-    for (let i = 1; i + 1 < count; i++) indices.push(start + rings, start + rings * (i + 1), start + rings * (i + 2));
+    for (let i = 1; i + 1 < n; i++) indices.push(start + rings, start + rings * (i + 1), start + rings * (i + 2));
     plates++;
   }
 

@@ -43,6 +43,7 @@ test('an explicit season wins over snow, snow over calendar, and other weather k
 test('the shore and floes have indexed, finite geometry spanning the water plane', () => {
   const field = buildIce();
   assert.ok(field.plates > 500);
+  assert.ok(field.indices.length / 3 < 190_000);
   for (const [mesh, stride] of [[field, 14], [buildShore(), 6]] as const) {
     assert.equal(mesh.vertices.length % stride, 0);
     assert.equal(mesh.indices.length % 3, 0);
@@ -116,6 +117,9 @@ test('one terrain capture feeds both views while season and pointer stay live', 
     assert.deepEqual(values(calls, 'uPass').flat(), [2, 3, 1, 1, 0, 0, 0]);
     const bake = draws[0]!;
     assert.ok(bake.framebuffer && Number(bake.args[1]) > 3_000_000);
+    const ice = draws.filter(c => c.name === 'drawElementsInstanced' && c !== bake);
+    assert.equal(ice.length, 4);
+    assert.ok(ice.every(c => c.args[1] === ice[0]!.args[1]));
     assert.equal(calls.filter(c => c.name === 'deleteBuffer').length, 2);
     const attachments = calls.filter(c => c.name === 'framebufferTexture2D' && c.framebuffer === bake.framebuffer);
     assert.equal(attachments.length, 2);

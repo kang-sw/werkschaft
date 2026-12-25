@@ -203,23 +203,36 @@ void main() {
   float radius = aCell.z, seed = aCell.w;
   vec2 d = aPos.xz - aCell.xy;
   float nearBank = ss(10.,3.,aCell.y);
-  float erosion = uIce.z*(1.42-.52*nearBank+.62*seed-.37*ss(.10,.48,radius));
   // A raft of new ice expands as nearby pancakes weld together. Preserve
   // part of the original fracture and let the rim follow its eroded outline.
   float cluster = vn(aCell.xy*1.81);
   float loss = .49+.49*seed+.41*(1.-nearBank)-.44*ss(.38,.86,cluster);
   loss += nearBank*ss(.12,.45,radius)*.39;
+  float erosion = uIce.z*(1.42-.52*nearBank+.62*seed-.37*ss(.10,.48,radius));
   float scale = max(0.,1.-erosion-uIce.w*loss);
   vec2 dir = d / max(.00001,length(d));
   float roll = .87+.29*vn(dir*1.82+seed*41.)+.16*(dir.x*dir.y);
   vec2 pancake = radius * aData.w * dir * roll;
   d = mix(d,pancake,(.54+.25*seed)*uIce.w);
+  // The last grounded fragments lose their corners and melt faster
+  // along pockets of weak ice. Vary retreat along the perimeter, with
+  // the same radial retreat through the whole thickness of the wall.
+  float thaw = ss(.45,1.,uIce.z);
+  if (thaw > 0.) {
+    float scallop = vn(dir*4.3+seed*26.);
+    vec2 rounded = mix(d,pancake,.39)*(.56+.3*scallop);
+    rounded.x += rounded.y*(.58-1.5*seed);
+    rounded.y *= .54+.42*cluster;
+    rounded *= .61+.39*ss(.0,.16,seed);
+    d = mix(d,rounded,thaw);
+  }
   float thickness = max(.04,1.-1.09*uIce.w-.47*uIce.z-.83*uIce.x);
   thickness *= .86+.14*uIce.y;
   float melt = ss(.0,.49,scale);
   float ridge = ss(.57,.91,aData.w)*ss(.45,.95,aData.y);
   float rim = ridge*(.009+.018*seed)*uIce.w*ss(.0,.33,scale)*ss(.0,.14,radius);
   float y = aPos.y*thickness*melt + rim - .005*(1.-ss(.01,.14,scale));
+  y *= 1.-thaw*(.19+.25*ss(.54,1.,aData.w));
   // The pressure bank remains visible longest under the winter cover.
   float bank = ss(.09,.38,aCell.z)*ss(.0,.46,aCell.x/aCell.y+.2);
   y += ss(.72,1.,uIce.x)*(.038*bank-.024-.078*ss(9.,19.,aCell.y));
@@ -328,6 +341,12 @@ void main() {
   vec3 crust = skylight()*(.79+.21*up+.06*flakes)
     + uKeyCol*sun*max(.0,.75*uKeyDir.y+.25*ndl)*.20;
   col = mix(col,crust*mix(.8,1.,ao),uIce.x);
+  // Wet, exposed cuts on the thin glass plates pick up the colour
+  // of the underlying sheet. Diffuse fill settles the offshore seams.
+  float clear = ss(.34,.12,vData.x)*ss(4.,3.,vPos.z)*ss(.0,-.35,vPos.x)*uIce.y;
+  col = mix(col,lacquer,.28*clear*(1.-glaze)+.21*uIce.z);
+  float fill = ss(4.6,8.5,vPos.z)*ss(0.,.34,vPos.x/vPos.z)*uIce.y;
+  col = mix(col,skylight()*vec3(.57,.76,.94),.115*fill);
   col *= .89+.11*ao;
   float haze = 1.-exp(-vPos.z*(.00068+.004*uAtmosphereExt.x));
   outColor = outputLight(mix(col,uStageFog.rgb,haze));

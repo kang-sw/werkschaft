@@ -209,6 +209,14 @@ void main() {
   slab += powder*(.37*min(lines.y,1.)*exposed+.091*ss(.035,.004,abs(edge)));
   float haze = 1.-exp(-dist*(.000069+.004*uAtmosphereExt.x));
   vec3 col = mix(water,slab,sheet);
-  outColor = outputLight(mix(col,mix(horizon,uStageFog.rgb,uAtmosphereExt.x),haze));
+  col = mix(col,mix(horizon,uStageFog.rgb,uAtmosphereExt.x),haze);
+  // At grazing incidence the bank and its reflection meet within
+  // a pixel. Sample just inside the reflection so filtering across the
+  // mirror horizon cannot draw a bright step at the land/water cutoff.
+  if (hit.z > 1800. && white < 1.) {
+    vec2 inward = vec2(0.,1./float(textureSize(uMirror,0).y));
+    col = mix(col,reflection(uv-inward),.82*ss(1800.,4400.,hit.z)*(1.-white));
+  }
+  outColor = outputLight(col);
 }
 `;
