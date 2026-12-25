@@ -29,6 +29,20 @@ func fsSearch(t *testing.T, f *pageFixture, query string) (int, fsSearchAnswer) 
 	return code, a
 }
 
+// fsSearchAs runs a content search as v through the recorder helper, such
+// as an agent's ws/daemon.curl request (asAgent) that keeps credential denial.
+func fsSearchAs(t *testing.T, f *pageFixture, v viewer, query string) (int, fsSearchAnswer) {
+	t.Helper()
+	rec := serve(f.d, v, http.MethodGet, "/s/livesession/fs/search?"+query, "")
+	var a fsSearchAnswer
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatalf("search %q: %v in %s", query, err, rec.Body.String())
+		}
+	}
+	return rec.Code, a
+}
+
 // hits flattens a search answer to "path:line" entries, sorted by the
 // answer's own order.
 func hits(a fsSearchAnswer) []string {

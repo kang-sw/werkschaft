@@ -28,10 +28,12 @@ func attachmentFixture(t *testing.T) (*outsideFixture, string, *hostRecorder) {
 	return o, attachment, host
 }
 
+// attachmentAct opens path through fs/act as an agent's ws/daemon.curl
+// request, the caller the attachment carve-out and its denials govern.
 func attachmentAct(o *outsideFixture, path string) *httptest.ResponseRecorder {
 	split := strings.LastIndexAny(path, "/\\")
 	return actRequestAs(o.d, http.MethodPost, o.local.peer, o.local.host, "http://"+o.local.host, "",
-		actBody(path[split+1:], "open", path[:split]))
+		actBody(path[split+1:], "open", path[:split]), agentCurl)
 }
 
 func TestFSAttachmentRegularFileAndCapability(t *testing.T) {
@@ -46,15 +48,15 @@ func TestFSAttachmentRegularFileAndCapability(t *testing.T) {
 	if commands := host.take(); len(commands) != 1 || commands[0][1] != real {
 		t.Fatalf("host commands = %q", commands)
 	}
-	code, a := o.open(t, o.local, attachment)
+	code, a := o.open(t, o.agent, attachment)
 	if code != 200 || a.Kind != "image" || a.Src == "" {
 		t.Fatalf("attachment preview = %d %+v", code, a)
 	}
-	if r := o.read(a.Src); r.Code != 200 || r.Body.String() != "ATTACHMENT" {
+	if r := o.readAs(o.agent, a.Src); r.Code != 200 || r.Body.String() != "ATTACHMENT" {
 		t.Fatalf("attachment capability = %d %s", r.Code, r.Body.String())
 	}
 	sibling := o.write(t, filepath.Dir(attachment), "fedcba9876543210-2.jpg", "SIBLING")
-	if r := o.read(under(a.Src, filepath.Base(sibling))); r.Code != 404 {
+	if r := o.readAs(o.agent, under(a.Src, filepath.Base(sibling))); r.Code != 404 {
 		t.Fatalf("attachment granted a sibling = %d", r.Code)
 	}
 	for _, viewer := range []viewer{o.lan, o.bare} {
@@ -76,16 +78,16 @@ func TestFSAttachmentRegularFileAndCapability(t *testing.T) {
 	if err := os.Remove(attachment); err != nil {
 		t.Fatal(err)
 	}
-	if r := o.read(a.Src); r.Code != 404 {
+	if r := o.readAs(o.agent, a.Src); r.Code != 404 {
 		t.Fatalf("deleted attachment capability = %d", r.Code)
 	}
-	if code, _ := o.open(t, o.local, attachment); code != 404 {
+	if code, _ := o.open(t, o.agent, attachment); code != 404 {
 		t.Fatalf("missing attachment = %d", code)
 	}
 	if r := attachmentAct(o, attachment); r.Code != 404 {
 		t.Errorf("missing attachment act = %d", r.Code)
 	}
-	if r := statRequest(o, filepath.Dir(attachment), filepath.Base(attachment)); r.Code != 404 {
+	if r := statRequestAs(o, o.agent, filepath.Dir(attachment), filepath.Base(attachment)); r.Code != 404 {
 		t.Errorf("missing attachment stat = %d", r.Code)
 	}
 }
@@ -94,7 +96,7 @@ func TestFSAttachmentRejectsLinksAndTraversal(t *testing.T) {
 	o, attachment, host := attachmentFixture(t)
 	check := func(label, path string) {
 		t.Helper()
-		if code, _ := o.open(t, o.local, path); code != 403 {
+		if code, _ := o.open(t, o.agent, path); code != 403 {
 			t.Errorf("%s preview = %d, want 403", label, code)
 		}
 		if r := attachmentAct(o, path); r.Code != 403 {
@@ -153,7 +155,7 @@ func TestFSAttachmentRejectsLinksAndTraversal(t *testing.T) {
 
 func TestFSAttachmentRejectsSymlinkedParentsAndRechecksCapability(t *testing.T) {
 	o, attachment, host := attachmentFixture(t)
-	code, a := o.open(t, o.local, attachment)
+	code, a := o.open(t, o.agent, attachment)
 	if code != 200 {
 		t.Fatalf("mint = %d", code)
 	}
@@ -164,7 +166,7 @@ func TestFSAttachmentRejectsSymlinkedParentsAndRechecksCapability(t *testing.T) 
 	if err := os.Symlink(secret, attachment); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	if r := o.read(a.Src); r.Code != 404 || strings.Contains(r.Body.String(), "SECRET") {
+	if r := o.readAs(o.agent, a.Src); r.Code != 404 || strings.Contains(r.Body.String(), "SECRET") {
 		t.Fatalf("swapped attachment capability = %d %s", r.Code, r.Body.String())
 	}
 	if r := attachmentAct(o, attachment); r.Code != 403 || len(host.take()) != 0 {
@@ -182,13 +184,13 @@ func TestFSAttachmentRejectsSymlinkedParentsAndRechecksCapability(t *testing.T) 
 	if err := os.Symlink(moved, parent); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := o.open(t, o.local, attachment); code != 403 {
+	if code, _ := o.open(t, o.agent, attachment); code != 403 {
 		t.Errorf("symlink parent preview = %d", code)
 	}
 	if r := attachmentAct(o, attachment); r.Code != 403 || len(host.take()) != 0 {
 		t.Errorf("symlink parent act = %d", r.Code)
 	}
-	if r := o.read(a.Src); r.Code != 404 {
+	if r := o.readAs(o.agent, a.Src); r.Code != 404 {
 		t.Errorf("symlink parent capability = %d", r.Code)
 	}
 }
@@ -197,7 +199,7 @@ func TestFSOutsideProtectedVersusMissing(t *testing.T) {
 	o := startOutsideFixture(t)
 	for _, path := range []string{o.write(t, o.home, ".ssh/key", "SECRET"), filepath.Join(o.home, ".ssh/missing")} {
 		body, _ := json.Marshal(fsOutsideRequest{Path: path})
-		r := serve(o.d, o.local, http.MethodPost, "/s/livesession/fs/outside", string(body))
+		r := serve(o.d, o.agent, http.MethodPost, "/s/livesession/fs/outside", string(body))
 		if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") || strings.Contains(r.Body.String(), "SECRET") {
 			t.Errorf("protected = %d %s", r.Code, r.Body.String())
 		}
@@ -208,7 +210,11 @@ func TestFSOutsideProtectedVersusMissing(t *testing.T) {
 }
 
 func statRequest(o *outsideFixture, root, path string) *httptest.ResponseRecorder {
-	return serve(o.d, o.local, http.MethodGet, "/s/livesession/fs/stat?"+url.Values{"root": {root}, "path": {path}}.Encode(), "")
+	return statRequestAs(o, o.local, root, path)
+}
+
+func statRequestAs(o *outsideFixture, v viewer, root, path string) *httptest.ResponseRecorder {
+	return serve(o.d, v, http.MethodGet, "/s/livesession/fs/stat?"+url.Values{"root": {root}, "path": {path}}.Encode(), "")
 }
 
 func TestFSStatFoldersFilesHomeAndProtection(t *testing.T) {
@@ -221,7 +227,11 @@ func TestFSStatFoldersFilesHomeAndProtection(t *testing.T) {
 		{folder, "", true}, {folder, "a.txt", false}, {"~/docs", "", true}, {"~", "docs/a.txt", false}, {"~/", "", true},
 		{filepath.Dir(attachment), filepath.Base(attachment), false},
 	} {
-		r := statRequest(o, c.root, c.path)
+		v := o.local
+		if c.root == filepath.Dir(attachment) {
+			v = o.agent // the attachment carve-out governs the agent's deny set
+		}
+		r := statRequestAs(o, v, c.root, c.path)
 		var answer struct {
 			IsDir bool `json:"is_dir"`
 		}
@@ -231,7 +241,7 @@ func TestFSStatFoldersFilesHomeAndProtection(t *testing.T) {
 	}
 	o.write(t, o.home, ".ssh/key", "SECRET")
 	for _, c := range [][2]string{{"~/.ssh", "key"}, {"~", ".ssh/key"}, {"~", ".ssh/missing"}, {filepath.Dir(attachment), ""}} {
-		r := statRequest(o, c[0], c[1])
+		r := statRequestAs(o, o.agent, c[0], c[1])
 		if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") {
 			t.Errorf("protected stat = %d %s", r.Code, r.Body.String())
 		}
@@ -277,7 +287,7 @@ func TestFSActHomeResolutionAndDenylist(t *testing.T) {
 	}
 	o.write(t, o.home, ".ssh/key", "SECRET")
 	for _, c := range [][2]string{{"~/.ssh", "key"}, {"~", ".ssh/key"}, {"~/", ".ssh/key"}, {"~", ".ssh/missing"}} {
-		r := actRequestAs(o.d, http.MethodPost, o.local.peer, o.local.host, "http://"+o.local.host, "", actBody(c[1], "open", c[0]))
+		r := actRequestAs(o.d, http.MethodPost, o.local.peer, o.local.host, "http://"+o.local.host, "", actBody(c[1], "open", c[0]), agentCurl)
 		if r.Code != 403 || len(host.take()) != 0 {
 			t.Errorf("protected home act = %d %s", r.Code, r.Body.String())
 		}
@@ -310,10 +320,10 @@ func TestFSAttachmentDashboardAliasCannotWaiveSecretRoot(t *testing.T) {
 	if _, ok := attachmentDenySet(path); ok {
 		t.Fatal("dashboard alias waived secret root")
 	}
-	if code, _ := o.open(t, o.local, path); code != 403 {
+	if code, _ := o.open(t, o.agent, path); code != 403 {
 		t.Errorf("secret dashboard alias preview = %d", code)
 	}
-	if code, _ := o.open(t, o.local, candidate); code != 403 {
+	if code, _ := o.open(t, o.agent, candidate); code != 403 {
 		t.Errorf("secret source preview = %d", code)
 	}
 	host := &hostRecorder{}
@@ -349,11 +359,11 @@ func TestFSAttachmentHomeAndCacheParentAliases(t *testing.T) {
 			if r := attachmentAct(o, path); r.Code != 204 {
 				t.Fatalf("alias act = %d %s", r.Code, r.Body.String())
 			}
-			code, a := o.open(t, o.local, path)
+			code, a := o.open(t, o.agent, path)
 			if code != 200 {
 				t.Fatalf("alias mint = %d", code)
 			}
-			if r := o.read(a.Src); r.Code != 200 || r.Body.String() != "ALIAS-ATTACHMENT" {
+			if r := o.readAs(o.agent, a.Src); r.Code != 200 || r.Body.String() != "ALIAS-ATTACHMENT" {
 				t.Errorf("alias capability = %d %s", r.Code, r.Body.String())
 			}
 		})
@@ -409,13 +419,13 @@ func TestFSAttachmentFreshCacheDoesNotBlockUnrelatedShape(t *testing.T) {
 	path := o.write(t, o.project, "sessions/livesession/inbox/attachments/"+testAttachmentName, "ORDINARY")
 	host := &hostRecorder{}
 	o.d.hostFiles = host.host("linux", false)
-	if code, _ := o.open(t, o.local, path); code != 200 {
+	if code, _ := o.open(t, o.agent, path); code != 200 {
 		t.Errorf("unrelated preview = %d", code)
 	}
 	if r := attachmentAct(o, path); r.Code != 204 {
 		t.Errorf("unrelated act = %d %s", r.Code, r.Body.String())
 	}
-	if r := statRequest(o, filepath.Dir(path), filepath.Base(path)); r.Code != 200 {
+	if r := statRequestAs(o, o.agent, filepath.Dir(path), filepath.Base(path)); r.Code != 200 {
 		t.Errorf("unrelated stat = %d %s", r.Code, r.Body.String())
 	}
 }
@@ -435,7 +445,7 @@ func TestFSAttachmentResolvedDashboardSymlinkStillRejected(t *testing.T) {
 	if _, ok := attachmentDenySet(path); ok {
 		t.Fatal("resolved spelling waived dashboard symlink")
 	}
-	if code, _ := o.open(t, o.local, path); code != 403 {
+	if code, _ := o.open(t, o.agent, path); code != 403 {
 		t.Errorf("resolved symlink preview = %d", code)
 	}
 	host := &hostRecorder{}

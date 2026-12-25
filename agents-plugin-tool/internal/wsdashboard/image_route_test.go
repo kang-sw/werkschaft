@@ -197,8 +197,11 @@ func TestImageRouteAccessRule(t *testing.T) {
 		{"loopback out-of-root, relative", filepath.ToSlash(rel), "PNG-OUTSIDE", o.local},
 		{"loopback attachment", filepath.ToSlash(attach), "PNG-ATTACHMENT", o.local},
 		{"loopback attachment, native", attach, "PNG-ATTACHMENT", o.local},
-		{"loopback credential", filepath.ToSlash(key), "", o.local},
-		{"loopback credential, home path", "~/.ssh/key.png", "", o.local},
+		// Credential refusals are pinned for an agent's ws/daemon.curl request,
+		// the loopback caller that keeps the deny set and its attachment carve-out.
+		{"agent attachment", filepath.ToSlash(attach), "PNG-ATTACHMENT", o.agent},
+		{"agent credential", filepath.ToSlash(key), "", o.agent},
+		{"agent credential, home path", "~/.ssh/key.png", "", o.agent},
 	} {
 		rec := serve(o.d, c.v, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(c.path), "")
 		if c.want != "" {
@@ -315,7 +318,8 @@ func TestImageRouteMissBuildsNoDenySet(t *testing.T) {
 	builds := func(path string, want int) int64 {
 		t.Helper()
 		before := deniedBasePathBuilds.Load()
-		rec := serve(o.d, o.local, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(path), "")
+		// An agent's ws/daemon.curl request keeps the deny set this cost pins.
+		rec := serve(o.d, o.agent, http.MethodGet, "/s/livesession/image?path="+url.QueryEscape(path), "")
 		if rec.Code != want {
 			t.Errorf("image %q = %d, want %d", path, rec.Code, want)
 		}

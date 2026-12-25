@@ -394,6 +394,10 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 		{filepath.ToSlash(attachment), "attachment"},
 	} {
 		path := filepath.Join(home, filepath.FromSlash(tc.path))
+		v := local
+		if tc.reason == "sensitive_path" {
+			v = asAgent(local) // credential denial is pinned for agent curl
+		}
 		writeFile(t, path, "guarded")
 		if tc.reason == "git_path" || tc.reason == "startup_guard" {
 			code, a := fsPreview(t, f, local, "root="+url.QueryEscape(home)+"&path="+url.QueryEscape(tc.path))
@@ -408,13 +412,13 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 				}
 			}
 			for _, force := range []bool{false, true} {
-				a := previewEditJSON(t, serve(f.d, local, "POST", "/s/livesession/fs/save",
+				a := previewEditJSON(t, serve(f.d, v, "POST", "/s/livesession/fs/save",
 					previewEditBody(tc.path, home, "new", "", force)), 403)
 				if a["readonly_reason"] != tc.reason {
 					t.Fatalf("%s missing=%v %+v", tc.path, missing, a)
 				}
 			}
-			a := previewEditJSON(t, serve(f.d, local, "GET", "/s/livesession/fs/source?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(tc.path), ""), 403)
+			a := previewEditJSON(t, serve(f.d, v, "GET", "/s/livesession/fs/source?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(tc.path), ""), 403)
 			if a["readonly_reason"] != tc.reason {
 				t.Fatalf("source %s %+v", tc.path, a)
 			}
@@ -435,6 +439,10 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 			if err := os.Symlink(tc.target, filepath.Join(home, tc.alias)); err != nil {
 				t.Skipf("symlinks unavailable: %v", err)
 			}
+			v := local
+			if tc.reason == "sensitive_path" {
+				v = asAgent(local) // credential denial is pinned for agent curl
+			}
 			rel := filepath.ToSlash(filepath.Join(tc.alias, tc.child))
 			if tc.reason == "symlink_escape" {
 				code, a := fsPreview(t, f, local, "root="+url.QueryEscape(home)+"&path="+url.QueryEscape(rel))
@@ -444,13 +452,13 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 			}
 			for _, name := range []string{rel, filepath.ToSlash(filepath.Join(tc.alias, "missing", "child.txt"))} {
 				for _, force := range []bool{false, true} {
-					a := previewEditJSON(t, serve(f.d, local, "POST", "/s/livesession/fs/save", previewEditBody(name, home, "new", "", force)), 403)
+					a := previewEditJSON(t, serve(f.d, v, "POST", "/s/livesession/fs/save", previewEditBody(name, home, "new", "", force)), 403)
 					if a["readonly_reason"] != tc.reason {
 						t.Fatalf("save %s %+v", name, a)
 					}
 				}
 			}
-			a := previewEditJSON(t, serve(f.d, local, "GET", "/s/livesession/fs/source?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(rel), ""), 403)
+			a := previewEditJSON(t, serve(f.d, v, "GET", "/s/livesession/fs/source?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(rel), ""), 403)
 			if a["readonly_reason"] != tc.reason {
 				t.Fatalf("source %+v", a)
 			}
@@ -464,7 +472,7 @@ func TestFSPreviewEditGuardedPathsAndLinks(t *testing.T) {
 		if err := os.Link(netrc, filepath.Join(home, "linked.txt")); err != nil {
 			t.Skipf("hardlinks unavailable: %v", err)
 		}
-		a := previewEditJSON(t, serve(f.d, local, "POST", "/s/livesession/fs/save", previewEditBody("linked.txt", home, "changed", "", true)), 403)
+		a := previewEditJSON(t, serve(f.d, asAgent(local), "POST", "/s/livesession/fs/save", previewEditBody("linked.txt", home, "changed", "", true)), 403)
 		if a["readonly_reason"] != "sensitive_path" {
 			t.Fatal(a)
 		}

@@ -53,9 +53,10 @@ func writeBody(root, dest string, paths ...string) string {
 	return string(raw)
 }
 
-// post sends a copy or move ("copy" / "move") from this machine.
-func (w *writeRig) post(op, body string) *httptest.ResponseRecorder {
-	return dragRequestAs(w.f.d, "livesession/fs/"+op, "127.0.0.1:50000", w.local, "http://"+w.local, "", "", body)
+// post sends a copy or move ("copy" / "move") from this machine, with
+// optional request marks (agentCurl).
+func (w *writeRig) post(op, body string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
+	return dragRequestAs(w.f.d, "livesession/fs/"+op, "127.0.0.1:50000", w.local, "http://"+w.local, "", "", body, marks...)
 }
 
 func (w *writeRig) ok(op, body string) fsWriteResult {
@@ -419,7 +420,8 @@ func TestFSWriteRefusesSensitivePaths(t *testing.T) {
 		"move into .ssh":   {"move", writeBody(home, ".ssh", "plain.txt")},
 		"move the key out": {"move", writeBody(home, "box", ".ssh/id_rsa")},
 	} {
-		if r := w.post(c[0], c[1]); r.Code != http.StatusBadRequest {
+		// Credential refusals are pinned for an agent's ws/daemon.curl request.
+		if r := w.post(c[0], c[1], agentCurl); r.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", name, r.Code)
 		}
 	}
@@ -454,14 +456,14 @@ func uploadBody(t *testing.T, files []uploadFile, dirs []string) (string, *bytes
 	return mw.FormDataContentType(), &buf
 }
 
-func (w *writeRig) upload(query string, files []uploadFile, dirs []string) *httptest.ResponseRecorder {
+func (w *writeRig) upload(query string, files []uploadFile, dirs []string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 	ct, body := uploadBody(w.t, files, dirs)
 	req := httptest.NewRequest(http.MethodPost, "/s/livesession/fs/upload?"+query, body)
 	req.RemoteAddr, req.Host = "127.0.0.1:50000", w.local
 	req.Header.Set("Origin", "http://"+w.local)
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
-	localhostTestHandler(nil, w.f.d).ServeHTTP(rec, req)
+	localhostTestHandler(nil, w.f.d).ServeHTTP(rec, marked(req, marks))
 	return rec
 }
 
@@ -680,10 +682,10 @@ func TestFSWriteRefusesDeniedAliases(t *testing.T) {
 	if w.exists("hl/key") {
 		writeFile(t, w.path("hl/plain.txt"), "PLAIN")
 		before := tree(t, w.path("docs"))
-		if r := w.post("copy", writeBody("", "docs", "hl")); r.Code != http.StatusBadRequest {
+		if r := w.post("copy", writeBody("", "docs", "hl"), agentCurl); r.Code != http.StatusBadRequest {
 			t.Errorf("copy of a folder holding a credential hardlink = %d %q, want 400", r.Code, r.Body.String())
 		}
-		if r := w.post("copy", writeBody("", "docs", "hl/key")); r.Code != http.StatusBadRequest {
+		if r := w.post("copy", writeBody("", "docs", "hl/key"), agentCurl); r.Code != http.StatusBadRequest {
 			t.Errorf("copy of a credential hardlink = %d, want 400", r.Code)
 		}
 		if got := tree(t, w.path("docs")); !reflect.DeepEqual(got, before) {
@@ -697,10 +699,10 @@ func TestFSWriteRefusesDeniedAliases(t *testing.T) {
 		t.Skip("this file system tells NFC and NFD names apart: no alias spelling to test")
 	}
 	alias := filepath.Join(base, nfd)
-	if r := w.upload("root="+url.QueryEscape(alias)+"&dest=", []uploadFile{{".ssh/authorized_keys", 1, "k"}}, nil); r.Code != http.StatusBadRequest {
+	if r := w.upload("root="+url.QueryEscape(alias)+"&dest=", []uploadFile{{".ssh/authorized_keys", 1, "k"}}, nil, agentCurl); r.Code != http.StatusBadRequest {
 		t.Errorf("upload under an alias root of home into .ssh = %d %q, want 400", r.Code, r.Body.String())
 	}
-	if r := w.post("copy", writeBody(base, "", nfd)); r.Code != http.StatusBadRequest {
+	if r := w.post("copy", writeBody(base, "", nfd), agentCurl); r.Code != http.StatusBadRequest {
 		t.Errorf("copy of home by an alias spelling = %d %q, want 400", r.Code, r.Body.String())
 	}
 	if got := tree(t, home); !reflect.DeepEqual(got, []string{".netrc", ".ssh", ".ssh/id_rsa"}) {

@@ -45,7 +45,7 @@ func (h *hostRecorder) take() [][]string {
 	return out
 }
 
-func actRequestAs(d *Daemon, method, peer, host, origin, cookie, body string) *httptest.ResponseRecorder {
+func actRequestAs(d *Daemon, method, peer, host, origin, cookie, body string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/s/livesession/fs/act", strings.NewReader(body))
 	req.RemoteAddr = peer
 	req.Host = host
@@ -57,7 +57,7 @@ func actRequestAs(d *Daemon, method, peer, host, origin, cookie, body string) *h
 		req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: cookie})
 	}
 	rec := httptest.NewRecorder()
-	localhostTestHandler(nil, d).ServeHTTP(rec, req)
+	localhostTestHandler(nil, d).ServeHTTP(rec, marked(req, marks))
 	return rec
 }
 

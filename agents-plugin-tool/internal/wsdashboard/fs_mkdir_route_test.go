@@ -97,7 +97,13 @@ func TestFsMkdirDeniedPaths(t *testing.T) {
 			{Root: `//server/share`, Name: "blocked"},
 		} {
 			raw, _ := json.Marshal(req)
-			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw))
+			var marks []func(*http.Request) *http.Request
+			if req.Root == home || req.Root == filepath.Join(home, ".ssh") {
+				// The credential rows are pinned for an agent's ws/daemon.curl
+				// request; syntax rows stay the owner's.
+				marks = append(marks, agentCurl)
+			}
+			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw), marks...)
 			want := 400
 			if req.Root == filepath.Join(home, ".ssh") {
 				want = 403
@@ -146,7 +152,11 @@ func TestFsMkdirRootErrorEnvelope(t *testing.T) {
 			{"relative", 400, "root must be an absolute folder path"},
 		} {
 			raw, _ := json.Marshal(fsMkdirRequest{Root: tc.root, Name: "new-folder"})
-			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw))
+			var marks []func(*http.Request) *http.Request
+			if tc.status == 403 {
+				marks = append(marks, agentCurl) // credential denial: agent curl
+			}
+			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw), marks...)
 			if res.Code != tc.status {
 				t.Fatalf("%s %q: %d %s", rid, tc.root, res.Code, res.Body.String())
 			}

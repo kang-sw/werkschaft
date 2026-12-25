@@ -40,6 +40,9 @@ type outsideFixture struct {
 	home, away string
 	local, lan viewer
 	bare       viewer
+	// agent is the local viewer as an agent's ws/daemon.curl request,
+	// which keeps the credential deny set the owner may bypass.
+	agent viewer
 }
 
 func startOutsideFixture(t *testing.T) *outsideFixture {
@@ -58,6 +61,7 @@ func startOutsideFixture(t *testing.T) *outsideFixture {
 	}
 	o.pageFixture = startPageFixture(t, lanMode)
 	o.local, o.lan = fsViewers(t, o.pageFixture)
+	o.agent = asAgent(o.local)
 	o.bare = viewer{name: "LAN peer, no token", peer: "192.168.7.31:50000", host: "192.168.7.20:" + strconv.Itoa(o.d.Endpoint().Port)}
 	return o
 }
@@ -97,18 +101,24 @@ func (o *outsideFixture) linked(t *testing.T, path string) fsOutsideAnswer {
 	return a
 }
 
-// refused links path on the board and expects the mint to refuse it.
+// refused links path on the board and expects the agent's mint to refuse
+// it by the credential deny set.
 func (o *outsideFixture) refused(t *testing.T, why, path string) {
 	t.Helper()
 	o.src.link("livesession", path)
-	if code, a := o.open(t, o.local, path); code != http.StatusForbidden {
+	if code, a := o.open(t, o.agent, path); code != http.StatusForbidden {
 		t.Errorf("%s: mint %s = %d %+v, want 403", why, path, code, a)
 	}
 }
 
 // read gets a capability URL as the local viewer.
 func (o *outsideFixture) read(target string) *httptest.ResponseRecorder {
-	return serve(o.d, o.local, http.MethodGet, target, "")
+	return o.readAs(o.local, target)
+}
+
+// readAs gets a URL as v, such as o.agent for credential denial.
+func (o *outsideFixture) readAs(v viewer, target string) *httptest.ResponseRecorder {
+	return serve(o.d, v, http.MethodGet, target, "")
 }
 
 // under is the URL of name under the capability prefix of a document URL.
@@ -412,7 +422,7 @@ func TestFSOutsideShrinksAWideFolderToTheFile(t *testing.T) {
 // ~/.docker opens nothing, whatever its type (text, markdown, an image, an
 // HTML file), by the path as written even when it resolves elsewhere, and
 // by the path it resolves to even when it is written elsewhere; a path that
-// only resembles one opens.
+// only resembles one opens. Refusals are pinned for an agent's curl request.
 func TestFSOutsideNeverOpensAnAlwaysDeniedPath(t *testing.T) {
 	o := startOutsideFixture(t)
 	for _, name := range []string{

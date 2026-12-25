@@ -47,6 +47,30 @@ type viewer struct {
 	cookie      string // the LAN token cookie, when set
 	localCookie bool   // carry the real localhost credential
 	browser     bool   // include an Origin on reads too, unlike machine callers
+	agent       bool   // an agent's ws/daemon.curl self-request (agentCurl)
+}
+
+// agentCurl marks r as an agent's in-process ws/daemon.curl request: a
+// loopback caller holding the localhost credential that keeps the full
+// credential deny set (fileViewer). Mark only requests whose assertions pin
+// that denial; owner, LAN and malformed-path assertions stay unmarked.
+func agentCurl(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), daemonCurlKey{}, true))
+}
+
+// asAgent is v sending its requests as an agent's ws/daemon.curl request.
+func asAgent(v viewer) viewer {
+	v.name += " (agent curl)"
+	v.agent = true
+	return v
+}
+
+// marked applies request marks such as agentCurl to a fixture request.
+func marked(r *http.Request, marks []func(*http.Request) *http.Request) *http.Request {
+	for _, mark := range marks {
+		r = mark(r)
+	}
+	return r
 }
 
 // serve runs one request through the daemon's handler as v and returns the
@@ -88,8 +112,12 @@ func serveWithContext(parent context.Context, d *Daemon, v viewer, method, targe
 	if method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/events") {
 		cancel()
 	}
+	req = req.WithContext(ctx)
+	if v.agent {
+		req = agentCurl(req)
+	}
 	rec := httptest.NewRecorder()
-	d.Handler().ServeHTTP(rec, req.WithContext(ctx))
+	d.Handler().ServeHTTP(rec, req)
 	return rec
 }
 
