@@ -36,6 +36,11 @@
 .shell-bottom .usage-key, .shell-bottom .usage-percent { line-height: 1; }
 .shell-bottom .usage-pace { font-size: 9.5px; line-height: 1; }
 .shell-bottom .usage-burn { font-size: 9.5px; line-height: 1; }
+/* Mid-dot between the trend delta and the weekly burn. It sits on .usage-burn-v,
+   not .usage-burn, so its width stays inside the .usage-burn-v measurement that
+   rail.js botWatch sums in both .bu-base and .bu states. The + selector keeps it
+   off the pill whenever the delta is absent, and visibility hiding removes it. */
+.shell-bottom .usage-pace + .usage-burn > .usage-burn-v::before { content: "\00b7"; margin-right: 2.5px; color: var(--wb-muted-fg); }
 .shell-bottom .usage-mini svg { width: 14px; height: 14px; }
 .shell-bottom.bu .usage-toggle { width: 24px; padding: 0; justify-content: center; }
 .shell-bottom.bu .usage-toggle > :not(.usage-mini) { display: none; }

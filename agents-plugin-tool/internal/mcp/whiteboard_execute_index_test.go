@@ -104,6 +104,7 @@ func TestWhiteboardExecuteIndexNoopCurrentTopics(t *testing.T) {
 	seedIndexBoard(t, f)
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
+	w.readBoard(t)
 	w.proc.reply("## Changes\nNothing needed.")
 	got := executeResult(t, call.await(t), false)
 	if got.Status != "noop" || got.BoardIndex == nil || len(got.BoardIndex.Touched) != 0 {

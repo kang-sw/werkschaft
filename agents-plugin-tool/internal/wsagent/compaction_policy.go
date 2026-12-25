@@ -53,7 +53,11 @@ func (c *conv) loadCompaction() {
 // board workers (boardRoute set) retain worker policy. It never flips
 // rec.Lead, so worker restore, natural-end and read-only semantics stay.
 func (c *conv) leadLikeCompaction() bool {
-	return c.rec.Lead || (c.rec.isBoardSidecar() && c.boardRoute.Load() == nil)
+	if c.rec.Lead {
+		return true
+	}
+	rec := c.record()
+	return rec.isBoardSidecar() && c.boardRoute.Load() == nil
 }
 
 func (c *conv) wsManagedLeadCompaction() bool {

@@ -170,11 +170,24 @@ func whiteboardDirtyingTool(name string) bool {
 // or claims inputs from the lead's current inbox.
 func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any, sublead *subleadBoard) response {
 	const tool = "whiteboard.update"
+	sidecar := sublead != nil && sublead.sidecar
+	// Every executor entry counts toward the request's board-tool
+	// evidence; a refusal that charges no intent key also counts as
+	// unattributed so prepare cannot settle it as a clean noop. The deferred
+	// charge runs after update.unlock (LIFO), never under p.mu.
+	attributed := false
+	if sidecar {
+		s.noteBoardExecutorCall(sublead, boardExecutorUpdate)
+		defer func() {
+			if !attributed {
+				s.noteBoardExecutorCall(sublead, boardExecutorUnattributedUpdate)
+			}
+		}()
+	}
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	sidecar := sublead != nil && sublead.sidecar
 	refusal := func(problems []string) string {
 		if sublead != nil && !sidecar {
 			return s.commandRefusal(tool, problems, whiteboardStatusPlaybookName)
@@ -193,6 +206,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				if commandText, ok := raw.(string); ok {
 					if update := s.boardIntentCandidateForCommands(sublead, commandText); update != nil {
 						update.chargeRefusal(problems)
+						attributed = true
 					}
 				}
 			}
@@ -214,7 +228,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		if sublead.boardKey != key {
 			return toolErrorTextResponse(id, "whiteboard executor owner mismatch")
 		}
-		update, commands, err = s.boardIntentUpdate(sublead, commands)
+		update, commands, attributed, err = s.boardIntentUpdate(sublead, commands)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -411,6 +425,9 @@ func (s *Server) handleWhiteboardQuery(ctx context.Context, id json.RawMessage, 
 	if sublead != nil && sublead.explorer {
 		return s.handleExplorerQuery(ctx, id, args, sublead)
 	}
+	// An executor read counts even when refused, as a daemon-observed
+	// board-tool call for this request.
+	s.noteBoardExecutorCall(sublead, boardExecutorRead)
 	key, err := sessionStateKey(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)

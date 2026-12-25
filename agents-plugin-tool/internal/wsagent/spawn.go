@@ -46,6 +46,10 @@ type TurnResult struct {
 	// interruption. Error describes a failed or interrupted turn.
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// ToolFailures is the harness-observed failed tool-call total of the
+	// settled turn (wslive TurnTelemetry.ToolCallsFailed; 0 without live
+	// state). Runtime-only: TurnResult is serialized into legacy child mail.
+	ToolFailures int `json:"-"`
 	// diagnostic carries parent-mail-only details (for example the bounded
 	// degeneration sample). It is never persisted or shown in the ring.
 	diagnostic string
@@ -428,6 +432,11 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		mark = max(mark, c.rec.BoardSidecarMark)
 	}
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, Message: c.reply, mark: mark}
+	// The live counters reset only at turn start and TurnEnd already closed
+	// unfinished calls, so this is the settled turn's total. Loop-owned read.
+	if !recovered && c.live != nil && c.live.st != nil {
+		res.ToolFailures = c.live.st.TurnTelemetry().ToolCallsFailed
+	}
 	if status == TurnFailed && errText == degenerationAbortedError {
 		res.diagnostic = c.degenerationMailDiagnostic
 	}

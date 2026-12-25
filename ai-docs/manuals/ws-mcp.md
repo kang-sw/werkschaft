@@ -809,10 +809,13 @@ under `<cache root>/dashboard/`:
   the lock-owning daemon: schema 1, retained executable path, version, SHA-256
   and build time. Still written and retained alongside its hashed
   `ws-mcp-dashboard-<sha256[:16]><ext>` twin for older launchers (and on
-  Windows as verified restore bytes if a running daemon detects canonical
-  drift); new Windows launches execute only `bin/ws-mcp-dashboard.exe` and
-  never the twin. Hosted launchers reread and validate it only when a daemon
-  start is needed. Older daemons ignore it; settled binaries remain available.
+  Windows and macOS as verified restore bytes if a running daemon detects
+  canonical drift). New Windows launches execute only
+  `bin/ws-mcp-dashboard.exe` and never the twin. On macOS, the Python starter
+  runs the staged twin when canonical does not match, while winning daemons and
+  holders execute only `bin/ws-mcp-dashboard`. Hosted launchers reread and
+  validate it only when a daemon start is needed. Older daemons ignore it;
+  settled binaries remain available.
   The retired `hosted-plugin-roots.json` registry is ignored, not migrated.
 - `hosted-packages/<ws|wsflow>/<hash>/` - retained launcher plus that package's
   five embedded manifests.
@@ -820,9 +823,11 @@ under `<cache root>/dashboard/`:
   pid, version, and the shutdown token; `launcher-start.lock` - the persistent
   advisory lock updated Python launchers and `scripts/dev.py` hold across a
   necessary daemon start (Electron's Go child joins it via `JoinStarterLock`);
-  `bin/ws-mcp-dashboard.exe` and `bin/ws-mcp-dashboard.publish.lock` - on
-  Windows, the single canonical daemon executable and its exclusive
-  share-mode-zero publication lock;
+  `bin/ws-mcp-dashboard[.exe]` and `bin/ws-mcp-dashboard.publish.lock` - on
+  Windows and macOS, the single canonical daemon executable (single-link `0755`
+  on macOS) and its publisher lock (Windows exclusive share-mode-zero open;
+  macOS Go-only `gofrs/flock` on the persistent empty file, never unlinked, no
+  Node/Python change);
   `dashboard.log` - the running daemon's
   log, including one line per session added to or removed from its index;
   `lan-token` - the LAN access token (LAN mode only), kept across daemon
@@ -3182,11 +3187,24 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    `keepRunning`) and only a winning replacement publishes. The hashed
    `ws-mcp-dashboard-<sha256[:16]><ext>` twin (`StageExecutable` /
    `LaunchCandidate`) is still written and retained with schema-1
-   `last-running-executable.json` for older launchers (and used on Windows by
-   `PrepareHolderLaunch` to restore canonical bytes if a running daemon sees
-   canonical drift when no starter holds `launcher-start.lock`), but new Windows
-   code never executes the twin. On macOS, callers execute the stable
-   `<daemon dir>/bin/ws-mcp-dashboard` path when matching; on Linux, callers
+   `last-running-executable.json` for older launchers (and used on Windows and
+   macOS by `PrepareHolderLaunch` to restore canonical bytes if a running daemon
+   sees canonical drift when no starter holds `launcher-start.lock`). New
+   Windows code never executes the twin. On macOS, the Python starter still runs
+   the staged twin when `bin/ws-mcp-dashboard` does not match
+   (`agents-plugin-wsflow/bin/ws-mcp-launcher.py:1954-1959,1996-2006`), while
+   winning daemons and holders execute only canonical `bin/ws-mcp-dashboard`.
+   `LaunchCandidate` stages only the twin without taking the publisher lock.
+   Go's winning detached launch (`internal/wsdashboard/spawn_launch_darwin.go`
+   / `spawn_launch_canonical.go`) acquires the Go-only `gofrs/flock`
+   `bin/ws-mcp-dashboard.publish.lock` (lock order `launcher-start.lock`, then
+   `ws-mcp-dashboard.publish.lock`, no Node/Python changes), publishes the
+   canonical single-link `0755` `<daemon dir>/bin/ws-mcp-dashboard`, and spawns
+   via direct `setsid` to preserve kernel starter ancestry while holding the
+   lock through `wsexecidentity.Await` (`WS_DASHBOARD_EXPECTED_HASH`). Core,
+   PTY, and Shard holder launches share `PrepareHolderLaunch` without handle
+   pinning and retry bounded `wsexecidentity.Await`/fresh-or-forwarded mismatch
+   races up to 3 total attempts (`internal/wsholdergo`). On Linux, callers
    execute their own launch image.
 
    Callers pass `WS_MCP_DAEMON_START_SERVE=1` (consumed and scrubbed

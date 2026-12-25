@@ -345,3 +345,216 @@ func TestSplitBaseSchemaOnlyBypass(t *testing.T) {
 		t.Fatalf("schemaOnly discovery text = %q, want a schema", text)
 	}
 }
+
+// splitBaseForeignWant is the exact foreign-key write refusal (#364).
+func splitBaseForeignWant(tool, sessionRoot, base string) string {
+	return tool + ": refused for a foreign session_key (a relative path resolves against this connection's write base, not the session root)\nsession root: " + sessionRoot + "\nwrite base: " + base + "\nRetry with an explicit absolute path."
+}
+
+func splitBaseForeignServer(root string, binding *FileWriteSession, env []string) *Server {
+	return NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env, Conversation: "bound", FileWrites: binding})
+}
+
+// Matrix items 1-8: relative fs.write/fs.edit under a found foreign key
+// whose root equals its own cwd (so Row 67 passes) but differs from the
+// connection write base.
+func TestSplitBaseForeignWriteRefusalMatrix(t *testing.T) {
+	lead := t.TempDir()
+	foreign := t.TempDir()
+	relWrite := map[string]any{"path": "x.txt", "content": "y"}
+	relEdit := map[string]any{"path": "x.txt", "edits": []map[string]string{{"oldText": "a", "newText": "b"}}}
+	absWrite := map[string]any{"path": filepath.Join(foreign, "x.txt"), "content": "y"}
+	bind := func(root, cwd string) *FileWriteSession {
+		return &FileWriteSession{Root: root, Cwd: cwd, Authority: wsfs.AuthorityWorkdirWrite}
+	}
+	entry := sessionEntry{root: foreign, cwd: foreign}
+
+	t.Run("relative write and edit refused exactly", func(t *testing.T) {
+		s := splitBaseForeignServer(lead, bind(lead, lead), []string{})
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{{"fs.write", relWrite}, {"fs.edit", relEdit}} {
+			got := s.splitBaseRefusalText(tc.tool, tc.args, "foreign-key", entry, true)
+			if want := splitBaseForeignWant(tc.tool, foreign, lead); got != want {
+				t.Fatalf("%s refusal =\n%q\nwant\n%q", tc.tool, got, want)
+			}
+			if strings.Contains(got, "the session root and cwd differ") {
+				t.Fatalf("%s refusal used the Row 67 text: %q", tc.tool, got)
+			}
+		}
+	})
+
+	t.Run("absolute path passes", func(t *testing.T) {
+		s := splitBaseForeignServer(lead, bind(lead, lead), []string{})
+		if got := s.splitBaseRefusalText("fs.write", absWrite, "foreign-key", entry, true); got != "" {
+			t.Fatalf("absolute write refusal = %q, want none", got)
+		}
+	})
+
+	t.Run("relative reads unchanged", func(t *testing.T) {
+		s := splitBaseForeignServer(lead, bind(lead, lead), []string{})
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"fs.read", map[string]any{"path": "x.txt"}},
+			{"fs.list", map[string]any{"path": "."}},
+			{"fs.grep", map[string]any{"path": "."}},
+			{"fs.glob", map[string]any{"path": "."}},
+		} {
+			if got := s.splitBaseRefusalText(tc.tool, tc.args, "foreign-key", entry, true); got != "" {
+				t.Fatalf("%s refusal = %q, want none (no Row 67 split)", tc.tool, got)
+			}
+		}
+	})
+
+	t.Run("binding cwd equal to entry root passes even if binding root differs", func(t *testing.T) {
+		s := splitBaseForeignServer(lead, bind(lead, foreign), []string{})
+		if got := s.splitBaseRefusalText("fs.write", relWrite, "foreign-key", entry, true); got != "" {
+			t.Fatalf("refusal = %q, want none (write base == session root)", got)
+		}
+	})
+
+	t.Run("empty binding cwd falls back to root", func(t *testing.T) {
+		s := splitBaseForeignServer(lead, bind(lead, ""), []string{})
+		if got, want := s.splitBaseRefusalText("fs.write", relWrite, "foreign-key", entry, true), splitBaseForeignWant("fs.write", foreign, lead); got != want {
+			t.Fatalf("refusal =\n%q\nwant\n%q", got, want)
+		}
+		same := splitBaseForeignServer(foreign, bind(foreign, ""), []string{})
+		if got := same.splitBaseRefusalText("fs.write", relWrite, "foreign-key", entry, true); got != "" {
+			t.Fatalf("refusal = %q, want none (fallback root == session root)", got)
+		}
+	})
+
+	t.Run("lexically equal missing base passes", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing")
+		e := sessionEntry{root: missing, cwd: missing}
+		for _, base := range []string{missing + string(filepath.Separator), filepath.Join(missing, "."), filepath.Join(missing, "gone", "..")} {
+			s := splitBaseForeignServer(lead, bind(lead, base), []string{})
+			if got := s.splitBaseRefusalText("fs.write", relWrite, "foreign-key", e, true); got != "" {
+				t.Fatalf("base %q refusal = %q, want none", base, got)
+			}
+		}
+	})
+
+	t.Run("symlink spelling of the same root passes", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(lead, link); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		s := splitBaseForeignServer(lead, bind(lead, lead), []string{})
+		if got := s.splitBaseRefusalText("fs.write", relWrite, "foreign-key", sessionEntry{root: link, cwd: link}, true); got != "" {
+			t.Fatalf("symlink-spelled root refusal = %q, want none", got)
+		}
+	})
+
+	t.Run("no binding and unknown key fail open", func(t *testing.T) {
+		unbound := NewServerWithOptions(ServerOptions{Root: lead, Version: "test", Env: []string{}})
+		if got := unbound.splitBaseRefusalText("fs.write", relWrite, "foreign-key", entry, true); got != "" {
+			t.Fatalf("nil fileWrites refusal = %q, want none", got)
+		}
+		s := splitBaseForeignServer(lead, bind(lead, lead), []string{})
+		if got := s.splitBaseRefusalText("fs.write", relWrite, "unknown-key", sessionEntry{}, false); got != "" {
+			t.Fatalf("unknown key refusal = %q, want none", got)
+		}
+	})
+}
+
+// Matrix items 9-11: the connection's own key keeps Row 67 alone, Row 67
+// precedes the new clause, and Rig Studio is exempt from the new clause.
+func TestSplitBaseForeignWriteExclusionsAndPrecedence(t *testing.T) {
+	lead := t.TempDir()
+	foreign := t.TempDir()
+	foreignSub := filepath.Join(foreign, "sub")
+	if err := os.Mkdir(foreignSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relWrite := map[string]any{"path": "x.txt", "content": "y"}
+	const connKey = "conn-key-for-test"
+	binding := func() *FileWriteSession {
+		return &FileWriteSession{Root: lead, Cwd: lead, Authority: wsfs.AuthorityWorkdirWrite}
+	}
+	const newClause = "refused for a foreign session_key"
+
+	own := splitBaseForeignServer(lead, binding(), []string{wsagent.EnvAgentSessionKey + "=" + connKey})
+	if got := own.splitBaseRefusalText("fs.write", relWrite, connKey, sessionEntry{root: lead, cwd: lead}, true); got != "" {
+		t.Fatalf("own key, root == write base refusal = %q, want none", got)
+	}
+	if got := own.splitBaseRefusalText("fs.write", relWrite, connKey, sessionEntry{root: foreign, cwd: foreign}, true); strings.Contains(got, newClause) {
+		t.Fatalf("own key yielded the foreign-key text: %q", got)
+	}
+
+	s := splitBaseForeignServer(lead, binding(), []string{})
+	got := s.splitBaseRefusalText("fs.write", relWrite, "foreign-key", sessionEntry{root: foreign, cwd: foreignSub}, true)
+	if !strings.Contains(got, "refused in a split session (the session root and cwd differ)") || strings.Contains(got, newClause) {
+		t.Fatalf("Row 67 precedence refusal = %q, want the split-session text only", got)
+	}
+
+	rigPass := sessionEntry{root: foreign, cwd: foreign, companionRole: CompanionRoleRigStudio}
+	if got := s.splitBaseRefusalText("fs.write", relWrite, "rig-key", rigPass, true); got != "" {
+		t.Fatalf("rig studio foreign write refusal = %q, want exemption", got)
+	}
+	rigSplit := sessionEntry{root: foreign, cwd: foreignSub, companionRole: CompanionRoleRigStudio}
+	got = s.splitBaseRefusalText("fs.write", relWrite, "rig-key", rigSplit, true)
+	if want := "fs.write: refused in a split session (the session root and cwd differ)\nsession root: " + foreign + "\ncwd: " + foreignSub + "\nRetry with an explicit absolute path."; got != want {
+		t.Fatalf("rig studio Row 67 refusal =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// Matrix items 12-14: real dispatch. A registered foreign pooled-worktree
+// key (root == cwd, != the connection write base) is refused for relative
+// writes with zero effects; the absolute retry succeeds under unchanged
+// write admission; schemaOnly discovery stays open.
+func TestSplitBaseForeignWriteDispatchNoEffectsAndAbsoluteRetry(t *testing.T) {
+	s, _, root, sub, plain, _, _, _, rec := splitBaseIntegrationFixture(t)
+	mustWrite(t, plain, "edit.txt", "old\n")
+	// A pooled-worktree-style foreign key: its root equals its cwd.
+	plainKey := splitBaseMint(t, s, plain, plain)
+	editArgs := map[string]any{"path": "edit.txt", "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}
+
+	resp := splitBaseCallWithKey(t, s, plainKey, "fs.write", map[string]any{"path": "escape.txt", "content": "x"})
+	if want := splitBaseForeignWant("fs.write", plain, sub); resp.splitBaseRefusal != want || splitBaseResponseText(t, resp) != want || !responseIsError(resp) {
+		t.Fatalf("write refusal marker=%q text=%q, want exact %q", resp.splitBaseRefusal, splitBaseResponseText(t, resp), want)
+	}
+	resp = splitBaseCallWithKey(t, s, plainKey, "fs.edit", editArgs)
+	if want := splitBaseForeignWant("fs.edit", plain, sub); resp.splitBaseRefusal != want || splitBaseResponseText(t, resp) != want || !responseIsError(resp) {
+		t.Fatalf("edit refusal marker=%q text=%q, want exact %q", resp.splitBaseRefusal, splitBaseResponseText(t, resp), want)
+	}
+	resp = splitBaseCallEnvelope(t, s, plainKey, "fs.write", map[string]any{"path": "escape.txt", "content": "x"})
+	if want := splitBaseForeignWant("fs.write", plain, sub); resp.splitBaseRefusal != want {
+		t.Fatalf("envelope write refusal marker = %q, want %q", resp.splitBaseRefusal, want)
+	}
+
+	if rec.record != 0 || rec.approve != 0 || rec.approveOutside != 0 {
+		t.Fatalf("refused writes reached admission: record=%d approve=%d approveOutside=%d", rec.record, rec.approve, rec.approveOutside)
+	}
+	for _, gone := range []string{filepath.Join(root, "escape.txt"), filepath.Join(sub, "escape.txt"), filepath.Join(plain, "escape.txt")} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("refused write created %s (stat err %v)", gone, err)
+		}
+	}
+	for _, edited := range []string{filepath.Join(plain, "edit.txt"), filepath.Join(sub, "edit.txt")} {
+		if data, err := os.ReadFile(edited); err != nil || string(data) != "old\n" {
+			t.Fatalf("refused edit changed %s: %q %v", edited, data, err)
+		}
+	}
+
+	target := filepath.Join(plain, "retry.txt")
+	if out, failed := rawCorrelatedToolCall(t, s, "fs.write", "foreign-abs-write", map[string]any{
+		"session_key": plainKey, "path": target, "content": "landed\n",
+	}); failed {
+		t.Fatalf("absolute retry failed: %s", out)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "landed\n" {
+		t.Fatalf("absolute retry target = %q %v", data, err)
+	}
+	if rec.record != 1 {
+		t.Fatalf("records after absolute retry = %d, want 1", rec.record)
+	}
+
+	resp = splitBaseCallTool(t, s, "call", map[string]any{"tool": "fs.write", "session_key": plainKey})
+	if text := splitBaseResponseText(t, resp); resp.splitBaseRefusal != "" || strings.Contains(text, "foreign session_key") {
+		t.Fatalf("schemaOnly discovery = %q (marker %q), want open discovery", text, resp.splitBaseRefusal)
+	}
+}
