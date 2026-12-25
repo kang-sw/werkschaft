@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdirwatch"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -595,5 +597,210 @@ func TestPrefetchCloseCancelsAndJoins(t *testing.T) {
 	})
 	if gen, _ := generation(t, h.m, repo.root, h.shared); gen != 0 {
 		t.Fatalf("generation after Close = %d, want the record gone", gen)
+	}
+}
+
+// A dirty file one request's OpenDirty denied stays out of the shared
+// snapshot only for callers that would not see it anyway. With a healthy
+// watcher vouching past the TTL, a denial from a background prefetch is
+// carried by targeted refreshes and costs a caller whose Include rejects the
+// path no git; the first search whose Include admits it (nil admits all)
+// runs one git status and reads it again through its own OpenDirty, with no
+// new file event, and a guard that still denies keeps it hidden.
+func TestDirtyDeniedPathRecheckedForAdmittingSearch(t *testing.T) {
+	clock := useFakeClock(t)
+	log := &spawnLog{}
+	done := make(chan error, 4)
+	h, fw := watchedHarness(t, log, managerHooks{prefetched: func(_ string, err error) { done <- err }})
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld"), "sec/secret.go": goFunc("SecretOld")})
+	repo.write("sec/secret.go", goFunc("SecretDirty"))
+
+	var mu sync.Mutex
+	refused := 0
+	deny := func(p string) (*os.File, error) {
+		if filepath.Base(filepath.Dir(p)) == "sec" {
+			mu.Lock()
+			refused++
+			mu.Unlock()
+			return nil, fs.ErrNotExist
+		}
+		return os.Open(p)
+	}
+	refusals := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return refused
+	}
+	var includeCalls []string // foreground only: Search calls run on this goroutine
+	hidesSec := func(rel string) bool {
+		includeCalls = append(includeCalls, rel)
+		return !strings.HasPrefix(rel, "sec/")
+	}
+	opener := &countingOpener{}
+	permitted := h.opts(repo)
+	permitted.OpenDirty = opener.open
+	denying := h.opts(repo)
+	denying.OpenDirty = deny
+	find := func(what string, opts Options, include func(string) bool, pattern string) []string {
+		t.Helper()
+		res, err := h.m.Search(context.Background(), opts, Query{Pattern: pattern, Limit: 100, Include: include})
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return rowNames(res)
+	}
+	denied := func(what string, want ...string) {
+		t.Helper()
+		var got []string
+		if s := h.clone(h.shared).snapshot(repo.root); s != nil {
+			got = s.denied
+		}
+		assertStrings(t, what+" denied marker", got, want...)
+	}
+
+	assertStrings(t, "cold", find("cold", permitted, nil, "Secret"), "sec/secret.go:SecretDirty")
+	assertGit(t, "cold", log, 1, 1)
+	denied("cold")
+	opener.take(repo.root)
+
+	// A background prefetch under the denying guard drops the dirty row; it
+	// never runs any Include.
+	repo.write("sec/secret.go", goFunc("SecretNew"))
+	h.m.HintWrite(filepath.Join(repo.root, "sec", "secret.go"), func(string, string) (Options, bool) { return denying, true })
+	if err, ok := wstestutil.WaitSignalOr[error](t, "prefetch finished", nil, done); !ok || err != nil {
+		t.Fatalf("prefetch = %v (result %v)", err, ok)
+	}
+	assertGit(t, "denied prefetch", log, 0, 0)
+	if got := refusals(); got != 1 {
+		t.Fatalf("prefetch refusals %d, want 1", got)
+	}
+	denied("prefetch", "sec/secret.go")
+
+	// Past the TTL the watcher vouches: a caller whose Include rejects the
+	// denied path is answered warm, then targeted, with no git and no read
+	// of the denied path, which the targeted refresh carries.
+	clock.advance(2 * snapshotTTL)
+	assertStrings(t, "rejecting warm", find("rejecting warm", denying, hidesSec, "Secret"))
+	assertGit(t, "rejecting warm", log, 0, 0)
+	assertStrings(t, "include asked", includeCalls, "sec/secret.go")
+	repo.write("a.go", goFunc("AlphaNew"))
+	fw.last().changed([]string{"a.go"})
+	assertStrings(t, "rejecting targeted", find("rejecting targeted", denying, hidesSec, "Alpha"), "a.go:AlphaNew")
+	assertGit(t, "rejecting targeted", log, 0, 0)
+	if got := refusals(); got != 1 {
+		t.Fatalf("targeted refresh re-read the carried path (%d refusals)", got)
+	}
+	denied("targeted", "sec/secret.go")
+
+	// The first admitting search, past the TTL and with no new event, runs
+	// one git status and reads the file through its own guard.
+	clock.advance(2 * snapshotTTL)
+	assertStrings(t, "admitting", find("admitting", permitted, nil, "Secret"), "sec/secret.go:SecretNew")
+	assertGit(t, "admitting", log, 0, 1)
+	if got := opener.take(repo.root); !containsString(got, "sec/secret.go") {
+		t.Fatalf("admitting search opened %q, want sec/secret.go", got)
+	}
+	denied("admitting")
+	clock.advance(2 * snapshotTTL)
+	assertStrings(t, "admitting warm", find("admitting warm", permitted, nil, "Secret"), "sec/secret.go:SecretNew")
+	assertGit(t, "admitting warm", log, 0, 0)
+
+	// A foreground denial by name, then an Include that admits the path
+	// while the guard still denies it: the status refresh asks that guard
+	// again and the path stays hidden. A rejecting caller still runs no git.
+	fw.last().changed([]string{"sec/secret.go"})
+	assertStrings(t, "rejecting denial", find("rejecting denial", denying, hidesSec, "Secret"))
+	assertGit(t, "rejecting denial", log, 0, 0)
+	denied("rejecting denial", "sec/secret.go")
+	before := refusals()
+	assertStrings(t, "admitting denied", find("admitting denied", denying, func(string) bool { return true }, "Secret"))
+	assertGit(t, "admitting denied", log, 0, 1)
+	if got := refusals(); got != before+1 {
+		t.Fatalf("status refresh refusals %d, want %d", got, before+1)
+	}
+	denied("admitting denied", "sec/secret.go")
+	clock.advance(2 * snapshotTTL)
+	includeCalls = nil
+	assertStrings(t, "rejecting again", find("rejecting again", denying, hidesSec, "Secret"))
+	assertGit(t, "rejecting again", log, 0, 0)
+	assertStrings(t, "include asked again", includeCalls, "sec/secret.go")
+	if got := refusals(); got != before+1 {
+		t.Fatalf("rejecting caller re-read the denied path (%d refusals)", got)
+	}
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// The denied marker stays bounded by the overlay: a denied entry the bound
+// dropped makes the snapshot retry through the TTL instead of being vouched
+// for indefinitely, and the Include recheck stops on cancellation.
+func TestDirtyDeniedMarkerBoundAndCancel(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	build := func(seen int) *snapshot {
+		r := &refresher{
+			langs:        map[string]*langState{},
+			dirtyPending: map[string]int{},
+			deniedSeen:   seen,
+			overlay: map[string]overlayEntry{
+				"b.go": {action: overlayRead, denied: true},
+				"a.go": {action: overlayRead, denied: true},
+				"c.go": {action: overlayRead, mapped: true},
+			},
+		}
+		return r.snapshot(worktreeState{}, fileStamp{}, now, snapshotConfig{})
+	}
+	past := now.Add(2 * snapshotTTL)
+	kept := build(2)
+	assertStrings(t, "kept", kept.denied, "a.go", "b.go")
+	if kept.retry || !kept.vouched(snapshotConfig{}, gitWorktreeInfo{}, fileStamp{}, past, true) {
+		t.Fatal("a fully kept denial stopped the watcher vouching")
+	}
+	dropped := build(3)
+	if !dropped.retry || dropped.vouched(snapshotConfig{}, gitWorktreeInfo{}, fileStamp{}, past, true) {
+		t.Fatal("a denial the overlay bound dropped is vouched for past the TTL")
+	}
+	none := (&refresher{langs: map[string]*langState{}, dirtyPending: map[string]int{},
+		overlay: map[string]overlayEntry{"a.go": {action: overlayRead}}}).snapshot(worktreeState{}, fileStamp{}, now, snapshotConfig{})
+	if none.denied != nil {
+		t.Fatalf("no denial left marker %q", none.denied)
+	}
+
+	var calls []string
+	include := func(p string) bool { calls = append(calls, p); return p == "b.go" }
+	ctx := context.Background()
+	for _, c := range []struct {
+		name    string
+		s       *snapshot
+		include func(string) bool
+		want    bool
+	}{
+		{"nil snapshot", nil, nil, false},
+		{"no denial", none, nil, false},
+		{"nil include", kept, nil, true},
+		{"admits b.go", kept, include, true},
+		{"invalidated", kept.invalidated(), nil, false},
+	} {
+		got, err := c.s.deniedAdmitted(ctx, c.include)
+		if err != nil || got != c.want {
+			t.Fatalf("%s: deniedAdmitted = %v, %v, want %v", c.name, got, err, c.want)
+		}
+	}
+	assertStrings(t, "include order", calls, "a.go", "b.go")
+	canceled, cancel := context.WithCancelCause(ctx)
+	cause := errors.New("search canceled")
+	cancel(cause)
+	calls = nil
+	if got, err := kept.deniedAdmitted(canceled, include); got || !errors.Is(err, cause) {
+		t.Fatalf("canceled deniedAdmitted = %v, %v, want the cause", got, err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("canceled recheck called include %q", calls)
 	}
 }

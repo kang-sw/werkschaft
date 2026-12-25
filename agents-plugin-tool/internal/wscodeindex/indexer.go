@@ -119,6 +119,9 @@ type refresher struct {
 	dirtyPending    map[string]int
 	missing         int
 	readFailures    int
+	// deniedSeen counts the changed paths, read or carried, whose entry is
+	// denied, before the overlay bound may have dropped some of them.
+	deniedSeen int
 
 	pending       map[string]int
 	lost          int
@@ -555,6 +558,9 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 		if carried.failed {
 			r.readFailures++
 		}
+		if carried.denied {
+			r.deniedSeen++
+		}
 		return carried, nil, nil, nil
 	}
 	if r.distrust[p] {
@@ -611,10 +617,16 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	data, info, err := r.readFile(abs)
 	if err != nil {
 		// fs.ErrNotExist is also how OpenDirty denies a path: skip it
-		// without counting, like a file removed since git status.
+		// without counting, like a file removed since git status. The
+		// file existed a moment ago, so a host guard may have hidden it
+		// from this request only; denied lets a later search whose own
+		// verdict admits the path read it again (see snapshot.denied).
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.readFailures++
 			entry.failed = true
+		} else if r.opts.OpenDirty != nil {
+			entry.denied = true
+			r.deniedSeen++
 		}
 		return entry, nil, nil, nil
 	}

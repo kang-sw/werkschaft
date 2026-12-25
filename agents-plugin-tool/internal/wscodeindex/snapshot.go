@@ -63,14 +63,17 @@ func statStamp(p string) fileStamp {
 // keeps its content oid and the file's size and mtime, so an unchanged
 // dirty file is not read again. untracked marks a "??" status path (absent
 // from git's index); an unmapped read entry records why when the reason is
-// transient: pending names the language whose grammar was unavailable, and
-// failed marks a read error. A path-targeted refresh carries these entries
-// forward verbatim, and with them the degradation they report.
+// transient: pending names the language whose grammar was unavailable,
+// failed marks a read error, and denied marks a file that existed but the
+// request's OpenDirty refused as not found, a verdict of that request's host
+// guard only. A path-targeted refresh carries these entries forward
+// verbatim, and with them the degradation or denial they report.
 type overlayEntry struct {
 	action      overlayAction
 	mapped      bool
 	untracked   bool
 	failed      bool
+	denied      bool
 	pending     string
 	oid         string
 	size, modNs int64
@@ -122,8 +125,17 @@ type overlayEntry struct {
 //   - needsFull: a mapping could not be written; the next refresh lists the
 //     whole tree.
 //   - retry: a dirty file is unmapped for a transient reason (its grammar
-//     was unavailable or its read failed), so a watcher never vouches for
-//     the snapshot past snapshotTTL and the TTL refresh retries it.
+//     was unavailable or its read failed, or a denied entry did not fit in
+//     the overlay bound), so a watcher never vouches for the snapshot past
+//     snapshotTTL and the TTL refresh retries it.
+//   - denied: the sorted overlay paths whose entry is denied, nil when none
+//     (the common case, which costs a search one length check). The
+//     snapshot answers every caller, so a denial by one request's guard
+//     must not hide the file from a later one: a foreground search whose
+//     Query.Include admits one of these paths forces a git status refresh
+//     that reads it again through that search's own OpenDirty (see
+//     deniedAdmitted). At most maxOverlayPaths; a denied entry the bound
+//     dropped sets retry instead.
 type snapshot struct {
 	root, toplevel, commonDir string
 	gitDir, indexPath         string
@@ -143,6 +155,7 @@ type snapshot struct {
 	overlayComplete           bool
 	needsFull                 bool
 	retry                     bool
+	denied                    []string
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -328,8 +341,47 @@ func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
 		retry: len(r.dirtyPending) > 0 || r.readFailures > 0,
 	}
+	if r.deniedSeen > 0 {
+		for p, e := range r.overlay {
+			if e.denied {
+				s.denied = append(s.denied, p)
+			}
+		}
+		sort.Strings(s.denied)
+		// A denied path the overlay bound dropped is remembered nowhere, so
+		// no later search could recheck it; the TTL refresh reads it again.
+		if len(s.denied) < r.deniedSeen {
+			s.retry = true
+		}
+	}
 	s.status, s.notes = r.summary(cfg)
 	return s
+}
+
+// deniedAdmitted reports whether include, a foreground search's
+// Query.Include (nil admits every path), admits a path of s that an earlier
+// refresh's OpenDirty denied. Such a search must refresh with git status,
+// so the path is read again through its own OpenDirty instead of staying
+// hidden by another request's guard. A caller whose include rejects every
+// denied path keeps the warm or targeted refresh. include is called in
+// path order and only from the Search that supplied it; cancellation stops
+// the walk with ctx's cause.
+func (s *snapshot) deniedAdmitted(ctx context.Context, include func(string) bool) (bool, error) {
+	if s == nil || s.invalid || len(s.denied) == 0 {
+		return false, nil
+	}
+	if include == nil {
+		return true, nil
+	}
+	for _, p := range s.denied {
+		if err := context.Cause(ctx); err != nil {
+			return false, err
+		}
+		if include(p) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // overlayUnion counts the paths an incremental refresh revisits: the

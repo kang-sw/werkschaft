@@ -176,6 +176,13 @@ func newManager(cfg managerConfig) *Manager {
 // MirrorURL. A disabled request returns status disabled without touching
 // the store, git, or grammars.
 //
+// The snapshot is shared by every caller, while OpenDirty and q.Include are
+// this caller's own: a dirty file an earlier refresh (a search or a
+// background prefetch) skipped because its OpenDirty denied it is read again
+// through opts.OpenDirty, with git status, whenever q.Include admits it (nil
+// admits every path). A caller whose Include rejects it is answered without
+// that refresh.
+//
 // A refresh error discards the worktree's snapshot and returns the error
 // without querying, so rows of a partially written mapping are never
 // returned. When another process's writer or sweep changed the mapping
@@ -252,8 +259,19 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		// Register the root (and arm its watcher) before any git status, then
 		// detach its pending hints: anything recorded later stays pending.
 		e := m.prepareRoot(c, root, opts.WatchPrefetch)
+		prev := c.snapshot(root)
+		// A path another request's guard denied is read again through this
+		// search's guard once its own Include admits it. Checked before the
+		// hints are taken, so a canceled check leaves them pending.
+		recheck, err := prev.deniedAdmitted(ctx, q.Include)
+		if err != nil {
+			return Result{}, err
+		}
 		t := m.takeHints(e)
-		snap, err := refreshWithHints(ctx, c.db, loader, m.slots, opts, c.snapshot(root), m.probe(), t.hints)
+		if recheck {
+			t.hints.full = true
+		}
+		snap, err := refreshWithHints(ctx, c.db, loader, m.slots, opts, prev, m.probe(), t.hints)
 		if err != nil {
 			m.dropSnapshot(c, root, t)
 			if errors.Is(err, errWorktreeChanged) && attempt < maxSearchAttempts {
