@@ -135,6 +135,8 @@ module.exports = {
   'tray.replaceDaemon': '백그라운드 서비스 교체(같은 버전)',
   'tray.copyLogin': '브라우저 로그인 링크 복사',
   'tray.view': '보기',
+  'tray.help': '도움말',
+  'tray.about': 'Werkschaft 정보',
   'tray.reload': '새로고침',
   'tray.forceReload': '강제 새로고침',
   'tray.reopenWindow': '창 다시 열기',

@@ -37,6 +37,7 @@ const MENU = Object.freeze({
   ZOOM_IN: 'zoom_in',
   ZOOM_IN_SHIFTED: 'zoom_in_shifted',
   ZOOM_OUT: 'zoom_out',
+  ABOUT: 'about',
 });
 
 // The exit kinds close.rs's Exit enum names.
@@ -139,6 +140,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
       item(MENU.CHECK_UPDATES, updateLabel),
     ],
   };
+  const help = { label: translate(locale, 'tray.help'), submenu: [item(MENU.ABOUT, translate(locale, 'tray.about'))] };
   if (platform === 'darwin') {
     return [
       { role: 'appMenu' },
@@ -148,6 +150,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
       { role: 'windowMenu' },
       connection,
       { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
+      help,
     ];
   }
   return [
@@ -157,6 +160,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
     connection,
     { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
     { label: translate(locale, 'tray.view'), submenu: viewItems },
+    help,
   ];
 }
 
