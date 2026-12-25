@@ -17,9 +17,11 @@ export function buildCity() {
   const district = createNoise2D(237);
   const pick = (colors: number[]) => colors[Math.floor(palette()*colors.length)]!;
   const blocks: number[] = [], roofs: number[] = [], trees: number[] = [], tanks: number[] = [];
+  const glass: number[] = [];
   function part(x: number, y: number, z: number, w: number, h: number, d: number, angle: number,
     type: number, color: number, roof = color, dst = blocks) {
     dst.push(x,y,z,type, w,h,d,palette(), Math.cos(angle),Math.sin(angle),color,roof);
+    if (type === GLASS) glass.push(...dst.slice(-12));
   }
   function tree(x: number, z: number, height: number) {
     trees.push(x,street(x,z)-.5,z,height,random(),random(),random(),random());
@@ -274,7 +276,7 @@ export function buildCity() {
       trees.push(x,y-3,z,size+random()*5,random(),random(),.16+.53*tint+.31*random(),random()*.95);
     }
   }
-  return { blocks: new Float32Array(blocks), roofs: new Float32Array(roofs),
+  return { blocks: new Float32Array(blocks), glass: new Float32Array(glass), roofs: new Float32Array(roofs),
     tanks: new Float32Array(tanks), trees: new Float32Array(trees) };
 }
 

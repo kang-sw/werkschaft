@@ -49,6 +49,7 @@ test('seeded lots have stable identities and occupy distinct depths from the wal
   assert.ok(city.trees.length > 8*500 && city.roofs.length > 12*50);
   assert.ok(city.tanks.length > 12*40 && city.tanks.length % 12 === 0);
   const blocks = city.blocks;
+  assert.deepEqual(city.glass,blocks.filter((_,i) => blocks[i-i%12+3] === 4));
   let homes = 0, offices = 0, distant = 0;
   assert.equal(blocks.length % 12, 0);
   for (let i = 0; i < blocks.length; i += 12) {
@@ -127,7 +128,11 @@ function cityGL() {
   const f = fakeGL({ trackTextures: true });
   const gl = new Proxy(f.gl, {
     get(target, key) {
-      if (key === 'getParameter') return (name: number) => name === target.MAX_TEXTURE_SIZE ? 2048 : target.getParameter(name);
+      if (key === 'getParameter') return (name: number) => {
+        if (name === target.MAX_TEXTURE_SIZE || name === target.MAX_RENDERBUFFER_SIZE) return 2048;
+        return name === target.SAMPLES ? 4 : target.getParameter(name);
+      };
+      if (key === 'getInternalformatParameter') return () => new Int32Array([4,2]);
       return Reflect.get(target,key);
     },
   });
@@ -183,12 +188,18 @@ test('context restoration rebuilds city and weather resources on the new GL cont
   try {
     sky.applyWeatherState({ weather: 'snow', season: 'winter', precipType: 2, precipIntensity: 1 });
     ground.render(camera,sky);
+    ground.render(camera,sky);
+    assert.ok(first.calls.some(c => c.name === 'blitFramebuffer'));
     first.calls.length = 0;
     ground.onContextLost!();
     assert.equal(ground.render(camera,sky).drawCalls,0);
     assert.equal(first.calls.length,0);
     ground.onContextRestored!(next.gl);
     ground.render(camera,sky);
+    assert.ok(!next.calls.some(c => c.name === 'blitFramebuffer'));
+    ground.render(camera,sky);
+    ground.render(camera,sky);
+    assert.ok(next.calls.some(c => c.name === 'blitFramebuffer'));
     assert.ok(next.calls.some(c => c.name === 'drawArraysInstanced'));
     assert.ok(!next.calls.some(c => c.name === 'bindTexture' && first.live.has(c.args[1] as object)));
     assert.ok(values(next.calls,'uWeatherEnv').some(v => Number(v[1]) > .6));
@@ -197,4 +208,81 @@ test('context restoration rebuilds city and weather resources on the new GL cont
   }
   assert.equal(next.live.size,0);
   assert.equal(next.gl.getError(),next.gl.NO_ERROR);
+});
+
+test('settled Namsan redraws sky and glass against retained depth and invalidates every opaque input', () => {
+  const { gl, calls, live } = cityGL();
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('namsan',gl);
+  const env = { ...sky.getEnvironmentFrame() };
+  const source = { ...sky, getEnvironmentFrame: () => env };
+  const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
+  const input = { width: 351, height: 558, elapsed: 0, dt: .03, pointerX: 0, pointerY: 0,
+    pointerActive: false, dragging: false, reducedMotion: false,
+    seasonPhase: evaluateRuntimeBlend(new Date(2026,3,15),0,{ season: 'spring' }).seasonPhase };
+  const has = (name: string) => calls.some(c => c.name === name);
+  function draw() {
+    calls.length = 0;
+    input.elapsed += input.dt;
+    const { drawCalls } = ground.renderFrame!(camera,source,input);
+    assert.equal(drawCalls,calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers').length);
+    return drawCalls;
+  }
+  try {
+    assert.ok(draw() > 6);
+    assert.equal(draw(),7);
+    assert.equal(calls.filter(c => c.name === 'framebufferRenderbuffer').length,2);
+    assert.ok(has('framebufferTexture2D'));
+    assert.equal(draw(),3);
+    assert.ok(has('blitFramebuffer'));
+    assert.ok(!has('clear') && !has('bufferData') && !has('texStorage2D'));
+    const draws = calls.filter(c => c.name === 'drawElementsInstanced' || c.name === 'drawArrays');
+    assert.ok(draws[0]!.framebuffer && draws[0]!.framebuffer === draws[1]!.framebuffer);
+    assert.equal(draws[2]!.framebuffer,null);
+    assert.ok(calls.some(c => c.name === 'depthFunc' && c.args[0] === gl.EQUAL));
+    assert.ok(Number(draws[0]!.args[1])*Number(draws[0]!.args[4])/3 < 240000);
+
+    // The moving clock accumulates against the last redraw, even if the
+    // environment reuses a mutable frame object.
+    env.keyCol = [...env.keyCol];
+    env.keyCol[0] += .00004;
+    assert.equal(draw(),3);
+    env.keyCol[0] += .00004;
+    assert.equal(draw(),7);
+    for (const key of ['nightFactor','wetness','snowCover','lightning','fogBoost','overcast'] as const) {
+      env[key] += .01;
+      assert.equal(draw(),7,key);
+      assert.equal(draw(),3,key);
+    }
+    input.seasonPhase = evaluateRuntimeBlend(new Date(2026,3,15),0,{ season: 'autumn' }).seasonPhase;
+    assert.equal(draw(),7);
+    assert.equal(draw(),3);
+    env.keyDir = [0,.8,.6];
+    assert.ok(draw() > 7);
+    assert.equal(draw(),3);
+
+    camera.yaw = .05;
+    assert.equal(draw(),6);
+    assert.ok(!has('blitFramebuffer'));
+    assert.equal(draw(),7);
+    assert.equal(draw(),3);
+    camera.pitch = -.02;
+    assert.equal(draw(),6);
+    input.width = 826;
+    input.height = 480;
+    assert.equal(draw(),6);
+    assert.ok(has('deleteRenderbuffer'));
+    assert.equal(draw(),7);
+    assert.equal(draw(),3);
+    input.width = 1920;
+    input.height = 1080;
+    assert.equal(draw(),6);
+    assert.equal(draw(),6);
+    assert.ok(!has('renderbufferStorageMultisample'));
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+  assert.equal(live.size,0);
+  assert.equal(gl.getError(),gl.NO_ERROR);
 });
