@@ -169,6 +169,56 @@ test("teardown aborts an in-flight notices request and drops the text", async ()
   assert.equal(byClass(root, "about-status").textContent, "", "an aborted request shows no error");
 });
 
+test("a heading-like line inside a fenced license body does not split the package block", async () => {
+  const fenced = [
+    "## Deps\n\n",
+    "### example.com/pkg v1.0.0\n\nBSD-2-Clause\n\n```text\n",
+    "# The BSD 2-Clause License\n\nzzfencedword redistribution terms.\n```\n\n",
+    "### example.com/other v2.0.0\n\nMIT\n"
+  ].join("");
+  const h = load({"/api/about": okJSON(ABOUT), "/api/about/notices": okText(fenced)});
+  h.panel.open();
+  await flush();
+  const root = h.panel.element;
+  byAttr(root, "data-about-notices-toggle").dispatch("click");
+  await flush();
+  assert.equal(byClass(root, "about-count").textContent, "js.settings.about.filter_count:3,3");
+  const filter = byAttr(root, "data-about-filter");
+  filter.value = "zzfencedword";
+  filter.dispatch("input");
+  h.runTimers();
+  const text = byAttr(root, "data-about-notices-text");
+  assert.ok(text.textContent.startsWith("### example.com/pkg v1.0.0"));
+  assert.ok(text.textContent.includes("# The BSD 2-Clause License"));
+  assert.equal(byClass(root, "about-count").textContent, "js.settings.about.filter_count:1,3");
+});
+
+test("teardown during the in-flight /api/about request aborts it and a later open refetches", async () => {
+  let first = true;
+  const h = load({
+    "/api/about": call => {
+      if (!first) return okJSON(ABOUT)();
+      first = false;
+      return new Promise((resolve, reject) => {
+        call.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), {name: "AbortError"})));
+      });
+    }
+  });
+  h.panel.open();
+  await flush();
+  const firstCall = h.calls[0];
+  assert.equal(firstCall.signal.aborted, false);
+  h.panel.teardown();
+  assert.equal(firstCall.signal.aborted, true, "leaving the section aborts the identity request");
+  await flush();
+  const root = h.panel.element;
+  assert.equal(findAll(root, n => n.attrs && n.attrs.role === "alert").length, 0, "abort shows no error");
+  h.panel.open();
+  await flush();
+  assert.deepEqual(h.calls.map(c => c.url), ["/api/about", "/api/about"]);
+  assert.equal(byClass(root, "about-name").textContent, "Werkschaft");
+});
+
 test("teardown after a completed load drops the cached text so re-expanding refetches", async () => {
   const h = load({"/api/about": okJSON(ABOUT), "/api/about/notices": okText(NOTICES)});
   h.panel.open();

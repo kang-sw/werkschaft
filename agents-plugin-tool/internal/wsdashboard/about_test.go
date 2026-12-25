@@ -33,6 +33,26 @@ func aboutServe(t *testing.T, d *Daemon, method, path string) *httptest.Response
 	return w
 }
 
+func TestAboutRealHandlerRegistration(t *testing.T) {
+	d := authFixture(t)
+	cookie := authCookie(t, d)
+	for _, tc := range []struct{ path, ctype string }{
+		{"/api/about", "application/json; charset=utf-8"},
+		{"/api/about/notices", "text/plain; charset=utf-8"},
+	} {
+		r := authRequest(http.MethodGet, tc.path, "")
+		r.AddCookie(cookie)
+		w := authServe(d, r)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.ctype || w.Body.Len() == 0 {
+			t.Fatalf("%s: %d %v body=%d", tc.path, w.Code, w.Header(), w.Body.Len())
+		}
+		anon := authServe(d, authRequest(http.MethodGet, tc.path, ""))
+		if anon.Code == http.StatusOK {
+			t.Fatalf("%s served without owner authentication", tc.path)
+		}
+	}
+}
+
 func TestAboutRoutesGetHeadAndMethods(t *testing.T) {
 	d := authFixture(t)
 	for _, tc := range []struct{ path, ctype string }{
@@ -67,7 +87,7 @@ func TestAboutPayloadFieldsAndSizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{"name": "Werkschaft", "version": d.endpoint.Version, "license": "Apache-2.0",
-		"repository_url": "https://github.com/kang-sw/werkschaft", "notices_url": "/api/about/notices",
+		"repository_url": "https://github.com/" + releaseRepository, "notices_url": "/api/about/notices",
 		"notices_bytes": float64(len(root))}
 	if len(raw) != len(want) {
 		t.Fatalf("fields = %v", raw)

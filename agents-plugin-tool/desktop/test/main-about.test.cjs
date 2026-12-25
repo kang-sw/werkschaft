@@ -36,6 +36,32 @@ test('About without a healthy dashboard opens the packaged notices file', async 
   assert.deepEqual(s.main.loaded, []);
 });
 
+test('About before any dashboard connected (no pin) opens the packaged notices file', async (ctx) => {
+  const s = await startApp(ctx);
+  const notices = path.join(s.mainProcess.resourcesPath, 'THIRD_PARTY_NOTICES.md');
+  fs.mkdirSync(s.mainProcess.resourcesPath, { recursive: true });
+  fs.writeFileSync(notices, '# notices\n');
+  s.hooks.state.pin = null;
+  s.main.loaded.length = 0;
+  s.hooks.menuAction(MENU.ABOUT);
+  await tick();
+  assert.deepEqual(s.openPathCalls, [notices]);
+  assert.deepEqual(s.main.loaded, []);
+});
+
+test('About logs the failure string when shell.openPath cannot open the file', async (ctx) => {
+  const s = await startApp(ctx);
+  const notices = path.join(s.mainProcess.resourcesPath, 'THIRD_PARTY_NOTICES.md');
+  fs.mkdirSync(s.mainProcess.resourcesPath, { recursive: true });
+  fs.writeFileSync(notices, '# notices\n');
+  s.hooks.state.pin = null;
+  s.setOpenPathResult('no handler');
+  s.hooks.menuAction(MENU.ABOUT);
+  await tick();
+  assert.deepEqual(s.openPathCalls, [notices]);
+  assert.ok(s.logs.some((line) => line.includes('could not open') && line.includes('no handler')));
+});
+
 test('About with no notices file anywhere logs instead of opening', async (ctx) => {
   const s = await startApp(ctx);
   s.hooks.state.main.loadFailed = true;

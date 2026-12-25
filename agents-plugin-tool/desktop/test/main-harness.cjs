@@ -128,6 +128,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     setBounds(bounds) { this.bounds = bounds; }
   }
   const clipboardTexts = [], aboutPanelCalls = [], openPathCalls = [];
+  let openPathResult = '';
   let dialogResponder = initialDialogResponder || (async () => ({ response: 0 }));
   const dialogCalls = [];
   const allowQuitCalls = [], exitCalls = [], draftReadyCalls = [], cardInstances = [];
@@ -135,7 +136,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
     dialog: { showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); } },
     clipboard: { writeText: p => clipboardTexts.push(p) },
-    shell: { openPath: async p => { openPathCalls.push(p); return ''; }, openExternal: async () => {} }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    shell: { openPath: async p => { openPathCalls.push(p); return openPathResult; }, openExternal: async () => {} }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
       startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
     } },
@@ -207,7 +208,7 @@ Object.assign(hooks, {
   return { ring, windows, Window, exits, logs, waitForLog, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
-    bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
+    bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
 

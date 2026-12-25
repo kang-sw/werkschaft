@@ -343,6 +343,14 @@ class GenerationTests(FixtureRepo):
         self.write_cargo_lock()
         self.assertIssue(self.check(), 'cargo: build-helper 1.0.0 has no notice metadata')
 
+    def test_missing_or_blank_rust_version_fails_closed(self):
+        manifest = 'agents-plugin-tool/desktop/native/speech/Cargo.toml'
+        for replacement in ('', 'rust-version = ""'):
+            self.write(manifest, CARGO_TOML.replace('rust-version = "1.95"', replacement))
+            issues = self.check()
+            self.assertIssue(issues, 'no package.rust-version')
+            self.assertEqual(len(issues.items), 1)
+
     def test_rust_version_bump_fails_naming_std(self):
         self.write('agents-plugin-tool/desktop/native/speech/Cargo.toml',
                    CARGO_TOML.replace('rust-version = "1.95"', 'rust-version = "1.96"'))

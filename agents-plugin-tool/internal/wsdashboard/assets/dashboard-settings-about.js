@@ -11,8 +11,24 @@
   var NOTICES_URL = "/api/about/notices";
   var FILTER_DELAY_MS = 200;
   // One block per markdown heading (#, ##, ###): a filter match keeps the
-  // whole package entry together with its license text.
-  var BLOCK_SPLIT = /^(?=#{1,3} )/m;
+  // whole package entry together with its license text. Heading-like lines
+  // inside ``` fenced license bodies are not boundaries.
+  var HEADING = /^#{1,3} /;
+  var FENCE = /^ {0,3}```/;
+  function splitBlocks(body) {
+    var lines = body.split("\n"), blocks = [], cur = [], fenced = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!fenced && HEADING.test(line) && cur.length) {
+        blocks.push(cur.join("\n") + "\n");
+        cur = [];
+      }
+      cur.push(line);
+      if (FENCE.test(line)) fenced = !fenced;
+    }
+    if (cur.length) blocks.push(cur.join("\n"));
+    return blocks;
+  }
 
   function create(ctx) {
     var el = ctx.el, button = ctx.button, append = ctx.append, tr = ctx.tr;
@@ -127,7 +143,7 @@
         var body = await response.text();
         if (ctl !== noticeCtl) return;
         fullText = body;
-        blocks = body.split(BLOCK_SPLIT);
+        blocks = splitBlocks(body);
         lowerBlocks = null;
       } catch (err) {
         if (ctl !== noticeCtl || isAbort(err)) return;

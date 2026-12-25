@@ -12,7 +12,8 @@ const desktop = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktop, '..', '..');
 
 // Single source for Windows VERSIONINFO and the NSIS installer (passed as /DLEGAL_COPYRIGHT).
-// Info.plist keeps a literal copy; package-mac.test.cjs pins it equal to this string.
+// Two literal copies are pinned equal to this string: Info.plist (package-mac.test.cjs)
+// and the About panel copy in electron/about.cjs:7 (about.test.cjs).
 const LEGAL_COPYRIGHT = "Copyright (c) 2026 Seungwoo Kang (GitHub: kang-sw). Licensed under the Apache License, Version 2.0.";
 // License files staged beside every packaged app (<resources>/ on every OS).
 const NOTICE_FILES = ['LICENSE', 'THIRD_PARTY_NOTICES.md'];

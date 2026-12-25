@@ -63,7 +63,7 @@ func (d *Daemon) handleAbout(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := json.Marshal(AboutResponse{
 		Name: "Werkschaft", Version: d.endpoint.Version, License: "Apache-2.0",
-		RepositoryURL: "https://github.com/kang-sw/werkschaft",
+		RepositoryURL: "https://github.com/" + releaseRepository,
 		NoticesURL:    "/api/about/notices", NoticesBytes: gzipISize(thirdPartyNoticesGz),
 	})
 	if err != nil {
@@ -85,15 +85,21 @@ func (d *Daemon) handleAboutNotices(w http.ResponseWriter, r *http.Request) {
 	if !aboutMethodOK(w, r) {
 		return
 	}
-	text, err := readAboutNotices(thirdPartyNoticesGz)
-	if err != nil {
-		http.Error(w, "notices unavailable", http.StatusInternalServerError)
-		return
+	var text []byte
+	length := int(gzipISize(thirdPartyNoticesGz))
+	if r.Method != http.MethodHead {
+		var err error
+		text, err = readAboutNotices(thirdPartyNoticesGz)
+		if err != nil {
+			http.Error(w, "notices unavailable", http.StatusInternalServerError)
+			return
+		}
+		length = len(text)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Length", strconv.Itoa(len(text)))
+	h.Set("Content-Length", strconv.Itoa(length))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(text)
