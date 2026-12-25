@@ -1,6 +1,6 @@
 import { GL3_COMMON_HEADER as HEADER, GL3_FRAG_HELPERS as HELPERS } from '../companion-stage/shader-common.ts';
 import { STAGE_WEATHER_UNIFORMS, TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS } from '../companion-stage/sky-adapter.ts';
-import { EYE } from './ground-granada-land.ts';
+import { EYE, HALF_VIEW } from './ground-granada-land.ts';
 import { CELL, DATUM, FIELD_DEPTH, FIELD_WIDTH, PAVING, PLINTH, SHOP, STONE, TAPIA, TILE, TOWER, WALL } from './ground-granada-town.ts';
 
 export const HEADING = .095;
@@ -60,10 +60,10 @@ void main() {
   place(aPosition,aNormal,aData,aUV);
 }
 `;
-export const TREE = BASE + `
+const CROWN = BASE + `
 layout(location=2) in vec4 aRoot;
 layout(location=3) in vec4 aShape;
-void main() {
+void grow() {
   float c = cos(aShape.y), s = sin(aShape.y);
   mat2 spin = mat2(c,-s,s,c);
   vec3 offset = aPosition;
@@ -80,6 +80,53 @@ void main() {
   place(aRoot.xyz + offset,n,aShape,aPosition.xy);
 }
 `;
+export const TREE = CROWN + 'void main() { grow(); }';
+
+// The eye moves horizontally and vertically, never along the optical axis.
+// Pack three intervals of ray slopes vertically. Each has its own range of
+// reciprocal depths so that a nearer grove can uncover a farther one.
+const GROVES = `
+vec4 grove(int id) {
+  // Bottom, top, vertical atlas offset, initial distance in metres.
+  if (id == 0) return vec4(-.57,-.32,.57,101.);
+  if (id == 1) return vec4(-.46,-.13,.72,236.);
+  return vec4(-.24,.14,.84,455.);
+}
+`;
+export const CAPTURE = CROWN + GROVES + `
+flat out vec2 vLimits;
+void main() {
+  grow();
+  vec4 band = grove(aRoot.z < 165. ? 0 : aRoot.z < 315. ? 1 : 2);
+  vLimits = band.xy;
+  vec3 p = vPosition - vec3(0.,${EYE}.,0.);
+  gl_Position = vec4(p.x / ${HALF_VIEW}, 2.*p.y + (2.*band.z-1.)*p.z, p.z-128., p.z);
+}
+`;
+export const MATERIAL = HEADER + `
+in vec3 vPosition, vNormal;
+flat in vec4 vData;
+in vec2 vUV;
+flat in vec2 vLimits;
+out vec4 outColor;
+void main() {
+  float slope = (vPosition.y - ${EYE}.) / vPosition.z;
+  if (slope < vLimits.x || slope > vLimits.y) discard;
+  vec3 n = vNormal / dot(abs(vNormal),vec3(1.));
+  vec2 oct = n.z < 0. ? (1.-abs(n.yx)) * mix(vec2(-1.),vec2(1.),step(vec2(0.),n.xy)) : n.xy;
+  outColor = vec4(.5+.5*oct,(vUV.y+.45)/1.6,(round(vData.z*127.)+128.*vData.w)/255.);
+}
+`;
+export const GROVE_VIEW = HEADER + GROVES + `
+layout(location=0) in vec2 aCorner;
+flat out vec4 vBand;
+void main() {
+  vec4 band = grove(2-gl_InstanceID);
+  float slope = mix(band.x-.015,band.y+.015,.5+.5*aCorner.y);
+  vBand = band;
+  gl_Position = vec4(aCorner.x,slope*uProjection.y+uProjection.w,0.,1.);
+}
+`;
 export const DEPTH = `#version 300 es
 precision highp float;
 void main() {}
@@ -88,10 +135,7 @@ void main() {}
 const DARK = `
 float lamps() { return ss(.09, .24, uMisc.y); }
 `;
-const LIT = HEADER + HELPERS + STAGE_WEATHER_UNIFORMS + SUN + DARK + `
-in vec3 vPosition, vNormal;
-flat in vec4 vData;
-in vec2 vUV;
+const LIGHT = HEADER + HELPERS + STAGE_WEATHER_UNIFORMS + SUN + DARK + `
 uniform vec4 uSeasons; // spring, summer, autumn, winter
 uniform highp sampler2DShadow uShade;
 uniform highp sampler2D uLanterns;
@@ -130,8 +174,7 @@ vec3 sodium(vec3 p, vec3 n) {
   float energy = (1. - ss(64.,196.,d2)) * lamp.w / (7. + d2);
   return vec3(1.,.459,.14) * energy * 39. * (.22+.78*max(0.,dot(n,d)*inversesqrt(.01+d2))) * (1.-.82*cone);
 }
-void surface(vec3 colour, float ao, float powder, vec3 emission) {
-  vec3 n = normalize(vNormal), p = vPosition;
+void shadeSurface(vec3 p, vec3 n, vec3 colour, float ao, float powder, vec3 emission) {
   float night = uMisc.y, lit = lamps(), blue = ss(.08,.25,night);
   float overcast = uAtmosphereExt.y;
   float snow = clamp(powder * ss(.32,.88,n.y),0.,1.);
@@ -161,6 +204,14 @@ void surface(vec3 colour, float ao, float powder, vec3 emission) {
 }
 `;
 
+const LIT = LIGHT + `
+in vec3 vPosition, vNormal;
+flat in vec4 vData;
+in vec2 vUV;
+void surface(vec3 colour, float ao, float powder, vec3 emission) {
+  shadeSurface(vPosition,normalize(vNormal),colour,ao,powder,emission);
+}
+`;
 export const HILL = LIT + `
 void main() {
   vec3 p = vPosition;
@@ -189,10 +240,17 @@ void main() {
 }
 `;
 
-export const LEAVES = LIT + `
-void main() {
-  vec3 p = vPosition;
-  float shade = vData.z, evergreen = vData.w;
+export const LEAVES = LIGHT + `
+uniform vec4 uParallax;
+uniform highp sampler2D uCrownDepth, uCrownMaterial;
+flat in vec4 vBand;
+void foliage(vec3 p, vec4 data) {
+  vec2 oct = 2.*data.xy-1.;
+  vec3 n = vec3(oct,1.-abs(oct.x)-abs(oct.y));
+  n.xy -= clamp(-n.z,0.,1.)*mix(vec2(-1.),vec2(1.),step(vec2(0.),oct));
+  float height = data.z*1.6-.45;
+  float pair = round(255.*data.w);
+  float shade = mod(pair,128.)/127., evergreen = step(128.,pair);
   vec2 cluster = p.xy + p.z * vec2(.58,.49);
   float fleck = fbm3(cluster * 2.);
   float leaf = vn(cluster * 8.);
@@ -200,10 +258,62 @@ void main() {
     + uSeasons.z * mix(vec3(.16,.165,.05), vec3(.62,.188,.031), ss(.3,.95,shade))
     + uSeasons.w * vec3(.14,.147,.099);
   vec3 col = mix(base, vec3(.047,.085,.045), evergreen);
-  if (vUV.y < .085) col = vec3(.165,.092,.055);
+  if (height < .085) col = vec3(.165,.092,.055);
   col *= (.48 + .79*shade) * (.26+1.19*fleck) * (1.-.31*uWeatherEnv.x);
-  col += vec3(.14,.153,.096) * ss(.48,.84,fleck) * leaf * vUV.y * (1.-evergreen);
-  surface(col, .48+.55*vUV.y, .39*uWeatherEnv.y, vec3(0.));
+  col += vec3(.14,.153,.096) * ss(.48,.84,fleck) * leaf * height * (1.-evergreen);
+  shadeSurface(p,normalize(n),col,.48+.55*height,.39*uWeatherEnv.y,vec3(0.));
+}
+void main() {
+  vec2 ray = (2.*gl_FragCoord.xy/uRes-1.-uProjection.zw)/uProjection.xy;
+  vec2 scale = vec2(1./${2 * HALF_VIEW},1.);
+  vec2 uv = ray*scale + vec2(.5,vBand.z);
+  vec2 shift = uParallax.xy * scale;
+  if (ray.y < vBand.x-.009 || ray.y > vBand.y+.009) discard;
+  // Start inside this grove, then reproject by each surface's own depth.
+  vec2 size = vec2(textureSize(uCrownDepth,0));
+  float depth = texture(uCrownDepth,uv+shift/vBand.w).r;
+  // At a silhouette the first ray can miss. Check adjacent depths
+  // in the same band before falling back to its nominal distance.
+  if (depth >= 1. && dot(shift,shift) > 0.) {
+    for (int i=1; i<=3; i++) {
+      vec2 offset = shift * (.093 * float(i) / vBand.w);
+      vec2 mid = uv + shift/vBand.w;
+      float d = min(texture(uCrownDepth,mid+offset).r,texture(uCrownDepth,mid-offset).r);
+      if (d < 1.) { depth = d; break; }
+    }
+  }
+  vec2 centre = uv + shift * (depth < 1. ? (1.-depth)/64. : 1./vBand.w);
+  vec2 origin = floor(centre*size)+.5;
+  // The kernel covers roughly one output pixel. Pick the surface
+  // nearest its centre for depth so a single leaf cannot lift an
+  // entire patch of far hillside in front of an intervening roof.
+  float radius = clamp(2.*size.y/(uRes.y*uProjection.y)*.58,1.,1.5);
+  float best = 0., weight = 0., coverage = 0., z = 0.;
+  vec2 hit = vec2(0.);
+  for (int j=-1; j<=1; j++) for (int i=-1; i<=1; i++) {
+    vec2 at = (origin+vec2(i,j))/size;
+    if (at.y < vBand.x+vBand.z || at.y > vBand.y+vBand.z) continue;
+    float d = texture(uCrownDepth,at).r;
+    // Clamp lateral correction at discontinuities. The far side of
+    // an overlapping branch has no samples in the reference view.
+    vec2 correction = d < 1. ? (uv + shift*((1.-d)/64.) - centre)*size : vec2(0.);
+    vec2 delta = abs((at-centre)*size - clamp(correction,vec2(-.35),vec2(.35)));
+    vec2 kernel = max(vec2(0.),radius-delta);
+    float w = kernel.x*kernel.y;
+    weight += w;
+    if (d >= 1.) continue;
+    coverage += w;
+    if (w > best) {
+      best = w;
+      z = 64./(1.-d);
+      hit = at;
+    }
+  }
+  if (best <= 0.) discard;
+  vec3 p = vec3(ray,1.)*z + vec3(uParallax.x,${EYE}.+uParallax.y,0.);
+  foliage(p,texture(uCrownMaterial,hit));
+  gl_FragDepth = depthFromVz(z,1.,10000.);
+  outColor *= coverage/weight;
 }
 `;
 
