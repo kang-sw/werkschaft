@@ -5,6 +5,7 @@ import { createMeadowGround, createMeadowGroundAsync } from './ground-meadow.ts'
 import { createNeutralGround } from './ground-neutral.ts';
 import { createGranadaGround } from './ground-granada.ts';
 import { createNamsanGround } from './ground-namsan.ts';
+import { createAlhambraGround } from './ground-alhambra.ts';
 import { createThawGround } from './ground-thaw.ts';
 import { createAlpsGround } from './ground-alps.ts';
 import { createPastureGround } from './ground-pasture.ts';
@@ -60,6 +61,7 @@ export function createDefaultGroundRegistry(): GroundRegistry {
   registry.register('thaw', createThawGround);
   registry.register('granada', createGranadaGround);
   registry.register('namsan', createNamsanGround);
+  registry.register('alhambra', createAlhambraGround);
   return registry;
 }
 export const defaultGroundRegistry = createDefaultGroundRegistry();
