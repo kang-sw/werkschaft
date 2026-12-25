@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c9aadd4866bba393
 sage-review-completeness-reviewed: c9aadd4866bba393
+completed: 2026-12-25
 ---
 
 # Dev-Build-Only Local GOCACHE -trimpath Sharing, Periodic Pruner, and Per-Job GOTMPDIR Isolation
