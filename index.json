@@ -468,6 +468,9 @@
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
+    "261225-bug-compaction-english-body-prompt-hardening": {
+      "registered_at": "2026-12-25T00:32:54Z"
+    },
     "261225-bug-config-tune-declared-global-only-lead-authority": {
       "registered_at": "2026-12-25T00:20:45Z",
       "lease": {
