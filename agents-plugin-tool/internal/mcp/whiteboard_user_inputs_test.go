@@ -303,6 +303,7 @@ func TestWhiteboardExecuteUserInputsDispatch(t *testing.T) {
 	}
 	firstRequest := w.request
 	f.finish(t, "First turn.")
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" || got.RequestID != firstRequest {
 		t.Fatalf("first result: %+v", got)
@@ -336,6 +337,7 @@ func TestWhiteboardExecuteUserInputsDispatch(t *testing.T) {
 		t.Fatalf("input bleed between dispatches:\nfirst=%q\nsecond=%q", first, second)
 	}
 	f.finish(t, "Second turn.")
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" || got.RequestID != w.request {
 		t.Fatalf("second result: %+v", got)

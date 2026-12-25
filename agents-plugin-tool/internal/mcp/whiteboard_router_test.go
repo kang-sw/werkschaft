@@ -226,6 +226,20 @@ func (f *boardRouteFixture) route(t *testing.T, e wsinbox.Entry) (*routedWorker,
 	if strings.Contains(instructions, "Reuse remembered board context across dispatches, and confirm") {
 		t.Fatal("private prompt retained persistent-executor lifetime wording")
 	}
+	// The no-commit query-confirmation rule survives the private slice with
+	// query-only wording; the private prompt bans whiteboard.explore.
+	const noCommitRule = "Before ending a dispatch with no committed change, confirm current board state with at least one "
+	// Direct-answer routes (no checkpoint) replace the End section entirely.
+	_, ruleTail, hasRule := strings.Cut(instructions, noCommitRule)
+	if direct := strings.Contains(instructions, "Give the user a direct answer"); direct == hasRule {
+		t.Fatalf("no-commit rule present=%v on direct-answer route=%v", hasRule, direct)
+	}
+	if hasRule {
+		rule, _, _ := strings.Cut(ruleTail, "\n")
+		if !strings.Contains(rule, "whiteboard.query") || strings.Contains(rule, "explore") {
+			t.Fatalf("private no-commit rule must be query-only: %q", rule)
+		}
+	}
 	// The public executor's self-compaction timing rule lives in its
 	// Surface section, before the Dispatch slice the private prompt
 	// keeps; a private worker is always busy and must never compact.

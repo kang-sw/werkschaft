@@ -60,6 +60,49 @@ func (s *Server) boardIntentCandidate(board *subleadBoard, requestID, key string
 	return &boardIntentUpdate{execution: p, item: item, callerKey: board.callerKey, key: key}
 }
 
+type boardExecutorCall int
+
+const (
+	boardExecutorRead boardExecutorCall = iota
+	boardExecutorUpdate
+	boardExecutorUnattributedUpdate
+)
+
+// noteBoardExecutorCall charges one daemon-observed executor board-tool
+// call to the live execution this authenticated executor owns, for the
+// zero-commit settlement in prepare. It re-checks sealed and the caller
+// under p.mu like boardIntentCandidate, so a stale or successor execution
+// is never charged. Call it with no board slot or request lock held; it
+// never reads the board.
+func (s *Server) noteBoardExecutorCall(board *subleadBoard, call boardExecutorCall) {
+	if board == nil || !board.sidecar || s == nil || s.sessions == nil || !s.boardSidecarCaller(board.callerKey) {
+		return
+	}
+	stores := s.sessions.boards
+	if stores == nil {
+		return
+	}
+	stores.mu.Lock()
+	p := stores.executions[board.boardKey]
+	stores.mu.Unlock()
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sealed || p.childKey != board.callerKey {
+		return
+	}
+	switch call {
+	case boardExecutorRead:
+		p.boardReadCalls++
+	case boardExecutorUpdate:
+		p.boardUpdateCalls++
+	case boardExecutorUnattributedUpdate:
+		p.boardUnattributedUpdates++
+	}
+}
+
 func (s *Server) boardIntentCandidateForCommands(board *subleadBoard, commands string) *boardIntentUpdate {
 	fields := intentHeaderFields(commands)
 	if len(fields) != 3 || fields[0] != "intent" {
@@ -74,7 +117,10 @@ func (u *boardIntentUpdate) chargeRefusal(problems []string) {
 	_ = u.finish(wswhiteboard.Outcome{}, false, problems, errWhiteboardRefused)
 }
 
-func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*boardIntentUpdate, string, error) {
+// boardIntentUpdate resolves the intent header. charged reports that the
+// call reached an intent key, either as the returned update or as a
+// refusal charged to that key; every other refusal is unattributed.
+func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (update *boardIntentUpdate, body string, charged bool, err error) {
 	line, body, hasBodyLine := strings.Cut(commands, "\n")
 	fields := strings.Fields(line)
 	wellFormedHeader := len(fields) == 3 && fields[0] == "intent"
@@ -85,23 +131,24 @@ func (s *Server) boardIntentUpdate(board *subleadBoard, commands string) (*board
 		// charge nothing and keep the identical generic refusal text.
 		if update := s.boardIntentCandidate(board, fields[1], fields[2]); update != nil {
 			update.chargeRefusal([]string{missingIntentBodyProblem})
+			charged = true
 		}
-		return nil, "", errors.New(missingIntentBodyProblem)
+		return nil, "", charged, errors.New(missingIntentBodyProblem)
 	}
 	if !wellFormedHeader {
-		return nil, "", errors.New(missingIntentBodyProblem)
+		return nil, "", false, errors.New(missingIntentBodyProblem)
 	}
 	stores := s.sessions.boards
 	if stores == nil {
-		return nil, "", errWhiteboardOwner
+		return nil, "", false, errWhiteboardOwner
 	}
 	stores.mu.Lock()
 	p := stores.executions[board.boardKey]
 	stores.mu.Unlock()
 	if p == nil || p.id != fields[1] || p.items[fields[2]] == nil || !s.boardSidecarCaller(board.callerKey) {
-		return nil, "", errors.New("no matching whiteboard intent")
+		return nil, "", false, errors.New("no matching whiteboard intent")
 	}
-	return &boardIntentUpdate{execution: p, item: p.items[fields[2]], callerKey: board.callerKey, key: fields[2]}, body, nil
+	return &boardIntentUpdate{execution: p, item: p.items[fields[2]], callerKey: board.callerKey, key: fields[2]}, body, true, nil
 }
 
 // Called under the board slot lock, immediately before Apply. Holding the
