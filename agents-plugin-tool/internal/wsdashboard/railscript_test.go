@@ -824,7 +824,7 @@ check("nothing saved before the debounce", railStore.load("ws.dashboard.draft.se
 var pendingSave = advance(400);
 check("the debounce starts an asynchronous save", !!draftWrite, true);
 check("the debounce has not synchronously written", railStore.load("ws.dashboard.draft.sess1"), null);
-check("the guard asks while saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("the guard asks while new content is saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
 check("missing bytes keep the completed save unsaved", await pendingSave, [false]);
 var saved = JSON.parse(railStore.load("ws.dashboard.draft.sess1"));
 check("the saved draft", [saved.text, saved.mentions, saved.sel, saved.refs, saved.lost, saved.open, saved.tab],
@@ -853,7 +853,7 @@ var beforeReferenceSave = railStore.load("ws.dashboard.draft.sess1");
 listeners.input();
 check("reference-only input does not synchronously save", railStore.load("ws.dashboard.draft.sess1"), beforeReferenceSave);
 pendingSave = advance(400);
-check("the guard asks while the restored editor is saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
+check("the guard asks while a lossy restore's editor is saving", (function () { var e = { preventDefault: function () {} }; winListeners.beforeunload(e); return e.returnValue; })(), "");
 check("the reference-only debounce completes successfully", await pendingSave, [true]);
 check("no guard after reference-only save completes", (function () {
   var prevented = false, e = { preventDefault: function () { prevented = true; } };
@@ -902,6 +902,141 @@ check("clearing is not a synchronous write", railStore.load("ws.dashboard.draft.
 check("clearing the draft completes successfully", await clearing, true);
 check("cleared when the save completes", railStore.load("ws.dashboard.draft.sess1"), null);
 check("an empty page saves no draft", [railStore.load("ws.dashboard.draft.sess1"), railStore.load("ws.dashboard.drafts")], [null, null]);
+if (bad.length) console.log(bad.join("\n"));
+})().then(function () { finished = true; }, function (error) {
+  finished = true;
+  console.error(error);
+  process.exitCode = 1;
+});
+`)
+}
+
+// TestRailDraftLeaveGuard runs the drafts block's beforeunload guard under
+// node. It vetoes only content that differs from the last clean commit: a
+// first save and changed content veto while their write is in flight, a
+// same-content re-save (caret-only, forced, or of a lossless restore) does
+// not, and a held exit, a missing blob and a failed write keep vetoing, also
+// once a later same-content re-save starts.
+func TestRailDraftLeaveGuard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	rail, err := dashboardTestAsset("assets/rail.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := dashboardTestAsset("assets/dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	runNode(t, "draft leave guard", selectionCodecSource(t)+railJSHarness+string(rail)+railDraftPrelude+composerFunc(t, src, "validCloseRequests")+boardBoxSrc(t, src)+selectionDraftSource(t)+`
+var finished = false;
+process.once("beforeExit", function () {
+  if (!finished) { console.error("draft leave guard did not complete"); process.exitCode = 1; }
+});
+var outbox = [];
+function vetoes() {
+  var prevented = false, e = { preventDefault: function () { prevented = true; } };
+  winListeners.beforeunload(e);
+  return prevented;
+}
+(async function () {
+draftLoaded = true;
+ctext.value = "first draft"; ctext.selectionStart = ctext.selectionEnd = 5;
+listeners.input();
+var pending = advance(400);
+check("a first save is in flight", !!draftWrite, true);
+check("a first save of new content vetoes", vetoes(), true);
+check("the first save commits", await pending, [true]);
+check("no veto after a clean commit", vetoes(), false);
+
+// A caret move is no content: its re-save (started by the guard) passes.
+ctext.selectionStart = ctext.selectionEnd = 2;
+check("a caret-only re-save does not veto", vetoes(), false);
+check("that re-save is in flight and unsaved", [!!draftWrite, draftUnsaved], [true, true]);
+check("the caret-only re-save commits", await draftWrite, true);
+
+draftInputKey = null;
+var forced = saveDraft();
+check("a forced same-content re-save is in flight", [!!draftWrite, draftUnsaved], [true, true]);
+check("a forced same-content re-save does not veto", vetoes(), false);
+check("the forced re-save commits", await forced, true);
+
+// Changed content vetoes until its own write commits.
+ctext.value = "first draft, edited";
+check("changed content vetoes while it is written", vetoes(), true);
+check("the changed content is in flight", !!draftWrite, true);
+check("the changed save commits", await draftWrite, true);
+check("no veto once the changed content committed", vetoes(), false);
+
+// Content changed behind an in-flight same-content re-save still vetoes.
+draftInputKey = null;
+var resave = saveDraft();
+ctext.value = "first draft, edited twice";
+var chained = saveDraft();
+check("content waiting behind a same-content re-save vetoes", vetoes(), true);
+check("the same-content re-save commits", await resave, true);
+check("the waiting content commits after it", await chained, true);
+check("no veto once the waiting content committed", vetoes(), false);
+
+// A held exit vetoes, also while a same-content re-save is in flight.
+draftExitHeld = true; draftUnsaved = true;
+check("a held exit vetoes", vetoes(), true);
+draftInputKey = null;
+var held = commitDraft(readDraft());
+check("a held exit vetoes during a same-content re-save", vetoes(), true);
+check("a held exit leaves the write unsaved", [await held, draftUnsaved], [false, true]);
+draftExitHeld = false;
+check("after a held exit a same-content re-save still vetoes", vetoes(), true);
+check("that re-save is in flight", !!draftWrite, true);
+check("the re-save after the held exit commits", await draftWrite, true);
+check("no veto once the re-save after the held exit committed", vetoes(), false);
+
+// A pasted image whose bytes are missing keeps vetoing.
+ctext.value = "see [Image #2]";
+imgs = [{ n: 2, name: "pasted.png", data: "xx" }];
+listeners.input();
+check("a missing blob leaves the save unsaved", await advance(400), [false]);
+check("a missing blob vetoes", vetoes(), true);
+draftInputKey = null;
+var missing = saveDraft();
+check("a missing blob vetoes during a same-content re-save", vetoes(), true);
+check("the missing-blob re-save stays unsaved", await missing, false);
+
+// A failed write keeps vetoing: no recovery database holds blob bytes.
+imgs = [{ id: "b1", n: 2, name: "pasted.png", blob: { size: 3, type: "image/png" } }];
+listeners.input();
+check("a write without its recovery store fails", await advance(400), [false]);
+check("a failed write vetoes", vetoes(), true);
+check("a same-content retry after a failure is in flight", !!draftWrite, true);
+check("the retry fails again", await draftWrite, false);
+check("a failed retry still vetoes", vetoes(), true);
+ctext.value = "restorable [Image #1]"; ctext.selectionStart = ctext.selectionEnd = 4; imgs = [{ n: 1, name: "a.png", ref: "00aa-1.png" }];
+listeners.input();
+check("dropping the blob commits", await advance(400), [true]);
+check("no veto once recovered", vetoes(), false);
+
+// A new page restores the stored draft whole: its untouched re-save passes.
+ctext.value = ""; ctext.selectionStart = ctext.selectionEnd = 0; imgs = []; draftInputKey = null; draftUnsaved = false;
+restoreDraft(draftStore.load(rid));
+check("the lossless restore put the draft back", [ctext.value, imgs.map(function (p) { return p.ref; }), notes], ["restorable [Image #1]", ["00aa-1.png"], []]);
+var restored = saveDraft();
+check("the restored re-save is in flight", [!!draftWrite, draftUnsaved], [true, true]);
+check("an untouched lossless restore re-save does not veto", vetoes(), false);
+check("the restored re-save commits", await restored, true);
+ctext.value = "restorable [Image #1] more";
+check("an edit after a lossless restore vetoes", vetoes(), true);
+check("the edit after the restore commits", await draftWrite, true);
+
+// A restore merged into typed input is not the stored draft.
+ctext.value = "typed"; imgs = []; draftInputKey = null; draftUnsaved = false;
+restoreDraft(draftStore.load(rid));
+check("a typed composer keeps its text", ctext.value, "typed");
+var merged = saveDraft();
+check("a restore merged into typed input vetoes its re-save", vetoes(), true);
+check("the merged re-save commits", await merged, true);
 if (bad.length) console.log(bad.join("\n"));
 })().then(function () { finished = true; }, function (error) {
   finished = true;
