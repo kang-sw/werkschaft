@@ -203,3 +203,73 @@ Verification (quantitative):
 - Waits use unified `wstestutil.Wait*`; `CGO_ENABLED=0` cross-builds for `darwin/arm64`, `linux/amd64`, `windows/amd64` pass.
 - Native Windows V3 report on the Office PC: 0 V3/SQLite lock errors, warm p95 `<50 ms` on `devenv` + C++ repos (any repo still missing after Stage 2 is recorded with a follow-up ticket per `(60)=a`), post-TTL and post-edit latency against the `(61)=a` gates, `(65)` fallback counters, and file-op counts per `performance.md` Rule 7.
 - Static, wait, and process guards pass: `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestWindowsTestStaticGuards`, `TestTestwaitRatchet`.
+
+#### Local checkpoint at `723e5361af`
+
+Phase 2 stays open for native Office V3. The branch includes guarded write hints and background prefetch, targeted overlays and Windows subtree watches. An admitting foreground search rechecks dirty paths that a prior guard denied. Guardless reads keep the TTL. A fake watcher reproduced the indefinite omission fixed in `73d8e20383` and `562e0f5fa8`. A separate intermittent credential-alias test failure under load passed three isolated retries. Its cause remains unconfirmed.
+
+- Under `(8050)`, each retained watcher event still advances the root generation under `(62)`. A root can start at most one watcher-triggered background `git status` between foreground refreshes. This bounds idle Git scans during build churn. Targeted reads can continue until a batch needs another status. That batch stays pending for the next refresh. On path-list overflow the root requires a full refresh and discards the list. The refresh rechecks all prior dirty fingerprints. Write hints, guard checks and the freshness guarantees in `(06)=a`, `(62)`, `(66)` and `(67)` still apply.
+- Full review covered `effeaff5ee..93ca838ae4` after integrating the usage search, C/C++ and router changes. Fresh correctness and performance reviews covered the repair in `93ca838ae4..723e5361af`.
+- On macOS, 490 index and 357 MCP cases passed, plus 115 and 65 cases respectively under targeted race checks repeated five times. The unchanged directory watcher passed 26 cases and skipped one kqueue basename check. All four guards, the three target builds, Windows test compilation and Windows vet passed. No Go warnings.
+
+The seven opt-in timing tests passed on macOS, where post-edit and post-idle targets are advisory. The final clone had 17,748 files. Each latency test ran alone. The counts below cover process-wide wrapper calls during each search. The fallback maps were empty. macOS uses the TTL without a native subtree watcher.
+
+| Search at `723e5361af` | Samples | p50 (ms) | p95 (ms) | Counted file operations per search |
+|---|---:|---:|---:|---:|
+| Warm | 100 | 14.23 | 40.46 | 80.27 |
+| Immediately after in-place edit | 40 | 930.60 | 1883.49 | 3.00 |
+| Immediately after scoped replacement | 40 | 803.22 | 960.17 | 3.00 |
+| After more than 2 s idle | 24 | 801.76 | 948.78 | 3.00 |
+
+Warm p95 met 50 ms and missed the 30 ms stretch goal. The other three p95 values missed their respective targets in every Mac run. In the same row order, earlier p95 values in ms were 32.87, 189.52, 191.95 and 337.82 at `562e0f5fa8`, and 35.42, 532.29, 554.57 and 562.16 at `93ca838ae4`. The timings alone do not isolate the source of this variation. Office V3 decides the gates and Stage 2.
+
+#### Office V3 verification handoff
+
+Follow `ai-docs/manuals/windows-dogfood.md` on native Windows with V3 enabled, a local fixed drive outside OneDrive for both the checkout and TEMP, Git, Go and the pinned Core98 pack. Use the reviewed branch and a dedicated PowerShell from `agents-plugin-tool`. Set `WS_CODE_INDEX_TIMING_GRAMMAR_DIR` to the pack's absolute grammar blob directory if it is outside the module cache. Run each timing test alone to keep the process-wide wrapper counters interpretable. Keep logs outside the fixture. Set `$repoA`, `$repoB` and `$repoC` to the three Office C++ repository paths before running. Preserve each log and exit code so a failed gate on one repository leaves the rest measurable.
+
+```powershell
+$devenv = (Resolve-Path ..).Path
+$logs = Join-Path $env:TEMP ("index-v3-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $logs | Out-Null
+$env:GOCACHE = (go env GOCACHE)
+$env:GOMODCACHE = (go env GOMODCACHE)
+$env:HOME = $logs
+$env:TMPDIR = $logs
+$env:XDG_CONFIG_HOME = Join-Path $logs 'config'
+$env:XDG_DATA_HOME = Join-Path $logs 'data'
+$env:XDG_CACHE_HOME = Join-Path $logs 'cache'
+$env:WS_MCP_NAMESPACE = $null
+$env:WS_RSRC_DEV_CHECKOUT = $null
+function Invoke-IndexVerification($label, $package, $pattern, $timeout, [switch]$Timing) {
+    $options = @('-count=1', '-v', '-timeout', $timeout, '-run', $pattern)
+    if ($Timing) { $options += @('-tags', 'timing') }
+    $log = Join-Path $logs "$label.log"
+    go test @options $package *> $log
+    $code = $LASTEXITCODE
+    Select-String -Path $log -Pattern '--- FAIL|DATA RACE|panic|WARN|--- SKIP|file ops|p95=|fallbacks|^ok\s'
+    "$label exit=$code log=$log"
+}
+$repos = @($devenv, $repoA, $repoB, $repoC)
+$env:CGO_ENABLED = '0'
+$env:WS_CODE_INDEX_TIMING_P95 = '50ms'
+$env:WS_CODE_INDEX_TIMING_QUERIES = $null
+$env:WS_CODE_INDEX_TIMING_KINDS = $null
+Invoke-IndexVerification subtree ./internal/wsdirwatch '^Test(WatchSubtree|Subtree|WatchReportsEntryNames)' '15m'
+Invoke-IndexVerification index ./internal/wscodeindex '^Test(Head|Manager|Targeted|Dirty|Watch|Prefetch)' '20m'
+Invoke-IndexVerification mcp ./internal/mcp '^Test(FSSymbol|FSGrep|CodeIndex|DoFSGrepSymbol|FSWrite|FSEdit)' '50m'
+$i = 0
+foreach ($repo in $repos) {
+    if (!$repo) { throw 'Set repoA, repoB and repoC to the Office C++ checkouts' }
+    $env:WS_CODE_INDEX_TIMING_SOURCE = (Resolve-Path $repo).Path
+    Invoke-IndexVerification "warm-$i" ./internal/mcp '^TestFSSymbolWarmDefinitionLatency$' '50m' -Timing
+    $i++
+}
+$env:WS_CODE_INDEX_TIMING_SOURCE = $devenv
+Invoke-IndexVerification refresh ./internal/mcp '^TestFSSymbolRefreshLatency$' '50m' -Timing
+```
+
+- Check exits and skips for each command. Confirm `TestWatchSubtreeNativeDeliversNestedChangesDrainsAndCloses`, `TestWatchWindowsNativeExternalEdit`, watcher admission and teardown. Distinguish injected overflow coverage from any real kernel overflow observed under bulk churn in a disposable clone. Check that the MCP fixture sees external edits with live watchers. Confirm the `(7998)=a` stable 2/3/4 checks and 7-to-3 racy transition. Report V3/SQLite lock errors (expect zero), fallback counts by reason, p50/p95, wrapper-only file operations per call and before/after file activity per Rule 7. Counters exclude raw filesystem calls including the classification `Lstat`. Check for first-sample outliers after the cohort’s own `git status`, which can update the index.
+- If feasible, also watch a disposable Windows worktree during a real in-tree build. For `(8050)`, trace the background `git status` count between foreground searches and record watcher fallbacks and warm p95 separately. The timing tests clone HEAD, so building in the source checkout alone does not exercise their watcher.
+- Any Office warm p95 at or above 50 ms triggers Stage 2 under `(60)=a` and `(64)`. Use the separate versioned cache, update Row 88 and rerun before recording a result. Record any remaining miss and open a follow-up.
+- On devenv with a healthy watcher, require p95 below 50 ms after idle and below 100 ms after in-place edits. Report scoped replacements separately under `(8045)`. If their p95 reaches 100 ms or more, record the gap explicitly and propose registering exact staging paths before creation for watched roots only, excluding them until publication and delivery while keeping the final target visible.
+- Carry this limitation into the Phase 2 Result. The watcher drops Git internals except observed `.git/info/exclude` and `.git/config` changes. All unknown and untracked paths go through Git. An external ignore source change alone can leave previously untracked paths visible or missing until a new in-root untracked or unknown path event, cold start or full status refresh. No extra warm stats are spent on external ignore files.
