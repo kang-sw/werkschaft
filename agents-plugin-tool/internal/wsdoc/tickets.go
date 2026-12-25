@@ -96,21 +96,24 @@ type TicketStatusOptions struct {
 }
 
 type TicketInfo struct {
-	Stem               string            `json:"stem"`
-	Path               string            `json:"path"`
-	Status             string            `json:"status"`
-	Title              string            `json:"title,omitempty"`
-	Parent             string            `json:"parent,omitempty"`
-	Related            map[string]string `json:"related,omitempty"`
-	Plans              []string          `json:"plans,omitempty"`
-	Skeletons          []string          `json:"skeletons,omitempty"`
-	Completed          string            `json:"completed,omitempty"`
-	Dropped            string            `json:"dropped,omitempty"`
-	ResultPresent      bool              `json:"result_present"`
-	UnresolvedPhases   []string          `json:"unresolved_phases,omitempty"`
-	Phases             []TicketPhase     `json:"phases,omitempty"`
-	MatchingSnippets   []string          `json:"matching_snippets,omitempty"`
-	MentionsTicketStem bool              `json:"mentions_ticket_stem,omitempty"`
+	Stem      string            `json:"stem"`
+	Path      string            `json:"path"`
+	Status    string            `json:"status"`
+	Title     string            `json:"title,omitempty"`
+	Parent    string            `json:"parent,omitempty"`
+	Related   map[string]string `json:"related,omitempty"`
+	Plans     []string          `json:"plans,omitempty"`
+	Skeletons []string          `json:"skeletons,omitempty"`
+	Completed string            `json:"completed,omitempty"`
+	Dropped   string            `json:"dropped,omitempty"`
+	// Promoted is the `promoted: YYYY-MM-DD` frontmatter date tickets.move
+	// writes on every ready/ landing; empty (and omitted) when unset.
+	Promoted           string        `json:"promoted,omitempty"`
+	ResultPresent      bool          `json:"result_present"`
+	UnresolvedPhases   []string      `json:"unresolved_phases,omitempty"`
+	Phases             []TicketPhase `json:"phases,omitempty"`
+	MatchingSnippets   []string      `json:"matching_snippets,omitempty"`
+	MentionsTicketStem bool          `json:"mentions_ticket_stem,omitempty"`
 	// RouteFactsPresent reports whether the body carries a `## Route Facts`
 	// heading at all, which is the presence question the ready gate asks.
 	// RouteFacts holds the rows parsed from that section, keyed by the row's

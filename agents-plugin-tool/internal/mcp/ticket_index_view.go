@@ -381,6 +381,11 @@ type indexGuard struct {
 	override *wsindex.Override
 	warning  string
 	reports  []string // discard reports from the guard's own read
+	// view is the ownership view the guard read (nil without an index). The
+	// move handler's post-unlock unstarted-ready advisory reuses it instead of
+	// a second loadOwnershipView: the move changes no lease, and a second read
+	// would repeat the git spawns and a stale-index read timeout.
+	view *ownershipView
 }
 
 func (s *Server) guardMoveClose(root, tool, stem string, args map[string]any) (indexGuard, error) {
@@ -388,7 +393,7 @@ func (s *Server) guardMoveClose(root, tool, stem string, args map[string]any) (i
 	if v == nil {
 		return indexGuard{}, nil
 	}
-	g := indexGuard{reports: v.reports}
+	g := indexGuard{reports: v.reports, view: v}
 	if v.overlay == nil {
 		return g, nil
 	}

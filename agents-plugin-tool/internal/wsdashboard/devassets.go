@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -16,18 +17,40 @@ const DevSourceEnv = "WS_MCP_DASHBOARD_DEV_SOURCE"
 
 // init registers every dashboard live cache for central clearing on
 // revert-to-nil, including liveGeneratedModules (declared in
-// generated_assets.go), without lazy registration on first use.
+// generated_assets.go) and the live web card scripts, Insights shell, Rig
+// Studio sources and state-machine reference script (declared beside their
+// routes), without lazy registration on first use.
 func init() {
 	liveDashboard.RegisterRevertClear()
 	liveGeneratedModules.RegisterRevertClear()
 	previewResponders.RegisterRevertClear()
 	captureSerializers.RegisterRevertClear()
+	liveWebFrameScript.RegisterRevertClear()
+	liveWebInjectScript.RegisterRevertClear()
+	liveInsightsShells.RegisterRevertClear()
+	liveRigStudioSources.RegisterRevertClear()
+	liveStateMachineReference.RegisterRevertClear()
+}
+
+// liveBuildReporter retains a live cache build failure for /dev/ems and
+// /api/dev/live-source even when Cache.Load answers with last-good output.
+// A hold that a nested load met mid-build is not a build failure: hold state
+// is reported through held/hold_reason instead.
+func liveBuildReporter(snap *wsdevassets.Snapshot) func(error) {
+	return func(err error) {
+		if err != nil && !errors.Is(err, wsdevassets.ErrHeld) {
+			snap.RecordError(err)
+			recordLiveBuildError(snap, snap.BuildError())
+		}
+	}
 }
 
 // EnableDevAssets turns dev assets on for this process from source, the
 // source root; an empty source leaves them off. It fails when the root or its
 // asset directories do not exist, rather than serving the embedded copy while
-// the caller believes it edits the served one.
+// the caller believes it edits the served one. A root that is mid Git
+// operation or carries conflict markers still mounts, held: live routes answer
+// 503 until the tree is clean, never the embedded copy.
 func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	if source == "" {
 		return nil, nil
@@ -40,18 +63,20 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	return root, nil
 }
 
-// Serialize source changes with teardown even if HTTP Shutdown exhausts its
+// swapDevAssets publishes pre's preflighted root (nil reverts). It
+// serializes source changes with teardown even if HTTP Shutdown exhausts its
 // drain budget while a swap request is still validating a source path. The
 // returned status pairs the swapped snapshot with its epoch and retiring
 // count from the same publication instant, so callers need no second read.
-func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (wsdevassets.PublicationStatus, bool) {
+// pre is consumed.
+func (d *Daemon) swapDevAssets(pre *wsdevassets.Preflight) (wsdevassets.PublicationStatus, bool) {
 	d.liveAssetsMu.Lock()
 	defer d.liveAssetsMu.Unlock()
 	select {
 	case <-d.stop:
 		return wsdevassets.CurrentStatus(), false
 	default:
-		return wsdevassets.SwapWithStatus(root), true
+		return wsdevassets.SwapProbed(pre), true
 	}
 }
 
@@ -68,5 +93,8 @@ func (d *Daemon) closeDevAssets() {
 func LogDevAssets(w io.Writer, root *wsdevassets.Root) {
 	if root != nil && w != nil {
 		fmt.Fprintf(w, "dashboard: dev assets on: serving dashboard and whiteboard assets from %s (compiled per source revision; mermaid stays embedded)\n", root.Dir())
+		if status := wsdevassets.CurrentStatus(); status.Held && status.Snapshot.Root == root {
+			fmt.Fprintf(w, "dashboard: dev assets held: %s (live routes answer 503 until the source tree is clean)\n", status.HoldReason)
+		}
 	}
 }

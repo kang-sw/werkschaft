@@ -143,7 +143,11 @@ type TopicView struct {
 	Anchor       string
 	Dependencies []DependencyView
 	WaitingReady bool
-	Waiters      []DependencyView
+	// WaitingDropped is set whenever any waiting target is a dropped ticket,
+	// ready or not; consumers (page.tmpl, waitingSummary) pair it with
+	// WaitingReady, so it only changes the rendering of a ready wait.
+	WaitingDropped bool
+	Waiters        []DependencyView
 	// Doc is the topic's body, markdown with inline HTML written as is; empty
 	// when it has none. It renders above the items: open unless the topic is
 	// closed.

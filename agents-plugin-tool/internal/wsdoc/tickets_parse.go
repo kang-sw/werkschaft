@@ -118,6 +118,7 @@ func readTicketFromBytes(relPath, status, text string) TicketInfo {
 	info.Skeletons = scalarList(fm["skeletons"])
 	info.Assignee = scalarList(fm["assignee"])
 	info.Completed, _ = fm["completed"].(string)
+	info.Promoted, _ = fm["promoted"].(string)
 	info.Dropped, _ = fm["dropped"].(string)
 	info.RouteFactsPresent, info.RouteFacts = ticketRouteFacts(text)
 	info.BlockedHeadings = blockedHeadings(text)
@@ -138,6 +139,7 @@ func detachTicketInfo(info TicketInfo) TicketInfo {
 	info.Title = strings.Clone(info.Title)
 	info.Parent = strings.Clone(info.Parent)
 	info.Completed = strings.Clone(info.Completed)
+	info.Promoted = strings.Clone(info.Promoted)
 	info.Dropped = strings.Clone(info.Dropped)
 	if len(info.Related) > 0 {
 		m := make(map[string]string, len(info.Related))
