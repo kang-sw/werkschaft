@@ -52,7 +52,13 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   // An isolated Linux container may forbid Chromium sandbox namespaces. This
   // explicit test-only opt-in never changes the macOS launch or production app.
   const noSandbox = process.platform === 'linux' && process.env.WS_ELECTRON_NO_SANDBOX === '1';
-  const electronArgs = [__filename, base, out, old];
+  // Keep macOS Keychain out of the run: Chromium's Safe Storage would otherwise
+  // prompt for the login Keychain on every launch of this unsigned binary.
+  // On a live macOS desktop other apps cover these windows; Chromium's native
+  // occlusion tracking then stops rAF despite backgroundThrottling=false.
+  const electronArgs = ['--use-mock-keychain', '--password-store=basic',
+    `--user-data-dir=${path.join(out, 'user-data')}`, '--disable-backgrounding-occluded-windows',
+    __filename, base, out, old];
   if (noSandbox) electronArgs.unshift('--no-sandbox');
   const child = spawnSync(binary, electronArgs, { cwd: desktop, env, encoding: 'utf8', timeout: suiteBudgetMs(), maxBuffer: 8 * 1024 * 1024 });
   const log = ((child.stdout || '') + (child.stderr || '') + (child.error ? String(child.error) : '')).replace(/([?&]login=)[^&\s"']+/gi, '$1[redacted]');
@@ -280,9 +286,16 @@ async function runElectron() {
   }
   async function hover(target) {
     const owner = BrowserWindow.fromWebContents(target);
-    owner.focus(); target.focus();
-    // The live editor may still own iframe focus on activation.
-    await until('target window active', async () => owner.isFocused() && await js(target, 'document.hasFocus()'));
+    app.focus({ steal: true }); owner.focus(); target.focus();
+    // The live editor may still own iframe focus on activation, and on an
+    // in-use desktop another app can take activation back; re-assert both
+    // like focusMain() does instead of relying on a single focus request.
+    await until('target window active', async () => {
+      if (!owner.isFocused()) { app.focus({ steal: true }); owner.focus(); }
+      const focused = await js(target, 'document.hasFocus()');
+      if (!focused) target.focus();
+      return owner.isFocused() && focused;
+    });
     assert.equal(await js(target, `document.elementFromPoint(100,125)?.id`), 'native-hover', 'top-level fixture patch wins hit testing');
     await js(target, `document.querySelector('#native-hover').focus()`);
     await until('top-level hover target focused', () => owner.isFocused() && target.isFocused());
@@ -314,7 +327,13 @@ async function runElectron() {
     assert.equal(layout.fit, 'contain');
     assert.equal(layout.inner, false);
     assert(layout.focus && layout.covered && layout.aboveSettings, JSON.stringify(layout));
-    assert.deepEqual(layout.bar, [0, height - 26, width, 26]);
+    // At fractional zoom (0.8) the 26 CSS px bar is 20.8 DIP, which Chromium's
+    // 1/64 px LayoutUnit snaps to 20.796875 (25.99609375 CSS px). Allow one
+    // LayoutUnit at the smallest zoom in the loop; coverage stays exact above.
+    const unit = 1 / 64 / 0.8;
+    const barWant = [0, height - 26, width, 26];
+    assert(layout.bar.length === 4 && layout.bar.every((v, i) => Math.abs(v - barWant[i]) <= unit),
+      JSON.stringify({ bar: layout.bar, want: barWant }));
     const png = Buffer.from(frame.png_base64, 'base64');
     assert.deepEqual(layout.natural, [png.readUInt32BE(16), png.readUInt32BE(20)]);
     if (frame.source === 'main') {
