@@ -484,6 +484,9 @@
         }
       }
     },
+    "261225-bug-darwin-wslock-sysctl-churn-and-canary-heap-diagnosis": {
+      "registered_at": "2026-12-25T01:45:00Z"
+    },
     "261225-bug-whiteboard-execute-zero-commit-failure-detection": {
       "registered_at": "2026-12-24T17:22:23Z",
       "lease": {
