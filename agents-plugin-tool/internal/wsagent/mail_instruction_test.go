@@ -8,9 +8,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
-// relationOf is a Drain-style relation function over a fixed sender table;
+// parentMailRelationOf is a Drain-style relation function over a fixed sender table;
 // calls counts how often it was asked.
-func relationOf(table map[string]string, calls *int) func(string) string {
+func parentMailRelationOf(table map[string]string, calls *int) func(string) string {
 	return func(sender string) string {
 		if calls != nil {
 			*calls++
@@ -45,7 +45,7 @@ func TestParentMailInstructionParentOnly(t *testing.T) {
 		{"empty parent body", ClaimedMail{Sender: "parentid", Relation: "parent", Body: "  \n"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := parentMailInstruction([]ClaimedMail{tc.mail}, relationOf(table, nil)); got != tc.want {
+			if got := parentMailInstruction([]ClaimedMail{tc.mail}, parentMailRelationOf(table, nil)); got != tc.want {
 				t.Fatalf("parentMailInstruction(%+v) = %q, want %q", tc.mail, got, tc.want)
 			}
 		})
@@ -57,7 +57,7 @@ func TestParentMailInstructionParentOnly(t *testing.T) {
 func TestParentMailInstructionRelationLookup(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	relation := relationOf(map[string]string{"": "parent"}, &calls)
+	relation := parentMailRelationOf(map[string]string{"": "parent"}, &calls)
 	if got := parentMailInstruction([]ClaimedMail{{Body: "system"}}, relation); got != "" || calls != 0 {
 		t.Fatalf("system mail = %q after %d relation calls, want none", got, calls)
 	}
@@ -86,7 +86,7 @@ func TestParentMailInstructionJoinsBurstInOrder(t *testing.T) {
 		{Sender: "childid", Body: "child noise"},
 		{Sender: "parentid", Text: "mail from parent (2026-12-25T10:00:00Z):\n[relation: parent]\nthird"},
 	}
-	if got, want := parentMailInstruction(batch, relationOf(table, nil)), "first\n\nsecond\n\nthird"; got != want {
+	if got, want := parentMailInstruction(batch, parentMailRelationOf(table, nil)), "first\n\nsecond\n\nthird"; got != want {
 		t.Fatalf("burst = %q, want %q", got, want)
 	}
 }
@@ -153,9 +153,10 @@ func TestRecordWorkerMailInstruction(t *testing.T) {
 	recordWorkerMailInstruction(nil, "no panic")
 }
 
-// A legacy record (no InitialPrompt) keeps recovering its spawn prompt from
-// the ring: mail sets only LatestInstruction, and the rotation-style render
-// shows the ring prompt as original and the mail as latest.
+// (8008) setter behaviour only: on a legacy record (no InitialPrompt) mail
+// sets LatestInstruction and never seeds InitialPrompt, which leaves the
+// ring recovery path available. The rotation render with the ring-recovered
+// original is pinned end to end by TestWSModeLegacyWorkerParentMailKeepsRingOriginal.
 func TestRecordWorkerMailInstructionLegacyKeepsRingOriginal(t *testing.T) {
 	t.Parallel()
 	rec := Record{}
@@ -163,19 +164,9 @@ func TestRecordWorkerMailInstructionLegacyKeepsRingOriginal(t *testing.T) {
 	if rec.InitialPrompt != "" || rec.LatestInstruction != "parent follow-up" {
 		t.Fatalf("legacy mail = (%q, %q), want no seeded original", rec.InitialPrompt, rec.LatestInstruction)
 	}
-	// rotateCompaction's legacy recovery: the ring supplies the original and
-	// keeps a non-empty record LatestInstruction.
-	initial, latest := rec.InitialPrompt, rec.LatestInstruction
-	if initial == "" {
-		ringInitial, ringLatest := workerTaskFromRing(ringUserRecords("spawn prompt", "old inbox"))
-		initial = ringInitial
-		if latest == "" {
-			latest = ringLatest
-		}
-	}
-	cp := wscompact.BuildCheckpoint(wscompact.CheckpointInput{InitialPrompt: initial, LatestInstruction: latest})
-	if !strings.Contains(cp, "### Original prompt\nspawn prompt\n") || !strings.Contains(cp, "### Latest instruction\nparent follow-up\n") || strings.Contains(cp, "old inbox") {
-		t.Fatalf("legacy checkpoint:\n%s", cp)
+	recordWorkerMailInstruction(&rec, "")
+	if rec.InitialPrompt != "" || rec.LatestInstruction != "parent follow-up" {
+		t.Fatalf("blank legacy mail = (%q, %q)", rec.InitialPrompt, rec.LatestInstruction)
 	}
 }
 
@@ -199,9 +190,10 @@ func TestRecordWorkerMailInstructionSkipsLeadAndSidecar(t *testing.T) {
 	}
 }
 
-// (8009) Whichever recording runs last owns LatestInstruction: an inbox
-// input delivered after a mail claim wins, and a mail claimed after an inbox
-// delivery wins.
+// (8009) setter behaviour only: whichever recording call runs last owns
+// LatestInstruction (inbox after mail, mail after inbox). The real
+// inbox/mail interleaving through the runner is pinned by
+// TestWorkerInboxAndParentMailLastRecordingWins.
 func TestWorkerInstructionLastRecordingWins(t *testing.T) {
 	t.Parallel()
 	inboxAfterMail := Record{}

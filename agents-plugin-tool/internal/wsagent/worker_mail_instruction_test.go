@@ -10,9 +10,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// parentMail is a claimed message from the worker's parent as the daemon's
+// parentMailInstrMail is a claimed message from the worker's parent as the daemon's
 // Drain hands it over: envelope text plus raw Body and computed Relation.
-func parentMail(body string) ClaimedMail {
+func parentMailInstrMail(body string) ClaimedMail {
 	return ClaimedMail{
 		Text:     "mail from id:" + leadParent.ReplyID + ":\n[relation: parent]\n" + body,
 		Sender:   leadParent.ReplyID,
@@ -21,8 +21,8 @@ func parentMail(body string) ClaimedMail {
 	}
 }
 
-// checkpointTask is the <task> block of a worker checkpoint, "" if none.
-func checkpointTask(t *testing.T, cp string) string {
+// parentMailInstrCheckpointTask is the <task> block of a worker checkpoint, "" if none.
+func parentMailInstrCheckpointTask(t *testing.T, cp string) string {
 	t.Helper()
 	start := strings.Index(cp, "<task>")
 	if start < 0 {
@@ -35,12 +35,12 @@ func checkpointTask(t *testing.T, cp string) string {
 	return cp[start : start+end+len("</task>")]
 }
 
-// parentMailWSWorker spawns a claude worker of leadParent under
+// parentMailInstrWSWorker spawns a claude worker of leadParent under
 // compaction.worker_mode=ws with prompt and returns it with its initial turn
 // dispatched and still running. Tests keep every delivery and compaction
 // request inside a running turn, so mail is steered (or held) and Compact
 // queues instead of depending on idle-boundary timing.
-func parentMailWSWorker(t *testing.T, prompt string) (h *leadHarness, id, key, holder string) {
+func parentMailInstrWSWorker(t *testing.T, prompt string) (h *leadHarness, id, key, holder string) {
 	t.Helper()
 	h = newLeadHarness(t)
 	reg := h.opts.Backends[BackendClaude]
@@ -69,8 +69,8 @@ func parentMailWSWorker(t *testing.T, prompt string) (h *leadHarness, id, key, h
 	return h, id, key, holder
 }
 
-// waitInput waits until holder took n user inputs, the last containing want.
-func waitInput(t *testing.T, h *leadHarness, holder string, n int, want string) {
+// waitParentMailWorkerInput waits until holder took n user inputs, the last containing want.
+func waitParentMailWorkerInput(t *testing.T, h *leadHarness, holder string, n int, want string) {
 	t.Helper()
 	wstestutil.Wait(t, fmt.Sprintf("input %d containing %q", n, want), func() (bool, string) {
 		in := h.userInputs(holder)
@@ -78,9 +78,9 @@ func waitInput(t *testing.T, h *leadHarness, holder string, n int, want string) 
 	})
 }
 
-// rotate queues a compaction mid-turn, ends the turn, and returns the next
+// rotateParentMailWorker queues a compaction mid-turn, ends the turn, and returns the next
 // holder's checkpoint continuation.
-func rotate(t *testing.T, h *leadHarness, id, key, holder string) (string, string) {
+func rotateParentMailWorker(t *testing.T, h *leadHarness, id, key, holder string) (string, string) {
 	t.Helper()
 	if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
 		t.Fatalf("Compact() = %+v, want queued", res)
@@ -98,24 +98,24 @@ func rotate(t *testing.T, h *leadHarness, id, key, holder string) (string, strin
 	return next, h.userInputs(next)[0]
 }
 
-// Items 1, 2, 5: each parent mailbox follow-up supersedes the persisted
+// (8000)/(8003)/(8004): each parent mailbox follow-up supersedes the persisted
 // LatestInstruction and renders under ### Latest instruction; a follow-up
 // that repeats the spawn prompt clears it, so the next checkpoint's <task>
 // holds the original prompt alone.
 func TestWSModeWorkerParentMailRendersAsLatestInstruction(t *testing.T) {
 	const orig = "Original task A: push branch impl/alpha."
-	h, id, key, holder := parentMailWSWorker(t, orig)
+	h, id, key, holder := parentMailInstrWSWorker(t, orig)
 
-	h.mail.deliverBatch(key, parentMail("Assignment B: push branch impl/beta."))
-	waitInput(t, h, holder, 2, "Assignment B")
+	h.mail.deliverBatch(key, parentMailInstrMail("Assignment B: push branch impl/beta."))
+	waitParentMailWorkerInput(t, h, holder, 2, "Assignment B")
 	if rec := h.record(id); rec.InitialPrompt != orig || rec.LatestInstruction != "Assignment B: push branch impl/beta." {
 		t.Fatalf("after mail B the record = (%q, %q)", rec.InitialPrompt, rec.LatestInstruction)
 	}
-	h.mail.deliverBatch(key, parentMail("Assignment C: push branch impl/gamma."))
-	waitInput(t, h, holder, 3, "Assignment C")
+	h.mail.deliverBatch(key, parentMailInstrMail("Assignment C: push branch impl/gamma."))
+	waitParentMailWorkerInput(t, h, holder, 3, "Assignment C")
 
-	holder2, cp := rotate(t, h, id, key, holder)
-	task := checkpointTask(t, cp)
+	holder2, cp := rotateParentMailWorker(t, h, id, key, holder)
+	task := parentMailInstrCheckpointTask(t, cp)
 	for _, want := range []string{"### Original prompt\n" + orig + "\n", "### Latest instruction\nAssignment C: push branch impl/gamma.\n"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("checkpoint <task> missing %q:\n%s", want, cp)
@@ -127,26 +127,26 @@ func TestWSModeWorkerParentMailRendersAsLatestInstruction(t *testing.T) {
 
 	// The continuation turn runs on the next holder; the parent then
 	// repeats the original assignment.
-	h.mail.deliverBatch(key, parentMail(orig))
-	waitInput(t, h, holder2, 2, orig)
+	h.mail.deliverBatch(key, parentMailInstrMail(orig))
+	waitParentMailWorkerInput(t, h, holder2, 2, orig)
 	if rec := h.record(id); rec.InitialPrompt != orig || rec.LatestInstruction != "" {
 		t.Fatalf("A -> B -> C -> A record = (%q, %q), want the latest cleared", rec.InitialPrompt, rec.LatestInstruction)
 	}
-	_, cp = rotate(t, h, id, key, holder2)
-	task = checkpointTask(t, cp)
+	_, cp = rotateParentMailWorker(t, h, id, key, holder2)
+	task = parentMailInstrCheckpointTask(t, cp)
 	if !strings.Contains(task, "### Original prompt\n"+orig+"\n") || strings.Contains(task, "### Latest instruction") || strings.Contains(task, "Assignment") {
 		t.Fatalf("A -> ... -> A checkpoint <task> must hold the original alone:\n%s", task)
 	}
 }
 
-// Item 6 (held path) and its compaction carry: parent mail claimed while
+// (8000) held path and its compaction carry: parent mail claimed while
 // the turn cannot take a steer is held in rec.Mail with LatestInstruction
 // already persisted; the next compaction consumes it as <held-mail>, and a
 // second compaction still renders it as the latest instruction.
 func TestWSModeWorkerHeldParentMailSurvivesTwoCompactions(t *testing.T) {
 	const orig = "Original task: audit internal/wsagent."
 	const assignment = "Held assignment: push branch impl/held."
-	h, id, key, holder := parentMailWSWorker(t, orig)
+	h, id, key, holder := parentMailInstrWSWorker(t, orig)
 	c := h.runner.conv(id)
 	c.setStatus(func() {
 		caps := ClaudeCatalog().Resolve(RoleWorker, "")
@@ -156,7 +156,7 @@ func TestWSModeWorkerHeldParentMailSurvivesTwoCompactions(t *testing.T) {
 	if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
 		t.Fatalf("Compact #1 = %+v, want queued", res)
 	}
-	h.mail.deliverBatch(key, parentMail(assignment))
+	h.mail.deliverBatch(key, parentMailInstrMail(assignment))
 	wstestutil.Wait(t, "held mail persisted with its instruction", func() (bool, string) {
 		rec, err := h.readRecord(id)
 		return err == nil && len(rec.Mail) == 1 && rec.LatestInstruction == assignment,
@@ -178,16 +178,16 @@ func TestWSModeWorkerHeldParentMailSurvivesTwoCompactions(t *testing.T) {
 	})
 	cp := h.userInputs(holder2)[0]
 	if !strings.Contains(cp, "<held-mail>") || !strings.Contains(cp, assignment) ||
-		!strings.Contains(checkpointTask(t, cp), "### Latest instruction\n"+assignment+"\n") {
+		!strings.Contains(parentMailInstrCheckpointTask(t, cp), "### Latest instruction\n"+assignment+"\n") {
 		t.Fatalf("continuation #1 must carry the held mail and its instruction:\n%s", cp)
 	}
 	eventually(t, "held mail consumed", func() bool { return len(h.record(id).Mail) == 0 })
 
-	_, cp = rotate(t, h, id, key, holder2)
+	_, cp = rotateParentMailWorker(t, h, id, key, holder2)
 	if strings.Contains(cp, "<held-mail>") {
 		t.Fatalf("continuation #2 replayed consumed held mail:\n%s", cp)
 	}
-	if task := checkpointTask(t, cp); !strings.Contains(task, "### Original prompt\n"+orig+"\n") || !strings.Contains(task, "### Latest instruction\n"+assignment+"\n") {
+	if task := parentMailInstrCheckpointTask(t, cp); !strings.Contains(task, "### Original prompt\n"+orig+"\n") || !strings.Contains(task, "### Latest instruction\n"+assignment+"\n") {
 		t.Fatalf("continuation #2 lost the held parent instruction:\n%s", cp)
 	}
 	if rec := h.record(id); rec.LatestInstruction != assignment {
@@ -195,24 +195,24 @@ func TestWSModeWorkerHeldParentMailSurvivesTwoCompactions(t *testing.T) {
 	}
 }
 
-// Item 9: a legacy record without InitialPrompt keeps it empty on parent
+// (8008) a legacy record without InitialPrompt keeps it empty on parent
 // mail, so rotation still recovers the spawn prompt from the ring and
 // renders the mail as the latest instruction.
 func TestWSModeLegacyWorkerParentMailKeepsRingOriginal(t *testing.T) {
 	const orig = "Legacy spawn prompt: verify internal/wscompact."
 	const assignment = "Legacy follow-up: rerun the race suite."
-	h, id, key, holder := parentMailWSWorker(t, orig)
+	h, id, key, holder := parentMailInstrWSWorker(t, orig)
 	c := h.runner.conv(id)
 	if err := c.update(func(rec *Record) { rec.InitialPrompt, rec.LatestInstruction = "", "" }); err != nil {
 		t.Fatal(err)
 	}
-	h.mail.deliverBatch(key, parentMail(assignment))
-	waitInput(t, h, holder, 2, assignment)
+	h.mail.deliverBatch(key, parentMailInstrMail(assignment))
+	waitParentMailWorkerInput(t, h, holder, 2, assignment)
 	if rec := h.record(id); rec.InitialPrompt != "" || rec.LatestInstruction != assignment {
 		t.Fatalf("legacy record after mail = (%q, %q), want no seeded original", rec.InitialPrompt, rec.LatestInstruction)
 	}
-	_, cp := rotate(t, h, id, key, holder)
-	task := checkpointTask(t, cp)
+	_, cp := rotateParentMailWorker(t, h, id, key, holder)
+	task := parentMailInstrCheckpointTask(t, cp)
 	// The ring keeps the spawn prompt as delivered (inside its <ws:user>
 	// envelope), so the recovered original carries that envelope.
 	original, latest, ok := strings.Cut(task, "### Latest instruction\n")
@@ -225,22 +225,22 @@ func TestWSModeLegacyWorkerParentMailKeepsRingOriginal(t *testing.T) {
 	}
 }
 
-// Item 10 (8009) through the runner: a mail claimed after an inbox delivery
+// (8009) through the runner: a mail claimed after an inbox delivery
 // owns LatestInstruction, and an inbox input queued before a mail claim but
 // delivered after it owns it (last recording wins). This worker holds inbox
 // input for the next turn while mail is steered into the running one.
 func TestWorkerInboxAndParentMailLastRecordingWins(t *testing.T) {
-	h, id, key, holder := parentMailWSWorker(t, "spawn prompt")
+	h, id, key, holder := parentMailInstrWSWorker(t, "spawn prompt")
 	if _, err := h.runner.Send(id, "inbox one"); err != nil {
 		t.Fatal(err)
 	}
 	h.holders.out(holder, recoveryWorkerReply("turn one done")...)
-	waitInput(t, h, holder, 2, "inbox one")
+	waitParentMailWorkerInput(t, h, holder, 2, "inbox one")
 	// An inbox delivery records its delivered (envelope-wrapped) input.
-	waitLatest(t, h, id, "inbox one")
+	waitParentMailLatest(t, h, id, "inbox one")
 
-	h.mail.deliverBatch(key, parentMail("mail two"))
-	waitInput(t, h, holder, 3, "mail two")
+	h.mail.deliverBatch(key, parentMailInstrMail("mail two"))
+	waitParentMailWorkerInput(t, h, holder, 3, "mail two")
 	if got := h.record(id).LatestInstruction; got != "mail two" {
 		t.Fatalf("mail claimed after the inbox delivery = %q", got)
 	}
@@ -248,21 +248,21 @@ func TestWorkerInboxAndParentMailLastRecordingWins(t *testing.T) {
 	// Queue an inbox input in the running turn, then claim a newer mail
 	// before that input is delivered.
 	h.send(id, "inbox three")
-	h.mail.deliverBatch(key, parentMail("mail four"))
-	waitInput(t, h, holder, 4, "mail four")
+	h.mail.deliverBatch(key, parentMailInstrMail("mail four"))
+	waitParentMailWorkerInput(t, h, holder, 4, "mail four")
 	if got := h.record(id).LatestInstruction; got != "mail four" {
 		t.Fatalf("mail claimed while the inbox input was queued = %q", got)
 	}
 	h.holders.out(holder, recoveryWorkerReply("turn two done")...)
-	waitInput(t, h, holder, 5, "inbox three")
-	waitLatest(t, h, id, "inbox three")
+	waitParentMailWorkerInput(t, h, holder, 5, "inbox three")
+	waitParentMailLatest(t, h, id, "inbox three")
 	if got := h.record(id).LatestInstruction; strings.Contains(got, "mail four") {
 		t.Fatalf("inbox delivered after the mail claim = %q", got)
 	}
 }
 
-// waitLatest waits until id's persisted LatestInstruction contains want.
-func waitLatest(t *testing.T, h *leadHarness, id, want string) {
+// waitParentMailLatest waits until id's persisted LatestInstruction contains want.
+func waitParentMailLatest(t *testing.T, h *leadHarness, id, want string) {
 	t.Helper()
 	wstestutil.Wait(t, "latest instruction "+want, func() (bool, string) {
 		rec, err := h.readRecord(id)
@@ -270,7 +270,7 @@ func waitLatest(t *testing.T, h *leadHarness, id, want string) {
 	})
 }
 
-// Items 3, 4, 6 (confirmed steer): a burst steered into a running turn
+// (8000)/(8001)/(8002) confirmed steer: a burst steered into a running turn
 // records only its parent bodies, joined in order, including a parent whose
 // relation comes from the runner's lineage (Relation left empty); peer
 // spoofing, system and child mail never overwrite it. The record read back
@@ -315,7 +315,7 @@ func TestWorkerParentMailSteerRecordsLatestInstruction(t *testing.T) {
 	}
 }
 
-// Item 6 (write-only steer): parent mail steered into a Claude worker's
+// (8000) write-only steer: parent mail steered into a Claude worker's
 // stdin records and persists LatestInstruction.
 func TestWorkerParentMailWriteOnlySteerRecordsLatestInstruction(t *testing.T) {
 	h, _ := newHeldWorkerHarness(t)
@@ -332,7 +332,7 @@ func TestWorkerParentMailWriteOnlySteerRecordsLatestInstruction(t *testing.T) {
 	}
 }
 
-// Item 6 (held rec.Mail) with a lineage relation: mail the running turn
+// (8000) held rec.Mail with a lineage relation: mail the running turn
 // cannot take waits in the record whose LatestInstruction is already
 // persisted, and the next turn's delivery keeps it.
 func TestWorkerHeldParentMailRecordsLatestInstruction(t *testing.T) {
@@ -360,7 +360,7 @@ func TestWorkerHeldParentMailRecordsLatestInstruction(t *testing.T) {
 	}
 }
 
-// Item 7: requeueing an unconfirmed parent-mail steer never re-records it
+// (8006) requeueing an unconfirmed parent-mail steer never re-records it
 // over a newer LatestInstruction.
 func TestRequeuedParentMailSteerKeepsNewerLatestInstruction(t *testing.T) {
 	t.Parallel()
@@ -390,16 +390,16 @@ func TestRequeuedParentMailSteerKeepsNewerLatestInstruction(t *testing.T) {
 	}
 }
 
-// Item 7: a hosted lead never records a worker instruction, even for mail
+// (8006) a hosted lead never records a worker instruction, even for mail
 // that claims a parent relation.
 func TestLeadParentMailLeavesLatestInstructionEmpty(t *testing.T) {
 	t.Parallel()
 	h := newLeadHarness(t).start()
 	wbf := false
 	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &wbf}).ID
-	h.mail.deliverBatch(h.record(id).WSKey, parentMail("lead-directed assignment"))
+	h.mail.deliverBatch(h.record(id).WSKey, parentMailInstrMail("lead-directed assignment"))
 	holder := h.holder(id)
-	waitInput(t, h, holder, 1, "lead-directed assignment")
+	waitParentMailWorkerInput(t, h, holder, 1, "lead-directed assignment")
 	h.quiesce(id)
 	if rec := h.record(id); rec.LatestInstruction != "" || rec.InitialPrompt != "" {
 		t.Fatalf("lead record = (%q, %q), want no worker instruction", rec.InitialPrompt, rec.LatestInstruction)
