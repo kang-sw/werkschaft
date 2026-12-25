@@ -70,7 +70,7 @@ vec3 forest(float f, float blossom) {
 vec3 illuminate(vec3 albedo, vec3 n, float sun, float occlusion, float snow) {
   albedo *= 1.-uWeatherEnv.x*.26;
   albedo = mix(albedo,vec3(.99,1.,1.04),ss(.04,.79,uWeatherEnv.y*snow));
-  vec3 diffuse = mix(vec3(.661,.608,.561)+uAmb*.234,vec3(.55,.438,.479),gold());
+  vec3 diffuse = mix(vec3(.702,.632,.553)+uAmb*.234,vec3(.55,.438,.479),gold());
   diffuse *= 1.-.24*uAtmosphereExt.y;
   diffuse = mix(diffuse,vec3(.041,.055,.099)+uAmb*.33,night());
   vec3 beam = uKeyCol*(.152+.086*gold())*sun*max(0.,dot(n,uKeyDir));
@@ -80,10 +80,10 @@ vec4 finishCity(vec3 col) {
   float z = vPos.z;
   float farCity = ss(4700.,9250.,z);
   float oldTown = ss(340.,1550.,z);
-  float daylight = .000119+.000113*oldTown-.000089*ss(1790.,3700.,z)+.000147*ss(4350.,7600.,z);
+  float daylight = .000149+.000123*oldTown-.000111*ss(1790.,3700.,z)+.000129*ss(4350.,7600.,z);
   float nocturnal = .000058+.000077*ss(970.,3010.,z)+farCity*.000114;
   float d = mix(daylight,nocturnal,night()) + .000078*uAtmosphereExt.y + .00145*uAtmosphereExt.x;
-  vec3 haze = mix(vec3(.513,.595,.741),vec3(.724,.801,.871),ss(3810.,8300.,z));
+  vec3 haze = mix(vec3(.596,.635,.734),vec3(.753,.809,.873),ss(3810.,8300.,z));
   // The back ranges approach the colour of the shared horizon.
   haze = mix(haze,vec3(.607,.692,.757),ss(8270.,10450.,z));
   haze = mix(haze,vec3(.634,.731,.798),ss(11100.,14700.,z));
@@ -304,6 +304,17 @@ void main() {
       if (seed > .67) { wx = .96; wy = .53; }
       if (seed < .21) { wx = .465; wy = .737; }
     }
+    // A stairwell interrupts the living-room bays on apartment slabs.
+    // On older offices narrower end bays frame the continuous glazing.
+    float endBay = min(cell.x,columns-1.-cell.x);
+    if (flats) {
+      float stair = floor(columns*(.26+.48*seed));
+      bool service = cell.x == stair || blind < .13;
+      wx = service ? .217 : .48+.29*blind;
+      wy = service ? .34 : .418+.16*seed;
+    } else if (type == 3. && endBay < 1. && seed > .3) {
+      wx *= .54;
+    }
     vec2 offset = vec2(0.);
     if (house) {
       // Mix stairwell lights, picture windows and blank party walls. Use
@@ -326,7 +337,10 @@ void main() {
     float stain = fbm3(vec2(along*1.12,vLocal.y*.17)+seed*97.);
     concrete *= 1.01-.16*rim-.095*blind+.073*row;
     if (flats || house) {
-      if (flats) concrete *= 1.+day*vec3(.13,.12,.093);
+      if (flats) {
+        float repair = hash21(floor(cell/vec2(3.,4.))+seed);
+        concrete *= 1.+day*(vec3(.189,.158,.104)+.176*(repair-.5));
+      }
       concrete *= .78+.34*stain-.19*band(uv.y-.15,.095,aa.y)-.081*band(uv.x-.08,.19,aa.x);
       float sill = band(centre.x,wx+.11,aa.x)*band(centre.y+wy*.5,.074,aa.y);
       concrete += vec3(.15,.135,.117)*sill*(1.-nightLight);
@@ -365,6 +379,9 @@ void main() {
     } else if (flats || house) {
       float divider = band(centre.x,.051,aa.x)*step(.43,wx);
       window = mix(window,paint*.79,divider);
+      // Curtains soften the upper floors and break up long ranks of panes.
+      float veil = ss(.57,.84,room+.12*(row-.5))*day*skyline;
+      window = mix(window,vec3(.794,.717,.606),.42*veil);
       window *= .84+.33*room;
     }
     window *= mix(vec3(1.),vec3(.53,.44,.4),gold());
