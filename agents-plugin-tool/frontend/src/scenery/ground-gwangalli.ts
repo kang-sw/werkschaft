@@ -5,9 +5,8 @@ import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { createPastureDrawKit, FULL_TRIANGLE, QUAD } from './ground-pasture-draw.ts';
 import type { PastureScene } from './ground-pasture-draw.ts';
 import { prism } from './ground-namsan-city.ts';
-import { buildTree } from './ground-namsan-land.ts';
 import { seasonWeights } from './ground-namsan.ts';
-import { buildBusan, buildCoast } from './ground-gwangalli-city.ts';
+import { buildBayTree, buildBusan, buildCoast } from './ground-gwangalli-city.ts';
 import { fireworkPass, showTime } from './ground-gwangalli-fireworks.ts';
 import * as shader from './ground-gwangalli-shaders.ts';
 import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3, Vec4 } from './types.ts';
@@ -81,7 +80,13 @@ function buildScene(gl: WebGL2RenderingContext,scene: PastureScene) {
   }
   try {
     const shadow = target(true), city = target(), mirror = target();
-    const blocks = buildBusan(), cube = prism(false), trees = buildTree(), coast = buildCoast();
+    const blocks = buildBusan(), cube = prism(false), trees = buildBayTree(), coast = buildCoast();
+    // Start with the +X, +Z and +Y faces of the shared unit prism. In
+    // each instance the vertex shader reflects them towards the eye.
+    const faces = cube.indices.filter(i => {
+      const n = i*6+3;
+      return cube.vertices[n]!>0 || cube.vertices[n+1]!>0 || cube.vertices[n+2]!>0;
+    });
     let pass = 0, season: Vec4 = [1,0,0,0], direction: Vec3 = [0,1,0];
     function configure(program: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(program,name);
@@ -107,17 +112,18 @@ function buildScene(gl: WebGL2RenderingContext,scene: PastureScene) {
       };
     }
     function passes(cast: boolean, reflected = false) {
+      const indices = cast ? cube.indices : faces;
       const geometry = reflected ? blocks.mirror : blocks;
       const land = reflected ? buildCoast(true) : coast;
       const frag = (fs: string) => cast ? shader.DEPTH : fs;
       const draws = [
         kit.pass(shader.CITY,frag(shader.CITY_FRAG),[[cube.vertices,[3,3]],[geometry.buildings,[4,4,4],1]],
-          0,geometry.buildings.length/12,cube.indices,undefined,configure),
+          0,geometry.buildings.length/12,indices,undefined,configure),
         kit.pass(shader.BEAM,frag(shader.BEAM_FRAG),[[cube.vertices,[3,3]],[geometry.beams,[4,4,2],1]],
-          0,geometry.beams.length/10,cube.indices,undefined,configure),
+          0,geometry.beams.length/10,indices,undefined,configure),
         kit.pass(shader.COAST,frag(shader.COAST_FRAG),[[land.vertices,[3,3]]],0,1,land.indices,undefined,configure),
       ];
-      if (!reflected) draws.push(kit.pass(shader.TREE,frag(shader.TREE_FRAG),
+      if (!reflected) draws.push(kit.pass(shader.TREE,cast ? shader.TREE_DEPTH : shader.TREE_FRAG,
         [[trees.vertices,[3,3,1]],[blocks.trees,[4,2],1]],0,blocks.trees.length/6,trees.indices,undefined,configure));
       return draws;
     }
