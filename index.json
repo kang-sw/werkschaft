@@ -457,7 +457,17 @@
       "registered_at": "2026-12-25T15:41:58Z"
     },
     "261226-feat-scenery-auto-new-location-button": {
-      "registered_at": "2026-12-25T22:16:31Z"
+      "registered_at": "2026-12-25T22:16:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-25T22:17:10Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/among-crepe-prize"
+        }
+      }
     },
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
