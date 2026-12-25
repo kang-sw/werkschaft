@@ -19,7 +19,8 @@
 //   agreed to leave, and the handler consumes it without a second dialog.
 //   It is cleared by a main-frame cross-document did-start-navigation (the
 //   unload went ahead; Chromium starts the navigation only after
-//   beforeunload settled), by the contents' destruction, and by clear().
+//   beforeunload settled), by the contents' destruction or renderer loss
+//   (render-process-gone), and by clear().
 // - Fails closed: only the Leave button leaves. Esc, the close box, a
 //   dialog that cannot be shown or any unexpected answer is Stay, and Stay
 //   releases a document the draft handshake may have left inert.
@@ -87,6 +88,9 @@ function createLeaveGuard({ dialog, log, t, parentFor, release } = {}) {
       if (isMain && !same) marks.delete(contents);
     });
     contents.on('destroyed', () => marks.delete(contents));
+    // A renderer that died between Leave and its unload never consumes the
+    // mark; a later, unrelated veto in the replacement renderer must ask.
+    contents.on('render-process-gone', () => marks.delete(contents));
   }
 
   async function confirm(contents, { action = 'leave' } = {}) {

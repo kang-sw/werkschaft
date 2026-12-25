@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { FakeWebContents } = require('./e1-fakes.cjs');
 const { createLeaveGuard, STAY, LEAVE } = require('../electron/leave-guard.cjs');
 const { translate } = require('../electron/i18n.cjs');
+const { unload } = require('./main-harness.cjs');
 
 function setup({ sync = () => STAY, async: answer = async () => ({ response: STAY }), parent = { id: 'window' } } = {}) {
   const syncCalls = [], asyncCalls = [], logs = [], released = [];
@@ -19,13 +20,6 @@ function setup({ sync = () => STAY, async: answer = async () => ({ response: STA
   });
   const contents = new FakeWebContents('http://127.0.0.1:1/');
   return { guard, contents, syncCalls, asyncCalls, logs, released };
-}
-
-// Emits will-prevent-unload; true when the handler let the unload proceed.
-function unload(contents) {
-  let proceeded = 0;
-  contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
-  return proceeded === 1;
 }
 
 test('Leave proceeds synchronously; the dialog asks Leave/Stay with Stay as default and cancel', () => {
@@ -112,12 +106,18 @@ test('a main-frame cross-document navigation clears the mark in both did-start-n
   }
 });
 
-test('destroyed and clear() drop the mark; a destroyed contents is never marked', () => {
+test('destroyed, render-process-gone and clear() drop the mark; a destroyed contents is never marked', () => {
   const s = setup();
   s.guard.attach(s.contents);
   s.guard.markLeave(s.contents);
   s.guard.clear(s.contents);
   assert.equal(s.guard.marked(s.contents), false);
+  // A renderer lost between Leave and its unload: the next veto asks again.
+  s.guard.markLeave(s.contents);
+  s.contents.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.equal(s.guard.marked(s.contents), false);
+  assert.equal(unload(s.contents), false);
+  assert.equal(s.syncCalls.length, 1);
   s.guard.markLeave(s.contents);
   s.contents.emit('destroyed');
   assert.equal(s.guard.marked(s.contents), false);
@@ -130,7 +130,7 @@ test('attach is idempotent per contents', () => {
   const s = setup({ sync: () => STAY });
   s.guard.attach(s.contents, { view: 'main' });
   s.guard.attach(s.contents, { view: 'main' });
-  for (const event of ['will-prevent-unload', 'did-start-navigation', 'destroyed']) {
+  for (const event of ['will-prevent-unload', 'did-start-navigation', 'destroyed', 'render-process-gone']) {
     assert.equal(s.contents.listenerCount(event), 1, event);
   }
   unload(s.contents);

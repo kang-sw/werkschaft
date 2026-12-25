@@ -13,7 +13,7 @@ const policy = require('../electron/main-policy.cjs');
 const nav = require('../electron/navigation.cjs');
 const devToolsShortcut = require('../electron/devtools-shortcut.cjs');
 
-const { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles } = require('./main-harness.cjs');
+const { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles, LEAVE_TITLE, leaveDialogs, unload } = require('./main-harness.cjs');
 const FILE_BASE = 'file:///opt/werkschaft/ui';
 
 test('web preferences isolate every shell page', () => {
@@ -655,14 +655,6 @@ test('reload menu routes once to the focused document and reconnects local main 
 });
 
 // 261216: the healthy main-dashboard guard path and will-prevent-unload.
-const LEAVE_TITLE = 'Leave this page?';
-const leaveDialogs = (s) => s.dialogCalls.filter(([, options]) => options && options.title === LEAVE_TITLE);
-// Emits will-prevent-unload on `contents`; true when the unload proceeds.
-function unload(contents) {
-  let proceeded = 0;
-  contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
-  return proceeded === 1;
-}
 const RELOADS = [[MENU.RELOAD, 'normal', 'reload'], [MENU.FORCE_RELOAD, 'force', 'force-reload']];
 
 test('healthy main Reload/Force Reload with saved drafts reloads without a dialog', async (ctx) => {
@@ -806,6 +798,22 @@ test('a page that is gone or turned unhealthy meanwhile is abandoned or handed t
   assert.equal(hung.draftReadyCalls.length, 1);
   assert.equal(hung.releaseDraftsCalls.length, 1);
   assert.equal(hung.logs.filter((line) => /handed to recovery/.test(line)).length, 1);
+
+  // Hung while the Leave dialog was open: Leave hands the hung page to the
+  // unhealthy recovery (kill + fresh renderer), never a reload, never marked.
+  const leftHung = await startApp(ctx);
+  leftHung.answerDrafts(async () => false);
+  leftHung.respondDialog(async () => { leftHung.main.emit('unresponsive'); return { response: 1 }; });
+  leftHung.hooks.menuAction(MENU.RELOAD, leftHung.main);
+  await tick();
+  assert.equal(leaveDialogs(leftHung).length, 1);
+  assert.equal(leftHung.main.kills, 1);
+  assert.deepEqual(leftHung.main.reloads, []);
+  assert.equal(leftHung.releaseDraftsCalls.length, 1);
+  assert.equal(leftHung.logs.filter((line) => /handed to recovery/.test(line)).length, 1, leftHung.logs.join('\n'));
+  leftHung.respondDialogSync(() => 0);
+  assert.equal(unload(leftHung.contents), false, 'not marked: a later veto asks');
+  assert.equal(leftHung.syncDialogCalls.length, 1);
 });
 
 test('a throwing reload after Leave clears the mark, releases the page and logs', async (ctx) => {
@@ -858,7 +866,6 @@ test('secondary windows and focused cards reload directly and rely on will-preve
   assert.equal(unload(s.contents), true);
   assert.equal(s.syncDialogCalls.at(-1)[0], s.main);
 });
-
 
 test('folder drop capability is available across platforms', () => {
   for (const platform of ['darwin', 'linux', 'win32'])

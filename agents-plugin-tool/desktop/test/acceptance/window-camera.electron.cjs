@@ -949,6 +949,7 @@ async function runElectron() {
       // The close must complete with no beforeunload veto and so no leave
       // dialog. A veto is recorded as evidence and fails the step.
       const vetoed = new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto')));
+      // Zero-dialog asserts bind only for 'frozen' (its key() input gives the frame sticky activation); 'armed' gets no click, which could pick a capture.
       const dialogsBefore = leaveDialogs.length;
       // A post-veto probe finds every listener quiet (a transient hold), so
       // the frozen stage also probes each listener just before close().
@@ -1095,14 +1096,36 @@ async function runElectron() {
       return secondary;
     }
     const interactive = target => js(target, `document.documentElement.inert===false && ${receiver}.documentElement.inert!==true`);
+    // Chromium ignores a beforeunload veto from a frame without sticky user
+    // activation, and js() runs without a gesture: real input on the session
+    // composer activates its frame, so each close/navigation below reaches
+    // the guard. The click queues a debounced draft save; it is settled
+    // before the scenario sets its own content (with no input event).
+    const activated = target => js(target, receiver + '.defaultView.navigator.userActivation.hasBeenActive');
+    async function activateSession(target, label) {
+      const point = await js(target, `(()=>{const f=document.querySelector('iframe.sframe.on'),d=f.contentDocument;
+        const e=[d.querySelector('#ctext'),d.querySelector('#ctext + .wsc-editor')].find(x=>x&&x.getBoundingClientRect().width>0);
+        if(!e)return null;const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();
+        return {x:o.x+f.clientLeft+r.x+r.width/2,y:o.y+f.clientTop+r.y+r.height/2}})()`);
+      assert(point, label + ': the session composer has a laid-out rect');
+      const zoom = target.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
+      target.sendInputEvent({ type: 'mouseMove', x, y });
+      target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+      await until(label + ' session frame activated', () => activated(target));
+      await sessionSaved(target);
+    }
+    const assertActivated = async (target, label) =>
+      assert.equal(await activated(target), true, label + ': the session frame has sticky user activation');
     {
       let mark = leaveDialogs.length;
       await freshSecondary('leave-guard same-content');
       const target = secondary.webContents;
       await setComposer(target, 'leave-guard committed');
-      await sessionSaved(target);
+      await activateSession(target, 'leave-guard same-content');
       // Selection-only change: the in-flight save carries the committed content.
       await js(target, `(() => { const f = ${draftField}; f.setSelectionRange(0, 5); return true; })()`);
+      await assertActivated(target, 'leave-guard same-content close');
       const closed = once(secondary, 'closed');
       secondary.close();
       await step('leave-guard same-content closed', () => closed);
@@ -1111,10 +1134,12 @@ async function runElectron() {
 
       await freshSecondary('leave-guard held-close');
       const held = secondary.webContents;
+      await activateSession(held, 'leave-guard held-close');
       mark = leaveDialogs.length;
       // No input event: no debounce is queued, beforeunload's own saveDraft
       // starts the write, which is the deterministic veto.
       await setComposer(held, 'leave-guard stay text');
+      await assertActivated(held, 'leave-guard held-close stay');
       leaveAnswers.push(STAY);
       secondary.close();
       await until('leave-guard held-close dialog', () => leaveDialogs.length === mark + 1);
@@ -1123,7 +1148,9 @@ async function runElectron() {
       assert.equal(await js(held, `${draftField}.value`), 'leave-guard stay text');
       assert.equal(leaveDialogs.length, mark + 1);
       assert.equal(leaveDialogs[mark].windowId, secondary.id);
+      await activateSession(held, 'leave-guard held-close after stay');
       await setComposer(held, 'leave-guard leave text');
+      await assertActivated(held, 'leave-guard held-close leave');
       leaveAnswers.push(LEAVE);
       const closedAfterLeave = once(secondary, 'closed');
       secondary.close();
@@ -1134,8 +1161,10 @@ async function runElectron() {
 
       await freshSecondary('leave-guard held-navigation');
       const nav = secondary.webContents, navUrl = nav.getURL();
+      await activateSession(nav, 'leave-guard held-navigation');
       mark = leaveDialogs.length;
       await setComposer(nav, 'leave-guard nav stay text');
+      await assertActivated(nav, 'leave-guard held-navigation stay');
       leaveAnswers.push(STAY);
       let aborted = null;
       await secondary.loadURL(base + '/s/livesession?leave=1').catch(error => { aborted = error; });
@@ -1145,7 +1174,9 @@ async function runElectron() {
       assert.equal(nav.getURL(), navUrl, 'Stay left the URL unchanged');
       await until('leave-guard held-navigation interactive', () => interactive(nav));
       assert.equal(await js(nav, `${draftField}.value`), 'leave-guard nav stay text');
+      await activateSession(nav, 'leave-guard held-navigation after stay');
       await setComposer(nav, 'leave-guard nav leave text');
+      await assertActivated(nav, 'leave-guard held-navigation leave');
       leaveAnswers.push(LEAVE);
       await step('leave-guard held-navigation leave', () => secondary.loadURL(base + '/s/livesession?leave=1'));
       assert.equal(leaveDialogs.length, mark + 2, 'Leave navigated after exactly one more dialog');

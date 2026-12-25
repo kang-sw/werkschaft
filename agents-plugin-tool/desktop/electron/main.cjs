@@ -792,13 +792,13 @@ async function healthyGuarded(action) {
     };
     if (dashboardUnhealthy()) return handOff();
     if (!ready) {
+      // Reveal the page first: the dialog is parented to the main window, and
+      // a darwin sheet on a tray-hidden window never shows (the request would
+      // pend unseen). Stay then leaves the page visible with its draft state.
+      if (state.main === host) restoreMain();
       const leave = leaveGuard ? await leaveGuard.confirm(contents, { action }) : false;
       if (!leaveGuard) reason = 'drafts not saved and the leave guard is unavailable';
-      if (!leave) {
-        // The page stays live; reveal it so its draft state is visible.
-        if (action === 'reopen' && state.main === host) restoreMain();
-        return;
-      }
+      if (!leave) return;
       reason = abandoned();
       if (reason) return;
       if (dashboardUnhealthy()) return handOff();
@@ -940,7 +940,7 @@ function menuAction(id, focused) {
       if (!contents || contents.isDestroyed()) break;
       // Secondary windows and focused cards reload directly: their page's
       // beforeunload veto alone asks (will-prevent-unload, leave-guard.cjs).
-      if (!secondary && !card) recoverMain(id === MENU.FORCE_RELOAD ? 'force-reload' : 'reload');
+      if (!secondary && !card) void healthyGuarded(id === MENU.FORCE_RELOAD ? 'force-reload' : 'reload');
       else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
       else contents.reload();
       break;

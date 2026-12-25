@@ -5,7 +5,7 @@
 // Timers run on the harness FakeClock; `tick` only drains settled microtasks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PIN, startApp, crashWindow } = require('./main-harness.cjs');
+const { PIN, startApp, crashWindow, leaveDialogs: leaveDialogsOf } = require('./main-harness.cjs');
 const { tick } = require('./e1-fakes.cjs');
 const { TRAY, MENU } = require('../electron/tray-menu.cjs');
 const { UNRESPONSIVE_THRESHOLD_MS: LIMIT } = require('../electron/renderer-recovery.cjs');
@@ -377,7 +377,7 @@ test('healthy tray Reopen Window asks the draft guard once and reopens after it 
 test('a healthy Reopen Window with unsaved drafts asks Leave/Stay; Stay keeps the live window unless it turned unhealthy', async (ctx) => {
   const s = await startApp(ctx);
   const old = s.main;
-  const leaveDialogs = () => s.dialogCalls.filter(([, options]) => options && options.title === translate('en', 'leave.title'));
+  const leaveDialogs = () => leaveDialogsOf(s);
   s.answerDrafts(async () => false);
   s.hooks.menuAction(TRAY.REOPEN_WINDOW);
   await tick();
@@ -409,6 +409,29 @@ test('a healthy Reopen Window with unsaved drafts asks Leave/Stay; Stay keeps th
   assert.equal(leaveDialogs().length, 2, 'the unhealthy hand-off never asks');
   assert.equal(s.windows.length, 2);
   assert.equal(old.destroyed, true);
+});
+
+test('a healthy Reopen Window from the tray reveals the hidden main window before asking Leave/Stay', async (ctx) => {
+  // darwin with a tray hides on close; win32 without a tray minimizes. A
+  // darwin sheet parented to a hidden window would never show.
+  for (const [platform, trayPresent, closeStep] of [['darwin', true, 'hide'], ['win32', false, 'minimize']]) {
+    let s;
+    s = await startApp(ctx, { platform, trayPresent, dialogResponder: async () => { s.main.calls.push(['dialog']); return { response: 0 }; } });
+    s.main.emit('close', { preventDefault() {} });
+    assert.equal(s.main.calls.at(-1)[0], closeStep, platform);
+    s.main.calls.length = 0;
+    if (closeStep === 'minimize') s.main.minimized = true;
+    s.answerDrafts(async () => false);
+    s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+    await tick();
+    const order = s.main.calls.map(([name]) => name);
+    assert.equal(leaveDialogsOf(s).length, 1, platform);
+    assert.ok(order.indexOf('show') >= 0 && order.indexOf('show') < order.indexOf('dialog'), `${platform}: ${order}`);
+    if (closeStep === 'minimize') assert.ok(order.indexOf('restore') < order.indexOf('show'), `${platform}: ${order}`);
+    // Stay: the window stays revealed; no second reveal after the answer.
+    assert.equal(order.filter((name) => name === 'show').length, 1, `${platform}: ${order}`);
+    assert.equal(s.windows.length, 1);
+  }
 });
 
 test('Leave on a healthy Reopen Window with unsaved drafts reopens once', async (ctx) => {

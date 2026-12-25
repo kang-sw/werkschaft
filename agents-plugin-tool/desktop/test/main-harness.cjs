@@ -245,4 +245,14 @@ async function crashFiles(s) {
     .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
 }
 
-module.exports = { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles };
+// 261216 leave guard: the async Leave/Stay dialogs the app asked for, and
+// will-prevent-unload on `contents` (true when the handler let it proceed).
+const LEAVE_TITLE = require('../electron/i18n.cjs').translate('en', 'leave.title');
+const leaveDialogs = (s) => s.dialogCalls.filter(([, options]) => options && options.title === LEAVE_TITLE);
+function unload(contents) {
+  let proceeded = 0;
+  contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
+  return proceeded === 1;
+}
+
+module.exports = { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles, LEAVE_TITLE, leaveDialogs, unload };
