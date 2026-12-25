@@ -558,7 +558,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:56:04Z"
+        "touched_at": "2026-12-25T10:56:38Z",
+        "impl": {
+          "branch": "impl/develop/until-duh-twirl"
+        }
       }
     },
     "261225-feat-dev-build-local-gocache-trimpath-gotmpdir": {
