@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -712,6 +713,63 @@ func TestAgyWorkerRecycleAliasPermissionPhysicalInbound(t *testing.T) {
 		}
 		if !c.ok && err == nil {
 			t.Errorf("%s: want error, got pass", c.name)
+		}
+	}
+}
+
+// TestAgyWorkerRecycleAliasEvidenceSource pins (7984) #2: canonical
+// child-side evidence comes only from a session/update's params.update
+// (a canonical mcp_ws_ name, title fallback, or paired {ws, fs.write}
+// blob). A permission frame, even one carrying a canonical name or a
+// paired canonical blob, and any wrapped or mixed source never set it.
+func TestAgyWorkerRecycleAliasEvidenceSource(t *testing.T) {
+	const alias = recycleTestAlias
+	p, ps := "mcp_"+alias+"_fs.write", "mcp_"+alias+"_fs_write"
+	canonBlob := recycleAliasBlob("ws", "fs.write")
+	sanBlob := recycleAliasBlob("ws", "fs_write")
+	perm := func(name, title, blob string) recycleWireEvent { return recyclePermFrame(t, name, title, blob) }
+	tool := recycleAliasTool
+	frame := func(method string, toolCall, update map[string]any) recycleWireEvent {
+		return recycleAliasFrame(t, method, toolCall, update)
+	}
+	permOnly := map[string][]recycleWireEvent{
+		"name + display + canonical blob":      {perm(p, "Run "+p, canonBlob)},
+		"sanitized + display + sanitized blob": {perm(ps, "Run "+ps, sanBlob)},
+		"name + canonical blob":                {perm(p, "", canonBlob)},
+		"title + canonical blob":               {perm("", p, canonBlob)},
+		"canonical name":                       {perm("mcp_ws_fs.write", "", "")},
+		"canonical sanitized title":            {perm("", "mcp_ws_fs_write", "")},
+		"canonical name + canonical blob":      {perm("mcp_ws_fs.write", "", canonBlob)},
+		"blob only":                            {perm("", "", canonBlob)},
+		"two permissions":                      {perm(p, "Run "+p, canonBlob), perm("mcp_ws_fs_write", "", sanBlob)},
+		// Wrapped or mixed sources.
+		"permission params.update canonical name":    {frame(recycleTestPerm, nil, tool("tool_call", "mcp_ws_fs.write", "", ""))},
+		"permission params.update canonical blob":    {frame(recycleTestPerm, nil, tool("tool_call", "", "", canonBlob))},
+		"permission mixed toolCall+update canonical": {frame(recycleTestPerm, tool("tool_call", p, "", canonBlob), tool("tool_call", "mcp_ws_fs.write", "", canonBlob))},
+		"update params.toolCall canonical name":      {frame(recycleTestUpd, tool("tool_call", "mcp_ws_fs.write", "", ""), nil)},
+		"update params.toolCall canonical blob":      {frame(recycleTestUpd, tool("tool_call", "", "", canonBlob), nil)},
+		"other method params.update canonical":       {frame("session/prompt", nil, tool("tool_call", "mcp_ws_fs.write", "", canonBlob))},
+		"hand-built canonical without source":        {{method: recycleTestUpd, toolNames: []string{"mcp_ws_fs.write"}, mcpCalls: []recycleMCPCallRef{{serverName: "ws", toolName: "fs.write"}}}},
+		"non-scenario update tool":                   {recycleUpdFrame(t, "tool_call", "mcp_ws_fs.read", "", recycleAliasBlob("ws", "fs.read"))},
+	}
+	for name, events := range permOnly {
+		if err := recycleCanonicalErr(events, alias); err == nil {
+			t.Errorf("%s: want no-evidence error, got pass", name)
+		}
+	}
+	// The same permissions beside one session/update params.update
+	// evidence shape pass.
+	for ename, ev := range map[string]recycleWireEvent{
+		"update name":           recycleUpdFrame(t, "tool_call", "mcp_ws_fs.write", "Run "+p, ""),
+		"update title fallback": recycleUpdFrame(t, "tool_call_update", "", "mcp_ws_fs_write", ""),
+		"update paired blob":    recycleUpdFrame(t, "tool_call", "", "", canonBlob),
+		"update sanitized blob": recycleUpdFrame(t, "tool_call_update", "", "", sanBlob),
+	} {
+		for _, pname := range []string{"name + display + canonical blob", "sanitized + display + sanitized blob", "canonical name + canonical blob"} {
+			events := append(slices.Clone(permOnly[pname]), ev)
+			if err := recycleCanonicalErr(events, alias); err != nil {
+				t.Errorf("%s with %s: want pass, got %v", pname, ename, err)
+			}
 		}
 	}
 }

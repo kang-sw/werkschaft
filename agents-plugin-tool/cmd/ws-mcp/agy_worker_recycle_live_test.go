@@ -91,6 +91,8 @@ type recycleMCPServerRef struct {
 type recycleMCPCallRef struct {
 	serverName string
 	toolName   string
+	// update marks a blob parsed from params.update (not params.toolCall).
+	update bool
 }
 
 // recycleWireEvent is one parsed wire frame. A method frame carries its
@@ -237,13 +239,13 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 	for _, s := range params.MCPServers {
 		ev.mcpServers = append(ev.mcpServers, recycleMCPServerRef{name: s.Name, url: s.URL})
 	}
-	addBlob := func(raw json.RawMessage) {
+	addBlob := func(update bool, raw json.RawMessage) {
 		serverName, toolName := recycleBlobMCPCall(raw)
 		if serverName != "" {
 			ev.serverNames = append(ev.serverNames, serverName)
 		}
 		if serverName != "" || toolName != "" {
-			ev.mcpCalls = append(ev.mcpCalls, recycleMCPCallRef{serverName: serverName, toolName: toolName})
+			ev.mcpCalls = append(ev.mcpCalls, recycleMCPCallRef{serverName: serverName, toolName: toolName, update: update})
 		}
 	}
 	// Inspect both name and title: a suffixed tool may hide in either.
@@ -258,13 +260,13 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 		}
 	}
 	if params.ToolCall != nil {
-		addBlob(params.ToolCall.Args)
-		addBlob(params.ToolCall.RawInput)
+		addBlob(false, params.ToolCall.Args)
+		addBlob(false, params.ToolCall.RawInput)
 		addName(true, params.ToolCall.Name, params.ToolCall.Title)
 	}
 	if params.Update != nil {
-		addBlob(params.Update.Args)
-		addBlob(params.Update.RawInput)
+		addBlob(true, params.Update.Args)
+		addBlob(true, params.Update.RawInput)
 		addName(false, params.Update.Name, params.Update.Title)
 		ev.update = params.Update.SessionUpdate
 		// tool_call_update content may be an array; only an object
@@ -589,10 +591,13 @@ func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) er
 // recycleCanonicalErr mirrors canonicalChildSideErr: on the child
 // (virtual) side every ServerName must be the canonical "ws", the
 // physical alias must not leak into any tool name, and a paired
-// {ws, recycleScenarioTool} call must be observed.
+// {ws, recycleScenarioTool} call must be observed. Evidence counts only
+// from a session/update's params.update (decision 7984 #2): a
+// permission frame, or a wrapped/mixed source, never sets it.
 func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 	seen := false
 	for _, ev := range events {
+		evidenceFrame := ev.method == "session/update"
 		for _, name := range ev.serverNames {
 			if name != "ws" {
 				return fmt.Errorf("child observed ServerName (%s), want canonical \"ws\" (physical alias %q must not leak child-side)", recycleShape(name), wantAlias)
@@ -605,7 +610,7 @@ func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 			if strings.Contains(call.toolName, wantAlias) {
 				return fmt.Errorf("child observed ToolName (%s) containing physical alias %q, want canonical (method=%s)", recycleShape(call.toolName), wantAlias, recycleAllow(recycleDiagMethods, ev.method))
 			}
-			if call.serverName == "ws" && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
+			if evidenceFrame && call.update && call.serverName == "ws" && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
 				seen = true
 			}
 		}
@@ -625,7 +630,8 @@ func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_ws_") {
 				return fmt.Errorf("child observed non-canonical tool name (%s), want mcp_ws_*", recycleShape(name))
 			}
-			if name == "mcp_ws_"+recycleScenarioTool || name == "mcp_ws_fs_write" {
+			fromUpdate := i < len(ev.toolSrc) && !ev.toolSrc[i].toolCall
+			if evidenceFrame && fromUpdate && (name == "mcp_ws_"+recycleScenarioTool || name == "mcp_ws_fs_write") {
 				seen = true
 			}
 		}
