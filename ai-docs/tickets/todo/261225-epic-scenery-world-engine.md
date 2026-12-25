@@ -8,7 +8,7 @@ sage-review-design: required
 
 Add a procedural world engine to the gallery scenery as a new `자동` entry in the scene picker, next to the hand-curated grounds. One fixed world per device; every day the device travels to a new location inside it. Generation runs in Rust compiled to WASM inside background workers. The world is a cube-sphere planet streamed as per-face quadtree tiles; rivers and watersheds are computed coarsely at globe scale and followed by detail tiles; settlements are placed by WFC inside a tile. Results are cached in browser storage and tomorrow's location is pre-generated today. A physical, altitude-aware sky applies to `자동` only.
 
-Authority: Owner decisions (79)-(91) on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST); panels p61 world-engine, p63 compute-budget, p64 atmosphere, p65 travel-gesture, p62 opt-lessons.
+Authority: Owner decisions (79)-(95) on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST); panels p61 world-engine, p63 compute-budget, p64 atmosphere, p65 travel-gesture, p62 opt-lessons.
 
 ## Non-Scope
 
@@ -22,7 +22,7 @@ Authority: Owner decisions (79)-(91) on whiteboard topic `scenery-daily-procedur
 
 Planned; stems are minted at creation and checked unique against `develop` via `tickets.query`.
 
-1. Skeleton (first, alone): date seed -> Rust cube-sphere globe/terrain (deterministic integer RNG, own math) -> WASM inlined in the scenery worker bundle -> `자동` entry draws with the existing sky. Includes the generation-stage backend seam that a later GPU backend plugs into ((85)). One Codex `xlarge` worker ((83) item 5). Build per (91)=b: no committed `.wasm`; `Cargo.lock` is committed.
+1. Skeleton (first, alone): date seed -> Rust cube-sphere globe/terrain (deterministic integer RNG, own math) -> WASM inlined in the scenery worker bundle -> `자동` entry draws with the existing sky. Includes the generation-stage backend seam that a later GPU backend plugs into ((85)). One Codex `xlarge` worker ((83) item 5). Build per (91)=b: no committed `.wasm`; `Cargo.lock` is committed. Stem `261225-feat-scenery-world-engine-skeleton`.
 2. Hydrology and erosion: globe-scale rivers/watersheds; tile erosion with edge overlap.
 3. Biomes and vegetation.
 4. Settlements: WFC inside a tile (villages, fields, buildings).
@@ -32,6 +32,7 @@ Planned; stems are minted at creation and checked unique against `develop` via `
 8. Altitude-aware physical atmosphere (`자동` only, (86)).
 9. Clouds seen from above.
 10. GPU generation backend (later; plugs into the skeleton's seam without structural change, (85)).
+11. Builder toolchain: rustup + `wasm32-unknown-unknown` steps in `ws-mcp-ci` prep, `ws-canary` build and windows-smoke, and `ws-mcp-release` build per (93)=a; pooled worktree provisioning (the `full` profile generates frontend assets on acquire, on Home Mac and Office) must have Rust + the wasm32 target, verified in acceptance; one-time installs on wsl-build (Main) and Office Windows (Office); lands with the art landing; reviewed by Main.
 
 After the skeleton, children run in parallel under the art pipeline rule of at most 3 concurrent new scenes ((62)=a).
 
@@ -57,6 +58,14 @@ Owner decisions on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST).
 - (90)=ok: The lead's understanding of the travel gesture in panel p65 is confirmed; it becomes a child after the skeleton and starts with a mockup.
 - (91)=b: The built `.wasm` is not committed; builders that build the engine need Rust; `Cargo.lock` is committed. Owner: "cargo lock을 커밋하는 방향으로 해요"
   Rejected: committing the built `.wasm` plus a source-hash stamp so builders without Rust keep working (option a).
+- (92)=ok: Browser storage (generation cache, per-device world) is compatibility tier T0 - browser-only, regenerable data. Conditions: versioned DB and key names; forward-tolerant parsing that ignores unknown fields; bounded cache with eviction; on a broken cache regenerate, and with no stored world fall back to the default world. Agreed with Main.
+  Rejected: T1/T2 (no durable data outside the browser is involved).
+- (93)=a: Rust is mandatory at every frontend builder: Home Mac dev builds, remote dev builds (wsl-build, Office Windows) and local Windows frontend builds, GHA `ws-mcp-ci` prep, `ws-canary` build and windows-smoke, `ws-mcp-release` build. A build without Rust fails.
+  Rejected: Rust optional locally with a stub fallback and mandatory only in CI/canary/release (option b).
+- (94)=a: The tracked generated bundles `gallery-scenery.mjs` and `companion-stage-window.mjs` (a 2026-12-07 Owner hotfix exception that contradicts `frontend-authoring.md`) are untracked on develop by Main before the art landing, so the engine WASM never rides in a committed bundle.
+  Rejected: untracking only the gallery bundle (option b); keeping both tracked and accepting the WASM inside with a stamp check (option c).
+- (95)=ok: `rust-toolchain.toml` pins `1.95.0` with target `wasm32-unknown-unknown` and a minimal profile; `rust-version` is set in `Cargo.toml`; this matches the existing `desktop/native/speech` crate and the Tauri CI pin.
+  Rejected: the newer local toolchain 1.100.1 (two Rust versions in one repo).
 - (85)=a: Time budget: first screen about 10 s, the full world within 3 min at full CPU load. GPU acceleration must attach later without structural change; this is a hard constraint, so the seam exists from the skeleton. Owner: "네, GPU 붙일 때 "구조를 바꾸지 않고" 이거 강한 제약으로- 즉 room은 지금부터 뚫어놓아주세요."
 - (86)=a: The physical, altitude-aware sky applies only to `자동` scenes; existing scenes keep their sky.
 - (87)=ok, world structure:
@@ -75,12 +84,7 @@ Owner decisions on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST).
 - Cosmetic feature: compatibility tier at most T1, and it must not be able to crash the daemon or corrupt core stores (Owner (2518)).
 - Rust crate placement (Main, 2026-12-25 11:28Z): under `agents-plugin-tool/`, no `.go` files inside the crate, `target/` gitignored, and clear of the code-index Rust path.
 - Matching manuals (AGENTS.md `### Implementation Conventions`): `agents-plugin-tool/` -> `performance.md`, `testing.md`; `agents-plugin-tool/internal/` -> `release-compatibility.md`; frontend and dashboard assets -> `frontend-authoring.md`, `live-ui-workflow.md`, `dashboard-style.md`; `agents-plugin-wsflow/` and `agents-plugin-tool/` -> `shipped-surface-boundary.md`.
-
-## Open Decision Queue
-
-Last ID: (92)
-
-- (92) [open] [technical] Browser storage (generation cache, per-device world) is compatibility tier T0 over T1/T2 - the data is browser-only and regenerable. Conditions: versioned DB and key names; forward-tolerant parsing that ignores unknown fields; bounded cache with eviction; on a broken cache regenerate, and with no stored world fall back to the default world. Agreed with Main.
+- Before the art landing, develop untracks the two generated bundles ((94)=a); art branches never commit them.
 
 ## Completion Criteria
 
