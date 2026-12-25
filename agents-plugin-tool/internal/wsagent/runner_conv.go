@@ -282,7 +282,9 @@ type conv struct {
 	// and rejoin under mu.
 	convHistoryAccessEffective bool
 	computerUseAccessEffective bool
-	extChatAccessEffective     []string // guarded by mu; immutable process-start snapshot
+	// computerUseRemoteAccessEffective is the process-start remote bit snapshot.
+	computerUseRemoteAccessEffective bool
+	extChatAccessEffective           []string // guarded by mu; immutable process-start snapshot
 	// unrequestedCmdWarn records a user-visible advisory when a native command
 	// ran without a permission request under the exec cutover; cleared when a
 	// new process starts.

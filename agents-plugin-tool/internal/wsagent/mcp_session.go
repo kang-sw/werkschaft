@@ -130,13 +130,15 @@ type mcpToken struct {
 	connected chan struct{}
 	// cutover is the backend of a process started under the exec cutover
 	// (markMCPCutover), "" otherwise.
-	cutover                string
-	nativeReadsRemoved     bool
-	extChatAccess          []string
-	convHistoryAccess      bool
-	computerUseAccess      bool
-	curlAccess             bool
-	dashboardControlAccess bool
+	cutover            string
+	nativeReadsRemoved bool
+	extChatAccess      []string
+	convHistoryAccess  bool
+	computerUseAccess  bool
+	// computerUseRemoteAccess is the launch's remote desktop-control snapshot.
+	computerUseRemoteAccess bool
+	curlAccess              bool
+	dashboardControlAccess  bool
 	// workflowMode is the lead launch's captured workflow-mode target
 	// for this token's process (markMCPWorkflowMode); "" unpinned.
 	workflowMode     wsflowmode.ModeID
@@ -880,6 +882,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.ComputerUseAccess = t.computerUseAccess
+	hello.ComputerUseRemoteAccess = t.computerUseRemoteAccess
 	hello.CurlAccess = t.curlAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.WorkflowMode = t.workflowMode
@@ -1092,7 +1095,7 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPExtChatAccess = nil
-	rec.MCPComputerUseAccess = false
+	rec.MCPComputerUseAccess, rec.MCPComputerUseRemoteAccess = false, false
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
 	rec.MCPToolset = ""
 }

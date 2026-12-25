@@ -159,6 +159,12 @@ type LeadOptions struct {
 	ConvHistoryAccess bool
 	// ComputerUseAccess opts only a new top-level lead into desktop control.
 	ComputerUseAccess bool
+	// ComputerUseRemoteAccess opts only a new top-level lead into remote
+	// desktop control over ComputerUseRemoteProfile, which must name a
+	// configured exec.lock_profiles entry; the profile is ignored when the
+	// remote bit is off.
+	ComputerUseRemoteAccess  bool
+	ComputerUseRemoteProfile string
 	// CurlAccess opts only a new top-level interactive lead into HTTP access.
 	CurlAccess    bool
 	ExtChatAccess []string

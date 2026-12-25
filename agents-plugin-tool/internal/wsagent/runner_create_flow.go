@@ -74,6 +74,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if err != nil {
 			return State{}, err
 		}
+		// Prevalidate the remote binding before any key, worktree, or record
+		// exists; a companion never receives desktop control.
+		if lead.ComputerUseRemoteAccess && lead.CompanionRole == "" {
+			if _, err := r.computerUseRemoteProfile(lead.ComputerUseRemoteProfile); err != nil {
+				return State{}, err
+			}
+		}
 	}
 	root = strings.TrimSpace(root)
 	if !filepath.IsAbs(root) {
@@ -399,6 +406,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.CurlAccess = rec.Parent == nil && lead.CurlAccess
 		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
+		if rec.Parent == nil && lead.ComputerUseRemoteAccess {
+			rec.ComputerUseRemoteAccess, rec.ComputerUseRemoteProfile = true, lead.ComputerUseRemoteProfile
+		}
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
 			rec.Listed = false
@@ -407,6 +417,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.ConvHistoryAccess = false
 			rec.CurlAccess = false
 			rec.ComputerUseAccess = false
+			rec.ComputerUseRemoteAccess, rec.ComputerUseRemoteProfile = false, ""
 			rec.DashboardControlAccess = false
 			if lead.CompanionRole == CompanionRoleMiniAssistant && lead.miniCwd != root {
 				rec.Cwd = lead.miniCwd
@@ -717,6 +728,8 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil {
 		return r.spawned(c, spawn.Prompt, spawn.owned)
 	}
+	// Local preparation follows the local bit only: a remote-only session
+	// never resolves or installs a local gotto-hando.
 	if rec.ComputerUseAccess {
 		r.prepareComputerUse()
 	}

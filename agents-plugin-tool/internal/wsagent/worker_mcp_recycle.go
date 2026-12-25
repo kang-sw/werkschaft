@@ -46,6 +46,7 @@ type mcpStaticKey struct {
 	extChat            []string
 	convHistory        bool
 	computerUse        bool
+	computerUseRemote  bool
 	dashboardControl   bool
 	routerExplore      bool
 	fwRoot, fwCwd      string
@@ -62,7 +63,7 @@ func snapshotOf(t *mcpToken, helloEnv map[string]string, routerExplore bool) mcp
 		url: t.url, harness: t.harness, cwd: t.cwd,
 		env:     mcpEnvWithoutPiToken(helloEnv),
 		cutover: t.cutover, nativeReadsRemoved: t.nativeReadsRemoved,
-		convHistory: t.convHistoryAccess, computerUse: t.computerUseAccess,
+		convHistory: t.convHistoryAccess, computerUse: t.computerUseAccess, computerUseRemote: t.computerUseRemoteAccess,
 		dashboardControl: t.dashboardControlAccess, routerExplore: routerExplore,
 	}
 	if len(t.extChatAccess) > 0 {
@@ -109,6 +110,7 @@ func (k mcpStaticKey) equal(o mcpStaticKey) bool {
 		maps.Equal(k.env, o.env) && k.cutover == o.cutover &&
 		k.nativeReadsRemoved == o.nativeReadsRemoved && slices.Equal(k.extChat, o.extChat) &&
 		k.convHistory == o.convHistory && k.computerUse == o.computerUse &&
+		k.computerUseRemote == o.computerUseRemote &&
 		k.dashboardControl == o.dashboardControl && k.routerExplore == o.routerExplore &&
 		k.fwRoot == o.fwRoot && k.fwCwd == o.fwCwd && k.fwAuthority == o.fwAuthority &&
 		k.fwScratch == o.fwScratch
