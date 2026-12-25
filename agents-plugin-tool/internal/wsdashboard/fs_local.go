@@ -17,6 +17,33 @@ import (
 // lineCountChunk is the fixed read size of CountWorktreeTextLines.
 const lineCountChunk = 32 << 10
 
+// fileViewerPolicy is scoped to a dashboard file request. Its zero value
+// retains the full credential protections used by agent and shared readers.
+type fileViewerPolicy struct{ owner bool }
+
+// fileViewer excludes both agent-reachable loopback callers, daemon.curl
+// (which has the localhost credential) and daemon.screenshot (including
+// cookie-free sandbox loads). Add any new in-process or headless requester
+// here before giving it local access. Routes still enforce their own origin,
+// authentication, capability and path checks.
+func (d *Daemon) fileViewer(r *http.Request) fileViewerPolicy {
+	return fileViewerPolicy{owner: localViewer(r) &&
+		r.Context().Value(daemonCurlKey{}) == nil &&
+		r.Header.Get(screenshotRenderHeader) == "" &&
+		!d.isScreenshotRenderOnly(r)}
+}
+
+// newDenySet selects the credential bases for one check. An explicitly
+// empty base list keeps all ordinary path and handle checks, including the
+// Linux process environment rule. Keep the real home spellings for wideFolder
+// and the startup guard. Never share a set across requests or save retries.
+func (v fileViewerPolicy) newDenySet() *denySet {
+	if v.owner {
+		return &denySet{loaded: true, homes: homeDirs()}
+	}
+	return newDenySet()
+}
+
 // homePath is expanded only by local request handlers, never while rendering
 // shared markup (which LAN viewers receive too).
 func homePath(path string) string {

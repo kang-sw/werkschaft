@@ -17,6 +17,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
+// daemonCurlKey distinguishes the agent's in-process request from an owner
+// using the same localhost credential. HTTP headers cannot remove this mark.
+type daemonCurlKey struct{}
+
 const (
 	daemonCurlMaxReqBytes    = 256 << 10 // 256 KiB
 	daemonCurlMaxRespBytes   = 512 << 10 // 512 KiB
@@ -379,7 +383,7 @@ func (d *Daemon) DaemonCurl(ctx context.Context, req DaemonCurlRequest) (DaemonC
 	} else {
 		bodyReader = bytes.NewReader(nil)
 	}
-	httpReq, err := http.NewRequestWithContext(reqCtx, method, "http://"+host+"/", bodyReader)
+	httpReq, err := http.NewRequestWithContext(context.WithValue(reqCtx, daemonCurlKey{}, true), method, "http://"+host+"/", bodyReader)
 	if err != nil {
 		return DaemonCurlResponse{}, &DaemonControlError{Code: "invalid_request", Message: err.Error()}
 	}
