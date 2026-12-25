@@ -174,19 +174,17 @@
     if (s.protectedMeta) s.writtenProtected = result;
     return result;
   }
-  function commitDraft(d) {
-    clearTimeout(draftTimer);
-    draftTimer = null;
-    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
-    var previous = draftLegacy;
+  // Normalizes d in place into the draft a write stores, with the parts it
+  // carries. inputKey is the write's identity; contentKey also drops the
+  // caret, which is never content. restoreDraft seeds through this same
+  // serializer, so a restored editor and its re-save compare equal.
+  function draftInputSnapshot(d, row) {
     delete d.stamp;
     delete d.cancelReceipts;
     if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
     // Receipts retire after the prefix is durable. Keep the next ID with
     // that draft so a cold boot can distinguish a suffix from a new return.
     if (pendingCancelRestores.has(row) && draftCancelDeferred) d.cancelDeferred = draftCancelDeferred;
-    var projection = draftProjection(d);
-    var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
     var savedTFiles = ctext && typeof textFiles !== "undefined" ? savedDraftFiles() : draftRetainedTextFiles;
     var deliveries = outbox.filter(function (m) { return !m.acked && !m.recoveryConflict; }).map(function (m) {
@@ -202,11 +200,32 @@
     // Protected caret motion has no recovery content change. Regular drafts
     // keep persisting selection so their historical caret restore is intact.
     if (desktop || draftCaptureProtected) delete inputDraft.sel;
-    var inputKey = JSON.stringify([row, inputDraft, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
-      savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries]);
+    var sel = inputDraft.sel;
+    delete inputDraft.sel;
+    var parts = [images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
+      savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries];
+    // Serialize the draft once (both keys are in-memory only): the input key
+    // is the content key plus the caret. JSON output never holds a raw
+    // newline, so the separator keeps the pair unambiguous.
+    var contentKey = JSON.stringify([row, inputDraft].concat(parts));
+    return { images: images, savedTFiles: savedTFiles, deliveries: deliveries, desktop: desktop,
+      inputKey: contentKey + "\n" + JSON.stringify(sel), contentKey: contentKey };
+  }
+  function commitDraft(d) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
+    var previous = draftLegacy;
+    var input = draftInputSnapshot(d, row);
+    var projection = draftProjection(d);
+    var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    var images = input.images, savedTFiles = input.savedTFiles, deliveries = input.deliveries, desktop = input.desktop;
+    var inputKey = input.inputKey, contentKey = input.contentKey;
     if (inputKey === draftInputKey && !draftWrite) return Promise.resolve(!draftUnsaved);
     if (draftWrite) {
       if (inputKey === draftWriteKey) return draftWrite;
+      // Newer content waits behind this write; it no longer settles the editor.
+      if (contentKey !== draftWriteContent) draftWriteContent = null;
       return draftWrite.then(function () { return live() ? saveDraft() : false; });
     }
     images.concat(savedTFiles).forEach(function (p) {
@@ -317,7 +336,7 @@
       // row), and nothing of the next session's changes.
       if (!s.live()) return !merge.full;
       if (draftWrite !== write) return true;
-      draftWrite = null;
+      draftWrite = null; draftWriteContent = null;
       s.consumedClaims.forEach(function (claim, id) {
         var delivery = outbox.find(function (m) { return m.recoveryID === id; });
         if (delivery && delivery.recoveryClaim === claim) {
@@ -329,7 +348,7 @@
         var delivery = outbox.find(function (m) { return m.recoveryID === id; });
         if (delivery) delivery.recoveryConflict = true;
       });
-      if (merge.full) { draftUnsaved = true; return false; }
+      if (merge.full) { draftUnsaved = true; draftCommittedContent = null; return false; }
       draftCommitted = key;
       draftInputKey = inputKey;
       draftCaptureProtected = !!(s.protectedMeta && !s.retiring);
@@ -362,19 +381,23 @@
         draftCaptureRefs = new Set((s.ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
       }
       // A superseded save's mirror would only be outranked by the row.
-      if (draftExitHeld) { draftInputKey = null; draftUnsaved = true; return false; }
+      if (draftExitHeld) { draftInputKey = null; draftUnsaved = true; draftCommittedContent = null; return false; }
       draftUnsaved = !s.protectedMeta && missingBlob || !s.protectedMeta && !s.superseded && !s.textSaved && !rich && s.hasDraft;
+      // Another window's stamp overtook the row: this content may not be its own.
+      draftCommittedContent = draftUnsaved || s.superseded ? null : contentKey;
       return !draftUnsaved;
     }, function () {
       if (draftWrite === write && s.live()) {
-        draftWrite = null;
+        draftWrite = null; draftWriteContent = null;
         draftDeliveryState = s.before;
         draftUnsaved = true;
+        draftCommittedContent = null;
         if (s.desktop || s.protectedMeta) noteWarn(wsT("js.delivery.savefailed"));
       }
       return false;
     });
     draftWrite = write;
     draftWriteKey = inputKey;
+    draftWriteContent = contentKey;
     return write;
   }

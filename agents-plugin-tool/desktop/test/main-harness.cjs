@@ -130,11 +130,20 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   const clipboardTexts = [], aboutPanelCalls = [], openPathCalls = [];
   let openPathResult = '';
   let dialogResponder = initialDialogResponder || (async () => ({ response: 0 }));
-  const dialogCalls = [];
+  // The synchronous will-prevent-unload dialog; Stay (0) unless a test answers.
+  let syncDialogResponder = () => 0;
+  const dialogCalls = [], syncDialogCalls = [];
   const allowQuitCalls = [], exitCalls = [], draftReadyCalls = [], cardInstances = [];
+  const releaseDraftsCalls = [], releasedDocuments = [];
   let draftAnswer = async () => true;
+  // Electron's BrowserWindow.fromWebContents: the window owning a dashboard
+  // view; a card view (not a window's own contents) answers null.
+  Window.fromWebContents = (contents) => windows.find((window) => window.webContents === contents) || null;
   const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing,
-    dialog: { showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); } },
+    dialog: {
+      showMessageBox: (...args) => { dialogCalls.push(args); return dialogResponder(...args); },
+      showMessageBoxSync: (...args) => { syncDialogCalls.push(args); return syncDialogResponder(...args); },
+    },
     clipboard: { writeText: p => clipboardTexts.push(p) },
     shell: { openPath: async p => { openPathCalls.push(p); return openPathResult; }, openExternal: async () => {} }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
@@ -153,7 +162,10 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
     './runtime-manager.cjs': { RuntimeManager: Runtime },
     './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
-    './close.cjs': { createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: (options) => { draftReadyCalls.push(options); return draftAnswer(options); }, releaseDrafts() {} }; } },
+    './close.cjs': {
+      createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: (options) => { draftReadyCalls.push(options); return draftAnswer(options); }, releaseDrafts: (options) => { releaseDraftsCalls.push(options); } }; },
+      releaseDocument: (contents) => { releasedDocuments.push(contents); },
+    },
     './browser-cards.cjs': { BrowserCards: class {
       constructor(options) { cardOptions = options; cardInstances.push(this); }
       setZoom(value) { this.zoom = value; }
@@ -184,7 +196,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
     './devtools-shortcut.cjs', './card-reload-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
-    './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs',
+    './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs', './leave-guard.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {
@@ -207,6 +219,7 @@ Object.assign(hooks, {
   ring = hooks.state.main.breadcrumbs;
   return { ring, windows, Window, exits, logs, waitForLog, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
+    syncDialogCalls, respondDialogSync: fn => { syncDialogResponder = fn; }, releaseDraftsCalls, releasedDocuments,
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
     bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
@@ -232,4 +245,14 @@ async function crashFiles(s) {
     .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
 }
 
-module.exports = { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles };
+// 261216 leave guard: the async Leave/Stay dialogs the app asked for, and
+// will-prevent-unload on `contents` (true when the handler let it proceed).
+const LEAVE_TITLE = require('../electron/i18n.cjs').translate('en', 'leave.title');
+const leaveDialogs = (s) => s.dialogCalls.filter(([, options]) => options && options.title === LEAVE_TITLE);
+function unload(contents) {
+  let proceeded = 0;
+  contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
+  return proceeded === 1;
+}
+
+module.exports = { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles, LEAVE_TITLE, leaveDialogs, unload };

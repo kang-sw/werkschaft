@@ -214,6 +214,8 @@
       chips = {}; chipOrder = []; bselections = []; bmentions = []; closeRequests = []; wpicks = []; wconsoles = [];
       cmdSel = null; mentions = [];
       restoreDraft(d, active.images || [], new Set(active.mine || []), active.textFiles || [], new Set(active.textMine || []));
+      // An installed version is not this renderer's own commit.
+      draftCommittedContent = null;
       renderImgs(); grow();
     } finally { syncingInline = wasSync; holdSync = wasHold; restoring = wasRestore; }
   }
@@ -316,7 +318,7 @@
                 draftCaptureBase = structuredClone(readDraft());
                 draftCaptureKnown = new Set(draftCaptureModule.captureKeys(draftCaptureBase));
                 draftCaptureRefs = new Set((draftCaptureBase.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
-                draftInputKey = null; draftUnsaved = false;
+                draftInputKey = null; draftUnsaved = false; draftCommittedContent = null;
                 if (action !== "discard" || discardEditor) draftExitHeld = false;
                 if (action !== "discard") {
                   oldImages.forEach(release);
@@ -336,7 +338,7 @@
         return (sourceClear && !succeeded ? sourceClear.rollback() : Promise.resolve()).catch(function () {}).then(function () {
         if (!current()) return;
         if (installed) { imgs.forEach(release); captureInstallVersion(own); }
-        draftUnsaved = true;
+        draftUnsaved = true; draftCommittedContent = null;
         noteWarn(wsT("js.delivery.savefailed") + " " + error.message);
         // Keep the same reviewable actions on failure. A refreshed load may
         // show a changed version; it must never silently activate stale data.
@@ -355,7 +357,7 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (draftHeldView) draftHeldView.dispose();
-    draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = null;
+    draftHeldView = null; draftCaptureRow = draftCaptureBase = draftInputKey = draftActiveAmbiguity = draftCommittedContent = null;
     draftCaptureKnown = new Set(); draftCaptureRefs = new Set(); draftCaptureReadFailed = draftCaptureObserved = draftCaptureProtected = false; draftExitHeld = false;
     draftCaptureBlobs.clear(); draftCaptureBlobBytes = 0;
   });

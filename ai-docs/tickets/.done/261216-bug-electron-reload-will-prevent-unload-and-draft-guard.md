@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 43fe2cf47164e4a7
 sage-review-completeness-reviewed: 43fe2cf47164e4a7
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Electron Top-Level Reload, Window Close, and Navigation `beforeunload` Unsaved-Draft Leave Guard (`will-prevent-unload`)
@@ -106,3 +107,43 @@ User-visible risk: a user who closes, reloads, or navigates a dashboard window w
   - Desktop unit tests (`npm test` / `node --test` under `agents-plugin-tool/desktop/`, extending `main.test.cjs`, `main-renderer-recovery.test.cjs` and `close.test.cjs` through `main-harness.cjs`) covering `will-prevent-unload` cancel vs confirm without duplicate dialogs, `MENU.RELOAD` / `MENU.FORCE_RELOAD` dirty vs clean vs recovery `retry()` on main and secondary windows, healthy tray Force Reload going through the guard per `(8149)` (the current assertion of no `draftReady` query at `main-renderer-recovery.test.cjs:230-237` changes accordingly) while unhealthy recovery still makes no renderer query (`main-renderer-recovery.test.cjs:239-245`), and non-inert state after cancel.
   - Renderer unit tests for the draft leave-guard state machine per `(8150)` (which supersedes the "never vetoes during an in-flight save" wording of `(8142)` (b)) confirming no veto for a same-content re-save and a veto only for content that differs from the last committed snapshot: extend the drafts harness in `agents-plugin-tool/internal/wsdashboard/railscript_test.go`, where per `(8150)` the current checks `the guard asks while saving` (`railscript_test.go:827`) and `the guard asks while the restored editor is saving` (`railscript_test.go:856`) become: no veto for a re-save whose serialized content equals the last committed snapshot, a veto while changed content is being written until it commits, and continued vetoes for `draftExitHeld`, missing blobs (the pasted-image check at `railscript_test.go:835`) and failed writes, and keep `daemon_reload_browser_test.go` (`draftUnsaved` drafts slice at `daemon_reload_browser_test.go:39-68`) green.
   - Real-Electron acceptance step on the ThinkPad interactive session closing and navigating a window both during an in-flight save (proceeds without spurious veto) and with a held unpersisted draft (shows native confirmation, never silently cancels), and removing or converting the `(8141)` `4.source-close-frozen` harness Leave-once workaround (`agents-plugin-tool/desktop/test/acceptance/window-camera.electron.cjs:937-962`) without loosening `knownVeto()` (`window-camera.electron.cjs:709-715`); the harness `draftSettled()` pre-navigation/pre-reload waits (`window-camera.electron.cjs:716-725`, used at `:976,984`) are the related test-hygiene workaround for the same transient hold.
+
+### Result (6119727203) - 2026-12-26
+
+Landed on `impl/develop/even-stage-acid` (base `3b4f2178b2`):
+
+- `20aeba664e` renderer: the draft leave guard is narrowed per `(8150)`. `dashboard-drafts-commit.js` tracks `draftCommittedContent` / `draftWriteContent` and builds a synchronous `draftInputSnapshot`. A re-save with the same content no longer vetoes. Changed content vetoes until its write commits. `draftExitHeld`, missing blobs, failed writes and superseded completions still veto. `8f920c21d4` serializes the draft once per snapshot.
+- `187fa9680c` Electron: the new `desktop/electron/leave-guard.cjs` handles `will-prevent-unload` with a synchronous native Leave/Stay dialog (`dialog.showMessageBoxSync`).
+  - Leave sets a one-shot mark, so a following unload is never asked twice. Stay fails closed and releases the document.
+  - `healthyReload` / `healthyReopen` are replaced by one `healthyGuarded(action)` path (`draftReady()` first, then the same Leave/Stay sheet). It is used for `MENU.RELOAD`, `MENU.FORCE_RELOAD` and the tray Force Reload / Reopen Window.
+  - Unhealthy recovery still sends no renderer query.
+- `d1b15d912b` review repairs:
+  - `restoreMain()` runs before the Leave/Stay dialog, so darwin never sheets onto a tray-hidden main window.
+  - `render-process-gone` clears the Leave mark.
+  - `menuAction` calls `healthyGuarded` directly.
+  - Test helpers are shared through `main-harness.cjs`.
+- `f585c99bf4`, `2e597efc8c`, `d1b15d912b` acceptance harness (`window-camera.electron.cjs`):
+  - The product leave guard is attached to harness windows.
+  - The `(8141)` Leave-once workaround and the `draftSettled()` waits are removed. `knownVeto()` is unchanged.
+  - New steps `7.leave-guard-*` give the session frame real user activation, then check: a same-content close shows no dialog; a held draft on close and on navigation asks Stay, then Leave.
+- `6119727203`: a test-only fix that makes the minimized-restore ordering assertion non-vacuous.
+
+Decisions:
+- When a chained write has different content, it nulls `draftWriteContent`.
+- After Leave, a renderer that has become unresponsive is handed to `recoverMain(action)` instead of being reloaded.
+- The superseded-completion veto test lives in `testdata/draft-merge.test.cjs` case 6. It is the only harness that reaches the IndexedDB stamp race.
+
+Verification:
+- `desktop npm test`: 1247 tests, 1241 pass, 0 fail, 6 skipped. `main-renderer-recovery.test.cjs` 22/22 at `6119727203`.
+- `go test -tags browser -run '^(TestRailDraftRestore|TestRailDraftLeaveGuard|TestDaemonReloadToastBrowser)$' ./internal/wsdashboard` (headless): ok.
+- Node testdata draft suites (draft-merge, draft-swap, session-swap-*): pass.
+- `go vet -tags browser ./internal/wsdashboard`: ok.
+- Real Electron on the ThinkPad (Windows 11, 125%, Electron 45, OID `6119727203`), `TestWindowCameraElectronAcceptance`:
+  - 41 named checks pass, including `7.leave-guard-same-content-close` (0 dialogs), `7.leave-guard-held-close-stay-then-leave`, `7.leave-guard-held-navigation-stay-then-leave`, and `4.source-close-armed/frozen` (`leaveDialogs: 0`, no vetoing frames).
+  - 1 NOT-RUN: `4.secondary-zoom-crop-geometry`, the known mac-geometry Windows-port gap owned by `261226-chore-capture-overlay-windows-harness-geometry`.
+- darwin real Electron: not run (mac-not-reached; windowed Electron is barred on the Home Mac).
+
+Review: full scope.
+- Round 1: four `:large` lenses over `3b4f2178b2..20ff0666d4`. Two Important findings: the darwin hidden-window sheet, and the missing user activation in step 7. Both are fixed.
+- Round 2: correctness and test lenses over `20ff0666d4..175b3f90c6`, both clean.
+- Remaining Minor findings, left: the `interactive()` check after a secondary-window Stay is weak; the `releaseDrafts`-in-finally race with a concurrent tray Close fails closed (declined).
