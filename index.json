@@ -522,7 +522,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:30:23Z"
+        "touched_at": "2026-12-25T10:30:48Z",
+        "impl": {
+          "branch": "impl/develop/smock-twirl-ecard"
+        }
       }
     },
     "261225-feat-code-index-cpp-rust-3tier-extractor": {
