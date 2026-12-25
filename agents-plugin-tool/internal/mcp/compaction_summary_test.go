@@ -29,8 +29,16 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 		if st.Role != wsagent.CompactionSummaryRole || st.Size != "small" || strings.HasPrefix(st.SystemPrompt, "---") {
 			t.Fatalf("stage = %+v", st)
 		}
-		if !strings.Contains(st.SystemPrompt, "Write the summary in English regardless of the transcript language.") {
-			t.Fatal("loaded off-loop prompt must require English summaries even for non-English transcripts")
+		normalizedPrompt := strings.Join(strings.Fields(st.SystemPrompt), " ")
+		for _, want := range []string{
+			"strictly in English",
+			"short exact quotes of the user's",
+			"verbatim input",
+			"otherwise-English prose",
+		} {
+			if !strings.Contains(normalizedPrompt, want) {
+				t.Fatalf("loaded %s off-loop prompt missing %q", name, want)
+			}
 		}
 		if name == "ws" {
 			baseline = st
@@ -152,7 +160,10 @@ func TestCompactionSummaryAndManualPromptsDetailedContinuity(t *testing.T) {
 			"agent IDs",
 			"settled decisions with their rationale",
 			"verification status",
-			"Write the summary in English regardless of the transcript language.",
+			"strictly in English",
+			"short exact quotes of the user's",
+			"verbatim input",
+			"otherwise-English prose",
 			"Omit a prose field when there is no new evidence for it",
 			"do not call tools",
 		} {
