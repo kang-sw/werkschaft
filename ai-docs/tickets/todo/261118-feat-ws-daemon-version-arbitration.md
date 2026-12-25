@@ -6,7 +6,7 @@ related:
   261112-feat-ws-mixed-version-compat-guards: "tier vocabulary and the remaining skew-notice mechanisms; this ticket adds no notice"
   261115-feat-ws-dev-daemon-accepted-build-recovery: "dead-daemon recovery stays separate from replacing a running daemon"
   261115-feat-ws-daemon-release-auto-update: "a user-approved Electron update swap is an explicit replace under this ticket"
-  261113-bug-ws-daemon-replace-stops-hosted-sessions: "session consequences of a replacement; not changed here"
+  261113-bug-ws-daemon-replace-stops-hosted-sessions: "DROPPED 2026-12-25 (Owner (7564)=a): superseded by holder-survival fixes on develop; hosted sessions survive replacement. Not changed here"
   261113-refactor-ws-dashboard-drop-lan-serving: "removes the LAN-mode change, one of today's equal-core swap triggers"
 ---
 

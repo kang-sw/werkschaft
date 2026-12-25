@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2e9866f1be541ff5
 sage-review-completeness-reviewed: 2e9866f1be541ff5
+completed: 2026-12-25
 ---
 
 # Detect and auto-replace long-lived whiteboard executor on MCP namespace rotation (#441)
@@ -175,3 +176,45 @@ Prevent long-lived `whiteboard-executor` children on token-bound MCP-namespace b
 - Full-package `-race` verification before completion:
   - `go test -race -timeout 45m -count=1 ./internal/wsagent`
   - `go test -race -timeout 45m -count=1 ./internal/mcp`
+
+### Result (e60368054d) - 2026-12-25
+
+Landed on `impl/develop/flop-panic-okay` (`fd3f6f1d2e..e60368054d`, with develop `9d1cd2a2bb` merged in at `ce6835ad34` for #320; no rebase):
+- `e6b60af7ce` spine:
+  - Sentinel `ErrBoardSidecarMCPNamespaceRotated` and rotation triggers `latched|stale|predicted` (`internal/wsagent/board_sidecar_mcp_namespace.go`).
+  - Refusal at the head of the `ContinueBoardSidecar` closure, after the closed/retired, busy and `check` steps and before routing rotation, admission, enqueue or any record write (`board_sidecar.go`).
+  - Post-start attach latch in `runner_process.go`; restored attach in `worker_rejoin.go`.
+  - `LifecyclePolicy.TokenBoundMCPNamespace`, set only for AGY.
+  - Multiplexer gate through `agyConfigSource`/`readShardEnabled`, read once per conversation on the cold path.
+  - `internal/mcp/whiteboard_execute.go` sends the sentinel into the existing Reserve -> spawn -> Admit/Bind CAS -> Retire replacement path, with at most one replacement per call. It fails closed on spawn failure and logs one line per replacement with its trigger.
+- `806eb4389b` #320 binding:
+  - `canReuseMCPTokenLocked(id, recorded)` mirrors `attachMCP`'s staging precondition on #320's retained parked candidate: same token, still registered, parked, binding, not staged, tupleOK/snapshotOK, not voided, `RetainIdleShardMCP`. An executor whose token #320 will reuse is therefore not refused.
+  - A post-start host-tuple or static-key mismatch draws a fresh token. The attach latches it and the next call replaces the executor (the 7901 residual).
+  - Namespace state moved from `conv` to `Runner.mcpNamespaces` (under `r.mu`, keyed by reply ID) so the latch survives idle eviction. It is purged at every `deadRefusals` purge site. Nothing persists (T0).
+- Tests:
+  - `74653fe39e` and `e60368054d`: `TestBoardSidecarMCPNamespace*`, including `RecycleReuse` (real #320 reuse, host mismatch, no candidate), `WorkerRestartLatches`, `SurvivesEvictionPurgedOnDrop` and `UnboundBackendsNeverRefused`.
+  - `d64c354f41`: `TestWhiteboardExecuteMCPNamespace*` (replacement, single-replace bound, spawn failure, failed admission, reserve errors).
+  - `6d2a0706ea`: AGY policy-table row.
+
+Verification (at `e60368054d` unless noted):
+- `go build ./...` and `go vet ./internal/wsagent ./internal/mcp`: clean.
+- `go test -race -timeout 100m ./internal/wsagent` (local exec.locked): ok, 922.6s. Skipped two known hangs that pass in isolation: `TestWorkflowModeDurableRestartHoldsQueuedInputUntilStampPublish`, a test-side lock-order inversion; and `TestEphemeralCallLogT12*`.
+- `go test -race -run '^(TestBoardSidecarMCPNamespace|TestAgyWorkerMCPRecycle|TestWorkerMCPRecycle)'`: ok.
+- `go test -race -v -timeout 90m ./internal/mcp` (wsl-build): 3459 PASS, 0 DATA RACE, all 204 `TestWhiteboardExecute*` PASS. Two failures:
+  - `TestSkillAuthoringRelocatedOutOfRsrc`: `ai-docs` is not synced to the remote; passes locally anchored.
+  - `TestDocReturnShapePreservesExistingSurfaces`: known develop baseline defect in `daemon.ui` and the brief catalog, fixed on develop at `31dbc3ad0d`; #441 changes no return shape.
+- `TestLiveAdmissionRefusedBeforeWriteCheck` panicked only on the remote lane when the sync was incomplete; it passes locally anchored with `-race`.
+- `wstestutil` `^Test(TestwaitRatchet|WindowsTestStaticGuards)$`, `^TestCommonCodeHasNoHarnessNameBranch$` and `^TestBuiltinBackendPolicyTable$`: ok.
+
+Review: FULL, four `:large` lenses (correctness, fit, test, performance) over `9d1cd2a2bb..e60368054d`. Round 1 was clean on every lens with no Critical or Important findings and no escalation; receipts are recorded at `e60368054d`. Minor items accepted as approximations:
+- The multiplexer mode is judged from the last in-daemon process, so an Owner config flip can leave one stale turn.
+- Self-compaction on a shared AGY executor latches, costing one cold respawn.
+- The `canReuseMCPTokenLocked` and `attachMCP` predicates are duplicated.
+- The eviction test does not actually park and unpark.
+- The four non-`dropClosed` purge sites have no tests.
+
+Decisions:
+- `canReuseMCPTokenLocked` binds to #320's real parked-candidate state rather than a seam (7895/7903); the test seam `Runner.mcpTokenReuse` was removed.
+- Namespace state lives on the Runner so idle eviction keeps the latch.
+- Accepted residual (7901): rotation during or just before a dispatched turn on a live process, or a #320 post-start finalize mismatch, still fails that one turn; the latch replaces the executor on the next call (#375/#476/#488).
+- #476 (per-intent `noop` status) is untouched.

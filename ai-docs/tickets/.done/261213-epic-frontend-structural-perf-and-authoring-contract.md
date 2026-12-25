@@ -2,6 +2,7 @@
 title: "프론트엔드 구조적 성능 개편 및 단일 저작 계약 에픽"
 sage-review-design: completed
 sage-review-design-reviewed: d5b9c3fb1fba4f4e
+completed: 2026-12-25
 ---
 
 # Frontend Structural Performance Reform and Unified Authoring Contract
@@ -85,3 +86,12 @@ Reported measurements (10:56 Chrome trace `Trace-20261213T105627.json.gz`, git a
 - Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 - Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
 - Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+
+## Outcome
+
+- 2026-12-25: All four child tickets listed under Child Tickets (single-scheduler/static-contract gate, DOM residency ledger, visibility lifecycle, composite accumulation budget gate) are in `.done/` on develop. Owner (7565)=a waived/confirmed the remaining owner-captured live Chrome trace acceptance criterion; the static contract and composite browser gates stand as the delivered regression coverage. Closing the epic as done.
+
+
+## Resolution (2026-12-25)
+
+Owner (7565)=a: all 4 listed children landed in .done/ and Owner waived/confirmed the remaining live Chrome trace criterion.

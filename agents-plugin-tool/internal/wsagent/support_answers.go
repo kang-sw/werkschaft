@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // SelectAnswer is a select's answer.
@@ -41,9 +43,19 @@ type ChoicesAnswer struct {
 	PickersPending bool `json:"pickers_pending,omitempty"`
 }
 
-// SupportTier is one named bundle: its trace and the binding it resolves
-// to, or why it does not resolve. Availability is the harness's own.
+// SupportTier group values: custom bundles are listed first in their
+// routing order, then native harness.size tiers.
+const (
+	SupportTierGroupBundle = "bundle"
+	SupportTierGroupNative = "native"
+)
+
+// SupportTier is one named bundle or native harness.size tier: its trace and
+// the binding it resolves to, or why it does not resolve. Availability is the
+// harness's own. Group is SupportTierGroupBundle or SupportTierGroupNative;
+// older clients ignore it.
 type SupportTier struct {
+	Group          string `json:"group,omitempty"`
 	Bundle         string `json:"bundle,omitempty"`
 	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	Name           string `json:"name"`
@@ -56,8 +68,15 @@ type SupportTier struct {
 }
 
 // namedTiers resolves every named bundle of the effective routing graph (the
-// project's value when it stores one, else the global one).
-func (s *Support) namedTiers() ([]SupportTier, string) {
+// project's value when it stores one, else the global one), tagged
+// SupportTierGroupBundle, then one native "<harness>.<size>" tier per lead
+// harness (in the given order) and wsconfig.TierSizes size, tagged
+// SupportTierGroupNative. Native tiers carry no Bundle or TierBundleTier (a
+// native pick sends no tier_bundle); a native tier that does not resolve
+// carries Error. Harnesses that are present but unavailable are kept (the
+// dashboard reads Available from the harness list). An unusable graph lists
+// nothing and returns its error.
+func (s *Support) namedTiers(leadHarnesses []string) ([]SupportTier, string) {
 	out := []SupportTier{}
 	caller := AgentCaller{Config: s.opts.Config}
 	graph, err := s.opts.Runner.tierGraph(caller)
@@ -69,7 +88,7 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 	}
 	resolver := NewTierBindingResolver(caller.Config, s.opts.Runner.opts.Backends)
 	for _, name := range graph.BundleTokens() {
-		tier := SupportTier{Name: name}
+		tier := SupportTier{Name: name, Group: SupportTierGroupBundle}
 		res, err := graph.Resolve(name, "<caller>")
 		if err != nil {
 			tier.Error = err.Error()
@@ -91,6 +110,30 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 			tier.Provider, tier.Model, tier.Effort = binding.Provider, binding.Model, binding.Effort
 		}
 		out = append(out, tier)
+	}
+	for _, harness := range leadHarnesses {
+		if s.harnessDisabled(harness) {
+			continue
+		}
+		for _, size := range wsconfig.TierSizes {
+			token := harness + "." + size
+			tier := SupportTier{Name: token, Group: SupportTierGroupNative}
+			res, err := graph.Resolve(token, "<caller>")
+			if err != nil {
+				tier.Error = err.Error()
+				out = append(out, tier)
+				continue
+			}
+			tier.Trace, tier.Harness = res.Trace(), TierRuntimeHarness(res.Harness)
+			if binding, err := resolver.Routed(res); err != nil {
+				tier.Error = err.Error()
+			} else if why := resolver.ProviderGap(tier.Harness, binding.Provider); why != "" {
+				tier.Error = why
+			} else {
+				tier.Provider, tier.Model, tier.Effort = binding.Provider, binding.Model, binding.Effort
+			}
+			out = append(out, tier)
+		}
 	}
 	return out, ""
 }
@@ -137,7 +180,13 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	}
 	leadPending := s.listChoices(ctx, hs)
 	pickers, pending := s.pickers(seen)
-	tiers, tiersErr := s.namedTiers()
+	var leads []string
+	for _, h := range hs {
+		if h.Lead {
+			leads = append(leads, h.Harness)
+		}
+	}
+	tiers, tiersErr := s.namedTiers(leads)
 	last, _ := s.selection(hs)
 	return ChoicesAnswer{Harnesses: hs, DisabledHarnesses: DisabledHarnessNames(s.globalConfig()), Last: last, Tiers: tiers, TiersError: tiersErr, Pickers: pickers, PickersPending: pending || leadPending}
 }

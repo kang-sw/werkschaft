@@ -162,6 +162,41 @@ func TestStoreParserVersionPerLanguage(t *testing.T) {
 	}
 }
 
+// TestStoreExtractorV1RowsAreStale pins the extractor-v2 invalidation: rows
+// written by the extractor-v1 loader, which skipped the grammar runtime's
+// post-decode repairs, are not current, so the refresh re-extracts their
+// blobs and the sweep drops the old rows.
+func TestStoreExtractorV1RowsAreStale(t *testing.T) {
+	v1 := "gotreesitter@" + grammarModuleVersion + "+extractor-v1+go"
+	if strings.HasPrefix(v1, parserVersionPrefix) {
+		t.Fatalf("extractor-v1 version %q matches the current prefix %q", v1, parserVersionPrefix)
+	}
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedRawBlob(t, db, "o1", v1, sym(kindFn, "Old", "Old", "", 1, 1, tierConfirmed))
+	if _, err := db.Exec(`INSERT INTO worktree_files VALUES (?, 'a.go', 'o1', ?, 0)`, wt, v1); err != nil {
+		t.Fatal(err)
+	}
+	// The refresh's existence check misses, so the blob is parsed again, and
+	// until then no current mapping can point at it.
+	if err := db.QueryRow(blobExistsSQL, "o1", parserVersion("go")).Scan(new(int)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("extractor-v1 blob counts as current: %v", err)
+	}
+	res, err := db.Exec(mapFileSQL, wt, "a.go", "o1", parserVersion("go"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 0 {
+		t.Fatal("mapped the current version onto an extractor-v1 blob")
+	}
+	seedBlob(t, db, "o1", "go", sym(kindFn, "New", "New", "", 1, 1, tierConfirmed))
+	mapPath(t, db, wt, "a.go", "o1", "go", false)
+	sweepAll(t, db, []string{"/w/a"}, gcLimits{rows: gcBatchRows, blobs: gcBatchBlobs}, 50)
+	if blobExists(t, db, "o1", v1) || !blobExists(t, db, "o1", parserVersion("go")) {
+		t.Fatal("sweep kept the extractor-v1 blob or dropped the re-extracted one")
+	}
+}
+
 func TestStoreInsertBlobIdempotentCounts(t *testing.T) {
 	ctx := context.Background()
 	db := openTestStore(t)

@@ -292,6 +292,12 @@ type Options struct {
 	environ        func() []string
 	lookPath       func(string) (string, error)
 	binaryResolver *wsexec.HarnessResolver
+	// probeHarnessVersion overrides defaultHarnessVersionProbe for the
+	// pre-launch version probe (prelaunch_version_probe.go).
+	probeHarnessVersion harnessVersionProbeFunc
+	// preLaunchNow overrides time.Now for the pre-launch probe cache's
+	// negative TTL.
+	preLaunchNow func() time.Time
 	// heartbeat overrides wslive.HeartbeatInterval for tests.
 	heartbeat time.Duration
 	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.

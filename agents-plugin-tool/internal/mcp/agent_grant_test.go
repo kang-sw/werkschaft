@@ -222,7 +222,7 @@ type grantReachHost struct {
 	grants wsfs.CapabilityGrants
 }
 
-func (h *grantReachHost) AgentGrant(c wsagent.AgentCaller, req wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
+func (h *grantReachHost) AgentGrant(ctx context.Context, c wsagent.AgentCaller, req wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, p := range req.ExtraPaths {
@@ -232,7 +232,7 @@ func (h *grantReachHost) AgentGrant(c wsagent.AgentCaller, req wsagent.AgentGran
 		}
 	}
 	h.grants.Programs = append([]string(nil), req.ExtraCommands...)
-	return h.fakePiAgents.AgentGrant(c, req)
+	return h.fakePiAgents.AgentGrant(ctx, c, req)
 }
 func (h *grantReachHost) AgentRevoke(c wsagent.AgentCaller, req wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error) {
 	h.mu.Lock()

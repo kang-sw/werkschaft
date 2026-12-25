@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 243d51420e2193e7
 sage-review-completeness-reviewed: 243d51420e2193e7
+completed: 2026-12-25
 ---
 
 # Owner-Approved External-Directory Write Grant for Top-Level Leads and Child Delegation
@@ -54,6 +55,10 @@ Grounded at promotion: no code path stores a grant on a lead today — `grantDes
 - **(7338) (technical, auto-confirmed from design review) — Compatibility row and visible removal signal**:
   - Phase 1 adds an `ai-docs/manuals/release-compatibility.md` scenario-sheet row for the persisted Owner sentinel in `capability_grants` and the new `leadControl` route, recording the downgrade case (an older binary purges the Owner lead grant at recovery: fail-closed).
   - When recovery or revalidation drops an Owner-issued lead grant, emit a diagnostic/removal notice so the grant does not silently vanish from the panel.
+
+- **(8040) Explicit selection required.** Only an open, hosted top-level interactive lead with an explicit `workdir-write` selection can request a directory grant. A legacy-derived caller gets instructions to choose Workdir write under Permission level in the dashboard session menu on a supported backend. The two permission stores require a selected level in every persisted row. Silently pinning a derived default would change the session's permission semantics.
+- **(8041) Ordered rollback.** A child persistence error rolls back the exact new lead grant. A crash between single-row writes or simultaneous failure of child write and rollback can leave the approved lead grant on disk. Durable two-row coordination is deferred. A rollback failure removes the grant from memory and reports its restart risk and revoke endpoint.
+- **T0 against `v0.56.2`.** Store the reserved `@owner` origin and the lead's open generation in existing permission JSON. The MCP description, approval card and trusted dashboard revoke route are additive. Older recovery drops the unmatched grant and uncovered descendant grants. Returning to the new binary requires fresh approval.
 
 ## Constraints
 
@@ -123,3 +128,18 @@ Grounded at promotion: no code path stores a grant on a lead today — `grantDes
    - Go unit & integration tests (unified wait criteria, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`): out-of-reach `agent.grant` approval Allow -> lead + child write works via `ws/fs.write`/`ws/fs.edit` and `exec` `cwd`; Deny/cancel leaves zero grants; daemon restart recovery preserves Owner-issued lead grant and child grants; dashboard revoke removes lead grant and cascades to descendants; a lead-held grant without the Owner sentinel is purged at recovery; child failure after Allow rolls back the lead grant; approval survives `clearApprovals` / cutover sweeps and withdraws on cancellation; hard denylist (`.git`, credentials, daemon state dir, `cacheRoot`, parent of `cacheRoot`), missing directory, and non-top-level caller all fail closed without prompting; `(2680)=a` single-file `fs.write` approval remains strictly one-shot.
    - Frontend & i18n checks (run from `agents-plugin-tool/`): `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, locale parity tests across all 11 tables, and live-source visual check of approval card and revoke control.
    - *Done when:* every listed Go test passes (including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`), the frontend gates are green, and the scenario-sheet row is written.
+
+### Result (bcc13b68e3) - 2026-12-25
+
+Implemented Owner approval for existing external directories on `agent.grant`. One daemon-owned card names the child and all uncovered canonical directories. The grant wait pauses the `ws/do` timer. Allow revalidates under descendant-first admission and persists the lead and child grants in order. Deny and cancellation while waiting leave both unchanged. Ordinary outside file approval remains one-shot.
+
+The lead's existing permission-state projection already includes grant views. Added the localized dashboard list and `POST /agents/<id>/grants/revoke`, with cascade on revoke or close. A lead's native sandbox and separate per-command approval policy are unchanged. Recovery preserves valid open-generation grants across restart and logs removals.
+
+Decisions (8040) and (8041) require explicit workdir-write without implicitly pinning legacy defaults and cover ordinary rollback. A crash between the writes or a child write failure followed by a failed rollback can leave an already approved grant on disk. The single-row stores lack a shared commit boundary. Deferred durable two-row coordination. Follow-up work should reconcile orphaned owner-approved lead grants at permission-store load (e.g. pending-child marker).
+
+- Compatibility row 93 documents T0 and downgrade reapproval against `v0.56.2`. MCP schemas are unchanged.
+- Local verification passed for `go vet` on wsagent, mcp and cmd/ws-mcp during implementation, the test-wait and Windows guards, and targeted `-race` for the grant lifecycle (34 top-level tests) and HTTP MCP grant flow. The historical lead revoke regression timed out on the previous lock implementation and passed after the fix.
+- On `wsl-build`, six-package focused Go verification passed 97 tests (326 including subtests) with no skips. This includes outside-file one-shot approval, trusted HTTP revoke, both permission stores, MCP metadata and 11 locales. Three SSH transport warnings across three remote jobs, zero test warnings.
+- Local `node frontend/build.mjs --install`, `npm run --prefix frontend verify` (six unrelated skips), generated asset parity, CSS and dashboard assembly checks passed. An isolated live-source Chromium fixture exercised Allow and Revoke with English dark and Korean light at 420 and 1440 pixels. All eight captures were inspected and showed the full paths and visible controls.
+- Full four-lens review covered `cdb516b296..5bbbac2e4e` and repair `5bbbac2e4e..bcc13b68e3`. The repair removed a second acquisition of the historical lead admission lock, corrected the visible Permission label, and strengthened stale generation and credential tests. No unresolved Critical or Important findings.
+- Deferred minor items include factoring daemon approval logic, simplifying `commitGrant` parameters, moving classic renderer helpers to TypeScript, flattening answered-trace styling, a separate MCP dispatch timer test, the 409 versus 404 stale-menu fixture, and synthetic double-failure coverage per (8041).
