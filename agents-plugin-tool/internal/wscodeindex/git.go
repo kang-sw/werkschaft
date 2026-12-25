@@ -53,10 +53,12 @@ var gitSafeEnv = []string{
 var gitGlobalArgs = []string{"-c", "core.fsmonitor=false"}
 
 // codeGit runs read-only git plumbing for one worktree. It holds a copy of
-// the filtered environment only for the duration of one refresh.
+// the filtered environment only for the duration of one refresh. spawn, when
+// set, observes the subcommand of every git process about to start.
 type codeGit struct {
 	root   string
 	runner wsgit.ExecRunner
+	spawn  func(sub string)
 }
 
 // newCodeGit builds a runner over env (nil means this process's
@@ -82,47 +84,69 @@ func (g *codeGit) args(args ...string) []string {
 }
 
 func (g *codeGit) stream(ctx context.Context, stdin io.Reader, consume func(io.Reader) error, args ...string) error {
+	if g.spawn != nil {
+		g.spawn(gitSubcommand(args))
+	}
 	return g.runner.StreamGitStdin(ctx, g.root, stdin, consume, g.args(args...)...)
 }
 
-// gitWorktreeInfo is what one rev-parse reports about a worktree.
+// gitSubcommand returns the first argument that is neither an option nor
+// the value of a leading -c.
+func gitSubcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "-c":
+			i++
+		case !strings.HasPrefix(args[i], "-"):
+			return args[i]
+		}
+	}
+	return ""
+}
+
+// gitWorktreeInfo is what one rev-parse reports about a worktree. gitDir
+// is the worktree's own git dir (it holds HEAD); commonDir holds the shared
+// refs and equals gitDir outside linked worktrees.
 type gitWorktreeInfo struct {
 	objectFormat string // sha1 or sha256
 	toplevel     string
 	commonDir    string
+	gitDir       string
 	indexPath    string
 	head         string // "" while HEAD is unborn
 }
 
-// worktreeInfo runs a single rev-parse. It is the only git call of a warm
-// snapshot hit.
+// worktreeInfo runs a single rev-parse. A warm snapshot hit runs it only
+// when the cached metadata is due for revalidation or the in-process HEAD
+// resolution fell back (see observeWorktree).
 func (g *codeGit) worktreeInfo(ctx context.Context) (gitWorktreeInfo, error) {
 	var out bytes.Buffer
 	err := g.stream(ctx, nil, func(r io.Reader) error {
 		_, err := io.Copy(&out, io.LimitReader(r, maxGitRecordBytes))
 		return err
 	}, "rev-parse", "--path-format=absolute", "--show-object-format", "--show-toplevel",
-		"--git-common-dir", "--git-path", "index", "--verify", "-q", "HEAD")
+		"--git-common-dir", "--absolute-git-dir", "--git-path", "index", "--verify", "-q", "HEAD")
 	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 	unborn := false
 	if err != nil {
 		// rev-parse prints the paths, then exits 1 for an unborn HEAD.
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(lines) != 4 || context.Cause(ctx) != nil {
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(lines) != 5 || context.Cause(ctx) != nil {
 			return gitWorktreeInfo{}, fmt.Errorf("wscodeindex: %s is not a git worktree: %w", g.root, err)
 		}
 		unborn = true
-	} else if len(lines) != 5 {
+	} else if len(lines) != 6 {
 		return gitWorktreeInfo{}, fmt.Errorf("wscodeindex: unexpected rev-parse output for %s", g.root)
 	}
 	info := gitWorktreeInfo{
 		objectFormat: lines[0],
 		toplevel:     filepath.Clean(filepath.FromSlash(lines[1])),
 		commonDir:    filepath.Clean(filepath.FromSlash(lines[2])),
-		indexPath:    filepath.Clean(filepath.FromSlash(lines[3])),
+		gitDir:       filepath.Clean(filepath.FromSlash(lines[3])),
+		indexPath:    filepath.Clean(filepath.FromSlash(lines[4])),
 	}
 	if !unborn {
-		info.head = lines[4]
+		info.head = lines[5]
 	}
 	if info.objectFormat != "sha1" && info.objectFormat != "sha256" {
 		return gitWorktreeInfo{}, fmt.Errorf("wscodeindex: unsupported object format %q", info.objectFormat)
@@ -358,7 +382,13 @@ func (g *codeGit) catFile(ctx context.Context, oids []string, emit func(oid stri
 // worktree was added). Bare and prunable entries are omitted. The process
 // environment is used, filtered like every other run.
 func liveWorktrees(ctx context.Context, root string) ([]string, error) {
+	return liveWorktreesWith(ctx, root, nil)
+}
+
+// liveWorktreesWith is liveWorktrees reporting its git start to spawn.
+func liveWorktreesWith(ctx context.Context, root string, spawn func(string)) ([]string, error) {
 	g := newCodeGit(root, nil)
+	g.spawn = spawn
 	var roots []string
 	err := g.stream(ctx, nil, func(r io.Reader) error {
 		roots = parseWorktreeList(r, roots)

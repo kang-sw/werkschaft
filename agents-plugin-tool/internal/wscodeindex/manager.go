@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,11 +58,12 @@ type Manager struct {
 	cancel context.CancelCauseFunc
 	wg     sync.WaitGroup // in-flight searches and GC cycles
 
-	mu     sync.Mutex
-	closed bool
-	loader *grammarLoader
-	clones map[string]*list.Element // *cloneState
-	lru    *list.List               // most recently used first
+	mu        sync.Mutex
+	closed    bool
+	loader    *grammarLoader
+	clones    map[string]*list.Element // *cloneState
+	lru       *list.List               // most recently used first
+	fallbacks map[string]uint64        // fast-path fallbacks by reason
 
 	closeOnce sync.Once
 	closeErr  error
@@ -87,6 +89,11 @@ type managerHooks struct {
 	waiting, acquired, released func(op string)
 	// gcDone runs after a background GC cycle has released the clone.
 	gcDone func(err error)
+	// gitSpawn runs with the subcommand (rev-parse, status, ls-tree,
+	// cat-file, worktree) just before this manager starts each git process,
+	// from search and background GC goroutines alike, so it must be safe for
+	// concurrent use.
+	gitSpawn func(sub string)
 }
 
 // cloneState is one clone store. refs, gcRunning, and lastGC are guarded by
@@ -214,7 +221,7 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 	loader := m.grammarLoader()
 	root := filepath.Clean(opts.Root)
 	for attempt := 1; ; attempt++ {
-		snap, err := refresh(ctx, c.db, loader, m.slots, opts, c.snapshot(root))
+		snap, err := refreshWith(ctx, c.db, loader, m.slots, opts, c.snapshot(root), m.probe())
 		if err != nil {
 			c.dropSnapshot(root)
 			if errors.Is(err, errWorktreeChanged) && attempt < maxSearchAttempts {
@@ -240,6 +247,43 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		res.Notes = mergeNotes(snap.notes, loader.grammarNotes(opts), res.Notes)
 		return res, nil
 	}
+}
+
+// probe wires a refresh to this manager's spawn hook and fallback counters.
+func (m *Manager) probe() refreshProbe {
+	return refreshProbe{spawn: m.cfg.hooks.gitSpawn, fallback: m.recordFallback}
+}
+
+// recordFallback counts one fast-path fallback. reason is one of the static
+// fallbackReasons keys (head.*); anything else is counted as fallbackOther,
+// so the key set stays bounded.
+func (m *Manager) recordFallback(reason string) {
+	if !fallbackReasons[reason] {
+		reason = fallbackOther
+	}
+	m.mu.Lock()
+	if m.fallbacks == nil {
+		m.fallbacks = map[string]uint64{}
+	}
+	m.fallbacks[reason]++
+	n := m.fallbacks[reason]
+	m.mu.Unlock()
+	slog.Debug("wscodeindex: fast path fell back", "reason", reason, "count", n)
+}
+
+// FallbackCounts returns a copy of the fast-path fallback counters by
+// reason. Keys come from a fixed set namespaced by path (head.* for the
+// in-process HEAD resolution that fell back to git rev-parse); a reason
+// never seen is absent. It is safe for concurrent use, including after
+// Close.
+func (m *Manager) FallbackCounts() map[string]uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]uint64, len(m.fallbacks))
+	for k, v := range m.fallbacks {
+		out[k] = v
+	}
+	return out
 }
 
 // enter registers one in-flight call unless Close has begun.
@@ -415,7 +459,7 @@ func (m *Manager) collectBatch(ctx context.Context, c *cloneState, root string) 
 	if c.db == nil {
 		return false, nil
 	}
-	live, err := liveWorktrees(ctx, root)
+	live, err := liveWorktreesWith(ctx, root, m.cfg.hooks.gitSpawn)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return false, cause

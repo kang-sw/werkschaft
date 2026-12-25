@@ -88,7 +88,14 @@ type overlayEntry struct {
 //     ran (head is "" while HEAD is unborn); checkedAt is snapshotNow() at
 //     the same moment, and config is the request configuration. A refresh
 //     returns this same pointer while all are unchanged and checkedAt is
-//     younger than snapshotTTL, running one git rev-parse and one stat.
+//     younger than snapshotTTL.
+//   - gitDir, indexPath, staticAt, heads: the static metadata git rev-parse
+//     last confirmed at staticAt and the HEAD ref stamps (see headStamps).
+//     While heads is valid and staticAt is younger than
+//     staticRevalidateInterval, the next refresh resolves HEAD in process
+//     with one to three lstat calls (HEAD; the loose ref; packed-refs only
+//     while the loose ref is absent) plus the index stat, and no git
+//     process; otherwise it runs rev-parse.
 //   - status: "" when every indexable file is mapped; otherwise
 //     disabled, downloading, offline, or partial, and notes explains each
 //     degradation for this request's own settings.
@@ -105,6 +112,9 @@ type overlayEntry struct {
 //     whole tree.
 type snapshot struct {
 	root, toplevel, commonDir string
+	gitDir, indexPath         string
+	staticAt                  time.Time
+	heads                     headStamps
 	worktreeID                int64
 	revision                  string
 	invalid                   bool
@@ -154,6 +164,12 @@ func (s *snapshot) invalidated() *snapshot {
 // Cancellation stops git, parsing, and the open transaction; committed
 // batches stay.
 func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot) (*snapshot, error) {
+	return refreshWith(ctx, db, loader, slots, opts, previous, refreshProbe{})
+}
+
+// refreshWith is refresh reporting git starts and in-process HEAD fallbacks
+// to probe; the manager supplies its own.
+func refreshWith(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot, probe refreshProbe) (*snapshot, error) {
 	if db == nil || loader == nil {
 		return nil, errors.New("wscodeindex: refresh needs a store and a grammar loader")
 	}
@@ -168,15 +184,16 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		return &snapshot{root: root, config: cfg, checkedAt: now, status: snapshotDisabled, notes: mirrorNotes(cfg)}, nil
 	}
 	g := newCodeGit(root, opts.Env)
-	info, err := g.worktreeInfo(ctx)
+	g.spawn = probe.spawn
+	obs, err := observeWorktree(ctx, g, previous, root, now, probe)
 	if err != nil {
 		return nil, err
 	}
+	info, stamp := obs.info, obs.index
 	known := previous != nil && previous.root == root && previous.toplevel == info.toplevel
 	if !known && !sameDir(root, info.toplevel) {
 		return nil, fmt.Errorf("wscodeindex: %s is not a worktree root (top level %s)", root, info.toplevel)
 	}
-	stamp := statStamp(info.indexPath)
 	if known && !previous.invalid && previous.config == cfg && previous.commonDir == info.commonDir &&
 		previous.objectFormat == info.objectFormat && previous.head == info.head && previous.index == stamp &&
 		!now.Before(previous.checkedAt) && now.Sub(previous.checkedAt) < snapshotTTL {
@@ -218,6 +235,7 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 	}
 	s := &snapshot{
 		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID, revision: r.revision,
+		gitDir: info.gitDir, indexPath: info.indexPath, staticAt: obs.staticAt, heads: obs.heads,
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: now, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
 	}
