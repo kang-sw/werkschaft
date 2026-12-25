@@ -460,19 +460,6 @@
     "261225-feat-exec-locked-race-group-multi-host": {
       "registered_at": "2026-12-25T12:18:13Z"
     },
-    "261225-feat-fs-grep-hybrid-usage-and-lexical-kinds": {
-      "registered_at": "2026-12-24T17:23:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:56:38Z",
-        "impl": {
-          "branch": "impl/develop/steep-unify-poppy"
-        }
-      }
-    },
     "261225-feat-ready-promotion-signal-and-wb-state-rules": {
       "registered_at": "2026-12-25T10:39:50Z",
       "lease": {
