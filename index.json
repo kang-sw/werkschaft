@@ -567,7 +567,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:30:41Z"
+        "touched_at": "2026-12-25T10:31:11Z",
+        "impl": {
+          "branch": "impl/develop/slang-ice-shown"
+        }
       }
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
