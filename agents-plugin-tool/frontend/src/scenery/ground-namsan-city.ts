@@ -17,9 +17,11 @@ export function buildCity() {
   const district = createNoise2D(237);
   const pick = (colors: number[]) => colors[Math.floor(palette()*colors.length)]!;
   const blocks: number[] = [], roofs: number[] = [], trees: number[] = [], tanks: number[] = [];
+  const glass: number[] = [];
   function part(x: number, y: number, z: number, w: number, h: number, d: number, angle: number,
     type: number, color: number, roof = color, dst = blocks) {
     dst.push(x,y,z,type, w,h,d,palette(), Math.cos(angle),Math.sin(angle),color,roof);
+    if (type === GLASS) glass.push(...dst.slice(-12));
   }
   function tree(x: number, z: number, height: number) {
     trees.push(x,street(x,z)-.5,z,height,random(),random(),random(),random());
@@ -274,13 +276,17 @@ export function buildCity() {
       trees.push(x,y-3,z,size+random()*5,random(),random(),.16+.53*tint+.31*random(),random()*.95);
     }
   }
-  return { blocks: new Float32Array(blocks), roofs: new Float32Array(roofs),
+  return { blocks: new Float32Array(blocks), glass: new Float32Array(glass), roofs: new Float32Array(roofs),
     tanks: new Float32Array(tanks), trees: new Float32Array(trees) };
 }
 
-export function waterTank() {
+// The three short shoulders on the lid project to fractions of a pixel.
+// Keep the full circumference and a shallow cap in the camera mesh.
+export function waterTank(compact = false) {
   const vertices: number[] = [], indices: number[] = [];
-  for (const [height,radius] of [[0,.44],[.06,.5],[.86,.5],[.92,.43],[.95,.22],[1,.22],[1,0]] as const) {
+  const profile = compact ? [[0,.5],[.9,.5],[1,0]] as const
+    : [[0,.44],[.06,.5],[.86,.5],[.92,.43],[.95,.22],[1,.22],[1,0]] as const;
+  for (const [height,radius] of profile) {
     for (let i = 0; i <= 10; i++) {
       const x = Math.cos(i*TAU/10), z = Math.sin(i*TAU/10);
       const k = vertices.length/6;

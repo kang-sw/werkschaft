@@ -1,5 +1,4 @@
 // A view across central Seoul. All opaque geometry projects from one eye.
-// The only off-screen pass stores sun depth, independent of the camera pose.
 import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
 import { stageLighting, precipitationActive } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
@@ -9,6 +8,9 @@ import type { PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, LENS } from './ground-namsan-land.ts';
+import { createForest } from './ground-namsan-forest.ts';
+import { createCityView } from './ground-namsan-view.ts';
+import { visibleLandscape, visibleLots } from './ground-namsan-visible.ts';
 import * as shader from './ground-namsan-shaders.ts';
 import { DEG, dot3 } from './math-utils.ts';
 import type { GroundAdapter, GroundFrameInput, SeasonPhase, SkyBaseGroundView, SkyCameraState, Vec3, Vec4 } from './types.ts';
@@ -21,7 +23,11 @@ export function seasonWeights({ from, to, t }: SeasonPhase): Vec4 {
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
   const texture = gl.createTexture(), target = gl.createFramebuffer();
+  let disposeView: (() => void) | undefined;
+  let disposeForest: (() => void) | undefined;
   function dispose() {
+    disposeForest?.();
+    disposeView?.();
     kit.dispose();
     gl.deleteFramebuffer(target);
     gl.deleteTexture(texture);
@@ -46,7 +52,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       throw new Error('Namsan shadow framebuffer incomplete');
     }
 
-    let caster = false, winter = -1, season: Vec4 = [1,0,0,0], direction: Vec3 = [0,0,0];
+    let caster = false, season: Vec4 = [1,0,0,0], direction: Vec3 = [0,0,0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p,name);
       const mode = loc('uCaster'), depth = loc('uDepth'), sun = loc('uShadowDir'), weights = loc('uSeason');
@@ -63,31 +69,43 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const city = buildCity(), land = buildLandscape(), tree = buildTree(), cube = prism(false), roof = prism(true);
-    const waterTankMesh = waterTank();
     const sky = kit.pass(FS_QUAD_VERT,shader.SKY,[[FULL_TRIANGLE,[2]]],3);
+    const blocks = (shadow: boolean, mesh: typeof cube, instances: Float32Array) => kit.pass(shader.CITY,
+      shadow ? shader.DEPTH : shader.CITY_FRAG, [[mesh.vertices,[3,3]], [instances,[4,4,4],1]],
+      0,instances.length/12,mesh.indices,undefined,configure);
+    const quads = new Float32Array([0,1,2].flatMap(i => [-.5,0,i,0, .5,0,i,0, -.5,1,i,0, .5,1,i,0]));
+    const lots = visibleLots(city.blocks);
+    const facades = kit.pass(shader.FACADES,shader.CITY_FRAG,[[quads,[3,1]],[lots,[4,4,4],1]],
+      0,lots.length/12,cube.indices.subarray(0,18),undefined,configure);
+    const shadowTree = buildTree(true);
+    const forest = createForest(gl,kit,city.trees,tree,configure,size);
+    disposeForest = forest.dispose;
     function passes(shadow: boolean) {
-      const blocks = (mesh: typeof cube, instances: Float32Array) => kit.pass(shader.CITY,
-        shadow ? shader.DEPTH : shader.CITY_FRAG, [[mesh.vertices,[3,3]], [instances,[4,4,4],1]],
-        0,instances.length/12,mesh.indices,undefined,configure);
       return [
-        blocks(cube,city.blocks), blocks(roof,city.roofs), blocks(waterTankMesh,city.tanks),
-        kit.pass(shader.TREE,shadow ? shader.DEPTH : shader.TREE_FRAG,
-          [[tree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,tree.indices,undefined,configure),
+        shadow ? blocks(true,cube,city.blocks) : facades,
+        blocks(shadow,roof,shadow ? city.roofs : visibleLots(city.roofs)),
+        blocks(shadow,waterTank(!shadow),shadow ? city.tanks : visibleLots(city.tanks)),
+        shadow ? kit.pass(shader.TREE,shader.DEPTH,
+          [[shadowTree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,shadowTree.indices,undefined,configure) : forest.draw,
         kit.pass(shader.LAND,shadow ? shader.DEPTH : shader.LAND_FRAG,
-          [[land.vertices,[3,3,2]]],0,1,land.indices,undefined,configure),
+          [[land.vertices,[3,3,2]]],0,1,shadow ? land.indices : visibleLandscape(land),undefined,configure),
       ];
     }
     const main = passes(false), shadows = passes(true);
+    const glass = blocks(false,cube,city.glass);
+    const view = createCityView(gl,kit,scene);
+    disposeView = view.dispose;
     function draw(frame: Frame, key: Vec3, phase: SeasonPhase) {
       season = seasonWeights(phase);
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
-      let count = 0;
+      const retained = view.begin(frame,season);
+      const changed = !retained?.reuse && forest.prepare(frame,season[3]);
+      let count = changed ? 1 : 0;
       // Each texel spans about 0.8 m. Keep the same projection for
       // sampling and casting until the moving sun shifts by .02 degrees.
-      if (dot3(key,direction) < Math.cos(.02*DEG) || winter !== season[3]) {
+      if (!retained?.reuse && (dot3(key,direction) < Math.cos(.02*DEG) || changed)) {
         direction = key;
-        winter = season[3];
         caster = true;
         gl.bindFramebuffer(gl.FRAMEBUFFER,target);
         gl.viewport(0,0,size,size);
@@ -96,13 +114,26 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         count += shadows.length;
         caster = false;
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,retained?.target ?? null);
       gl.viewport(0,0,frame.w,frame.h);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      for (const pass of main) pass(frame);
+      if (retained?.reuse) {
+        // Only panes that won the original depth test reflect the live sky.
+        gl.depthFunc(gl.EQUAL);
+        gl.depthMask(false);
+        glass(frame);
+        count++;
+      } else {
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        for (const pass of main) pass(frame);
+        count += main.length;
+      }
       gl.depthFunc(gl.LEQUAL);
       sky(frame);
-      return count+main.length+1;
+      if (retained) {
+        view.present(frame);
+        count++;
+      }
+      return count+1;
     }
     return { draw, dispose, forget: kit.forget };
   } catch (error) {
