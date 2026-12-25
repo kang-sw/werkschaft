@@ -66,7 +66,7 @@ Owner decisions on whiteboard topic `scenery-daily-procedural` (2026-12-25 KST).
   Rejected: untracking only the gallery bundle (option b); keeping both tracked and accepting the WASM inside with a stamp check (option c).
 - (95)=ok: `rust-toolchain.toml` pins `1.95.0` with target `wasm32-unknown-unknown` and a minimal profile; `rust-version` is set in `Cargo.toml`; this matches the existing `desktop/native/speech` crate and the Tauri CI pin.
   Rejected: the newer local toolchain 1.100.1 (two Rust versions in one repo).
-- (85)=a: Time budget: first screen about 10 s, the full world within 3 min at full CPU load. GPU acceleration must attach later without structural change; this is a hard constraint, so the seam exists from the skeleton. Owner: "네, GPU 붙일 때 "구조를 바꾸지 않고" 이거 강한 제약으로- 즉 room은 지금부터 뚫어놓아주세요."
+- (85)=a: Time budget: first screen about 10 s, the full world within 3 min at full CPU load. GPU acceleration must attach later without structural change; this is a hard constraint, so the seam exists from the skeleton. Owner: "네, GPU 붙일 때 "구조를 바꾸지 않고" 이거 강한 제약으로- 즉 room은 지금부터 뚫어놔주세요."
 - (86)=a: The physical, altitude-aware sky applies only to `자동` scenes; existing scenes keep their sky.
 - (87)=ok, world structure:
   - The planet is a cube-sphere; each face subdivides into quadtree tiles.
