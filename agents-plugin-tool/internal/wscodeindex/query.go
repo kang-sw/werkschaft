@@ -48,9 +48,18 @@ func search(ctx context.Context, db *sql.DB, ref worktreeRef, q Query) (Result, 
 // searchCapped is search with an explicit scoped-row cap. The cap counts rows
 // that pass q.Include, before RE2 filtering, in the query's stable order.
 func searchCapped(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap int) (Result, error) {
-	plan, err := compileQuery(q)
+	pg, err := runQuery(ctx, db, ref, q, rowCap)
 	if err != nil {
 		return Result{}, err
+	}
+	return pg.result(), nil
+}
+
+// runQuery streams q's scoped rows through a pager and returns it.
+func runQuery(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap int) (*pager, error) {
+	plan, err := compileQuery(q)
+	if err != nil {
+		return nil, err
 	}
 	// One deferred read transaction gives every statement the same WAL
 	// snapshot, so the per-tier scans count and page one consistent state.
@@ -58,26 +67,61 @@ func searchCapped(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, row
 	// so the rows come from exactly the mapping state it validated.
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return Result{}, fmt.Errorf("wscodeindex: query connection: %w", err)
+		return nil, fmt.Errorf("wscodeindex: query connection: %w", err)
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
-		return Result{}, fmt.Errorf("wscodeindex: query snapshot: %w", err)
+		return nil, fmt.Errorf("wscodeindex: query snapshot: %w", err)
 	}
 	defer conn.ExecContext(context.Background(), `ROLLBACK`)
 	if err := checkWorktree(ctx, conn, ref); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	pg := &pager{plan: plan, include: q.Include, rowCap: rowCap}
-	for _, stmt := range plan.statements(ref.id) {
-		if err := pg.consume(ctx, conn, stmt); err != nil {
-			return Result{}, err
-		}
-		if pg.capped {
-			break
-		}
+	if err := pg.run(ctx, conn, ref.id); err != nil {
+		return nil, err
 	}
-	return pg.result(), nil
+	return pg, nil
+}
+
+// run feeds the pager every scoped statement in result order until the
+// row cap is reached or the rowset ends.
+//
+// The FTS path needs a sort (bm25 rank is computed per match), so each
+// statement is a bounded top-N window of rowCap+1 rows: SQLite never sorts
+// more than that. A window that fills while Include excluded some of its rows
+// cannot prove the cap, so the next window continues strictly after the last
+// row's (tier, rank, path, start_line, id) key in the same read snapshot. No
+// row is read twice or skipped, and only rows passing Include count toward
+// the cap. Each window re-enumerates the trigram matches but holds at most
+// rowCap+1 rows, and a window only follows one that returned rowCap+1 rows,
+// so a query costs at most 1 + fetched/(rowCap+1) bounded passes.
+func (pg *pager) run(ctx context.Context, conn *sql.Conn, worktreeID int64) error {
+	p := pg.plan
+	if p.ftsMatch == "" {
+		for _, stmt := range p.scanStatements(worktreeID) {
+			if _, err := pg.consume(ctx, conn, stmt); err != nil {
+				return err
+			}
+			if pg.capped {
+				return nil
+			}
+		}
+		return nil
+	}
+	window := pg.rowCap + 1
+	var after *ftsKey
+	for {
+		n, err := pg.consume(ctx, conn, p.ftsStatement(worktreeID, window, after))
+		if err != nil {
+			return err
+		}
+		if pg.capped || n < window {
+			return nil
+		}
+		last := pg.last
+		after = &last
+	}
 }
 
 // queryPlan is a validated query: its RE2 matcher, the trigram prefilter
@@ -262,32 +306,63 @@ func ftsExpression(literals []string, matchIn string) string {
 type queryStatement struct {
 	sql  string
 	args []any
+	// keyed statements also select symbols_fts.rank and s.id after
+	// queryColumns, so the pager can record the row's ftsKey.
+	keyed bool
 }
 
-// statements returns the scoped SQL in result order. The FTS path drives
-// from symbols_fts through CROSS JOINs, so the planner cannot start from
-// worktree_files. Without a safe literal, the worktree-scoped scan runs once
-// per tier, each streaming in (path, start_line, id) order without a sort.
-// Neither uses OFFSET or LIMIT: the caller caps scoped rows after Include.
-func (p *queryPlan) statements(worktreeID int64) []queryStatement {
-	kindSQL, kindArgs := "", []any{}
-	if len(p.kinds) > 0 {
-		kindSQL = " AND s.kind IN (?" + strings.Repeat(", ?", len(p.kinds)-1) + ")"
-		for _, k := range p.kinds {
-			kindArgs = append(kindArgs, k)
-		}
+// ftsKey is a row's position in the FTS order; it is unique per row because
+// a worktree maps each path once and s.id names one symbol.
+type ftsKey struct {
+	tier  int
+	rank  float64
+	path  string
+	start int
+	id    int64
+}
+
+func (p *queryPlan) kindFilter() (string, []any) {
+	if len(p.kinds) == 0 {
+		return "", nil
 	}
-	if p.ftsMatch != "" {
-		args := append([]any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
-		return []queryStatement{{sql: `SELECT ` + queryColumns + `
+	args := make([]any, len(p.kinds))
+	for i, k := range p.kinds {
+		args[i] = k
+	}
+	return " AND s.kind IN (?" + strings.Repeat(", ?", len(p.kinds)-1) + ")", args
+}
+
+// ftsStatement returns one bounded window of the FTS path in result order:
+// at most window rows, strictly after after when it is set. It drives from
+// symbols_fts through CROSS JOINs, so the planner cannot start from
+// worktree_files, and LIMIT keeps the sort a top-N of window rows. It never
+// uses OFFSET; the keyset predicate resumes the order instead.
+func (p *queryPlan) ftsStatement(worktreeID int64, window int, after *ftsKey) queryStatement {
+	kindSQL, kindArgs := p.kindFilter()
+	args := append([]any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
+	afterSQL := ""
+	if after != nil {
+		afterSQL = `
+  AND (s.tier, symbols_fts.rank, wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?)`
+		args = append(args, after.tier, after.rank, after.path, after.start, after.id)
+	}
+	args = append(args, window)
+	return queryStatement{keyed: true, args: args, sql: `SELECT ` + queryColumns + `, symbols_fts.rank, s.id
 FROM symbols_fts
 CROSS JOIN symbols s ON s.id = symbols_fts.rowid
 CROSS JOIN worktree_files wf
   ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
 WHERE symbols_fts MATCH ?
-  AND substr(s.parser_version, 1, ?) = ?` + kindSQL + `
-ORDER BY s.tier, symbols_fts.rank, wf.path, s.start_line, s.id`, args: args}}
-	}
+  AND substr(s.parser_version, 1, ?) = ?` + kindSQL + afterSQL + `
+ORDER BY s.tier, symbols_fts.rank, wf.path, s.start_line, s.id
+LIMIT ?`}
+}
+
+// scanStatements returns the worktree-scoped scan used without a safe
+// literal: once per tier, each streaming in (path, start_line, id) order
+// without a sort, so the pager's cap stops it without OFFSET or LIMIT.
+func (p *queryPlan) scanStatements(worktreeID int64) []queryStatement {
+	kindSQL, kindArgs := p.kindFilter()
 	out := make([]queryStatement, 0, 2)
 	for _, tier := range []int{tierConfirmed, tierCandidate} {
 		args := append([]any{tier, worktreeID, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
@@ -312,12 +387,18 @@ type pager struct {
 	matched int
 	capped  bool
 	res     Result
+	// fetched counts rows read from SQL and queries the statements run.
+	fetched, queries int
+	// last is the key of the last row a keyed statement returned.
+	last ftsKey
 }
 
-func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatement) error {
+// consume reads stmt's rows into the pager and returns how many it read.
+func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatement) (int, error) {
+	pg.queries++
 	rows, err := conn.QueryContext(ctx, stmt.sql, stmt.args...)
 	if err != nil {
-		return fmt.Errorf("wscodeindex: query: %w", err)
+		return 0, fmt.Errorf("wscodeindex: query: %w", err)
 	}
 	defer rows.Close()
 	var (
@@ -325,11 +406,23 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		kind, name, qname, sig sql.RawBytes
 		meta                   sql.RawBytes
 		path                   string
+		rank                   float64
+		id                     int64
 	)
+	dest := []any{&tier, &kind, &name, &qname, &sig, &start, &end, &meta, &path}
+	if stmt.keyed {
+		dest = append(dest, &rank, &id)
+	}
 	p := pg.plan
+	n := 0
 	for rows.Next() {
-		if err := rows.Scan(&tier, &kind, &name, &qname, &sig, &start, &end, &meta, &path); err != nil {
-			return fmt.Errorf("wscodeindex: query row: %w", err)
+		if err := rows.Scan(dest...); err != nil {
+			return n, fmt.Errorf("wscodeindex: query row: %w", err)
+		}
+		n++
+		pg.fetched++
+		if stmt.keyed {
+			pg.last = ftsKey{tier: tier, rank: rank, path: path, start: start, id: id}
 		}
 		if pg.include != nil && !pg.include(path) {
 			continue
@@ -368,9 +461,9 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		pg.res.Rows = append(pg.res.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("wscodeindex: query rows: %w", err)
+		return n, fmt.Errorf("wscodeindex: query rows: %w", err)
 	}
-	return nil
+	return n, nil
 }
 
 func (p *queryPlan) matches(name, qname, sig []byte) bool {

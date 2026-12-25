@@ -99,7 +99,7 @@ func TestStoreOpenPragmasPerConnection(t *testing.T) {
 	}
 	for i, c := range conns {
 		var mode string
-		var busy, syncMode int
+		var busy, syncMode, tempStore int
 		if err := c.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil {
 			t.Fatal(err)
 		}
@@ -109,8 +109,11 @@ func TestStoreOpenPragmasPerConnection(t *testing.T) {
 		if err := c.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&syncMode); err != nil {
 			t.Fatal(err)
 		}
-		if mode != "wal" || busy != storeBusyTimeoutMillis || syncMode != 1 {
-			t.Fatalf("conn %d: journal_mode=%s busy_timeout=%d synchronous=%d", i, mode, busy, syncMode)
+		if err := c.QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&tempStore); err != nil {
+			t.Fatal(err)
+		}
+		if mode != "wal" || busy != storeBusyTimeoutMillis || syncMode != 1 || tempStore != 2 {
+			t.Fatalf("conn %d: journal_mode=%s busy_timeout=%d synchronous=%d temp_store=%d", i, mode, busy, syncMode, tempStore)
 		}
 	}
 }

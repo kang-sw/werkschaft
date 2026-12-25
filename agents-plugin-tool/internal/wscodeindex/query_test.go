@@ -71,28 +71,77 @@ func mustPlan(t *testing.T, q Query) *queryPlan {
 	return p
 }
 
+// explainOpcodes returns the VDBE opcodes stmt compiles to.
+func explainOpcodes(t *testing.T, db *sql.DB, stmt queryStatement) map[string]bool {
+	t.Helper()
+	rows, err := db.Query(`EXPLAIN `+stmt.sql, stmt.args...)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		dest := make([]any, len(cols))
+		for i := range vals {
+			dest[i] = &vals[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			t.Fatal(err)
+		}
+		if b, ok := vals[1].([]byte); ok {
+			vals[1] = string(b)
+		}
+		out[fmt.Sprint(vals[1])] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func TestQueryFTSFirstPlan(t *testing.T) {
 	db := openTestStore(t)
 	wt := seedWorktree(t, db, "/w/a")
 	seedBlob(t, db, "o1", "go", sym(kindFn, "CompactRange", "CompactRange", "func CompactRange()", 1, 3, tierConfirmed))
 	mapPath(t, db, wt, "a.go", "o1", "go", false)
 	p := mustPlan(t, Query{Pattern: "CompactRange", Kinds: []string{kindFn, kindMethod}})
-	stmts := p.statements(wt)
-	if p.ftsMatch == "" || len(stmts) != 1 {
+	if p.ftsMatch == "" {
 		t.Fatalf("literal query did not take the FTS path: %q", p.ftsMatch)
 	}
-	plan := explainPlan(t, db, stmts[0])
-	if len(plan) < 3 || !strings.Contains(plan[0], "symbols_fts") || !strings.Contains(plan[0], "VIRTUAL TABLE") {
-		t.Fatalf("plan does not start from FTS5: %q", plan)
-	}
-	joined := strings.Join(plan, "\n")
-	if !strings.Contains(joined, "SEARCH s USING INTEGER PRIMARY KEY") ||
-		!strings.Contains(joined, "SEARCH wf USING COVERING INDEX worktree_files_blob") {
-		t.Fatalf("plan joins without index lookups: %q", plan)
-	}
-	for _, d := range plan[1:] {
-		if strings.HasPrefix(d, "SCAN ") {
-			t.Fatalf("plan scans a joined table: %q", plan)
+	first := p.ftsStatement(wt, RowCap+1, nil)
+	next := p.ftsStatement(wt, RowCap+1, &ftsKey{tier: tierConfirmed, rank: -1.5, path: "a.go", start: 1, id: 1})
+	for _, stmt := range []queryStatement{first, next} {
+		if !strings.HasSuffix(stmt.sql, "\nLIMIT ?") || stmt.args[len(stmt.args)-1] != RowCap+1 || strings.Contains(stmt.sql, "OFFSET") {
+			t.Fatalf("FTS statement is not bounded by the cap window: %s %v", stmt.sql, stmt.args)
+		}
+		plan := explainPlan(t, db, stmt)
+		if len(plan) < 3 || !strings.Contains(plan[0], "symbols_fts") || !strings.Contains(plan[0], "VIRTUAL TABLE") {
+			t.Fatalf("plan does not start from FTS5: %q", plan)
+		}
+		joined := strings.Join(plan, "\n")
+		if !strings.Contains(joined, "SEARCH s USING INTEGER PRIMARY KEY") ||
+			!strings.Contains(joined, "SEARCH wf USING COVERING INDEX worktree_files_blob") {
+			t.Fatalf("plan joins without index lookups: %q", plan)
+		}
+		for _, d := range plan[1:] {
+			if strings.HasPrefix(d, "SCAN ") {
+				t.Fatalf("plan scans a joined table: %q", plan)
+			}
+		}
+		// LIMIT turns the ORDER BY into a top-N ephemeral b-tree that keeps
+		// at most the window; without it SQLite opens an unbounded sorter.
+		ops := explainOpcodes(t, db, stmt)
+		if ops["SorterOpen"] || !ops["OpenEphemeral"] || !ops["IdxLE"] || !ops["Delete"] {
+			t.Fatalf("FTS sort is not a bounded top-N: %v", ops)
+		}
+		unbounded := queryStatement{sql: strings.TrimSuffix(stmt.sql, "\nLIMIT ?"), args: stmt.args[:len(stmt.args)-1]}
+		if ops := explainOpcodes(t, db, unbounded); !ops["SorterOpen"] {
+			t.Fatalf("control: unbounded FTS sort did not use the sorter: %v", ops)
 		}
 	}
 }
@@ -101,7 +150,7 @@ func TestQueryScanPlanStreams(t *testing.T) {
 	db := openTestStore(t)
 	wt := seedWorktree(t, db, "/w/a")
 	p := mustPlan(t, Query{Pattern: "^F.$"})
-	stmts := p.statements(wt)
+	stmts := p.scanStatements(wt)
 	if p.ftsMatch != "" || len(stmts) != 2 {
 		t.Fatalf("short pattern took the FTS path: %q", p.ftsMatch)
 	}
@@ -112,9 +161,181 @@ func TestQueryScanPlanStreams(t *testing.T) {
 			!strings.Contains(joined, "SEARCH s USING INDEX symbols_blob (blob_oid=? AND parser_version=? AND tier=?)") {
 			t.Fatalf("scan plan is not worktree-scoped: %q", plan)
 		}
-		if strings.Contains(joined, "TEMP B-TREE") {
-			t.Fatalf("scan plan sorts instead of streaming: %q", plan)
+		if strings.Contains(joined, "TEMP B-TREE") || strings.Contains(stmt.sql, "LIMIT") || strings.Contains(stmt.sql, "OFFSET") {
+			t.Fatalf("scan plan sorts or bounds instead of streaming: %q", plan)
 		}
+		if ops := explainOpcodes(t, db, stmt); ops["SorterOpen"] || ops["OpenEphemeral"] {
+			t.Fatalf("scan statement sorts: %v", ops)
+		}
+	}
+}
+
+func mustRunQuery(t *testing.T, db *sql.DB, root string, q Query, rowCap int) *pager {
+	t.Helper()
+	pg, err := runQuery(context.Background(), db, currentRef(t, db, root), q, rowCap)
+	if err != nil {
+		t.Fatalf("runQuery %+v: %v", q, err)
+	}
+	return pg
+}
+
+func TestQueryFTSWindowBoundsSQLRows(t *testing.T) {
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedBlob(t, db, "o1", "go", sym(kindFn, "Hot", "Hot", "func Hot()", 1, 1, tierConfirmed))
+	for i := 0; i < 24; i++ {
+		mapPath(t, db, wt, fmt.Sprintf("p/%02d.go", i), "o1", "go", false)
+	}
+	cases := []struct {
+		cap, fetched, confirmed int
+		capped                  bool
+	}{
+		{5, 6, 5, true},     // cap+1 rows prove the cap
+		{23, 24, 23, true},  // the last row is the cap+1st
+		{24, 24, 24, false}, // a short window ends the rowset
+		{100, 24, 24, false},
+	}
+	for _, tc := range cases {
+		pg := mustRunQuery(t, db, "/w/a", Query{Pattern: "Hot", Limit: 2}, tc.cap)
+		res := pg.result()
+		if pg.fetched != tc.fetched || pg.queries != 1 || pg.capped != tc.capped ||
+			res.Confirmed != tc.confirmed || res.Exact != tc.confirmed || (len(res.Notes) == 1) != tc.capped {
+			t.Errorf("cap %d: fetched %d queries %d capped %v counts %+v", tc.cap, pg.fetched, pg.queries, pg.capped, res)
+		}
+	}
+}
+
+func TestQueryFTSExcludedPrefixKeyset(t *testing.T) {
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedBlob(t, db, "o1", "go", sym(kindFn, "Hot", "Hot", "func Hot()", 1, 1, tierConfirmed))
+	// One FTS hit at 30 paths in path order: 20 excluded rows, then 10 kept.
+	var kept []string
+	for i := 0; i < 20; i++ {
+		mapPath(t, db, wt, fmt.Sprintf("a/%02d.go", i), "o1", "go", false)
+	}
+	for i := 0; i < 10; i++ {
+		path := fmt.Sprintf("z/%02d.go", i)
+		mapPath(t, db, wt, path, "o1", "go", false)
+		kept = append(kept, path+":1:Hot:1")
+	}
+	include := func(p string) bool { return strings.HasPrefix(p, "z/") }
+	cases := []struct {
+		cap, fetched, queries, confirmed int
+		capped                           bool
+	}{
+		// window 6: a00-05, a06-11, a12-17, a18-19+z00-03, then z04 z05 caps.
+		{5, 26, 5, 5, true},
+		// window 10: a00-09, a10-19, then z00-08 scoped and z09 caps.
+		{9, 30, 3, 9, true},
+		// window 11: a00-10, a11-19+z00-01, then 8 rows end the rowset.
+		{10, 30, 3, 10, false},
+		// window 15: two full windows, then an empty one ends the rowset.
+		{14, 30, 3, 10, false},
+		// window 31 holds everything.
+		{30, 30, 1, 10, false},
+	}
+	for _, tc := range cases {
+		var prev []string
+		for run := 0; run < 2; run++ {
+			pg := mustRunQuery(t, db, "/w/a", Query{Pattern: "Hot", Include: include, Limit: 100}, tc.cap)
+			res := pg.result()
+			got := rowKeys(res.Rows)
+			if pg.fetched != tc.fetched || pg.queries != tc.queries || pg.capped != tc.capped ||
+				res.Confirmed != tc.confirmed || res.Exact != tc.confirmed || (len(res.Notes) == 1) != tc.capped ||
+				!reflect.DeepEqual(got, kept[:tc.confirmed]) {
+				t.Fatalf("cap %d: fetched %d queries %d capped %v rows %v counts %+v", tc.cap, pg.fetched, pg.queries, pg.capped, got, res)
+			}
+			if run == 1 && !reflect.DeepEqual(got, prev) {
+				t.Fatalf("cap %d: rows differ between runs: %v vs %v", tc.cap, got, prev)
+			}
+			prev = got
+		}
+	}
+}
+
+// simulateWindows replays run's windowing over the full FTS order: it returns
+// the rows and statements a cap of rowCap reads with include applied.
+func simulateWindows(full []Row, include func(string) bool, rowCap int) (fetched, queries int, kept []Row) {
+	window, pos, scoped := rowCap+1, 0, 0
+	for {
+		queries++
+		end := min(pos+window, len(full))
+		for _, r := range full[pos:end] {
+			fetched++
+			if !include(r.Path) {
+				continue
+			}
+			if scoped++; scoped > rowCap {
+				return
+			}
+			kept = append(kept, r)
+		}
+		if end-pos < window {
+			return
+		}
+		pos = end
+	}
+}
+
+func TestQueryFTSKeysetMatchesSingleWindow(t *testing.T) {
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	// Two ranks per tier and a same-rank duplicate name, so windows break
+	// across tier, rank, path, and start_line ties.
+	seedBlob(t, db, "m", "go",
+		sym(kindFn, "Hot", "Hot", "", 1, 1, tierConfirmed),
+		sym(kindFn, "Hot", "Hot", "", 5, 5, tierConfirmed),
+		sym(kindFn, "HotPathCache", "HotPathCache", "", 9, 9, tierConfirmed),
+		sym(kindFn, "hotHot", "hotHot", "", 12, 12, tierCandidate),
+		sym(kindFn, "HotelLobbyHandler", "HotelLobbyHandler", "", 15, 15, tierCandidate))
+	for i := 0; i < 10; i++ {
+		mapPath(t, db, wt, fmt.Sprintf("a/%02d.go", i), "m", "go", false)
+	}
+	for i := 0; i < 3; i++ {
+		mapPath(t, db, wt, fmt.Sprintf("m/%d.go", i), "m", "go", false)
+	}
+	q := Query{Pattern: "Hot", Limit: 1000}
+	full := mustRunQuery(t, db, "/w/a", q, 1_000_000)
+	if full.fetched != 65 || full.queries != 1 || len(full.res.Rows) != 65 {
+		t.Fatalf("single window: fetched %d queries %d rows %d", full.fetched, full.queries, len(full.res.Rows))
+	}
+	include := func(p string) bool { return !strings.HasPrefix(p, "a/") }
+	q.Include = include
+	for _, rowCap := range []int{1, 2, 4, 7, 14, 15, 16, 64} {
+		fetched, queries, kept := simulateWindows(full.res.Rows, include, rowCap)
+		pg := mustRunQuery(t, db, "/w/a", q, rowCap)
+		res := pg.result()
+		if pg.fetched != fetched || pg.queries != queries || !reflect.DeepEqual(rowKeys(res.Rows), rowKeys(kept)) ||
+			res.Confirmed+res.Candidates != len(kept) || (len(res.Notes) == 1) != (rowCap < 15) {
+			t.Fatalf("cap %d: fetched %d/%d queries %d/%d rows %v want %v notes %v",
+				rowCap, pg.fetched, fetched, pg.queries, queries, rowKeys(res.Rows), rowKeys(kept), res.Notes)
+		}
+		if rowCap < 15 && queries < 2 {
+			t.Fatalf("cap %d did not exercise a keyset continuation", rowCap)
+		}
+	}
+	// Paging under a continued window is stable and exact.
+	all := mustRunQuery(t, db, "/w/a", q, 15).result()
+	if len(all.Rows) != 15 || len(all.Notes) != 0 || all.Confirmed != 9 || all.Candidates != 6 {
+		t.Fatalf("kept rows: %v %+v", rowKeys(all.Rows), all)
+	}
+	var paged []string
+	for offset := 0; ; {
+		pq := q
+		pq.Offset, pq.Limit = offset, 4
+		res := mustRunQuery(t, db, "/w/a", pq, 15).result()
+		if res.Confirmed != all.Confirmed || res.Candidates != all.Candidates || len(res.Notes) != 0 {
+			t.Fatalf("page at %d: counts %+v differ from %+v", offset, res, all)
+		}
+		paged = append(paged, rowKeys(res.Rows)...)
+		if res.NextOffset == 0 {
+			break
+		}
+		offset = res.NextOffset
+	}
+	if !reflect.DeepEqual(paged, rowKeys(all.Rows)) {
+		t.Fatalf("paged rows %v, want %v", paged, rowKeys(all.Rows))
 	}
 }
 
@@ -431,14 +652,19 @@ func TestQueryRowCapConstant(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	res := mustSearch(t, db, "/w/a", Query{Pattern: "Hot", Limit: 2})
-	if len(res.Notes) != 1 || res.Confirmed != RowCap || res.Exact != RowCap || res.NextOffset != 2 {
-		t.Fatalf("cap+1 rows: confirmed %d exact %d next %d notes %v", res.Confirmed, res.Exact, res.NextOffset, res.Notes)
+	pg := mustRunQuery(t, db, "/w/a", Query{Pattern: "Hot", Limit: 2}, RowCap)
+	res := pg.result()
+	if len(res.Notes) != 1 || res.Confirmed != RowCap || res.Exact != RowCap || res.NextOffset != 2 ||
+		pg.fetched != RowCap+1 || pg.queries != 1 {
+		t.Fatalf("cap+1 rows: confirmed %d exact %d next %d notes %v fetched %d queries %d",
+			res.Confirmed, res.Exact, res.NextOffset, res.Notes, pg.fetched, pg.queries)
 	}
-	// Excluding one path leaves exactly RowCap scoped rows: no cap.
-	res = mustSearch(t, db, "/w/a", Query{Pattern: "Hot", Limit: 2, Include: func(p string) bool { return p != "p/000000.go" }})
-	if len(res.Notes) != 0 || res.Confirmed != RowCap {
-		t.Fatalf("cap rows after include: confirmed %d notes %v", res.Confirmed, res.Notes)
+	// Excluding one path leaves exactly RowCap scoped rows: no cap. The full
+	// window cannot prove that, so one keyset continuation reads nothing.
+	pg = mustRunQuery(t, db, "/w/a", Query{Pattern: "Hot", Limit: 2, Include: func(p string) bool { return p != "p/000000.go" }}, RowCap)
+	res = pg.result()
+	if len(res.Notes) != 0 || res.Confirmed != RowCap || pg.fetched != RowCap+1 || pg.queries != 2 {
+		t.Fatalf("cap rows after include: confirmed %d notes %v fetched %d queries %d", res.Confirmed, res.Notes, pg.fetched, pg.queries)
 	}
 }
 

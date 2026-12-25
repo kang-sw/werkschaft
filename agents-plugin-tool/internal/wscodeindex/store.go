@@ -138,9 +138,10 @@ WHERE blob_oid <> excluded.blob_oid OR parser_version <> excluded.parser_version
 // never drops them. busy_timeout comes first so the WAL switch waits out a
 // contending process; _txlock=immediate takes the write lock at BEGIN, so a
 // writer never fails a read-to-write upgrade against another process.
+// temp_store=MEMORY keeps the query's bounded top-N sorter off temp files.
 func storeDSN(path string) string {
 	return wssqlite.FileURI(path) + fmt.Sprintf(
-		"?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_txlock=immediate",
+		"?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)&_txlock=immediate",
 		storeBusyTimeoutMillis, storeJournalSizeLimit)
 }
 
