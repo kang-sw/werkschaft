@@ -324,6 +324,7 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
   const act=payload=>message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload});
   assert.ok(act({action:'ground-menu'})); assert.ok(act({action:'ground-menu',open:false})); assert.ok(act({action:'ground',ground:'pasture'}));
   assert.ok(act({action:'ground-menu',menu:'city'})); assert.ok(act({action:'ground',menu:'city',ground:'los-angeles'})); assert.ok(act({action:'ground',menu:'weather',ground:'storm'}));
+  assert.ok(act({action:'ground',menu:'season',ground:'spring'}));
   for (const bad of [{action:'ground-menu',open:'false'},{action:'ground'},{action:'ground-menu',menu:'tool'},{action:'ground',menu:['city'],ground:'seoul'},{action:'ground',ground:['pasture']},{action:'ground',ground:'../x'},{action:'ground',ground:'a'.repeat(33)}])
     assert.equal(act(bad),null,JSON.stringify(bad));
   const rect={left:0,top:0,width:10,height:10}, present=extra=>message({wsShell:'scenery',rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect,clip:rect,theme:'dark',

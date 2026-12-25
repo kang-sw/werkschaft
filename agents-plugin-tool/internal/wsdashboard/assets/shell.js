@@ -199,7 +199,7 @@
         else if (m.op === "drag" && typeof p.dragging !== "boolean") return null;
       } else if (m.wsShell === "scenery-action") {
         if (!["launch","toggle","reseed","target","form-open","form-submit","form-cancel","form-input","weather-hint","ground-menu","ground"].includes(p.action)) return null;
-        if (p.action === "ground" && (typeof p.ground !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(p.ground)) || "open" in p && typeof p.open !== "boolean" || p.menu != null && !["ground","city","weather"].includes(p.menu)) return null;
+        if (p.action === "ground" && (typeof p.ground !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(p.ground)) || "open" in p && typeof p.open !== "boolean" || p.menu != null && !["ground","city","weather","season"].includes(p.menu)) return null;
         if (["launch","form-open"].includes(p.action) && (typeof p.tool !== "string" || p.tool.length > 128)) return null;
         if (p.action === "target" && !["session","global"].includes(p.target)) return null;
         if (/^form-(submit|cancel|input)$/.test(p.action) && !["web","files"].includes(p.form)) return null;

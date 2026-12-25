@@ -701,6 +701,40 @@ test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice va
   assert.equal(w.placePreference('city'), 'reykjavik'); assert.equal(w.placePreference('weather'), 'fog');
   delete global.localStorage;
 });
+test('gallery season override: auto unchanged, explicit season wins over hemisphere, live season and snow', () => {
+  const w = require('../assets/gal-launch-weather.js'), dec = new Date(Date.UTC(2026,11,24,3));
+  assert.deepEqual(w.SEASON_IDS, ['auto','spring','summer','autumn','winter']);
+  const feed = {wmoCode:61,weather:'rain',coverage:.9,windSpeed:12,sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',style:'painterly'};
+  // auto (and a missing season argument) is byte-for-byte the previous behavior.
+  for (const s of ['auto', undefined, 'monsoon']) {
+    assert.equal(w.localize(feed,'here','auto',dec,s), feed, 'here + auto + '+s+' keeps the live payload');
+    assert.deepEqual(w.localize(null,'sydney','auto',dec,s), w.localize(null,'sydney','auto',dec));
+    assert.equal(w.localize(null,'sydney','auto',dec,s).season, 'summer', 'southern table still applies');
+    assert.deepEqual(w.localize(feed,'here','snow',dec,s), {style:'painterly',sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',weather:'snow'});
+  }
+  // An explicit season beats the southern table (hemisphere-independent).
+  const syd = w.localize(null,'sydney','auto',dec,'winter');
+  assert.equal(syd.season,'winter'); assert.equal(syd.weather,'clear'); assert.equal(syd.utcOffsetMin,660);
+  assert.equal(w.localize(null,'seoul','auto',dec,'summer').season,'summer');
+  // Season only on the current location keeps the live weather and overlays the season.
+  const live = w.localize(feed,'here','auto',dec,'spring');
+  assert.notEqual(live, feed); assert.deepEqual(live, {...feed, season:'spring'}); assert.equal(feed.season,'winter','the feed payload is not mutated');
+  assert.deepEqual(w.localize(null,'here','auto',dec,'autumn'), {season:'autumn'}, 'before the first delivery only the season is pinned');
+  // An explicit season also beats the live feed season under a preset, and snow weather keeps the explicit season.
+  assert.equal(w.localize(feed,'here','cloudy',dec,'autumn').season,'autumn');
+  const snow = w.localize(feed,'here','snow',dec,'summer');
+  assert.equal(snow.weather,'snow'); assert.equal(snow.season,'summer');
+  assert.equal(w.localize(null,'reykjavik','snow',dec,'summer').season,'summer');
+  // Persistence round-trip and invalid-id fallback.
+  const store = {}, writes = [];
+  global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
+  assert.equal(w.placePreference('season'), 'auto');
+  store['ws.gallery.scenerySeason.v1'] = 'monsoon'; assert.equal(w.placePreference('season'), 'auto', 'unknown stored seasons fall back');
+  w.placePreference('season','spring'); w.placePreference('season','storm');
+  assert.deepEqual(writes, [['ws.gallery.scenerySeason.v1','spring']]);
+  assert.equal(w.placePreference('season'), 'spring');
+  delete global.localStorage;
+});
 test('weather bridge is lazy, plus-only and driven by visibility and config events', async () => {
   let calls = [], channels = [], state = {enabled:false,source:'disabled'};
   function wire(w) {
@@ -884,7 +918,7 @@ test('framed city badge follows shell actions, persists city and weather and sen
   const badge=find('gl-scenery-place'), menu=find('gl-scenery-citymenu');
   assert.equal(find('gl-scenery-city').hidden,false); assert.equal(badge.getAttribute('data-scenery-menu'),'city');
   assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>'); assert.equal(item('city','here').getAttribute('aria-checked'),'true'); assert.equal(item('weather','auto').getAttribute('aria-checked'),'true');
-  assert.equal(menu.children.length,2,'city and weather sections');
+  assert.equal(menu.children.length,3,'city, weather and season sections'); assert.equal(item('season','auto').getAttribute('aria-checked'),'true');
   action({action:'ground-menu',menu:'city'}); assert.equal(menu.hidden,false); assert.equal(find('gl-scenery-menu').hidden,true);
   action({action:'ground-menu',menu:'ground'}); assert.equal(menu.hidden,true,'opening the ground menu closes the city menu');
   action({action:'ground-menu',menu:'city'}); action({action:'ground-menu',open:false}); assert.equal(menu.hidden,true,'a menu-less close closes every menu');
@@ -898,7 +932,15 @@ test('framed city badge follows shell actions, persists city and weather and sen
   assert.equal(store['ws.gallery.sceneryWeather.v1'],'storm'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm>');
   assert.match(badge.getAttribute('aria-label'),/^<js\.pins\.launch\.scenery\.city\.pick>: /);
   last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(item('weather','storm').getAttribute('aria-checked'),'true');
+  action({action:'ground',menu:'season',ground:'summer'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.scenerySeason.v1'],'summer'); assert.equal(item('season','summer').getAttribute('aria-checked'),'true');
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm> · <js.pins.launch.scenery.season.summer>');
+  last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(last.season,'summer');
+  action({action:'ground',menu:'season',ground:'monsoon'}); assert.equal(store['ws.gallery.scenerySeason.v1'],'summer','unknown seasons are ignored');
   action({action:'ground',menu:'city',ground:'here'}); action({action:'ground',menu:'weather',ground:'auto'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here> · <js.pins.launch.scenery.season.summer>','the season stays on the badge alone');
+  last=weather().at(-1); assert.equal(last.season,'summer','a season-only choice still sends the season'); assert.ok(!('weather' in last) || last.weather!=='clear','season-only never forces clear');
+  action({action:'ground',menu:'season',ground:'auto'}); global.window.wsLayoutScheduler.flush();
   assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>');
   ui.destroy(); delete global.localStorage;
 });

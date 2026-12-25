@@ -8,7 +8,7 @@
   var localManager = null, localUsers = 0, slotSequence = 0, groundChoice = null, placeChoice = null;
   // One choice shared by every launcher in this document; read from storage once.
   function currentGround() { return groundChoice || (groundChoice = helpers.groundPreference(null)); }
-  function currentPlace(wx) { return placeChoice || (placeChoice = {city:wx.placePreference("city"), weather:wx.placePreference("weather")}); }
+  function currentPlace(wx) { return placeChoice || (placeChoice = {city:wx.placePreference("city"), weather:wx.placePreference("weather"), season:wx.placePreference("season")}); }
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
   function attachSc(host, wrap, t, o, onEnd, runAction) {
     var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
@@ -74,19 +74,23 @@
       else scheduler.writePhase(applyReceived, {owner:owner, key:"receive"});
     }
     var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t, place:function () { return currentPlace(weather); }});
-    // City badge above the dock's left edge; one menu holds the city and weather sections.
+    // City badge above the dock's left edge; one menu holds the city, weather and season sections.
     var st = k => helpers.sceneryText(doc, t, "js.pins.launch.scenery." + k, weather.TEXT), place = weatherBridge ? placePicker() : null;
-    function placeLabel() { var c = currentPlace(weather); return st("city." + c.city) + (c.weather === "auto" ? "" : " · " + st("weather." + c.weather)); }
+    function placeLabel() {
+      var c = currentPlace(weather);
+      return st("city." + c.city) + (c.weather === "auto" ? "" : " · " + st("weather." + c.weather)) + (c.season === "auto" ? "" : " · " + st("season." + c.season));
+    }
     function placePicker() {
       var c = currentPlace(weather), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), box = dock || bar;
       var p = helpers.groundPicker(doc, t, slotId, pickPlace, {name:"city", label:st("city.pick"), wrap:C+"city", trig:C+"place", menu:C+"citymenu", sections:[
         {name:"city", title:st("city.heading"), ids:weather.CITY_IDS, text:id => st("city." + id)},
-        {name:"weather", title:st("weather.heading"), ids:weather.PRESET_IDS, text:id => st("weather." + id)}]});
-      box.insertBefore(p.el, box.firstChild); p.setValue(c.city, "city"); p.setValue(c.weather, "weather"); p.setLabel(placeLabel());
+        {name:"weather", title:st("weather.heading"), ids:weather.PRESET_IDS, text:id => st("weather." + id)},
+        {name:"season", title:st("season.heading"), ids:weather.SEASON_IDS, text:id => st("season." + id)}]});
+      box.insertBefore(p.el, box.firstChild); p.setValue(c.city, "city"); p.setValue(c.weather, "weather"); p.setValue(c.season, "season"); p.setLabel(placeLabel());
       return p;
     }
     function pickPlace(v, kind) {
-      if (dead || !place || (kind === "city" ? weather.CITY_IDS : weather.PRESET_IDS).indexOf(v) < 0) return;
+      if (dead || !place || ["city","weather","season"].indexOf(kind) < 0 || weather.placeIds(kind).indexOf(v) < 0) return;
       currentPlace(weather)[kind] = weather.placePreference(kind, v); place.setValue(v, kind); place.setLabel(placeLabel()); place.setOpen(false);
       weatherBridge.refresh(); schedule();
     }
@@ -101,7 +105,7 @@
             var pk = m.menu === "city" && place ? place : ground, other = pk === ground ? place : ground;
             if (m.open === false && m.menu == null) { ground.setOpen(false); if (place) place.setOpen(false); }
             else { var want = m.open == null ? !pk.isOpen() : !!m.open; if (other && want) other.setOpen(false); pk.setOpen(want); } // close first: the opened menu keeps the focus mark
-          } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
+          } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather" || m.menu === "season") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
           else runAction(m);
           schedule();
         }, function () {lastSnapshot = ""; schedule();});
