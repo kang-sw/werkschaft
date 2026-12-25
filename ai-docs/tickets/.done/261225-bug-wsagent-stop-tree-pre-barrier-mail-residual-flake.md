@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e072a25ead69db56
 sage-review-completeness-reviewed: e072a25ead69db56
+completed: 2026-12-25
 ---
 
 # Diagnose and Fix Intermittent Failure in TestStopTreeWakeOldPreBarrierMailStaysResidual
@@ -97,3 +98,24 @@ Read-only source diagnosis (`id:runwaypastedbunchdreamboat`) identified a strong
 - Run `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/` in `agents-plugin-tool/` (both tests live in `internal/wstestutil`: `testwait_guard_test.go:98`, `wstestutil_test.go:206`; the `./internal/wsagent/...` run does not execute them).
 
 **Completion:** Phase 1 is done when the diagnosis verdict, the repro evidence, and every verification command above (all passing) are recorded in `### Result`.
+
+### Result (46d302f28d) - 2026-12-25
+
+**Verdict: test-harness synchronization bug; no production post-latch mail loss.**
+
+- **Deterministic repro** (scratch test, not committed): forcing one `grand.heartbeat()` between the pre-barrier mail claim and `gatedCascade` produced `pendingSettlement cleared=true, treeWakeLatched=false`, then `Process=true, rec.Mail=[]`, on every run.
+  - Path: `heartbeat` -> `retryPendingSettlement` -> `trySettlement` default branch -> `completeTurn("", "", 0)` returns nil and clears the hold.
+  - The loop's `inboxC` gate (`runner_conv.go`, disabled only while `pendingSettlement != nil`) reopens, and `inboxChanged` -> `kick` -> `canKick` admits a processless start because the grandchild is not yet latched.
+  - `kickInput` delivers the mail in the new turn and clears `rec.Mail` only inside the post-send checkpoint (`runner_conv_kick_input.go:597,726`).
+  - This is legitimate pre-latch delivery, not a drop. The 50ms default heartbeat (`lead_fake_test.go`) made it race the cascade.
+- **Fix** (`stop_tree_test.go`, `stop_tree_wake_test.go`; test-only, T0):
+  - Following (7815), `newTreeStopFixture` takes a variadic `treeStopFixtureOption` applied before `h.start()`. Only `TestStopTreeWakeOldPreBarrierMailStaysResidual` opts into `withoutAmbientHeartbeat` (`time.Hour`); the other fixture callers are unchanged. A non-completable hold was rejected because the fixture binds exec, so even an `awaitExec` hold would retry on heartbeat.
+  - The test now asserts the hold is still set and the grandchild is already latched before clearing `pendingSettlement`. It then forces one `heartbeat()` behind the latch to prove ambient heartbeat cannot deliver residual mail post-latch.
+  - All existing assertions are kept unchanged: mail preserved, latch intact, genuine send wakes.
+- **Verification:**
+  - `go vet ./internal/wsagent/` (local): clean.
+  - `go test -race -count=50 -run '^TestStopTreeWakeOldPreBarrierMailStaysResidual$' ./internal/wsagent/` (wsl-build): ok, 0 `--- FAIL`/`DATA RACE`/`panic`.
+  - `go test -race -count=10 -run '^TestStopTree' ./internal/wsagent/` (wsl-build): ok, 0 `--- FAIL`/`DATA RACE`/`panic`.
+  - `go test -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil/` (local): PASS.
+  - The full-package `go test -race ./internal/wsagent/...` was not run: Owner policy (7569)=a requires lead approval for mega-package `-race`, and the lead declined it as unnecessary for a test-only change.
+- **Review:** lite (lead-selected) over `cdb516b296..46d302f28d`: clean. Receipt recorded. The reviewer confirmed the pre-latch consumption is legitimate delivery and that the fix does not mask post-latch loss.

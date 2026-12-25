@@ -21,6 +21,10 @@ type SelfRing struct {
 	entries  []selfEntry
 	newest   int64
 	written  bool
+	// latestRuntime is the runtime breakdown of the newest bucket's latest
+	// sample. It is one value per ring, not per slot, so selfEntry stays 72
+	// bytes; it is written only when newest advances or is replaced.
+	latestRuntime SelfRuntime
 }
 
 func NewSelfRing(bucket time.Duration, capacity int) *SelfRing {
@@ -52,6 +56,13 @@ func selfUint32(n uint64) uint32 {
 
 // Put replaces rates and gauges and accumulates same-bucket audit deltas.
 func (r *SelfRing) Put(s SelfSample) {
+	r.PutWithRuntime(s, SelfRuntime{HeapAllocBytes: s.HeapAllocBytes, Goroutines: s.Goroutines})
+}
+
+// PutWithRuntime is Put that also records rt as the latest runtime breakdown
+// when s lands in the newest bucket. Stale and out-of-order samples leave it
+// untouched so LatestWithRuntime never pairs rt with another bucket.
+func (r *SelfRing) PutWithRuntime(s SelfSample, rt SelfRuntime) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	idx := floorDiv(s.TS, r.bucketMS)
@@ -65,6 +76,9 @@ func (r *SelfRing) Put(s SelfSample) {
 		e.reloads = selfUint32(uint64(e.reloads) + uint64(old.reloads))
 	}
 	r.entries[r.slot(idx)] = e
+	if !r.written || idx >= r.newest {
+		r.latestRuntime = rt
+	}
 	if !r.written || idx > r.newest {
 		r.newest, r.written = idx, true
 	}
@@ -83,6 +97,21 @@ func (r *SelfRing) Latest() (SelfSample, bool) {
 		return SelfSample{}, false
 	}
 	return r.point(e), true
+}
+
+// LatestWithRuntime is Latest plus the runtime breakdown read on the same
+// sample, both under one read lock.
+func (r *SelfRing) LatestWithRuntime() (SelfSample, SelfRuntime, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !r.written {
+		return SelfSample{}, SelfRuntime{}, false
+	}
+	e := r.entries[r.slot(r.newest)]
+	if e.idx != r.newest {
+		return SelfSample{}, SelfRuntime{}, false
+	}
+	return r.point(e), r.latestRuntime, true
 }
 
 // WindowStep uses the same bucket grouping as Ring.

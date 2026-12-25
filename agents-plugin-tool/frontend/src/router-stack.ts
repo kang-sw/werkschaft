@@ -47,6 +47,21 @@ type Bridge = {
 };
 export type FrameHost = { mount(scope: HTMLElement): void; release(scope: HTMLElement): void };
 export type HandoffRef = { id: string; label: string; title: string; gist: string };
+// A client-owned "Routing session…" card shown while a router-eligible
+// composer POST is in flight. The composer outbox stays the transport,
+// watchdog, retry and cancel authority; the stack only renders the slot.
+// setProvisional(slot) upserts by id; clearProvisional(id) is idempotent.
+// Slots survive snapshot refreshes and generation changes; reset() and
+// dispose() drop them all and notify each slot's dropped().
+export type ProvisionalRouteSlot = {
+  id: string; // outbox provisional id captured when the slot is set
+  summary: string; // message preview rendered as textContent; "" shows the label only
+  startedAt: number; // client timestamp for newest-first ordering
+  cancel?: () => void; // composer-bound outboxCancel(m); omitted => no cancel button
+  // Invoked once when reset()/dispose() drop the slot; never on clearProvisional
+  // or the card's own cancel click. The owner uses it to restore its own row.
+  dropped?: () => void;
+};
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
 const TIER_CLASSIFIER_REASONS = new Set([
@@ -194,6 +209,8 @@ export function mount(bridge: Bridge) {
   const path = "/s/" + encodeURIComponent(bridge.rid) + "/router";
   const rows = new Map<string, Row>(), history = new Map<string, Row>();
   const slots = new Map<string, number>();
+  // Client-owned routing placeholders; independent of snapshot, rows and slots.
+  const provisional = new Map<string, { slot: ProvisionalRouteSlot; node: HTMLElement }>();
   const expanded = new Set<string>(), previews = new Set<string>();
   const pending = new Map<string, Update>();
   const seenFailedCards = new Set<string>(), seenFailureIDs = new Set<string>();
@@ -448,6 +465,42 @@ export function mount(bridge: Bridge) {
     return node;
   };
 
+  const makeProvisional = (slot: ProvisionalRouteSlot) => {
+    const node = el("article", "ecard ecard--provisional is-entering");
+    node.dataset.provisional = slot.id;
+    node.setAttribute("role", "status");
+    node.setAttribute("aria-live", "polite");
+    const labelText = t("js.router.routing_session");
+    node.setAttribute("aria-label", labelText);
+    const head = el("div", "ecard-bar");
+    const chip = el("span", "route-badge");
+    chip.append(spinner(), el("span", "", labelText));
+    head.append(chip);
+    if (slot.summary) {
+      const wrap = el("div", "ecard-summary-text");
+      const query = el("span", "ecard-query", slot.summary);
+      query.title = slot.summary;
+      wrap.append(query);
+      head.append(wrap);
+    }
+    if (slot.cancel) {
+      const acts = el("div", "ecard-acts");
+      const cancel = el("button", "eact-btn is-routing-cancel");
+      cancel.type = "button";
+      cancel.dataset.act = "routing-cancel";
+      cancel.append(icon("dismiss"));
+      cancel.title = t("js.router.routing_cancel");
+      cancel.setAttribute("aria-label", cancel.title);
+      acts.append(cancel);
+      head.append(acts);
+    }
+    node.append(head);
+    return node;
+  };
+  const provisionalNodes = () => Array.from(provisional.values())
+    .sort((a, b) => b.slot.startedAt - a.slot.startedAt)
+    .map(p => p.node);
+
   const newestFirst = () => snapshot?.cards.slice().reverse() ?? [];
   const renderHistory = () => {
     if (pop.hidden) return;
@@ -478,7 +531,7 @@ export function mount(bridge: Bridge) {
     const board = cards.filter(sidecar).length;
     const counts = { all: cards.length, explore: cards.length - board, sidecar: board };
     text(stats, t("js.router.stats", cards.length, cards.length - active.length));
-    text(activeCount, t("js.router.count", active.length));
+    text(activeCount, t("js.router.count", active.length + provisional.size));
     text(count, active.length + "/" + cards.length);
     const title = t("js.router.badge", active.length, cards.length);
     if (badge.title !== title) {
@@ -493,12 +546,12 @@ export function mount(bridge: Bridge) {
     }
     badge.hidden = !cards.length;
     badge.classList.toggle("is-empty", !active.length);
-    dock.hidden = !active.length;
+    dock.hidden = !(active.length || provisional.size);
     if (badge.hidden && !pop.hidden) setOpen(false, false);
-    reconcile(scroll, active.map(c => patch(c, false)));
+    reconcile(scroll, [...provisionalNodes(), ...active.map(c => patch(c, false))]);
     mountViews();
     renderHistory();
-    observe(cards.length > 0 && visible());
+    observe((cards.length > 0 || provisional.size > 0) && visible());
     if (dock.hidden) setOffset(0);
   };
   const clear = () => {
@@ -516,11 +569,38 @@ export function mount(bridge: Bridge) {
     previews.clear();
     filter = "all";
     setOpen(false, false);
+    badge.hidden = true;
+    composer.style.removeProperty("--router-room");
+    // Provisional slots outlive server state: render keeps them and the dock.
+    if (provisional.size) {
+      render();
+      return;
+    }
     scroll.replaceChildren();
-    dock.hidden = badge.hidden = true;
+    dock.hidden = true;
     observe(false);
     setOffset(0);
-    composer.style.removeProperty("--router-room");
+  };
+  const dropProvisional = () => {
+    const dropped = Array.from(provisional.values());
+    for (const p of dropped) p.node.remove();
+    provisional.clear();
+    for (const p of dropped) {
+      try { p.slot.dropped?.(); } catch { /* owner callback must not break reset */ }
+    }
+  };
+  const setProvisional = (slot: ProvisionalRouteSlot) => {
+    if (life.signal.aborted) return;
+    provisional.get(slot.id)?.node.remove();
+    provisional.set(slot.id, { slot, node: makeProvisional(slot) });
+    render();
+  };
+  const clearProvisional = (id: string) => {
+    const entry = provisional.get(id);
+    if (!entry) return;
+    provisional.delete(id);
+    entry.node.remove();
+    render();
   };
   const focusCard = (id: string) => {
     if (!rows.has(id)) return;
@@ -652,6 +732,7 @@ export function mount(bridge: Bridge) {
     wanted = fetched = "";
     readPending = false;
     transportErrorActive = false;
+    dropProvisional();
     clear();
   };
   const reconnect = () => {
@@ -667,7 +748,7 @@ export function mount(bridge: Bridge) {
   const visibility = () => {
     if (!visible()) suspend();
     else {
-      observe(!!snapshot?.cards.length);
+      observe(!!snapshot?.cards.length || provisional.size > 0);
       for (const row of rows.values()) {
         const answer = row.rich && row.expanded && row.body.querySelector<HTMLElement>(".ecard-answer");
         if (answer) mounts.add(answer);
@@ -684,6 +765,16 @@ export function mount(bridge: Bridge) {
   scroll.addEventListener("click", event => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const pcard = target.closest<HTMLElement>(".ecard--provisional");
+    if (pcard) {
+      if (!target.closest("[data-act=routing-cancel]")) return;
+      const pid = pcard.dataset.provisional;
+      const entry = pid === undefined ? undefined : provisional.get(pid);
+      if (!entry) return;
+      clearProvisional(entry.slot.id);
+      try { entry.slot.cancel?.(); } catch { /* the card is already gone */ }
+      return;
+    }
     const id = target.closest<HTMLElement>(".ecard")?.dataset.id;
     const row = id && rows.get(id);
     if (!row || !id) return;
@@ -768,6 +859,8 @@ export function mount(bridge: Bridge) {
       readPending = true;
       schedule();
     },
+    setProvisional,
+    clearProvisional,
     reconnect,
     reset,
     dispose() {
