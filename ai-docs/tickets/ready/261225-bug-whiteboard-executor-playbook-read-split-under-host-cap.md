@@ -233,3 +233,25 @@ Verification:
   (`<= 9,600` B) for live sidecars and the `(7725)` sidecar-only refusal otherwise; `whiteboard-executor` stays strictly board-only (no
   `fs.read`); prompt digest changes across the split so stale executors respawn
   cleanly.
+
+### Result (7f05d47e56) - 2026-12-25
+
+- Landed (`47e5bc15dc..7f05d47e56`, with develop `37c6a3619d` merged in at `44b1490aa8`):
+  - Live board-sidecar `playbook.read("whiteboard")` no longer inlines `ws-view` + `ws-view-recipes` (`4f2ebe1dec`).
+  - The new name `whiteboard-views` is resolved early in `readPlaybook` (`playbook_tools.go:221`, `readWhiteboardViews` at `:328`). It is served only to callers that pass `liveBoardSidecarCaller` (`whiteboard_sidecar.go:311`, the same proof the old inline append used).
+  - Any other caller gets the `(7725)` refusal, which points to `convention.read` for both conventions and contains no recipe text.
+  - `whiteboard-executor.md:25,53` now tells executors to make two reads. Its manifest hash was regenerated.
+- The private board-router's `playbook.read` name gate (`router_explore.go:152`) now admits `whiteboard-views` (`e822180203`). The test leaf found this gap: without it, router executors could not follow the new prompt.
+- Tests (`7388526e7e`, `e47058f02e`):
+  - New: `TestWhiteboardViewsReadExecutorSplitUnderHostCap` and `TestWhiteboardViewsReadRefusedForLeads`.
+  - Flipped to the split: `TestWhiteboardExecuteNestedExplore`, `TestWhiteboardSidecarPreferDiagramUsesParent` and `TestWhiteboardRouterDirect`. The router test also checks that other names are still refused.
+  - `TestWhiteboardSidecarIsolation` now covers liveness-proof refusals.
+  - Added an executor prompt assertion for the two-read instruction.
+  - The 9,600 B guard runs with `prefer_diagram` + log-emoji on. Measured sizes: executor `whiteboard` 9,281 B (about 319 B headroom), router `whiteboard` 8,973 B, `whiteboard-views` 7,410 B.
+  - Digest rotation on `whiteboard-executor.md` is already covered by the `executor` case in `whiteboard_prompt_digest_test.go`.
+- Compat: Row 92, T0 transparent (`26c0fc102e`, refreshed in `7f05d47e56`).
+- Verification:
+  - Passed after the merge: `go vet ./internal/mcp`, `generate-package-assets.py --check`, `go test ./internal/wsrsrc`, `go test ./internal/mcp -run '^(TestWhiteboard.*|TestPlaybook.*|TestReturnShape.*|TestToolSchema.*)$'`, and wstestutil `TestTestwaitRatchet`/`TestWindowsTestStaticGuards` with no baseline rows added.
+  - Passed before the merge: `go test -race ./internal/mcp -run '^(TestWhiteboard.*|TestPlaybook.*|TestRouter.*|TestBoardSidecar.*|TestLead.*)$'`.
+  - Full-package `-race` hung twice, in unrelated tests. In both runs a handler was stuck in `syscall.forkExec`: the Darwin fork-child environment flake family. Both tests pass when run alone. The lead accepted this.
+- Review: full, with four `:large` lenses over `47e5bc15dc..44b1490aa8`. All four were clean, with minors only. The minors were fixed in `e47058f02e`, except one follow-up: the `whiteboard.md:84` pointer to `convention.read("ws-view")` is still served to executors. `whiteboard-executor.md:25-26` overrides it.
