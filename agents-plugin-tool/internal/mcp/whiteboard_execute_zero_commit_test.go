@@ -388,6 +388,46 @@ func TestWhiteboardExecuteZeroCommitRoutedNoPromotion(t *testing.T) {
 	}
 }
 
+// A nested whiteboard.explore from the executor is a board read. No explorer
+// harness exists in these fixtures, so the handler's own call
+// (whiteboard_explore.go: noteBoardExecutorCall(sidecar, boardExecutorRead))
+// is driven directly with the executor's sidecar board.
+func TestWhiteboardExecuteZeroCommitExploreReadNoop(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), zeroCommitTwoKeyArgs("json"))
+	w := f.worker(t, call)
+	w.Server.noteBoardExecutorCall(&subleadBoard{sidecar: true, callerKey: w.key, boardKey: f.key}, boardExecutorRead)
+	w.proc.reply("Explorer confirmed the board already matches.")
+	raw, got := zeroCommitRawJSON(t, call.await(t))
+	if got.Status != "noop" || got.Error != "" || got.FailureReason != "" || strings.Contains(raw, "failure_reason") ||
+		got.Results["plan"].Status != "noop" || got.Results["next"].Status != "noop" {
+		t.Fatalf("explore-then-no-change must stay noop: %s", raw)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+// An attributed refusal charges only its own key: the sibling that read the
+// board and wrote nothing settles noop, with no turn-wide
+// unmatched_update_header promotion.
+func TestWhiteboardExecuteZeroCommitAttributedRefusalSiblingNoop(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), zeroCommitTwoKeyArgs("json"))
+	w := f.worker(t, call)
+	w.readBoard(t)
+	text := mcpResearchText(t, w.rpc("whiteboard.update", map[string]any{"commands": "intent " + w.request + " plan"}), true)
+	if !strings.Contains(text, "start commands with intent") {
+		t.Fatalf("early refusal text changed: %q", text)
+	}
+	w.proc.reply("## Changes\nTried the plan update.")
+	raw, got := zeroCommitRawJSON(t, call.await(t))
+	plan, next := got.Results["plan"], got.Results["next"]
+	if plan.Status != "failed" || !strings.Contains(plan.Error, "start commands with intent") ||
+		next.Status != "noop" || next.Error != "" || got.FailureReason != "" || strings.Contains(raw, "unmatched_update_header") {
+		t.Fatalf("sibling must settle noop without promotion: %s", raw)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
 // noteBoardExecutorCall charges only the live, unsealed execution owned by
 // the authenticated executor caller: a successor-owned or sealed
 // execution, a non-sidecar board, and a non-executor connection are never

@@ -57,6 +57,46 @@ func TestOwnedTurnSettledToolFailures(t *testing.T) {
 	}
 }
 
+// The live tool-failure counters reset at each turn start: a failing tool
+// batch in one turn never leaks into the next turn's TurnResult on the same
+// conversation.
+func TestTurnResultToolFailuresResetPerTurn(t *testing.T) {
+	h, _ := spawnHarness(t)
+	st := h.spawn("first", leadParent)
+	p := h.backend.waitProc(t, 0)
+	p.nextSent(t)
+	c := h.runner.conv(st.ID)
+	if c == nil {
+		t.Fatal("spawned child has no loop")
+	}
+	prepared := make(chan TurnResult, 2)
+	arm := func() {
+		c.do(func() {
+			c.owned = NewPersistentTurn(false, func(res TurnResult) TurnResult {
+				prepared <- res
+				return res
+			}, nil)
+		})
+	}
+
+	arm()
+	p.events <- toolBatchEvent(t, 1, 3, 2)
+	p.reply("first done")
+	if res := waitTurnResult(t, prepared, "failing turn"); res.Status != TurnDone || res.ToolFailures != 2 {
+		t.Fatalf("failing turn result = %+v, want ToolFailures 2", res)
+	}
+
+	if _, err := h.runner.Send(st.ID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	p.nextSent(t)
+	arm()
+	p.reply("second done")
+	if res := waitTurnResult(t, prepared, "clean turn"); res.Status != TurnDone || res.ToolFailures != 0 {
+		t.Fatalf("clean turn result = %+v, want ToolFailures 0 (per-turn reset)", res)
+	}
+}
+
 // ToolFailures is runtime-only: TurnResult is serialized into legacy
 // child mail and records, which must not gain a tool-failure key.
 func TestTurnResultToolFailuresNotSerialized(t *testing.T) {

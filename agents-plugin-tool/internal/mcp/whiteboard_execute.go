@@ -64,9 +64,11 @@ type boardExecution struct {
 	// whiteboard.explore; updates count every whiteboard.update entry, and
 	// unattributedUpdates the subset that reached no intent key. Public
 	// settlement reads them in prepare; routed executions ignore them.
-	boardReadCalls, boardUpdateCalls, boardUnattributedUpdates int
-	project                                                    func(string, []wswhiteboard.Effect)
-	checkpoint                                                 func(board, child, request, report string) error
+	boardReadCalls           int
+	boardUpdateCalls         int
+	boardUnattributedUpdates int
+	project                  func(string, []wswhiteboard.Effect)
+	checkpoint               func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a
