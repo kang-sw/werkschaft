@@ -119,19 +119,78 @@ function labelEnv() {
     open: () => { p.open('root', 'name', btn); answerOpen(); } };
 }
 
-test('the session label field sits directly after Start inside the CTA wrapper and is not a combobox or knob', () => {
+test('the session label field sits in the footer bar directly left of Start and is not a combobox or knob', () => {
   const env = labelEnv();
-  const wrap = env.start.parentNode;
-  assert.equal(wrap.cls, 'ns-cta-w');
-  assert.equal(wrap.children[0], env.start);
-  assert.equal(wrap.children[1], env.input);
+  const launch = env.start.parentNode, nameBox = env.input.parentNode;
+  assert.equal(launch.cls, 'ns-launch');
+  assert.equal(launch.parentNode.cls, 'ns-ft');
+  assert.equal(launch.parentNode.parentNode, env.p.el, 'the footer bar is a direct child of the modal');
+  assert.equal(launch.parentNode, env.p.el.children[env.p.el.children.length - 1], 'the footer bar follows both wells');
+  assert.equal(nameBox.cls, 'ns-name');
+  assert.deepEqual([launch.children[0], launch.children[1]], [nameBox, env.start]);
+  assert.equal(nameBox.children[0], env.input);
+  assert.equal(nameBox.children[1].cls, 'ns-name-cnt');
+  assert.equal(nameBox.children[1].textContent, '0/64');
   assert.equal(env.input.tag, 'input');
   assert.equal(env.input.cls, 'ns-label-in');
   assert.equal(env.input.type, 'text');
   assert.equal(env.input.maxLength, 64);
   assert.equal(env.input.placeholder, 'js.lead.label.placeholder');
   assert.equal(env.input.attrs['aria-label'], 'js.lead.label.aria');
-  assert.equal(wrap.children[2].cls, 'ns-ctahint');
+  assert.equal(env.find(env.p.el, e => e.cls === 'ns-cta-sum'), undefined, 'the duplicate model/effort summary is gone');
+});
+
+test('the footer session name counts characters and flags a double quote inline and on submit', () => {
+  const env = labelEnv();
+  const nameBox = env.input.parentNode, cnt = nameBox.children[1];
+  const err = env.find(env.p.el, e => e.cls === 'spnote err');
+  env.input.value = '라벨 ok';
+  env.input.events.input();
+  assert.equal(cnt.textContent, '5/64');
+  assert.equal(env.input.attrs['aria-invalid'], undefined);
+  env.input.value = 'say "hi"';
+  env.input.events.input();
+  assert.equal(cnt.textContent, '8/64');
+  assert.equal(env.input.attrs['aria-invalid'], 'true');
+  assert.equal(nameBox.classList.contains('invalid'), true);
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'js.session.label.no_double_quotes');
+  env.start.events.click();
+  assert.deepEqual(env.log, [], 'a quoted name never launches');
+  env.input.value = 'say hi';
+  env.input.events.input();
+  assert.equal(env.input.attrs['aria-invalid'], undefined);
+  assert.equal(nameBox.classList.contains('invalid'), false);
+  assert.equal(err.hidden, true, 'removing the quote clears its message');
+  env.start.events.click();
+  env.answerPreflight();
+  assert.equal(env.posted().label, 'say hi');
+  env.open();
+  assert.equal(cnt.textContent, '0/64', 'every open starts with an empty counter');
+});
+
+test('the modal body holds two wells and accessible accordion triggers that reset on every open', () => {
+  const env = labelEnv();
+  const all = [];
+  (function walk(n) { all.push(n); (n.children || []).forEach(walk); })(env.p.el);
+  const body = all.find(n => n.cls === 'ns-body');
+  assert.deepEqual(body.children.map(n => n.cls), ['ns-col ns-col-l', 'ns-col ns-col-r']);
+  assert.equal(body.parentNode, env.p.el);
+  const tgs = all.filter(n => n.cls === 'ns-acc-tg');
+  assert.equal(tgs.length, 2, 'workflow and session controls are the narrow accordion sections');
+  for (const tg of tgs) {
+    const part = tg.parentNode.children[1];
+    assert.equal(tg.tag, 'button');
+    assert.equal(part.cls, 'ns-acc-body');
+    assert.ok(part.id);
+    assert.equal(tg.attrs['aria-controls'], part.id);
+    assert.equal(tg.attrs['aria-expanded'], 'false');
+    tg.events.click();
+    assert.equal(tg.attrs['aria-expanded'], 'true');
+  }
+  assert.ok(all.find(n => n.cls === 'ns-controls').parentNode === tgs[1].parentNode.children[1], 'the session controls live in the second section');
+  env.open();
+  assert.deepEqual(tgs.map(tg => tg.attrs['aria-expanded']), ['false', 'false'], 'every open starts collapsed');
 });
 
 test('a typed label is included atomically in creation and never remembered', () => {
@@ -1112,12 +1171,13 @@ test('claude import bottom-right trigger dispatches exact launch spec for normal
   });
   const { p, btn, dialogs, docEvents, find } = env;
   const importBtn = find(p.el, e => e.attrs['data-claude-import-trigger'] === '1');
-  const footBot = importBtn && importBtn.parentNode;
+  const footAux = importBtn && importBtn.parentNode;
   assert.ok(importBtn, 'claude import trigger exists');
   assert.equal(importBtn.attrs['data-testid'], 'ns-claude-import-btn');
-  assert.equal(footBot.cls, 'ns-foot-bot', 'trigger sits inside bottom footer row opposite Advanced');
-  assert.equal(footBot.children[0].tag, 'details');
-  assert.equal(footBot.children[1], importBtn);
+  assert.equal(footAux.cls, 'ns-ft-aux', 'trigger sits in the footer bar beside the warning badge');
+  assert.equal(footAux.parentNode.cls, 'ns-ft');
+  assert.equal(footAux.children[0], importBtn);
+  assert.equal(footAux.children[1].cls, 'ns-cta-warn');
 
   p.open('/work/demo', 'demo', btn);
   assert.equal(importBtn.disabled, true, 'disabled while choices are loading');

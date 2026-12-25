@@ -76,6 +76,16 @@ const CHOICES = {
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
 
+// Narrow viewports (<= 820px) fold the workflow and Session Controls cards
+// into accordion sections that start collapsed on every open. Flows that
+// drive controls inside them expand every rendered section first; wide
+// layouts hide the triggers and always show the bodies, so this is a no-op.
+async function expandSections(modal) {
+  await modal.evaluate(el => {
+    for (const tg of el.querySelectorAll('.ns-acc-tg[aria-expanded="false"]')) if (tg.getClientRects().length) tg.click();
+  });
+}
+
 const PREFER_SW = '[data-prefer-subagent-switch]';
 
 // The page fixture has no config backend (its project snapshot answers 500,
@@ -93,11 +103,12 @@ function isProjectSnapshot(url) {
   return url.pathname === '/api/config/snapshot' && url.searchParams.get('scope') === 'project';
 }
 
-// The workflow row (mode selector + delegation switch) sits between the
-// Model/Effort row and the footer. It must be rendered, unclipped, hit-test
-// reachable, and clear of the mode selector and every neighbor. The plugin
-// isolation switch shares the .ns-sw class, so switches are identified by
-// their data attributes and the footer/workflow-row containers.
+// The workflow row (mode selector + delegation switch) sits in the right
+// column between the permission card and the Session Controls section. It
+// must be rendered, unclipped, hit-test reachable, and clear of the mode
+// selector and every neighbor. The plugin isolation switch shares the .ns-sw
+// class, so switches are identified by their data attributes and the
+// permission-card/workflow-row containers.
 async function assertWorkflowRow(modal, tag) {
   const m = await modal.evaluate(el => {
     const q = s => el.querySelector(s);
@@ -116,15 +127,13 @@ async function assertWorkflowRow(modal, tag) {
     };
     const clipped = n => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1;
     const wf = q('.ns-wf'), wm = q('.ns-wm'), dg = dgEl, sw = q('[data-prefer-subagent-switch]');
-    const lbl = q('.ns-dg > .ns-lbl'), desc = q('.ns-dg-desc'), foot = q('.ns-foot'), mod = q('.ns-mod'), eff = q('.ns-eff');
+    const lbl = q('.ns-dg > .ns-lbl'), desc = q('.ns-dg-desc'), foot = q('.ns-foot'), col = q('.ns-col-r'), ctl = q('.ns-acc-ctl');
     const iso = q('[data-iso-switch]');
-    const cs = getComputedStyle(el);
     const swLbl = sw && document.getElementById(sw.getAttribute('aria-labelledby') || '');
     return {
       visible: { wf: vis(wf), wm: vis(wm), dg: vis(dg), sw: vis(sw), lbl: vis(lbl), desc: vis(desc) },
-      modal: rect(el), padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight),
       wf: rect(wf), wm: rect(wm), dg: rect(dg), sw: rect(sw), lbl: rect(lbl), desc: rect(desc),
-      foot: rect(foot), mod: rect(mod), eff: rect(eff),
+      foot: rect(foot), col: rect(col), ctl: rect(ctl), inCol: !!wf.closest('.ns-col-r'),
       hit: { sw: hit(sw), lbl: hit(lbl), desc: hit(desc) },
       clip: { wf: clipped(wf), dg: clipped(dg), lbl: clipped(lbl), desc: clipped(desc) },
       switches: el.querySelectorAll('.ns-sw').length,
@@ -146,9 +155,10 @@ async function assertWorkflowRow(modal, tag) {
   assert.equal(m.name, '서브에이전트 우선 위임', `${tag}: delegation switch is labelled`);
   assert.match(m.descText, /리뷰는 유지됩니다/, `${tag}: delegation description is localized`);
   const e = 0.5;
-  assert(m.wf.top >= Math.max(m.mod.bottom, m.eff.bottom) - e, `${tag}: workflow row sits below Model/Effort: ${J}`);
-  assert(m.wf.bottom <= m.foot.top + e, `${tag}: workflow row sits above the footer: ${J}`);
-  assert(m.wf.left >= m.modal.left + m.padL - e && m.wf.right <= m.modal.right - m.padR + e, `${tag}: workflow row stays inside the modal padding: ${J}`);
+  assert.equal(m.inCol, true, `${tag}: workflow row lives in the right column`);
+  assert(m.wf.top >= m.foot.bottom - e, `${tag}: workflow row sits below the permission card: ${J}`);
+  assert(m.wf.bottom <= m.ctl.top + e, `${tag}: workflow row sits above Session Controls: ${J}`);
+  assert(m.wf.left >= m.col.left - e && m.wf.right <= m.col.right + e, `${tag}: workflow row stays inside its column: ${J}`);
   const inside = (a, b) => a.left >= b.left - e && a.right <= b.right + e && a.top >= b.top - e && a.bottom <= b.bottom + e;
   const apart = (a, b) => a.left >= b.right - e || b.left >= a.right - e || a.top >= b.bottom - e || b.top >= a.bottom - e;
   assert(inside(m.wm, m.wf) && inside(m.dg, m.wf), `${tag}: mode selector and delegation stay inside the row: ${J}`);
@@ -179,10 +189,11 @@ const WM_DEFAULT_LABELS = fs.readdirSync(I18N_TABLES).filter(f => f.endsWith('.j
 // Korean labels are measured in place, then each locale's workspace-default
 // label is swapped into its segment and measured, and the original restored.
 // A label fits when its text box lies inside the segment's padding box, with
-// no overflow, and the segments stay apart inside the track and the row. Wide
-// layouts keep every label on one line; narrow ones may wrap a label that is
-// longer than the whole track, but never clip it.
-async function assertWorkflowLabelsFit(modal, tag, wide) {
+// no overflow, and the segments stay apart inside the track and the row. The
+// row lives in a half-width column (or the narrow single column), so only the
+// workspace-default label, which can be longer than the whole track, may wrap;
+// it is never clipped, and every other label stays on one line.
+async function assertWorkflowLabelsFit(modal, tag) {
   const res = await modal.evaluate((el, labels) => {
     const wf = el.querySelector('.ns-wf'), track = el.querySelector('.ns-wm .ns-hs');
     const btns = [...track.querySelectorAll('button[data-wm]')];
@@ -229,7 +240,7 @@ async function assertWorkflowLabelsFit(modal, tag, wide) {
       assert(inside(s.text, s.inner), `${who}: segment ${JSON.stringify(s.wm)} label "${s.label}" fits inside its padding box: ${J}`);
       assert(inside(s.btn, f.track), `${who}: segment ${JSON.stringify(s.wm)} stays inside the track: ${J}`);
       assert(s.lines >= 1, `${who}: segment ${JSON.stringify(s.wm)} renders its text: ${J}`);
-      if (wide || s.wm !== '') assert.equal(s.lines, 1, `${who}: segment ${JSON.stringify(s.wm)} label stays on one line: ${J}`);
+      if (s.wm !== '') assert.equal(s.lines, 1, `${who}: segment ${JSON.stringify(s.wm)} label stays on one line: ${J}`);
     }
     for (let i = 0; i < f.segs.length; i++) for (let j = i + 1; j < f.segs.length; j++) {
       assert(apart(f.segs[i].btn, f.segs[j].btn), `${who}: segments ${i} and ${j} do not overlap: ${J}`);
@@ -315,6 +326,7 @@ async function runUnifiedControlsFlow(browser, base) {
     await page.locator('#rail .rnew').first().click();
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
+    await expandSections(modal);
     await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
     await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
     await modal.locator('[data-surface="new"] [data-control="convHistory"]:not([disabled])').waitFor();
@@ -592,6 +604,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
     await page.locator('#rail .rnew').first().click();
     const modal = page.locator('.rpop.ns-modal:not([hidden])');
     await modal.waitFor();
+    await expandSections(modal);
     await modal.locator(ctl('whiteboardOnly')).waitFor();
     await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
     return modal;
@@ -796,6 +809,147 @@ async function runDelegationSidecarFlow(browser, base, width) {
   await context.close();
 }
 
+// Responsive layout pass at the three reference viewports: the wide modal is
+// a balanced two-well grid (~928px) that never scrolls the page; at <= 820px
+// it collapses to one ~600px column whose workflow and Session Controls
+// cards become accessible accordion sections. Also covers the AgY-only
+// caption, the footer name field (counter, quote refusal, payload), and the
+// footer wrapping to two rows when narrow.
+async function runResponsiveFlow(browser, base) {
+  for (const vp of [{ width: 1280, height: 800 }, { width: 1920, height: 1080 }, { width: 760, height: 800 }]) {
+    const tag = `responsive ${vp.width}x${vp.height}`, narrow = vp.width <= 820;
+    const context = await browser.newContext({ viewport: vp, colorScheme: 'dark', locale: 'ko-KR', serviceWorkers: 'block' });
+    await context.addCookies([
+      { name: 'ws_dashboard_lang', value: 'ko', url: base },
+      { name: 'ws_dashboard_theme', value: 'dark', url: base }
+    ]);
+    const posts = [];
+    await context.route('**/*', async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== base) return route.abort();
+      if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
+      if (url.pathname === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
+      if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }] } });
+      if (isProjectSnapshot(url)) return route.fulfill({ json: snapshotBody('on'), headers: { 'Cache-Control': 'no-store' } });
+      if (url.pathname.startsWith('/agents/leads')) {
+        posts.push({ path: url.pathname, body: req.postDataJSON() });
+        return route.fulfill({ status: 201, json: { id: 'respsess' } });
+      }
+      if (url.pathname === '/s/respsess/label') return route.fulfill({ json: { label: req.postDataJSON().label } });
+      if (url.pathname === '/s/respsess') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>resp session</title>' });
+      return route.continue();
+    });
+    const page = await context.newPage();
+    applyDefaultTimeouts(page);
+    const errors = [];
+    page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+    await page.goto(base + '/');
+    await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
+    if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+      await page.locator('#railbtn').click();
+      await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
+    }
+    const snapReq = page.waitForRequest(r => isProjectSnapshot(new URL(r.url())));
+    await page.locator('#rail .rnew').first().click();
+    const modal = page.locator('.rpop.ns-modal:not([hidden])');
+    await modal.waitFor();
+    await snapReq;
+    await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
+    await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor({ state: 'attached' });
+    await modal.locator('.ns-acc-wf:not([hidden]) .ns-wf').waitFor({ state: 'attached' });
+
+    const geo = await page.evaluate(() => {
+      const el = document.querySelector('.rpop.ns-modal:not([hidden])');
+      const R = n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+      const de = document.documentElement, mr = el.getBoundingClientRect();
+      const overX = n => n.scrollWidth > n.clientWidth + 1;
+      // Every rendered in-flow descendant stays inside the modal horizontally.
+      const spill = [];
+      for (const n of el.querySelectorAll('.ns-body *, .ns-ft *')) {
+        if (!n.getClientRects().length) continue;
+        const cs = getComputedStyle(n);
+        if (cs.position === 'absolute' || cs.position === 'fixed') continue;
+        const r = n.getBoundingClientRect();
+        if (r.width > 0 && (r.left < mr.left - 0.5 || r.right > mr.right + 0.5)) spill.push(`${n.tagName}.${n.className}`);
+      }
+      return {
+        vw: innerWidth, vh: innerHeight, docW: de.scrollWidth, docH: de.scrollHeight, bodyW: document.body.scrollWidth, bodyH: document.body.scrollHeight,
+        modal: R(el), colL: R(el.querySelector('.ns-col-l')), colR: R(el.querySelector('.ns-col-r')),
+        over: { modal: overX(el), body: overX(el.querySelector('.ns-body')), ft: overX(el.querySelector('.ns-ft')), colL: overX(el.querySelector('.ns-col-l')), colR: overX(el.querySelector('.ns-col-r')) },
+        spill: spill.slice(0, 8),
+        inner: { scroll: el.querySelector('.ns-body').scrollHeight, client: el.querySelector('.ns-body').clientHeight },
+        aux: R(el.querySelector('.ns-ft-aux')), launch: R(el.querySelector('.ns-launch')),
+        tgs: [...el.querySelectorAll('.ns-acc-tg')].map(t => ({ shown: !!t.getClientRects().length, expanded: t.getAttribute('aria-expanded'), controls: t.getAttribute('aria-controls'), bodyId: t.parentElement.querySelector('.ns-acc-body').id, bodyShown: !!t.parentElement.querySelector('.ns-acc-body').getClientRects().length, text: t.textContent }))
+      };
+    });
+    const GJ = JSON.stringify(geo);
+    console.log(`RESPONSIVE ${tag}: modal=${geo.modal.width.toFixed(1)}x${geo.modal.height.toFixed(1)} colL=${geo.colL.width.toFixed(1)}x${geo.colL.height.toFixed(1)} colR=${geo.colR.width.toFixed(1)}x${geo.colR.height.toFixed(1)} doc=${geo.docW}x${geo.docH} bodyScroll=${geo.inner.scroll - geo.inner.client}px`);
+    await page.screenshot({ path: out(`ns-responsive-${vp.width}x${vp.height}.png`) });
+    assert(geo.docW <= geo.vw && geo.docH <= geo.vh && geo.bodyW <= geo.vw && geo.bodyH <= geo.vh, `${tag}: no page scroll: ${GJ}`);
+    assert(geo.modal.left >= 0 && geo.modal.right <= geo.vw && geo.modal.top >= 0 && geo.modal.bottom <= geo.vh, `${tag}: modal inside the viewport: ${GJ}`);
+    for (const [k, v] of Object.entries(geo.over)) assert.equal(v, false, `${tag}: no horizontal overflow in ${k}: ${GJ}`);
+    assert.deepEqual(geo.spill, [], `${tag}: nothing spills past the modal edges`);
+    assert.equal(geo.tgs.length, 2, `${tag}: workflow and Session Controls sections`);
+    for (const t of geo.tgs) assert.equal(t.controls, t.bodyId, `${tag}: accordion trigger controls its body: ${GJ}`);
+    if (narrow) {
+      assert(Math.abs(geo.modal.width - 600) <= 1, `${tag}: narrow modal is ~600px: ${GJ}`);
+      assert(geo.colR.top >= geo.colL.bottom - 0.5, `${tag}: wells stack into one column: ${GJ}`);
+      for (const t of geo.tgs) assert.equal(t.shown && t.expanded === 'false' && !t.bodyShown, true, `${tag}: sections start collapsed: ${GJ}`);
+      assert.deepEqual(geo.tgs.map(t => t.text.trim()), ['▸워크플로', '▸세션 컨트롤 콘솔'], `${tag}: localized section titles`);
+      assert(geo.launch.top >= geo.aux.bottom - 0.5, `${tag}: footer wraps the launch row below Import: ${GJ}`);
+      const wfTg = modal.locator('.ns-acc-wf .ns-acc-tg'), wfBody = modal.locator('.ns-acc-wf .ns-acc-body');
+      await wfTg.click();
+      assert.equal(await wfTg.getAttribute('aria-expanded'), 'true', `${tag}: trigger expands`);
+      await modal.locator(PREFER_SW).waitFor({ state: 'visible' });
+      assert.equal(await wfBody.isVisible(), true, `${tag}: expanded body shows`);
+      await page.screenshot({ path: out(`ns-responsive-${vp.width}x${vp.height}-expanded.png`) });
+      await wfTg.press('Enter');
+      assert.equal(await wfTg.getAttribute('aria-expanded'), 'false', `${tag}: keyboard collapses`);
+      await wfBody.waitFor({ state: 'hidden' });
+    } else {
+      assert(Math.abs(geo.modal.width - 928) <= 1, `${tag}: wide modal is ~928px: ${GJ}`);
+      assert(geo.inner.scroll <= geo.inner.client + 1, `${tag}: the modal body fits without scrolling: ${GJ}`);
+      assert(geo.colR.left >= geo.colL.right && Math.abs(geo.colL.top - geo.colR.top) <= 0.5, `${tag}: wells sit side by side: ${GJ}`);
+      assert(Math.abs(geo.colL.height - geo.colR.height) <= 1, `${tag}: wells are balanced: ${GJ}`);
+      for (const t of geo.tgs) assert.equal(!t.shown && t.bodyShown, true, `${tag}: wide sections always show without triggers: ${GJ}`);
+      const mid = r => (r.top + r.bottom) / 2;
+      assert(Math.abs(mid(geo.aux) - mid(geo.launch)) <= 1, `${tag}: footer is a single row: ${GJ}`);
+    }
+
+    // AgY caption: only while AgY is selected, one ellipsized line.
+    const cap = modal.locator('.ns-har .spterms');
+    assert.equal(await cap.isVisible(), false, `${tag}: no AgY caption for Claude`);
+    await modal.locator('[data-harness="agy"]').click();
+    await cap.waitFor({ state: 'visible' });
+    const capM = await cap.evaluate(n => { const cs = getComputedStyle(n); return { h: n.getBoundingClientRect().height, lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4, ws: cs.whiteSpace, to: cs.textOverflow, title: n.title, text: n.textContent }; });
+    assert(capM.h <= capM.lh + 4 && capM.ws === 'nowrap' && capM.to === 'ellipsis', `${tag}: AgY caption is one ellipsized line: ${JSON.stringify(capM)}`);
+    assert.equal(capM.title, capM.text, `${tag}: full AgY text stays reachable as a tooltip`);
+    await modal.locator('[data-harness="codex"]').click();
+    await cap.waitFor({ state: 'hidden' });
+    await modal.locator('[data-harness="claude"]').click();
+    assert.equal(await cap.isVisible(), false, `${tag}: caption stays hidden after leaving AgY`);
+
+    // Footer name: live counter, inline quote refusal, then the label posts.
+    const lin = modal.locator('.ns-label-in'), cnt = modal.locator('.ns-name-cnt'), err = modal.locator('.ns-ft .spnote.err');
+    assert.equal(await cnt.textContent(), '0/64');
+    await lin.fill('ab"c');
+    assert.equal(await cnt.textContent(), '4/64', `${tag}: counter follows the field`);
+    assert.equal(await lin.getAttribute('aria-invalid'), 'true', `${tag}: quote marks the field invalid`);
+    await err.waitFor({ state: 'visible' });
+    assert.match(await err.textContent(), /큰따옴표/, `${tag}: quote error is shown`);
+    await modal.locator('.ns-cta').click();
+    assert.equal(await modal.isVisible(), true, `${tag}: Start refuses a quoted name`);
+    await lin.fill('반응형 세션');
+    assert.equal(await cnt.textContent(), '6/64');
+    assert.equal(await lin.getAttribute('aria-invalid'), null, `${tag}: valid name clears the invalid state`);
+    await Promise.all([page.waitForURL('**/s/respsess'), modal.locator('.ns-cta').click()]);
+    assert.equal(posts.length, 1, `${tag}: only the valid Start reached the daemon`);
+    assert.equal(posts[0].body.label, '반응형 세션', `${tag}: Start sends the footer name`);
+    assert.deepEqual(errors, [], `${tag}: page errors`);
+    await context.close();
+  }
+}
+
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ headless: true });
@@ -852,6 +1006,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
           await page.locator('#rail .rnew').first().click();
           const modal = page.locator('.rpop.ns-modal:not([hidden])');
           await modal.waitFor();
+          await expandSections(modal);
           await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
           await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').waitFor({ state: 'visible' });
           await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
@@ -883,28 +1038,29 @@ async function runDelegationSidecarFlow(browser, base, width) {
           const modalR = el.getBoundingClientRect();
           const hdR = r('.ns-hd');
           const tierR = r('.ns-tier');
-          const modLblR = r('.ns-mod .ns-lbl');
-          const effLblR = r('.ns-eff .ns-lbl');
           const modBoxR = r('.ns-mod .ns-cb-in');
           const effBoxR = r('.ns-eff .ns-jog');
-          const wrap = el.querySelector('.ns-cta-w'), kids = [...wrap.children];
-          const ctaR = r('.ns-cta-w > .ns-cta'), labR = r('.ns-cta-w > .ns-label-in'), wrapR = wrap.getBoundingClientRect();
-          const labCs = getComputedStyle(el.querySelector('.ns-label-in'));
+          const launch = el.querySelector('.ns-launch'), name = el.querySelector('.ns-name'), lab = el.querySelector('.ns-label-in');
+          const nameR = name.getBoundingClientRect(), ctaR = r('.ns-launch > .ns-cta'), ftR = r('.ns-ft'), bodyR = r('.ns-body');
+          const labCs = getComputedStyle(name);
           const label = {
-            order: kids.map(k => k.className.split(' ')[0]),
-            ctaBottom: ctaR.bottom, top: labR.top, bottom: labR.bottom, left: labR.left, right: labR.right, height: labR.height,
-            wrapLeft: wrapR.left, wrapRight: wrapR.right, ctaHeight: ctaR.height, maxLength: el.querySelector('.ns-label-in').maxLength,
-            bg: labCs.backgroundColor, ink: labCs.color, border: labCs.borderTopWidth,
-            hintTop: wrap.querySelector('.ns-ctahint').hidden ? null : r('.ns-ctahint').top, harTop: r('.ns-har').top
+            order: [...launch.children].map(k => k.className.split(' ')[0]),
+            inName: lab.parentElement === name, inFooter: !!launch.closest('.ns-ft'),
+            importInFooter: !!el.querySelector('.ns-ft .ns-ft-aux [data-claude-import-trigger]'), sums: el.querySelectorAll('.ns-cta-sum').length,
+            top: nameR.top, bottom: nameR.bottom, right: nameR.right, height: nameR.height,
+            ctaTop: ctaR.top, ctaLeft: ctaR.left, ctaHeight: ctaR.height, ftTop: ftR.top, ftBottom: ftR.bottom, bodyBottom: bodyR.bottom, modalBottom: modalR.bottom,
+            maxLength: lab.maxLength, count: name.querySelector('.ns-name-cnt').textContent,
+            bg: labCs.backgroundColor, ink: getComputedStyle(lab).color, border: getComputedStyle(lab).borderTopWidth
           };
+          const colLR = r('.ns-col-l'), colRR = r('.ns-col-r');
           return {
             label,
             viewportW: vpW,
+            colL: { top: colLR.top, bottom: colLR.bottom, left: colLR.left, right: colLR.right, height: colLR.height },
+            colR: { top: colRR.top, bottom: colRR.bottom, left: colRR.left, right: colRR.right, height: colRR.height },
             modal: { x: modalR.left, y: modalR.top, w: modalR.width, h: modalR.height, scrollW: el.scrollWidth, clientW: el.clientWidth },
             hd: { top: hdR.top, bottom: hdR.bottom, right: hdR.right },
             tier: { top: tierR.top, bottom: tierR.bottom, left: tierR.left },
-            modLbl: { top: modLblR.top, height: modLblR.height },
-            effLbl: { top: effLblR.top, height: effLblR.height },
             modBox: { top: modBoxR.top, bottom: modBoxR.bottom, height: modBoxR.height, right: modBoxR.right, width: modBoxR.width },
             effBox: { top: effBoxR.top, bottom: effBoxR.bottom, height: effBoxR.height, left: effBoxR.left, width: effBoxR.width }
           };
@@ -914,31 +1070,31 @@ async function runDelegationSidecarFlow(browser, base, width) {
         assert(metrics.modal.y >= 0 && metrics.modal.y + metrics.modal.h <= 901, `${theme}/${width}: modal fits vertically: ${JSON.stringify(metrics.modal)}`);
         assert(metrics.modal.scrollW <= metrics.modal.clientW + 1, `${theme}/${width}: zero horizontal overflow: ${JSON.stringify(metrics.modal)}`);
 
-        // Session label: the second child of the CTA wrapper, directly under
-        // Start, full width, compact and subordinate, clear of what follows.
+        // Session name: in the footer bar, directly left of Start on the same
+        // row, as tall as Start, with a live counter; the footer sits below
+        // the scrolling body and the old model/effort summary is gone.
         const L = metrics.label;
-        assert.deepEqual(L.order.slice(0, 2), ['ns-cta', 'ns-label-in'], `${theme}/${width}: label is the sibling directly after Start: ${JSON.stringify(L.order)}`);
-        assert(L.top >= L.ctaBottom && L.top - L.ctaBottom <= 12, `${theme}/${width}: label sits right under Start: ${JSON.stringify(L)}`);
-        assert(Math.abs(L.left - L.wrapLeft) <= 1 && Math.abs(L.right - L.wrapRight) <= 1, `${theme}/${width}: label is full width of the CTA wrapper: ${JSON.stringify(L)}`);
-        assert(L.height >= 36 && L.height <= 38.01 && L.height < L.ctaHeight, `${theme}/${width}: label is compact and subordinate to Start: ${L.height} vs ${L.ctaHeight}`);
+        const LJ = JSON.stringify(L);
+        assert.deepEqual(L.order, ['ns-name', 'ns-cta'], `${theme}/${width}: name field sits directly before Start: ${LJ}`);
+        assert.equal(L.inName && L.inFooter && L.importInFooter, true, `${theme}/${width}: name and Import live in the footer: ${LJ}`);
+        assert.equal(L.sums, 0, `${theme}/${width}: no model/effort footer summary`);
+        assert(L.right <= L.ctaLeft + 0.5 && L.ctaLeft - L.right <= 12, `${theme}/${width}: name sits directly left of Start: ${LJ}`);
+        assert(Math.abs(L.top - L.ctaTop) <= 0.5 && Math.abs(L.height - L.ctaHeight) <= 0.5 && Math.abs(L.height - 36) <= 0.5, `${theme}/${width}: name shares Start's 36px row: ${LJ}`);
+        assert(L.ftTop >= L.bodyBottom - 0.5 && L.ftBottom <= L.modalBottom + 0.5, `${theme}/${width}: footer is the modal's bottom bar: ${LJ}`);
         assert.equal(L.maxLength, 64, 'label maxlength matches the route');
-        assert.equal(L.border, '0px', `${theme}/${width}: label is borderless`);
-        assert(L.bottom <= L.harTop, `${theme}/${width}: label does not overlap the harness bar`);
-        console.log(`LABEL ${theme}/${width}: h=${L.height.toFixed(1)} gap=${(L.top - L.ctaBottom).toFixed(1)} bg=${L.bg} ink=${L.ink}`);
+        assert.equal(L.count, '0/64', `${theme}/${width}: empty name counter`);
+        assert.equal(L.border, '0px', `${theme}/${width}: name input is borderless`);
+        console.log(`LABEL ${theme}/${width}: h=${L.height.toFixed(1)} gap=${(L.ctaLeft - L.right).toFixed(1)} bg=${L.bg} ink=${L.ink}`);
 
         if (width === 1280) {
-          const boxTopDiff = Math.abs(metrics.modBox.top - metrics.effBox.top);
-          const lblTopDiff = Math.abs(metrics.modLbl.top - metrics.effLbl.top);
-          const lblHeightDiff = Math.abs(metrics.modLbl.height - metrics.effLbl.height);
-          console.log(`RECTS ${theme}/${width}: modBox={top:${metrics.modBox.top.toFixed(2)},h:${metrics.modBox.height.toFixed(2)},w:${metrics.modBox.width.toFixed(2)}} effBox={top:${metrics.effBox.top.toFixed(2)},h:${metrics.effBox.height.toFixed(2)},w:${metrics.effBox.width.toFixed(2)}} topDiff=${boxTopDiff.toFixed(2)}px lblTopDiff=${lblTopDiff.toFixed(2)}px lblHeightDiff=${lblHeightDiff.toFixed(2)}px`);
-          assert(boxTopDiff < 0.005, `${theme}/${width}: Model/Effort box topDiff=${boxTopDiff}px != 0`);
-          // The Effort Jog (rail + stop labels) is taller than the 44px Model box; tops stay aligned.
-          assert(metrics.effBox.height >= metrics.modBox.height - 0.5, `${theme}/${width}: Effort Jog is at least the Model box height: ${JSON.stringify([metrics.modBox, metrics.effBox])}`);
-          assert(lblTopDiff < 0.005, `${theme}/${width}: Model/Effort label topDiff=${lblTopDiff}px != 0`);
-          assert(lblHeightDiff < 0.005, `${theme}/${width}: Model/Effort label heightDiff=${lblHeightDiff}px != 0`);
-          assert(Math.abs(metrics.modLbl.height - 22) < 0.5 && Math.abs(metrics.modBox.height - 44) < 0.5, `${theme}/${width}: 22px label + 44px control: ${JSON.stringify([metrics.modLbl, metrics.modBox])}`);
-          assert(metrics.modBox.right < metrics.effBox.left, `${theme}/${width}: Model and Effort do not overlap horizontally`);
+          const { colL, colR } = metrics;
+          assert(colR.left >= colL.right && Math.abs(colL.top - colR.top) <= 0.5, `${theme}/${width}: wells sit side by side: ${JSON.stringify([colL, colR])}`);
+          assert(Math.abs(colL.height - colR.height) <= 1, `${theme}/${width}: wells are balanced: ${JSON.stringify([colL, colR])}`);
+          assert(metrics.effBox.top >= metrics.modBox.bottom - 0.5, `${theme}/${width}: Effort stacks under Model: ${JSON.stringify([metrics.modBox, metrics.effBox])}`);
+          assert(metrics.modBox.height >= 36 && metrics.modBox.height <= 44.5, `${theme}/${width}: Model control height: ${JSON.stringify(metrics.modBox)}`);
+          console.log(`RECTS ${theme}/${width}: wells=${(colL.right - colL.left).toFixed(1)}x${colL.height.toFixed(1)} / ${(colR.right - colR.left).toFixed(1)}x${colR.height.toFixed(1)} modBox.h=${metrics.modBox.height.toFixed(1)} effBox.h=${metrics.effBox.height.toFixed(1)}`);
         } else {
+          assert(metrics.colR.top >= metrics.colL.bottom - 0.5, `${theme}/${width}: narrow wells stack: ${JSON.stringify([metrics.colL, metrics.colR])}`);
           assert(metrics.tier.top >= metrics.hd.bottom - 1, `${theme}/${width}: narrow tier pill drops cleanly below header: ${JSON.stringify(metrics)}`);
           assert(metrics.effBox.top >= metrics.modBox.bottom - 1, `${theme}/${width}: narrow Effort stacks cleanly below Model: ${JSON.stringify(metrics)}`);
           console.log(`RECTS ${theme}/${width}: narrow stacked hd.bottom=${metrics.hd.bottom.toFixed(1)} tier.top=${metrics.tier.top.toFixed(1)} modBox.bottom=${metrics.modBox.bottom.toFixed(1)} effBox.top=${metrics.effBox.top.toFixed(1)}`);
@@ -946,7 +1102,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
 
         await page.screenshot({ path: out(`ns-default-${theme}-${width}.png`) });
         await assertWorkflowRow(modal, `${theme}/${width}`);
-        await assertWorkflowLabelsFit(modal, `${theme}/${width}`, width >= 1280);
+        await assertWorkflowLabelsFit(modal, `${theme}/${width}`);
         await modal.locator('.ns-wf').screenshot({ path: out(`ns-wfrow-${theme}-${width}.png`) });
         await page.screenshot({ path: out(`ns-delegation-${theme}-${width}.png`) });
 
@@ -1009,7 +1165,6 @@ async function runDelegationSidecarFlow(browser, base, width) {
           assert.equal(await modal.locator('[data-harness="codex"]').getAttribute('aria-checked'), 'true');
           assert.equal(await modal.locator('[data-model-input]').inputValue(), 'gpt-5.4-mini');
           assert.equal(await modal.locator('[data-effort-knob]').getAttribute('aria-valuetext'), 'low');
-          assert.match(await modal.locator('.ns-cta-sum').textContent(), /codex · gpt-5\.4-mini · low/i);
 
           // 2. Editable Model combobox + custom input
           const modInp = modal.locator('[data-model-input]');
@@ -1017,7 +1172,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
           await modInp.fill('gpt-5.4-custom');
           assert.equal(await modal.locator('.ns-tag').isVisible(), true, 'unlisted custom model shows custom badge');
           assert.equal(await tierInp.inputValue(), '', 'editing model manually reverts tier to manual');
-          assert.match(await modal.locator('.ns-cta-sum').textContent(), /gpt-5\.4-custom/);
+          assert.equal(await modInp.inputValue(), 'gpt-5.4-custom');
           await page.keyboard.press('Escape'); // closes model list
 
           // 3. Effort Jog: stops, drag with live preview, label click, keyboard, reset
@@ -1177,7 +1332,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
           await page.keyboard.press('Escape');
           m = await openModal();
           assert.equal(await lin.inputValue(), '', `${theme}/${width}: reopening clears the label`);
-          assert.equal(await lin.getAttribute('placeholder'), '선택 입력 (비워두면 자동 이름 부여)');
+          assert.equal(await lin.getAttribute('placeholder'), '세션 이름 (선택)');
           if (width === 1280 && theme === 'dark') {
             await page.screenshot({ path: out(`ns-label-empty-${theme}-${width}.png`) });
             await lin.fill('  스모크 라벨  ');
@@ -1224,6 +1379,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
       }
     }
     await runUnifiedControlsFlow(browser, base);
+    await runResponsiveFlow(browser, base);
     for (const width of [1280, 480]) await runDelegationSidecarFlow(browser, base, width);
     console.log('new-session modal browser QA passed');
   } finally {

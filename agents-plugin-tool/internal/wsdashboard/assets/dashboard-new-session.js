@@ -80,23 +80,69 @@
     xBtn.setAttribute("aria-label", wsT("js.lead.ns.close"));
     xBtn.title = wsT("js.lead.ns.close");
 
-    // Header (title + location) and inline searchable Named Tier pill
+    // Header: title + location
     var hd = el.appendChild(mk("div", "ns-hd"));
     hd.appendChild(mk("h1", "sphd", wsT("js.lead.title")));
     var loc = hd.appendChild(mk("div", "sploc ns-loc"));
-    var tierBox = el.appendChild(mk("div", "ns-tier ns-cb sptiers"));
+
+    // Two symmetric recessed wells: core run setup on the left; permission,
+    // workflow, and session controls on the right. At narrow viewports the
+    // stylesheet stacks them into one column and the workflow and session
+    // control cards become accordion sections (pure CSS, no layout reads).
+    var nsBody = el.appendChild(mk("div", "ns-body"));
+    var colL = nsBody.appendChild(mk("div", "ns-col ns-col-l"));
+    colL.appendChild(mk("div", "ns-eyebrow", wsT("js.lead.ns.col.core")));
+    var colR = nsBody.appendChild(mk("div", "ns-col ns-col-r"));
+    colR.appendChild(mk("div", "ns-eyebrow", wsT("js.lead.ns.col.session")));
+    var accs = [];
+    function setAcc(tg, open) { tg.setAttribute("aria-expanded", String(!!open)); }
+    function accordion(cls, title) {
+      var box = colR.appendChild(mk("div", "ns-card ns-acc " + cls));
+      var tg = box.appendChild(rpBtn("ns-acc-tg", ""));
+      tg.type = "button";
+      tg.appendChild(mk("span", "ns-ar", "▸")).setAttribute("aria-hidden", "true");
+      tg.appendChild(mk("span", "ns-acc-t", title));
+      var part = box.appendChild(mk("div", "ns-acc-body"));
+      part.id = rpId();
+      tg.setAttribute("aria-controls", part.id);
+      setAcc(tg, false);
+      tg.addEventListener("click", function () {
+        setAcc(tg, tg.getAttribute("aria-expanded") !== "true");
+        railPopPlace();
+      });
+      accs.push(tg);
+      return { box: box, tg: tg, body: part };
+    }
+
+    // Named Tier card (searchable grouped dropdown)
+    var tierCard = colL.appendChild(mk("div", "ns-card ns-tier-card"));
+    tierCard.appendChild(mk("div", "ns-lbl", wsT("js.lead.tier")));
+    var tierBox = tierCard.appendChild(mk("div", "ns-tier ns-cb sptiers"));
     var tierPick = leadTierPicker(tierBox, tierUsable, applyTier);
 
-    // Hero Start CTA with live summary, danger badge/hint, and error line
-    var ctaW = el.appendChild(mk("div", "ns-cta-w"));
-    var start = ctaW.appendChild(rpBtn("ns-cta pbtn go", ""));
-    var startLbl = start.appendChild(mk("span", "ns-cta-lbl", wsT("js.lead.start")));
-    var startWarn = start.appendChild(mk("span", "ns-cta-warn", wsT("js.lead.ns.danger.badge")));
+    // Footer bar: messages row, Claude import with the compact danger badge,
+    // then the optional session name directly left of the primary Start CTA.
+    var ft = mk("div", "ns-ft");
+    var ftMsg = ft.appendChild(mk("div", "ns-ft-msg"));
+    ftMsg.hidden = true;
+    var ctaHint = ftMsg.appendChild(mk("p", "ns-ctahint"));
+    ctaHint.hidden = true;
+    var err = ftMsg.appendChild(mk("p", "spnote err"));
+    err.setAttribute("aria-live", "polite");
+    err.hidden = true;
+    var ftAux = ft.appendChild(mk("div", "ns-ft-aux"));
+    var importBtn = ftAux.appendChild(rpBtn("ns-import-btn", wsT("js.claude_import.trigger")));
+    importBtn.type = "button";
+    importBtn.setAttribute("data-claude-import-trigger", "1");
+    importBtn.setAttribute("data-testid", "ns-claude-import-btn");
+    importBtn.title = wsT("js.claude_import.trigger.hint");
+    var startWarn = ftAux.appendChild(mk("span", "ns-cta-warn", wsT("js.lead.ns.danger.badge")));
     startWarn.hidden = true;
-    var startSum = start.appendChild(mk("span", "ns-cta-sum"));
+    var ftLaunch = ft.appendChild(mk("div", "ns-launch"));
     // Optional session label, persisted during creation (never saved
     // with the remembered picks: the field starts empty on every open).
-    var labelIn = ctaW.appendChild(mk("input", "ns-label-in"));
+    var nameBox = ftLaunch.appendChild(mk("div", "ns-name"));
+    var labelIn = nameBox.appendChild(mk("input", "ns-label-in"));
     labelIn.type = "text";
     labelIn.maxLength = LEAD_LABEL_MAX;
     labelIn.autocomplete = "off";
@@ -104,20 +150,31 @@
     labelIn.placeholder = wsT("js.lead.label.placeholder");
     labelIn.setAttribute("aria-label", wsT("js.lead.label.aria"));
     labelIn.setAttribute("data-session-label", "1");
-    var ctaHint = ctaW.appendChild(mk("p", "ns-ctahint"));
-    ctaHint.hidden = true;
-    var err = ctaW.appendChild(mk("p", "spnote err"));
-    err.setAttribute("aria-live", "polite");
-    err.hidden = true;
+    var nameCnt = nameBox.appendChild(mk("span", "ns-name-cnt", "0/" + LEAD_LABEL_MAX));
+    nameCnt.setAttribute("aria-hidden", "true");
+    var start = ftLaunch.appendChild(rpBtn("ns-cta pbtn go", ""));
+    var startLbl = start.appendChild(mk("span", "ns-cta-lbl", wsT("js.lead.start")));
+    function drawMsg() { ftMsg.hidden = err.hidden && ctaHint.hidden; }
+    // drawName mirrors the label length and flags a double quote inline;
+    // submit still refuses it with the same message.
+    function drawName() {
+      var v = labelIn.value, quoted = v.indexOf('"') !== -1;
+      nameCnt.textContent = Array.from(v).length + "/" + LEAD_LABEL_MAX;
+      if (quoted) labelIn.setAttribute("aria-invalid", "true");
+      else labelIn.removeAttribute("aria-invalid");
+      if (nameBox.classList) nameBox.classList.toggle("invalid", quoted);
+      return quoted;
+    }
 
-    // Full-width Harness segmented bar + agy ACP usage note
-    var hsec = el.appendChild(mk("div", "ns-har spsec"));
+    // Harness card: segmented bar + one-line AgY ACP usage caption
+    var hsec = colL.appendChild(mk("div", "ns-card ns-har spsec"));
     hsec.appendChild(mk("div", "ns-lbl", wsT("js.sup.harness")));
     var seg = hsec.appendChild(mk("div", "ns-hs spseg"));
     seg.setAttribute("role", "radiogroup");
     seg.setAttribute("aria-label", wsT("js.sup.harness"));
     var hwarn = hsec.appendChild(mk("p", "spnote spterms", wsT("js.lead.agy.terms")));
     hwarn.setAttribute("role", "note");
+    hwarn.title = wsT("js.lead.agy.terms");
     hwarn.hidden = true;
     var hbtn = Object.create(null), harnessSig = "";
     function harnessButtons(keep) {
@@ -141,8 +198,9 @@
       }
     }
 
-    // Matched Model (editable combobox) + Effort (horizontal drag knob) row
-    var modSec = el.appendChild(mk("div", "ns-mod"));
+    // Model card: editable combobox stacked over the Effort Jog slider
+    var meCard = colL.appendChild(mk("div", "ns-card ns-me"));
+    var modSec = meCard.appendChild(mk("div", "ns-mod"));
     var modLbl = modSec.appendChild(mk("div", "ns-lbl"));
     modLbl.appendChild(mk("span", "ns-l", wsT("js.sup.model")));
     var modelTag = modLbl.appendChild(mk("span", "ns-tag", wsT("js.lead.ns.model.custom")));
@@ -191,7 +249,7 @@
     modelNote.hidden = true;
     modelInput.setAttribute("aria-describedby", modelNote.id);
 
-    var effSec = el.appendChild(mk("div", "ns-eff"));
+    var effSec = meCard.appendChild(mk("div", "ns-eff"));
     var effLbl = effSec.appendChild(mk("div", "ns-lbl"));
     var effL = effLbl.appendChild(mk("span", "ns-l", wsT("js.sup.effort")));
     var effVal = effL.appendChild(mk("span", "ns-v"));
@@ -208,9 +266,15 @@
       effVal.textContent = offNow ? "" : (shown || wsT("js.sup.default"));
     });
 
+    // Permission card (built below) leads the right well; the workflow and
+    // session-control cards follow it as narrow-mode accordion sections.
+    var foot = colR.appendChild(mk("div", "ns-foot"));
+    var wfAcc = accordion("ns-acc-wf", wsT("js.lead.ns.sec.workflow"));
+    wfAcc.box.hidden = true;
+    var ctlAcc = accordion("ns-acc-ctl", wsT("js.controls.title"));
     // One optional workflow row holds the mode selector and the delegation
     // switch; it is hidden while neither capability is advertised.
-    var wfRow = el.appendChild(mk("div", "ns-wf"));
+    var wfRow = wfAcc.body.appendChild(mk("div", "ns-wf"));
     wfRow.hidden = true;
     // Optional per-session workflow mode selector (always resets to workspace
     // default on open; hidden when the daemon omits workflow_mode capability).
@@ -295,6 +359,7 @@
       var cap = wmCapable(), dg = drawDelegation();
       wmSec.hidden = !cap;
       wfRow.hidden = !cap && !dg;
+      wfAcc.box.hidden = wfRow.hidden;
       if (el.classList) el.classList.toggle("ns-has-wm", cap || dg);
       if (!cap) return;
       if (P.wmPlainFolder && P.workflowMode === "wsflow") P.workflowMode = "";
@@ -355,8 +420,8 @@
       }).catch(function () { /* fail gracefully without surfacing an error */ });
     }
 
-    // Quiet recessed tonal footer band: Permission capsules + Advanced + Isolation switch
-    var foot = el.appendChild(mk("div", "ns-foot"));
+    // Permission card: level capsules + plugin isolation switch, notes, and
+    // the Advanced native mode disclosure
     var footMain = foot.appendChild(mk("div", "ns-foot-main"));
     var psec = footMain.appendChild(mk("div", "ns-fg pmsec"));
     var pLbl = psec.appendChild(mk("span", "ns-fl", wsT("js.perm.title")));
@@ -388,7 +453,7 @@
     var pNativeNote = foot.appendChild(mk("p", "ns-adv-note spdesc"));
     pNativeNote.hidden = true;
 
-    var controlsHost = foot.appendChild(mk("div", "ns-controls"));
+    var controlsHost = ctlAcc.body.appendChild(mk("div", "ns-controls"));
     var draft, panel, lifetime;
     function disposeControls() {
       if (lifetime) lifetime.abort();
@@ -430,7 +495,7 @@
       if (!panel) return false;
       var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
       var lost = draft.update(known && P.harness ? supHarness(P.harness) : undefined, P.busy || P.loading, P.level === "read-only");
-      if (lost) setErr(wsT("js.controls.changed"));
+      if (lost) { setErr(wsT("js.controls.changed")); setAcc(ctlAcc.tg, true); }
       panel.update(draft.state);
       return lost;
     }
@@ -440,6 +505,9 @@
     var perr = foot.appendChild(mk("p", "pmerr")), perrHd = perr.appendChild(mk("b"));
     perr.appendChild(mk("span", null, wsT("js.perm.refused.create")));
     perr.hidden = true;
+
+    // The footer bar follows both wells.
+    el.appendChild(ft);
 
     var footBot = foot.appendChild(mk("div", "ns-foot-bot"));
     var adv = footBot.appendChild(mk("details", "ns-adv pmadv"));
@@ -456,12 +524,6 @@
     advCap.setAttribute("aria-label", wsT("js.lead.mode"));
     var advNote = advBody.appendChild(mk("p", "ns-adv-note spdesc"));
     advNote.hidden = true;
-
-    var importBtn = footBot.appendChild(rpBtn("ns-import-btn", wsT("js.claude_import.trigger")));
-    importBtn.type = "button";
-    importBtn.setAttribute("data-claude-import-trigger", "1");
-    importBtn.setAttribute("data-testid", "ns-claude-import-btn");
-    importBtn.title = wsT("js.claude_import.trigger.hint");
 
     function fillCaps(box, modes, cur, dis, onPick) {
       var sig = modes.join("\n");
@@ -481,7 +543,7 @@
         b.disabled = !!dis;
       });
     }
-    function setErr(text) { err.textContent = text || ""; err.hidden = !text; }
+    function setErr(text) { err.textContent = text || ""; err.hidden = !text; drawMsg(); }
     function rawDraft() {
       var m = leadModelPick(P.model);
       return { model: m.model, provider: m.provider, mode: P.mode, effort: P.effort, iso: P.iso };
@@ -599,13 +661,11 @@
       if (start.classList) start.classList.toggle("danger", !!danger);
       startLbl.textContent = P.busy && P.statusText ? P.statusText : wsT(P.refused ? "js.perm.recheck" : gone ? (modes.length ? "js.perm.start.native" : "js.perm.start.plain") : (supported && level === "full") ? "js.perm.start.full" : "js.lead.start");
       startWarn.hidden = !danger;
-      var hasEff = leadEfforts(P.harness, P.model).length > 0 || !!P.effort;
-      var parts = [permHarness(P.harness), P.model || wsT("js.sup.default"), hasEff ? (P.effort || wsT("js.sup.default")) : null].filter(Boolean);
-      startSum.textContent = parts.join(" · ");
       var hint = danger === "level" ? wsT("js.lead.ns.danger.confirm") : danger === "native" ? wsT("js.lead.ns.danger.bypass") : missingModel ? wsT("js.lead.ns.model.need", permHarness(P.harness)) : "";
       ctaHint.textContent = hint;
       ctaHint.hidden = !hint;
       if (ctaHint.classList) ctaHint.classList.toggle("danger", !!danger);
+      drawMsg();
     }
     function permDraw() {
       autoPre();
@@ -691,6 +751,7 @@
       drawModelAndEffort();
       tierPick.busy = P.busy || !!P.loading;
       tierPick.draw();
+      tierCard.hidden = !!tierBox.hidden;
       if (el.classList) el.classList.toggle("ns-has-tiers", !tierBox.hidden);
       var lost = syncControls();
       var known = choicesKnown();
@@ -816,6 +877,8 @@
         if (draft) {
           draft.state.notice = refusal;
           panel.update(draft.state);
+          setAcc(ctlAcc.tg, true);
+          railPopPlace();
         } else {
           setErr(refusal);
         }
@@ -1067,6 +1130,11 @@
     xBtn.addEventListener("click", function () { railPopClose(true); });
     start.addEventListener("click", submit);
     importBtn.addEventListener("click", openClaudeImport);
+    labelIn.addEventListener("input", function () {
+      var quoted = drawName(), msg = wsT("js.session.label.no_double_quotes");
+      if (quoted) setErr(msg);
+      else if (err.textContent === msg) setErr("");
+    });
     labelIn.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229 || e.key !== "Enter") return;
       e.preventDefault();
@@ -1087,6 +1155,8 @@
       P.wmWorkspaceDefault = btnPlainFolder ? "vanilla" : "wsflow";
       adv.open = false;
       labelIn.value = "";
+      drawName();
+      accs.forEach(function (tg) { setAcc(tg, false); });
       saved = readSettings();
       picks = Object.create(null);
       if (saved.harnesses && typeof saved.harnesses === "object" && !Array.isArray(saved.harnesses)) {

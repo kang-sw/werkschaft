@@ -1,7 +1,11 @@
-/* Redesigned New Session modal (v3 hybrid): centered borderless tonal dialog
-   with inline searchable Named Tier pill, hero Start CTA, full-width Harness
-   segmented bar, matched 5fr/4fr Model + Effort row, and quiet recessed footer
-   band. Uses canonical --wb-* tokens for both light and dark themes. */
+/* Responsive New Session modal: a centered borderless tonal dialog with a
+   pinned header, a balanced two-column body of symmetric recessed wells
+   holding elevated tonal cards (core run setup | permission, workflow, and
+   session controls), and a pinned footer bar with Claude import, the compact
+   danger badge, the optional session name, and the primary Start CTA. At
+   viewports <= 820px it collapses to one narrow column whose workflow and
+   session-control cards become accordion sections. Surfaces derive from the
+   canonical --wb-* tokens for both light and dark themes. */
 .ns-scrim {
   position: fixed;
   inset: 0;
@@ -14,84 +18,115 @@
   --ns-s2: var(--wb-muted);
   --ns-s3: var(--wb-card);
   --ns-well: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-bg));
+  --ns-card: var(--wb-card);
+  --ns-input: color-mix(in srgb, var(--wb-fg) 5%, var(--wb-card));
+  --ns-input-hover: color-mix(in srgb, var(--wb-fg) 8%, var(--wb-card));
+  --ns-label: color-mix(in srgb, var(--wb-fg) 78%, var(--wb-muted-fg));
+  --ns-fg-hi: var(--wb-fg);
+  --ns-ft-bg: color-mix(in srgb, var(--wb-muted) 40%, var(--wb-card));
+  --ns-ft-input: var(--wb-card);
+  --ns-divider: color-mix(in srgb, var(--wb-fg) 8%, transparent);
   --ns-danger-fg: #ffffff;
-  --ns-seg-shadow: 0 1px 3px rgb(0 0 0 / .10), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  --ns-seg-shadow: 0 1px 3px rgb(0 0 0 / .10), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
   position: fixed;
   z-index: var(--z-modal, 70);
-  width: min(760px, calc(100vw - 24px));
+  width: min(928px, calc(100vw - 24px));
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   max-height: calc(100dvh - 16px);
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   box-sizing: border-box;
   background: var(--wb-card);
   color: var(--wb-fg);
   border-radius: 16px;
-  padding: 20px;
+  padding: 0;
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
   font-size: 13px;
   line-height: 1.45;
-  display: grid;
-  gap: 18px 22px;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-  grid-template-areas:
-    "hd tier"
-    "cta cta"
-    "har har"
-    "mod eff"
-    "foot foot";
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 .rpop.ns-modal[hidden] { display: none; }
 :root:not([data-theme="light"]) .rpop.ns-modal {
-  --ns-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
-  --ns-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
-  --ns-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --ns-s2: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card));
+  --ns-s3: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-card));
+  --ns-well: color-mix(in srgb, var(--wb-bg) 82%, #000);
+  --ns-card: color-mix(in srgb, var(--wb-fg) 3.5%, var(--wb-card));
+  --ns-input: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-card));
+  --ns-input-hover: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-card));
+  --ns-label: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg));
+  --ns-fg-hi: color-mix(in srgb, var(--wb-fg) 82%, #fff);
+  --ns-ft-bg: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
+  --ns-ft-input: var(--ns-input);
+  --ns-divider: color-mix(in srgb, var(--wb-fg) 9%, transparent);
   --ns-danger-fg: #2b0b07;
-  --ns-seg-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
+  --ns-seg-shadow: 0 1px 3px rgb(0 0 0 / .42), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent);
 }
 :root[data-theme="dark"] .rpop.ns-modal {
-  --ns-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
-  --ns-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
-  --ns-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --ns-s2: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card));
+  --ns-s3: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-card));
+  --ns-well: color-mix(in srgb, var(--wb-bg) 82%, #000);
+  --ns-card: color-mix(in srgb, var(--wb-fg) 3.5%, var(--wb-card));
+  --ns-input: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-card));
+  --ns-input-hover: color-mix(in srgb, var(--wb-fg) 13%, var(--wb-card));
+  --ns-label: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg));
+  --ns-fg-hi: color-mix(in srgb, var(--wb-fg) 82%, #fff);
+  --ns-ft-bg: color-mix(in srgb, var(--wb-bg) 70%, var(--wb-card));
+  --ns-ft-input: var(--ns-input);
+  --ns-divider: color-mix(in srgb, var(--wb-fg) 9%, transparent);
   --ns-danger-fg: #2b0b07;
-  --ns-seg-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
-}
-.rpop.ns-modal:not(.ns-has-tiers) {
-  grid-template-areas:
-    "hd hd"
-    "cta cta"
-    "har har"
-    "mod eff"
-    "foot foot";
+  --ns-seg-shadow: 0 1px 3px rgb(0 0 0 / .42), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent);
 }
 
-.rpop.ns-modal.ns-has-wm {
-  grid-template-areas:
-    "hd tier"
-    "cta cta"
-    "har har"
-    "mod eff"
-    "wm wm"
-    "foot foot";
+/* scrolling body: balanced wells that stretch to the same height */
+.rpop.ns-modal .ns-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px 16px 9px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.12fr);
+  gap: 14px;
+  align-items: stretch;
 }
-.rpop.ns-modal.ns-has-wm:not(.ns-has-tiers) {
-  grid-template-areas:
-    "hd hd"
-    "cta cta"
-    "har har"
-    "mod eff"
-    "wm wm"
-    "foot foot";
+.rpop.ns-modal .ns-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px;
+  border-radius: 13px;
+  background: var(--ns-well);
+}
+.rpop.ns-modal .ns-eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  color: var(--ns-label);
+  padding: 0 2px;
+}
+.rpop.ns-modal .ns-card,
+.rpop.ns-modal .ns-foot {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--ns-card);
 }
 
 /* close button */
 .rpop.ns-modal .ns-x {
   position: absolute;
-  top: 14px;
+  top: 9px;
   right: 14px;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 50%;
   background: transparent;
@@ -104,39 +139,47 @@
   padding: 0;
   z-index: 3;
 }
-.rpop.ns-modal .ns-x:hover { background: var(--wb-wash); color: var(--wb-fg); }
+.rpop.ns-modal .ns-x:hover { background: var(--wb-wash); color: var(--ns-fg-hi); }
 .rpop.ns-modal .ns-x:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 
 /* header */
 .rpop.ns-modal .ns-hd {
-  grid-area: hd;
-  align-self: center;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
+  padding: 10px 56px 8px 18px;
 }
-.rpop.ns-modal:not(.ns-has-tiers) .ns-hd { padding-right: 36px; }
 .rpop.ns-modal .ns-hd .sphd {
   margin: 0;
-  font-size: 18px;
+  flex: none;
+  font-size: 16.5px;
   font-weight: 800;
-  letter-spacing: -.01em;
+  letter-spacing: -.015em;
   line-height: 1.25;
+  color: var(--ns-fg-hi);
+  white-space: nowrap;
 }
 .rpop.ns-modal .ns-loc {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 3px;
-  color: var(--wb-muted-fg);
-  font-size: 12px;
+  gap: 6px;
   min-width: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ns-s2);
+  color: var(--ns-label);
+  font-size: 11.5px;
   overflow: hidden;
   white-space: nowrap;
 }
-.rpop.ns-modal .ns-loc .i { width: 12px; height: 12px; flex: none; opacity: .75; }
-.rpop.ns-modal .ns-loc > b { color: var(--wb-fg); font-weight: 600; flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
-.rpop.ns-modal .ns-loc > span { flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.rpop.ns-modal .ns-loc:empty { display: none; }
+.rpop.ns-modal .ns-loc .i { width: 12px; height: 12px; flex: none; opacity: .82; }
+.rpop.ns-modal .ns-loc > b { color: var(--ns-fg-hi); font-weight: 600; flex: 0 0 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.rpop.ns-modal .ns-loc > span { color: var(--ns-fg-hi); font-weight: 600; flex: 0 0 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .rpop.ns-modal .ns-loc code {
-  font: 11.5px var(--wb-mono);
+  font: 500 11px var(--wb-mono);
   min-width: 0;
   flex: 1 1 0;
   overflow: hidden;
@@ -156,8 +199,9 @@
   gap: 8px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--wb-muted-fg);
-  margin: 0 0 8px;
+  color: var(--ns-fg-hi);
+  margin: 0;
+  min-height: 20px;
 }
 .rpop.ns-modal .ns-lbl .ns-l {
   display: inline-flex;
@@ -191,85 +235,134 @@
   white-space: nowrap;
 }
 
-/* hero CTA */
-.rpop.ns-modal .ns-cta-w {
-  grid-area: cta;
+/* footer bar: messages row, import + danger badge, session name + Start */
+.rpop.ns-modal .ns-ft {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
   min-width: 0;
-  display: grid;
-  gap: 6px;
+  padding: 9px 16px;
+  background: var(--ns-ft-bg);
 }
-.rpop.ns-modal .ns-cta {
+.rpop.ns-modal .ns-ft-msg {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rpop.ns-modal .ns-ft-aux {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.rpop.ns-modal .ns-launch {
+  margin-left: auto;
+  flex: 1 1 320px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.rpop.ns-modal .ns-cta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
   border: 0;
   cursor: pointer;
   background: var(--wb-primary);
   color: var(--wb-primary-fg);
-  border-radius: 14px;
-  padding: 18px 22px;
-  text-align: left;
-  box-shadow: 0 6px 22px color-mix(in srgb, var(--wb-primary) 28%, transparent);
-  transition: filter .12s, transform .06s;
+  border-radius: 9px;
+  padding: 0 18px;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--wb-primary) 28%, transparent);
+  transition: filter .1s, transform .06s, background-color .12s;
 }
-.rpop.ns-modal .ns-cta:hover:not(:disabled) { filter: brightness(1.06); }
+.rpop.ns-modal .ns-cta:hover:not(:disabled) { filter: brightness(1.07); }
 .rpop.ns-modal .ns-cta:active:not(:disabled) { transform: translateY(1px); }
 .rpop.ns-modal .ns-cta:disabled { opacity: .5; cursor: default; box-shadow: none; }
 .rpop.ns-modal .ns-cta:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 .rpop.ns-modal .ns-cta-lbl {
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -.01em;
+  font: 800 13px/1 var(--wb-sans);
   white-space: nowrap;
 }
 .rpop.ns-modal .ns-cta-warn {
-  font: 700 11px/1 var(--wb-sans);
-  background: color-mix(in srgb, var(--ns-danger-fg) 20%, transparent);
-  color: inherit;
-  padding: 4px 8px;
+  flex: none;
+  font: 700 10.5px/1 var(--wb-sans);
+  background: color-mix(in srgb, var(--wb-fail) 20%, transparent);
+  color: var(--wb-fail);
+  padding: 5px 8px;
   border-radius: 999px;
   white-space: nowrap;
-}
-.rpop.ns-modal .ns-cta-sum {
-  margin-left: auto;
-  font: 600 13px var(--wb-mono);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: .88;
 }
 .rpop.ns-modal .ns-cta.pbtn.go.danger,
 .rpop.ns-modal .ns-cta.danger {
   background: var(--wb-fail);
   color: var(--ns-danger-fg);
-  box-shadow: 0 6px 22px color-mix(in srgb, var(--wb-fail) 28%, transparent);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--wb-fail) 28%, transparent);
 }
 .rpop.ns-modal .ns-cta.danger:focus-visible { outline-color: var(--wb-fail); }
-/* optional session label: a quiet recessed well under the hero CTA, clearly
-   lighter than the CTA it follows */
-.rpop.ns-modal .ns-label-in {
-  display: block;
+/* optional session name: a raised input directly left of Start */
+.rpop.ns-modal .ns-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
-  width: 100%;
   height: 36px;
-  margin: 4px 0 0;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--ns-s2);
-  color: var(--wb-fg);
-  font: 13px var(--wb-sans);
-  outline: none;
-  transition: box-shadow .1s, background-color .1s;
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 148px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--ns-ft-input);
+  transition: background-color .1s, box-shadow .1s;
 }
-.rpop.ns-modal .ns-label-in::placeholder { color: var(--wb-muted-fg); opacity: .85; }
-.rpop.ns-modal .ns-label-in:hover:not(:disabled):not(:focus) { background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2)); }
-.rpop.ns-modal .ns-label-in:focus { background: var(--ns-s2); box-shadow: 0 0 0 1.5px var(--wb-primary); }
+.rpop.ns-modal .ns-name::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background-color: var(--wb-muted-fg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z'/%3E%3Ccircle cx='7.5' cy='7.5' r='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z'/%3E%3Ccircle cx='7.5' cy='7.5' r='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.rpop.ns-modal .ns-name:hover { background: var(--ns-input-hover); }
+.rpop.ns-modal .ns-name:focus-within {
+  background: var(--ns-input-hover);
+  box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 3px color-mix(in srgb, var(--wb-primary) 18%, transparent);
+}
+.rpop.ns-modal .ns-name.invalid,
+.rpop.ns-modal .ns-name.invalid:focus-within { box-shadow: 0 0 0 1.5px var(--wb-fail); }
+.rpop.ns-modal .ns-label-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ns-fg-hi);
+  font: 500 12.5px var(--wb-sans);
+  outline: none;
+}
+.rpop.ns-modal .ns-label-in::placeholder { color: var(--wb-muted-fg); opacity: .9; font-size: 12px; }
 .rpop.ns-modal .ns-label-in:disabled { opacity: .5; cursor: default; }
+.rpop.ns-modal .ns-name-cnt {
+  flex: none;
+  font: 600 10px/1 var(--wb-mono);
+  color: var(--wb-muted-fg);
+  font-variant-numeric: tabular-nums;
+}
+.rpop.ns-modal .ns-name.invalid .ns-name-cnt { color: var(--wb-fail); }
 .rpop.ns-modal .ns-ctahint {
-  margin: 0 4px;
+  margin: 0;
   font-size: 11.5px;
   color: var(--wb-muted-fg);
 }
@@ -280,14 +373,14 @@
 .rpop.ns-modal .ns-cb-in {
   display: flex;
   align-items: center;
-  background: var(--ns-s2);
-  border-radius: 12px;
+  background: var(--ns-input);
+  border-radius: 10px;
   transition: box-shadow .1s, background-color .1s;
 }
-.rpop.ns-modal .ns-cb-in:hover:not([data-off]) { background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2)); }
+.rpop.ns-modal .ns-cb-in:hover:not([data-off]) { background: var(--ns-input-hover); }
 .rpop.ns-modal .ns-cb-in:focus-within {
-  background: var(--ns-s2);
-  box-shadow: 0 0 0 1.5px var(--wb-primary);
+  background: var(--ns-input-hover);
+  box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 4px color-mix(in srgb, var(--wb-primary) 18%, transparent);
 }
 .rpop.ns-modal .ns-cb-in[data-off] { opacity: .45; pointer-events: none; }
 .rpop.ns-modal .ns-cb input {
@@ -309,14 +402,25 @@
 .rpop.ns-modal .ns-cb-tg {
   border: 0;
   background: transparent;
-  color: var(--wb-muted-fg);
-  padding: 0 12px;
+  color: var(--ns-label);
+  padding: 0 14px;
   align-self: stretch;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 0;
   flex: none;
+  display: inline-flex;
+  align-items: center;
 }
-.rpop.ns-modal .ns-cb-tg:hover:not(:disabled) { color: var(--wb-fg); }
+/* crisp CSS chevron in place of the text glyph */
+.rpop.ns-modal .ns-cb-tg::after {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-top: 5.5px solid currentColor;
+}
+.rpop.ns-modal .ns-cb-tg:hover:not(:disabled) { color: var(--ns-fg-hi); }
 .rpop.ns-modal .ns-cb-list {
   position: absolute;
   z-index: 30;
@@ -388,31 +492,32 @@
   font-style: normal;
 }
 
-/* inline Named Tier pill in header */
+/* Named Tier card: grouped searchable dropdown */
 .rpop.ns-modal .ns-tier {
-  grid-area: tier;
-  margin-right: 38px;
-  align-self: center;
   min-width: 0;
   display: block;
   padding: 0;
   border-top: 0;
 }
 .rpop.ns-modal .ns-tier .ns-cb-in {
-  min-height: 38px;
-  border-radius: 999px;
+  box-sizing: border-box;
+  height: 40px;
+  border-radius: 10px;
 }
 .rpop.ns-modal .ns-tier .ns-tl {
-  font: 700 11.5px var(--wb-sans);
-  color: var(--wb-muted-fg);
-  padding-left: 14px;
+  font: 700 10.5px/1 var(--wb-sans);
+  color: var(--ns-fg-hi);
+  background: var(--ns-s3);
+  margin-left: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
   white-space: nowrap;
   flex: none;
 }
 .rpop.ns-modal .ns-tier input {
   font: 13px var(--wb-sans);
-  height: auto;
-  padding: 9px 8px;
+  height: 100%;
+  padding: 0 8px;
 }
 .rpop.ns-modal .ns-tier input.set {
   font-family: var(--wb-mono);
@@ -420,19 +525,15 @@
   font-weight: 600;
 }
 
-/* full-width Harness segmented bar */
-.rpop.ns-modal .ns-har {
-  grid-area: har;
-  min-width: 0;
-  display: block;
-}
+/* Harness card: high-contrast segmented radio bar */
+.rpop.ns-modal .ns-har { min-width: 0; }
 .rpop.ns-modal .ns-hs {
   display: flex;
   width: 100%;
   box-sizing: border-box;
-  background: var(--ns-s2);
+  background: var(--ns-well);
   border-radius: 999px;
-  padding: 3px;
+  padding: 4px;
   gap: 3px;
 }
 .rpop.ns-modal .ns-hs button {
@@ -441,55 +542,65 @@
   border: 0;
   cursor: pointer;
   background: transparent;
-  color: var(--wb-muted-fg);
+  color: var(--ns-label);
   border-radius: 999px;
-  padding: 9px 8px;
+  padding: 8px 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
-  font-weight: 700;
-  transition: background-color .1s, color .1s;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color .1s, color .1s, box-shadow .1s;
 }
 .rpop.ns-modal .ns-hs button:hover:not(:disabled) {
   background: var(--wb-wash);
-  color: var(--wb-fg);
+  color: var(--ns-fg-hi);
 }
 .rpop.ns-modal .ns-hs button[aria-checked="true"] {
-  background: var(--ns-s3);
-  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--ns-s3));
+  color: var(--ns-fg-hi);
+  font-weight: 700;
   box-shadow: var(--ns-seg-shadow);
 }
 .rpop.ns-modal .ns-hs button:disabled { opacity: .42; cursor: not-allowed; }
 .rpop.ns-modal .ns-hs button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+/* subtle one-line AgY caption (the full text stays in its title) */
 .rpop.ns-modal .spnote.spterms {
-  margin-top: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  font-size: 12px;
+  margin: 0;
+  padding: 2px 3px 0;
+  border-radius: 0;
+  background: none;
   box-shadow: none;
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 
-/* matched Model + Effort row: exact label height and 44px control wells */
-.rpop.ns-modal .ns-mod { grid-area: mod; align-self: start; min-width: 0; }
-.rpop.ns-modal .ns-eff { grid-area: eff; align-self: start; min-width: 0; }
+/* Model card: model combobox stacked over the Effort Jog */
+.rpop.ns-modal .ns-me { gap: 11px; }
+.rpop.ns-modal .ns-mod,
+.rpop.ns-modal .ns-eff { min-width: 0; }
+.rpop.ns-modal .ns-eff {
+  padding-top: 9px;
+  box-shadow: inset 0 1px 0 var(--ns-divider);
+}
 .rpop.ns-modal .ns-mod .ns-lbl,
 .rpop.ns-modal .ns-eff .ns-lbl {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 22px;
-  min-height: 22px;
-  margin: 0 0 8px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0 0 7px;
   line-height: 1;
 }
 .rpop.ns-modal .ns-mod .ns-cb-in {
   box-sizing: border-box;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--ns-s2);
+  height: 40px;
+  border-radius: 10px;
 }
+.rpop.ns-modal .ns-mod .ns-cb input { font-weight: 700; }
 /* discrete horizontal effort Jog slider (o---o---o): a filled primary rail
    up to a circular thumb over stop dots, with clickable stop labels below.
    --jog-p (0..1) drives the fill scale and the thumb translation, so motion
@@ -498,8 +609,8 @@
   --jog-p: 0;
   box-sizing: border-box;
   padding: 10px 18px 7px;
-  border-radius: 12px;
-  background: var(--ns-s2);
+  border-radius: 10px;
+  background: var(--ns-input);
   outline: none;
   touch-action: none;
   user-select: none;
@@ -507,7 +618,7 @@
   cursor: pointer;
   transition: background-color .1s, box-shadow .1s;
 }
-.rpop.ns-modal .ns-eff .ns-jog:hover:not([data-off]) { background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2)); }
+.rpop.ns-modal .ns-eff .ns-jog:hover:not([data-off]) { background: var(--ns-input-hover); }
 .rpop.ns-modal .ns-eff .ns-jog:focus-visible,
 .rpop.ns-modal .ns-eff .ns-jog.dragging {
   box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 4px color-mix(in srgb, var(--wb-primary) 18%, transparent);
@@ -528,7 +639,7 @@
   height: 4px;
   border-radius: 999px;
 }
-.rpop.ns-modal .ns-jog-rail::before { background: color-mix(in srgb, var(--wb-fg) 16%, var(--ns-s2)); }
+.rpop.ns-modal .ns-jog-rail::before { background: color-mix(in srgb, var(--wb-fg) 16%, var(--ns-input)); }
 .rpop.ns-modal .ns-jog-fill {
   background: var(--wb-primary);
   transform-origin: left center;
@@ -544,7 +655,7 @@
   height: 12px;
   margin-left: -6px;
   border-radius: 50%;
-  background: var(--ns-s2);
+  background: var(--ns-input);
   box-shadow: inset 0 0 0 2px var(--wb-muted-fg);
   transition: background-color .1s, box-shadow .1s;
 }
@@ -609,12 +720,11 @@
 
 /* optional per-session workflow row: mode selector and delegation switch */
 .rpop.ns-modal .ns-wf {
-  grid-area: wm;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 14px 22px;
+  gap: 10px 22px;
 }
 .rpop.ns-modal .ns-wf[hidden] { display: none; }
 /* The selector never narrows below its labels' single-line width (capped at
@@ -627,7 +737,7 @@
 .rpop.ns-modal .ns-wm[hidden] { display: none; }
 .rpop.ns-modal .ns-wm .ns-hs button {
   flex: 1 1 auto;
-  padding: 8px 12px;
+  padding: 6px 12px;
   font-size: 12.5px;
   line-height: 1.25;
   text-align: center;
@@ -649,7 +759,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 34px;
+  min-height: 28px;
 }
 .rpop.ns-modal .ns-dg-desc {
   margin: 0;
@@ -658,42 +768,35 @@
   color: var(--wb-muted-fg);
 }
 
-/* quiet recessed tonal footer band */
+/* Permission card: title, level pills, native map + Advanced disclosure
+   beside the plugin isolation switch, then notes. The grouping wrappers
+   are layout-transparent so the card lays every control out on one grid. */
 .rpop.ns-modal .ns-foot {
-  grid-area: foot;
-  min-width: 0;
-  background: var(--ns-well);
-  border-radius: 12px;
-  padding: 11px 13px;
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
   color: var(--wb-muted-fg);
   font-size: 12px;
 }
-.rpop.ns-modal .ns-foot-main {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  align-items: center;
-  justify-content: space-between;
-  min-width: 0;
-}
-.rpop.ns-modal .ns-controls {
-  min-width: 0;
-  margin-block: 4px;
-}
-.rpop.ns-modal .ns-fg {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
+.rpop.ns-modal .ns-foot-main,
+.rpop.ns-modal .ns-foot .ns-fg,
+.rpop.ns-modal .ns-foot-bot { display: contents; }
+.rpop.ns-modal .ns-foot .ns-fl { order: 1; flex: 1 1 100%; }
+.rpop.ns-modal .ns-foot .pmseg,
+.rpop.ns-modal .ns-foot .ns-native-cap { order: 2; flex: 1 1 100%; }
+.rpop.ns-modal .ns-foot .ns-map { order: 3; }
+.rpop.ns-modal .ns-foot .ns-adv { order: 4; }
+.rpop.ns-modal .ns-foot-main > .ns-sw { order: 5; margin-left: auto; align-self: flex-start; }
+.rpop.ns-modal .ns-foot .ns-offnote { order: 6; flex: 1 1 100%; }
+.rpop.ns-modal .ns-foot > .ns-adv-note { order: 7; flex: 1 1 100%; }
+.rpop.ns-modal .ns-foot > .ns-fine { order: 8; flex: 1 1 100%; }
+.rpop.ns-modal .ns-foot > .pmerr { order: 9; flex: 1 1 100%; }
+.rpop.ns-modal .ns-controls { min-width: 0; }
 .rpop.ns-modal .ns-fl {
-  color: var(--wb-muted-fg);
+  color: var(--ns-fg-hi);
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .rpop.ns-modal .ns-cap,
@@ -701,7 +804,7 @@
   width: auto;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 4px;
   background: transparent;
   padding: 0;
   border-radius: 0;
@@ -710,29 +813,35 @@
 .rpop.ns-modal .pmseg.ns-cap button {
   flex: 0 0 auto;
   border: 0;
-  background: var(--wb-wash);
-  color: var(--wb-muted-fg);
+  background: var(--ns-input);
+  color: var(--ns-label);
   padding: 3px 9px;
   border-radius: 999px;
   cursor: pointer;
   font: 500 11.5px/1.35 var(--wb-sans);
   white-space: nowrap;
 }
+.rpop.ns-modal .pmseg.ns-cap button,
+.rpop.ns-modal .ns-native-cap button {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  font-weight: 600;
+}
 .rpop.ns-modal .ns-cap button:hover:not(:disabled),
-.rpop.ns-modal .pmseg.ns-cap button:hover:not(:disabled) { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-fg) 10%, transparent); }
+.rpop.ns-modal .pmseg.ns-cap button:hover:not(:disabled) { color: var(--ns-fg-hi); background: var(--ns-input-hover); }
 .rpop.ns-modal .ns-cap button[aria-checked="true"],
 .rpop.ns-modal .pmseg.ns-cap button[aria-checked="true"] {
-  background: var(--ns-s3);
-  color: var(--wb-fg);
+  background: color-mix(in srgb, var(--wb-primary) 20%, var(--ns-s3));
+  color: var(--ns-fg-hi);
   font-weight: 700;
-  box-shadow: inset 0 0 0 1px var(--wb-line);
+  box-shadow: var(--ns-seg-shadow);
 }
 .rpop.ns-modal .ns-cap button.full[aria-checked="true"],
 .rpop.ns-modal .pmseg.ns-cap button.full[aria-checked="true"],
 .rpop.ns-modal .ns-cap button.dng[aria-checked="true"] {
   background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card));
   color: var(--wb-fail);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 42%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 55%, transparent);
 }
 .rpop.ns-modal .ns-cap button:disabled,
 .rpop.ns-modal .pmseg.ns-cap button:disabled { opacity: .45; cursor: not-allowed; }
@@ -781,35 +890,27 @@
 }
 .rpop.ns-modal .pmerr b { color: var(--wb-fail); }
 
-/* collapsed Advanced native mode disclosure + bottom-right Claude import hook */
-.rpop.ns-modal .ns-foot-bot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  min-width: 0;
-}
+/* collapsed Advanced native mode disclosure + footer Claude import */
 .rpop.ns-modal .ns-adv {
   width: auto;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 .rpop.ns-modal .ns-import-btn {
-  margin-left: auto;
-  align-self: flex-start;
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  height: 36px;
   border: 0;
-  background: var(--ns-s3);
+  background: var(--ns-s2);
   color: var(--wb-fg);
-  padding: 6px 12px;
-  border-radius: 8px;
-  font: 600 12px/1.3 var(--wb-sans);
+  padding: 0 12px;
+  border-radius: 9px;
+  font: 600 12px/1 var(--wb-sans);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color .1s, color .1s;
@@ -824,12 +925,12 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 3-6.7L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .rpop.ns-modal .ns-import-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--wb-primary) 16%, var(--ns-s3));
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--ns-s2));
   color: var(--wb-fg);
 }
 .rpop.ns-modal .ns-import-btn:focus-visible {
-  outline: 1.5px solid var(--wb-primary);
-  outline-offset: 1px;
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 2px;
 }
 .rpop.ns-modal .ns-import-btn:disabled {
   opacity: .45;
@@ -909,60 +1010,108 @@
 .rpop.ns-modal .ns-sw[aria-checked="true"] i { background: color-mix(in srgb, var(--wb-primary) 55%, var(--ns-s2)); }
 .rpop.ns-modal .ns-sw[aria-checked="true"] i::after { left: 14px; background: var(--wb-primary); }
 
-@media (max-width: 700px) {
-  .rpop.ns-modal {
-    width: min(440px, calc(100vw - 16px));
-    padding: 16px;
-    gap: 14px;
+/* accordion sections: plain cards in the wide layout */
+.rpop.ns-modal .ns-acc-tg { display: none; }
+.rpop.ns-modal .ns-acc-body { display: grid; gap: 8px; min-width: 0; }
+
+/* The session controls console sits flat inside its card, laid out like
+   the mockup: heading with the high-impact meter on one row, the modes list
+   full width, then high-impact rights as a two-column grid of compact
+   tonal tiles. Row hints clamp to one line (each row keeps the full text
+   in its title and aria-description); the status chips and footer
+   reminders repeat the switch states and column notes, so they are hidden
+   here only. */
+.rpop.ns-modal .d-session-controls {
+  --sc-well: transparent;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 0;
+  background: transparent;
+}
+.rpop.ns-modal .d-session-controls > :not(.d-sc-header):not(.d-sc-summary) { grid-column: 1 / -1; }
+.rpop.ns-modal .d-session-controls .d-sc-header { margin: 0; min-width: 0; }
+.rpop.ns-modal .d-session-controls .d-sc-eyebrow,
+.rpop.ns-modal .d-session-controls .d-sc-close,
+.rpop.ns-modal .d-session-controls .d-sc-chips,
+.rpop.ns-modal .d-session-controls .d-sc-footer { display: none; }
+.rpop.ns-modal .d-session-controls .d-sc-heading-text { font: 700 12.5px/1.3 var(--wb-sans); color: var(--ns-fg-hi); }
+.rpop.ns-modal .d-session-controls .d-sc-summary { margin: 0; padding: 0; background: none; }
+.rpop.ns-modal .d-session-controls .d-sc-counter { font-size: 10.5px; color: var(--wb-muted-fg); }
+.rpop.ns-modal .d-session-controls .d-sc-columns { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.rpop.ns-modal .d-session-controls .d-sc-column { padding: 0; border-radius: 0; }
+.rpop.ns-modal .d-session-controls .d-sc-heading { margin: 0 2px 2px; }
+.rpop.ns-modal .d-session-controls .d-sc-row {
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 8px;
+}
+.rpop.ns-modal .d-session-controls .d-sc-name { font-size: 12px; color: var(--ns-fg-hi); }
+.rpop.ns-modal .d-session-controls .d-sc-hint {
+  margin-top: 0;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rpop.ns-modal .d-session-controls .d-sc-sub { margin: 0 2px 2px 14px; padding: 2px; background: var(--ns-s2); }
+.rpop.ns-modal .d-session-controls .d-sc-pre-router { margin-top: 2px; }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 5px;
+}
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > :not(.d-sc-row) { grid-column: 1 / -1; }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row { background: var(--ns-s2); }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row:enabled:hover { background: var(--ns-input-hover); }
+
+/* Narrow: one column; workflow and session controls become accordions,
+   and the footer wraps onto two rows (import, then name + Start). */
+@media (max-width: 820px) {
+  .rpop.ns-modal { width: min(600px, calc(100vw - 16px)); }
+  .rpop.ns-modal .ns-hd { padding: 11px 50px 9px 16px; }
+  .rpop.ns-modal .ns-x { top: 9px; right: 12px; }
+  .rpop.ns-modal .ns-body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "hd"
-      "tier"
-      "cta"
-      "har"
-      "mod"
-      "eff"
-      "foot";
+    gap: 10px;
+    padding: 10px 12px;
   }
-  .rpop.ns-modal:not(.ns-has-tiers) {
-    grid-template-areas:
-      "hd"
-      "cta"
-      "har"
-      "mod"
-      "eff"
-      "foot";
+  .rpop.ns-modal .ns-col { padding: 9px; gap: 8px; }
+  .rpop.ns-modal .ns-eyebrow { display: none; }
+  .rpop.ns-modal .ns-card,
+  .rpop.ns-modal .ns-foot { padding: 8px 10px; }
+  .rpop.ns-modal .ns-acc { padding: 0; gap: 0; }
+  .rpop.ns-modal .ns-acc-tg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--ns-fg-hi);
+    padding: 9px 12px;
+    cursor: pointer;
+    text-align: left;
+    font: 700 12px/1.3 var(--wb-sans);
   }
-  .rpop.ns-modal.ns-has-wm {
-    grid-template-areas:
-      "hd"
-      "tier"
-      "cta"
-      "har"
-      "mod"
-      "eff"
-      "wm"
-      "foot";
-  }
-  .rpop.ns-modal.ns-has-wm:not(.ns-has-tiers) {
-    grid-template-areas:
-      "hd"
-      "cta"
-      "har"
-      "mod"
-      "eff"
-      "wm"
-      "foot";
-  }
+  .rpop.ns-modal .ns-acc-tg:hover { background: var(--wb-wash); }
+  .rpop.ns-modal .ns-acc-tg:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+  .rpop.ns-modal .ns-acc-tg .ns-ar { font-size: 9px; color: var(--ns-label); transition: transform .14s; }
+  .rpop.ns-modal .ns-acc-tg[aria-expanded="true"] .ns-ar { transform: rotate(90deg); color: var(--wb-primary); }
+  .rpop.ns-modal .ns-acc-body { padding: 0 10px 9px; }
+  .rpop.ns-modal .ns-acc-tg[aria-expanded="false"] + .ns-acc-body { display: none; }
+  .rpop.ns-modal .ns-hs button { padding: 6px 4px; }
   .rpop.ns-modal .ns-wm .ns-hs button[data-wm=""] { flex: 1 1 100%; }
   .rpop.ns-modal .ns-wm .ns-hs button[data-wm="wsflow"],
   .rpop.ns-modal .ns-wm .ns-hs button[data-wm="vanilla"] { flex: 1 1 40%; }
-  .rpop.ns-modal .ns-hd { padding-right: 34px; }
-  .rpop.ns-modal .ns-tier { margin-right: 0; }
+  .rpop.ns-modal .ns-ft { gap: 8px; padding: 9px 14px; }
+  .rpop.ns-modal .ns-launch { flex: 1 1 100%; margin-left: 0; }
+  .rpop.ns-modal .ns-name { max-width: none; }
+}
+@media (max-width: 480px) {
   .rpop.ns-modal .ns-hs { flex-wrap: wrap; border-radius: 16px; }
   .rpop.ns-modal .ns-hs button { flex: 1 1 40%; }
-  .rpop.ns-modal .ns-cta { padding: 14px 16px; flex-wrap: wrap; gap: 6px 10px; }
-  .rpop.ns-modal .ns-cta-lbl { font-size: 17px; }
-  .rpop.ns-modal .ns-cta-sum { font-size: 12px; }
-  .rpop.ns-modal .ns-label-in { height: 38px; font-size: 14px; }
+  .rpop.ns-modal .ns-name { min-width: 0; }
 }
