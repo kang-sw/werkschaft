@@ -506,9 +506,13 @@ func (s *State) closeStateEvent(topic, text string, now time.Time) {
 	s.appendStateEvent(topic, r, text, now)
 }
 
-func (s *State) structuralWarnings() string {
-	states := s.TopicStates()
-	var discussing, waiting []string
+// structuralWarnings returns the response-only structural advisories. tickets
+// may be nil (no ticket awareness); it is consulted only for waiting topics
+// with no open item that declare a ticket target.
+func (s *State) structuralWarnings(tickets TicketResolver) string {
+	fold := foldTopicStateEventsMode(s.stateEvents(), tickets != nil, false)
+	states := fold.states
+	var discussing, waiting, implementingTopics []string
 	implementing := false
 	for topic, view := range states {
 		if s.topicClosed(topic) || view.State == nil {
@@ -517,6 +521,7 @@ func (s *State) structuralWarnings() string {
 		switch view.State.Value {
 		case StateImplementing:
 			implementing = true
+			implementingTopics = append(implementingTopics, topic)
 		case StateWaiting:
 			waiting = append(waiting, topic)
 		case StateDiscussing:
@@ -532,6 +537,8 @@ func (s *State) structuralWarnings() string {
 			}
 		}
 	}
+	// names rewrites its argument in place; the ticket check needs raw keys.
+	waitingKeys := slices.Clone(waiting)
 	names := func(topics []string) string {
 		sort.Strings(topics)
 		for i, topic := range topics {
@@ -546,5 +553,71 @@ func (s *State) structuralWarnings() string {
 	if len(waiting) > 0 && !implementing {
 		warnings = append(warnings, "waiting_without_implementing: "+names(waiting))
 	}
+	if tickets != nil {
+		if w := s.waitingReadyUnstarted(tickets, waitingKeys, fold.waiting, implementingTopics); w != "" {
+			warnings = append(warnings, w)
+		}
+	}
 	return strings.Join(warnings, "\n")
+}
+
+// waitingReadyUnstarted names waiting topics with no open item whose ticket
+// target is ready but not started. Response-only. Lookups are bounded to
+// ticket targets of qualifying topics and memoized per stem.
+func (s *State) waitingReadyUnstarted(tickets TicketResolver, waiting []string, decls map[string]waitingDeclaration, implementing []string) string {
+	leases, _ := tickets.(TicketLeaseResolver)
+	memo := map[string]bool{}
+	boardStarted := func(stem string) bool {
+		for _, topic := range implementing {
+			if i := s.topicDocIndex(topic); i >= 0 && slices.Contains(s.Topics[i].Tickets, stem) {
+				return true
+			}
+		}
+		return false
+	}
+	offending := func(stem string) bool {
+		if v, ok := memo[stem]; ok {
+			return v
+		}
+		v := false
+		if status, ok := tickets.TicketStatus(stem); ok && status == TicketReady {
+			started, known := false, false
+			if leases != nil {
+				started, known = leases.TicketStarted(stem)
+			}
+			if !known {
+				started = boardStarted(stem)
+			}
+			v = !started
+		}
+		memo[stem] = v
+		return v
+	}
+	sort.Strings(waiting)
+	var parts []string
+	for _, topic := range waiting {
+		open := false
+		for _, item := range s.Items {
+			if item.Topic == topic && item.Status == StatusOpen {
+				open = true
+				break
+			}
+		}
+		if open {
+			continue
+		}
+		var stems []string
+		for _, token := range decls[topic].Targets {
+			if stem, ok := strings.CutPrefix(token, "ticket:"); ok && offending(stem) {
+				stems = append(stems, "ticket:"+stem)
+			}
+		}
+		if len(stems) > 0 {
+			parts = append(parts, fmt.Sprintf("%q (%s)", s.TopicLabel(topic), strings.Join(stems, ", ")))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "waiting_ready_unstarted: " + strings.Join(parts, ", ")
 }

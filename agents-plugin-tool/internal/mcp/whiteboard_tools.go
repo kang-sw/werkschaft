@@ -265,6 +265,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				SourceRoot:         rec.Root,
 				ResolvePanelSource: sourceResolver,
 				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
+				Tickets:            &whiteboardApplyTickets{root: rec.Root, load: func() *ownershipView { return s.loadOwnershipView(rec.Root, true) }},
 			}
 			if sublead != nil && !sidecar {
 				env.StatusAuthor = sublead.author

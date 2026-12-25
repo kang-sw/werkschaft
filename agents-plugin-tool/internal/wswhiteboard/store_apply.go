@@ -309,7 +309,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		out.PreExistingOpenAsks = append(out.PreExistingOpenAsks, TopicOpenAsks{Topic: topic, Items: items})
 	}
 	out.MockupBundles = pendingBundles
-	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), work.structuralWarnings())
+	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), work.structuralWarnings(env.Tickets))
 	return work, out, updates
 }
 
