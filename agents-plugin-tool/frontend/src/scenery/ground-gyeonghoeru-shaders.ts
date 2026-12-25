@@ -90,6 +90,9 @@ vec3 toWorld(vec3 d){ return vec3(d.x * uRot.x + d.z * uRot.y, d.y, d.z * uRot.x
 vec3 encodeRefl(vec3 c){ return sqrt(clamp(c / 3.0, 0.0, 1.0)); }
 vec3 decodeRefl(vec3 e){ return e * e * 3.0; }
 float luma(vec3 c){ return dot(c, vec3(0.30, 0.59, 0.11)); }
+// per-fixture variance of the night floodlights (fixture id along a side facing o), shared by
+// the lit surfaces and the water's glints so both find the same fixtures
+vec2 fixtureHash(float id, vec2 o){ return vec2(hash21(vec2(id, o.x * 3.0 + o.y * 7.0)), hash21(vec2(id + 17.0, o.x * 5.0 - o.y * 11.0))); }
 
 // Light rig, resolved per fragment from uniforms only.
 // season: x winter, y settled snow, z autumn, w spring
@@ -168,15 +171,19 @@ vec3 masonry(vec2 uv, vec3 alb, vec3 p, out float groove){
 // Night floodlights: a ring of fixtures (rectangle edge, height y, one every gap along each side,
 // aligned to phase) aimed up and in. Lambert with a little wrap, a cone per fixture that widens
 // with height (the scallop), and a falloff with distance. Corners blend the two sides.
-float sideLight(vec3 N, vec2 o, float across, float lat, float dy, vec3 cone){
+// Each fixture (id along its side o) differs a little: it sits up to jit.x / 2 metres off its
+// slot and its brightness and beam width vary by up to jit.y, so a row never reads as teeth.
+float sideLight(vec3 N, vec2 o, float across, float lat, float id, float dy, vec3 cone, vec2 jit){
+  vec2 h = fixtureHash(id, o);
+  lat -= (h.y - 0.5) * jit.x;
   vec3 L = vec3(o.x * across, dy, o.y * across);
-  float len = length(L), w = cone.x + cone.y * max(-dy, 0.0);
-  return max((dot(N, L / len) + 0.25) / 1.25, 0.0) * mix(0.12, 1.0, ss(w, 0.3 * w, abs(lat))) / (1.0 + cone.z * len * len);
+  float len = length(L), w = (cone.x + cone.y * max(-dy, 0.0)) * (1.0 + jit.y * (fract(h.x * 7.31 + h.y * 3.17) - 0.5));
+  return max((dot(N, L / len) + 0.25) / 1.25, 0.0) * mix(0.18, 1.0, ss(w, 0.3 * w, abs(lat))) * (1.0 + jit.y * (2.0 * h.x - 1.0)) / (1.0 + cone.z * len * len);
 }
-float ringLight(vec3 p, vec3 N, vec2 edge, float y, vec2 gap, vec2 phase, vec3 cone){
-  vec2 a = abs(p.xz), lat = (fract((p.xz - phase) / gap + 0.5) - 0.5) * gap;
-  float lx = sideLight(N, vec2(sign(p.x), 0.0), edge.x - a.x, lat.y, y - p.y, cone);
-  float lz = sideLight(N, vec2(0.0, sign(p.z)), edge.y - a.y, lat.x, y - p.y, cone);
+float ringLight(vec3 p, vec3 N, vec2 edge, float y, vec2 gap, vec2 phase, vec3 cone, vec2 jit){
+  vec2 a = abs(p.xz), c = (p.xz - phase) / gap, id = floor(c + 0.5), lat = (c - id) * gap;
+  float lx = sideLight(N, vec2(sign(p.x), 0.0), edge.x - a.x, lat.y, id.y, y - p.y, cone, jit);
+  float lz = sideLight(N, vec2(0.0, sign(p.z)), edge.y - a.y, lat.x, id.x, y - p.y, cone, jit);
   return mix(lz, lx, ss(-1.0, 1.0, (a.x - edge.x) - (a.y - edge.y)));
 }
 
@@ -357,7 +364,8 @@ void main(){
     vec3 la = (mat == MAT_STONE || mat == MAT_MASONRY ? 0.78 : 1.0) * alb;
     float up = 0.0;
     if (p.y > 1.4) {
-      up = ringLight(p, N, HALL + 2.8, 2.0, BAY, -HALL, vec3(0.5, 0.5, 0.012));
+      // one fixture per pillar: they stay on their pillars and vary only in strength and beam
+      up = ringLight(p, N, HALL + 2.8, 2.0, BAY, -HALL, vec3(0.5, 0.5, 0.012), vec2(0.0, 0.22));
       // a hot spot at each pillar's foot; the inner rows stand behind the outer and get less
       float depth = min(HALL.x - ap.x, HALL.y - ap.y);
       up *= (0.7 + 0.5 * exp(-0.6 * max(p.y - 2.0, 0.0))) * mix(1.0, 0.3, ss(0.7, 4.5, depth));
@@ -365,7 +373,7 @@ void main(){
       if (!roofy) up += 0.3 * ss(-0.25, -0.75, N.y) * ss(DECK - 1.0, EAVE - 1.0, p.y) * ao;
     }
     if (p.y < 4.0 && max(ap.x - ISLAND.x, ap.y - ISLAND.y) > -3.0)
-      up += ringLight(p, N, ISLAND + 0.5, -0.15, vec2(3.6), vec2(0.0), vec3(0.2, 0.7, 0.15));
+      up += ringLight(p, N, ISLAND + 0.5, -0.15, vec2(3.6), vec2(0.0), vec3(0.2, 0.7, 0.15), vec2(0.7, 0.35));
     // the floodlights come on at dusk, well before the sky is dark
     col += la * vec3(1.0, 0.68, 0.38) * up * ss(0.02, 0.45, night) * 1.05;
   }
