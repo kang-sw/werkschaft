@@ -88,6 +88,12 @@ async function runElectron() {
   console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
+  // Assertions hardcoded to macOS window metrics are reported as not run on
+  // Windows (fractional display scale rounds content sizes), never passed.
+  const notRun = [];
+  const MAC_GEOMETRY = 'mac-geometry: Windows harness port follow-up';
+  const macGeometry = process.platform !== 'win32';
+  const skipped = (name, reason, detail = {}) => { notRun.push({ name, reason, ...detail }); console.log('NOT-RUN', name, reason, JSON.stringify(detail)); };
   async function deadline(label, work, budget = waitBudgetMs()) {
     let timer;
     try {
@@ -570,8 +576,11 @@ async function runElectron() {
     key(secondary.webContents);
     const capture = await frozen(start);
     await assertShortcut(start, secondary);
-    assert.deepEqual(capture.viewport, { width: 576, height: 576 });
-    assert.deepEqual(await js(wc, '[innerWidth,innerHeight]'), [880, 576]);
+    const mainViewport = await js(wc, '[innerWidth,innerHeight]');
+    if (macGeometry) {
+      assert.deepEqual(capture.viewport, { width: 576, height: 576 });
+      assert.deepEqual(mainViewport, [880, 576]);
+    }
     drag(192, 96, 320, 160);
     await drawing();
     // Drop the first real reply after insertion. The shell must keep the
@@ -609,9 +618,11 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'acks[0]'), ack);
     assert.equal(request.source, 'secondary');
     assert.equal(request.note, '');
-    assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
     const density = await js(secondary.webContents, 'devicePixelRatio');
-    assert.deepEqual([request.width, request.height], [128*density, 64*density]);
+    if (macGeometry) {
+      assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
+      assert.deepEqual([request.width, request.height], [128*density, 64*density]);
+    }
     assert.deepEqual(request.corner, [0,255,0,255]);
     assert.deepEqual(request.center, [0,0,255,255]);
     await waitFor('bounded lost-ack retry', `!document.querySelector('.wcam-layer[aria-busy]') && !!document.querySelector('dialog.wcam-layer:modal .wcam-feedback[role="alert"]')?.textContent`);
@@ -626,7 +637,9 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
     assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['']);
     assert.equal(await js(wc, `(${receiver}.activeElement === ${receiver}.querySelector('#ctext + .wsc-editor'))`), true);
-    pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
+    if (macGeometry) pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
+    else skipped('4.secondary-zoom-crop-geometry', MAC_GEOMETRY, { viewport:capture.viewport, mainViewport, rect:request.rect,
+      size:[request.width, request.height], density, rest:'pinned ack/retry assertions ran' });
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);
   }
@@ -992,7 +1005,12 @@ async function runElectron() {
   function finish() {
     ipcMain.removeHandler(DASHBOARD.TITLEBAR_REPORT);
     fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
-      platform: process.platform, arch: process.arch, results }, null, 2));
+      platform: process.platform, arch: process.arch, results, notRun }, null, 2));
+    if (notRun.length) {
+      console.log(`ACCEPTANCE INCOMPLETE ${results.length} named checks passed; ${notRun.length} not run: ${notRun.map(n => n.name + ' (' + n.reason + ')').join(', ')}`);
+      app.exit(2);
+      return;
+    }
     console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
     app.exit(0);
   }
