@@ -541,7 +541,14 @@
       "registered_at": "2026-12-24T17:23:32Z"
     },
     "261225-feat-oss-third-party-notices-and-about-ui": {
-      "registered_at": "2026-12-25T01:23:31Z"
+      "registered_at": "2026-12-25T01:23:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T07:14:05Z"
+      }
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
       "registered_at": "2026-12-25T07:09:37Z"
