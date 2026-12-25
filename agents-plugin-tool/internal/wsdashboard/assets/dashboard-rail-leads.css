@@ -107,20 +107,6 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .apcard .aperr { margin: 0; padding: 0 11px 8px; font-size: 11.5px; color: var(--wb-fail); overflow-wrap: anywhere; }
 .apcard .apro, .apneed { display: flex; align-items: flex-start; gap: 7px; padding: 8px 11px; font-size: 12.5px; color: var(--wb-muted-fg); }
 .apcard .apro .i, .apneed .i { width: 13px; height: 13px; flex: none; margin-top: 2px; }
-/* external directory grants: every path in full on the grant approval card
-   and in the session menu's grant rows, each row with its own Revoke */
-.grant-paths { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.grant-paths code { display: block; font: 12px/1.45 var(--wb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.apcard .grant-paths, .apanswered .grant-paths { padding: 6px 8px; border-radius: 8px; background: var(--wb-muted); max-height: 16em; overflow-y: auto; }
-.lmenu-setup .lmenu-grants[hidden] { display: none; }
-.lmenu-setup .lmenu-grants-list { display: grid; gap: 4px; min-width: 0; }
-.lmenu-setup .lmenu-grant { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 4px 4px 4px 6px; border-radius: 7px; }
-.lmenu-setup .lmenu-grant:hover { background: var(--wb-wash); }
-.lmenu-setup .lmenu-grant .grant-paths { flex: 1; color: var(--wb-fg); }
-.lmenu-setup .owner-grant-revoke { flex: none; border: 0; border-radius: 6px; padding: 2px 8px; background: transparent; color: var(--wb-fail); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
-.lmenu-setup .owner-grant-revoke:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-fail) 12%, transparent); }
-.lmenu-setup .owner-grant-revoke:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.lmenu-setup .owner-grant-revoke:disabled { opacity: .5; cursor: default; }
 .apneed { background: color-mix(in srgb, var(--wb-ph-perm) 16%, var(--wb-card)); border-radius: 10px; color: inherit; font-size: 13px; }
 .apneed .i { color: var(--wb-perm-ink); }
 /* hosted-session recovery and failures: a typed failure's error ring on a
