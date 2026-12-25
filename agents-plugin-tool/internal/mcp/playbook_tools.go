@@ -218,6 +218,9 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			"parameters come from `%s/doc`. The blocking `mailbox wait` CLI command for\n"+
 			"this session is `%s`.", s.skillRef(name), s.runtimeNamespace(), s.runtimeNamespace(), mailboxWaitCommandVar(s, keyStr)), nil
 	}
+	if name == whiteboardViewsPlaybookName {
+		return s.readWhiteboardViews(keyStr)
+	}
 	rsrcRoot, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return "", err
@@ -246,17 +249,12 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		return body, nil
 	}
 	// Finish lead-block selection deferred by the shared renderer, once,
-	// before knob injections and command-syntax/views appends. The proof
-	// result also gates the ws-view append below; a failed proof falls
-	// back to marker-only removal so no raw marker reaches an executor.
-	sidecarLive := false
+	// before knob injections and the command-syntax append. A failed proof
+	// falls back to marker-only removal so no raw marker reaches an executor.
 	if name == whiteboardPlaybookName {
 		callerKey := strings.TrimSpace(keyStr)
 		if s.boardSidecarCaller(callerKey) {
-			if entry, found := s.lookupSession(callerKey); found {
-				_, sidecarLive = s.boardSidecarFor(callerKey, entry)
-			}
-			body, err = selectWhiteboardLeadBlocks(body, sidecarLive)
+			body, err = selectWhiteboardLeadBlocks(body, s.liveBoardSidecarCaller(callerKey))
 			if err != nil {
 				return "", err
 			}
@@ -301,21 +299,10 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			return "", err
 		}
 	}
-	// Executors have no convention.read tool. Serve the same view grammar
-	// as the full lead prompt with their board reference, plus the
-	// executor-only view recipes that lead renders and instructions never get.
-	if name == whiteboardPlaybookName && sidecarLive {
-		views, err := wsdoc.ReadConvention("ws-view")
-		if err != nil {
-			return "", err
-		}
-		body += "\n\n" + strings.TrimSpace(views)
-		recipes, err := wsdoc.ReadConvention("ws-view-recipes")
-		if err != nil {
-			return "", err
-		}
-		body += "\n\n" + strings.TrimSpace(recipes)
-	}
+	// Live executors read the view grammar and recipes separately through
+	// whiteboardViewsPlaybookName, keeping each response under host
+	// tool-result truncation (see readWhiteboardViews).
+
 	// Only an authenticated hosted top-level lead with a positively matched
 	// installed section gets a pointer. RenderLeadPlaybook still returns the
 	// body: the runner owns command framing and checks its installed snapshot.
@@ -329,6 +316,46 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		}
 	}
 	return withRecommendedTier(body, recommendedTier), nil
+}
+
+// liveBoardSidecarCaller is the live board-sidecar proof: an authenticated
+// executor worker connection (boardSidecarCaller) whose session is a live
+// bound sidecar or the private board-router session (boardSidecarFor).
+func (s *Server) liveBoardSidecarCaller(callerKey string) bool {
+	if !s.boardSidecarCaller(callerKey) {
+		return false
+	}
+	entry, found := s.lookupSession(callerKey)
+	if !found {
+		return false
+	}
+	_, live := s.boardSidecarFor(callerKey, entry)
+	return live
+}
+
+// readWhiteboardViews serves the ws-view grammar plus the executor-only
+// view recipes as their own playbook.read response. Executors have no
+// convention.read tool; splitting these out of the whiteboard read keeps
+// each response under host MCP tool-result truncation (~10 KB), which a
+// board-only executor cannot recover from a spill file. Lead renders and
+// non-sidecar reads never receive the recipes, so a failed proof refuses
+// with a pointer to the conventions instead of serving text.
+func (s *Server) readWhiteboardViews(keyStr string) (string, error) {
+	if !s.liveBoardSidecarCaller(strings.TrimSpace(keyStr)) {
+		ns := s.runtimeNamespace()
+		return "", fmt.Errorf("playbook.read: %q is served only to live board-sidecar whiteboard executors; "+
+			"other callers read %s/convention.read(name: \"ws-view\") and %s/convention.read(name: \"ws-view-recipes\")",
+			whiteboardViewsPlaybookName, ns, ns)
+	}
+	views, err := wsdoc.ReadConvention("ws-view")
+	if err != nil {
+		return "", err
+	}
+	recipes, err := wsdoc.ReadConvention("ws-view-recipes")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(views) + "\n\n" + strings.TrimSpace(recipes), nil
 }
 
 // Append after rendering so migration comments and template syntax stay literal.
