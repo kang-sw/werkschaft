@@ -490,7 +490,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T11:58:51Z"
+        "touched_at": "2026-12-25T11:59:27Z",
+        "impl": {
+          "branch": "impl/develop/quack-nylon-gown"
+        }
       }
     },
     "261225-feat-code-index-rust-3tier-extractor": {
