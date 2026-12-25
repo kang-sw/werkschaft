@@ -907,6 +907,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved
 	opts.DashboardControlAccess = hello.DashboardControlAccess
 	opts.ComputerUseAccess = hello.ComputerUseAccess
+	opts.ComputerUseRemoteAccess = hello.ComputerUseRemoteAccess
 	if reader, ok := h.agents.(mcp.CurlAccessReader); ok {
 		opts.CurlAccessReader = reader
 	}

@@ -40,6 +40,7 @@ const mailboxSendAttachmentDoc = ` Remote sends attach local files with <ws:atta
 // The daemon.ui hashes also include its additive scenery settings section.
 // The fs.read hashes also include its additive local-image metadata documentation.
 // Filesystem hashes include explicit JSON documentation for direct MCP and ws/do.
+// The computer_use hashes and brief include its additive optional target argument.
 // Hashes pin every byte without duplicating the complete catalog and doc output.
 type returnDocBaseline struct {
 	Brief   string            `json:"brief_sha256"`

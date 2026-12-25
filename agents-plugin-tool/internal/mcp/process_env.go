@@ -157,8 +157,12 @@ type ServerOptions struct {
 	// ws/daemon.* at MCP token attach (ProxyHello.DashboardControlAccess).
 	// Honored only when Conversation is set.
 	DashboardControlAccess bool
-	ComputerUseAccess      bool
-	ComputerUse            ComputerUseHost
+	// ComputerUseAccess and ComputerUseRemoteAccess snapshot the local and
+	// remote desktop grants at MCP token attach (in-process ProxyHello only);
+	// ws/computer_use is listed when either was on and the live gate passes.
+	ComputerUseAccess       bool
+	ComputerUseRemoteAccess bool
+	ComputerUse             ComputerUseHost
 	// CurlHost and CurlAccessReader are independent trusted daemon/runner seams.
 	// Discovery and execution read live access, never a hello snapshot.
 	CurlHost         CurlHost
@@ -441,7 +445,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.execCutover = opts.ExecCutover
 		s.nativeReadsRemoved = opts.NativeReadsRemoved
 		s.dashboardControlEffective = opts.DashboardControlAccess
-		s.computerUseListed = opts.ComputerUseAccess
+		s.computerUseListed = opts.ComputerUseAccess || opts.ComputerUseRemoteAccess
 		s.convHistoryListed = opts.ConvHistoryAccess
 		s.extChatListed = slices.Clone(opts.ExtChatAccess)
 		slices.Sort(s.extChatListed)

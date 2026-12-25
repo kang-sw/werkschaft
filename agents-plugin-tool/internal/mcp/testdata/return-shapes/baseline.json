@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "b1893764644e170ff1d9b73d7e37cb1e0b8164bc987fcff469a56d0cfe665a53",
+  "brief_sha256": "e7b45f14b54e306c5e332da8636a733094ae24095aacd73d95f9d2292a157023",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -28,7 +28,7 @@
     "companion.remember_episode": "0b2d674fc78cab8d4fdf758755b79033173e71c492322243dcf4b7ff2b65dd8a",
     "companion.remember_soul": "50eafdf35187c08c985c0fad4e76b0bb3887d481c8726cd19e9b43cae0164c3a",
     "companion.speak": "9c1efa04a60d7b563d087cc6aa066377e93814764f9a3e1de203e5c210988bf0",
-    "computer_use": "81d3e9856c4a5b1383cd0593292e1ee41f7e6e771de5c411aca2c4915c074e5d",
+    "computer_use": "c11f68a7f07844d59c7d6325690e53450461a2c5c6affa57d46282d6ed4befce",
     "config.get": "0412f553d8c12ec4487dff7ba0f676fdf8ead10330af0dfdeb669457c90b3086",
     "config.list": "dc65fb51035ed6fd8074c620ca7a0b2172fb6451db3c1acfc7fa0459b2d175f2",
     "config.resolve_agent": "5a0dc0dc2a8c704a9fad93aa834e55f20348d862d7338c24791d565a0f5b0fe3",
@@ -211,7 +211,7 @@
     "companion.remember_episode": "9f924983158bee8a126bf14d618c3f1cee199a25845172fec3f248b8ab4df640",
     "companion.remember_soul": "009f91cfd30da221d12ab94433083d4f0ed8c7cc6e134f7cbcb807829041dcf8",
     "companion.speak": "fcd6be69b05812e17b3703a58455d4ad6c6d8b37bc2f373032423556f5e84421",
-    "computer_use": "dbcc921afc48e7bff277cd222410a53b4987c695fbbc075b3def8c5fc3411360",
+    "computer_use": "1235a0bf93e3f8391eb132cb8f9dce2120aa8793194ee0ac313364350cf2788e",
     "config.get": "a9f27cbb54694673918b34e5108c48cd7fd7901f6c8d803ea80e2feb19795518",
     "config.list": "f9e7ee7c7ece89d5bac07f29a2ce87db7df438aba6741b7ccfcf87f984b3ebc9",
     "config.resolve_agent": "7255c78504787f5465cf8142c5101ffa2a0ca8e67cd489a56705cd5334de05e6",
