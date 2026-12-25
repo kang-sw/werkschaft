@@ -660,7 +660,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:58:53Z"
+        "touched_at": "2026-12-25T10:59:17Z",
+        "impl": {
+          "branch": "impl/develop/dusk-scuff-twine"
+        }
       }
     },
     "261225-feat-ticket-promotion-staleness-and-close-dependent-notify": {
