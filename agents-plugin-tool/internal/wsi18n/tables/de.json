@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "Neue Sitzungen merken sich nur Modi.",
   "js.controls.footer_permissions": "Berechtigungen mit hoher Wirkung starten immer deaktiviert.",
   "js.controls.hiring_hint": "Jede neue Sitzungsanfrage genehmigen.",
-  "js.controls.hiring_new": "Nach dem Erstellen der Sitzung verfügbar.",
   "js.controls.history": "Gesprächsverlauf",
   "js.controls.history_hint": "Frühere Sitzungen durchsuchen und lesen.",
   "js.controls.import_unsupported": "Whiteboard-Sidecar, externen Chat, Computersteuerung, externes HTTP (curl) und Pre-Router deaktivieren, bevor eine Claude-Sitzung importiert wird.",

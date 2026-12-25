@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "Les nouvelles sessions ne retiennent que les modes.",
   "js.controls.footer_permissions": "Les permissions à fort impact démarrent toujours désactivées.",
   "js.controls.hiring_hint": "Approuver chaque demande de nouvelle session.",
-  "js.controls.hiring_new": "Disponible après la création de la session.",
   "js.controls.history": "Historique des conversations",
   "js.controls.history_hint": "Rechercher et lire les sessions passées.",
   "js.controls.import_unsupported": "Désactivez le sidecar du tableau blanc, le chat externe, le contrôle de l’ordinateur, HTTP externe (curl) et le pré-routeur avant d’importer une session Claude.",

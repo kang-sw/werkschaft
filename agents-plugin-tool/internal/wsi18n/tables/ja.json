@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "新しいセッションはモードのみ記憶します。",
   "js.controls.footer_permissions": "影響の大きい権限は常にオフで開始します。",
   "js.controls.hiring_hint": "新しいセッションの各リクエストを承認します。",
-  "js.controls.hiring_new": "セッション作成後に利用できます。",
   "js.controls.history": "会話履歴",
   "js.controls.history_hint": "過去のセッションを検索・閲覧します。",
   "js.controls.import_unsupported": "Claude セッションをインポートする前に、ホワイトボードのサイドカー、外部チャット、コンピューター操作、外部 HTTP (curl)、プレルーターをオフにしてください。",

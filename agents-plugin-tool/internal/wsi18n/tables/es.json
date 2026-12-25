@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "Las sesiones nuevas solo recuerdan los modos.",
   "js.controls.footer_permissions": "Los permisos de alto impacto siempre empiezan desactivados.",
   "js.controls.hiring_hint": "Aprobar cada solicitud de nueva sesión.",
-  "js.controls.hiring_new": "Disponible tras crear la sesión.",
   "js.controls.history": "Historial de conversaciones",
   "js.controls.history_hint": "Buscar y leer sesiones anteriores.",
   "js.controls.import_unsupported": "Desactiva Sidecar de la pizarra, el chat externo, el control del equipo, HTTP externo (curl) y el pre-router antes de importar una sesión de Claude.",

@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "New sessions remember only modes.",
   "js.controls.footer_permissions": "High-impact permissions always start off.",
   "js.controls.hiring_hint": "Approve each new session request.",
-  "js.controls.hiring_new": "Available after session creation.",
   "js.controls.history": "Conversation history",
   "js.controls.history_hint": "Search and read past sessions.",
   "js.controls.import_unsupported": "Turn off Whiteboard sidecar, external chat, computer use, external HTTP (curl), and pre-router before importing a Claude session.",

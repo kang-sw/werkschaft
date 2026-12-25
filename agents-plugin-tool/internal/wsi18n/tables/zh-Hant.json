@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "新工作階段只記住模式。",
   "js.controls.footer_permissions": "高影響權限一律預設關閉。",
   "js.controls.hiring_hint": "逐一核准新工作階段請求。",
-  "js.controls.hiring_new": "建立工作階段後可用。",
   "js.controls.history": "對話歷史",
   "js.controls.history_hint": "搜尋並讀取過去的工作階段。",
   "js.controls.import_unsupported": "匯入 Claude 工作階段前，請關閉白板邊車、外部聊天、電腦操作、外部 HTTP (curl) 與預先路由器。",

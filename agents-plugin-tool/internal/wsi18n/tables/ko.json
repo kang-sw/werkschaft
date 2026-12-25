@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "새 세션은 모드만 기억합니다.",
   "js.controls.footer_permissions": "고영향 권한은 항상 꺼진 상태로 시작합니다.",
   "js.controls.hiring_hint": "새 세션 요청마다 승인합니다.",
-  "js.controls.hiring_new": "세션 생성 후 사용할 수 있습니다.",
   "js.controls.history": "대화 기록",
   "js.controls.history_hint": "이전 세션을 검색하고 읽습니다.",
   "js.controls.import_unsupported": "Claude 세션을 가져오기 전에 화이트보드 사이드카, 외부 메신저, 컴퓨터 사용, 외부 HTTP (curl), 사전 라우터를 끄세요.",

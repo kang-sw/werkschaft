@@ -1401,7 +1401,6 @@
   "js.controls.footer_modes": "Le nuove sessioni ricordano solo le modalità.",
   "js.controls.footer_permissions": "I permessi ad alto impatto partono sempre disattivati.",
   "js.controls.hiring_hint": "Approva ogni richiesta di nuova sessione.",
-  "js.controls.hiring_new": "Disponibile dopo la creazione della sessione.",
   "js.controls.history": "Cronologia conversazioni",
   "js.controls.history_hint": "Cerca e leggi le sessioni passate.",
   "js.controls.import_unsupported": "Disattiva il sidecar della lavagna, la chat esterna, il controllo del computer, HTTP esterno (curl) e il pre-router prima di importare una sessione Claude.",
