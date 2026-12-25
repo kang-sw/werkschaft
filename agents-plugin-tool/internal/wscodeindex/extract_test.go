@@ -3,11 +3,14 @@ package wscodeindex
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
+	grammarruntime "github.com/odvcencio/gotreesitter/grammars/wsruntime"
 )
 
 // fixtureLanguage loads a real grammar from the pinned module cache, so every
@@ -326,9 +329,9 @@ class Fine:
         pass
 `, []string{
 			"fn t1 1-2 good | def good()",
-			"fn t2 4-9 broken | def broken(x:",
-			"type t2 7-9 Fine | class Fine:",
-			"method t2 8-9 Fine::ok | def ok(self):",
+			"fn t2 4-4 broken | def broken(x:",
+			"type t1 7-9 Fine | class Fine",
+			"method t1 8-9 Fine::ok | def ok(self)",
 		}},
 		{"go", `package p
 
@@ -340,15 +343,19 @@ func After() {}
 			"method t2 3-4 S::Broken | func (s *S[T]) Broken(",
 			"fn t1 6-6 After | func After()",
 		}},
-		{"javascript", `function open() {
-  if (x) {
-
-function swallowed() {}
-class Later {}
+		// Unclosed-brace JavaScript now recovers through MISSING "}" nodes with
+		// no ERROR left (and no symbols), so this case keeps an ERROR gap
+		// with a broken parameter list instead.
+		{"javascript", `function ok() {}
+function bad(a {
+  return a;
+}
+class Later { m() {} }
 `, []string{
-			"fn t2 1-5 open | function open()",
-			"fn t2 4-4 swallowed | function swallowed()",
-			"type t2 5-5 Later | class Later",
+			"fn t1 1-1 ok | function ok()",
+			"fn t2 2-4 bad | function bad(a",
+			"type t1 5-5 Later | class Later",
+			"method t1 5-5 Later::m | m()",
 		}},
 		{"typescript", `export function ok(): void {}
 function bad(a: number {
@@ -371,6 +378,136 @@ class Later { m() {} }
 			assertSymbols(t, syms, tc.want...)
 		})
 	}
+}
+
+func parseHasError(t *testing.T, lang *gotreesitter.Language, src string) bool {
+	t.Helper()
+	tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	root := tree.RootNode()
+	if root == nil {
+		t.Fatalf("parse of %q returned no root", src)
+	}
+	return root.HasError()
+}
+
+// TestExtractPostDecodeRepairsCore98 parses each source with the code index
+// loader and with the pre-fix grammarruntime.LoadLanguage path, which skips
+// the runtime's post-decode repairs, and pins the error status on both, so a
+// source that stops exercising a repair fails here too.
+//
+// Only Rust, Scala, JavaScript and TSX have sources that error without the
+// repairs. The TypeScript optional-chain, Python reduce-chain and Dart
+// collapsed-leaf repairs leave the error status of every source tried
+// unchanged, as does the reserved-word sidecar for keyword-named identifiers
+// in allowed positions; for those the sources pin a clean parse,
+// TestGrammarRuntimePostDecodeRepairs pins the repaired tables, and the
+// "reserved" cases pin the sidecar in effect: it rejects a reserved word as a
+// declaration name, as C tree-sitter does, where the pre-fix path accepts it.
+func TestExtractPostDecodeRepairsCore98(t *testing.T) {
+	moduleDir, _ := pinnedGrammarModule(t)
+	// A valid TSX file (upstream issue 1669) that only errors pre-fix.
+	tsxIssue, err := os.ReadFile(filepath.Join(moduleDir, "grammars", "testdata", "tsx_issue1669.tsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		lang, name, src string
+		postErr, preErr bool
+	}{
+		// Without the no-lookahead lex-mode repair every comment errors.
+		{"rust", "line", "// c\nfn a() {}\n", false, true},
+		{"rust", "outer_doc", "/// doc\nfn a() {}\n", false, true},
+		{"rust", "inner_doc", "//! inner\nfn a() {}\n", false, true},
+		{"rust", "block", "/* block */\nfn a() {}\n", false, true},
+		{"rust", "block_doc", "/** doc block */\nfn a() {}\n", false, true},
+		{"rust", "trailing", "fn a() {} // trailing\n", false, true},
+		{"rust", "in_block", "fn a() { /* inside */ }\n", false, true},
+		{"rust", "mid_file", "fn a() {}\n// mid\nfn b() {}\n", false, true},
+		// using_directive is a non-terminal extra nested inside comment.
+		{"scala", "using_directive", "//> using scala 3.3.0\nobject Main\n", false, true},
+		{"scala", "line_comment", "// plain\nobject Main\n", false, true},
+		{"javascript", "optional_member", "a?.b;\n", false, false},
+		{"javascript", "optional_subscript", "a?.[0];\n", false, false},
+		{"javascript", "optional_call", "a?.();\n", false, false},
+		{"javascript", "ternary_not_optional_chain", "x ?.5 : 1;\n", false, true},
+		{"javascript", "keyword_names", "obj.if = 1; class A { if() {} }\n", false, false},
+		{"javascript", "reserved", "var if = 1;\n", true, false},
+		{"typescript", "optional_member", "a?.b;\n", false, false},
+		{"typescript", "optional_subscript", "a?.[0];\n", false, false},
+		{"typescript", "optional_call", "a?.();\n", false, false},
+		{"tsx", "optional_member", "a?.b;\n", false, false},
+		{"tsx", "optional_subscript", "a?.[0];\n", false, false},
+		{"tsx", "optional_call", "a?.();\n", false, false},
+		{"tsx", "issue1669", string(tsxIssue), false, true},
+		{"python", "soft_keyword_name", "match = 1\nprint(x.if_)\ndef f(type): pass\n", false, false},
+		{"python", "newline_statements", "x = 1\nif x:\n    pass\nreturn\n", false, false},
+		{"python", "reserved", "def if(): pass\n", true, false},
+		{"php", "keyword_names", "<?php class A { public function default() {} }\n$obj->case();\n", false, false},
+		{"php", "reserved", "<?php function if() {}\n", true, false},
+		{"dart", "nullable_type", "int? x;\n", false, false},
+		{"dart", "null_literal", "var y = null;\n", false, false},
+	}
+	type languages struct{ post, pre *gotreesitter.Language }
+	loaded := map[string]languages{}
+	preOnly := map[string]int{}
+	for _, tc := range cases {
+		l, ok := loaded[tc.lang]
+		if !ok {
+			pre, err := grammarruntime.LoadLanguage(tc.lang, pinnedGrammarBlob(t, moduleDir, tc.lang))
+			if err != nil {
+				t.Fatalf("pre-fix load %s: %v", tc.lang, err)
+			}
+			l = languages{post: fixtureLanguage(t, tc.lang), pre: pre}
+			loaded[tc.lang] = l
+		}
+		if tc.preErr && !tc.postErr {
+			preOnly[tc.lang]++
+		}
+		t.Run(tc.lang+"/"+tc.name, func(t *testing.T) {
+			if got := parseHasError(t, l.post, tc.src); got != tc.postErr {
+				t.Errorf("has_error = %v, want %v", got, tc.postErr)
+			}
+			if got := parseHasError(t, l.pre, tc.src); got != tc.preErr {
+				t.Errorf("pre-fix has_error = %v, want %v", got, tc.preErr)
+			}
+		})
+	}
+	if preOnly["rust"] < 7 {
+		t.Errorf("%d Rust comment cases error only pre-fix, want at least 7", preOnly["rust"])
+	}
+	for _, lang := range []string{"scala", "javascript", "tsx"} {
+		if preOnly[lang] == 0 {
+			t.Errorf("no %s source errors only pre-fix", lang)
+		}
+	}
+
+	// Symbols still come out of Rust sources carrying every comment form.
+	syms, hasError := extractFixture(t, "rust", `//! Crate docs.
+/// Outer doc.
+pub struct W { a: i32 }
+/* block */
+/** Block doc. */
+impl W {
+    // mid
+    pub fn new() -> Self { W { a: 0 } } // trailing
+    fn get(&self) -> i32 { /* inside */ self.a }
+}
+// end
+fn free() {}
+`)
+	if hasError {
+		t.Fatal("commented Rust reported a parse error")
+	}
+	assertSymbols(t, syms,
+		"type t1 3-3 W | pub struct W | map[doc_lines:2]",
+		"method t1 8-8 W::new | pub fn new() -> Self | map[doc_lines:1]",
+		"method t1 9-9 W::get | fn get(&self) -> i32",
+		"fn t1 12-12 free | fn free() | map[doc_lines:1]",
+	)
 }
 
 func TestExtractGenericCore98(t *testing.T) {
