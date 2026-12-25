@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 98f0e0f98d9b5ef7
 sage-review-completeness-reviewed: 98f0e0f98d9b5ef7
+completed: 2026-12-26
 ---
 
 # Window Camera Capture Overlay Clipboard Copy and Composer Smart Paste Restore
@@ -267,3 +268,8 @@ Deliver the end-to-end feature across Electron main/preload, capture overlay UI,
 
 **Follow-ups:** (1) Windows harness geometry port for `4.secondary-zoom-crop-geometry`; (2) silent beforeunload veto on Electron window close/navigation with no `will-prevent-unload` handler, and why a fresh secondary inherits a capture-holding draft (lead drafts the ticket from the evidence above); (3) await the pre-existing `clipboard.writeText` callers under Electron 45 (`native-bridges.cjs:266,273`, `main.cjs:850`, `local-pages.cjs:218`, `trace-capture.cjs:178`); (4) minors: unit cases for `!ClipboardItem` -> `unavailable` and sync-throw -> `write-failed` in `window-camera.cjs`, `main.cjs` `ClipboardItem` wiring coverage, PNG decode on the main thread in `copy()`.
 
+
+
+## Resolution (2026-12-26)
+
+Landed 2caed42b85 (merge of impl/develop/smock-twirl-ecard 4f387f4972; Result af9a6166e0).
