@@ -507,7 +507,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:55:55Z"
+        "touched_at": "2026-12-25T10:56:13Z",
+        "impl": {
+          "branch": "impl/develop/yarn-until-yam"
+        }
       }
     },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
