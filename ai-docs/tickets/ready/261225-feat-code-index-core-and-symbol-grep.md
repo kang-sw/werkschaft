@@ -279,6 +279,15 @@ Verification boundary: unit and race tests for `internal/wscodeindex` covering:
 - config registry and manifest parity tests;
 - `go test -race` on affected packages.
 
+### Result (c769e1ee52) - 2026-12-25
+
+- Added a daemon-owned index manager with per-clone writer queues, bounded parse slots, WAL, trigram FTS5 and a revision check on each worktree mapping. Git blobs and dirty overlays share extraction by content and language. Snapshot hits check HEAD and index mtime within a two-second TTL. Group A extraction, background collection and scoped paging are covered in `internal/wscodeindex`.
+- The Owner selected the upstream Core100 set minus GPL-3.0 caddy and disassembly, without replacements (7522). The deterministic Core98 archive has 98 grammars, LICENSE, README and THIRD_PARTY_NOTICES. The embedded SHA-256 is `7492be4621568cbbbb467f8bee25d008747bd1883c5acd980ec35d7a5269e3bb`. Under (7782), the generator supplies a local MIT-only runtime subset because importing upstream runtime retained excluded scanners at init. The lead published and verified the approved release under (7783).
+- Registered the three global settings once as Go builtins with transfer rules, dashboard catalog and translations. The adapter manifests stay unchanged because `config_manifest.go:193,230-256` rejects foreign or duplicate keys. T0 evidence is in Row 88 of the compatibility manual after parallel allocations.
+- Offline checks passed including the race detector on the index, grammar pack and affected configuration and server paths, static wait and process guards, and asset generation checks. The integrated run recorded 1,057 passes, 29 skips including subtests and zero warnings. The unchanged remote-chat drawer test timed out in the full frontend run and passed in isolation.
+- Zero-tag CGO-disabled builds for Darwin arm64, Linux amd64 and Windows amd64 had no Caddy, Disassembly or Nim external scanner symbols. Python retained 53 symbols per full binary and 29 in the smaller registration probe. Both normalized sets were unchanged across the runtime substitution.
+- Full review of `dddbc09ac9..9267eb0829` found two Important performance issues. Commit `57b8712059` bounds the FTS sort to 50,001 rows and resumes by key in the same read snapshot when excluded paths fill the window. Commit `c769e1ee52` counts the union of indexable changes and retains up to 4,096 dirty fingerprints through overflow. Vet and all 85 index tests passed under race with zero skips and warnings. All four large reviewers recorded clean receipts for `dddbc09ac9..c769e1ee52` after reviewing the repairs. Minor items include repeated ranking passes for broad matches with selective filters, incremental indexing costs, Go test-name heuristics, and optional test and maintenance improvements.
+
 ### Phase 2: fs.grep T0 additive kind/match_in surface, grouped YAML/tabular JSON output, Tier 3 fallback, and golden verification
 
 Depends on Phase 1's landed `internal/wscodeindex` store and query API.
