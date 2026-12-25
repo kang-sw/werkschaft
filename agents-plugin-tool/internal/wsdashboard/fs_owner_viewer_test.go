@@ -303,32 +303,48 @@ func TestFSOwnerCapabilitiesRedeemOnlyForOwner(t *testing.T) {
 }
 
 // TestFSOwnerManagesProtectedHomeEntries pins the sibling local-only routes
-// on ~/.ssh: stat, list, reveal, save with the source's real ETag, copy,
-// move, mkdir, upload and the drag handoff succeed for the owner, and the
-// same request marked as an agent's daemon.curl keeps today's refusal.
+// on ~/.ssh (named through its tilde root) and on the AGY managed slot
+// brain: stat, list, reveal, clipboard copy, save with the source's real
+// ETag, copy, move, mkdir, upload and the drag handoff succeed for the owner,
+// and the same request marked as an agent's daemon.curl keeps today's
+// refusal. Host actions go to recorders only.
 func TestFSOwnerManagesProtectedHomeEntries(t *testing.T) {
 	m := startOwnerMatrix(t)
+	clip := &clipRecorder{}
+	m.d.hostFiles.clipboard = clip.host().clipboard
+	for _, c := range []struct{ name, root, dir, slug string }{
+		{"home ssh", "~/.ssh", m.ssh, "ssh"},
+		{"agy slot brain", m.brain, m.brain, "brain"},
+	} {
+		t.Run(c.name, func(t *testing.T) { ownerManagesEntries(t, m, clip, c.root, c.dir, c.slug) })
+	}
+}
+
+// ownerManagesEntries runs the sibling routes on one protected folder: root
+// is how the requests name it, dir its path, and slug keeps its ~/box
+// destination apart from the other folder's.
+func ownerManagesEntries(t *testing.T, m *ownerMatrix, clip *clipRecorder, root, dir, slug string) {
 	local := m.local.host
 	post := func(route, body string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 		return dragRequestAs(m.d, "livesession/fs/"+route, m.local.peer, local, "http://"+local, "", "", body, marks...)
 	}
 
 	// stat and list.
-	if r := statRequestAs(m.outsideFixture, m.local, "~/.ssh", "note.txt"); r.Code != http.StatusOK {
+	if r := statRequestAs(m.outsideFixture, m.local, root, "note.txt"); r.Code != http.StatusOK {
 		t.Errorf("owner stat = %d %s", r.Code, r.Body.String())
 	}
-	if r := statRequestAs(m.outsideFixture, m.agent, "~/.ssh", "note.txt"); r.Code != http.StatusForbidden || !strings.Contains(r.Body.String(), "root_protected") {
+	if r := statRequestAs(m.outsideFixture, m.agent, root, "note.txt"); r.Code != http.StatusForbidden || !strings.Contains(r.Body.String(), "root_protected") {
 		t.Errorf("agent stat = %d %s", r.Code, r.Body.String())
 	}
-	if code, a := fsList(t, m.pageFixture, m.local, "root="+url.QueryEscape(m.ssh)); code != http.StatusOK || !strings.Contains(strings.Join(entryNames(a), " "), "note.txt") {
+	if code, a := fsList(t, m.pageFixture, m.local, "root="+url.QueryEscape(dir)); code != http.StatusOK || !strings.Contains(strings.Join(entryNames(a), " "), "note.txt") {
 		t.Errorf("owner list = %d %q", code, entryNames(a))
 	}
-	if code, _ := fsList(t, m.pageFixture, m.agent, "root="+url.QueryEscape(m.ssh)); code != http.StatusNotFound {
+	if code, _ := fsList(t, m.pageFixture, m.agent, "root="+url.QueryEscape(dir)); code != http.StatusNotFound {
 		t.Errorf("agent list = %d", code)
 	}
 
 	// reveal through the host recorder.
-	reveal := actBody("note.txt", "reveal", "~/.ssh")
+	reveal := actBody("note.txt", "reveal", root)
 	if r := actRequestAs(m.d, http.MethodPost, m.local.peer, local, "http://"+local, "", reveal); r.Code != http.StatusNoContent || len(m.host.take()) != 1 {
 		t.Errorf("owner reveal = %d %s", r.Code, r.Body.String())
 	}
@@ -336,58 +352,73 @@ func TestFSOwnerManagesProtectedHomeEntries(t *testing.T) {
 		t.Errorf("agent reveal = %d", r.Code)
 	}
 
+	// clipboard copy through the clipboard recorder.
+	clipPost := func(marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
+		return clipRequestAs(m.d, http.MethodPost, m.local.peer, local, "http://"+local, "", clipBody(dir, "note.txt"), marks...)
+	}
+	if r := clipPost(agentCurl); r.Code != http.StatusForbidden || len(clip.take()) != 0 {
+		t.Errorf("agent clipboard-copy = %d %s", r.Code, r.Body.String())
+	}
+	if r := clipPost(); r.Code != http.StatusOK {
+		t.Errorf("owner clipboard-copy = %d %s", r.Code, r.Body.String())
+	} else if got := clip.take(); len(got) != 1 || len(got[0]) != 1 || got[0][0] != realPath(t, filepath.Join(dir, "note.txt")) {
+		t.Errorf("owner clipboard-copy wrote %q", got)
+	}
+
 	// edit/save with the source's ETag (sha256), then a stale one.
-	source := previewEditJSON(t, serve(m.d, m.local, http.MethodGet, "/s/livesession/fs/source?root="+url.QueryEscape(m.ssh)+"&path=note.txt", ""), 200)
+	source := previewEditJSON(t, serve(m.d, m.local, http.MethodGet, "/s/livesession/fs/source?root="+url.QueryEscape(dir)+"&path=note.txt", ""), 200)
 	etag, _ := source["sha256"].(string)
-	if etag != previewSHA([]byte("OWNER-NOTE .ssh")) {
+	if etag != previewSHA([]byte("OWNER-NOTE "+filepath.Base(dir))) {
 		t.Fatalf("source ETag = %q", etag)
 	}
-	if a := previewEditJSON(t, serve(m.d, asAgent(m.local), http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", m.ssh, "AGENT", etag, false)), 403); a["readonly_reason"] != "sensitive_path" {
+	if a := previewEditJSON(t, serve(m.d, asAgent(m.local), http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", dir, "AGENT", etag, false)), 403); a["readonly_reason"] != "sensitive_path" {
 		t.Errorf("agent save = %+v", a)
 	}
-	previewEditJSON(t, serve(m.d, m.local, http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", m.ssh, "EDITED", etag, false)), 200)
-	if raw, err := os.ReadFile(filepath.Join(m.ssh, "note.txt")); err != nil || string(raw) != "EDITED" {
+	previewEditJSON(t, serve(m.d, m.local, http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", dir, "EDITED", etag, false)), 200)
+	if raw, err := os.ReadFile(filepath.Join(dir, "note.txt")); err != nil || string(raw) != "EDITED" {
 		t.Errorf("saved note = %q %v", raw, err)
 	}
-	if a := previewEditJSON(t, serve(m.d, m.local, http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", m.ssh, "STALE", etag, false)), 409); a["sha256"] != previewSHA([]byte("EDITED")) {
+	if a := previewEditJSON(t, serve(m.d, m.local, http.MethodPost, "/s/livesession/fs/save", previewEditBody("note.txt", dir, "STALE", etag, false)), 409); a["sha256"] != previewSHA([]byte("EDITED")) {
 		t.Errorf("stale ETag save = %+v", a)
 	}
-	previewEditNoTemps(t, m.ssh)
+	previewEditNoTemps(t, dir)
 
-	// copy and move between ~/.ssh and ~/box; the agent tries first.
-	m.write(t, m.home, "box/keep.txt", "BOX")
-	m.write(t, m.ssh, "moveme.txt", "MOVE")
-	for _, op := range []struct{ route, path string }{{"copy", ".ssh/note.txt"}, {"move", ".ssh/moveme.txt"}} {
-		body := writeBody(m.home, "box", op.path)
+	// copy and move between the folder and its own ~/box; the agent tries
+	// first.
+	box, rel := "box-"+slug, strings.TrimPrefix(dir, m.home+string(filepath.Separator))
+	m.write(t, m.home, box+"/keep.txt", "BOX")
+	m.write(t, dir, "moveme.txt", "MOVE")
+	for _, op := range []struct{ route, path string }{{"copy", filepath.Join(rel, "note.txt")}, {"move", filepath.Join(rel, "moveme.txt")}} {
+		body := writeBody(m.home, box, op.path)
 		if r := post(op.route, body, agentCurl); r.Code != http.StatusBadRequest {
 			t.Errorf("agent %s = %d %s", op.route, r.Code, r.Body.String())
 		}
 		if r := post(op.route, body); r.Code != http.StatusOK {
 			t.Errorf("owner %s = %d %s", op.route, r.Code, r.Body.String())
 		}
-		if _, err := os.Stat(filepath.Join(m.home, "box", filepath.Base(op.path))); err != nil {
+		if _, err := os.Stat(filepath.Join(m.home, box, filepath.Base(op.path))); err != nil {
 			t.Errorf("owner %s result: %v", op.route, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(m.ssh, "moveme.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "moveme.txt")); !os.IsNotExist(err) {
 		t.Errorf("moved source still present: %v", err)
 	}
 
-	// mkdir inside ~/.ssh.
-	mkdir, _ := json.Marshal(fsMkdirRequest{Root: m.ssh, Name: "made"})
+	// mkdir inside the folder.
+	mkdir, _ := json.Marshal(fsMkdirRequest{Root: dir, Name: "made"})
 	if r := post("mkdir", string(mkdir), agentCurl); r.Code != http.StatusForbidden {
 		t.Errorf("agent mkdir = %d %s", r.Code, r.Body.String())
 	}
 	if r := post("mkdir", string(mkdir)); r.Code >= 300 {
 		t.Errorf("owner mkdir = %d %s", r.Code, r.Body.String())
-	} else if info, err := os.Stat(filepath.Join(m.ssh, "made")); err != nil || !info.IsDir() {
+	} else if info, err := os.Stat(filepath.Join(dir, "made")); err != nil || !info.IsDir() {
 		t.Errorf("owner mkdir result: %v", err)
 	}
 
-	// upload into ~/.ssh.
+	// upload into the folder.
 	upload := func(marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 		ct, body := uploadBody(t, []uploadFile{{"up.txt", 2, "UP"}}, nil)
-		req := httptest.NewRequest(http.MethodPost, "/s/livesession/fs/upload?root="+url.QueryEscape(m.ssh)+"&dest=", body)
+		req := httptest.NewRequest(http.MethodPost, "/s/livesession/fs/upload?root="+url.QueryEscape(dir)+"&dest=", body)
 		req.RemoteAddr, req.Host = m.local.peer, local
 		req.Header.Set("Origin", "http://"+local)
 		req.Header.Set("Content-Type", ct)
@@ -400,7 +431,7 @@ func TestFSOwnerManagesProtectedHomeEntries(t *testing.T) {
 	}
 	if r := upload(); r.Code != http.StatusOK {
 		t.Errorf("owner upload = %d %s", r.Code, r.Body.String())
-	} else if raw, err := os.ReadFile(filepath.Join(m.ssh, "up.txt")); err != nil || string(raw) != "UP" {
+	} else if raw, err := os.ReadFile(filepath.Join(dir, "up.txt")); err != nil || string(raw) != "UP" {
 		t.Errorf("uploaded = %q %v", raw, err)
 	}
 
@@ -408,13 +439,13 @@ func TestFSOwnerManagesProtectedHomeEntries(t *testing.T) {
 	redeem := func(ticket string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 		return dragRequestAs(m.d, "host0/fs/drag-redeem", m.local.peer, local, "http://"+local, "", m.d.endpoint.Token, `{"ticket":"`+ticket+`"}`, marks...)
 	}
-	drag := clipBody(m.ssh, "note.txt")
+	drag := clipBody(dir, "note.txt")
 	if r := post("drag-prepare", drag, agentCurl); r.Code == http.StatusOK {
 		t.Errorf("agent drag-prepare = %d %s", r.Code, r.Body.String())
 	}
 	r := redeem(dragTicketOf(t, post("drag-prepare", drag)))
 	var got struct{ Paths []string }
-	if err := json.Unmarshal(r.Body.Bytes(), &got); r.Code != http.StatusOK || err != nil || len(got.Paths) != 1 || got.Paths[0] != realPath(t, filepath.Join(m.ssh, "note.txt")) {
+	if err := json.Unmarshal(r.Body.Bytes(), &got); r.Code != http.StatusOK || err != nil || len(got.Paths) != 1 || got.Paths[0] != realPath(t, filepath.Join(dir, "note.txt")) {
 		t.Errorf("owner drag redeem = %d %s", r.Code, r.Body.String())
 	}
 	if r := redeem(dragTicketOf(t, post("drag-prepare", drag)), agentCurl); r.Code != http.StatusConflict {
