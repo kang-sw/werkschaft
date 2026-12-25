@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdirwatch"
 )
 
 const (
@@ -48,15 +50,30 @@ var ErrClosed = errors.New("wscodeindex: code index manager is closed")
 // grammar loader. Nothing is opened, read, or started before the first
 // search; a disabled search touches nothing.
 //
-// The manager retains no request capability: Options.Env, OpenDirty, and
-// Query.Include run only inside the Search call that supplied them, and
-// Search returns only after every such callback has returned.
+// Capability lifetimes. The manager retains no request capability:
+// Options.Env, OpenDirty, and Query.Include run only inside the Search call
+// that supplied them, and Search returns only after every such callback has
+// returned. Two host-supplied capabilities outlive a call, both bounded and
+// joined by Close:
+//   - the Options a HintWrite prepare returns: owned by the one background
+//     refresh (prefetch) they start, used only by it, and dropped when it
+//     returns;
+//   - Options.WatchPrefetch: a detached factory retained per root only while
+//     that root's subtree watcher (Windows) is armed, called outside every
+//     lock once per background refresh, whose returned Options that refresh
+//     owns as above.
+//
+// A background refresh only ever refreshes a root that already holds a warm
+// snapshot, always through a host OpenDirty guard, holds the clone queue
+// like a search, and runs at most once at a time per clone; a hint that
+// arrives while one runs stays pending for the next refresh. See dirty.go
+// for the dirty registry and watch.go for the watchers.
 type Manager struct {
 	cfg    managerConfig
 	slots  chan struct{}
 	stop   context.Context
 	cancel context.CancelCauseFunc
-	wg     sync.WaitGroup // in-flight searches and GC cycles
+	wg     sync.WaitGroup // in-flight searches, GC cycles, and prefetches
 
 	mu        sync.Mutex
 	closed    bool
@@ -64,6 +81,8 @@ type Manager struct {
 	clones    map[string]*list.Element // *cloneState
 	lru       *list.List               // most recently used first
 	fallbacks map[string]uint64        // fast-path fallbacks by reason
+	hintSeq   uint64                   // manager-wide hint sequence (dirtyRoot.gen)
+	watchers  int                      // reserved watcher handles, <= maxManagerWatchers
 
 	closeOnce sync.Once
 	closeErr  error
@@ -79,6 +98,9 @@ type managerConfig struct {
 	gcInterval time.Duration
 	now        func() time.Time
 	hooks      managerHooks
+	// watch arms subtree watchers; nil (the zero value, and every OS but
+	// Windows in production) keeps git status and the TTL for every root.
+	watch watchFunc
 }
 
 // managerHooks are causal test seams; nil hooks are skipped. op is searchOp
@@ -91,19 +113,25 @@ type managerHooks struct {
 	gcDone func(err error)
 	// gitSpawn runs with the subcommand (rev-parse, status, ls-tree,
 	// cat-file, worktree) just before this manager starts each git process,
-	// from search and background GC goroutines alike, so it must be safe for
-	// concurrent use.
+	// from search, prefetch, and background GC goroutines alike, so it must
+	// be safe for concurrent use.
 	gitSpawn func(sub string)
+	// prefetched runs after a background refresh of root ended and released
+	// the clone; err is its refresh error (nil when it skipped).
+	prefetched func(root string, err error)
 }
 
-// cloneState is one clone store. refs, gcRunning, and lastGC are guarded by
-// Manager.mu; db and the snapshots only by holding queue.
+// cloneState is one clone store. refs, gcRunning, lastGC, prefetching, and
+// the dirty registry are guarded by Manager.mu; db and the snapshots only by
+// holding queue.
 type cloneState struct {
-	key       string
-	queue     chan struct{}
-	refs      int
-	gcRunning bool
-	lastGC    time.Time
+	key         string
+	queue       chan struct{}
+	refs        int
+	gcRunning   bool
+	lastGC      time.Time
+	prefetching bool
+	dirty       map[string]*dirtyRoot
 
 	db       *sql.DB
 	snaps    map[string]*list.Element // root -> *snapshot
@@ -111,7 +139,7 @@ type cloneState struct {
 }
 
 // NewManager returns an idle manager. Close releases it.
-func NewManager() *Manager { return newManager(managerConfig{}) }
+func NewManager() *Manager { return newManager(managerConfig{watch: defaultWatch()}) }
 
 // NewManagerWithGrammarSource is NewManager with the Core98 pack fetched
 // through client from packURL instead of the default transport and the
@@ -124,7 +152,7 @@ func NewManagerWithGrammarSource(client *http.Client, packURL string) *Manager {
 		panic("wscodeindex: NewManagerWithGrammarSource needs a non-nil client")
 	}
 	sums, err := parseGrammarSums(grammarSumsFile)
-	return newManager(managerConfig{loader: newGrammarLoaderWith(sums, err, client, packURL)})
+	return newManager(managerConfig{loader: newGrammarLoaderWith(sums, err, client, packURL), watch: defaultWatch()})
 }
 
 func newManager(cfg managerConfig) *Manager {
@@ -221,9 +249,13 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 	loader := m.grammarLoader()
 	root := filepath.Clean(opts.Root)
 	for attempt := 1; ; attempt++ {
-		snap, err := refreshWith(ctx, c.db, loader, m.slots, opts, c.snapshot(root), m.probe())
+		// Register the root (and arm its watcher) before any git status, then
+		// detach its pending hints: anything recorded later stays pending.
+		e := m.prepareRoot(c, root, opts.WatchPrefetch)
+		t := m.takeHints(e)
+		snap, err := refreshWithHints(ctx, c.db, loader, m.slots, opts, c.snapshot(root), m.probe(), t.hints)
 		if err != nil {
-			c.dropSnapshot(root)
+			m.dropSnapshot(c, root, t)
 			if errors.Is(err, errWorktreeChanged) && attempt < maxSearchAttempts {
 				continue
 			}
@@ -233,13 +265,13 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		if errors.Is(err, errWorktreeChanged) {
 			// Keep only the dirty-file fingerprints; the next round lists
 			// the whole tree.
-			c.putSnapshot(root, snap.invalidated())
+			m.putSnapshot(c, root, snap.invalidated(), t)
 			if attempt < maxSearchAttempts {
 				continue
 			}
 			return Result{}, err
 		}
-		c.putSnapshot(root, snap)
+		m.putSnapshot(c, root, snap, t)
 		if err != nil {
 			return Result{}, err
 		}
@@ -273,8 +305,9 @@ func (m *Manager) recordFallback(reason string) {
 
 // FallbackCounts returns a copy of the fast-path fallback counters by
 // reason. Keys come from a fixed set namespaced by path (head.* for the
-// in-process HEAD resolution that fell back to git rev-parse); a reason
-// never seen is absent. It is safe for concurrent use, including after
+// in-process HEAD resolution that fell back to git rev-parse, watch.* for a
+// root that fell back from its subtree watcher to git status and the TTL);
+// a reason never seen is absent. It is safe for concurrent use, including after
 // Close.
 func (m *Manager) FallbackCounts() map[string]uint64 {
 	m.mu.Lock()
@@ -317,28 +350,34 @@ func (m *Manager) acquire(key string) *cloneState {
 		c.refs++
 		return c
 	}
-	c := &cloneState{key: key, queue: make(chan struct{}, 1), snaps: map[string]*list.Element{}, snapsLRU: list.New(), refs: 1}
+	c := &cloneState{
+		key: key, queue: make(chan struct{}, 1), snaps: map[string]*list.Element{}, snapsLRU: list.New(), refs: 1,
+		dirty: map[string]*dirtyRoot{},
+	}
 	m.clones[key] = m.lru.PushFront(c)
 	return c
 }
 
 // release drops a reference and closes the least recently used idle stores
-// beyond maxManagerClones. A busy store is never closed; it is reconsidered
-// at its own release.
+// beyond maxManagerClones, with their watchers. A busy store is never
+// closed; it is reconsidered at its own release.
 func (m *Manager) release(c *cloneState) {
 	m.mu.Lock()
 	c.refs--
 	var evicted []*cloneState
+	var dead []wsdirwatch.Subtree
 	for el := m.lru.Back(); el != nil && m.lru.Len() > maxManagerClones; {
 		prev := el.Prev()
 		if old := el.Value.(*cloneState); old.refs == 0 {
 			m.lru.Remove(el)
 			delete(m.clones, old.key)
 			evicted = append(evicted, old)
+			dead = append(dead, m.detachAllLocked(old)...)
 		}
 		el = prev
 	}
 	m.mu.Unlock()
+	m.closeWatchers(dead)
 	for _, old := range evicted {
 		_ = old.closeStore()
 	}
@@ -384,17 +423,23 @@ func (c *cloneState) snapshot(root string) *snapshot {
 	return nil
 }
 
-func (c *cloneState) putSnapshot(root string, s *snapshot) {
+// putSnapshot stores s for root and returns the roots whose snapshots the
+// maxCloneSnapshots bound evicted; Manager.putSnapshot closes their
+// watchers.
+func (c *cloneState) putSnapshot(root string, s *snapshot) []string {
 	if el, ok := c.snaps[root]; ok {
 		el.Value = s
 		c.snapsLRU.MoveToFront(el)
-		return
+		return nil
 	}
 	c.snaps[root] = c.snapsLRU.PushFront(s)
+	var evicted []string
 	for c.snapsLRU.Len() > maxCloneSnapshots {
 		old := c.snapsLRU.Remove(c.snapsLRU.Back()).(*snapshot)
 		delete(c.snaps, old.root)
+		evicted = append(evicted, old.root)
 	}
+	return evicted
 }
 
 func (c *cloneState) dropSnapshot(root string) {
@@ -542,9 +587,10 @@ func mergeNotes(groups ...[]string) []string {
 	return out
 }
 
-// Close cancels running searches and GC, waits for them (and so for every
-// request callback) to return, then closes the clone stores and the grammar
-// loader. Later calls return the first result.
+// Close cancels running searches, prefetches, and GC, waits for them (and so
+// for every host callback and Options they own) to return, closes every
+// watcher (joining its callbacks), then closes the clone stores and the
+// grammar loader. Later calls return the first result.
 func (m *Manager) Close() error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
@@ -554,12 +600,16 @@ func (m *Manager) Close() error {
 		m.wg.Wait()
 		m.mu.Lock()
 		var clones []*cloneState
+		var dead []wsdirwatch.Subtree
 		for el := m.lru.Front(); el != nil; el = el.Next() {
-			clones = append(clones, el.Value.(*cloneState))
+			c := el.Value.(*cloneState)
+			clones = append(clones, c)
+			dead = append(dead, m.detachAllLocked(c)...)
 		}
 		m.clones, m.lru = map[string]*list.Element{}, list.New()
 		loader := m.loader
 		m.mu.Unlock()
+		m.closeWatchers(dead)
 		var errs []error
 		for _, c := range clones {
 			errs = append(errs, c.closeStore())

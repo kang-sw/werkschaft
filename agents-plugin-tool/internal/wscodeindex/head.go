@@ -35,7 +35,10 @@ const (
 
 // Fallback reasons are the bounded, static keys of Manager.FallbackCounts.
 // The head.* keys count refreshes whose HEAD was resolved by git rev-parse
-// although an in-process resolution was attempted.
+// although an in-process resolution was attempted. The watch.* keys count
+// roots that fell back from a subtree watcher to git status and the
+// snapshotTTL (see watch.go); a manager without a watcher (every OS but
+// Windows) never counts them.
 const (
 	fallbackHeadReftable       = "head.reftable"        // reftable ref storage
 	fallbackHeadLayout         = "head.layout"          // static metadata the reader cannot use
@@ -48,6 +51,11 @@ const (
 	fallbackHeadPackedOversize = "head.packed_oversize" // packed-refs above packedRefsMaxBytes
 	fallbackHeadRace           = "head.race"            // a ref file changed while it was read
 	fallbackHeadMismatch       = "head.mismatch"        // the in-process result disagreed with rev-parse
+
+	fallbackWatchCap         = "watch.cap"         // maxManagerWatchers handles were already reserved
+	fallbackWatchUnsupported = "watch.unsupported" // the root cannot be watched (path kind, or the store lies inside it)
+	fallbackWatchFailure     = "watch.failure"     // arming or reading the watcher failed
+	fallbackWatchOverflow    = "watch.overflow"    // notifications were lost
 )
 
 // fallbackReasons is the closed key set recordFallback accepts.
@@ -56,6 +64,7 @@ var fallbackReasons = map[string]bool{
 	fallbackHeadRefTarget: true, fallbackHeadSymref: true, fallbackHeadMalformed: true,
 	fallbackHeadStat: true, fallbackHeadNotRegular: true, fallbackHeadPackedOversize: true,
 	fallbackHeadRace: true, fallbackHeadMismatch: true,
+	fallbackWatchCap: true, fallbackWatchUnsupported: true, fallbackWatchFailure: true, fallbackWatchOverflow: true,
 }
 
 // fallbackOther replaces a reason outside fallbackReasons, keeping the key
