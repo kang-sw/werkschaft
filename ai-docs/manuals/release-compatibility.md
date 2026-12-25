@@ -196,7 +196,7 @@ the new version, not reconnecting the transport.
 
 Rows shipped by `v0.56.2` are archived verbatim in
 `ai-docs/.old/release-compatibility-history-pre-v0562.md`: 2, 8, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 57, 58, 59, 60, 61, 65, 67, 68, 69, 71, 72, 73, 74, 75, 76.
-Row numbers are permanent; never renumber or reuse them. Next new row number: 93.
+Row numbers are permanent; never renumber or reuse them. Next new row number: 95.
 
 | # | Situation and direction | Reads/writes and reopen result | Grade and evidence |
 |---|---|---|---|
@@ -241,6 +241,7 @@ Row numbers are permanent; never renumber or reuse them. Next new row number: 93
 | 90 | **[Unreleased as of `v0.56.2`]** Whiteboard holds: non-reask patch keeps hold, `held` status, `all_open` Hold-all (vs `97a5e655f9`) | `item_holds` unchanged; old binaries keep rebound holds; additive `omitempty` output; old daemon 400s `all_open`, nothing held | T0 (`(7524)=a`, `(7770)`–`(7779)`). `wswhiteboard/board_db_holds.go`; test `TestBoardDBHoldsPrunedAfterSimulatedOlderBinaryWrite` |
 | 91 | **[Unreleased as of `v0.56.2`]** Declared `GlobalOnly` `config.tune` lead authority (`#417`) | Keyless/unknown/non-lead writes refused before any write; schema, args, stored config unchanged; lead-keyed calls work on old daemons | T0 permission policy (Tools and Protocol Mapping). `mcp/config_manifest.go:446-472`; test `config_tune_declared_lead_authority_test.go` |
 | 92 | **[Unreleased as of `v0.56.2`]** Sidecar `playbook.read("whiteboard")` split into `whiteboard-views` (`#376`, vs `47e5bc15dc`) | Inline `ws-view` recipes move to a proof-gated read; digest rotates, replacing old executors; `playbook.read` schema unchanged | T0 `(7723)`. `mcp/playbook_tools.go`; test `mcp/whiteboard_views_read_test.go` |
+| 94 | **[Unreleased as of `v0.56.2`]** `promoted: YYYY-MM-DD` ticket frontmatter on `ready/` landing, soft unstarted-ready `tip:` lines, `tickets.close` `dependents:` line, optional `tickets.query` `promoted` field, `.dropped/` dispatch reason, whiteboard blocker-dropped marker (Row 93 reserved) | `v0.56.2` ignores `promoted:` on read, keeps it verbatim on writes, and leaves it out of Sage digests. Extra text lines appear only above thresholds or with open dependents. Return shapes, schemas and descriptions unchanged; JSON field `omitempty`. Nudge text only; receipts unchanged | T0 `(7560)`. `wsdoc/tickets_ready_advisory.go`, `mcp/server_tickets.go`, `wswhiteboard/waiting_on.go`; tests `wsdoc/tickets_ready_advisory_test.go`, `mcp/tickets_ready_advisory_test.go`, `wswhiteboard/waiting_dropped_test.go` |
 
 For tracker changes, append preserves earlier event bytes
 (`wsledger/store.go:725–763`), and a new
