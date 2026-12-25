@@ -1,7 +1,7 @@
 {
   "meta": {
     "schema": 1,
-    "last_gc": "2026-11-25T11:04:07Z"
+    "last_gc": "2026-12-25T11:38:02Z"
   },
   "registrations": {
     "260909-research-ws-refoundation-evidence-audit": {
@@ -12,9 +12,6 @@
     },
     "261030-bug-workflow-manual-sentinel-mints-lead-key-for-subagents": {
       "registered_at": "2026-10-30T14:07:33Z"
-    },
-    "261108-bug-ws-whiteboard-item-raw-html": {
-      "registered_at": "2026-11-08T04:42:23Z"
     },
     "261109-research-windows-code-signing-signpath": {
       "registered_at": "2026-11-09T00:46:52Z"
@@ -39,9 +36,6 @@
     },
     "261114-bug-native-windows-attachment-fetch-preconditions": {
       "registered_at": "2026-11-14T14:12:50Z"
-    },
-    "261114-bug-native-windows-core-install-blocks-acceptance": {
-      "registered_at": "2026-11-14T13:39:56Z"
     },
     "261114-bug-native-windows-lead-rejoin-holder-timeout": {
       "registered_at": "2026-11-14T13:51:46Z"
@@ -70,38 +64,8 @@
     "261114-feat-ws-prompt-refusal-conversation-notice": {
       "registered_at": "2026-11-14T12:34:19Z"
     },
-    "261114-feat-ws-whiteboard-center-reference-scroll": {
-      "registered_at": "2026-11-14T11:48:51Z"
-    },
-    "261114-feat-ws-whiteboard-history-centered-header": {
-      "registered_at": "2026-11-14T06:17:54Z"
-    },
-    "261114-feat-ws-whiteboard-history-unified-decisions": {
-      "registered_at": "2026-11-14T06:03:03Z"
-    },
-    "261114-research-ws-sub-lead-session-role": {
-      "registered_at": "2026-11-14T12:04:52Z"
-    },
-    "261114-ws-dashboard-file-explorer": {
-      "registered_at": "2026-11-14T13:05:40Z"
-    },
-    "261114-ws-dashboard-file-explorer-instance-isolation": {
-      "registered_at": "2026-11-14T13:05:40Z"
-    },
-    "261114-ws-dashboard-reusable-file-explorer-card": {
-      "registered_at": "2026-11-14T13:05:40Z"
-    },
-    "261115-bug-native-windows-implementation-route-revision-path-length": {
-      "registered_at": "2026-11-14T15:00:37Z"
-    },
     "261115-bug-ws-claude-binary-provenance-and-resume-model": {
       "registered_at": "2026-11-14T23:28:48Z"
-    },
-    "261115-bug-ws-selection-note-repeated-click-chip-count": {
-      "registered_at": "2026-11-14T15:49:56Z"
-    },
-    "261115-bug-ws-ui-fast-worker-review-contract-conflict": {
-      "registered_at": "2026-11-15T07:34:47Z"
     },
     "261115-chore-settings-hidden-theme-and-rail-swap-tests": {
       "registered_at": "2026-11-15T04:00:54Z"
@@ -115,20 +79,8 @@
     "261115-feat-ws-whiteboard-agent-card": {
       "registered_at": "2026-11-15T08:26:47Z"
     },
-    "261115-feat-ws-whiteboard-overview-stay-on-topic-click": {
-      "registered_at": "2026-11-15T02:12:43Z"
-    },
     "261115-feat-ws-worker-profile-session-spawn": {
       "registered_at": "2026-11-15T07:40:58Z"
-    },
-    "261115-research-pi-reviewer-explore-capability-ceiling-rejection": {
-      "registered_at": "2026-11-14T23:09:11Z"
-    },
-    "261115-ws-dashboard-fixture-real-home-plan-usage-probe": {
-      "registered_at": "2026-11-15T02:27:24Z"
-    },
-    "261115-ws-dashboard-worktree-detection-approval": {
-      "registered_at": "2026-11-15T02:27:24Z"
     },
     "261116-bug-ws-hosted-lan-change-replacement-test-failure": {
       "registered_at": "2026-12-12T14:50:03Z"
@@ -193,9 +145,6 @@
     "261121-feat-ws-board-search-ranking": {
       "registered_at": "2026-11-21T09:35:55Z"
     },
-    "261121-research-werkschaft-lead-companion-wasu-rig": {
-      "registered_at": "2026-11-21T09:52:43Z"
-    },
     "261122-bug-ws-agent-startup-scan-double-start": {
       "registered_at": "2026-11-22T12:55:56Z"
     },
@@ -207,9 +156,6 @@
     },
     "261123-bug-ws-windows-test-env-failures": {
       "registered_at": "2026-11-22T17:27:57Z"
-    },
-    "261124-bug-ws-git-search-credential-hardlink": {
-      "registered_at": "2026-11-24T01:13:52Z"
     },
     "261124-refactor-remove-terminal-handoff": {
       "registered_at": "2026-11-24T07:52:19Z"
@@ -329,17 +275,11 @@
         }
       }
     },
-    "261212-research-s138-suite-failure-evidence": {
-      "registered_at": "2026-12-12T01:45:55Z"
-    },
     "261213-bug-full-quit-successor-probe-timing": {
       "registered_at": "2026-12-12T15:12:56Z"
     },
     "261213-chore-wire-pure-node-dashboard-tests-into-verify": {
       "registered_at": "2026-12-13T13:14:13Z"
-    },
-    "261213-epic-frontend-structural-perf-and-authoring-contract": {
-      "registered_at": "2026-12-13T02:34:15Z"
     },
     "261213-feat-explore-one-depth-sub-delegation": {
       "registered_at": "2026-12-13T05:11:21Z"
@@ -361,9 +301,6 @@
     },
     "261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown": {
       "registered_at": "2026-12-14T13:20:33Z"
-    },
-    "261214-research-whiteboard-sidecar-agent": {
-      "registered_at": "2026-12-14T01:33:34Z"
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
@@ -450,19 +387,6 @@
         }
       }
     },
-    "261224-feat-erouter-routing-slot-provisional-card": {
-      "registered_at": "2026-12-24T14:33:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-25T10:56:52Z",
-        "impl": {
-          "branch": "impl/develop/stem-golf-job"
-        }
-      }
-    },
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
@@ -508,19 +432,6 @@
         }
       }
     },
-    "261225-bug-companion-stage-tools-lead-authority-guard": {
-      "registered_at": "2026-12-25T00:35:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-25T11:00:14Z",
-        "impl": {
-          "branch": "impl/develop/blob-purge-spud"
-        }
-      }
-    },
     "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
       "registered_at": "2026-12-25T02:41:52Z",
       "lease": {
@@ -563,21 +474,14 @@
         }
       }
     },
-    "261225-chore-pre-router-hint-one-line-copy-cleanup": {
-      "registered_at": "2026-12-24T15:34:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:57:47Z"
-      }
-    },
     "261225-chore-readme-refresh-and-standalone-plugin-soft-deprecation": {
       "registered_at": "2026-12-24T16:44:16Z"
     },
     "261225-epic-optimistic-layered-treesitter-symbol-grep": {
       "registered_at": "2026-12-24T15:56:31Z"
+    },
+    "261225-epic-scenery-world-engine": {
+      "registered_at": "2026-12-25T11:33:19Z"
     },
     "261225-feat-agy-prelaunch-version-probe-cutover-gate": {
       "registered_at": "2026-12-25T07:51:52Z",
@@ -692,21 +596,15 @@
         }
       }
     },
-    "261225-feat-self-metrics-runtime-heap-gc-breakdown": {
-      "registered_at": "2026-12-25T08:15:05Z",
+    "261225-feat-ticket-promotion-staleness-and-close-dependent-notify": {
+      "registered_at": "2026-12-25T10:39:58Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:59:17Z",
-        "impl": {
-          "branch": "impl/develop/dusk-scuff-twine"
-        }
+        "touched_at": "2026-12-25T11:38:02Z"
       }
-    },
-    "261225-feat-ticket-promotion-staleness-and-close-dependent-notify": {
-      "registered_at": "2026-12-25T10:39:58Z"
     }
   }
 }
