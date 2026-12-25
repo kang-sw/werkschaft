@@ -6,7 +6,7 @@ import { defaultGroundRegistry } from './ground-registry.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
 import { createSkyBase } from './sky-base.ts';
 import { buildCamera, DEG } from './math-utils.ts';
-import { PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
+import { PASTURE_PARALLAX_SHIFT, pastureFrame } from './ground-pasture.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
 
 test('the village lies below the lookout and each hanging valley has a continuous limestone drop', () => {
@@ -94,17 +94,32 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     const stats = ground.renderFrame!(camera, sky, input);
     const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
     assert.equal(stats.drawCalls, draws.length);
-    assert.equal(new Set(draws.filter(c => c.framebuffer).map(c => c.framebuffer)).size, 2);
+    const forest = calls.find(c => c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT0)?.framebuffer;
+    assert.ok(forest);
+    assert.equal(new Set(draws.filter(c => c.framebuffer && c.framebuffer !== forest).map(c => c.framebuffer)).size, 2);
+    const bake = draws.filter(c => c.framebuffer === forest);
+    assert.equal(bake.length, 4);
+    assert.ok(bake.slice(0, -1).every(c => c.args[2] === gl.UNSIGNED_INT && c.args[4] === 1));
+    const far = buildSpruce(false).indices.length, near = buildSpruce(true).indices.length;
+    assert.equal(bake.at(-1)!.args[1], far);
+    assert.ok(Number(bake.at(-1)!.args[4]) > 10000);
     assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
     const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
-    assert.ok(meshes.some(c => c.args[1] === buildSpruce(false).indices.length && Number(c.args[4]) > 10000));
+    assert.ok(!meshes.some(c => c.args[1] === far));
+    assert.ok(meshes.some(c => c.args[1] === near));
     const sward = meshes.find(c => c.args[1] === 9), blades = meshes.find(c => c.args[1] === 15);
     assert.ok(sward && blades);
     assert.ok(Number(sward.args[4]) > 10000 && Number(blades.args[4]) > 5000);
     assert.equal(stats.grassInstances, Number(sward.args[4]) + Number(blades.args[4]));
     assert.equal(ground.getGrassCount(), stats.grassInstances);
     const pan = Math.tan(camera.yaw), tilt = Math.tan(camera.pitch);
-    const motion = values(calls, 'uParallax');
+    const motion = values(calls.filter(c => c.framebuffer !== forest), 'uParallax');
+    const rest = calls.filter(c => c.framebuffer === forest);
+    assert.deepEqual(values(rest, 'uParallax'), bake.map(() => [0, 0, 0, 0]));
+    const [[sx, sy]] = values(calls, 'uForestScale') as [[number, number]];
+    const [px, py, , ty] = pastureFrame(width, height, 0).projection;
+    assert.ok(sx * (1 + px * pan) < 1 && sy * (1 - py * tilt) < 1);
+    assert.deepEqual(values(rest, 'uProjection'), bake.map(() => [px * sx, py * sy, 0, ty * sy]));
     assert.ok(motion.length > 1);
     for (const v of motion) assert.deepEqual(v, [pan * PASTURE_PARALLAX_SHIFT, tilt * PASTURE_PARALLAX_SHIFT, pan, tilt]);
     assert.deepEqual(calls.filter(c => c.name === 'depthRange').at(-1)?.args, [0, 1]);
@@ -112,6 +127,13 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     ground.renderFrame!(camera, sky, { ...input, reducedMotion: true });
     for (const v of values(calls, 'uParallax')) assert.deepEqual(v, [0, 0, 0, 0]);
     for (const v of values(calls, 'uTime')) assert.deepEqual(v, [0]);
+    assert.equal(calls.filter(c => c.framebuffer && c.name === 'clear').length, 0);
+    calls.length = 0;
+    ground.renderFrame!(camera, sky, { ...input, width: 351, height: 558 });
+    assert.ok(calls.some(c => c.name === 'deleteFramebuffer' && c.args[0] === forest));
+    assert.equal(calls.filter(c => c.name === 'deleteTexture').length, 2);
+    assert.equal(calls.filter(c => c.framebuffer && c.name === 'clear').length, 1);
+    assert.notDeepEqual(values(calls, 'uForestScale'), [[sx, sy]]);
     assert.equal(gl.getError(), gl.NO_ERROR);
   } finally {
     ground.dispose();
@@ -128,6 +150,7 @@ test('the shadow projection follows cumulative light rotation, independent of wi
   const ground = defaultGroundRegistry.create('alps', gl);
   const env = sky.getEnvironmentState();
   const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  let forest: WebGLFramebuffer | null = null;
   function render(angle: number, yaw: number) {
     calls.length = 0;
     env.keyDir = [Math.cos(angle * DEG), Math.sin(angle * DEG), 0];
@@ -139,7 +162,15 @@ test('the shadow projection follows cumulative light rotation, independent of wi
     const directions = values(calls, 'uShadowDir');
     assert.ok(directions.length > 0);
     for (const dir of directions) assert.deepEqual(dir, directions[0]);
-    return { cascades: new Set(draws.filter(d => d.framebuffer).map(d => d.framebuffer)).size,
+    const bake = calls.find(c => c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT0);
+    if (!forest) {
+      assert.ok(bake?.framebuffer);
+      forest = bake.framebuffer;
+    } else {
+      assert.equal(bake, undefined);
+      assert.ok(!draws.some(d => d.framebuffer === forest));
+    }
+    return { cascades: new Set(draws.filter(d => d.framebuffer && d.framebuffer !== forest).map(d => d.framebuffer)).size,
       shadow: directions[0], light: values(calls, 'uKeyDir')[0] };
   }
   try {
@@ -180,7 +211,8 @@ test('context loss stops drawing and rebuilds both shadow maps within the replac
       [[2048, 2048], [2048, 2048]]);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
     const clears = replacement.calls.filter(c => c.name === 'clear' && c.framebuffer);
-    assert.equal(new Set(clears.map(c => c.framebuffer)).size, 2);
+    assert.equal(new Set(clears.map(c => c.framebuffer)).size, 3);
+    assert.equal(values(replacement.calls, 'uForestDepth').length, 1);
   } finally {
     ground.dispose();
     sky.dispose();

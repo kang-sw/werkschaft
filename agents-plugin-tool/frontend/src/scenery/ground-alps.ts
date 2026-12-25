@@ -10,6 +10,7 @@ import type { PastureDraw, PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { buildRange, buildValley, buildSpur, scatterTrees, scatterTussocks } from './ground-alps-terrain.ts';
 import { buildFalls, buildLookout, buildSpruce, buildVillage } from './ground-alps-details.ts';
+import { createForest } from './ground-alps-forest.ts';
 import * as shader from './ground-alps-shaders.ts';
 import { createNoise2D, DEG } from './math-utils.ts';
 import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3 } from './types.ts';
@@ -23,8 +24,10 @@ const SHADOW_COS = Math.cos(.02 * DEG);
 
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
+  let forest: ReturnType<typeof createForest>;
   const textures: WebGLTexture[] = [], targets: WebGLFramebuffer[] = [];
   function dispose() {
+    forest?.dispose();
     kit.dispose();
     for (const fbo of targets) gl.deleteFramebuffer(fbo);
     for (const tex of textures) gl.deleteTexture(tex);
@@ -95,11 +98,11 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       -1, 0,  0, 1, 0,  0, 0, 1,  0,
       -1, 0,  1, 1, 0,  1, 0, 1,  1,
     ]), [3], new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), tussocks);
-    const trees = scatterTrees(land);
-    for (const close of [true, false]) {
-      const spruce = buildSpruce(close);
-      solid(shader.SPRUCE, shader.NEEDLES, spruce.vertices, [4], spruce.indices, close ? trees.near : trees.forest);
-    }
+    const trees = scatterTrees(land), near = buildSpruce(true), far = buildSpruce(false);
+    solid(shader.SPRUCE, shader.NEEDLES, near.vertices, [4], near.indices, trees.near);
+    casts.push(kit.pass(shader.SPRUCE, shader.DEPTH, [[far.vertices, [4]], [trees.forest, [4, 4], 1]],
+      0, trees.forest.length / 8, far.indices, undefined, configure));
+    forest = createForest(gl, kit, scene, configure, far.vertices, far.indices, trees.forest, land, limit);
     solid(shader.LAND, shader.HOUSES, buildVillage().vertices, [3, 3, 4]);
     const falls = buildFalls();
     const water = kit.pass(shader.FALL, shader.WATER, [[falls.vertices, [3, 2]]], 0, 1, falls.indices, undefined, configure);
@@ -143,6 +146,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         }
         shadow = null;
       }
+      const baked = forest.prepare(frame);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       gl.depthFunc(gl.ALWAYS);
@@ -157,6 +161,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.depthRange(.5, 1);
       for (const pass of lit) pass(frame);
       gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      forest.draw(frame);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       water(frame);
@@ -164,7 +170,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.disable(gl.BLEND);
       gl.depthRange(0, .5);
       for (const pass of lookout) pass(frame);
-      return (refresh ? 2 * casts.length : 0) + lit.length + 2 + lookout.length;
+      return (refresh ? 2 * casts.length : 0) + baked + lit.length + 3 + lookout.length;
     }
     return { draw, dispose, forget: kit.forget, grass: d.grassN + tussocks.length / 8 };
   } catch (err) {

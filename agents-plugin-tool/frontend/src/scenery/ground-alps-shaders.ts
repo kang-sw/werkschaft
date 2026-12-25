@@ -107,9 +107,9 @@ void main() { vN = vec3(0.,1.,0.); vData = vec4(aUv, 0., 0.); place(aPos); }
 `;
 export const DEPTH = '#version 300 es\nprecision highp float;\nvoid main() {}';
 
-const FRAG = HEADER + STAGE_WEATHER_UNIFORMS + FINISH + LIGHT + `
-in vec3 vPos, vN;
-in vec4 vData;
+const fragment = (input: 'in' | '') => HEADER + STAGE_WEATHER_UNIFORMS + FINISH + LIGHT + `
+${input} vec3 vPos, vN;
+${input} vec4 vData;
 out vec4 outColor;
 uniform highp sampler2DShadow uValleyMap, uRangeMap;
 uniform vec2 uValleySpan, uRangeSpan;
@@ -145,6 +145,8 @@ vec4 aerial(vec3 radiance) {
   return finish(lit + uWeatherEnv.w * vec3(.29,.35,.48));
 }
 `;
+
+const FRAG = fragment('in');
 
 // Keep the wet channels tied to the same hanging valleys as the water mesh.
 const wetChannels = falls.map(({ side, z, width }) =>
@@ -260,8 +262,8 @@ void main() {
   outColor = aerial(shade(grass,n,vData.y,visibility(n) * vData.y));
 }
 `;
-export const NEEDLES = FRAG + WOOD + `
-void main() {
+const PINE = `
+vec4 needles() {
   vec3 n = normalize(vN);
   float t = vData.x, id = vData.z, distant = vData.w;
   float foliage = ss(.05,1.,t);
@@ -276,7 +278,89 @@ void main() {
   pine = mix(pine, vec3(.83,.87,.93), uWeatherEnv.y * ss(.39,1.,n.y));
   if (vData.y < 0.) pine = vec3(.091,.053,.03);
   vec3 col = shade(pine,n,mix(.58 + .42 * t,.91,distant),sun);
-  outColor = aerial(col);
+  return aerial(col);
+}
+`;
+export const NEEDLES = FRAG + WOOD + PINE + `
+void main() { outColor = needles(); }
+`;
+
+// An uncovered sample between branches must never pick up a distant tree
+// behind the mountain. Mark the terrain before resolving the pixel. Leave
+// nearer occluders to the live depth test as they move against the forest.
+export const FOREST_MASK = HEADER + `
+out vec4 outColor;
+void main() {
+  if (gl_FragCoord.w > 1. / 500.) discard;
+  outColor = vec4(0.);
+}
+`;
+
+// Upper hemisphere octahedral normals, height and two four-bit values
+// (branch light and tree tint). No baked colour, light or weather.
+export const FOREST_MATERIAL = HEADER + `
+in vec3 vN;
+in vec4 vData;
+out vec4 outColor;
+void main() {
+  vec2 oct = vN.xz / dot(abs(vN),vec3(1.));
+  vec2 pair = round(clamp(vec2((vData.y - .55) / .7, vData.z),0.,1.) * 15.);
+  outColor = vec4(.5 + .5 * oct, vData.x, (pair.x * 16. + pair.y) / 255.);
+}
+`;
+
+export const FOREST = fragment('') + MEADOW_TERR_GLSL + WOOD + PINE + `
+uniform highp sampler2D uForestMaterial, uForestDepth;
+uniform vec2 uForestScale;
+float inverseZ(float d) {
+  // Inverse of projectWin with zNear = 16 and zFar = 24000.
+  return (1. - d) / 16. + d / 24000.;
+}
+// Quadratic B-spline around the nearest texel. These three weights have
+// unit sum, mean f and variance 1/4 texel squared at every subpixel phase.
+// A simple box resolve softened thin peaks halfway through a pan step.
+vec3 weights(float f) {
+  float a = .5 - f, b = .5 + f;
+  return vec3(.5 * a * a, .75 - f * f, .5 * b * b);
+}
+void main() {
+  vec2 size = vec2(textureSize(uForestDepth,0));
+  vec2 rate = size * uForestScale / uRes;
+  vec2 focal = .5 * uRes * uProjection.xy;
+  vec2 centre = .5 * size + (gl_FragCoord.xy - .5 * uRes + focal * uParallax.zw) * rate;
+  // First undo the pan, then recover the subpixel translation of the eye.
+  float d = texelFetch(uForestDepth,ivec2(centre),0).r;
+  centre += focal * rate * uParallax.xy * inverseZ(d);
+  vec2 origin = floor(centre);
+  float nearest = 1.;
+  vec4 total = vec4(0.);
+  // Shade before resolving, since adjacent texels often belong to
+  // different crowns, sometimes kilometres apart.
+  vec3 wx = weights(fract(centre.x) - .5), wy = weights(fract(centre.y) - .5);
+  for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) {
+    float weight = wx[x] * wy[y];
+    if (weight <= 0.) continue;
+    vec2 sampleAt = origin + vec2(x,y) - .5;
+    ivec2 texel = ivec2(sampleAt);
+    float depth = texelFetch(uForestDepth,texel,0).r;
+    if (depth >= 1.) continue;
+    vec4 m = texelFetch(uForestMaterial,texel,0);
+    if (m.r + m.g == 0.) continue; // Outside the upper hemisphere diamond.
+    nearest = min(nearest,depth);
+    float z = 1. / inverseZ(depth);
+    vec2 ndc = (sampleAt / size - .5) * 2. / uForestScale;
+    vec2 ray = (ndc - uProjection.zw) / uProjection.xy - uParallax.zw;
+    ray.y -= meadowTilt(uWin.w) / F;
+    vPos = vec3(ray,1.) * z + vec3(0.,meadowEye(uWin.w),0.);
+    vec2 oct = 2. * m.rg - 1.;
+    vN = vec3(oct.x,1. - abs(oct.x) - abs(oct.y),oct.y);
+    float pair = round(m.a * 255.);
+    vData = vec4(m.b,.55 + .7 * floor(pair / 16.) / 15.,mod(pair,16.) / 15.,ss(515.,1170.,z));
+    total += needles() * weight;
+  }
+  if (nearest >= 1.) discard;
+  gl_FragDepth = .5 + .5 * nearest;
+  outColor = total;
 }
 `;
 export const HOUSES = FRAG + `
