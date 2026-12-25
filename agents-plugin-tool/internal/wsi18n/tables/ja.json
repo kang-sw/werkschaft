@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "開く",
   "js.settings.key.exec.lock_sync_excludes.label": "リモート同期の除外",
   "js.settings.key.exec.lock_sync_excludes.description": "リモート同期の除外パターンを指定する JSON 文字列配列です。グローバル、リポジトリ、プロジェクト、プロファイルのパターンを結合します。空の配列は継承した除外を保持します。 呼び出しごとの sync_excludes と結合. 参照: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "レースグループの試行上限",
+  "js.settings.key.exec.race_group_max_siblings.description": "勝者が決まる前に 1 つの race_group トークンを共有して同時に待機できる exec.locked 試行の最大数です。次の試行は拒否されます。2〜4、既定値 2。グローバルのみ。",
   "wb.csr.conflict_settled": "編集中にサーバーで処理されました — 下書きは保持されています。",
   "wb.csr.conflict_deleted": "編集中にサーバーから削除されました — 下書きは保持されています。",
   "wb.csr.conflict_dismiss": "閉じる",

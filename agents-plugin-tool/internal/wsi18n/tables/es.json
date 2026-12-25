@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "Abrir",
   "js.settings.key.exec.lock_sync_excludes.label": "Exclusiones de sincronización remota",
   "js.settings.key.exec.lock_sync_excludes.description": "Matriz JSON de cadenas con patrones de exclusión. Se combinan los patrones globales, del repositorio, del proyecto y del perfil; una matriz vacía conserva las exclusiones heredadas. Unión con sync_excludes de cada llamada. Véase: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "Límite de intentos del grupo de carrera",
+  "js.settings.key.exec.race_group_max_siblings.description": "Número máximo de intentos de exec.locked que comparten un token race_group y pueden esperar a la vez antes de elegir un ganador; el siguiente intento se rechaza. De 2 a 4, 2 por defecto. Solo global.",
   "wb.csr.conflict_settled": "Se resolvió en el servidor mientras editabas — se conserva tu borrador.",
   "wb.csr.conflict_deleted": "Se eliminó del servidor mientras editabas — se conserva tu borrador.",
   "wb.csr.conflict_dismiss": "Cerrar",

@@ -3,11 +3,13 @@ package mcp
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -343,10 +345,24 @@ var leadIdleTimeoutKey = declaredConfigKey{
 	DefaultValue: int64(900),
 }
 
+// raceGroupMaxSiblingsKey caps the live exec.locked race_group siblings of one
+// (session, race_group) before a winner is granted (decision (8087)=a).
+var raceGroupMaxSiblingsKey = declaredConfigKey{
+	Key:          wsracegroup.ConfigKey,
+	Type:         declaredTypeInteger,
+	Minimum:      int64Ptr(wsracegroup.MinMaxSiblings),
+	Maximum:      int64Ptr(wsracegroup.MaxMaxSiblings),
+	Description:  "Maximum live exec.locked siblings sharing one race_group token before a winner is granted; the next sibling is rejected. Integer 2-4, default 2. Global only; read at each race_group launch.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      strconv.Itoa(wsracegroup.DefaultMaxSiblings),
+	DefaultValue: int64(wsracegroup.DefaultMaxSiblings),
+}
+
 var configRegistry = append(append(compactionConfigEntries(), []configKeyEntry{
 	tierRoutingBadgesEntry(),
 	tierRoutingTierBadgesEntry(),
 	leadIdleTimeoutKey.entry(),
+	raceGroupMaxSiblingsKey.entry(),
 	computerUsePathKey.entry(),
 	computerUseMirrorKey.entry(),
 	{
