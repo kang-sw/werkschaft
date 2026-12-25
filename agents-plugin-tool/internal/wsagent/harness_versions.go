@@ -125,6 +125,34 @@ func (s *harnessVersions) note(backend, version, binary string) {
 	}
 }
 
+// noteIfAbsentForBinary keeps a pre-launch probe's version of backend's
+// binary unless the store already holds a record of that exact binary:
+// a probe never overwrites a stored version (a live process report, or a
+// seeded one), only fills a cold or changed binary's gap. It reports
+// whether it wrote. The same refusals as note apply (empty version or
+// binary, unresolved binary). Check and write happen under one hold of
+// s.mu, so a concurrent live report for the same binary is never lost.
+func (s *harnessVersions) noteIfAbsentForBinary(backend, version, binary string) bool {
+	if s == nil || version == "" || binary == "" || strings.HasPrefix(binary, harnessUnresolved) {
+		return false
+	}
+	v := harnessSeen{Backend: backend, Version: version, Binary: binary}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.seen[backend]; ok && cur.Binary == binary {
+		return false
+	}
+	s.seen[backend] = v
+	if s.path == "" {
+		return true
+	}
+	raw, _ := json.Marshal(v)
+	if err := appendLine(s.path, append(raw, '\n')); err != nil {
+		fmt.Fprintf(s.log, "agent runner: save harness version: %v\n", err)
+	}
+	return true
+}
+
 // appendLine appends line to path with one write.
 func appendLine(path string, line []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -156,25 +184,45 @@ func harnessBinaryOf(reg BackendRegistration) string {
 }
 
 func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	return harnessLaunchFor(reg, lookup, resolver).binary
+}
+
+// harnessLaunch is the command a backend's start launches, as the cutover
+// gate fingerprints it: the program, its shim prefix (a Windows cmd shim's
+// interpreter script, a bundled runtime's entry), the binary resolution
+// whose ChildEnv the launch applies, and the fingerprint (binary). prog is
+// empty when binary is "-" or unresolved; a pre-launch version probe runs
+// exactly this command, so it fingerprints the same files it executes.
+type harnessLaunch struct {
+	prog   string
+	pre    []string
+	res    wsexec.ResolveResult
+	binary string
+}
+
+// harnessLaunchFor resolves reg's launch command the way its start does
+// (harnessBinaryOfFor is its fingerprint).
+func harnessLaunchFor(reg BackendRegistration, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) harnessLaunch {
 	if lookup == nil {
 		lookup = lookPath
 	}
 	lister, ok := reg.Backend.(ChoiceLister)
 	if !ok {
-		return "-"
+		return harnessLaunch{binary: "-"}
 	}
 	if bundled, ok := lister.(bundledRuntimeLister); ok {
 		host, entry, why := bundled.bundledRuntime()
 		if why != "" {
-			return harnessUnresolved + host
+			return harnessLaunch{binary: harnessUnresolved + host}
 		}
 		if entry != "" {
-			return harnessBinaryFingerprint(host, []string{entry})
+			pre := []string{entry}
+			return harnessLaunch{prog: host, pre: pre, res: wsexec.ResolveResult{Path: host, Source: wsexec.BinarySourcePath}, binary: harnessBinaryFingerprint(host, pre)}
 		}
 	}
 	exe := lister.Executable()
 	if exe == "" {
-		return "-"
+		return harnessLaunch{binary: "-"}
 	}
 	name := exe
 	for _, named := range builtinRegistrations() {
@@ -183,18 +231,18 @@ func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, er
 			break
 		}
 	}
-	prog, pre, _, err := registeredHarnessCommandFor(exe, name, lookup, resolver)
+	prog, pre, res, err := registeredHarnessCommandFor(exe, name, lookup, resolver)
 	if err != nil {
-		return harnessUnresolved + exe
+		return harnessLaunch{binary: harnessUnresolved + exe}
 	}
 	// A bare name passes through harnessCommand off Windows; the launch's
 	// exec.Command then finds it on PATH, and so does this.
 	if !filepath.IsAbs(prog) && !strings.ContainsRune(prog, filepath.Separator) && !strings.ContainsRune(prog, '/') {
 		if prog, err = lookup(prog); err != nil {
-			return harnessUnresolved + exe
+			return harnessLaunch{binary: harnessUnresolved + exe}
 		}
 	}
-	return harnessBinaryFingerprint(prog, pre)
+	return harnessLaunch{prog: prog, pre: pre, res: res, binary: harnessBinaryFingerprint(prog, pre)}
 }
 
 func harnessBinaryFingerprint(prog string, pre []string) string {

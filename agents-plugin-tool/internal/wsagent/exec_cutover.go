@@ -67,6 +67,25 @@ type ExecCutoverSupport struct {
 	// when a native process tool runs without a permission request under the
 	// exec cutover. Empty falls back to a generic notice.
 	UnrequestedCommandWarning string
+	// PreLaunchVersion, when set, opts the harness into a bounded pre-launch
+	// version probe (prelaunch_version_probe.go): a fresh start whose launch
+	// binary has no stored version runs the probe once per unseen binary
+	// fingerprint before the version gate (cutoverVersionFor) is read, so a
+	// cold daemon or a just-upgraded binary starts under the cutover from its
+	// first process instead of switching at its first recycle. Nil keeps the
+	// fingerprint-only gate: the version stays unknown until a process of the
+	// binary reports it.
+	PreLaunchVersion *PreLaunchVersionProbe
+}
+
+// PreLaunchVersionProbe is a harness's opt-in pre-launch version probe: the
+// launch command (program plus any shim prefix) run with Args appended, and
+// Parse reading its stdout. Parse must accept only a version that
+// versionInRange reads; anything else reports false and leaves the version
+// unknown. Stderr is discarded, never parsed.
+type PreLaunchVersionProbe struct {
+	Args  []string
+	Parse func(stdout string) (string, bool)
 }
 
 // execCutoverInputs is what a start's cutover decision reads besides the
@@ -133,7 +152,12 @@ func (c *conv) execCutoverFor(rec Record, def Profile, in execCutoverInputs) (bo
 }
 
 // cutoverVersionFor shares the last-reported version and launch-binary gate
-// between process and file tool removal. It performs no version subprocess.
+// between process and file tool removal. It performs no version subprocess
+// itself: a harness that opts into ExecCutoverSupport.PreLaunchVersion has
+// its version probed once per cold or changed launch binary before this
+// gate runs (decideExecCutover -> ensurePreLaunchVersion); every other
+// harness, and every start whose binary already has a stored version, reads
+// only the store.
 func (c *conv) cutoverVersionFor(rec Record, since, binary string) (bool, string) {
 	if since != "" {
 		switch seen := c.r.harnessVersion(rec.Backend); {
@@ -270,7 +294,15 @@ func (c *conv) execNotBound(rec Record) error {
 func (c *conv) decideExecCutover(rec Record, def Profile, spec *StartSpec, mcpEnv map[string]string) {
 	in := execCutoverInputs{binding: spec.MCPSession != nil && spec.MCPSession.Token != "", mcpEnv: mcpEnv}
 	if reg := c.r.opts.Backends[rec.Backend]; reg.ExecCutover != nil {
-		in.binary = harnessBinaryOfFor(reg, c.r.lookPathFn(), c.r.harnessResolver())
+		launch := harnessLaunchFor(reg, c.r.lookPathFn(), c.r.harnessResolver())
+		in.binary = launch.binary
+		if reg.ExecCutover.PreLaunchVersion != nil {
+			// Fresh starts only: rejoins and the forced explorer/silent and
+			// web-research paths never reach here. Bounded and synchronous,
+			// so a verified cold start enters the cutover from its first
+			// process; any failure leaves the version unknown.
+			c.r.ensurePreLaunchVersion(rec.Backend, reg.ExecCutover.PreLaunchVersion, launch)
+		}
 	}
 	on, why := c.execCutoverFor(rec, def, in)
 	spec.ExecCutover = on
