@@ -139,9 +139,18 @@ type darwinDomain struct {
 	// tracked records exact raw (pid -> P_starttime) pairs observed in the
 	// supervisor's descendant tree via periodic syscall-only kern.proc.all
 	// snapshots. This catches descendants observed before a setsid(2) escape;
-	// a descendant that forks and calls setsid(2) between ticks can still
-	// escape observation (inherent Unix session limitation).
-	tracked   map[int]uint64
+	// a descendant that forks and calls setsid(2) between observations can
+	// still escape (inherent Unix session limitation). Watchers share one
+	// process-wide snapshot that may be up to one TTL old when a tick
+	// consumes it, so the worst-case unobserved fork+setsid window is about
+	// two snapshot intervals (~500ms) rather than one (~250ms).
+	tracked map[int]uint64
+	// snapshots is the shared watcher snapshot cache (nil selects
+	// darwinWatchSnapshots). created is read from the same cache clock once
+	// the supervisor is known to exist; the watcher never consumes a capture
+	// that began before it.
+	snapshots *darwinSnapshotCache
+	created   time.Time
 	watchStop chan struct{}
 	watchDone chan struct{}
 	watchOnce sync.Once
@@ -208,6 +217,8 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, _ StartDomainOptions) (Dom
 		},
 		kq:                   kq,
 		tracked:              make(map[int]uint64),
+		snapshots:            darwinWatchSnapshots,
+		created:              darwinWatchSnapshots.now(),
 		unixSupervisorWaiter: newUnixSupervisorWaiter(cmd),
 	}
 	if kp.Proc.P_stat == darwinSZOMB {
@@ -281,18 +292,27 @@ func openDomain(identity Identity) (Domain, error) {
 		return &darwinDomain{identity: identity, kq: -1, dead: true}, nil
 	}
 	d := &darwinDomain{
-		identity: identity,
-		kq:       kq,
-		tracked:  make(map[int]uint64),
+		identity:  identity,
+		kq:        kq,
+		tracked:   make(map[int]uint64),
+		snapshots: darwinWatchSnapshots,
+		created:   darwinWatchSnapshots.now(),
 	}
 	d.startDescendantWatcher()
 	return d, nil
 }
 
 func (d *darwinDomain) startDescendantWatcher() {
+	ticker := time.NewTicker(darwinSnapshotInterval)
+	d.startDescendantWatcherWith(ticker.C, ticker.Stop)
+}
+
+// startDescendantWatcherWith starts the watcher on an injected tick source;
+// stopTicks runs when the watcher exits.
+func (d *darwinDomain) startDescendantWatcherWith(ticks <-chan time.Time, stopTicks func()) {
 	d.watchStop = make(chan struct{})
 	d.watchDone = make(chan struct{})
-	go d.descendantWatchLoop()
+	go d.descendantWatchLoop(ticks, stopTicks)
 }
 
 func (d *darwinDomain) stopWatcherAsync() {
@@ -302,15 +322,16 @@ func (d *darwinDomain) stopWatcherAsync() {
 	d.watchOnce.Do(func() { close(d.watchStop) })
 }
 
-func (d *darwinDomain) descendantWatchLoop() {
+func (d *darwinDomain) descendantWatchLoop(ticks <-chan time.Time, stopTicks func()) {
 	defer close(d.watchDone)
-	ticker := time.NewTicker(darwinSnapshotInterval)
-	defer ticker.Stop()
+	if stopTicks != nil {
+		defer stopTicks()
+	}
 	for {
 		select {
 		case <-d.watchStop:
 			return
-		case <-ticker.C:
+		case <-ticks:
 			if !d.snapshotDescendants() {
 				return
 			}
@@ -318,40 +339,37 @@ func (d *darwinDomain) descendantWatchLoop() {
 	}
 }
 
-// snapshotDescendants performs one syscall-only kern.proc.all pass (zero file
-// I/O) to record live descendant (pid, rawStart) identities in memory. Returns
-// false once the supervisor is no longer live or has mismatched identity.
+func (d *darwinDomain) snapshotCache() *darwinSnapshotCache {
+	if d.snapshots != nil {
+		return d.snapshots
+	}
+	return darwinWatchSnapshots
+}
+
+// snapshotDescendants consumes one shared syscall-only kern.proc.all index
+// (zero file I/O) to record live descendant (pid, rawStart) identities in
+// memory. Returns false once the supervisor is no longer live or has
+// mismatched identity.
 func (d *darwinDomain) snapshotDescendants() bool {
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	idx, err := d.snapshotCache().get(d.created)
 	if err != nil {
 		return true
 	}
-	children := make(map[int][]int, len(procs))
-	liveStart := make(map[int]uint64, len(procs))
 	leaderAlive := false
-	for i := range procs {
-		kp := &procs[i]
-		pid := int(kp.Proc.P_pid)
-		if pid <= 0 {
-			continue
+	if start, zombie, ok := idx.lookup(d.identity.PID); ok {
+		if start != d.identity.Start {
+			d.markUncertain(fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, d.identity.PID, d.identity.Start, start))
+			return false
 		}
-		start := darwinStartTime(kp.Proc.P_starttime)
+		leaderAlive = !zombie
+	}
+	// The leader itself is never a tracked descendant.
+	liveStart := func(pid int) (uint64, bool) {
 		if pid == d.identity.PID {
-			if start != d.identity.Start {
-				d.markUncertain(fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, d.identity.PID, d.identity.Start, start))
-				return false
-			}
-			if kp.Proc.P_stat != darwinSZOMB {
-				leaderAlive = true
-			}
-			continue
+			return 0, false
 		}
-		if kp.Proc.P_stat == darwinSZOMB {
-			continue
-		}
-		liveStart[pid] = start
-		ppid := int(kp.Eproc.Ppid)
-		children[ppid] = append(children[ppid], pid)
+		start, ok := idx.live[pid]
+		return start, ok
 	}
 
 	d.mu.Lock()
@@ -368,7 +386,7 @@ func (d *darwinDomain) snapshotDescendants() bool {
 		queue = append(queue, d.identity.PID)
 	}
 	for pid, wantStart := range d.tracked {
-		if curStart, ok := liveStart[pid]; ok && curStart == wantStart {
+		if curStart, ok := liveStart(pid); ok && curStart == wantStart {
 			queue = append(queue, pid)
 		} else {
 			delete(d.tracked, pid)
@@ -382,12 +400,12 @@ func (d *darwinDomain) snapshotDescendants() bool {
 	for len(queue) > 0 && len(d.tracked) < darwinMaxTrackedDescendants {
 		cur := queue[0]
 		queue = queue[1:]
-		for _, child := range children[cur] {
+		for _, child := range idx.children[cur] {
 			if _, seen := visited[child]; seen {
 				continue
 			}
 			visited[child] = struct{}{}
-			if start, ok := liveStart[child]; ok && start != 0 {
+			if start, ok := liveStart(child); ok && start != 0 {
 				if len(d.tracked) < darwinMaxTrackedDescendants {
 					d.tracked[child] = start
 				}
