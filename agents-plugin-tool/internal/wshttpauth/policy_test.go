@@ -350,3 +350,52 @@ func TestForgeBindingOnSave(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyTokenEndpointKeepsTrailingSlash(t *testing.T) {
+	for _, ep := range []string{"https://idp.example/oauth/token/", "https://idp.example/"} {
+		slot := Slot{Name: "m2m", TargetURL: "https://a.example/", Method: ClientCredentials, ClientID: "c", TokenEndpoint: ep}
+		if err := validateSlot(&slot, testSelfPort); err != nil || slot.TokenEndpoint != ep {
+			t.Fatalf("endpoint %q became %q, %v", ep, slot.TokenEndpoint, err)
+		}
+	}
+	slot := Slot{Name: "m2m", TargetURL: "https://a.example/api/", Method: Bearer}
+	if err := validateSlot(&slot, testSelfPort); err != nil || slot.TargetURL != "https://a.example/api" {
+		t.Fatalf("target = %q, %v", slot.TargetURL, err)
+	}
+}
+
+func TestPolicyRejectsNestedEncodedTraversal(t *testing.T) {
+	for _, p := range []string{"/a/%252e%252e/b", "/a%252fb", "/a%25252F", "/a%255c", "/a%2500", "/a/%2E%2e"} {
+		if _, err := CanonicalTarget("https://a.example" + p); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("target path %q: %v", p, err)
+		}
+		slot := Slot{Name: "m2m", TargetURL: "https://a.example/", Method: ClientCredentials, ClientID: "c", TokenEndpoint: "https://a.example" + p}
+		if err := validateSlot(&slot, testSelfPort); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("token endpoint path %q: %v", p, err)
+		}
+		if Matches(Slot{TargetURL: "https://a.example/a"}, mustURL(t, "https://a.example/a"+p)) {
+			t.Fatalf("request path %q matched", p)
+		}
+	}
+	if _, err := CanonicalTarget("https://a.example/a%25b"); err != nil {
+		t.Fatalf("plain escaped percent refused: %v", err)
+	}
+}
+
+func TestPolicyAliasDoesNotShadowManagedHost(t *testing.T) {
+	linked := linkedOpenRouter()
+	other := Slot{ID: "slt_a", Name: "a", Alias: "jira", TargetURL: "https://intranet/"}
+	existing := []Slot{linked, other}
+	for _, cand := range []Slot{
+		{ID: "slt_n", Name: "n", TargetURL: "https://openrouter/"},
+		{ID: "slt_n", Name: "n", TargetURL: "https://jira/"},
+		{ID: "slt_n", Name: "n", Alias: "intranet", TargetURL: "https://z.example/"},
+	} {
+		if err := conflict(cand, existing); !errors.Is(err, ErrConflict) {
+			t.Fatalf("%+v: %v, want ErrConflict", cand, err)
+		}
+	}
+	if err := conflict(Slot{ID: "slt_n", Name: "n", Alias: "fresh", TargetURL: "https://z.example/"}, existing); err != nil {
+		t.Fatal(err)
+	}
+}

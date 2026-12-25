@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Policy errors never quote a secret; field names and fixed reasons only.
@@ -86,7 +87,12 @@ func CanonicalTarget(raw string) (string, error) {
 
 // parseScope parses a target or token endpoint. It refuses userinfo, query,
 // fragment, opaque forms, unsafe hosts, and traversal in the path.
-func parseScope(field, raw string) (scope, error) {
+func parseScope(field, raw string) (scope, error) { return parseScopeKeep(field, raw, false) }
+
+// parseScopeKeep is parseScope; keepSlash preserves a trailing slash of the
+// path, for an exact destination such as a token endpoint where "/token" and
+// "/token/" are different resources.
+func parseScopeKeep(field, raw string, keepSlash bool) (scope, error) {
 	if raw == "" {
 		return scope{}, invalid(field, "is required")
 	}
@@ -117,7 +123,7 @@ func parseScope(field, raw string) (scope, error) {
 	if !safePath(p) {
 		return scope{}, invalid(field, "path must be absolute without dot segments, empty segments, or encoded separators")
 	}
-	if len(p) > 1 {
+	if len(p) > 1 && !keepSlash {
 		p = strings.TrimSuffix(p, "/")
 	}
 	s.path = p
@@ -195,9 +201,18 @@ func safePath(p string) bool {
 	if !strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || hasControl(p) {
 		return false
 	}
-	lower := strings.ToLower(p)
-	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%00") {
-		return false
+	// Peel nested percent-encoding ("%252e" is "%2e" after one decode) until
+	// no encoded '%' remains, refusing an encoded dot, separator, or NUL at
+	// any depth.
+	cur := strings.ToLower(p)
+	for {
+		if strings.Contains(cur, "%2e") || strings.Contains(cur, "%2f") || strings.Contains(cur, "%5c") || strings.Contains(cur, "%00") {
+			return false
+		}
+		if !strings.Contains(cur, "%25") {
+			break
+		}
+		cur = strings.ReplaceAll(cur, "%25", "%")
 	}
 	segs := strings.Split(p[1:], "/")
 	for i, seg := range segs {
@@ -207,6 +222,10 @@ func safePath(p string) bool {
 	}
 	return true
 }
+
+// validUTF8 is false for text encoding/json would silently rewrite with
+// U+FFFD, which would change stored credential or metadata bytes.
+func validUTF8(s string) bool { return utf8.ValidString(s) }
 
 func hasControl(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -407,7 +426,7 @@ var forbiddenHeaders = map[string]bool{
 // printable reports whether s is non-control ASCII-or-UTF-8 text without
 // CR, LF, or NUL, so it cannot split a header.
 func printable(s string, max int) bool {
-	return len(s) <= max && !hasControl(s)
+	return len(s) <= max && !hasControl(s) && validUTF8(s)
 }
 
 // validateSlot checks a writable slot's metadata, canonicalizing its target
@@ -456,7 +475,7 @@ func validateInjection(slot *Slot) error {
 			return invalid("field", "must be a header token other than a framing or routing header")
 		}
 		if !printable(slot.Prefix, maxFieldBytes) {
-			return invalid("prefix", "must be at most 64 printable characters")
+			return invalid("prefix", "must be at most 64 printable valid-UTF-8 characters")
 		}
 	case Query:
 		if !validQueryName(slot.Field) {
@@ -490,7 +509,7 @@ func validateOAuthFields(slot *Slot, selfPort int) error {
 		return nil
 	}
 	if slot.TokenEndpoint != "" {
-		ep, err := parseScope("token_endpoint", slot.TokenEndpoint)
+		ep, err := parseScopeKeep("token_endpoint", slot.TokenEndpoint, true)
 		if err != nil {
 			return err
 		}
@@ -564,7 +583,7 @@ func validateMaterial(slot Slot, m Material) error {
 		"client_secret": m.ClientSecret.Reveal(), "access_token": m.AccessToken.Reveal(), "refresh_token": m.RefreshToken.Reveal(),
 	} {
 		if !secretText(s) {
-			return invalid(f, "must be at most 16 KiB without control characters")
+			return invalid(f, "must be at most 16 KiB of valid UTF-8 without control characters")
 		}
 	}
 	if strings.Contains(m.Username.Reveal(), ":") {
@@ -573,7 +592,7 @@ func validateMaterial(slot Slot, m Material) error {
 	return nil
 }
 
-func secretText(s string) bool { return len(s) <= maxSecretBytes && !hasControl(s) }
+func secretText(s string) bool { return len(s) <= maxSecretBytes && !hasControl(s) && validUTF8(s) }
 
 // conflict reports a name or alias collision between a candidate slot and
 // the existing slots (the candidate's own ID excluded). Names are unique per
@@ -591,8 +610,19 @@ func conflict(cand Slot, existing []Slot) error {
 			return fmt.Errorf("%w: alias is already used by another slot", ErrConflict)
 		}
 		os2, err := parseScope("target_url", other.TargetURL)
-		if err == nil && os2.domain() == cs.domain() && other.Name == cand.Name {
+		if err != nil {
+			continue
+		}
+		if os2.domain() == cs.domain() && other.Name == cand.Name {
 			return fmt.Errorf("%w: slot name is already used on this domain", ErrConflict)
+		}
+		// An alias is a bare hostname; it must not shadow a managed target
+		// host, nor a target host be shadowed by an existing alias.
+		if cand.Alias != "" && cand.Alias == os2.host {
+			return fmt.Errorf("%w: alias shadows another slot's target host", ErrConflict)
+		}
+		if other.Alias != "" && other.Alias == cs.host {
+			return fmt.Errorf("%w: target host is shadowed by another slot's alias", ErrConflict)
 		}
 	}
 	return nil

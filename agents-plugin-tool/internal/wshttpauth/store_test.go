@@ -648,6 +648,13 @@ func TestStoreSaveRefusesMintBesideSealedSibling(t *testing.T) {
 
 func TestStoreLeftoverStagedIsSuperseded(t *testing.T) {
 	authDir := fixture(t)
+	// A healthy keyring exists; without one, an unreadable .staged counts as
+	// sealed and blocks the mint (TestStoreSealedStagedAloneBlocksMint).
+	if k, err := wssecret.OpenWithProtector(authDir, testProtector); err != nil && !errors.Is(err, wssecret.ErrAbsent) {
+		t.Fatal(err)
+	} else if err := k.Ensure(); err != nil {
+		t.Fatal(err)
+	}
 	staged := filepath.Join(authDir, FileName+".staged")
 	if err := os.WriteFile(staged, []byte("torn"), 0o600); err != nil {
 		t.Fatal(err)
@@ -702,5 +709,65 @@ func TestResetPathsIncludeHTTPAuthGenerations(t *testing.T) {
 		if !seen {
 			t.Fatalf("ResetPaths omits %s", p)
 		}
+	}
+}
+
+// A sealed .staged beside a missing primary and a missing keyring blocks the
+// mint and is left byte-identical.
+func TestStoreSealedStagedAloneBlocksMint(t *testing.T) {
+	authDir := fixture(t)
+	staged := filepath.Join(authDir, FileName+".staged")
+	want := []byte(`{"schema_version":1,"envelope":{}}`)
+	if err := os.WriteFile(staged, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := New(authDir, testSelfPort, noPurge).Save(bearerSlot("x", "https://x.example/"), Material{Value: synth(t, "v")})
+	if !errors.Is(err, wssecret.ErrMintRefused) {
+		t.Fatalf("Save = %v, want ErrMintRefused", err)
+	}
+	if !bytes.Equal(readFile(t, staged), want) {
+		t.Fatal("sealed staged file changed")
+	}
+	for _, name := range []string{FileName, wssecret.KeyringName} {
+		if _, err := os.Stat(filepath.Join(authDir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s written despite the refusal: %v", name, err)
+		}
+	}
+}
+
+// Torn staging beside an existing healthy keyring is superseded.
+func TestStoreTornStagedSupersededWithHealthyKeyring(t *testing.T) {
+	authDir := fixture(t)
+	k, err := wssecret.OpenWithProtector(authDir, testProtector)
+	if err != nil && !errors.Is(err, wssecret.ErrAbsent) {
+		t.Fatal(err)
+	}
+	if err := k.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(authDir, FileName+".staged")
+	if err := os.WriteFile(staged, []byte(`{"schema_version":1,"envelope":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := mustSave(t, New(authDir, testSelfPort, noPurge), bearerSlot("x", "https://x.example/"), Material{Value: synth(t, "v")})
+	if _, err := os.Stat(staged); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staged file survived: %v", err)
+	}
+	if _, _, _, err := New(authDir, testSelfPort, noPurge).Lookup(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Credential bytes that are not valid UTF-8 are refused, never rewritten.
+func TestStoreRejectsInvalidUTF8Material(t *testing.T) {
+	s := New(fixture(t), testSelfPort, noPurge)
+	bad := wscred.NewSecret("tok-" + string([]byte{0xff, 0xfe}))
+	_, err := s.Save(bearerSlot("x", "https://x.example/"), Material{Value: bad})
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Save = %v, want ErrInvalid", err)
+	}
+	mustNotLeak(t, "error", err.Error(), bad)
+	if _, statErr := os.Stat(s.Path()); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("store written: %v", statErr)
 	}
 }

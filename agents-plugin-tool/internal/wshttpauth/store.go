@@ -544,12 +544,14 @@ func decodeStrict(data []byte, v any) error {
 	return nil
 }
 
-// seal returns the sealed file bytes for slots. It may mint the keyring:
-// the store has judged its own file (absent or opened) before any write.
+// seal returns the sealed file bytes for slots. It may mint the keyring, but
+// only through Ensure, which probes every sealed store including this one:
+// current() judges only the primary file, so a sealed .staged left beside a
+// missing primary and a missing keyring must still refuse the mint.
 func (s *Store) seal(slots map[string]*entry) ([]byte, error) {
 	k, err := s.keyringHandle()
 	if err == nil {
-		err = k.EnsureFor(wssecret.StoreHTTPAuth)
+		err = k.Ensure()
 	}
 	var sealer *wssecret.Sealer
 	if err == nil {
