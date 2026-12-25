@@ -1321,19 +1321,28 @@ refuses previews as its source (`internal/wsdashboard/fs_capability.go`
 states the rules). Static web cards retain `webCardDenied`: dot paths and
 gitignored files are refused, and gitignore errors fail closed inside a
 repository. A file outside the root offers the copies only, not the file view,
-with two exceptions. For a viewer on this machine, a link to one on the
-board or in a lead reply the live ring still holds opens in the preview
-card, and an HTML file also in a sandboxed tab of its own: the click posts
-`POST /s/<reply-id>/fs/outside {"path"}`, which answers only a loopback,
-same-origin POST naming a path the page links (404 otherwise, a LAN token
-holder included) and mints a 15-minute capability for the linked file's
-folder, served to this machine only on `/s/<reply-id>/fs/ocap/` and
+with two exceptions. For a viewer on this machine, a link to one anywhere on
+the dashboard opens in the preview card, and an HTML file also in a sandboxed
+tab of its own: the click posts `POST /s/<reply-id>/fs/outside {"path"}`,
+which answers only a loopback (`localViewer`; 404 otherwise, a LAN token
+holder included), same-origin (`sameOrigin`; 403 otherwise) POST with no
+board/live-ring provenance check (older messages, user messages, tool output,
+and file mentions work alike), and mints a 15-minute capability for the linked
+file's folder, served to this machine only on `/s/<reply-id>/fs/ocap/` and
 `/fs/oview/`. A volume root, the home, or a folder directly under either
 grants the linked file alone; `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`,
-`~/.netrc`, and `~/.docker` never open; below the granted folder a
+`~/.netrc`, and `~/.docker` stay denied to agent-reachable local requesters
+(`daemon.curl` and `daemon.screenshot` renderers, including cookie-free
+screenshot capability fetches) via `fileViewer`, by written/resolved path or
+file identity, while the ordinary local owner can open them (Linux process
+environment files remain denied to both), and capability serving re-checks the
+redeeming request's own `fileViewer` policy so a capability minted for the
+owner still refuses an agent's request; below the granted folder a
 dot-named path is refused, the linked file itself excepted, while a
 git-ignored one is served, as the in-root capability route serves it to every
-viewer (`internal/wsdashboard/fs_outside.go` states the rules). A card re-mints on
+viewer, and every read stays inside the granted folder once resolved with
+symlinked files refused (`internal/wsdashboard/fs_outside.go` states the
+rules). A card re-mints on
 every load, and a tab whose capability expired lands on a page that re-posts
 the mint. The other exception is an image
 written as an absolute path in a lead reply, a board item field, or (through
