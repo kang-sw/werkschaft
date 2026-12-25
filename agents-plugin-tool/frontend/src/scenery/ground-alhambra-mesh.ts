@@ -144,8 +144,18 @@ function hall(m: MeshBuilder) {
       m.box([x, 2.146, 34.066], [.111, .061, .036], lime, moulding);
     }
     arch(m, sign*.499, 39, .361, .407, 2.009, .517, 4.768);
-    m.box([sign*1.328, 2.281, 39.201], [.421, 2.244, .211], clay, relief);
-    m.box([sign*.517, 1.699, 40.449], [.635, 1.576, .235], shadow, cedar);
+    m.box([sign*1.328, 2.281, 39.201], [.421, 2.244, .211], lime, relief);
+    // Recessed cedar leaves, pierced transoms and narrow illuminated
+    // gaps beside the stiles, all behind the last pair of arches.
+    const x = sign*.524;
+    m.box([x, 1.699, 40.449], [.524, 1.576, .235], wood, cedar);
+    m.box([x, 1.863, 40.198], [.361, .487, .027], shadow, screen);
+    for (const dx of [-.361, 0, .361])
+      m.box([x+dx, 1.86, 40.128], [.036, .53, .054], wood, cedar);
+    for (const y of [.27, 1.379, 2.335])
+      m.box([x, y, 40.124], [.479, .048, .063], wood, cedar);
+    m.box([x, .818, 40.189], [.312, .423, .038], shadow, cedar);
+    m.box([sign*.117, .836, 40.152], [.033, .697, .081], shadow, screen);
   }
   m.box([0, 5.893, 39.31], [2.032, 1.143, .34], clay, plaster);
   m.box([0, 5.012, 36.372], [1.6, .162, 2.946], wood, cedar,{ bottom: true });
@@ -172,16 +182,21 @@ function skyline(m: MeshBuilder) {
   // left in the rammed earth. Its footprint is behind the gallery.
   m.box([0, 8.173, 54.55], [11.34, 8.173, 6.9], clay, earth);
   battlement(m, 0, 16.56, 47.775, 22.74, .513);
-  for (const x of [-7.35, 0, 7.35]) {
-    for (const s of [-1, 1]) windowBay(m, x+s*.353, 14.989, 47.60, .272, .635);
-    m.box([x, 16.005, 47.58], [.899, .063, .12], wood, cedar,{ bottom: true });
-    m.box([x, 16.082, 47.578], [.936, .072, .162], clay, merlon,{ bottom: true });
-  }
+  for (const s of [-1, 1]) windowBay(m, s*.353, 14.821, 47.6, .261, .751);
+  m.box([0, 15.94, 47.58], [.899, .063, .12], wood, cedar,{ bottom: true });
+  m.box([0, 16.017, 47.578], [.936, .072, .162], clay, merlon,{ bottom: true });
+  // A narrow slit on the left and a timber lintel over the wider right
+  // opening flank the paired arches. Putlog holes survive in patches.
+  m.box([-7.721, 15.535, 47.62], [.116, .383, .044], shadow, screen);
+  m.box([7.614, 15.488, 47.62], [.339, .504, .046], shadow, screen);
+  m.box([7.614, 16.02, 47.537], [.614, .068, .164], wood, cedar,{ bottom: true });
+  const random = rng(1547);
   for (let j = 0; j < 2; j++) {
     for (let i = -6; i <= 6; i++) {
-      const x = i*1.69;
-      if (Math.abs(i)%4===0) continue;
-      m.box([x, 14.683+j*.938, 47.624], [.056, .081, .045], shadow, cedar);
+      if (i===0 || random()<.24) continue;
+      const x = i*1.69+random()*.16;
+      const y = 14.592+j*1.31+random()*.095;
+      m.box([x, y, 47.624], [.056, .053+random()*.064, .045], shadow, cedar);
     }
   }
   m.box([0, 8.491, 36], [11.74, 1.612, 2.419], clay, plaster);
@@ -189,8 +204,7 @@ function skyline(m: MeshBuilder) {
   for (const s of [-1, 1]) {
     m.box([s*12.451, 9.035, 35.777], [1.84, 2.417, 3.05], clay, earth);
     battlement(m, s*12.451, 11.659, 32.82, 3.72, .335);
-    windowBay(m, s*12.451, 9.521, 32.676, .348, .782);
-    for (const x of [5.971, 6.655]) windowBay(m, s*x, 9.296, 33.533, .198, .387);
+    windowBay(m, s*12.451, 9.587+s*.033, 32.676, .314, .716);
   }
 }
 
