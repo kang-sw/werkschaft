@@ -1034,6 +1034,102 @@ test("router-stack provisional cancel button renders only with slot.cancel, remo
   }
 });
 
+test("router-stack badges escalation states before and after settlement, hides only the sent handoff, and guards a stale handoff click", async () => {
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [card("v", "running", { escalation_state: "queued" })] }), true,
+    "an unknown future state is accepted");
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [card("v", "running", { escalation_state: 1 })] }), false);
+
+  let next: unknown = { generation: "g1", revision: 0, cards: [] };
+  const h = setupRouterHarness(async () => Response.json(next));
+  const publish = async (snap: unknown, rev: string) => { next = snap; h.ctl.wake(rev); await h.flush(); };
+  const cardNode = (id: string) => h.scroll.children.find(n => n.dataset.id === id)!;
+  const badgeOf = (node: FakeElement) => node.querySelector(".esc-badge");
+  const handoffOf = (id: string) => cardNode(id).querySelector(".lead-handoff-btn");
+  const refs: HandoffRef[] = [];
+  h.bridge.handoff = ref => { refs.push(ref); return true; };
+  try {
+    await publish({ generation: "g1", revision: 1, cards: [card("c1", "running")] }, "rev-1");
+    assert.equal(badgeOf(cardNode("c1")), null, "no escalation, no badge");
+
+    // Sending and sent badge a running card, beside its state in the header.
+    await publish({ generation: "g1", revision: 2, cards: [card("c1", "running", { escalation_state: "sending" })] }, "rev-2");
+    const bar = cardNode("c1").querySelector(".ecard-bar")!;
+    const badge = badgeOf(bar)!;
+    assert.equal(badge.className, "esc-badge is-sending");
+    assert.equal(badge.title, "js.router.escalation_sending");
+    assert.equal(badge.getAttribute("aria-label"), "js.router.escalation_sending");
+    assert.equal(badge.children.at(-1)!.textContent, "js.router.escalation_sending");
+    assert.equal(bar.children.indexOf(badge) + 1, bar.children.indexOf(bar.querySelector(".ecard-state")!));
+    await publish({ generation: "g1", revision: 3, cards: [card("c1", "running", { escalation_state: "sent" })] }, "rev-3");
+    assert.equal(badgeOf(bar)!.className, "esc-badge is-sent");
+    assert.equal(bar.querySelectorAll(".esc-badge").length, 1, "a state change replaces the badge");
+
+    // Settling a sent card keeps the badge and renders the foot without the handoff.
+    await publish({ generation: "g1", revision: 4, cards: [card("c1", "done", { answer: "a1", citations: ["x.go"], escalation_state: "sent" })] }, "rev-4");
+    assert.equal(badgeOf(bar)!.className, "esc-badge is-sent");
+    assert.ok(cardNode("c1").querySelector(".ecard-foot"));
+    assert.equal(handoffOf("c1"), null, "sent suppresses the manual handoff");
+    assert.ok(cardNode("c1").querySelector(".is-dismiss"), "the dismiss control stays");
+
+    // A failed escalation keeps the handoff working; a later sent removes only that control.
+    await publish({ generation: "g1", revision: 5, cards: [
+      card("c1", "done", { answer: "a1", escalation_state: "sent" }),
+      card("c2", "done", { answer: "a2", citations: ["y.go"], escalation_state: "failed" }),
+    ] }, "rev-5");
+    assert.equal(badgeOf(cardNode("c2"))!.className, "esc-badge is-failed");
+    assert.equal(badgeOf(cardNode("c2"))!.title, "js.router.escalation_failed");
+    const stale = handoffOf("c2")!;
+    h.scroll.dispatch("click", { target: stale });
+    assert.equal(refs.length, 1);
+    const answer = cardNode("c2").querySelector(".ecard-answer");
+    await publish({ generation: "g1", revision: 6, cards: [
+      card("c1", "done", { answer: "a1", escalation_state: "sent" }),
+      card("c2", "done", { answer: "a2", citations: ["y.go"], escalation_state: "sent" }),
+    ] }, "rev-6");
+    assert.equal(handoffOf("c2"), null);
+    assert.equal(cardNode("c2").querySelector(".ecard-answer"), answer, "the body is patched, not refilled");
+    assert.ok(cardNode("c2").querySelector(".cite-chip"), "citations stay");
+    // A click already aimed at the pre-escalation control is ignored.
+    cardNode("c2").querySelector(".ecard-foot")!.append(stale);
+    h.scroll.dispatch("click", { target: stale });
+    assert.equal(refs.length, 1, "stale handoff after sent is a no-op");
+    stale.remove();
+
+    // Unknown values show no badge and keep the handoff; the collapsed c1 expands without it.
+    await publish({ generation: "g1", revision: 7, cards: [
+      card("c1", "done", { answer: "a1", escalation_state: "sent" }),
+      card("c2", "done", { answer: "a2", escalation_state: "sent" }),
+      card("c3", "done", { answer: "a3", escalation_state: "queued" }),
+    ] }, "rev-7");
+    assert.equal(badgeOf(cardNode("c3")), null);
+    assert.ok(handoffOf("c3"));
+    h.scroll.dispatch("click", { target: cardNode("c1").querySelector(".ecard-bar") });
+    assert.equal(cardNode("c1").classList.contains("is-collapsed"), false);
+    assert.equal(handoffOf("c1"), null);
+
+    // History rows badge in their header and follow later state changes.
+    const pop = h.byId("sidecar-hist-pop");
+    if (pop.hidden) h.byId("scbadge").dispatch("click", {});
+    assert.equal(pop.hidden, false);
+    const hrow = (id: string) => h.byId("spop-list").children.find(n => n.dataset.id === id)!;
+    const top = hrow("c2").querySelector(".hrow-top")!;
+    assert.equal(badgeOf(top)!.className, "esc-badge is-sent");
+    assert.equal(top.children.indexOf(badgeOf(top)!) + 1, top.children.indexOf(top.querySelector(".hrow-time")!));
+    assert.equal(badgeOf(hrow("c3")), null);
+    assert.equal(hrow("c2").querySelector(".lead-handoff-btn"), null, "history never offers a handoff");
+    await publish({ generation: "g1", revision: 8, cards: [
+      card("c1", "done", { answer: "a1", escalation_state: "sent" }),
+      card("c2", "done", { answer: "a2", escalation_state: "sent" }),
+      card("c3", "done", { answer: "a3", escalation_state: "sending" }),
+    ] }, "rev-8");
+    assert.equal(badgeOf(hrow("c3").querySelector(".hrow-top")!)!.className, "esc-badge is-sending");
+    assert.equal(badgeOf(cardNode("c3"))!.className, "esc-badge is-sending");
+    assert.ok(handoffOf("c3"), "sending keeps the manual handoff");
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preserves header guards, and resets on session reset and pagehide", () => {
   const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-composer-input.js", import.meta.url), "utf8");
   const resetHooks: Array<() => void> = [];

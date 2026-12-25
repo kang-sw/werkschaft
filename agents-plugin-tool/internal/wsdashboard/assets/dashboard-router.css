@@ -48,6 +48,13 @@
 .state-t1 .spin { width: 10px; height: 10px; }
 .state-t2-quiet { gap: 5px; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; padding: 0 2px; }
 .t2-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); flex: none; }
+/* Explore-to-Lead escalation chip beside the state; it can change before settlement. */
+.esc-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; max-width: 32%; padding: 0 7px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+.esc-badge span { overflow: hidden; text-overflow: ellipsis; }
+.esc-badge :is(.i, .spin) { width: 10px; height: 10px; flex: none; }
+.esc-badge.is-sent { background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card)); color: var(--wb-ok); }
+.esc-badge.is-failed { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
+.hrow-top .esc-badge { max-width: 100%; }
 
 .ecard-acts { flex: none; display: inline-flex; align-items: center; gap: 2px; margin-left: 2px; }
 .eact-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
@@ -150,6 +157,8 @@
   .ecard-bar { padding-inline: 5px; gap: 4px; }
   .ecard-gist, .ecard-bar .router-working { display: none; }
   .route-badge { padding-inline: 5px; }
+  .ecard-bar .esc-badge { padding-inline: 5px; }
+  .ecard-bar .esc-badge span { display: none; }
   .spop-hd { flex-wrap: wrap; gap: 4px; }
   .spop-ftab { padding-inline: 6px; }
 }
