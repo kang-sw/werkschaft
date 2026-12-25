@@ -530,16 +530,19 @@ async function runElectron() {
     assert.deepEqual((await events()).slice(start).map(e => e.type), ['frozen']);
     drag(380, 250, 660, 440);
     await drawing();
-    // Hold the real request at the receiving window. Retire the pinned
-    // generation while Apply is outstanding, then deliver it after returning.
+    // Hold the real request before it is posted to the receiving window.
+    // Retire the pinned generation while Apply is outstanding, then deliver
+    // it after returning. A capture listener with stopImmediatePropagation on
+    // the receiver did not reliably keep its own bridge listener from acking
+    // under Windows Electron 45, so the shell's post itself is intercepted.
     await js(wc, `(() => {
       const target = ${receiver}.defaultView;
-      target.addEventListener('message', function hold(e) {
-        if (e.origin !== location.origin || e.source !== window || e.data?.wsShell !== 'camera-attach') return;
-        e.stopImmediatePropagation();
-        target.removeEventListener('message',hold,true);
-        window.heldRequest = e.data;
-      },true);
+      const post = target.postMessage;
+      target.postMessage = function hold(data, ...rest) {
+        if (data?.wsShell !== 'camera-attach') return post.call(this, data, ...rest);
+        target.postMessage = post;
+        window.heldRequest = data;
+      };
     })()`);
     press('Enter');
     await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
