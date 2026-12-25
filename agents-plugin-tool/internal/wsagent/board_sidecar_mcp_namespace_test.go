@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -112,10 +114,10 @@ type mcpNSHolderProc struct {
 }
 
 func (p mcpNSHolderProc) HolderInfo() (string, int, bool) { return p.holder, 4242, true }
-func (mcpNSHolderProc) HolderKilled() bool                  { return false }
-func (mcpNSHolderProc) ReplayUntil(uint64, uint64)          {}
-func (mcpNSHolderProc) StopError() error                    { return nil }
-func (mcpNSHolderProc) Detach() bool                        { return true }
+func (mcpNSHolderProc) HolderKilled() bool                { return false }
+func (mcpNSHolderProc) ReplayUntil(uint64, uint64)        {}
+func (mcpNSHolderProc) StopError() error                  { return nil }
+func (mcpNSHolderProc) Detach() bool                      { return true }
 
 // stageMCPNSProc installs a stand-in live process on the executor loop (no
 // process ever starts in these fixtures) and removes it before the runner
@@ -143,14 +145,8 @@ func mcpNSAttach(f *boardReplacementFixture, token string, shared, restored bool
 }
 
 func mcpNSState(f *boardReplacementFixture) (ns mcpNamespaceState) {
-	f.child.do(func() { ns = f.child.mcpNamespace })
+	ns = f.r.mcpNamespaceOf(f.child.id)
 	return ns
-}
-
-func setMCPTokenReuse(f *boardReplacementFixture, reuse func(string) bool) {
-	f.r.mu.Lock()
-	f.r.mcpTokenReuse = reuse
-	f.r.mu.Unlock()
 }
 
 func mcpNSRefusalLine(f *boardReplacementFixture, trigger string) string {
@@ -236,10 +232,56 @@ func TestBoardSidecarMCPNamespaceRunningUnrotatedProceeds(t *testing.T) {
 	assertMCPNSProceeds(t, f, "running")
 }
 
+// stageMCPNSCandidate installs a real parked retained candidate for
+// conversation id holding token in the runner's #320 token tables, the exact
+// shape canReuseMCPTokenLocked accepts, and removes it before the runner
+// closes. mutate adjusts it before it is published.
+func stageMCPNSCandidate(t *testing.T, f *boardReplacementFixture, token string, mutate func(*mcpToken)) *mcpToken {
+	t.Helper()
+	cand := &mcpToken{token: token, id: f.child.id, harness: BackendAgy, state: mcpAdmitParked,
+		binding: &wsdashboard.WorkerMCPBinding{}, tupleOK: true, snapshotOK: true,
+		void: make(chan struct{}), ready: make(chan struct{}), connected: make(chan struct{})}
+	if mutate != nil {
+		mutate(cand)
+	}
+	r := f.r
+	r.mu.Lock()
+	if r.mcpTokens == nil {
+		r.mcpTokens = map[string]*mcpToken{}
+	}
+	if r.mcpTokenOf == nil {
+		r.mcpTokenOf = map[string]string{}
+	}
+	r.mcpTokens[token] = cand
+	r.mcpTokenOf[f.child.id] = token
+	r.mu.Unlock()
+	t.Cleanup(func() { unstageMCPNSCandidate(f.r, f.child.id, token) })
+	return cand
+}
+
+func unstageMCPNSCandidate(r *Runner, id, token string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.mcpTokens, token)
+	if r.mcpTokenOf[id] == token {
+		delete(r.mcpTokenOf, id)
+	}
+}
+
+const mcpNSRecordedToken = "tok-recorded"
+
+func withMCPNSToken(rec *Record) { rec.MCPToken = mcpNSRecordedToken }
+
+func withMCPNSSessionAndToken(rec *Record) {
+	withMCPNSSession(rec)
+	withMCPNSToken(rec)
+}
+
 // TestBoardSidecarMCPNamespaceIdleStoppedPredicted: an AGY executor whose
 // process stopped after an in-daemon shared attach, or that resumed history
 // from a previous daemon under the multiplexer, would wake with a fresh
-// token: refused (predicted) unless the reuse seam says the token survives.
+// token: refused (predicted) unless #320's real parked candidate still holds
+// the recorded token and is eligible to be reused.
 func TestBoardSidecarMCPNamespaceIdleStoppedPredicted(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -247,8 +289,23 @@ func TestBoardSidecarMCPNamespaceIdleStoppedPredicted(t *testing.T) {
 		mutate      func(*Record)
 		attach      bool // an in-daemon shared attach before the stop
 	}{
-		{name: "known in-daemon token", multiplexer: false, attach: true},
-		{name: "resumed session id", multiplexer: true, mutate: withMCPNSSession},
+		{name: "known in-daemon token", multiplexer: false, mutate: withMCPNSToken, attach: true},
+		{name: "resumed session id", multiplexer: true, mutate: withMCPNSSessionAndToken},
+	}
+	negatives := []struct {
+		name   string
+		token  string // candidate token, the recorded one when empty
+		mutate func(*mcpToken)
+		no     bool // no candidate at all
+	}{
+		{name: "no candidate", no: true},
+		{name: "candidate token differs from record", token: "tok-other"},
+		{name: "staged replacement pending", mutate: func(c *mcpToken) { c.staged = &mcpToken{} }},
+		{name: "launch tuple unproven", mutate: func(c *mcpToken) { c.tupleOK = false }},
+		{name: "policy snapshot unproven", mutate: func(c *mcpToken) { c.snapshotOK = false }},
+		{name: "no binding", mutate: func(c *mcpToken) { c.binding = nil }},
+		{name: "not parked", mutate: func(c *mcpToken) { c.state = mcpAdmitActive }},
+		{name: "voided", mutate: func(c *mcpToken) { close(c.void) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,19 +315,151 @@ func TestBoardSidecarMCPNamespaceIdleStoppedPredicted(t *testing.T) {
 				// c.proc stays nil.
 				mcpNSAttach(f, "tok-a", true, false)
 			}
+			if got := f.child.record().MCPToken; got != mcpNSRecordedToken {
+				t.Fatalf("fixture record token = %q, want %q", got, mcpNSRecordedToken)
+			}
 			assertMCPNSRefused(t, f, "stopped", mcpNamespacePredicted)
 
-			var asked atomic.Value
-			setMCPTokenReuse(f, func(id string) bool { asked.Store(id); return true })
+			stageMCPNSCandidate(t, f, mcpNSRecordedToken, nil)
 			assertMCPNSProceeds(t, f, "warm reuse")
-			if got, _ := asked.Load().(string); got != f.child.id {
-				t.Fatalf("mcpTokenReuse asked about %q, want %q", got, f.child.id)
-			}
+			unstageMCPNSCandidate(f.r, f.child.id, mcpNSRecordedToken)
 
-			setMCPTokenReuse(f, func(string) bool { return false })
-			assertMCPNSRefused(t, f, "reuse refused", mcpNamespacePredicted)
+			for _, neg := range negatives {
+				if neg.no {
+					assertMCPNSRefused(t, f, neg.name, mcpNamespacePredicted)
+					continue
+				}
+				token := cmp.Or(neg.token, mcpNSRecordedToken)
+				stageMCPNSCandidate(t, f, token, neg.mutate)
+				assertMCPNSRefused(t, f, neg.name, mcpNamespacePredicted)
+				unstageMCPNSCandidate(f.r, f.child.id, token)
+			}
 		})
 	}
+}
+
+// TestBoardSidecarMCPNamespaceSurvivesEvictionPurgedOnDrop: the state lives
+// on the Runner by reply ID, not on the conversation, so it outlives the
+// conversation object; dropClosed (the purge path of a closed conversation)
+// deletes it.
+func TestBoardSidecarMCPNamespaceSurvivesEvictionPurgedOnDrop(t *testing.T) {
+	f := newMCPNamespaceFixture(t, BackendAgy, true, withMCPNSSession)
+	mcpNSAttach(f, "tok-a", true, false)
+	mcpNSAttach(f, "tok-b", true, false)
+	id := f.child.id
+	want := mcpNamespaceState{token: "tok-b", shared: true, known: true, rotated: true}
+	if ns := f.r.mcpNamespaceOf(id); ns != want {
+		t.Fatalf("runner state = %+v, want %+v", ns, want)
+	}
+	// A fresh conversation object for the same reply ID (what re-creating an
+	// evicted conversation yields) sees the same latch.
+	fresh := &conv{r: f.r, id: id}
+	if ns := fresh.r.mcpNamespaceOf(fresh.id); ns != want {
+		t.Fatalf("state through a fresh conv = %+v, want %+v", ns, want)
+	}
+	// An unrelated closed conversation's purge leaves this one alone.
+	f.r.dropClosed("unrelated-closed-id")
+	if ns := f.r.mcpNamespaceOf(id); ns != want {
+		t.Fatalf("unrelated purge changed state to %+v", ns)
+	}
+	// A closed conversation with no live descendants is dropped, entry too.
+	gone := "closed-executor-id"
+	c := &conv{r: f.r}
+	c.noteMCPNamespaceAttach(Record{ReplyID: gone, Backend: BackendAgy}, "tok-x", true, false)
+	if ns := f.r.mcpNamespaceOf(gone); !ns.known {
+		t.Fatalf("seeded state = %+v, want known", ns)
+	}
+	if _, purged := f.r.dropClosed(gone); !purged {
+		t.Fatal("dropClosed did not purge the closed conversation")
+	}
+	if ns := f.r.mcpNamespaceOf(gone); ns != (mcpNamespaceState{}) {
+		t.Fatalf("state after dropClosed = %+v, want purged", ns)
+	}
+	f.r.mu.Lock()
+	_, still := f.r.mcpNamespaces[gone]
+	f.r.mu.Unlock()
+	if still {
+		t.Fatal("mcpNamespaces still holds the purged id")
+	}
+}
+
+// TestBoardSidecarMCPNamespaceRecycleReuse pins the namespace gate against
+// #320's real retained-token reuse on the AGY shard harness.
+func TestBoardSidecarMCPNamespaceRecycleReuse(t *testing.T) {
+	t.Parallel()
+	rotation := func(c *conv) (trigger string, reusable bool) {
+		c.do(func() {
+			rec := c.record()
+			trigger = c.boardMCPNamespaceRotation(rec)
+			reusable = c.r.canReuseMCPToken(rec.ReplyID, rec.MCPToken)
+		})
+		return trigger, reusable
+	}
+	t.Run("reused parked token", func(t *testing.T) {
+		t.Parallel()
+		h, acp, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		c := h.runner.conv(id)
+		tok1, _, _ := recycleParkViaIdleStop(t, h, id)
+		if trigger, reusable := rotation(c); trigger != "" || !reusable {
+			t.Fatalf("parked: trigger = %q reusable = %v, want proceed on a reusable candidate", trigger, reusable)
+		}
+		holder2 := recycleRestart(t, h, id)
+		if got := h.record(id).MCPToken; got != tok1 {
+			t.Fatalf("restart token = %q, want the parked %q reused", got, tok1)
+		}
+		if got := recycleFakeTokens(acp); len(got) != 2 || got[0] != tok1 || got[1] != tok1 {
+			t.Fatalf("bearers sent to AGY = %v, want %q twice", got, tok1)
+		}
+		if ns := h.runner.mcpNamespaceOf(id); ns.rotated || !ns.known || !ns.shared || ns.token != tok1 {
+			t.Fatalf("namespace state after reuse = %+v, want known shared unlatched on %q", ns, tok1)
+		}
+		if trigger, _ := rotation(c); trigger != "" {
+			t.Fatalf("rotation after reuse = %q, want none", trigger)
+		}
+		recycleCompleteTurn(t, h, shardHost, id, holder2)
+	})
+	t.Run("host mismatch rotates", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, wrap := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		c := h.runner.conv(id)
+		tok1, _, entry1 := recycleParkViaIdleStop(t, h, id)
+		if trigger, reusable := rotation(c); trigger != "" || !reusable {
+			t.Fatalf("parked: trigger = %q reusable = %v, want the candidate eligible before start", trigger, reusable)
+		}
+		wrap.setGen("gen-replaced")
+		holder2 := recycleRestart(t, h, id)
+		tok2 := h.record(id).MCPToken
+		if tok2 == "" || tok2 == tok1 || !recycleClosed(entry1.void) {
+			t.Fatalf("restart token = %q (parked %q, voided %v), want a fresh token and a voided candidate", tok2, tok1, recycleClosed(entry1.void))
+		}
+		if ns := h.runner.mcpNamespaceOf(id); !ns.rotated || ns.token != tok2 {
+			t.Fatalf("namespace state after mismatch = %+v, want latched on %q", ns, tok2)
+		}
+		if trigger, _ := rotation(c); trigger != mcpNamespaceLatched {
+			t.Fatalf("rotation after mismatch = %q, want %q", trigger, mcpNamespaceLatched)
+		}
+		recycleCompleteTurn(t, h, shardHost, id, holder2)
+	})
+	t.Run("no parked candidate predicted", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		c := h.runner.conv(id)
+		_, _, entry := recycleParkViaIdleStop(t, h, id)
+		// A terminal stop of the parked worker voids the candidate.
+		if err := recycleStopEvidence(t, h, id, "explicit_stop"); err != nil {
+			t.Fatalf("explicit stop: %v", err)
+		}
+		recycleAssertTerminalVoid(t, h, id, entry)
+		if ns := h.runner.mcpNamespaceOf(id); !ns.known || !ns.shared || ns.rotated {
+			t.Fatalf("namespace state = %+v, want known shared unlatched", ns)
+		}
+		if trigger, reusable := rotation(c); trigger != mcpNamespacePredicted || reusable {
+			t.Fatalf("no candidate: trigger = %q reusable = %v, want %q and not reusable", trigger, reusable, mcpNamespacePredicted)
+		}
+	})
 }
 
 // TestBoardSidecarMCPNamespaceRestartConfigReadOnce: after a daemon restart
@@ -362,7 +551,7 @@ func TestBoardSidecarMCPNamespaceLatch(t *testing.T) {
 		if ns := mcpNSState(f); !ns.rotated || ns.token != "tok-b" {
 			t.Fatalf("second attach state = %+v, want latched on tok-b", ns)
 		}
-		setMCPTokenReuse(f, func(string) bool { return true })
+		stageMCPNSCandidate(t, f, f.child.record().MCPToken, nil)
 		assertMCPNSRefused(t, f, "latched", mcpNamespaceLatched)
 		// Only replacement clears the latch: the same token again keeps it.
 		mcpNSAttach(f, "tok-b", true, false)
@@ -475,7 +664,8 @@ func TestBoardSidecarMCPNamespaceWorkerRestartLatches(t *testing.T) {
 	}
 	var first mcpNamespaceState
 	var firstToken string
-	c.do(func() { first, firstToken = c.mcpNamespace, c.record().MCPToken })
+	first = h.runner.mcpNamespaceOf(id)
+	c.do(func() { firstToken = c.record().MCPToken })
 	if !first.known || !first.shared || first.rotated || first.token == "" || first.token != firstToken {
 		t.Fatalf("first start state = %+v (record token %q), want a known shared unlatched attach on the record token", first, firstToken)
 	}
@@ -484,9 +674,9 @@ func TestBoardSidecarMCPNamespaceWorkerRestartLatches(t *testing.T) {
 	var trigger string
 	c.do(func() {
 		restartErr = c.restartProcess()
-		second = c.mcpNamespace
 		trigger = c.boardMCPNamespaceRotation(c.record())
 	})
+	second = h.runner.mcpNamespaceOf(id)
 	if restartErr != nil {
 		t.Fatalf("restartProcess: %v", restartErr)
 	}
@@ -549,12 +739,12 @@ func TestBoardSidecarMCPNamespaceAttachTransitions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := &conv{r: r}
-			rec := Record{Backend: tc.backend, SessionID: tc.sessionID, MCPToken: tc.mcpToken}
+			rec := Record{ReplyID: tc.name, Backend: tc.backend, SessionID: tc.sessionID, MCPToken: tc.mcpToken}
 			for _, a := range tc.attaches {
 				c.noteMCPNamespaceAttach(rec, a.token, a.shared, a.restored)
 			}
-			if c.mcpNamespace != tc.want {
-				t.Fatalf("state = %+v, want %+v", c.mcpNamespace, tc.want)
+			if got := r.mcpNamespaceOf(rec.ReplyID); got != tc.want {
+				t.Fatalf("state = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
