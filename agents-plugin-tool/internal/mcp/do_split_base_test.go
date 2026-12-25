@@ -410,3 +410,49 @@ func TestDoSplitBaseOrdinaryErrorsUnchanged(t *testing.T) {
 		t.Fatalf("ordinary static error changed: %q", text)
 	}
 }
+
+// Matrix items 15-16: a relative fs.write under a foreign key (root ==
+// cwd, != write base) is refused before line 1 for a literal session_key
+// and by the runtime guard for a non-literal one, with zero writes.
+func TestDoSplitBaseForeignKeyRelativeWriteRefused(t *testing.T) {
+	cases := []struct {
+		name string
+		code func(foreignKey string) string
+	}{
+		{"static literal", func(fk string) string {
+			return fmt.Sprintf("ws.fs.write({path: \"marker.txt\", content: \"hi\", session_key: %q});\nreturn 1;", fk)
+		}},
+		{"dynamic variable", func(fk string) string {
+			return fmt.Sprintf("const k = %q + %q;\nws.fs.write({path: \"marker.txt\", content: \"hi\", session_key: k});\nreturn 1;", fk[:4], fk[4:])
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, root, sub := doSplitBaseFixture(t)
+			// Make the connection binding itself non-split (Root == Cwd) and
+			// the outer ws/do caller a same-root key, so only the inner
+			// foreign session_key can trigger the refusal.
+			s.fileWrites.Root = sub
+			key, err := s.sessions.mintCwd(root, roleLead, "", root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			foreign := t.TempDir()
+			foreignKey, err := s.sessions.mintCwd(foreign, roleLead, "", foreign)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := splitBaseForeignWant("fs.write", foreign, sub)
+			resp := runDoSplitBase(t, s, key, tc.code(foreignKey), false)
+			assertDoSplitBaseRefusal(t, s, key, resp, want)
+			for _, dir := range []string{root, sub, foreign} {
+				if _, err := os.Stat(filepath.Join(dir, "marker.txt")); !os.IsNotExist(err) {
+					t.Fatalf("refused script wrote %s (stat err %v)", dir, err)
+				}
+			}
+			if doSplitBaseRegistered(s) {
+				t.Fatal("outer registration landed despite foreign-key refusal")
+			}
+		})
+	}
+}
