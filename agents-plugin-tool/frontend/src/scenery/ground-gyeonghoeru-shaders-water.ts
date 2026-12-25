@@ -98,6 +98,21 @@ void main(){
   vec3 H = reflect(V, N);
   float glint = pow(max(dot(H, K), 0.0), 380.0) * 3.5 + pow(max(dot(H, K), 0.0), 40.0) * 0.08;
   col += uKeyCol * 0.25 * glint * sh * (1.0 - ice);
+  // night: the islet's waterline floodlights (one every 3.6 m, 0.5 m off the wall) glitter warm
+  // on the ripples just off the stone and pool faintly at its foot
+  vec2 qa = abs(q), qe = qa - ISLAND;
+  float qo = max(qe.x, qe.y);
+  if (uMisc.y > 0.02 && qo > -0.5 && qo < 6.0) {
+    bool sx = qe.x > qe.y;
+    // the same fixture as the wall's scallop above it: slot, offset and brightness
+    float fid = floor((sx ? q.y : q.x) / 3.6 + 0.5);
+    vec2 fh = fixtureHash(fid, sx ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y)));
+    float fl = fid * 3.6 + (fh.y - 0.5) * 0.7;
+    vec3 fx = sx ? vec3(sign(q.x) * (ISLAND.x + 0.5), 0.15, fl) : vec3(fl, 0.15, sign(q.y) * (ISLAND.y + 0.5));
+    vec3 Lf = fx - p; float lf = length(Lf); Lf /= lf;
+    float sp = pow(max(dot(H, Lf), 0.0), 90.0);
+    col += vec3(1.0, 0.66, 0.34) * ss(0.02, 0.45, uMisc.y) * (1.0 - ice) * (0.65 + 0.7 * fh.x) * (sp * 1.6 + 0.06 * ss(1.6, 0.0, lf)) / (1.0 + 0.6 * lf * lf);
+  }
   // ice: pale, rough and snow-dusted
   vec3 iceCol = mix(vec3(0.55, 0.62, 0.70), vec3(0.85, 0.88, 0.93), uWeatherEnv.y * (0.6 + 0.4 * vn(q * 0.35))) * (lSky * 0.95 + lKey * (0.1 + 0.9 * max(K.y, 0.0)) * sh);
   col = mix(col, mix(iceCol, refl * 0.5, 0.25), ice * 0.9);
