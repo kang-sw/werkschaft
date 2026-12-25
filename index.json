@@ -503,7 +503,14 @@
       "registered_at": "2026-12-25T07:51:52Z"
     },
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
-      "registered_at": "2026-12-24T15:32:30Z"
+      "registered_at": "2026-12-24T15:32:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:30:23Z"
+      }
     },
     "261225-feat-code-index-cpp-rust-3tier-extractor": {
       "registered_at": "2026-12-24T17:23:38Z"
