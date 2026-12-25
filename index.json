@@ -486,7 +486,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T11:00:12Z"
+        "touched_at": "2026-12-25T11:00:52Z",
+        "impl": {
+          "branch": "impl/develop/shush-chaps-acts"
+        }
       }
     },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
