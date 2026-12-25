@@ -163,3 +163,19 @@ Implement the dev-build-only 3-part Go cache/temp mitigation under `//go:build w
   - Default untagged `go test` on `internal/execjob`, `internal/wsdashboard`, `internal/mcp`, and `cmd/ws-mcp` passes with no-op stubs (no `-trimpath`/`GOTMPDIR` injection, no local `GOCACHE` pruner loop).
   - `//go:build heavy` test in `cmd/ws-mcp` builds untagged `cmd/ws-mcp` vs `-tags wsdev` and verifies via `go tool nm` that the `//go:noinline` dev-only entry points (`devGoEnv`, the local pruner loop, the gotmp sweep) are absent from the untagged binary and present in the tagged one, without a bare `wsdev` substring match (`(7935)`, `(7950)`).
 - **Static & parity guards:** `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass on all added/modified tests.
+
+### Result (529e2d3126) - 2026-12-25
+
+Development builds now share Go build cache entries through `-trimpath`, isolate local Hosted jobs in `<ExitDir>/gotmp/<execID>`, and prune the local Go cache in the background. Both dev build entrypoints select `wsdev`. The shipped launcher and release paths remain untagged. T0 against v0.56.2, with no public schema or store change.
+
+- Hosted cleanup uses the existing script claim, handback and retention guards. The launch boundary preserves caller values, replaces stale job paths and excludes remote payloads and probes. Legacy launches only adjust flags and clear stale job paths. The dev restart helper filters inherited job directories from the daemon environment.
+- The shared trim core preserves remote behavior. Local eviction checks cache sentinels, file and directory identities and a six-hour protection window. Cached executables use the later of file and parent mtime because Go touches the directory on reuse. Eviction removes files only and can leave empty `-d` directories for Go's own cleanup.
+- The separately approved Darwin test correction in `05650e1103` accounts for the persistent publisher lock introduced by `20933b5e0c`. Production launcher and publishing code stayed unchanged.
+
+**Verification**
+
+- Full untagged Go tests passed for `internal/execjob`, `internal/wsdashboard`, `internal/mcp` and `cmd/ws-mcp`. Full tagged tests passed for execjob and wsdashboard. Focused tagged race runs passed five repetitions for Hosted launch, cleanup and sweep and for dashboard loop startup and shutdown.
+- On Darwin, the watcher test needs a physical temp root because wsconfig declines symlinked ancestors. Using `pwd -P` for the temporary directory resolved the failure in isolation and in the full dashboard suite. Linux MCP tests included the manuals in the remote checkout.
+- Four independent full reviews of `cdb516b296..81184b39ea` returned clean receipts with nine minor observations and no required fixes. Merging `develop` at `f2a6c8c1fe` into the implementation branch produced an identical code diff without conflicts.
+- On the integrated head, regenerated 99 frontend bundles and package assets, checked asset parity, and passed tagged and untagged builds of `cmd/ws-mcp` and `go vet ./...` in both modes. All 33 selected MCP schema, budget and golden tests, nine Darwin launcher and remote cache tests and both static guards passed. Python dev tests passed with 90 successes and two Windows-only skips.
+- Linux passed the lite CI selector `^TestDevGo`, shared trim tests and the heavy binary isolation check. `go tool nm` found `devGoEnv`, `devGoCacheLoop` and `sweepDevGoTmp` only in the tagged executable. The release and canary audit found no dev tag. No live daemon or configuration changes were made.
