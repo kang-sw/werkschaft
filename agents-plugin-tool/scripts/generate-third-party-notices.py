@@ -684,10 +684,12 @@ def render(repo, policy, entries, texts, required):
     w("## 7. Electron and Chromium (Desktop app)\n\n")
     w(f"The Werkschaft Desktop app is built on Electron {electron} (MIT License), which\n"
       "includes Chromium and other open-source components. Every Desktop distribution\n"
-      "bundles Electron's license as `LICENSE` and the licenses of Chromium and its\n"
-      "third-party components as `LICENSES.chromium.html`: in\n"
-      "`Werkschaft.app/Contents/Resources/` on macOS and in the application root\n"
-      "directory on Windows and Linux.\n\n")
+      "bundles Electron's license and the licenses of Chromium and its third-party\n"
+      "components (`LICENSES.chromium.html`). On macOS both are in\n"
+      "`Werkschaft.app/Contents/Resources/`, with Electron's license renamed to\n"
+      "`LICENSE.electron` beside Werkschaft's own `LICENSE`. On Windows and Linux\n"
+      "they are in the application root directory as `LICENSE` and\n"
+      "`LICENSES.chromium.html`.\n\n")
 
     w("## 8. License texts\n\n")
     w("License texts shared by the entries above, deduplicated by content and\n"

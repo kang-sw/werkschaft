@@ -6830,10 +6830,12 @@ Copyright (c) 2025 Mario Zechner
 
 The Werkschaft Desktop app is built on Electron 45.3.2 (MIT License), which
 includes Chromium and other open-source components. Every Desktop distribution
-bundles Electron's license as `LICENSE` and the licenses of Chromium and its
-third-party components as `LICENSES.chromium.html`: in
-`Werkschaft.app/Contents/Resources/` on macOS and in the application root
-directory on Windows and Linux.
+bundles Electron's license and the licenses of Chromium and its third-party
+components (`LICENSES.chromium.html`). On macOS both are in
+`Werkschaft.app/Contents/Resources/`, with Electron's license renamed to
+`LICENSE.electron` beside Werkschaft's own `LICENSE`. On Windows and Linux
+they are in the application root directory as `LICENSE` and
+`LICENSES.chromium.html`.
 
 ## 8. License texts
 
