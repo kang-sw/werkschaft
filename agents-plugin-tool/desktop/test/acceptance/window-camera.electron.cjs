@@ -158,6 +158,9 @@ async function runElectron() {
   function make(width = 1100, preload = path.join(desktop, 'electron/preload.cjs')) {
     const win = new BrowserWindow({ show: true, useContentSize: true, width, height: 720,
       webPreferences: { ...policy.webPreferences({ preload, devTools: true }), backgroundThrottling: false } });
+    // Diagnostic only: a page beforeunload veto silently keeps close() from
+    // completing; log it so a stalled 'closed' wait names the cause.
+    win.webContents.on('will-prevent-unload', () => console.log('WILL-PREVENT-UNLOAD window', win.id));
     windows.push(win);
     return win;
   }
