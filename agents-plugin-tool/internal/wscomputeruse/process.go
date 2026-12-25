@@ -50,12 +50,19 @@ func (t *tailBuffer) String() string {
 
 type processResult struct {
 	text       string
+	stdout     string // stdout tail alone, for remote outcome classification
 	code       int
 	hardKilled bool
 	err        error
 }
 
 func (m *Manager) execute(ctx context.Context, path, workDir string, args []string) processResult {
+	return m.executeNamed(ctx, "gotto-hando", path, workDir, args)
+}
+
+// executeNamed runs path with the stdin-EOF/grace/kill contract; name labels
+// spawn failures ("gotto-hando" locally, "ssh" for remote calls).
+func (m *Manager) executeNamed(ctx context.Context, name, path, workDir string, args []string) processResult {
 	var stdout, stderr tailBuffer
 	// Own the EOF/grace/kill ordering so forced termination is observable on
 	// Windows too (TerminateProcess uses exit 1, also a normal CLI exit code).
@@ -98,7 +105,7 @@ func (m *Manager) execute(ctx context.Context, path, workDir string, args []stri
 		return processResult{code: -1, err: err}
 	}
 	if err = cmd.Start(); err != nil {
-		return processResult{code: -1, err: fmt.Errorf("spawn gotto-hando: %w", err)}
+		return processResult{code: -1, err: fmt.Errorf("spawn %s: %w", name, err)}
 	}
 	_ = read.Close()
 	_ = outW.Close()
@@ -164,6 +171,7 @@ func (m *Manager) execute(ctx context.Context, path, workDir string, args []stri
 		}
 	}
 	result := processResult{text: stdout.String(), code: cmd.ProcessState.ExitCode(), hardKilled: killed}
+	result.stdout = result.text
 	if s := stderr.String(); s != "" {
 		result.text += "\n[stderr]\n" + s
 	}
