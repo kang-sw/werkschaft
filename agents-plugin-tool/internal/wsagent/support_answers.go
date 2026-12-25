@@ -41,9 +41,19 @@ type ChoicesAnswer struct {
 	PickersPending bool `json:"pickers_pending,omitempty"`
 }
 
-// SupportTier is one named bundle: its trace and the binding it resolves
-// to, or why it does not resolve. Availability is the harness's own.
+// SupportTier group values: custom bundles are listed first in their
+// routing order, then native harness.size tiers.
+const (
+	SupportTierGroupBundle = "bundle"
+	SupportTierGroupNative = "native"
+)
+
+// SupportTier is one named bundle or native harness.size tier: its trace and
+// the binding it resolves to, or why it does not resolve. Availability is the
+// harness's own. Group is SupportTierGroupBundle or SupportTierGroupNative;
+// older clients ignore it.
 type SupportTier struct {
+	Group          string `json:"group,omitempty"`
 	Bundle         string `json:"bundle,omitempty"`
 	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	Name           string `json:"name"`
