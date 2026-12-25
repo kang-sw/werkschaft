@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 43fe2cf47164e4a7
 sage-review-completeness-reviewed: 43fe2cf47164e4a7
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Electron Top-Level Reload, Window Close, and Navigation `beforeunload` Unsaved-Draft Leave Guard (`will-prevent-unload`)
