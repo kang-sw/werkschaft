@@ -24,17 +24,16 @@ Read at session start, before other action:
   `dogfood_surprises:` (symptom, tool/path, workaround), even if worked around.
   Lead acts at once: parallel small delegate (separate worktree), `ready/`
   ticket, or whiteboard topic; interrupt only on blocker or user-visible change.
-- **Actions over words.** "Fixed. [what changed]" or the diff; no filler.
+- **Actions over words.** Reply "Fixed. [what changed]" or the diff.
 
 ## Project Scope
 
 Meta-workflow repo: workflow docs, skills, agents, plugin packaging, helper
 commands, MCP tooling, dev-environment templates.
 
-- Workflow = product; downstream projects = customer; this repo = first
-  dogfood, not the design target.
-- Design shipped features for downstream; this repo's posture (e.g.
-  single-maintainer-serial releases) never constrains shipped behavior.
+- This repo is the first dogfood; design shipped features for downstream
+  projects, and never let this repo's posture (e.g.
+  single-maintainer-serial releases) constrain shipped behavior.
 
 ## Workflow
 
@@ -70,12 +69,12 @@ record it in the ticket's `## Decisions` before release.
   version restores from retained raw/append-only data.
 - T3 boundary: old binary blocked; minor bump + owner approval +
   `track/<minor>`.
-- T4 unreadable history: never ship; lower to T3 or below.
+- T4 unreadable history: forbidden on durable stores (lower to T3 or below);
+  regenerable caches may rebuild.
 
 Baseline: latest `main` release tag (now `v0.56.2`); surfaces added since are
-exempt until first tagged. T4 forbidden on durable stores; regenerable caches
-may rebuild. T0–T2 permit patches; prefer them (a minor bump locks out
-previous-minor plugin sessions until update + restart). Scenarios, 8
+exempt until first tagged. T0–T2 permit patches; prefer them (a minor bump
+locks out previous-minor plugin sessions until update + restart). Scenarios, 8
 LLM-refusal guardrails, launcher: `ai-docs/manuals/release-compatibility.md`.
 
 ### Branch Policy
@@ -86,7 +85,7 @@ request (local commits fine). Land work on `develop`/topic branches; push
 
 Minor-bump work (e.g. T3) goes on `track/<minor>` (e.g. `track/0.55`), keeping
 `develop` for patches; merge into `develop` only when advancing to that minor,
-with owner approval. Not the frozen `release/<version>`.
+with owner approval.
 
 ### Review Policy
 
@@ -162,7 +161,7 @@ Keep unrelated untracked files out; never stage `.codex` unless asked.
    requires a ticket.
 3. **Host-neutral first.** Shared skill text prefers canonical MCP tool names;
    Claude-specific commands/paths are adapter/fallback.
-4. **Shipped surfaces are downstream-first, non-negotiably.** Shipped text never
+4. **Shipped surfaces are downstream-first.** Shipped text never
    depends on anything only this repo has
    (`ai-docs/manuals/shipped-surface-boundary.md`).
 5. **No repo rules via shipped playbooks.** Push back on tickets asking one to
@@ -185,7 +184,7 @@ Keep unrelated untracked files out; never stage `.codex` unless asked.
 Status dirs `ai-docs/tickets/{idea,todo,ready,.done,.dropped}/`; `todo/` =
 backlog, `ready/` = implementation-ready.
 
-- Reference by stem, not path; date prefixes are stable (never rename).
+- Reference by stem, not path; never rename date prefixes.
 - Move via `ws/tickets.move` / `ws/tickets.close` (`git mv` only on failure).
 - Research: freeform sections. Actionable: `## Phases`, stable
   `### Phase N: <title>`.
@@ -216,8 +215,8 @@ backlog, `ready/` = implementation-ready.
   Review:         review [branch|range] -> verdict -> (fix via run | comment | discuss | merge)
   Release:        ship <project> -> release gate -> execute
   ```
-  The user decides each handoff. `run` spawns one worker per invocation; the
-  worker, not the lead, executes the ticket.
+  The user decides each handoff; each `run` spawns one worker, which executes
+  the ticket.
 
 ## Project Knowledge
 

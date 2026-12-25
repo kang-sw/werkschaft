@@ -4,20 +4,19 @@ summary: MCP operational runbook - launcher environment, release, verification
 
 # ws MCP Operations Runbook
 
-Operator runbook for the host-neutral `ws-mcp` runtime. Retired pre-audit
-architecture prose: `ai-docs/.old/ws-mcp-pre-audit.md`. The caller-visible
-contract is the test suite under `agents-plugin-tool/internal/`; the code is
-the structure. Live schemas/inventory: MCP `tools/list`, `ws/doc`,
-`ws/runtime.read`, `ws-mcp runtime capabilities`, or
+Operator runbook for the host-neutral `ws-mcp` runtime. The caller-visible
+contract is the test suite under `agents-plugin-tool/internal/`. Live
+schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
+`ws-mcp runtime capabilities`, or
 `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`.
 
 ## Tool Output Convention
 
 - Default output is compact, readable text; JSON only behind an explicit
   `format: "json"` opt-in for machine parsing, protocol metadata, or
-  compatibility shapes. Unenforced (`toolTextResponse` and `toolJSONResponse`
-  are both available in `internal/mcp/server_dispatch.go`); apply it when
-  writing the tool.
+  compatibility shapes. Use `toolTextResponse` by default and
+  `toolJSONResponse` only for `format: "json"`
+  (`internal/mcp/server_dispatch.go`); nothing enforces this.
 - Hidden call summaries: every tool accepts unadvertised top-level `summary`,
   `toolSummary`, or `tool_summary` (first nonblank wins, stripped before
   validation). Write them in English; omit them for older servers, which
@@ -42,11 +41,10 @@ the structure. Live schemas/inventory: MCP `tools/list`, `ws/doc`,
   `serve --stdio` proxies MCP to the daemon at `<cache root>/dashboard`
   (`WS_CACHE_HOME` or `~/.cache/ws@kang-sw-devenv`).
 - CLI commands never repair, stage, or start a runtime; an absent daemon is an
-  explicit error. The only ws executable launch is a needed daemon
-  start/replacement, never a probe or fallback.
-- Direct `ws-mcp serve --stdio`/`smoke`/`tools`/`call` are retired; process
-  subcommands (`version`, `runtime`, `doctor`, `daemon-start`, `dashboard`,
-  `holder`, `lock*`, `mailbox wait`, `credential`) stay directly callable.
+  explicit error (launch rules:
+  [Runtime Repair And Drift](#runtime-repair-and-drift)).
+- Directly callable process subcommands: `version`, `runtime`, `doctor`,
+  `daemon-start`, `dashboard`, `holder`, `lock*`, `mailbox wait`, `credential`.
 - Equal-core daemons are kept, older cores replaced; the hello rejects another
   minor.
 
@@ -107,8 +105,8 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 The helper updates plugin manifests, runtime contracts, Go dev defaults, release
 workflow and build script defaults, and selected
 documentation references. Development binaries such as `0.57.0-dev` satisfy the
-plugin version the helper just set; other minors are stale. The authoritative
-range is `runtime.json.required_mcp`; do not restate it here.
+plugin version the helper just set; other minors are stale.
+Authoritative range: `runtime.json.required_mcp`.
 
 ## Release Distribution
 
@@ -129,8 +127,8 @@ range is `runtime.json.required_mcp`; do not restate it here.
 - Opt-in only via gitignored `agents-plugin-wsflow/.local-devenv-runtime`
   (`{"schema_version":1,"source_root":...,"tool_dir":...,"go":...}`, absolute
   paths); `./scripts/install-claude-plugin.sh` copies it into the snapshot.
-  Invalid or missing marker = normal release path. A valid marker relaxes the
-  runtime gate to same-minor and never falls back to release assets.
+  A valid marker relaxes the runtime gate to same-minor and never falls back
+  to release assets; otherwise the normal release path applies.
 - Rebuild/swap: `python3 scripts/dev.py rerun daemon` (`--local` for local
   build + macOS signing). On macOS never run it inside `exec.locked`
   (lock-supervisor kills the new daemon); build in `exec.locked`, then swap via
@@ -151,10 +149,9 @@ Contract and arguments: `ws/doc` for `exec.locked` and `ws-mcp lock --help`.
 ## Development Verification
 
 - CI parity: strip inherited `WS_*`; set `CI=1`, `WS_TEST_EMBEDDED_PACKAGES=1`,
-  `WS_REQUIRE_FRONTEND_BUILD=1`; leave `WS_PLAYWRIGHT_MODULE` unset unless
-  overriding (`NODE_PATH` resolves Playwright). Then run `frontend/build.mjs
-  --install`, frontend `npm run verify`, `generate-package-assets.py` (+
-  `--check`), `generate-third-party-notices.py --check`, and `lite all`.
+  `WS_REQUIRE_FRONTEND_BUILD=1` (`NODE_PATH` resolves Playwright). Then run
+  `frontend/build.mjs --install`, frontend `npm run verify`,
+  `generate-package-assets.py` (+ `--check`), `generate-third-party-notices.py --check`, and `lite all`.
 - Dependency/toolchain bumps: `generate-third-party-notices.py --import` on a
   maintainer machine.
 - Before release CI: targeted `CI=1` 3-OS preflight (`ai-docs/ship/ws.md`).
@@ -214,9 +211,9 @@ upgrade, read step 5 before killing or starting anything.**
   (`proxy_daemon_dir`, `daemon_absence_proven`): selected fields only of
   `endpoint.json`, `last-running-executable.json`, and `[live/]holders-go`
   records (they hold credentials).
-- Only a successful `D/dashboard.lock` probe proves absence; a stale endpoint
-  or lock filename proves nothing. Cross-check PID, start time, executable, and
-  command line against the OS (`ps -p <pid> -o user=,pid=,ppid=,lstart=,command=`
+- Only a successful `D/dashboard.lock` probe proves absence. Cross-check PID,
+  start time, executable, and command line against the OS
+  (`ps -p <pid> -o user=,pid=,ppid=,lstart=,command=`
   or `Get-CimInstance Win32_Process`). Leave `.owner.lock`/`.start.lock`.
 - Preserve holders with live or uncertain work. Kill only a re-verified
   stranded PID > 1 taken from the inventory: `kill -TERM`, then `kill -KILL`
@@ -269,13 +266,13 @@ Read `D/daemon-minor-floor`, any `D/daemon-cutover-intent`, and the last
 
 ## Troubleshooting
 
-- Startup fails before JSON-RPC: read launcher stderr; stdout stays clean.
+- Startup fails before JSON-RPC: read launcher stderr.
 - Root resolves to the plugin cache: pass an explicit absolute root or check
   `WS_MCP_PROJECT_ROOT` propagation.
 - Codex runs stale plugin files: refresh the plugin cache (reinstall or fresh
   session).
-- Runtime surface mismatch: launcher `runtime capabilities` or hash-bound
-  metadata vs `runtime.json`; never execute the binary as a probe.
+- Runtime surface mismatch: compare launcher `runtime capabilities` or
+  hash-bound metadata with `runtime.json`.
 - Context lost after compaction: call
   `ws.workflow_manual(session_key: <preserved key>)`. Never `ws.ferrule` to
   re-enter (non-idempotent; mints a new key, orphaning state).
@@ -283,3 +280,5 @@ Read `D/daemon-minor-floor`, any `D/daemon-cutover-intent`, and the last
   `ops-runner:small`; log in and query in one command with a temp cookie jar
   removed by `trap` (`curl -c "$ck" -L -o /dev/null '<login-url>'` then
   `curl -b "$ck" .../api/...`). Never echo, log, or commit the token or cookie.
+
+Pre-audit archive: `ai-docs/.old/ws-mcp-pre-audit.md`.
