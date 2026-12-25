@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -128,6 +130,69 @@ func fakeGrantServer(t *testing.T, reply string) string {
 		wstestutil.WaitSignal(t, "fake grant server exit", done)
 	})
 	return ln.Addr().String()
+}
+
+// silentGrantServer accepts grant connections and never replies; each
+// accepted connection is announced on the returned channel and held open
+// until cleanup.
+func silentGrantServer(t *testing.T) (string, <-chan struct{}) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var conns []net.Conn
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		wstestutil.WaitSignal(t, "silent grant server exit", done)
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	return ln.Addr().String(), accepted
+}
+
+// TestRaceGroupRequestGrantTimeoutFailsClosed: a server that accepts the
+// request but never answers ends the exchange at RequestGrant's own bound
+// with an error (decision (8089): fail closed, never a win) while the
+// caller's ctx is still live.
+func TestRaceGroupRequestGrantTimeoutFailsClosed(t *testing.T) {
+	addr, accepted := silentGrantServer(t)
+	// Intentional timeout path: the shortened bound stands in for
+	// GrantTimeout (within the 2s short-timeout cap).
+	t.Cleanup(SetGrantTimeoutForTest(100 * time.Millisecond))
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	d, err := RequestGrant(ctx, addr, "tok")
+	if err == nil || d.Win || !strings.Contains(err.Error(), "race_group: grant exchange: ") ||
+		!(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)) {
+		t.Fatalf("RequestGrant = %+v, %v; want a grant-exchange deadline error", d, err)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("caller ctx ended (%v): the timeout must be RequestGrant's own", ctx.Err())
+	}
+	wstestutil.WaitSignal(t, "grant request accepted", accepted)
 }
 
 func TestRaceGroupRequestGrantMalformedReply(t *testing.T) {

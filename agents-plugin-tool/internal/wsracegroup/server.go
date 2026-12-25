@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -199,6 +200,25 @@ func validGrantAddress(address string) bool {
 	return err == nil && e == nil && host == "127.0.0.1" && n > 0 && n <= 65535
 }
 
+// grantTimeoutOverride (nanoseconds) replaces GrantTimeout when positive; only
+// SetGrantTimeoutForTest sets it.
+var grantTimeoutOverride atomic.Int64
+
+// SetGrantTimeoutForTest shortens RequestGrant's GrantTimeout so a test can
+// reach the timeout fail-closed path without waiting the full bound. It
+// returns a func restoring the previous value. Tests only.
+func SetGrantTimeoutForTest(d time.Duration) (restore func()) {
+	prev := grantTimeoutOverride.Swap(int64(d))
+	return func() { grantTimeoutOverride.Store(prev) }
+}
+
+func grantTimeout() time.Duration {
+	if d := time.Duration(grantTimeoutOverride.Load()); d > 0 {
+		return d
+	}
+	return GrantTimeout
+}
+
 // RequestGrant asks the daemon whether this sibling may proceed. It applies
 // GrantTimeout on top of ctx. Any error means the sibling must not proceed.
 func RequestGrant(ctx context.Context, address, token string) (Decision, error) {
@@ -208,7 +228,7 @@ func RequestGrant(ctx context.Context, address, token string) (Decision, error) 
 	if !validWireToken(token) {
 		return Decision{}, errors.New("race_group: invalid grant token")
 	}
-	ctx, cancel := context.WithTimeout(ctx, GrantTimeout)
+	ctx, cancel := context.WithTimeout(ctx, grantTimeout())
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", address)
 	if err != nil {
