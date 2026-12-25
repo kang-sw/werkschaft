@@ -129,6 +129,62 @@
       P.draw();
       if (typeof railPopPlace === "function") railPopPlace();
     });
+    // External directory grants: the write grants the user approved for
+    // this top-level lead outside its worktree (by "owner"), every path
+    // shown, each with its own Revoke; the daemon cascades a revoke to the
+    // descendants. Hidden while there is none.
+    var gsec = el.appendChild(mk("section", "lmenu-card lmenu-grants")), gsig = "", gbtns = [], gfocus = -1;
+    var ghd = gsec.appendChild(mk("div", "lmenu-sec-lbl"));
+    ghd.appendChild(mk("span", null, wsT("js.lmenu.grants")));
+    ghd.appendChild(tip(wsT("js.lmenu.grants.tip")));
+    var glist = gsec.appendChild(mk("div", "lmenu-grants-list"));
+    gsec.hidden = true;
+    function ownerGrants(st) {
+      if (!st || st.id !== P.rid || !st.lead || st.is_child || !Array.isArray(st.capability_grants)) return [];
+      return st.capability_grants.filter(function (g) {
+        return g && g.by === "owner" && typeof g.id === "string" && g.id && Array.isArray(g.paths) && g.paths.length > 0;
+      });
+    }
+    function grantsCan(st) {
+      return !P.busy && !!st && !!st.can_control && !leadGone(st) && !leadActions.has(P.rid) && (inRow || P.rid === rid);
+    }
+    function grantsDraw(st) {
+      var gs = ownerGrants(st);
+      var sig = JSON.stringify([P.rid, gs.map(function (g) { return [g.id, g.paths.map(function (p) { return p && p.path; })]; })]);
+      if (sig !== gsig) {
+        gsig = sig;
+        gbtns = [];
+        glist.replaceChildren();
+        gs.forEach(function (g) {
+          var paths = g.paths.map(function (p) { return String(p && p.path || ""); });
+          var row = glist.appendChild(mk("div", "lmenu-grant"));
+          row.appendChild(grantPaths(paths));
+          var b = row.appendChild(rpBtn("owner-grant-revoke", wsT("js.lmenu.grants.revoke")));
+          b.setAttribute("data-grant", g.id);
+          b.setAttribute("aria-label", wsT("js.lmenu.grants.revoke.label", paths.map(grantPathText).join(", ")));
+          b.addEventListener("click", function () {
+            var cur = state();
+            if (b.disabled || !grantsCan(cur) || !ownerGrants(cur).some(function (x) { return x.id === g.id; })) return;
+            gfocus = gbtns.indexOf(b);
+            act("grants/revoke", { grant_id: g.id });
+          });
+          gbtns.push(b);
+        });
+        if (gsec.hidden !== !gs.length) {
+          gsec.hidden = !gs.length;
+          if (typeof railPopPlace === "function") railPopPlace();
+        }
+      }
+      var can = grantsCan(st);
+      gbtns.forEach(function (b) { b.disabled = !can; });
+      // Focus returns to the list once the revoke settles (the clicked
+      // button was disabled meanwhile, its row maybe removed).
+      if (can && gfocus >= 0) {
+        var next = gbtns[Math.min(gfocus, gbtns.length - 1)];
+        gfocus = -1;
+        if (next && next.focus) next.focus();
+      }
+    }
     var controls = null, controlsHost = el.appendChild(mk("div", "lmenu-controls"));
     function openControls() {
       if (controls) controls.destroy();
@@ -485,11 +541,13 @@
       if (!st) {
         rows.picker?.close();
         if (hero) hero.reset();
+        grantsDraw(null);
         return;
       }
       var text = failed || (st.error ? String(st.error) : "");
       rows.set(String(st.backend || ""), { model: String(st.model || ""), provider: String(st.provider || ""), effort: String(st.effort || ""), mode: String(st.permission_mode || ""), active: st.process ? String(st.active_mode || "") : "" });
       permDraw(st);
+      grantsDraw(st);
       rows.disable(P.busy);
       var safeStop = canClickStop(st);
       roNote.hidden = !st.is_child;
@@ -523,6 +581,7 @@
       P.busy = false;
       failed = "";
       advOpen = false;
+      gfocus = -1;
       pddClose(false);
       P.rid = inRow ? id : rid;
       if (inRow) P.st = null;

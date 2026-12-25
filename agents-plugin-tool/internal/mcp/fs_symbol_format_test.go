@@ -457,3 +457,36 @@ func TestFSSymbolFormatDoBudgetFailsClosed(t *testing.T) {
 		t.Fatalf("ws/do text cut a line")
 	}
 }
+
+// TestFSSymbolFormatCppMetaTags pins the C/C++ extractor's meta keys
+// (macro_masked, guarded, template) in the text tag list and the JSON meta
+// map.
+func TestFSSymbolFormatCppMetaTags(t *testing.T) {
+	t.Parallel()
+	page := fsSymbolPage{
+		Query: wscodeindex.Query{Pattern: "Init", Kinds: []string{"def"}, Limit: 20},
+		Result: wscodeindex.Result{
+			Rows: []wscodeindex.Row{
+				fsSymbolRow("w.h", "fn", "InitLib", "InitLib", "MYLIB_API int __cdecl InitLib(void)", 6, 6, 1, map[string]any{"decl": true, "macro_masked": true}),
+				fsSymbolRow("w.h", "fn", "InitGuard", "InitGuard", "int InitGuard()", 10, 10, 1, map[string]any{"guarded": true}),
+				fsSymbolRow("w.h", "fn", "InitT", "InitT", "template <typename T> T InitT()", 12, 12, 1, map[string]any{"template": true}),
+			},
+			Confirmed: 3, Exact: 0,
+		},
+		TextCounted: true,
+	}
+	text := mustFormatFSSymbol(t, page, false, fsSymbolDirect())
+	for _, want := range []string{
+		"  6-6  MYLIB_API int __cdecl InitLib(void)  [decl macro_masked]\n",
+		"  10-10  int InitGuard()  [guarded]\n",
+		"  12-12  template <typename T> T InitT()  [template]\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text reply lacks %q:\n%s", want, text)
+		}
+	}
+	_, raw := fsSymbolJSONReply(t, mustFormatFSSymbol(t, page, true, fsSymbolDirect()))
+	if got, want := string(raw["meta"]), `{"0":{"decl":true,"macro_masked":true},"1":{"guarded":true},"2":{"template":true}}`; got != want {
+		t.Errorf("meta = %s, want %s", got, want)
+	}
+}

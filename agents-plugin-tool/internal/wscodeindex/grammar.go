@@ -163,11 +163,16 @@ func validGrammarName(name string) bool {
 
 // grammarName returns the Core98 grammar for a path, or "" when none applies.
 // It mirrors the module's detection order: exact base name, the longest of up
-// to four dot suffixes, then the lowercased linguist extension.
+// to four dot suffixes, then the lowercased linguist extension. One override
+// precedes the suffix lookup: a .h (or .H) header is C++, since the C++
+// grammar parses C headers and C++ headers fail under the C grammar.
 func grammarName(p string) string {
 	base := path.Base(filepath.ToSlash(p))
 	if name, ok := grammarFilenames[base]; ok {
 		return name
+	}
+	if strings.ToLower(path.Ext(base)) == ".h" {
+		return "cpp"
 	}
 	var suffixes [4]string
 	n := 0
