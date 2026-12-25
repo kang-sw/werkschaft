@@ -14,10 +14,19 @@ const RowCap = 50000
 // RowCap adds to Result.Notes.
 const rowCapNotePrefix = "scoped row cap "
 
-// LowerBoundNote reports whether note is the row cap notice that makes a
-// result's counts and pages lower bounds. Result.Notes lists it first; a
-// caller that adds, reorders, or bounds notes keeps it ahead of the rest.
-func LowerBoundNote(note string) bool { return strings.HasPrefix(note, rowCapNotePrefix) }
+// LowerBoundNote reports whether note is a notice that makes a result's
+// counts and pages lower bounds: the definition row cap, or a SearchUsage
+// candidate file cap, early exit, or usage row cap notice. Result.Notes and
+// UsageResult.Notes list them first; a caller that adds, reorders, or
+// bounds notes keeps them ahead of the rest.
+func LowerBoundNote(note string) bool {
+	for _, prefix := range [...]string{rowCapNotePrefix, usageFileCapNotePrefix, usageEarlyExitNotePrefix, usageRowCapNotePrefix} {
+		if strings.HasPrefix(note, prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
 // strictly beneath a root (never ".") that names nothing inside .git: the
