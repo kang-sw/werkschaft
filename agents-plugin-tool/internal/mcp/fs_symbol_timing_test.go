@@ -55,11 +55,13 @@ func fsSymbolTimingGrammarDir(t *testing.T) string {
 	if dir := os.Getenv("WS_CODE_INDEX_TIMING_GRAMMAR_DIR"); dir != "" {
 		return dir
 	}
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/odvcencio/gotreesitter").Output()
-	if err != nil {
-		t.Fatalf("go list gotreesitter: %v", err)
-	}
-	return filepath.Join(strings.TrimSpace(string(out)), "grammars", "grammar_blobs")
+	return fsSymbolGrammarBlobDir(t)
+}
+
+func init() {
+	// The timing overrides select inputs, not session state, so the shared
+	// TestMain must not scrub them.
+	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, "WS_CODE_INDEX_TIMING_SOURCE", "WS_CODE_INDEX_TIMING_GRAMMAR_DIR")
 }
 
 func TestFSSymbolWarmDefinitionLatency(t *testing.T) {

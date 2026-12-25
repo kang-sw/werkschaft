@@ -340,9 +340,10 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 
 func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 	// Not parallel: the credential deny set reads the process environment.
+	blobDir := fsSymbolGrammarBlobDir(t) // before the fixture replaces HOME
 	fx := newFSFixture(t, "codex")
 	fsSymbolInjectManager(t, fx, nil)
-	fsSymbolLocalGoGrammar(t, fx)
+	fsSymbolUseGoGrammar(t, fx, blobDir)
 	mustWrite(t, fx.root, "a.go", "package a\n\nfunc HelloPublic() {}\n")
 	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc HelloSecret() {}\n")
 	fsSymbolCommit(t, fx.root)

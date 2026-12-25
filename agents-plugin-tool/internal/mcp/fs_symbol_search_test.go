@@ -29,15 +29,37 @@ func fsSymbolSetConfig(t *testing.T, fx *fsFixture, key, value string) {
 	}
 }
 
+// fsSymbolGrammarBlobDir returns the pinned gotreesitter module's
+// grammar_blobs directory from the module cache, offline. Tests whose fixture
+// replaces HOME (newFSFixture) must call it before the fixture so the go
+// subprocess sees the real module cache.
+func fsSymbolGrammarBlobDir(t *testing.T) string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/odvcencio/gotreesitter")
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list gotreesitter: %v", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		t.Fatal("go list gotreesitter: empty module Dir")
+	}
+	return filepath.Join(dir, "grammars", "grammar_blobs")
+}
+
 // fsSymbolLocalGoGrammar points the fixture's code index at a local
 // directory holding the pinned gotreesitter module's verified go.bin.
 func fsSymbolLocalGoGrammar(t *testing.T, fx *fsFixture) {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/odvcencio/gotreesitter").Output()
-	if err != nil {
-		t.Fatalf("go list gotreesitter: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "grammars", "grammar_blobs", "go.bin"))
+	fsSymbolUseGoGrammar(t, fx, fsSymbolGrammarBlobDir(t))
+}
+
+// fsSymbolUseGoGrammar is fsSymbolLocalGoGrammar with the blob directory
+// already resolved by fsSymbolGrammarBlobDir.
+func fsSymbolUseGoGrammar(t *testing.T, fx *fsFixture, blobDir string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(blobDir, "go.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}
