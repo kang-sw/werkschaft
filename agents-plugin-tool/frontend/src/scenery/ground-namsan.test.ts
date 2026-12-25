@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCity, prism } from './ground-namsan-city.ts';
-import { buildLandscape, buildTree, EYE, hill, LENS, SUMMIT } from './ground-namsan-land.ts';
+import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
+import { buildLandscape, buildTree, EYE, hill, LENS, pathDistance, SUMMIT } from './ground-namsan-land.ts';
 import { seasonWeights } from './ground-namsan.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, DEG } from './math-utils.ts';
@@ -12,7 +12,7 @@ import type { GLCall } from './testing/sky-fixture.ts';
 
 test('Namsan has a broad summit, a continuous rampart and a tower above the crest', () => {
   const land = buildLandscape();
-  for (const [mesh, stride] of [[land,8], [buildTree(),7], [prism(false),6], [prism(true),6]] as const) {
+  for (const [mesh, stride] of [[land,8], [buildTree(),7], [prism(false),6], [prism(true),6], [waterTank(),6]] as const) {
     assert.equal(mesh.vertices.length % stride, 0);
     assert.equal(mesh.indices.length % 3, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
@@ -21,13 +21,19 @@ test('Namsan has a broad summit, a continuous rampart and a tower above the cres
   const base = hill(...SUMMIT);
   assert.ok(base > 240 && base < 310);
   assert.ok(hill(-240,4550) > 175 && hill(365,4390) > 130);
+  assert.ok(hill(-722,4350) > 120 && hill(503,4370) > 140, 'lower shoulders extend beyond the summit');
   const v = land.vertices;
   let top = 0, prevX = -Infinity, prevZ = 0, wall = 0;
   for (let i = 0; i < v.length; i += 8) {
     const x = v[i]!, y = v[i+1]!, z = v[i+2]!, kind = v[i+6]!;
     if (kind === 5) top = Math.max(top,y);
     if (kind !== 3) continue;
-    if (wall++) assert.ok(Math.hypot(x-prevX,z-prevZ) < 11);
+    if (wall) {
+      const distance = Math.hypot(x-prevX,z-prevZ);
+      assert.ok(distance < 11, 'no breaks at the bends');
+      if (wall%2) assert.ok(distance > 1.5 && distance < 3, 'the footpath fits beside the parapet');
+    }
+    wall++;
     prevX = x;
     prevZ = z;
   }
@@ -41,6 +47,7 @@ test('seeded lots have stable identities and occupy distinct depths from the wal
   const city = buildCity();
   assert.deepEqual(city, buildCity());
   assert.ok(city.trees.length > 8*500 && city.roofs.length > 12*50);
+  assert.ok(city.tanks.length > 12*40 && city.tanks.length % 12 === 0);
   const blocks = city.blocks;
   let homes = 0, offices = 0, distant = 0;
   assert.equal(blocks.length % 12, 0);
@@ -52,6 +59,23 @@ test('seeded lots have stable identities and occupy distinct depths from the wal
     if (z > 5300) distant++;
   }
   assert.ok(homes > 200 && offices > 15 && distant > 250);
+});
+
+test('Namsan rooftop tanks sit above low-rise sheds and clear the wall', () => {
+  const { tanks, blocks } = buildCity();
+  const covers = new Map<string,number>();
+  // Match the footprint centres after conversion to the instance format.
+  for (let i = 0; i < blocks.length; i += 12) {
+    if (blocks[i+3] !== 0 || blocks[i+5]! > .3 || blocks[i+4]! < 2) continue;
+    const top = blocks[i+1]! + blocks[i+5]!;
+    covers.set([blocks[i],blocks[i+2]].join('/'),top);
+  }
+  for (let i = 0; i < tanks.length; i += 12) {
+    const x = tanks[i]!, y = tanks[i+1]!, z = tanks[i+2]!;
+    if (z > 478 && z < 904) assert.ok(Math.abs(pathDistance(x,z)) > 10);
+    const cover = covers.get([x,z].join('/'));
+    assert.ok(cover !== undefined && Math.abs(y-cover) < .001);
+  }
 });
 
 test('Namsan uses the gallery calendar phase and honours explicit seasons even during snow', () => {

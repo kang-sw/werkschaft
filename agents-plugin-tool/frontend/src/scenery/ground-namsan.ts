@@ -7,7 +7,7 @@ import type { Frame } from '../companion-stage/renderer.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
 import type { PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
-import { buildCity, prism } from './ground-namsan-city.ts';
+import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
 import { buildLandscape, buildTree, EYE, LENS } from './ground-namsan-land.ts';
 import * as shader from './ground-namsan-shaders.ts';
 import { DEG, dot3 } from './math-utils.ts';
@@ -63,13 +63,14 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const city = buildCity(), land = buildLandscape(), tree = buildTree(), cube = prism(false), roof = prism(true);
+    const waterTankMesh = waterTank();
     const sky = kit.pass(FS_QUAD_VERT,shader.SKY,[[FULL_TRIANGLE,[2]]],3);
     function passes(shadow: boolean) {
       const blocks = (mesh: typeof cube, instances: Float32Array) => kit.pass(shader.CITY,
         shadow ? shader.DEPTH : shader.CITY_FRAG, [[mesh.vertices,[3,3]], [instances,[4,4,4],1]],
         0,instances.length/12,mesh.indices,undefined,configure);
       return [
-        blocks(cube,city.blocks), blocks(roof,city.roofs),
+        blocks(cube,city.blocks), blocks(roof,city.roofs), blocks(waterTankMesh,city.tanks),
         kit.pass(shader.TREE,shadow ? shader.DEPTH : shader.TREE_FRAG,
           [[tree.vertices,[3,3,1]], [city.trees,[4,4],1]],0,city.trees.length/8,tree.indices,undefined,configure),
         kit.pass(shader.LAND,shadow ? shader.DEPTH : shader.LAND_FRAG,

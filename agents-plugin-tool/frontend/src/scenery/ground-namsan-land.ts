@@ -10,14 +10,22 @@ const bell = (x: number) => Math.exp(-x * x);
 export function hill(x: number, z: number) {
   // The western shoulder and the double crest run across a set of
   // subordinate ridges descending towards the old city.
-  const u = x + 62 * Math.sin(z / 201);
-  const high = 266 * bell((x - 110) / 523) * bell((z - 4550) / 528);
-  const shoulder = 231 * bell((u + 197) / 438) * bell((z - 4510) / 492);
-  const spur = 154 * bell((u - 390) / 428) * bell((z - 4300) / 484);
-  const relief = Math.max(high, shoulder, spur,
-    121 * bell((x + 531) / 394) * bell((z - 4200) / 730),
-    107 * bell((x - 68) / 375) * bell((z - 3940) / 450));
-  const rough = 46 * fbm2D(noise, (x + z * .23) / 205, z / 359, 5) + 12 * noise(x / 18, z / 16);
+  const u = x + 59 * Math.sin(z / 184);
+  const ridge = (dx: number, dz: number, w: number, d: number) => bell(dx/w)*bell(dz/d);
+  const high = 266 * ridge(x-110,z-4550,575,495);
+  const shoulder = 237 * ridge(u+242,z-4530,498,451);
+  // Skew the lower ridges across the slope. Each has its own saddle and
+  // terminus so the forest reads as overlapping hills from the basin.
+  const toe = 4380 - z;
+  const relief = Math.max(high, shoulder,
+    178 * ridge(u-503,z-4370,367,424),
+    155 * ridge(u+722,z-4350,367,591),
+    116 * ridge(u+987,z-3970,216,342),
+    159 * ridge(x+262+toe*.48,z-4075,312,502),
+    165 * ridge(x-55+toe*.42,z-4160,204,521),
+    124 * ridge(u-276-toe*.56,z-3980,188,456),
+    103 * ridge(u-815,z-4170,372,529));
+  const rough = 36 * fbm2D(noise,(x+z*.39)/143,z/328,5) + 12 * (noise(x/19,z/21)-.5);
   return 3 + smoothstep(3380, 3670, z) * Math.max(0, relief + rough * smoothstep(0, 60, relief)
     * smoothstep(26, 167, Math.hypot(x - SUMMIT[0], z - SUMMIT[1])));
 }
@@ -93,9 +101,10 @@ export function buildLandscape() {
   terrain(46, 35, 1040, 3520, 4800, (x,z) => street(x,z)-.55, 0);
   terrain(321, 147, 3380, 5710, 3840, hill, 1);
   for (const z0 of [9300, 14000]) {
-    terrain(175, 22, z0, z0+3300, z0*1.28, (x,z) => {
-      const peak = (z0 === 9300 ? 171 : 292) + fbm2D(noise, x/870, z/950) * 223;
-      return peak * bell((z-z0-1650)/864);
+    terrain(358, 39, z0, z0+3300, z0*1.28, (x,z) => {
+      const peak = (z0 === 9300 ? 169 : 224) + fbm2D(noise, x/1160, z/1100,6) * 237
+        + fbm2D(noise, x/281, z/430) * 73;
+      return peak * bell((z-z0-1650+415*noise(x/1360,z0))/872);
     }, 1);
   }
   function ring(x: number, z: number, y: number, r: number, sides: number,
@@ -135,43 +144,50 @@ export function buildLandscape() {
   for (let i = 0; i < wall.length; i++) {
     const [x,z] = wall[i]!, a = wall[Math.max(0,i-1)]!, b = wall[Math.min(i+1,wall.length-1)]!;
     const n = normalize3([b[1]-a[1],0,a[0]-b[0]]);
-    const y = street(x,z) + 6.3;
-    // Raised stone breastwork with gaps above the path.
+    const y = street(x,z) + 4.35;
+    // One yeojang per span. The merlons, arrow slits and projecting
+    // dark cap track the grade between the same two samples as the wall.
     if (i) {
+      const dy = street(a[0],a[1])+4.35-y;
       const along = normalize3([x-a[0],0,z-a[1]]);
       const length = Math.hypot(x-a[0],z-a[1]);
-      const course = (h: number, inset: number, tone: number) => {
-        const first = vertices.length / 8;
-        for (const w of [-1.16,.08]) for (const l of [inset,length-inset]) {
-          point([x+n[0]*w-along[0]*l,y+h,z+n[2]*w-along[2]*l], [n[0]*.6,.8,n[2]*.6], 2, tone);
-        }
-        return first;
+      const corner = (t: number, w: number, h: number, normal: Vec3, tone: number) =>
+        point([lerp(x,a[0],t)+n[0]*w,y+dy*t+h,lerp(z,a[1],t)+n[2]*w],normal,2,tone);
+      const face = (start: number, end: number, w: number, low: number, high: number, tone: number) => {
+        const normal: Vec3 = w >= 0 ? n : [-n[0],0,-n[2]];
+        quad(corner(start,w,low,normal,tone),corner(end,w,low,normal,tone),
+          corner(start,w,high,normal,tone),corner(end,w,high,normal,tone));
       };
-      let start = course(-.65,.24,.72);
-      for (const [h, inset, tone] of [[.46,.24,.83],[.56,.14,1],[.76,.14,1]] as const) {
-        const end = course(h,inset,tone);
-        quad(start,start+1,end,end+1);
-        quad(start+2,start+3,end+2,end+3);
-        quad(start,start+2,end,end+2);
-        quad(start+1,start+3,end+1,end+3);
-        start = end;
+      function parapet(inset: number, front: number, back: number, low: number, high: number, tone: number) {
+        const t = inset/length, up: Vec3 = [0,1,0];
+        face(t,1-t,front,low,high,tone);
+        face(t,1-t,back,low,high,tone);
+        for (const end of [t,1-t]) {
+          const normal: Vec3 = end === t ? along : [-along[0],0,-along[2]];
+          quad(corner(end,front,low,normal,tone),corner(end,back,low,normal,tone),
+            corner(end,front,high,normal,tone),corner(end,back,high,normal,tone));
+        }
+        quad(corner(t,front,high,up,tone),corner(t,back,high,up,tone),
+          corner(1-t,front,high,up,tone),corner(1-t,back,high,up,tone));
       }
-      quad(start,start+1,start+2,start+3);
+      parapet(.43,.09,-.69,-.08,1.12,.94);
+      parapet(.34,.2,-.81,1.12,1.34,.52);
+      for (const t of [.28,.5,.72]) face(t-.035,t+.035,.11,.41,.82,.26);
     }
     const edge = (d: number, dy: number, normal: Vec3, material: number, tone: number) =>
       point([x+n[0]*d,y+dy,z+n[2]*d],normal,material,tone);
     const top: Vec3 = [0,1,0];
     const section = [
-      edge(2,-16,n,2,.68), edge(0,0,n,2,1),
-      edge(0,0,top,2,1), edge(-1.4,0,top,2,1),
-      edge(-1.4,-.8,top,3,1), edge(-6,-.8,top,3,1),
-      edge(-6,-.8,[-n[0],0,-n[2]],2,.8), edge(-7,-16,[-n[0],0,-n[2]],2,.64),
-      edge(-1.4,0,[-n[0],0,-n[2]],2,.72), edge(-1.4,-.8,[-n[0],0,-n[2]],2,.72),
+      edge(1.66,-11,n,2,.59), edge(0,0,n,2,1),
+      edge(0,0,top,2,.81), edge(-1,0,top,2,.81),
+      edge(-1,-.32,top,3,1), edge(-3.35,-.32,top,3,1),
+      edge(-3.35,-.32,[-n[0],0,-n[2]],2,.8), edge(-3.85,-11,[-n[0],0,-n[2]],2,.64),
+      edge(-1,0,[-n[0],0,-n[2]],2,.72), edge(-1,-.32,[-n[0],0,-n[2]],2,.72),
     ];
     if (i) for (let k=0;k<section.length;k+=2) quad(prev[k]!,prev[k+1]!,section[k]!,section[k+1]!);
     prev = section;
     if (i % 5 === 0) {
-      const lx = x-5*n[0], lz = z-5*n[2];
+      const lx = x-3.12*n[0], lz = z-3.12*n[2];
       post(lx,lz,y-1,.092,3.65,4,.17);
       post(lx,lz,y+2.65,.42,.77,6,1);
     }
@@ -203,7 +219,7 @@ export function buildTree() {
       for (let i = 0; i < 6; i++) {
         const r = Math.sqrt(1-h*h), a = TAU*(i+.28*j)/6;
         const u = r*Math.cos(a), v = r*Math.sin(a);
-        const d = size*(r ? .85+.4*rng() : 1);
+        const d = size*(r ? .65+.76*rng() : 1);
         vertices.push(x+d*u,y+1.2*d*h,z+d*v, u,h,v,d);
         const k = start+j*6+i, l = start+j*6+(i+1)%6;
         if (j < 2) indices.push(k,l+6,k+6);
@@ -213,8 +229,8 @@ export function buildTree() {
   }
   branch([0,0,0],[0,.54,0],.029);
   for (let i = 0; i < 8; i++) {
-    const theta = i*2.4, h = .45+.047*i;
-    const c = Math.cos(theta), s = Math.sin(theta), r = .27-.0038*i*i;
+    const theta = i*2.4, h = .41+.051*i+.054*rng();
+    const c = Math.cos(theta), s = Math.sin(theta), r = .32-.0053*i*i;
     const joint: Vec3 = [c*r*.57,h-.091,s*r*.57];
     branch([0,.24+.041*i,0],joint,.012);
     for (const q of [-1,1]) {
@@ -222,7 +238,8 @@ export function buildTree() {
       branch(joint,tip,.0067);
       branch(tip,[tip[0]+.053*c,tip[1]+.095,tip[2]+.053*s],.0036);
     }
-    leaves(r*c,h+.04,r*s,.163+.036*rng());
+    leaves(r*c,h+.04,r*s,.151+.075*rng());
+    if (i%2 === 0) leaves(joint[0],h+.16,joint[2],.118+.073*rng());
   }
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
 }

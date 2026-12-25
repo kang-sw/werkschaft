@@ -45,7 +45,7 @@ precision highp float;
 void main() {}
 `;
 
-const SHADE = HEADER + STAGE_WEATHER_UNIFORMS + LIGHT + `
+const SURFACE = LIGHT + `
 uniform highp sampler2DShadow uDepth;
 in vec3 vPos, vN;
 out vec4 outColor;
@@ -59,7 +59,7 @@ float visibility(vec3 n) {
   return mix(lit,1.,ss(.94,1.,r));
 }
 vec3 forest(float f, float blossom) {
-  vec3 spring = mix(vec3(.206,.279,.097),vec3(.869,.878,.152),f);
+  vec3 spring = mix(vec3(.117,.226,.129),vec3(.708,.825,.316),f);
   spring = mix(spring,vec3(1.,.81,.84),blossom);
   vec3 summer = mix(vec3(.047,.176,.117),vec3(.32,.58,.111),f);
   vec3 autumn = mix(vec3(.58,.091,.047),vec3(1.,.76,.107),f);
@@ -79,16 +79,31 @@ vec3 illuminate(vec3 albedo, vec3 n, float sun, float occlusion, float snow) {
 vec4 finishCity(vec3 col) {
   float z = vPos.z;
   float farCity = ss(4700.,9250.,z);
-  float d = .000058 + .000077*ss(970.,3010.,z) + farCity*.000114 + .000078*uAtmosphereExt.y + .00145*uAtmosphereExt.x;
-  vec3 haze = mix(vec3(.427,.545,.696),vec3(.785,.853,.947),farCity);
+  float oldTown = ss(340.,1550.,z);
+  float daylight = .000119+.000113*oldTown-.000089*ss(1790.,3700.,z)+.000147*ss(4350.,7600.,z);
+  float nocturnal = .000058+.000077*ss(970.,3010.,z)+farCity*.000114;
+  float d = mix(daylight,nocturnal,night()) + .000078*uAtmosphereExt.y + .00145*uAtmosphereExt.x;
+  vec3 haze = mix(vec3(.513,.595,.741),vec3(.724,.801,.871),ss(3810.,8300.,z));
+  // The back ranges approach the colour of the shared horizon.
+  haze = mix(haze,vec3(.607,.692,.757),ss(8270.,10450.,z));
+  haze = mix(haze,vec3(.634,.731,.798),ss(11100.,14700.,z));
   haze = mix(haze,vec3(.93,.555,.391),gold());
   haze = mix(haze,uStageFog.rgb,uAtmosphereExt.y*.68);
   haze = mix(haze,vec3(.104,.127,.232)+vec3(.099,.048,.014)*farCity,night());
+  // Hold the colour in the near masonry and foliage, then lose it through
+  // the basin. Compress sunlit plaster before it clips to featureless white.
+  vec3 luma = vec3(dot(col,vec3(.2126,.7152,.0722)));
+  vec3 day = mix(col,luma,.025+.198*ss(1030.,6510.,z));
+  vec3 excess = max(day-.822,vec3(0.));
+  day -= excess*excess/(excess+.256);
+  col = mix(day,col,night());
   col = mix(col,haze,1.-exp(-max(0.,z-235.)*d*(1.-.39*night())));
   col += uWeatherEnv.w*vec3(.29,.37,.54);
   return vec4(col,1.);
 }
 `;
+
+const SHADE = HEADER + STAGE_WEATHER_UNIFORMS + SURFACE;
 
 export const LAND = VERT + `
 layout(location=0) in vec3 aPos;
@@ -117,25 +132,33 @@ void main() {
     // Mottled deciduous forest over the folded terrain. Sample the finer
     // scales along the slope, preserving the same canopy under the pan.
     vec2 p = vPos.xz + vPos.y*vec2(.12,.47);
-    float grove = fbm4(p*.012);
-    float crown = fbm3(p*.138);
-    float f = clamp(1.32*grove+.79*crown-.75,0.,1.);
-    surface = forest(f,.57*ss(.735,.91,grove));
-    float slope = ss(.0,.26,-n.z+.35*n.x);
-    surface *= (.53+.65*crown)*(.58+.42*ss(55.,220.,vPos.y))*(1.-.19*slope);
-    sun *= 1.-.64*slope;
-    n = normalize(n+vec3(crown-.5,0.,vn(p*.26)-.5)*.83);
+    float grove = fbm4(p*.011);
+    float crown = fbm3(p*.141);
+    float f = clamp(1.25*grove+.69*crown-.39,0.,1.);
+    float pine = ss(.49,.74,fbm3(p*.012+grove))*.81;
+    surface = mix(forest(f,.32*ss(.78,.93,grove)),vec3(.137,.241,.164),pine);
+    float slope = ss(-.33,.41,dot(n,uKeyDir)-.34);
+    // Give each small stand a crown highlight and shaded side, with
+    // broader shadows at the foot of each ridge.
+    float edge = ss(.31,.63,crown);
+    float canopy = .722+.24*edge+.23*vn(p*.33);
+    surface *= canopy*(.655+.35*ss(56.,205.,vPos.y))*(.73+.349*slope);
+    surface *= mix(1.,.59,night());
+    sun *= (.16+.51*slope)*edge;
+    n = normalize(n+vec3(crown-.5,0.,vn(p*.26)-.5)*1.26);
     snow *= .28+.78*crown;
   } else if (kind < 2.5) {
     vec2 block = vec2((vPos.x+vPos.z)*.77, vPos.y*1.45);
     block.x += .5*mod(floor(block.y),2.);
     vec2 edge = abs(fract(block)-.5);
     float joints = ss(.36,.5,max(edge.x,edge.y));
-    surface = vec3(.865,.793,.658)*tone*(.88+.28*hash21(floor(block))-.17*joints);
+    float moss = ss(.46,.78,fbm3(vPos.xy*.31+vPos.z*.18));
+    surface = mix(vec3(.882,.849,.773),vec3(.478,.477,.354),moss*.62)
+      * tone*(.91+.31*hash21(floor(block))-.21*joints);
     float spot = .5+.5*cos(.285*(vPos.z+vPos.x));
     lamp = vec3(.749,.367,.104)*tone*night()*(.31+.64*spot)*(.81+.24*joints);
   } else if (kind < 3.5) {
-    surface = vec3(.93,.79,.59);
+    surface = vec3(.739,.667,.538)*(.79+.26*vn(vPos.xz*1.3));
     lamp = vec3(.91,.587,.28)*night()*(.64+.26*cos(.285*(vPos.z+vPos.x)));
   } else if (kind < 4.5) {
     surface = vec3(1.,.976,.93)*tone;
@@ -160,32 +183,41 @@ layout(location=1) in vec3 aN;
 layout(location=2) in float aLeaf;
 layout(location=3) in vec4 aRoot;
 layout(location=4) in vec4 aVar;
-out vec3 vTree;
+out vec4 vTree;
 void main() {
   float a = aVar.x*6.283;
   mat2 spin = mat2(cos(a),sin(a),-sin(a),cos(a));
   vec3 p = aPos;
   float bare = ss(.43+.33*aVar.z,.99,uSeason.w);
   p -= aN*vec3(1.,1.2,1.)*aLeaf*bare;
-  p.xz *= (.62+.46*aVar.y);
+  // Perturb the whole branching structure, including the winter forks.
+  float spread = .51+.82*aVar.y;
+  p.xz *= vec2(spread,1.26-.45*aVar.z);
+  p.xz += p.y*p.y*(aVar.xw-.5)*.47;
+  p.y *= 1.+.38*dot(p.xz,aVar.wy-.5);
   p.xz = spin*p.xz;
-  vTree = vec3(aVar.z,aVar.w,step(.001,aLeaf));
+  vTree = vec4(aVar.z,aVar.w,step(.001,aLeaf),p.y);
   vN = vec3(spin*aN.xz,aN.y).xzy;
   place(aRoot.xyz+p*aRoot.w);
 }
 `;
 export const TREE_FRAG = SHADE + `
-in vec3 vTree;
+in vec4 vTree;
 void main() {
   vec3 n = normalize(vN);
   float sun = visibility(n);
   vec2 p = vPos.xy+vPos.z*vec2(.19,.82);
-  float leaf = vn(1.84*p);
-  float f = clamp(.78*vTree.x+.5*leaf-.157,0.,1.);
-  vec3 bark = vec3(.266,.193,.11);
-  vec3 surface = mix(bark,forest(f,ss(.935,.958,vTree.y)),vTree.z);
-  surface *= (.69+.45*leaf+.078*n.y) * mix(1.,.56,ss(1400.,3000.,vPos.z));
-  outColor = finishCity(illuminate(surface,n,sun,.87+.28*n.y,max(n.y,0.)));
+  float leaf = fbm3(1.23*p);
+  float f = clamp(.77*vTree.x+.63*leaf-.19,0.,1.);
+  vec3 bark = vec3(.239,.187,.13);
+  vec3 surface = mix(bark,forest(f,.79*ss(.968,.988,vTree.y)),vTree.z);
+  float light = ss(.24,1.,vTree.w);
+  float cavity = .56+.44*light+.15*n.y;
+  surface *= .58+.69*leaf+.054*n.y;
+  float ridge = ss(1400.,3000.,vPos.z);
+  // Adjacent trees occlude the low sun on densely wooded slopes.
+  sun *= (.39+.57*light)*(1.-.38*ridge);
+  outColor = finishCity(illuminate(surface,n,sun,cavity,max(n.y,0.)));
 }
 `;
 
@@ -214,7 +246,8 @@ void main() {
 }
 `;
 
-export const CITY_FRAG = SHADE + `
+// Curtain wall reflections use the same baked sky and weather as the backdrop.
+export const CITY_FRAG = TERRESTRIAL_SKY_HEADER + SURFACE + `
 flat in vec3 vPaint, vDeck;
 flat in vec4 vLot;
 in vec3 vLocal;
@@ -233,17 +266,28 @@ void main() {
   vec3 col;
   if (type == 6.) {
     col = vec3(1.,.87,.54)*(1.+nightLight);
+  } else if (type == 8.) {
+    float rib = band(vLocal.y*3.7,.21,fwidth(vLocal.y*3.7));
+    col = illuminate(vPaint*(1.-.24*rib),n,sun,.93,max(0.,n.y));
+  } else if (type == 9.) {
+    vec2 fan = vec2(vLocal.x,vLocal.y-vLot.z*.5)/vLot.z;
+    float grille = ss(.43,.31,length(fan))*(1.-abs(n.y));
+    float fins = band(vLocal.y*5.4,.42,fwidth(vLocal.y*5.4));
+    col = illuminate(vPaint*(1.-(.49-.23*fins)*grille),n,sun,.9,max(0.,n.y));
   } else if (n.y > .5) {
-    float roofing = .9+.14*vn(vLocal.xz*.73);
-    if (type == 7.) roofing *= .76+.22*band(vLocal.x*1.67,.66,fwidth(vLocal.x*1.67));
-    col = illuminate(vDeck*roofing,n,sun,1.,n.y);
+    float roofing = .72+.33*fbm3(vPos.xz*.54)+.11*vn(vLocal.xz*2.6);
+    if (type == 7.) {
+      roofing *= .78+.22*band(vLocal.x*2.1,.69,fwidth(vLocal.x*2.1));
+      roofing *= 1.-.17*band(vLocal.z*1.49,.19,fwidth(vLocal.z*1.49));
+    }
+    col = illuminate(vDeck*roofing,n,sun,.91,n.y);
     col += uWeatherEnv.x*vec3(.06,.07,.099)*sun;
   } else if (type < .5) {
     col = illuminate(vPaint,n,sun,.87,0.);
   } else {
     bool house = type == 1., flats = type == 2., glass = type == 4.;
     float along = abs(n.z)>abs(n.x)?vLocal.x:vLocal.z;
-    float width = house ? 2.5+1.63*seed : flats ? 2.94 : 1.64+1.13*seed;
+    float width = house ? 2.36+1.93*seed : flats ? 2.56+seed : 1.43+1.19*seed;
     float floors = max(1.,round(vLot.z/(type<=2.?3.04:3.86)));
     float columns = max(1.,round(vLot.w/width));
     vec2 uv = vec2(along/vLot.w*columns+.5*columns, vLocal.y/vLot.z*floors);
@@ -252,29 +296,76 @@ void main() {
     float room = hash21(cell + floor(seed*611.) + vec2(11.,13.));
     float row = hash21(vec2(floor(seed*675.),cell.y));
     float blind = hash21(vec2(cell.x,floor(seed*973.)));
-    float wx = house ? .42+.21*seed : flats ? .49 : type==5. ? .54 : glass ? .941 : .58+.29*seed;
-    float wy = house ? .38+.17*blind : flats ? .412 : glass ? .859 : type==5. ? .74 : .41+.22*seed;
-    float pane = band(uv.x+.5,wx,aa.x)*band(uv.y+.5,wy,aa.y);
-    float rim = band(uv.y,.084,aa.y);
     float scale = ss(1.25,.27,max(aa.x,aa.y));
-    float occ = mix(.49,1.095,ss(.0,.69,vLocal.y/vLot.z));
+    float wx = flats ? .49 : type==5. ? .54 : glass ? .94 : .53+.35*seed;
+    float wy = flats ? .48 : glass ? .87 : type==5. ? .74 : .36+.34*seed;
+    if (type == 3.) {
+      // Older slab offices alternate ribbon glazing with punched openings.
+      if (seed > .67) { wx = .96; wy = .53; }
+      if (seed < .21) { wx = .465; wy = .737; }
+    }
+    vec2 offset = vec2(0.);
+    if (house) {
+      // Mix stairwell lights, picture windows and blank party walls. Use
+      // bay-stable offsets so adjacent floors still share structural axes.
+      wx = .23+.43*blind+.11*room;
+      wy = .28+.24*seed+.14*row;
+      offset = vec2((blind-.5)*.23,(row-.5)*.15);
+      if (blind < .11 || room < .096) wx = 0.;
+    }
+    vec2 centre = uv+.5+offset;
+    float pane = band(centre.x,wx,aa.x)*band(centre.y,wy,aa.y);
+    float rim = band(uv.y,.091,aa.y);
+    float elevation = vLocal.y/vLot.z;
+    float occ = mix(.43,1.045,ss(.0,.76,elevation));
     vec3 paint = glass ? mix(vPaint,vec3(.76,.8,.8),.36*step(.4,seed)) : vPaint;
     vec3 concrete = illuminate(paint,n,sun,occ,0.);
-    concrete *= 1.06-.16*rim-.11*blind+.083*row;
+    float day = (1.-nightLight)*(1.-gold())*(1.-uAtmosphereExt.y);
+    // Warm reflected light from adjacent sunlit facades and flat roofs.
+    concrete *= 1.+day*sun*vec3(.323,.26,.178)*(.48+.54*elevation);
+    float stain = fbm3(vec2(along*1.12,vLocal.y*.17)+seed*97.);
+    concrete *= 1.01-.16*rim-.095*blind+.073*row;
     if (flats || house) {
-      concrete *= 1.-.23*band(uv.y-.15,.095,aa.y)-.083*band(uv.x-.08,.19,aa.x);
-      concrete += vec3(.15,.135,.117)*band(uv.y-.25,.11,aa.y)*(1.-nightLight);
+      if (flats) concrete *= 1.+day*vec3(.13,.12,.093);
+      concrete *= .78+.34*stain-.19*band(uv.y-.15,.095,aa.y)-.081*band(uv.x-.08,.19,aa.x);
+      float sill = band(centre.x,wx+.11,aa.x)*band(centre.y+wy*.5,.074,aa.y);
+      concrete += vec3(.15,.135,.117)*sill*(1.-nightLight);
+      if (vPaint.r-vPaint.b > .125) {
+        float course = band(vLocal.y*3.7,.19,fwidth(vLocal.y*3.7));
+        concrete *= .96+.095*course+.087*(vn(vec2(along*2.3,vLocal.y*3.7))-.5);
+      }
     }
     vec3 toEye = normalize(vec3(uParallax.xy+vec2(0.,eye),0.)-vPos);
     vec3 reflected = reflect(-toEye,n);
     float skyline = ss(.21,.85,vLocal.y/vLot.z+.12*(blind-.5));
     float level = mix(.69,1.19,skyline)+(.26*(room-.5)+.28*(row-.5))*scale;
-    vec3 tint = glass ? vPaint : mix(vec3(.066,.102,.15),vec3(.27,.37,.49),seed);
-    vec3 window = tint*(.59+.31*sun+.31*abs(n.x))*level;
-    window += vec3(.19,.17,.163)*ss(.82,.99,room)*scale;
+    vec3 tint = glass ? vPaint : mix(vec3(.103,.127,.154),vec3(.346,.39,.423),seed);
+    vec3 window = tint*(.61+.28*sun+.29*abs(n.x))*level;
+    window += vec3(.27,.251,.227)*ss(.69,.98,room)*scale;
     if (glass) {
-      window += vec3(.29,.32,.34)*ss(.37,1.,skyline)*ss(.27,.76,seed)*(.92+.06*row);
-      window *= .91+.19*row-.23*rim;
+      // Slightly canted insulated spandrels catch the sky above the opposite
+      // roofline. Rotate the reflection into the shared sky's coordinates.
+      const float c = cos(${HEADING}), s = sin(${HEADING});
+      vec3 ray = reflected;
+      ray.xz = mat2(c,-s,s,c)*ray.xz;
+      ray.y += .114+.19*elevation+.018*(room-.5)*scale;
+      vec3 env = sampleStageSkyLinear(normalize(ray));
+      env = env/(.38+env);
+      float mirror = skyline*(.085+.64*seed)*(.64+.33*sun);
+      if (vPaint.b < .34) mirror *= .46;
+      window = mix(window,env*mix(vec3(.66,.78,.88),vec3(1.),seed),mirror);
+      float mullion = max(band(uv.x,.065,aa.x),band(uv.y,.073,aa.y));
+      window *= .869+.22*row-.25*mullion-.19*rim;
+      window += day*sun*vec3(.166,.146,.119)*band(uv.x+.11,.077,aa.x);
+      if (seed < .37) window *= 1.-.22*band(uv.y-.23,.34,aa.y);
+    } else if (type == 3.) {
+      float frame = band(uv.x*2.,.078,aa.x*2.);
+      window += (.39-.2*row)*frame*paint;
+      window *= .84+.22*row+.17*blind;
+    } else if (flats || house) {
+      float divider = band(centre.x,.051,aa.x)*step(.43,wx);
+      window = mix(window,paint*.79,divider);
+      window *= .84+.33*room;
     }
     window *= mix(vec3(1.),vec3(.53,.44,.4),gold());
     window *= 1.-.84*nightLight;
@@ -285,7 +376,8 @@ void main() {
     vec3 interior = mix(vec3(1.,.652,.286),vec3(.75,.883,1.),ss(.59,.88,blind+.21*(seed-.5)));
     window += interior*lit*(.69+.67*row);
     col = mix(concrete,window,pane);
-    if (type>=3.) col += vec3(.078,.07,.054)*rim*(1.-nightLight);
+    if (type>=3.) col += vec3(.103,.091,.077)*rim*(1.-nightLight);
+    if (glass && vPaint.b < .34) col *= 1.-.37*day*band(uv.y-.25,.57,aa.y);
     col += vec3(.36,.154,.037)*nightLight*exp(-.14*abs(vLocal.y-4.));
   }
   outColor = finishCity(col);
