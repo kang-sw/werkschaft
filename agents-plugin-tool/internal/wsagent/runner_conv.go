@@ -268,7 +268,7 @@ type conv struct {
 	// outsideWriteAnswers are loop-owned, one-call file approvals; mode changes never settle them.
 	outsideWriteAnswers map[string]chan execAnswer
 	// grantAnswers are loop-owned Owner directory grant approvals
-	// (approveOwnerGrant), at most one waiting; no sweep settles them.
+	// (approveOwnerGrant). Each waiting call owns its answer across sweeps.
 	grantAnswers map[string]chan execAnswer
 	// acceptedEvents is the set AdmitCompletion dedupes on, loaded at its
 	// first use from Record.AcceptedEvents and the inbox (nil before).

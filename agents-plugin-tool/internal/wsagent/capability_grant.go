@@ -404,7 +404,9 @@ func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentG
 		if err != nil {
 			if leadGrant != "" {
 				if rollbackErr := r.rollbackOwnerLeadGrant(lead, leadGrant); rollbackErr != nil {
-					return fmt.Errorf("%w (and %v; the owner directory grant was removed in memory only)", err, rollbackErr)
+					return fmt.Errorf("%w (rollback failed: %v). The Owner-approved lead grant %s was removed from memory but may still be on disk. "+
+						"If persisted, it will reappear after restart. Revoke it from the lead's dashboard menu or POST %s/%s/grants/revoke with {\"grant_id\":%q}",
+						err, rollbackErr, leadGrant, RoutePrefix, lead.ReplyID, leadGrant)
 				}
 			}
 			return err
