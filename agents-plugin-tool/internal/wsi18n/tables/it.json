@@ -1407,7 +1407,7 @@
   "js.controls.import_unsupported": "Disattiva il sidecar della lavagna, la chat esterna, il controllo del computer, HTTP esterno (curl) e il pre-router prima di importare una sessione Claude.",
   "js.controls.import_delegation": "L’importazione di Claude non può usare una modifica della delega della sessione. Riapri Nuova sessione e lascia Preferisci subagenti intatto.",
   "js.controls.pre_router": "Pre-router",
-  "js.controls.pre_router_hint": "Indirizza le domande di sola lettura a un esploratore. Quando il sidecar è attivo, le richieste della lavagna possono passare lì. Anche i messaggi con allegati (immagini, file, selezioni web o log di console) vengono instradati. All’attivazione si preriscalda in background. Il primo avvio può richiedere fino a 5 minuti. Usa Ctrl/Cmd+Shift+Enter o tieni premuto Invia per reindirizzare direttamente al Lead.",
+  "js.controls.pre_router_hint": "Instrada le domande di sola lettura e, con il sidecar attivo, le richieste della lavagna prima di svegliare il Lead.",
   "js.controls.label_unsupported": "Questo daemon non può confermare il nome di una sessione alla creazione. Cancella il nome o aggiorna il daemon.",
   "js.controls.live": "Sessione attuale · Impostazioni condivise",
   "js.controls.modes": "Modalità · Flusso di lavoro",
