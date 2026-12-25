@@ -44,14 +44,21 @@ func (s *SelfSampler) Sample(now time.Time) (SelfSample, bool) {
 	if s.src.Counters != nil {
 		c = s.src.Counters()
 	}
-	v, ok := s.d.Next(now, os, err == nil, c, s.src.Runtime())
+	rt := s.src.Runtime()
+	v, ok := s.d.Next(now, os, err == nil, c, rt)
 	if ok {
-		s.ring.Put(v)
+		s.ring.PutWithRuntime(v, rt)
 	}
 	return v, ok
 }
 func (s *SelfSampler) Capabilities() SelfCapabilities { return s.caps }
 func (s *SelfSampler) Latest() (SelfSample, bool)     { return s.ring.Latest() }
+
+// LatestWithRuntime returns the newest stored sample with the runtime
+// breakdown read on that same tick.
+func (s *SelfSampler) LatestWithRuntime() (SelfSample, SelfRuntime, bool) {
+	return s.ring.LatestWithRuntime()
+}
 func (s *SelfSampler) WindowStep(now time.Time, w time.Duration, n int) int64 {
 	return s.ring.WindowStep(now, w, n)
 }

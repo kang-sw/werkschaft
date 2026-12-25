@@ -11,6 +11,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// outsideAllowedFolders is the label-only rejection detail. It has no
+// colon-space because attachmentTagError splits on the last delimiter.
+const outsideAllowedFolders = "outside the allowed folders (worktree, session inbox, review/report/prompt artifact folders, or an existing outbox/ folder in the session scratchpad). Use an absolute path outside the worktree."
+
 // Resolved retains the verified handle, so snapshotting never reopens a path.
 // The caller must Close the file after taking its snapshot.
 type Resolved struct {
@@ -44,7 +48,7 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	name := SanitizeName(path)
 	fail := func(reason string) (Resolved, error) { return Resolved{}, rejected(name, reason) }
 	if len(roots) == 0 || path == "" || strings.ContainsRune(path, 0) {
-		return fail("outside the allowed folders")
+		return fail(outsideAllowedFolders)
 	}
 	if gitComponent(path) {
 		return fail("protected location")
@@ -54,7 +58,7 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return fail("outside the allowed folders")
+		return fail(outsideAllowedFolders)
 	}
 	deny := newSensitivePaths()
 	if gitComponent(path) || deny.blocked(path, nil) {
@@ -81,7 +85,7 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 		}
 	}
 	if !containedBy(real, rootIDs) {
-		return fail("outside the allowed folders")
+		return fail(outsideAllowedFolders)
 	}
 	info, err := os.Lstat(real)
 	if err != nil || !info.Mode().IsRegular() {
@@ -107,7 +111,7 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	// cannot turn the initial containment check into authority for another file.
 	again, resolveErr := filepath.EvalSymlinks(path)
 	if resolveErr != nil || again != real {
-		return fail("outside the allowed folders")
+		return fail(outsideAllowedFolders)
 	}
 	// A directory walk cannot prove the absence of a sensitive alias while
 	// other processes rename entries. Accept only a known single-link file.

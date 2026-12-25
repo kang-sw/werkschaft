@@ -19,8 +19,8 @@ const dashboard = `
   companion-shortcut companion-visibility-lifecycle companion-vrm-badge
   companion-vrm-elbow-framing companion-vrm-polish-1778 companion-vrm-variants
   composer-alarm composer-attach-ref composer-autosize composer-inline
-  composer-md-ime-undo composer-note-chips composer-pending-nav composer-scroll-follow
-  composer-send-hold composer-sleep composer-ucmd-card composer-usercmd-compact
+  composer-md-ime-undo composer-note-chips composer-outbox-resilience composer-pending-nav
+  composer-scroll-follow composer-send-hold composer-sleep composer-ucmd-card composer-usercmd-compact
   composer-usercmd-v2 confirmation conv-closed-batch conv-extra-motion
   conv-live-call-graft conv-reveal conv-sumi-behavior conv-turn-auto-collapse
   conv-turn-summary conversation-date-separator conversation-residency convo-scroll-lock convo-scroll-range
@@ -40,7 +40,7 @@ const dashboard = `
   session-swap-voice-ticketmap-overlays session-switch-stale-hud session-view-anchors
   settings-shader-dev settings-side-chat settings-transfer-hooks settings-workflow-mode shader-pack-feed
   shader-pack-overlay shell-camera shell-camera-shortcut shell-lifecycle shell-post-layout
-  stream-reconnect-backoff stream-region-tasks subagent-close switch-hotfix
+  steer-outbox stream-reconnect-backoff stream-region-tasks subagent-close switch-hotfix
   terminal-lifecycle textfiles textrefs ticketmap-date ticketmap-graph ticketmap-hier
   ticketmap-state tier-routing-badges-ui tier-routing-bundle-ops tier-routing-model
   tier-routing-scope-ui tier-routing-ui title-click-scroll-top titlebar tkdrawer-overlay

@@ -171,11 +171,9 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(board.querySelector('.d-sc-hint').textContent, 'js.controls.whiteboard_hint');
   board.click();
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
-  const hiring = row(h, 'hiring');
-  assert.equal(hiring.disabled, true);
-  assert.equal(hiring.getAttribute('aria-checked'), 'false');
-  assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.controls.hiring_new');
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6', 'draft hiring is not counted');
+  assert.equal(row(h, 'hiring'), null, 'draft does not render hiring');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft counts visible permissions only');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5, 'draft meter has one segment per visible permission');
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
   assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);
   // Draft has no hold controller at all.
