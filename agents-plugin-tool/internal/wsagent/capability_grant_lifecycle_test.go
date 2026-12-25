@@ -380,7 +380,7 @@ func TestCapabilityGrantConcurrentGrantRevokeAndLower(t *testing.T) {
 	errs := make(chan error, 3)
 	ops := []func() error{
 		func() error {
-			_, err := h.runner.AgentGrant(h.holderOf(granter), AgentGrantRequest{Address: AgentAddress(target), Authority: "workdir-write"})
+			_, err := h.runner.AgentGrant(context.Background(), h.holderOf(granter), AgentGrantRequest{Address: AgentAddress(target), Authority: "workdir-write"})
 			return err
 		},
 		func() error {
@@ -510,7 +510,7 @@ func TestCapabilityGrantHolderReattachRearms(t *testing.T) {
 		rec := h.record(id)
 		return rec.HolderSeq > 0, fmt.Sprint(rec.HolderSeq)
 	})
-	if _, err := h.runner.AgentGrant(caller, AgentGrantRequest{Address: res.Address, Authority: "workdir-write"}); err != nil {
+	if _, err := h.runner.AgentGrant(context.Background(), caller, AgentGrantRequest{Address: res.Address, Authority: "workdir-write"}); err != nil {
 		t.Fatal(err)
 	}
 	h.restart()

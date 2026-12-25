@@ -54,6 +54,11 @@ function makeHarness() {
         this.parentNode = null;
         this.isConnected = false;
       },
+      replaceChildren(...nodes) {
+        for (const old of this.children) old.parentNode = null;
+        this.children = [];
+        for (const node of nodes) this.appendChild(node);
+      },
       replaceChild(next, prev) {
         const i = this.children.indexOf(prev);
         if (i >= 0) {

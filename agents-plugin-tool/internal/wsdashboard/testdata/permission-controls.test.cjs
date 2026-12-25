@@ -2,6 +2,12 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { source, leadsHead, modalMaker, region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, selectOf, LEVELS, MODES, choices, installBridge } = require('./permission-controls-fixture.cjs');
 const { installModelPicker } = require('./model-picker-fixture.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
+// The session menu's owner-grant rows call grantPathText/grantPaths from
+// dashboard-leads.js unguarded, so the VM runs that slice too.
+const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
+const grantSrc = leadsSrc.slice(leadsSrc.indexOf('  function grantPathText('), leadsSrc.indexOf('  // leadDraw shows'));
+assert(grantSrc.includes('function grantPaths('), 'production grant path helpers exist');
 class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
 
 // world builds one page context: fetches and posts queue until answered.
@@ -125,7 +131,7 @@ function world() {
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
   installBridge(ctx);
-  vm.runInContext(supHarness + tierPicker + region[0] + sessMaker[0] + gone[0] + connected[0], ctx);
+  vm.runInContext(supHarness + tierPicker + region[0] + sessMaker[0] + gone[0] + connected[0] + grantSrc, ctx);
   return { ctx, fetches, posts, events, body, fetchLog, makeResponse, doc, win, w,
     fetchPosts(url) { return fetchLog.filter(c => c.method === 'POST' && c.url === url); },
     choices(c) { const f = fetches.shift(); assert.equal(f.route, '/support/choices'); f.done(200, plain(c)); },
@@ -983,5 +989,143 @@ console.log('permission control cases passed');
     assert.equal(m.p.st.conv_history_access, false, 'closed menu ignores the late settings response');
     assert.equal(m.p.el.querySelector('.d-session-controls'), null, 'closed panel is not recreated by the late response');
     assert.equal(w.fetchPosts('/agents/s1/stop').length, 0);
+  }
+})();
+
+// 12. Owner directory grants in the session menu: active owner grants are
+// listed in full, grouped per grant, each with its own Revoke; nothing is
+// offered for workers, unrelated grants or malformed entries.
+(async function () {
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); };
+  const rlo = String.fromCodePoint(0x202e), nul = String.fromCodePoint(0), nl = String.fromCodePoint(10), nel = String.fromCodePoint(0x85), ls = String.fromCodePoint(0x2028), lrm = String.fromCodePoint(0x200e), isolate = String.fromCodePoint(0x2066);
+  const owner = (id, ...paths) => ({ id, by: 'owner', paths: paths.map(path => ({ path })) });
+  const long = '/very/long/' + 'segment/'.repeat(40) + 'leaf';
+  const lead = { ...base, capability_grants: [owner('g1', '/ext/a', long), owner('g2', '/ext/b'), { id: 'g3', by: 'lead', paths: [{ path: '/not/owner' }] }, { id: 'g4', by: 'agent', paths: [{ path: '/also/not' }] }] };
+  const secOf = m => byCls(m.p.el, 'lmenu-grants');
+  const rowsOfGrants = m => m.p.el.querySelectorAll('.lmenu-grant');
+  const revokes = m => m.p.el.querySelectorAll('.owner-grant-revoke');
+  const codes = row => row.querySelectorAll('code').map(n => n.textContent);
+
+  // Active owner grants only, one row each, every path untruncated.
+  {
+    const w = world(), m = menu(w, lead);
+    assert.equal(shown(secOf(m)), true);
+    const rows = rowsOfGrants(m);
+    assert.equal(rows.length, 2, 'only the owner grants are listed');
+    assert.deepEqual(codes(rows[0]), ['/ext/a', long], 'both paths of a grant stay grouped, in full');
+    assert.deepEqual(codes(rows[1]), ['/ext/b']);
+    assert.equal(secOf(m).textContent.includes('/not/owner') || secOf(m).textContent.includes('/also/not'), false, 'unrelated grants never show');
+    const bs = revokes(m);
+    assert.equal(bs.length, 2);
+    assert.deepEqual(bs.map(b => b.getAttribute('data-grant')), ['g1', 'g2']);
+    assert.equal(bs[0].getAttribute('aria-label'), 'js.lmenu.grants.revoke.label(/ext/a, ' + long + ')');
+    assert(bs.every(b => !b.disabled));
+    // Revoke posts only the grant id to the grants route, and the menu
+    // is busy (nothing else can be revoked) until the answer.
+    bs[0].click();
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.posts[0].route, '/agents/s1/grants/revoke');
+    assert.deepEqual(w.posts[0].body, { grant_id: 'g1' });
+    assert(revokes(m).every(b => b.disabled), 'in flight: every Revoke is disabled');
+    revokes(m)[1].click();
+    assert.equal(w.posts.length, 1, 'a second Revoke is not sent while one is in flight');
+    // The daemon's answer replaces the state; the revoked row is gone.
+    w.posts[0].done(200, { ...lead, capability_grants: lead.capability_grants.filter(g => g.id !== 'g1') }, '');
+    assert.deepEqual(revokes(m).map(b => b.getAttribute('data-grant')), ['g2']);
+    assert.equal(rowsOfGrants(m).length, 1);
+    assert(revokes(m).every(b => !b.disabled), 'controls come back after the answer');
+    revokes(m)[0].click();
+    assert.deepEqual(w.posts[1].body, { grant_id: 'g2' });
+    w.posts[1].done(200, { ...lead, capability_grants: lead.capability_grants.filter(g => g.by !== 'owner') }, '');
+    assert.equal(rowsOfGrants(m).length, 0);
+    assert.equal(shown(secOf(m)), false, 'the section hides when no owner grant is left');
+  }
+
+  // No controls where the daemon would refuse: workers and children, a
+  // session that is not a lead, and unrelated grant authors; a viewer
+  // without control gets nothing it can press.
+  {
+    for (const st of [{ ...lead, lead: false }, { ...lead, is_child: true }, { ...base, capability_grants: lead.capability_grants.filter(g => g.by !== 'owner') }, { ...base }, { ...base, capability_grants: 'owner' }]) {
+      const m = menu(world(), st);
+      assert.equal(shown(secOf(m)), false, 'no grant section for ' + JSON.stringify(Object.keys(st).filter(k => ['lead', 'is_child'].includes(k)).map(k => k + '=' + st[k])));
+      assert.equal(revokes(m).length, 0);
+    }
+    const w = world(), m = menu(w, { ...lead, can_control: false });
+    // Without control the whole row menu stays hidden, grant section included.
+    assert.equal(shown(secOf(m)), false, 'a viewer without control gets no grant section');
+    assert(revokes(m).every(b => b.disabled), 'any button that exists is disabled');
+    revokes(m).forEach(b => b.click());
+    assert.equal(w.posts.length, 0, 'a viewer sends nothing');
+    // A state for another session never lists this menu's grants.
+    const x = menu(world(), { ...lead, id: 'other' });
+    assert.equal(revokes(x).length, 0);
+  }
+
+  // Malformed entries never produce a control.
+  {
+    const bad = [null, 'owner', 7, [], {}, { by: 'owner', paths: [{ path: '/no/id' }] }, { id: '', by: 'owner', paths: [{ path: '/empty/id' }] }, { id: 5, by: 'owner', paths: [{ path: '/num/id' }] },
+      { id: 'b1', by: 'owner' }, { id: 'b2', by: 'owner', paths: [] }, { id: 'b3', by: 'owner', paths: '/str' }, { id: 'b4', by: 'Owner', paths: [{ path: '/case' }] }, owner('ok', '/fine')];
+    const m = menu(world(), { ...base, capability_grants: bad });
+    assert.deepEqual(revokes(m).map(b => b.getAttribute('data-grant')), ['ok']);
+    assert.deepEqual(rowsOfGrants(m).map(codes), [['/fine']]);
+    // A path entry without a string path degrades to an empty line, not a throw.
+    const odd = menu(world(), { ...base, capability_grants: [{ id: 'o1', by: 'owner', paths: [null, {}, { path: 5 }, { path: '/x' }] }] });
+    assert.deepEqual(rowsOfGrants(odd).map(codes), [['', '', '5', '/x']]);
+  }
+
+  // Control and bidi characters are spelled out, so one path is one line and
+  // nothing reorders what follows; rendering is by text, never markup.
+  {
+    const evil = ['/a' + nl + '/b', '/c' + rlo + 'gpj.exe', '/d' + nul + '/e', '/f' + nel + ls + lrm + isolate + '/g', '<img src=x onerror=alert(1)>', '/h\\u202e'];
+    const w = world(), m = menu(w, { ...base, capability_grants: [owner('ev', ...evil)] });
+    assert.deepEqual(codes(rowsOfGrants(m)[0]), ['/a\\u000a/b', '/c\\u202egpj.exe', '/d\\u0000/e', '/f\\u0085\\u2028\\u200e\\u2066/g', '<img src=x onerror=alert(1)>', '/h\\u202e']);
+    const all = secOf(m).textContent;
+    for (const ch of [rlo, nul, nl, nel, ls, lrm, isolate]) assert.equal(all.includes(ch), false, 'raw U+' + ch.codePointAt(0).toString(16) + ' never reaches the DOM');
+    assert.equal(secOf(m).all(n => n.tag === 'img').length, 0, 'markup stays text');
+    assert.equal(revokes(m)[0].getAttribute('aria-label').includes(rlo), false, 'the accessible name is escaped too');
+    assert.equal(rowsOfGrants(m)[0].querySelectorAll('li').length, evil.length, 'a line break inside one path does not add a line');
+  }
+
+  // Failure: the error is shown, nothing is removed locally, the controls
+  // come back, and the state is read again.
+  {
+    const w = world();
+    w.ctx.leadErr = (st, s) => s || 'HTTP ' + st;
+    const m = menu(w, lead);
+    revokes(m)[0].click();
+    w.posts[0].done(500, {}, 'revoke failed');
+    assert.equal(byCls(m.p.el, 'err').textContent, 'revoke failed');
+    assert.equal(rowsOfGrants(m).length, 2, 'a failed revoke removes nothing');
+    assert(revokes(m).every(b => !b.disabled));
+    const rf = w.fetches.find(x => x.route === '/agents/s1');
+    assert(rf, 'a failure reads the state again');
+  }
+  // Stale: the grant is already gone (another page revoked it) when the
+  // daemon answers 404/409; the re-read removes it and the other stays.
+  {
+    const w = world();
+    w.ctx.leadErr = (st, s) => s || 'HTTP ' + st;
+    const m = menu(w, lead);
+    revokes(m)[0].click();
+    w.posts[0].done(409, {}, 'grant not found');
+    const rf = w.fetches.find(x => x.route === '/agents/s1');
+    w.fetches.splice(w.fetches.indexOf(rf), 1);
+    rf.done(200, { ...lead, capability_grants: lead.capability_grants.filter(g => g.id !== 'g1') });
+    await flush();
+    assert.deepEqual(revokes(m).map(b => b.getAttribute('data-grant')), ['g2']);
+  }
+  // A read that drops the grant while the menu is open removes the button,
+  // and a click on a grant the current state no longer holds is ignored.
+  {
+    const w = world(), m = menu(w, lead);
+    const stale = revokes(m)[0];
+    m.p.st = { ...lead, capability_grants: lead.capability_grants.filter(g => g.id !== 'g1') };
+    stale.click();
+    assert.equal(w.posts.length, 0, 'a revoke for a grant no longer in the state is not sent');
+    // Control lost since the draw: not sent either.
+    const v = world(), n = menu(v, lead);
+    n.p.st = { ...lead, can_control: false };
+    revokes(n)[1].click();
+    assert.equal(v.posts.length, 0);
   }
 })();

@@ -262,7 +262,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.
+     * Requires lead/forwarder with workdir-write or full. Adds paths, commands or authority for a descendant within your reach. Paths/commands apply to ws tools now; authority/native access at next idle restart. External write: explicit workdir-write top-level interactive hosted lead can request Owner approval for an existing directory (ws tool write/delegate until revoked or lead close). Direct MCP defaults to text.
      * @returnsGo wsagent.AgentGrantResult
      * @tier 2
      * @brief Grant a descendant paths, read-only commands or authority within your reach.
@@ -270,19 +270,19 @@ declare namespace ws {
     function grant(args: {
       /** Your ws session key. */
       session_key: string;
-      /** Descendant address from agent.spawn or agent.list, including subtree rows. */
+      /** Descendant address (agent.spawn/list, incl. subtree). */
       address: string;
-      /** Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.
+      /** Absolute existing paths; read admits external exec cwd, write for fs.write/edit.
        * @maxItems 16
        */
       extra_paths?: Array<{ path: string; access: "read" | "write" }>;
-      /** Bare program names for a read-only descendant's ws exec.
+      /** Bare program names for read-only ws exec.
        * @maxItems 16
        */
       extra_commands?: Array<string>;
-      /** Raise to workdir-write or full, capped at your level and the parent's. Empty string leaves authority unset with paths or commands. */
+      /** Raise to workdir-write/full, capped by you and parent. Empty leaves unset. */
       authority?: string;
-      /** Reason shown to the descendant and kept in audit history. */
+      /** Audited reason shown to descendant. */
       note?: string;
       /** "json" for structured output. */
       format?: string;
