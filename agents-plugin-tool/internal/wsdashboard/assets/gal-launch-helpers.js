@@ -422,12 +422,12 @@
 
   // Scenery ground picker. The first ground is the default; ids match the
   // gallery ground registry (frontend/src/scenery/ground-registry.ts).
-  var SCENERY_GROUNDS = ["meadow", "pasture", "gyeonghoeru", "alps", "thaw"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
+  var SCENERY_GROUNDS = ["meadow", "pasture", "gyeonghoeru", "alps", "thaw", "namsan"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
   // Temporary JS-local labels until these keys move to the wsi18n tables;
   // a real translation from t() always wins over this dictionary.
   var SCENERY_TEXT = {
-    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙"},
-    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw"}
+    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙", "js.pins.launch.scenery.ground.namsan": "남산"},
+    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw", "js.pins.launch.scenery.ground.namsan": "Namsan"}
   };
   function sceneryText(doc, t, key, extra) {
     var v = t ? t(key) : "";
