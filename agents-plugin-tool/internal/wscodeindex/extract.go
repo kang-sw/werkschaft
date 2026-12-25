@@ -156,6 +156,8 @@ type extractor struct {
 	// retry, ascending; the tree was parsed from the masked copy while src
 	// keeps the original bytes at identical offsets.
 	masks []byteRange
+	// content caches cppContentSpan(src) for C/C++ guard checks.
+	content *byteRange
 }
 
 // scope is the traversal context handed to children by value.

@@ -162,12 +162,15 @@ func TestExtractCppBuckets(t *testing.T) {
 	}
 }
 
-// TestExtractCppGuardedHeaders pins the limits of the guard exemption (the
-// "guarded" bucket fixture pins the exemption itself).
-func TestExtractCppGuardedHeaders(t *testing.T) {
+// cppHeuristicFixtures pin each C/C++ heuristic with a positive and a
+// negative case, as exact symbol lists.
+var cppHeuristicFixtures = []struct {
+	name, lang, src string
+	want            []string
+}{
 	// A guard-shaped "#if 0" ERROR does not confirm a definition whose own
 	// header holds the error.
-	syms, _ := extractFixture(t, "cpp", `#if 0
+	{"guard keeps own errors", "cpp", `#if 0
 #if defined(X)
 class A {
 #else
@@ -178,56 +181,135 @@ class A : public B {
 int bad(int a b) { return a; }
 int h();
 #endif
-`)
-	for _, s := range syms {
-		if s.Name == "bad" && s.Tier == tierConfirmed {
-			t.Fatalf("guard exemption confirmed a malformed header: %s", symbolLine(s))
-		}
-	}
+`, []string{
+		"type t2 3-11 A | class A",
+		"type t1 5-8 A | class A : public B | map[guarded:true]",
+		"method t1 7-7 A::f | void f() | map[decl:true guarded:true]",
+		"fn t2 9-9 bad | int bad(int a b) | map[guarded:true]",
+		"fn t1 10-10 h | int h() | map[decl:true guarded:true]",
+	}},
+	// The guard span ignores a leading license block and a trailing
+	// "#endif // GUARD" comment.
+	{"guard with license and trailing comment", "cpp", `/*
+ * Copyright (c) Example.
+ * Licensed under MIT.
+ */
+#ifndef LIC_H
+#define LIC_H
+#if defined(X)
+class A {
+#else
+class A : public B {
+#endif
+  void f();
+};
+int h();
+#endif // LIC_H
+`, []string{
+		"macro t1 6-6 LIC_H | #define LIC_H | map[guarded:true]",
+		"type t2 8-15 A | class A",
+		"type t1 10-13 A | class A : public B | map[guarded:true]",
+		"method t1 12-12 A::f | void f() | map[decl:true guarded:true]",
+		"fn t1 14-14 h | int h() | map[decl:true guarded:true]",
+	}},
 	// A leading #ifdef block that wraps only part of a broken file is no
-	// guard: nothing it holds is tagged guarded.
-	syms, _ = extractFixture(t, "cpp", `#ifdef X
+	// guard.
+	{"partial ifdef is no guard", "cpp", `#ifdef X
 int a();
 #endif
 void broken( = ;
 int ok(int a) { return a; }
 int ok2(int a) { return a; }
 int ok3(int a) { return a; }
-`)
-	for _, s := range syms {
-		if s.Meta["guarded"] != nil {
-			t.Fatalf("partial #ifdef tagged guarded: %s", symbolLine(s))
-		}
-	}
-}
-
-// TestExtractCppGapRecovery pins the ERROR gap scanner: a definition split
-// across preprocessor branches is a candidate, and confirmed definitions
-// after the gap survive.
-func TestExtractCppGapRecovery(t *testing.T) {
-	syms, hasError := extractFixture(t, "cpp", `#ifdef X
+`, []string{
+		"fn t1 2-2 a | int a() | map[decl:true]",
+		"fn t1 5-5 ok | int ok(int a)",
+		"fn t1 6-6 ok2 | int ok2(int a)",
+		"fn t1 7-7 ok3 | int ok3(int a)",
+	}},
+	// A definition split across preprocessor branches is a gap candidate;
+	// declarations, macro statements and message maps in and after the gap
+	// yield nothing, and confirmed definitions after it survive.
+	{"gap split function", "cpp", `#ifdef X
 void split(int a) {
 #else
 void split(int a, int b) {
 #endif
-    work();
+  Foo bar(1, 2);
+  DECLARE_HANDLE(x);
+  helper(a);
+}
+BEGIN_MESSAGE_MAP(CApp, CWinApp)
+  ON_COMMAND(ID_HELP, OnHelp)
+END_MESSAGE_MAP()
+int tail(void) { return 0; }
+`, []string{
+		"fn t2 2-13 split | void split(int a)",
+		"fn t1 4-9 split | void split(int a, int b) | map[guarded:true]",
+		"fn t1 13-13 tail | int tail(void) | map[guarded:true]",
+	}},
+	// The gap scanner reads a STDMETHOD-wrapped name (no type, no decl).
+	{"gap STDMETHOD", "cpp", `#ifdef X
+STDMETHOD(A)(int x) {
+#else
+STDMETHOD(A)(int x, int y) {
+#endif
+  return S_OK;
 }
 int tail(void) { return 0; }
-`)
-	if !hasError {
-		t.Fatal("split definition parsed cleanly")
-	}
-	var candidate, tail bool
-	for _, s := range syms {
-		switch {
-		case s.Name == "split" && s.Tier == tierCandidate && s.Kind == kindFn:
-			candidate = true
-		case s.Name == "tail" && s.Tier == tierConfirmed && s.Kind == kindFn:
-			tail = true
-		}
-	}
-	if !candidate || !tail {
-		t.Fatalf("gap recovery missed split or tail:\n%s", symbolLines(syms))
+`, []string{
+		"fn t2 2-8 A | STDMETHOD(A)(int x)",
+		"fn t1 4-7 A | STDMETHOD(A)(int x, int y) | map[guarded:true]",
+		"fn t1 8-8 tail | int tail(void) | map[guarded:true]",
+	}},
+	// On a clean tree STDMETHOD and STDMETHOD_ prototypes are confirmed
+	// methods named by the macro's last argument; PURE (an unknown macro)
+	// leaves its declaration a candidate.
+	{"clean STDMETHOD", "cpp", `struct IFoo {
+  STDMETHOD(Foo)(int x);
+  STDMETHOD_(ULONG, Bar)();
+  STDMETHOD(Baz)(void) PURE;
+};
+`, []string{
+		"type t1 1-5 IFoo | struct IFoo",
+		"method t1 2-2 IFoo::Foo | STDMETHOD(Foo)(int x) | map[decl:true]",
+		"method t1 3-3 IFoo::Bar | STDMETHOD_(ULONG, Bar)() | map[decl:true]",
+		"method t2 4-4 IFoo::Baz | STDMETHOD(Baz)(void) PURE | map[decl:true]",
+	}},
+	// A masked retry that does not reduce the ERROR count is rejected: no
+	// macro_masked tag, no masked signature prefix.
+	{"masked retry rejected", "cpp", `void f(int WINAPI);
+int broken( = ;
+`, []string{
+		"fn t1 1-1 f | void f(int WINAPI) | map[decl:true]",
+	}},
+	// Pure-C idioms in a .h now parsed as C++ ((62)=a): C++ keywords as
+	// identifiers and restrict keep Tier 1; a K&R definition is lost (it is
+	// still a Tier 3 text hit), an accepted cost since K&R definitions live in
+	// .c files, which stay C.
+	{"pure C header as cpp", "cpp", `struct list_head { struct list_head *next, *prev; };
+static inline void list_add(struct list_head *new, struct list_head *head) { }
+int copy(char *restrict dst, const char *restrict src);
+static const struct point origin = { .x = 0, .y = 0 };
+int old_style(a, b) int a; int b; { return a + b; }
+int after(void);
+`, []string{
+		"type t1 1-1 list_head | struct list_head",
+		"fn t1 2-2 list_add | static inline void list_add(struct list_head *new, struct list_head *head)",
+		"fn t1 3-3 copy | int copy(char *restrict dst, const char *restrict src) | map[decl:true]",
+		"fn t1 6-6 after | int after(void) | map[decl:true]",
+	}},
+}
+
+func TestExtractCppHeuristics(t *testing.T) {
+	for _, tc := range cppHeuristicFixtures {
+		t.Run(tc.name, func(t *testing.T) {
+			syms, hasError := extractFixture(t, tc.lang, tc.src)
+			if !hasError {
+				t.Fatal("fixture parsed cleanly")
+			}
+			assertSymbols(t, syms, tc.want...)
+		})
 	}
 }
 
@@ -332,8 +414,8 @@ func TestExtractParseBudgetPerLanguage(t *testing.T) {
 }
 
 // TestStoreParserVersionCppRevision pins the per-language revision suffix:
-// C and C++ rows written before it are stale and re-extract, while other
-// languages keep their rows.
+// C and C++ rows written before it are stale, refuse a current mapping and
+// are swept once re-extracted, while other languages' rows stay current.
 func TestStoreParserVersionCppRevision(t *testing.T) {
 	for lang, want := range map[string]string{
 		"c": parserVersionPrefix + "c+r2", "cpp": parserVersionPrefix + "cpp+r2", "go": parserVersionPrefix + "go",
@@ -359,11 +441,30 @@ func TestStoreParserVersionCppRevision(t *testing.T) {
 	if err := db.QueryRow(blobExistsSQL, "ogo", parserVersion("go")).Scan(new(int)); err != nil {
 		t.Fatalf("go blob lost its current version: %v", err)
 	}
+	res, err := db.Exec(mapFileSQL, wt, "a.cpp", "ocpp", parserVersion("cpp"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 0 {
+		t.Fatal("mapped the current C++ version onto a pre-revision blob")
+	}
+	seedBlob(t, db, "ocpp", "cpp", sym(kindFn, "New", "New", "", 1, 1, tierConfirmed))
+	mapPath(t, db, wt, "a.cpp", "ocpp", "cpp", false)
+	sweepAll(t, db, []string{"/w/a"}, gcLimits{rows: gcBatchRows, blobs: gcBatchBlobs}, 50)
+	if blobExists(t, db, "ocpp", parserVersionPrefix+"cpp") || !blobExists(t, db, "ocpp", parserVersion("cpp")) {
+		t.Fatal("sweep kept the pre-revision C++ blob or dropped the re-extracted one")
+	}
+	if !blobExists(t, db, "ogo", parserVersion("go")) {
+		t.Fatal("sweep dropped the still-current go blob")
+	}
 }
 
 // TestExtractCppFixtureRecall pins the epic's fixture-level recall: across
 // the bucket fixtures, at least 90% of targets are in the top five of a
-// definition query over Tier 1 and 2, and every miss is a Tier 3 text hit.
+// literal kind=def query over Tier 1 and 2, and every miss is still a Tier 3
+// text hit on its line. Extraction itself is pinned exactly by
+// TestExtractCppBuckets; this test covers the store and query path
+// (ranking among same-name and substring matches).
 func TestExtractCppFixtureRecall(t *testing.T) {
 	db := openTestStore(t)
 	wt := seedWorktree(t, db, "/w/recall")

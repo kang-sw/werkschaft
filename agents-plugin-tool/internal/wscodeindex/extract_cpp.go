@@ -518,7 +518,11 @@ func (x *extractor) cppIsGuard(n *gotreesitter.Node) bool {
 	default:
 		return false
 	}
-	lo, hi := cppContentSpan(x.src)
+	if x.content == nil {
+		lo, hi := cppContentSpan(x.src)
+		x.content = &byteRange{lo, hi}
+	}
+	lo, hi := x.content.start, x.content.end
 	if hi <= lo {
 		return false
 	}

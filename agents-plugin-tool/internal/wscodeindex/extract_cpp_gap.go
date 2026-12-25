@@ -347,7 +347,11 @@ func (st *cppGapScan) after(t cppTok) {
 	}
 	switch {
 	case t.text == "{" || t.text == ";" || t.text == ":":
-		st.emit(st.funcKind(), st.name, st.stmtStart, st.stmtRow, t, t.text != ";")
+		// A type-less qualified prototype ("std::sort(a, b);") is a call:
+		// constructor declarations are not qualified at namespace scope.
+		if t.text != ";" || st.hasType || st.macroDone {
+			st.emit(st.funcKind(), st.name, st.stmtStart, st.stmtRow, t, t.text != ";")
+		}
 		st.resetStmt()
 		if t.text != ":" {
 			st.statement(t)
