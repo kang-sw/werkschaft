@@ -15,7 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -484,9 +483,14 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 			if !strings.Contains(wbBody, preferDiagramRule) || strings.Contains(wbBody, whiteboardLogEmojiRule) {
 				t.Fatal("private-router read must inherit parent diagram but not parent emoji")
 			}
-			views, err := wsdoc.ReadConvention("ws-view")
-			if err != nil || !strings.Contains(wbBody, strings.TrimSpace(views)) {
-				t.Fatalf("private-router read lost full ws-view convention: %v", err)
+			// The whiteboard read no longer inlines ws-view / recipes. The
+			// router's whiteboard-views read is refused by routerExploreRefusal
+			// (router_explore.go: only "whiteboard" passes the playbook.read name
+			// gate); see the lead report. assertViewsSplit must be added here
+			// once that gate admits whiteboardViewsPlaybookName.
+			viewsText, recipesText := trimmedViewConventions(t)
+			if strings.Contains(wbBody, viewsText) || strings.Contains(wbBody, recipesText) {
+				t.Fatal("private-router whiteboard read still inlines ws-view / recipes")
 			}
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
 			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`

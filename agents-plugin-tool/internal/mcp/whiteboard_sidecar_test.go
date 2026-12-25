@@ -10,7 +10,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -84,22 +83,12 @@ func TestWhiteboardExecuteNestedExplore(t *testing.T) {
 	if names := sidecarListed(t, w.Server); !reflect.DeepEqual(names, want) {
 		t.Fatalf("executor wire=%v", names)
 	}
-	views, err := wsdoc.ReadConvention("ws-view")
-	if err != nil {
-		t.Fatal(err)
-	}
 	body := mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": "whiteboard"}), false)
-	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+	if !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference missing grammar")
 	}
-	recipes, err := wsdoc.ReadConvention("ws-view-recipes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	viewsAt, recipesAt := strings.Index(body, strings.TrimSpace(views)), strings.Index(body, strings.TrimSpace(recipes))
-	if recipesAt < 0 || recipesAt < viewsAt {
-		t.Fatalf("executor board reference lacks recipes after ws-view (view@%d recipes@%d)", viewsAt, recipesAt)
-	}
+	viewsBody := mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}), false)
+	assertViewsSplit(t, "executor", body, viewsBody)
 	mcpResearchText(t, w.update("plan", executeCommands), false)
 	prompt := map[string]any{"session_key": w.key, "prompt": "Read the plan.", "format": "json"}
 	nested := startExecuteRPC(t, context.Background(), w.Server, whiteboardExploreTool, prompt)
@@ -173,10 +162,6 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	f := newExecuteFixture(t)
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
-	views, err := wsdoc.ReadConvention("ws-view")
-	if err != nil {
-		t.Fatal(err)
-	}
 	setSession := func(key, item, value string) {
 		t.Helper()
 		res := f.server.sessionResolver(key, builtinConfigDefaults())
@@ -210,11 +195,14 @@ func TestWhiteboardSidecarPreferDiagramUsesParent(t *testing.T) {
 	if !strings.Contains(body, whiteboardLogEmojiRule) {
 		t.Fatal("caller log-emoji=on lost when diagram inherited from parent")
 	}
-	if !strings.Contains(body, strings.TrimSpace(views)) || !strings.Contains(body, "wb:panel") {
+	if !strings.Contains(body, "wb:panel") {
 		t.Fatal("authenticated board reference lost grammar")
 	}
+	assertViewsSplit(t, "executor", body, mcpResearchText(t, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}), false))
 	// Authenticated public executor read: lead-only blocks omitted whole,
-	// shared guards retained, command syntax once, full ws-view appended.
+	// shared guards retained, command syntax once, ws-view served separately.
+	// Host-truncation guard runs with prefer_diagram and log-emoji both on.
+	assertSidecarReadsUnderHostCap(t, "executor prefer_diagram+emoji", body, w.rpc("playbook.read", map[string]any{"name": whiteboardViewsPlaybookName}))
 	assertWhiteboardGuardSamples(t, "public executor read", body, false, false)
 	if n := strings.Count(body, "## Command syntax"); n != 1 {
 		t.Fatalf("public executor read command syntax sections = %d, want 1", n)
