@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -379,6 +380,77 @@ func TestPolicyRejectsNestedEncodedTraversal(t *testing.T) {
 	}
 	if _, err := CanonicalTarget("https://a.example/a%25b"); err != nil {
 		t.Fatalf("plain escaped percent refused: %v", err)
+	}
+}
+
+func TestPolicySafePathMixedAndBoundedDecoding(t *testing.T) {
+	// Mixed nesting a lenient server decodes into an encoded dot, separator,
+	// backslash, or NUL is refused at every depth.
+	for _, p := range []string{
+		"/a/%25%32%65%25%32%65/b", "/a/%%32%65%%32%65/b", "/a%25%32%66b", "/a%25%35%63b", "/a%25%30%30",
+		"/a/%25%32%45", "/a/%2525%32%65", "/a%0a", "/a%250d",
+	} {
+		if safePath(p) {
+			t.Fatalf("safePath(%q) = true", p)
+		}
+	}
+	// Escaped percent, raw percent, and escaped UTF-8 stay ordinary.
+	for _, p := range []string{"/a%25b", "/100%25", "/a%2525", "/a%25bc", "/caf%C3%A9/%E2%82%AC", "/a%20b", "/v1/"} {
+		if !safePath(p) {
+			t.Fatalf("safePath(%q) = false", p)
+		}
+	}
+	if !Matches(Slot{TargetURL: "https://a.example/caf%C3%A9"}, mustURL(t, "https://a.example/caf%C3%A9/x%25y")) {
+		t.Fatal("escaped UTF-8 and percent outside the prefix did not match")
+	}
+	// Nesting is bounded: maxPathDecodeDepth layers decode to a fixed point,
+	// one more is refused.
+	nest := func(n int) string {
+		p := "%41"
+		for range n - 1 {
+			p = strings.Replace(p, "%", "%25", 1)
+		}
+		return "/a" + p
+	}
+	if !safePath(nest(maxPathDecodeDepth)) {
+		t.Fatalf("%d decoding layers refused", maxPathDecodeDepth)
+	}
+	if safePath(nest(maxPathDecodeDepth + 1)) {
+		t.Fatalf("%d decoding layers accepted", maxPathDecodeDepth+1)
+	}
+	// A long caller path is judged in bounded, linear passes: a deep %25
+	// chain fails closed, a long run of literal escaped percents passes.
+	deep := "/a%" + strings.Repeat("25", 1<<15) + "2e"
+	if safePath(deep) {
+		t.Fatal("deep %25 chain accepted")
+	}
+	if !safePath("/" + strings.Repeat("%25", 1<<16)) {
+		t.Fatal("long literal percent run refused")
+	}
+	u := mustURL(t, "https://a.example/x")
+	u.RawPath, u.Path = "/x/%%32%65%%32%65/admin", "/x/%2e%2e/admin"
+	if SafeRequestPath(u) || Matches(Slot{TargetURL: "https://a.example/x"}, u) {
+		t.Fatal("mixed nested request path accepted")
+	}
+}
+
+func TestPolicySameHost(t *testing.T) {
+	slot := Slot{TargetURL: "https://api.example.com/v1"}
+	for raw, want := range map[string]bool{
+		"http://API.example.com/v1":       true,
+		"https://api.example.com:8443/v2": true,
+		"https://api.example.com.evil/v1": false,
+		"https://example.com/v1":          false,
+	} {
+		if got := SameHost(slot, mustURL(t, raw)); got != want {
+			t.Fatalf("SameHost(%s) = %v", raw, got)
+		}
+	}
+	if !SameHost(Slot{TargetURL: "http://10.0.0.1:3000/"}, mustURL(t, "https://[::ffff:10.0.0.1]/")) {
+		t.Fatal("mapped IPv4 literal is not the same host")
+	}
+	if SameHost(slot, nil) || SameHost(Slot{TargetURL: "bad"}, mustURL(t, "https://bad/")) || SafeRequestPath(nil) {
+		t.Fatal("nil or invalid input judged")
 	}
 }
 

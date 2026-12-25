@@ -194,25 +194,36 @@ func canonicalHost(host string) (string, netip.Addr, error) {
 	return host, netip.Addr{}, nil
 }
 
+// maxPathDecodeDepth bounds the percent-decoding layers safePath peels; a
+// path still changing after that many decodes is refused.
+const maxPathDecodeDepth = 8
+
 // safePath reports whether an escaped path is absolute, with no empty, "."
-// or ".." segment and no escaped '.', '/', or '\'. Prefix matching on such a
-// path cannot be steered outside the prefix by server-side normalization.
+// or ".." segment and no escaped '.', '/', '\', NUL, or control byte at any
+// decoding depth. Prefix matching on such a path cannot be steered outside
+// the prefix by server-side normalization.
 func safePath(p string) bool {
 	if !strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || hasControl(p) {
 		return false
 	}
-	// Peel nested percent-encoding ("%252e" is "%2e" after one decode) until
-	// no encoded '%' remains, refusing an encoded dot, separator, or NUL at
-	// any depth.
-	cur := strings.ToLower(p)
-	for {
-		if strings.Contains(cur, "%2e") || strings.Contains(cur, "%2f") || strings.Contains(cur, "%5c") || strings.Contains(cur, "%00") {
+	// Peel one lenient decoding layer at a time, as a server that decodes
+	// valid escapes and keeps stray '%' would. That catches mixed nesting
+	// ("%25%32%65" and "%%32%65" both become "%2e"), not only "%252e". Each
+	// layer is linear and the depth is bounded, so a long caller path costs
+	// O(len) work. A literal escaped percent ("%25") reaches a fixed point.
+	cur := p
+	for depth := 0; ; depth++ {
+		if encodesForbidden(cur) {
 			return false
 		}
-		if !strings.Contains(cur, "%25") {
+		next, changed := unescapeLenient(cur)
+		if !changed {
 			break
 		}
-		cur = strings.ReplaceAll(cur, "%25", "%")
+		if depth == maxPathDecodeDepth || hasControl(next) {
+			return false
+		}
+		cur = next
 	}
 	segs := strings.Split(p[1:], "/")
 	for i, seg := range segs {
@@ -221,6 +232,59 @@ func safePath(p string) bool {
 		}
 	}
 	return true
+}
+
+// encodesForbidden reports an escaped '.', '/', '\', or NUL (any hex case).
+func encodesForbidden(s string) bool {
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		hi, lo := unhex(s[i+1]), unhex(s[i+2])
+		if hi < 0 || lo < 0 {
+			continue
+		}
+		switch byte(hi<<4 | lo) {
+		case '.', '/', '\\', 0:
+			return true
+		}
+	}
+	return false
+}
+
+// unescapeLenient decodes every valid %XX escape once and keeps any other
+// '%' literally. It reports whether anything was decoded.
+func unescapeLenient(s string) (string, bool) {
+	if !strings.Contains(s, "%") {
+		return s, false
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	changed := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if hi, lo := unhex(s[i+1]), unhex(s[i+2]); hi >= 0 && lo >= 0 {
+				b.WriteByte(byte(hi<<4 | lo))
+				i += 2
+				changed = true
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String(), changed
+}
+
+func unhex(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
 }
 
 // validUTF8 is false for text encoding/json would silently rewrite with
@@ -305,6 +369,36 @@ func Matches(slot Slot, u *url.URL) bool {
 		return false
 	}
 	return target.path == "/" || p == target.path || strings.HasPrefix(p, target.path+"/")
+}
+
+// SameHost reports whether request URL u names slot's target host, whatever
+// its scheme, port, or path. A resolver uses it to refuse, rather than send
+// unauthenticated, a request on a managed host that Matches cannot judge
+// (an unsafe path or a plaintext downgrade).
+func SameHost(slot Slot, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	target, err := parseScope("target_url", slot.TargetURL)
+	if err != nil {
+		return false
+	}
+	host, _, err := canonicalHost(u.Hostname())
+	return err == nil && host == target.host
+}
+
+// SafeRequestPath reports whether u's escaped path is one Matches can judge:
+// absolute, without dot or empty segments, and without an encoded dot,
+// separator, NUL, or control byte at any bounded decoding depth.
+func SafeRequestPath(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	p := u.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	return safePath(p)
 }
 
 // InjectionPoint returns where slot's credential is written: a header name
