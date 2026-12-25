@@ -402,16 +402,6 @@
     "261225-epic-scenery-world-engine": {
       "registered_at": "2026-12-25T11:33:19Z"
     },
-    "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
-      "registered_at": "2026-12-24T15:32:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T16:41:29Z"
-      }
-    },
     "261225-feat-code-index-rust-3tier-extractor": {
       "registered_at": "2026-12-25T10:16:01Z"
     },
@@ -449,6 +439,9 @@
     },
     "261226-bug-electron-silent-beforeunload-veto-on-window-close": {
       "registered_at": "2026-12-25T16:40:16Z"
+    },
+    "261226-bug-ws-exec-gotmpdir-inside-protected-cache": {
+      "registered_at": "2026-12-25T18:05:29Z"
     },
     "261226-chore-capture-overlay-windows-harness-geometry": {
       "registered_at": "2026-12-25T15:42:04Z"
