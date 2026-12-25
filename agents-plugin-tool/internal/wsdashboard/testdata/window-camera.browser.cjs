@@ -75,6 +75,18 @@ function installHost(opt) {
       return Promise.resolve(true);
     };
   }
+  if (opt.copy) {
+    // Review-stage clipboard bridge: record payload shape, answer copyResult.
+    mock.copies = [];
+    mock.copyResult = { ok: true };
+    api.copy = payload => {
+      mock.copies.push({
+        keys: Object.keys(payload).sort(), text: payload.text, u8: payload.png instanceof Uint8Array,
+        sig: Array.from(payload.png.subarray(0, 8)), size: payload.png.byteLength,
+      });
+      return Promise.resolve(mock.copyResult);
+    };
+  }
   window.wsWindowCamera = api;
 }
 
@@ -2132,7 +2144,87 @@ const scenarios = {
     assert.equal(logAfterLight.filter(e => e[0] === 'arm').length, 0);
     assert.deepEqual(errors, []);
     await ctx.close();
-  }
+  },
+
+  // Review-stage clipboard copy without Electron's input interception: the
+  // overlay buttons and the DOM chord fallback write through a stub copy().
+  async copy(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1', 'capture.clipboard.v1'], camera: true, copy: true });
+    await tab.goto(base + '/s/livesession');
+    const { frame } = await sessionFrame(tab);
+    await ready(tab);
+    const mac = await tab.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+    const copies = () => tab.evaluate(() => __camMock.copies.slice());
+    const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+    // 1. Initial frozen view: both buttons, image-only via the chord copies the whole window.
+    const id1 = await armAndFreeze(tab);
+    await review(tab).waitFor();
+    const bundleBtn = review(tab).locator('.wcam-bar .wcam-copy[data-copy="bundle"]');
+    const imageBtn = review(tab).locator('.wcam-bar .wcam-copy[data-copy="image-only"]');
+    await bundleBtn.waitFor();
+    assert.equal((await bundleBtn.locator('.wcam-copy-lbl').textContent()).trim(), 'Copy');
+    assert.equal((await imageBtn.locator('.wcam-copy-lbl').textContent()).trim(), 'Copy image only');
+    assert.equal(await bundleBtn.locator('.wcam-copy-kbd').textContent(), mac ? '⌘C' : 'Ctrl+C');
+    assert.equal(await imageBtn.locator('.wcam-copy-kbd').textContent(), mac ? '⌘⇧C' : 'Ctrl+Shift+C');
+    assert.equal(await bundleBtn.isEnabled(), true);
+    const order = await tab.evaluate(() => Array.from(document.querySelectorAll('.wcam-layer .wcam-bar > *')).map(e => e.className));
+    assert.deepEqual(order, ['wcam-src', 'wcam-copy', 'wcam-copy', 'wcam-full', 'wcam-x']);
+    const fits = await tab.evaluate(() => Array.from(document.querySelectorAll('.wcam-layer .wcam-copy')).every(b => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.height >= 20 && r.left >= 0 && r.right <= innerWidth && b.scrollWidth <= b.clientWidth + 1;
+    }));
+    assert(fits, 'copy buttons render inside the bar without clipping');
+    await shot(review(tab).locator('.wcam-bar'), 'copy-bar');
+
+    // A relayed copy for another review id is dropped.
+    await tab.evaluate(() => __camMock.emit({ type: 'copy', id: 'stale-review', mode: 'bundle' }));
+    await tab.keyboard.press(mac ? 'Meta+Shift+C' : 'Control+Shift+C');
+    await tab.waitForFunction(() => __camMock.copies.length === 1);
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    let got = await copies();
+    assert.equal(got.length, 1, 'stale relay ignored; one chord copy');
+    assert.deepEqual(got[0].keys, ['png'], 'image-only omits text');
+    assert.equal(got[0].u8, true);
+    assert.deepEqual(got[0].sig, PNG_SIG);
+    assert(/Copied image only/.test((await toasts(tab)).join('|')), 'image-only toast');
+    assert.equal(await tab.evaluate(() => __acks.length), 0, 'copy never sends a camera apply to the session');
+
+    // 2. Settled selection: the bundle button copies the crop with its slot-1 block.
+    const id2 = await armAndFreeze(tab);
+    await review(tab).waitFor();
+    await drag(tab, [200, 200], [520, 420]);
+    await tab.waitForFunction(() => document.querySelector('.wcam-layer')?.getAttribute('data-annotate-mode') === 'draw');
+    await bundleBtn.click();
+    await tab.waitForFunction(() => __camMock.copies.length === 2);
+    await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'idle');
+    got = await copies();
+    assert.deepEqual(got[1].keys, ['png', 'text']);
+    assert.deepEqual(got[1].sig, PNG_SIG);
+    assert.match(got[1].text, /^Window capture v1 \(\d+x\d+ at \d+,\d+ css px\) \[Image #1\]\nNote \(JSON\): ""\nContext \(JSON\): .+\nEnd window capture v1$/);
+    const slots = await tab.evaluate(async text => {
+      const mod = await import(document.documentElement.dataset.previewRegionModule);
+      return mod.returnedWindowCaptureSlots({ text, images: ['clip.png'], nums: [1] }).map(r => ({ note: r.capture.note, image: r.capture.image, w: r.capture.rect.width }));
+    }, got[1].text);
+    assert.equal(slots.length, 1);
+    assert.equal(slots[0].note, '');
+    assert.equal(slots[0].image, 1);
+    assert(slots[0].w >= 300 && slots[0].w <= 340, 'crop width follows the selection ' + slots[0].w);
+    assert(/Copied image and capture context/.test((await toasts(tab)).join('|')), 'bundle toast');
+
+    // 3. A failed write keeps the review and refuses inline; a matching relay then copies.
+    const id3 = await armAndFreeze(tab);
+    await review(tab).waitFor();
+    await tab.evaluate(() => { __camMock.copyResult = { ok: false, code: 'write-failed' }; });
+    await bundleBtn.click();
+    await feedback(tab, 'Could not copy the capture to the clipboard');
+    assert.equal(await tab.evaluate(() => document.getElementById('camera').getAttribute('data-camera-state')), 'review');
+    await tab.evaluate(id => { __camMock.copyResult = { ok: true }; __camMock.emit({ type: 'copy', id, mode: 'bundle' }); }, id3);
+    await tab.waitForFunction(() => __camMock.copies.length === 4);
+    await assertReleased(tab, id1, id2, id3);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
 };
 
 (async () => {
