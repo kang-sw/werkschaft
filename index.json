@@ -461,7 +461,14 @@
       "registered_at": "2026-12-25T18:05:29Z"
     },
     "261226-chore-capture-overlay-windows-harness-geometry": {
-      "registered_at": "2026-12-25T15:42:04Z"
+      "registered_at": "2026-12-25T15:42:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T22:23:26Z"
+      }
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z"
