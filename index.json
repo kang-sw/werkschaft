@@ -541,7 +541,14 @@
       "registered_at": "2026-12-24T17:23:32Z"
     },
     "261225-feat-live-source-git-state-conflict-guard": {
-      "registered_at": "2026-12-25T08:50:25Z"
+      "registered_at": "2026-12-25T08:50:25Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:30:41Z"
+      }
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
       "registered_at": "2026-12-25T07:09:37Z"
