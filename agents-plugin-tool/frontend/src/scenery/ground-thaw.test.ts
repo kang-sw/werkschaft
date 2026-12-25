@@ -98,7 +98,7 @@ function lakeGL() {
   return { ...f, gl };
 }
 
-test('shadow, overhead, mirror and main passes share the season and pointer pose, then release their resources', () => {
+test('one terrain capture feeds both views while season and pointer stay live', () => {
   const { gl, calls, live } = lakeGL();
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
   const ground = defaultGroundRegistry.create('thaw', gl);
@@ -111,16 +111,31 @@ test('shadow, overhead, mirror and main passes share the season and pointer pose
     const stats = ground.renderFrame!(camera, sky, input);
     const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
     assert.equal(stats.drawCalls, draws.length);
-    assert.equal(new Set(draws.map(c => c.framebuffer)).size, 4);
-    assert.equal(draws.filter(c => !c.framebuffer).length, 4);
-    assert.deepEqual(values(calls, 'uPass').flat(), [2, 3, 1, 1, 1, 0, 0, 0, 0]);
+    assert.equal(new Set(draws.map(c => c.framebuffer)).size, 5);
+    assert.equal(draws.filter(c => !c.framebuffer).length, 3);
+    assert.deepEqual(values(calls, 'uPass').flat(), [2, 3, 1, 1, 0, 0, 0]);
+    const bake = draws[0]!;
+    assert.ok(bake.framebuffer && Number(bake.args[1]) > 3_000_000);
+    assert.equal(calls.filter(c => c.name === 'deleteBuffer').length, 2);
+    const attachments = calls.filter(c => c.name === 'framebufferTexture2D' && c.framebuffer === bake.framebuffer);
+    assert.equal(attachments.length, 2);
+    function checkShore() {
+      for (const attachment of attachments) {
+        const bound = calls.filter(c => c.name === 'bindTexture' && c.args[1] === attachment.args[3]);
+        assert.ok(bound.some(c => !c.framebuffer));
+        assert.ok(bound.some(c => c.framebuffer && c.framebuffer !== bake.framebuffer));
+      }
+    }
+    checkShore();
     const pan = Math.tan(camera.yaw), tilt = Math.tan(camera.pitch);
     for (const v of values(calls, 'uParallax')) assert.deepEqual(v,
       [pan * PASTURE_PARALLAX_SHIFT, tilt * PASTURE_PARALLAX_SHIFT, pan, tilt]);
     for (const v of values(calls, 'uIce')) assert.deepEqual(v, [0, 1, 0, 0]);
     calls.length = 0;
     ground.renderFrame!(camera, sky, { ...input, reducedMotion: true, seasonPhase: evaluateSeasonPhase(new Date(2026, 0, 15)) });
-    assert.equal(values(calls, 'uIce').length, draws.length);
+    checkShore();
+    assert.ok(!calls.some(c => c.name === 'bindFramebuffer' && c.args[1] === bake.framebuffer));
+    assert.equal(values(calls, 'uIce').length, draws.length - 1);
     for (const v of values(calls, 'uIce')) assert.deepEqual(v, [1, 0, 0, 0]);
     for (const v of values(calls, 'uParallax')) assert.deepEqual(v, [0, 0, 0, 0]);
     for (const v of values(calls, 'uTime')) assert.deepEqual(v, [0]);
@@ -193,7 +208,8 @@ test('a lost context stops draws and rebuilding on a new context does not reuse 
     ground.onContextRestored!(replacement.gl);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
     assert.deepEqual(values(replacement.calls, 'uPass').flat().slice(0, 2), [2, 3]);
-    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 3);
+    assert.equal(replacement.calls.filter(c => c.name === 'createFramebuffer').length, 4);
+    assert.equal(replacement.calls.filter(c => c.name === 'drawElementsInstanced' && Number(c.args[1]) > 3_000_000).length, 1);
     assert.ok(!replacement.calls.some(c => c.name === 'bindTexture' && first.live.has(c.args[1] as object)));
   } finally {
     ground.dispose();

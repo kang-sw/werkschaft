@@ -6,7 +6,7 @@ import { stageLighting, precipitationActive } from '../companion-stage/sky-adapt
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
-import type { PastureScene } from './ground-pasture-draw.ts';
+import type { PastureDraw, PastureScene } from './ground-pasture-draw.ts';
 import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP_COUNT } from './ground-pasture.ts';
 import { DEG } from './math-utils.ts';
 import { buildIce, iceState } from './ground-thaw-ice.ts';
@@ -17,7 +17,7 @@ import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState
 
 const EYE = MEADOW_CAMERA.eye + MEADOW_CAMERA.climb * PASTURE_ELEVATION;
 const TILT = MEADOW_CAMERA.tilt + MEADOW_CAMERA.pitch * PASTURE_ELEVATION;
-const MAIN = 0, MIRROR = 1, SHADOW = 2, HEIGHT = 3;
+const MAIN = 0, MIRROR = 1, SHADOW = 2, HEIGHT = 3, SHORE = 4;
 
 // Resolve the short contact shadows even as the key moves rapidly from
 // sun to moon. A larger step can make the thin edges flicker at dusk.
@@ -35,8 +35,10 @@ function reuseShadow(baked: Vec3, key: Vec3, still: boolean, size: number) {
 
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
+  const terrain = createPastureDrawKit(gl, scene);
   const textures: WebGLTexture[] = [], targets: WebGLFramebuffer[] = [];
   function dispose() {
+    terrain.dispose();
     kit.dispose();
     for (const fbo of targets) gl.deleteFramebuffer(fbo);
     for (const tex of textures) gl.deleteTexture(tex);
@@ -66,26 +68,29 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       return tex;
     }
     const depth = attach(true);
-    const texture = pass === MIRROR ? attach(false) : depth;
-    if (pass !== MIRROR) {
+    const texture = pass === MIRROR || pass === SHORE ? attach(false) : depth;
+    if (texture === depth) {
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
     }
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Thaw framebuffer incomplete');
-    return { pass, w, h, texture, fbo };
+    return { pass, w, h, texture, depth, fbo };
   }
 
   try {
-    const size = Math.min(3072, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const size = Math.min(3072, limit);
     const shadow = target(SHADOW, size, size);
     const height = target(HEIGHT, 2048, 2048);
     const mirror = target(MIRROR, 1792, 1280);
+    const shore = target(SHORE, Math.min(8192, limit), 384);
     let mode = MAIN, ice: Vec4;
     let shadowDir: Vec3 = [0, 0, 0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p, name);
       const pass = loc('uPass'), phase = loc('uIce'), extent = loc('uMirrorSize');
       const direction = loc('uShadowDir');
+      const material = loc('uShore'), range = loc('uShoreDepth');
       const light = loc('uShadow'), top = loc('uHeight'), reflected = loc('uMirror');
       function sample(location: WebGLUniformLocation | null, unit: number, texture: WebGLTexture) {
         if (location === null) return;
@@ -101,19 +106,24 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         if (mode === MAIN || mode === MIRROR) {
           sample(light, 10, shadow.texture);
           sample(top, 11, height.texture);
+          sample(material, 13, shore.texture);
+          sample(range, 14, shore.depth);
           if (mode === MAIN) sample(reflected, 12, mirror.texture);
         }
         gl.activeTexture(gl.TEXTURE0);
       };
     }
-    const range = buildShore(), field = buildIce();
+    const field = buildIce();
     const full = (frag: string) =>
       kit.pass(FS_QUAD_VERT, frag, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
     const floes = (frag: string) => kit.pass(shader.ICE_VERT, frag, [[field.vertices, [3, 3, 4, 4]]],
       0, 1, field.indices, undefined, configure);
     const sky = full(shader.SKY), water = full(WATER);
-    const shore = kit.pass(shader.SHORE_VERT, shader.SHORE_FRAG, [[range.vertices, [3, 3]]],
-      0, 1, range.indices, undefined, configure);
+    function prepareShore() {
+      const range = buildShore();
+      return terrain.pass(shader.SHORE_VERT, shader.SHORE_FRAG, [[range.vertices, [3, 3]]], 0, 1, range.indices);
+    }
+    let capture: PastureDraw | null = prepareShore();
     const plates = floes(shader.ICE_FRAG), depth = floes(shader.DEPTH);
 
     function draw(frame: Frame, current: Vec4, key: Vec3, still: boolean) {
@@ -123,9 +133,21 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       const refresh = changed || !reuseShadow(shadowDir, key, still, size);
       if (refresh) shadowDir = key;
       ice = current;
-      let drawCalls = 7;
+      let drawCalls = 5;
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
+      if (capture) {
+        // Only geometry goes into the strip. Both views relight it with
+        // the current snow, weather and key, including on a preset jump.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shore.fbo);
+        gl.viewport(0, 0, shore.w, shore.h);
+        gl.clearBufferfv(gl.COLOR, 0, new Float32Array(4));
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        capture(frame);
+        capture = null;
+        terrain.dispose();
+        drawCalls++;
+      }
       for (const map of [shadow, height]) {
         if (map === shadow ? !refresh : !changed) continue;
         mode = map.pass;
@@ -140,14 +162,14 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.viewport(0, 0, mirror.w, mirror.h);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.depthFunc(gl.LEQUAL);
-      sky(frame); shore(frame); plates(frame);
+      sky(frame); plates(frame);
       mode = MAIN;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
-      sky(frame); shore(frame); water(frame); plates(frame);
+      sky(frame); water(frame); plates(frame);
       return drawCalls;
     }
-    return { draw, dispose, forget: kit.forget };
+    return { draw, dispose, forget() { kit.forget(); terrain.forget(); } };
   } catch (error) {
     dispose();
     throw error;

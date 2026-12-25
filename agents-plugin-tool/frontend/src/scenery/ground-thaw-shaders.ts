@@ -46,7 +46,97 @@ vec4 outputLight(vec3 col) {
 }
 `;
 
-export const SKY = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CAMERA + COLOUR + `
+// A perspective strip centred on the water plane. An angular horizontal
+// axis covers the entire mesh, including the mirror's guard band. The
+// vertical coordinate is height / forward range, measured from the lake.
+const SHORE_VIEW = `
+const float shoreAngle = 1.33;
+const float shoreTop = .1;
+const float shoreNear = 3000.;
+`;
+export const SHORE_VERT = GL3_COMMON_HEADER + SHORE_VIEW + `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+out vec3 vPos, vNormal;
+void main() {
+  vPos = aPos;
+  vNormal = aNormal;
+  float x = atan(aPos.x / aPos.z) / shoreAngle;
+  gl_Position = vec4(x * aPos.z, 2.*aPos.y/shoreTop - aPos.z, aPos.z - 2.*shoreNear, aPos.z);
+}
+`;
+
+export const SHORE_FRAG = GL3_COMMON_HEADER + `
+in vec3 vPos, vNormal;
+out vec4 outColor;
+void main() {
+  float veins = fbm3(vec2(vPos.x*.023+vPos.y*.013, vPos.z*.005));
+  outColor = vec4(normalize(vNormal).xz*.5+.5,veins,1.);
+}
+`;
+
+const SHORE = SHORE_VIEW + `
+uniform highp sampler2D uShore;
+uniform highp sampler2D uShoreDepth;
+vec2 shoreUV(vec2 slope) {
+  return vec2(.5+.5*atan(slope.x)/shoreAngle,slope.y/shoreTop);
+}
+float shoreZ(vec2 uv, float fallback) {
+  float d = textureLod(uShoreDepth,uv,0.).r;
+  return d < 1. ? shoreNear/(1.-d) : fallback;
+}
+void resolveShore(vec2 slope) {
+  // Reproject from the actual eye on either side of the mirror. Start
+  // near the bank at the waterline and near the divide at the skyline.
+  vec2 eye = meadowCam(uWin.w).xy;
+  if (uPass == 1) eye.y = -eye.y;
+  float guess = mix(5000.,8500.,ss(.0,.03,slope.y));
+  float range = shoreZ(shoreUV(slope + eye/guess), guess);
+  vec2 uv = shoreUV(slope + eye/range);
+  if (uv.x < 0. || uv.x > 1.) return;
+  range = shoreZ(uv,range);
+  vec3 vPos = vec3(slope*range + eye,range);
+  if (vPos.y < 0.) return;
+  vec4 material = textureLod(uShore,uv,0.);
+  if (uPass == 0 && slope.y > .002) {
+    // Restore the ridge's subpixel coverage without filtering the face
+    // twice. The mirror is already filtered by the water pass.
+    vec2 pixel = vec2(.5/(shoreAngle*(1.+slope.x*slope.x)),1./shoreTop)/(F*uWin.y);
+    vec2 d = vec2(.125,.375)*pixel, e = vec2(-.375,.125)*pixel;
+    vec4 mean = .25*(textureLod(uShore,uv+d,0.) + textureLod(uShore,uv-d,0.)
+                  + textureLod(uShore,uv+e,0.) + textureLod(uShore,uv-e,0.));
+    material = mix(mean,material,ss(.72,1.,mean.a)*material.a);
+  }
+  if (material.a <= 0.) return;
+  vec2 horizontal = material.rg * (2./material.a) - 1.;
+  vec3 n = vec3(horizontal.x, sqrt(max(0.,1.-dot(horizontal,horizontal))), horizontal.y);
+  float h = vPos.y, low = dusk(), z = length(vPos);
+  float veins = material.b / material.a;
+  float steep = abs(n.x) + .48*abs(n.z);
+  float wall = ss(.155,.57,steep+.27*(veins-.51));
+  float toe = ss(122.,15.,h);
+  float snow = (1.-wall*.87)*(.98-.14*toe-.18*uIce.z);
+  float sun = max(0.,dot(n,uKeyDir));
+  float spill = clamp(n.y+.23*n.x,.21,1.);
+  vec3 rock = mix(vec3(.036,.086,.143),vec3(.12,.19,.265),veins);
+  vec3 surface = mix(rock,vec3(.91,1.,1.13),snow);
+  vec3 col = surface * (skylight() * (.26+.71*spill)
+    + mix(uKeyCol,uKeyCol.g*vec3(1.,1.,1.15),.74*low)*sun*(.135+.085*low));
+  col *= .975+.086*veins-.26*toe*ss(.0,.14,steep);
+  float valley = ss(410.,0.,h);
+  float density = (.00003+.000052*valley)*uStageFog.w/.003 + .00009*uAtmosphereExt.y + .0009*uAtmosphereExt.x;
+  vec3 distant = mix(skylight()*vec3(.68,.97,1.25),uStageFog.rgb,.15+.2*valley);
+  distant = mix(distant,vec3(.201,.46,.73),low*.78*(1.-uAtmosphereExt.y));
+  distant = mix(distant,uStageFog.rgb,ss(.0,.87,uAtmosphereExt.x));
+  col = mix(col,distant,1.-exp(-density*z));
+  // The same camera-space depth as the original mesh. The water pass
+  // then covers the bank only where it crosses the ray first.
+  gl_FragDepth = (18000./(18000.-.75))*(1.-.75/range);
+  outColor = mix(outColor,outputLight(col),material.a);
+}
+`;
+
+export const SKY = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CAMERA + COLOUR + SHORE + `
 uniform vec2 uMirrorSize;
 void main() {
   vec2 q = viewQ();
@@ -56,6 +146,7 @@ void main() {
   }
   vec3 ray = viewRay(q + F*uParallax.zw,meadowTilt(uWin.w));
   if (uPass == 1) ray.y = -ray.y;
+  vec2 slope = ray.xy / ray.z;
   const float c = cos(${HEADING}), s = sin(${HEADING});
   ray.xz = mat2(c,-s,s,c) * ray.xz;
   vec3 dir = vec3(ray.xy,-ray.z);
@@ -92,48 +183,11 @@ void main() {
   sky = mix(uStageFog.rgb,sky,ss(-.025,.062,h));
   outColor = outputLight(sky);
   gl_FragDepth = 1.;
+  if (slope.y > -.0005 && slope.y < shoreTop) resolveShore(slope);
 }
 `;
 
-export const SHORE_VERT = GL3_COMMON_HEADER + CAMERA + `
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aNormal;
-out vec3 vPos, vNormal;
-void main() {
-  vPos = aPos;
-  vNormal = aNormal;
-  gl_Position = lakeProject(aPos);
-}
-`;
 const FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + STAGE_WEATHER_UNIFORMS + CAMERA + COLOUR;
-
-export const SHORE_FRAG = FRAG + `
-in vec3 vPos, vNormal;
-void main() {
-  if (vPos.y < 0.) discard;
-  vec3 n = normalize(vNormal);
-  float h = vPos.y, low = dusk(), z = length(vPos);
-  float veins = fbm3(vec2(vPos.x*.023+h*.013, vPos.z*.005));
-  float steep = abs(n.x) + .48*abs(n.z);
-  float wall = ss(.155,.57,steep+.27*(veins-.51));
-  float toe = ss(122.,15.,h);
-  float snow = (1.-wall*.87)*(.98-.14*toe-.18*uIce.z);
-  float sun = max(0.,dot(n,uKeyDir));
-  float spill = clamp(n.y+.23*n.x,.21,1.);
-  vec3 rock = mix(vec3(.036,.086,.143),vec3(.12,.19,.265),veins);
-  vec3 surface = mix(rock,vec3(.91,1.,1.13),snow);
-  vec3 col = surface * (skylight() * (.26+.71*spill)
-    + mix(uKeyCol,uKeyCol.g*vec3(1.,1.,1.15),.74*low)*sun*(.135+.085*low));
-  col *= .975+.086*veins-.26*toe*ss(.0,.14,steep);
-  float valley = ss(410.,0.,h);
-  float density = (.00003+.000052*valley)*uStageFog.w/.003 + .00009*uAtmosphereExt.y + .0009*uAtmosphereExt.x;
-  vec3 distant = mix(skylight()*vec3(.68,.97,1.25),uStageFog.rgb,.15+.2*valley);
-  distant = mix(distant,vec3(.201,.46,.73),low*.78*(1.-uAtmosphereExt.y));
-  distant = mix(distant,uStageFog.rgb,ss(.0,.87,uAtmosphereExt.x));
-  col = mix(col,distant,1.-exp(-density*z));
-  outColor = outputLight(col);
-}
-`;
 
 // Main, mirror, key depth and overhead height passes use the same displaced
 // positions. Melt around each original centre. No re-seeding across seasons.
