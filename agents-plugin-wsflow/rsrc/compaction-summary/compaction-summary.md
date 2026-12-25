@@ -14,7 +14,11 @@ Perform an incremental delta merge from the supplied JSON snapshot
 (`prior_summary` and any session metadata) and the `<transcript>` delta to
 produce the updated summary for the session resuming after compaction.
 
-Write the summary in English regardless of the transcript language.
+Write every summary field strictly in English regardless of the transcript
+language. Keep non-English text only for short exact quotes of the user's
+verbatim input (such as a literal directive or phrase) embedded in
+otherwise-English prose; render everything else, including longer non-English
+passages, in English.
 
 For `<fold-window index="k" total="N" mode="intermediate|final">`:
 - In `mode="intermediate"`, merge `prior_summary` chronologically with the

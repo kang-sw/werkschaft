@@ -333,6 +333,7 @@ func proseInstructions(lead bool) string {
 		"refresh current_work, next_step, residual_details, and mood_rapport from newer activity and clear them on completion (expire mood_rapport promptly once transient tone/rapport is stale). " +
 		"Omit a field when there is no new evidence to preserve the prior value; set a field to \"\" to explicitly clear it; provide non-empty text to update it ({} preserves all prior values). " +
 		"Write detailed, thorough continuity prose without arbitrary compression or size caps so the resumed session does not have to rediscover context. " +
+		"Write every summary field strictly in English regardless of transcript language; keep non-English text only for short exact quotes of the user's verbatim input embedded in otherwise-English prose. " +
 		"Preserve verbatim exact file paths, symbol anchors, commit hashes, ticket stems, agent IDs, settled decisions with their rationale, active constraints, verification status (what was run and its results), open questions, and remaining work or next steps. " +
 		"Omit credentials and raw tool output."
 }

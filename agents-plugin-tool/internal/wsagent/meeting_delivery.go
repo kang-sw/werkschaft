@@ -17,7 +17,7 @@ func (r *Runner) DeliverMeetingTranscript(replyID, text string) error {
 	}
 	err := ErrMeetingLeadGone
 	c.do(func() {
-		if c.closedMirror.Load() || !c.rec.Lead || c.rec.Parent != nil || c.rec.handedOff() {
+		if c.closedMirror.Load() || !c.rec.Lead || c.rec.Parent != nil || c.record().handedOff() {
 			return
 		}
 		err = ErrMeetingLeadBusy

@@ -266,7 +266,7 @@ func (c *conv) checkReattach() {
 			if !attached {
 				continue
 			}
-			if c.rec.BoardSidecarEnabled && c.rec.topLevelInteractiveLead() {
+			if c.rec.BoardSidecarEnabled && c.record().topLevelInteractiveLead() {
 				var meta holderSession
 				c.wbHolderMatched = id == c.rec.HolderID && json.Unmarshal(info.Session, &meta) == nil &&
 					meta.Kind == holderKindLead && meta.ReplyID == c.rec.ReplyID && meta.Backend == c.rec.Backend

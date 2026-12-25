@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a6f8213c60f380fa
 sage-review-completeness-reviewed: a6f8213c60f380fa
+completed: 2026-12-25
 ---
 
 # Fix unsynchronized conv.rec struct-copy data races in wsagent and add AST guard
@@ -113,3 +114,32 @@ Last ID: 7735
    - `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/` (both live in `internal/wstestutil`: `testwait_guard_test.go:98`, `wstestutil_test.go:206`)
    - `go vet ./internal/wsagent/...`
 
+### Result (a712bfc852) - 2026-12-25
+
+Landed on `impl/develop/duke-grope-brook`, range `29068b82e0..a712bfc852`:
+
+- `34d07f2bf4`: the 13 Class C sites from (7730) now read through `c.record()`. All 13 cited line numbers were re-verified unchanged after the 261225 compaction-hygiene merge. At `compaction_events.go` CompactEnd, a single `rec` snapshot feeds both `workflowModeIntentOf` and `durableProcess(rec.Backend)`. In `compactNativeContinue`, one `c.record()` snapshot is taken before the call, and a second inside the `admitInput` write closure for `input.current(&rec)`, per (7731). `setHidden` uses one snapshot for `ReplyID`, `Lead` and `HolderID`.
+- `94a285001e`: `conv_rec_guard_test.go` adds `TestConvRecStaticGuard`, a stdlib go/types AST guard keyed by (file, func) with no line numbers. It bans `workflowModeIntentOf(<x>.rec)` outright. Every other whole-struct `conv.rec` use is exempt only in a lexical `c.mu` region (Lock/TryLock/defer, early-return Unlock keeps the region), inside a callback literal passed to `update`/`setStatus`/`commitDurableRecordIf`, in a `*Locked` helper, or on the 5-pair allowlist from (7732). Unresolved receivers fail closed, and a stale allowlist entry fails the test. `TestConvRecStaticGuardFixtures` adds the negative and positive fixtures required by (7735).
+- `913bb7013e`: `conv_rec_race_test.go` adds three sleep-free `-race` regressions: `TestConvRecCompactEndWorkflowIntentRacesSend`, `TestConvRecRestorePendingCompactionRacesSendAndCron` and `TestConvRecCompactFailedKeepsQueuedIntentWhileSendRaces`. Each parks the actor at a channel barrier with `wstestutil.WaitSignal`, then races it against `Runner.Send` / `DeliverCron` bursts. Reverting a fixed site produces DATA RACE (`:302` in 5/5 processes).
+- Review repair, from Round 1 correctness Important: a value-receiver method call on `conv.rec` is also a whole-struct copy (e.g. `curl_access.go:73` `c.rec.topLevelInteractiveLead()` on every turn).
+  - `7ecf1999f0` fixed 11 more method-selection sites with `c.record()`.
+  - `1dda411657` extended the guard to value- and pointer-receiver method selections, made break/continue/goto/label flow fail closed (loop-head fixpoint), dropped the `commitRecordPublishAfterPersist` callback exemption (its stage runs with `c.mu` released), and added prefixed helper names, `t.Parallel()`, and a cross-reference from `conv_do_scan_test.go`.
+  - `a712bfc852` renamed the misnamed `settleCutoverLocked` (runs on the loop via `c.do` without `c.mu`) to `settleCutoverOnLoop` and reads its `handedOff()` through `c.record()`.
+  - Final guard counts: lock-region 101, callback-literal 3, locked-helper 10, allowlist 9 sites, violation 0.
+
+Verification (head `a712bfc852`, `exec.locked`, per-suite logs grepped for `--- FAIL`):
+- `go vet ./internal/wsagent/...`: clean, 0 warnings.
+- `go test -race -count=5 -run 'TestCompactionTimingCommitsPendingAccountSlotAllHarnesses|TestConvRec' ./internal/wsagent/...`: ok.
+- `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/`: ok.
+- Full `go test -race -timeout 45m ./internal/wsagent/...`: no DATA RACE in any run. The package needs more than Go's default 10m `-timeout` under `-race` on this machine. The only failures were load or pre-existing flakes, each with evidence:
+  - `TestEphemeralCallLogT12...`: wall-clock 30/80ms `StartupTimeout`; it hung once on an unbounded `<-firstStarted` at `ephemeral_log_test.go:477`. No `ephemeral*` file is in the diff, and it passes 10/10 in isolation.
+  - `TestStopTreeWakeOldPreBarrierMailStaysResidual`: fails 6/8 with base `29068b82e0` production files and 3/8 at HEAD, so it predates this ticket.
+  - `TestBoardSidecarReplacementReleaseQueuesNoSyntheticWakes`, `TestCapabilityGrantConcurrentGrantRevokeAndLower` (a `git rev-parse` segfault), `TestResidentMailWatchDoesNotLeakOnRapidCloseOrPark` and `TestClaudeWorkerSteerSources`: each failed once under a load average of about 27 and passes 10/10 (or 3/3) in isolation under `-race`.
+
+Review: full (correctness, fit, test and performance, all `:large`) over `29068b82e0..913bb7013e`. Fit, test and performance were clean with minor items. Correctness raised 1 Important, which was repaired. Round 2 correctness over `913bb7013e..a712bfc852` was clean, with 2 minor items deferred: the `*Locked` exemption is still name-based, and `methodOn` treats a nil method lookup as a field read, which cannot happen in a package that compiles.
+
+
+
+## Resolution (2026-12-25)
+
+13 Class C + 13 method-selection conv.rec sites read via c.record(); go/types AST guard and -race regressions added

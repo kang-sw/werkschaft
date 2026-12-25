@@ -221,6 +221,15 @@ func (w *executeWorker) update(key, commands string) response {
 	return w.rpc("whiteboard.update", map[string]any{"commands": "intent " + w.request + " " + key + "\n" + commands})
 }
 
+// readBoard performs one executor board read (whiteboard.query) through
+// the executor's own MCP connection. A public dispatch that commits
+// nothing settles noop only after a daemon-observed board call; with
+// none it settles failed with no_board_tool_calls.
+func (w *executeWorker) readBoard(t *testing.T) {
+	t.Helper()
+	mcpResearchText(t, w.rpc("whiteboard.query", map[string]any{}), false)
+}
+
 func (f *executeFixture) checkDelivery(t *testing.T, w *executeWorker, count int) []wsagent.ClaimedMail {
 	t.Helper()
 	// Release follows the terminal checkpoint. Join the runner before counting
@@ -377,6 +386,7 @@ func TestWhiteboardExecuteForwardsLiteralIntents(t *testing.T) {
 		t.Fatalf("first request id %q != %q", id, w.request)
 	}
 	firstID := w.request
+	w.readBoard(t)
 	w.proc.reply(`{"alpha":"noop","closing":"noop","quote":"noop","zeta":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" || got.RequestID != firstID ||
 		got.Results["alpha"].Status != "noop" || got.Results["closing"].Status != "noop" ||
@@ -401,6 +411,7 @@ func TestWhiteboardExecuteForwardsLiteralIntents(t *testing.T) {
 	if id := verifyLiteralIntentPrompt(t, w.proc.sent()[1], reuseKeys, reuse); id != w.request || id == firstID {
 		t.Fatalf("reuse request id %q != %q or reused %q", id, w.request, firstID)
 	}
+	w.readBoard(t)
 	w.proc.reply(`{"alpha":"noop","beta":"noop","closing":"noop","quote":"noop"}`)
 	if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request ||
 		got.Results["alpha"].Status != "noop" || got.Results["beta"].Status != "noop" ||
@@ -491,6 +502,8 @@ func TestWhiteboardExecutePartial(t *testing.T) {
 			if mode == "async" {
 				f.detach(t, call, w, false)
 			}
+			// The undeclared key reaches no intent, so the mixed turn fails
+			// its uncommitted keys as unmatched_update_header (7670, 7679).
 			if !responseIsError(w.update("unknown", executeCommands)) {
 				t.Fatal("undeclared key accepted")
 			}
@@ -504,10 +517,13 @@ func TestWhiteboardExecutePartial(t *testing.T) {
 				f.checkDelivery(t, w, 0)
 			}
 			item := got.Results["plan"]
+			skip, missing := got.Results["skip"], got.Results["missing"]
 			if got.RequestID != w.request || got.Status != "partial" || len(got.Results) != 3 ||
-				item.Status != "partial" || item.Error == "" || !reflect.DeepEqual(item.IDs, []int{41}) ||
+				item.Status != "partial" || item.Error == "" || item.Error == got.Error || !reflect.DeepEqual(item.IDs, []int{41}) ||
 				!reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) ||
-				got.Results["skip"].Status != "noop" || got.Results["missing"].Status != "noop" || got.Results["missing"].Error != "" ||
+				got.FailureReason != boardFailureUnmatchedHeader || got.Retryable || !strings.Contains(got.Error, "matched no intent") ||
+				skip.Status != "failed" || skip.Error != got.Error || len(skip.IDs) != 0 ||
+				missing.Status != "failed" || missing.Error != got.Error || len(missing.IDs) != 0 ||
 				!strings.Contains(got.Report, "Added a check") {
 				t.Fatalf("accepted prefix, observed evidence or report lost: %+v", got)
 			}
@@ -575,7 +591,8 @@ func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 	// Executor prose is never parsed: legacy JSON-shaped replies, unknown or
 	// duplicate keys, and invented IDs cannot fail or forge a settlement.
 	// Status derives only from daemon-observed evidence, so a clean turn
-	// with no commits is noop and the prose passes through as the report.
+	// that reads the board and commits nothing is noop and the prose
+	// passes through as the report.
 	for _, tc := range []struct{ name, report string }{
 		{"unknown intent", `{"plan":"noop","other":"done"}`},
 		{"duplicate intent", `{"plan":"noop","plan":"noop"}`},
@@ -586,6 +603,7 @@ func TestWhiteboardExecuteInvalidReports(t *testing.T) {
 			f := newExecuteFixture(t)
 			call := f.execute(t, context.Background(), executeArgs())
 			w := f.worker(t, call)
+			w.readBoard(t)
 			w.proc.reply(tc.report)
 			got := executeResult(t, call.await(t), false)
 			item := got.Results["plan"]
@@ -654,6 +672,7 @@ func TestWhiteboardExecuteFailedAdmission(t *testing.T) {
 			if w.key == h.admitted {
 				t.Fatal("reused failed identity")
 			}
+			w.readBoard(t)
 			w.proc.reply(`{"plan":"noop"}`)
 			if result := executeResult(t, call.await(t), false); result.Status != "noop" {
 				t.Fatal(result)
@@ -694,6 +713,7 @@ func TestWhiteboardExecuteRefused(t *testing.T) {
 	f.host.refuse = nil
 	call := f.execute(t, ctx, executeArgs())
 	w := f.worker(t, call)
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	if result := executeResult(t, call.await(t), false); result.Status != "noop" || result.RequestID == got.RequestID {
 		t.Fatal(result)

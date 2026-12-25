@@ -642,6 +642,7 @@ func TestWhiteboardExecuteReplaceBusySyncWaiter(t *testing.T) {
 	if w2.key == w1.key || len(f.backend.snapshot()) != 2 {
 		t.Fatal("sync predecessor drain did not spawn exactly one fresh executor")
 	}
+	w2.readBoard(t)
 	w2.proc.reply(`{"plan":"done"}`)
 	if got := f.mailed(t, w2); got.Status != "noop" || got.RequestID != w2.request {
 		t.Fatalf("async successor mail = %+v", got)

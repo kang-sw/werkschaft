@@ -375,11 +375,15 @@ func threeProcessDirectInput(goos, id, line string) []byte {
 // dashboard-managed Core/PTY holder runs from. On Windows,
 // wsdashboard.PrepareHolderLaunch publishes and launches the canonical
 // <stateDir>/bin/ws-mcp-dashboard.exe staged image (stagedBinDir "bin",
-// canonicalDaemonName "ws-mcp-dashboard.exe"); POSIX launches the original
-// source executable directly.
+// canonicalDaemonName "ws-mcp-dashboard.exe"); darwin likewise runs the
+// single-link <stateDir>/bin/ws-mcp-dashboard (stableDaemonName); Linux
+// launches the original source executable directly.
 func threeProcessExpectedHolderPath(goos, stateDir, sourceExe string) string {
-	if goos == "windows" {
+	switch goos {
+	case "windows":
 		return filepath.Join(stateDir, "bin", "ws-mcp-dashboard.exe")
+	case "darwin":
+		return filepath.Join(stateDir, "bin", "ws-mcp-dashboard")
 	}
 	return sourceExe
 }
@@ -391,10 +395,12 @@ func TestThreeProcessExpectedHolderPath(t *testing.T) {
 	if got := threeProcessExpectedHolderPath("windows", stateDir, sourceExe); got != wantWindows {
 		t.Fatalf("windows holder path=%q want %q", got, wantWindows)
 	}
-	for _, goos := range []string{"darwin", "linux"} {
-		if got := threeProcessExpectedHolderPath(goos, stateDir, sourceExe); got != sourceExe {
-			t.Fatalf("%s holder path=%q want source %q", goos, got, sourceExe)
-		}
+	wantDarwin := filepath.Join(stateDir, "bin", "ws-mcp-dashboard")
+	if got := threeProcessExpectedHolderPath("darwin", stateDir, sourceExe); got != wantDarwin {
+		t.Fatalf("darwin holder path=%q want %q", got, wantDarwin)
+	}
+	if got := threeProcessExpectedHolderPath("linux", stateDir, sourceExe); got != sourceExe {
+		t.Fatalf("linux holder path=%q want source %q", got, sourceExe)
 	}
 	base := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "bin"), 0o755); err != nil {

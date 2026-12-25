@@ -58,8 +58,17 @@ type boardExecution struct {
 	inputs      *boardInputSnapshot
 	answerTimes map[int]int64
 	items       map[string]*boardIntentEvidence
-	project     func(string, []wswhiteboard.Effect)
-	checkpoint  func(board, child, request, report string) error
+	// Executor board-tool evidence for this request, charged under mu only
+	// while the same executor owns the unsealed execution
+	// (noteBoardExecutorCall). Reads count whiteboard.query and
+	// whiteboard.explore; updates count every whiteboard.update entry, and
+	// unattributedUpdates the subset that reached no intent key. Public
+	// settlement reads them in prepare; routed executions ignore them.
+	boardReadCalls           int
+	boardUpdateCalls         int
+	boardUnattributedUpdates int
+	project                  func(string, []wswhiteboard.Effect)
+	checkpoint               func(board, child, request, report string) error
 }
 
 // ReserveWhiteboardSidecarChange excludes execution admission during a

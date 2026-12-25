@@ -66,6 +66,9 @@ func (s *Server) handleWhiteboardExplore(ctx context.Context, id json.RawMessage
 		}
 		boardKey = sidecar.boardKey
 		runner = host
+		// A nested explore is a board read observed on the executor's
+		// behalf, so an explore-then-no-change turn stays a legitimate noop.
+		s.noteBoardExecutorCall(sidecar, boardExecutorRead)
 		caller, err = host.BoardSidecarExplorerCaller(boardKey, key)
 		if err != nil {
 			return fail(err)

@@ -96,6 +96,7 @@ func (f *boardRouteFixture) waitPublicTurn(t *testing.T, w *routedWorker) {
 
 func (f *boardRouteFixture) finishPublic(t *testing.T, w *routedWorker, call *mcpResearchCall) {
 	t.Helper()
+	w.readBoard(t)
 	w.proc.reply(`{"plan":"noop"}`)
 	text := mcpResearchText(t, call.await(t), false)
 	// The executor's loose markdown is echoed verbatim in report; the
