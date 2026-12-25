@@ -529,6 +529,9 @@
         }
       }
     },
+    "261225-bug-wsagent-stop-tree-pre-barrier-mail-residual-flake": {
+      "registered_at": "2026-12-25T00:29:58Z"
+    },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
       "registered_at": "2026-12-24T15:34:50Z"
     },
