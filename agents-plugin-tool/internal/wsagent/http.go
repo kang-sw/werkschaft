@@ -613,6 +613,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
 				}
+				// Refuse an unknown or deleted grant before any setting commits.
+				if body.CurlSlotGrants != nil {
+					if err := c.precheckCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+						return err
+					}
+				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
 					if err := c.checkCompanionPermission(body, level, strategy, ack, true, true); err != nil {
 						return err
@@ -643,7 +649,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 					}
 				}
 				if body.CurlSlotGrants != nil {
-					if err := c.setCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+					if err := c.commitCurlSlotGrants(*body.CurlSlotGrants, true); err != nil {
 						return err
 					}
 				}
@@ -741,10 +747,22 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		var st State
+		if err == nil && body.CurlSlotGrants != nil {
+			// Hold the grant writers' side from the precheck below through
+			// publication, so a checked slot cannot be purged in between.
+			release := r.lockCurlSlotGrants()
+			defer release()
+		}
 		if err == nil {
 			st, err = r.companionChoiceAct(req.Context(), id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
+				}
+				// Refuse an unknown or deleted grant before any setting commits.
+				if body.CurlSlotGrants != nil {
+					if err := c.precheckCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+						return err
+					}
 				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
 					if err := c.checkCompanionPermission(body, "", "", false, false, local && own); err != nil {
@@ -787,7 +805,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			st, err = r.SetCurlAccess(id, *body.CurlAccess)
 		}
 		if err == nil && body.CurlSlotGrants != nil {
-			st, err = r.SetCurlSlotGrants(id, *body.CurlSlotGrants)
+			// Prechecked above under the grant writers' lock still held here;
+			// SetCurlSlotGrants would re-take it.
+			st, err = r.act(id, func(c *conv) error { return c.commitCurlSlotGrants(*body.CurlSlotGrants, true) })
 		}
 		if err == nil && body.ComputerUseAccess != nil {
 			st, err = r.SetComputerUseAccess(id, *body.ComputerUseAccess)

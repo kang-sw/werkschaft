@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // fakeCurlSlots mirrors wshttpauth.Store's grant seam: Delete publishes a
@@ -514,4 +516,249 @@ func TestCurlSlotPurgeConcurrentGrantNotReadded(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCurlSlotGrantsSettingsRefuseBeforeElevation(t *testing.T) {
+	t.Parallel()
+	x, deleted, unknown := curlSlotTestID(1), curlSlotTestID(2), curlSlotTestID(3)
+	h := permissionHarness(t).start()
+	fake := newFakeCurlSlots(x, deleted)
+	fake.r = h.runner
+	h.runner.SetCurlSlotValidator(fake.Grantable)
+	res := h.route(localBrowser, http.MethodPost, "/agents/leads/permission", map[string]any{"root": h.root, "harness": BackendClaude, "permission_level": "read-only"})
+	if res.status != http.StatusCreated {
+		t.Fatalf("create: %d %s", res.status, res.body)
+	}
+	id := decodeState(t, res).ID
+	if err := fake.Delete(deleted, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertUnchanged := func(label string) {
+		t.Helper()
+		st := h.state(id)
+		if st.CurlAccess || st.DashboardControlAccess || st.PermissionLevel != PermissionReadOnly || st.CurlSlotGrants != nil {
+			t.Fatalf("%s: partial elevation: curl=%v dashboard=%v level=%s grants=%v", label, st.CurlAccess, st.DashboardControlAccess, st.PermissionLevel, st.CurlSlotGrants)
+		}
+		rec, err := h.readRecord(id)
+		if err != nil || rec.CurlAccess || rec.DashboardControlAccess || rec.CurlSlotGrants != nil {
+			t.Fatalf("%s: persisted partial elevation: %+v %v", label, rec.CurlSlotGrants, err)
+		}
+	}
+	request := func(suffix string, grants []string) reply {
+		body := map[string]any{"curl_access": true, "dashboard_control_access": true, "curl_slot_grants": grants}
+		if suffix == "settings/permission" {
+			body["permission_level"] = "workdir-write"
+		}
+		return h.route(localBrowser, http.MethodPost, "/agents/"+id+"/"+suffix, body)
+	}
+	for _, suffix := range []string{"settings", "settings/permission"} {
+		for name, bad := range map[string]string{"unknown": unknown, "deleted": deleted} {
+			if res := request(suffix, []string{x, bad}); res.status != http.StatusBadRequest {
+				t.Fatalf("%s %s: %d %s", suffix, name, res.status, res.body)
+			}
+			assertUnchanged(suffix + " " + name)
+		}
+	}
+	h.runner.SetCurlSlotValidator(nil)
+	for _, suffix := range []string{"settings", "settings/permission"} {
+		if res := request(suffix, []string{x}); res.status != http.StatusServiceUnavailable {
+			t.Fatalf("%s without validator: %d %s", suffix, res.status, res.body)
+		}
+		assertUnchanged(suffix + " without validator")
+	}
+	h.runner.SetCurlSlotValidator(fake.Grantable)
+	if res := request("settings/permission", []string{x}); res.status != http.StatusOK {
+		t.Fatalf("valid: %d %s", res.status, res.body)
+	}
+	if st := h.state(id); !st.CurlAccess || st.PermissionLevel != PermissionWorkdirWrite || !slices.Equal(st.CurlSlotGrants, []string{x}) {
+		t.Fatalf("valid request: curl=%v level=%s grants=%v", st.CurlAccess, st.PermissionLevel, st.CurlSlotGrants)
+	}
+}
+
+// curlSlotMetaRunner is an unstarted SQLite-backed runner with fake slots,
+// the archive detach/adopt setting.
+func curlSlotMetaRunner(t *testing.T, slots ...string) (*wsmeta.Store, *Runner, *fakeCurlSlots) {
+	t.Helper()
+	dir := t.TempDir()
+	store, snap := openCutoverTestMeta(t, dir)
+	r := NewRunner(Options{Dir: dir})
+	r.SetMeta(store, snap)
+	t.Cleanup(r.Close)
+	fake := newFakeCurlSlots(slots...)
+	fake.r = r
+	r.SetCurlSlotValidator(fake.Grantable)
+	return store, r, fake
+}
+
+func putCurlSlotArchiveRecord(t *testing.T, store *wsmeta.Store, id string, grants []string, extra map[string]json.RawMessage) {
+	t.Helper()
+	rec := archiveAgentRecord(id)
+	rec.Lead = true // grants project for top-level leads only
+	rec.CurlSlotGrants = grants
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra != nil {
+		var members map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &members); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range extra {
+			members[k] = v
+		}
+		if raw, err = json.Marshal(members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PutRecord(context.Background(), id, "", raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func storedCurlSlotRecord(t *testing.T, store *wsmeta.Store, id string) (wsmeta.AgentRecord, []string, map[string]json.RawMessage) {
+	t.Helper()
+	ar, ok, err := store.Record(context.Background(), id)
+	if err != nil || !ok {
+		t.Fatalf("record %s: ok=%v err=%v", id, ok, err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(ar.JSON, &members); err != nil {
+		t.Fatal(err)
+	}
+	var grants []string
+	if v, ok := members["curl_slot_grants"]; ok {
+		if err := json.Unmarshal(v, &grants); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ar, grants, members
+}
+
+func TestCurlSlotPurgeArchiveDetachedRows(t *testing.T) {
+	t.Parallel()
+	x, y := curlSlotTestID(1), curlSlotTestID(2)
+	store, r, fake := curlSlotMetaRunner(t, x, y)
+	ctx := context.Background()
+	const snapHeld, deltaHeld, stale, unrelated, resident = "snapheld", "deltaheld", "stalemention", "unrelated", "resident"
+	putCurlSlotArchiveRecord(t, store, snapHeld, []string{x, y}, map[string]json.RawMessage{"future_member": json.RawMessage(`{"kept":true}`)})
+	putCurlSlotArchiveRecord(t, store, deltaHeld, nil, nil)
+	if err := store.PatchRecord(ctx, deltaHeld, map[string]json.RawMessage{"curl_slot_grants": json.RawMessage(`["` + x + `"]`)}); err != nil {
+		t.Fatal(err)
+	}
+	// A superseded delta still mentions x; the assembled record does not.
+	putCurlSlotArchiveRecord(t, store, stale, []string{x}, nil)
+	if err := store.PatchRecord(ctx, stale, map[string]json.RawMessage{"curl_slot_grants": json.RawMessage(`["` + y + `"]`)}); err != nil {
+		t.Fatal(err)
+	}
+	putCurlSlotArchiveRecord(t, store, unrelated, []string{y}, nil)
+	putCurlSlotArchiveRecord(t, store, resident, []string{x}, nil)
+	// Detach drops the closed index entry the resident purge scans.
+	for _, id := range []string{snapHeld, deltaHeld, resident} {
+		if err := r.AdoptArchived(id); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := r.Get(id); err != nil || !slices.Contains(st.CurlSlotGrants, x) {
+			t.Fatalf("adopted %s: %v %v", id, st.CurlSlotGrants, err)
+		}
+	}
+	for _, id := range []string{snapHeld, deltaHeld} {
+		if err := r.ArchiveDetach(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A base kept from residency must follow the cold rewrite.
+	baseRec, _, _ := storedCurlSlotRecord(t, store, snapHeld)
+	r.recordBaseMu.Lock()
+	if r.recordBase == nil {
+		r.recordBase = map[string][]byte{}
+	}
+	r.recordBase[snapHeld] = baseRec.JSON
+	r.recordBaseMu.Unlock()
+	staleBefore, _, _ := storedCurlSlotRecord(t, store, stale)
+	unrelatedBefore, _, _ := storedCurlSlotRecord(t, store, unrelated)
+
+	if err := fake.Delete(x, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{snapHeld, deltaHeld, stale, unrelated} {
+		if r.curlSlotResident(id) {
+			t.Fatalf("purge adopted or hydrated cold session %s", id)
+		}
+	}
+	ar, grants, members := storedCurlSlotRecord(t, store, snapHeld)
+	if !slices.Equal(grants, []string{y}) || string(members["future_member"]) != `{"kept":true}` {
+		t.Fatalf("snapshot holder: grants=%v future=%s", grants, members["future_member"])
+	}
+	r.recordBaseMu.Lock()
+	base := r.recordBase[snapHeld]
+	r.recordBaseMu.Unlock()
+	if !strings.Contains(string(base), y) || strings.Contains(string(base), x) || !strings.Contains(string(base), "future_member") {
+		t.Fatal("delta base not rebased to the purged row")
+	}
+	if ar, grants, _ = storedCurlSlotRecord(t, store, deltaHeld); grants != nil || ar.Deltas != 0 {
+		t.Fatalf("delta holder: grants=%v deltas=%d", grants, ar.Deltas)
+	}
+	if after, _, _ := storedCurlSlotRecord(t, store, stale); string(after.JSON) != string(staleBefore.JSON) || after.Deltas != staleBefore.Deltas {
+		t.Fatal("superseded mention was rewritten")
+	}
+	if after, _, _ := storedCurlSlotRecord(t, store, unrelated); string(after.JSON) != string(unrelatedBefore.JSON) {
+		t.Fatal("unrelated row rewritten")
+	}
+	if st, err := r.Get(resident); err != nil || st.CurlSlotGrants != nil {
+		t.Fatalf("resident: %v %v", st.CurlSlotGrants, err)
+	}
+	if _, grants, _ := storedCurlSlotRecord(t, store, resident); grants != nil {
+		t.Fatalf("resident persisted: %v", grants)
+	}
+	// Re-adoption sees only the purged rows.
+	for id, want := range map[string][]string{snapHeld: {y}, deltaHeld: nil} {
+		if err := r.AdoptArchived(id); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := r.Get(id); err != nil || !slices.Equal(st.CurlSlotGrants, want) {
+			t.Fatalf("re-adopted %s: %v %v", id, st.CurlSlotGrants, err)
+		}
+	}
+}
+
+func TestCurlSlotPurgeDetachDuringResidentPass(t *testing.T) {
+	t.Parallel()
+	x := curlSlotTestID(1)
+	store, r, fake := curlSlotMetaRunner(t, x)
+	const id = "detaching"
+	putCurlSlotArchiveRecord(t, store, id, []string{x}, nil)
+	if err := r.AdoptArchived(id); err != nil {
+		t.Fatal(err)
+	}
+	// The resident pass edits a closed holder under its registration lock;
+	// holding it makes the detach land before that edit or before the scan.
+	// Either order must leave the persisted row purged.
+	unlock, err := wsdashboard.LockRegistration(r.opts.Dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purged := make(chan error, 1)
+	go func() { purged <- fake.Delete(x, nil, nil) }()
+	if err := r.ArchiveDetach(id); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-purged; err != nil {
+		t.Fatal(err)
+	}
+	if r.curlSlotResident(id) {
+		t.Fatal("purge re-adopted the detached session")
+	}
+	if _, grants, _ := storedCurlSlotRecord(t, store, id); grants != nil {
+		t.Fatalf("persisted after detach: %v", grants)
+	}
+	if err := r.AdoptArchived(id); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.Get(id); err != nil || st.CurlSlotGrants != nil {
+		t.Fatalf("re-adopted: %v %v", st.CurlSlotGrants, err)
+	}
 }

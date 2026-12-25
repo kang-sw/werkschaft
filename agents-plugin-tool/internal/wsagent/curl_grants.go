@@ -1,12 +1,15 @@
 package wsagent
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // Session curl slot grants (explicit-grant HTTP auth slot IDs) are written
@@ -19,11 +22,19 @@ import (
 // loop, r.mu, c.mu, or registration lock, never inside a conversation loop,
 // and never re-entered. The validator runs under it and must not take a lock
 // that the auth store holds while it calls PurgeCurlSlot.
+//
+// The purge's cold pass then takes archiveAdoptMu and parkedWatchMu, in that
+// order (AdoptArchived holds the first while loadParked takes the second),
+// and under them only r.mu, c.mu, recordBaseMu, and the metadata store. It
+// never enters a conversation loop or the registration lock there, because a
+// loop that parks takes parkedWatchMu and an archive promotion may hold
+// daemon locks while it adopts.
 
 const (
 	maxCurlSlotGrants     = 128
 	maxCurlSlotIDLen      = 64
 	curlSlotPurgeAttempts = 4
+	curlSlotColdPage      = 64
 )
 
 // SetCurlSlotValidator registers the immutable-ID check for newly granted
@@ -117,6 +128,15 @@ func (r *Runner) SetCurlSlotGrants(id string, ids []string) (State, error) {
 
 // setCurlSlotGrants runs in the loop; the caller holds lockCurlSlotGrants.
 func (c *conv) setCurlSlotGrants(ids []string) error {
+	return c.commitCurlSlotGrants(ids, false)
+}
+
+// precheckCurlSlotGrants validates a combined settings request's grant list
+// in the loop before that request commits any other setting. The caller holds
+// lockCurlSlotGrants until it publishes the list with prevalidated set: no
+// purge can run meanwhile, so every ID checked here (or already held) stays
+// publishable even if its deletion becomes pending.
+func (c *conv) precheckCurlSlotGrants(ids []string) error {
 	ids, err := normalizeCurlSlotGrants(ids)
 	if err != nil {
 		return err
@@ -128,8 +148,27 @@ func (c *conv) setCurlSlotGrants(ids []string) error {
 	if slices.Equal(rec.CurlSlotGrants, ids) {
 		return nil
 	}
-	if err := c.r.validateCurlSlotGrantsLocked(ids, rec.CurlSlotGrants); err != nil {
+	return c.r.validateCurlSlotGrantsLocked(ids, rec.CurlSlotGrants)
+}
+
+// commitCurlSlotGrants publishes ids; prevalidated skips the validator for a
+// list precheckCurlSlotGrants accepted under the same lockCurlSlotGrants hold.
+func (c *conv) commitCurlSlotGrants(ids []string, prevalidated bool) error {
+	ids, err := normalizeCurlSlotGrants(ids)
+	if err != nil {
 		return err
+	}
+	rec := c.record()
+	if !rec.topLevelInteractiveLead() {
+		return curlSlotGrantsRefusal()
+	}
+	if slices.Equal(rec.CurlSlotGrants, ids) {
+		return nil
+	}
+	if !prevalidated {
+		if err := c.r.validateCurlSlotGrantsLocked(ids, rec.CurlSlotGrants); err != nil {
+			return err
+		}
 	}
 	if err := c.update(func(rec *Record) { rec.CurlSlotGrants = slices.Clone(ids) }); err != nil {
 		return err
@@ -160,12 +199,14 @@ func (c *conv) dropCurlSlotGrant(slot string) error {
 }
 
 // PurgeCurlSlot removes slot from every session grant list: live, parked,
-// and closed. Closed sessions are found through their in-memory summaries, so
-// only a session that holds the slot is ever hydrated. It holds the grant
-// writers' lock exclusively, so no grant naming slot can be validated or
-// published until it returns; the auth store must already refuse slot in its
-// validator (pending deletion) before calling it. A failure leaves the
-// remaining grants in place and the caller keeps the slot.
+// closed, and archive-detached. Resident closed sessions are found through
+// their in-memory summaries and cold rows through a bounded metadata query by
+// slot ID, so only a session that holds the slot is ever rewritten, and no
+// cold session is hydrated, adopted, or promoted. It holds the grant writers'
+// lock exclusively, so no grant naming slot can be validated or published
+// until it returns; the auth store must already refuse slot in its validator
+// (pending deletion) before calling it. A failure leaves the remaining grants
+// in place and the caller keeps the slot.
 func (r *Runner) PurgeCurlSlot(slot string) error {
 	if slot == "" {
 		return nil
@@ -173,30 +214,128 @@ func (r *Runner) PurgeCurlSlot(slot string) error {
 	r.curlGrantMu.Lock()
 	defer r.curlGrantMu.Unlock()
 	for range curlSlotPurgeAttempts {
-		live, closed := r.curlSlotHolders(slot)
-		if len(live) == 0 && len(closed) == 0 {
-			return nil
+		if err := r.purgeResidentCurlSlot(slot); err != nil {
+			return err
 		}
-		var errs []error
-		for _, c := range live {
-			// A loop that ended moved its record to the closed index (or
-			// parked it); the next scan finds it there.
-			var err error
-			if c.do(func() { err = c.dropCurlSlotGrant(slot) }) && err != nil {
-				errs = append(errs, err)
-			}
-		}
-		for _, id := range closed {
-			if err := r.dropClosedCurlSlotGrant(id, slot); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if err := errors.Join(errs...); err != nil {
+		done, err := r.purgeColdCurlSlot(slot)
+		if err != nil {
 			return fmt.Errorf("purge curl slot grants: %w", err)
 		}
+		if done {
+			return nil
+		}
 	}
+	return errors.New("purge curl slot grants: sessions holding the slot kept changing")
+}
+
+// purgeResidentCurlSlot drops slot from one scan of resident holders. A
+// session that moves meanwhile (loop ended, reopened, or detached to the
+// archive) is decided by the next scan or by the cold pass.
+func (r *Runner) purgeResidentCurlSlot(slot string) error {
+	live, closed := r.curlSlotHolders(slot)
+	var errs []error
+	for _, c := range live {
+		// A loop that ended moved its record to the closed index (or
+		// parked it); the next scan finds it there.
+		var err error
+		if c.do(func() { err = c.dropCurlSlotGrant(slot) }) && err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, id := range closed {
+		if err := r.dropClosedCurlSlotGrant(id, slot); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("purge curl slot grants: %w", err)
+	}
+	return nil
+}
+
+// purgeColdCurlSlot drops slot from metadata rows with no resident entry,
+// such as sessions ArchiveDetach released, including their deltas and
+// private durable rows. Adoption and detach are the only moves between
+// resident and cold, and both wait for it. It reports false, writing
+// nothing, when a resident session still holds slot.
+func (r *Runner) purgeColdCurlSlot(slot string) (bool, error) {
+	r.archiveAdoptMu.Lock()
+	defer r.archiveAdoptMu.Unlock()
+	r.parkedWatchMu.Lock()
+	defer r.parkedWatchMu.Unlock()
 	if live, closed := r.curlSlotHolders(slot); len(live) != 0 || len(closed) != 0 {
-		return errors.New("purge curl slot grants: sessions holding the slot kept changing")
+		return false, nil
+	}
+	// Archive detach and adoption require the shared metadata store; without
+	// it every session record stays resident.
+	db := r.meta
+	if db == nil {
+		return true, nil
+	}
+	ctx := context.Background()
+	after := ""
+	for {
+		ids, err := db.CurlSlotGrantCandidates(ctx, slot, after, curlSlotColdPage)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range ids {
+			if r.curlSlotResident(id) {
+				// Memory owns this record; the holder scan above found
+				// no grant to drop.
+				continue
+			}
+			if err := r.dropColdCurlSlotGrant(db, id, slot); err != nil {
+				return false, err
+			}
+		}
+		if len(ids) < curlSlotColdPage {
+			return true, nil
+		}
+		after = ids[len(ids)-1]
+	}
+}
+
+// curlSlotResident reports whether the runner holds any in-memory entry
+// for id, so its record is purged through memory instead of the store.
+func (r *Runner) curlSlotResident(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, indexed := r.closedIndex[id]
+	_, cached := r.closed[id]
+	return indexed || cached || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.expiring[id] != nil
+}
+
+// dropColdCurlSlotGrant rewrites one cold row and keeps the delta base of a
+// previously resident record in step, under the same lock that orders it
+// against persistSQLiteRecord.
+func (r *Runner) dropColdCurlSlotGrant(db *wsmeta.Store, id, slot string) error {
+	r.recordBaseMu.Lock()
+	defer r.recordBaseMu.Unlock()
+	res, err := db.DropCurlSlotGrant(context.Background(), id, slot)
+	if err != nil {
+		return fmt.Errorf("session %s: %w", id, err)
+	}
+	prev, ok := r.recordBase[id]
+	if !res.Common || !ok || len(prev) == 0 {
+		return nil
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(prev, &members) != nil || members == nil {
+		// An unreadable base cannot diff; the next write rewrites the row.
+		delete(r.recordBase, id)
+		return nil
+	}
+	if res.Remaining == nil {
+		delete(members, "curl_slot_grants")
+	} else if members["curl_slot_grants"], err = json.Marshal(res.Remaining); err != nil {
+		delete(r.recordBase, id)
+		return nil
+	}
+	if rebased, err := json.Marshal(members); err == nil {
+		r.recordBase[id] = rebased
+	} else {
+		delete(r.recordBase, id)
 	}
 	return nil
 }
