@@ -243,7 +243,7 @@ func (c *conv) answerApproval(id string, allow bool, message string) error {
 	conflict := func(msg string) error { return &requestError{status: http.StatusConflict, msg: msg} }
 	// Daemon-owned approvals go to their waiting calls, whatever the process
 	// is doing; they never use its answerer or Record.Answered.
-	if c.answerExecApproval(id, allow, message) || c.answerOutsideWriteApproval(id, allow, message) {
+	if c.answerExecApproval(id, allow, message) || c.answerOutsideWriteApproval(id, allow, message) || c.answerOwnerGrantApproval(id, allow, message) {
 		return nil
 	}
 	if c.replaying {

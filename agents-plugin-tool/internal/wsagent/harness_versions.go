@@ -3,7 +3,11 @@
 // version gate (execCutoverFor). A version stands for a binary only while
 // that binary is unchanged: a downgrade, upgrade or reinstall since the
 // report leaves the version unknown until a process of the new binary
-// reports.
+// reports. A harness that opts into ExecCutoverSupport.PreLaunchVersion has
+// a second source: its pre-launch probe (prelaunch_version_probe.go) fills
+// a cold or changed binary's gap before its first start
+// (noteIfAbsentForBinary), never replacing a record of the same binary; a
+// live process report stays authoritative and overwrites it (note).
 //
 // Storage (ai-docs/manuals/performance.md): memory is the source of truth;
 // the file is read once when the runner is made, and each change is one
@@ -104,25 +108,57 @@ func (s *harnessVersions) get(backend string) harnessSeen {
 // note keeps a process's report of backend's version, launched from
 // binary, and appends it to the log when it changed anything. A report
 // with no version, no known binary (a rejoined process this daemon did not
-// launch) or an unresolved one is not kept.
-func (s *harnessVersions) note(backend, version, binary string) {
+// launch) or an unresolved one is not kept. It returns the record the
+// report replaced (zero when none, or when the report was not kept), read
+// under the same hold of s.mu as the write.
+func (s *harnessVersions) note(backend, version, binary string) (prev harnessSeen) {
 	if s == nil || version == "" || binary == "" || strings.HasPrefix(binary, harnessUnresolved) {
-		return
+		return harnessSeen{}
 	}
 	v := harnessSeen{Backend: backend, Version: version, Binary: binary}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.seen[backend] == v {
-		return
+	prev = s.seen[backend]
+	if prev == v {
+		return prev
 	}
 	s.seen[backend] = v
 	if s.path == "" {
-		return
+		return prev
 	}
 	raw, _ := json.Marshal(v)
 	if err := appendLine(s.path, append(raw, '\n')); err != nil {
 		fmt.Fprintf(s.log, "agent runner: save harness version: %v\n", err)
 	}
+	return prev
+}
+
+// noteIfAbsentForBinary keeps a pre-launch probe's version of backend's
+// binary unless the store already holds a record of that exact binary:
+// a probe never overwrites a stored version (a live process report, or a
+// seeded one), only fills a cold or changed binary's gap. It reports
+// whether it wrote. The same refusals as note apply (empty version or
+// binary, unresolved binary). Check and write happen under one hold of
+// s.mu, so a concurrent live report for the same binary is never lost.
+func (s *harnessVersions) noteIfAbsentForBinary(backend, version, binary string) bool {
+	if s == nil || version == "" || binary == "" || strings.HasPrefix(binary, harnessUnresolved) {
+		return false
+	}
+	v := harnessSeen{Backend: backend, Version: version, Binary: binary}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.seen[backend]; ok && cur.Binary == binary {
+		return false
+	}
+	s.seen[backend] = v
+	if s.path == "" {
+		return true
+	}
+	raw, _ := json.Marshal(v)
+	if err := appendLine(s.path, append(raw, '\n')); err != nil {
+		fmt.Fprintf(s.log, "agent runner: save harness version: %v\n", err)
+	}
+	return true
 }
 
 // appendLine appends line to path with one write.
@@ -156,25 +192,45 @@ func harnessBinaryOf(reg BackendRegistration) string {
 }
 
 func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) string {
+	return harnessLaunchFor(reg, lookup, resolver).binary
+}
+
+// harnessLaunch is the command a backend's start launches, as the cutover
+// gate fingerprints it: the program, its shim prefix (a Windows cmd shim's
+// interpreter script, a bundled runtime's entry), the binary resolution
+// whose ChildEnv the launch applies, and the fingerprint (binary). prog is
+// empty when binary is "-" or unresolved; a pre-launch version probe runs
+// exactly this command, so it fingerprints the same files it executes.
+type harnessLaunch struct {
+	prog   string
+	pre    []string
+	res    wsexec.ResolveResult
+	binary string
+}
+
+// harnessLaunchFor resolves reg's launch command the way its start does
+// (harnessBinaryOfFor is its fingerprint).
+func harnessLaunchFor(reg BackendRegistration, lookup func(string) (string, error), resolver *wsexec.HarnessResolver) harnessLaunch {
 	if lookup == nil {
 		lookup = lookPath
 	}
 	lister, ok := reg.Backend.(ChoiceLister)
 	if !ok {
-		return "-"
+		return harnessLaunch{binary: "-"}
 	}
 	if bundled, ok := lister.(bundledRuntimeLister); ok {
 		host, entry, why := bundled.bundledRuntime()
 		if why != "" {
-			return harnessUnresolved + host
+			return harnessLaunch{binary: harnessUnresolved + host}
 		}
 		if entry != "" {
-			return harnessBinaryFingerprint(host, []string{entry})
+			pre := []string{entry}
+			return harnessLaunch{prog: host, pre: pre, res: wsexec.ResolveResult{Path: host, Source: wsexec.BinarySourcePath}, binary: harnessBinaryFingerprint(host, pre)}
 		}
 	}
 	exe := lister.Executable()
 	if exe == "" {
-		return "-"
+		return harnessLaunch{binary: "-"}
 	}
 	name := exe
 	for _, named := range builtinRegistrations() {
@@ -183,18 +239,18 @@ func harnessBinaryOfFor(reg BackendRegistration, lookup func(string) (string, er
 			break
 		}
 	}
-	prog, pre, _, err := registeredHarnessCommandFor(exe, name, lookup, resolver)
+	prog, pre, res, err := registeredHarnessCommandFor(exe, name, lookup, resolver)
 	if err != nil {
-		return harnessUnresolved + exe
+		return harnessLaunch{binary: harnessUnresolved + exe}
 	}
 	// A bare name passes through harnessCommand off Windows; the launch's
 	// exec.Command then finds it on PATH, and so does this.
 	if !filepath.IsAbs(prog) && !strings.ContainsRune(prog, filepath.Separator) && !strings.ContainsRune(prog, '/') {
 		if prog, err = lookup(prog); err != nil {
-			return harnessUnresolved + exe
+			return harnessLaunch{binary: harnessUnresolved + exe}
 		}
 	}
-	return harnessBinaryFingerprint(prog, pre)
+	return harnessLaunch{prog: prog, pre: pre, res: res, binary: harnessBinaryFingerprint(prog, pre)}
 }
 
 func harnessBinaryFingerprint(prog string, pre []string) string {

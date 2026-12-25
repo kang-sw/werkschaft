@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -837,7 +838,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleWhiteboardExecute(ctx, req.ID, params.Arguments)
 	case whiteboardExploreTool:
 		return s.handleWhiteboardExplore(ctx, req.ID, params.Arguments)
-	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.grant":
+		if opts.inner != nil {
+			ctx = wsagent.WithGrantApprovalTimer(ctx, opts.inner.PauseTimer, opts.inner.ResumeTimer)
+		}
+		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
+	case "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
 	case companionSpeakTool, companionFaceTool, companionMotionTool,
 		companionPhonePickupTool, companionPhoneReadTool, companionPhoneSendTool, companionPhonePutdownTool,
