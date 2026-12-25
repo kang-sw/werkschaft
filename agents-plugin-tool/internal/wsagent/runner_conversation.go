@@ -64,6 +64,12 @@ func (r *Runner) Close() {
 	})
 	r.shutdownSessionMigrationJobs()
 	r.wg.Wait()
+	// Every loop has ended: parked-retained MCP entries (including
+	// conversations maybePark evicted from memory, whose loops ended
+	// earlier) are terminal now - sweep their RAM entries and persisted
+	// MCP fields. Detached active entries stay for the next daemon's
+	// rejoin.
+	r.sweepParkedMCP()
 	for _, reg := range r.opts.Backends {
 		if b, ok := reg.Backend.(WerkBackend); ok {
 			b.efforts.close()

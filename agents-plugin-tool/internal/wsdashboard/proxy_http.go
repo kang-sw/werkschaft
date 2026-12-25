@@ -246,6 +246,21 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, status, id, -32000, err.Error())
 		return
 	}
+	// Gate every tools/call before it can queue, including an id-less
+	// delivery that would otherwise take the notification path below: a
+	// parked worker session refuses new tool calls before they queue.
+	// Admission is synchronous with the runner's park transition, so a
+	// call is either admitted here or refused here, never slipped in
+	// late. The session's cached handler admits again at dispatch.
+	isToolCall := msg.Method != nil && *msg.Method == "tools/call"
+	if isToolCall {
+		release, admitted := admitHTTPWorkerMCP(hello, s)
+		if !admitted {
+			writeRPCError(w, http.StatusOK, id, -32000, "session parked: tool calls are unavailable")
+			return
+		}
+		defer release()
+	}
 	if id == nil {
 		// A notification, or the client's answer to a server request.
 		if err := s.writeLine(line); err != nil {
@@ -259,7 +274,7 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	// this request returns: answered, abandoned by its client, or ended
 	// with the session. A late answer after an abandon is dropped by the
 	// session and counts nothing.
-	if calls, ok := d.agents.(AgentMCPCallHost); ok && *msg.Method == "tools/call" {
+	if calls, ok := d.agents.(AgentMCPCallHost); ok && isToolCall {
 		defer calls.MCPCallBegin(token)()
 	}
 	key := compactID(id)
@@ -292,6 +307,43 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, http.StatusOK, id, -32000, "ws-mcp session ended")
 		}
 	}
+}
+
+// admitHTTPWorkerMCP joins one tools/call request to its token-resolved
+// worker binding before the request is queued to the cached session. An
+// admitted call holds its release until this HTTP request returns; the
+// cached handler re-admits at dispatch, so a call that outlives an HTTP
+// disconnect stays guarded through completion. When either hello is
+// bound, both must name the identical non-nil binding pointer and the
+// same non-empty conversation: a freshly resolved binding that differs
+// from (or is missing beside) the cached session's binding refuses
+// rather than trusting either hello alone. Nil/nil preserves the legacy
+// launcher and lead behavior. A binding without Admit, an empty
+// conversation, or a nil release refuses. Protocol housekeeping never
+// reaches this gate.
+func admitHTTPWorkerMCP(hello ProxyHello, s *httpMCPSession) (release func(), admitted bool) {
+	resolvedBinding, resolvedConversation := hello.WorkerMCP, hello.Conversation
+	var cachedBinding *WorkerMCPBinding
+	cachedConversation := ""
+	if s != nil {
+		cachedBinding, cachedConversation = s.hello.WorkerMCP, s.hello.Conversation
+	}
+	if resolvedBinding == nil && cachedBinding == nil {
+		return func() {}, true
+	}
+	if resolvedBinding == nil || cachedBinding == nil ||
+		resolvedBinding != cachedBinding ||
+		resolvedConversation == "" || resolvedConversation != cachedConversation {
+		return nil, false
+	}
+	binding := resolvedBinding
+	if binding.Admit == nil {
+		return nil, false
+	}
+	if release = binding.Admit(resolvedConversation); release == nil {
+		return nil, false
+	}
+	return release, true
 }
 
 // httpSession returns token's session, building and starting it on the

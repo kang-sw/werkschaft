@@ -27,7 +27,7 @@ func nativeReadsRemovedForRecord(rec Record) bool {
 func (r *Runner) markMCPNativeReadsRemoved(id string, on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.nativeReadsRemoved = on
 	}
 }

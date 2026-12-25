@@ -187,6 +187,9 @@ type LifecyclePolicy struct {
 	// state and background tasks (StartSpec.SessionState), so a task it still
 	// runs keeps it from idling.
 	WorkerSessionState bool
+	// RetainIdleShardMCP permits a resumable worker to park its authenticated
+	// HTTP session across idle stops on the same verified physical shard.
+	RetainIdleShardMCP bool
 	// ExecReadTools supplies the ws fs.* read tools to a cutover session.
 	// A worker's profile must include them before its exec cutover.
 	ExecReadTools bool

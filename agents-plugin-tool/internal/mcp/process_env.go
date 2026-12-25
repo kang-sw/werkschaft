@@ -233,6 +233,14 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// WorkerMCP is the trusted runtime binding of a token-resolved worker
+	// session (wsdashboard.ProxyHello.WorkerMCP): dispatch admission for
+	// tools/call and, for forwarding workers only, the current credential
+	// lookup. Credentials is present only for forwarding workers and
+	// yields that worker's current capability; local-only workers carry
+	// Admit with nil Credentials. In-process only, never decoded from a
+	// hello; nil keeps ordinary behavior.
+	WorkerMCP *wsdashboard.WorkerMCPBinding
 	// RouterExplore is a deny-only launch fact supplied by the daemon.
 	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
@@ -424,6 +432,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.computerUse = opts.ComputerUse
 	s.curlHost, s.curlAccessReader = opts.CurlHost, opts.CurlAccessReader
 	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.workerMCP = opts.WorkerMCP
 	s.connectionCwd = opts.ConnectionCwd
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery

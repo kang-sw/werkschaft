@@ -879,7 +879,12 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		}
 		// A worker now connects through the launcher too. Its capability
 		// token, not a lead runner handle, scopes its nested pi.* calls.
-		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {
+		// A forwarding-bound worker whose hello snapshot lost that token
+		// still scopes through its binding's per-call credentials, so it
+		// never receives the lead runner handle either; a launcher hello
+		// (no binding) keeps the legacy grant below.
+		forwardingBound := hello.WorkerMCP != nil && hello.WorkerMCP.Credentials != nil
+		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" && !forwardingBound {
 			opts.Agents = h.agents
 		}
 	}
@@ -892,6 +897,11 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.UserAlerts = h
 	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 	opts.Conversation = hello.Conversation
+	// The token-resolved worker binding rides in-process only (a launcher
+	// hello can never decode it): it gates tools/call admission for the
+	// cached session and, for forwarding workers, supplies the current
+	// credential per call instead of the hello's original snapshot.
+	opts.WorkerMCP = hello.WorkerMCP
 	opts.RouterExplore = hello.RouterExplore
 	opts.ExecCutover = hello.ExecCutover
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved

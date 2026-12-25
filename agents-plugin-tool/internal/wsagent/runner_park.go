@@ -439,7 +439,16 @@ func (r *Runner) installHistoricalWatch(target historicalWatchTarget, recovery b
 }
 
 // dropParkedLocked forgets id's parked state and stops its mail watch.
+// Dropping a parked incarnation is terminal (closed/archive/purge), so a
+// retained parked MCP entry is voided with it, never left resolvable.
+// The void is scoped to an actually parked incarnation: callers also
+// reach this helper for ids whose rows merely became droppable while a
+// live conversation still owns the MCP entry, and that entry must not
+// be voided from under it.
 func (r *Runner) dropParkedLocked(id string) {
+	if r.parked[id] {
+		r.voidMCPLocked(id)
+	}
 	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)
@@ -934,11 +943,16 @@ func (r *Runner) hasOpenChildLocked(id string) bool {
 // sweepParkedExpiry is the runner's one periodic sweep over parked children:
 // those past agent.child_waiting_days are deleted as an awake child's own
 // heartbeat deletes it, and their descendants with them. It reads memory.
+// The same tick also reaps parked-retained MCP entries whose physical
+// shard host is gone (sweepDeadParkedMCP), whether or not idle children
+// park out of memory: the tick itself is unconditional, and the reap is
+// bounded by the live parked MCP entries alone.
 func (r *Runner) sweepParkedExpiry() {
 	r.pruneClosedCache()
 	if !r.startupReady() {
 		return
 	}
+	r.sweepDeadParkedMCP()
 	now := r.opts.Now()
 	expiry := r.childWaitingExpiry()
 	for _, rec := range r.parkedRecords() {
