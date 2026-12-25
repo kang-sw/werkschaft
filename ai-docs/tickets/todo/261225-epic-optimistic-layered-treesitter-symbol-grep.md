@@ -27,14 +27,15 @@ sage-review-design: required
 
 ## Child Tickets
 
-1. Slice 1 — `261225-feat-code-index-core-and-symbol-grep` (status: `ready/`)
-   - No prerequisite. Core `blob_oid` layered SQLite store, lean external Core100 grammar loader, global-only `code_index.*` config keys, Go/TS/TSX/JS/Python Group A definition extractor, and the additive T0 `fs.grep` `kind` (Group A values) + `match_in` surface with grouped text and interned tabular JSON output, Tier 3 fallback, and `release-compatibility.md` Row 83.
+1. Slice 1 — `261225-feat-code-index-core-and-symbol-grep` (status: `.done/`; merged `55076afdab`, sweep closed `cb8b726736`, close `dc5490303f`)
+   - Landed: core `blob_oid` layered SQLite store in `internal/wscodeindex`, lean external Core98 grammar loader (`gotreesitter-core98-v0.59.0.tar.gz`) with local MIT-only `./third_party/gotreesitter-runtime`, global-only `code_index.*` config keys, Go/TS/TSX/JS/Python Group A definition extractor (`extract.go`, `extract_generic.go`), and the additive T0 `fs.grep` `kind` (Group A values) + `match_in` surface with grouped text and interned tabular JSON output, Tier 3 fallback, and `release-compatibility.md` Row 88 (`ai-docs/manuals/release-compatibility.md:252`, T0).
+   - Generic AST extractor (`extract_generic.go`) already extracts basic C/Rust definitions and recurses through `#ifndef`; real legacy C++ recall still needs Office PC empirical measurement.
 2. Slice 2 — `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds`
-   - Blocked by `261225-feat-code-index-core-and-symbol-grep`. Additively extends `kind` with Group B (`possible_call`, `import`, `type_ref`, `ref`) and Group C (`code`, `comment`, `string`) via the hybrid prefilter + on-demand AST path.
+   - Slice 1 is landed; next to promote to `ready/` per `(48)=a`. Additively extends `kind` with Group B (`possible_call`, `import`, `type_ref`, `ref`) and Group C (`code`, `comment`, `string`) via the hybrid prefilter + on-demand AST path.
 3. Slice 3 — `261225-feat-code-index-cpp-rust-3tier-extractor`
-   - Blocked by `261225-feat-code-index-core-and-symbol-grep`; parallelizable with Slice 2. Custom C/C++ and Rust 3-tier extractor closing the `FactProgram` 0-defs gap, `reference_declarator` fix, and file-wrapping header guard exemption.
+   - Slice 1 is landed; stays in `todo/` (deferred per `(48)=a`) until Office PC legacy C++ benchmarks justify scope. Custom C/C++ and Rust 3-tier extractor, `reference_declarator` fix, and file-wrapping header guard exemption.
 4. Slice 4 — `261225-feat-code-index-warm-refresh-and-win-v3-verify`
-   - Blocked by `261225-feat-code-index-core-and-symbol-grep`, `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds`, and `261225-feat-code-index-cpp-rust-3tier-extractor`. Warm `git status` floor reduction and native Windows V3 verification.
+   - Slice 1 is landed; stays in `todo/` (deferred per `(48)=a`) until Office PC Windows V3 benchmarks identify real pain points. Also follows `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds` and `261225-feat-code-index-cpp-rust-3tier-extractor`. Warm `git status` floor reduction and native Windows V3 verification.
 
 ## Cross-Child Decisions
 
@@ -136,10 +137,20 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
   2. Central per-clone DB path is `filepath.Join(layout.SharedDir, "code-index.sqlite")` (`<CacheRoot>/proj/<rootID>/shared/code-index.sqlite` via `wsstate.Layout.SharedDir` / `CloneProjectDir`), distinct from the machine-level `<CacheRoot>/grammars/gotreesitter-v<ver>/`; shutdown close hook in `(*Server).Close` (`internal/mcp/process_env.go:805-813`).
   3. Global-only config keys `code_index.enabled` (bool, default `true`), `code_index.grammar_mirror_url` (HTTPS string), `code_index.grammar_local_dir` (local path string), wired per `ai-docs/manuals/config-settings-ui.md` across `config_registry*`, `config_tuning_catalog.go`, `dashboard-settings-catalog.json`, `transfer_portability.go`, and all 3 `agents-plugin-wsflow/*config-manifest.json` files.
   4. Staged schema exposure: Slice 1 exposes Group A enum values on `fs.grep.kind` (so LLMs never invoke unimplemented kinds before Slice 2 lands) and Slice 2 extends the union with Group B/C additively (both T0); hybrid on-demand AST caps candidate files at 200 with early exit at `limit` (default 20) and explicit truncation/hint metadata; each slice carries quantitative verification budgets.
-- `(33)=ok`: this epic is updated, the 4 child tickets are created under `todo/`, `ai-docs/manuals/release-compatibility.md` Row 83 (T0, next after Row 82b) is assigned to Slice 1, Slice 1 is promoted to `ready/`, and work is handed off for implementation.
+- `(33)=ok` (Row 83 later renumbered to Row 88 at landing): this epic is updated, the 4 child tickets are created under `todo/`, `ai-docs/manuals/release-compatibility.md` Row 83 (T0, next after Row 82b) is assigned to Slice 1, Slice 1 is promoted to `ready/`, and work is handed off for implementation.
 
 - `(41)=b`: bounded warm snapshot + conditional text count (Slice 1 contract). (1) Per-worktree snapshot reuse is keyed by the worktree `HEAD` OID, the git index file mtime (resolved via `git rev-parse --git-path index`, `.git`-file safe), and a short 1-2 s TTL; any mismatch invalidates and refreshes via `git status --porcelain=v1 -z -uall`. (2) Conditional Tier 3: `counts.text` is computed only when Tier 1 + Tier 2 rows are fewer than `limit`; otherwise the text count is reported as `text: not_counted` (text frontmatter) or `"text_counted": false` with `counts.text` omitted (tabular JSON), and the always-on degradation notice stays. (3) The `devenv` warm definition-query `<50 ms` p95 gate therefore measures end-to-end warm hits. Persistent watcher/push invalidation, which removes the TTL staleness, stays in Slice 4. Rejected: an SQL + formatter-only latency gate; relaxing the Slice 1 budget to `<1 s` p95.
 - `(42)=ok`: shipped prompt documentation updates for `fs.grep` `kind` / `match_in` (`agents-plugin-wsflow/rsrc/explore/explore.md`, `code-reviewer.md`, `subagent-rules.md`, `wsflow-guide-capabilities-and-flows.md`) and the `testdata/harness-wording/*` golden updates are deferred from Slice 1 to Slice 2 (full 15-kind rollout). Slice 1 exposes `kind` / `match_in` only through the MCP `tools/list` schema and leaves the harness-wording goldens unchanged.
+
+- `(48)=a` (2026-12-25): focus next on Slice 2 (`ready/` promotion). Slices 3 and 4 stay in `todo/` (deferred, not promoted) until Office PC (`C0000146`) Windows V3 and legacy C++ benchmarks on landed Slice 1 identify the real pain points.
+- Slice 1 landed deltas (factual sync, 2026-12-25):
+  - Package is `internal/wscodeindex` (not `internal/codeindex`).
+  - Pack is Core98: `gotreesitter-core98-v0.59.0.tar.gz`, 98 grammars, sha256 `7492be46...`; GPL-3.0 `caddy`/`disassembly` removed per `(7522)=a`; release tag `grammar-assets-gotreesitter-v0.59.0 --latest=false` per `(7783)=a`. This supersedes "Core100" in `(24)=b`, `(30)=c`, and `(32)=ok`.
+  - Runtime import is the local MIT-only `./third_party/gotreesitter-runtime`, wired by a `go.mod` `replace` for `github.com/odvcencio/gotreesitter/grammars/wsruntime` (0 build tags, copyleft scanners excluded per `(7782)=a`, commit `779827b483`); the aggregate `grammars` import stays banned. This supersedes the direct `grammars/runtime` import in `(30)=c`.
+  - Compatibility row is Row 88 (T0), not Row 83.
+- `(49)`-`(52)=ok` (Slice 2 cross-child invariants; full text in `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds`):
+  - The 1450 B `fs.grep` `tools/list` wire-schema cap is preserved via `@rawSchema` on `kind` plus tightened descriptions (~1360 B `wsflow`).
+  - The Slice 1 `SymbolGrep` return shape is reused for Group B/C as a T0 extension of Row 88.
 
 ## Constraints
 
@@ -150,8 +161,8 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
 - Convention: ai-docs/manuals/performance.md
 - Convention: ai-docs/manuals/testing.md
 - Convention: ai-docs/manuals/config-settings-ui.md
-- `ai-docs/manuals/release-compatibility.md` Row 83 (T0, next after Row 82b) covers additive optional `fs.grep` args `kind` and `match_in`, the additive regenerable `code-index.sqlite` and `<CacheRoot>/grammars/gotreesitter-v<ver>/`, and additive global-only `code_index.*` config keys; owned by Slice 1.
-- Zero-tag direct import invariant: only `github.com/odvcencio/gotreesitter` and `github.com/odvcencio/gotreesitter/grammars/runtime` may be imported; never the aggregate `github.com/odvcencio/gotreesitter/grammars`; no build-tag changes in `scripts/dev_lib/build.py`, `build-release-assets.sh`, `ws-mcp-ci.yml`, or `ws-canary.yml`.
+- `ai-docs/manuals/release-compatibility.md` Row 88 (`:252`, T0) covers additive optional `fs.grep` args `kind` and `match_in`, the additive regenerable `code-index.sqlite` and `<CacheRoot>/grammars/gotreesitter-v<ver>/`, and additive global-only `code_index.*` config keys; landed by Slice 1; Slice 2 extends it as T0.
+- Zero-tag import invariant: only `github.com/odvcencio/gotreesitter` and the local MIT-only `./third_party/gotreesitter-runtime` (`go.mod` replace for `.../grammars/wsruntime`) may be imported; never the aggregate `github.com/odvcencio/gotreesitter/grammars`; no build-tag changes in `scripts/dev_lib/build.py`, `build-release-assets.sh`, `ws-mcp-ci.yml`, or `ws-canary.yml`.
 - Steady-state <= 3 resident `ws-mcp` processes (Rule 6; zero sidecar daemons or per-worktree LSP processes).
 - Pure-Go `CGO_ENABLED=0` cross-platform portability (macOS & Windows PE32+).
 - Grammar packs: self-hosted immutable version-pinned release tag (e.g. `grammar-assets-gotreesitter-v0.59.0`) never attached to per-release `ws-mcp` assets, preserving the `ws-canary.yml:498` 33-asset guard; blob format (`BlobRuntimeVersion = 2`) and Go external scanners are coupled to the `go.mod` gotreesitter version, so the pack tag must match it. `modernc.org/sqlite v1.30.2` is already in `agents-plugin-tool/go.mod:19` (0 MiB incremental SQLite cost).
@@ -161,7 +172,7 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
 ## Completion & Drop Criteria
 
 - Done: all four child slices are done.
-  - Slice 1: Group A `kind` + `match_in` returns the agreed text/JSON formats for Go/TS/TSX/JS/Python with Tier 3 fallback and no silent 0-result; multi-worktree attach reuses clean blobs with verified zero working-tree opens; warm definition query `<50 ms` p95 end to end on warm hits on `devenv` (snapshot reuse and conditional Tier 3 per `(41)=b`); shipped prompt docs and harness-wording goldens untouched (`(42)=ok`); zero-aggregate-import guard green; Row 83 landed.
+  - Slice 1: Group A `kind` + `match_in` returns the agreed text/JSON formats for Go/TS/TSX/JS/Python with Tier 3 fallback and no silent 0-result; multi-worktree attach reuses clean blobs with verified zero working-tree opens; warm definition query `<50 ms` p95 end to end on warm hits on `devenv` (snapshot reuse and conditional Tier 3 per `(41)=b`); shipped prompt docs and harness-wording goldens untouched (`(42)=ok`); zero-aggregate-import guard green; Row 88 landed.
   - Slice 2: shipped prompt docs and harness-wording goldens teach the full 15-kind `kind`/`match_in` surface (`(42)=ok`); Group B/C kinds return correct direct vs indirect/callback/macro/`ERROR` call separation with honest `[syntactic-call]` / `[possible-call]` tags; 200-file candidate cap reports truncation; dirty-worktree results are fresh without SQLite growth.
   - Slice 3: C/C++ and Rust fixtures reach `>=90%` top-5 recall with Tier 1+2 and `100%` with Tier 3 fallback; file-wrapping guard headers keep Tier 1 with a `guarded` flag.
   - Slice 4: event-driven persistent warm refresh replaces the Slice 1 TTL-bounded reuse (`(41)=b`); warm refresh `<30 ms` on a clean/small-dirty repo (vs 130-200 ms baseline) with dirty-write correctness under rapid edits; native Windows V3 file-op and latency baseline recorded.
