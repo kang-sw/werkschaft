@@ -98,18 +98,18 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     }
     const landCasters: PastureDraw[] = [], lit: PastureDraw[] = [];
     const slices: PastureDraw[][] = [landCasters];
-    function solid(vs: string, fs: string, data: Float32Array, widths: number[],
+    function solid(vs: string, fs: string | null, data: Float32Array, widths: number[],
       indices?: Uint16Array | Uint32Array, instances?: Float32Array, casters = landCasters) {
       const attrs: Parameters<typeof kit.pass>[2] = [[data, widths]];
       if (instances) attrs.push([instances, [4, 4], 1]);
       const draw = (frag: string) => kit.pass(vs, frag, attrs, indices ? 0 : data.length / widths.reduce((a, b) => a + b, 0),
         instances ? instances.length / 8 : 1, indices, undefined, configure);
       casters.push(draw(shader.DEPTH));
-      lit.push(draw(fs));
+      if (fs) lit.push(draw(fs));
     }
     const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3);
     const spur = buildSpur(), land = [spur, buildValley(), buildRange()];
-    for (const mesh of land) solid(shader.LAND, shader.TERRAIN, mesh.vertices, [3, 3, 4, 2], mesh.indices);
+    for (const mesh of land) solid(shader.LAND, null, mesh.vertices, [3, 3, 4, 2], mesh.indices);
     const tussocks = scatterTussocks(spur);
     solid(shader.TUSSOCK, shader.SWARD, new Float32Array([
       -1, 0, -1, 1, 0, -1, 0, 1, -1,
@@ -229,10 +229,12 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       // Split at the empty gap between the lookout and the spur. The valley
       // gets metre-scale depth precision even on the distant village roofs.
       gl.depthRange(.5, 1);
-      for (const pass of lit) pass(frame);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       forest.draw(frame);
+      gl.disable(gl.BLEND);
+      for (const pass of lit) pass(frame);
+      gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       water(frame);

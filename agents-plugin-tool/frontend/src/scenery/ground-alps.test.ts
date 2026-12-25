@@ -105,7 +105,8 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     assert.ok(batches.reduce((sum, c) => sum + Number(c.args[4]), 0) > 400000);
     assert.ok(draws.some(c => c.name === 'drawElementsInstanced' && c.args[2] === gl.UNSIGNED_INT));
     const meshes = draws.filter(c => !c.framebuffer && c.name === 'drawElementsInstanced');
-    assert.ok(!meshes.some(c => c.args[1] === far));
+    assert.ok(!meshes.some(c => c.args[1] === far || c.args[2] === gl.UNSIGNED_INT));
+    assert.ok(calls.some(c => c.framebuffer === forest && c.name === 'framebufferTexture2D' && c.args[1] === gl.COLOR_ATTACHMENT1));
     assert.ok(meshes.some(c => c.args[1] === near));
     const sward = meshes.find(c => c.args[1] === 9), blades = meshes.find(c => c.args[1] === 15);
     assert.ok(sward && blades);
@@ -131,7 +132,7 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
     calls.length = 0;
     ground.renderFrame!(camera, sky, { ...input, width: 351, height: 558 });
     assert.ok(calls.some(c => c.name === 'deleteFramebuffer' && c.args[0] === forest));
-    assert.equal(calls.filter(c => c.name === 'deleteTexture').length, 2);
+    assert.equal(calls.filter(c => c.name === 'deleteTexture').length, 3);
     assert.equal(calls.filter(c => c.framebuffer && c.name === 'clear' && c.args[0] !== gl.DEPTH_BUFFER_BIT).length, 1);
     assert.notDeepEqual(values(calls, 'uForestScale'), [[sx, sy]]);
     assert.equal(gl.getError(), gl.NO_ERROR);

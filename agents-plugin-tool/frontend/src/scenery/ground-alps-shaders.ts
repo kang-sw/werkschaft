@@ -165,44 +165,63 @@ const wetChannels = falls.map(({ side, z, width }) =>
 // Sample the same pools of colour on the crowns and the ground glimpsed
 // between them. Much of the light in a distant stand reaches it from above
 // the tree tops. Retain the shadows of intervening ridges in that sample.
-const WOOD = `
+const GROVE = `
 vec3 woodland(vec2 p) {
   vec2 q = vec2(p.x + .37 * p.y, p.y - .31 * p.x);
   float grove = .7 * vn(q * vec2(.012,.019)) + .3 * vn(q * vec2(.031,.049));
-  return mix(vec3(.022,.092,.042),vec3(.119,.257,.057),ss(.16,.86,grove)) * uSeasonTint.rgb;
+  return mix(vec3(.022,.092,.042),vec3(.119,.257,.057),ss(.16,.86,grove));
 }
+`;
+const CANOPY = `
 float canopyLight(vec3 n, float sun, float weight) {
   float above = visibilityAt(vPos + vec3(0.,23.,0.),n);
   return mix(sun,above,.7 * weight);
 }
 `;
 
-const TURF = MEADOW_WIND_GLSL + `
-vec3 hillside(vec2 p, float growth) {
-  float sweep = sweepAt(windAlong(p),windAcross(p));
+const GRASS = `
+vec2 meadowBase(vec2 p, float growth) {
   float tuft = vn(p * vec2(.039,.076));
   float comb = ss(585.,240.,p.y) * vn(vec2(windAlong(p) * .082,windAcross(p) * .28));
-  float swath = ss(.18,.85,growth + .24 * (tuft - .5) + .17 * sweep - .24 * comb);
-  vec3 field = mix(vec3(.086,.235,.025),vec3(.54,.704,.084),swath);
+  float swath = growth + .24 * (tuft - .5) - .24 * comb;
   // Ribbon-like bands of light break across the grass on the spur in gusts.
-  float hill = ss(540.,292.,p.y);
   vec2 blades = vec2(windAlong(p),windAcross(p));
   float clump = fbm3(blades * vec2(.089,.206));
   float wisps = vn(blades * vec2(.29,.91) + 1.7 * clump);
-  float glint = ss(.13,.86,.38 * growth + .46 * clump + .16 * tuft + .17 * sweep - .12 * comb
-    + .19 * (wisps - .5));
+  float glint = .38 * growth + .46 * clump + .16 * tuft - .12 * comb + .19 * (wisps - .5);
+  return vec2(swath,glint);
+}
+`;
+const SWEEP = `
+vec3 meadowColour(vec2 p, vec2 base, float sweep) {
+  float hill = ss(540.,292.,p.y);
+  float swath = ss(.18,.85,base.x + .17 * sweep);
+  float glint = ss(.13,.86,base.y + .17 * sweep);
+  vec3 field = mix(vec3(.086,.235,.025),vec3(.54,.704,.084),swath);
   vec3 local = mix(vec3(.057,.172,.042),vec3(.63,.749,.077),glint);
-  return mix(field,local,hill) * uSeasonTint.rgb;
+  return mix(field,local,hill);
 }
 `;
 
-export const TERRAIN = FRAG + WOOD + TURF + `
+// The normal uses both hemispheres, including the undersides of overhangs.
+// Store occlusion and a material tag with it in the second RGBA8 target.
+const MATERIAL = HEADER + `
+in vec3 vPos, vN;
+in vec4 vData;
+layout(location=0) out vec4 material;
+layout(location=1) out vec4 surface;
+void storeSurface(vec3 n, float ao, float tag) {
+  vec2 oct = n.xz / dot(abs(n),vec3(1.));
+  if (n.y < 0.) oct = (1. - abs(oct.yx)) * mix(vec2(-1.),vec2(1.),step(vec2(0.),oct));
+  surface = vec4(.5 + .5 * oct,ao,tag / 255.);
+}
+`;
+export const TERRAIN = MATERIAL + GROVE + MEADOW_WIND_GLSL + GRASS + SWEEP + `
 in vec2 vBand;
 void main() {
   vec3 n = normalize(vN);
   vec2 p = vPos.xz;
   float y = vPos.y, up = n.y, forest = vData.x;
-  float sunny = visibility(n);
   // Beds dip into the valley. Erosion streaks cut vertically across them.
   float h = y + .19 * p.y + 37. * vn(p * .006) + 5. * vn(p * .039);
   vec2 cut = vec2(p.y + .074 * y + 15. * vn(vec2(p.y/83.,y/137.)), y);
@@ -237,12 +256,12 @@ void main() {
   float bottom = ss(204.,135.,abs(vData.w));
   float growth = fbm3(p * .0084);
   float light = mix(growth,field,bottom * .62);
-  vec3 grass = hillside(p, light);
+  vec2 base = meadowBase(p,light);
+  vec3 grass = meadowColour(p,base,.22);
   vec3 albedo = mix(stone,grass,turf);
   float cover = ss(.02,.65,forest);
   vec3 undergrowth = .73 * woodland(p);
   albedo = mix(albedo,undergrowth,cover);
-  sunny = canopyLight(n,sunny,cover * ss(515.,1170.,p.y));
   float lane = 1. - ss(3., 5. + .4 * fwidth(vData.w),abs(vData.w));
   float river = 1. - ss(5., 7. + .35 * fwidth(vData.z),abs(vData.z));
   float spur = ss(60.,80.,p.x) * ss(236.,182.,p.x) * ss(485.,448.,p.y);
@@ -250,21 +269,30 @@ void main() {
   float path = spur * ss(3.7,1.,abs(track));
   albedo = mix(albedo,vec3(.55,.44,.31),max(lane,.85 * path));
   albedo = mix(albedo,vec3(.14,.415,.51) * (.78 + grain * .68),river);
-  albedo *= 1. - .26 * uWeatherEnv.x;
   // Snow fills hollows and gentler faces first. Steep arêtes stay bare.
   float cap = ss(1210.,1790.,y + (up - .57) * 845. + (joint - .5) * 280.);
   float cornice = ss(.13,.41,1. - vData.y) * ss(870.,1500.,y) * ss(.32,.71,up);
-  float snow = max(max(cap * ss(.32,.62,up),cornice),uWeatherEnv.y * ss(.13,.73,up));
-  albedo = mix(albedo,vec3(.93,.98,1.05),snow);
-  outColor = aerial(shade(albedo,n,vData.y,sunny * mix(1.,vData.y,spur)));
+  float snow = max(cap * ss(.32,.62,up),cornice);
+  float meadow = turf * (1. - cover) * (1. - max(lane,.85 * path)) * (1. - river);
+  // Open grass stores the two wind responses instead of an albedo.
+  // Mixed rock/woodland stores tint and cover in two base-15 digits.
+  float tint = meadow + cover * (1. - max(lane,.85 * path)) * (1. - river);
+  float tag = round(tint * 14.) + 15. * round(cover * 14.);
+  if (meadow > .98) {
+    tag = 225.;
+    albedo = vec3(base,spur);
+  }
+  storeSurface(n,vData.y,tag);
+  material = vec4(albedo,snow);
 }
 `;
 
-export const SWARD = FRAG + TURF + `
+export const SWARD = FRAG + MEADOW_WIND_GLSL + GRASS + SWEEP + `
 void main() {
   vec3 n = normalize(vN);
   float t = vData.x;
-  vec3 root = hillside(vPos.xz,fbm3(vPos.xz * .0084));
+  vec2 p = vPos.xz;
+  vec3 root = meadowColour(p,meadowBase(p,fbm3(p * .0084)),sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
   vec3 blade = root * mix(vec3(.86,.92,.94),vec3(1.27,1.14,1.),ss(.12,.97,t));
   vec3 grass = mix(blade,root,.37 + .63 * ss(99.,332.,vPos.z));
   grass = mix(grass,vec3(.86,.92,.97),uWeatherEnv.y);
@@ -281,7 +309,7 @@ vec4 needles() {
   pine *= (.68 + foliage * 1.07) * (.48 + .7 * vData.y);
   // Broad changes of colour follow the stands, while individual crowns
   // still break the silhouette and catch light on their upper boughs.
-  vec3 canopy = woodland(vPos.xz) * (.77 + .52 * foliage);
+  vec3 canopy = woodland(vPos.xz) * uSeasonTint.rgb * (.77 + .52 * foliage);
   pine = mix(pine * uSeasonTint.rgb,canopy,distant);
   sun = canopyLight(n,sun,distant);
   pine = mix(pine, vec3(.83,.87,.93), uWeatherEnv.y * ss(.39,1.,n.y));
@@ -290,47 +318,50 @@ vec4 needles() {
   return aerial(col);
 }
 `;
-export const NEEDLES = FRAG + WOOD + PINE + `
+export const NEEDLES = FRAG + GROVE + CANOPY + PINE + `
 void main() { outColor = needles(); }
 `;
 
-// An uncovered sample between branches must never pick up a distant tree
-// behind the mountain. Mark the terrain before resolving the pixel. Leave
-// nearer occluders to the live depth test as they move against the forest.
-export const FOREST_MASK = HEADER + `
-out vec4 outColor;
+export const FOREST_MATERIAL = MATERIAL + `
 void main() {
-  if (gl_FragCoord.w > 1. / 500.) discard;
-  outColor = vec4(0.);
+  storeSurface(vN,1.,255.);
+  material = vec4(vData.x, (vData.y + 1.) / 2.25, vData.zw);
 }
 `;
 
-// Upper hemisphere octahedral normals, height and two four-bit values
-// (branch light and tree tint). No baked colour, light or weather.
-export const FOREST_MATERIAL = HEADER + `
-in vec3 vN;
-in vec4 vData;
-out vec4 outColor;
-void main() {
-  vec2 oct = vN.xz / dot(abs(vN),vec3(1.));
-  vec2 pair = round(clamp(vec2((vData.y - .55) / .7, vData.z),0.,1.) * 15.);
-  outColor = vec4(.5 + .5 * oct, vData.x, (pair.x * 16. + pair.y) / 255.);
+export const FOREST = fragment('') + MEADOW_TERR_GLSL + MEADOW_WIND_GLSL + SWEEP + GROVE + CANOPY + PINE + `
+vec4 terrain(vec4 m, float ao, float tag) {
+  vec2 p = vPos.xz;
+  float cover = floor(tag / 15.);
+  float tint = (tag - 15. * cover) / 14.;
+  float direct = visibility(vN);
+  vec3 albedo;
+  if (tag == 225.) {
+    albedo = meadowColour(p,m.rg,sweepAt(windAlong(p),windAcross(p))) * uSeasonTint.rgb;
+    direct *= mix(1.,ao,m.b);
+  } else {
+    albedo = m.rgb * mix(vec3(1.),uSeasonTint.rgb,tint);
+    if (cover > 0.) direct = canopyLight(vN,direct,cover / 14. * ss(515.,1170.,p.y));
+  }
+  float snow = max(m.a,uWeatherEnv.y * ss(.13,.73,vN.y));
+  albedo = mix(albedo * (1. - .26 * uWeatherEnv.x),vec3(.93,.98,1.05),snow);
+  return aerial(shade(albedo,vN,ao,direct));
 }
-`;
-
-export const FOREST = fragment('') + MEADOW_TERR_GLSL + WOOD + PINE + `
-uniform highp sampler2D uForestMaterial, uForestDepth;
+uniform highp sampler2D uForestMaterial, uForestDepth, uSurface;
 uniform vec2 uForestScale;
 float inverseZ(float d) {
   // Inverse of projectWin with zNear = 16 and zFar = 24000.
   return (1. - d) / 16. + d / 24000.;
 }
-// Quadratic B-spline around the nearest texel. These three weights have
-// unit sum, mean f and variance 1/4 texel squared at every subpixel phase.
-// A simple box resolve softened thin peaks halfway through a pan step.
-vec3 weights(float f) {
-  float a = .5 - f, b = .5 + f;
-  return vec3(.5 * a * a, .75 - f * f, .5 * b * b);
+// Blend the cubic B-spline and Catmull-Rom kernels. The broader footprint
+// on foliage suppresses shimmer. Limestone and snow need the narrower
+// reconstruction to keep the fine lines of the original MSAA ridges.
+vec4 weights(float f, float sharp) {
+  vec4 x = vec4(1.+f,f,1.-f,2.-f);
+  vec4 t = 2. - x;
+  vec4 cubic = vec4(-.5*t.x*t.x*(x.x-1.), 1.+x.y*x.y*(1.5*x.y-2.5), 1.+x.z*x.z*(1.5*x.z-2.5), -.5*t.w*t.w*(x.w-1.));
+  vec4 spline = vec4(t.x*t.x*t.x, 4.+x.y*x.y*(3.*x.y-6.), 4.+x.z*x.z*(3.*x.z-6.), t.w*t.w*t.w)/6.;
+  return mix(spline,cubic,sharp);
 }
 void main() {
   vec2 size = vec2(textureSize(uForestDepth,0));
@@ -340,36 +371,48 @@ void main() {
   // First undo the pan, then recover the subpixel translation of the eye.
   float d = texelFetch(uForestDepth,ivec2(centre),0).r;
   centre += focal * rate * uParallax.xy * inverseZ(d);
-  vec2 origin = floor(centre);
-  float nearest = 1.;
+  centre = clamp(centre,vec2(1.5),size - 1.51);
+  vec2 origin = floor(centre - .5);
+  float nearest = 1., strongest = 0.;
   vec4 total = vec4(0.);
   // Shade before resolving, since adjacent texels often belong to
   // different crowns, sometimes kilometres apart.
-  vec3 wx = weights(fract(centre.x) - .5), wy = weights(fract(centre.y) - .5);
-  for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) {
+  vec2 f = fract(centre - .5);
+  vec4 wx = weights(f.x,.65), wy = weights(f.y,.65);
+  vec4 rockX = weights(f.x,1.19), rockY = weights(f.y,1.19);
+  float weightSum = 0.;
+  for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
     float weight = wx[x] * wy[y];
-    if (weight <= 0.) continue;
     vec2 sampleAt = origin + vec2(x,y) - .5;
     ivec2 texel = ivec2(sampleAt);
     float depth = texelFetch(uForestDepth,texel,0).r;
-    if (depth >= 1.) continue;
+    if (depth >= 1.) { weightSum += weight; continue; }
     vec4 m = texelFetch(uForestMaterial,texel,0);
-    if (m.r + m.g == 0.) continue; // Outside the upper hemisphere diamond.
-    nearest = min(nearest,depth);
+    vec4 s = texelFetch(uSurface,texel,0);
+    float tag = round(s.a * 255.);
+    if (tag < 10.) weight = rockX[x] * rockY[y];
+    weightSum += weight;
+    // A grazing sample should not mask live roofs or waterfalls.
+    if (weight > strongest) { nearest = depth; strongest = weight; }
     float z = 1. / inverseZ(depth);
     vec2 ndc = (sampleAt / size - .5) * 2. / uForestScale;
     vec2 ray = (ndc - uProjection.zw) / uProjection.xy - uParallax.zw;
     ray.y -= meadowTilt(uWin.w) / F;
     vPos = vec3(ray,1.) * z + vec3(0.,meadowEye(uWin.w),0.);
-    vec2 oct = 2. * m.rg - 1.;
+    vec2 oct = 2. * s.rg - 1.;
     vN = vec3(oct.x,1. - abs(oct.x) - abs(oct.y),oct.y);
-    float pair = round(m.a * 255.);
-    vData = vec4(m.b,.55 + .7 * floor(pair / 16.) / 15.,mod(pair,16.) / 15.,ss(515.,1170.,z));
-    total += needles() * weight;
+    vN.xz -= sign(vN.xz) * max(0.,-vN.y);
+    vN = normalize(vN);
+    if (tag == 255.) {
+      vData = vec4(m.r,2.25 * m.g - 1.,m.ba);
+      total += needles() * weight;
+    } else {
+      total += terrain(m,s.b,tag) * weight;
+    }
   }
   if (nearest >= 1.) discard;
   gl_FragDepth = .5 + .5 * nearest;
-  outColor = total;
+  outColor = total / max(.5,weightSum);
 }
 `;
 export const HOUSES = FRAG + `
