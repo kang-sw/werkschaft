@@ -523,3 +523,73 @@ func TestSearchUsageGuardAndCancellation(t *testing.T) {
 		t.Fatalf("closed manager: %v", err)
 	}
 }
+
+const usageCppHeader = `int TgProto(int);
+class TgCls {
+public:
+  void TgMember();
+  ~TgCls();
+  int TgField;
+  TgCls& operator=(const TgCls&);
+  void (*TgFp)(int);
+};
+`
+
+const usageCppSource = `#include "a.h"
+void TgCls::TgMember() {}
+TgCls::~TgCls() {}
+template <class T> struct TgTpl { void TgM(); };
+template <class T> void TgTpl<T>::TgM() {}
+int TgProto(int x) { return x; }
+int Cls::TgStatic;
+void use(TgCls& o) {
+  TgProto(1);
+  o.TgMember();
+  o.TgCls::TgMember();
+  run(TgProto);
+  int y = o.TgField;
+}
+`
+
+const usageCFixture = `int TgProto(int);
+int (*TgFp)(int);
+int TgVar;
+int TgProto(int x) { return TgVar; }
+void use(void) {
+  TgProto(1);
+  run(TgVar);
+}
+`
+
+// TestSearchUsageCppDefinitionSites pins the C/C++ reachability mirror: every
+// name Group A extracts (prototypes, member declarations, out-of-line and
+// destructor definitions) is no Group B row, while calls and references stay.
+func TestSearchUsageCppDefinitionSites(t *testing.T) {
+	h := newUsageHarness(t, "cpp", "c")
+	repo := newGitRepo(t, map[string]string{"a.h": usageCppHeader, "a.cpp": usageCppSource, "b.c": usageCFixture})
+	res := h.usage(h.usageOpts(repo), Query{Pattern: `Tg\w+`, Kinds: []string{KindRef}, Limit: 100})
+	assertStrings(t, "cpp rows", usageLines(res),
+		// Definition names (prototypes, member declarations, out-of-line,
+		// destructor, and template methods) yield no row; the qualifier scope
+		// and function-pointer variables stay references.
+		"a.cpp:2 ref t1 TgCls",
+		"a.cpp:3 ref t1 TgCls",
+		"a.cpp:5 type_ref t1 TgTpl",
+		"a.cpp:7 ref t1 TgStatic",
+		"a.cpp:8 type_ref t1 TgCls",
+		"a.cpp:9 possible_call t1 TgProto syntactic-call",
+		"a.cpp:10 possible_call t1 TgMember syntactic-call",
+		"a.cpp:11 possible_call t1 TgMember syntactic-call",
+		"a.cpp:11 ref t1 TgCls",
+		"a.cpp:13 ref t1 TgField",
+		"a.h:6 ref t1 TgField",
+		"a.h:7 type_ref t1 TgCls",
+		"a.h:8 ref t1 TgFp",
+		"b.c:2 ref t1 TgFp",
+		"b.c:3 ref t1 TgVar",
+		"b.c:4 ref t1 TgVar",
+		"b.c:6 possible_call t1 TgProto syntactic-call",
+		"a.cpp:12 possible_call t2 TgProto possible-call",
+		"b.c:7 possible_call t2 TgVar possible-call",
+	)
+}

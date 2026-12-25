@@ -88,7 +88,7 @@ func (u *usageRun) classify(it *usageItem) (err error) {
 		return fmt.Errorf("classify %s: parse returned no root", it.lang)
 	}
 	c := &usageClassifier{
-		family: usageTunedGrammars[it.lang], language: it.language, src: it.data,
+		family: usageTunedGrammars[it.lang], cfamily: isCFamily(it.lang), language: it.language, src: it.data,
 		root: root, stopped: tree.ParseStoppedEarly(),
 	}
 	seen := map[string]bool{}
@@ -150,6 +150,7 @@ type usageHit struct {
 
 type usageClassifier struct {
 	family   string // "go", "js", "python", or "" for the generic rules
+	cfamily  bool   // the C or C++ grammar, whose Group A reachability definition mirrors
 	language *gotreesitter.Language
 	src      []byte
 	root     *gotreesitter.Node
@@ -639,6 +640,11 @@ func (c *usageClassifier) definition(n *gotreesitter.Node) bool {
 		}
 		return c.pythonAssignmentDefinition(n) || c.pythonTypeAliasDefinition(n)
 	}
+	if c.cfamily {
+		if isDef, ok := c.cppDefinition(n); ok {
+			return isDef
+		}
+	}
 	// A C declarator chain: function_definition > function_declarator >
 	// identifier, through pointer and other declarators.
 	for f == "declarator" && strings.Contains(t, "declarator") {
@@ -653,6 +659,67 @@ func (c *usageClassifier) definition(n *gotreesitter.Node) bool {
 	}
 	kind := genericKind(t)
 	return kind != "" && kind != genericImpl
+}
+
+// cppDefinition mirrors the Group A reachability of extract_cpp.go for C and
+// C++ so a definition-name site is never also a Group B row. It reports
+// ok=false when n is no function-declarator name, leaving the generic rules
+// to decide. The name climbs through qualified_identifier / template names
+// (as their name, never their scope) and destructor_name; a declaration or
+// field_declaration then counts only when the climb crossed the function
+// declarator that cppFunctionName accepts (plain or parenthesized name), so
+// variables, fields, and function-pointer variables stay usages.
+func (c *usageClassifier) cppDefinition(n *gotreesitter.Node) (isDef, ok bool) {
+	cur := n
+	p := cur.Parent()
+	for depth := 0; p != nil && depth <= cppMaxDeclaratorDepth; depth++ {
+		t, f := c.typ(p), c.field(p, cur)
+		switch {
+		case t == "destructor_name" && f == "":
+		case (t == "qualified_identifier" || t == "template_function" || t == "template_type" || t == "template_method") && f == "name":
+		default:
+			goto declarators
+		}
+		cur, p = p, p.Parent()
+	}
+declarators:
+	if p == nil {
+		return false, false
+	}
+	if ct := c.typ(cur); ct == "qualified_identifier" || ct == "destructor_name" {
+		// A qualified or destructor name is a definition site only as a
+		// declarator.
+		if c.field(p, cur) != "declarator" {
+			return false, false
+		}
+	}
+	// Only parentheses may sit between the name and its function declarator.
+	for depth := 0; c.typ(p) == "parenthesized_declarator" && depth <= cppMaxDeclaratorDepth; depth++ {
+		cur, p = p, p.Parent()
+		if p == nil {
+			return false, false
+		}
+	}
+	if c.typ(p) != "function_declarator" || c.field(p, cur) != "declarator" {
+		return false, false
+	}
+	// Peel the remaining declarator wrappers (pointer, reference, nested
+	// function declarators of a function returning a function pointer).
+	for depth := 0; depth <= cppMaxDeclaratorDepth; depth++ {
+		cur, p = p, p.Parent()
+		if p == nil {
+			return false, false
+		}
+		t, f := c.typ(p), c.field(p, cur)
+		if !strings.HasSuffix(t, "declarator") || (f != "declarator" && f != "") {
+			// Anything else is left to the generic rules.
+			if (t == "declaration" || t == "field_declaration" || t == "function_definition") && f == "declarator" {
+				return true, true
+			}
+			return false, false
+		}
+	}
+	return false, false
 }
 
 func (c *usageClassifier) pythonClassBody(n *gotreesitter.Node) bool {
