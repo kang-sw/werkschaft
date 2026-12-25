@@ -14,11 +14,13 @@ function ridge(x: number, z: number) {
   const peak = 512*bell((x-2450)/1680)*bell((z-6140+x*.16)/1100);
   const back = (532+146*Math.sin(.0021*x))*bell((z-7470)/1170);
   const relief = fbm2D(noise,x*.0014,z*.0017,6);
+  // The first waterfront row must meet the top of the six-metre seawall.
+  // Otherwise the bay shows through under the hill behind the promenade.
   return 6 + Math.max(near,peak,back)*(1+relief*.41)
-    *smoothstep(4320,4830,z) + smoothstep(2880,4430,z)*Math.max(0,48+79*relief);
+    *smoothstep(4320,4830,z) + smoothstep(2880,4430,z)*smoothstep(0,193,z-headland(x))*Math.max(0,48+79*relief);
 }
 
-export function buildCoast() {
+export function buildCoast(mirror = false) {
   const vertices: number[] = [], indices: number[] = [];
   function grid(nx: number, nz: number, width: number, far: boolean) {
     for (let i=0; i<=nx; i++) {
@@ -34,8 +36,11 @@ export function buildCoast() {
       }
     }
   }
-  grid(470,232,13200,true);
-  grid(230,140,2560,false);
+  if (mirror) grid(160,54,13200,true);
+  else {
+    grid(470,232,13200,true);
+    grid(230,140,2560,false);
+  }
   return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) };
 }
 
@@ -48,11 +53,16 @@ export function buildBusan() {
   const neon = [0xff505b,0xff9751,0x619aff,0x73fcff,0xffe8b4,0xff498b,0xffffed];
   const pick = (colors: number[]) => colors[Math.floor(detail()*colors.length)]!;
   const buildings: number[] = [], beams: number[] = [], lights: number[] = [], trees: number[] = [];
+  // Only structures beyond the beach have a visible reflection. Keep the
+  // bridge and illuminated facades, skipping roof details and balcony trim.
+  const reflectedBuildings: number[] = [], reflectedBeams: number[] = [], reflectedLights: number[] = [];
   function lamp(p: Vec3, color: number, size: number, power: number) {
     lights.push(...p,color,size,power);
+    if (p[2]>beach(p[0])) reflectedLights.push(...p,color,size,power);
   }
   function beam(a: Vec3,b: Vec3,w: number,d: number,color: number,emission = 0) {
     beams.push(...a,w,...b,d,color,emission);
+    if (a[2]>beach(a[0])) reflectedBeams.push(...a,w,...b,d,color,emission);
   }
   buildBridge({ beam,lamp });
   buildExpressway({ beam,lamp });
@@ -63,7 +73,9 @@ export function buildBusan() {
     const point = (dx: number, dy: number, dz: number): Vec3 => [x+c*dx-s*dz,y+dy,z+s*dx+c*dz];
     function block(dx: number, dy: number, dz: number, width: number, height: number, depth: number,
       color: number, material = 0, cap = color) {
-      buildings.push(...point(dx,dy,dz),material,width,height,depth,detail(),c,s,color,cap);
+      const site = point(dx,dy,dz), id = detail();
+      buildings.push(...site,material,width,height,depth,id,c,s,color,cap);
+      if (z>2300 && material) reflectedBuildings.push(...site,material,width,height,depth,id,c,s,color,cap);
     }
     const tower = kind>1, color = pick(kind>=3 ? glass : stone);
     const trim = pick(stone);
@@ -232,5 +244,7 @@ export function buildBusan() {
     }
   }
   return { buildings:new Float32Array(buildings), beams:new Float32Array(beams),
-    lights:new Float32Array(lights), trees:new Float32Array(trees) };
+    lights:new Float32Array(lights), trees:new Float32Array(trees),
+    mirror:{ buildings:new Float32Array(reflectedBuildings), beams:new Float32Array(reflectedBeams),
+      lights:new Float32Array(reflectedLights) } };
 }
