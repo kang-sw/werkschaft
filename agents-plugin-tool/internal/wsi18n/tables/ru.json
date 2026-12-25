@@ -558,6 +558,8 @@
   "js.router.stack": "Дополнительные ответы",
   "js.router.density": "Плотность A",
   "js.router.count": "{0}",
+  "js.router.routing_session": "Маршрутизация сессии…",
+  "js.router.routing_cancel": "Отменить маршрутизацию",
   "js.router.close": "Закрыть историю сайдкара",
   "js.router.filters": "Фильтр по категории",
   "js.router.all": "Все",

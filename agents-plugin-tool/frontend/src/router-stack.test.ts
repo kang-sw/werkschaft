@@ -120,6 +120,7 @@ class FakeElement {
     if (sel === "button") return this.tagName === "BUTTON";
     if (sel === "[data-filter]") return "filter" in this.dataset;
     if (sel === "[data-act]") return "act" in this.dataset;
+    if (sel === "[data-act=routing-cancel]") return this.dataset.act === "routing-cancel";
     if (sel === "[data-hact=focus]") return this.dataset.hact === "focus";
     if (sel === "[data-hact=restore]") return this.dataset.hact === "restore";
     if (sel.startsWith(".")) {
@@ -294,6 +295,8 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
   return {
     ctl,
     scroll,
+    dock,
+    byId: (id: string) => ids.get(id)!,
     warns,
     openedSettings,
     bridge,
@@ -874,6 +877,129 @@ test("router-stack dedups transport status failures across error windows and rec
     assert.equal(h.warns.length, 2);
     assert.equal(h.warns[1]!.message, "js.router.error");
     assert.equal(h.warns[1]!.options, undefined);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack renders provisional routing cards ahead of server cards, survives snapshot and generation changes, and drops them on clear, reset and dispose", async () => {
+  let next: unknown = { generation: "g1", revision: 0, cards: [] };
+  const h = setupRouterHarness(async () => Response.json(next));
+  const publish = async (snap: unknown, rev: string) => { next = snap; h.ctl.wake(rev); await h.flush(); };
+  const pcards = () => h.scroll.children.filter(n => "provisional" in n.dataset);
+  const ids = () => h.scroll.children.map(n => n.dataset.provisional ?? n.dataset.id);
+  const count = () => h.byId("stack-active-cnt").textContent;
+  try {
+    h.ctl.clearProvisional("unknown");
+    h.ctl.setProvisional({ id: "p1", summary: "hello world", startedAt: 1 });
+    assert.equal(h.dock.hidden, false, "a provisional card opens the dock");
+    assert.equal(count(), "js.router.count:1");
+    const p1 = pcards()[0]!;
+    assert.ok(p1.className.includes("is-entering") && p1.className.includes("ecard--provisional"));
+    assert.equal(p1.dataset.id, undefined, "provisional cards never carry data-id");
+    assert.equal(p1.querySelector(".route-badge")!.textContent, "", "badge text lives in its child span");
+    assert.equal(p1.querySelector(".route-badge")!.children[1]!.textContent, "js.router.routing_session");
+    assert.equal(p1.querySelector(".ecard-query")!.textContent, "hello world");
+    assert.equal(p1.querySelector(".ecard-query")!.title, "hello world");
+    assert.equal(p1.querySelectorAll("button").length, 0, "no cancel button without slot.cancel");
+    assert.equal(p1.getAttribute("role"), "status");
+
+    // Attachment-only: label only, no query span.
+    h.ctl.setProvisional({ id: "p2", summary: "", startedAt: 2 });
+    assert.deepEqual(ids(), ["p2", "p1"], "newest provisional first");
+    assert.equal(h.scroll.children[0]!.querySelector(".ecard-query"), null);
+    assert.equal(count(), "js.router.count:2");
+    // Upsert by id replaces in place without duplicating.
+    h.ctl.setProvisional({ id: "p1", summary: "hello again", startedAt: 1 });
+    assert.deepEqual(ids(), ["p2", "p1"]);
+    assert.equal(pcards()[1]!.querySelector(".ecard-query")!.textContent, "hello again");
+
+    // A new revision keeps provisional ahead of server cards; counts stay server-only elsewhere.
+    await publish({ generation: "g1", revision: 1, cards: [card("c1", "running")] }, "rev-1");
+    assert.deepEqual(ids(), ["p2", "p1", "c1"]);
+    assert.equal(count(), "js.router.count:3");
+    assert.equal(h.byId("scbadge-cnt").textContent, "1/1");
+    // Generation change clears server state but keeps provisional cards and the dock.
+    await publish({ generation: "g2", revision: 0, cards: [] }, "rev-g2");
+    assert.deepEqual(ids(), ["p2", "p1"]);
+    assert.equal(h.dock.hidden, false);
+    assert.equal(count(), "js.router.count:2");
+    await publish({ generation: "g2", revision: 1, cards: [card("c2", "done", { answer: "a" })] }, "rev-g2-1");
+    assert.deepEqual(ids(), ["p2", "p1", "c2"]);
+
+    h.ctl.clearProvisional("p2");
+    h.ctl.clearProvisional("p2");
+    assert.deepEqual(ids(), ["p1", "c2"]);
+    h.ctl.clearProvisional("p1");
+    assert.deepEqual(ids(), ["c2"]);
+    assert.equal(count(), "js.router.count:1");
+    // Dock re-hides once nothing remains.
+    await publish({ generation: "g2", revision: 2, cards: [card("c2", "done", { answer: "a", dismissed: true })] }, "rev-g2-2");
+    assert.equal(h.dock.hidden, true);
+    h.ctl.setProvisional({ id: "p3", summary: "x", startedAt: 3 });
+    assert.equal(h.dock.hidden, false);
+    h.ctl.clearProvisional("p3");
+    assert.equal(h.dock.hidden, true, "clearing the last provisional re-hides the dock");
+
+    // reset() drops every provisional card.
+    h.ctl.setProvisional({ id: "p4", summary: "y", startedAt: 4 });
+    h.ctl.setProvisional({ id: "p5", summary: "z", startedAt: 5 });
+    h.ctl.reset();
+    assert.equal(pcards().length, 0);
+    assert.equal(h.dock.hidden, true);
+    // dispose() drops them too and later sets are ignored.
+    h.ctl.setProvisional({ id: "p6", summary: "w", startedAt: 6 });
+    assert.equal(pcards().length, 1);
+    h.ctl.dispose();
+    assert.equal(pcards().length, 0);
+    h.ctl.setProvisional({ id: "p7", summary: "late", startedAt: 7 });
+    assert.equal(pcards().length, 0, "set after dispose is ignored");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack provisional cancel button renders only with slot.cancel, removes the card first, and calls cancel once", () => {
+  const h = setupRouterHarness(async () => Response.json({ generation: "g1", revision: 0, cards: [] }));
+  try {
+    let cancels = 0, presentDuringCancel: boolean | undefined;
+    h.ctl.setProvisional({ id: "plain", summary: "no cancel", startedAt: 1 });
+    h.ctl.setProvisional({
+      id: "cx", summary: "cancellable", startedAt: 2,
+      cancel: () => {
+        cancels++;
+        presentDuringCancel = h.scroll.children.some(n => n.dataset.provisional === "cx");
+      },
+    });
+    const plain = h.scroll.children.find(n => n.dataset.provisional === "plain")!;
+    const cx = h.scroll.children.find(n => n.dataset.provisional === "cx")!;
+    assert.equal(plain.querySelectorAll("button").length, 0);
+    const buttons = cx.querySelectorAll("button");
+    assert.equal(buttons.length, 1);
+    const btn = buttons[0]!;
+    assert.equal(btn.dataset.act, "routing-cancel");
+    assert.ok(btn.className.includes("is-routing-cancel"));
+    assert.equal(btn.title, "js.router.routing_cancel");
+    assert.equal(btn.getAttribute("aria-label"), "js.router.routing_cancel");
+
+    // Clicks elsewhere on a provisional card do nothing.
+    h.scroll.dispatch("click", { target: cx.querySelector(".ecard-bar") });
+    h.scroll.dispatch("click", { target: plain });
+    assert.equal(h.scroll.children.length, 2);
+    assert.equal(cancels, 0);
+
+    h.scroll.dispatch("click", { target: btn });
+    assert.equal(cancels, 1);
+    assert.equal(presentDuringCancel, false, "the slot is removed before cancel runs");
+    assert.deepEqual(h.scroll.children.map(n => n.dataset.provisional), ["plain"]);
+    h.scroll.dispatch("click", { target: btn });
+    assert.equal(cancels, 1, "a stale click cannot cancel twice");
+
+    // A throwing cancel still leaves the card removed.
+    h.ctl.setProvisional({ id: "boom", summary: "b", startedAt: 3, cancel: () => { throw new Error("x"); } });
+    const boom = h.scroll.children.find(n => n.dataset.provisional === "boom")!;
+    h.scroll.dispatch("click", { target: boom.querySelectorAll("button")[0] });
+    assert.equal(h.scroll.children.some(n => n.dataset.provisional === "boom"), false);
   } finally {
     h.cleanup();
   }

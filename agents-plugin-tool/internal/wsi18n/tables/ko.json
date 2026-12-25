@@ -558,6 +558,8 @@
   "js.router.stack": "보조 응답 스택",
   "js.router.density": "밀도 A",
   "js.router.count": "{0}건",
+  "js.router.routing_session": "세션 라우팅 중",
+  "js.router.routing_cancel": "취소",
   "js.router.close": "사이드카 이력 닫기",
   "js.router.filters": "카테고리 필터",
   "js.router.all": "전체",

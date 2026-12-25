@@ -130,6 +130,13 @@
 .hact-btn .i { width: 11px; height: 11px; }
 .erouter-scroll:focus-visible, .spop-list:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
 .erouter-dock .ecard-body[hidden] { display: none; }
+/* Client-owned routing placeholder: tonal surface, no body, no toggle. Its spinner reuses .spin, already covered by the reduced-motion block. */
+.ecard--provisional { --rc: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow); }
+.ecard--provisional:not(.is-collapsed) { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow); }
+.ecard--provisional .ecard-bar, .ecard--provisional:not(.is-collapsed) .ecard-bar { position: static; background: transparent; cursor: default; }
+.ecard--provisional .route-badge { max-width: 60%; }
+.ecard--provisional .route-badge .spin { width: 10px; height: 10px; }
+.eact-btn.is-routing-cancel:hover { background: color-mix(in srgb, var(--wb-fail) 16%, transparent); color: var(--wb-fail); }
 .router-error { color: var(--wb-fail); }
 .t2-dot.is-error { background: var(--wb-fail); }
 .route-badge { max-width: 36%; }
