@@ -17,6 +17,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 )
 
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
@@ -87,6 +89,8 @@ type Hosted struct {
 	// close fence neither grants nor revokes an agent fence. Under mu.
 	agentFences map[string][]*agentFenceHold
 	rootFences  map[string]*rootFence
+	// race is the exec.locked race_group coordinator and grant server.
+	race hostedRace
 }
 
 // tombstone is a dropped job whose row delete has not succeeded.
@@ -150,6 +154,13 @@ type HostedOptions struct {
 	// before the exit path saves the row. Calls can overlap and run without
 	// h.mu or h.lockMu held. The callback must return promptly.
 	OnRunning func()
+	// RaceClock drives the race_group tie-break window; nil uses real time.
+	RaceClock wslockremote.Clock
+	// RaceScore rates a race_group candidate host's congestion (lower keeps
+	// the candidate); nil scores every candidate equal. It runs under the
+	// race coordinator's lock, so it must be cheap and must not call back
+	// into Hosted.
+	RaceScore func(profile, lane string) float64
 }
 
 // stopAttempt is one in-flight stop of a job: its owner asks the holder and
@@ -181,7 +192,16 @@ type hostedJob struct {
 	durableRemoteUnverifiedTerminal atomic.Bool
 
 	remoteCancelAddress, remoteCancelToken string
-	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
+	// raceToken and raceAddress are a race_group sibling's memory-only grant
+	// secret and endpoint (never stored). raceLostWinner marks a sibling
+	// the coordinator lost before its gate (OnLose). raceEnded and raceDisp
+	// record its one coordinator End and the notice Disposition it returned.
+	// All under h.mu.
+	raceToken, raceAddress string
+	raceLostWinner         string
+	raceEnded              bool
+	raceDisp               wsracegroup.Disposition
+	lastOutputAt           int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
 	// row), the tie-break of equal EndedAt.
 	endSeq uint64
@@ -360,6 +380,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
 	h.devInit()
+	h.race = newHostedRace(h)
 	if _, err := rand.Read(h.hud.secret[:]); err != nil {
 		h.rings.CloseCold()
 		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
@@ -1240,6 +1261,15 @@ func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	if j.row.Notify && (!j.stopping || j.row.State == HostedTimedOut) && j.row.Notice == NoticeNone {
 		j.row.Notice = NoticePending
 	}
+	if j.raceDisp.Suppress {
+		// A race_group sibling that lost, or failed before its gate while
+		// others race on, sends no separate mail of either kind (decisions
+		// (8082), (8091)); exec.list and exec.tail carry its outcome.
+		if j.row.Notice == NoticePending {
+			j.row.Notice = NoticeSuppressed
+		}
+		j.stopOwed = false
+	}
 	// Any observer can reread all owners before this job reaches the
 	// session. Replace its running contribution under the same lock.
 	if !h.closed && (j.row.Notice == NoticePending || j.stopOwed) {
@@ -1679,6 +1709,7 @@ func (h *Hosted) Close() error {
 			h.retry.Stop()
 		}
 		h.mu.Unlock()
+		raceErr := h.closeRace()
 		h.background.Wait()
 		var lockErr error
 		if closer, ok := h.opts.Locks.(io.Closer); ok {
@@ -1689,7 +1720,7 @@ func (h *Hosted) Close() error {
 		if h.opts.ColdStore != nil {
 			coldErr = h.opts.ColdStore.Close()
 		}
-		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr)
+		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr, raceErr)
 	})
 	// Only owner counts changed. The lock projector is already closed.
 	if released && h.opts.OnRunning != nil {

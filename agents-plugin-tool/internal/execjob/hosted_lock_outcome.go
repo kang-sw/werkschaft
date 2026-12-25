@@ -78,6 +78,7 @@ func (h *Hosted) settleLockOutcomeLocked(j *hostedJob) {
 		outcome = wslock.MergeOutcome(outcome, wslock.OutcomeFail)
 	}
 	row.LockOutcome = h.lockOutcome(row.LockDomain, outcome)
+	h.settleRaceLocked(j)
 }
 
 func (h *Hosted) lockOutcome(domain, outcome string) string {

@@ -119,6 +119,16 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		}
 		locks = projector // never a typed-nil interface
 	}
+	// race_group tie-breaks keep the less-congested host. The score runs under
+	// the race coordinator's lock, so it reads the projector's cached view (no
+	// lane snapshot I/O) and never calls into Hosted.
+	var raceScore func(profile, lane string) float64
+	if projector != nil {
+		raceScore = func(profile, lane string) float64 {
+			state, _ := projector.CachedState()
+			return wslockview.CongestionScore(state, profile, lane)
+		}
+	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{
 		LockBinary:   binary,
 		LockFinished: link.lockFinished,
@@ -130,6 +140,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		ExitDir:      filepath.Join(dir, hostedExecExitsName),
 		Log:          logw,
 		OnRunning:    onRunning,
+		RaceScore:    raceScore,
 	})
 	if err != nil {
 		if projector != nil {

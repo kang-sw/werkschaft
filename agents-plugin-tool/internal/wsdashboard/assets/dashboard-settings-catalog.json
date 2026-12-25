@@ -2,6 +2,7 @@
   {"key":"codex.app_server_multiplexer","section":"hosted","control":"toggle","label":"js.settings.key.codex.app_server_multiplexer.label","description":"js.settings.key.codex.app_server_multiplexer.description","selectors":[],"subgroup":"hosted-main"},
   {"key":"agent.harness_instructions.*","section":"prompts","control":"harness_instructions","label":"js.settings.key.agent.harness_instructions.label","description":"js.settings.key.agent.harness_instructions.description","selectors":[]},
   {"key":"exec.lock_sync_excludes","section":"execution","control":"textarea","label":"js.settings.key.exec.lock_sync_excludes.label","description":"js.settings.key.exec.lock_sync_excludes.description","selectors":[]},
+  {"key":"exec.race_group_max_siblings","section":"execution","control":"number","label":"js.settings.key.exec.race_group_max_siblings.label","description":"js.settings.key.exec.race_group_max_siblings.description","selectors":[]},
   {
     "key": "exec.lock_profiles",
     "section": "execution",

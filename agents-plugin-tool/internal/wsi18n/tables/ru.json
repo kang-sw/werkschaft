@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "Открыть",
   "js.settings.key.exec.lock_sync_excludes.label": "Исключения удалённой синхронизации",
   "js.settings.key.exec.lock_sync_excludes.description": "JSON-массив строк с шаблонами исключения. Глобальные шаблоны, шаблоны репозитория, проекта и профиля объединяются; пустой массив сохраняет унаследованные исключения. Объединение с sync_excludes каждого вызова. См.: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "Лимит попыток группы гонки",
+  "js.settings.key.exec.race_group_max_siblings.description": "Максимальное число попыток exec.locked с общим токеном race_group, которые могут ждать одновременно до выбора победителя; следующая попытка отклоняется. От 2 до 4, по умолчанию 2. Только глобально.",
   "wb.csr.conflict_settled": "Обработано на сервере, пока вы редактировали — ваш черновик сохранён.",
   "wb.csr.conflict_deleted": "Удалено с сервера, пока вы редактировали — ваш черновик сохранён.",
   "wb.csr.conflict_dismiss": "Закрыть",

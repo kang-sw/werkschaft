@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "Open",
   "js.settings.key.exec.lock_sync_excludes.label": "Remote sync exclusions",
   "js.settings.key.exec.lock_sync_excludes.description": "JSON string array of remote sync exclude patterns. Global, repository, project, and profile patterns are combined; empty arrays retain inherited exclusions. Union with per-call sync_excludes. See: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "Race group attempt limit",
+  "js.settings.key.exec.race_group_max_siblings.description": "Maximum exec.locked attempts sharing one race_group token that may wait at once before a winner is chosen; the next attempt is rejected. 2-4, default 2. Global only.",
   "wb.csr.conflict_settled": "Settled on the server while you were editing — your draft is kept.",
   "wb.csr.conflict_deleted": "Removed on the server while you were editing — your draft is kept.",
   "wb.csr.conflict_dismiss": "Dismiss",

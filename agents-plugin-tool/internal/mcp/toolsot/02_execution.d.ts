@@ -115,7 +115,7 @@ declare namespace ws {
   namespace exec {
     /**
      * Run heavy local compute with cmd or exe+args and reason; no profile is needed. Heavy work includes builds, tests, installs, simulation, verification, rendering, and batch compute. A configured profile optionally offloads it remotely. Do not wrap thin local clients waiting on another host (plain ssh, curl, remote monitors) in a local lock; run them with exec.shell or exec.run instead. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
-     * @wireDesc Heavy local compute: cmd or exe+args, plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Remote profile (exec.lock_profiles) required for sync/fetch/hold; hold runs locally, forbids sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.
+     * @wireDesc Heavy local compute: cmd or exe+args plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Sync/fetch/hold need profile (exec.lock_profiles); hold is local, no sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.
      * @tier 0
      * @brief Heavy local compute; pass reason, optional remote profile. End turn on async.
      */
@@ -229,6 +229,11 @@ declare namespace ws {
        * @wireOmit
        */
       job_breakaway?: boolean;
+      /**
+       * Same-session token, 1-64 [A-Za-z0-9._-]. Siblings race; the first lock winner runs and losers cancel before sync or payload. Requires async true, not hold. Cap: exec.race_group_max_siblings.
+       * @wireOmit
+       */
+      race_group?: string;
     }): string;
   }
 }

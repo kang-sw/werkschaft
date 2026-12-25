@@ -51,7 +51,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 			t.Fatalf("%s must be integer", field)
 		}
 	}
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "reason", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "reason", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway", "race_group"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
