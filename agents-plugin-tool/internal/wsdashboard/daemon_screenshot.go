@@ -374,6 +374,11 @@ type tierBRenderConfig struct {
 	Height      int    `json:"height"`
 }
 
+// Sandboxed capability loads can omit even the render cookie. Mark the
+// entire Playwright context, including redirected and cookie-free requests.
+// This header only restricts file access and never authenticates a caller.
+const screenshotRenderHeader = "X-Ws-Screenshot-Render"
+
 // tierBRenderScript executes inside Node using a caller-configured Playwright
 // module. All config (including the short-lived loopback-only cookie) is read
 // from stdin so credentials never appear in argv or environment variables.
@@ -391,6 +396,7 @@ const fs = require('node:fs');
     const context = await browser.newContext({
       viewport: { width: cfg.width || 1440, height: cfg.height || 900 },
       locale: 'en-US',
+      extraHTTPHeaders: { '` + screenshotRenderHeader + `': '1' },
       serviceWorkers: 'block'
     });
     try {

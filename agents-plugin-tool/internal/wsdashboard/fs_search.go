@@ -185,7 +185,7 @@ func (d *Daemon) browseCandidates(root string) []fileCandidate {
 
 // handleFSFind serves the name search.
 func (d *Daemon) handleFSFind(w http.ResponseWriter, r *http.Request, replyID string) {
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	q := r.URL.Query().Get("q")
 	if !ok || len(q) > filesQueryMax || strings.ContainsRune(q, 0) {
@@ -202,7 +202,7 @@ func (d *Daemon) handleFSFind(w http.ResponseWriter, r *http.Request, replyID st
 // handleFSSearch serves the content search. A text that does not compile
 // as a regular expression answers 400 with the reason.
 func (d *Daemon) handleFSSearch(w http.ResponseWriter, r *http.Request, replyID string) {
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	root, session, ok := d.browseRootWith(r, replyID, deny)
 	query := r.URL.Query()
 	q := query.Get("q")

@@ -176,6 +176,9 @@ func TestFSLocalOutsideAndDeniedFilesRequireLogin(t *testing.T) {
 			for _, login := range []bool{false, true} {
 				v := o.local
 				v.localCookie = login
+				// Credential denial is pinned for an agent's ws/daemon.curl
+				// request, which holds the localhost credential.
+				v.agent = login && !c.allowed
 				r := serve(o.d, v, route.method, route.target, route.body)
 				want := http.StatusUnauthorized
 				if login {
@@ -215,6 +218,7 @@ func TestFSLocalRechecksResolvedParentBeforeReading(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr, req.Host = o.local.peer, o.local.host
+	req = agentCurl(req)
 	if _, err := readViewerDir(req, parent); err == nil {
 		t.Error("listing followed a swapped sensitive directory")
 	}
@@ -233,7 +237,7 @@ func TestFSLocalDenylistOnOwnRootCapabilities(t *testing.T) {
 		if target == "" {
 			t.Fatal("missing test capability")
 		}
-		if r := o.read(target); r.Code != 404 {
+		if r := o.readAs(o.agent, target); r.Code != 404 {
 			t.Errorf("local sensitive capability = %d %s", r.Code, r.Body.String())
 		}
 		// The same ordinary, in-root path keeps the previous LAN policy.
@@ -248,12 +252,12 @@ func TestFSLocalDenylistAcrossReadRoutes(t *testing.T) {
 	o.write(t, o.home, "safe.txt", "SEARCH-SAFE")
 	o.write(t, o.home, ".ssh/secret.txt", "SEARCH-DENIED")
 	for _, route := range []string{"find?q=secret", "search?q=SEARCH"} {
-		r := o.read("/s/livesession/fs/" + route + "&root=" + url.QueryEscape(o.home))
+		r := o.readAs(o.agent, "/s/livesession/fs/"+route+"&root="+url.QueryEscape(o.home))
 		if r.Code != 200 || strings.Contains(r.Body.String(), "secret.txt") || strings.Contains(r.Body.String(), "SEARCH-DENIED") {
 			t.Errorf("sensitive search %s = %d %s", route, r.Code, r.Body.String())
 		}
 	}
-	if code, a := fsSearch(t, o.pageFixture, "q=SEARCH&root="+url.QueryEscape(o.home)); code != 200 || len(a.Files) != 1 || a.Files[0].Path != "safe.txt" {
+	if code, a := fsSearchAs(t, o.pageFixture, o.agent, "q=SEARCH&root="+url.QueryEscape(o.home)); code != 200 || len(a.Files) != 1 || a.Files[0].Path != "safe.txt" {
 		t.Errorf("sensitive content search = %d %+v", code, a)
 	}
 	for _, name := range outsideDenied {
@@ -275,19 +279,19 @@ func TestFSLocalDenylistAcrossReadRoutes(t *testing.T) {
 			if filepath.IsAbs(path) || strings.HasPrefix(path, "~/") {
 				want = http.StatusForbidden
 			}
-			if code, _ := o.open(t, o.local, path); code != want {
+			if code, _ := o.open(t, o.agent, path); code != want {
 				t.Errorf("deny mint %s = %d, want %d", path, code, want)
 			}
 			for _, route := range []string{"file", "image", "fs/preview", "fs/raw"} {
 				target := "/s/livesession/" + route + "?path=" + url.QueryEscape(path)
-				if r := o.read(target); r.Code != 404 || strings.Contains(r.Body.String(), "DENIED-SECRET") {
+				if r := o.readAs(o.agent, target); r.Code != 404 || strings.Contains(r.Body.String(), "DENIED-SECRET") {
 					t.Errorf("deny %s = %d %s", target, r.Code, r.Body.String())
 				}
 			}
 		}
 		for _, dir := range dirs {
 			for _, query := range []string{"dir=" + url.QueryEscape(dir), "root=" + url.QueryEscape(dir)} {
-				if r := o.read("/s/livesession/fs/list?" + query); r.Code != 404 {
+				if r := o.readAs(o.agent, "/s/livesession/fs/list?"+query); r.Code != 404 {
 					t.Errorf("deny list %s = %d", query, r.Code)
 				}
 			}

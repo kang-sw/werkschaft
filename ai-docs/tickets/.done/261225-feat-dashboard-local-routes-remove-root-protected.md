@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 507eed6f53e88a2c
 sage-review-completeness-reviewed: 507eed6f53e88a2c
+completed: 2026-12-25
 ---
 
 # Remove root-protected Blocking on Local-Only Dashboard File Routes (Option C)
@@ -131,3 +132,26 @@ Source inspection of `agents-plugin-tool/internal/wsdashboard/` showed why this 
 - `go vet ./internal/wsdashboard/... ./internal/mcp/... ./internal/wsagent/...`.
 
 **Completion:** Phase 1 is complete when owner local viewers reach local-only dashboard paths without `root_protected` / `sensitive_path` blocking (including AGY slot `brain/` images), all non-local, `daemon.curl`, `daemon.screenshot` render-only, and MCP/agent credential guards remain proven intact, and all verification commands above pass and are recorded in `### Result`.
+
+### Result (df605c6378) - 2026-12-25
+
+- Applied (7534)=b to the dashboard's local owner file routes. `fileViewer` selects an empty credential-base set only for a verified owner. Other callers and the shared worktree readers keep the full set. Existing origin, path, containment, identity-swap, startup, immutable attachment edit and ETag checks still apply.
+- The private request-context marker in `daemon_curl.go:386` excludes in-process curl. The Tier B context sends a deny-only header even on cookie-free sandbox capability loads (`daemon_screenshot.go:380,399`, `fs_local.go:29-33`). Capability redemption checks the current request. This remains T0 per (7884) because the marker is internal and has no effect on MCP arguments, hello or persisted data.
+- Under lead decision (7947), owners can read named protected folders even when the home directory is unknown. Other callers keep the name fallback. The startup guard uses actual home paths, and an unknown home still limits outside grants to one file.
+- Merged develop `9d1cd2a2bb` without conflicts in `ebb79e9ebe` per (7997). Like release notes, About and notices are authenticated reads of embedded metadata. The owner, curl, a valid Tier B cookie and a LAN token can read them. A render header alone grants nothing. No production changes were needed for About.
+- Updated `ws-mcp.md` to remove the obsolete board and live-ring link requirement and describe the owner policy. Replaced three unrelated browser fixture console allowances with same-origin GET stubs (#489). No frontend bundles or translations changed.
+
+Verification from `agents-plugin-tool/` before and after integration
+
+- Before integration, `go test -timeout 90m -race -count=1 -parallel 8 -v ./internal/wsdashboard/...` passed on the code at `42915fbae6` with 9,850 passes including subtests and eight fixture or opt-in skips. Five expected malformed-cookie diagnostics came from the five cases in unchanged `theme_test.go:42-58`. The first 40-minute run exhausted the package budget. Both affected theme tests passed in isolation and the complete rerun. Per (7997) no second full run was needed after the conflict-free merge.
+- Integrated dashboard race tests with `go test -timeout 12m -race -count=1 -run` in `./internal/wsdashboard/` for `^Test(FSOwner|About|FSDownloadLANRefusesSecrets|FSLocalDenylist|FSWriteRefusesStartupLocations|CountWorktreeTextLines|ProviderCredentialProtectionMissingName|ScopedReadSecretNamesKeepLANPolicy)` passed 31 cases, including real curl, spoof attempts, Tier B and LAN checks on AGY slot brain and home fixtures.
+- `go test -timeout 12m -race -count=1 -run '^Test(FSNative|WhiteboardReferenced|WhiteboardReadReferenced|GitSearchRefuses|GitSearchCountsRetiring)' ./internal/mcp/` passed 45 cases. `go test -timeout 12m -race -count=1 -run '^TestCapabilityGrant' ./internal/wsagent/` passed 146.
+- Browser-tagged `TestLinkFolderBrowser` and `TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation` both passed. An overlay omitting only the render header reproduced a 200 with protected fixture content where the test required 404. The unmarked owner control stayed 200.
+- `go test -timeout 8m -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil/`, `TestJSTestwaitRatchet`, `node --check`, `go build` and `go vet` for `./internal/wsdashboard/... ./internal/mcp/... ./internal/wsagent/...`, gofmt and `git diff --check` passed. Integrated checks had no skips or warnings.
+- A separate real Chromium check against a loopback fixture confirmed the render marker reached the cookie-free sandbox document, its nested image and a sandboxed srcdoc image.
+
+Full review of `9d1cd2a2bb..df605c6378` by four independent large reviewers recorded clean receipts for correctness, fit, test and performance. No Critical or Important findings. Under (7997) the minor findings remain deferred.
+
+- Owner requests repeat the cached localhost cookie check, including an HMAC and lock. The owner avoids the credential-base construction and identity scans.
+- The owner set uses an empty home sentinel to keep `fs_denied.go` unchanged. New startup and grant checks must use `guardHomes`. Other fit notes concerned the test-only `openLocalContained` wrapper, header capitalization and placement of the About matrix.
+- The Linux process-environment route test now covers the agent only. The owner still encounters `deniedProcEnviron` in `fs_denied.go:240,349`. Protected owner positives remain untested for find, search, git marks, watch, worktrees and the standalone file page. The marker in the swapped-parent helper test is redundant.

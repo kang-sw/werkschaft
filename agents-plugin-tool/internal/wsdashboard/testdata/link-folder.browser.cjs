@@ -2,7 +2,10 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, rid] = process.argv.slice(2);
-const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]|Failed to load resource: the server responded with a status of (403 \(Forbidden\)|404 \(Not Found\)).*\/fs\/(stat|outside)/;
+// Only the missing outside path may fail an fs/stat or fs/outside fetch: the
+// verified local owner is never refused a protected path (no 403).
+const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]|Failed to load resource: the server responded with a status of 404 \(Not Found\).*\/fs\/(stat|outside)/;
+const PROTECTED_MSG = 'Protected system or credential path cannot be opened';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function until(fn, label, ms = 12000) {
@@ -46,6 +49,22 @@ async function ensureConvoVisible(frame) {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
     ctx.setDefaultTimeout(12000);
+
+    // The fixture daemon wires no config registry, lock service or alert
+    // history, yet the shell fetches them at boot. Answer exactly those
+    // same-origin GETs with empty payloads; every file route stays real.
+    const origin = new URL(base).origin;
+    const stubGet = async (match, body) => ctx.route(
+      (u) => u.origin === origin && match(u),
+      (route) => route.request().method() === 'GET' ? route.fulfill({ json: body(new URL(route.request().url())) }) : route.continue());
+    await stubGet((u) => u.pathname === '/api/config/snapshot',
+      (u) => ({ scope: u.searchParams.get('scope'), path: null, entries: [] }));
+    await stubGet((u) => u.pathname === '/api/locks' && u.search === '?history=0', () => ({
+      rev: 0, can_fence: false, hosts: [], active: [], queued: [], history: [],
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+    }));
+    await stubGet((u) => u.pathname === '/api/alerts/history',
+      () => ({ rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] }));
 
     const statRequests = [];
     const errors = [];
@@ -115,13 +134,14 @@ async function ensureConvoVisible(frame) {
     assert.equal(fileProbe.searchParams.get('path'), 'tilde-doc.md');
     await frame.locator('[data-kind="preview"]', { hasText: 'Hello tilde file' }).waitFor({ state: 'visible' });
 
-    // 5. Protected path (~/.ssh/id_rsa) shows distinct 403 protected message in preview card.
+    // 5. The verified local owner previews a formerly protected path
+    // (~/.ssh/id_rsa): the card shows the file's actual content, never the
+    // protected message.
     await ensureConvoVisible(frame);
     await frame.locator('a[data-wl="file"]', { hasText: 'Protected key' }).click();
-    await until(async () => {
-      const txt = await frame.locator('[data-kind="preview"] .pv-none p').first().textContent().catch(() => '');
-      return txt && txt.trim() === 'Protected system or credential path cannot be opened';
-    }, '403 protected preview message');
+    await frame.locator('[data-kind="preview"]', { hasText: 'FAKE-SSH-PRIVATE-KEY' }).waitFor({ state: 'visible' });
+    assert.ok(!(await frame.evaluate(() => document.body.innerText || '')).includes(PROTECTED_MSG),
+      'owner preview of ~/.ssh/id_rsa must not show the protected message');
 
     // 6. Missing outside path shows 404 gone message distinct from protected.
     await ensureConvoVisible(frame);
@@ -131,14 +151,19 @@ async function ensureConvoVisible(frame) {
       return txt && txt.trim() === 'This file is no longer available. Reopen it from the board.';
     }, '404 gone preview message');
 
-    // 7. Protected outside HTML -> Open in new tab (openOutsideTab) shows protected toast.
+    // 7. Formerly protected outside HTML (~/.ssh/secret.html) -> Open in new
+    // tab (openOutsideTab) opens the file's oview page in a tab of its own,
+    // with no protected toast.
     await ensureConvoVisible(frame);
     await frame.locator('a[data-wl="file"]', { hasText: 'Protected html' }).click({ button: 'right' });
+    const popupOpened = ctx.waitForEvent('page');
     await frame.locator('.lmenu button', { hasText: 'Open in new tab' }).click();
-    await until(async () => {
-      const txt = await frame.evaluate(() => document.body.innerText || '');
-      return txt.includes('Protected system or credential path cannot be opened');
-    }, '403 protected toast on openOutsideTab');
+    const popup = await popupOpened;
+    await popup.waitForURL((u) => u.pathname.startsWith('/s/' + encodeURIComponent(rid) + '/fs/oview/'));
+    await popup.locator('h1', { hasText: 'Secret' }).waitFor({ state: 'visible' });
+    assert.ok(!(await frame.evaluate(() => document.body.innerText || '')).includes(PROTECTED_MSG),
+      'owner openOutsideTab of ~/.ssh/secret.html must not toast the protected message');
+    await popup.close();
 
     assert.deepEqual(errors, [], 'unexpected browser errors: ' + errors.join('; '));
     console.log('link-folder.browser.cjs OK (stat probes=' + statRequests.length + ')');

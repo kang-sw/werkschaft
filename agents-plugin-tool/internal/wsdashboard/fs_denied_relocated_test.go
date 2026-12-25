@@ -7,22 +7,26 @@ import (
 	"testing"
 )
 
+// assertOrdinaryLocalReads pins that path stays readable for the owner and
+// under an agent's full credential deny set alike.
 func assertOrdinaryLocalReads(t *testing.T, o *outsideFixture, path string) {
 	t.Helper()
 	routes := []string{"file", "fs/preview"}
 	if _, image := imageType(path); image {
 		routes = append(routes, "fs/raw", "image")
 	}
-	for _, route := range routes {
-		if r := o.read("/s/livesession/" + route + "?path=" + url.QueryEscape(path)); r.Code != 200 {
-			t.Errorf("ordinary %s %q = %d %s", route, path, r.Code, r.Body.String())
+	for _, v := range []viewer{o.local, o.agent} {
+		for _, route := range routes {
+			if r := o.readAs(v, "/s/livesession/"+route+"?path="+url.QueryEscape(path)); r.Code != 200 {
+				t.Errorf("%s: ordinary %s %q = %d %s", v.name, route, path, r.Code, r.Body.String())
+			}
 		}
-	}
-	if code, _ := o.open(t, o.local, path); code != 200 {
-		t.Errorf("ordinary mint %q = %d", path, code)
-	}
-	if r := o.read("/s/livesession/fs/list?root=" + url.QueryEscape(filepath.Dir(path))); r.Code != 200 {
-		t.Errorf("ordinary listing = %d %s", r.Code, r.Body.String())
+		if code, _ := o.open(t, v, path); code != 200 {
+			t.Errorf("%s: ordinary mint %q = %d", v.name, path, code)
+		}
+		if r := o.readAs(v, "/s/livesession/fs/list?root="+url.QueryEscape(filepath.Dir(path))); r.Code != 200 {
+			t.Errorf("%s: ordinary listing = %d %s", v.name, r.Code, r.Body.String())
+		}
 	}
 }
 

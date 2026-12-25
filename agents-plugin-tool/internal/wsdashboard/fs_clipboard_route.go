@@ -24,8 +24,10 @@ import (
 //   - every path names an existing entry inside the browsing root (the
 //     session's project root, or the root field under browseRootParam's
 //     rules), lexically and once resolved through every symlink
-//     (containedEntry), and passes the sensitive-path denylist as written and
-//     as resolved (denySet.localPath); a file or a folder, never a device,
+//     (containedEntry), and passes the request's sensitive-path denylist
+//     (fileViewer: none for the local owner, the full list for an
+//     agent-reachable local requester) as written and as resolved
+//     (denySet.localPath); a file or a folder, never a device,
 //     a pipe, or a socket. "" and "." (the root itself) are no selection.
 //   - the list holds one to fsClipboardMax distinct paths, and one refused
 //     path refuses the whole request, so the clipboard is never half written.
@@ -130,7 +132,7 @@ func (d *Daemon) hostFileTargets(w http.ResponseWriter, r *http.Request, replyID
 		http.Error(w, fmt.Sprintf("paths must hold 1 to %d entries", fsClipboardMax), http.StatusBadRequest)
 		return t, false
 	}
-	deny := newDenySet()
+	deny := d.fileViewer(r).newDenySet()
 	if req.Root != "" || replyID == LocalBrowseAnchor {
 		var problem *rootProblem
 		if root, problem = validateBrowseRoot(deny, req.Root); problem != nil {

@@ -171,6 +171,26 @@ func entryDenySet(root, path string) (*denySet, int) {
 	return newDenySet(), 0
 }
 
+// attachmentAccess is the attachment exception for a viewer that needs one.
+// An owner's set protects no credential base, so an owner takes the ordinary
+// path checks instead (status zero). Read-only edit classification keeps the
+// plain attachmentAccess for every viewer.
+func (v fileViewerPolicy) attachmentAccess(path string) (*denySet, int) {
+	if v.owner {
+		return nil, 0
+	}
+	return attachmentAccess(path)
+}
+
+// entryDenySet is entryDenySet under the viewer's policy. Callers run the
+// invalid-entry preflight (validEntrySyntax) first.
+func (v fileViewerPolicy) entryDenySet(root, path string) (*denySet, int) {
+	if v.owner {
+		return v.newDenySet(), 0
+	}
+	return entryDenySet(root, path)
+}
+
 func (s *denySet) attachmentTarget(target, spelling string) bool {
 	if s.attachment == nil {
 		return true

@@ -38,7 +38,7 @@ func (d *Daemon) handleFSStat(w http.ResponseWriter, r *http.Request, replyID st
 		http.Error(w, "invalid local entry path", http.StatusBadRequest)
 		return
 	}
-	deny, attachmentStatus := entryDenySet(rawRoot, path)
+	deny, attachmentStatus := d.fileViewer(r).entryDenySet(rawRoot, path)
 	if attachmentStatus != 0 && attachmentStatus != http.StatusOK {
 		if attachmentStatus == http.StatusNotFound {
 			fsNotFound(w)

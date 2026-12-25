@@ -14,8 +14,8 @@ import (
 )
 
 // localDownload asks the route as a browser on this machine, with extra
-// request headers.
-func localDownload(t *testing.T, f *pageFixture, method, target string, hdr map[string]string) *httptest.ResponseRecorder {
+// request headers and optional request marks (agentCurl).
+func localDownload(t *testing.T, f *pageFixture, method, target string, hdr map[string]string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 	local, _ := fsViewers(t, f)
 	req := httptest.NewRequest(method, target, nil)
@@ -24,7 +24,7 @@ func localDownload(t *testing.T, f *pageFixture, method, target string, hdr map[
 		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
-	localhostTestHandler(t, f.d).ServeHTTP(rec, req)
+	localhostTestHandler(t, f.d).ServeHTTP(rec, marked(req, marks))
 	return rec
 }
 
@@ -128,18 +128,19 @@ func TestFSDownloadRefusesSensitivePaths(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".ssh", "id_rsa"), "PRIVATE-KEY")
 	writeFile(t, filepath.Join(home, "plain.txt"), "PLAIN")
 	f := startPageFixture(t, lanMode)
-	get := func(path string) *httptest.ResponseRecorder {
-		return localDownload(t, f, http.MethodGet, "/s/livesession/fs/download?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(path), nil)
+	get := func(path string, marks ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
+		return localDownload(t, f, http.MethodGet, "/s/livesession/fs/download?root="+url.QueryEscape(home)+"&path="+url.QueryEscape(path), nil, marks...)
 	}
 	if rec := get("plain.txt"); rec.Code != http.StatusOK || rec.Body.String() != "PLAIN" {
 		t.Fatalf("plain file under home = %d %q, want 200", rec.Code, rec.Body.String())
 	}
-	if rec := get(".ssh/id_rsa"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRIVATE") {
+	// Credential refusals are pinned for an agent's ws/daemon.curl request.
+	if rec := get(".ssh/id_rsa", agentCurl); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRIVATE") {
 		t.Errorf("credential file = %d %q, want 404", rec.Code, rec.Body.String())
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(home, ".ssh", "id_rsa"), filepath.Join(home, "harmless.txt")); err == nil {
-			if rec := get("harmless.txt"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRIVATE") {
+			if rec := get("harmless.txt", agentCurl); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRIVATE") {
 				t.Errorf("symlink to a credential file = %d %q, want 404", rec.Code, rec.Body.String())
 			}
 		}
