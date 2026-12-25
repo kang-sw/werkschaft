@@ -384,23 +384,24 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   h.bootPill();
   const btn = h.board.querySelector('.board-hold-all');
 
+  // Hold all is server-backed (all_open): asks inside closed <details> count too.
   assert.equal(btn.disabled, false);
-  assert.equal(btn.title, 'Hold 1 visible open ask for later');
+  assert.equal(btn.title, 'Hold 2 open asks for later');
 
   // Opening closed <details> fires non-bubbling toggle captured by #r-board with zero layout reads.
   h.resetReads();
   det.open = true;
   det.dispatchEvent({ type: 'toggle', bubbles: false }, false);
   assert.equal(h.reads(), 0);
-  assert.equal(btn.title, 'Hold 2 visible open asks for later');
+  assert.equal(btn.title, 'Hold 2 open asks for later');
 
-  // Folding topic via .topic-state button disables hold-all immediately.
+  // Folding the topic keeps its asks in scope: the server holds folded asks too.
   t1.querySelector('.topic-state').click();
   assert.equal(t1.getAttribute('data-size'), 'fold');
-  assert.equal(btn.disabled, true);
-  assert.equal(btn.title, 'No visible open asks to hold');
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.title, 'Hold 2 open asks for later');
 
-  // Direct syncHoldAll performs zero layout reads and honors [data-max] / [data-overview-live] on folded topics.
+  // Direct syncHoldAll performs zero layout reads whether the folded topic is maximized or not.
   h.resetReads();
   t1.setAttribute('data-max', '');
   h.win.WsCards.syncHoldAll();
@@ -409,9 +410,10 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   t1.removeAttribute('data-max');
   h.win.WsCards.syncHoldAll();
   assert.equal(h.reads(), 0);
-  assert.equal(btn.disabled, true);
+  assert.equal(btn.disabled, false);
 
-  // Unfolding re-enables with 2 open asks; drafting + per-item hold disables synchronously with 0 layout reads.
+  // Unfold; a draft does not take an ask out of scope (only explicit answers outrank holds),
+  // per-item holds do, synchronously and with 0 layout reads.
   t1.querySelector('.topic-state').click();
   assert.equal(btn.disabled, false);
   h.resetReads();
@@ -419,51 +421,77 @@ test('toolbar button syncs with zero layout reads across fold, details toggle, m
   t1.dispatchEvent({ type:'wb:note-change', bubbles:true });
   h.doc.getElementById('item-2').querySelector('.wb-hold-toggle').click();
   assert.equal(h.reads(), 0);
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.title, 'Hold 1 open ask for later');
+  // A drafted ask cannot be held per item; once the draft is cleared, holding it empties the scope.
+  h.win.WsBoardNotes.delete('item:1');
+  t1.dispatchEvent({ type:'wb:note-change', bubbles:true });
+  h.doc.getElementById('item-1').querySelector('.wb-hold-toggle').click();
+  assert.equal(h.reads(), 0);
   assert.equal(btn.disabled, true);
+  assert.equal(btn.title, 'No open asks to hold');
 });
 
-test('holdAll modal confirmation intersects open asks mid-modal and toasts + rolls back on failure', async () => {
+test('holdAll modal confirms the all_open scope, discloses filtered-out asks, and toasts without holding on failure', async () => {
   const h = makeHarness();
   const a1 = h.makeAsk(1);
   const a2 = h.makeAsk(2);
   const a3 = h.makeAsk(3);
+  const a4 = h.makeAsk(4);
   const t1 = h.makeTopic('t1', [a1, a2, a3]);
+  const t2 = h.makeTopic('t2', [a4], 'waiting');
   h.board.appendChild(t1);
+  h.board.appendChild(t2);
   h.mount();
   h.bootPill();
   const btn = h.board.querySelector('.board-hold-all');
-  assert.equal(btn.title, 'Hold 3 visible open asks for later');
+  assert.equal(btn.title, 'Hold 4 open asks for later');
+  // The topic-state filter hides t2.
+  t2.setAttribute('data-state-filtered', '');
+  h.win.WsCards.syncHoldAll();
+  assert.equal(btn.title, 'Hold 3 open asks for later');
+  const settle = () => new Promise((r) => setImmediate(r));
 
-  // Clicking opens wsConfirm with primary tone (.pbtn.go).
+  // Filtered view: the confirm names the scope and discloses asks in topics the filter hides.
   btn.click();
-  const dlg = h.body.querySelector('dialog.ws-confirm');
+  let dlg = h.body.querySelector('dialog.ws-confirm');
   assert.ok(dlg);
-  assert.equal(dlg.querySelector('h2').textContent, 'Hold 3 visible open asks for later?');
-  const yes = dlg.querySelector('.pbtn.go');
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 3 open asks for later? 1 more open ask in topics hidden by the filter stays open.');
+  let yes = dlg.querySelector('.pbtn.go');
   assert.ok(yes, 'confirm action uses primary .pbtn.go');
-
-  // Mid-modal mutation: user types draft in #2 while modal is open.
-  h.win.WsBoardNotes.set('item:2', {text:'typing...'});
-  a2.dispatchEvent({ type:'wb:note-change', bubbles:true });
-
-  // Confirming intersects [1, 2, 3] with fresh visibleOpenAsks -> only ['1', '3'].
   yes.click();
-  await new Promise((r) => setImmediate(r));
+  await settle();
   assert.equal(h.fetches.length, 1);
-  assert.deepEqual(Array.from(h.fetches[0].body.ids), ['1', '3']);
-  assert.equal(h.fetches[0].body.held, true);
-  assert.equal(a1.classList.contains('wb-held'), true);
-  assert.equal(a2.classList.contains('wb-held'), false);
-  assert.equal(a3.classList.contains('wb-held'), true);
+  assert.match(h.fetches[0].url, /\/board\/holds$/);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[0].body)), { all_open: true, held: true, topics: ['t1'] });
+  // No optimistic flip: nothing reads as held until the server answers.
+  for (const a of [a1, a2, a3, a4]) assert.equal(a.classList.contains('wb-held'), false);
 
-  // Failing server response rolls back holds and emits warning toast.
+  // A failing response leaves every ask open and emits the warning toast.
   h.fetches[0].resolve({ ok: false, status: 500 });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(a1.classList.contains('wb-held'), false);
-  assert.equal(a3.classList.contains('wb-held'), false);
+  await settle();
+  for (const a of [a1, a2, a3, a4]) assert.equal(a.classList.contains('wb-held'), false);
   assert.equal(h.toasts.length, 1);
   assert.equal(h.toasts[0].msg, 'Could not save holds. Your asks are still open.');
   assert.equal(h.toasts[0].opts.kind, 'warn');
+  assert.equal(btn.disabled, false);
+
+  // Unfiltered view: whole-board all_open without topics or disclosure; the response reconciles DOM holds.
+  t2.removeAttribute('data-state-filtered');
+  h.win.WsCards.syncHoldAll();
+  assert.equal(btn.title, 'Hold 4 open asks for later');
+  btn.click();
+  dlg = h.body.querySelector('dialog.ws-confirm');
+  assert.equal(dlg.querySelector('h2').textContent, 'Hold 4 open asks for later?');
+  dlg.querySelector('.pbtn.go').click();
+  await settle();
+  assert.equal(h.fetches.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.fetches[1].body)), { all_open: true, held: true });
+  h.fetches[1].resolve({ ok: true, status: 200, json: () => Promise.resolve({ held: ['1', '2', '3', '4'], changed: ['1', '2', '3', '4'] }) });
+  await settle(); await settle();
+  for (const a of [a1, a2, a3, a4]) assert.equal(a.classList.contains('wb-held'), true);
+  assert.equal(h.toasts.length, 1);
+  assert.equal(btn.disabled, true);
 });
 
 test('gallery document scroll capture ignores unrelated targets and preserves valid callers', () => {
