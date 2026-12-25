@@ -68,6 +68,8 @@ func leadControlWrites(root, id string) map[string]struct {
 		"restart":         {"/agents/" + id + "/restart", nil},
 		"close":           {"/agents/" + id + "/close", nil},
 		"approval":        {"/agents/" + id + "/approvals/req-1", map[string]any{"behavior": "allow"}},
+		// The trusted revoke of an Owner-approved directory grant.
+		"owner grant revoke": {"/agents/" + id + "/grants/revoke", map[string]any{"grant_id": "g1"}},
 		// The moves between the daemon and a terminal; a takeover names a
 		// session that is no conversation of the runner.
 		"handoff":  {"/agents/" + id + "/handoff", nil},

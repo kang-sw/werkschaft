@@ -1,7 +1,6 @@
 ---
 title: "Track 3: .werkschaft/mcp/ 데몬 전면 프록시 · ws/doc·ws/do 통합 · 플레이북 권한 제어"
 parent: 261206-epic-werkschaft-extensibility-and-unified-marketplace
-blocked-by: 261206-feat-werkschaft-root-manifest-and-three-tier-trust
 related:
   261206-feat-werkschaft-custom-agents-and-cross-harness-skills: consumes custom playbook frontmatter mcp/grants opt-in declarations
   261206-feat-code-mode-shared-fs-and-raw-blobs: shares ws/do code-mode execution and blob/FS interchange

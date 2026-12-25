@@ -1,7 +1,6 @@
 ---
 title: "Track 4: 3등급 통합 마켓플레이스 UI · avatar/shader 에셋 팩 규격 수렴"
 parent: 261206-epic-werkschaft-extensibility-and-unified-marketplace
-blocked-by: 261206-feat-werkschaft-root-manifest-and-three-tier-trust
 related:
   261206-feat-werkschaft-custom-agents-and-cross-harness-skills: installs and updates declarative skills/agents packs via unified marketplace
   261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants: installs, consents, and manages external MCP servers via unified marketplace
@@ -36,7 +35,7 @@ Building on Track 1's common package manifest, `.werkschaft/` installation roots
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/config-settings-ui.md`
   - `ai-docs/manuals/dashboard-style.md`
-  - `ai-docs/manuals/frontend-typescript.md`
+  - `ai-docs/manuals/frontend-authoring.md`
   - `ai-docs/manuals/companion-pet-rigging.md`
   - `ai-docs/manuals/release-compatibility.md`
   - `ai-docs/manuals/performance.md`

@@ -186,6 +186,7 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		ctx: ctx, db: db, loader: loader, slots: slots, opts: opts, git: g, info: info, root: root,
 		langs: map[string]*langState{},
 	}
+	defer r.releaseLanguages()
 	if r.slots == nil {
 		r.slots = make(chan struct{}, min(4, runtime.NumCPU()))
 	}

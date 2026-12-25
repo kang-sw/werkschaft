@@ -1,7 +1,6 @@
 ---
 title: "Track 2: .werkschaft/agents/ 커스텀 플레이북 및 전 하네스 skills/ 브리지"
 parent: 261206-epic-werkschaft-extensibility-and-unified-marketplace
-blocked-by: 261206-feat-werkschaft-root-manifest-and-three-tier-trust
 ---
 
 # Track 2: `.werkschaft/agents/` Custom Playbooks and Cross-Harness `.werkschaft/skills/` Bridge

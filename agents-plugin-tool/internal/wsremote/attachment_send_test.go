@@ -218,6 +218,109 @@ func TestAttachmentSendRejectsSources(t *testing.T) {
 		})
 	}
 }
+
+// TestAttachmentSendScratchOutbox mirrors the MCP root shape (worktree first,
+// a verified <session>/outbox last) through the real send path: only outbox
+// contents attach, and scratch internals or links out of it stay refused.
+func TestAttachmentSendScratchOutbox(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	const outside = "outside the allowed folders"
+	for _, tc := range []struct {
+		name   string
+		source func(t *testing.T, session, other string) string
+		reason string // empty: the attachment is sent
+	}{
+		{"nested outbox file", func(t *testing.T, session, _ string) string {
+			return filepath.Join(session, "outbox", "renders", "still.png")
+		}, ""},
+		{"session root", func(t *testing.T, session, _ string) string { return filepath.Join(session, "root.txt") }, outside},
+		{"do-out", func(t *testing.T, session, _ string) string { return filepath.Join(session, "do-out", "spill.json") }, outside},
+		{"agents", func(t *testing.T, session, _ string) string {
+			return filepath.Join(session, "agents", "child", "handoff.md")
+		}, outside},
+		{"literal traversal", func(t *testing.T, session, _ string) string {
+			sep := string(filepath.Separator)
+			return filepath.Join(session, "outbox") + sep + ".." + sep + "do-out" + sep + "spill.json"
+		}, outside},
+		{"git component", func(t *testing.T, session, _ string) string {
+			path := filepath.Join(session, "outbox", ".git", "config")
+			attachmentMkdirWrite(t, path)
+			return path
+		}, "protected location"},
+		{"hard link", func(t *testing.T, session, _ string) string {
+			path := filepath.Join(session, "outbox", "linked.json")
+			if err := os.Link(filepath.Join(session, "do-out", "spill.json"), path); err != nil {
+				t.Skipf("hard link unavailable: %v", err)
+			}
+			return path
+		}, "protected location"},
+		{"symlink to sibling", func(t *testing.T, session, _ string) string {
+			return attachmentSymlink(t, filepath.Join(session, "do-out", "spill.json"), filepath.Join(session, "outbox", "sibling-link.json"))
+		}, outside},
+		{"symlink to other session", func(t *testing.T, session, other string) string {
+			return attachmentSymlink(t, filepath.Join(other, "outbox", "foreign.txt"), filepath.Join(session, "outbox", "foreign-link.txt"))
+		}, outside},
+		{"symlink to external secret", func(t *testing.T, session, _ string) string {
+			secret := filepath.Join(home, ".ssh", "id_fixture")
+			attachmentMkdirWrite(t, secret)
+			return attachmentSymlink(t, secret, filepath.Join(session, "outbox", "secret-link"))
+		}, "protected location"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, blobs, req := attachmentSendFixture(t, false)
+			scratch := filepath.Join(t.TempDir(), "scratch")
+			session, other := filepath.Join(scratch, "lead"), filepath.Join(scratch, "other")
+			for _, p := range []string{"outbox/renders/still.png", "root.txt", "do-out/spill.json", "agents/child/handoff.md"} {
+				attachmentMkdirWrite(t, filepath.Join(session, filepath.FromSlash(p)))
+			}
+			attachmentMkdirWrite(t, filepath.Join(other, "outbox", "foreign.txt"))
+			req.Roots = append(req.Roots, filepath.Join(session, "outbox"))
+			path := tc.source(t, session, other)
+			req.Content = "See " + attachmentTag(path)
+			_, err := s.SendReplyAttachments(req)
+			if tc.reason == "" {
+				if err != nil || len(attachmentReplies(t, s)) != 1 || blobs.count() != 1 {
+					t.Fatalf("send: %v replies %d uploads %d", err, len(attachmentReplies(t, s)), blobs.count())
+				}
+				return
+			}
+			code(t, err, AttachmentRejected)
+			// The sender's display name replaces the source name ahead of the
+			// validator's reason, and no host path reaches the agent.
+			msg := err.Error()
+			if !strings.Contains(msg, "shared.txt: "+tc.reason) || strings.Contains(msg, filepath.Base(path)) {
+				t.Fatalf("error %q, want display name with %q", msg, tc.reason)
+			}
+			if tc.reason == outside && (!strings.Contains(msg, "outbox/ folder in the session scratchpad") || !strings.Contains(msg, "absolute path")) {
+				t.Fatalf("error lacks allowed-folder guidance: %q", msg)
+			}
+			for _, host := range []string{path, scratch, req.Roots[0], home} {
+				if strings.Contains(msg, host) {
+					t.Fatalf("error leaks %q: %q", host, msg)
+				}
+			}
+			if len(attachmentReplies(t, s)) != 0 || blobs.count() != 0 {
+				t.Fatal("rejected send wrote reply or blob")
+			}
+		})
+	}
+}
+func attachmentMkdirWrite(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	attachmentWrite(t, path, []byte("fixture"))
+}
+func attachmentSymlink(t *testing.T, target, path string) string {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	return path
+}
 func TestAttachmentSendCapabilityAndLocal(t *testing.T) {
 	for _, local := range []bool{false, true} {
 		t.Run(fmt.Sprint(local), func(t *testing.T) {
