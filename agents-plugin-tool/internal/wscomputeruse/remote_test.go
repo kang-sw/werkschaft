@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -243,6 +244,23 @@ func TestRemoteCleanupOnEveryExitPath(t *testing.T) {
 			if out.err != nil || !strings.Contains(out.result.Text, "E_TIMEOUT") || !strings.HasSuffix(out.result.Text, "[exit 1]") {
 				t.Fatalf("%s %v", out.result.Text, out.err)
 			}
+			// Remote CLI timeout: input state unknown, partial capture kept.
+			held(t, out)
+			if len(out.result.Images) != 1 {
+				t.Fatalf("partial capture not fetched: %d images", len(out.result.Images))
+			}
+			if strings.Index(out.result.Text, "[held-key warning]") > strings.LastIndex(out.result.Text, "[exit 1]") {
+				t.Fatalf("warning after exit marker: %s", out.result.Text)
+			}
+		}},
+		"ssh-signal": {line: "signal", check: func(t *testing.T, out runOutcome) {
+			if runtime.GOOS == "windows" {
+				t.Skip("signal exit codes are POSIX-only")
+			}
+			if len(out.result.Images) != 0 || !strings.Contains(out.result.Text, "signal") {
+				t.Fatalf("%s %v", out.result.Text, out.err)
+			}
+			held(t, out)
 		}},
 		"disconnect": {line: "drop", check: func(t *testing.T, out runOutcome) {
 			if !errors.Is(out.err, errRemoteTransport) || strings.Contains(out.result.Text, "id_secret") || !strings.Contains(out.result.Text, "<identity>") {
@@ -317,6 +335,13 @@ func TestRemoteCleanupOnEveryExitPath(t *testing.T) {
 			c.check(t, out)
 			ops := f.opList()
 			assertRemoved(t, f, ops, mkdirOp(t, ops))
+			f.mu.Lock()
+			for _, p := range f.planSSH {
+				if p != f.ssh {
+					t.Errorf("SFTP plan SSHProgram %q, want approved ssh %q", p, f.ssh)
+				}
+			}
+			f.mu.Unlock()
 			// Driven cases consumed their single control ssh event while
 			// waiting for "ready"; any further ssh event would be a replay.
 			want := 1

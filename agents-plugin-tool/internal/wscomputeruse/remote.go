@@ -91,7 +91,7 @@ func cappedProfile(p wslockremote.Profile) wslockremote.Profile {
 // runRemote executes on the target's own gotto-hando over SSH. Validation,
 // including the -f confinement and every scalar flag, completes before any
 // process is spawned.
-func (m *Manager) runRemote(ctx context.Context, r Request) (Result, error) {
+func (m *Manager) runRemote(ctx context.Context, r Request) (res Result, err error) {
 	m.init()
 	target := *r.Remote
 	if err := validateRemoteTarget(target); err != nil {
@@ -157,15 +157,22 @@ func (m *Manager) runRemote(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	plan := wslockremote.SyncPlan{Profile: rr.prof, LocalRoot: localDir}
-	out := rr.execute(ctx, plan, spec, p, remoteDir, localDir, callDeadline, admitted)
-	// Unconditional: success, error, timeout, cancel, and disconnect alike.
-	out.body += rr.cleanup(ctx, plan, remoteDir, out.healthy)
-	res := Result{Text: out.body, Images: out.images}
-	if out.ran {
-		res.Text += fmt.Sprintf("\n[exit %d]", out.code)
-	}
-	return res, out.err
+	// The SFTP helpers must use the same approved ssh as the control run.
+	plan := wslockremote.SyncPlan{Profile: rr.prof, LocalRoot: localDir, SSHProgram: rr.ssh}
+	var out remoteOutcome
+	// Deferred so every exit after allocation (success, error, timeout,
+	// cancel, disconnect, panic) removes the remote dir. It runs before the
+	// capture-dir and queue releases above and puts its warning before [exit].
+	defer func() {
+		out.body += rr.cleanup(ctx, plan, remoteDir, out.healthy)
+		res = Result{Text: out.body, Images: out.images}
+		if out.ran {
+			res.Text += fmt.Sprintf("\n[exit %d]", out.code)
+		}
+		err = out.err
+	}()
+	out = rr.execute(ctx, plan, spec, p, remoteDir, localDir, callDeadline, admitted)
+	return res, err
 }
 
 func (m *Manager) acquireRemote(ctx context.Context, key string) (func(), error) {
@@ -282,7 +289,15 @@ func (rr *remoteRun) execute(ctx context.Context, plan wslockremote.SyncPlan, sp
 	cause := context.Cause(sshCtx)
 	transportLost := out.code == 255 && !out.hardKilled && out.err == nil
 	missing := !transportLost && out.err == nil && !out.hardKilled && missingBinary(out)
-	unknown := transportLost || out.hardKilled || cause != nil
+	// ssh itself terminated by a signal (code -1 with an ExitError that the
+	// process layer surfaces as a host failure).
+	var sshExit *exec.ExitError
+	sshSignaled := out.code < 0 && !out.hardKilled && errors.As(out.err, &sshExit)
+	// The remote CLI reported its own timeout/cancel while SSH succeeded:
+	// input state is just as unknown as after a lost connection.
+	remoteAborted := out.err == nil && !out.hardKilled && !transportLost && out.code != 0 &&
+		(strings.Contains(out.text, "E_TIMEOUT") || strings.Contains(out.text, "E_CANCELED"))
+	unknown := transportLost || out.hardKilled || cause != nil || sshSignaled || remoteAborted
 	wasKilled := m.heldState(rr.hk)
 	if unknown {
 		m.setHeld(rr.hk, true)
@@ -332,11 +347,17 @@ func (rr *remoteRun) execute(ctx context.Context, plan wslockremote.SyncPlan, sp
 			reason = "host deadline expired"
 		case cause != nil:
 			reason = "cancelled"
+		case sshSignaled:
+			reason = "ssh terminated by a signal"
+		case remoteAborted:
+			reason = "remote gotto-hando reported a timeout or cancellation"
 		}
 		body += fmt.Sprintf("\n[held-key warning] The remote run on profile %q ended without a confirmed clean exit (%s) and was not replayed. Keys may still be held or input partially applied on the remote desktop: inspect it read-only first (args [\"local\", \"qinfo\"] or a capture, target \"remote\") before retrying.\n", rr.name(), reason)
 	}
-	o.healthy = !transportLost && out.err == nil && !out.hardKilled && !missing
-	if !unknown && out.err == nil && !missing && context.Cause(ctx) == nil {
+	o.healthy = !transportLost && out.err == nil && !out.hardKilled && !missing && !sshSignaled
+	// Partial captures are still fetched when SSH itself succeeded, including
+	// after a remote CLI error, timeout or cancel.
+	if !transportLost && !out.hardKilled && !sshSignaled && cause == nil && out.err == nil && !missing && context.Cause(ctx) == nil {
 		fetchCtx, cancelFetch := context.WithTimeout(ctx, remoteFetchBudget)
 		if err := rr.tr.download(fetchCtx, plan, remoteDir, localDir); err != nil {
 			body += fmt.Sprintf("\n[remote capture warning] %s\n", rr.sftpError("capture fetch", err).Error())

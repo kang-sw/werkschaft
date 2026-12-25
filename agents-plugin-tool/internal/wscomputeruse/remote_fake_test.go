@@ -88,7 +88,7 @@ func fakeSSHMain(argv []string) int {
 	line := ""
 	for _, l := range lines {
 		switch strings.TrimSpace(l) {
-		case "qinfo", "session", "permission", "input", "drop", "wait", "ignore", "captures", "timeout", "leak":
+		case "qinfo", "session", "permission", "input", "drop", "wait", "ignore", "captures", "timeout", "signal", "leak":
 			line = strings.TrimSpace(l)
 		}
 	}
@@ -108,8 +108,16 @@ func fakeSSHMain(argv []string) int {
 		fmt.Println("abort E_INPUT")
 		return 4
 	case "timeout":
+		// A partial capture exists before the remote CLI's own timeout.
+		_ = os.WriteFile(filepath.Join(root, filepath.FromSlash(out), "000-partial.png"), []byte("\x89PNG\r\n\x1a\n"), 0600)
 		fmt.Println("err E_TIMEOUT\nskip\nwarn releaseAll\ndone")
 		return 1
+	case "signal":
+		fmt.Println("op started on remote")
+		if p, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = p.Kill()
+		}
+		select {}
 	case "drop":
 		fmt.Println("op started on remote")
 		fmt.Fprintln(os.Stderr, `Load key "/keys/id_secret": bad permissions`)
@@ -158,6 +166,13 @@ type fakeRemote struct {
 	failCreate bool
 	failRemove bool
 	onCreate   func()
+	planSSH    []string // SSHProgram of every SyncPlan the SFTP seam received
+}
+
+func (f *fakeRemote) notePlan(plan wslockremote.SyncPlan) {
+	f.mu.Lock()
+	f.planSSH = append(f.planSSH, plan.SSHProgram)
+	f.mu.Unlock()
 }
 
 func newRemoteHarness(t *testing.T) (*fakeHarness, *fakeRemote, string) {
@@ -203,6 +218,7 @@ func (f *fakeRemote) sshProgram() (string, error) { return f.ssh, nil }
 
 func (f *fakeRemote) createDir(ctx context.Context, plan wslockremote.SyncPlan, dir string) error {
 	f.record("mkdir " + dir)
+	f.notePlan(plan)
 	if f.onCreate != nil {
 		f.onCreate()
 	}
@@ -235,6 +251,7 @@ func (f *fakeRemote) upload(ctx context.Context, plan wslockremote.SyncPlan, loc
 
 func (f *fakeRemote) download(ctx context.Context, plan wslockremote.SyncPlan, dir, localDir string) error {
 	f.record("get " + dir)
+	f.notePlan(plan)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -266,6 +283,7 @@ func (f *fakeRemote) download(ctx context.Context, plan wslockremote.SyncPlan, d
 
 func (f *fakeRemote) remove(ctx context.Context, plan wslockremote.SyncPlan, dir string) error {
 	f.record("rm " + dir)
+	f.notePlan(plan)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
