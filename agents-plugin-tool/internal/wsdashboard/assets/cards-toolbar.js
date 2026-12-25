@@ -10,8 +10,8 @@
     if (!holdAllBtn || !opt || !opt.toolbar || !opt.toolbar.holdAll) return;
     ensureHoldAllSub();
     var pill = window.wbPill;
-    var list = pill && pill.visibleOpenAsks ? pill.visibleOpenAsks() : [];
-    var n = Array.isArray(list) ? list.length : 0;
+    // Hold all's server-backed scope, folded and virtualized topics included.
+    var n = pill && pill.holdAllScope ? pill.holdAllScope().count : 0;
     var empty = n === 0;
     if (holdAllBtn.disabled !== empty) holdAllBtn.disabled = empty;
     var tip = empty ? wsT("js.board.toolbar.hold_all.empty") : wsTn("js.board.toolbar.hold_all.title", n);

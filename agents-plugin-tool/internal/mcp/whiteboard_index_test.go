@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -338,6 +339,66 @@ func TestBoardIndexOtherOpenItemIDsOmitted(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no panel length in range dropped every other_open item ID")
+	}
+}
+
+func TestBoardIndexHeldKeys(t *testing.T) {
+	t.Parallel()
+	idx := biSmallIndex()
+	idx.Topics[0].OpenItems[0].Held = true
+	idx.Topics[1].OpenItems[0].Held = true
+	snap := biAssertBounded(t, idx, map[string]bool{"alpha": true}, "ws/whiteboard.explore")
+	raw := biSnapshotJSON(t, snap)
+	if !strings.Contains(raw, `"held":true`) || !strings.Contains(raw, `"held_item_ids":[2]`) {
+		t.Fatalf("held keys missing: %s", raw)
+	}
+	txt := snap.text()
+	if !strings.Contains(txt, "(01)[held]policy:Pick one") || !strings.Contains(txt, "items=(02)[held]\n") {
+		t.Fatalf("held markers missing:\n%s", txt)
+	}
+	// Unheld items carry neither key.
+	plain := biSnapshotJSON(t, biAssertBounded(t, biSmallIndex(), map[string]bool{"alpha": true}, "ws/whiteboard.explore"))
+	if strings.Contains(plain, "held") {
+		t.Fatalf("unheld snapshot carries held keys: %s", plain)
+	}
+}
+
+func TestBoardIndexHeldItemIDsBudgetExact(t *testing.T) {
+	t.Parallel()
+	// Sweep the touched panel size across the budget edge: the held keys
+	// must be charged exactly, so every iteration stays within the cap
+	// while some iteration keeps only part of the held IDs.
+	partial := false
+	for length := 800; length < 1400; length++ {
+		idx := wswhiteboard.BoardIndex{Topics: []wswhiteboard.IndexTopic{
+			{Topic: "big", Title: "Big", State: "open",
+				Panels: []wswhiteboard.IndexPanel{
+					{ID: "p1", Title: strings.Repeat("x", length)},
+					{ID: "p2", Title: strings.Repeat("x", length)},
+					{ID: "p3", Title: strings.Repeat("x", length)},
+					{ID: "p4", Title: strings.Repeat("x", length)},
+					{ID: "p5", Title: strings.Repeat("x", length)},
+				},
+				OpenItems: []wswhiteboard.IndexItem{{ID: 9, Kind: "policy", Title: "T", Held: true}}},
+			{Topic: "other", Title: "Other", State: "open",
+				OpenItems: []wswhiteboard.IndexItem{
+					{ID: 1, Held: true}, {ID: 2}, {ID: 3, Held: true},
+					{ID: 4, Held: true}, {ID: 5}, {ID: 6, Held: true},
+				}},
+		}}
+		snap := biAssertBounded(t, idx, map[string]bool{"big": true}, "ws/whiteboard.explore")
+		other := snap.OtherOpen[0]
+		for _, id := range other.HeldItemIDs {
+			if id%3 == 2 || !slices.Contains(other.OpenItemIDs, id) {
+				t.Fatalf("length %d: held_item_ids %v not a held subset of open_item_ids %v", length, other.HeldItemIDs, other.OpenItemIDs)
+			}
+		}
+		if n := len(other.HeldItemIDs); n > 0 && n < 4 {
+			partial = true
+		}
+	}
+	if !partial {
+		t.Fatal("no panel length kept only part of the held item IDs")
 	}
 }
 

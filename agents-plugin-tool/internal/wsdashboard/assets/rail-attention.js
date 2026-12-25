@@ -145,10 +145,12 @@
     });
   }
 
-  // rowAsks is a row's open board question IDs (data-asks), or null from an
-  // older server that does not render the attribute.
+  // rowAsks is a row's unheld open board question IDs (data-unheld-asks; an
+  // empty value means none), raw data-asks only when an older server omits
+  // that attribute, or null when it renders neither.
   function rowAsks(row) {
-    var raw = row.getAttribute("data-asks");
+    var raw = row.getAttribute("data-unheld-asks");
+    if (raw === null) raw = row.getAttribute("data-asks");
     return raw === null ? null : new Set(raw.trim().split(/\s+/).filter(Boolean));
   }
 

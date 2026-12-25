@@ -33,6 +33,7 @@ func (s *holdBoardSource) ReadSession(reg Registration) (SessionData, bool, erro
 		HasBoard:           true,
 		CountPolicy:        st.OpenAskCountExcluding(held),
 		OpenAskIDs:         st.OpenAskIDs(),
+		OpenUnheldAskIDs:   st.OpenAskIDsExcluding(held),
 		NonLiveFingerprint: fp,
 		Fingerprint:        fp,
 	}, true, nil
@@ -212,7 +213,7 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	}
 	_, shellHTML := get(t, base+"/s/sesstwo")
 	row1 := railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+	if !strings.Contains(row1, `data-asks="1 2"`) || strings.Contains(row1, `data-unheld-asks`) || !strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("initial sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 	if head, _, _ := strings.Cut(shellHTML, `<div class="rlist"`); strings.Contains(head, `class="chip policy"`) {
@@ -242,14 +243,14 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	// Wait for index Reread to reflect CountPolicy == 0 while OpenAskIDs remains "1 2".
 	waitFor(t, "sessone CountPolicy to drop to 0", func() bool {
 		s, ok := d.Index().Session("sessone")
-		return ok && s.CountPolicy == 0 && s.OpenAskIDs == "1 2"
+		return ok && s.CountPolicy == 0 && s.OpenAskIDs == "1 2" && s.OpenUnheldAskIDs == ""
 	})
 
 	// Shell rendered from sesstwo: sessone's .qbn is hidden while data-asks="1 2" stays!
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) {
-		t.Fatalf("held sessone rail row changed data-asks:\n%s", row1)
+	if !strings.Contains(row1, `data-asks="1 2" data-unheld-asks=""`) {
+		t.Fatalf("held sessone rail row changed data-asks or kept unheld asks:\n%s", row1)
 	}
 	if strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("held sessone rail row still shows .qbn when all asks are held:\n%s", row1)
@@ -275,11 +276,11 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	}
 	waitFor(t, "sessone CountPolicy to return to 1", func() bool {
 		s, ok := d.Index().Session("sessone")
-		return ok && s.CountPolicy == 1 && s.OpenAskIDs == "1 2"
+		return ok && s.CountPolicy == 1 && s.OpenAskIDs == "1 2" && s.OpenUnheldAskIDs == "2"
 	})
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+	if !strings.Contains(row1, `data-asks="1 2" data-unheld-asks="2"`) || !strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("unheld sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 }
@@ -471,4 +472,99 @@ func TestBoardHoldsLiveMultiTabSSEPropagation(t *testing.T) {
 		row := railRowRe.FindString(h)
 		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qbn"`)
 	}, "rail SSE update hiding sessone .qbn")
+}
+
+func (s *holdBoardSource) SetOpenBoardHolds(reg Registration, topics []string, bound *wswhiteboard.OpenHoldBound) ([]int, []int, bool, error) {
+	s.mu.Lock()
+	b := s.boards[reg.ReplyID]
+	s.mu.Unlock()
+	if b == nil {
+		return nil, nil, false, nil
+	}
+	changed, all, err := b.SetOpenHolds(topics, bound)
+	return changed, all, true, err
+}
+
+func TestBoardHoldsRouteAllOpen(t *testing.T) {
+	b := newTestBoardDB(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="technical"><wb:title>Ack</wb:title></wb:add><wb:add class="check"><wb:title>Done</wb:title></wb:add></wb:topic><wb:topic name="gamma"><wb:add class="policy"><wb:title>Later</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add></wb:topic><wb:answer id="4" value="a">done</wb:answer>`)
+	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{"allopen": b})
+	url := base + "/s/allopen/board/holds"
+	for _, body := range []string{
+		`{"all_open":true}`,
+		`{"all_open":true,"held":false}`,
+		`{"all_open":true,"held":true,"ids":[1]}`,
+		`{"all_open":"yes","held":true}`,
+		`{"all_open":true,"held":true,"topics":"alpha"}`,
+		`{"held":true,"topics":["alpha"]}`,
+		`{"ids":[1],"held":true,"topics":["alpha"]}`,
+		`{"all_open":false,"held":true,"topics":["alpha"]}`,
+	} {
+		if code, _, raw := postJSON(t, url, base, body); code != 400 {
+			t.Fatalf("%s: %d %s", body, code, raw)
+		}
+	}
+	if code, _, _ := postJSON(t, base+"/s/noboardsess/board/holds", base, `{"all_open":true,"held":true}`); code != 404 {
+		t.Fatalf("no board: %d", code)
+	}
+	// Explicit ids hold item 3 first: all_open keeps it held but out of changed.
+	if code, _, raw := postJSON(t, url, base, `{"ids":[3],"held":true}`); code != 200 || strings.TrimSpace(string(raw)) != `{"held":["3"],"changed":["3"]}` {
+		t.Fatalf("explicit: %d %s", code, raw)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"all_open":true,"held":true,"topics":["nosuch"]}`, `{"held":["3"],"changed":[]}`},
+		{`{"all_open":true,"held":true,"ids":[],"topics":["alpha","beta","nosuch"]}`, `{"held":["1","2","3"],"changed":["1","2"]}`},
+		{`{"all_open":true,"held":true,"topics":[]}`, `{"held":["1","2","3","5"],"changed":["5"]}`},
+		{`{"all_open":true,"held":true}`, `{"held":["1","2","3","5"],"changed":[]}`},
+	} {
+		code, header, raw := postJSON(t, url, base, step.body)
+		if code != 200 || strings.TrimSpace(string(raw)) != step.want || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d %v %s, want %s", step.body, code, header, raw, step.want)
+		}
+	}
+	if got := b.HeldIDs(); fmt.Sprint(got) != "[1 2 3 5]" {
+		t.Fatalf("persisted holds = %v", got)
+	}
+}
+
+// TestBoardHoldsRouteAllOpenBound pins the confirmed-scope bound: a stale
+// expect_count/max_id answers 409 with the scope's current unheld count and
+// writes nothing; the bound fields need all_open.
+func TestBoardHoldsRouteAllOpenBound(t *testing.T) {
+	b := newTestBoardDB(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic>`)
+	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{"bound": b})
+	url := base + "/s/bound/board/holds"
+	for _, body := range []string{
+		`{"ids":[1],"held":true,"expect_count":1}`,
+		`{"ids":[1],"held":true,"max_id":1}`,
+		`{"held":true,"expect_count":1}`,
+		`{"all_open":true,"held":true,"max_id":3}`,
+		`{"all_open":true,"held":true,"expect_count":-1}`,
+		`{"all_open":true,"held":true,"expect_count":1,"max_id":0}`,
+		`{"all_open":true,"held":true,"expect_count":"2"}`,
+	} {
+		if code, _, raw := postJSON(t, url, base, body); code != 400 {
+			t.Fatalf("%s: %d %s", body, code, raw)
+		}
+	}
+	for _, step := range []struct {
+		body string
+		code int
+		want string
+	}{
+		{`{"all_open":true,"held":true,"topics":["alpha"],"expect_count":1,"max_id":1}`, 409, `{"count":2,"max_id":2}`},
+		{`{"all_open":true,"held":true,"expect_count":3,"max_id":2}`, 409, `{"count":3,"max_id":3}`},
+		{`{"all_open":true,"held":true,"topics":["alpha"],"expect_count":2,"max_id":2}`, 200, `{"held":["1","2"],"changed":["1","2"]}`},
+		{`{"all_open":true,"held":true,"expect_count":2}`, 409, `{"count":1,"max_id":3}`},
+		{`{"all_open":true,"held":true,"expect_count":1}`, 200, `{"held":["1","2","3"],"changed":["3"]}`},
+		{`{"all_open":true,"held":true,"expect_count":0}`, 200, `{"held":["1","2","3"],"changed":[]}`},
+	} {
+		before := fmt.Sprint(b.HeldIDs())
+		code, header, raw := postJSON(t, url, base, step.body)
+		if code != step.code || strings.TrimSpace(string(raw)) != step.want || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d %v %s, want %d %s", step.body, code, header, raw, step.code, step.want)
+		}
+		if code == 409 && fmt.Sprint(b.HeldIDs()) != before {
+			t.Fatalf("%s: 409 wrote holds %s -> %v", step.body, before, b.HeldIDs())
+		}
+	}
 }

@@ -341,9 +341,27 @@ test('staged draft on a server-held item clears the hold once via route (404/409
   assert.equal(h.items[0].classList.contains('wb-held'), false);
   assert.equal(h.titleCounts.at(-1), 1);
 
-  // Staging a draft on item 21 (404) and item 22 (409) treats both as success without reverting.
+  // A sent mark (21) and a draft note (22) are not explicit answers: both stay
+  // held and post no unhold.
   h.items[1].cls['sent-sent'] = true;
   h.win.WsBoardNotes.set('item:' + h.items[2].getAttribute('data-id'), 'looks good');
+  h.win.wbPill.update();
+  h.flush();
+  await drainMicrotasks();
+  h.flush();
+  assert.equal(h.items[1].classList.contains('wb-held'), true);
+  assert.equal(h.items[2].classList.contains('wb-held'), true);
+  assert.equal(calls.length, 1);
+  // sent-held is likewise inert for an item that is also still held.
+  h.items[1].cls['sent-held'] = true;
+  h.win.wbPill.update();
+  h.flush();
+  await drainMicrotasks();
+  assert.equal(h.items[1].classList.contains('wb-held'), true);
+  assert.equal(calls.length, 1);
+  // Explicit controls still unhold: data-no on 21 (404 treated as success), ack/ck box on 22 (409).
+  h.items[1].attrs['data-no'] = '';
+  h.items[2].q['label.ack > input, label.ck > input'] = [{ checked: true }];
   h.win.wbPill.update();
   h.flush();
   await drainMicrotasks();

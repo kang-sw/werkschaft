@@ -43,9 +43,14 @@
   function noted(el) {
     return !!(window.WsBoardNotes && window.WsBoardNotes.has("item:" + el.getAttribute("data-id")));
   }
-  function responded(el) {
+  // Explicit answer controls only (option press, ack/ck checkbox, data-no);
+  // drafts, notes and sent marks are not explicit and never auto-unhold.
+  function explicitAnswer(el) {
     var box = el.querySelector("label.ack > input, label.ck > input");
-    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no") || noted(el));
+    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no"));
+  }
+  function responded(el) {
+    return explicitAnswer(el) || noted(el);
   }
   // The dashboard marks an item it already sent, or holds, a reply for with
   // sent-sent / sent-held; that item is no longer open either.
@@ -184,7 +189,7 @@
       }
       if (!set[nid]) delete heldMap[nid];
       byId[nid].forEach(function (el) {
-        syncHoldDOM(el, !!set[nid] && !answered(el));
+        syncHoldDOM(el, !!set[nid] && !explicitAnswer(el));
       });
     });
     if (typeof seq === "number" && seq > appliedSeq) st._holdAppliedSeq = seq;
@@ -198,7 +203,7 @@
       if (prevHeld) heldMap[nid] = true;
       else delete heldMap[nid];
       (byId[nid] || []).forEach(function (el) {
-        syncHoldDOM(el, !!prevHeld && !answered(el));
+        syncHoldDOM(el, !!prevHeld && !explicitAnswer(el));
       });
     }
     syncTopicBars();
@@ -304,7 +309,7 @@
       if (!nid) return;
       var pend = holdPending[nid];
       var currentlyHeld = pend ? !!pend.held : domHeld(el);
-      if (answered(el)) {
+      if (explicitAnswer(el)) {
         if (currentlyHeld || domHeld(el)) {
           syncHoldDOM(el, false);
           if (!holdDraftCleared[nid]) {
@@ -485,7 +490,7 @@
           if (snap.prevDraftCleared) holdDraftCleared[nid] = true;
           else delete holdDraftCleared[nid];
           var els = liveById[nid] || byId[nid] || [];
-          els.forEach(function (el) { syncHoldDOM(el, prev && !answered(el)); });
+          els.forEach(function (el) { syncHoldDOM(el, prev && !explicitAnswer(el)); });
         });
         syncTopicBars();
         retitle();
@@ -533,6 +538,105 @@
     }, function (netErr) {
       return rollbackBatch(netErr || new Error("batch hold request failed"));
     });
+  }
+  // Hold all is server-backed (all_open), so folded, virtualized and closed
+  // <details> asks are held too. A topic counts its mounted unheld asks that
+  // carry no explicit answer (one the server holds gets cleared again below),
+  // or, with none mounted, its server-rendered head chip counts. Topics the
+  // state filter hides narrow the scope to the shown stems only while they
+  // still hold unheld asks; hidden is that excluded count. bound is what the
+  // server checks before holding: every unheld ask in scope (explicit
+  // answers too) and, when every counted topic is mounted, the highest ID.
+  function holdAllScope() {
+    var shown = {}, n = {}, e = {}, top = {}, chips = {}, seenIDs = {}, seenTopics = [];
+    scanRoots().forEach(function (root) {
+      if (!root || !root.querySelectorAll) return;
+      Array.prototype.forEach.call(root.querySelectorAll("section.topic[data-topic]"), function (topic) {
+        if (seenTopics.indexOf(topic) >= 0) return;
+        seenTopics.push(topic);
+        var name = topic.getAttribute("data-topic");
+        shown[name] = shown[name] || !(topic.hidden || topic.hasAttribute("data-state-filtered"));
+        var asks = topic.querySelectorAll(ASK_SELECTOR);
+        Array.prototype.forEach.call(asks, function (el) {
+          var nid = normItemId(itemKey(el));
+          if (!nid || seenIDs[nid]) return;
+          seenIDs[nid] = true;
+          n[name] = n[name] || 0;
+          e[name] = e[name] || 0;
+          if (isHeldExternal(el)) return;
+          e[name]++;
+          top[name] = Math.max(top[name] || 0, parseInt(nid, 10) || 0);
+          if (!explicitAnswer(el)) n[name]++;
+        });
+        if (asks.length) return;
+        var c = 0;
+        Array.prototype.forEach.call(topic.querySelectorAll(".tophead .chip.policy, .tophead .chip.ok"), function (chip) {
+          c += parseInt(chip.getAttribute("data-status-count"), 10) || 0;
+        });
+        chips[name] = Math.max(chips[name] || 0, c);
+      });
+    });
+    var scope = { count: 0, hidden: 0, topics: [] };
+    Object.keys(shown).forEach(function (name) {
+      var c = name in n ? n[name] : chips[name] || 0;
+      if (shown[name]) { scope.count += c; scope.topics.push(name); }
+      else scope.hidden += c;
+    });
+    if (!scope.hidden) scope.topics = null;
+    var bound = scope.bound = { count: 0, max: 0 };
+    Object.keys(shown).forEach(function (name) {
+      if (scope.topics && !shown[name]) return;
+      var c = name in n ? e[name] : chips[name] || 0;
+      bound.count += c;
+      if (!(name in n) && c) bound.max = -1;
+      else if (bound.max >= 0) bound.max = Math.max(bound.max, top[name] || 0);
+    });
+    return scope;
+  }
+  function holdAllOpen(topics, opts) {
+    var seq = ++st._holdSeq, reqRid = currentRid, url = holdBatchRouteURL();
+    function fail(err) {
+      if (opts && typeof opts.onError === "function") opts.onError(err);
+      return { ok: false, error: err };
+    }
+    if (!url || typeof window.fetch !== "function") return Promise.resolve(fail(new Error("batch hold unavailable")));
+    var body = { all_open: true, held: true }, bound = opts && opts.bound;
+    if (Array.isArray(topics)) body.topics = topics;
+    if (bound) {
+      body.expect_count = bound.count;
+      if (bound.max > 0) body.max_id = bound.max;
+    }
+    return window.fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      // 409: the scope changed since the confirm; nothing was held and the
+      // body names the current {count, max_id} for a re-confirm.
+      if (bound && resp && resp.status === 409) {
+        return resp.json().then(function (data) {
+          return data && typeof data.count === "number" ? { ok: false, conflict: data } : fail(new Error("HTTP 409"));
+        }, function (err) { return fail(err); });
+      }
+      if (!resp || !resp.ok) return fail(new Error("HTTP " + (resp ? resp.status : 0)));
+      return resp.json().then(function (data) {
+        if (st._holdRid !== reqRid) return { ok: false, error: new Error("session changed") };
+        var list = data && Array.isArray(data.held) ? data.held : [];
+        var changed = data && Array.isArray(data.changed) ? data.changed : [];
+        // Same guards as a batch: pending or newer per-item flips win.
+        (st._applyServerHeld || applyServerHeld)(list, seq, changed);
+        // An explicit answer outranks Hold all: clear its new hold once.
+        var byId = collectAskElsById();
+        changed.forEach(function (id) {
+          var nid = normItemId(id);
+          if (!nid || !(byId[nid] || []).some(explicitAnswer)) return;
+          holdDraftCleared[nid] = true;
+          postHold(nid, false, false, true);
+        });
+        return { ok: true, held: list, changed: changed };
+      }, function (err) { return fail(err || new Error("invalid batch hold response")); });
+    }, function (err) { return fail(err || new Error("batch hold request failed")); });
   }
   function toggleHold(el) {
     var rawId = itemKey(el);

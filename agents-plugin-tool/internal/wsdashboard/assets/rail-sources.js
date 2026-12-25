@@ -90,7 +90,7 @@
     var title = n.querySelector(".rl .rid") || n.querySelector(".rid"), hover = n.querySelector(":scope > template.shp-source");
     // Derived caches only: html remains authoritative for hashes/order/HTML.
     // node is pristine and single-use; bare never reads client-mutated DOM.
-    return { html: n.outerHTML, label: storedLabel(n), asks: n.getAttribute("data-asks"), node: n, hover: hover ? hover.outerHTML : null, bare: withoutHover(n), meta: {
+    return { html: n.outerHTML, label: storedLabel(n), asks: n.getAttribute("data-asks"), unheldAsks: n.getAttribute("data-unheld-asks"), node: n, hover: hover ? hover.outerHTML : null, bare: withoutHover(n), meta: {
       rid: n.getAttribute("data-rid"), inactive: n.matches(".ended, .stopped, .archived"),
       ended: n.matches(".ended, .stopped"), ap: n.hasAttribute("data-ap"),
       busy: n.getAttribute("data-busy") === "1", top: !n.hasAttribute("data-g"),
@@ -141,12 +141,12 @@
     return { shell: base.shell, slots: base.slots, order: ev.order.slice(), rows: kept };
   }
   // Snapshot for companion observation: row facts in rail order, raw title
-  // text and asks, with parent resolved by shell slot (not by row identity).
+  // text, raw and unheld asks, with parent resolved by shell slot (not by row identity).
   // ended includes stopped; inactive also includes archived.
   function rowInputSignals(input) {
     if (!input || typeof input === "string") return null;
     return { rows: input.order.map(function (id, i) {
-      return Object.assign({}, input.rows[id].meta, { asks: input.rows[id].asks, parent: input.slots[i].parent });
+      return Object.assign({}, input.rows[id].meta, { asks: input.rows[id].asks, unheldAsks: input.rows[id].unheldAsks, parent: input.slots[i].parent });
     }) };
   }
   function rowInputAttentionRows(input) {
@@ -154,10 +154,12 @@
     return input.order.map(function (id) {
       var row = input.rows[id];
       var asks = row && Object.prototype.hasOwnProperty.call(row, "asks") ? row.asks : null;
+      var unheld = row && row.unheldAsks != null ? row.unheldAsks : null;
       return {
         getAttribute: function (name) {
           if (name === "data-rid") return id;
           if (name === "data-asks") return asks;
+          if (name === "data-unheld-asks") return unheld;
           return null;
         }
       };
