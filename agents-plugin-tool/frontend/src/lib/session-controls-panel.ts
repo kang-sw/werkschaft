@@ -141,12 +141,25 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   list.setAttribute("aria-label", tr("js.lead.ext_chat"));
   const plugins = new Map<string, Row>();
   const computer = row(rights, tr("js.computer_use.title"), "computerUse");
-  const remote = row(rights, tr("js.controls.computer_remote"), "computerUseRemote");
-  const profileList = add(rights, "div", "sub");
-  profileList.setAttribute("role", "radiogroup");
-  profileList.setAttribute("aria-label", tr("js.controls.computer_remote_profile"));
-  profileList.dataset.remoteProfiles = "1";
+  // A draft keeps the SSH profile choice inside the remote cell as a native
+  // select over the hint line, so the New Session grid stays three rows; a
+  // live session lists the profiles as radios below the row.
+  const remoteCell = draft ? add(rights, "div", "cell") : undefined;
+  const remote = row(remoteCell ?? rights, tr("js.controls.computer_remote"), "computerUseRemote");
+  const profileLabel = tr("js.controls.computer_remote_profile");
+  const picker = remoteCell ? add(remoteCell, "select", "select") : undefined;
+  const profileGroup = picker ?? add(rights, "div", "sub");
+  const profileList = picker ? undefined : profileGroup;
+  profileGroup.setAttribute("aria-label", profileLabel);
+  profileGroup.dataset.remoteProfiles = "1";
+  if (profileList) profileList.setAttribute("role", "radiogroup");
+  const placeholder = picker ? add(picker, "option", "option", profileLabel) : undefined;
+  if (placeholder) {
+    placeholder.value = "";
+    placeholder.disabled = true;
+  }
   const profiles = new Map<string, Row>();
+  const choices = new Map<string, HTMLOptionElement>();
   const curl = row(rights, tr("js.controls.curl"), "curlAccess");
   // The grant needs a live session, so a draft never shows Hiring.
   const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring");
@@ -193,11 +206,21 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     if (!next.delete(id)) next.add(id);
     options.change("extChat", [...next].sort());
   }, { signal });
-  profileList.addEventListener("click", event => {
+  profileList?.addEventListener("click", event => {
     const el = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-remote-profile]") : null;
     const name = el?.dataset.remoteProfile;
     if (!state || !el || el.disabled || !name || profiles.get(name)?.el !== el) return;
     if (name !== state.computerRemoteProfile) options.profile?.(name);
+  }, { signal });
+  if (picker) picker.addEventListener("change", () => {
+    if (!state) return;
+    const name = picker.value;
+    if (!picker.disabled && name && name !== state.computerRemoteProfile && state.computerRemoteProfiles?.some(p => p.name === name)) {
+      options.profile?.(name);
+      return;
+    }
+    // A refused pick shows the current choice again.
+    picker.value = pickedName(state);
   }, { signal });
 
   function show(el: HTMLElement, visible: boolean) {
@@ -282,8 +305,12 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const items: { name: string; profile?: RemoteProfile }[] = offered.map(p => ({ name: p.name, profile: p }));
     if (bound && !offered.some(p => p.name === bound)) items.push({ name: bound });
     const shown = visible && items.length > 0;
-    show(profileList, shown);
+    // Picking only selects; a profile change on a live grant is one write.
+    const locked = s.busy || s.computerRemoteSupported !== true;
     const names = new Set(shown ? items.map(item => item.name) : []);
+    if (picker) return drawPicker(picker, s, items, names, locked);
+    if (!profileList) return;
+    show(profileList, shown);
     for (const [name, target] of profiles) {
       if (names.has(name)) continue;
       target.el.remove();
@@ -291,8 +318,6 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       resized = true;
     }
     if (!shown) return;
-    // Picking only selects; a profile change on a live grant is one write.
-    const locked = s.busy || s.computerRemoteSupported !== true;
     let cursor = profileList.firstElementChild;
     for (const { name, profile } of items) {
       let target = profiles.get(name);
@@ -307,6 +332,49 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       const where = profile ? [profile.host, profile.os].filter(Boolean).join(" · ") : tr("js.controls.computer_remote_gone");
       draw(target, name === (s.computerRemoteProfile || ""), locked || !profile, where, [name, where].filter(Boolean).join(" · "));
     }
+  }
+
+  // The shown choice: the pending or bound profile when it is listed, else
+  // the no-choice placeholder.
+  function pickedName(s: PanelState) {
+    const name = s.computerRemoteProfile || "";
+    return choices.has(name) ? name : "";
+  }
+
+  // Zero items hide the select so the remote row's setup hint shows instead.
+  function drawPicker(select: HTMLSelectElement, s: PanelState, items: { name: string; profile?: RemoteProfile }[],
+    names: Set<string>, locked: boolean) {
+    const shown = names.size > 0;
+    show(select, shown);
+    if (remoteCell) attr(remoteCell, "data-picker", String(Number(shown)));
+    for (const [name, option] of choices) {
+      if (names.has(name)) continue;
+      option.remove();
+      choices.delete(name);
+      resized = true;
+    }
+    if (!shown) return;
+    if (select.disabled !== locked) select.disabled = locked;
+    let cursor = placeholder?.nextElementSibling ?? null;
+    for (const { name, profile } of items) {
+      let option = choices.get(name);
+      if (!option) {
+        option = add(select, "option", "option");
+        option.value = name;
+        option.dataset.remoteProfile = name;
+        choices.set(name, option);
+        resized = true;
+      }
+      if (cursor !== option) select.insertBefore(option, cursor);
+      cursor = option.nextElementSibling;
+      const where = profile ? [profile.host, profile.os].filter(Boolean).join(" · ") : tr("js.controls.computer_remote_gone");
+      text(option, [name, where].filter(Boolean).join(" · "));
+      if (option.disabled !== !profile) option.disabled = !profile;
+    }
+    const picked = pickedName(s);
+    if (select.value !== picked) select.value = picked;
+    const label = (picked ? choices.get(picked)?.textContent : "") || profileLabel;
+    attr(select, "title", label);
   }
 
   function restart(key: RestartKey, target: Row) {
@@ -407,6 +475,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       computerHint || tr(remoteShown ? "js.controls.computer_local_hint" : "js.controls.computer_hint"),
       computerHint || tr("js.computer_use.hint"));
     show(remote.el, remoteShown);
+    if (remoteCell) show(remoteCell, remoteShown);
     const choice = remoteChoice(s);
     const remoteOn = !!s.computerUseRemote;
     const offered = s.computerRemoteProfiles?.length ?? 0;
@@ -448,6 +517,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       for (const item of restarts) item.controller?.destroy();
       plugins.clear();
       profiles.clear();
+      choices.clear();
       state = undefined;
       root.remove();
     },

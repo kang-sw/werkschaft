@@ -427,18 +427,24 @@ async function runUnifiedControlsFlow(browser, base) {
   // Remote desktop control: a pick only selects, the switch grants the pair,
   // and a profile that vanishes before launch is refused, never swapped.
   const remoteRow = modal.locator('[data-surface="new"] [data-control="computerUseRemote"]');
-  const remoteRadio = name => modal.locator(`[data-surface="new"] [data-remote-profile="${name}"]`);
-  const radioChecked = (name, checked) => page.waitForFunction(({ name, checked }) =>
-    document.querySelector(`.rpop.ns-modal [data-surface="new"] [data-remote-profile="${name}"]`)?.getAttribute('aria-checked') === String(checked),
-  { name, checked });
+  // The draft picks the SSH profile with a native select inside the remote cell.
+  const remotePicker = modal.locator('[data-surface="new"] select[data-remote-profiles]');
+  const remoteOption = name => modal.locator(`[data-surface="new"] [data-remote-profile="${name}"]`);
+  const pickerValue = value => page.waitForFunction(value =>
+    document.querySelector('.rpop.ns-modal [data-surface="new"] [data-remote-profiles]')?.value === value, value);
   assert.equal(await modal.locator('[data-surface="new"] [data-control="hiring"]').count(), 0, 'the New Session draft never shows Hiring');
   assert.equal(await remoteRow.getAttribute('aria-checked'), 'false', 'remote control resets OFF on a fresh draft');
   assert.equal(await remoteRow.isDisabled(), true, 'two profiles and no pick');
   assert.equal(await modal.locator('[data-surface="new"] [data-remote-profile]').count(), 2);
-  assert.match(await remoteRadio('wsl-build').textContent(), /pc\.lan · windows/);
-  assert.match(await remoteRadio('mac-mini').textContent(), /mini\.lan/);
-  await remoteRadio('mac-mini').click();
-  await radioChecked('mac-mini', true);
+  assert.match(await remoteOption('wsl-build').textContent(), /wsl-build · pc\.lan · windows/);
+  assert.match(await remoteOption('mac-mini').textContent(), /mac-mini · mini\.lan/);
+  await pickerValue('');
+  assert.equal(await remotePicker.evaluate(n => !n.closest('button') && n.parentElement === n.closest('[data-surface="new"]').querySelector('[data-control="computerUseRemote"]').parentElement), true,
+    'the select shares the remote cell without nesting in the switch');
+  await remotePicker.focus();
+  assert.equal(await remotePicker.evaluate(n => document.activeElement === n), true, 'the profile select takes keyboard focus');
+  await remotePicker.selectOption('mac-mini');
+  await pickerValue('mac-mini');
   assert.equal(await remoteRow.getAttribute('aria-checked'), 'false', 'a pick never grants');
   await remoteRow.click();
   await waitChecked('computerUseRemote', true);
@@ -452,12 +458,12 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.match(await lostErr.textContent(), /세션 옵션이 변경되었거나 확인할 수 없습니다/);
   assert.equal(posts.length, 0, 'a vanished profile never posts');
   await waitChecked('computerUseRemote', false);
-  assert.equal(await remoteRadio('mac-mini').count(), 0, 'the vanished profile leaves the picker');
-  await radioChecked('wsl-build', false);
+  assert.equal(await remoteOption('mac-mini').count(), 0, 'the vanished profile leaves the picker');
+  await pickerValue('');
   choices.harnesses[0].computer_use_remote_profiles = offeredRemote;
   // The user re-binds explicitly to the remaining profile.
-  await remoteRadio('wsl-build').click();
-  await radioChecked('wsl-build', true);
+  await remotePicker.selectOption('wsl-build');
+  await pickerValue('wsl-build');
   await remoteRow.click();
   await waitChecked('computerUseRemote', true);
   await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').click();
@@ -926,6 +932,12 @@ async function runResponsiveFlow(browser, base) {
         spill: spill.slice(0, 8),
         inner: { scroll: el.querySelector('.ns-body').scrollHeight, client: el.querySelector('.ns-body').clientHeight },
         aux: R(el.querySelector('.ns-ft-aux')), launch: R(el.querySelector('.ns-launch')),
+        remote: (() => {
+          const cell = el.querySelector('[data-surface="new"] .d-sc-cell'), curl = el.querySelector('[data-surface="new"] [data-control="curlAccess"]');
+          const select = cell && cell.querySelector('select'), sw = cell && cell.querySelector('.d-sc-switch');
+          return cell && cell.getClientRects().length && select && select.getClientRects().length
+            ? { cell: R(cell), curl: R(curl), select: R(select), sw: R(sw) } : null;
+        })(),
         tgs: [...el.querySelectorAll('.ns-acc-tg')].map(t => ({ shown: !!t.getClientRects().length, expanded: t.getAttribute('aria-expanded'), controls: t.getAttribute('aria-controls'), bodyId: t.parentElement.querySelector('.ns-acc-body').id, bodyShown: !!t.parentElement.querySelector('.ns-acc-body').getClientRects().length, text: t.textContent }))
       };
     });
@@ -961,6 +973,12 @@ async function runResponsiveFlow(browser, base) {
       for (const t of geo.tgs) assert.equal(!t.shown && t.bodyShown, true, `${tag}: wide sections always show without triggers: ${GJ}`);
       const mid = r => (r.top + r.bottom) / 2;
       assert(Math.abs(mid(geo.aux) - mid(geo.launch)) <= 1, `${tag}: footer is a single row: ${GJ}`);
+      // The remote switch and its profile select are one tile beside curl.
+      const rm = geo.remote;
+      assert(rm, `${tag}: the remote cell and its profile select show: ${GJ}`);
+      assert(Math.abs(rm.cell.top - rm.curl.top) <= 0.5 && rm.cell.right <= rm.curl.left, `${tag}: the remote cell sits beside curl: ${GJ}`);
+      assert(rm.select.top >= rm.cell.top - 0.5 && rm.select.bottom <= rm.cell.bottom + 0.5 && rm.select.left >= rm.cell.left - 0.5 && rm.select.right <= rm.sw.left,
+        `${tag}: the select stays inside the cell, left of the switch: ${GJ}`);
     }
 
     // AgY caption: only while AgY is selected, one ellipsized line.

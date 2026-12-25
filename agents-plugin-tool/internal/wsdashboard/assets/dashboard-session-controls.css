@@ -234,6 +234,38 @@
   box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--wb-primary) 35%, var(--wb-card));
 }
 .d-session-controls :disabled .d-sc-radio { opacity: .45; }
+/* Draft remote cell: the profile select stacks over the row's hint line
+   (kept invisible to hold its height), beside the switch, so the choice
+   never adds a row. The select is a sibling of the row button, not nested. */
+.d-session-controls .d-sc-cell { display: grid; min-width: 0; border-radius: 7px; }
+.d-session-controls .d-sc-cell > * { grid-area: 1 / 1; }
+.d-session-controls .d-sc-cell[data-picker="1"] .d-sc-hint { visibility: hidden; white-space: nowrap; overflow: hidden; }
+.d-session-controls .d-sc-select {
+  z-index: 1;
+  align-self: end;
+  justify-self: start;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(100% - 50px);
+  height: calc(10.5px * 1.35);
+  margin: 0 0 6px 6px;
+  padding: 0 13px 0 3px;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 7px) 55% / 4px 4px no-repeat,
+    linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 3px) 55% / 4px 4px no-repeat;
+  color: var(--wb-fg);
+  font: 600 10.5px/1.35 var(--wb-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.d-session-controls .d-sc-select:enabled:hover { background-color: var(--wb-wash); }
+.d-session-controls .d-sc-select:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 0; }
+.d-session-controls .d-sc-select:disabled { color: var(--wb-muted-fg); cursor: not-allowed; }
+.d-session-controls .d-sc-select option { color: var(--wb-fg); background: var(--wb-card); }
 .d-session-controls .d-sc-disclosure {
   display: flex;
   align-items: center;

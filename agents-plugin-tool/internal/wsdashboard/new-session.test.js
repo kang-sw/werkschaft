@@ -1421,7 +1421,9 @@ test('new session binds remote desktop control to an offered SSH profile and lau
     railPost(path, body, cb) { posts.push({ path, body, cb }); }
   });
   const row = k => env.panelRow(k);
-  const radio = name => env.controlsHost.querySelector('[data-remote-profile="' + name + '"]');
+  const picker = () => env.controlsHost.querySelector('[data-remote-profiles]');
+  const option = name => env.controlsHost.querySelector('[data-remote-profile="' + name + '"]');
+  const pick = name => { picker().value = name; picker().dispatchEvent({ type: 'change', bubbles: true }); };
   env.p.open('root', 'name', env.btn);
   pending.shift()(200, { harnesses: hs, tiers: [] });
   await settle();
@@ -1429,9 +1431,11 @@ test('new session binds remote desktop control to an offered SSH profile and lau
   assert.equal(row('computerUseRemote').hidden, false);
   assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false', 'remote control resets OFF on open');
   assert.equal(row('computerUseRemote').disabled, true, 'two profiles and no pick');
-  assert.ok(radio('wsl-build') && radio('mac-mini'), 'both offered profiles render');
-  radio('mac-mini').dispatchEvent({ type: 'click', bubbles: true });
-  assert.equal(radio('mac-mini').getAttribute('aria-checked'), 'true');
+  assert.equal(picker().tag, 'select', 'the draft picks the profile with a select');
+  assert.ok(option('wsl-build') && option('mac-mini'), 'both offered profiles render');
+  assert.equal(picker().value, '', 'no pick shows the placeholder');
+  pick('mac-mini');
+  assert.equal(picker().value, 'mac-mini');
   assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false', 'a pick never grants');
   row('computerUseRemote').events.click({ target: row('computerUseRemote') });
   assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'true');
@@ -1451,7 +1455,7 @@ test('new session binds remote desktop control to an offered SSH profile and lau
   env.p.open('root', 'name', env.btn);
   pending.shift()(200, { harnesses: hs, tiers: [] });
   await settle();
-  radio('mac-mini').dispatchEvent({ type: 'click', bubbles: true });
+  pick('mac-mini');
   row('computerUseRemote').events.click({ target: row('computerUseRemote') });
   env.start.events.click({ target: env.start });
   await settle();
@@ -1460,8 +1464,9 @@ test('new session binds remote desktop control to an offered SSH profile and lau
   assert.equal(posts.length, 1, 'a vanished profile never posts');
   assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.changed/);
   assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false');
-  assert.equal(radio('mac-mini'), null);
-  assert.equal(radio('wsl-build').getAttribute('aria-checked'), 'false', 'never moved to the remaining profile');
+  assert.equal(option('mac-mini'), null);
+  assert.ok(option('wsl-build'));
+  assert.equal(picker().value, '', 'never moved to the remaining profile');
 });
 
 test('new session on an old daemon hides remote control and omits its launch fields', async () => {
