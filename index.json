@@ -403,17 +403,7 @@
       "registered_at": "2026-12-25T11:33:19Z"
     },
     "261225-feat-capture-overlay-clipboard-copy-and-paste-restore": {
-      "registered_at": "2026-12-24T15:32:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-25T10:30:48Z",
-        "impl": {
-          "branch": "impl/develop/smock-twirl-ecard"
-        }
-      }
+      "registered_at": "2026-12-24T15:32:30Z"
     },
     "261225-feat-code-index-rust-3tier-extractor": {
       "registered_at": "2026-12-25T10:16:01Z"
