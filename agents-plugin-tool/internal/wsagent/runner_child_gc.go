@@ -130,6 +130,7 @@ func (r *Runner) prepareChildGCGroup(ctx context.Context, ids []string, step fun
 		for _, id := range group {
 			r.removeClosedLocked(id)
 			delete(r.deadRefusals, id)
+			delete(r.mcpNamespaces, id)
 			r.dropParkedLocked(id)
 		}
 		return func() {

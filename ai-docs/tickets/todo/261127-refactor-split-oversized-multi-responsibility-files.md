@@ -18,14 +18,14 @@ related:
   261224-refactor-split-dashboard-rail-overview-usage-assets: "Wave 1 Batch 2B pages.go Part 2 slot 5 [.done]"
   261224-refactor-split-dashboard-virtual-and-companion-assets: "Wave 1 Batch 2B pages.go Part 2 slot 6 [.done]"
   261224-refactor-split-dashboard-css-wave1: "Wave 1 Batch 2B pages.go Part 2 slot 7 [.done]"
-  261224-refactor-split-mcp-core-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 1 (internal/mcp Go)"
-  261224-refactor-split-wsagent-runner-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 2 (internal/wsagent Go)"
-  261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 3 (internal/wsdoc, wstracker, wschat Go)"
-  261224-refactor-split-wsdashboard-go-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 4 (internal/wsdashboard Go)"
-  261224-refactor-split-frontend-ts-wave2-batch1: "Wave 2 Batch 1A-FE parallel lane 5 (frontend/src TS)"
-  261224-refactor-split-desktop-cutover-and-i18n: "Wave 2 Batch 1A-FE parallel lane 6 (desktop/electron CJS)"
-  261224-refactor-split-dashboard-ticketmap-and-tracker-panel: "Wave 2 Batch 1A-FE pages.go serial slot 1 (dashboard-ticketmap.js, tracker-panel.js)"
-  261224-refactor-split-dashboard-assets-wave2-slot2: "Wave 2 pages.go serial slot 2 (dashboard-ticketmap-graph.js, dashboard-leads.js, tracker-wiki.js)"
+  261224-refactor-split-mcp-core-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 1 (internal/mcp Go) [.done]"
+  261224-refactor-split-wsagent-runner-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 2 (internal/wsagent Go) [.done]"
+  261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 3 (internal/wsdoc, wstracker, wschat Go) [.done]"
+  261224-refactor-split-wsdashboard-go-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 4 (internal/wsdashboard Go) [.done]"
+  261224-refactor-split-frontend-ts-wave2-batch1: "Wave 2 Batch 1A-FE parallel lane 5 (frontend/src TS) [.done]"
+  261224-refactor-split-desktop-cutover-and-i18n: "Wave 2 Batch 1A-FE parallel lane 6 (desktop/electron CJS) [.done]"
+  261224-refactor-split-dashboard-ticketmap-and-tracker-panel: "Wave 2 Batch 1A-FE pages.go serial slot 1 (dashboard-ticketmap.js, tracker-panel.js) [.done]"
+  261224-refactor-split-dashboard-assets-wave2-slot2: "Wave 2 pages.go serial slot 2 (dashboard-ticketmap-graph.js, dashboard-leads.js, tracker-wiki.js) [.done]"
 ---
 
 # Split Oversized Multi-Responsibility Source Files
@@ -168,13 +168,13 @@ Expand sequentially across the ~185 clean `35–60 KiB` Bucket A production file
 
 | Batch / conflict axis | Ticket | Targets | Status | Landing prerequisite |
 |---|---|---|---|---|
-| W2-1A / internal/mcp Go | `261224-refactor-split-mcp-core-wave2-batch1` | session_state.go, server_fs.go, implement_resolver.go | ready/ | none |
-| W2-1A / internal/wsagent Go | `261224-refactor-split-wsagent-runner-wave2-batch1` | runner.go, runner_conv_input.go, runner_events.go | ready/ | none |
-| W2-1A / wsdoc+wstracker+wschat Go | `261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1` | tickets_mutate.go, check.go, view.go, mail_archive.go | ready/ | none |
-| W2-1A / wsdashboard Go | `261224-refactor-split-wsdashboard-go-wave2-batch1` | composer_exec.go, sse.go, pageview_inbox.go | ready/ | none |
-| W2-1A / frontend/src TS | `261224-refactor-split-frontend-ts-wave2-batch1` | command-modal.ts, overview-agents.ts, ws-view/compiler.ts, scenery/ground-meadow-terrain.ts | ready/ | none |
-| W2-1A / desktop/electron CJS | `261224-refactor-split-desktop-cutover-and-i18n` | cutover-process.cjs, i18n.cjs | ready/ | none |
-| W2-1A / pages.go serial slot 1 | `261224-refactor-split-dashboard-ticketmap-and-tracker-panel` | dashboard-ticketmap.js, tracker-panel.js | ready/ | none |
+| W2-1A / internal/mcp Go | `261224-refactor-split-mcp-core-wave2-batch1` | session_state.go, server_fs.go, implement_resolver.go | .done | none |
+| W2-1A / internal/wsagent Go | `261224-refactor-split-wsagent-runner-wave2-batch1` | runner.go, runner_conv_input.go, runner_events.go | .done | none |
+| W2-1A / wsdoc+wstracker+wschat Go | `261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1` | tickets_mutate.go, check.go, view.go, mail_archive.go | .done | none |
+| W2-1A / wsdashboard Go | `261224-refactor-split-wsdashboard-go-wave2-batch1` | composer_exec.go, sse.go, pageview_inbox.go | .done | none |
+| W2-1A / frontend/src TS | `261224-refactor-split-frontend-ts-wave2-batch1` | command-modal.ts, overview-agents.ts, ws-view/compiler.ts, scenery/ground-meadow-terrain.ts | .done | none |
+| W2-1A / desktop/electron CJS | `261224-refactor-split-desktop-cutover-and-i18n` | cutover-process.cjs, i18n.cjs | .done | none |
+| W2-1A / pages.go serial slot 1 | `261224-refactor-split-dashboard-ticketmap-and-tracker-panel` | dashboard-ticketmap.js, tracker-panel.js | .done | none |
 
 #### Wave 2 `pages.go` Serial Slot 2 & Seam-Audit Findings (`develop @ d593496c5a29`)
 
@@ -188,3 +188,10 @@ Next Wave 2 Batch 1B+ cohorts (queued/promoting):
 - `internal/wswhiteboard/assets/` (serialized with `render_assets.go`, `script_bundles.go`, `asset_source_test.go`): `stream-range.js`, `topic-reply-bar.js`, `stream-view.js`, `pill.js`, `stream-navigation.js`, `page-stream.css`, `stream.js`, `page-items.css`.
 - Remaining Go batches: `internal/mcp/config_registry.go` (`config-settings-ui.md`) + `live_snapshot.go` + `session_migration_stores.go` + `dashboard_page.go` + `worktree_release.go`; `internal/wsagent/record.go` (4 live test pins) + `session_migration_jobs.go` + `runner_operations.go` + `account_slots.go` + `support.go` + ...; `internal/wsdashboard/plan_usage.go` (13 `harness_name_scan_test.go` rows) + `global_panels.go` + `companion_pack_*`; `internal/wsext/cache.go` + `internal/wsmeta/{holder_quarantine,store}.go` + `internal/holderhub/cutover_stop.go` + `internal/wsconfig/*` + remaining `internal/*`.
 - Remaining `frontend/src/**/*.ts` (~18 files): `lib/claude-import-picker.ts`, `lib/window-camera.ts`, `user-alert.ts`, `ephemeral-audit.ts`, `workflow-mode-ui.ts`, etc. (`ext-chat/chat-view.ts` and `global-docking.ts` deferred behind `261224-feat-ext-chat-ui-polish-and-mail-docked-header`).
+
+### Result (c8b609bcd4) - 2026-12-25
+
+- Wave 1: 15/15 `.done/` (unchanged).
+- Wave 2: Batch 1A inventory 7/7 `.done/` (table rows updated from `ready/`), plus `261224-refactor-split-dashboard-assets-wave2-slot2`. Counting every `261224-refactor-split-*` child, `.done/` holds 65 tickets (43 with `wave2` in the stem, the rest being Wave 1 children, Batch 1A lane tickets and dashboard-settings/wswhiteboard slot tickets); `ready/`, `todo/` and `idea/` hold 0 such children. Wave 2 child tickets therefore show no open item in the board.
+- The Wave 2 Batch 1B+ cohort bullets above were planning snapshots; their child tickets (assets slot3, settings, wswhiteboard slots, Go batch 2 lanes, frontend-ts batches 2-4, ext-chat docking) are all `.done/`.
+- Still open, so this umbrella stays in `todo/`: not re-verified in this sync were the post-Wave-2 byte audit (remaining `> 35 KiB` Bucket A files), the stale `.gitattributes:70` override cleanup, the deferred exclusions (`runner_conv.go`, `hooks/claude-mod/*`, `dashboard.tmpl`, `bridge.nsi`, `companion/default-pack/state-machine.js`), and Bucket B test-file burndown.

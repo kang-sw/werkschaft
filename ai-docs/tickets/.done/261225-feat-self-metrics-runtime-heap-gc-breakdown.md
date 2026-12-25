@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 755130f90403cd31
 sage-review-completeness-reviewed: 755130f90403cd31
+completed: 2026-12-25
 ---
 
 # Add compact Go runtime heap and GC breakdown to `/api/self/metrics` `current` snapshot (#479)
@@ -144,3 +145,15 @@ func (s *SelfSampler) LatestWithRuntime() (SelfSample, SelfRuntime, bool)
    - Add tests verifying `unsafe.Sizeof(selfEntry{}) == 72` remains intact, `PutWithRuntime`/`LatestWithRuntime` returns exact coherent `(SelfSample, SelfRuntime, true)` (and zero + `false` before first write, plus latest `rt` on same-bucket accumulation; an out-of-order in-capacity `PutWithRuntime` and a stale-idx `PutWithRuntime` both leave the newest bucket's `rt` unchanged per (7976)), and concurrent `Sample()` / `LatestWithRuntime()` passes under `-race` with zero allocations on `Sample()`.
    - Update the strict `current` key-set assertion in `wsdashboard/self_metrics_test.go` to expect the exact 23 keys while leaving `root`, `capabilities`, `totals`, `subsystems`, `top_file_io_sites`, and `series` assertions unchanged; assert cold `/api/self/metrics` returns `0` for all 6 new fields and warm `/api/self/metrics` populates them from the sampler's runtime source (fact: `selfMetricsFixture` builds the manager via `newSelfMetricsManager`, which passes no `Runtime` source, so the sampler defaults to the live `NewRuntimeStats().Read` — `self_metrics.go:31-41`, `self_sampler.go:29-31`).
    - Run `go test -race ./internal/wsostelemetry/... ./internal/wsdashboard/...` (or targeted `-run` plus full package `-race` per `testing.md`).
+
+### Result (9d993c0592) - 2026-12-25
+
+- **Landed:** `ab430722aa` (prod) adds 6 STW-free `SelfRuntime` fields. `RuntimeStats` now reads 8 preallocated `runtime/metrics` samples in one `metrics.Read`, with index constants and a `KindUint64`-only `u64` helper. `SelfRing` holds a single `latestRuntime`, written only when `!written || idx >= newest` (7976). It also adds `PutWithRuntime`/`LatestWithRuntime`; `Put` delegates to `PutWithRuntime`. `SelfSampler.Sample` reads `rt` once and passes it to `PutWithRuntime`. `SelfSampler.LatestWithRuntime` is new. `handleSelfMetrics` now calls `LatestWithRuntime()` inside the existing `m.mu` section, and `current` emits `heap_inuse_bytes`, `heap_idle_bytes`, `heap_released_bytes`, `heap_stacks_bytes`, `gc_heap_goal_bytes` and `gc_cycles_total`. `9d993c0592` (tests) updates `TestSelfRuntime` (8 samples, invariants, all-unknown → zero, 0 allocs). It adds `TestSelfRingRuntime` (cold, coherent pair, same-bucket, out-of-order, stale, `Put` delegation, 72-byte pin, 0 allocs), `TestSelfSamplerRuntime` and `TestSelfSamplerRuntimeCoherent`. The dashboard schema test now expects 23 `current` keys, zeros when cold, and live-runtime invariants when warm.
+- **Verification (local exec.shell):** `go vet ./internal/wsostelemetry/ ./internal/wsdashboard/` OK; `go test -count=1 ./internal/wsostelemetry/` ok; `go test -race -count=1 -run '^(TestSelfRing.*|TestSelfSampler.*|TestSelfRuntime|TestSelfDeltas)$' ./internal/wsostelemetry/` ok (targeted per Owner policy 7569); `go test -count=1 -run '^(TestSelfMetrics.*)$' ./internal/wsdashboard/` ok (0 FAIL/RACE/panic).
+- **Review:** lite (lead decision) over `cdb516b296..9d993c0592`: `code-review-lite` came back clean with 2 minor notes, and `code-review-performance:medium` came back clean. Neither emitted an escalation signal.
+- **Compatibility:** T0 additive JSON keys only; no persisted or ring layout change and no release-compatibility row.
+
+
+## Resolution (2026-12-25)
+
+6 additive runtime heap/GC keys on /api/self/metrics current (T0).

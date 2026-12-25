@@ -1,5 +1,6 @@
 ---
 title: 화이트보드 전담 사이드카 에이전트 및 whiteboard.execute 동기·비동기 위임 아키텍처 리서치
+completed: 2026-12-25
 ---
 
 # Research: Dedicated Whiteboard Sidecar Agent and Sync-First `whiteboard.execute` Delegation
@@ -113,3 +114,8 @@ Per owner direction on `(2931)` (2026-12-14), the architecture under investigati
 - **Fire-and-forget silent sidecar without synchronous ID return:** Rejected because the lead needs deterministic `(nn)` ID mapping back for tickets, ODQs, and citations; replaced by sync-first (60s) `whiteboard.execute` with mandatory mapping return.
 - **Global always-on sidecar for all leads:** Rejected in favor of strict per-session opt-in.
 - **Custom async queue / idempotency engine for >60s `whiteboard.execute` spills:** Rejected by owner (2026-12-14) as unnecessary complexity; ordinary subagent mailbox reply semantics suffice past 60s.
+
+
+## Resolution (2026-12-25)
+
+Owner (7564)=a: direction (2931) shipped via 261216-feat-whiteboard-sidecar-agent and follow-on tickets; closing research ticket.

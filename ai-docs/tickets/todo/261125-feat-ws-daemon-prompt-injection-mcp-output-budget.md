@@ -47,6 +47,15 @@ The daemon already delivers static and lifecycle context outside MCP tool calls 
    - Bound default discovery responses (lower default `limit` or enforce a ~8 KiB response byte budget with a clear `offset`/`limit` pagination footer when truncated) while keeping single-stem `ticket_stem` resolution intact.
    - Fix YAML frontmatter title parsing so a quoted `title: "... #N ..."` is not truncated at `#` as an inline comment (dogfood finding on `261125-feat-composer-long-paste-textref`).
 
+### Result (d7ee3662fb) - 2026-12-25
+
+- 2026-12-25 doc sync (Owner (7566)=a): Phase 1 landed on develop in `d7ee3662fb` (2026-11-25, `feat(mcp,wsagent,wsdoc): deduplicate hosted workflow_state notes, add restore wb quick-card, bound tickets.query text, and fix quoted YAML #N titles`), the budget constant was later moved by the file split `e2214443a` (`refactor(mcp): split server_schemas and server_dispatch into domain files`; no behavior change).
+  - Hosted `workflow_state` omits the redundant `# Notes` block (`internal/mcp/workflow_manual.go`, `hosted_render.go`); non-hosted callers keep full output.
+  - Hosted restore instruction wording clarified (`internal/wsagent/runner_instructions.go`) and `wb:*` quick-card added to the restore bundle.
+  - `tickets.query` text discovery applies a 7680-byte budget (`ticketDiscoveryTextBudget`, `server_tickets.go`) only when `limit` is omitted; explicit limit, JSON and single-stem resolve unchanged.
+  - Quoted YAML `title: "... #N ..."` no longer truncated at `#` (`internal/wsdoc/frontmatter.go`).
+- Phase 2 (push-vs-pull delta injection, unified MCP response byte-budgeting for `whiteboard.query`/`playbook.read`/`config.list`/`note.query`/`convention.read`/`infra.read`, `ws/call` schema hints) remains OPEN; no landing evidence found. Ticket stays in todo/.
+
 ### Phase 2: Systematic daemon-side delta injection and unified MCP response budgeting
 
 1. **Push-vs-pull boundary & `<ws-ambient>` / turn-envelope delta injection:**

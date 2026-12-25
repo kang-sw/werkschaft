@@ -245,7 +245,7 @@ function deliveryHarness(capability) {
     setTimeout(fn, ms) { const token = {}; timers.set(token, { fn, ms }); return token; },
     clearTimeout(token) { timers.delete(token); },
     persistOutbox(done) { done(true); }, prepareDelivery(m, done) { done(m.body); },
-    saveDraft() {}, outboxUnrow() {}, releaseTopics() {}, followConvo() {}, boardFlushViewed() {},
+    saveDraft() {}, outboxUnrow() {}, outboxRouteClear() {}, outboxRouteSet() {}, releaseTopics() {}, followConvo() {}, boardFlushViewed() {},
     outboxUnsent: () => ctx.outbox.some(m => !m.acked),
     preRouterEligible: () => false,
     post(route, body, done, routerEligible) { posts.push({route, body, done, routerEligible}); },

@@ -441,7 +441,7 @@ func (m *LeadMailbox) drain(root, key string, relation func(sender string) strin
 	texts := formatMailBatch(leadMailLabel, leadMailRecvTool, key, drained, relations...)
 	out := make([]wsagent.ClaimedMail, len(texts))
 	for i, text := range texts {
-		out[i] = wsagent.ClaimedMail{Text: text, Sender: senders[i]}
+		out[i] = wsagent.ClaimedMail{Text: text, Sender: senders[i], Body: drained[i].Content, Relation: relations[i]}
 	}
 	return out, nil
 }

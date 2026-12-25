@@ -3439,7 +3439,7 @@
     "name": "git.search"
   },
   {
-    "description": "Send to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers (nonblocking). Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
+    "description": "Send to a slug@scope inbox or id:\u003creply-id\u003e from recv or lookup_peers (nonblocking). Opens your mailbox.recv reply channel. Steers running children when supported and wakes idle children. Top-level leads prepend a peer-lead authority note. An array in to or nonempty cc/bcc sends one copy per address (To before CC before BCC). A group ID and public count precede the original content after any note. mailbox.recipients shows To/CC only. Inspect failed for partial delivery. If all deliveries fail, even JSON mode returns a tool error. Remote sends attach files (worktree, inbox, artifacts, existing scratchpad outbox/) with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers may add transfer_id/transfer_status.",
     "inputSchema": {
       "properties": {
         "bcc": {

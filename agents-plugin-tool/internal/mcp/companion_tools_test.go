@@ -202,6 +202,199 @@ func invokeCompanionTestTool(t *testing.T, s *Server, name string, args map[stri
 	return content[0]["text"], isErr
 }
 
+func companionStageTestCases() []struct {
+	name string
+	args map[string]any
+	code string
+} {
+	return []struct {
+		name string
+		args map[string]any
+		code string
+	}{
+		{name: companionSpeakTool, args: map[string]any{"text": "hello"}, code: `return ws.companion.speak({text:"hello"});`},
+		{name: companionFaceTool, args: map[string]any{"expression": "happy"}, code: `return ws.companion.face({expression:"happy"});`},
+		{name: companionMotionTool, args: map[string]any{"gesture": "wave"}, code: `return ws.companion.motion({gesture:"wave"});`},
+	}
+}
+
+func assertCompanionStageRefusal(t *testing.T, resp response, name string) {
+	t.Helper()
+	if resp.Error == nil {
+		t.Fatalf("%s returned no RPC error: %+v", name, resp)
+	}
+	if resp.Error.Code != -32601 {
+		t.Fatalf("%s error code = %d, want -32601: %s", name, resp.Error.Code, resp.Error.Message)
+	}
+	if !strings.Contains(resp.Error.Message, "tool not available in current") || !strings.Contains(resp.Error.Message, name) {
+		t.Fatalf("%s error message = %q, want profile refusal naming tool", name, resp.Error.Message)
+	}
+}
+
+func TestCompanionStageBlankAndUnknownSessionRefused(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	host := &testCompanionHost{}
+	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
+	s.companion = host
+	s.hostedKey = ""
+
+	for _, callerKey := range []string{"", "unknown-companion-stage-key"} {
+		for _, tc := range companionStageTestCases() {
+			args := map[string]any{}
+			for key, value := range tc.args {
+				args[key] = value
+			}
+			if callerKey != "" {
+				args["session_key"] = callerKey
+			}
+			resp := invokeCompanionTestToolRaw(t, s, tc.name, args)
+			assertCompanionStageRefusal(t, resp, tc.name)
+		}
+	}
+	if len(host.speaks) != 0 || len(host.faces) != 0 || len(host.motions) != 0 {
+		t.Fatalf("refused stage calls reached host: speaks=%v faces=%v motions=%v", host.speaks, host.faces, host.motions)
+	}
+}
+
+func TestCompanionStageBlankAndUnknownSessionDoRefused(t *testing.T) {
+	for _, callerKey := range []string{"", "unknown-companion-stage-key"} {
+		for _, tc := range companionStageTestCases() {
+			t.Run(tc.name+"/"+map[bool]string{true: "unknown", false: "blank"}[callerKey != ""], func(t *testing.T) {
+				s, _ := doTestServer(t)
+				host := &testCompanionHost{}
+				s.companion = host
+				resp := runDo(t, s, callerKey, tc.code)
+				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "tool not available in current") || !strings.Contains(doResponseText(resp), tc.name) {
+					t.Fatalf("ws/do %s with outer key %q = %q, want named profile refusal", tc.name, callerKey, doResponseText(resp))
+				}
+				if len(host.speaks) != 0 || len(host.faces) != 0 || len(host.motions) != 0 {
+					t.Fatalf("refused ws/do %s reached host: speaks=%v faces=%v motions=%v", tc.name, host.speaks, host.faces, host.motions)
+				}
+			})
+		}
+	}
+}
+
+func TestCompanionStageDirectCallerGuard(t *testing.T) {
+	for _, tc := range companionStageTestCases() {
+		for _, callerCase := range []struct {
+			name        string
+			caller      sessionEntry
+			callerFound bool
+		}{
+			{name: "delegate", caller: sessionEntry{scope: roleDelegate}, callerFound: true},
+			{name: "leaf", caller: sessionEntry{scope: roleLeaf}, callerFound: true},
+			{name: "companion-work", caller: sessionEntry{scope: roleLead, companionRole: CompanionRoleWork}, callerFound: true},
+			{name: "rig-studio", caller: sessionEntry{scope: roleLead, companionRole: CompanionRoleRigStudio}, callerFound: true},
+			{name: "mini-assistant", caller: sessionEntry{scope: roleLead, companionRole: CompanionRoleMiniAssistant}, callerFound: true},
+			{name: "caller-not-found", caller: sessionEntry{scope: roleLead}, callerFound: false},
+		} {
+			t.Run(tc.name+"/"+callerCase.name, func(t *testing.T) {
+				host := &testCompanionHost{}
+				s := NewServer(t.TempDir(), "test")
+				t.Cleanup(s.Close)
+				s.companion = host
+				resp := s.handleCompanionTool(context.Background(), json.RawMessage(`1`), tc.name, tc.args, "caller", callerCase.caller, callerCase.callerFound)
+				assertCompanionStageRefusal(t, resp, tc.name)
+				if len(host.speaks) != 0 || len(host.faces) != 0 || len(host.motions) != 0 {
+					t.Fatalf("refused direct call reached host: speaks=%v faces=%v motions=%v", host.speaks, host.faces, host.motions)
+				}
+			})
+		}
+	}
+}
+
+func TestCompanionStageRegisteredLeadAndHostedLeadSucceed(t *testing.T) {
+	for _, callerCase := range []struct {
+		name       string
+		companion  string
+		hostedCall bool
+	}{
+		{name: "standard-lead", companion: ""},
+		{name: "companion-body-lead", companion: CompanionRoleBody},
+		{name: "hosted-standard-lead", hostedCall: true},
+	} {
+		for _, tc := range companionStageTestCases() {
+			t.Run(callerCase.name+"/"+tc.name, func(t *testing.T) {
+				t.Setenv("WS_CACHE_HOME", t.TempDir())
+				root := t.TempDir()
+				host := &testCompanionHost{}
+				s := NewServer(root, "test")
+				t.Cleanup(s.Close)
+				s.companion = host
+				key := mintCompanionTestKey(t, s, root, callerCase.companion)
+				args := map[string]any{}
+				for arg, value := range tc.args {
+					args[arg] = value
+				}
+				if callerCase.hostedCall {
+					s.hostedOnce.Do(func() {})
+					s.hostedKey = key
+				} else {
+					args["session_key"] = key
+				}
+				text, isErr := invokeCompanionTestTool(t, s, tc.name, args)
+				if isErr || !strings.Contains(text, "ok") {
+					t.Fatalf("%s %s = (%q, isErr=%v), want ok", callerCase.name, tc.name, text, isErr)
+				}
+				switch tc.name {
+				case companionSpeakTool:
+					if len(host.speaks) != 1 {
+						t.Fatalf("speak calls = %d, want 1", len(host.speaks))
+					}
+				case companionFaceTool:
+					if len(host.faces) != 1 {
+						t.Fatalf("face calls = %d, want 1", len(host.faces))
+					}
+				case companionMotionTool:
+					if len(host.motions) != 1 {
+						t.Fatalf("motion calls = %d, want 1", len(host.motions))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCompanionStageDoValidLeadSucceeds(t *testing.T) {
+	s, key := doTestServer(t)
+	host := &testCompanionHost{}
+	s.companion = host
+	for _, tc := range companionStageTestCases() {
+		resp := runDo(t, s, key, tc.code)
+		if responseIsError(resp) {
+			t.Fatalf("ws/do %s with valid lead = %q", tc.name, doResponseText(resp))
+		}
+	}
+	if len(host.speaks) != 1 || len(host.faces) != 1 || len(host.motions) != 1 {
+		t.Fatalf("valid ws/do stage calls = speaks:%d faces:%d motions:%d, want one each", len(host.speaks), len(host.faces), len(host.motions))
+	}
+}
+
+func TestCompanionStageNilHostPreservesAvailabilityError(t *testing.T) {
+	for _, callerKey := range []string{"", "unknown-companion-stage-key"} {
+		for _, tc := range companionStageTestCases() {
+			t.Run(tc.name+"/"+map[bool]string{true: "unknown", false: "blank"}[callerKey != ""], func(t *testing.T) {
+				s := NewServer(t.TempDir(), "test")
+				t.Cleanup(s.Close)
+				args := map[string]any{}
+				for key, value := range tc.args {
+					args[key] = value
+				}
+				if callerKey != "" {
+					args["session_key"] = callerKey
+				}
+				text, isErr := invokeCompanionTestTool(t, s, tc.name, args)
+				if !isErr || !strings.Contains(text, "companion host is not available") {
+					t.Fatalf("nil host %s with key %q = (%q, isErr=%v), want availability error", tc.name, callerKey, text, isErr)
+				}
+			})
+		}
+	}
+}
+
 func discoveryToolNames(tools []map[string]any) map[string]bool {
 	out := make(map[string]bool, len(tools))
 	for _, tool := range tools {

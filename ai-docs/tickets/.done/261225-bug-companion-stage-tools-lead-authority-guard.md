@@ -7,6 +7,7 @@ related:
   261127-feat-ws-companion-layered-agents-and-naming: predecessor that introduced the companion-body and companion-work markers
 sage-review-design-reviewed: 3c9c37d5d65b91ee
 sage-review-completeness-reviewed: 3c9c37d5d65b91ee
+completed: 2026-12-25
 ---
 
 # Enforce Lead and Companion-Body Session-Key Guard on companion.speak, companion.face, and companion.motion
@@ -89,3 +90,26 @@ The sole remaining exposure is `companion.speak`, `companion.face`, and `compani
 **Verification:**
 - Run `go test -race ./internal/mcp -run 'TestCompanion'` and full `go test -race ./internal/mcp/...` via `exec.locked` in `agents-plugin-tool/`.
 - Run `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` via `exec.shell` in `agents-plugin-tool/`.
+
+### Result (074318d959) - 2026-12-25
+
+- **Landed:** `companionStageCallerAllowed(caller, callerFound)` in `agents-plugin-tool/internal/mcp/companion_tools.go`. `handleCompanionTool` checks it right after the `s.companion == nil` check and refuses `companion.speak`/`face`/`motion` unless the dispatch-resolved caller is a registered `roleLead` whose `companionRole` is `""` or `CompanionRoleBody`. The refusal is `errorResponse(id, -32601, "tool not available in current <ns> MCP profile: <name>")` (`(7834)`, `(7835)`). Commit: `eb764a7796`.
+- **Tests (`074318d959`):** `TestCompanionStage*` in `companion_tools_test.go`. They cover:
+  - Refusals: blank or unknown key through dispatch and through `ws/do` inner calls (-32601 shape, zero stage calls on the host). Direct `handleCompanionTool` calls for delegate, leaf, `companion-work`, `rig-studio`, `mini-assistant` and not-found callers.
+  - Successes: standard lead, companion-body lead, hosted lead with the key omitted, and a valid `ws/do` inner call.
+  - Standalone: with `s.companion == nil`, blank and unknown keys still get "companion host is not available".
+- **Verification (local exec.shell):**
+  - `go vet ./internal/mcp/`: ok.
+  - `go test ./internal/mcp -run '^(TestCompanion.*|TestToolCatalogJSONReturnContracts|TestDocCompanionVisibilityAndPhonePiggyback|TestDeprecatedCompanionAliasesHiddenFromDiscoveryButStillCallable|TestDoImageCompanionPhoneDecorator|TestDoStateAuthorityMatrix|TestDoStateCompanionBodyReadsExistingDBZeroWrites|TestDoCompanionBurstAndPhonePiggyback|TestDoCompanionSecurityParity|TestReturnShapeBoundHandlers)$'`: ok.
+  - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: ok.
+  - The lead withdrew the full-package `-race` run under Owner policy (7569)=a, since the change has no concurrency surface.
+- **Review:** full review with four `:large` lenses (correctness, fit, test, performance) over `cdb516b296..074318d959`. All four came back clean, with no Critical or Important findings. The Minors are deferred:
+  - The `s.hostedKey = ""` assignment in the blank/unknown refusal test does nothing because `hostedOnce` is not pinned first.
+  - The args-copy loop is repeated three times; `maps.Clone` would replace it.
+  - The `074318d959` commit message says the non-lead role cases go through dispatch; they actually call the handler directly.
+- **Compatibility:** T0 (`(7832)`). Schema, tool list and stored data are unchanged, and the call makes zero writes.
+
+
+## Resolution (2026-12-25)
+
+Handler-level lead/companion-body caller guard on companion.speak/face/motion; T0.

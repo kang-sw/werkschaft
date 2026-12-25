@@ -114,14 +114,7 @@ func (c *conv) loadModelWait() {
 		c.modelWaitTimeout, c.modelWaitMaxRetries = 0, 0
 		return
 	}
-	cfg := c.r.opts.Config
-	cfg.RepoRoot = c.rec.Root
-	if roots, ok := c.r.opts.Keys.(interface{ Root(string) (string, bool) }); ok {
-		if root, found := roots.Root(c.rec.WSKey); found {
-			cfg.RepoRoot = root
-		}
-	}
-	reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
+	cfg, reader := c.agyConfigSource()
 	sec := DefaultAgyModelWaitTimeoutSeconds
 	if c.r.opts.AgyModelWaitTimeoutSeconds != nil {
 		sec = *c.r.opts.AgyModelWaitTimeoutSeconds
@@ -176,6 +169,39 @@ func (c *conv) loadModelWait() {
 		c.agyFrameTrace = filepath.Join(c.dir, AgyFrameLogName)
 	}
 	c.shardEnabled = readBool(wsconfig.ItemAgyACPMultiplexer, false)
+}
+
+// agyConfigSource is the config scope and session reader agy's per-process
+// settings resolve against.
+func (c *conv) agyConfigSource() (wsconfig.Options, wsconfig.SessionReader) {
+	cfg := c.r.opts.Config
+	cfg.RepoRoot = c.rec.Root
+	if roots, ok := c.r.opts.Keys.(interface{ Root(string) (string, bool) }); ok {
+		if root, found := roots.Root(c.rec.WSKey); found {
+			cfg.RepoRoot = root
+		}
+	}
+	reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
+	return cfg, reader
+}
+
+// readShardEnabled resolves the opt-in ACP multiplexer setting the next
+// process would start with (loadModelWait's c.shardEnabled) without starting
+// one: false for other backends and on any read error. A disk read; callers
+// cache it (mcpNamespaceShared).
+func (c *conv) readShardEnabled() bool {
+	if c.rec.Backend != BackendAgy {
+		return false
+	}
+	cfg, reader := c.agyConfigSource()
+	resolver := wsconfig.NewResolver(cfg, map[string]string{wsconfig.ItemAgyACPMultiplexer: "false"}, reader, nil)
+	rv, err := resolver.Get(c.rec.WSKey, wsconfig.ItemAgyACPMultiplexer)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: %s: %v\n", c.rec.ReplyID, wsconfig.ItemAgyACPMultiplexer, err)
+		return false
+	}
+	v, err := strconv.ParseBool(strings.TrimSpace(rv.Value))
+	return err == nil && v
 }
 
 // markModelWaitBoundary records that a fresh model request started at or

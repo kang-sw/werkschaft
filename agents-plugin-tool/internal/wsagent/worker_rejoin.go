@@ -56,6 +56,7 @@ func (c *conv) restoreWorkerMCP() {
 			c.rejoinExecCutover(rec)
 			c.r.markMCPNativeReadsRemoved(rec.ReplyID, nativeReadsRemovedForRecord(rec))
 			session.Started(c.workerMCPEnv, rec.HostPID)
+			c.noteMCPNamespaceAttach(rec, rec.MCPToken, c.isShardHolder(), true)
 			logOutcome("restored")
 			if c.r.takeMCPWaitMiss(rec.MCPToken) {
 				logOutcome("missed wait before restoration")

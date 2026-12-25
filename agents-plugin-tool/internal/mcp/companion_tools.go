@@ -324,6 +324,16 @@ func (s *Server) applyCompanionPhonePiggyback(resp response, toolName string, ca
 	return resp
 }
 
+// companionStageCallerAllowed reports whether a resolved caller may drive the
+// companion stage tools: a registered lead that is either an unmarked standard
+// lead or the companion-body lead.
+func companionStageCallerAllowed(caller sessionEntry, callerFound bool) bool {
+	if !callerFound || caller.scope != roleLead {
+		return false
+	}
+	return caller.companionRole == "" || caller.companionRole == CompanionRoleBody
+}
+
 func (s *Server) handleCompanionTool(ctx context.Context, id json.RawMessage, name string, args map[string]any, callerKey string, caller sessionEntry, callerFound bool) response {
 	if isCompanionMemoryTool(name) {
 		if !callerFound || caller.companionRole != CompanionRoleWork {
@@ -444,6 +454,14 @@ func (s *Server) handleCompanionTool(ctx context.Context, id json.RawMessage, na
 	}
 	if s.companion == nil {
 		return toolTextResponse(id, "", errors.New(name+": companion host is not available in this session"))
+	}
+	// Stage tools (speak/face/motion) drive the Owner-visible companion stage.
+	// Dispatch only runs role gating for registered callers, so blank or
+	// unregistered keys would otherwise reach the stage. Gate on the caller
+	// dispatch already resolved (including the hosted blank-key fallback)
+	// after the nil-host check so standalone builds keep their error.
+	if !companionStageCallerAllowed(caller, callerFound) {
+		return errorResponse(id, -32601, fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name))
 	}
 	ttlMS := intFromArgument(args["ttl_ms"], 0)
 

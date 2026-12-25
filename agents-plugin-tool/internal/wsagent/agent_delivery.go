@@ -807,6 +807,7 @@ func (r *Runner) dropClosed(id string) (Record, bool) {
 	}
 	r.removeClosedLocked(id)
 	delete(r.deadRefusals, id)
+	delete(r.mcpNamespaces, id)
 	r.dropParkedLocked(id)
 	if ok {
 		r.unindexChildLocked(rec)

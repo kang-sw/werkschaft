@@ -169,6 +169,7 @@ func (r *Runner) ArchiveDetach(id string) error {
 	r.dropParkedLocked(id)
 	r.removeClosedLocked(id)
 	delete(r.deadRefusals, id)
+	delete(r.mcpNamespaces, id)
 	if ok {
 		r.unindexChildLocked(rec)
 	}
@@ -272,6 +273,7 @@ func (r *Runner) ExpireArchived(id string) error {
 	}
 	r.removeClosedLocked(id)
 	delete(r.deadRefusals, id)
+	delete(r.mcpNamespaces, id)
 	r.dropParkedLocked(id)
 	if ok {
 		r.unindexChildLocked(rec)

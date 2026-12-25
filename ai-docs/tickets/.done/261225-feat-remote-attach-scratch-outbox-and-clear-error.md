@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f1aeaf2956d0061f
 sage-review-completeness-reviewed: f1aeaf2956d0061f
+completed: 2026-12-25
 ---
 
 # Allow Session Scratchpad `outbox/` for Remote Mail Attachments (`ws:attach`) and Improve Rejection Error (#453)
@@ -133,3 +134,12 @@ On WB topic `remote-attach-scratchpad-boundary` (panel `p372`), the Owner confir
   - An existing symlinked or non-directory `outbox` produces the `(7942)` daemon-side log line while the agent-facing `Detail` stays path-free.
   - `doc_return_shape_test.go` passes with the updated `mailboxSendAttachmentDoc`, and `tool_golden_test.go` passes with the regenerated golden.
   - Existing attach/transfer/golden tests (`internal/wsattach`, `internal/wsremote`, `internal/mcp` targeted tests + `doc_return_shape_test.go` if description updated) pass, along with `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+
+### Result (05f98a00e1) - 2026-12-25
+
+- Implemented (7537)=a in `822d1ffd45`. Tagged remote sends can use an existing shared `<SessionDir>/outbox/` as their sixth root. The worktree remains first. Missing or disabled bindings and missing directories are silent. Refused directories produce one daemon diagnostic. No send creates an outbox.
+- All four outside-root rejections now list candidate folders and advise an absolute path outside the worktree. The tool description, generated catalog, golden, suffix pin and containment guide agree. This is T0 against `v0.56.2`. The descriptor, staging, resolver signature and sensitive-path checks are unchanged.
+- `wsstate/scratch.go` reserves no conflicting name. `GCScratch` removes the whole session tree after the existing seven-day idle period, including any outbox. The guide records the residual directory-swap interval (7941). The existing dashboard deny list can still reject inbox files under that cache (#519).
+- `10cea203f4` keeps the five-root receipt test and adds a dedicated table for bound, unbound, missing and unsafe roots. The real sender tests exercise nested uploads, traversal, sibling and foreign scratch data, protected targets, links and path-free refusals. A temporary removal of the boundary check failed the linked-ancestor case. The check was restored before the test commit.
+- Local verification passed both static guards, focused attachment tests, vet for `wsattach` and `wsremote`, and 24 focused MCP tests under `-short -race` including mesh, schema and generation checks. Linux `-short` passed 97 top-level tests across `wsattach`, `wsremote` and `wsstate`. The two case-sensitivity tests ran on complementary filesystems. The Windows junction subtest skipped on Linux. No test warnings. Two SSH transport warnings occurred across the cancelled queue entry and its replacement. `git diff --check` and the exact documented refusal check passed.
+- Full review of `cdb516b296..05f98a00e1` recorded clean receipts for correctness, fit, tests and performance. No Critical or Important findings. The minor suggestions left for follow-up were a clearer absolute-path sentence, the existing inbox caveat (#519), a folder-name constant, test helper and case-field cleanup, a prose line wrap, an extra tool-response path assertion and a Windows junction fixture. To clarify `10cea203f4`, relative escape exercises the same containment branch as an outside file. Review verified the shared reason at the absolute-path conversion and post-open failure sites by inspection.

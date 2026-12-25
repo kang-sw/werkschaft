@@ -502,3 +502,46 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		}
 	}
 }
+
+// Topic-splitting rules must survive the compressed sidecar lead fragments,
+// and the executor's post-hoc routing warning must stay mandatory without
+// becoming a pre-write refusal.
+func TestWhiteboardTopicSplittingRules(t *testing.T) {
+	resources, err := wsrsrc.PackageResources("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(p string) string {
+		b, err := fs.ReadFile(resources, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, p := range []string{
+		"lead-workflow-manual/whiteboard-execute.md",
+		"lead-workflow-manual/vanilla-whiteboard-execute.md",
+	} {
+		text := read(p)
+		for _, want := range []string{
+			"new stem",
+			"never onto an ongoing status/tracking topic by default",
+			"when unsure, open a new stem",
+			"one-sentence",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lost topic-splitting clause %q", p, want)
+			}
+		}
+	}
+	executor := read("whiteboard-executor/whiteboard-executor.md")
+	for _, want := range []string{
+		"Required when a dispatch piles a distinct bug, feature, proposal, or root-cause analysis onto an ongoing status/tracking or unrelated topic",
+		"suggest a dedicated topic stem for future turns",
+		"commit it where dispatched",
+	} {
+		if !strings.Contains(executor, want) {
+			t.Errorf("executor prompt lost routing warning %q", want)
+		}
+	}
+}

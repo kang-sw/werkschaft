@@ -84,7 +84,11 @@ func (r *Runner) ContinueBoardSidecar(caller AgentCaller, childKey, prompt strin
 			err = conflict("whiteboard executor is busy")
 			return
 		}
-		if err = check(rec, true); err == nil {
+		if err = check(rec, true); err != nil {
+			return
+		}
+		// Before routing rotation, admission, enqueue or any record write.
+		if err = c.refuseBoardMCPNamespace(rec); err == nil {
 			err = c.continueBoardSidecar(caller, rec, prompt, turn)
 		}
 	}) {

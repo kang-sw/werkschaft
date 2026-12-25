@@ -108,6 +108,9 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			EphemeralIsolatedStateDir: true,
 			DefaultSlotUsesKeychain:   true,
 			RetainIdleShardMCP:        true,
+			// The ACP multiplexer suffixes ws tool names with a hash of
+			// the server's name, URL and Bearer token.
+			TokenBoundMCPNamespace: true,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and

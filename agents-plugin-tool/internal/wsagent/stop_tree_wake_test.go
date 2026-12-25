@@ -217,9 +217,15 @@ func TestStopTreeWakeAfterDrainAdmissionNotSwallowedByPriorTurn(t *testing.T) {
 // it) is residual work: the barrier release must not wake the stopped
 // tree for it, the mail stays preserved, and a later genuine send
 // still wakes the leaf.
+//
+// The ambient heartbeat is pinned off: it would retry the hand-set
+// empty settlement hold, which completes and lets the buffered inbox
+// signal kick a turn that delivers the mail before the cascade latches
+// the grandchild (an unlatched, non-residual delivery, not the case
+// under test).
 func TestStopTreeWakeOldPreBarrierMailStaysResidual(t *testing.T) {
 	t.Parallel()
-	fx := newTreeStopFixture(t)
+	fx := newTreeStopFixture(t, withoutAmbientHeartbeat)
 	grand := fx.h.runner.conv(fx.tree.grand)
 
 	fx.sleepProcess(t, fx.tree.grand)
@@ -237,7 +243,17 @@ func TestStopTreeWakeOldPreBarrierMailStaysResidual(t *testing.T) {
 	// root exec gate (the grandchild already retired and latched), so
 	// nothing but a genuine wake can start it after the release.
 	resCh, errCh, release := gatedCascade(t, fx)
-	grand.do(func() { grand.pendingSettlement = nil })
+	var held, latched bool
+	grand.do(func() {
+		held = grand.pendingSettlement != nil
+		latched = grand.treeWakeLatched.Load()
+		grand.pendingSettlement = nil
+	})
+	if !held || !latched {
+		t.Fatalf("before clearing the hold: held=%v latched=%v, want both (mail must stay pre-latch residual)", held, latched)
+	}
+	// An ambient heartbeat behind the latch must not deliver it either.
+	grand.do(grand.heartbeat)
 	fx.h.quiesce(fx.tree.grand)
 	if fx.h.state(fx.tree.grand).Process {
 		t.Fatal("grandchild process survived its retirement")

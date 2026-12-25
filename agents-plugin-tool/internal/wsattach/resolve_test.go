@@ -73,6 +73,53 @@ func TestResolveContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestResolveOutsideReasonLabels(t *testing.T) {
+	base := t.TempDir()
+	homeEnv(t, filepath.Join(base, "home"))
+	root := filepath.Join(base, "allowed")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside", "file.txt")
+	writeTestFile(t, outside, []byte("x"))
+	for _, tc := range []struct {
+		name, path string
+		roots      []string
+	}{
+		{"no roots", outside, nil},
+		{"nul byte", "file\x00.txt", []string{root}},
+		{"outside root", outside, []string{root}},
+		{"relative escape", ".." + string(filepath.Separator) + filepath.Join("outside", "file.txt"), []string{root}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := Resolve(tc.path, tc.roots)
+			if err == nil {
+				_ = r.Close()
+				t.Fatalf("accepted %q", tc.path)
+			}
+			var rejected *Error
+			if !errors.As(err, &rejected) || rejected.Code != "attachment_rejected" {
+				t.Fatalf("error = %v", err)
+			}
+			detail := rejected.Detail
+			// The display name precedes the only colon-space; the sender-side
+			// relabeling splits there, so the reason must not add another.
+			if i := strings.Index(detail, ": "); i < 0 || i != strings.LastIndex(detail, ": ") || !strings.HasPrefix(detail[i+2:], "outside the allowed folders (") {
+				t.Fatalf("detail shape: %q", detail)
+			}
+			for _, label := range []string{"worktree", "session inbox", "review/report/prompt artifact folders", "existing outbox/ folder in the session scratchpad", "absolute path"} {
+				if !strings.Contains(detail, label) {
+					t.Fatalf("detail missing %q: %q", label, detail)
+				}
+			}
+			for _, host := range []string{base, root, filepath.Dir(outside), string(filepath.Separator) + "outside"} {
+				if strings.Contains(detail, host) {
+					t.Fatalf("detail leaks host path %q: %q", host, detail)
+				}
+			}
+		})
+	}
+}
 func TestResolveCaseVariantSibling(t *testing.T) {
 	base := t.TempDir()
 	homeEnv(t, filepath.Join(base, "home"))

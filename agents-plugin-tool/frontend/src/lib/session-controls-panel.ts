@@ -1,9 +1,20 @@
 import { holdConfirm } from "./hold-confirm.ts";
 import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections } from "./session-controls.ts";
 
-export function permissionCount(s: Selections): number {
-  return Number(s.dashboardControl) + Number(s.convHistory) + Number(s.extChat.length > 0)
-    + Number(s.computerUse) + Number(!!s.computerUseRemote) + Number(s.curlAccess) + Number(s.hiring);
+const permissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "computerUseRemote", "curlAccess", "hiring"] as const;
+type PermissionKey = typeof permissionKeys[number];
+
+// The permission rows a surface shows, in row order: the remote row only when
+// remoteVisible, and Hiring only on a live session.
+function visiblePermissionKeys(s: PanelState, includeHiring = true): PermissionKey[] {
+  return permissionKeys.filter(key => key === "computerUseRemote" ? remoteVisible(s) : includeHiring || key !== "hiring");
+}
+
+// An enabled remote grant always shows its row, so counting it never exceeds
+// the visible rows.
+export function permissionCount(s: Selections, includeHiring = true): number {
+  return permissionKeys.reduce((count, key) => count
+    + Number((includeHiring || key !== "hiring") && (key === "extChat" ? s.extChat.length > 0 : !!s[key])), 0);
 }
 
 // The remote row shows for a supporting daemon, and for a stale grant so it
@@ -362,11 +373,10 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     if (preRouterChip) show(preRouterChip, preRouterOn);
     const remoteShown = remoteVisible(s);
     // The meter counts the permission rows this surface shows.
-    const meterRows = [s.dashboardControl, s.convHistory, s.extChat.length > 0, s.computerUse,
-      ...(remoteShown ? [s.computerUseRemote] : []), s.curlAccess, ...(hiring ? [s.hiring] : [])];
-    const n = meterRows.filter(Boolean).length;
-    while (segments.length < meterRows.length) segments.push(add(meter, "i", "segment"));
-    while (segments.length > meterRows.length) segments.pop()?.remove();
+    const meterRows = visiblePermissionKeys(s, !draft).length;
+    const n = permissionCount(s, !draft);
+    while (segments.length < meterRows) segments.push(add(meter, "i", "segment"));
+    while (segments.length > meterRows) segments.pop()?.remove();
     text(count, n + " / " + segments.length);
     text(total, String(segments.length));
     segments.forEach((segment, i) => segment.classList.toggle("is-on", i < n));

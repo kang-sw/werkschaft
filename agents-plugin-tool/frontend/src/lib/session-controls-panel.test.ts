@@ -178,7 +178,7 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
   assert.equal(row(h, 'hiring'), null, 'a draft never shows the Hiring row');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft meter counts only visible rows');
-  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5);
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5, 'draft meter has one segment per visible permission');
   assert.equal(h.root.querySelector('.d-sc-total').textContent, '5');
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
   assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);

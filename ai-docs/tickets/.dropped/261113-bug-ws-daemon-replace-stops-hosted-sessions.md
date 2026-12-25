@@ -2,6 +2,7 @@
 title: "데몬 교체 시 다른 두 프로젝트의 hosted lead 세션이 가려진 종료 사유와 함께 중단된 문제"
 related:
   - 261113-bug-ws-launcher-dev-rebuild-replaces-daemon-mid-work
+dropped: 2026-12-25
 ---
 
 # Daemon replace ended two other projects' hosted lead sessions
@@ -103,3 +104,8 @@ replace semantics is an observable behavior change, ask first.
   `WS_MCP_BOOTSTRAP_BINARY`/`WS_MCP_BOOTSTRAP_URL` (which force install, the
   opposite) and `WS_MCP_RUNTIME_DIR` exist; local-devenv mode follows the
   contract file (`ws-mcp-launcher.py:532,535-539`).
+
+
+## Resolution (2026-12-25)
+
+Owner (7564)=a: superseded by holder-survival fixes on develop.

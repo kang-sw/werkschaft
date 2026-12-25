@@ -225,6 +225,12 @@ type LifecyclePolicy struct {
 	// cutover needs beyond the rollout switch: off unless the key says on, and
 	// off when config cannot be read. Zero: the rollout switch alone decides.
 	ExecOptIn ExecOptIn
+	// TokenBoundMCPNamespace marks a backend whose shared multiplexer hashes
+	// the ws-mcp Bearer token into model-facing tool names, so a fresh token
+	// strands a resumed conversation's history on stale names. A whiteboard
+	// executor that ran under the multiplexer is replaced instead of being
+	// continued across such a rotation (board_sidecar_mcp_namespace.go).
+	TokenBoundMCPNamespace bool
 	// InternalTurns marks a backend whose held worker may start a turn of its
 	// own with no runner send (the harness's internal prompt), so the runner
 	// stamps its request boundary and a replay adopts that turn.
