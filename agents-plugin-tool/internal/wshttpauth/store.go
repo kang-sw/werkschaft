@@ -81,9 +81,12 @@ type Store struct {
 	// opMu serializes mutations. It is held across purge; mu is not.
 	opMu sync.Mutex
 
-	mu     sync.Mutex // guards loaded and slots; never held across purge or a write
+	mu     sync.Mutex // guards loaded, slots and deleting; never held across purge or a write
 	loaded bool
 	slots  map[string]*entry // copy-on-write; published entries are immutable
+	// deleting is the slot a Delete is purging; Grantable refuses it so a
+	// grant validated after the purge began cannot outlive the slot.
+	deleting string
 
 	krMu            sync.Mutex // guards the keyring handle; taken after mu, never before
 	keyringResolved bool
@@ -238,12 +241,38 @@ func (s *Store) Delete(id string) error {
 	if cur[id] == nil {
 		return ErrNotFound
 	}
+	// Publish the pending deletion before purge takes the grant writers'
+	// lock, so no grant validated after this point can name id.
+	s.mu.Lock()
+	s.deleting = id
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.deleting = ""
+		s.mu.Unlock()
+	}()
 	if err := s.purge(id); err != nil {
 		return fmt.Errorf("wshttpauth: purge session grants before delete: %w", err)
 	}
 	next := copyEntries(cur)
 	delete(next, id)
 	return s.commit(next)
+}
+
+// Grantable reports whether id names a stored slot a session may be granted:
+// present, not the linked OpenRouter slot, and not being deleted. It takes
+// only the data lock (never the mutation lock), so a grant writer may call it
+// while Delete's purge waits for that writer.
+func (s *Store) Grantable(id string) bool {
+	if id == LinkedOpenRouterID {
+		return false
+	}
+	if _, err := s.current(); err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.slots[id] != nil && s.deleting != id
 }
 
 // Rotate replaces an interactive OAuth slot's access token (and its refresh

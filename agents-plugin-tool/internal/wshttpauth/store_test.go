@@ -391,6 +391,52 @@ func TestStoreDeletePurgesGrantsBeforeRemoval(t *testing.T) {
 	}
 }
 
+func TestStoreGrantableHidesPendingDeletion(t *testing.T) {
+	authDir := fixture(t)
+	var s *Store
+	fail := false
+	during := 0
+	s = New(authDir, testSelfPort, func(id string) error {
+		// A grant writer validating while purge runs must see no slot.
+		if s.Grantable(id) {
+			return errors.New("pending deletion still grantable")
+		}
+		if _, _, _, err := s.Lookup(id); err != nil {
+			return fmt.Errorf("slot gone before purge: %w", err)
+		}
+		during++
+		if fail {
+			return errors.New("grant store unavailable")
+		}
+		return nil
+	})
+	saved := mustSave(t, s, bearerSlot("x", "https://x.example/"), Material{Value: synth(t, "v")})
+	other := mustSave(t, s, bearerSlot("y", "https://y.example/"), Material{Value: synth(t, "w")})
+	if !s.Grantable(saved.ID) || !s.Grantable(other.ID) {
+		t.Fatal("stored slots not grantable")
+	}
+	if s.Grantable(LinkedOpenRouterID) || s.Grantable("") || s.Grantable(idPrefix+"missing") {
+		t.Fatal("linked, empty, or unknown slot grantable")
+	}
+	fail = true
+	if err := s.Delete(saved.ID); err == nil {
+		t.Fatal("Delete succeeded although purge failed")
+	}
+	if !s.Grantable(saved.ID) {
+		t.Fatal("failed delete left the slot ungrantable")
+	}
+	fail = false
+	if err := s.Delete(saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if during != 2 {
+		t.Fatalf("purge ran %d times", during)
+	}
+	if s.Grantable(saved.ID) || !s.Grantable(other.ID) {
+		t.Fatal("deleted slot grantable or sibling lost")
+	}
+}
+
 func TestStoreRotateCompareAndSwap(t *testing.T) {
 	authDir := fixture(t)
 	s := New(authDir, testSelfPort, noPurge)
