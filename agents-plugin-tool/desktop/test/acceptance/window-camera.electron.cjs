@@ -1078,6 +1078,14 @@ async function runElectron() {
       if(!w||typeof w.wsPrepareSessionLeave!=='function')return false;
       const s=await w.wsPrepareSessionLeave({status:true});return s.saved===true})()`));
     async function freshSecondary(label) {
+      // Retire the previous secondary first (destroy skips beforeunload) so
+      // exactly one secondary target is listed again.
+      if (secondary && !secondary.isDestroyed()) {
+        const retired = once(secondary, 'closed');
+        secondary.destroy();
+        await step(label + ' retire previous secondary', () => retired);
+      }
+      await until(label + ' previous secondary unlisted', async () => (await js(wc, 'wsWindowCamera.list()')).length === 1);
       secondary = make(720); observe(secondary);
       await step(label + ' load', () => secondary.loadURL(base + '/s/livesession'));
       await until(label + ' ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
