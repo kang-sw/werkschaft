@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // currentRef names root's current mapping state, as a snapshot that just
@@ -114,7 +116,7 @@ func TestQueryFTSFirstPlan(t *testing.T) {
 		t.Fatalf("literal query did not take the FTS path: %q", p.ftsMatch)
 	}
 	first := p.ftsStatement(wt, RowCap+1, nil)
-	next := p.ftsStatement(wt, RowCap+1, &ftsKey{tier: tierConfirmed, rank: -1.5, path: "a.go", start: 1, id: 1})
+	next := p.ftsStatement(wt, RowCap+1, &ftsKey{tier: tierConfirmed, exact: 0, prefix: 0, nameLen: 12, path: "a.go", start: 1, id: 1})
 	for _, stmt := range []queryStatement{first, next} {
 		if !strings.HasSuffix(stmt.sql, "\nLIMIT ?") || stmt.args[len(stmt.args)-1] != RowCap+1 || strings.Contains(stmt.sql, "OFFSET") {
 			t.Fatalf("FTS statement is not bounded by the cap window: %s %v", stmt.sql, stmt.args)
@@ -281,8 +283,8 @@ func simulateWindows(full []Row, include func(string) bool, rowCap int) (fetched
 func TestQueryFTSKeysetMatchesSingleWindow(t *testing.T) {
 	db := openTestStore(t)
 	wt := seedWorktree(t, db, "/w/a")
-	// Two ranks per tier and a same-rank duplicate name, so windows break
-	// across tier, rank, path, and start_line ties.
+	// Exact, prefix, and other names per tier and a duplicate name, so windows
+	// break across tier, exact, prefix, name length, path, and start_line ties.
 	seedBlob(t, db, "m", "go",
 		sym(kindFn, "Hot", "Hot", "", 1, 1, tierConfirmed),
 		sym(kindFn, "Hot", "Hot", "", 5, 5, tierConfirmed),
@@ -386,7 +388,7 @@ func TestQueryOneBlobAtDuplicatePathsAndLanguages(t *testing.T) {
 		res := mustSearch(t, db, "/w/a", Query{Pattern: pattern})
 		want := []string{"a.ts:1:Widget:1", "b.ts:1:Widget:1", "c.js:1:WidgetJS:1"}
 		if pattern == "Widget" {
-			// FTS order: tier, rank, path; all three share tier 1.
+			// FTS order: tier, exact, prefix, name length, path; all three share tier 1.
 			got := rowKeys(res.Rows)
 			if len(got) != 3 || res.Confirmed != 3 || res.Exact != 2 {
 				t.Fatalf("%q: rows %v counts %+v", pattern, got, res)
@@ -436,7 +438,7 @@ func TestQueryKindsMatchInAndExact(t *testing.T) {
 		if len(got) == 0 {
 			got = nil
 		}
-		// FTS rank orders within a tier; compare as sets per tier.
+		// The FTS and scan paths order differently within a tier; compare as sets per tier.
 		if !sameSet(got, tc.want) || res.Confirmed != tc.confirmed || res.Exact != tc.exact || res.Candidates != tc.can {
 			t.Errorf("%s: rows %v counts c=%d e=%d p=%d; want %v c=%d e=%d p=%d",
 				tc.name, got, res.Confirmed, res.Exact, res.Candidates, tc.want, tc.confirmed, tc.exact, tc.can)
@@ -684,5 +686,432 @@ func TestQueryArgumentErrors(t *testing.T) {
 	p := mustPlan(t, Query{Pattern: "x"})
 	if p.limit != defaultQueryLimit || p.matchIn != matchInName || p.kinds != nil {
 		t.Fatalf("defaults: %+v", p)
+	}
+}
+
+// The FTS order tests pin the deterministic result order: tier, then (only
+// for an exact literal) the exact-leaf and prefix keys, then the name's rune
+// length, path, start line, and symbol id. The order must hold under every
+// fold mode, for multi-literal and regex plans, and across keyset windows.
+
+// hotOrderSymbols covers every order key on one path: tiers, exact leaves
+// through name and qname, prefixes through name and qname, equal lengths,
+// equal start lines broken by id, and a case variant.
+func hotOrderSymbols() []Symbol {
+	return []Symbol{
+		sym(kindFn, "ColdHotWarm", "ColdHotWarm", "func ColdHotWarm()", 1, 1, tierConfirmed),
+		sym(kindFn, "HotPath", "HotPath", "func HotPath()", 2, 2, tierConfirmed),
+		sym(kindFn, "Hot", "Hot", "func Hot()", 3, 3, tierCandidate),
+		sym(kindFn, "xHot", "xHot", "func xHot()", 4, 4, tierConfirmed),
+		sym(kindType, "Hotel", "Hotel", "type Hotel struct", 5, 5, tierConfirmed),
+		sym(kindMethod, "Run", "Hotel::Run", "func (h Hotel) Run()", 6, 6, tierConfirmed),
+		sym(kindFn, "Hot", "Hot", "func Hot()", 7, 7, tierConfirmed),
+		sym(kindMethod, "Run", "srv.Hot", "func (s srv) Run()", 8, 8, tierConfirmed),
+		sym(kindFn, "HotB", "HotB", "func HotB()", 9, 9, tierConfirmed),
+		sym(kindFn, "HotA", "HotA", "func HotA()", 9, 9, tierConfirmed), // id after HotB
+		sym(kindFn, "HOT", "HOT", "func HOT()", 10, 10, tierConfirmed),
+		sym(kindFn, "HotOtherPath", "HotOtherPath", "func HotOtherPath()", 11, 11, tierConfirmed),
+		sym(kindFn, "HotPath", "HotPath", "func HotPath()", 12, 12, tierCandidate),
+	}
+}
+
+func TestQueryFTSOrderExplicit(t *testing.T) {
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedBlob(t, db, "o1", "go", hotOrderSymbols()...)
+	seedBlob(t, db, "ok", "go",
+		sym(kindFn, "Kelvin", "Kelvin", "", 1, 1, tierConfirmed),
+		sym(kindFn, "Kelvinator", "Kelvinator", "", 2, 2, tierConfirmed),
+		sym(kindFn, "Kelvin", "Kelvin", "", 3, 3, tierConfirmed), // KELVIN SIGN
+		sym(kindFn, "kelvin", "kelvin", "", 4, 4, tierConfirmed))
+	seedBlob(t, db, "om", "go",
+		sym(kindFn, "a*b", "a*b", "", 1, 1, tierConfirmed),
+		sym(kindFn, "a*bc", "a*bc", "", 2, 2, tierConfirmed),
+		sym(kindFn, "za*b", "za*b", "", 3, 3, tierConfirmed),
+		sym(kindFn, "a*bb", "a*bb", "", 4, 4, tierConfirmed))
+	mapPath(t, db, wt, "a.go", "o1", "go", false)
+	mapPath(t, db, wt, "k.go", "ok", "go", false)
+	mapPath(t, db, wt, "m.go", "om", "go", false)
+	cases := []struct {
+		name                      string
+		q                         Query
+		exactPlan                 bool
+		want                      []string
+		confirmed, exact, candids int
+	}{
+		{"exact literal", Query{Pattern: "Hot"}, true, []string{
+			"a.go:7:Hot:1", "a.go:8:srv.Hot:1", // exact: prefix first
+			"a.go:6:Hotel::Run:1", "a.go:9:HotB:1", "a.go:9:HotA:1", "a.go:5:Hotel:1", "a.go:2:HotPath:1", "a.go:11:HotOtherPath:1", // prefix by length
+			"a.go:4:xHot:1", "a.go:1:ColdHotWarm:1", // neither
+			"a.go:3:Hot:2", "a.go:12:HotPath:2", // tier first
+		}, 10, 2, 2},
+		{"folded literal", Query{Pattern: "hot", CaseInsensitive: true}, true, []string{
+			"a.go:7:Hot:1", "a.go:10:HOT:1", "a.go:8:srv.Hot:1",
+			"a.go:6:Hotel::Run:1", "a.go:9:HotB:1", "a.go:9:HotA:1", "a.go:5:Hotel:1", "a.go:2:HotPath:1", "a.go:11:HotOtherPath:1",
+			"a.go:4:xHot:1", "a.go:1:ColdHotWarm:1",
+			"a.go:3:Hot:2", "a.go:12:HotPath:2",
+		}, 11, 3, 2},
+		{"regex has no exact keys", Query{Pattern: `Hot\w*`}, false, []string{
+			"a.go:6:Hotel::Run:1", "a.go:7:Hot:1", "a.go:8:srv.Hot:1", // length 3 by start
+			"a.go:4:xHot:1", "a.go:9:HotB:1", "a.go:9:HotA:1",
+			"a.go:5:Hotel:1", "a.go:2:HotPath:1", "a.go:1:ColdHotWarm:1", "a.go:11:HotOtherPath:1",
+			"a.go:3:Hot:2", "a.go:12:HotPath:2",
+		}, 10, 0, 2},
+		{"multi literal", Query{Pattern: `Hot\w*Path`}, false, []string{
+			"a.go:2:HotPath:1", "a.go:11:HotOtherPath:1", "a.go:12:HotPath:2",
+		}, 2, 0, 1},
+		{"kinds", Query{Pattern: "Hot", Kinds: []string{kindMethod}}, true, []string{
+			"a.go:8:srv.Hot:1", "a.go:6:Hotel::Run:1",
+		}, 2, 1, 0},
+		{"fold orbit", Query{Pattern: "kelvin", CaseInsensitive: true}, true, []string{
+			"k.go:1:Kelvin:1", "k.go:3:Kelvin:1", "k.go:4:kelvin:1", "k.go:2:Kelvinator:1",
+		}, 4, 3, 0},
+		{"case sensitive", Query{Pattern: "Kelvin"}, true, []string{
+			"k.go:1:Kelvin:1", "k.go:2:Kelvinator:1",
+		}, 2, 1, 0},
+		{"glob metacharacters are literal", Query{Pattern: "a*b", Literal: true}, true, []string{
+			"m.go:1:a*b:1", "m.go:2:a*bc:1", "m.go:4:a*bb:1", "m.go:3:za*b:1",
+		}, 4, 1, 0},
+	}
+	for _, tc := range cases {
+		p := mustPlan(t, tc.q)
+		if p.ftsMatch == "" || (p.exact != "") != tc.exactPlan {
+			t.Fatalf("%s: fts %q exact %q, want FTS with exact plan %v", tc.name, p.ftsMatch, p.exact, tc.exactPlan)
+		}
+		q := tc.q
+		q.Limit = 100
+		var prev []string
+		for run := 0; run < 2; run++ {
+			res := mustSearch(t, db, "/w/a", q)
+			got := rowKeys(res.Rows)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("%s: order\n got %q\nwant %q", tc.name, got, tc.want)
+			}
+			if res.Confirmed != tc.confirmed || res.Exact != tc.exact || res.Candidates != tc.candids || res.NextOffset != 0 {
+				t.Fatalf("%s: counts %+v, want confirmed %d exact %d candidates %d", tc.name, res, tc.confirmed, tc.exact, tc.candids)
+			}
+			if run == 1 && !reflect.DeepEqual(got, prev) {
+				t.Fatalf("%s: order differs between runs", tc.name)
+			}
+			prev = got
+		}
+		// Every cap window resumes the same order: the kept rows are always a
+		// prefix of it.
+		for rowCap := 1; rowCap <= len(tc.want)+1; rowCap++ {
+			pg := mustRunQuery(t, db, "/w/a", q, rowCap)
+			got := rowKeys(pg.result().Rows)
+			if len(got) > len(tc.want) || !reflect.DeepEqual(got, tc.want[:len(got)]) {
+				t.Fatalf("%s cap %d: rows %q are not a prefix of %q", tc.name, rowCap, got, tc.want)
+			}
+		}
+	}
+}
+
+// ftsSQLRow is one row an FTS statement returns, with its order keys.
+type ftsSQLRow struct {
+	row                    Row
+	exact, prefix, nameLen int
+	id                     int64
+}
+
+// ftsRowset runs p's FTS statement over the whole rowset in one window.
+func ftsRowset(t *testing.T, db *sql.DB, wt int64, p *queryPlan) []ftsSQLRow {
+	t.Helper()
+	stmt := p.ftsStatement(wt, 1<<20, nil)
+	rows, err := db.Query(stmt.sql, stmt.args...)
+	if err != nil {
+		t.Fatalf("fts rowset: %v", err)
+	}
+	defer rows.Close()
+	var out []ftsSQLRow
+	for rows.Next() {
+		var r ftsSQLRow
+		var meta sql.NullString
+		if err := rows.Scan(&r.row.Tier, &r.row.Kind, &r.row.Name, &r.row.QName, &r.row.Sig, &r.row.Start, &r.row.End,
+			&meta, &r.row.Path, &r.exact, &r.prefix, &r.nameLen, &r.id); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// foldPrefix reports whether s starts with lit rune by rune, under simple
+// folding when fold is set.
+func foldPrefix(s, lit string, fold bool) bool {
+	i := 0
+	for range utf8.RuneCountInString(lit) {
+		if i >= len(s) {
+			return false
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	if fold {
+		return strings.EqualFold(s[:i], lit)
+	}
+	return s[:i] == lit
+}
+
+// referenceKeys computes the exact and prefix keys in Go from exactLeaf and
+// rune-wise prefixes, the contract the GLOB expressions must reproduce.
+func referenceKeys(p *queryPlan, name, qname string) (exact, prefix int) {
+	if p.exact == "" {
+		return 1, 1
+	}
+	exact, prefix = 1, 1
+	if p.exactLeaf(name) || p.exactLeaf(qname) {
+		exact = 0
+	}
+	if foldPrefix(name, p.exact, p.exactFold) || foldPrefix(qname, p.exact, p.exactFold) {
+		prefix = 0
+	}
+	return exact, prefix
+}
+
+func ftsKeyLess(a, b ftsSQLRow) bool {
+	ka := []int{a.row.Tier, a.exact, a.prefix, a.nameLen}
+	kb := []int{b.row.Tier, b.exact, b.prefix, b.nameLen}
+	for i := range ka {
+		if ka[i] != kb[i] {
+			return ka[i] < kb[i]
+		}
+	}
+	if a.row.Path != b.row.Path {
+		return a.row.Path < b.row.Path
+	}
+	if a.row.Start != b.row.Start {
+		return a.row.Start < b.row.Start
+	}
+	return a.id < b.id
+}
+
+func rowIdents(rows []Row) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = fmt.Sprintf("%s:%d:%s:%s:%s:%d", r.Path, r.Start, r.Kind, r.Name, r.QName, r.Tier)
+	}
+	return out
+}
+
+// mappedMatches returns the ids of every mapped symbol of wt that p's kinds
+// and regexp select, the set the FTS prefilter must not shrink.
+func mappedMatches(t *testing.T, db *sql.DB, wt int64, p *queryPlan) map[int64]bool {
+	t.Helper()
+	rows, err := db.Query(`SELECT s.id, s.kind, s.name, s.qname, s.sig FROM worktree_files wf
+JOIN symbols s ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version
+WHERE wf.worktree_id = ?`, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		var kind, name, qname, sig string
+		if err := rows.Scan(&id, &kind, &name, &qname, &sig); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.kinds) > 0 && !sliceHas(p.kinds, kind) {
+			continue
+		}
+		if p.matches([]byte(name), []byte(qname), []byte(sig)) {
+			out[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sliceHas(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// TestQueryFTSOrderMatchesReference checks the SQL order keys and the full
+// order against a Go reference model over several paths, then replays every
+// cap window with an include filter and every Limit 3 page against it.
+func TestQueryFTSOrderMatchesReference(t *testing.T) {
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedBlob(t, db, "o1", "go", hotOrderSymbols()...)
+	seedBlob(t, db, "o2", "go",
+		sym(kindType, "Hot", "pkg.Hot", "type Hot struct", 1, 3, tierConfirmed),
+		sym(kindMethod, "Get", "Outer::Hot", "func (Outer) Get()", 4, 4, tierConfirmed),
+		sym(kindFn, "hotel", "hotel", "func hotel()", 5, 5, tierConfirmed),
+		sym(kindFn, "HOTPATH", "HOTPATH", "func HOTPATH()", 6, 6, tierCandidate),
+		sym(kindFn, "Warm", "Warm", "func Warm() // Hot path", 7, 7, tierConfirmed),
+		sym(kindFn, "Hot", "Hot", "func Hot()", 8, 8, tierConfirmed),
+		sym(kindFn, "hot", "hot", "func hot()", 8, 8, tierConfirmed),
+		sym(kindFn, "HotÜber", "HotÜber", "func HotÜber()", 9, 9, tierConfirmed), // 7 runes, 8 bytes
+		sym(kindFn, "HotPaths", "HotPaths", "func HotPaths()", 10, 10, tierConfirmed))
+	seedBlob(t, db, "ok", "go",
+		sym(kindFn, "Kelvin", "Kelvin", "", 1, 1, tierConfirmed),
+		sym(kindFn, "Kelvinator", "Kelvinator", "", 2, 2, tierCandidate),
+		sym(kindFn, "Kelvin", "Kelvin", "", 3, 3, tierConfirmed),
+		sym(kindFn, "kelvin", "kelvin", "", 4, 4, tierConfirmed))
+	seedBlob(t, db, "om", "go",
+		sym(kindFn, "a*b", "a*b", "", 1, 1, tierConfirmed),
+		sym(kindFn, "a*bc", "a*bc", "", 2, 2, tierConfirmed),
+		sym(kindFn, "za*b", "za*b", "", 3, 3, tierConfirmed),
+		sym(kindFn, "a*bb", "a*bb", "", 4, 4, tierConfirmed))
+	for path, oid := range map[string]string{
+		"a.go": "o1", "b/x.go": "o1", "c.go": "o1",
+		"b/y.go": "o2", "d.go": "o2", "k.go": "ok", "g.go": "om",
+	} {
+		mapPath(t, db, wt, path, oid, "go", false)
+	}
+	include := func(p string) bool { return p != "a.go" }
+	queries := []Query{
+		{Pattern: "Hot"},
+		{Pattern: "hot", CaseInsensitive: true},
+		{Pattern: "HOT", CaseInsensitive: true},
+		{Pattern: `Hot\w*`},
+		{Pattern: `Hot\w*Path`},
+		{Pattern: "Hot", MatchIn: matchInSignature},
+		{Pattern: "Hot", MatchIn: matchInAll},
+		{Pattern: "Hotel::Run", Literal: true},
+		{Pattern: "srv.Hot", Literal: true},
+		{Pattern: "kelvin", CaseInsensitive: true},
+		{Pattern: "Kelvin"},
+		{Pattern: "a*b", Literal: true},
+		{Pattern: "Hot", Kinds: []string{kindFn}},
+		{Pattern: "hot", CaseInsensitive: true, Kinds: []string{kindMethod, kindType}},
+	}
+	continued := 0
+	for _, q := range queries {
+		name := fmt.Sprintf("%+v", Query{Pattern: q.Pattern, CaseInsensitive: q.CaseInsensitive, Literal: q.Literal, MatchIn: q.MatchIn, Kinds: q.Kinds})
+		p := mustPlan(t, q)
+		if p.ftsMatch == "" {
+			t.Fatalf("%s: plan does not take the FTS path", name)
+		}
+		set := ftsRowset(t, db, wt, p)
+		// The SQL keys equal the reference keys, and the order is strictly
+		// increasing in the reference tuple.
+		inSet := map[int64]bool{}
+		for i, r := range set {
+			inSet[r.id] = true
+			e, pre := referenceKeys(p, r.row.Name, r.row.QName)
+			if r.exact != e || r.prefix != pre || r.nameLen != utf8.RuneCountInString(r.row.Name) {
+				t.Fatalf("%s: row %v keys exact %d prefix %d len %d, want %d %d %d",
+					name, rowIdents([]Row{r.row}), r.exact, r.prefix, r.nameLen, e, pre, utf8.RuneCountInString(r.row.Name))
+			}
+			if i > 0 && !ftsKeyLess(set[i-1], r) {
+				t.Fatalf("%s: rows %v and %v are out of order", name, rowIdents([]Row{set[i-1].row}), rowIdents([]Row{r.row}))
+			}
+		}
+		if !sort.SliceIsSorted(set, func(i, j int) bool { return ftsKeyLess(set[i], set[j]) }) {
+			t.Fatalf("%s: rowset is not sorted", name)
+		}
+		for id := range mappedMatches(t, db, wt, p) {
+			if !inSet[id] {
+				t.Fatalf("%s: FTS dropped matching symbol %d", name, id)
+			}
+		}
+		matched := func(rs []ftsSQLRow) (rows []Row, confirmed, exact, cand int) {
+			for _, r := range rs {
+				if !p.matches([]byte(r.row.Name), []byte(r.row.QName), []byte(r.row.Sig)) {
+					continue
+				}
+				rows = append(rows, r.row)
+				if r.row.Tier != tierConfirmed {
+					cand++
+					continue
+				}
+				confirmed++
+				if p.exact != "" && r.exact == 0 {
+					exact++
+				}
+			}
+			return
+		}
+
+		// The single-window result is the matching rowset in order.
+		want, wc, we, wd := matched(set)
+		q.Limit = 1000
+		full := mustRunQuery(t, db, "/w/a", q, 1_000_000).result()
+		if !reflect.DeepEqual(rowIdents(full.Rows), rowIdents(want)) || full.Confirmed != wc || full.Exact != we || full.Candidates != wd {
+			t.Fatalf("%s: rows %q counts %d/%d/%d, want %q %d/%d/%d", name, rowIdents(full.Rows),
+				full.Confirmed, full.Exact, full.Candidates, rowIdents(want), wc, we, wd)
+		}
+		if len(want) == 0 {
+			t.Fatalf("%s: fixture has no match", name)
+		}
+
+		// Every cap window with an include filter reads exactly the rows and
+		// statements a resume of the same order reads.
+		var setRows []Row
+		var setByIdent = map[string]ftsSQLRow{}
+		scoped := 0
+		for _, r := range set {
+			setRows = append(setRows, r.row)
+			setByIdent[rowIdents([]Row{r.row})[0]] = r
+			if include(r.row.Path) {
+				scoped++
+			}
+		}
+		q.Include = include
+		for rowCap := 1; rowCap <= scoped+1; rowCap++ {
+			fetched, stmts, kept := simulateWindows(setRows, include, rowCap)
+			var keptSQL []ftsSQLRow
+			for _, r := range kept {
+				keptSQL = append(keptSQL, setByIdent[rowIdents([]Row{r})[0]])
+			}
+			wantRows, kc, ke, kd := matched(keptSQL)
+			pg := mustRunQuery(t, db, "/w/a", q, rowCap)
+			res := pg.result()
+			if pg.fetched != fetched || pg.queries != stmts || pg.capped != (scoped > rowCap) ||
+				!reflect.DeepEqual(rowIdents(res.Rows), rowIdents(wantRows)) ||
+				res.Confirmed != kc || res.Exact != ke || res.Candidates != kd || (len(res.Notes) == 1) != (scoped > rowCap) {
+				t.Fatalf("%s cap %d: fetched %d/%d queries %d/%d capped %v rows %q want %q counts %+v want %d/%d/%d",
+					name, rowCap, pg.fetched, fetched, pg.queries, stmts, pg.capped,
+					rowIdents(res.Rows), rowIdents(wantRows), res, kc, ke, kd)
+			}
+			if stmts > 1 {
+				continued++
+			}
+		}
+
+		// Limit 3 pages under the include filter concatenate to the full
+		// scoped order with the same exact counts on every page.
+		var scopedSet []ftsSQLRow
+		for _, r := range set {
+			if include(r.row.Path) {
+				scopedSet = append(scopedSet, r)
+			}
+		}
+		all, ac, ae, ad := matched(scopedSet)
+		var paged []Row
+		for offset := 0; ; {
+			pq := q
+			pq.Offset, pq.Limit = offset, 3
+			res := mustRunQuery(t, db, "/w/a", pq, 1_000_000).result()
+			if res.Confirmed != ac || res.Exact != ae || res.Candidates != ad || len(res.Notes) != 0 {
+				t.Fatalf("%s page at %d: counts %+v, want %d/%d/%d", name, offset, res, ac, ae, ad)
+			}
+			paged = append(paged, res.Rows...)
+			if res.NextOffset == 0 {
+				break
+			}
+			if res.NextOffset != offset+3 {
+				t.Fatalf("%s: next_offset %d after %d", name, res.NextOffset, offset)
+			}
+			offset = res.NextOffset
+		}
+		if !reflect.DeepEqual(rowIdents(paged), rowIdents(all)) {
+			t.Fatalf("%s: pages %q, want %q", name, rowIdents(paged), rowIdents(all))
+		}
+	}
+	if continued == 0 {
+		t.Fatal("no cap window exercised a keyset continuation")
 	}
 }

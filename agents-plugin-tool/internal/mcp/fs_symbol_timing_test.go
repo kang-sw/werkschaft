@@ -3,6 +3,9 @@
 package mcp
 
 import (
+	"database/sql"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -11,8 +14,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // The (41)b gate: on a devenv-scale worktree, a warm fs.grep kind query whose
@@ -27,16 +35,70 @@ import (
 // manager's grammar source is a local TLS server that fails the test on any
 // fetch, so nothing reaches the network.
 //
+// Optional inputs (the timing-tagged init below exempts them from the shared
+// TestMain's WS_* scrub):
+//
+//	WS_CODE_INDEX_TIMING_SOURCE       repository whose HEAD is cloned (default: this checkout)
+//	WS_CODE_INDEX_TIMING_GRAMMAR_DIR  local Core98 grammar blob directory
+//	WS_CODE_INDEX_TIMING_QUERIES      comma-separated fs.grep patterns (RE2) timed instead of the default selection
+//	WS_CODE_INDEX_TIMING_KINDS        comma-separated fs.grep kinds (default fn,method)
+//	WS_CODE_INDEX_TIMING_P95          p95 gate as a Go duration (default 50ms)
+//
+// Default query selection: after the cold seed, the isolated index DB is read
+// (read-only SQL) for the 3-rune name prefixes with at least
+// fsSymbolDefaultLimit definitions of the selected kinds in this worktree.
+// Ordered by hit count, then prefix, the picks sit at fsSymbolTimingQuantiles
+// (the heaviest prefix down to the median), so the cohort is neither one
+// outlier nor a rare best case. The legacy Go patterns are kept ahead of the
+// discovered prefixes only when Go contributes the most selected-kind
+// definitions and the pattern itself fills a page, so devenv runs stay
+// comparable with earlier measurements while other repos time discovered
+// prefixes only. Without a kinds override and no eligible prefix, the kinds
+// fall back to def. Every timed query must skip the text tier.
+//
+// The log reports the exact inputs (source, HEAD, grammar dir, kinds,
+// queries with their origin), p50/p95, the Manager.FallbackCounts() delta and
+// the wsstate.FileIOTotal() delta. That counter is wrapper-only and
+// process-wide: it counts wsstate-wrapped file operations (such as the warm
+// HEAD stats), never SQLite or git I/O.
+//
 // Run: go test -tags timing -run '^TestFSSymbolWarmDefinitionLatency$' -count=1 -timeout 30m -v ./internal/mcp
+// e.g. WS_CODE_INDEX_TIMING_KINDS=fn,method,type WS_CODE_INDEX_TIMING_P95=80ms go test ...
 
 const (
-	fsSymbolTimingSamples = 100
-	fsSymbolTimingP95     = 50 * time.Millisecond
+	fsSymbolTimingSamples    = 100
+	fsSymbolTimingDefaultP95 = 50 * time.Millisecond
 	// fsSymbolTimingWindow keeps every timed call well inside the index's
 	// 2 s snapshot TTL after the refresh the round's priming call forced.
 	fsSymbolTimingWindow   = 1500 * time.Millisecond
 	fsSymbolTimingPerRound = 10
+	// fsSymbolTimingPrefixRunes is the discovered prefix length: the
+	// trigram index's shortest indexed substring.
+	fsSymbolTimingPrefixRunes = 3
+
+	fsSymbolTimingSourceEnv  = "WS_CODE_INDEX_TIMING_SOURCE"
+	fsSymbolTimingGrammarEnv = "WS_CODE_INDEX_TIMING_GRAMMAR_DIR"
+	fsSymbolTimingQueriesEnv = "WS_CODE_INDEX_TIMING_QUERIES"
+	fsSymbolTimingKindsEnv   = "WS_CODE_INDEX_TIMING_KINDS"
+	fsSymbolTimingP95Env     = "WS_CODE_INDEX_TIMING_P95"
 )
+
+// fsSymbolTimingLegacyQueries are the broad Go patterns earlier devenv
+// measurements used; they are retained only on Go-dominant indexes.
+var fsSymbolTimingLegacyQueries = []string{"New", "Close", "Search", "Handle", "Parse", "Run", "Load", "Write"}
+
+var fsSymbolTimingDefaultKinds = []string{"fn", "method"}
+
+// fsSymbolTimingQuantiles place the discovered picks in the eligible
+// prefixes ordered by hit count descending.
+var fsSymbolTimingQuantiles = []float64{0, 0.125, 0.25, 0.5}
+
+func init() {
+	// The timing overrides select inputs, not session state, so the shared
+	// TestMain must not scrub them.
+	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, fsSymbolTimingSourceEnv, fsSymbolTimingGrammarEnv,
+		fsSymbolTimingQueriesEnv, fsSymbolTimingKindsEnv, fsSymbolTimingP95Env)
+}
 
 func fsSymbolTimingGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -52,100 +114,548 @@ func fsSymbolTimingGit(t *testing.T, dir string, args ...string) string {
 
 func fsSymbolTimingGrammarDir(t *testing.T) string {
 	t.Helper()
-	if dir := os.Getenv("WS_CODE_INDEX_TIMING_GRAMMAR_DIR"); dir != "" {
+	if dir := os.Getenv(fsSymbolTimingGrammarEnv); dir != "" {
 		return dir
 	}
 	return fsSymbolGrammarBlobDir(t)
 }
 
-func init() {
-	// The timing overrides select inputs, not session state, so the shared
-	// TestMain must not scrub them.
-	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, "WS_CODE_INDEX_TIMING_SOURCE", "WS_CODE_INDEX_TIMING_GRAMMAR_DIR")
+// fsSymbolTimingInputs are the env-selected measurement inputs.
+type fsSymbolTimingInputs struct {
+	queries []string // nil selects legacy + discovered queries
+	kinds   []string // nil selects fsSymbolTimingDefaultKinds
+	p95     time.Duration
 }
 
-func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
-	cwd, err := os.Getwd()
+func fsSymbolTimingInputsFromEnv(getenv func(string) string) (fsSymbolTimingInputs, error) {
+	in := fsSymbolTimingInputs{p95: fsSymbolTimingDefaultP95}
+	var err error
+	if in.queries, err = fsSymbolTimingList(getenv, fsSymbolTimingQueriesEnv); err != nil {
+		return in, err
+	}
+	if in.kinds, err = fsSymbolTimingList(getenv, fsSymbolTimingKindsEnv); err != nil {
+		return in, err
+	}
+	if raw := getenv(fsSymbolTimingP95Env); raw != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(raw))
+		if err != nil {
+			return in, fmt.Errorf("%s=%q: %v", fsSymbolTimingP95Env, raw, err)
+		}
+		if d <= 0 {
+			return in, fmt.Errorf("%s=%q: must be positive", fsSymbolTimingP95Env, raw)
+		}
+		in.p95 = d
+	}
+	return in, nil
+}
+
+// fsSymbolTimingList parses a comma-separated env list: entries are trimmed,
+// an empty entry is an error, and repeats are dropped in order.
+func fsSymbolTimingList(getenv func(string) string, name string) ([]string, error) {
+	raw := getenv(name)
+	if raw == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("%s=%q: empty entry", name, raw)
+		}
+		if !slices.Contains(out, part) {
+			out = append(out, part)
+		}
+	}
+	return out, nil
+}
+
+// fsSymbolTimingPrefix is one name prefix and its definition count.
+type fsSymbolTimingPrefix struct {
+	prefix string
+	hits   int
+}
+
+// fsSymbolTimingPickPrefixes keeps the fsSymbolTimingPrefixRunes-rune
+// identifier prefixes (letters, digits, '_': never RE2 metacharacters) with at
+// least minHits definitions, orders them by hits descending then prefix, and
+// returns the distinct entries at fsSymbolTimingQuantiles.
+func fsSymbolTimingPickPrefixes(counts []fsSymbolTimingPrefix, minHits int) []fsSymbolTimingPrefix {
+	var eligible []fsSymbolTimingPrefix
+	for _, c := range counts {
+		if c.hits >= minHits && utf8.RuneCountInString(c.prefix) == fsSymbolTimingPrefixRunes && fsSymbolTimingIdent(c.prefix) {
+			eligible = append(eligible, c)
+		}
+	}
+	slices.SortFunc(eligible, func(a, b fsSymbolTimingPrefix) int {
+		if a.hits != b.hits {
+			return b.hits - a.hits
+		}
+		return strings.Compare(a.prefix, b.prefix)
+	})
+	var picks []fsSymbolTimingPrefix
+	for _, q := range fsSymbolTimingQuantiles {
+		i := int(q * float64(len(eligible)))
+		if i >= len(eligible) || (len(picks) > 0 && picks[len(picks)-1].prefix == eligible[i].prefix) {
+			continue
+		}
+		picks = append(picks, eligible[i])
+	}
+	return picks
+}
+
+func fsSymbolTimingIdent(s string) bool {
+	for _, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// fsSymbolTimingDiscover reads the fixture's isolated code index read-only:
+// the per-prefix definition counts of kinds in its single worktree (at least
+// fsSymbolDefaultLimit, so a pick fills a page) and the language contributing
+// the most such definitions. A kinds list containing def selects every kind.
+func fsSymbolTimingDiscover(t *testing.T, fx *fsFixture, kinds []string) ([]fsSymbolTimingPrefix, string) {
+	t.Helper()
+	state := fx.s.stateOptions()
+	state.Env = fsSymbolGitEnv(fx.s.environ(), "")
+	layout, _, _, err := wsstate.NewManager(state).Resolve(fx.root)
+	if err != nil {
+		t.Fatalf("resolve layout of %s: %v", fx.root, err)
+	}
+	// The isolated cache holds only the store this binary wrote, whatever
+	// its versioned file name.
+	paths, err := filepath.Glob(filepath.Join(layout.SharedDir, "code-index*.sqlite"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("code index store under %s: %v %v", layout.SharedDir, paths, err)
+	}
+	db, err := sql.Open("sqlite", wssqlite.FileURI(paths[0])+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := os.Getenv("WS_CODE_INDEX_TIMING_SOURCE")
-	if src == "" {
-		src = fsSymbolTimingGit(t, cwd, "rev-parse", "--show-toplevel")
-	}
-	common := fsSymbolTimingGit(t, src, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	head := fsSymbolTimingGit(t, src, "rev-parse", "HEAD")
-	grammars := fsSymbolTimingGrammarDir(t)
+	defer db.Close()
 
+	var ids []int64
+	rows, err := db.Query(`SELECT id FROM worktrees`)
+	if err != nil {
+		t.Fatalf("read worktrees: %v", err)
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil || len(ids) != 1 {
+		t.Fatalf("isolated index worktrees: %v %v", ids, err)
+	}
+	filter, args := "", []any{ids[0]}
+	if !slices.Contains(kinds, "def") {
+		filter = " AND s.kind IN (" + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + ")"
+		for _, k := range kinds {
+			args = append(args, k)
+		}
+	}
+	const scoped = ` FROM worktree_files wf
+JOIN symbols s ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version
+WHERE wf.worktree_id = ?`
+
+	var counts []fsSymbolTimingPrefix
+	rows, err = db.Query(fmt.Sprintf(`SELECT substr(s.name, 1, %d), COUNT(*)`, fsSymbolTimingPrefixRunes)+scoped+filter+
+		` GROUP BY 1 HAVING COUNT(*) >= ?`, append(slices.Clone(args), fsSymbolDefaultLimit)...)
+	if err != nil {
+		t.Fatalf("read prefix counts: %v", err)
+	}
+	for rows.Next() {
+		var c fsSymbolTimingPrefix
+		if err := rows.Scan(&c.prefix, &c.hits); err != nil {
+			t.Fatal(err)
+		}
+		counts = append(counts, c)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var lang string
+	err = db.QueryRow(`SELECT b.lang FROM worktree_files wf
+JOIN symbols s ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version
+JOIN blobs b ON b.blob_oid = s.blob_oid AND b.parser_version = s.parser_version
+WHERE wf.worktree_id = ?`+filter+` GROUP BY b.lang ORDER BY COUNT(*) DESC, b.lang LIMIT 1`, args...).Scan(&lang)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("read dominant language: %v", err)
+	}
+	return counts, lang
+}
+
+// fsSymbolTimingBench is a seeded, isolated fs.grep kind-mode fixture over
+// one worktree with its timed query selection. Cohorts (warm today; later
+// post-edit and post-idle) measure against it.
+type fsSymbolTimingBench struct {
+	t         *testing.T
+	fx        *fsFixture
+	m         *wscodeindex.Manager
+	indexPath string
+	files     int
+
+	seed            string
+	seedTook        time.Duration
+	seedIO          int64
+	seedTextCounted bool
+
+	kinds         []string
+	kindsFallback bool
+	lang          string
+	override      bool
+	legacy        []string // retained legacy queries
+	dropped       []string // legacy queries considered but not filling a page
+	discovered    []fsSymbolTimingPrefix
+	queries       []string // timed, in rotation order
+}
+
+func fsSymbolTimingIsolate(t *testing.T) {
+	t.Helper()
 	isolateFSProviderEnv(t)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	clone := filepath.Join(t.TempDir(), "worktree")
-	fsSymbolTimingGit(t, filepath.Dir(clone), "clone", "-q", "--no-checkout", "--shared", common, clone)
-	fsSymbolTimingGit(t, clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", head)
-	files := strings.Count(fsSymbolTimingGit(t, clone, "ls-files", "-z"), "\x00")
-	indexPath := fsSymbolTimingGit(t, clone, "rev-parse", "--path-format=absolute", "--git-path", "index")
+}
+
+// newFSSymbolTimingBench serves fs.grep for the committed worktree root
+// through a no-fetch manager, seeds the index cold, and selects the timed
+// kinds and queries. The caller isolates the environment first.
+func newFSSymbolTimingBench(t *testing.T, root, grammars string, in fsSymbolTimingInputs) *fsSymbolTimingBench {
+	t.Helper()
+	b := &fsSymbolTimingBench{t: t}
+	b.files = strings.Count(fsSymbolTimingGit(t, root, "ls-files", "-z"), "\x00")
+	b.indexPath = fsSymbolTimingGit(t, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
 
 	useLeadProfile(t)
-	s := NewServerWithOptions(ServerOptions{Root: clone, Version: "test"})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
 	t.Cleanup(s.Close)
-	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, clone, nil))
+	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, root, nil))
 	s.conversation, s.execCutover = "lead", "codex"
-	fx := &fsFixture{t: t, s: s, root: clone, key: key}
-	fsSymbolInjectManager(t, fx, nil)
-	fsSymbolSetConfig(t, fx, wsconfig.ItemCodeIndexGrammarLocalDir, grammars)
+	b.fx = &fsFixture{t: t, s: s, root: root, key: key}
+	fsSymbolInjectManager(t, b.fx, nil)
+	fsSymbolSetConfig(t, b.fx, wsconfig.ItemCodeIndexGrammarLocalDir, grammars)
+	s.codeIndexMu.Lock()
+	b.m = s.codeIndex
+	s.codeIndexMu.Unlock()
 
-	queries := []string{"New", "Close", "Search", "Handle", "Parse", "Run", "Load", "Write"}
-	kinds := []any{"fn", "method"}
-	coldStart := time.Now()
-	cold := fsSymbolCall(t, fx, map[string]any{"path": ".", "pattern": queries[0], "kind": kinds})
-	coldTook := time.Since(coldStart)
-	if cold.IndexStatus != "" || cold.TextCounted || len(cold.Rows) != fsSymbolDefaultLimit {
-		t.Fatalf("cold index of %d files is not a healthy full page: status %q text_counted %v rows %d notes %q",
-			files, cold.IndexStatus, cold.TextCounted, len(cold.Rows), cold.Notes)
+	b.kinds = in.kinds
+	if b.kinds == nil {
+		b.kinds = fsSymbolTimingDefaultKinds
+	}
+	b.seed = fsSymbolTimingLegacyQueries[0]
+	if in.queries != nil {
+		b.seed = in.queries[0]
+	}
+	io := wsstate.FileIOTotal()
+	start := time.Now()
+	cold := fsSymbolCall(t, b.fx, b.args(b.seed))
+	b.seedTook, b.seedIO, b.seedTextCounted = time.Since(start), wsstate.FileIOTotal()-io, cold.TextCounted
+	if cold.IndexStatus != "" {
+		t.Fatalf("cold index of %d files is not healthy: status %q notes %q", b.files, cold.IndexStatus, cold.Notes)
 	}
 
-	var samples, primes []time.Duration
-	for round := 0; len(samples) < fsSymbolTimingSamples; round++ {
-		if round > 4*fsSymbolTimingSamples {
-			t.Fatalf("only %d warm samples after %d rounds", len(samples), round)
+	counts, lang := fsSymbolTimingDiscover(t, b.fx, b.kinds)
+	b.discovered = fsSymbolTimingPickPrefixes(counts, fsSymbolDefaultLimit)
+	if len(b.discovered) == 0 && in.kinds == nil {
+		b.kinds, b.kindsFallback = []string{"def"}, true
+		counts, lang = fsSymbolTimingDiscover(t, b.fx, b.kinds)
+		b.discovered = fsSymbolTimingPickPrefixes(counts, fsSymbolDefaultLimit)
+	}
+	b.lang = lang
+
+	if in.queries != nil {
+		b.override = true
+		b.queries = in.queries
+	} else {
+		if len(b.discovered) == 0 {
+			t.Fatalf("no %d-rune name prefix has >= %d definitions of kinds %v; set %s or %s",
+				fsSymbolTimingPrefixRunes, fsSymbolDefaultLimit, b.kinds, fsSymbolTimingQueriesEnv, fsSymbolTimingKindsEnv)
 		}
-		// A new index mtime invalidates the snapshot, so the priming call
-		// refreshes it and the calls below are warm hits within the TTL.
+		if lang == "go" {
+			for _, q := range fsSymbolTimingLegacyQueries {
+				if b.fillsPage(q) {
+					b.legacy = append(b.legacy, q)
+				} else {
+					b.dropped = append(b.dropped, q)
+				}
+			}
+		}
+		b.queries = slices.Clone(b.legacy)
+		for _, p := range b.discovered {
+			if !slices.Contains(b.queries, p.prefix) {
+				b.queries = append(b.queries, p.prefix)
+			}
+		}
+	}
+	for _, q := range b.queries {
+		if !slices.Contains(b.legacy, q) && !b.fillsPage(q) {
+			t.Fatalf("query %q with kinds %v does not fill a page from definitions alone", q, b.kinds)
+		}
+	}
+	return b
+}
+
+func (b *fsSymbolTimingBench) args(pattern string) map[string]any {
+	kinds := make([]any, len(b.kinds))
+	for i, k := range b.kinds {
+		kinds[i] = k
+	}
+	return map[string]any{"path": ".", "pattern": pattern, "kind": kinds}
+}
+
+// fillsPage reports whether pattern answers a healthy page from definitions
+// alone, skipping the text tier.
+func (b *fsSymbolTimingBench) fillsPage(pattern string) bool {
+	out := fsSymbolCall(b.t, b.fx, b.args(pattern))
+	if out.IndexStatus != "" {
+		b.t.Fatalf("probe %q: index status %q notes %q", pattern, out.IndexStatus, out.Notes)
+	}
+	return !out.TextCounted && len(out.Rows) > 0
+}
+
+// logSelection reports the exact kinds and queries and where they came from.
+func (b *fsSymbolTimingBench) logSelection() {
+	disc := make([]string, len(b.discovered))
+	for i, p := range b.discovered {
+		disc[i] = fmt.Sprintf("%s(%d)", p.prefix, p.hits)
+	}
+	b.t.Logf("files=%d seed=%q cold=%v seed_text_counted=%v seed_file_io(wrapper-only)=%d",
+		b.files, b.seed, b.seedTook, b.seedTextCounted, b.seedIO)
+	b.t.Logf("kinds=%v kinds_fallback_to_def=%v dominant_lang=%q override=%v queries=%q legacy_retained=%q legacy_dropped=%q discovered(hits)=%v",
+		b.kinds, b.kindsFallback, b.lang, b.override, b.queries, b.legacy, b.dropped, disc)
+}
+
+// fsSymbolTimingCohort is one measured set of warm calls.
+type fsSymbolTimingCohort struct {
+	name           string
+	samples        []time.Duration // sorted
+	primes         []time.Duration // sorted
+	fileIO, primIO int64           // wsstate.FileIOTotal deltas over timed / priming calls
+	fallbacks      map[string]uint64
+}
+
+// measureWarm times n warm hits. Each round moves the git index mtime, so
+// the round's priming call refreshes the snapshot and the calls starting
+// within fsSymbolTimingWindow of it are warm hits inside the TTL.
+func (b *fsSymbolTimingBench) measureWarm(n int) fsSymbolTimingCohort {
+	t := b.t
+	c := fsSymbolTimingCohort{name: "warm"}
+	before := b.m.FallbackCounts()
+	for round := 0; len(c.samples) < n; round++ {
+		if round > 4*n {
+			t.Fatalf("only %d warm samples after %d rounds", len(c.samples), round)
+		}
 		stamp := time.Now().Add(time.Duration(round+1) * time.Second)
-		if err := os.Chtimes(indexPath, stamp, stamp); err != nil {
+		if err := os.Chtimes(b.indexPath, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
+		io := wsstate.FileIOTotal()
 		primeStart := time.Now()
-		prime := fsSymbolCall(t, fx, map[string]any{"path": ".", "pattern": queries[round%len(queries)], "kind": kinds})
-		primes = append(primes, time.Since(primeStart))
+		prime := fsSymbolCall(t, b.fx, b.args(b.queries[round%len(b.queries)]))
+		c.primes = append(c.primes, time.Since(primeStart))
+		c.primIO += wsstate.FileIOTotal() - io
 		if prime.IndexStatus != "" || prime.TextCounted {
 			t.Fatalf("priming round %d: status %q text_counted %v", round, prime.IndexStatus, prime.TextCounted)
 		}
-		for i := 0; i < fsSymbolTimingPerRound && len(samples) < fsSymbolTimingSamples; i++ {
-			args := map[string]any{"path": ".", "pattern": queries[(round+i)%len(queries)], "kind": kinds}
+		for i := 0; i < fsSymbolTimingPerRound && len(c.samples) < n; i++ {
+			args := b.args(b.queries[(round+i)%len(b.queries)])
+			io := wsstate.FileIOTotal()
 			start := time.Now()
 			if start.Sub(primeStart) > fsSymbolTimingWindow {
 				break
 			}
-			text, failed := fx.call("fs.grep", args)
+			text, failed := b.fx.call("fs.grep", args)
 			took := time.Since(start)
+			c.fileIO += wsstate.FileIOTotal() - io
 			if failed || !strings.Contains(text, "text: not_counted}") || !strings.Contains(text, "/ text not counted\n") ||
 				strings.Contains(text, "index_status:") {
 				t.Fatalf("warm hit %v did not skip the text tier on a healthy index:\n%s", args, text[:min(len(text), 2000)])
 			}
-			samples = append(samples, took)
+			c.samples = append(c.samples, took)
 		}
 	}
-	slices.Sort(samples)
-	slices.Sort(primes)
-	pct := func(d []time.Duration, p float64) time.Duration {
-		return d[max(0, int(math.Ceil(p*float64(len(d))))-1)]
+	c.fallbacks = fsSymbolTimingCountsDelta(before, b.m.FallbackCounts())
+	slices.Sort(c.samples)
+	slices.Sort(c.primes)
+	return c
+}
+
+func fsSymbolTimingCountsDelta(before, after map[string]uint64) map[string]uint64 {
+	out := map[string]uint64{}
+	for k, v := range after {
+		if d := v - before[k]; d > 0 {
+			out[k] = d
+		}
 	}
-	p95 := pct(samples, 0.95)
-	t.Logf("files=%d cold=%v prime p50=%v | warm n=%d p50=%v p95=%v max=%v", files, coldTook,
-		pct(primes, 0.5), len(samples), pct(samples, 0.5), p95, samples[len(samples)-1])
-	if p95 >= fsSymbolTimingP95 {
-		t.Fatalf("warm definition query p95 %v, want < %v", p95, fsSymbolTimingP95)
+	return out
+}
+
+func fsSymbolTimingPct(d []time.Duration, p float64) time.Duration {
+	return d[max(0, int(math.Ceil(p*float64(len(d))))-1)]
+}
+
+func (c fsSymbolTimingCohort) p95() time.Duration { return fsSymbolTimingPct(c.samples, 0.95) }
+
+func (c fsSymbolTimingCohort) log(t *testing.T, m *wscodeindex.Manager) {
+	t.Helper()
+	t.Logf("%s: n=%d p50=%v p95=%v max=%v | prime n=%d p50=%v | file_io(wrapper-only, process-wide) timed=%d (%.2f/call) primes=%d | fallbacks delta=%v total=%v",
+		c.name, len(c.samples), fsSymbolTimingPct(c.samples, 0.5), c.p95(), c.samples[len(c.samples)-1],
+		len(c.primes), fsSymbolTimingPct(c.primes, 0.5), c.fileIO, float64(c.fileIO)/float64(len(c.samples)), c.primIO,
+		c.fallbacks, m.FallbackCounts())
+}
+
+// fsSymbolTimingSourceClone reads the env inputs, resolves the source
+// repository (WS_CODE_INDEX_TIMING_SOURCE or this checkout), its HEAD and the
+// grammar directory, isolates the environment, and clones that HEAD with
+// --shared into a fresh temp worktree, so the source is only read.
+func fsSymbolTimingSourceClone(t *testing.T) (in fsSymbolTimingInputs, src, head, clone, grammars string) {
+	t.Helper()
+	in, err := fsSymbolTimingInputsFromEnv(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
 	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = os.Getenv(fsSymbolTimingSourceEnv)
+	if src == "" {
+		src = fsSymbolTimingGit(t, cwd, "rev-parse", "--show-toplevel")
+	}
+	common := fsSymbolTimingGit(t, src, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	head = fsSymbolTimingGit(t, src, "rev-parse", "HEAD")
+	grammars = fsSymbolTimingGrammarDir(t)
+
+	fsSymbolTimingIsolate(t)
+	clone = filepath.Join(t.TempDir(), "worktree")
+	fsSymbolTimingGit(t, filepath.Dir(clone), "clone", "-q", "--no-checkout", "--shared", common, clone)
+	fsSymbolTimingGit(t, clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", head)
+	return in, src, head, clone, grammars
+}
+
+func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
+	in, src, head, clone, grammars := fsSymbolTimingSourceClone(t)
+	b := newFSSymbolTimingBench(t, clone, grammars, in)
+	t.Logf("inputs: source=%s head=%s grammars=%s p95_gate=%v samples=%d", src, head, grammars, in.p95, fsSymbolTimingSamples)
+	b.logSelection()
+	warm := b.measureWarm(fsSymbolTimingSamples)
+	warm.log(t, b.m)
+	if p95 := warm.p95(); p95 >= in.p95 {
+		t.Fatalf("warm definition query p95 %v, want < %v", p95, in.p95)
+	}
+}
+
+func TestFSSymbolTimingInputsFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		want    fsSymbolTimingInputs
+		wantErr string
+	}{
+		{"defaults", nil, fsSymbolTimingInputs{p95: fsSymbolTimingDefaultP95}, ""},
+		{"overrides", map[string]string{
+			fsSymbolTimingQueriesEnv: " Foo, Bar ,Foo",
+			fsSymbolTimingKindsEnv:   "fn,type",
+			fsSymbolTimingP95Env:     "80ms",
+		}, fsSymbolTimingInputs{queries: []string{"Foo", "Bar"}, kinds: []string{"fn", "type"}, p95: 80 * time.Millisecond}, ""},
+		{"empty query entry", map[string]string{fsSymbolTimingQueriesEnv: "Foo,,Bar"}, fsSymbolTimingInputs{}, "empty entry"},
+		{"blank kinds", map[string]string{fsSymbolTimingKindsEnv: " "}, fsSymbolTimingInputs{}, "empty entry"},
+		{"bad duration", map[string]string{fsSymbolTimingP95Env: "50"}, fsSymbolTimingInputs{}, fsSymbolTimingP95Env},
+		{"non-positive duration", map[string]string{fsSymbolTimingP95Env: "0s"}, fsSymbolTimingInputs{}, "must be positive"},
+	} {
+		got, err := fsSymbolTimingInputsFromEnv(func(k string) string { return tc.env[k] })
+		if tc.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("%s: err %v, want %q", tc.name, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(got.queries, tc.want.queries) || !slices.Equal(got.kinds, tc.want.kinds) || got.p95 != tc.want.p95 {
+			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, err, tc.want)
+		}
+	}
+
+	// The shared TestMain scrub keeps every timing input.
+	names := []string{fsSymbolTimingSourceEnv, fsSymbolTimingGrammarEnv, fsSymbolTimingQueriesEnv, fsSymbolTimingKindsEnv, fsSymbolTimingP95Env}
+	env := []string{"WS_SESSION_KEY=x"}
+	for _, n := range names {
+		env = append(env, n+"=v")
+	}
+	var unset []string
+	scrubWSEnv(env, func(k string) error { unset = append(unset, k); return nil }, inheritedWSEnvExemptions...)
+	if !slices.Equal(unset, []string{"WS_SESSION_KEY"}) {
+		t.Fatalf("scrub unset %v, want only WS_SESSION_KEY", unset)
+	}
+}
+
+func TestFSSymbolTimingPickPrefixes(t *testing.T) {
+	counts := []fsSymbolTimingPrefix{
+		{"Get", 40}, {"Set", 40}, {"New", 90}, {"a.b", 500}, {"Ru", 300}, {"Lon", 19},
+		{"Han", 25}, {"Par", 30}, {"Wri", 20}, {"ŝta", 21}, {"_in", 22},
+	}
+	// Eligible (hits desc, prefix): New90 Get40 Set40 Par30 Han25 _in22 ŝta21 Wri20.
+	got := fsSymbolTimingPickPrefixes(counts, 20)
+	want := []fsSymbolTimingPrefix{{"New", 90}, {"Get", 40}, {"Set", 40}, {"Han", 25}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("picks %v, want %v", got, want)
+	}
+	if got := fsSymbolTimingPickPrefixes(counts[:1], 20); !slices.Equal(got, []fsSymbolTimingPrefix{{"Get", 40}}) {
+		t.Fatalf("single eligible: %v", got)
+	}
+	if got := fsSymbolTimingPickPrefixes(counts[3:6], 20); len(got) != 0 {
+		t.Fatalf("no eligible: %v", got)
+	}
+}
+
+// TestFSSymbolTimingDiscoveryNonGo runs the benchmark fixture end to end on a
+// Python-only repository: discovery picks its prefixes from the index, the
+// legacy Go patterns are not considered even where one ("Close") would fill a
+// page, overrides reach discovery and fs.grep, and every timed call skips the
+// text tier.
+func TestFSSymbolTimingDiscoveryNonGo(t *testing.T) {
+	grammars := fsSymbolGrammarBlobDir(t)
+	fsSymbolTimingIsolate(t)
+	root := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initGitDirect(t, root)
+	var src strings.Builder
+	for i := 0; i < 24; i++ {
+		fmt.Fprintf(&src, "def load_item_%02d():\n    return %d\n\n\n", i, i)
+	}
+	for i := 0; i < 21; i++ {
+		fmt.Fprintf(&src, "def Close_%02d():\n    return %d\n\n\n", i, i)
+	}
+	for i := 0; i < 5; i++ {
+		fmt.Fprintf(&src, "def run_%02d():\n    return %d\n\n\n", i, i)
+	}
+	src.WriteString("class Store:\n")
+	for i := 0; i < 22; i++ {
+		fmt.Fprintf(&src, "    def save_%02d(self):\n        return %d\n\n", i, i)
+	}
+	mustWrite(t, root, "pkg/mod.py", src.String())
+	fsSymbolCommit(t, root)
+
+	b := newFSSymbolTimingBench(t, root, grammars, fsSymbolTimingInputs{p95: fsSymbolTimingDefaultP95})
+	b.logSelection()
+	// Eligible: loa 24, sav 22, Clo 21; the quantile picks are loa and sav.
+	if b.lang != "python" || b.override || b.kindsFallback || len(b.legacy)+len(b.dropped) != 0 ||
+		!slices.Equal(b.queries, []string{"loa", "sav"}) || !slices.Equal(b.kinds, fsSymbolTimingDefaultKinds) {
+		t.Fatalf("default selection: lang %q override %v fallback %v legacy %q dropped %q kinds %v queries %q",
+			b.lang, b.override, b.kindsFallback, b.legacy, b.dropped, b.kinds, b.queries)
+	}
+	b.measureWarm(6).log(t, b.m)
+
+	o := newFSSymbolTimingBench(t, root, grammars, fsSymbolTimingInputs{queries: []string{"save_"}, kinds: []string{"method"}, p95: time.Second})
+	o.logSelection()
+	if !o.override || !slices.Equal(o.queries, []string{"save_"}) || !slices.Equal(o.kinds, []string{"method"}) ||
+		len(o.discovered) != 1 || o.discovered[0].prefix != "sav" {
+		t.Fatalf("override selection: override %v kinds %v queries %q discovered %v", o.override, o.kinds, o.queries, o.discovered)
+	}
+	o.measureWarm(3).log(t, o.m)
 }
