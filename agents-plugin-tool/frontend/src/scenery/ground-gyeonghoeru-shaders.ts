@@ -27,6 +27,7 @@ const vec2 CORE = vec2(${f(bx)}, ${f(bz)});
 const vec2 BAY = vec2(${f((2 * A0) / SITE.bays[0])}, ${f((2 * B0) / SITE.bays[1])});
 const vec4 POND = vec4(${f(SITE.pond.x0)}, ${f(SITE.pond.x1)}, ${f(SITE.pond.z0)}, ${f(SITE.pond.z1)});
 const float BANK = ${f(SITE.bank)};
+const vec2 ISLAND = vec2(${f(SITE.island[0])}, ${f(SITE.island[1])});
 ${SITE.islets.map((it, i) => `const vec4 ISLET${i} = vec4(${f(it.x)}, ${f(it.z)}, ${f(it.hx)}, ${f(it.hz)});`).join('\n')}
 ${MAT_GLSL}
 `;
@@ -164,6 +165,22 @@ vec3 masonry(vec2 uv, vec3 alb, vec3 p, out float groove){
   return alb * (1.0 + 0.22 * tone) * (1.0 - 0.45 * groove) * (0.9 + 0.2 * vn(p.xz * 3.0 + p.y * 5.0));
 }
 
+// Night floodlights: a ring of fixtures (rectangle edge, height y, one every gap along each side,
+// aligned to phase) aimed up and in. Lambert with a little wrap, a cone per fixture that widens
+// with height (the scallop), and a falloff with distance. Corners blend the two sides.
+float sideLight(vec3 N, vec2 o, float across, float lat, float dy, vec3 cone){
+  vec3 L = vec3(o.x * across, dy, o.y * across);
+  float len = length(L), w = cone.x + cone.y * max(-dy, 0.0);
+  return max((dot(N, L / len) + 0.25) / 1.25, 0.0) * mix(0.12, 1.0, ss(w, 0.3 * w, abs(lat))) / (1.0 + cone.z * len * len);
+}
+float ringLight(vec3 p, vec3 N, vec2 edge, float y, vec2 gap, vec2 phase, vec3 cone){
+  vec2 a = abs(p.xz), lat = (fract((p.xz - phase) / gap + 0.5) - 0.5) * gap;
+  float lx = sideLight(N, vec2(sign(p.x), 0.0), edge.x - a.x, lat.y, y - p.y, cone);
+  float lz = sideLight(N, vec2(0.0, sign(p.z)), edge.y - a.y, lat.x, y - p.y, cone);
+  return mix(lz, lx, ss(-1.0, 1.0, (a.x - edge.x) - (a.y - edge.y)));
+}
+
+vec2 gUvFw; // screen-space footprint of the material uv, taken before any branch
 vec3 dancheong(vec2 uv, vec3 p){
   vec3 green = vec3(0.10, 0.36, 0.30), blue = vec3(0.09, 0.17, 0.40), red = vec3(0.62, 0.14, 0.06), white = vec3(0.86, 0.82, 0.72), ochre = vec3(0.80, 0.52, 0.12);
   if (uv.y < -0.5) {
@@ -181,10 +198,11 @@ vec3 dancheong(vec2 uv, vec3 p){
   if (uv.y > 0.05 && abs(p.y - EAVE) < 3.0 && (abs(p.x) > HALL.x + 0.8 || abs(p.z) > HALL.y + 0.8)) {
     // soffit: green rafters on an ochre-red board
     float r = fract(uv.x / 0.36);
-    float rafter = ss(0.10, 0.18, r) * ss(0.82, 0.74, r);
+    // rafters closer than a few pixels settle to their mean instead of beating into moire
+    float rafter = mix(ss(0.10, 0.18, r) * ss(0.82, 0.74, r), 0.64, ss(0.2, 0.55, gUvFw.x / 0.36));
     vec3 board = mix(red * 0.8, ochre * 0.6, 0.3);
     vec3 raf = mix(green, blue, ss(0.4, 0.9, fract(uv.y / 1.6)));
-    raf = mix(raf, white, ss(0.06, 0.0, abs(fract(uv.y / 1.6) - 0.15)) * 0.8);
+    raf = mix(raf, white, ss(0.06, 0.0, abs(fract(uv.y / 1.6) - 0.15)) * 0.8 * ss(0.3, 0.1, gUvFw.y / 1.6));
     return mix(board, raf, rafter);
   }
   // beam and bracket bands: repeating panels with blue and white edging
@@ -208,6 +226,7 @@ void main(){
   int mat = int(vCol.w + 0.5);
   vec3 alb = vCol.rgb;
   vec2 uv = vExt.xy;
+  gUvFw = fwidth(uv);
   float ao = vExt.z, gloss = 0.0, shadowed = 1.0, emit = 0.0;
   bool roofy = mat == MAT_TILE || mat == MAT_PLASTER || mat == MAT_GABLE;
   vec3 K = uKeyDir;
@@ -308,7 +327,12 @@ void main(){
   // the mirrored pass sees the lit undersides only through the water, so its light is the same
   float d = dot(N, K);
   float lit = ss(-0.02, 0.55, d) * shadowed;
-  vec3 col = alb * (lKey * (0.05 + 1.25 * lit) * mix(1.0, ao, 0.5) + lSky * (0.40 + 0.30 * N.y) * ao);
+  // the sky is brighter toward the key light's side, most under a low sun and the moon, so the
+  // faces of a pillar part even out of direct light
+  vec2 kh = K.xz / max(length(K.xz), 1e-3);
+  float side = dot(N.xz, kh), lowSky = max(lLow, uMisc.y);
+  vec3 col = alb * (lKey * (0.05 + 1.25 * lit) * mix(1.0, ao, 0.5) + lSky * (0.40 + 0.30 * N.y) * (1.0 + (0.05 + 0.45 * lowSky) * side) * ao);
+  col += alb * uGlow * 0.06 * lLow * max(side, 0.0) * (1.0 - lit) * ao * (1.0 - uMisc.y);
   // cool light bounced up from the water onto undersides near it
   col += alb * lSky * 0.35 * max(-N.y, 0.0) * ss(14.0, 0.0, p.y) * ao;
   // warm crest light under a low sun
@@ -323,14 +347,27 @@ void main(){
     col += sampleStageSkyLinear(toWorld(vec3(R.x, max(R.y, 0.02), R.z))) * gloss * (0.05 + 0.4 * fr) * (1.0 - snow);
     col += lKey * 2.0 * pow(max(dot(R, K), 0.0), 40.0) * shadowed * gloss;
   }
-  // night: lanterns warm the upper hall and wash the lower pillars from below
+  // night: lanterns glow in the upper hall; floodlights on the islet aim up at the pillars,
+  // lintels, bracket band and soffits, and a waterline row throws scallops up the islet wall
   float night = uMisc.y;
-  if (night > 0.02) {
+  vec2 ap = abs(p.xz);
+  if (night > 0.02 && max(ap.x - ROOF.x, ap.y - ROOF.y) < 1.0) {
     col += vec3(1.0, 0.62, 0.28) * emit * night * 0.55;
-    vec2 in2 = abs(p.xz) - HALL - 2.0;
-    float near = ss(4.0, 0.0, max(in2.x, in2.y));
-    float wash = near * ss(EAVE + 1.0, 1.5, p.y) * (mat == MAT_STONE || mat == MAT_PAINT || mat == MAT_DANCHEONG ? 1.0 : 0.35);
-    col += alb * vec3(1.0, 0.70, 0.40) * wash * night * 0.9;
+    // granite lit warm reads as warm stone, not cream
+    vec3 la = (mat == MAT_STONE || mat == MAT_MASONRY ? 0.78 : 1.0) * alb;
+    float up = 0.0;
+    if (p.y > 1.4) {
+      up = ringLight(p, N, HALL + 2.8, 2.0, BAY, -HALL, vec3(0.5, 0.5, 0.012));
+      // a hot spot at each pillar's foot; the inner rows stand behind the outer and get less
+      float depth = min(HALL.x - ap.x, HALL.y - ap.y);
+      up *= (0.7 + 0.5 * exp(-0.6 * max(p.y - 2.0, 0.0))) * mix(1.0, 0.3, ss(0.7, 4.5, depth));
+      // light bounced off the lit stone and the hall glows on the painted undersides of the eaves
+      if (!roofy) up += 0.3 * ss(-0.25, -0.75, N.y) * ss(DECK - 1.0, EAVE - 1.0, p.y) * ao;
+    }
+    if (p.y < 4.0 && max(ap.x - ISLAND.x, ap.y - ISLAND.y) > -3.0)
+      up += ringLight(p, N, ISLAND + 0.5, -0.15, vec2(3.6), vec2(0.0), vec3(0.2, 0.7, 0.15));
+    // the floodlights come on at dusk, well before the sky is dark
+    col += la * vec3(1.0, 0.68, 0.38) * up * ss(0.02, 0.45, night) * 1.05;
   }
   col = air(col, V, dist);
   // the reflection keeps the height above the water in alpha: the water blurs taller things more
