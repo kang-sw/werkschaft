@@ -1,10 +1,15 @@
 package wscodeindex
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdirwatch"
@@ -170,19 +175,37 @@ func TestDirtyHintWritePrefetch(t *testing.T) {
 	}
 }
 
-// fakeSubtree is an injected watcher whose callbacks the test calls.
+// fakeSubtree is an injected watcher whose callbacks the test calls, either
+// directly or through queue, which holds a batch until the next Drain
+// delivers it like a completed but undispatched OS notification.
 type fakeSubtree struct {
 	mu      sync.Mutex
 	changed func([]string)
 	failed  func(error)
+	queued  [][]string
 	drains  int
 	closed  bool
+}
+
+func (f *fakeSubtree) queue(names ...string) {
+	f.mu.Lock()
+	f.queued = append(f.queued, names)
+	f.mu.Unlock()
 }
 
 func (f *fakeSubtree) Drain() {
 	f.mu.Lock()
 	f.drains++
+	batches := f.queued
+	f.queued = nil
+	closed := f.closed
 	f.mu.Unlock()
+	if closed {
+		return
+	}
+	for _, names := range batches {
+		f.changed(names)
+	}
 }
 
 func (f *fakeSubtree) Close() {
@@ -317,5 +340,260 @@ func TestDirtyWatchHintAndRelUnder(t *testing.T) {
 		if rel != c.rel || ok != c.ok {
 			t.Errorf("relUnder(%q) = %q %v, want %q %v", c.abs, rel, ok, c.rel, c.ok)
 		}
+	}
+}
+
+// A hint landing while the first (cold) git status runs is kept, since the
+// root is registered before git starts, but a root without a warm snapshot
+// never prepares a prefetch. The next search re-reads the hinted path
+// within the TTL and without git.
+func TestDirtyHintDuringFirstStatusIsKept(t *testing.T) {
+	useFakeClock(t)
+	log := &spawnLog{}
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{gitSpawn: log.add}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld"), "b.go": goFunc("BetaOld")})
+	opener := &countingOpener{}
+	opts := h.opts(repo)
+	opts.OpenDirty = opener.open
+	abs := filepath.Join(repo.root, "b.go")
+	prepares := 0
+	prepare := func(string, string) (Options, bool) {
+		prepares++
+		return opts, true
+	}
+
+	// Before any search the root is unknown: neither marked nor prepared.
+	h.m.HintWrite(abs, prepare)
+	if gen, _ := generation(t, h.m, repo.root, h.shared); gen != 0 || prepares != 0 {
+		t.Fatalf("hint for an unknown root: generation %d, prepares %d", gen, prepares)
+	}
+
+	// The hook runs on the searching goroutine, so prepares needs no lock.
+	log.setOnStatus(func() { h.m.HintWrite(abs, prepare) })
+	assertStrings(t, "cold", rowNames(h.search(opts, "Beta")), "b.go:BetaOld")
+	if got := log.take(); countSub(got, "status") != 1 {
+		t.Fatalf("cold search started git %q, want one status", got)
+	}
+	if prepares != 0 {
+		t.Fatalf("a hint during the cold status prepared %d prefetches", prepares)
+	}
+	if gen, _ := generation(t, h.m, repo.root, h.shared); gen == 0 {
+		t.Fatal("a hint during the cold status was lost")
+	}
+	opener.take(repo.root)
+
+	assertStrings(t, "kept hint", rowNames(h.search(opts, "Beta")), "b.go:BetaOld")
+	if got := log.take(); len(got) != 0 {
+		t.Fatalf("search of the kept hint started git %q", got)
+	}
+	assertStrings(t, "kept hint opens", opener.take(repo.root), "b.go")
+}
+
+// More pending hints than maxDirtyPaths mark the root full: the next search
+// runs git status even within the TTL.
+func TestDirtyHintOverflowForcesStatus(t *testing.T) {
+	useFakeClock(t)
+	log := &spawnLog{}
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{gitSpawn: log.add}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld")})
+	opts := h.opts(repo)
+	h.search(opts, "Alpha")
+	log.take()
+
+	for i := 0; i < maxDirtyPaths; i++ {
+		h.m.HintWrite(filepath.Join(repo.root, "gen", fmt.Sprintf("f%05d.go", i)), nil)
+	}
+	c := h.clone(h.shared)
+	h.m.mu.Lock()
+	full := c.dirty[repo.root].full
+	h.m.mu.Unlock()
+	if full {
+		t.Fatalf("%d hints already marked the root full", maxDirtyPaths)
+	}
+	repo.write("a.go", goFunc("AlphaNew")) // unhinted: only git status sees it
+	h.m.HintWrite(filepath.Join(repo.root, "gen", "overflow.go"), nil)
+	assertStrings(t, "overflowed", rowNames(h.search(opts, "Alpha")), "a.go:AlphaNew")
+	if got := log.take(); countSub(got, "status") != 1 {
+		t.Fatalf("search after hint overflow started git %q, want one status", got)
+	}
+}
+
+// prefetchGate blocks the OpenDirty of a prefetch's Options until released,
+// so a test holds a background refresh mid-read.
+type prefetchGate struct {
+	entered, release chan struct{}
+	enterOnce        sync.Once
+	releaseOnce      sync.Once
+	opener           countingOpener
+}
+
+func newPrefetchGate(t *testing.T) *prefetchGate {
+	g := &prefetchGate{entered: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(g.open) // before the harness's Close, which joins the prefetch
+	return g
+}
+
+func (g *prefetchGate) open() { g.releaseOnce.Do(func() { close(g.release) }) }
+
+func (g *prefetchGate) openDirty(p string) (*os.File, error) {
+	g.enterOnce.Do(func() { close(g.entered) })
+	<-g.release
+	return g.opener.open(p)
+}
+
+// One background refresh runs per clone: a hint arriving while it runs is
+// only marked, never prepared, and the prefetch reads just its own hinted
+// path. The manager keeps nothing of the prefetch's Options: the next
+// search reads the later hint through its own guard alone.
+func TestPrefetchSingleflightAndNoRetention(t *testing.T) {
+	useFakeClock(t)
+	log := &spawnLog{}
+	done := make(chan error, 4)
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{
+		gitSpawn:   log.add,
+		prefetched: func(_ string, err error) { done <- err },
+	}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld"), "b.go": goFunc("BetaOld")})
+	opener := &countingOpener{}
+	opts := h.opts(repo)
+	opts.OpenDirty = opener.open
+	h.search(opts, "Alpha")
+	log.take()
+	opener.take(repo.root)
+
+	gate := newPrefetchGate(t)
+	gated := opts
+	gated.OpenDirty = gate.openDirty
+	var prepares atomic.Int32
+	prepare := func(string, string) (Options, bool) {
+		prepares.Add(1)
+		return gated, true
+	}
+	repo.write("a.go", goFunc("AlphaNew"))
+	repo.write("b.go", goFunc("BetaNew"))
+	h.m.HintWrite(filepath.Join(repo.root, "a.go"), prepare)
+	wstestutil.WaitSignal(t, "prefetch reading a.go", gate.entered)
+	h.m.HintWrite(filepath.Join(repo.root, "b.go"), prepare)
+	if n := prepares.Load(); n != 1 {
+		t.Fatalf("prepare ran %d times while a prefetch ran, want 1", n)
+	}
+	gate.open()
+	if err, ok := wstestutil.WaitSignalOr[error](t, "prefetch finished", nil, done); !ok || err != nil {
+		t.Fatalf("prefetch = %v (result %v)", err, ok)
+	}
+	assertStrings(t, "prefetch opens", gate.opener.take(repo.root), "a.go")
+	c := h.clone(h.shared)
+	h.m.mu.Lock()
+	running := c.prefetching
+	h.m.mu.Unlock()
+	if running || prepares.Load() != 1 {
+		t.Fatalf("after the prefetch: running %v, prepares %d", running, prepares.Load())
+	}
+
+	assertStrings(t, "pending hint", rowNames(h.search(opts, "Beta")), "b.go:BetaNew")
+	assertStrings(t, "pending hint opens", opener.take(repo.root), "b.go")
+	assertStrings(t, "prefetch guard after it ended", gate.opener.take(repo.root))
+	assertStrings(t, "prefetched", rowNames(h.search(opts, "Alpha")), "a.go:AlphaNew")
+	if got := log.take(); len(got) != 0 {
+		t.Fatalf("searches after the prefetch started git %q", got)
+	}
+}
+
+// A prefetch reads only through the OpenDirty guard its prepare returned:
+// a file the guard hides never enters the shared index.
+func TestPrefetchHonorsOpenDirtyGuard(t *testing.T) {
+	useFakeClock(t)
+	done := make(chan error, 2)
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{
+		prefetched: func(_ string, err error) { done <- err },
+	}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("Alpha"), "secret.go": goFunc("SecretOld")})
+	var mu sync.Mutex
+	var refused []string
+	guard := func(p string) (*os.File, error) {
+		if filepath.Base(p) == "secret.go" {
+			mu.Lock()
+			refused = append(refused, filepath.Base(p))
+			mu.Unlock()
+			return nil, fs.ErrNotExist
+		}
+		return os.Open(p)
+	}
+	opts := h.opts(repo)
+	opts.OpenDirty = guard
+	h.search(opts, "Secret")
+
+	repo.write("secret.go", goFunc("SecretNew"))
+	h.m.HintWrite(filepath.Join(repo.root, "secret.go"), func(string, string) (Options, bool) { return opts, true })
+	if err, ok := wstestutil.WaitSignalOr[error](t, "prefetch finished", nil, done); !ok || err != nil {
+		t.Fatalf("prefetch = %v (result %v)", err, ok)
+	}
+	mu.Lock()
+	got := append([]string(nil), refused...)
+	mu.Unlock()
+	assertStrings(t, "guard refusals", got, "secret.go")
+	assertStrings(t, "guarded", rowNames(h.search(opts, "Secret")))
+}
+
+// Close cancels a running prefetch and returns only after it ended; a hint
+// after Close prepares nothing.
+func TestPrefetchCloseCancelsAndJoins(t *testing.T) {
+	useFakeClock(t)
+	var mu sync.Mutex
+	var order []string
+	record := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	done := make(chan error, 2)
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{
+		prefetched: func(_ string, err error) {
+			record("prefetched")
+			done <- err
+		},
+	}}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld")})
+	opts := h.opts(repo)
+	h.search(opts, "Alpha")
+
+	gate := newPrefetchGate(t)
+	gated := opts
+	gated.OpenDirty = gate.openDirty
+	repo.write("a.go", goFunc("AlphaNew"))
+	abs := filepath.Join(repo.root, "a.go")
+	h.m.HintWrite(abs, func(string, string) (Options, bool) { return gated, true })
+	wstestutil.WaitSignal(t, "prefetch reading a.go", gate.entered)
+
+	var closeErr error
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		closeErr = h.m.Close()
+		record("closed")
+	}()
+	wstestutil.Wait(t, "close canceled the manager", func() (bool, string) {
+		return h.m.stop.Err() != nil, "stop context live"
+	})
+	gate.open()
+	wstestutil.WaitSignal(t, "close returned", closeDone)
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	mu.Lock()
+	got := append([]string(nil), order...)
+	mu.Unlock()
+	if !reflect.DeepEqual(got, []string{"prefetched", "closed"}) {
+		t.Fatalf("order %q, want the prefetch to end before Close returns", got)
+	}
+	if err := <-done; !errors.Is(err, ErrClosed) && !errors.Is(err, context.Canceled) {
+		t.Fatalf("prefetch during Close = %v, want ErrClosed", err)
+	}
+	h.m.HintWrite(abs, func(string, string) (Options, bool) {
+		t.Error("HintWrite after Close called prepare")
+		return opts, true
+	})
+	if gen, _ := generation(t, h.m, repo.root, h.shared); gen != 0 {
+		t.Fatalf("generation after Close = %d, want the record gone", gen)
 	}
 }
