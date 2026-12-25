@@ -2,6 +2,7 @@
 title: "Electron 창 닫기·이동이 beforeunload 거부로 조용히 취소되는 문제"
 related:
   261225-feat-capture-overlay-clipboard-copy-and-paste-restore: discovered-by (real-Electron acceptance, lead decision (8141))
+dropped: 2026-12-26
 ---
 
 # Electron window close or navigation is silently cancelled by a page beforeunload veto
@@ -80,3 +81,8 @@ for the guard state machine (no veto during an in-flight save; veto only for
 unpersisted content), plus a real-Electron acceptance step on the ThinkPad
 that closes and navigates a window with an in-flight save and with a held
 draft, asserting the settled behaviour.
+
+
+## Resolution (2026-12-26)
+
+Consolidated into 261216-bug-electron-reload-will-prevent-unload-and-draft-guard per Owner (7614)=a.
