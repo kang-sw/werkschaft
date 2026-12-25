@@ -577,7 +577,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:56:13Z"
+        "touched_at": "2026-12-25T10:56:38Z",
+        "impl": {
+          "branch": "impl/develop/steep-unify-poppy"
+        }
       }
     },
     "261225-feat-live-source-git-state-conflict-guard": {
