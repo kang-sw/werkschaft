@@ -392,11 +392,11 @@ type DaemonOptions struct {
 	OnCacheGC func(context.Context)
 	// OnSessionGC is optional and requires a reliable session census.
 	OnSessionGC SessionGC
-	// sessionPruneEvery overrides the hourly registration prune tick in tests.
-	sessionPruneEvery time.Duration
 	// devGoCache injects the development-build Go cache pruner's root,
 	// clock, ticks, limits, and removal in tests; empty in release builds.
 	devGoCache devGoCacheOptions
+	// sessionPruneEvery overrides the hourly registration prune tick in tests.
+	sessionPruneEvery time.Duration
 }
 
 // MailWaker receives the daemon's mailbox wake signals (DaemonOptions.MailWake).

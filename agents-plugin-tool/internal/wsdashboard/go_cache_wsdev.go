@@ -133,7 +133,12 @@ func (d *Daemon) devGoCacheLoop() {
 		select {
 		case <-d.stop:
 			return
-		case <-ticks:
+		case _, ok := <-ticks:
+			if !ok {
+				// A closed injected channel would spin; wait for stop instead.
+				ticks = nil
+				continue
+			}
 		}
 		select {
 		case <-d.stop:
@@ -182,6 +187,7 @@ func (d *Daemon) runDevGoCachePass() devGoCachePass {
 			Now:          now(),
 			RemoveFile:   o.remove,
 			Include:      devGoCacheInclude(root),
+			ParentMtime:  devGoCacheExecFile(root),
 			ValidateRoot: func(r string) error { return validateDevGoCacheRoot(r, home) },
 			Stop:         d.stop,
 		})
@@ -215,8 +221,12 @@ func (d *Daemon) logDevGoCachePass(p devGoCachePass) {
 	if p.Stats.Removed == 0 && p.Stats.Errors == 0 && !failed {
 		return
 	}
+	errCount := p.Stats.Errors
+	if errCount == 0 && failed {
+		errCount = 1 // a setup error returns zero Stats
+	}
 	line := fmt.Sprintf("dashboard: go cache prune %s: %d -> %d bytes, removed %d, errors %d",
-		p.Root, p.Stats.Before, p.Stats.After, p.Stats.Removed, p.Stats.Errors)
+		p.Root, p.Stats.Before, p.Stats.After, p.Stats.Removed, errCount)
 	if p.Err != nil {
 		line += ": " + strings.ReplaceAll(p.Err.Error(), "\n", "; ")
 	}
@@ -340,18 +350,32 @@ func devGoCacheTrimBuckets(root string) bool {
 }
 
 // devGoCacheInclude limits Trim to ordinary cache entries: two-hex bucket
-// directories directly under root and regular <64 hex>-a / -d files directly
-// inside them. Every root-level file (README, trim.txt, testexpire.txt,
-// prune stamps) and every other directory (fuzz corpora, unrelated content)
-// is neither sized nor evicted.
+// directories directly under root, regular <64 hex>-a / -d files directly
+// inside them, and the one executable layout Go's cache uses for cached
+// binaries: a <64 hex>-d directory holding regular files, never deeper. Every
+// root-level file (README, trim.txt, testexpire.txt, prune stamps) and every
+// other directory (fuzz corpora, unrelated content) is neither sized nor
+// evicted.
 func devGoCacheInclude(root string) func(string, bool) bool {
 	return func(path string, isDir bool) bool {
 		parent := filepath.Dir(path)
+		name := filepath.Base(path)
 		if parent == root {
-			return isDir && devGoCacheBucket(filepath.Base(path))
+			return isDir && devGoCacheBucket(name)
 		}
-		return !isDir && filepath.Dir(parent) == root && devGoCacheBucket(filepath.Base(parent)) &&
-			devGoCacheEntry(filepath.Base(path))
+		if filepath.Dir(parent) == root {
+			return devGoCacheBucket(filepath.Base(parent)) && devGoCacheEntry(name) && (!isDir || name[65] == 'd')
+		}
+		return !isDir && devGoCacheExecFile(root)(path) && devGoCacheEntry(filepath.Base(parent)) &&
+			filepath.Base(parent)[65] == 'd' && devGoCacheBucket(filepath.Base(filepath.Dir(parent)))
+	}
+}
+
+// devGoCacheExecFile reports a file at <root>/<bucket>/<entry>-d/<file>, whose
+// use Go records only on the entry directory's mtime.
+func devGoCacheExecFile(root string) func(string) bool {
+	return func(path string) bool {
+		return filepath.Dir(filepath.Dir(filepath.Dir(path))) == root
 	}
 }
 

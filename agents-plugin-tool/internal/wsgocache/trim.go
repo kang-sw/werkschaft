@@ -47,6 +47,12 @@ type Options struct {
 	// rejects is neither sized nor evicted, and a rejected directory is not
 	// descended. The root itself is never passed.
 	Include func(path string, isDir bool) bool
+	// ParentMtime, when non-nil, reports by absolute path whether a regular
+	// file's parent directory mtime also protects it: such a file is evicted
+	// only when both its own and its parent's mtime are before the cutoff, and
+	// it sorts by the later of the two. Ordinary files are not charged an
+	// extra stat.
+	ParentMtime func(path string) bool
 	// ValidateRoot, when non-nil, runs after Trim captures the root's
 	// no-follow identity and confirms it is a real directory, and before any
 	// traversal. Its error aborts Trim and is returned unchanged. Every
@@ -103,6 +109,7 @@ func Trim(root string, opts Options) (Stats, error) {
 	t := trimmer{
 		cutoff:  now.Add(-opts.Protect),
 		include: opts.Include,
+		parent:  opts.ParentMtime,
 		stop:    opts.Stop,
 	}
 	if t.stopped() {
@@ -196,8 +203,9 @@ func Trim(root string, opts Options) (Stats, error) {
 			t.errs.add(fmt.Errorf("unsafe go cache directory: %q", root))
 			break
 		}
+		var curParent os.FileInfo
 		if parent != root {
-			curParent, err := os.Lstat(parent)
+			curParent, err = os.Lstat(parent)
 			if os.IsNotExist(err) {
 				t.total -= e.size
 				continue
@@ -230,6 +238,9 @@ func Trim(root string, opts Options) (Stats, error) {
 		if !curInfo.ModTime().Before(t.cutoff) {
 			continue
 		}
+		if t.parent != nil && parent != root && t.parent(path) && !curParent.ModTime().Before(t.cutoff) {
+			continue
+		}
 		if err := remove(path); err == nil {
 			t.total -= e.size
 			st.Removed++
@@ -245,6 +256,7 @@ func Trim(root string, opts Options) (Stats, error) {
 type trimmer struct {
 	cutoff   time.Time
 	include  func(string, bool) bool
+	parent   func(string) bool
 	stop     <-chan struct{}
 	total    int64
 	eligible []entry
@@ -335,7 +347,21 @@ func (t *trimmer) visit(dir string, d fs.DirEntry, top bool, subdirs *[]string) 
 	if top && (name == "README" || name == "trim.txt") {
 		return
 	}
-	if mt := info.ModTime(); mt.Before(t.cutoff) {
+	mt := info.ModTime()
+	if t.parent != nil && t.parent(path) {
+		// A cached executable's use marks only its directory.
+		pi, err := os.Lstat(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				t.errs.add(err)
+			}
+			return
+		}
+		if pi.ModTime().After(mt) {
+			mt = pi.ModTime()
+		}
+	}
+	if mt.Before(t.cutoff) {
 		t.eligible = append(t.eligible, entry{path: path, mtime: mt, size: info.Size()})
 	}
 }
