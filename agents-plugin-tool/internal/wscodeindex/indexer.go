@@ -133,19 +133,33 @@ type refresher struct {
 
 // langState is one grammar's availability for the duration of a refresh.
 type langState struct {
-	lang   *gotreesitter.Language
-	status string
-	err    error
+	lang    *gotreesitter.Language
+	release func() // the loader lease on lang, dropped by releaseLanguages
+	status  string
+	err     error
 }
 
+// language looks a grammar up once per refresh. The lease it takes is held
+// until releaseLanguages, because parse jobs carry lang to the workers.
 func (r *refresher) language(name string) *langState {
 	if st, ok := r.langs[name]; ok {
 		return st
 	}
-	lang, status, err := r.loader.language(r.ctx, r.opts, name)
-	st := &langState{lang: lang, status: status, err: err}
+	lang, release, status, err := r.loader.lease(r.ctx, r.opts, name)
+	st := &langState{lang: lang, release: release, status: status, err: err}
 	r.langs[name] = st
 	return st
+}
+
+// releaseLanguages drops every lease the refresh took. It runs when refresh
+// returns, on every path, after the pipeline has joined its parse workers.
+func (r *refresher) releaseLanguages() {
+	for _, st := range r.langs {
+		if st.release != nil {
+			st.release()
+			st.release = nil
+		}
+	}
 }
 
 // attachWorktree reads, or registers and then reads, the worktree row in one

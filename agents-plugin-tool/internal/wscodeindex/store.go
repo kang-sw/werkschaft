@@ -26,7 +26,7 @@ const storeSchemaVersion = 1
 
 // extractorVersion changes whenever extraction output for the same bytes can
 // change; it is part of every parser version.
-const extractorVersion = "extractor-v1"
+const extractorVersion = "extractor-v2"
 
 // parserVersionPrefix is shared by every current parser version. Rows whose
 // parser_version lacks it were written by another engine or extractor.

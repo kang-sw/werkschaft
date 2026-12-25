@@ -55,7 +55,7 @@
 .ecard:not(.is-collapsed) .eact-btn.is-toggle .i { transform: rotate(180deg); }
 .eact-btn:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .eact-btn.is-toggle:hover { background: color-mix(in srgb, var(--rc) 16%, transparent); color: var(--rc); }
-.eact-btn.is-dismiss:hover { background: color-mix(in srgb, var(--wb-fail) 16%, transparent); color: var(--wb-fail); }
+.eact-btn:is(.is-dismiss, .is-routing-cancel):hover { background: color-mix(in srgb, var(--wb-fail) 16%, transparent); color: var(--wb-fail); }
 .eact-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 
 /* Expanded card body */
@@ -130,6 +130,12 @@
 .hact-btn .i { width: 11px; height: 11px; }
 .erouter-scroll:focus-visible, .spop-list:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
 .erouter-dock .ecard-body[hidden] { display: none; }
+/* Client-owned routing placeholder: tonal surface, no body, no toggle. Its spinner reuses .spin, already covered by the reduced-motion block. */
+.ecard--provisional { --rc: var(--wb-primary); }
+.ecard--provisional:not(.is-collapsed) { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); box-shadow: var(--wb-shadow); }
+.ecard--provisional .ecard-bar, .ecard--provisional:not(.is-collapsed) .ecard-bar { position: static; background: transparent; cursor: default; }
+.ecard--provisional .route-badge { max-width: 60%; }
+.ecard--provisional .route-badge .spin { width: 10px; height: 10px; }
 .router-error { color: var(--wb-fail); }
 .t2-dot.is-error { background: var(--wb-fail); }
 .route-badge { max-width: 36%; }
