@@ -166,13 +166,15 @@
   }
   // outboxRow is an unanswered send's place in the composer: its text on
   // one line, or its image markers when it has no text, and its cancel.
+  function outboxText(m) {
+    var s = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
+    return formatUcmdPreview(s);
+  }
   function outboxRow(m) {
     var el = doc.createElement("div"), spin = animationSpinBlocks(), text = doc.createElement("span"), cancel = heldAct("cancel", "");
     el.className = "d-outbox-row";
     text.className = "d-outbox-text";
-    var rowSummary = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
-    rowSummary = formatUcmdPreview(rowSummary);
-    text.textContent = rowSummary || outboxAttachmentSummary(m);
+    text.textContent = outboxText(m) || outboxAttachmentSummary(m);
     el.appendChild(spin);
     el.appendChild(text);
     if (cancel) {
@@ -190,12 +192,40 @@
       row.parentNode.insertBefore(outboxRows, row);
     }
     if (!outboxRows) return;
+    outboxRouteSweep();
     outbox.forEach(function (m) { if (!m.acked && !m.paused && !m.cancel && m.row.parentNode !== outboxRows) outboxRows.appendChild(m.row); });
-    outboxRows.hidden = !outboxRows.firstChild;
+    outboxRowsRefresh();
+  }
+  function outboxRowsRefresh() {
+    if (outboxRows) outboxRows.hidden = !Array.prototype.some.call(outboxRows.children, function (el) { return !el.classList.contains("d-outbox-row--routing-hidden"); });
   }
   function outboxUnrow(m) {
+    outboxRouteClear(m);
     if (m.row.parentNode) m.row.parentNode.removeChild(m.row);
-    if (outboxRows) outboxRows.hidden = !outboxRows.firstChild;
+    outboxRowsRefresh();
+  }
+  // A router-eligible POST in flight shows a dock provisional card instead of
+  // its outbox row. Hiding is fail-open: without a usable routerStack the
+  // row stays visible. The captured id is the only id ever cleared.
+  function outboxRouteSet(m) {
+    if (typeof routerStack === "undefined" || !routerStack || typeof routerStack.setProvisional !== "function") return;
+    m.routingInFlight = true;
+    m.provisionalID = m.recoveryID;
+    m.row.classList.add("d-outbox-row--routing-hidden");
+    routerStack.setProvisional({ id: m.provisionalID, summary: outboxText(m), startedAt: Date.now(), cancel: function () { outboxCancel(m); } });
+    outboxRowsRefresh();
+  }
+  function outboxRouteClear(m) {
+    if (!m.routingInFlight) return;
+    m.routingInFlight = false;
+    m.row.classList.remove("d-outbox-row--routing-hidden");
+    if (typeof routerStack !== "undefined" && routerStack && typeof routerStack.clearProvisional === "function") routerStack.clearProvisional(m.provisionalID);
+    outboxRowsRefresh();
+  }
+  function outboxRouteSweep() {
+    outbox.forEach(function (m) {
+      if (m.routingInFlight && (m.recoveryState !== "posting" || m.acked || m.paused || m.cancel)) outboxRouteClear(m);
+    });
   }
   function nextDeliveryID() {
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + ++deliverySequence;
@@ -226,6 +256,7 @@
     showRecoveredDeliveries();
   }
   function showRecoveredDeliveries() {
+    outboxRouteSweep();
     var paused = outbox.filter(function (m) { return m.paused && !m.skewCancelling; });
     if (!recoveredRows && !paused.length) return;
     if (!recoveredRows) {
@@ -242,9 +273,7 @@
       row.className = "d-outbox-row";
       title.textContent = wsT(m.recoveryState === "queued" ? "js.delivery.unsent" : "js.delivery.unknown");
       text.className = "d-outbox-text";
-      var recSummary = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
-      recSummary = formatUcmdPreview(recSummary);
-      text.textContent = recSummary || outboxAttachmentSummary(m) ||
+      text.textContent = outboxText(m) || outboxAttachmentSummary(m) ||
         (m.back.chips || []).map(function (c) { return c.note || c.answer || c.id; }).join(" · ") ||
         (m.back.topics || []).map(function (n) { return n.note || n.topic; }).join(" · ");
       row.append(title, text);
@@ -342,7 +371,9 @@
       outboxPump();
     };
     function settle(ok, res, unknown) {
-      if (settled || !current()) return;
+      if (settled) return;
+      outboxRouteClear(m);
+      if (!current()) return;
       settled = true;
       clearTimeout(wait);
       outboxPosting = false;
@@ -403,6 +434,7 @@
           // the 305s cold-start window and X-WS-Router header share one verdict.
           var routerEligible = preRouterEligible(body);
           wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, routerEligible ? OUTBOX_ROUTER_WAIT : OUTBOX_WAIT);
+          if (routerEligible) outboxRouteSet(m);
           post("message", body, settle, routerEligible);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }

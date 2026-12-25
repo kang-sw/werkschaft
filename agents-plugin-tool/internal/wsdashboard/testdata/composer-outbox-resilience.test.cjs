@@ -73,7 +73,7 @@ test('invalid acknowledgement ids retain an unknown recovery rather than an empt
 const inputSource = readAssetSource('wsdashboard', 'dashboard-composer-input.js');
 const animationSource = readAssetSource('wsdashboard', 'dashboard-animation.js');
 
-function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode = true, assetsSkewed = false, hasTrigger = true, hasDock = true } = {}) {
+function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode = true, assetsSkewed = false, hasTrigger = true, hasDock = true, stack = 'plain' } = {}) {
   function makeNode(tag) {
     const listeners = new Map();
     const node = {
@@ -131,7 +131,11 @@ function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode 
         }
         return null;
       },
-      classList: { contains: name => node.className.split(' ').includes(name) },
+      classList: {
+        contains: name => node.className.split(' ').includes(name),
+        add: name => { if (!node.className.split(' ').includes(name)) node.className = (node.className + ' ' + name).trim(); },
+        remove: name => { node.className = node.className.split(' ').filter(c => c && c !== name).join(' '); },
+      },
     };
     Object.defineProperty(node, 'firstChild', { get() { return this.children[0] || null; } });
     return node;
@@ -152,7 +156,7 @@ function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode 
   const heldacts = { content: { querySelector: sel => sel === '[data-cancel]' ? cancelTpl : null } };
 
   let now = 0, nextTimer = 0, availableCalls = 0, routerAvailable = available, triggerPresent = hasTrigger, dockPresent = hasDock;
-  const timers = new Map(), requests = [], warnings = [], oks = [], cancelCalls = [];
+  const timers = new Map(), requests = [], warnings = [], oks = [], cancelCalls = [], prov = [];
 
   const doc = {
     documentElement: makeNode('html'),
@@ -186,8 +190,15 @@ function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode 
     routerStack: {
       available(id) {
         availableCalls++;
-        return routerAvailable && id === 'lead-1';
+        const ok = routerAvailable && id === 'lead-1';
+        // 'nulled': the stack disappears right after the eligibility verdict.
+        if (stack === 'nulled') context.routerStack = null;
+        return ok;
       },
+      ...(stack === 'full' ? {
+        setProvisional(slot) { prov.push({ op: 'set', slot }); },
+        clearProvisional(id) { prov.push({ op: 'clear', id }); },
+      } : {}),
     },
     q: () => [],
     ctext: { value: '', closest: sel => sel === '.crow' ? crow : null, focus() {} },
@@ -285,6 +296,7 @@ function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode 
     requests,
     warnings,
     cancelCalls,
+    prov,
     diag: win.WsRouterDiagnostics,
     enqueue,
     advance,
@@ -301,6 +313,216 @@ function preRouterWatchdogFixture({ preRouter = '1', available = true, liveMode 
     outboxContainer() { return composer.children.find(c => c.className === 'd-outbox') || null; },
   };
 }
+
+
+const RID = n => '20261223T10000' + n + '.00000000' + n + 'Z-0000000' + n;
+
+function routingFixture(stack = 'full', opts = {}) {
+  const f = preRouterWatchdogFixture({ preRouter: '1', available: true, liveMode: true, ...opts, stack });
+  const hidden = m => m.row.className.split(' ').includes('d-outbox-row--routing-hidden');
+  const active = () => {
+    const ids = new Set();
+    for (const c of f.prov) { if (c.op === 'set') ids.add(c.slot.id); else ids.delete(c.id); }
+    return [...ids];
+  };
+  const recovery = () => f.composer.children.find(c => c.className === 'd-outbox d-outbox-recovery') || null;
+  const button = (label) => recovery().children[0].children.find(c => c.textContent === label);
+  return Object.assign(f, { hidden, active, recovery, button });
+}
+
+test('routing: a router-eligible POST hides only its own row and shows a provisional card keyed by the captured id', async () => {
+  const f = routingFixture();
+  const m1 = await f.enqueue({ text: 'first' }, 'first question');
+  const id1 = m1.recoveryID;
+  assert.equal(f.prov.length, 1);
+  assert.equal(f.prov[0].op, 'set');
+  assert.equal(f.prov[0].slot.id, id1);
+  assert.equal(m1.provisionalID, id1);
+  assert.equal(f.prov[0].slot.summary, 'first question');
+  assert.equal(typeof f.prov[0].slot.cancel, 'function');
+  assert.equal(f.hidden(m1), true);
+  assert.equal(f.outboxContainer().hidden, true, 'only a routing row exists: no empty strip');
+  const m2 = await f.enqueue({ text: 'second' }, 'second');
+  assert.equal(f.hidden(m2), false, 'queued entry stays visible');
+  assert.equal(f.outboxContainer().hidden, false);
+  assert.equal(f.prov.length, 1, 'queued entry has no card yet');
+  f.requests[0].resolve(200, { id: RID(1), routed: true });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.prov.slice(1, 2), [{ op: 'clear', id: id1 }]);
+  // The queued entry is pumped next and gets its own card.
+  assert.equal(f.prov[2].op, 'set');
+  assert.equal(f.prov[2].slot.id, m2.recoveryID);
+  assert.equal(f.hidden(m2), true);
+  assert.equal(f.outboxContainer().hidden, true);
+  assert.deepEqual(f.active(), [m2.recoveryID]);
+});
+
+test('routing: a Lead acknowledgement clears the card and the row', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'to lead' });
+  assert.deepEqual(f.active(), [m.recoveryID]);
+  f.requests[0].resolve(200, { id: RID(2), steered: false });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.active(), []);
+  assert.equal(m.acked, true);
+  assert.equal(f.hidden(m), false);
+  assert.equal(m.routingInFlight, false);
+});
+
+test('routing: HTTP failure returns the draft and leaves no hidden row or card', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'fails' });
+  assert.deepEqual(f.active(), [m.recoveryID]);
+  f.requests[0].resolve(500, 'boom');
+  await f.flushMicrotasks();
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m), false);
+  assert.equal(f.context.outbox.length, 0);
+  assert.equal(f.outboxContainer().hidden, true);
+});
+
+test('routing: the 305s unknown watchdog clears the card and shows recovery controls; discard leaves nothing behind', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'silent' });
+  f.advance(304999);
+  assert.deepEqual(f.active(), [m.recoveryID]);
+  f.advance(1);
+  assert.equal(m.recoveryState, 'unknown');
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m), false);
+  assert.ok(f.recovery() && f.recovery().hidden === false, 'recovery UI present');
+  assert.ok(f.button('js.delivery.discard'));
+  f.button('js.delivery.discard').click();
+  assert.equal(f.context.outbox.length, 0);
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m), false);
+});
+
+test('routing: invalid acknowledgement ids clear the card and keep an unknown recovery', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'bad ack' });
+  f.requests[0].resolve(200, { id: 'invalid' });
+  await f.flushMicrotasks();
+  assert.equal(m.recoveryState, 'unknown');
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m), false);
+  assert.ok(f.recovery() && f.recovery().hidden === false);
+});
+
+test('routing: resend re-keys recoveryID; each card is cleared by the id it was set with', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'again' });
+  const first = m.recoveryID;
+  f.advance(305000);
+  assert.deepEqual(f.active(), []);
+  f.context.window.wsConfirm = async () => true;
+  f.button('js.delivery.resend').click();
+  await f.flushMicrotasks();
+  assert.notEqual(m.recoveryID, first, 'resend re-keys');
+  assert.equal(m.provisionalID, m.recoveryID);
+  assert.deepEqual(f.active(), [m.recoveryID]);
+  assert.equal(f.hidden(m), true);
+  assert.deepEqual(f.prov.filter(c => c.op === 'clear').map(c => c.id), [first]);
+  f.requests[1].resolve(200, { id: RID(3), routed: true });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.active(), []);
+  assert.deepEqual(f.prov.filter(c => c.op === 'clear').map(c => c.id), [first, m.provisionalID]);
+});
+
+test('routing: a response after the outbox was detached cannot orphan the card', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'detached' });
+  f.context.draftDetached = true;
+  f.requests[0].resolve(200, { id: RID(4), routed: true });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m), false);
+});
+
+test('routing: non-router sends never create a card or hide their row', async () => {
+  const f = routingFixture('full', { preRouter: '0' });
+  const m = await f.enqueue({ text: 'direct' });
+  assert.equal(f.prov.length, 0);
+  assert.equal(f.hidden(m), false);
+  assert.equal(f.outboxContainer().hidden, false);
+  f.requests[0].resolve(200, { id: RID(5), steered: false });
+  await f.flushMicrotasks();
+  assert.equal(f.prov.length, 0);
+});
+
+test('routing: fail-open keeps the row visible when routerStack is gone or lacks setProvisional', async () => {
+  for (const stack of ['noSetter', 'nulled']) {
+    const f = routingFixture(stack);
+    const m = await f.enqueue({ text: 'visible ' + stack });
+    assert.equal(f.requests[0].headers['X-WS-Router'], '1', stack);
+    assert.equal(f.hidden(m), false, stack);
+    assert.equal(f.outboxContainer().hidden, false, stack);
+    assert.equal(m.routingInFlight, undefined, stack);
+    assert.equal(f.prov.length, 0, stack);
+    f.requests[0].resolve(200, { id: RID(6), routed: true });
+    await f.flushMicrotasks();
+    assert.equal(f.context.outbox.length, 0, stack);
+  }
+});
+
+test('routing: the card cancel unrows via the sent branch; a Lead ack then cancels server-side', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'cancel me' });
+  f.prov[0].slot.cancel();
+  assert.equal(m.cancel, true);
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.outboxContainer().hidden, true);
+  assert.equal(f.hidden(m), false);
+  f.requests[0].resolve(200, { id: RID(7), steered: false });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.cancelCalls, [RID(7)]);
+  assert.equal(f.requests[1].url, '/s/lead-1/cancel');
+  assert.deepEqual(f.active(), []);
+});
+
+test('routing: a routed reply racing the card cancel leaves no card', async () => {
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'race' });
+  f.prov[0].slot.cancel();
+  f.requests[0].resolve(200, { id: RID(8), routed: true });
+  await f.flushMicrotasks();
+  assert.deepEqual(f.cancelCalls, []);
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.context.outbox.length, 0);
+  assert.equal(f.hidden(m), false);
+});
+
+test('routing: pausing every entry leaves no hidden row or orphan card', async () => {
+  const f = routingFixture();
+  const m1 = await f.enqueue({ text: 'one' });
+  const m2 = await f.enqueue({ text: 'two' });
+  f.advance(305000);
+  assert.equal(m1.paused, true);
+  assert.equal(m2.paused, true);
+  assert.deepEqual(f.active(), []);
+  assert.equal(f.hidden(m1) || f.hidden(m2), false);
+  assert.equal(f.recovery().children.length, 2);
+});
+
+test('routing: the sweep clears any in-flight entry that is no longer posting', async () => {
+  const mutate = [m => { m.recoveryState = 'queued'; }, m => { m.recoveryState = 'unknown'; }, m => { m.paused = true; }, m => { m.acked = true; }, m => { m.cancel = true; }];
+  for (const change of mutate) {
+    const f = routingFixture();
+    const m = await f.enqueue({ text: 'sweep' });
+    assert.equal(f.hidden(m), true);
+    change(m);
+    f.context.outboxShowRows();
+    assert.deepEqual(f.active(), []);
+    assert.equal(f.hidden(m), false);
+    assert.equal(m.routingInFlight, false);
+  }
+  const f = routingFixture();
+  const m = await f.enqueue({ text: 'posting stays' });
+  f.context.outboxShowRows();
+  f.context.showRecoveredDeliveries();
+  assert.deepEqual(f.active(), [m.recoveryID]);
+  assert.equal(f.hidden(m), true);
+});
 
 test('enabled live pre-router send uses single pre-timer eligibility check, 305s watchdog, spinner aria-busy, and X-WS-Router', async () => {
   const f = preRouterWatchdogFixture({ preRouter: '1', available: true, liveMode: true });
