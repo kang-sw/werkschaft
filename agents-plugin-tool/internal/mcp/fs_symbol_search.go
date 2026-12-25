@@ -154,11 +154,15 @@ func (s *Server) fsSymbolDefinitions(ctx context.Context, sc *fsSymbolScope, set
 	if m == nil {
 		return wscodeindex.Result{Status: "offline", Notes: []string{fsSymbolNoteNoManager}}, nil
 	}
-	res, err := m.Search(ctx, wscodeindex.Options{
+	opts := wscodeindex.Options{
 		Root: sc.root, SharedDir: sc.layout.SharedDir, CacheRoot: sc.layout.CacheRoot,
 		Disabled: !settings.Enabled, MirrorURL: settings.MirrorURL, LocalDir: settings.LocalDir,
 		Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openIndexed,
-	}, q)
+	}
+	// Windows only: the subtree watcher refreshes in the background with a
+	// detached copy of this call's binding (fs_symbol_prefetch.go).
+	opts.WatchPrefetch = fsSymbolWatchPrefetchFor(sc, settings, opts.Env)
+	res, err := m.Search(ctx, opts, q)
 	if err == nil {
 		return res, nil
 	}
