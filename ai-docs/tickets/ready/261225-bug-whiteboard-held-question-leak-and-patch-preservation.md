@@ -239,3 +239,56 @@ All commands run from `agents-plugin-tool/`.
 - Unfiltered "Hold all" holds all open asks including auto-folded/virtualized topics and closed `<details>` via server-side `all_open: true`, filtered "Hold all" discloses excluded filtered-out unheld asks, and explicit-`ids` `POST /board/holds` keeps its exact byte shape.
 - Companion and rail attention consume `OpenUnheldAskIDs` / `data-unheld-asks` with zero held-ID leaks, while raw `OpenAskIDs` and archive proof remain intact.
 - T0 compat scenario row added in `ai-docs/manuals/release-compatibility.md` and all unit + browser tests pass under `-race` / `//go:build browser`.
+
+### Result (94983dc82d) - 2026-12-25
+
+**What landed.** Range `97a5e655f9..94983dc82d`; the net ticket diff after the develop merges is `19a3834536..94983dc82d`.
+- **Goal 2.** `afde14cdc9`: `boardHoldClears` now returns rebinds. A patch that leaves `LoadedAt`, `ReaskedAt` and `Asked` unchanged and keeps the item open runs `UPDATE item_holds SET item_changed` inside the commit tx and updates `b.holds` in memory. `holdRev` is not bumped on a rebind-only commit. Re-ask, reopen, answer, close, withdraw and reload still clear the hold. The rationale-link retarget case (`f6e4351fbd`) now keeps the hold, per (7772).
+- **Goal 1.** `b21f6c2041`, `fef7259eca`, `0f6e456e05`:
+  - `BoardDB.Apply` snapshots holds under the board lock and drops held IDs from `PreExistingOpenAsks`.
+  - `Outcome.HeldPatches` drives one `whiteboard.update` `info:` line: kept, cleared because the question changed, or cleared because the item is no longer open.
+  - `board_index` gains `held` / `held_item_ids`, counted exactly by the byte-budget cost functions. `indexHoldRev` invalidates the index memo.
+  - The generated `whiteboard.execute` return shape and its return-shape baseline are regenerated.
+  - The executor playbook gains a held-item rule. An intent that only targets held items confirms via `whiteboard.query` and reports the skip, which keeps the merged zero-commit detection at `noop`.
+  - The manifest digest is regenerated.
+- **Goal 5.** `cb29c6bf23`:
+  - New `(*State).OpenAskIDsExcluding([]int)`.
+  - `OpenUnheldAskIDs` is an in-memory projection on the sweep, index and rail paths and is not persisted. Hydration rebuilds it from `CountPolicy` and leaves it empty when holds are partial.
+  - `data-unheld-asks` is emitted only when it differs from `data-asks`.
+  - `rail-attention.js` `rowAsks`, the `rail-sources.js` `rowRecord` / `rowInputSignals` / attention proxy, and the companion stage signals all read the unheld set, falling back to `data-asks` only when the attribute is absent.
+  - Companion director, conv and live-context consumers are switched. Raw `OpenAskIDs` / `data-asks` are unchanged.
+- **Goal 3.** `f742a0b65a`, `acbbe8e666`: `explicitAnswer(el)` now gates `applyHoldDOM`, `applyServerHeld`, `revertHold` and the batch-rollback restore. Notes and sent marks never trigger an unhold. `#ack-all` and `syncAll` skip held acks.
+- **Goal 4.** `efc635970a`, `382d6a971a`, `37679ebf15`, `0d5eacef27`:
+  - `POST /board/holds` adds `all_open` and `topics` with the edge semantics of (7779), resolved and written atomically by `BoardDB.SetOpenHolds` under `b.mu`.
+  - A review repair adds an optional `expect_count` / `max_id` bound: on mismatch the route returns 409 `{count,max_id}` and writes nothing, and the page re-prompts. Hold all therefore holds only what the user confirmed.
+  - The Hold-all UI uses this mode and discloses the count of hidden filtered-out asks, in all 11 locales.
+  - Explicit-ids mode is byte-identical (`TestBoardHoldsRouteBatch` untouched).
+- **Goal 6.** `d70724dac7`, `727994303d`, `94983dc82d`: compat Row 90 (T0), placed between develop's Rows 89 and 91.
+- Integration merges with develop: `eb9c0c6d46` (35a05f121c, #375) and `0fe7cd82a7` (19a3834536, #417). Both conflicts were additive.
+
+**Verification.**
+- `go build ./...` and `go vet ./...`: ok, 0 warnings.
+- Focused `-race` on the final head, all ok:
+  - wswhiteboard: BoardDB / BoardIndex / OpenAsk / CheckRows / Pill / Form / PreExisting / Apply.
+  - wsdashboard: BoardHold / Rail / Companion / AssetSource.
+  - mcp: SetOpenBoardHolds / BoardHold / WhiteboardSidecar / Shipped / BoardSidecarPrompt / ExecutorCatalog / WhiteboardUpdate / BoardIndex.
+  - The broader mcp selector set (TestWhiteboard*, Dashboard*, Companion*, ToolCatalog, ToolsGolden, DocReturnShape, CodeMode, ConfigTune) passed after the develop merges.
+- Full-package wswhiteboard `-race` passed before the merges. Full-package mcp and wsdashboard `-race` ran past 40m on the saturated lock pool; the only failures were deadline-clamped ones at the timeout, so the focused runs above replace them.
+- `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`: ok. `generate-package-assets.py --check`: ok.
+- Browser suites pass with no SKIP: `TestBoardBulkHoldBrowser`, `TestBoardHoldPillBrowser`, `TestBoardHoldScrollBrowser`, `TestBoardPanelFullscreenHoldBrowser`, `TestComposerSendHoldBrowser`, `TestRailAckRollupBrowser`.
+- Failures that also occur on the base commit `97a5e655f9`, checked in a pooled base checkout:
+  - `TestBoardHoldHeaderOverviewRailBrowser`: overview width 632 !== 360.
+  - `pill-hold.test.cjs`: 2 cases (tbar chips, in-card find).
+  - `board-hold-all.test.cjs`: the gallery `desktopShell` case.
+
+**Review.**
+- Full scope, four `:large` lenses over `19a3834536..727994303d`.
+- Correctness found 1 Important: Hold all held asks the user never confirmed. It was fixed in `0d5eacef27`, and a Round 2 `correctness:large` review over `727994303d..94983dc82d` came back clean with 2 Minor.
+- Fit, test and performance were clean, with Minors only.
+- Deferred Minors:
+  - A false rail/companion pulse after a cold restart when holds are partial.
+  - The fire-and-forget unhold for explicitly answered asks after Hold all.
+  - Dead `visibleOpenAsks`, and duplicated batch-POST code.
+  - `syncHoldAll` cost per toggle.
+  - No stale-session guard on the 409 re-prompt.
+  - The count-preserving swap blind spot of the `expect_count` / `max_id` bound.
