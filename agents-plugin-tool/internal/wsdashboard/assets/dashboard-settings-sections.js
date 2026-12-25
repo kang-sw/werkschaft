@@ -159,7 +159,7 @@
     }
 
     function sectionVisible(name) {
-      return name === "account" ? !!state.account : name === "voice" ? !!state.voice : name === "extensions" ? !!state.extensionsPanel : true;
+      return name === "account" ? !!state.account : name === "voice" ? !!state.voice : name === "extensions" ? !!state.extensionsPanel : name === "about" ? !!state.aboutPanel : true;
     }
 
     function accountLink(label, action) {

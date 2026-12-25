@@ -78,6 +78,9 @@ test('assembleWinApp: werkschaft-desktop.exe with resources\\app and resources\\
   });
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'default_app.asar')));
   assert.ok(!fs.existsSync(path.join(tree, 'resources', 'bundle-type')));
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    assert.deepEqual(fs.readFileSync(path.join(tree, 'resources', name)), fs.readFileSync(path.join(desktop, '..', '..', name)), name);
+  }
   assert.equal(fs.readFileSync(path.join(tree, 'resources', 'daemon', 'ws-mcp.exe'), 'utf8'), 'daemon');
   const manifest = JSON.parse(fs.readFileSync(path.join(tree, 'resources', 'app', 'package.json'), 'utf8'));
   assert.deepEqual(manifest.werkschaft, { updatePubkey: 'PUB', evaluation: true,
@@ -249,7 +252,8 @@ test('tool discovery and invocations', () => {
   assert.deepEqual(win.findWix({}), { candle: 'candle', light: 'light' });
   assert.deepEqual(win.nsisArgs({ source: 'S', outFile: 'O.exe', version: '0.55.0-canary.3', uninstallList: 'U.nsh', icon: 'I.ico', script: 'b.nsi' }),
     ['/V3', '/INPUTCHARSET', 'UTF8', '/DSOURCE_DIR=S', '/DOUTFILE=O.exe', '/DVERSION=0.55.0-canary.3',
-      '/DVERSION_NUMERIC=0.55.0.0', '/DUNINSTALL_LIST=U.nsh', '/DICON_FILE=I.ico', 'b.nsi']);
+      '/DVERSION_NUMERIC=0.55.0.0', '/DUNINSTALL_LIST=U.nsh', '/DICON_FILE=I.ico',
+      `/DLEGAL_COPYRIGHT=${require('../scripts/package-app.cjs').LEGAL_COPYRIGHT}`, 'b.nsi']);
   const candle = win.candleArgs({ version: '0.55.0-canary.3', icon: 'I.ico', objDir: path.join('o', 'msi'), sources: ['a.wxs', 'b.wxs'] });
   assert.deepEqual(candle, ['-nologo', '-arch', 'x64', '-dVersion=0.55.0', '-dFullVersion=0.55.0-canary.3', '-dIconFile=I.ico',
     '-out', path.join('o', 'msi') + path.sep, 'a.wxs', 'b.wxs']);

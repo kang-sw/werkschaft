@@ -43,7 +43,7 @@ function nsisVersion(version) {
 // Builds `<work>/win-unpacked` from the Electron dist. Returns its path.
 // The bundle-type marker is not part of this shared tree: each installer
 // writes its own (bridge.nsi at install, the MSI as a generated component).
-function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speechAddon, root = app.desktop }) {
+function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speechAddon, root = app.desktop, repoRoot = app.repoRoot }) {
   if (!fs.existsSync(path.join(dist, ELECTRON_EXE))) throw new Error(`No ${ELECTRON_EXE} in ${dist}`);
   const target = path.join(work, 'win-unpacked');
   if (fs.existsSync(target)) throw new Error(`Remove the previous app first: ${target}`);
@@ -57,6 +57,7 @@ function assembleWinApp({ dist, work, daemon, version, pubkey, evaluation, speec
   app.stageApp(path.join(resources, 'app'), { version, pubkey, evaluation }, root);
   require('./daemon-stage.cjs').copyPackage(daemon, path.join(resources, 'daemon'), 'bundled', 'win32');
   app.stageSpeechAddon(resources, speechAddon);
+  app.stageNotices(resources, { repoRoot });
   for (const name of fs.readdirSync(target)) {
     if (!SAFE_NAME.test(name)) throw new Error(`Unexpected top-level name in the Windows app: ${name}`);
   }
@@ -243,7 +244,7 @@ function findWix(env = process.env) {
 function nsisArgs({ source, outFile, version, uninstallList, icon, script = NSIS_SCRIPT }) {
   return ['/V3', '/INPUTCHARSET', 'UTF8',
     `/DSOURCE_DIR=${source}`, `/DOUTFILE=${outFile}`, `/DVERSION=${version}`,
-    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, script];
+    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, `/DLEGAL_COPYRIGHT=${app.LEGAL_COPYRIGHT}`, script];
 }
 
 function candleArgs({ version, icon, objDir, sources }) {

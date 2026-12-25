@@ -17,6 +17,7 @@
 ;   /DSOURCE_DIR=<assembled win-unpacked dir>  /DOUTFILE=<setup.exe>
 ;   /DVERSION=<full app version>  /DVERSION_NUMERIC=<X.Y.Z.0>
 ;   /DUNINSTALL_LIST=<generated .nsh>  /DICON_FILE=<icon.ico>
+;   /DLEGAL_COPYRIGHT=<package-app.cjs LEGAL_COPYRIGHT, the VIAddVersionKey text>
 ;
 ; It closes werkschaft-desktop.exe processes (never with a tree kill
 ; and never by wildcard image name) and never touches a running daemon
@@ -51,6 +52,7 @@ RequestExecutionLevel user
 !insertmacro WS_REQUIRE VERSION
 !insertmacro WS_REQUIRE VERSION_NUMERIC
 !insertmacro WS_REQUIRE UNINSTALL_LIST
+!insertmacro WS_REQUIRE LEGAL_COPYRIGHT
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -244,7 +246,7 @@ VIAddVersionKey "FileDescription" "${PRODUCTNAME} installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${MANUFACTURER}"
-VIAddVersionKey "LegalCopyright" ""
+VIAddVersionKey "LegalCopyright" "${LEGAL_COPYRIGHT}"
 
 ; --- command line -----------------------------------------------------------
 

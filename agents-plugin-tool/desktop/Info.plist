@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 Seungwoo Kang (GitHub: kang-sw). Licensed under the Apache License, Version 2.0.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Werkschaft uses the microphone for push-to-talk voice typing in the dashboard composer.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

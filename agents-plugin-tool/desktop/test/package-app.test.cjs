@@ -16,6 +16,19 @@ const tmp = (t) => {
   return dir;
 };
 
+test('stageNotices copies LICENSE and THIRD_PARTY_NOTICES.md into <resources>/ and fails loudly when missing', (t) => {
+  const root = tmp(t), repo = path.join(root, 'repo'), resources = path.join(root, 'res');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'LICENSE'), 'apache');
+  assert.throws(() => app.stageNotices(resources, { repoRoot: repo }), /Missing notice file.*THIRD_PARTY_NOTICES\.md/);
+  fs.writeFileSync(path.join(repo, 'THIRD_PARTY_NOTICES.md'), 'notices');
+  app.stageNotices(resources, { repoRoot: repo });
+  assert.equal(fs.readFileSync(path.join(resources, 'LICENSE'), 'utf8'), 'apache');
+  assert.equal(fs.readFileSync(path.join(resources, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'notices');
+  assert.ok(app.stageNotices(path.join(root, 'real')).length === 2, 'default repo root has both real files');
+  assert.doesNotMatch(app.LEGAL_COPYRIGHT, /@/);
+});
+
 test('app sources: electron/, ui/, icons/ and the scripts electron/ requires, nothing else', () => {
   const files = app.appSourceFiles();
   for (const name of ['electron/main.cjs', 'electron/preload.cjs', 'electron/update-install.cjs', 'icons/icon.png', 'icons/icon.ico',

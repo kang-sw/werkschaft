@@ -4063,6 +4063,7 @@ commands = [
     ["npm", "run", "--prefix", "agents-plugin-tool/frontend", "verify"],
     ["python3", "agents-plugin-tool/scripts/generate-package-assets.py"],
     ["python3", "agents-plugin-tool/scripts/generate-package-assets.py", "--check"],
+    ["python3", "agents-plugin-tool/scripts/generate-third-party-notices.py", "--check"],
 ]
 for command in commands:
     subprocess.run(command, env=env, check=True)
@@ -4071,6 +4072,13 @@ subprocess.run(["bash", "scripts/ci-test-shard.sh", "lite", "all"],
 # Run required heavy selectors in the same environment before release.
 PY
 ```
+
+After a `go.mod`, frontend `package-lock.json`, speech `Cargo.lock`, Electron or
+Rust toolchain (`rust-version`) bump, run
+`python3 agents-plugin-tool/scripts/generate-third-party-notices.py --import`
+on a maintainer machine with populated local caches (Go module cache,
+`frontend/node_modules`, `~/.cargo` registry, Rust sysroot), then commit the
+regenerated notice files. CI only runs `--check` and never refreshes metadata.
 
 Run targeted `CI=1` 3-OS preflight on changed/touched packages and OS-sensitive
 seams across macOS, Windows, and Linux before triggering release

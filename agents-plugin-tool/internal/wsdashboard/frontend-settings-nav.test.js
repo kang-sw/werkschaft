@@ -50,18 +50,18 @@ test("the sidebar renders exactly six semantic groups in the approved order", ()
     ["workflow", "js.settings.nav.workflow", ["workflow", "execution", "compaction", "review", "prompts"]],
     ["appearance", "js.settings.nav.appearance", ["appearance", "scenery"]],
     ["companion", "js.settings.nav.companion", ["companion", "companion_avatars", "companion_soul"]],
-    ["system-adapters", "js.settings.nav.system_adapters", ["hosted", "adapters", "extensions"]]
+    ["system-adapters", "js.settings.nav.system_adapters", ["hosted", "adapters", "extensions", "about"]]
   ]);
 });
 
-test("no section is ungrouped: the first node is a header and all 18 sections are covered once", () => {
+test("no section is ungrouped: the first node is a header and all 19 sections are covered once", () => {
   const {nodes} = render();
   assert.equal(nodes[0].cls, "snav-group-lbl");
   assert.ok(nodes.every(n => n.cls === "snav-group-lbl" || n.cls === "snav-btn"), "no separator or loose node kinds");
   const sections = nodes.filter(n => n.cls === "snav-btn").map(b => b.dataset.settingsSection);
-  assert.equal(sections.length, 18);
+  assert.equal(sections.length, 19);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
-  assert.equal(new Set(sections).size, 18);
+  assert.equal(new Set(sections).size, 19);
   const src = readSettingsSource();
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");

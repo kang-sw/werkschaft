@@ -32,6 +32,7 @@ const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
 const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
+const about = require('./about.cjs');
 const { Choice, createUnresponsiveWatch } = require('./renderer-recovery.cjs');
 
 // The OS locale, read lazily so a missing or throwing app.getLocale can
@@ -891,6 +892,7 @@ function menuAction(id, focused) {
       else contents.reload();
       break;
     }
+    case MENU.ABOUT: showAbout(); break;
     case MENU.RETRY: retry(); break;
     case MENU.REPLACE_DAEMON: connect('replace'); break;
     case MENU.COPY_LOGIN: copyLoginLink(); break;
@@ -956,6 +958,25 @@ function revealForDialog() {
     window.focus();
   } catch {}
   return window;
+}
+
+// Help > About: the dashboard's Settings -> About when a healthy dashboard
+// is attached (this is a daemon route, so it loads under the pin, not through
+// loadLocal's bundled pages); otherwise the packaged notices file.
+function showAbout() {
+  const contents = mainContents();
+  if (state.pin && contents && !dashboardUnhealthy()) {
+    revealForDialog();
+    contents.loadURL(about.aboutUrl(state.pin)).catch((error) => {
+      if (error && error.code !== 'ERR_ABORTED') log(`Could not open About: ${error.message}`);
+    });
+    return;
+  }
+  const file = about.noticesPath({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, existsSync: nodeFs.existsSync });
+  if (!file) { log('About: THIRD_PARTY_NOTICES.md not found'); return; }
+  Promise.resolve(shell.openPath(file)).then((failure) => {
+    if (failure) log(`About: could not open ${file}: ${failure}`);
+  }).catch((error) => log(`About: could not open ${file}: ${error && error.message ? error.message : error}`));
 }
 
 function confirmCutoverStopHolders(context = {}) {
@@ -1091,6 +1112,7 @@ async function start() {
   const ses = session.defaultSession;
   const updaterSettings = packageUpdater();
   devTools = policy.devToolsAllowed();
+  if (PLATFORM === 'darwin' && typeof app.setAboutPanelOptions === 'function') app.setAboutPanelOptions(about.aboutPanelOptions({ version: app.getVersion() }));
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
   speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, platform: PLATFORM, log });

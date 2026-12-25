@@ -29,6 +29,8 @@ on:
       - "scripts/dev.py"
       - "scripts/test_dev*.py"
       - "agents-plugin-wsflow/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "LICENSE"
   workflow_call:
     inputs:
       retry_deadline:
@@ -231,6 +233,13 @@ jobs:
           python scripts/generate-package-assets.py
           python scripts/generate-package-assets.py --check
           python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v
+
+      # Check only: notices regenerate from checked-in metadata on a
+      # maintainer machine, never in CI.
+      - name: Verify third-party notices
+        run: |
+          python scripts/generate-third-party-notices.py --check
+          python scripts/ci_retry.py run third-party-notices -- python -m unittest discover -s scripts -p test_generate_third_party_notices.py -v
 
       - name: List generated assets
         run: find internal/wsdashboard/assets/generated internal/wspackage/generated -type f | LC_ALL=C sort

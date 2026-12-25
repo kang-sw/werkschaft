@@ -86,7 +86,13 @@ test('app menu: Connection and View items on both platforms', () => {
   assert.deepEqual(mac[0], { role: 'appMenu' });
   assert.equal(mac.find((m) => m.label === 'View').submenu[0].role, 'togglefullscreen');
   const win = tm.appMenuTemplate({ platform: 'win32', updateLabel: 'x', click: () => {} });
-  assert.equal(win.at(-1).label, 'View');
+  assert.equal(win.at(-2).label, 'View');
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const template = tm.appMenuTemplate({ platform, updateLabel: 'x', click: () => {} });
+    const help = template.at(-1);
+    assert.equal(help.label, 'Help', platform);
+    assert.deepEqual(help.submenu.map(i => [i.id, i.label]), [[tm.MENU.ABOUT, 'About Werkschaft']], platform);
+  }
   assert.equal(tm.devtoolsItem('darwin').label, 'Toggle Developer Tools');
   assert.equal(tm.devtoolsItem('win32').accelerator, 'Ctrl+Shift+I');
 });
