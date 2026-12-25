@@ -19,7 +19,7 @@ func TestSelfDeltas(t *testing.T) {
 	if _, ok := d.Next(at, SelfReading{}, true, SelfCounters{}, SelfRuntime{}); ok {
 		t.Fatal("baseline")
 	}
-	s, ok := d.Next(at.Add(2*time.Second), os, true, c, SelfRuntime{88, 7})
+	s, ok := d.Next(at.Add(2*time.Second), os, true, c, SelfRuntime{HeapAllocBytes: 88, Goroutines: 7})
 	if !ok || s.CPUPct != 50 || s.IOReadOpsS != 5 || s.IOWriteOpsS != 10 || s.IOOtherOpsS != 15 || s.IOReadBytesS != 20 || s.IOWriteBytesS != 25 || s.IOOtherBytesS != 30 || s.WSFileIOOpsS != 5 || s.AuditRetentionPasses != 20 || s.AuditRingReloads != 30 || s.RSSBytes != 99 || s.HeapAllocBytes != 88 || s.Goroutines != 7 {
 		t.Fatalf("%+v", s)
 	}
