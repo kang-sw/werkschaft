@@ -566,6 +566,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.05, .07, .11, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     input.dt = dt; input.elapsed = elapsed; input.width = canvas.width; input.height = canvas.height;
+    input.seasonPhase = s.seasonPhase;
     input.dragging = dragging(); input.reducedMotion = reduced;
     renderer.resize?.(canvas.width, canvas.height); renderer.update?.(elapsed, dt, sky.getEnvironmentState());
     if (renderer.renderFrame) {

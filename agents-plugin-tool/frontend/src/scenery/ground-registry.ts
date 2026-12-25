@@ -3,6 +3,7 @@ import type { InitTasks } from './init-tasks.ts';
 import type { GroundAdapter, GroundAdapterFactory } from './types.ts';
 import { createMeadowGround, createMeadowGroundAsync } from './ground-meadow.ts';
 import { createNeutralGround } from './ground-neutral.ts';
+import { createThawGround } from './ground-thaw.ts';
 import { createAlpsGround } from './ground-alps.ts';
 import { createPastureGround } from './ground-pasture.ts';
 import { createGyeonghoeruGround } from './ground-gyeonghoeru.ts';
@@ -54,6 +55,7 @@ export function createDefaultGroundRegistry(): GroundRegistry {
   registry.register('pasture', createPastureGround);
   registry.register('gyeonghoeru', gl => createGyeonghoeruGround(gl));
   registry.register('alps', createAlpsGround);
+  registry.register('thaw', createThawGround);
   return registry;
 }
 export const defaultGroundRegistry = createDefaultGroundRegistry();
