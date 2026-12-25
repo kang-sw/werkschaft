@@ -12,6 +12,9 @@ const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { EventEmitter, once } = require('node:events');
 const http = require('node:http');
+const { createLeaveGuard, STAY, LEAVE } = require('../../electron/leave-guard.cjs');
+const { releaseDocument } = require('../../electron/close.cjs');
+const { translate } = require('../../electron/i18n.cjs');
 const { suiteBudgetMs, waitBudgetMs, waitUntil } = require('../../../internal/wstestutil/js/testwait.cjs');
 const desktop = path.resolve(__dirname, '../..');
 const repo = path.resolve(desktop, '../..');
@@ -155,12 +158,31 @@ async function runElectron() {
   ipcMain.handle(DASHBOARD.TITLEBAR_REPORT, () => null);
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'window-camera-probe.cjs') });
   const windows = [];
+  // The PRODUCT leave guard (electron/leave-guard.cjs) is attached to every
+  // dashboard window this harness builds, as main.cjs wireContents does. Real
+  // native message boxes cannot be clicked headlessly, so the dialog stub sits
+  // exactly at the dialog boundary: it records each request and answers from a
+  // per-test queue, defaulting to Stay so an unexpected veto never silently
+  // proceeds and the step fails loudly instead.
+  const leaveDialogs = [], leaveAnswers = [];
+  const leaveGuard = createLeaveGuard({
+    dialog: { showMessageBoxSync(first, second) {
+      const window = second === undefined ? null : first, options = second === undefined ? first : second;
+      leaveDialogs.push({ windowId: window ? window.id : null, title: options.title, message: options.message, buttons: options.buttons });
+      return leaveAnswers.length ? leaveAnswers.shift() : STAY;
+    } },
+    log: line => console.log('LEAVE-GUARD', line),
+    t: key => translate('en', key),
+    parentFor: contents => BrowserWindow.fromWebContents(contents),
+    release: contents => releaseDocument(contents),
+  });
   function make(width = 1100, preload = path.join(desktop, 'electron/preload.cjs')) {
     const win = new BrowserWindow({ show: true, useContentSize: true, width, height: 720,
       webPreferences: { ...policy.webPreferences({ preload, devTools: true }), backgroundThrottling: false } });
     // Diagnostic only: a page beforeunload veto silently keeps close() from
     // completing; log it so a stalled 'closed' wait names the cause.
     win.webContents.on('will-prevent-unload', () => console.log('WILL-PREVENT-UNLOAD window', win.id));
+    leaveGuard.attach(win.webContents, { view: 'acceptance window ' + win.id });
     windows.push(win);
     return win;
   }
@@ -713,16 +735,6 @@ async function runElectron() {
     const unknown = frames.flatMap(f => f.handlers.filter(h => h.vetoed && !h.source.includes('if (!holds()) return undefined;')));
     assert.deepEqual(unknown, [], 'unexpected beforeunload veto source');
   }
-  // Test hygiene, not a veto bypass: the shared livesession draft carries
-  // the capture capsule from secondary Apply, and every draft save holds
-  // the page's leaveGuard (draftUnsaved) until it commits (run-0XdQZf
-  // attributed the veto to dashboard-drafts-recovery.js:415). Wait for the
-  // save to settle before a navigation; a veto that still fires stalls.
-  async function draftSettled(target) {
-    await until('session draft saved', () => js(target, `(async()=>{const w=document.querySelector('iframe.sframe.on')?.contentWindow;
-      if(!w||typeof w.wsPrepareSessionLeave!=='function')return true;
-      const s=await w.wsPrepareSessionLeave({status:true});return s.saved===true})()`));
-  }
   async function frozen(start) {
     const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
     assert.equal(ev.type, 'frozen', ev.reason);
@@ -934,14 +946,13 @@ async function runElectron() {
       start = await step('source close arm ' + stage, () => arm(secondary));
       if (stage === 'frozen') { key(secondary.webContents); await step('source close freeze', () => frozen(start)); }
       const sourceClosed = once(secondary, 'closed');
-      // Lead decision (8141): only this frozen-stage close may meet a page
-      // beforeunload veto (pre-existing, outside the camera diff). Record
-      // which handler vetoed, then confirm Leave once. Every other close,
-      // navigation and reload still stalls loudly on a veto.
-      const vetoed = stage === 'frozen' ? new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto'))) : null;
+      // The close must complete with no beforeunload veto and so no leave
+      // dialog. A veto is recorded as evidence and fails the step.
+      const vetoed = new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto')));
+      const dialogsBefore = leaveDialogs.length;
       // A post-veto probe finds every listener quiet (a transient hold), so
       // the frozen stage also probes each listener just before close().
-      if (vetoed) {
+      if (stage === 'frozen') {
         const preClose = await step('beforeunload pre-close evidence', () => beforeunloadEvidence(secondary.webContents));
         fs.writeFileSync(path.join(out, 'beforeunload-preclose.json'), JSON.stringify(preClose, null, 2));
         console.log('BEFOREUNLOAD-PRECLOSE', JSON.stringify(preClose.map(f => ({ url: f.url, composerText: f.composerText, vetoing: f.handlers.filter(h => h.vetoed) }))));
@@ -951,19 +962,18 @@ async function runElectron() {
       // below has to come from the source close itself.
       assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before source close');
       secondary.close();
-      let unloadVeto = null;
-      if (vetoed && await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
-        unloadVeto = await step('beforeunload veto evidence', () => beforeunloadEvidence(secondary.webContents));
+      if (await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
+        const unloadVeto = await step('beforeunload veto evidence', () => beforeunloadEvidence(secondary.webContents));
         fs.writeFileSync(path.join(out, 'beforeunload-veto.json'), JSON.stringify(unloadVeto, null, 2));
         console.log('BEFOREUNLOAD-VETO', JSON.stringify(unloadVeto));
         knownVeto(unloadVeto);
-        secondary.webContents.once('will-prevent-unload', event => event.preventDefault());
-        secondary.close();
+        assert.fail('source close ' + stage + ' met a beforeunload veto; evidence in beforeunload-veto.json');
       }
       await step('source closed ' + stage, () => sourceClosed);
       await until('source close cancels ' + stage, async () => await state() === 'idle');
       assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.source === 'secondary'));
-      pass('4.source-close-' + stage, unloadVeto ? { beforeunloadVeto: unloadVeto.map(f => ({ url: f.url, vetoing: f.handlers.filter(h => h.vetoed) })) } : {});
+      assert.equal(leaveDialogs.length, dialogsBefore, 'source close ' + stage + ' requested a leave dialog');
+      pass('4.source-close-' + stage, { leaveDialogs: 0 });
       secondary = make(); observe(secondary);
       await step('replacement secondary load ' + stage, () => secondary.loadURL(base + '/s/livesession'));
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
@@ -973,18 +983,20 @@ async function runElectron() {
     for (const stage of ['armed', 'frozen']) {
       start = await step('navigation arm ' + stage, () => arm(secondary));
       if (stage === 'frozen') { key(secondary.webContents); await step('navigation freeze', () => frozen(start)); }
-      await step('draft settled before navigation ' + stage, () => draftSettled(secondary.webContents));
       assert.equal(await state(), stillOpen(stage), 'camera still ' + stage + ' just before navigation');
+      const navDialogs = leaveDialogs.length;
       await step('navigation load ' + stage, () => secondary.loadURL(base + '/s/livesession?navigation=' + stage));
+      assert.equal(leaveDialogs.length, navDialogs, 'navigation ' + stage + ' requested a leave dialog');
       await until('navigation cancels ' + stage, async () => await state() === 'idle');
       await until('navigated secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       pass('4.renderer-navigation-' + stage);
     }
     start = await step('reload arm main', () => arm(main));
-    await step('draft settled before reload', () => draftSettled(wc));
     assert.equal(await state(), 'armed', 'camera still armed just before reload');
     const reloaded = once(wc, 'did-finish-load');
+    const reloadDialogs = leaveDialogs.length;
     wc.reload(); await step('main reload', () => reloaded); await step('ready after reload', ready); await installObserver();
+    assert.equal(leaveDialogs.length, reloadDialogs, 'main reload requested a leave dialog');
     assert.equal(await state(), 'idle');
     registered(main); await decorate(wc);
     pass('4.main-renderer-reload');
@@ -1056,6 +1068,90 @@ async function runElectron() {
     await step('runtime loss releases native state', () => until('runtime loss releases native state', async () => await state() === 'idle'));
     await step('runtime-loss clean camera', cleanCamera);
     pass('4.runtime-receiver-loss');
+
+    // 7. Product leave guard (leave-guard.cjs) on the secondary window. The
+    // dialog stub answers Stay unless a test queues Leave, so a veto that a
+    // step did not expect never proceeds silently.
+    const draftField = receiver + ".querySelector('#ctext')";
+    const setComposer = (target, text) => js(target, `(() => { const f = ${draftField}; f.value = ${JSON.stringify(text)}; f.setSelectionRange(f.value.length, f.value.length); return f.value; })()`);
+    const sessionSaved = target => until('session draft saved', () => js(target, `(async()=>{const w=document.querySelector('iframe.sframe.on')?.contentWindow;
+      if(!w||typeof w.wsPrepareSessionLeave!=='function')return false;
+      const s=await w.wsPrepareSessionLeave({status:true});return s.saved===true})()`));
+    async function freshSecondary(label) {
+      secondary = make(720); observe(secondary);
+      await step(label + ' load', () => secondary.loadURL(base + '/s/livesession'));
+      await until(label + ' ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
+      registered(secondary);
+      await step(label + ' decorate', () => decorate(secondary.webContents));
+      await until(label + ' composer ready', () => js(secondary.webContents, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      return secondary;
+    }
+    const interactive = target => js(target, `document.documentElement.inert===false && ${receiver}.documentElement.inert!==true`);
+    {
+      let mark = leaveDialogs.length;
+      await freshSecondary('leave-guard same-content');
+      const target = secondary.webContents;
+      await setComposer(target, 'leave-guard committed');
+      await sessionSaved(target);
+      // Selection-only change: the in-flight save carries the committed content.
+      await js(target, `(() => { const f = ${draftField}; f.setSelectionRange(0, 5); return true; })()`);
+      const closed = once(secondary, 'closed');
+      secondary.close();
+      await step('leave-guard same-content closed', () => closed);
+      assert.equal(leaveDialogs.length, mark, 'same-content close requested a leave dialog');
+      pass('7.leave-guard-same-content-close', { dialogs: 0 });
+
+      await freshSecondary('leave-guard held-close');
+      const held = secondary.webContents;
+      mark = leaveDialogs.length;
+      // No input event: no debounce is queued, beforeunload's own saveDraft
+      // starts the write, which is the deterministic veto.
+      await setComposer(held, 'leave-guard stay text');
+      leaveAnswers.push(STAY);
+      secondary.close();
+      await until('leave-guard held-close dialog', () => leaveDialogs.length === mark + 1);
+      assert(!secondary.isDestroyed(), 'Stay kept the window open');
+      await until('leave-guard held-close interactive', () => interactive(held));
+      assert.equal(await js(held, `${draftField}.value`), 'leave-guard stay text');
+      assert.equal(leaveDialogs.length, mark + 1);
+      assert.equal(leaveDialogs[mark].windowId, secondary.id);
+      await setComposer(held, 'leave-guard leave text');
+      leaveAnswers.push(LEAVE);
+      const closedAfterLeave = once(secondary, 'closed');
+      secondary.close();
+      await step('leave-guard held-close leave', () => closedAfterLeave);
+      assert.equal(leaveDialogs.length, mark + 2, 'Leave closed after exactly one more dialog');
+      assert.equal(leaveAnswers.length, 0, 'every queued answer was consumed');
+      pass('7.leave-guard-held-close-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => ({ title: d.title, message: d.message, buttons: d.buttons })) });
+
+      await freshSecondary('leave-guard held-navigation');
+      const nav = secondary.webContents, navUrl = nav.getURL();
+      mark = leaveDialogs.length;
+      await setComposer(nav, 'leave-guard nav stay text');
+      leaveAnswers.push(STAY);
+      let aborted = null;
+      await secondary.loadURL(base + '/s/livesession?leave=1').catch(error => { aborted = error; });
+      assert(aborted, 'Stay aborts the navigation');
+      assert.match(String(aborted.code || aborted.message), /ERR_ABORTED/);
+      assert.equal(leaveDialogs.length, mark + 1);
+      assert.equal(nav.getURL(), navUrl, 'Stay left the URL unchanged');
+      await until('leave-guard held-navigation interactive', () => interactive(nav));
+      assert.equal(await js(nav, `${draftField}.value`), 'leave-guard nav stay text');
+      await setComposer(nav, 'leave-guard nav leave text');
+      leaveAnswers.push(LEAVE);
+      await step('leave-guard held-navigation leave', () => secondary.loadURL(base + '/s/livesession?leave=1'));
+      assert.equal(leaveDialogs.length, mark + 2, 'Leave navigated after exactly one more dialog');
+      assert(nav.getURL().includes('leave=1'), 'Leave completed the navigation');
+      assert.equal(leaveAnswers.length, 0);
+      pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message) });
+
+      // Leave the shared session draft clean for later runs.
+      await until('leave-guard navigated composer ready', () => js(nav, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      await setComposer(nav, '');
+      await sessionSaved(nav);
+      assert.equal(await js(nav, `${draftField}.value`), '');
+      assert.equal(leaveAnswers.length, 0);
+    }
   }
 
   // Peer matrix deliberately uses minimal pages so exact old rect pixels can
