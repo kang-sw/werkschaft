@@ -449,17 +449,7 @@
       "registered_at": "2026-12-25T00:09:20Z"
     },
     "261225-bug-wsruntime-loadlanguage-postdecode-repairs": {
-      "registered_at": "2026-12-25T10:12:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:56:13Z",
-        "impl": {
-          "branch": "impl/develop/yarn-until-yam"
-        }
-      }
+      "registered_at": "2026-12-25T10:12:56Z"
     },
     "261225-chore-readme-refresh-and-standalone-plugin-soft-deprecation": {
       "registered_at": "2026-12-24T16:44:16Z"
