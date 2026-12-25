@@ -1,8 +1,8 @@
 // Court of the Myrtles, viewed from just above the south end of the pool.
-import { FS_QUAD_VERT } from '../companion-stage/shader-common.ts';
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
+import { cullToWedge } from './ground-gyeonghoeru-mesh.ts';
 import { buildCourt, poolEnd, poolWidth } from './ground-alhambra-mesh.ts';
 import * as shader from './ground-alhambra-shaders.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
@@ -29,7 +29,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     for (const fbo of buffers) gl.deleteFramebuffer(fbo);
     for (const tex of textures) gl.deleteTexture(tex);
   }
-  function target(w: number, h: number, shadow: boolean) {
+  function target(w: number, h: number, kind: 'shadow' | 'mirror' | 'lattice') {
+    const shadow = kind === 'shadow';
     const fbo = gl.createFramebuffer();
     if (!fbo) throw new Error('Alhambra framebuffer allocation failed');
     buffers.push(fbo);
@@ -39,7 +40,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       if (!tex) throw new Error('Alhambra texture allocation failed');
       textures.push(tex);
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, depth ? gl.DEPTH_COMPONENT24 : gl.RGBA8, w, h);
+      const format = depth ? gl.DEPTH_COMPONENT24 : kind === 'lattice' ? gl.RG8 : gl.RGBA8;
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
       const filter = depth && !shadow ? gl.NEAREST : gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -54,8 +56,8 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         gl.TEXTURE_2D, tex, 0);
       return tex;
     }
-    const depth = attach(true);
-    const texture = shadow ? depth : attach(false);
+    if (kind === 'mirror') attach(true);
+    const texture = attach(shadow);
     if (shadow) {
       gl.drawBuffers([gl.NONE]);
       gl.readBuffer(gl.NONE);
@@ -65,14 +67,19 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     return { w, h, fbo, texture };
   }
   try {
-    const shadow = target(2048, 2048, true), mirror = target(1536, 1152, false);
+    const shadow = target(2048, 2048, 'shadow'), mirror = target(1536, 1152, 'mirror');
+    // The court and its rotated noise octaves fit the integer grid
+    // [-1024,512) × [-256,1024). No repeating or screen-space detail.
+    const lattice = target(1536, 1280, 'lattice');
+    const bake = kit.pass(shader.SKY_VERT, shader.BAKE, [[FULL_TRIANGLE, [2]]], 3);
+    let baked = false;
     let reflected = false;
     let season: Vec3 = [1, 1, 1], shadowDir: Vec3 = [0, 0, 0];
     function configure(p: WebGLProgram) {
       const loc = (name: string) => gl.getUniformLocation(p, name);
       const pass = loc('uMirrorPass'), size = loc('uTarget'), tint = loc('uSeason');
       const wind = loc('uBreeze'), direction = loc('uShadowDir');
-      const depth = loc('uShadow'), image = loc('uReflection');
+      const depth = loc('uShadow'), image = loc('uReflection'), noise = loc('uLattice');
       function sampler(name: WebGLUniformLocation, unit: number, texture: WebGLTexture) {
         gl.activeTexture(gl.TEXTURE0+unit);
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -87,14 +94,24 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         if (wind && scene.env) gl.uniform2f(wind, ...scene.env.windVec);
         if (depth) sampler(depth, 10, shadow.texture);
         if (image) sampler(image, 11, mirror.texture);
+        if (noise) sampler(noise, 12, lattice.texture);
       };
     }
     const mesh = buildCourt();
-    const solids = (vs: string, fs: string) => kit.pass(vs, fs, [[mesh.vertices, [3, 3, 3, 1, 2, 1, 1]]],
-      0, 1, mesh.indices, undefined, configure);
+    const solids = (vs: string, fs: string, indices: Uint32Array = mesh.indices) =>
+      kit.pass(vs, fs, [[mesh.vertices, [3, 3, 3, 1, 2, 1, 1]]], 0, 1, indices, undefined, configure);
     const caster = solids(shader.DEPTH_VERT, shader.DEPTH_FRAG);
-    const court = solids(shader.COURT_VERT, shader.COURT_FRAG);
-    const sky = kit.pass(FS_QUAD_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
+    // A second index list shares the vertex buffer. Its sides enclose
+    // the portrait frustum plus the full pan and eye shift. Off-camera
+    // objects still cast shadows, even when using the narrower list.
+    const slope = .36, shift = .6;
+    const narrow = cullToWedge({
+      verts: mesh.vertices, idx: mesh.indices, solidCount: mesh.indices.length,
+      leafCount: 0, triangles: mesh.indices.length/3,
+    }, [0, 0, -shift/slope], 0, Math.atan(slope));
+    const portrait = solids(shader.COURT_VERT, shader.COURT_FRAG, narrow.idx);
+    const full = solids(shader.COURT_VERT, shader.COURT_FRAG);
+    const sky = kit.pass(shader.SKY_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
     const x = poolWidth/2;
     const plane = new Float32Array([-x, 0, x, 0, x, poolEnd, -x, 0, x, poolEnd, -x, poolEnd]);
     const pool = kit.pass(shader.POOL_VERT, shader.POOL_FRAG, [[plane, [2]]], 6, 0, undefined, undefined, configure);
@@ -104,6 +121,13 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.clearDepth(1);
       gl.depthFunc(gl.LESS);
       let draws = 5;
+      if (!baked) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, lattice.fbo);
+        gl.viewport(0, 0, lattice.w, lattice.h);
+        bake(frame);
+        baked = true;
+        draws++;
+      }
       // The architecture is static. Reuse the light-space depth until a
       // 30 m shadow would move about one texel. Both views sample that pose.
       if (Math.hypot(light[0]-shadowDir[0], light[1]-shadowDir[1], light[2]-shadowDir[2]) > .0006) {
@@ -115,13 +139,27 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         draws++;
       }
       gl.depthFunc(gl.LEQUAL);
+      // The mirror sees a slightly wider angle. Fall back to the full
+      // court for either a wider aspect ratio or an outlying camera.
+      const reach = (1/shader.MIRROR_MARGIN + Math.abs(frame.projection[2])) / frame.projection[0];
+      const court = reach <= slope && Math.abs(scene.parallax[0]) <= shift ? portrait : full;
       reflected = true;
       gl.bindFramebuffer(gl.FRAMEBUFFER, mirror.fbo);
       gl.viewport(0, 0, mirror.w, mirror.h);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      court(frame);
-      sky(frame);
-      reflected = false;
+      // Water is below the projected horizon. Leave 6% for the mirror
+      // inset (1.55%), maximum ripple offset (<4%) and bilinear taps.
+      const horizon = .5 + frame.projection[3]*.5;
+      const top = scene.parallax[1] > 0 ? Math.min(1, Math.max(0, horizon+.06)) : 1;
+      gl.enable(gl.SCISSOR_TEST);
+      try {
+        gl.scissor(0, 0, mirror.w, Math.ceil(top*mirror.h));
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        court(frame);
+        sky(frame);
+      } finally {
+        gl.disable(gl.SCISSOR_TEST);
+        reflected = false;
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       court(frame);

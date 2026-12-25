@@ -81,6 +81,9 @@ test('mirror follows the current pose and light, with instant season changes and
     const court = draws.filter(c => c.name === 'drawElementsInstanced').slice(-2);
     assert.ok(court[0]!.framebuffer);
     assert.equal(court[1]!.framebuffer, null);
+    const clip = calls.find(c => c.name === 'scissor' && c.framebuffer === court[0]!.framebuffer);
+    assert.ok(clip && Number(clip.args[3]) > 0 && Number(clip.args[3]) < 1152);
+    assert.equal(gl.isEnabled(gl.SCISSOR_TEST), false);
     assert.equal(court[0]!.program, court[1]!.program);
     const passes = calls.filter(c => c.program === court[0]!.program);
     assert.deepEqual(uniforms(passes,'uMirrorPass').flat(), [1,0]);
@@ -103,8 +106,11 @@ test('mirror follows the current pose and light, with instant season changes and
     const warm = draw('summer',12);
     assert.equal(warm.snow, 0);
     assert.ok(warm.eye[0] === 0);
-    assert.equal(warm.count, cold.count-1);
-    assert.equal(draw('autumn',18).count, cold.count);
+    // Only the first draw bakes the material lattice. A new sun
+    // direction redraws shadow depth without rebaking the materials.
+    assert.equal(cold.count, 7);
+    assert.equal(warm.count, 5);
+    assert.equal(draw('autumn',18).count, 6);
   } finally {
     ground.dispose();
     ground.dispose();
@@ -125,7 +131,14 @@ test('context loss stops draws and restoration creates fresh court and pool atta
     assert.equal(ground.render(camera, sky).drawCalls, 0);
     assert.equal(a.calls.length, 0);
     ground.onContextRestored!(b.gl);
-    assert.ok(ground.render(camera, sky).drawCalls > 0);
+    sky.stepBake(0, 0);
+    assert.equal(ground.render(camera, sky).drawCalls, 7);
+    const baked = b.calls.find(c => c.name === 'drawArrays');
+    assert.ok(baked?.framebuffer);
+    assert.ok(b.calls.some(c => c.name === 'texStorage2D' && c.framebuffer === baked.framebuffer && c.args[2] === b.gl.RG8));
+    b.calls.length = 0;
+    ground.render(camera, sky);
+    assert.ok(!b.calls.some(c => c.framebuffer === baked.framebuffer));
     assert.ok(!b.calls.some(c => c.name === 'bindTexture' && a.live.has(c.args[1] as object)));
   } finally {
     ground.dispose();
@@ -133,4 +146,30 @@ test('context loss stops draws and restoration creates fresh court and pool atta
   }
   assert.equal(b.live.size, 0);
   assert.equal(b.gl.getError(), b.gl.NO_ERROR);
+});
+
+test('portrait keeps its culled court through pan, with full shadow casters and a wide fallback', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alhambra', gl);
+  const count = (width: number, height: number, yaw: number) => {
+    calls.length = 0;
+    ground.render(buildCamera({ ...ground.getCameraDefaults(), width, height, yaw: yaw*DEG }), sky);
+    const draws = calls.filter(c => c.name === 'drawElementsInstanced');
+    const main = Number(draws.at(-1)!.args[1]);
+    assert.equal(draws.at(-2)!.args[1], main, 'the mirror must include the same geometry');
+    return { main, first: Number(draws[0]!.args[1]) };
+  };
+  try {
+    sky.stepBake(0, 0);
+    const { main, first: full } = count(351, 558, 0);
+    assert.ok(main > 0 && main < full);
+    assert.equal(count(351, 558, 3).main, main);
+    assert.equal(count(351, 558, -3).main, main);
+    assert.equal(count(351, 558, 7).main, full);
+    assert.equal(count(826, 480, 0).main, full);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
 });
