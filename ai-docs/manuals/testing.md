@@ -261,14 +261,15 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 
   in lockstep.
 - Build, frontend verify, asset generation, and the shard lanes are module-wide
   review evidence. Heavy/long `-race`, timing lanes, and Windows vet are
-  release-gate, CI, or opt-in.
+  release-gate, CI, or opt-in; routine worker `-race` scope is defined below.
 
 Focused local checks and Windows vet:
 
 ```bash
 env -u WS_MCP_NAMESPACE -u CI go test -count=1 -short ./internal/wstestutil
 env -u WS_MCP_NAMESPACE CI=1 go test -count=1 -short ./internal/wstestutil
-env -u WS_MCP_NAMESPACE go test -short -race -count=1 ./internal/wstestutil
+# For a concurrency-touching change, select only the touched tests:
+env -u WS_MCP_NAMESPACE go test -short -race -run '^<touched-tests>' -count=1 ./internal/wstestutil
 env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...
 ```
 
@@ -390,9 +391,24 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
 
 ### Heavy `-race` runs and macOS TSan flakes
 
+- **Default worker verification:** run targeted `go test -race -run
+  '^<touched-tests>'` only when the change touches concurrency, locks, goroutine
+  lifecycle, or shared mutable state. Pure docs, prompts, UI, and other
+  non-concurrent changes do not require `-race`.
+- **Full-package boundary:** unfiltered `go test -race` on heavy/mega packages
+  (`internal/mcp`, `internal/wsagent`, `internal/wsinbox`,
+  `internal/wsdashboard`) is not routine worker verification. Run it only when
+  explicitly justified and approved by the lead, or during an explicit
+  release-gate or opt-in soak run. Lead-approved Linux-compatible heavy runs may
+  be offloaded to `wsl-build` where available.
+- **Review and CI boundary:** normal review sweeps (`ci-test-shard.sh`) and
+  default GHA CI shards do not run unfiltered `-race` on `internal/mcp` or
+  `internal/wsinbox`. Targeted `-race -run` for concurrency-touching changes,
+  plus lead-approved full runs for high-risk concurrency changes, is the intended
+  safety boundary.
 - **`-timeout 40m`:** `./internal/mcp/...` under `-race -count=1` exceeds Go's
   10m default (often 20m); `./internal/wsdashboard/...` can exceed 20m beside
-  another `-race` suite. Use `-timeout 40m` only for these heavy full-package
+  another `-race` suite. Use `-timeout 40m` only for approved heavy full-package
   `-race` runs (not a global default; the timing lane keeps `-timeout 15m`), one
   heavy package per `ws/exec.locked` call.
 - **macOS TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV` / pre-exec
@@ -430,14 +446,16 @@ distinct directory, so `discovery-*.log`, `shard.log`, `packages.log`,
 High-core hosts mask races and lock contention that 2-vCPU GitHub runners
 expose. Stress locally with `GOMAXPROCS=2`:
 
-- **Routine / changed packages:** fast targeted checks while iterating; at
-  handoff,
-  `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 <changed-pkgs>`
-  on changed concurrency-sensitive packages.
-- **Release preflight:** before production CI, full suite once
-  (`-race -count=1`), then
+- **Routine / changed tests:** for concurrency-touching changes, run targeted
+  checks while iterating and at handoff:
+  `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -run '^<touched-tests>' -count=5 <changed-pkgs>`.
+  Keep routine handoff checks targeted; a small non-mega package may use a
+  similarly bounded selector, but this is not an unfiltered full-package
+  `-race -count=5` mandate for `mcp`, `wsagent`, `wsinbox`, or `wsdashboard`.
+- **Lead-approved release preflight / opt-in soak:** before production CI, an
+  explicitly approved full suite may run once (`-race -count=1`), followed by
   `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/wsagent ./internal/wsmailbox ./internal/wsdashboard`,
-  and verify `WS_SHARD_LOG_DIR` isolation across sharded runs.
+  and verification of `WS_SHARD_LOG_DIR` isolation across sharded runs.
 
 ## Extracted timing tests
 

@@ -292,6 +292,9 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 		retain: min(q.Offset+limit, RowCap), threshold: q.Offset + limit + 1,
 		loader: m.grammarLoader(), langs: map[string]*langState{}, pending: map[string]map[string]int{},
 	}
+	// Registered after runCancel, so it runs before it; pipeline joins every
+	// parse worker before returning, so no parse still uses a language.
+	defer u.releaseLanguages()
 	u.ts = &textScan{
 		ctx: runCtx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
 		lim: lim, dirs: map[string]bool{}, visit: u.visit,
@@ -366,18 +369,33 @@ func (u *usageRun) visit(rel string, f *os.File) error {
 	return nil
 }
 
-// language returns name's grammar for this search, loading it once.
+// language returns name's grammar for this search, loading it once. The
+// lease it takes is held until releaseLanguages, because classification
+// jobs carry the language to the parse workers. A transient refusal (such
+// as another SQL grammar being resident) is a nil language with status
+// partial: that grammar's files are left to the text tier, never an error.
 func (u *usageRun) language(name string) *langState {
 	if st, ok := u.langs[name]; ok {
 		return st
 	}
-	lang, status, err := u.loader.language(u.ctx, u.opts, name)
+	lang, release, status, err := u.loader.lease(u.ctx, u.opts, name)
 	if lang == nil && status == "" {
 		status = grammarPartial
 	}
-	st := &langState{lang: lang, status: status, err: err}
+	st := &langState{lang: lang, release: release, status: status, err: err}
 	u.langs[name] = st
 	return st
+}
+
+// releaseLanguages drops every lease the search took. SearchUsage defers it,
+// so it runs on every path after pipeline has joined its parse workers.
+func (u *usageRun) releaseLanguages() {
+	for _, st := range u.langs {
+		if st.release != nil {
+			st.release()
+			st.release = nil
+		}
+	}
 }
 
 // pipeline runs the serial reader, at most cap(m.slots) parse workers that

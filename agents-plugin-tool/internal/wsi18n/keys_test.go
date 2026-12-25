@@ -509,8 +509,8 @@ func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
 }
 
 // The pre-router hint must be present and non-empty in every locale's own
-// table (no English fallback), carry the 5-minute cold-start budget digit,
-// and drop the stale 3-second fail-open wording. Exact localized prose is
+// table (no English fallback), stay a single line without semicolons, and
+// drop the stale 3-second and 5-minute budget wording. Exact localized prose is
 // intentionally not snapshotted: copyedits must not break this parity gate.
 func TestPreRouterHintInEveryLocale(t *testing.T) {
 	if got := len(Languages()); got != 11 {
@@ -522,12 +522,15 @@ func TestPreRouterHintInEveryLocale(t *testing.T) {
 			t.Errorf("%s: missing js.controls.pre_router_hint in its own table", lang.Code)
 			continue
 		}
-		if !strings.Contains(value, "5") {
-			t.Errorf("%s: pre_router_hint %q does not carry the 5-minute budget", lang.Code, value)
+		if strings.ContainsAny(value, "\n\r;；") {
+			t.Errorf("%s: pre_router_hint %q must be one line without semicolons", lang.Code, value)
 		}
 	}
-	if en := Table(Default)["js.controls.pre_router_hint"]; strings.Contains(en, "3 second") || strings.Contains(en, "3-second") {
-		t.Errorf("English pre_router_hint keeps stale 3-second wording: %q", en)
+	en := Table(Default)["js.controls.pre_router_hint"]
+	for _, stale := range []string{"3 second", "3-second", "5 minute", "5-minute"} {
+		if strings.Contains(en, stale) {
+			t.Errorf("English pre_router_hint keeps stale %q wording: %q", stale, en)
+		}
 	}
 }
 
