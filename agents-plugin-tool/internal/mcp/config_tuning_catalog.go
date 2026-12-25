@@ -616,12 +616,15 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		})
 	}
 
-	for _, k := range []declaredConfigKey{computerUsePathKey, computerUseMirrorKey, codexAppServerMultiplexerKey} {
+	for _, k := range slices.Concat([]declaredConfigKey{computerUsePathKey, computerUseMirrorKey, codexAppServerMultiplexerKey}, codeIndexKeys) {
 		kind := "computer_use"
-		if k.Key == wsconfig.ItemCodexAppServerMultiplexer {
-			kind = "hosted"
-		}
 		entry := k.entry()
+		switch {
+		case k.Key == wsconfig.ItemCodexAppServerMultiplexer:
+			kind = "hosted"
+		case strings.HasPrefix(k.Key, "code_index."):
+			kind = "code_index"
+		}
 		appendKnob(entry, tuningKnob{
 			ID: entry.Key, Kind: kind, Description: k.Description,
 			Writer:         tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
