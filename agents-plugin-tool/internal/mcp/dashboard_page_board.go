@@ -411,6 +411,23 @@ func (src *DashboardSessionSource) MailPrint(reg wsdashboard.Registration) (stri
 
 // SetBoardHolds applies a user batch without advancing board generation.
 func (src *DashboardSessionSource) SetBoardHolds(reg wsdashboard.Registration, itemIDs []int, held bool) ([]int, []int, bool, error) {
+	return src.applyBoardHolds(reg, func(board *wswhiteboard.BoardDB) ([]int, []int, error) {
+		return board.SetHolds(itemIDs, held)
+	})
+}
+
+var _ wsdashboard.BoardOpenHoldSource = (*DashboardSessionSource)(nil)
+
+// SetOpenBoardHolds holds every open unheld item (only in topics when
+// non-empty), resolved and written under the board's own lock, without
+// advancing board generation.
+func (src *DashboardSessionSource) SetOpenBoardHolds(reg wsdashboard.Registration, topics []string) ([]int, []int, bool, error) {
+	return src.applyBoardHolds(reg, func(board *wswhiteboard.BoardDB) ([]int, []int, error) {
+		return board.SetOpenHolds(topics)
+	})
+}
+
+func (src *DashboardSessionSource) applyBoardHolds(reg wsdashboard.Registration, apply func(*wswhiteboard.BoardDB) ([]int, []int, error)) ([]int, []int, bool, error) {
 	if src.store.boards == nil {
 		return nil, nil, false, errWhiteboardOwner
 	}
@@ -424,7 +441,7 @@ func (src *DashboardSessionSource) SetBoardHolds(reg wsdashboard.Registration, i
 			}
 			hasBoard = true
 			var err error
-			changed, ids, err = slot.board.SetHolds(itemIDs, held)
+			changed, ids, err = apply(slot.board)
 			return err
 		})
 		return changed, ids, hasBoard, err

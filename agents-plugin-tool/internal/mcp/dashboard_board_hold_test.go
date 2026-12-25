@@ -179,3 +179,27 @@ func TestDashboardBoardHoldsQueryVisibility(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestDashboardSetOpenBoardHoldsScopesWithoutNudge(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic>`)
+	var nudges atomic.Int32
+	f.s.sessions.boards.SetChanged(func(_, _ string) { nudges.Add(1) })
+	src := dashboardPageSource(t, nil, f.s.sessions.boards)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	changed, held, ok, err := src.SetOpenBoardHolds(reg, []string{"beta", "nosuch"})
+	if err != nil || !ok || !slices.Equal(changed, []int{3}) || !slices.Equal(held, []int{3}) {
+		t.Fatalf("topic scope: %v %v %v %v", changed, held, ok, err)
+	}
+	changed, held, ok, err = src.SetOpenBoardHolds(reg, nil)
+	if err != nil || !ok || !slices.Equal(changed, []int{1, 2}) || !slices.Equal(held, []int{1, 2, 3}) {
+		t.Fatalf("whole board: %v %v %v %v", changed, held, ok, err)
+	}
+	if nudges.Load() != 0 {
+		t.Fatal("open holds nudged agent")
+	}
+	if text := queryWhiteboardForTest(t, f, map[string]any{}); !strings.Contains(text, "open 2 (2 held)") || !strings.Contains(text, "open 1 (1 held)") {
+		t.Fatal(text)
+	}
+}

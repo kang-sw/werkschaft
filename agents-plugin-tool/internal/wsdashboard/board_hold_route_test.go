@@ -473,3 +473,55 @@ func TestBoardHoldsLiveMultiTabSSEPropagation(t *testing.T) {
 		return row != "" && strings.Contains(row, `data-asks="1"`) && !strings.Contains(row, `class="qbn"`)
 	}, "rail SSE update hiding sessone .qbn")
 }
+
+func (s *holdBoardSource) SetOpenBoardHolds(reg Registration, topics []string) ([]int, []int, bool, error) {
+	s.mu.Lock()
+	b := s.boards[reg.ReplyID]
+	s.mu.Unlock()
+	if b == nil {
+		return nil, nil, false, nil
+	}
+	changed, all, err := b.SetOpenHolds(topics)
+	return changed, all, true, err
+}
+
+func TestBoardHoldsRouteAllOpen(t *testing.T) {
+	b := newTestBoardDB(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Pick</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="technical"><wb:title>Ack</wb:title></wb:add><wb:add class="check"><wb:title>Done</wb:title></wb:add></wb:topic><wb:topic name="gamma"><wb:add class="policy"><wb:title>Later</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add></wb:topic><wb:answer id="4" value="a">done</wb:answer>`)
+	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{"allopen": b})
+	url := base + "/s/allopen/board/holds"
+	for _, body := range []string{
+		`{"all_open":true}`,
+		`{"all_open":true,"held":false}`,
+		`{"all_open":true,"held":true,"ids":[1]}`,
+		`{"all_open":"yes","held":true}`,
+		`{"all_open":true,"held":true,"topics":"alpha"}`,
+		`{"held":true,"topics":["alpha"]}`,
+		`{"ids":[1],"held":true,"topics":["alpha"]}`,
+		`{"all_open":false,"held":true,"topics":["alpha"]}`,
+	} {
+		if code, _, raw := postJSON(t, url, base, body); code != 400 {
+			t.Fatalf("%s: %d %s", body, code, raw)
+		}
+	}
+	if code, _, _ := postJSON(t, base+"/s/noboardsess/board/holds", base, `{"all_open":true,"held":true}`); code != 404 {
+		t.Fatalf("no board: %d", code)
+	}
+	// Explicit ids hold item 3 first: all_open keeps it held but out of changed.
+	if code, _, raw := postJSON(t, url, base, `{"ids":[3],"held":true}`); code != 200 || strings.TrimSpace(string(raw)) != `{"held":["3"],"changed":["3"]}` {
+		t.Fatalf("explicit: %d %s", code, raw)
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"all_open":true,"held":true,"topics":["nosuch"]}`, `{"held":["3"],"changed":[]}`},
+		{`{"all_open":true,"held":true,"ids":[],"topics":["alpha","beta","nosuch"]}`, `{"held":["1","2","3"],"changed":["1","2"]}`},
+		{`{"all_open":true,"held":true,"topics":[]}`, `{"held":["1","2","3","5"],"changed":["5"]}`},
+		{`{"all_open":true,"held":true}`, `{"held":["1","2","3","5"],"changed":[]}`},
+	} {
+		code, header, raw := postJSON(t, url, base, step.body)
+		if code != 200 || strings.TrimSpace(string(raw)) != step.want || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d %v %s, want %s", step.body, code, header, raw, step.want)
+		}
+	}
+	if got := b.HeldIDs(); fmt.Sprint(got) != "[1 2 3 5]" {
+		t.Fatalf("persisted holds = %v", got)
+	}
+}

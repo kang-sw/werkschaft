@@ -69,6 +69,14 @@ type BoardHoldSource interface {
 	SetBoardHolds(reg Registration, itemIDs []int, held bool) (changedIDs []int, heldIDs []int, ok bool, err error)
 }
 
+// BoardOpenHoldSource holds every open, not-yet-held item of a session's
+// board (only items in topics when topics is non-empty; unknown stems match
+// nothing), resolving the IDs from board state in the same step as the write.
+// It answers like SetBoardHolds; ok is false when the session has no board.
+type BoardOpenHoldSource interface {
+	SetOpenBoardHolds(reg Registration, topics []string) (changedIDs []int, heldIDs []int, ok bool, err error)
+}
+
 // BoardCloseSource directly closes a topic without inbox or wake side effects.
 // The incarnation check and mutation must share the board's admission lock.
 type BoardCloseSource interface {

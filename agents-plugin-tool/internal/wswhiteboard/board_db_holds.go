@@ -274,6 +274,41 @@ func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs 
 	if b.closed || b.db == nil || b.state == nil {
 		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
 	}
+	return b.setHoldsLocked(itemIDs, held)
+}
+
+// SetOpenHolds holds every open item not yet held, of any class (policy,
+// check, and technical/announced acks: the items a board's Hold all offers),
+// limited to items whose topic stem is in topics when topics is non-empty.
+// Unknown stems match nothing. It resolves the IDs and writes them under the
+// same lock acquisition as SetHolds' transaction, so a concurrent board write
+// cannot open or settle an item between the resolve and the hold.
+func (b *BoardDB) SetOpenHolds(topics []string) (changedIDs []int, heldIDs []int, err error) {
+	if b == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.db == nil || b.state == nil {
+		return nil, nil, fmt.Errorf("whiteboard board DB unavailable")
+	}
+	var only map[string]bool
+	if len(topics) > 0 {
+		only = make(map[string]bool, len(topics))
+		for _, topic := range topics {
+			only[topic] = true
+		}
+	}
+	var ids []int
+	for _, item := range b.state.Items {
+		if item.Status == StatusOpen && (only == nil || only[item.Topic]) {
+			ids = append(ids, item.ID)
+		}
+	}
+	return b.setHoldsLocked(ids, true)
+}
+
+func (b *BoardDB) setHoldsLocked(itemIDs []int, held bool) (changedIDs []int, heldIDs []int, err error) {
 	openByID := make(map[int]Item)
 	for _, item := range b.state.Items {
 		if item.Status == StatusOpen {

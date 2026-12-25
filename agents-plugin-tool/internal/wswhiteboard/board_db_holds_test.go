@@ -518,3 +518,35 @@ func TestBoardDBSetHoldsDelta(t *testing.T) {
 		t.Fatalf("clear: %v %v %v", changed, held, err)
 	}
 }
+
+func TestBoardDBSetOpenHolds(t *testing.T) {
+	b, dir := createHoldTestBoard(t, `<wb:topic name="alpha"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Done</wb:title></wb:add><wb:add class="technical"><wb:title>Ack</wb:title></wb:add></wb:topic><wb:topic name="beta"><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="announced"><wb:title>Note</wb:title></wb:add></wb:topic><wb:answer id="2" value="a">done</wb:answer>`)
+	rev := b.Revision()
+	if _, _, err := b.SetHolds([]int{4}, true); err != nil {
+		t.Fatal(err)
+	}
+	changed, held, err := b.SetOpenHolds([]string{"alpha", "nosuch"})
+	if err != nil || !slices.Equal(changed, []int{1, 3}) || !slices.Equal(held, []int{1, 3, 4}) {
+		t.Fatalf("topic scope: %v %v %v", changed, held, err)
+	}
+	if changed, held, err = b.SetOpenHolds([]string{"nosuch"}); err != nil || changed != nil || !slices.Equal(held, []int{1, 3, 4}) {
+		t.Fatalf("unknown topic: %v %v %v", changed, held, err)
+	}
+	if changed, held, err = b.SetOpenHolds(nil); err != nil || !slices.Equal(changed, []int{5}) || !slices.Equal(held, []int{1, 3, 4, 5}) {
+		t.Fatalf("whole board: %v %v %v", changed, held, err)
+	}
+	if changed, _, err = b.SetOpenHolds(nil); err != nil || changed != nil || b.Revision() != rev {
+		t.Fatalf("repeat: %v %v rev %d->%d", changed, err, rev, b.Revision())
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenBoardDB(dir, nil, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if !slices.Equal(reopened.HeldIDs(), []int{1, 3, 4, 5}) {
+		t.Fatal(reopened.HeldIDs())
+	}
+}
