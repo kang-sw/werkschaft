@@ -18,6 +18,9 @@ const CHOICES = {
     harness: 'claude', lead: true, available: true,
     whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true,
     user_message_pre_router: true,
+    // Realistic remote support: os is omitempty, so one profile omits it.
+    computer_use_remote_access: true,
+    computer_use_remote_profiles: [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }],
     models: [{ id: 'claude-opus-4-7' }], efforts: ['low', 'high'],
     permission_modes: ['auto', 'plan'], permission_levels: LEVELS
   }],
@@ -84,6 +87,24 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       if (p === '/agents/livesession/settings' && m === 'POST') {
         const body = req.postDataJSON();
         posts.push({ path: p, body });
+        // Daemon contract: the remote pair moves together. A profile-only
+        // write, a non-boolean access or an unoffered profile is a 400.
+        if ('computer_use_remote_access' in body || 'computer_use_remote_profile' in body) {
+          const offered = CHOICES.harnesses[0].computer_use_remote_profiles.map(p => p.name);
+          const access = body.computer_use_remote_access;
+          if (typeof access !== 'boolean') return route.fulfill({ status: 400, body: 'computer_use_remote_access must be a boolean' });
+          if (access && !offered.includes(body.computer_use_remote_profile)) {
+            return route.fulfill({ status: 400, body: 'unknown computer_use_remote_profile' });
+          }
+          if (!access && 'computer_use_remote_profile' in body) return route.fulfill({ status: 400, body: 'profile with access false' });
+          if (access) {
+            S.state.computer_use_remote_access = true;
+            S.state.computer_use_remote_profile = body.computer_use_remote_profile;
+          } else {
+            delete S.state.computer_use_remote_access;
+            delete S.state.computer_use_remote_profile;
+          }
+        }
         for (const key of ['whiteboard_sidecar', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_access']) {
           if (key in body) {
             if (key === 'curl_access' && !body[key]) delete S.state.curl_access;
@@ -105,6 +126,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access']) {
           S.state[key + '_effective'] = S.state[key];
         }
+        if (S.state.computer_use_remote_access) S.state.computer_use_remote_access_effective = true;
+        else delete S.state.computer_use_remote_access_effective;
         return route.fulfill({ json: S.state });
       }
       if (p === '/s/livesession/whiteboard-only' && m === 'POST') {
@@ -341,7 +364,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await preCard.getAttribute('aria-checked'), 'false', 'pre-router starts OFF');
     assert.equal(await composer.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0,
       'legacy reserved slot stays unrendered');
-    assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 6$/);
+    assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 7$/);
     // Default all-off state: hidden hints/rows must not render, and the
     // desktop 600px panel and narrow collapsed panel are unobstructed.
     await assertHiddenHonored(composer, 'composer all-off desktop');
@@ -495,7 +518,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.deepEqual((await hireResp).request().postDataJSON(), { enabled: true });
     await waitChecked(page, 'rail', 'hiring', true);
     await waitChecked(frame, 'composer', 'hiring', true);
-    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 6');
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 7');
 
     // All four restart-sensitive permissions show the uniform badge and Stop now.
     for (const surface of [composer, rail]) {
@@ -507,6 +530,67 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       assert.equal(await surface.locator('[data-restart="computerUse"]').textContent(), RESTART_BADGE);
       assert.equal(await surface.locator('[data-stop="dashboardControl"]').textContent(), STOP_NOW);
       assert.equal(await surface.locator('[data-stop="convHistory"]').getAttribute('data-safe'), '1');
+    }
+
+    // Remote Computer Use: a pick only selects, enable and rebind send the
+    // access/profile pair, and off sends access false alone (server clears both).
+    const settingsPost = r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings';
+    const remoteRow = rail.locator('[data-control="computerUseRemote"]');
+    for (const surface of [composer, rail]) {
+      assert.equal(await surface.locator('[data-control="computerUseRemote"]').getAttribute('aria-checked'), 'false');
+      assert.equal(await surface.locator('[data-remote-profiles]').isHidden(), false, 'offered profiles render');
+      assert.equal(await surface.locator('[data-remote-profile]').count(), 2);
+      assert.equal(await surface.locator('[data-remote-profile][aria-checked="true"]').count(), 0, 'two profiles: none preselected');
+      assert.equal(await surface.locator('[data-restart="computerUseRemote"]').count(), 0);
+    }
+    assert.match(await rail.locator('[data-remote-profile="wsl-build"]').textContent(), /pc\.lan · windows/);
+    assert.match(await rail.locator('[data-remote-profile="mac-mini"]').textContent(), /mini\.lan/);
+    assert.doesNotMatch(await rail.locator('[data-remote-profile="mac-mini"]').textContent(), /undefined|null/);
+    const postsBeforePick = posts.length;
+    await rail.locator('[data-remote-profile="mac-mini"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-surface="rail"] [data-remote-profile="mac-mini"]').getAttribute('aria-checked') === 'true');
+    const remoteOnResp = page.waitForResponse(settingsPost);
+    await remoteRow.click();
+    const remoteOn = await remoteOnResp;
+    assert.equal(remoteOn.status(), 200);
+    assert.deepEqual(remoteOn.request().postDataJSON(), { computer_use_remote_access: true, computer_use_remote_profile: 'mac-mini' });
+    // The enable response is the causal barrier: a pick that posted would
+    // have been issued before it.
+    assert.equal(posts.length, postsBeforePick + 1, 'the profile pick alone never posts');
+    await waitChecked(page, 'rail', 'computerUseRemote', true);
+    await waitChecked(frame, 'composer', 'computerUseRemote', true);
+    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-remote-profile="mac-mini"]').getAttribute('aria-checked') === 'true');
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '7 / 7');
+    for (const surface of [composer, rail]) {
+      await surface.locator('[data-restart="computerUseRemote"]').waitFor({ state: 'visible' });
+      assert.equal(await surface.locator('[data-restart="computerUseRemote"]').textContent(), RESTART_BADGE);
+      assert.equal(await surface.locator('[data-stop="computerUseRemote"]').textContent(), STOP_NOW);
+    }
+
+    const rebindResp = page.waitForResponse(settingsPost);
+    await rail.locator('[data-remote-profile="wsl-build"]').click();
+    const rebind = await rebindResp;
+    assert.equal(rebind.status(), 200);
+    assert.deepEqual(rebind.request().postDataJSON(), { computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' });
+    await page.waitForFunction(() => document.querySelector('[data-surface="rail"] [data-remote-profile="wsl-build"]').getAttribute('aria-checked') === 'true');
+    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-remote-profile="wsl-build"]').getAttribute('aria-checked') === 'true');
+    assert.equal(S.state.computer_use_remote_profile, 'wsl-build');
+
+    const remoteOffResp = page.waitForResponse(settingsPost);
+    await remoteRow.click();
+    const remoteOff = await remoteOffResp;
+    assert.equal(remoteOff.status(), 200);
+    assert.deepEqual(remoteOff.request().postDataJSON(), { computer_use_remote_access: false });
+    await waitChecked(page, 'rail', 'computerUseRemote', false);
+    await waitChecked(frame, 'composer', 'computerUseRemote', false);
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 7');
+    await frame.waitForFunction(() => !document.querySelector('[data-surface="composer"] [data-restart="computerUseRemote"]'));
+    await page.waitForFunction(() => !document.querySelector('[data-surface="rail"] [data-restart="computerUseRemote"]'));
+    assert.equal('computer_use_remote_profile' in S.state, false, 'off clears the bound profile server-side');
+    for (const post of posts) {
+      for (const key of ['computer_use_remote_access', 'computer_use_remote_profile']) {
+        if (key in post.body) assert.notEqual(post.body[key], null, `no null ${key}`);
+      }
     }
     await closeRail(railPop);
 
@@ -553,7 +637,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '4');
     assert.equal(await composer.locator('[data-restart="userMessagePreRouter"]').count(), 0, 'pre-router adds no restart badge');
-    assert.equal(await composer.locator('.d-sc-restart').count(), 4, 'only the four permission restart bands exist');
+    assert.equal(await composer.locator('.d-sc-restart').count(), 5, 'only the five permission restart bands exist');
     const sidecar = composer.locator('[data-control="whiteboardSidecar"]');
     await sidecar.waitFor({ state: 'visible' });
     await frame.waitForFunction(() => {
@@ -570,7 +654,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.deepEqual((await sidecarResp).request().postDataJSON(), { whiteboard_sidecar: true });
     await waitChecked(frame, 'composer', 'whiteboardSidecar', true);
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
-    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 6');
+    await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 7');
     await closeRail(railPop);
 
     // Capture Korean dark desktop composer popover + trigger with dot and count.

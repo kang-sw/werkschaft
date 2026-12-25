@@ -26,6 +26,9 @@ const CHOICES = {
     {
       harness: 'claude', lead: true, available: true,
       whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      // Realistic remote support: os is omitempty, so one profile omits it.
+      computer_use_remote_access: true,
+      computer_use_remote_profiles: [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }],
       workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'claude-opus-4-7' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }],
       efforts: ['low', 'medium', 'high', 'max'],
@@ -405,6 +408,42 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 6');
   await selectGrants(modal);
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
+  // Remote desktop control: a pick only selects, the switch grants the pair,
+  // and a profile that vanishes before launch is refused, never swapped.
+  const remoteRow = modal.locator('[data-surface="new"] [data-control="computerUseRemote"]');
+  const remoteRadio = name => modal.locator(`[data-surface="new"] [data-remote-profile="${name}"]`);
+  const radioChecked = (name, checked) => page.waitForFunction(({ name, checked }) =>
+    document.querySelector(`.rpop.ns-modal [data-surface="new"] [data-remote-profile="${name}"]`)?.getAttribute('aria-checked') === String(checked),
+  { name, checked });
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="hiring"]').count(), 0, 'the New Session draft never shows Hiring');
+  assert.equal(await remoteRow.getAttribute('aria-checked'), 'false', 'remote control resets OFF on a fresh draft');
+  assert.equal(await remoteRow.isDisabled(), true, 'two profiles and no pick');
+  assert.equal(await modal.locator('[data-surface="new"] [data-remote-profile]').count(), 2);
+  assert.match(await remoteRadio('wsl-build').textContent(), /pc\.lan · windows/);
+  assert.match(await remoteRadio('mac-mini').textContent(), /mini\.lan/);
+  await remoteRadio('mac-mini').click();
+  await radioChecked('mac-mini', true);
+  assert.equal(await remoteRow.getAttribute('aria-checked'), 'false', 'a pick never grants');
+  await remoteRow.click();
+  await waitChecked('computerUseRemote', true);
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="computerUse"]').getAttribute('aria-checked'), 'true', 'local bit is independent');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '6 / 6');
+  const offeredRemote = choices.harnesses[0].computer_use_remote_profiles;
+  choices.harnesses[0].computer_use_remote_profiles = offeredRemote.filter(p => p.name !== 'mac-mini');
+  await modal.locator('.ns-cta.go').click();
+  const lostErr = modal.locator('.spnote.err:not([hidden])');
+  await lostErr.waitFor();
+  assert.match(await lostErr.textContent(), /세션 옵션이 변경되었거나 확인할 수 없습니다/);
+  assert.equal(posts.length, 0, 'a vanished profile never posts');
+  await waitChecked('computerUseRemote', false);
+  assert.equal(await remoteRadio('mac-mini').count(), 0, 'the vanished profile leaves the picker');
+  await radioChecked('wsl-build', false);
+  choices.harnesses[0].computer_use_remote_profiles = offeredRemote;
+  // The user re-binds explicitly to the remaining profile.
+  await remoteRadio('wsl-build').click();
+  await radioChecked('wsl-build', true);
+  await remoteRow.click();
+  await waitChecked('computerUseRemote', true);
   await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').click();
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('.pmseg [data-level="workdir-write"]').click();
@@ -426,6 +465,8 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(body.permission_level, 'workdir-write');
   assert.equal(body.user_message_pre_router, true, 'pre-router selection sent on permission creation');
   assert.equal('hiring' in body, false, 'hiring is never sent on creation');
+  assert.equal(body.computer_use_remote_access, true, 'remote grant sent as a pair');
+  assert.equal(body.computer_use_remote_profile, 'wsl-build', 'the explicitly re-picked profile is bound');
   assert.equal('workflow_prefer_subagent' in body, false, 'untouched delegation is omitted on permission creation');
   assert.equal('workflow_mode' in body, false, 'workspace-default workflow mode is omitted');
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}'));
@@ -436,6 +477,7 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(stored.userMessagePreRouter, true, 'pre-router remembered after successful 201');
   assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
   assert.equal(JSON.stringify(stored).includes('curl'), false, 'curlAccess never persists');
+  assert.equal(/remote/i.test(JSON.stringify(stored)), false, 'remote grant and profile never persist');
 
   // Modes persist across reopen; high-impact permissions always reset OFF.
   await page.goto(base + '/');
@@ -445,7 +487,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
   await waitChecked('whiteboardSidecar', true);
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'computerUseRemote', 'curlAccess']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets after creation');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
@@ -473,6 +515,9 @@ async function runUnifiedControlsFlow(browser, base) {
     h.user_message_pre_router = false;
     h.workflow_mode = false;
     h.workflow_prefer_subagent = false;
+    // An old daemon never advertises the remote grant at all.
+    delete h.computer_use_remote_access;
+    delete h.computer_use_remote_profiles;
   }
   const posts2 = [];
   await context2.route('**/*', async route => {
@@ -512,6 +557,8 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(await modal2.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').isVisible(), false, 'unsupported daemon hides the New Session pre-router card');
   assert.equal(await modal2.locator(PREFER_SW).isVisible(), false, 'unsupported daemon hides the delegation switch');
   assert.equal(await modal2.locator('.ns-wf').isVisible(), false, 'workflow row is hidden without either capability');
+  assert.equal(await modal2.locator('[data-surface="new"] [data-control="computerUseRemote"]').isVisible(), false, 'old daemon hides remote control');
+  assert.equal(await modal2.locator('[data-surface="new"] [data-remote-profile]').count(), 0);
   assert.equal(await modal2.locator('[data-iso-switch]').isVisible(), true, 'isolation switch stays independent of the workflow row');
   await modal2.locator('[data-surface="new"] [data-control="convHistory"]').click();
   const plainNav = page2.waitForResponse(r => new URL(r.url()).pathname === '/s/plainsess');
@@ -522,7 +569,7 @@ async function runUnifiedControlsFlow(browser, base) {
   const plain = posts2[0].body;
   assert.equal(plain.whiteboard_first, true);
   assert.equal(plain.conv_history_access, true);
-  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring', 'workflow_prefer_subagent', 'workflow_mode']) {
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'computer_use_remote_access', 'computer_use_remote_profile', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring', 'workflow_prefer_subagent', 'workflow_mode']) {
     assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
   }
   assert.deepEqual(errors2, [], 'unsupported flags page errors');
