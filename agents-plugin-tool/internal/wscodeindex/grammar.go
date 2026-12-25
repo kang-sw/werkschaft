@@ -400,7 +400,8 @@ func (l *grammarLoader) grammarNotes(opts Options) []string {
 
 // lease returns the named Core98 grammar. A non-empty status explains a
 // nil language: downloading (a fetch is running), offline (no source until the
-// retry window ends), or partial (this grammar's bytes are unusable). Callers
+// retry window ends), or partial (this grammar's bytes are unusable, the
+// runtime blob-dir override is set, or another SQL blob is resident). Callers
 // report opts.Disabled themselves; a disabled request reads and fetches nothing.
 //
 // release is always non-nil, and the caller calls it once it no longer uses
@@ -520,7 +521,7 @@ func (l *grammarLoader) resolve(key grammarKey, mirror string, want [sha256.Size
 			l.clearNote(scope, name)
 			return lang, release, size, "", nil
 		}
-		if errors.Is(err, errGrammarSQLBusy) || errors.Is(err, errGrammarBlobDirOverride) {
+		if grammarLoadRefused(err) {
 			return nil, nil, 0, grammarPartial, err
 		}
 		if found {
@@ -544,7 +545,7 @@ func (l *grammarLoader) resolve(key grammarKey, mirror string, want [sha256.Size
 	if lang != nil {
 		return lang, release, size, "", nil
 	}
-	if errors.Is(err, errGrammarSQLBusy) || errors.Is(err, errGrammarBlobDirOverride) {
+	if grammarLoadRefused(err) {
 		// Neither is a cache fault a refetch would repair.
 		return nil, nil, 0, grammarPartial, err
 	}
@@ -591,7 +592,7 @@ func (l *grammarLoader) loadBlob(file, name string, want [sha256.Size]byte) (*go
 	}
 	if err == nil {
 		lang, release, err = loadGrammarLanguage(name, data)
-		if errors.Is(err, errGrammarSQLBusy) || errors.Is(err, errGrammarBlobDirOverride) {
+		if grammarLoadRefused(err) {
 			return nil, nil, 0, true, err
 		}
 		if err != nil {

@@ -25,10 +25,13 @@ import (
 // "<name>.bin", while grammarLoader keys languages by (name, localDir,
 // cacheDir). So every non-SQL load is serialized under grammarRuntime.load and
 // unloaded from the embedded cache before the lock is released: the
-// grammarLoader LRU stays the only residency owner, and concurrent loaders of
-// the same name from different bytes never observe each other's blob.
+// grammarLoader LRU stays the only owner of decoded languages, and concurrent
+// loaders of the same name from different bytes never observe each other's
+// blob. The one exception is the runtime's own process-global intern pools,
+// which compaction fills and nothing purges; they are capped upstream
+// (language_compact.go) and the upstream embedded path shares them.
 //
-// SQL is the exception. Its external scanner re-fetches the language during
+// SQL residency is the other exception. Its external scanner re-fetches the language during
 // every scan (SqlLanguage -> "sql.bin"), outside any lock, so sql.bin and its
 // bytes stay resident while any SQL lease is held: one per grammarLoader LRU
 // entry and one per handed-out language until its holder releases it.
@@ -87,6 +90,13 @@ func readServedGrammarBlob(file string) ([]byte, func(), error) {
 		}
 	}
 	return nil, nil, fmt.Errorf("grammar blob %q is not registered", file)
+}
+
+// grammarLoadRefused reports a refusal that is neither a decode defect nor a
+// cache fault: no miss is recorded, no fetch starts, and the next request
+// retries.
+func grammarLoadRefused(err error) bool {
+	return errors.Is(err, errGrammarSQLBusy) || errors.Is(err, errGrammarBlobDirOverride)
 }
 
 // grammarBlobDirOverridden mirrors the runtime's own check of the override
