@@ -127,6 +127,11 @@ func TestFSSymbolCredentialScanBudgetFailsTheCall(t *testing.T) {
 	if !failed || !strings.Contains(text, "scan budget") {
 		t.Fatalf("kind mode did not fail on the scan budget: %v %s", failed, text)
 	}
+	// The usage classifier reads through the same guarded opener.
+	text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": "possible_call", "format": "json"})
+	if !failed || !strings.Contains(text, "scan budget") {
+		t.Fatalf("usage kinds did not fail on the scan budget: %v %s", failed, text)
+	}
 
 	// Both openers report the budget error itself, never not-found.
 	protection := newFSProtection(nil)
@@ -145,5 +150,58 @@ func TestFSSymbolCredentialScanBudgetFailsTheCall(t *testing.T) {
 	}
 	if !errors.Is(sc.err(), wsdashboard.ErrProviderCredentialScanBudget) {
 		t.Fatalf("scope did not record the budget error: %v", sc.err())
+	}
+}
+
+// Usage and zone kinds classify live files through the caller's include
+// and guarded opener: a protected file, committed or dirty, under any
+// spelling of the credential base, yields no classified row, no text row,
+// and no note naming it.
+func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
+	// Not parallel: the credential deny set reads the process environment.
+	blobDir := fsSymbolGrammarBlobDir(t) // before the fixture replaces HOME
+	fx := newFSFixture(t, "codex")
+	fsSymbolInjectManager(t, fx, nil)
+	fsSymbolUseGoGrammar(t, fx, blobDir)
+	mustWrite(t, fx.root, "a.go", "package a\n\nfunc f() {\n\tHelloPublic()\n}\n")
+	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc g() {\n\tHelloSecret()\n}\n")
+	fsSymbolCommit(t, fx.root)
+	mustWrite(t, fx.root, "ghconf/fresh.go", "package ghconf\n\nfunc h() {\n\tHelloFresh() // token\n}\n")
+
+	links := t.TempDir()
+	alias := filepath.Join(links, "alias")
+	if err := os.Symlink(fx.root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	unprotected := os.Getenv("GH_CONFIG_DIR")
+	check := func(label string, want []string, leaks ...string) {
+		t.Helper()
+		for _, kind := range []any{"possible_call", []any{"ref", "comment"}} {
+			args := fsSymbolQ(`Hello\w+`, "kind", kind, "limit", 100)
+			out := fsSymbolCall(t, fx, args)
+			var got []string
+			for _, row := range out.Rows {
+				got = append(got, fmt.Sprintf("t%d %s", fsSymbolRowTier(row), fsSymbolRowFile(out, row)))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s %v rows %q, want %q: %+v", label, kind, got, want, out)
+			}
+			delete(args, "format")
+			text, failed := fx.call("fs.grep", args)
+			if failed {
+				t.Fatalf("%s %v: %s", label, kind, text)
+			}
+			for _, leak := range leaks {
+				if strings.Contains(text, leak) || strings.Contains(fmt.Sprint(out), leak) {
+					t.Fatalf("%s %v: protected %q leaked: %s", label, kind, leak, text)
+				}
+			}
+		}
+	}
+	t.Setenv("GH_CONFIG_DIR", unprotected)
+	check("unprotected", []string{"t1 a.go", "t1 ghconf/fresh.go", "t1 ghconf/secret.go", "t3 a.go", "t3 ghconf/fresh.go", "t3 ghconf/secret.go"})
+	for _, base := range []string{filepath.Join(fx.root, "ghconf"), filepath.Join(alias, "ghconf")} {
+		t.Setenv("GH_CONFIG_DIR", base)
+		check(base, []string{"t1 a.go", "t3 a.go"}, "ghconf", "Secret", "Fresh", "token")
 	}
 }

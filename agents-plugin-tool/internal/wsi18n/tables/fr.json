@@ -8325,6 +8325,7 @@
   "wb.topics.related": "Sujets associés : {0}",
   "wb.updated": "dernière modification",
   "wb.waiting.allResolved": "Toutes les cibles résolues",
+  "wb.waiting.blockerDropped": "Un bloqueur a été abandonné — revérifiez ce travail",
   "wb.waiting.derived": "Déduit des décisions ou vérifications en attente",
   "wb.waiting.dropped": "Abandonné",
   "wb.waiting.open": "Encore ouvert",

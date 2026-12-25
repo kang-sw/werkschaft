@@ -392,6 +392,9 @@ type DaemonOptions struct {
 	OnCacheGC func(context.Context)
 	// OnSessionGC is optional and requires a reliable session census.
 	OnSessionGC SessionGC
+	// devGoCache injects the development-build Go cache pruner's root,
+	// clock, ticks, limits, and removal in tests; empty in release builds.
+	devGoCache devGoCacheOptions
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -817,6 +820,9 @@ type Daemon struct {
 	onCacheGC         func(context.Context)
 	onSessionGC       SessionGC
 	sessionPruneEvery time.Duration
+	// devGoCache is the development-build Go cache pruner loop's state,
+	// decided before Serve and joined by Close; empty in release builds.
+	devGoCache devGoCacheState
 	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
 	childGC struct {
 		after     int64

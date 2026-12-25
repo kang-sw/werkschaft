@@ -8325,6 +8325,7 @@
   "wb.topics.related": "関連トピック: {0}",
   "wb.updated": "最終変更",
   "wb.waiting.allResolved": "すべての対象が解決済み",
+  "wb.waiting.blockerDropped": "ブロッカーが取り下げられました — この作業を再確認してください",
   "wb.waiting.derived": "未解決の方針質問または確認項目から導出",
   "wb.waiting.dropped": "取り下げ済み",
   "wb.waiting.open": "まだ未完了",

@@ -463,6 +463,7 @@ func (d *Daemon) Close() {
 		if d.gcDone != nil {
 			<-d.gcDone
 		}
+		d.waitDevGoCache()
 		d.stopRationaleWarm()
 		if d.lockMetrics != nil {
 			<-d.lockMetrics.done

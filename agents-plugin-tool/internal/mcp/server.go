@@ -144,6 +144,9 @@ type Server struct {
 	// function. Nil uses time.AfterFunc. Tests inject a fake that
 	// records each (duration, fire) pair and fires it manually.
 	whiteboardReplaceTimer func(time.Duration, func()) func()
+	// whiteboardLeaseLoad, when non-nil, replaces the cache-only ownership
+	// view whiteboard.update loads for waiting_ready_unstarted (test seam).
+	whiteboardLeaseLoad func(root string) *ownershipView
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost

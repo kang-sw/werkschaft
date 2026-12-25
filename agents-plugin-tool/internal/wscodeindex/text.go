@@ -102,7 +102,21 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	if s.open == nil {
 		s.open = os.Open
 	}
-	g := newCodeGit(s.root, opts.Env)
+	if err := runTextGrep(ctx, s.root, opts.Env, tp, respectIgnore, s.consume, func() bool { return s.listed > 0 }); err != nil {
+		return nil, 0, err
+	}
+	return s.rows, s.count, s.incomplete()
+}
+
+// runTextGrep streams git grep's NUL-separated listing of the text files
+// holding tp's prefilter to consume, and maps its failures: a cancellation
+// (wrapping the context's cause), a malformed listing (errTextScan), or a
+// failed git run (textGitError). listed reports whether consume saw a file,
+// since git grep exits 1 when it lists none. A consume error of
+// wsgit.ErrStopStream stops the listing without an error.
+func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool,
+	consume func(io.Reader) error, listed func() bool) error {
+	g := newCodeGit(root, env)
 	args := []string{
 		"-c", "grep.fallbackToNoIndex=false", "-c", "grep.fullName=false",
 		"grep", "--untracked", "--no-recurse-submodules", "--no-textconv", "--no-color",
@@ -117,24 +131,24 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	// -e keeps a literal that starts with '-' an operand, and the trailing
 	// -- ends options with no pathspec; -z output needs no unquoting.
 	args = append(args, "-e", tp.prefilter, "--")
-	err = g.stream(ctx, nil, s.consume, args...)
+	err := g.stream(ctx, nil, consume, args...)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, 0, fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
+		return fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
 	}
 	if err != nil {
 		var exit *exec.ExitError
 		switch {
 		case errors.Is(err, errTextScan):
-			return nil, 0, err
-		case errors.As(err, &exit) && exit.ExitCode() == 1 && s.listed == 0:
+			return err
+		case errors.As(err, &exit) && exit.ExitCode() == 1 && !listed():
 			// git grep exits 1 when it lists nothing.
 		case errors.As(err, &exit):
-			return nil, 0, &textGitError{code: exit.ExitCode(), err: err}
+			return &textGitError{code: exit.ExitCode(), err: err}
 		default:
-			return nil, 0, &textGitError{code: -1, err: err}
+			return &textGitError{code: -1, err: err}
 		}
 	}
-	return s.rows, s.count, s.incomplete()
+	return nil
 }
 
 // textGitError reports a failed git grep without echoing its arguments or
@@ -257,6 +271,9 @@ type textScan struct {
 	offset  int
 	limit   int
 	lim     textLimits
+	// visit, when set, replaces scan for a file that passed every guard;
+	// SearchUsage reads files through the same guards with it.
+	visit func(rel string, f *os.File) error
 
 	br   *bufio.Reader
 	line []byte          // reused buffer for a line longer than br's buffer
@@ -335,6 +352,9 @@ func (s *textScan) file(rel string) error {
 	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
 		s.skipped++ // replaced between the check and the open
 		return nil
+	}
+	if s.visit != nil {
+		return s.visit(rel, f)
 	}
 	return s.scan(rel, f)
 }

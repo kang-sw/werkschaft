@@ -27,6 +27,7 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
+	dev             devHostedState     // Build-tag launch env state; empty in release builds.
 	outputHook      func()             // Test seam: after an append releases outputMu, before h.mu.
 	remoteCleanupMu sync.Mutex         // Serializes cleanup-proof persistence and retry.
 	hudLockMu       sync.Mutex         // Serializes source reconciliation, never lifecycle tracking.
@@ -222,6 +223,9 @@ type hostedJob struct {
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
+	// dev is a build-tag artifact claimed with scriptPath under scriptCleaning;
+	// empty in release builds.
+	dev devJobState
 	// stopIntent: the stop that set stopping was the user's (stopByUser).
 	// The first stop to set stopping decides it; it clears with stopping
 	// when the holder did not go. userStopped commits it where the job
@@ -355,6 +359,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	opts.Ring.Hydrate = hostedHydrator(opts)
 	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
+	h.devInit()
 	if _, err := rand.Read(h.hud.secret[:]); err != nil {
 		h.rings.CloseCold()
 		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
@@ -533,6 +538,7 @@ func (h *Hosted) scanExecHolders() wsholder.Listing {
 func (h *Hosted) Start() {
 	h.syncLockJobs()
 	h.sweepScripts()
+	h.devStart()
 	listing := h.scanExecHolders()
 	// An incomplete listing may omit a holder that still runs: a job whose
 	// holder it omits is only ended by an exit copy, never lost on the

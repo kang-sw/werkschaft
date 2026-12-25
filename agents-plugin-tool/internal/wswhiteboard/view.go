@@ -143,7 +143,11 @@ type TopicView struct {
 	Anchor       string
 	Dependencies []DependencyView
 	WaitingReady bool
-	Waiters      []DependencyView
+	// WaitingDropped is set whenever any waiting target is a dropped ticket,
+	// ready or not; consumers (page.tmpl, waitingSummary) pair it with
+	// WaitingReady, so it only changes the rendering of a ready wait.
+	WaitingDropped bool
+	Waiters        []DependencyView
 	// Doc is the topic's body, markdown with inline HTML written as is; empty
 	// when it has none. It renders above the items: open unless the topic is
 	// closed.
@@ -264,6 +268,20 @@ var liveCategories = []string{"feat", "bug", "refactor", "chore"}
 // package never reads a ticket tree.
 type TicketResolver interface {
 	TicketStatus(stem string) (status string, ok bool)
+}
+
+// TicketLeaseResolver is a TicketResolver extension that reports whether a
+// ticket's work has started, for WaitingReadyUnstartedWarning. started is
+// true when the host's ticket index holds an active lease on the stem or
+// the ticket is already closed on origin. known is false when the host has
+// no readable ticket index (a plain folder, an index-absent, unreadable or
+// partially read project); the warning then falls back to the board's own
+// evidence, an open implementing topic linked to the stem. Hosts call it
+// outside every board lock; it must still be bounded, read-only and
+// fail-open.
+type TicketLeaseResolver interface {
+	TicketResolver
+	TicketStarted(stem string) (started, known bool)
 }
 
 // TicketBadge is one linked ticket as a topic bar shows it.

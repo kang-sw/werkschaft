@@ -487,6 +487,11 @@ jobs:
           WS_SHARD_DEADLINE_SEC: "840"
         run: bash scripts/ci-test-shard.sh lite all
 
+      - name: Vet and test dev-tagged (wsdev) code
+        run: |
+          python scripts/ci_retry.py run wsdev-vet -- go vet -tags wsdev ./...
+          python scripts/ci_retry.py run wsdev-test -- go test -tags wsdev -count=1 -timeout 5m -run '^TestDevGo' ./internal/execjob ./internal/wsdashboard
+
       - name: Test wsflow package and release version contracts
         run: |
           python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v

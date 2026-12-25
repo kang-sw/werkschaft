@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind lists indexed definitions (limit 20, match_in default name) as grouped line ranges or JSON rows; text matches fill short pages. See ws/doc for limits.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind finds definitions, usages or code/comment/string zones (limit 20) as line-range rows; text fills short pages. See ws/doc.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1040,7 +1040,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions.",
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
         "kind": {
@@ -1054,22 +1054,19 @@
                 "const",
                 "var",
                 "macro",
-                "test"
+                "test",
+                "possible_call",
+                "import",
+                "type_ref",
+                "ref",
+                "code",
+                "comment",
+                "string"
               ],
               "type": "string"
             },
             {
               "items": {
-                "enum": [
-                  "def",
-                  "fn",
-                  "method",
-                  "type",
-                  "const",
-                  "var",
-                  "macro",
-                  "test"
-                ],
                 "type": "string"
               },
               "type": "array"
@@ -1102,7 +1099,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Path; absolute or root-relative unless split (refused; retry absolute).",
+          "description": "Absolute, or root-relative unless split.",
           "type": "string"
         },
         "pattern": {

@@ -434,7 +434,17 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			return h.failStart(j, holder, err)
 		}
 	}
-	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen, MonitorCPU: monitorHostedCPU(req)})
+	// A local payload (hold mode included) takes the build's Go launch env; a
+	// remote payload's worker computes its own.
+	spawnEnviron := req.Environ
+	if !remotePayload {
+		var closed bool
+		if spawnEnviron, closed = h.devPrepareLaunch(j, id, req.Environ); closed {
+			unlockAuthority()
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+	}
+	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(spawnEnviron), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen, MonitorCPU: monitorHostedCPU(req)})
 	unlockAuthority()
 	if err != nil {
 		h.mu.Lock()

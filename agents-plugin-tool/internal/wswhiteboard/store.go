@@ -439,6 +439,16 @@ type Outcome struct {
 	// "" when the batch carries none. It is for the caller's
 	// tool result only; no page shows it.
 	Info string
+	// StructuralWarnings holds the structural warning lines Info also
+	// carries (discussing_without_open_items, waiting_without_implementing),
+	// so a host can relay them without the lead-oriented nudges. Go-only:
+	// Outcome is never serialized.
+	StructuralWarnings []string
+	// WaitingReady holds the waiting_ready_unstarted candidates, sorted by
+	// topic. Info never carries that warning: the host renders it with
+	// WaitingReadyUnstartedWarning after the board locks are released and
+	// appends it to Info and StructuralWarnings itself. Go-only.
+	WaitingReady []WaitingReadyCandidate
 	// MockupBundles carries the binary snapshot zips captured by accepted
 	// full-HTML wb:panel src commands in this batch so BoardDB can commit them
 	// in the same transaction without putting binary blobs into State.

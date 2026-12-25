@@ -426,6 +426,15 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveCompanionRigStudioRuntime(w)
 		return
 	}
+	// A hashed live module that is cold while the source is held drops out
+	// of its route above (its wrapper yields no name); answer the hold as
+	// 503 no-store rather than letting it fall through to a 404.
+	if !strings.Contains(rest, "/") && strings.HasSuffix(rest, ".mjs") {
+		if snap := wsdevassets.Current(); snap.HoldErr() != nil {
+			writeLiveAssetError(w, r, snap, snap.HoldErr(), false)
+			return
+		}
+	}
 	replyID, sub, slash := strings.Cut(rest, "/")
 	switch {
 	case !slash:

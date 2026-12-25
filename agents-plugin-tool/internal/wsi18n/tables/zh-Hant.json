@@ -8325,6 +8325,7 @@
   "wb.topics.related": "相關主題：{0}",
   "wb.updated": "最後變更",
   "wb.waiting.allResolved": "所有目標已解決",
+  "wb.waiting.blockerDropped": "阻塞項已被放棄——請重新檢查這項工作",
   "wb.waiting.derived": "根據未完成的決策或確認項推導",
   "wb.waiting.dropped": "已放棄",
   "wb.waiting.open": "尚未完成",
