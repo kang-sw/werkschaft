@@ -8311,6 +8311,7 @@
   "wb.topics.related": "Related topics: {0}",
   "wb.updated": "last change",
   "wb.waiting.allResolved": "All targets resolved",
+  "wb.waiting.blockerDropped": "A blocker was dropped — re-check this work",
   "wb.waiting.derived": "Derived from open policy or check items",
   "wb.waiting.dropped": "Dropped",
   "wb.waiting.open": "Still open",

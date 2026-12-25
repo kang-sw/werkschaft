@@ -143,7 +143,9 @@ type TopicView struct {
 	Anchor       string
 	Dependencies []DependencyView
 	WaitingReady bool
-	Waiters      []DependencyView
+	// WaitingDropped marks a ready wait that resolved partly via a dropped ticket.
+	WaitingDropped bool
+	Waiters        []DependencyView
 	// Doc is the topic's body, markdown with inline HTML written as is; empty
 	// when it has none. It renders above the items: open unless the topic is
 	// closed.

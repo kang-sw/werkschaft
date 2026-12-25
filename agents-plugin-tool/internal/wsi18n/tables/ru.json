@@ -8311,6 +8311,7 @@
   "wb.topics.related": "Связанные темы: {0}",
   "wb.updated": "последнее изменение",
   "wb.waiting.allResolved": "Все цели решены",
+  "wb.waiting.blockerDropped": "Блокер отменён — перепроверьте эту работу",
   "wb.waiting.derived": "Определено по открытым вопросам или проверкам",
   "wb.waiting.dropped": "Отменено",
   "wb.waiting.open": "Ещё открыто",
