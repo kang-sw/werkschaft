@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2e9866f1be541ff5
 sage-review-completeness-reviewed: 2e9866f1be541ff5
+completed: 2026-12-25
 ---
 
 # Detect and auto-replace long-lived whiteboard executor on MCP namespace rotation (#441)
