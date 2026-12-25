@@ -298,9 +298,11 @@ modal = false,
 withAccount = true,
 withVoice = true,
 withExtensions = true,
+withAbout = true,
 withCompanion = false,
 withCompactionWidget = true,
 withExtras = true,
+extraQuery = "",
 locale = enTable
 } = opts;
 const {doc, docListeners} = createFakeDOM();
@@ -337,7 +339,7 @@ doc.body.append(view);
 const messages = [];
 const winListeners = [];
 const timers = [];
-const url = new URL("http://localhost:4123/settings?scope=global&frame=1" + (modal ? "&modal=1" : ""));
+const url = new URL("http://localhost:4123/settings?scope=global&frame=1" + (modal ? "&modal=1" : "") + extraQuery);
 const store = new Map();
 const win = {
 localStorage: {
@@ -402,6 +404,19 @@ const eEl = doc.createElement("div");
 eEl.className = "extensions-inner";
 win.WsSettingsExtensions = {
 create: () => ({element: eEl, refresh() {}, teardownPanels() {}})
+};
+}
+const aboutCalls = {open: 0, teardown: 0, destroy: 0};
+if (withAbout) {
+const aEl = doc.createElement("div");
+aEl.className = "about-inner";
+win.WsSettingsAbout = {
+create: () => ({
+element: aEl,
+open() { aboutCalls.open++; },
+teardown() { aboutCalls.teardown++; },
+destroy() { aboutCalls.destroy++; }
+})
 };
 }
 if (withCompanion) {
@@ -562,7 +577,7 @@ const btn = sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.
 assert.ok(btn, `left-rail button for ${secId} must exist`);
 btn.click();
 }
-return {view, doc, win, search, searchWrap, filters, sectionsNav, content, messages, timers, typeSearch, dispatchKey, clickSection};
+return {view, doc, win, search, searchWrap, filters, sectionsNav, content, messages, timers, aboutCalls, typeSearch, dispatchKey, clickSection};
 }
 test("pages.go registers dashboard-settings-search.js before dashboard-settings.js and dashboard-settings-search.css after dashboard-settings.css", () => {
 const pages = require("./testdata/pages-source.cjs").pagesSource();
@@ -664,6 +679,10 @@ h.content.querySelectorAll("[data-search-hit-key^='dashboard.voice_']").length,
 // Extensions panel present -> marketplace/extensions hits appear
 h.typeSearch("marketplace");
 assert.equal(h.content.querySelectorAll("[data-search-section='extensions']").length, 1);
+// About panel present -> license/notices keywords reach the About section
+h.typeSearch("license");
+assert.equal(h.content.querySelectorAll("[data-search-section='about']").length, 1, "license search hits the About section");
+assert.equal(h.aboutCalls.open, 0, "search never opens the About panel (no /api/about fetch while searching)");
 // Cross-section match across multiple sections with <mark class="qhit"> and nav sync
 h.typeSearch("compaction");
 const secs = h.content.querySelectorAll(".search-sec").map(s => s.dataset.searchSection);
@@ -754,6 +773,27 @@ assert.ok(policy.scrolledIntoView > 0, "chip bar scrolled into view");
 assert.ok(policy.focused > 0, "chip bar focused by search jump");
 const subtabs = h.content.querySelector(".subtabs");
 assert.ok(subtabs && h.content.children.indexOf(policy) < h.content.children.indexOf(subtabs), "chip bar sits above adapter subtabs");
+});
+test("?section=about deep-links to the About panel, opens it once, and tears it down on leave and on search", async () => {
+const h = await mountSettings({extraQuery: "&section=about"});
+const active = h.sectionsNav.querySelector("[aria-current='true']");
+assert.equal(active && active.dataset.settingsSection, "about", "deep link selects the about section");
+assert.ok(h.content.querySelector(".about-inner"), "about panel element is mounted");
+assert.equal(h.aboutCalls.open, 1, "opening the section opens the panel once");
+const teardownBefore = h.aboutCalls.teardown;
+h.typeSearch("license");
+assert.ok(h.aboutCalls.teardown > teardownBefore, "active search tears the About panel down");
+h.typeSearch("");
+const opensAfterSearch = h.aboutCalls.open;
+assert.ok(opensAfterSearch >= 2, "clearing search re-opens the About panel");
+const teardownBeforeLeave = h.aboutCalls.teardown;
+h.clickSection("adapters");
+assert.ok(h.aboutCalls.teardown > teardownBeforeLeave, "leaving the section tears the About panel down");
+assert.equal(h.content.querySelector(".about-inner"), null, "about panel is unmounted after leave");
+});
+test("About section is hidden from the rail when the About panel script is absent", async () => {
+const h = await mountSettings({withAbout: false});
+assert.equal(h.sectionsNav.querySelector("[data-settings-section='about']"), null);
 });
 
 test("clear button, left-rail click, and capture-phase Escape clear search without closing settings modal", async () => {
@@ -856,6 +896,7 @@ const keys = [
 "js.settings.search.panel.account",
 "js.settings.search.panel.voice",
 "js.settings.search.panel.extensions",
+"js.settings.search.panel.about",
 "js.settings.search.panel.companion_avatars",
 "js.settings.search.panel.companion_soul"
 ];
