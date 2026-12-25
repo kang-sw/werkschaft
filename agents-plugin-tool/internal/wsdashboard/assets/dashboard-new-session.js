@@ -414,6 +414,14 @@
           setErr("");
           syncControls();
         },
+        // Picking an SSH profile only selects it; the remote switch grants.
+        profile: function (name) {
+          if (!rpLive(P, gen) || P.busy) return;
+          draft.pickProfile(name);
+          draft.state.notice = "";
+          setErr("");
+          syncControls();
+        },
         close: function () { railPopClose(true); },
         resize: function () {
           wsReadPhase(function () { if (rpLive(P, gen)) railPopPlace(true); });
@@ -504,7 +512,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -856,6 +864,12 @@
       };
       // Omit the pre-router field on daemons that do not advertise support.
       if (draft && draft.state.preRouterSupported) form.userMessagePreRouter = controls.userMessagePreRouter;
+      // Only a draft whose daemon advertised the remote grant can turn it on;
+      // the preflight rechecks the profile before anything is sent.
+      if (controls.computerUseRemote === true) {
+        form.computerUseRemoteAccess = true;
+        form.computerUseRemoteProfile = controls.computerUseRemoteProfile;
+      }
       // Omit workflow_mode when following workspace default or unsupported.
       if (wmCapable() && P.workflowMode) form.workflowMode = P.workflowMode;
       // A touched posture is kept even while support is unknown; the forced

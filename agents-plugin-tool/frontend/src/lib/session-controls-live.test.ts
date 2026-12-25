@@ -623,10 +623,11 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   await flush();
   const pop = await openPanel(dom);
 
-  const bands = pop.querySelectorAll('.d-sc-restart');
+  // The remote band exists but stays hidden while its grant is not pending.
+  const bands = pop.querySelectorAll('.d-sc-restart').filter((band: any) => !band.hidden);
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((band: any) => band.querySelector('.d-sc-badge').getAttribute('data-restart')), pending);
-  const stops = pop.querySelectorAll('[data-stop]');
+  const stops = pop.querySelectorAll('[data-stop]').filter((stop: any) => !stop.parentNode.hidden);
   assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), pending);
   for (const stop of stops) {
     assert.equal(stop.getAttribute('data-safe'), '0');
@@ -964,4 +965,221 @@ test('curlAccess requires strict SupportHarness.curl_access === true across disc
   await flush();
   assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
   c2.destroy();
+});
+
+const REMOTE_PROFILES = [
+  { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
+  { name: 'mac-mini', host: 'mini.lan' },
+];
+
+// Mirrors the daemon's remote validation on POST /agents/<id>/settings: the
+// pair binds only a configured profile, false clears the binding, and a
+// profile without the bit (or an unknown profile) is HTTP 400. The shared
+// fixture route handles every other key.
+function remoteSettingsRoute(env: () => any, configured: () => string[]) {
+  return (_url: string, _init: any, call: any) => {
+    const dom = env();
+    const body = call.body || {};
+    const settings = '/agents/' + encodeURIComponent(dom.agent.id) + '/settings';
+    const remote = 'computer_use_remote_access' in body || 'computer_use_remote_profile' in body;
+    if (call.method !== 'POST' || new URL(call.url, 'http://127.0.0.1').pathname !== settings || !remote) return dom.route(call);
+    const access = body.computer_use_remote_access;
+    const profile = body.computer_use_remote_profile;
+    if (typeof access !== 'boolean') return dom.makeResponse(400, { error: 'computer_use_remote_profile requires computer_use_remote_access' });
+    if (access) {
+      if (typeof profile !== 'string' || !configured().includes(profile)) {
+        return dom.makeResponse(400, { error: 'unknown SSH profile ' + JSON.stringify(profile) });
+      }
+      dom.agent.computer_use_remote_access = true;
+      dom.agent.computer_use_remote_profile = profile;
+    } else {
+      delete dom.agent.computer_use_remote_access;
+      delete dom.agent.computer_use_remote_profile;
+    }
+    return dom.makeResponse(200, { ...dom.agent });
+  };
+}
+
+function remoteSupport(profiles: unknown[] = REMOTE_PROFILES) {
+  return [{
+    harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true,
+    curl_access: true, whiteboard_sidecar: true, computer_use_remote_access: true, computer_use_remote_profiles: profiles,
+  }];
+}
+
+function remotePosts(dom: any, id: string) {
+  return postCalls(dom, '/agents/' + id + '/settings')
+    .map((call: any) => call.body)
+    .filter((body: any) => 'computer_use_remote_access' in body || 'computer_use_remote_profile' in body);
+}
+
+function profileRadios(pop: any) {
+  return pop.querySelector('[data-remote-profiles]').querySelectorAll('[data-remote-profile]');
+}
+
+test('live remote control picks a profile locally, binds the pair in one write, rebinds, and off clears server-side', async () => {
+  let configured = REMOTE_PROFILES.map(p => p.name);
+  let ref: any;
+  const env = setupLive({
+    id: 'live-remote',
+    agent: { whiteboard_only_rev: 1, process: true, computer_use_remote_access_effective: false },
+    // Malformed, duplicate, and extra members are sanitized away.
+    support: remoteSupport([...REMOTE_PROFILES, { name: '', host: 'blank' }, { name: 'wsl-build', host: 'dupe' }, { host: 'nameless' }]),
+    fetchImpl: remoteSettingsRoute(() => ref, () => configured),
+  });
+  ref = env.dom;
+  const { dom, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+
+  assert.equal(rowIn(pop, 'computerUse').querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  let remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.hidden, false);
+  assert.equal(remote.disabled, true, 'two offered profiles: nothing is preselected');
+  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 7');
+
+  // A pick while off only selects.
+  profileRadios(pop)[1].click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote'), []);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+
+  // Enabling sends the pair together.
+  remote.click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote'), [{ computer_use_remote_access: true, computer_use_remote_profile: 'mac-mini' }]);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'true');
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '1 / 7');
+  const band = pop.querySelectorAll('.d-sc-restart').filter((b: any) => !b.hidden);
+  assert.deepEqual(band.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), ['computerUseRemote'],
+    'remote grant pending until the launch snapshot catches up');
+
+  // A different profile while on rebinds in one write.
+  profileRadios(pop)[0].click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(1), [{ computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' }]);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true', 'false']);
+
+  // Off sends only the bit; the server clears the profile.
+  rowIn(pop, 'computerUseRemote').click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(2), [{ computer_use_remote_access: false }]);
+  assert.equal(dom.agent.computer_use_remote_profile, undefined);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true', 'false'], 'the last pick stays selected locally');
+
+  // The profile leaves the config between discovery and the click: 400, no grant, support re-read.
+  configured = ['mac-mini'];
+  dom.state.support = remoteSupport([REMOTE_PROFILES[1]]);
+  const supportReads = dom.fetchCalls.filter((call: any) => call.url === '/support/choices').length;
+  rowIn(pop, 'computerUseRemote').click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(3), [{ computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' }]);
+  assert.equal(dom.agent.computer_use_remote_access, undefined, 'a refused bind grants nothing');
+  assert.ok(dom.fetchCalls.filter((call: any) => call.url === '/support/choices').length > supportReads, 'refusal re-reads support');
+  assert.equal(hookState.warn.length > 0 || pop.querySelector('.d-sc-notice').textContent !== '', true, 'refusal is surfaced');
+  await flush();
+  remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.dataset.remoteProfile), ['mac-mini']);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true'],
+    'only the sole remaining profile is preselected, never the vanished one');
+
+  // Every remote write is a pair or a bare false; never profile-only or null.
+  for (const body of remotePosts(dom, 'live-remote')) {
+    assert.equal(typeof body.computer_use_remote_access, 'boolean');
+    if (body.computer_use_remote_access) assert.equal(typeof body.computer_use_remote_profile, 'string');
+    else assert.equal('computer_use_remote_profile' in body, false);
+  }
+  control.destroy();
+});
+
+test('stale live remote grant stays revocable when its profile vanishes or support is missing', async () => {
+  let ref: any;
+  const env = setupLive({
+    id: 'live-remote-stale',
+    agent: {
+      whiteboard_only_rev: 1, process: true,
+      computer_use_remote_access: true, computer_use_remote_profile: 'gone-host', computer_use_remote_access_effective: true,
+    },
+    support: remoteSupport([REMOTE_PROFILES[0]]),
+    fetchImpl: remoteSettingsRoute(() => ref, () => ['wsl-build']),
+  });
+  ref = env.dom;
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+
+  const remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.disabled, false);
+  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.deepEqual(profileRadios(pop).map((r: any) => [r.dataset.remoteProfile, r.getAttribute('aria-checked'), r.disabled]),
+    [['wsl-build', 'false', false], ['gone-host', 'true', true]]);
+  assert.deepEqual(remotePosts(dom, 'live-remote-stale'), [], 'opening never rebinds to another profile');
+  remote.click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote-stale'), [{ computer_use_remote_access: false }]);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'false');
+  control.destroy();
+
+  // A daemon that no longer advertises the remote grant still lets a stale grant be revoked.
+  let oldRef: any;
+  const old = setupLive({
+    id: 'live-remote-old',
+    agent: { whiteboard_only_rev: 1, process: true, computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' },
+    support: [{ harness: 'claude', lead: true, available: true, computer_use_access: true, curl_access: true }],
+    fetchImpl: remoteSettingsRoute(() => oldRef, () => ['wsl-build']),
+  });
+  oldRef = old.dom;
+  const c2 = composer(old.hooks as any, old.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...old.dom.agent });
+  await flush();
+  const pop2 = await openPanel(old.dom);
+  const staleRow = rowIn(pop2, 'computerUseRemote');
+  assert.equal(staleRow.hidden, false);
+  assert.equal(staleRow.disabled, false);
+  assert.equal(profileRadios(pop2)[0].disabled, true, 'without support a profile cannot be rebound');
+  profileRadios(pop2)[0].click();
+  ownerFor('live-remote-old').pickProfile('wsl-build', tr);
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), []);
+  staleRow.click();
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }]);
+  assert.equal(rowIn(pop2, 'computerUseRemote').hidden, true, 'revoked on an old daemon: the row hides again');
+  ownerFor('live-remote-old').change('computerUseRemote', true, tr);
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }], 'no grant without support');
+  c2.destroy();
+});
+
+test('old daemon hides remote control and never sends remote keys', async () => {
+  const env = setupLive({ id: 'live-remote-none', agent: { whiteboard_only_rev: 1, process: true } });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  assert.equal(rowIn(pop, 'computerUseRemote').hidden, true);
+  assert.equal(pop.querySelector('[data-remote-profiles]').hidden, true);
+  assert.equal(rowIn(pop, 'computerUse').querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 6');
+  ownerFor('live-remote-none').change('computerUseRemote', true, tr);
+  ownerFor('live-remote-none').pickProfile('wsl-build', tr);
+  await flush();
+  rowIn(pop, 'computerUse').click();
+  await flush();
+  const bodies = postCalls(dom, '/agents/live-remote-none/settings').map((call: any) => call.body);
+  assert.deepEqual(bodies, [{ computer_use_access: true }], 'local toggle writes only the local bit');
+  control.destroy();
 });

@@ -220,6 +220,20 @@
 .d-session-controls [aria-checked="true"] .d-sc-switch { background: color-mix(in srgb, var(--wb-primary) 35%, var(--wb-card)); }
 .d-session-controls [aria-checked="true"] .d-sc-switch::before { background: var(--wb-primary); transform: translateX(12px); }
 .d-session-controls :disabled .d-sc-switch { opacity: .45; }
+/* SSH profile picker rows under the remote desktop-control switch. */
+.d-session-controls .d-sc-radio {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wb-muted-fg) 20%, var(--wb-muted));
+}
+.d-session-controls [aria-checked="true"] .d-sc-radio {
+  background: var(--wb-primary);
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--wb-primary) 35%, var(--wb-card));
+}
+.d-session-controls :disabled .d-sc-radio { opacity: .45; }
 .d-session-controls .d-sc-disclosure {
   display: flex;
   align-items: center;

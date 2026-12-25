@@ -1,9 +1,21 @@
 import { holdConfirm } from "./hold-confirm.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections } from "./session-controls.ts";
 
 export function permissionCount(s: Selections): number {
   return Number(s.dashboardControl) + Number(s.convHistory) + Number(s.extChat.length > 0)
-    + Number(s.computerUse) + Number(s.curlAccess) + Number(s.hiring);
+    + Number(s.computerUse) + Number(!!s.computerUseRemote) + Number(s.curlAccess) + Number(s.hiring);
+}
+
+// The remote row shows for a supporting daemon, and for a stale grant so it
+// can still be revoked. An old daemon never reports the field.
+export function remoteVisible(s: PanelState): boolean {
+  return s.computerRemoteSupported === true || !!s.computerUseRemote;
+}
+
+// The pending or bound profile only when it is currently offered.
+export function remoteChoice(s: PanelState): RemoteProfile | undefined {
+  const name = s.computerRemoteProfile || "";
+  return name ? s.computerRemoteProfiles?.find(p => p.name === name) : undefined;
 }
 
 function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, cls: string, text?: string) {
@@ -23,29 +35,28 @@ function attr(el: HTMLElement, name: string, value: string) {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function row(parent: HTMLElement, label: string, key?: ControlKey) {
+function row(parent: HTMLElement, label: string, key?: ControlKey, kind = key === "extChat" ? "disclosure" : "switch") {
   const el = button(parent, "row");
   if (key) el.dataset.control = key;
-  if (key !== "extChat") el.setAttribute("role", "switch");
+  if (kind !== "disclosure") el.setAttribute("role", kind);
   el.setAttribute("aria-label", label);
   const meta = add(el, "span", "meta");
   const name = add(meta, "span", "name", label);
   const hint = add(meta, "span", "hint");
-  const indicator = add(el, "span", key === "extChat" ? "disclosure" : "switch");
+  const indicator = add(el, "span", kind);
   indicator.setAttribute("aria-hidden", "true");
   return { el, name, hint, indicator };
 }
 
 type Row = ReturnType<typeof row>;
 
-function column(parent: HTMLElement, label: string, note: string, count?: number) {
+function column(parent: HTMLElement, label: string, note: string) {
   const col = add(parent, "section", "column");
   col.setAttribute("aria-label", label);
   const head = add(col, "div", "heading");
   const name = add(head, "span", "title", label);
-  if (count) add(name, "span", "total", String(count));
   add(head, "span", "note", note);
-  return col;
+  return { col, name };
 }
 
 function selection(ids: readonly string[]) {
@@ -95,10 +106,11 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const count = add(counter, "b", "count");
   const meter = add(counter, "span", "meter");
   meter.setAttribute("aria-hidden", "true");
-  const segments = Array.from({ length: 6 }, () => add(meter, "i", "segment"));
+  // One segment per visible permission row; update() resizes it.
+  const segments: HTMLElement[] = [];
 
   const columns = add(root, "div", "columns");
-  const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember"));
+  const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember")).col;
   const unsupported = tr("js.controls.unsupported");
   const unavailable = add(modes, "div", "unavailable", unsupported);
   const board = row(modes, tr("js.controls.whiteboard"), "whiteboardOnly");
@@ -107,7 +119,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const preRouter = row(modes, tr("js.controls.pre_router"), "userMessagePreRouter");
   preRouter.el.classList.add("d-sc-pre-router");
 
-  const rights = column(columns, permissions, tr("js.controls.reset"), segments.length);
+  const rightsColumn = column(columns, permissions, tr("js.controls.reset"));
+  const rights = rightsColumn.col;
+  const total = add(rightsColumn.name, "span", "total");
   const dashboard = row(rights, tr("js.dc.short"), "dashboardControl");
   const history = row(rights, tr("js.controls.history"), "convHistory");
   const chat = row(rights, tr("js.lead.ext_chat"), "extChat");
@@ -116,8 +130,15 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   list.setAttribute("aria-label", tr("js.lead.ext_chat"));
   const plugins = new Map<string, Row>();
   const computer = row(rights, tr("js.computer_use.title"), "computerUse");
+  const remote = row(rights, tr("js.controls.computer_remote"), "computerUseRemote");
+  const profileList = add(rights, "div", "sub");
+  profileList.setAttribute("role", "radiogroup");
+  profileList.setAttribute("aria-label", tr("js.controls.computer_remote_profile"));
+  profileList.dataset.remoteProfiles = "1";
+  const profiles = new Map<string, Row>();
   const curl = row(rights, tr("js.controls.curl"), "curlAccess");
-  const hiring = row(rights, tr("js.hire.root.title"), "hiring");
+  // The grant needs a live session, so a draft never shows Hiring.
+  const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring");
 
   const notice = add(root, "div", "notice");
   notice.setAttribute("role", "status");
@@ -144,8 +165,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
   bind(computer, "computerUse");
+  bind(remote, "computerUseRemote");
   bind(curl, "curlAccess");
-  bind(hiring, "hiring");
+  if (hiring) bind(hiring, "hiring");
 
   chat.el.addEventListener("click", () => {
     if (!state || chat.el.disabled) return;
@@ -159,6 +181,12 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const next = selection(state.extChat);
     if (!next.delete(id)) next.add(id);
     options.change("extChat", [...next].sort());
+  }, { signal });
+  profileList.addEventListener("click", event => {
+    const el = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-remote-profile]") : null;
+    const name = el?.dataset.remoteProfile;
+    if (!state || !el || el.disabled || !name || profiles.get(name)?.el !== el) return;
+    if (name !== state.computerRemoteProfile) options.profile?.(name);
   }, { signal });
 
   function show(el: HTMLElement, visible: boolean) {
@@ -235,6 +263,41 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     }
   }
 
+  // Offered profiles plus a bound one that disappeared, so the grant it still
+  // names stays visible. A choice is never moved to another profile here.
+  function drawProfiles(s: PanelState, visible: boolean) {
+    const offered = s.computerRemoteProfiles ?? [];
+    const bound = s.computerUseRemote ? s.computerRemoteProfile || "" : "";
+    const items: { name: string; profile?: RemoteProfile }[] = offered.map(p => ({ name: p.name, profile: p }));
+    if (bound && !offered.some(p => p.name === bound)) items.push({ name: bound });
+    const shown = visible && items.length > 0;
+    show(profileList, shown);
+    const names = new Set(shown ? items.map(item => item.name) : []);
+    for (const [name, target] of profiles) {
+      if (names.has(name)) continue;
+      target.el.remove();
+      profiles.delete(name);
+      resized = true;
+    }
+    if (!shown) return;
+    // Picking only selects; a profile change on a live grant is one write.
+    const locked = s.busy || s.computerRemoteSupported !== true;
+    let cursor = profileList.firstElementChild;
+    for (const { name, profile } of items) {
+      let target = profiles.get(name);
+      if (!target) {
+        target = row(profileList, name, undefined, "radio");
+        target.el.dataset.remoteProfile = name;
+        profiles.set(name, target);
+        resized = true;
+      }
+      if (cursor !== target.el) profileList.insertBefore(target.el, cursor);
+      cursor = target.el.nextElementSibling;
+      const where = profile ? [profile.host, profile.os].filter(Boolean).join(" · ") : tr("js.controls.computer_remote_gone");
+      draw(target, name === (s.computerRemoteProfile || ""), locked || !profile, where, [name, where].filter(Boolean).join(" · "));
+    }
+  }
+
   function restart(key: RestartKey, target: Row) {
     const band = add(rights, "div", "restart");
     target.el.after(band);
@@ -274,7 +337,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   const restarts = draft ? [] : [
     restart("dashboardControl", dashboard), restart("convHistory", history),
-    restart("extChat", chat), restart("computerUse", computer),
+    restart("extChat", chat), restart("computerUse", computer), restart("computerUseRemote", remote),
   ];
   host.appendChild(root);
 
@@ -297,8 +360,15 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       resized = true;
     }
     if (preRouterChip) show(preRouterChip, preRouterOn);
-    const n = permissionCount(s) - Number(draft && s.hiring);
+    const remoteShown = remoteVisible(s);
+    // The meter counts the permission rows this surface shows.
+    const meterRows = [s.dashboardControl, s.convHistory, s.extChat.length > 0, s.computerUse,
+      ...(remoteShown ? [s.computerUseRemote] : []), s.curlAccess, ...(hiring ? [s.hiring] : [])];
+    const n = meterRows.filter(Boolean).length;
+    while (segments.length < meterRows.length) segments.push(add(meter, "i", "segment"));
+    while (segments.length > meterRows.length) segments.pop()?.remove();
     text(count, n + " / " + segments.length);
+    text(total, String(segments.length));
     segments.forEach((segment, i) => segment.classList.toggle("is-on", i < n));
 
     show(unavailable, !s.capable);
@@ -317,16 +387,38 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       s.dashboardSupported ? tr("js.dc.desc") : unsupported);
     draw(history, s.convHistory, s.busy, tr("js.controls.history_hint"), tr("js.lead.conv_history.hint"));
     drawPlugins(s);
-    const computerHint = !s.computerSupported ? unsupported : s.readOnly ? tr("js.computer_use.read_only") : "";
+    const readOnly = s.readOnly ? tr("js.computer_use.read_only") : "";
+    const computerHint = !s.computerSupported ? unsupported : readOnly;
+    // With a remote row beside it, the local row names its own target.
+    const computerName = tr(remoteShown ? "js.controls.computer_local" : "js.computer_use.title");
+    text(computer.name, computerName);
+    attr(computer.el, "aria-label", computerName);
     draw(computer, s.computerUse, s.busy || !s.computerSupported,
-      computerHint || tr("js.controls.computer_hint"), computerHint || tr("js.computer_use.hint"));
+      computerHint || tr(remoteShown ? "js.controls.computer_local_hint" : "js.controls.computer_hint"),
+      computerHint || tr("js.computer_use.hint"));
+    show(remote.el, remoteShown);
+    const choice = remoteChoice(s);
+    const remoteOn = !!s.computerUseRemote;
+    const offered = s.computerRemoteProfiles?.length ?? 0;
+    // Turning on needs support and an offered profile; a grant that is on can
+    // always be turned off, even when its profile or support disappeared.
+    const remoteHint = remoteOn
+      ? (!choice ? tr("js.controls.computer_remote_missing", s.computerRemoteProfile || "")
+        : readOnly || (s.computerUse ? tr("js.controls.computer_target") : ""))
+      : s.computerRemoteSupported !== true ? unsupported
+      : !offered ? tr("js.controls.computer_remote_setup")
+      : !choice ? tr("js.controls.computer_remote_pick") : readOnly;
+    draw(remote, remoteOn, s.busy || (!remoteOn && (s.computerRemoteSupported !== true || !choice)),
+      remoteHint || tr("js.controls.computer_remote_hint"), remoteHint || tr("js.controls.computer_remote_desc"));
+    drawProfiles(s, remoteShown);
     const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
     draw(curl, s.curlAccess, s.busy || !s.curlSupported,
       curlHint || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
-    const hiringHint = draft ? tr("js.controls.hiring_new")
-      : s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
-    draw(hiring, !draft && s.hiring, s.busy || draft || s.hiringDisabled,
-      hiringHint || tr("js.controls.hiring_hint"), hiringHint || tr("js.hire.root.desc"));
+    if (hiring) {
+      const hiringHint = s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
+      draw(hiring, s.hiring, s.busy || s.hiringDisabled,
+        hiringHint || tr("js.controls.hiring_hint"), hiringHint || tr("js.hire.root.desc"));
+    }
     for (const item of restarts) item.update(s, revised);
     text(notice, s.notice || "");
     if (resized) {
@@ -345,6 +437,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       boardHold?.destroy();
       for (const item of restarts) item.controller?.destroy();
       plugins.clear();
+      profiles.clear();
       state = undefined;
       root.remove();
     },

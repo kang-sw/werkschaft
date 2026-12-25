@@ -1,7 +1,8 @@
 import type { ToggleView } from "../session-hire-model.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
 import { mount, permissionCount } from "./session-controls-panel.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey } from "./session-controls.ts";
+import { remoteProfiles } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RemoteProfile, RestartKey } from "./session-controls.ts";
 
 interface Agent {
   id: string;
@@ -35,6 +36,9 @@ interface Agent {
   conv_history_access_effective?: boolean;
   computer_use_access?: boolean;
   computer_use_access_effective?: boolean;
+  computer_use_remote_access?: boolean;
+  computer_use_remote_profile?: string;
+  computer_use_remote_access_effective?: boolean;
   curl_access?: boolean;
   ext_chat_access?: string[];
   ext_chat_access_effective?: string[];
@@ -45,6 +49,8 @@ interface Support {
   lead?: boolean;
   dashboard_control?: boolean;
   computer_use_access?: boolean;
+  computer_use_remote_access?: boolean;
+  computer_use_remote_profiles?: unknown;
   curl_access?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
@@ -72,7 +78,8 @@ type BoardInfo = { on: boolean; rev: number; preRouter?: PreRouterInfo };
 type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
-  extChat: "ext_chat_access", computerUse: "computer_use_access", curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
+  extChat: "ext_chat_access", computerUse: "computer_use_access", computerUseRemote: "computer_use_remote_access",
+  curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
 } as const;
 
 function ids(values?: string[]) {
@@ -82,7 +89,7 @@ function ids(values?: string[]) {
 function pending(st: Agent): RestartKey[] {
   if (!st.process) return [];
   const result: RestartKey[] = [];
-  for (const key of ["dashboardControl", "convHistory", "computerUse"] as const) {
+  for (const key of ["dashboardControl", "convHistory", "computerUse", "computerUseRemote"] as const) {
     const field = settings[key];
     if (!!st[field] !== !!st[`${field}_effective`]) result.push(key);
   }
@@ -145,6 +152,8 @@ class LiveOwner {
   private catalog?: AbortController;
   private legacyComputer = false;
   private probedComputer = false;
+  // The profile picked while the remote grant is off. It grants nothing.
+  private remotePick = "";
   private plugins: ControlPlugin[] = [];
   private hire?: ToggleView;
   private hireRead = 0;
@@ -337,6 +346,9 @@ class LiveOwner {
       user_message_pre_router: h.user_message_pre_router,
       dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
       curl_access: h.curl_access,
+      // Remote fields exist only for a daemon that advertises the grant.
+      ...(h.computer_use_remote_access === true
+        ? { computer_use_remote_access: true, computer_use_remote_profiles: remoteProfiles(h.computer_use_remote_profiles) } : {}),
     }));
     this.legacyComputer = this.probedComputer = false;
     this.probeComputer();
@@ -386,6 +398,14 @@ class LiveOwner {
     const computerEvidence = this.legacyComputer || typeof st?.computer_use_access === "boolean"
       || typeof st?.computer_use_access_effective === "boolean";
     const listeners = [...this.listeners];
+    const remoteSupported = h?.computer_use_remote_access === true;
+    const offered = remoteSupported ? h.computer_use_remote_profiles as RemoteProfile[] : [];
+    const remoteOn = !!st?.computer_use_remote_access;
+    // A live grant shows its bound profile, even one that disappeared. Off,
+    // the pick stands only while offered; a sole profile is preselected.
+    const remoteProfile = remoteOn ? st?.computer_use_remote_profile || ""
+      : offered.some(p => p.name === this.remotePick) ? this.remotePick
+      : offered.length === 1 ? offered[0]?.name ?? "" : "";
     const boardBusy = !eligible || !!this.setting || listeners.some(l => l.blocked());
     const busy = boardBusy || !st?.can_control;
     return {
@@ -401,6 +421,8 @@ class LiveOwner {
       dashboardSupported: !!h?.dashboard_control, dashboardControl: !!st?.dashboard_control_access,
       computerSupported: h?.computer_use_access ?? (!!h && computerEvidence),
       computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
+      computerRemoteSupported: remoteSupported, computerRemoteProfiles: offered,
+      computerUseRemote: remoteOn, computerRemoteProfile: remoteProfile,
       curlSupported: h?.curl_access === true,
       curlAccess: !!st?.curl_access,
       convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
@@ -427,11 +449,38 @@ class LiveOwner {
       return;
     }
     if (s.busy) return;
+    if (key === "computerUseRemote") {
+      if (typeof value !== "boolean" || value === s.computerUseRemote) return;
+      // Off clears the bound profile server-side and stays available for a
+      // stale grant; on always sends the pair for an offered profile.
+      if (!value) void this.write(key, false, { computer_use_remote_access: false });
+      else this.bindRemote(s, s.computerRemoteProfile || "");
+      return;
+    }
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
       || (key === "curlAccess" && !s.curlSupported)
       || (key === "hiring" && s.hiringDisabled)) return;
     void this.write(key, typeof value === "boolean" ? value : [...value]);
+  }
+
+  // Off, a pick only selects; on, it rebinds the grant in one write.
+  pickProfile(name: string, tr: Hooks["tr"]) {
+    const s = this.view(tr);
+    if (s.busy || name === s.computerRemoteProfile) return;
+    if (s.computerUseRemote) {
+      this.bindRemote(s, name);
+    } else if (s.computerRemoteSupported && s.computerRemoteProfiles?.some(p => p.name === name)) {
+      this.remotePick = name;
+      this.draw();
+    }
+  }
+
+  private bindRemote(s: PanelState, profile: string) {
+    if (!s.computerRemoteSupported || !s.computerRemoteProfiles?.some(p => p.name === profile)) return;
+    this.remotePick = profile;
+    void this.write("computerUseRemote", true,
+      { computer_use_remote_access: true, computer_use_remote_profile: profile }, { computerRemoteProfile: profile });
   }
 
   stop(key: RestartKey, held: boolean, tr: Hooks["tr"]) {
@@ -440,17 +489,18 @@ class LiveOwner {
     void this.write("stop", held);
   }
 
-  private async write(key: Exclude<WriteKey, "whiteboardOnly" | "userMessagePreRouter">, value: boolean | readonly string[]) {
+  private async write(key: Exclude<WriteKey, "whiteboardOnly" | "userMessagePreRouter">, value: boolean | readonly string[],
+    wire?: object, overlay?: Partial<PanelState>) {
     const id = encodeURIComponent(this.id);
     const path = key === "hiring" ? "/s/" + id + "/hiring"
       : "/agents/" + id + (key === "stop" ? "/stop" : key === "dashboardControl" ? "/settings/dashboard-control" : "/settings");
-    const body = key === "hiring" ? { enabled: value }
-      : key === "stop" ? (value ? {} : { safe_only: true }) : { [settings[key]]: value };
+    const body = wire ?? (key === "hiring" ? { enabled: value }
+      : key === "stop" ? (value ? {} : { safe_only: true }) : { [settings[key]]: value });
     if (key === "hiring") {
       ++this.hireRead;
       this.hiringPending = true;
     }
-    this.setting = key === "stop" ? {} : { [key]: value };
+    this.setting = key === "stop" ? {} : { [key]: value, ...overlay };
     this.notice = "";
     this.draw();
     const { status, data, error } = await request<Agent>(path, this.lifetime.signal, body);
@@ -469,7 +519,9 @@ class LiveOwner {
       const refused = key === "dashboardControl" && (status === 404 || status === 405);
       this.error(unsafe ? this.tr("js.hold.hint") : refused ? this.tr("js.dc.refused", status)
         : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
-      if (refused) this.discover();
+      // A refused remote bind usually means the profile left the config:
+      // re-read support so the stale choice drops instead of being retried.
+      if (refused || (key === "computerUseRemote" && status === 400)) this.discover();
       if (key === "hiring") void this.hiring();
     }
     this.draw();
@@ -524,6 +576,7 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
       panel = mount(host, {
         surface, tr, close, resize,
         change: (key, value) => owner.change(key, value, tr),
+        profile: name => owner.pickProfile(name, tr),
         stop: (key, held) => owner.stop(key, held, tr),
       });
       owner.discover(true, surface === "rail");

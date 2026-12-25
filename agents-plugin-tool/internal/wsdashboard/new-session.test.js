@@ -1189,6 +1189,91 @@ test('new session capability loss during confirmation clears grants and refuses 
   assert.equal(row('curlAccess').disabled, true);
 });
 
+test('new session binds remote desktop control to an offered SSH profile and launches the pair after preflight', async () => {
+  const pending = [], posts = [];
+  const profiles = [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }];
+  const hs = [{
+    harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    approval_capabilities: {}, computer_use_access: true, curl_access: true,
+    computer_use_remote_access: true, computer_use_remote_profiles: profiles
+  }];
+  const env = makeEnv({
+    supChoices: { harnesses: hs, tiers: [] },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  const radio = name => env.controlsHost.querySelector('[data-remote-profile="' + name + '"]');
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(row('hiring'), null, 'the New Session draft never shows Hiring');
+  assert.equal(row('computerUseRemote').hidden, false);
+  assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false', 'remote control resets OFF on open');
+  assert.equal(row('computerUseRemote').disabled, true, 'two profiles and no pick');
+  assert.ok(radio('wsl-build') && radio('mac-mini'), 'both offered profiles render');
+  radio('mac-mini').dispatchEvent({ type: 'click', bubbles: true });
+  assert.equal(radio('mac-mini').getAttribute('aria-checked'), 'true');
+  assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false', 'a pick never grants');
+  row('computerUseRemote').events.click({ target: row('computerUseRemote') });
+  assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'true');
+  assert.equal(row('computerUse').getAttribute('aria-checked'), 'false', 'the local bit stays separate');
+  env.start.events.click({ target: env.start });
+  await settle();
+  assert.equal(posts.length, 0, 'the remote grant waits for fresh support');
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  assert.equal(posts.length, 1);
+  const body = posts[0].body;
+  assert.equal(body.computerUseRemoteAccess, true);
+  assert.equal(body.computerUseRemoteProfile, 'mac-mini');
+  assert.equal(body.computerUseAccess, false);
+  posts[0].cb(201, { id: 'sess-remote' }, '');
+
+  // The bound profile leaves the config before confirmation: refused, nothing switched.
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  radio('mac-mini').dispatchEvent({ type: 'click', bubbles: true });
+  row('computerUseRemote').events.click({ target: row('computerUseRemote') });
+  env.start.events.click({ target: env.start });
+  await settle();
+  const lost = [{ ...hs[0], computer_use_remote_profiles: [profiles[0]] }];
+  pending.shift()(200, { harnesses: lost, tiers: [] });
+  assert.equal(posts.length, 1, 'a vanished profile never posts');
+  assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.changed/);
+  assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false');
+  assert.equal(radio('mac-mini'), null);
+  assert.equal(radio('wsl-build').getAttribute('aria-checked'), 'false', 'never moved to the remaining profile');
+});
+
+test('new session on an old daemon hides remote control and omits its launch fields', async () => {
+  const pending = [], posts = [];
+  const hs = [{
+    harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    approval_capabilities: {}, computer_use_access: true
+  }];
+  const env = makeEnv({
+    supChoices: { harnesses: hs, tiers: [] },
+    tkFetch(path, opt, cb) { pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  const row = k => env.panelRow(k);
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  await settle();
+  assert.equal(row('computerUseRemote').hidden, true);
+  row('computerUseRemote').events.click({ target: row('computerUseRemote') });
+  row('computerUse').events.click({ target: row('computerUse') });
+  env.start.events.click({ target: env.start });
+  await settle();
+  pending.shift()(200, { harnesses: hs, tiers: [] });
+  assert.equal(posts.length, 1);
+  const body = posts[0].body;
+  assert.equal(body.computerUseAccess, true);
+  assert.equal('computerUseRemoteAccess' in body, false);
+  assert.equal('computerUseRemoteProfile' in body, false);
+});
+
 test('Claude import is blocked while curlAccess is selected and keeps the selection', async () => {
   const pending = [];
   const hs = [{
