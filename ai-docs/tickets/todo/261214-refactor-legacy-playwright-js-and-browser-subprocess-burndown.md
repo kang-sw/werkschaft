@@ -1,8 +1,6 @@
 ---
 title: "레거시 Playwright·JS 테스트 베이스라인 및 Go browser 서브프로세스 타임아웃 소거"
 parent: 261214-epic-unified-ci-test-criteria-and-wait-ratchet
-blocked-by:
-  - 261214-feat-js-ts-playwright-unified-test-timeout-and-guard
 related:
   261214-refactor-legacy-go-testwait-baseline-burndown: sibling Go testwait-baseline burn-down
 ---

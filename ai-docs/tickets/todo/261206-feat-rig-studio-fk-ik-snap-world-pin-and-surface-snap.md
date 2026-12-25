@@ -1,6 +1,5 @@
 ---
 title: "Rig Studio FK↔IK 1클릭 스냅 · 상체 임시 월드 핀(Counter-IK) · 소품 표면 스냅 및 발 IK"
-blocked-by: 261206-feat-rig-studio-multi-ik-4pt-palm-fingertip-and-declutter
 ---
 
 # Rig Studio FK↔IK One-Click Snap, Temporary World-Pin Counter-IK, Prop Surface Snap, and Foot IK

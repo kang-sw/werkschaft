@@ -1,6 +1,5 @@
 ---
 title: "0.57 ws/curl 도메인·슬롯별 범용 인증 저장소 및 에이전트 시크릿 등록 모달"
-blocked-by: [261224-feat-at-rest-secret-envelope-encryption, 261224-feat-session-curl-access-toggle-and-ws-curl]
 related:
   261224-feat-openrouter-shared-key-fallback-pi-and-voice: sibling 0.56.x OpenRouter credential consumer
   261224-feat-forge-github-gitlab-builtin-extension: built-in GitHub/GitLab panel consuming this 0.57 shared auth store per (7302)=a

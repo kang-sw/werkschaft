@@ -1,7 +1,5 @@
 ---
 title: "사전 라우터 토글 설명(js.controls.pre_router_hint) 1줄 정리 및 테스트 제약 해제"
-blocked-by:
-  - 261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff
 related:
   261223-bug-pre-router-ephemeral-cold-start-and-attachment-contract: supersedes (6809) copy constraint on js.controls.pre_router_hint
   261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff: supersedes (7390) copy constraint on js.controls.pre_router_hint after Track 2 lands
