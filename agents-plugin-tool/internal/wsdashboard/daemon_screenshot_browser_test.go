@@ -10,13 +10,25 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation(t *testing.T) {
 	t.Setenv(DaemonScreenshotPlaywrightModuleEnv, "")
+	// A fixture home whose ~/.ssh holds a protected file: the local owner
+	// mints a capability for it, which the Tier B render context must not
+	// redeem even without its cookie.
+	home := filepath.Join(wstestutil.CanonicalTempDir(t), "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	const protectedBody = "TIERB-PROTECTED-CAPABILITY"
+	protectedFile := filepath.Join(home, ".ssh", "shot.png")
+	writeFile(t, protectedFile, protectedBody)
 	f := startPageFixture(t)
 	s := f.d.daemonBridge.newStream("tab-browser", true, true)
 	defer s.close()
@@ -94,8 +106,23 @@ func TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation(t *testing
 	revoke()
 	f.d.screenshotAuth.now = nil
 
+	// The local owner mints a capability for the protected fixture file.
+	owner := viewer{name: "local", peer: "127.0.0.1:50000", host: "127.0.0.1:" + strconv.Itoa(f.d.Endpoint().Port), localCookie: true}
+	mintBody, _ := json.Marshal(fsOutsideRequest{Path: protectedFile})
+	mintRec := serve(f.d, owner, http.MethodPost, "/s/livesession/fs/outside", string(mintBody))
+	var minted fsOutsideAnswer
+	if mintRec.Code != http.StatusOK {
+		t.Fatalf("owner mint of protected fixture = %d %s", mintRec.Code, mintRec.Body.String())
+	}
+	if err := json.Unmarshal(mintRec.Body.Bytes(), &minted); err != nil || minted.Src == "" {
+		t.Fatalf("owner mint of protected fixture: %v %s", err, mintRec.Body.String())
+	}
+
 	// Now exercise the real Tier B Node runner with a fake Playwright module
 	// that probes live HTTP isolation, records the minted cookie, and writes a real PNG.
+	// It also redeems the protected capability over real HTTP with exactly the
+	// extraHTTPHeaders the production render script gave its context and no
+	// cookie, as a sandboxed load does, beside a plain cookie-free control.
 	modDir := t.TempDir()
 	probeOut := filepath.Join(modDir, "probe.json")
 	samplePNG := makeTestPNG(t, 37, 21)
@@ -130,6 +157,12 @@ module.exports = {
                     headers: { ...headers, 'Content-Type': 'application/json', Origin: new URL(targetUrl).origin },
                     body: '{}'
                   });
+                  const capURL = new URL(` + jsonStringLiteral(minted.Src) + `, targetUrl);
+                  const renderHeaders = { ...((opts && opts.extraHTTPHeaders) || {}) };
+                  const renderCapRes = await fetch(capURL, { headers: renderHeaders });
+                  const renderCapBody = await renderCapRes.text();
+                  const ownerCapRes = await fetch(capURL);
+                  const ownerCapBody = await ownerCapRes.text();
                   let crossOriginAborted = false;
                   if (routeHandler) {
                     await routeHandler({
@@ -149,6 +182,11 @@ module.exports = {
                     okStatus: okRes.status,
                     settingsStatus: settingsRes.status,
                     postStatus: postRes.status,
+                    renderHeaders,
+                    renderCapStatus: renderCapRes.status,
+                    renderCapBody,
+                    ownerCapStatus: ownerCapRes.status,
+                    ownerCapBody,
                     crossOriginAborted
                   }));
                 },
@@ -196,17 +234,22 @@ module.exports = {
 	}
 
 	var probe struct {
-		ArgvHasCookie      bool   `json:"argvHasCookie"`
-		EnvHasCookie       bool   `json:"envHasCookie"`
-		ServiceWorkers     string `json:"serviceWorkers"`
-		CookieName         string `json:"cookieName"`
-		CookieValue        string `json:"cookieValue"`
-		CookieHttpOnly     bool   `json:"cookieHttpOnly"`
-		CookieSameSite     string `json:"cookieSameSite"`
-		OKStatus           int    `json:"okStatus"`
-		SettingsStatus     int    `json:"settingsStatus"`
-		PostStatus         int    `json:"postStatus"`
-		CrossOriginAborted bool   `json:"crossOriginAborted"`
+		ArgvHasCookie      bool              `json:"argvHasCookie"`
+		EnvHasCookie       bool              `json:"envHasCookie"`
+		ServiceWorkers     string            `json:"serviceWorkers"`
+		CookieName         string            `json:"cookieName"`
+		CookieValue        string            `json:"cookieValue"`
+		CookieHttpOnly     bool              `json:"cookieHttpOnly"`
+		CookieSameSite     string            `json:"cookieSameSite"`
+		OKStatus           int               `json:"okStatus"`
+		SettingsStatus     int               `json:"settingsStatus"`
+		PostStatus         int               `json:"postStatus"`
+		RenderHeaders      map[string]string `json:"renderHeaders"`
+		RenderCapStatus    int               `json:"renderCapStatus"`
+		RenderCapBody      string            `json:"renderCapBody"`
+		OwnerCapStatus     int               `json:"ownerCapStatus"`
+		OwnerCapBody       string            `json:"ownerCapBody"`
+		CrossOriginAborted bool              `json:"crossOriginAborted"`
 	}
 	probeRaw, err := os.ReadFile(probeOut)
 	if err != nil {
@@ -226,6 +269,15 @@ module.exports = {
 	}
 	if probe.SettingsStatus == http.StatusOK || probe.PostStatus == http.StatusOK {
 		t.Fatalf("restricted routes unexpectedly succeeded with screenshot cookie: settings=%d post=%d", probe.SettingsStatus, probe.PostStatus)
+	}
+	// The render context's own headers, without any cookie, must not redeem
+	// the owner's protected capability; the same plain cookie-free load is the
+	// local owner and succeeds, so only the render context's headers differ.
+	if probe.RenderCapStatus != http.StatusNotFound || strings.Contains(probe.RenderCapBody, protectedBody) {
+		t.Fatalf("Tier B render context leaked protected file capability: status=%d (want 404) body=%.200q extraHTTPHeaders=%v", probe.RenderCapStatus, probe.RenderCapBody, probe.RenderHeaders)
+	}
+	if probe.OwnerCapStatus != http.StatusOK || probe.OwnerCapBody != protectedBody {
+		t.Fatalf("cookie-free local owner load of the same capability = %d %.200q, want 200 %q", probe.OwnerCapStatus, probe.OwnerCapBody, protectedBody)
 	}
 	// After DaemonScreenshot returns, the short-lived cookie MUST be revoked immediately.
 	postRevokeReq, _ := http.NewRequest(http.MethodGet, f.base+"/", nil)
