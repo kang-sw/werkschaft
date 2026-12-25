@@ -1329,20 +1329,20 @@ holder included), same-origin (`sameOrigin`; 403 otherwise) POST with no
 board/live-ring provenance check (older messages, user messages, tool output,
 and file mentions work alike), and mints a 15-minute capability for the linked
 file's folder, served to this machine only on `/s/<reply-id>/fs/ocap/` and
-`/fs/oview/`. A volume root, the home, or a folder directly under either
-grants the linked file alone; `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`,
-`~/.netrc`, and `~/.docker` stay denied to agent-reachable local requesters
-(`daemon.curl` and `daemon.screenshot` renderers, including cookie-free
-screenshot capability fetches) via `fileViewer`, by written/resolved path or
-file identity, while the ordinary local owner can open them (Linux process
-environment files remain denied to both), and capability serving re-checks the
-redeeming request's own `fileViewer` policy so a capability minted for the
-owner still refuses an agent's request; below the granted folder a
-dot-named path is refused, the linked file itself excepted, while a
-git-ignored one is served, as the in-root capability route serves it to every
-viewer, and every read stays inside the granted folder once resolved with
-symlinked files refused (`internal/wsdashboard/fs_outside.go` states the
-rules). A card re-mints on
+`/fs/oview/`. A volume root, the home, a folder directly under either, or a path
+checked when the daemon cannot determine its home grants the linked file alone. `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.netrc`, and `~/.docker` stay denied
+to agent-reachable local requesters (`daemon.curl` and `daemon.screenshot`
+renderers, including cookie-free screenshot capability fetches) through
+`fileViewer`, by written path, resolved path, or file identity. The ordinary
+local owner can open those paths. Linux process environment files remain denied
+to both. Capability serving re-checks the redeeming request's own `fileViewer`
+policy, so a capability minted for the owner still refuses an agent's request
+for a protected path. Below the granted folder, a dot-named path is refused
+except for the linked file itself. A git-ignored file is served, matching the
+in-root capability route for every viewer. Every read stays inside the granted
+folder once resolved, and symlinked files are refused
+(`internal/wsdashboard/fs_outside.go` states the rules). A card re-mints on
 every load, and a tab whose capability expired lands on a page that re-posts
 the mint. The other exception is an image
 written as an absolute path in a lead reply, a board item field, or (through
