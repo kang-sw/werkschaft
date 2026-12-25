@@ -142,3 +142,39 @@ Sequencing this change directly after Erouter Track 2 (`261224-feat-erouter-rich
   - `agents-plugin-tool/internal/wsdashboard/router_stack_browser_test.go` (`testdata/router-stack.browser.cjs`) and `composer_outbox_browser_test.go`
   - `agents-plugin-tool/internal/wsdashboard/router_stack_asset_test.go` and `asset_source_test.go` (after `node agents-plugin-tool/frontend/build.mjs --install`)
   - `agents-plugin-tool/internal/wsi18n/keys_test.go`
+
+### Result (59c3ff61d1) - 2026-12-25
+
+Landed on `impl/develop/stem-golf-job`, `cdb516b296..59c3ff61d1` (4 commits: ce5d01ae5a spine, 47c855ed79 router-stack, a49802ea4f composer outbox, 59c3ff61d1 review repairs). Compatibility `T0`: client-only, with no wire, HTTP, SSE or store change.
+
+- **Router stack** (`frontend/src/router-stack.ts`): `ProvisionalRouteSlot { id, summary, startedAt, cancel?, dropped? }` plus `setProvisional` / `clearProvisional` on the mounted controller.
+  - The client-owned registry renders `article.ecard.ecard--provisional[data-provisional]` newest-first ahead of server cards.
+  - Counts and dock: provisional slots count in `#stack-active-cnt` and open `#erouter-dock` and its resize observer. Badge, stats and history stay server-only.
+  - Lifetime: slots survive revision and generation refreshes and the 404 `clear()`. `reset()` / `dispose()` drop them and call each slot's `dropped` hook once.
+  - Cancel: the single cancel `.eact-btn` (`js.router.routing_cancel`) removes the card, then calls `slot.cancel()`.
+- **Composer** (`dashboard-composer-delivery.js`, 29,162 B):
+  - `submit()` calls `outboxRouteSet(m)` only for router-eligible sends whose `routerStack` has `setProvisional` (fail-open). It captures `m.provisionalID = m.recoveryID`, adds `d-outbox-row--routing-hidden`, and passes `cancel` -> `outboxCancel(m)` and `dropped` -> un-hide only.
+  - The `dropped` un-hide is guarded against a stale attempt.
+  - `outboxRouteClear` runs at the top of `settle()` (before the `current()` gate), in `outboxUnrow()`, and from a sweep in `outboxShowRows()` / `showRecoveredDeliveries()`.
+  - The outbox container hides when only routing-hidden rows remain.
+- **i18n:** `js.router.routing_session` and `js.router.routing_cancel` in all 11 locale tables.
+- **Styling:** tonal provisional-card styling in `dashboard-router.css`. It reuses the existing `.spin`, so the existing reduced-motion rule covers it.
+- **Test wiring:** `testdata/composer-outbox-resilience.test.cjs` and `testdata/steer-outbox.test.cjs` are now gated, through `frontend_outbox_node_suites_test.go` (browser tag) and the `test-node-suites.mjs` manifest.
+
+Verification:
+- `npm run --prefix agents-plugin-tool/frontend verify` at 59c3ff61d1:
+  - typecheck ok.
+  - `npm test`: 5348 tests, 1 fail: the known `remote-chat/ui-shell.test.ts` flake. That file is untouched and passes 9/9 in isolation.
+  - `test:node`: 2574 tests, 0 fail, 3 skipped. It now includes the 67 outbox-suite tests.
+  - contract ok.
+- `go test ./internal/wsi18n` ok.
+- `go test -tags browser -run '^(TestRouterStackBrowser|TestComposerOutbox.*|TestSteerOutboxClient|TestRouterStackModule|TestRouterStackMentionScript|TestDashboardAssetSource.*)$' ./internal/wsdashboard` (local lock lane): 25 PASS, 0 fail or skip.
+- Review was full (four `:large` lenses, two rounds).
+  - Round 1 fixed two Important findings:
+    - `reset()` while a send was in flight left a hidden row with no card. Fixed with the `dropped` un-hide hook.
+    - The outbox resilience suites were not wired into any gate.
+  - Round 2 was clean.
+
+Deferred Minors:
+- No end-to-end browser assertion that the hide class hides the row through a real mounted stack, because `composer_outbox_browser_test` has no router-eligible send harness.
+- `outboxRowsRefresh()` scans every child row; it is bounded by the user's unanswered sends.
