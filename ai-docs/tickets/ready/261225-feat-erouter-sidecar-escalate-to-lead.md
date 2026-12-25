@@ -135,6 +135,12 @@ Depends on Phase 1. Scope: `mcp/toolsot/`, `tools_generated.go`, `testdata/tools
 
 Verification: MCP/router tests proving strict non-router/board/Lead/worker invisibility and refusal, arg spoofing ignored or refused, vanilla-mode Explore keeping the tool, and codegen parity.
 
+### Result (68a2dfdca8) - 2026-12-25
+
+Added the T0 Explore-only MCP tool and guidance to plain Explore turns. Catalog and dispatch enforce the connection role. Caller identity comes from the live connection. Board, ordinary worker and Lead calls stay closed. Decision (8044) keeps the four status literals in the concrete TypeScript return, with Go parity coverage and no change to generator policy.
+
+Full four-lens review of 69dfc36323..b7fae9bcee cleared the tool, prompts and tests. Integrated develop at 78cf9b7446 for the mailbox schema cap and sibling dashboard changes. Regenerating the MCP catalog and tools golden reproduced the automatic merge tree. Local verification on 68a2dfdca8 passed 77 MCP cases including both 1450-byte caps, golden, baseline, live host and vanilla checks, and 149 wsagent cases. Both runs had zero skips and warnings. Package asset parity passed after regenerating ignored whiteboard resources.
+
 ### Phase 3: Track 2 UI escalation state, 11 locales, compatibility row, and full verification
 
 Depends on Phase 2. Scope: `wsdashboard/router.go`, `frontend/src/router-stack.ts`, `internal/wsdashboard/assets/dashboard-router.css`, 11 `wsi18n/tables/*.json`, and the next free T0 row in `release-compatibility.md`. Implements `(7696)`, `(7697)`, and `(7703)`.
