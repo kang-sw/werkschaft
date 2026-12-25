@@ -475,7 +475,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T00:42:26Z"
+        "touched_at": "2026-12-25T00:42:50Z",
+        "impl": {
+          "branch": "impl/develop/rug-lens-watch"
+        }
       }
     },
     "261225-bug-companion-stage-tools-lead-authority-guard": {
