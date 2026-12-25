@@ -320,7 +320,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-25T22:22:41Z",
         "impl": {
           "branch": "impl/develop/even-stage-acid"
