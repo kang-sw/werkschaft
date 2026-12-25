@@ -1,0 +1,125 @@
+// Metres, +Z uphill, with the promenade along the foot of the slope.
+import { createNoise2D, fbm2D, lerp, mulberry32, normalize3, smoothstep, TAU } from './math-utils.ts';
+import type { Vec3 } from './types.ts';
+
+export const EYE = 78;
+const noise = createNoise2D(726);
+const bell = (x: number) => Math.exp(-x * x);
+
+function bank(x: number, z: number) {
+  return EYE - .547 * z + 16 * bell((x + 45) / 41) + 8 * bell((x - 92) / 24)
+    + 4 * noise(x / 14, z / 11);
+}
+
+export function hillside(x: number, z: number) {
+  const climb = smoothstep(212, 300, z);
+  if (z < 165) return Math.max(0, bank(x, z) - 15) * smoothstep(70, 99, z) * smoothstep(165, 135, z);
+  const rise = Math.max(0, Math.min(435, z - 212)) * .145;
+  const spur = 105 * bell((x - 480) / 310) * bell((z - 825) / 220);
+  const saddle = 28 * smoothstep(-180, -396, x) * smoothstep(330, 640, z);
+  const fold = 11 * Math.sin(x / 85 + z / 98) + 8 * Math.sin(x / 53 - z / 76)
+    + 14 * fbm2D(noise, x / 106, z / 140);
+  return rise + climb * (spur - saddle + fold * smoothstep(210, 490, z) - .26 * Math.max(0, z - 800));
+}
+
+function sierra(x: number, z: number) {
+  const crease = fbm2D(noise, (x + .22 * z) / 520, z / 1480, 6);
+  const high = 103 + 207 * bell((x + 2900) / 1260) + 107 * bell((x + 4430) / 960);
+  const ridge = high * bell((z - 6100 - 330 * crease) / 1130);
+  const foot = (120 + 65 * Math.cos(x / 500)) * bell((z - 3650) / 880);
+  return Math.max(ridge, foot) * (1 + .34 * crease) + 91 * fbm2D(noise, x / 500, z / 570, 5) - 55;
+}
+
+export function buildLand() {
+  const vertices: number[] = [], indices: number[] = [];
+  function grid(nx: number, nz: number, near: number, dx: number, dz: number, elevation: typeof hillside) {
+    const start = vertices.length / 6;
+    const heights = new Float32Array((nx + 3) * (nz + 3));
+    const stride = nx + 3;
+    for (let j = -1; j <= nz + 1; j++) for (let i = -1; i <= nx + 1; i++) {
+      heights[(j + 1) * stride + i + 1] = elevation(dx * (i - nx / 2), near + j * dz);
+    }
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const k = (j + 1) * stride + i + 1;
+      const n = normalize3([(heights[k - 1]! - heights[k + 1]!) / (2 * dx), 1,
+        (heights[k - stride]! - heights[k + stride]!) / (2 * dz)]);
+      vertices.push(dx * (i - nx / 2), heights[k]!, near + j * dz, ...n);
+      if (!i || !j) continue;
+      const a = start + j * (nx + 1) + i;
+      indices.push(a - nx - 2, a - 1, a, a, a - nx - 1, a - nx - 2);
+    }
+  }
+  grid(360, 188, 70, 6, 5, hillside);
+  grid(680, 115, 1850, 30, 55, sierra);
+  return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) };
+}
+
+// A crown has a knotted core surrounded by lobes. Break up the outline with
+// smaller tips pointing outwards. The instances vary the axis, girth and lean.
+export function buildCrown(cypress: boolean) {
+  const rand = mulberry32(cypress ? 96 : 344);
+  const v: number[] = [], idx: number[] = [];
+  function lobe(cx: number, cy: number, cz: number, r: number, h: number, rings: number, sides: number) {
+    const start = v.length / 6;
+    for (let j = 0; j <= rings; j++) {
+      const t = j / rings, y = -Math.cos(t * Math.PI);
+      const radius = Math.sin(t * Math.PI) * (cypress ? 1.22 - .68 * t : 1);
+      for (let i = 0; i < sides; i++) {
+        const a = (i + .47 * j) * TAU / sides, d = radius * (.81 + .4 * rand());
+        const x = cx + Math.cos(a) * r * d, z = cz + Math.sin(a) * r * d;
+        const normal = normalize3([Math.cos(a) * d + x, y * (cypress ? .37 : 1) + .22, Math.sin(a) * d + z]);
+        v.push(x, cy + h * y, z, ...normal);
+        if (j === 0) continue;
+        const k = start + j * sides + i, next = start + j * sides + (i + 1) % sides;
+        if (j > 1) idx.push(k - sides, k, next - sides);
+        if (j < rings) idx.push(k, next, next - sides);
+      }
+    }
+  }
+  lobe(0, .05, 0, cypress ? .075 : .061, .47, 4, 5);
+  lobe(0, .55, 0, .89, .45, 9, 11);
+  const branches = cypress ? 17 : 23;
+  for (let i = 0; i < branches; i++) {
+    const y = i / branches, a = 2.4 * i + .5 * rand();
+    const d = (.57 + .24 * rand()) * Math.sin(Math.PI * (.13 + .75 * y)) * (cypress ? 1.1 - .56 * y : 1);
+    lobe(Math.cos(a) * d, .22 + y * .65, Math.sin(a) * d,
+      cypress ? .21 + .16 * (1 - y) : .31 + .22 * rand(), .09 + .12 * rand(), 4, 6);
+  }
+  return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
+}
+
+export function buildGardens() {
+  const rng = mulberry32(2763);
+  const olives: number[] = [], spires: number[] = [];
+  function plant(x: number, y: number, z: number, h: number, r: number, cypress = false) {
+    (cypress ? spires : olives).push(x, y - .14 * h, z, h * 1.14, r, rng() * TAU, rng(), cypress ? 1 : 0);
+  }
+  function garden(x: number, z: number, height = 1) {
+    const spire = rng() < .32;
+    const h = height * (spire ? 13 + 12 * rng() : 5 + 11 * rng());
+    plant(x, hillside(x, z), z, h, spire ? 1.1 + 1.5 * rng() : h * (.35 + .34 * rng()), spire);
+  }
+
+  // The church enclosure and the ridge behind the convent.
+  for (const [x, z, h] of [[39, 530, 22], [45, 524, 26], [51, 529, 23], [56, 528, 19],
+    [90, 537, 25], [99, 525, 27], [102, 540, 22], [-89, 624, 17], [-98, 619, 21],
+    [-171, 555, 22], [-168, 541, 25], [-62, 300, 19], [-67, 294, 14]] as const) {
+    plant(x, hillside(x, z), z, h, 1.65 + .8 * rng(), true);
+  }
+  for (let i = 0; i < 600; i++) {
+    const z = 666 + 211 * rng(), x = (rng() - .5) * 1.84 * z;
+    if (noise(x / 52, z / 32) < .32) continue;
+    garden(x, z, x > 150 ? .19 + .23 * rng() : .68);
+  }
+
+  // Street trees and a near bank of overlapping pine crowns under the camera.
+  for (const x of [-59, -32, -24, 1, 5, 23, 36, 43, 79, 85, 101]) {
+    plant(x, 1.47, 197 + rng() * 4, 5 + 6 * rng(), 2.2 + 2.5 * rng());
+  }
+  for (let i = 0; i < 220; i++) {
+    const x = -150 + rng() * 290, z = 89 + 47 * rng();
+    const h = 16 + 8 * rng();
+    plant(x, Math.max(-3, bank(x, z) - h), z, h, lerp(4, 10, rng()));
+  }
+  return { garden, plant, finish: () => ({ olives: new Float32Array(olives), spires: new Float32Array(spires) }) };
+}
