@@ -8322,6 +8322,7 @@
   "wb.topics.related": "연관 토픽 {0}개",
   "wb.updated": "마지막 변경",
   "wb.waiting.allResolved": "모든 대상 해결",
+  "wb.waiting.blockerDropped": "차단 요소가 취소되었습니다 — 이 작업을 다시 확인하세요",
   "wb.waiting.derived": "열린 정책 질문 또는 확인 항목에서 파생됨",
   "wb.waiting.dropped": "취소됨",
   "wb.waiting.open": "아직 열려 있음",

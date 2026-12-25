@@ -34,6 +34,9 @@ type WaitingView struct {
 	Declaration string
 	Targets     []DependencyView
 	Ready       bool
+	// HasDropped is true when any ticket target resolved because it was
+	// dropped; Ready/Resolved are unaffected.
+	HasDropped bool
 }
 
 func waitingToken(token string) bool {
@@ -182,6 +185,9 @@ func (s *State) waitingTopicsFromAsks(tickets TicketResolver, states map[string]
 				owner = true
 				dep.Resolved = asks[topic] == 0
 			}
+			if dep.Status == TicketDropped {
+				w.HasDropped = true
+			}
 			w.Ready = w.Ready && dep.Resolved
 			w.Targets = append(w.Targets, dep)
 		}
@@ -289,6 +295,7 @@ func (s *State) planUnblockedFromParsed(reply string, dirs map[string]string, ti
 	var firstStem string
 	var firstResolved, hasFirst bool
 	var seen map[string]bool
+	dropped := map[string]bool{}
 	var out []unblockedPlan
 	for _, c := range parsed.waitingCandidates {
 		dir := dirs[c.topic]
@@ -313,6 +320,9 @@ func (s *State) planUnblockedFromParsed(reply string, dirs map[string]string, ti
 				if !ok {
 					if st, found := tickets.TicketStatus(stem); found && (st == TicketDone || st == TicketDropped) {
 						resolved = true
+						if st == TicketDropped {
+							dropped[stem] = true
+						}
 					}
 					if !hasFirst {
 						firstStem, firstResolved, hasFirst = stem, resolved, true
@@ -333,12 +343,22 @@ func (s *State) planUnblockedFromParsed(reply string, dirs map[string]string, ti
 			}
 		}
 		r := unblockedReceipt{1, reply, dir, c.decl.Entry}
+		var droppedTokens []string
+		for _, stem := range c.ticketStems {
+			if dropped[stem] {
+				droppedTokens = append(droppedTokens, "ticket:"+stem)
+			}
+		}
+		detail := c.targetsText
+		if len(droppedTokens) > 0 {
+			detail += "; blocker dropped: " + strings.Join(droppedTokens, ", ") + " (the prerequisite will never land — confirm the waiting work is still valid, then repoint or re-scope)"
+		}
 		out = append(out, unblockedPlan{
 			topic: c.topic,
 			message: fmt.Sprintf(
 				"Whiteboard lead nudge (unblocked).\n- %s: ready to proceed; resolved targets: %s\nReconcile the waiting declaration with actual progress; the topic remains waiting until you declare its next state.",
 				c.label,
-				c.targetsText,
+				detail,
 			),
 			receipt: r,
 		})
