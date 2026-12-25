@@ -244,7 +244,7 @@ function findWix(env = process.env) {
 function nsisArgs({ source, outFile, version, uninstallList, icon, script = NSIS_SCRIPT }) {
   return ['/V3', '/INPUTCHARSET', 'UTF8',
     `/DSOURCE_DIR=${source}`, `/DOUTFILE=${outFile}`, `/DVERSION=${version}`,
-    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, script];
+    `/DVERSION_NUMERIC=${nsisVersion(version)}`, `/DUNINSTALL_LIST=${uninstallList}`, `/DICON_FILE=${icon}`, `/DLEGAL_COPYRIGHT=${app.LEGAL_COPYRIGHT}`, script];
 }
 
 function candleArgs({ version, icon, objDir, sources }) {

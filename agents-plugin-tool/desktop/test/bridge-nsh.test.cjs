@@ -366,10 +366,11 @@ test('shortcuts: Start Menu always, Desktop unless an update finds it removed, b
 });
 
 test('build inputs: required defines and a single generated uninstall list', () => {
-  for (const name of ['SOURCE_DIR', 'OUTFILE', 'VERSION', 'VERSION_NUMERIC', 'UNINSTALL_LIST']) {
+  for (const name of ['SOURCE_DIR', 'OUTFILE', 'VERSION', 'VERSION_NUMERIC', 'UNINSTALL_LIST', 'LEGAL_COPYRIGHT']) {
     assert.ok(LINES.includes(`!insertmacro WS_REQUIRE ${name}`), name);
   }
   assert.ok(LINES.includes('VIProductVersion "${VERSION_NUMERIC}"'));
+  assert.ok(LINES.includes('VIAddVersionKey "LegalCopyright" "${LEGAL_COPYRIGHT}"'));
   assert.ok(LINES.includes('OutFile "${OUTFILE}"'));
   assert.equal((CODE.match(/!include "\$\{UNINSTALL_LIST\}"/g) || []).length, 1);
 });
