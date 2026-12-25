@@ -118,7 +118,6 @@ missing key disables gate.
 | `agents-plugin-wsflow/`, `agents-plugin-tool/` | `ai-docs/manuals/shipped-surface-boundary.md` |
 | `agents-plugin-wsflow/rsrc/`, `agents-plugin-wsflow/skills/`, `agents-plugin-tool/internal/wsdoc/conventions/` | `ai-docs/manuals/skill-authoring.md` |
 | `agents-plugin-wsflow/` | `ai-docs/manuals/wsflow-mirroring.md` |
-| `agents-plugin-tool/internal/mcp/` | `ai-docs/manuals/ws-mcp.md` |
 | `agents-plugin-tool/internal/` | `ai-docs/manuals/release-compatibility.md` |
 | `agents-plugin-tool/` | `ai-docs/manuals/performance.md` |
 | `agents-plugin-tool/` | `ai-docs/manuals/testing.md` |
@@ -196,9 +195,9 @@ backlog, `ready/` = implementation-ready.
 
 ## Project Orientation
 
-- **Repo identity.** Sole package `agents-plugin-wsflow/` (`wsflow@0.57.0`;
+- **Repo identity.** Sole package `agents-plugin-wsflow/` (`wsflow@0.57.0`):
   conservative defaults, agentless standalone; hosted Werkschaft enables
-  agent/exec). Native MCP/tooling source: `agents-plugin-tool/`. Retired
+  agent/exec. Native MCP/tooling source: `agents-plugin-tool/`. Retired
   Claude material: `ai-docs/ref/claude-home-legacy.md`, git history.
 - **Topology.** `scripts/install-claude-plugin.{sh,ps1}` snapshot the package,
   migrating managed ws registrations but keeping local config. The package owns
