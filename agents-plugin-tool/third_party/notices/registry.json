@@ -826,6 +826,26 @@
       "version": "0.4.12"
     },
     {
+      "attribution": [
+        "The Rust Project Developers"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        },
+        {
+          "name": "MIT.txt",
+          "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0"
+        }
+      ],
+      "name": "std",
+      "note": "Rust standard library (std, core, alloc), at the speech addon's rust-version",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.95"
+    },
+    {
       "copyright": [
         "(c) You must retain, in the Source form of any Derivative Works"
       ],

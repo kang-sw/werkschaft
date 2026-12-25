@@ -61,6 +61,9 @@ IMPORT_CMD = REGEN_CMD + " --import"
 REGISTRY_FORMAT = "ws-third-party-notices-registry-v1"
 POLICY_FORMAT = "ws-third-party-notices-policy-v1"
 ECOSYSTEMS = ("go", "npm", "cargo")
+RUST_STD = "std"
+RUST_STD_SPDX = "MIT OR Apache-2.0"
+RUST_STD_LICENSES = ("Apache-2.0.txt", "MIT.txt")
 GZIP_HEADER = bytes.fromhex("1f8b08000000000002ff")
 
 # Build-only frontend packages: reaching one from a shipped import is an error.
@@ -307,10 +310,13 @@ def npm_items(repo, issues):
         for peer in info.get("peerDependencies") or {}:
             if not (optional_peers.get(peer) or {}).get("optional"):
                 deps[peer] = True
-        for dep in sorted(deps):
+        optional = info.get("optionalDependencies") or {}
+        for dep in sorted(set(deps) | set(optional)):
             if dep.startswith(NPM_TYPES_SCOPE) and dep not in NPM_BUILD_ONLY:
                 continue
             target = lock_resolve(packages, key, dep)
+            if target is None and dep in optional and dep not in deps:
+                continue  # an optional dependency the lock omits was never installable
             if target is None:
                 issues.add(f"npm: {key} depends on '{dep}', which {FRONTEND_LOCK} does not resolve")
             else:
@@ -371,7 +377,10 @@ def cargo_items(repo, issues):
             if target is not None:
                 stack.append(target)
     del seen[(roots[0]["name"], roots[0]["version"])]
-    return sorted(seen), sorted(pruned)
+    rust_version = (manifest["package"] or {}).get("rust-version")
+    if not isinstance(rust_version, str) or not rust_version:
+        raise Fatal(f"{CARGO_TOML}: no package.rust-version for the Rust standard library version")
+    return sorted(set(seen) | {(RUST_STD, rust_version)}), sorted(pruned)
 
 
 # ---------------------------------------------------------------- metadata
@@ -629,7 +638,7 @@ def render(repo, policy, entries, texts, required):
     w("## 3. Rust crates (Desktop speech addon)\n\n")
     w("The `agents-plugin-tool/desktop/native/speech/Cargo.lock` closure of\n"
       "`werkschaft-speech.node`, across all target platforms, including proc-macro\n"
-      "crates. The build-only crates the addon's `Cargo.toml` names under build or dev\n"
+      "crates, plus the Rust standard library (`std`, at the addon's `rust-version`). The build-only crates the addon's `Cargo.toml` names under build or dev\n"
       "dependencies (" + ", ".join(f"`{c}`" for c in required["cargo_pruned"]) + ") and crates reachable only\n"
       "through them are not linked into the addon and not listed.\n\n")
     w(table(("Crate", "Version", "License"), [(e["name"], e["version"], e["spdx"]) for e in entries["cargo"]]))
@@ -855,6 +864,16 @@ def stdlib_dir(gomodcache, goroot, version, goversion):
     return None
 
 
+def rust_sysroot(override=None):
+    if override:
+        return Path(override)
+    try:
+        return Path(subprocess.run(["rustc", "--print", "sysroot"], check=True, capture_output=True,
+                                   text=True).stdout.strip())
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise Fatal(f"--import needs `rustc --print sysroot` (offline): {exc}") from exc
+
+
 def collect_files(directory, label, override, repo, issues):
     """Return ([(name, text)], override_used) for a cached package.
 
@@ -886,7 +905,7 @@ def make_entry(name, version, spdx, files, attribution, note):
     return entry
 
 
-def import_metadata(repo, gomodcache=None, goroot=None, cargo_home=None):
+def import_metadata(repo, gomodcache=None, goroot=None, cargo_home=None, sysroot=None):
     issues = Issues()
     try:
         policy = load_policy(repo)
@@ -988,6 +1007,25 @@ def import_metadata(repo, gomodcache=None, goroot=None, cargo_home=None):
         sources = sorted(p for p in (cargo_home / "registry" / "src").glob("*") if p.is_dir())
         for name, version in required["cargo"]:
             label = f"cargo {name} {version}"
+            if name == RUST_STD:
+                licenses = rust_sysroot(sysroot) / "share" / "doc" / "rust" / "licenses"
+                files = []
+                for file_name in RUST_STD_LICENSES:
+                    path = licenses / file_name
+                    if not path.is_file():
+                        issues.add(f"{label}: {path} not found (use --rust-sysroot or install the Rust toolchain)")
+                        break
+                    files.append((file_name, normalize_text(path.read_bytes(), str(path))))
+                else:
+                    for _, text in files:
+                        texts[sha256(text)] = text
+                    entry = make_entry(name, version, RUST_STD_SPDX, files, ["The Rust Project Developers"],
+                                       "Rust standard library (std, core, alloc), at the speech addon's rust-version")
+                    # The sysroot ships the generic MIT/Apache texts; their template lines are not attributions.
+                    entry["copyright"] = []
+                    entry["attribution"] = ["The Rust Project Developers"]
+                    registry["cargo"].append(entry)
+                continue
             directory = next((s / f"{name}-{version}" for s in sources if (s / f"{name}-{version}").is_dir()), None)
             if directory is None:
                 issues.add(f"{label}: not in the local cargo registry {cargo_home}/registry/src/*/ "
@@ -1037,11 +1075,12 @@ def main():
                       help="maintainer only: refresh metadata from local caches, then regenerate")
     parser.add_argument("--gomodcache", help="--import: Go module cache (default: go env GOMODCACHE)")
     parser.add_argument("--goroot", help="--import: GOROOT fallback for the stdlib LICENSE")
+    parser.add_argument("--rust-sysroot", help="--import: Rust sysroot for the std licenses (default: rustc --print sysroot)")
     parser.add_argument("--cargo-home", help="--import: cargo home (default: $CARGO_HOME or ~/.cargo)")
     args = parser.parse_args()
     repo = args.checkout.resolve()
     if args.import_:
-        issues = import_metadata(repo, args.gomodcache, args.goroot, args.cargo_home)
+        issues = import_metadata(repo, args.gomodcache, args.goroot, args.cargo_home, args.rust_sysroot)
     else:
         issues = generate(repo, check=args.check)
     if issues:

@@ -57,6 +57,7 @@ replace example.com/local => ./third_party/local
 CARGO_TOML = '''[package]
 name = "werkschaft-speech"
 version = "0.1.0"
+rust-version = "1.95"
 
 [dependencies]
 napi = "1"
@@ -89,6 +90,7 @@ class FixtureRepo(unittest.TestCase):
         self.repo = base / 'repo'
         self.gomodcache = base / 'gomod'
         self.cargo_home = base / 'cargo'
+        self.sysroot = base / 'sysroot'
         self.lock = {'name': 'frontend', 'lockfileVersion': 3, 'requires': True, 'packages': {
             '': {'name': 'frontend', 'devDependencies': {'esbuild': '0.1.0', 'typescript': '5.0.0'}},
             'node_modules/vega': {'version': '5.0.0', 'license': 'BSD-3-Clause',
@@ -196,10 +198,13 @@ class FixtureRepo(unittest.TestCase):
         for name, version, _, source in self.crates:
             if source:
                 self.crate(name, version)
+        licenses = 'share/doc/rust/licenses'
+        self.write(f'{licenses}/Apache-2.0.txt', 'Apache License\nVersion 2.0, January 2004\n', root=self.sysroot)
+        self.write(f'{licenses}/MIT.txt', MIT.format(year='<year>', holder='<copyright holders>'), root=self.sysroot)
 
     def run_import(self):
         return notices.import_metadata(self.repo, gomodcache=str(self.gomodcache), goroot='',
-                                       cargo_home=str(self.cargo_home))
+                                       cargo_home=str(self.cargo_home), sysroot=str(self.sysroot))
 
     def check(self):
         return notices.generate(self.repo, check=True)
@@ -234,7 +239,7 @@ class GenerationTests(FixtureRepo):
                          [('@noble/curves', '2.4.0'), ('@noble/hashes', '2.4.0'),
                           ('dep-a', '2.0.0'), ('vega', '5.0.0')])
         self.assertEqual([(e['name'], e['version']) for e in registry['cargo']],
-                         [('napi', '1.0.0'), ('syn', '2.0.0')])
+                         [('napi', '1.0.0'), ('std', '1.95'), ('syn', '2.0.0')])
         std = registry['go'][2]
         self.assertEqual(std['spdx'], 'BSD-3-Clause')
         self.assertEqual([f['name'] for f in std['files']], ['LICENSE', 'PATENTS'])
@@ -307,6 +312,18 @@ class GenerationTests(FixtureRepo):
         self.write_lock()
         self.assertIssue(self.check(), 'npm: vega 5.1.0 has no notice metadata (registry has 5.0.0')
 
+    def test_optional_dependencies_are_part_of_the_npm_closure(self):
+        self.lock['packages']['node_modules/@noble/hashes']['optionalDependencies'] = {'opt-native': '1', 'opt-gone': '1'}
+        self.lock['packages']['node_modules/opt-native'] = {'version': '1.0.1', 'license': 'MIT', 'optional': True}
+        self.write_lock()
+        self.assertIssue(self.check(), 'npm: opt-native 1.0.1 has no notice metadata (new dependency?)')
+        self.assertNotIn('opt-gone', '\n'.join(self.check().items))
+
+    def test_build_only_npm_package_reached_through_optional_dependency_fails(self):
+        self.lock['packages']['node_modules/vega']['optionalDependencies'] = {'esbuild': '0.1.0'}
+        self.write_lock()
+        self.assertIssue(self.check(), 'npm: build-only package esbuild is reachable from shipped frontend imports')
+
     def test_build_only_npm_package_reached_from_shipped_imports_fails(self):
         self.lock['packages']['node_modules/vega']['dependencies']['esbuild'] = '0.1.0'
         self.write_lock()
@@ -320,11 +337,29 @@ class GenerationTests(FixtureRepo):
 
     def test_cargo_build_only_subtree_is_pruned_unless_reached_by_a_normal_edge(self):
         required, pruned = notices.cargo_items(self.repo, notices.Issues())
-        self.assertEqual(required, [('napi', '1.0.0'), ('syn', '2.0.0')])
+        self.assertEqual(required, [('napi', '1.0.0'), ('std', '1.95'), ('syn', '2.0.0')])
         self.assertEqual(pruned, ['napi-build'])
         self.crates[4] = ('syn', '2.0.0', ['build-helper'], True)
         self.write_cargo_lock()
         self.assertIssue(self.check(), 'cargo: build-helper 1.0.0 has no notice metadata')
+
+    def test_rust_version_bump_fails_naming_std(self):
+        self.write('agents-plugin-tool/desktop/native/speech/Cargo.toml',
+                   CARGO_TOML.replace('rust-version = "1.95"', 'rust-version = "1.96"'))
+        self.assertIssue(self.check(), 'cargo: std 1.96 has no notice metadata (registry has 1.95')
+
+    def test_rust_std_import_reads_the_sysroot_licenses_and_records_both_texts(self):
+        registry = json.loads((self.repo / notices.REGISTRY).read_text(encoding='utf-8'))
+        std = next(e for e in registry['cargo'] if e['name'] == 'std')
+        self.assertEqual(std['spdx'], 'MIT OR Apache-2.0')
+        self.assertEqual([f['name'] for f in std['files']], ['Apache-2.0.txt', 'MIT.txt'])
+        self.assertEqual(std['copyright'], [])
+        self.assertIn('## 3. Rust crates', self.md().decode('utf-8'))
+        self.assertIn('### std 1.95', self.md().decode('utf-8'))
+
+    def test_rust_std_import_fails_without_sysroot_licenses(self):
+        (self.sysroot / 'share/doc/rust/licenses/MIT.txt').unlink()
+        self.assertIssue(self.run_import(), 'cargo std 1.95:', 'MIT.txt')
 
     def test_cargo_ambiguous_dependency_fails_naming_owner(self):
         self.crates[1] = ('napi', '1.0.0', ['napi-build', 'syn'], True)
