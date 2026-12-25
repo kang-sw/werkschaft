@@ -447,16 +447,6 @@
     "261225-feat-scenery-world-land-use-transport": {
       "registered_at": "2026-12-25T14:41:03Z"
     },
-    "261226-bug-electron-silent-beforeunload-veto-on-window-close": {
-      "registered_at": "2026-12-25T16:40:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T22:05:30Z"
-      }
-    },
     "261226-bug-ws-exec-gotmpdir-inside-protected-cache": {
       "registered_at": "2026-12-25T18:05:29Z"
     },
@@ -465,6 +455,9 @@
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z"
+    },
+    "261226-feat-scenery-auto-new-location-button": {
+      "registered_at": "2026-12-25T22:16:31Z"
     },
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
