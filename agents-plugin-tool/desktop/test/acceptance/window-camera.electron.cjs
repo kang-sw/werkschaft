@@ -574,8 +574,19 @@ async function runElectron() {
     await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
     assert.equal(await js(wc, 'heldRequest.captureId'), capture.id);
     await js(wc, `WsShellHost.navigate('/s/boardsession');true`);
-    await waitFor('retired receiver', `document.querySelector('#camera').dataset.camera==='nosession' &&
-      document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement.dataset.rid==='boardsession'`);
+    // Main-shell navigation can briefly drop #camera or reject the evaluation
+    // outright ("Script failed to execute") under Windows display scaling;
+    // both read as "not yet" so this stays a condition wait bounded by the
+    // shared waitUntil deadline. Both conditions remain required.
+    await until('retired receiver', async () => {
+      try {
+        return await js(wc, `document.querySelector('#camera')?.dataset.camera==='nosession' &&
+          document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement.dataset.rid==='boardsession'`);
+      } catch (error) {
+        if (!error.message.includes('Script failed to execute')) throw error;
+        return false;
+      }
+    });
     await cleanCamera();
     assert.equal(await state(), 'idle');
     await js(wc, `WsShellHost.navigate('/s/livesession');true`);
