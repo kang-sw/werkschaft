@@ -38,8 +38,10 @@ const (
 )
 
 // ownerGrantLegacyRule is the actionable refusal for ownerGrantLegacy.
-// It promises no level selector, since some backends offer none.
-const ownerGrantLegacyRule = "write paths must be inside the granter's root or active write grants; an owner-approved directory grant requires an explicitly selected workdir-write lead permission. On supported backends, ask the user to first select \"Workdir write\" under \"Permission level\" in this lead session's dashboard menu, then retry"
+// It promises no level selector, since some backends offer none, and names
+// the lead menu's visible English labels (js.perm.level.workdir under
+// js.lmenu.perm).
+const ownerGrantLegacyRule = "write paths must be inside the granter's root or active write grants; an owner-approved directory grant requires an explicitly selected workdir-write lead permission. On supported backends, ask the user to first select \"Workdir write\" under \"Permission\" in this lead session's dashboard menu, then retry"
 
 // ownerGrantLead resolves the caller as a lead that may ask the Owner: a
 // hosted, open, top-level interactive lead calling directly (never a token

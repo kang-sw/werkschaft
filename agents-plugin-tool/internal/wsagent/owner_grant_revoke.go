@@ -12,8 +12,9 @@ import (
 // RevokeOwnerGrant is the trusted dashboard revoke (POST
 // /agents/<id>/grants/revoke): it removes one Owner-issued directory grant
 // from top-level lead id and cascades to every descendant grant that rested
-// on it. Like agent.revoke it runs on the resident loop or, parked, under
-// admission without unparking, so it never wakes the lead. agent.revoke
+// on it. Like agent.revoke it runs on the resident loop or, passive (a
+// settled historical lead; leads never park), under the admission
+// runGrantRemoval already holds, so it never wakes the lead. agent.revoke
 // keeps refusing lead targets.
 func (r *Runner) RevokeOwnerGrant(id, grantID string) (State, error) {
 	if grantID == "" {
@@ -29,9 +30,10 @@ func (r *Runner) RevokeOwnerGrant(id, grantID string) (State, error) {
 	if err := r.migrationAdmissionError(id); err != nil {
 		return State{}, err
 	}
+	// revoke mutates and persists under the lead's admission, which its
+	// caller holds: the passive branch of runGrantRemoval takes it before
+	// onPassive, the resident callback takes it itself.
 	revoke := func(rec Record, dir string) error {
-		release := r.holdGrantAdmission(rec, AgentCaller{})
-		defer release()
 		level, explicit, err := r.residentPermissionSelection(rec.ReplyID, dir)
 		if err != nil || !explicit {
 			return &requestError{status: http.StatusConflict, msg: "the lead has no explicit permission selection"}
@@ -48,7 +50,6 @@ func (r *Runner) RevokeOwnerGrant(id, grantID string) (State, error) {
 			return err
 		}
 		r.logOwnerGrantRemoval(rec.ReplyID, g, GrantReasonExplicit)
-		r.cascadeGrantsLater(rec.ReplyID)
 		return nil
 	}
 	err := r.runGrantRemoval(id, AgentCaller{}, func(c *conv) error {
@@ -56,13 +57,21 @@ func (r *Runner) RevokeOwnerGrant(id, grantID string) (State, error) {
 		if c.silent != nil || c.closedMirror.Load() || rec.ClosedAt != "" {
 			return endedError(rec)
 		}
-		if err := revoke(rec, c.dir); err != nil {
+		release := r.holdGrantAdmission(rec, AgentCaller{})
+		err := revoke(rec, c.dir)
+		release()
+		if err != nil {
 			return err
 		}
+		r.cascadeGrantsLater(rec.ReplyID)
 		c.changed(false)
 		return nil
 	}, func(rec Record) error {
-		return revoke(rec, wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID))
+		if err := revoke(rec, wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)); err != nil {
+			return err
+		}
+		r.cascadeGrantsLater(rec.ReplyID)
+		return nil
 	})
 	if errors.Is(err, errGrantTargetGone) {
 		return State{}, endedError(rec)

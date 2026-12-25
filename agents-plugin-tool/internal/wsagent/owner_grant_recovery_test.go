@@ -214,3 +214,56 @@ func TestOwnerGrantRollsBackOnChildWriteFailure(t *testing.T) {
 		t.Fatalf("child grants after the healed approval = %+v", g)
 	}
 }
+
+// TestOwnerGrantStaleOpenGenConfersNothing: an Owner grant bound to another
+// open generation of the lead (injected into the persisted body beside an
+// approved one) confers no reach while held: not in the lead's live file or
+// exec roots and not a delegation root. A restart drops it with the
+// granter-closed diagnostic and keeps the approved grant.
+func TestOwnerGrantStaleOpenGenConfersNothing(t *testing.T) {
+	t.Parallel()
+	f := newOwnerGrantFixture(t, false)
+	kept, stale := ownerOutsideDir(t), ownerOutsideDir(t)
+	f.approve(f.lead, f.caller, AgentGrantRequest{Address: AgentAddress(f.child), ExtraPaths: writeGrant(kept)})
+	lead := f.grants(f.lead)
+	if len(lead.Active) != 1 {
+		t.Fatalf("lead grants = %+v", lead)
+	}
+	keptID := lead.Active[0].ID
+	openGen := f.h.record(f.lead).OpenGen
+	fault := capabilityGrant{ID: "g92", By: ownerGrantBy, At: lead.Active[0].At, OpenGen: openGen + 1, Paths: writeGrant(stale)}
+	f.injectLeadGrants(fault)
+	if !slices.Equal(activeIDs(f.grants(f.lead)), []string{keptID, fault.ID}) {
+		t.Fatalf("fixture: lead grants = %+v", f.grants(f.lead))
+	}
+
+	leadDir := wsdashboard.SessionDir(f.h.dir, f.lead)
+	live := f.h.runner.liveCapabilityGrants(f.lead, leadDir)
+	if !slices.Equal(live.WriteRoots, []string{kept}) || !slices.Equal(live.ReadRoots, []string{kept}) {
+		t.Fatalf("lead reach with a stale grant = %+v", live)
+	}
+	if !f.h.runner.grantWriteReach(f.caller, PermissionWorkdirWrite, kept) {
+		t.Fatal("the approved grant is not a delegation root")
+	}
+	if f.h.runner.grantWriteReach(f.caller, PermissionWorkdirWrite, stale) {
+		t.Fatal("the stale grant is a delegation root")
+	}
+
+	f.restart()
+	if !slices.Equal(activeIDs(f.grants(f.lead)), []string{keptID}) {
+		t.Fatalf("lead grants after restart = %+v", f.grants(f.lead))
+	}
+	log := f.h.log.String()
+	if !strings.Contains(log, fmt.Sprintf("owner directory grant %s removed (%s)", fault.ID, GrantReasonGranterClosed)) {
+		t.Fatalf("no removal diagnostic for the stale grant in log:\n%s", log)
+	}
+	if strings.Contains(log, fmt.Sprintf("owner directory grant %s removed", keptID)) {
+		t.Fatalf("the approved grant was reported removed:\n%s", log)
+	}
+	if live := f.h.runner.liveCapabilityGrants(f.lead, leadDir); !slices.Equal(live.WriteRoots, []string{kept}) {
+		t.Fatalf("lead reach after restart = %+v", live)
+	}
+	if g := f.grants(f.child); len(g.Active) != 1 || !slices.Equal(g.Active[0].Paths, writeGrant(kept)) {
+		t.Fatalf("child grants after restart = %+v", g)
+	}
+}
