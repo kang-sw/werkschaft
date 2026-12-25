@@ -535,10 +535,10 @@ type Runner struct {
 	// token, and mcpTokenOf by conversation id.
 	mcpTokens  map[string]*mcpToken
 	mcpTokenOf map[string]string
-	// mcpTokenReuse reports, under mu, whether conversation id's stopped
-	// process will wake with its last token (canReuseMCPTokenLocked); nil
-	// means it never does.
-	mcpTokenReuse func(id string) bool
+	// mcpNamespaces is each token-bound conversation's MCP tool-namespace
+	// history by reply ID (board_sidecar_mcp_namespace.go), kept across idle
+	// eviction and dropped on purge (dropClosed).
+	mcpNamespaces map[string]mcpNamespaceState
 	// mcpPending tracks persisted session tokens scheduled for startup
 	// reattach before their process/holder restoration settles, keyed by
 	// token, with mcpPendingByID indexing conversation reply-id -> token.

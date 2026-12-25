@@ -21,9 +21,11 @@ const (
 
 // mcpNamespaceState is a conversation's in-memory MCP attach history, used
 // only where the backend declares LifecyclePolicy.TokenBoundMCPNamespace.
-// It lives on the conversation loop and never persists (T0): a daemon
-// restart starts it empty, and the persisted SessionID stands in for the
-// history the next process resumes.
+// The Runner keeps it by reply ID (Runner.mcpNamespaces, under r.mu) so it
+// survives idle eviction of the conversation, and drops it when the closed
+// conversation is purged (dropClosed). Only the conversation's loop writes
+// it. It never persists (T0): a daemon restart starts it empty, and the
+// persisted SessionID stands in for the history the next process resumes.
 type mcpNamespaceState struct {
 	// token and shared are the last attached Bearer token and whether that
 	// process ran under the shared multiplexer; known once one attached.
@@ -55,31 +57,58 @@ func (c *conv) noteMCPNamespaceAttach(rec Record, token string, shared, restored
 	if token == "" || !c.r.tokenBoundMCPNamespace(rec) {
 		return
 	}
-	ns := &c.mcpNamespace
-	switch {
-	case restored:
-	case ns.known:
-		if (ns.shared || shared) && (ns.shared != shared || ns.token != token) {
+	c.r.updateMCPNamespace(rec.ReplyID, func(ns *mcpNamespaceState) {
+		switch {
+		case restored:
+		case ns.known:
+			if (ns.shared || shared) && (ns.shared != shared || ns.token != token) {
+				ns.rotated = true
+			}
+		case shared && rec.SessionID != "" && token != rec.MCPToken:
 			ns.rotated = true
 		}
-	case shared && rec.SessionID != "" && token != rec.MCPToken:
-		ns.rotated = true
+		ns.token, ns.shared, ns.known = token, shared, true
+	})
+}
+
+// mcpNamespaceOf returns conversation id's namespace state (zero if none).
+func (r *Runner) mcpNamespaceOf(id string) mcpNamespaceState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mcpNamespaces[id]
+}
+
+// updateMCPNamespace applies fn to conversation id's state under r.mu.
+func (r *Runner) updateMCPNamespace(id string, fn func(*mcpNamespaceState)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.mcpNamespaces == nil {
+		r.mcpNamespaces = map[string]mcpNamespaceState{}
 	}
-	ns.token, ns.shared, ns.known = token, shared, true
+	ns := r.mcpNamespaces[id]
+	fn(&ns)
+	r.mcpNamespaces[id] = ns
 }
 
 // mcpNamespaceShared reports whether the conversation's last in-daemon
 // process ran under the shared multiplexer or, without one, whether its next
 // process would. The cold read happens once per conversation per daemon.
-func (c *conv) mcpNamespaceShared() bool {
-	ns := &c.mcpNamespace
+func (c *conv) mcpNamespaceShared(id string) bool {
+	ns := c.r.mcpNamespaceOf(id)
 	if ns.known {
 		return ns.shared
 	}
-	if !ns.configRead {
-		ns.configShared, ns.configRead = c.readShardEnabled(), true
+	if ns.configRead {
+		return ns.configShared
 	}
-	return ns.configShared
+	// Read the config outside r.mu; only this loop writes the state.
+	shared := c.readShardEnabled()
+	c.r.updateMCPNamespace(id, func(ns *mcpNamespaceState) {
+		if !ns.configRead {
+			ns.configShared, ns.configRead = shared, true
+		}
+	})
+	return shared
 }
 
 // boardMCPNamespaceRotation names the trigger that makes continuing this
@@ -89,7 +118,7 @@ func (c *conv) boardMCPNamespaceRotation(rec Record) string {
 	if !c.r.tokenBoundMCPNamespace(rec) {
 		return ""
 	}
-	ns := &c.mcpNamespace
+	ns := c.r.mcpNamespaceOf(rec.ReplyID)
 	if ns.rotated {
 		return mcpNamespaceLatched
 	}
@@ -103,7 +132,7 @@ func (c *conv) boardMCPNamespaceRotation(rec Record) string {
 	if !ns.known && rec.SessionID == "" {
 		return ""
 	}
-	if !c.mcpNamespaceShared() || c.r.canReuseMCPToken(rec.ReplyID) {
+	if !c.mcpNamespaceShared(rec.ReplyID) || c.r.canReuseMCPToken(rec.ReplyID, rec.MCPToken) {
 		return ""
 	}
 	return mcpNamespacePredicted
@@ -119,18 +148,36 @@ func (c *conv) refuseBoardMCPNamespace(rec Record) error {
 	return ErrBoardSidecarMCPNamespaceRotated
 }
 
-// canReuseMCPToken reports whether conversation id's stopped process will
-// wake under the exact Bearer token it last attached.
-func (r *Runner) canReuseMCPToken(id string) bool {
+// canReuseMCPToken reports whether conversation id's stopped process is
+// eligible to wake under recorded, the exact Bearer token it last attached.
+func (r *Runner) canReuseMCPToken(id, recorded string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.canReuseMCPTokenLocked(id)
+	return r.canReuseMCPTokenLocked(id, recorded)
 }
 
-// canReuseMCPTokenLocked checks only what is knowable before start: a parked
-// retained token whose static key matches (host identity is verified after
-// start). No such retention exists yet, so every wake draws a fresh token;
-// mcpTokenReuse is the seam that retention (and tests) supply. r.mu is held.
-func (r *Runner) canReuseMCPTokenLocked(id string) bool {
-	return r.mcpTokenReuse != nil && r.mcpTokenReuse(id)
+// canReuseMCPTokenLocked checks only what is knowable before start, mirroring
+// the staging precondition of attachMCP: id's current entry is a live parked
+// retained candidate (worker_mcp_recycle.go) holding recorded, with its
+// launch-time host tuple and policy snapshot, on a backend that retains. The
+// physical host tuple and static policy key are verified only after start
+// (finalizeWorkerMCPSession); a mismatch there draws a fresh token, which the
+// post-start attach latches so the next call replaces the executor. That one
+// dispatched turn is the accepted residual. r.mu is held.
+func (r *Runner) canReuseMCPTokenLocked(id, recorded string) bool {
+	if recorded == "" {
+		return false
+	}
+	candidate := r.mcpTokens[r.mcpTokenOf[id]]
+	if candidate == nil || candidate.token != recorded || r.mcpTokens[candidate.token] != candidate ||
+		candidate.state != mcpAdmitParked || candidate.binding == nil || candidate.staged != nil ||
+		!candidate.tupleOK || !candidate.snapshotOK || !r.lifecycle(candidate.harness).RetainIdleShardMCP {
+		return false
+	}
+	select {
+	case <-candidate.void:
+		return false
+	default:
+		return true
+	}
 }

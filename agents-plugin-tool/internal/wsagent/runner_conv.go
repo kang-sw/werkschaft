@@ -727,9 +727,6 @@ type conv struct {
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
-	// mcpNamespace tracks token-bound tool-name rotation on the loop
-	// (board_sidecar_mcp_namespace.go).
-	mcpNamespace mcpNamespaceState
 	// Backend-filtered hello environment captured at attach, before token restore.
 	workerMCPEnv []string
 	// workerRejoined marks that checkReattach already ran the once-per-attached-process
