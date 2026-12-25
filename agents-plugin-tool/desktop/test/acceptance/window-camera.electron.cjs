@@ -317,6 +317,7 @@ async function runElectron() {
       const settings = document.querySelector('#workflow-settings:modal')?.getBoundingClientRect();
       return { dialog:rect(layer), image:rect(img), fit:getComputedStyle(img).objectFit,
         natural:[img.naturalWidth,img.naturalHeight], viewport:[innerWidth,innerHeight], dpr:devicePixelRatio,
+        exact:[visualViewport.width,visualViewport.height],
         focus:document.activeElement === layer,
         inner:[...document.querySelectorAll('iframe.sframe')].some(f=>!!f.contentDocument?.querySelector('.wcam-layer')),
         bar:rect(bar), covered:[1,Math.floor(innerWidth/2),innerWidth-2].every(x=>
@@ -324,18 +325,24 @@ async function runElectron() {
         aboveSettings:!settings || hit(settings.x+settings.width/2,settings.y+settings.height/2) };
     })()`);
     const [width, height] = layout.viewport;
-    assert.deepEqual(layout.dialog, [0, 0, width, height]);
+    // innerWidth/innerHeight round the CSS viewport to integers; at a fractional
+    // device scale (Windows 125%: 903 px / 1.25 = 722.4) the full-viewport modal
+    // is fractional. Compare layout boxes with the exact viewport within one
+    // LayoutUnit at the modal's current zoom; hit-test coverage stays exact.
+    const unit = 1 / 64 / wc.getZoomFactor();
+    const [exactWidth, exactHeight] = layout.exact;
+    assert(Math.abs(exactWidth - width) < 1 && Math.abs(exactHeight - height) < 1, JSON.stringify(layout));
+    const near = (got, want) => got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= unit);
+    assert(near(layout.dialog, [0, 0, exactWidth, exactHeight]), JSON.stringify({ dialog: layout.dialog, exact: layout.exact }));
     assert.deepEqual(layout.image, layout.dialog);
     assert.equal(layout.fit, 'contain');
     assert.equal(layout.inner, false);
     assert(layout.focus && layout.covered && layout.aboveSettings, JSON.stringify(layout));
     // At fractional zoom (0.8) the 26 CSS px bar is 20.8 DIP, which Chromium's
-    // 1/64 px LayoutUnit snaps to 20.796875 (25.99609375 CSS px). Allow one
-    // LayoutUnit at the modal's current zoom; coverage stays exact above.
-    const unit = 1 / 64 / wc.getZoomFactor();
-    const barWant = [0, height - 26, width, 26];
-    assert(layout.bar.length === 4 && layout.bar.every((v, i) => Math.abs(v - barWant[i]) <= unit),
-      JSON.stringify({ bar: layout.bar, want: barWant }));
+    // 1/64 px LayoutUnit snaps to 20.796875 (25.99609375 CSS px); the same
+    // one-LayoutUnit tolerance applies.
+    const barWant = [0, exactHeight - 26, exactWidth, 26];
+    assert(near(layout.bar, barWant), JSON.stringify({ bar: layout.bar, want: barWant }));
     const png = Buffer.from(frame.png_base64, 'base64');
     assert.deepEqual(layout.natural, [png.readUInt32BE(16), png.readUInt32BE(20)]);
     if (frame.source === 'main') {
