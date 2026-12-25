@@ -105,6 +105,10 @@ type recycleWireEvent struct {
 	serverNames []string
 	mcpCalls    []recycleMCPCallRef
 	toolNames   []string
+	// toolSrc parallels toolNames for parsed frames: the object each
+	// entry came from and its paired name. Hand-built events may omit
+	// it; an entry without a source is never tolerated.
+	toolSrc     []recycleNameSrc
 	update      string
 	contentType string
 	text        string
@@ -243,23 +247,25 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 		}
 	}
 	// Inspect both name and title: a suffixed tool may hide in either.
-	addName := func(name, title string) {
+	addName := func(toolCall bool, name, title string) {
 		if name != "" {
 			ev.toolNames = append(ev.toolNames, name)
+			ev.toolSrc = append(ev.toolSrc, recycleNameSrc{toolCall: toolCall, name: name})
 		}
 		if title != "" && title != name {
 			ev.toolNames = append(ev.toolNames, title)
+			ev.toolSrc = append(ev.toolSrc, recycleNameSrc{toolCall: toolCall, title: true, name: name})
 		}
 	}
 	if params.ToolCall != nil {
 		addBlob(params.ToolCall.Args)
 		addBlob(params.ToolCall.RawInput)
-		addName(params.ToolCall.Name, params.ToolCall.Title)
+		addName(true, params.ToolCall.Name, params.ToolCall.Title)
 	}
 	if params.Update != nil {
 		addBlob(params.Update.Args)
 		addBlob(params.Update.RawInput)
-		addName(params.Update.Name, params.Update.Title)
+		addName(false, params.Update.Name, params.Update.Title)
 		ev.update = params.Update.SessionUpdate
 		// tool_call_update content may be an array; only an object
 		// content block carries a type/text pair.
@@ -390,6 +396,15 @@ func (r *recycleObservedReader) Read(p []byte) (int, error) {
 // internal/acpshard expectedLiveMCPServerName).
 // ---------------------------------------------------------------------------
 
+// recycleNameSrc is where one toolNames entry came from: params.toolCall
+// (toolCall) or params.update, the name or the title field, and the
+// name field of that same object (the pairing a display title needs).
+type recycleNameSrc struct {
+	toolCall bool
+	title    bool
+	name     string
+}
+
 func expectedRecycleAlias(replyID string) string {
 	sum := sha256.Sum256([]byte("ws-acp-mcp-alias-v1:" + replyID))
 	return "ws_" + hex.EncodeToString(sum[:4])
@@ -434,6 +449,89 @@ func recycleHasExtraHash(name, alias string) bool {
 	return false
 }
 
+// recycleDisplayPrefix is agy's display title prefix: a tool frame
+// carries name "mcp_ws_git.status" with title "Run mcp_ws_git.status"
+// (internal/wsagent/testdata/agy-1.5.10-hosted-lead.jsonl:174-189).
+const recycleDisplayPrefix = "Run "
+
+// recycleAliasForms maps the exact physical alias spellings of the
+// scenario tool (dotted, and the sanitized fs_write spelling of
+// internal/wsagent/agy_router.go:50-59) to their canonical names.
+func recycleAliasForms(alias string) map[string]string {
+	return map[string]string{
+		"mcp_" + alias + "_" + recycleScenarioTool: "mcp_ws_" + recycleScenarioTool,
+		"mcp_" + alias + "_fs_write":               "mcp_ws_fs_write",
+	}
+}
+
+// Child-side tolerance classes (decisions 7982, 7984). None of them is
+// canonical evidence.
+const (
+	recycleTolPermName    = "permission-name"    // request_permission toolCall.name == exact alias form
+	recycleTolPermTitle   = "permission-title"   // request_permission toolCall.title == exact alias form, no name
+	recycleTolPermDisplay = "permission-display" // toolCall.title == "Run "+name, name an exact alias form
+	recycleTolUpdDisplay  = "update-display"     // session/update title "Run "+alias form, name its canonical form
+)
+
+// recycleChildTolerated classifies ev.toolNames[i] on the child side.
+// The router keeps a permission's alias-prefixed name/title
+// (internal/wsagent/agy_router.go:53-59, acpshard fromHostRequest
+// names=false) and rewrites only the first nonempty name/title of an
+// update, leaving a paired title as display text (acpshard
+// rewriteToolInputs). Only those exact shapes from their own source
+// object are tolerated; an entry without a parsed source never is.
+func recycleChildTolerated(ev recycleWireEvent, i int, alias string) string {
+	if i >= len(ev.toolSrc) || i >= len(ev.toolNames) {
+		return ""
+	}
+	src, v := ev.toolSrc[i], ev.toolNames[i]
+	forms := recycleAliasForms(alias)
+	inner, display := strings.CutPrefix(v, recycleDisplayPrefix)
+	switch {
+	case src.toolCall && ev.method == "session/request_permission":
+		if _, ok := forms[v]; ok && !src.title {
+			return recycleTolPermName
+		}
+		if _, ok := forms[v]; ok && src.title && src.name == "" {
+			return recycleTolPermTitle
+		}
+		if _, ok := forms[inner]; ok && display && src.title && src.name == inner {
+			return recycleTolPermDisplay
+		}
+	case !src.toolCall && ev.method == "session/update":
+		if canon, ok := forms[inner]; ok && display && src.title && src.name == canon {
+			return recycleTolUpdDisplay
+		}
+	}
+	return ""
+}
+
+// recycleToleratedCounts counts child-side tolerated entries per class
+// (recycleChildTolerated) across events.
+func recycleToleratedCounts(events []recycleWireEvent, alias string) map[string]int {
+	counts := map[string]int{}
+	for _, ev := range events {
+		for i := range ev.toolNames {
+			if cls := recycleChildTolerated(ev, i, alias); cls != "" {
+				counts[cls]++
+			}
+		}
+	}
+	return counts
+}
+
+// recyclePhysicalDisplayTolerated reports whether ev.toolNames[i] is a
+// physical display title "Run "+N whose own object's name is exactly N,
+// an exact alias form of the scenario tool.
+func recyclePhysicalDisplayTolerated(ev recycleWireEvent, i int, alias string) bool {
+	if i >= len(ev.toolSrc) || i >= len(ev.toolNames) || !ev.toolSrc[i].title {
+		return false
+	}
+	inner, display := strings.CutPrefix(ev.toolNames[i], recycleDisplayPrefix)
+	_, ok := recycleAliasForms(alias)[inner]
+	return display && ok && ev.toolSrc[i].name == inner
+}
+
 // recycleInboundAliasErr mirrors liveInboundAliasErr adapted to the
 // scenario tool: every ServerName on the physical wire for sid must be
 // the exact alias, and a paired {alias, recycleScenarioTool} call (or the
@@ -462,9 +560,17 @@ func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) er
 				seen = true
 			}
 		}
-		for _, name := range ev.toolNames {
+		for i, name := range ev.toolNames {
 			if recycleHasExtraHash(name, wantAlias) {
 				return fmt.Errorf("physical inbound tool name/title (%s) carries an extra _<8hex> suffix (method=%s)", recycleShape(name), recycleAllow(recycleDiagMethods, ev.method))
+			}
+			if inner, display := strings.CutPrefix(name, recycleDisplayPrefix); display {
+				if recyclePhysicalDisplayTolerated(ev, i, wantAlias) {
+					continue // display text only, never alias evidence
+				}
+				if strings.HasPrefix(inner, "mcp_") || recycleHasExtraHash(inner, wantAlias) {
+					return fmt.Errorf("physical inbound display title (%s) not paired with its exact mcp_<alias>_%s name (method=%s)", recycleShape(name), recycleScenarioTool, recycleAllow(recycleDiagMethods, ev.method))
+				}
 			}
 			if name == wantTool || name == wantSanitized {
 				seen = true
@@ -496,13 +602,22 @@ func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 			if recycleHasExtraHash(call.toolName, wantAlias) {
 				return fmt.Errorf("child observed ToolName (%s) carries an extra _<8hex> suffix (method=%s)", recycleShape(call.toolName), recycleAllow(recycleDiagMethods, ev.method))
 			}
+			if strings.Contains(call.toolName, wantAlias) {
+				return fmt.Errorf("child observed ToolName (%s) containing physical alias %q, want canonical (method=%s)", recycleShape(call.toolName), wantAlias, recycleAllow(recycleDiagMethods, ev.method))
+			}
 			if call.serverName == "ws" && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
 				seen = true
 			}
 		}
-		for _, name := range ev.toolNames {
+		for i, name := range ev.toolNames {
 			if recycleHasExtraHash(name, wantAlias) {
 				return fmt.Errorf("child observed tool name/title (%s) carries an extra _<8hex> suffix (method=%s)", recycleShape(name), recycleAllow(recycleDiagMethods, ev.method))
+			}
+			if recycleChildTolerated(ev, i, wantAlias) != "" {
+				continue // tolerated by the mux contract, never canonical evidence
+			}
+			if inner, display := strings.CutPrefix(name, recycleDisplayPrefix); display && (strings.HasPrefix(inner, "mcp_") || recycleHasExtraHash(inner, wantAlias)) {
+				return fmt.Errorf("child observed display title (%s) not paired with its exact tool name (method=%s)", recycleShape(name), recycleAllow(recycleDiagMethods, ev.method))
 			}
 			if strings.Contains(name, wantAlias) {
 				return fmt.Errorf("child observed tool name (%s) containing physical alias %q, want canonical mcp_ws_*", recycleShape(name), wantAlias)
@@ -2114,6 +2229,26 @@ func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
 func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
 	fx := newRecycleFakeFixture(t)
 	runRecycleScenario(t, fx)
+
+	// The fake prompts through the real router and mapper: every turn's
+	// session/request_permission reached the child with its exact
+	// alias-prefixed name and display title kept, and every update
+	// display title sat beside its rewritten canonical name.
+	_, physIn := fx.physObs.snapshot()
+	_, virtIn := fx.virtObs.snapshot()
+	const perm = "session/request_permission"
+	physN, virtN := countRecycleMethod(physIn, perm), countRecycleMethod(virtIn, perm)
+	if physN < 3 || virtN != physN {
+		t.Fatalf("permission requests physical=%d child=%d, want >=3 (discovery + two turns) and all routed", physN, virtN)
+	}
+	counts := recycleToleratedCounts(virtIn, expectedRecycleAlias(fx.replyID))
+	for _, cls := range []string{recycleTolPermName, recycleTolPermDisplay, recycleTolUpdDisplay} {
+		if counts[cls] != 2 {
+			t.Fatalf("measured worker child-side %s entries = %d, want 2 (one per turn)", cls, counts[cls])
+		}
+	}
+	t.Logf("recycle fake permission physical=%d child=%d tolerated %s=%d %s=%d %s=%d", physN, virtN,
+		recycleTolPermName, counts[recycleTolPermName], recycleTolPermDisplay, counts[recycleTolPermDisplay], recycleTolUpdDisplay, counts[recycleTolUpdDisplay])
 }
 
 // newRecycleFakeFixture is an empty fixture over the versioned fake
@@ -2151,9 +2286,12 @@ func newRecycleFakeFixture(t *testing.T) *recycleFixture {
 // Every session/new gets a unique session id, session/resume keeps the
 // offered one, and a prompt calls through its own session's latest
 // registration (name and credential), never another session's or a
-// stale one.
+// stale one. Through an exact (unsuffixed) registration a prompt first
+// asks session/request_permission like agy 1.5.10 and calls the tool
+// only when ws selects the allow option; its tool frames carry
+// formatted mcp_<effective>_ names and "Run " display titles.
 const recycleFakeAgyScript = `#` + `!/usr/bin/env python3
-import os, sys, json, re, hashlib, urllib.request
+import os, sys, json, re, hashlib, urllib.request, collections
 
 FAKE_VERSION = "1.6.4"
 servers = {}   # effective name -> (url, auth)
@@ -2244,6 +2382,49 @@ def prompt_text(params):
         return "\n".join(parts)
     return ""
 
+pending = collections.deque()  # frames read while awaiting a reply
+next_perm = [0]
+
+def read_msg():
+    if pending:
+        return pending.popleft()
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            return json.loads(line)
+        except Exception:
+            continue
+
+def await_response(rid):
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        try:
+            msg = json.loads(line.strip())
+        except Exception:
+            continue
+        if "method" not in msg and msg.get("id") == rid:
+            return msg
+        pending.append(msg)
+
+# request_permission asks the client (ws's ACP mapper, through the mux
+# router) like agy 1.5.10 (agy-1.5.10-hosted-lead.jsonl:175): the
+# effective alias-prefixed name plus its "Run " display title, and the
+# blob with the effective ServerName. Only the allow option proceeds.
+def request_permission(sid, tool_name, blob):
+    next_perm[0] += 1
+    rid = "fake-perm-%d" % next_perm[0]
+    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {"sessionId": sid, "toolCall": {"sessionUpdate": "tool_call", "toolCallId": "call-fs-write", "name": tool_name, "title": "Run " + tool_name, "kind": "other", "status": "pending", "args": blob, "rawInput": blob}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+    resp = await_response(rid) or {}
+    outcome = (resp.get("result") or {}).get("outcome") or {}
+    return outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow"
+
 def handle_prompt(sid, params):
     text = prompt_text(params)
     m = re.search(r'write the file (\S+) .*?exact content "([^"]+)"', text, re.S)
@@ -2260,7 +2441,17 @@ def handle_prompt(sid, params):
     if key:
         args["session_key"] = key
     blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "kind": "other", "status": "in_progress", "rawInput": blob, "args": blob}}})
+    # Formatted names: the tool_call carries name + "Run " display title
+    # (the router rewrites only the first nonempty one), the final
+    # tool_call_update a title alone in the sanitized spelling.
+    tool_name = "mcp_" + eff + "_fs.write"
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "call-fs-write", "name": tool_name, "title": "Run " + tool_name, "kind": "other", "status": "pending", "rawInput": blob, "args": blob}}})
+    # The suffixed (double-hash) registration keeps its prompt-free path
+    # so the cold rotation case stays unchanged.
+    if eff in by_name and not request_permission(sid, tool_name, blob):
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-fs-write", "title": "mcp_" + eff + "_fs_write", "status": "failed"}}})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fake-agy: permission denied"}}}})
+        return {"stopReason": "end_turn"}
     result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
     if "session_key" in json.dumps(result) and "session_key" not in args:
         key = find_session_key(session_params.get(sid, ""), text)
@@ -2268,7 +2459,7 @@ def handle_prompt(sid, params):
             args["session_key"] = key
             blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
             result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "status": "completed", "rawInput": blob, "args": blob}}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-fs-write", "title": "mcp_" + eff + "_fs_write", "status": "completed", "rawInput": blob, "args": blob}}})
     cut1, cut2 = len(token) // 3, 2 * len(token) // 3
     for part in (token[:cut1], token[cut1:cut2], token[cut2:]):
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}}}})
@@ -2282,14 +2473,10 @@ def main():
     if "models" in argv and "acp" not in argv:
         print("fake-model\tFake")
         return
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except Exception:
-            continue
+    while True:
+        msg = read_msg()
+        if msg is None:
+            break
         method = msg.get("method", "")
         mid = msg.get("id")
         params = msg.get("params") or {}

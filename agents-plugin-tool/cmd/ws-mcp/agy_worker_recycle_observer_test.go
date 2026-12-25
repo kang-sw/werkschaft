@@ -444,3 +444,274 @@ func TestAgyWorkerRecycleAliasChildCanonical(t *testing.T) {
 		}
 	}
 }
+
+// recycleAliasFrame parses one ACP frame carrying an optional
+// params.toolCall and/or params.update tool object. A non-update method
+// gets a JSON-RPC id like a request; options mirror the permission shape
+// of internal/wsagent/testdata/agy-1.5.10-hosted-lead.jsonl:175.
+func recycleAliasFrame(t *testing.T, method string, toolCall, update map[string]any) recycleWireEvent {
+	t.Helper()
+	params := map[string]any{"sessionId": recycleTestSID}
+	if toolCall != nil {
+		params["toolCall"] = toolCall
+	}
+	if update != nil {
+		params["update"] = update
+	}
+	frame := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
+	if method != "session/update" {
+		frame["id"] = "mux-p-1"
+		params["options"] = []any{
+			map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			map[string]any{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}
+	}
+	line, err := json.Marshal(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, ok := parseRecycleWireEvent(line)
+	if !ok {
+		t.Fatalf("frame not parsed: %s", line)
+	}
+	return ev
+}
+
+// recycleAliasTool is a tool object in the agy 1.5.10 shape
+// (agy-1.5.10-hosted-lead.jsonl:174-189); an empty name/title is
+// omitted, blob (JSON) fills args and rawInput.
+func recycleAliasTool(kind, name, title, blob string) map[string]any {
+	obj := map[string]any{"sessionUpdate": kind, "toolCallId": "call-fs-write", "status": "pending", "kind": "other"}
+	if name != "" {
+		obj["name"] = name
+	}
+	if title != "" {
+		obj["title"] = title
+	}
+	if blob != "" {
+		obj["args"] = json.RawMessage(blob)
+		obj["rawInput"] = json.RawMessage(blob)
+	}
+	return obj
+}
+
+const (
+	recycleTestAlias = "ws_fda85415"
+	recycleTestPerm  = "session/request_permission"
+	recycleTestUpd   = "session/update"
+)
+
+func recyclePermFrame(t *testing.T, name, title, blob string) recycleWireEvent {
+	t.Helper()
+	return recycleAliasFrame(t, recycleTestPerm, recycleAliasTool("tool_call", name, title, blob), nil)
+}
+
+func recycleUpdFrame(t *testing.T, kind, name, title, blob string) recycleWireEvent {
+	t.Helper()
+	return recycleAliasFrame(t, recycleTestUpd, nil, recycleAliasTool(kind, name, title, blob))
+}
+
+// recycleBadDisplays are display titles that are never tolerated: a
+// foreign or suffixed tool, a hash in any position, a near miss, the
+// canonical server (no aliased frame displays it) or another tool.
+func recycleBadDisplays(alias string) []string {
+	p := "mcp_" + alias + "_"
+	return []string{
+		"Run mcp_ws_deadbeef_fs.write", "Run mcp_ws_deadbeef_fs_write", // foreign alias (no exact alias)
+		"Run mcp_other_fs.write", "Run mcp_ws_fs.write", "Run mcp_ws_fs_write", // foreign / canonical server
+		"Run " + p + "fda85415_fs.write", "Run mcp_ws_fda85415_fda85415_fs_write", "Run mcp_ws_deadbeef_deadbeef_fs.write", // double hash
+		"Run " + p + "fs.write_deadbeef", "Run mcp_ws_fs.write_deadbeef", "Run fs.write_deadbeef", // trailing hash
+		"Run " + p + "fs.read", "Run " + p + "git.status", "Run " + p + "fs.writer", // wrong tool
+		"Run  " + p + "fs.write", "run " + p + "fs.write", "Run " + p + "fs.write ", "Run " + p + "fs-write", // near miss
+		"Run " + alias, "Running " + p + "fs.write", "MCP Tool " + p + "fs.write",
+	}
+}
+
+// TestAgyWorkerRecycleAliasPermissionCanonical pins the documented mux
+// contract on the child side (internal/wsagent/agy_router.go:53-59, and
+// internal/acpshard/router.go rewriteToolInputs: permissions keep names,
+// updates rewrite only the first nonempty name/title, a paired title is
+// display text). Tolerated, never canonical evidence: a
+// session/request_permission params.toolCall name/title exactly
+// mcp_<alias>_fs.write or the sanitized mcp_<alias>_fs_write (the
+// spelling agy_router.go:50-52 proves for wrapper ToolNames), its display
+// title "Run <that exact name>", and an update's display title
+// "Run mcp_<alias>_<tool>" paired with the canonical mcp_ws_<tool> name
+// of the same tool and delimiter.
+func TestAgyWorkerRecycleAliasPermissionCanonical(t *testing.T) {
+	const alias = recycleTestAlias
+	p, ps := "mcp_"+alias+"_fs.write", "mcp_"+alias+"_fs_write"
+	canonBlob := recycleAliasBlob("ws", "fs.write")
+	perm := func(name, title, blob string) recycleWireEvent { return recyclePermFrame(t, name, title, blob) }
+	upd := func(kind, name, title, blob string) recycleWireEvent {
+		return recycleUpdFrame(t, kind, name, title, blob)
+	}
+	// Good canonical update evidence; the paired display title shapes
+	// are what the router leaves when agy sends both name and title.
+	goodUpdates := map[string]recycleWireEvent{
+		"update name":                 upd("tool_call", "mcp_ws_fs.write", "", ""),
+		"update title":                upd("tool_call_update", "", "mcp_ws_fs_write", ""),
+		"update canonical blob":       upd("tool_call", "", "", canonBlob),
+		"update name + display":       upd("tool_call", "mcp_ws_fs.write", "Run "+p, canonBlob),
+		"update sanitized + display":  upd("tool_call_update", "mcp_ws_fs_write", "Run "+ps, ""),
+		"update name + canon display": upd("tool_call", "mcp_ws_fs.write", "mcp_ws_fs.write", ""),
+	}
+	accepted := map[string]recycleWireEvent{
+		"name":                   perm(p, "", ""),
+		"sanitized name":         perm(ps, "", ""),
+		"title":                  perm("", p, ""),
+		"sanitized title":        perm("", ps, ""),
+		"name + display":         perm(p, "Run "+p, canonBlob),
+		"sanitized + display":    perm(ps, "Run "+ps, recycleAliasBlob("ws", "fs_write")),
+		"name + same title":      perm(p, p, ""),
+		"display, wrapper input": perm(p, "Run "+p, recycleAliasBlob("ws", "fs.write")),
+	}
+	type tc struct {
+		name   string
+		events []recycleWireEvent
+		ok     bool
+	}
+	var cases []tc
+	for gname, good := range goodUpdates {
+		cases = append(cases, tc{"alone " + gname, []recycleWireEvent{good}, true})
+		for aname, a := range accepted {
+			cases = append(cases,
+				tc{"permission " + aname + " before " + gname, []recycleWireEvent{a, good}, true},
+				tc{"permission " + aname + " after " + gname, []recycleWireEvent{good, a}, true},
+			)
+		}
+	}
+	// A tolerated name or display title is never canonical evidence.
+	for _, aname := range []string{"name", "sanitized name", "title", "sanitized title", "name + same title"} {
+		cases = append(cases, tc{"permission " + aname + " without canonical evidence", []recycleWireEvent{accepted[aname]}, false})
+	}
+	cases = append(cases, tc{"permission display without canonical evidence", []recycleWireEvent{perm(p, "Run "+p, "")}, false})
+
+	badNames := []string{
+		"mcp_ws_deadbeef_fs.write", "mcp_ws_deadbeef_fs_write", "mcp_other_fs.write", "mcp_ws_fda85415x_fs.write", // foreign
+		"mcp_" + alias + "_fda85415_fs.write", "mcp_ws_fda85415_fda85415_fs_write", "mcp_ws_deadbeef_deadbeef_fs.write", // double hash
+		"mcp_" + alias + "_fs.write_deadbeef", "mcp_" + alias + "_fs_write_deadbeef", // trailing hash
+		"mcp_" + alias + "_fs.writer", "mcp_" + alias + "__fs.write", "mcp_" + alias + "fs.write", "xmcp_" + alias + "_fs.write", // near miss
+		"MCP_" + alias + "_fs.write", "mcp_" + alias + "_fs.write ", "mcp_" + alias + "_fs-write", alias, "mcp_" + alias + "_",
+		"mcp_" + alias + "_git.status", "mcp_" + alias + "_fs.read", // alias, wrong tool
+		"Run " + p, "Run " + ps, // a display text as the name itself
+	}
+	badDisplays := recycleBadDisplays(alias)
+	for gname, good := range goodUpdates {
+		with := " with " + gname
+		for _, b := range badNames {
+			cases = append(cases,
+				tc{"permission name " + b + with, []recycleWireEvent{perm(b, "", canonBlob), good}, false},
+				tc{"permission title " + b + with, []recycleWireEvent{perm("", b, canonBlob), good}, false},
+				tc{"bad name " + b + ", exact title" + with, []recycleWireEvent{perm(b, ps, canonBlob), good}, false},
+				tc{"bad name " + b + ", its display" + with, []recycleWireEvent{perm(b, "Run "+b, canonBlob), good}, false},
+				tc{"update name " + b + with, []recycleWireEvent{good, upd("tool_call", b, "", "")}, false},
+				tc{"update title " + b + with, []recycleWireEvent{good, upd("tool_call_update", "", b, "")}, false},
+			)
+			if b != "Run "+p { // Run <p> beside name p is the accepted display pairing
+				cases = append(cases, tc{"exact name, bad title " + b + with, []recycleWireEvent{perm(p, b, canonBlob), good}, false})
+			}
+		}
+		for _, d := range badDisplays {
+			cases = append(cases,
+				tc{"permission display " + d + with, []recycleWireEvent{perm(p, d, canonBlob), good}, false},
+				tc{"permission sanitized display " + d + with, []recycleWireEvent{perm(ps, d, canonBlob), good}, false},
+				tc{"update display " + d + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs.write", d, "")}, false},
+				tc{"update sanitized display " + d + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs_write", d, "")}, false},
+			)
+		}
+		cases = append(cases,
+			// Unpaired or mismatched display titles.
+			tc{"permission display title only" + with, []recycleWireEvent{perm("", "Run "+p, canonBlob), good}, false},
+			tc{"permission display wrong delimiter" + with, []recycleWireEvent{perm(p, "Run "+ps, canonBlob), good}, false},
+			tc{"permission sanitized display wrong delimiter" + with, []recycleWireEvent{perm(ps, "Run "+p, canonBlob), good}, false},
+			tc{"permission display canonical name" + with, []recycleWireEvent{perm("mcp_ws_fs.write", "Run "+p, canonBlob), good}, false},
+			tc{"permission exact name, other exact title" + with, []recycleWireEvent{perm(p, ps, canonBlob), good}, false},
+			tc{"update display title only" + with, []recycleWireEvent{good, upd("tool_call", "", "Run "+p, "")}, false},
+			tc{"update display wrong delimiter" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs.write", "Run "+ps, "")}, false},
+			tc{"update sanitized display wrong delimiter" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs_write", "Run "+p, "")}, false},
+			tc{"update display mismatched tool" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs.read", "Run "+p, "")}, false},
+			tc{"update display other tool pair" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_git.status", "Run mcp_"+alias+"_git.status", "")}, false},
+			tc{"update display beside alias name" + with, []recycleWireEvent{good, upd("tool_call", p, "Run "+p, "")}, false},
+			tc{"update canonical name, bare alias title" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs.write", p, "")}, false},
+			tc{"update canonical name, bare sanitized alias title" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs_write", ps, "")}, false},
+			// Non-permission sources of the exact permission spelling.
+			tc{"update toolCall param alias leak" + with, []recycleWireEvent{good, recycleAliasFrame(t, recycleTestUpd, recycleAliasTool("tool_call", p, "Run "+p, ""), nil)}, false},
+			tc{"other request alias leak" + with, []recycleWireEvent{good, recycleAliasFrame(t, "session/request_permissions", recycleAliasTool("tool_call", p, "", ""), nil)}, false},
+			tc{"fs request alias leak" + with, []recycleWireEvent{good, recycleAliasFrame(t, "fs/write_text_file", recycleAliasTool("tool_call", p, "", ""), nil)}, false},
+			tc{"hand-built permission without source" + with, []recycleWireEvent{good, {method: recycleTestPerm, sessionID: recycleTestSID, toolNames: []string{p}}}, false},
+			// Mixed params: the exemption covers params.toolCall only.
+			tc{"permission params.update alias" + with, []recycleWireEvent{good, recycleAliasFrame(t, recycleTestPerm, nil, recycleAliasTool("tool_call", p, "", ""))}, false},
+			tc{"permission params.update display only" + with, []recycleWireEvent{good, recycleAliasFrame(t, recycleTestPerm, nil, recycleAliasTool("tool_call", "", "Run "+p, ""))}, false},
+			tc{"permission mixed toolCall+update alias" + with, []recycleWireEvent{good, recycleAliasFrame(t, recycleTestPerm, recycleAliasTool("tool_call", p, "", ""), recycleAliasTool("tool_call", p, "", ""))}, false},
+			tc{"permission mixed canonical toolCall + update alias title" + with, []recycleWireEvent{good, recycleAliasFrame(t, recycleTestPerm, recycleAliasTool("tool_call", "mcp_ws_fs.write", "", ""), recycleAliasTool("tool_call", "", p, ""))}, false},
+			// Leaked blobs: the physical alias in ServerName or ToolName,
+			// even when paired canonical evidence is present.
+			tc{"permission blob alias server" + with, []recycleWireEvent{good, perm(p, "", recycleAliasBlob(alias, "fs.write"))}, false},
+			tc{"permission blob alias tool" + with, []recycleWireEvent{good, perm(p, "", recycleAliasBlob("ws", p))}, false},
+			tc{"update blob alias server" + with, []recycleWireEvent{good, upd("tool_call", "mcp_ws_fs.write", "", recycleAliasBlob(alias, "fs.write"))}, false},
+			tc{"update blob alias tool" + with, []recycleWireEvent{good, upd("tool_call", "", "", recycleAliasBlob("ws", ps))}, false},
+			tc{"update blob bare alias tool" + with, []recycleWireEvent{good, upd("tool_call", "", "", recycleAliasBlob("ws", alias))}, false},
+			tc{"update blob trailing hash tool" + with, []recycleWireEvent{good, upd("tool_call", "", "", recycleAliasBlob("ws", "fs.write_deadbeef"))}, false},
+			tc{"update blob display tool" + with, []recycleWireEvent{good, upd("tool_call", "", "", recycleAliasBlob("ws", "Run "+p))}, false},
+		)
+	}
+	for _, c := range cases {
+		err := recycleCanonicalErr(c.events, alias)
+		if c.ok && err != nil {
+			t.Errorf("%s: want pass, got %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: want error, got pass", c.name)
+		}
+	}
+}
+
+// TestAgyWorkerRecycleAliasPermissionPhysicalInbound covers display
+// titles on the physical wire: "Run mcp_<alias>_<tool>" is tolerated
+// only beside the exact matching physical name in the same object, and
+// never supplies alias evidence; every other display shape fails.
+func TestAgyWorkerRecycleAliasPermissionPhysicalInbound(t *testing.T) {
+	const alias = recycleTestAlias
+	p, ps := "mcp_"+alias+"_fs.write", "mcp_"+alias+"_fs_write"
+	physBlob := recycleAliasBlob(alias, "fs.write")
+	perm := func(name, title string) recycleWireEvent { return recyclePermFrame(t, name, title, physBlob) }
+	upd := func(name, title string) recycleWireEvent { return recycleUpdFrame(t, "tool_call", name, title, "") }
+	good := upd(p, "")
+	type tc struct {
+		name   string
+		events []recycleWireEvent
+		ok     bool
+	}
+	cases := []tc{
+		{"permission name + display", []recycleWireEvent{perm(p, "Run "+p)}, true},
+		{"permission sanitized + display", []recycleWireEvent{perm(ps, "Run "+ps)}, true},
+		{"update name + display", []recycleWireEvent{upd(p, "Run "+p)}, true},
+		{"update sanitized + display", []recycleWireEvent{upd(ps, "Run "+ps)}, true},
+		{"display only, no evidence", []recycleWireEvent{upd("", "Run "+p)}, false},
+		{"display title only beside evidence", []recycleWireEvent{good, upd("", "Run "+p)}, false},
+		{"display wrong delimiter", []recycleWireEvent{good, upd(p, "Run "+ps)}, false},
+		{"sanitized display wrong delimiter", []recycleWireEvent{good, perm(ps, "Run "+p)}, false},
+		{"display with bare name", []recycleWireEvent{good, upd("fs.write", "Run "+p)}, false},
+	}
+	for _, d := range recycleBadDisplays(alias) {
+		if strings.HasPrefix(d, "Run mcp_") || strings.HasPrefix(d, "Run fs.") {
+			cases = append(cases,
+				tc{"bad display " + d, []recycleWireEvent{good, upd(p, d)}, false},
+				tc{"bad permission display " + d, []recycleWireEvent{good, perm(p, d)}, false},
+			)
+		}
+	}
+	for _, b := range []string{"mcp_ws_deadbeef_fs.write", "mcp_" + alias + "_deadbeef_fs.write", "mcp_" + alias + "_fs.write_deadbeef"} {
+		cases = append(cases, tc{"physical permission " + b, []recycleWireEvent{good, perm(b, "")}, false})
+	}
+	for _, c := range cases {
+		err := recycleInboundAliasErr(c.events, recycleTestSID, alias)
+		if c.ok && err != nil {
+			t.Errorf("%s: want pass, got %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: want error, got pass", c.name)
+		}
+	}
+}
