@@ -39,8 +39,7 @@ var queryKinds = map[string]bool{
 // sentinel row are the most the probe reads, and probeMaxPathBytes caps the
 // path bytes it retains; either overflow hands the query to the ordered FTS
 // windows. These bounds keep the probe's resident candidate slice near
-// 1 MiB plus at most 4 MiB of paths, and a set this size sorts in Go in well
-// under a millisecond.
+// 1 MiB plus at most 4 MiB of paths.
 const (
 	probeMaxRows      = 16384
 	probeMaxPathBytes = 4 << 20
@@ -730,6 +729,9 @@ func (pg *pager) probe(ctx context.Context, conn *sql.Conn, worktreeID int64) (b
 	slices.SortFunc(cands, compareProbeRows)
 	var page []int
 	for i := range cands {
+		if ctx.Err() != nil {
+			return false, context.Cause(ctx)
+		}
 		c := &cands[i]
 		if pg.include != nil && !pg.include(c.path) {
 			continue
@@ -755,6 +757,9 @@ func (pg *pager) probe(ctx context.Context, conn *sql.Conn, worktreeID int64) (b
 		if idx >= p.offset && idx < p.offset+p.limit {
 			page = append(page, i)
 		}
+	}
+	if ctx.Err() != nil {
+		return false, context.Cause(ctx)
 	}
 	if err := pg.hydrate(ctx, conn, cands, page); err != nil {
 		return false, err
