@@ -24,7 +24,8 @@ const (
 	// darwinSnapshotTTL sits below the watcher tick interval so a lone
 	// watcher whose ticks wake with scheduling jitter (< 50ms) never
 	// re-consumes its own previous capture; only watchers with other phases
-	// share. Process-wide watcher sysctls stay bounded at <= 1/TTL (5 Hz).
+	// share. Steady-state process-wide watcher sysctls stay at <= 1/TTL
+	// (5 Hz); creation-forced refreshes and post-error retries may exceed it.
 	darwinSnapshotTTL             = darwinSnapshotInterval - 50*time.Millisecond
 	darwinMaxTrackedDescendants   = 1024
 	darwinMaxEmptySnapshotRetries = 16
