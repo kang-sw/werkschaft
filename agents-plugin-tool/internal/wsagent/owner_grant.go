@@ -1,9 +1,16 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // owner_grant.go is the Owner-issued lead grant model: a write-only grant the
@@ -68,16 +75,78 @@ func (r *Runner) grantLive(holder string, g capabilityGrant) bool {
 	return reason == ""
 }
 
+// ownerGrantDirCheck adds the Owner directory rules on top of
+// canonicalGrantPath for one requested path (raw as given, canonical as
+// resolved): both spellings valid UTF-8 (the JSON card and store cannot
+// represent anything else exactly), no .git element in either (matched
+// case-insensitively like wsfs checkGitMetadata), both clear of the model
+// write protection (provider credential names, their resolved targets and the
+// daemon state directory), and the canonical path an existing directory.
+// Filesystem reads: before the card, after Allow and at recovery only, never
+// on a live access path.
+func ownerGrantDirCheck(raw, canonical string) error {
+	const tool = "agent.grant"
+	if !utf8.ValidString(raw) || !utf8.ValidString(canonical) {
+		return badRequest(tool + ": owner-approved directory paths must be valid UTF-8")
+	}
+	for _, p := range []string{raw, canonical} {
+		for _, part := range strings.Split(filepath.ToSlash(p), "/") {
+			if strings.EqualFold(part, ".git") {
+				return grantForbidden(tool, "Git metadata (.git) is never an owner-approved directory")
+			}
+		}
+	}
+	protect := wsdashboard.NewModelFileWriteProtection()
+	for _, p := range []string{raw, canonical} {
+		if err := protect.CheckPath(p); err != nil {
+			return grantForbidden(tool, err.Error())
+		}
+	}
+	info, err := os.Stat(canonical)
+	if err != nil || !info.IsDir() {
+		return badRequest(tool + ": owner-approved paths must be existing directories")
+	}
+	return nil
+}
+
 // ownerGrantPathsIntact re-canonicalizes an Owner grant's paths at recovery:
-// a directory that vanished, became a link elsewhere or now falls under the
-// hard denylist ends the grant. Recovery only (filesystem reads).
+// a directory that vanished, became a link elsewhere, is no longer a
+// directory or now falls under the hard denylist or the Owner directory rules
+// ends the grant. Recovery only (filesystem reads).
 func (r *Runner) ownerGrantPathsIntact(g capabilityGrant) bool {
 	for _, p := range g.Paths {
-		if real, err := r.canonicalGrantPath(p.Path); err != nil || real != p.Path {
+		real, err := r.canonicalGrantPath(p.Path)
+		if err != nil || real != p.Path || ownerGrantDirCheck(p.Path, real) != nil {
 			return false
 		}
 	}
 	return true
+}
+
+// dropGrantInRAM removes grant id from the resident slot without a store
+// write, so a rollback whose own write failed still fails closed in memory.
+// The raw body's capability_grants member follows, so a later strategy-only
+// write cannot resurrect it either. The caller holds the holder's admission.
+func (r *Runner) dropGrantInRAM(holder, dir, id string) {
+	slot := r.permissionSlot(holder, dir)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	i := slices.IndexFunc(slot.grants.Active, func(g capabilityGrant) bool { return g.ID == id })
+	if i < 0 {
+		return
+	}
+	slot.grants.Active = slices.Delete(slices.Clone(slot.grants.Active), i, i+1)
+	var members map[string]json.RawMessage
+	if json.Unmarshal(slot.rawBody, &members) != nil || members == nil {
+		return
+	}
+	if _, ok := members["capability_grants"]; !ok {
+		return
+	}
+	members["capability_grants"], _ = json.Marshal(slot.grants)
+	if raw, err := json.Marshal(members); err == nil {
+		slot.rawBody = raw
+	}
 }
 
 // logOwnerGrantRemoval is the visible removal diagnostic for an Owner grant

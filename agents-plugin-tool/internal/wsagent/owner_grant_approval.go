@@ -24,24 +24,48 @@ var errOwnerGrantDenied = errors.New("agent.grant: the user denied the directory
 // ownerGrantTool is the approval card's tool name (ApprovalRequest.Tool).
 const ownerGrantTool = "ws/agent.grant"
 
+// ownerGrantMode classifies an agent.grant caller for out-of-reach write
+// paths: refused as before, refused with the explicit-selection hint, or
+// eligible to ask the Owner on a card.
+type ownerGrantMode uint8
+
+const (
+	ownerGrantNone ownerGrantMode = iota
+	// ownerGrantLegacy is an otherwise eligible lead whose workdir-write is
+	// only legacy-derived: refused, told how the user selects it explicitly.
+	ownerGrantLegacy
+	ownerGrantAsk
+)
+
+// ownerGrantLegacyRule is the actionable refusal for ownerGrantLegacy.
+// It promises no level selector, since some backends offer none.
+const ownerGrantLegacyRule = "write paths must be inside the granter's root or active write grants; an owner-approved directory grant requires an explicitly selected workdir-write lead permission. On supported backends, ask the user to first select \"Workdir write\" under \"Permission level\" in this lead session's dashboard menu, then retry"
+
 // ownerGrantLead resolves the caller as a lead that may ask the Owner: a
 // hosted, open, top-level interactive lead calling directly (never a token
 // holder) whose explicit selection resolves to exactly workdir-write. A
-// detached lead's fallback ceiling never qualifies. Memory only.
-func (r *Runner) ownerGrantLead(caller AgentCaller) (Record, bool) {
+// detached lead's fallback ceiling never qualifies; a legacy-derived
+// workdir-write lead is classified ownerGrantLegacy. Memory only.
+func (r *Runner) ownerGrantLead(caller AgentCaller) (Record, ownerGrantMode) {
 	if caller.holder != nil || caller.Parent.Kind != ParentLead {
-		return Record{}, false
+		return Record{}, ownerGrantNone
 	}
 	rec, ok := r.memoryRecordOf(caller.Parent.ReplyID)
 	if !ok || !rec.topLevelInteractiveLead() || rec.ClosedAt != "" || rec.handedOff() {
-		return Record{}, false
+		return Record{}, ownerGrantNone
 	}
 	selected, explicit, err := r.residentPermissionSelection(rec.ReplyID, wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID))
-	if err != nil || !explicit {
-		return Record{}, false
+	if err != nil {
+		return Record{}, ownerGrantNone
 	}
 	level, _, err := r.resolveLeadPermission(rec, selected, explicit, err)
-	return rec, err == nil && level == PermissionWorkdirWrite
+	switch {
+	case err != nil || level != PermissionWorkdirWrite:
+		return Record{}, ownerGrantNone
+	case !explicit:
+		return rec, ownerGrantLegacy
+	}
+	return rec, ownerGrantAsk
 }
 
 // ownerGrantFits checks the lead's own grant bound for dirs. The caller holds
@@ -66,8 +90,9 @@ func ownerGrantDescription(lead, child string, dirs []string) string {
 
 // approveOwnerGrant shows one daemon-owned card on the lead loop and waits
 // with no lock held. Deny, cancellation, a close or a changed generation
-// return an error; the caller then mutates nothing. Only one directory grant
-// card waits per lead.
+// return an error; the caller then mutates nothing. Distinct cards may wait
+// on one lead at once: each commit after Allow serializes on the lead's
+// exclusive admission and rechecks reach, so none needs to wait for another.
 func (c *conv) approveOwnerGrant(ctx context.Context, gen uint64, child string, dirs []string) error {
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -87,8 +112,6 @@ func (c *conv) approveOwnerGrant(ctx context.Context, gen uint64, child string, 
 			refusal = endedError(rec)
 		case !rec.topLevelInteractiveLead() || rec.OpenGen != gen:
 			refusal = grantForbidden("agent.grant", "the lead changed before the directory grant could be shown")
-		case len(c.grantAnswers) > 0:
-			refusal = &requestError{status: http.StatusConflict, msg: "agent.grant: another directory grant is already waiting for the user"}
 		case ctx.Err() != nil:
 			refusal = ctx.Err()
 		}
@@ -191,21 +214,26 @@ func (r *Runner) writeOwnerLeadGrant(lead Record, dirs []string, child string) (
 }
 
 // rollbackOwnerLeadGrant removes exactly the grant id this call wrote, still
-// under the lead's exclusive admission, when its child grant failed.
-func (r *Runner) rollbackOwnerLeadGrant(lead Record, id string) {
+// under the lead's exclusive admission, when its child grant failed. If the
+// rollback write itself fails, the grant still leaves memory (fail closed)
+// and the write error is returned for the caller to report.
+func (r *Runner) rollbackOwnerLeadGrant(lead Record, id string) error {
 	dir := wsdashboard.SessionDir(r.opts.Dir, lead.ReplyID)
 	level, _, _ := r.residentPermissionSelection(lead.ReplyID, dir)
 	grants := r.grantsOf(lead.ReplyID, dir)
 	i := slices.IndexFunc(grants.Active, func(g capabilityGrant) bool { return g.ID == id })
 	if i < 0 {
-		return
+		return nil
 	}
 	g := grants.Active[i]
 	grants.Active = slices.Delete(grants.Active, i, i+1)
 	grants.remember(capabilityGrantEvent{ID: id, Op: "revoke", By: ownerGrantBy, At: r.opts.Now().UTC().Format(time.RFC3339Nano), Reason: GrantReasonRolledBack, Summary: grantSummary(g)})
 	if err := r.writePermissionGrants(lead.ReplyID, dir, level, grants); err != nil {
-		fmt.Fprintf(r.opts.Log, "agent %s: roll back owner directory grant %s: %v\n", lead.ReplyID, id, err)
-		return
+		r.dropGrantInRAM(lead.ReplyID, dir, id)
+		fmt.Fprintf(r.opts.Log, "agent %s: roll back owner directory grant %s: %v (removed in memory only)\n", lead.ReplyID, id, err)
+		r.logOwnerGrantRemoval(lead.ReplyID, g, GrantReasonRolledBack)
+		return fmt.Errorf("roll back owner directory grant %s: %w", id, err)
 	}
 	r.logOwnerGrantRemoval(lead.ReplyID, g, GrantReasonRolledBack)
+	return nil
 }

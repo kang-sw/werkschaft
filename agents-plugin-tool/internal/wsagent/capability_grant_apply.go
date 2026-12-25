@@ -10,7 +10,7 @@ import (
 
 // grantPlan is one fully validated agent.grant request, not yet written.
 // outside lists the canonical write paths beyond the granter's reach; it is
-// filled only when the caller may ask the Owner for them (collect).
+// filled only when the caller may ask the Owner for them (ownerGrantAsk).
 type grantPlan struct {
 	current PermissionLevel
 	grant   capabilityGrant
@@ -18,10 +18,21 @@ type grantPlan struct {
 	outside []string
 }
 
+// ownerGrantPrompt is what one card showed: the out-of-reach directories and
+// every canonical path of the request, which must resolve identically after
+// Allow.
+type ownerGrantPrompt struct {
+	dirs  []string
+	paths []GrantPath
+}
+
 // planGrant validates the whole request against resident state under the
-// caller-held admission locks, without writing. Without collect an
-// out-of-reach write path fails exactly as before.
-func (r *Runner) planGrant(c *conv, rec Record, caller AgentCaller, req AgentGrantRequest, collect bool) (grantPlan, error) {
+// caller-held admission locks, without writing. Unless mode is ownerGrantAsk
+// an out-of-reach write path fails as before (a legacy-derived lead with the
+// explicit-selection hint); with it, each such path must also pass the Owner
+// directory rules, so any failing path refuses the whole request before a
+// card is shown.
+func (r *Runner) planGrant(c *conv, rec Record, caller AgentCaller, req AgentGrantRequest, mode ownerGrantMode) (grantPlan, error) {
 	const tool = "agent.grant"
 	var plan grantPlan
 	ceiling, err := r.grantCeiling(caller.Parent)
@@ -65,8 +76,15 @@ func (r *Runner) planGrant(c *conv, rec Record, caller AgentCaller, req AgentGra
 				return plan, grantForbidden(tool, "write paths require target workdir-write or an elevation in this call")
 			}
 			if !r.grantWriteReach(caller, ceiling, path) {
-				if !collect {
+				switch mode {
+				case ownerGrantAsk:
+				case ownerGrantLegacy:
+					return plan, grantForbidden(tool, ownerGrantLegacyRule)
+				default:
 					return plan, grantForbidden(tool, "write paths must be inside the granter's root or active write grants")
+				}
+				if err := ownerGrantDirCheck(p.Path, path); err != nil {
+					return plan, err
 				}
 				if !slices.Contains(plan.outside, path) {
 					plan.outside = append(plan.outside, path)
@@ -107,8 +125,13 @@ func (r *Runner) planGrant(c *conv, rec Record, caller AgentCaller, req AgentGra
 }
 
 // writeChildGrant persists a validated plan on the target and returns the
-// stored grant with its id. The caller holds target admission.
-func (r *Runner) writeChildGrant(c *conv, rec Record, plan grantPlan) (capabilityGrant, error) {
+// stored grant with its id. The caller holds target admission. With apply
+// (an approved call on an idle target) every pending authority, the new one
+// included, settles in this same write as applyGrantLaunch would settle it,
+// so nothing fallible follows the commit; the new grant failing that
+// revalidation refuses the call before anything is written. The returned
+// launch is non-nil exactly when apply settled it.
+func (r *Runner) writeChildGrant(c *conv, rec Record, plan grantPlan, apply bool) (capabilityGrant, *grantLaunch, error) {
 	grant := plan.grant
 	grants := r.grantsOf(rec.ReplyID, c.dir)
 	if grants.BaseLevel == "" {
@@ -121,10 +144,24 @@ func (r *Runner) writeChildGrant(c *conv, rec Record, plan grantPlan) (capabilit
 	grants.NextID++
 	grants.Active = append(grants.Active, grant)
 	grants.remember(capabilityGrantEvent{ID: grant.ID, Op: "grant", By: grant.By, At: grant.At, Summary: grantSummary(grant)})
-	if err := r.writePermissionGrants(rec.ReplyID, c.dir, plan.current, grants); err != nil {
-		return capabilityGrant{}, err
+	level := plan.current
+	var launch *grantLaunch
+	if apply {
+		settled := r.settlePendingAuthority(rec, &grants, plan.current)
+		for i, g := range settled.dropped {
+			if g.ID == grant.ID {
+				return capabilityGrant{}, nil, grantForbidden("agent.grant", "the authority no longer fits ("+settled.reasons[i]+")")
+			}
+		}
+		if settled.changed {
+			level = settled.level
+		}
+		launch = &settled
 	}
-	return grant, nil
+	if err := r.writePermissionGrants(rec.ReplyID, c.dir, level, grants); err != nil {
+		return capabilityGrant{}, nil, err
+	}
+	return grant, launch, nil
 }
 
 // finishChildGrant arms and applies an elevation after admission unlocks
@@ -138,6 +175,28 @@ func (r *Runner) finishChildGrant(c *conv, rec Record, grant capabilityGrant, no
 	if err := c.applyGrantLaunch(); err != nil {
 		return AgentGrantResult{}, grant, err
 	}
+	result, grant := r.childGrantResult(c, rec, grant, noOps)
+	return result, grant, nil
+}
+
+// finishApprovedChildGrant is finishChildGrant for an approved call, whose
+// Owner lead grant and child grant are both committed: it cannot fail, so
+// the call never reports a refusal while both grants stand. An elevation
+// either settled in the commit (launch) or stays armed for the next launch
+// boundary, as on a working target.
+func (r *Runner) finishApprovedChildGrant(c *conv, rec Record, grant capabilityGrant, noOps []string, release *func(), current PermissionLevel, launch *grantLaunch) (AgentGrantResult, capabilityGrant) {
+	if launch == nil && grant.Authority != "" {
+		c.armGrantLaunch()
+	}
+	(*release)()
+	*release = func() {}
+	if launch != nil {
+		c.finishGrantLaunch(rec, current, *launch)
+	}
+	return r.childGrantResult(c, rec, grant, noOps)
+}
+
+func (r *Runner) childGrantResult(c *conv, rec Record, grant capabilityGrant, noOps []string) (AgentGrantResult, capabilityGrant) {
 	for _, stored := range r.grantsOf(rec.ReplyID, c.dir).Active {
 		if stored.ID == grant.ID {
 			grant = stored
@@ -146,5 +205,5 @@ func (r *Runner) finishChildGrant(c *conv, rec Record, grant capabilityGrant, no
 	current, _, _ := r.residentPermissionSelection(rec.ReplyID, c.dir)
 	result := AgentGrantResult{Address: AgentAddress(rec.ReplyID), Grant: r.grantView(rec, grant, current), NoOps: noOps}
 	result.Native = result.Grant.Native
-	return result, grant, nil
+	return result, grant
 }

@@ -312,18 +312,18 @@ func (r *Runner) AgentGrant(ctx context.Context, caller AgentCaller, req AgentGr
 	if err != nil {
 		return result, err
 	}
-	lead, ownerEligible := r.ownerGrantLead(caller)
-	var pending []string
-	result, notice, err := r.commitGrant(ctx, caller, req, target.ReplyID, ownerEligible, nil, lead, &pending)
-	if err == nil && len(pending) > 0 {
+	lead, mode := r.ownerGrantLead(caller)
+	var prompt ownerGrantPrompt
+	result, notice, err := r.commitGrant(ctx, caller, req, target.ReplyID, mode, nil, lead, &prompt)
+	if err == nil && len(prompt.dirs) > 0 {
 		leadConv := r.resident(lead.ReplyID)
 		if leadConv == nil {
 			return AgentGrantResult{}, endedError(lead)
 		}
-		if err = leadConv.approveOwnerGrant(ctx, lead.OpenGen, target.ReplyID, pending); err != nil {
+		if err = leadConv.approveOwnerGrant(ctx, lead.OpenGen, target.ReplyID, prompt.dirs); err != nil {
 			return AgentGrantResult{}, err
 		}
-		result, notice, err = r.commitGrant(ctx, caller, req, target.ReplyID, true, pending, lead, nil)
+		result, notice, err = r.commitGrant(ctx, caller, req, target.ReplyID, ownerGrantAsk, &prompt, lead, nil)
 		if err == nil && r.notify != nil {
 			r.notify(lead.ReplyID, lead.Root)
 		}
@@ -338,11 +338,15 @@ func (r *Runner) AgentGrant(ctx context.Context, caller AgentCaller, req AgentGr
 // commitGrant runs one grant attempt on the target loop. Before a card
 // (approved nil) out-of-reach write paths of an eligible lead are only
 // validated and returned in pending, with nothing written. After Allow it
-// rechecks the target, the lead's identity and generation and that every
-// still-missing path is one the user approved, then writes any needed Owner
-// lead grant (none when a concurrent one now covers it) before the child
-// grant, rolling back exactly that lead grant if the child write fails.
-func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentGrantRequest, target string, collect bool, approved []string, lead Record, pending *[]string) (AgentGrantResult, capabilityGrant, error) {
+// rechecks the target, the lead's identity and generation, that every
+// request path still resolves to the canonical path the card was built from
+// (a symlink retargeted meanwhile, even into existing reach, refuses) and
+// that every still-missing path is one the user approved, rechecks
+// cancellation, then writes any needed Owner lead grant (none when a
+// concurrent one now covers it) before the child grant, rolling back exactly
+// that lead grant if the child write fails. Once both are written the call
+// succeeds: an idle target's elevation settles inside the child write.
+func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentGrantRequest, target string, mode ownerGrantMode, approved *ownerGrantPrompt, lead Record, pending *ownerGrantPrompt) (AgentGrantResult, capabilityGrant, error) {
 	const tool = "agent.grant"
 	var result AgentGrantResult
 	var notice capabilityGrant
@@ -357,13 +361,13 @@ func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentG
 			if rec.ClosedAt != "" || rec.Lead || !r.grantAncestor(caller.Parent, rec) {
 				return &requestError{status: http.StatusNotFound, msg: tool + ": target must be an open hosted worker strictly descended from this session"}
 			}
-			now, ok := r.ownerGrantLead(caller)
-			if !ok || now.OpenGen != lead.OpenGen {
+			now, nowMode := r.ownerGrantLead(caller)
+			if nowMode != ownerGrantAsk || now.OpenGen != lead.OpenGen {
 				return grantForbidden(tool, "the lead changed while the directory grant waited for approval")
 			}
 			lead = now
 		}
-		plan, err := r.planGrant(c, rec, caller, req, collect)
+		plan, err := r.planGrant(c, rec, caller, req, mode)
 		if err != nil {
 			return err
 		}
@@ -373,24 +377,41 @@ func (r *Runner) commitGrant(ctx context.Context, caller AgentCaller, req AgentG
 				return err
 			}
 			if approved == nil {
-				*pending = plan.outside
+				*pending = ownerGrantPrompt{dirs: plan.outside, paths: plan.grant.Paths}
 				return nil
 			}
+		}
+		if approved != nil {
+			if !slices.Equal(plan.grant.Paths, approved.paths) {
+				return grantForbidden(tool, "write paths changed after the user approved them")
+			}
 			for _, p := range plan.outside {
-				if !slices.Contains(approved, p) {
+				if !slices.Contains(approved.dirs, p) {
 					return grantForbidden(tool, "write paths changed after the user approved them")
 				}
 			}
-			if leadGrant, err = r.writeOwnerLeadGrant(lead, plan.outside, rec.ReplyID); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if len(plan.outside) > 0 {
+				if leadGrant, err = r.writeOwnerLeadGrant(lead, plan.outside, rec.ReplyID); err != nil {
+					return err
+				}
+			}
 		}
-		grant, err := r.writeChildGrant(c, rec, plan)
+		apply := approved != nil && c.grantLaunchIdle() && (plan.grant.Authority != "" || c.dirtyGrantLaunch)
+		grant, launch, err := r.writeChildGrant(c, rec, plan, apply)
 		if err != nil {
 			if leadGrant != "" {
-				r.rollbackOwnerLeadGrant(lead, leadGrant)
+				if rollbackErr := r.rollbackOwnerLeadGrant(lead, leadGrant); rollbackErr != nil {
+					return fmt.Errorf("%w (and %v; the owner directory grant was removed in memory only)", err, rollbackErr)
+				}
 			}
 			return err
+		}
+		if approved != nil {
+			result, notice = r.finishApprovedChildGrant(c, rec, grant, plan.noOps, &release, plan.current, launch)
+			return nil
 		}
 		result, notice, err = r.finishChildGrant(c, rec, grant, plan.noOps, &release)
 		return err
