@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b7fdbe36d3a1d118
 sage-review-completeness-reviewed: b7fdbe36d3a1d118
+completed: 2026-12-26
 ---
 
 # Multi-Host Hedged Dispatch via exec.locked race_group
@@ -182,3 +183,8 @@ All code paths in this phase are relative to `agents-plugin-tool/` (the reposito
 - 100ms grant-timeout tests include the connect.
 - Hold-rejection wording differs between the MCP and execjob layers.
 - The `race_cancelled:` line grows with each late sibling resubmission.
+
+
+## Resolution (2026-12-26)
+
+Landed 33335152c0 (merge of impl/develop/going-movie-rush 1a82628687; code a46bfa48aa); FULL review clean.
