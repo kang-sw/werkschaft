@@ -427,7 +427,7 @@ test('a healthy Reopen Window from the tray reveals the hidden main window befor
     const order = s.main.calls.map(([name]) => name);
     assert.equal(leaveDialogsOf(s).length, 1, platform);
     assert.ok(order.indexOf('show') >= 0 && order.indexOf('show') < order.indexOf('dialog'), `${platform}: ${order}`);
-    if (closeStep === 'minimize') assert.ok(order.indexOf('restore') < order.indexOf('show'), `${platform}: ${order}`);
+    if (closeStep === 'minimize') assert.ok(order.indexOf('restore') >= 0 && order.indexOf('restore') < order.indexOf('show'), `${platform}: ${order}`);
     // Stay: the window stays revealed; no second reveal after the answer.
     assert.equal(order.filter((name) => name === 'show').length, 1, `${platform}: ${order}`);
     assert.equal(s.windows.length, 1);
