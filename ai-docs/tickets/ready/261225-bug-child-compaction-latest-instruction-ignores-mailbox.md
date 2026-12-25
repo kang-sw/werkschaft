@@ -179,3 +179,36 @@ Update `internal/mcp/lead_mail.go`, `internal/wsagent/runner.go`, `internal/wsag
   9. Legacy worker record with empty `InitialPrompt` receiving parent mail keeps `InitialPrompt == ""`, sets `LatestInstruction`, and the rotated checkpoint renders the ring-recovered original prompt plus the mail as `### Latest instruction` (8008).
   10. Ordering pin (8009): a parent mail claimed after an inbox input was queued but before that input's delivery ends with the inbox text as `LatestInstruction` (last recording wins); a parent mail claimed after the inbox delivery ends with the mail text.
 - Run `go test -race ./internal/wsagent/... ./internal/mcp/... ./internal/wscompact/...` via `ws/exec.locked` (splitting heavy `-race` packages per worker hygiene) and confirm zero regressions and `TestTestwaitRatchet` / `TestWindowsTestStaticGuards` pass.
+
+### Result (e091feb8b1) - 2026-12-25
+
+Landed on `impl/develop/arise-wise-hurt`, range `372f1c0b6a..e091feb8b1`:
+- `dba31bc359` (production):
+  - `ClaimedMail` gains in-memory `Body` and `Relation`. `internal/mcp/lead_mail.go` `drain` fills them from the raw `Content` and `relations[i]`.
+  - New `internal/wsagent/mail_instruction.go` adds `parentMailInstruction`, a parent-only filter on the structural relation (`m.Relation`, else `mailRelation(sender)`). Body text never classifies a message. Same-batch parent bodies are joined with `"\n\n"`. `claimedMailBody` falls back to envelope stripping for fakes that leave `Body` empty.
+  - `mailChanged` records the instruction through `c.update(recordWorkerMailInstruction)` right after the drain, before `steerQueuedMail`, `steerMailBatch`, or the held `rec.Mail` path. The relation is computed outside `c.mu`.
+  - `recordWorkerInstruction` and the mail variant share `setLatestInstruction`, which clears `LatestInstruction` when the text equals a non-empty `InitialPrompt` (8003). The mail variant never seeds `InitialPrompt` (8008).
+- `d147f12040` (review repair): the `mailChanged` gate also skips board sidecars, so they no longer get a no-op persist. `ClaimedMail` and `Drain` doc comments clarified.
+- `e006111b25` and `e091feb8b1` (tests):
+  - `internal/wsagent/mail_instruction_test.go` (setter and filter units).
+  - `worker_mail_instruction_test.go`: real `mailChanged` chains through confirmed steer, write-only steer, held `rec.Mail`, `<held-mail>` followed by a second compaction, legacy ring rotation, `requeueSteered`, lead, and inbox/mail ordering.
+  - `worker_mail_instruction_durable_test.go`: `steerDurableMail` path, including a peer `[relation: parent]` spoof.
+  - `internal/mcp/lead_mail_claimed_body_test.go`: `drain` `Body`/`Relation`.
+  - Persistence is proven by reading the persisted record from the meta store or record file, not by a runner restart.
+
+Verification:
+- wsl-build: `go test -count=1 ./internal/wsagent/` ok at the final head.
+- Local: targeted `go test -race -run '^(Test[A-Za-z0-9_]*(Mail|Steer|Instruction|Held|Requeue)[A-Za-z0-9_]*)$' ./internal/wsagent/` ok at `e006111b25`. At the final head the only failure was the known flake `TestDeliverCronSteersMidTurnAndDrainsWhenIdle`, which passed 5 of 5 in isolation.
+- Local: `go test ./internal/mcp/ ./internal/wscompact/` — wscompact ok. internal/mcp had only `TestAlarmBoardSnapshotNoActivityIO` and `TestCodeModeCatalogVisibilityParityAndMemoryCache` failing; both are FileIOCounters load flakes and reproduce on base `372f1c0b6a`.
+- `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass.
+- Full-package `-race` was not run, per Owner policy (7569)=a.
+
+Review: full, with four `:large` lenses in round 1 and a correctness round 2 on the repair range. All were clean, with no escalation.
+
+Deferred Minors (lead-accepted):
+- The extra persist per parent-mail claim, which (8000) mandates.
+- The `requeueSteered` redelivery leg is not driven by a test.
+- The `Body == ""` fallback does not strip `fakeMail`'s `(rel) ` prefix (8010).
+- The test harness duplicates `wsWorkerHarnessWith`.
+
+Observation (pre-existing, out of scope): inbox kick and steer recordings store `<ws:user at=...>`-wrapped text. A worker's first turn therefore sets `LatestInstruction` to the wrapped spawn prompt, and the (8003) clear fires only for mail, which compares raw bodies.
