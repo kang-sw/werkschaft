@@ -51,10 +51,67 @@ func TestSelfRuntime(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() { r.Read() }); n != 0 {
 		t.Fatal(n)
 	}
-	r.samples[0].Name = "/unknown"
-	r.samples[1].Name = "/unknown"
+	v := r.Read()
+	if v.HeapInuseBytes < v.HeapAllocBytes || v.HeapAllocBytes == 0 || v.HeapIdleBytes < v.HeapReleasedBytes || v.HeapStacksBytes == 0 || v.GCHeapGoalBytes == 0 || v.Goroutines == 0 {
+		t.Fatalf("%+v", v)
+	}
+	if len(r.samples) != 8 {
+		t.Fatal(len(r.samples))
+	}
+	for i := range r.samples {
+		r.samples[i].Name = "/unknown"
+	}
 	if s := r.Read(); s != (SelfRuntime{}) {
 		t.Fatal(s)
+	}
+}
+
+func TestSelfRingRuntime(t *testing.T) {
+	if unsafe.Sizeof(selfEntry{}) != 72 {
+		t.Fatal(unsafe.Sizeof(selfEntry{}))
+	}
+	r := NewSelfRing(time.Second, 3)
+	if s, rt, ok := r.LatestWithRuntime(); ok || s != (SelfSample{}) || rt != (SelfRuntime{}) {
+		t.Fatal(s, rt, ok)
+	}
+	rtA := SelfRuntime{1, 2, 3, 4, 5, 6, 7, 8}
+	r.PutWithRuntime(SelfSample{TS: 3000, CPUPct: 4, HeapAllocBytes: 1, Goroutines: 8}, rtA)
+	s, rt, ok := r.LatestWithRuntime()
+	if !ok || rt != rtA || s.TS != 3000 || s.CPUPct != 4 || s.HeapAllocBytes != 1 || s.Goroutines != 8 {
+		t.Fatal(s, rt, ok)
+	}
+	// Same bucket: newest runtime wins.
+	rtB := SelfRuntime{11, 12, 13, 14, 15, 16, 17, 18}
+	r.PutWithRuntime(SelfSample{TS: 3500, CPUPct: 9}, rtB)
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtB || s.TS != 3000 || s.CPUPct != 9 {
+		t.Fatal(s, rt, ok)
+	}
+	// Newer bucket advances.
+	rtC := SelfRuntime{21, 22, 23, 24, 25, 26, 27, 28}
+	r.PutWithRuntime(SelfSample{TS: 5000, CPUPct: 1}, rtC)
+	// Out-of-order but in capacity: runtime unchanged, newest bucket still returned.
+	r.PutWithRuntime(SelfSample{TS: 4000, CPUPct: 50}, SelfRuntime{Goroutines: 99})
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 || s.CPUPct != 1 {
+		t.Fatal(s, rt, ok)
+	}
+	// Stale (idx <= newest-capacity): ignored.
+	r.PutWithRuntime(SelfSample{TS: 2000, CPUPct: 60}, SelfRuntime{Goroutines: 98})
+	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtC || s.TS != 5000 {
+		t.Fatal(s, rt, ok)
+	}
+	// Put delegates with rt from the sample.
+	r2 := NewSelfRing(time.Second, 3)
+	r2.Put(SelfSample{TS: 1000, HeapAllocBytes: 77, Goroutines: 5})
+	if _, rt, ok = r2.LatestWithRuntime(); !ok || rt != (SelfRuntime{HeapAllocBytes: 77, Goroutines: 5}) {
+		t.Fatal(rt, ok)
+	}
+	n := 0
+	if a := testing.AllocsPerRun(100, func() {
+		n++
+		r.PutWithRuntime(SelfSample{TS: 5000}, rtC)
+		r.LatestWithRuntime()
+	}); a != 0 {
+		t.Fatal(a)
 	}
 }
 func TestSelfRing(t *testing.T) {
@@ -160,6 +217,76 @@ func TestSelfSampler(t *testing.T) {
 	reads := f.reads
 	if _, ok := s.Sample(at); ok || f.reads != reads {
 		t.Fatal("read after close")
+	}
+}
+
+func TestSelfSamplerRuntime(t *testing.T) {
+	f := &fakeSelfCollector{}
+	var n uint64
+	src := func() SelfRuntime {
+		n++
+		return SelfRuntime{n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7}
+	}
+	s := NewSelfSampler(SelfSources{Collector: f, Runtime: src}, time.Second, 10)
+	at := time.Unix(100, 0)
+	if _, ok := s.Sample(at); ok {
+		t.Fatal("baseline")
+	}
+	if v, rt, ok := s.LatestWithRuntime(); ok || v != (SelfSample{}) || rt != (SelfRuntime{}) {
+		t.Fatal(v, rt, ok)
+	}
+	if _, ok := s.Sample(at.Add(time.Second)); !ok {
+		t.Fatal("tick")
+	}
+	want := SelfRuntime{2, 3, 4, 5, 6, 7, 8, 9}
+	if v, rt, ok := s.LatestWithRuntime(); !ok || rt != want || v.HeapAllocBytes != 2 || v.Goroutines != 9 {
+		t.Fatal(v, rt, ok)
+	}
+	i := 2
+	if a := testing.AllocsPerRun(100, func() {
+		i++
+		s.Sample(at.Add(time.Duration(i) * time.Second))
+	}); a != 0 {
+		t.Fatal(a)
+	}
+}
+
+func TestSelfSamplerRuntimeCoherent(t *testing.T) {
+	f := &fakeSelfCollector{}
+	var n uint64
+	src := func() SelfRuntime { n++; return SelfRuntime{HeapAllocBytes: n, Goroutines: n} }
+	s := NewSelfSampler(SelfSources{Collector: f, Runtime: src}, time.Second, 10)
+	at := time.Unix(100, 0)
+	bad := make(chan string, 4)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			s.Sample(at.Add(time.Duration(i) * time.Second))
+		}
+	}()
+	for g := 0; g < 3; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 500; j++ {
+				v, rt, ok := s.LatestWithRuntime()
+				if ok && (rt.HeapAllocBytes != v.HeapAllocBytes || rt.Goroutines != v.Goroutines) {
+					select {
+					case bad <- "incoherent":
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	select {
+	case m := <-bad:
+		t.Fatal(m)
+	default:
 	}
 }
 
