@@ -503,7 +503,14 @@
       }
     },
     "261226-feat-wb-look-thread-rework": {
-      "registered_at": "2026-12-25T23:19:44Z"
+      "registered_at": "2026-12-25T23:19:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T23:41:15Z"
+      }
     },
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
