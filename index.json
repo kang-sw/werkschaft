@@ -447,7 +447,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:56:27Z"
+        "touched_at": "2026-12-25T10:56:52Z",
+        "impl": {
+          "branch": "impl/develop/stem-golf-job"
+        }
       }
     },
     "261224-feat-forge-github-gitlab-builtin-extension": {
