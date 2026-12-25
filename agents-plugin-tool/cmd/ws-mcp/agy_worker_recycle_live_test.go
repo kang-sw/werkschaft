@@ -93,6 +93,11 @@ type recycleMCPCallRef struct {
 	toolName   string
 }
 
+// recycleWireEvent is one parsed wire frame. A method frame carries its
+// raw method; a JSON-RPC reply (no method, an id and a result or error)
+// sets reply instead. update and contentType are the raw
+// params.update.sessionUpdate and params.update.content.type; text is
+// the update's content text and is evidence only, never logged.
 type recycleWireEvent struct {
 	method      string
 	sessionID   string
@@ -100,7 +105,13 @@ type recycleWireEvent struct {
 	serverNames []string
 	mcpCalls    []recycleMCPCallRef
 	toolNames   []string
+	update      string
+	contentType string
 	text        string
+	reply       bool
+	rpcError    bool
+	errCode     int
+	stopReason  string
 	at          time.Time
 }
 
@@ -108,11 +119,20 @@ type recycleWireObserver struct {
 	mu       sync.Mutex
 	outbound []recycleWireEvent
 	inbound  []recycleWireEvent
+	// dropped counts complete lines that were not JSON-RPC frames.
+	droppedOut, droppedIn int
 }
 
 func (o *recycleWireObserver) record(outbound bool, line []byte) {
 	ev, ok := parseRecycleWireEvent(line)
 	if !ok {
+		o.mu.Lock()
+		if outbound {
+			o.droppedOut++
+		} else {
+			o.droppedIn++
+		}
+		o.mu.Unlock()
 		return
 	}
 	ev.at = time.Now()
@@ -137,6 +157,12 @@ func (o *recycleWireObserver) offsets() (outbound, inbound int) {
 	return len(o.outbound), len(o.inbound)
 }
 
+func (o *recycleWireObserver) dropped() (outbound, inbound int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.droppedOut, o.droppedIn
+}
+
 func recycleBlobMCPCall(raw json.RawMessage) (string, string) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return "", ""
@@ -154,10 +180,32 @@ func recycleBlobMCPCall(raw json.RawMessage) (string, string) {
 func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 	var msg struct {
 		Method string          `json:"method"`
+		ID     json.RawMessage `json:"id"`
 		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code int `json:"code"`
+		} `json:"error"`
 	}
-	if json.Unmarshal(line, &msg) != nil || msg.Method == "" {
+	if json.Unmarshal(line, &msg) != nil {
 		return recycleWireEvent{}, false
+	}
+	if msg.Method == "" {
+		// JSON-RPC reply: keep only shape (status, code, stop reason).
+		if len(msg.ID) == 0 || (len(msg.Result) == 0 && msg.Error == nil) {
+			return recycleWireEvent{}, false
+		}
+		ev := recycleWireEvent{reply: true}
+		if msg.Error != nil {
+			ev.rpcError, ev.errCode = true, msg.Error.Code
+		} else {
+			var res struct {
+				StopReason string `json:"stopReason"`
+			}
+			_ = json.Unmarshal(msg.Result, &res)
+			ev.stopReason = res.StopReason
+		}
+		return ev, true
 	}
 	var params struct {
 		SessionID  string `json:"sessionId"`
@@ -172,13 +220,12 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 			RawInput json.RawMessage `json:"rawInput"`
 		} `json:"toolCall"`
 		Update *struct {
-			Name     string          `json:"name"`
-			Title    string          `json:"title"`
-			Args     json.RawMessage `json:"args"`
-			RawInput json.RawMessage `json:"rawInput"`
-			Content  *struct {
-				Text string `json:"text"`
-			} `json:"content"`
+			SessionUpdate string          `json:"sessionUpdate"`
+			Name          string          `json:"name"`
+			Title         string          `json:"title"`
+			Args          json.RawMessage `json:"args"`
+			RawInput      json.RawMessage `json:"rawInput"`
+			Content       json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
 	_ = json.Unmarshal(msg.Params, &params)
@@ -213,8 +260,15 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 		addBlob(params.Update.Args)
 		addBlob(params.Update.RawInput)
 		addName(params.Update.Name, params.Update.Title)
-		if params.Update.Content != nil {
-			ev.text = params.Update.Content.Text
+		ev.update = params.Update.SessionUpdate
+		// tool_call_update content may be an array; only an object
+		// content block carries a type/text pair.
+		var content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(params.Update.Content, &content) == nil {
+			ev.contentType, ev.text = content.Type, content.Text
 		}
 	}
 	return ev, true
@@ -476,15 +530,108 @@ func countRecycleMethod(events []recycleWireEvent, method string) int {
 	return n
 }
 
-func recycleTextSince(events []recycleWireEvent, from int, needle string) bool {
+// recycleProbeEvidence is the sanitized outcome of recycleProbeSince:
+// match status plus counts, never payload text.
+type recycleProbeEvidence struct {
+	matched    bool
+	matchIndex int // events index completing the match, -1 when unmatched
+	// textChunks/textBytes count sid agent_message_chunk text blocks.
+	textChunks, textBytes int
+	// fragmentChunks counts sid text blocks carrying only part of needle.
+	fragmentChunks int
+	// Ignored evidence: non-text message blocks, thought chunks and
+	// message chunks for another or no session.
+	nonTextChunks, thoughtChunks, otherSessionChunks int
+	// messages counts contiguous sid reply runs (tool_call ends one).
+	messages int
+}
+
+func (e recycleProbeEvidence) String() string {
+	return fmt.Sprintf("probe matched=%t match_index=%d text_chunks=%d text_bytes=%d fragment_chunks=%d non_text_chunks=%d thought_chunks=%d other_session_chunks=%d messages=%d",
+		e.matched, e.matchIndex, e.textChunks, e.textBytes, e.fragmentChunks, e.nonTextChunks, e.thoughtChunks, e.otherSessionChunks, e.messages)
+}
+
+// recycleProbeSince reports whether needle appears contiguously in the
+// streamed reply text of session sid among events[from:]. Like the ACP
+// mapper's reply accumulation (internal/wsagent/acp_mapper_turn.go
+// update: agent_message_chunk), only session/update agent_message_chunk
+// blocks with content.type "text" contribute, concatenated in wire order;
+// a sid tool_call ends the current reply (the mapper flushes there).
+// Thought chunks, tool text, replies, other or missing sessions and
+// events before from never contribute. Only the trailing len(needle)-1
+// bytes are carried between chunks, so memory stays bounded. An empty
+// sid or needle never matches.
+func recycleProbeSince(events []recycleWireEvent, from int, sid, needle string) recycleProbeEvidence {
+	out := recycleProbeEvidence{matchIndex: -1}
+	if sid == "" || needle == "" {
+		return out
+	}
 	if from < 0 {
 		from = 0
 	}
 	if from > len(events) {
+		return out
+	}
+	carry := ""
+	inMessage := false
+	for i := from; i < len(events); i++ {
+		ev := events[i]
+		if ev.reply || ev.method != "session/update" {
+			continue
+		}
+		if ev.sessionID != sid {
+			if ev.update == "agent_message_chunk" {
+				out.otherSessionChunks++
+			}
+			continue
+		}
+		switch ev.update {
+		case "tool_call":
+			carry, inMessage = "", false
+		case "agent_thought_chunk":
+			out.thoughtChunks++
+		case "agent_message_chunk":
+			if ev.contentType != "text" {
+				out.nonTextChunks++
+				continue
+			}
+			if ev.text == "" {
+				continue
+			}
+			out.textChunks++
+			out.textBytes += len(ev.text)
+			if !inMessage {
+				inMessage = true
+				out.messages++
+			}
+			if !strings.Contains(ev.text, needle) && recycleProbeFragment(ev.text, needle) {
+				out.fragmentChunks++
+			}
+			joined := carry + ev.text
+			if !out.matched && strings.Contains(joined, needle) {
+				out.matched, out.matchIndex = true, i
+			}
+			if keep := len(needle) - 1; len(joined) > keep {
+				joined = joined[len(joined)-keep:]
+			}
+			carry = joined
+		}
+	}
+	return out
+}
+
+// recycleProbeFragment reports whether text (at least 4 bytes) is a
+// strict part of needle or overlaps one of its ends by at least 4 bytes.
+func recycleProbeFragment(text, needle string) bool {
+	const minOverlap = 4
+	if len(text) < minOverlap || needle == "" || strings.Contains(text, needle) {
 		return false
 	}
-	for _, ev := range events[from:] {
-		if strings.Contains(ev.text, needle) {
+	if strings.Contains(needle, text) {
+		return true
+	}
+	for k := min(len(text), len(needle)-1); k >= minOverlap; k-- {
+		if text[len(text)-k:] == needle[:k] || text[:k] == needle[len(needle)-k:] {
 			return true
 		}
 	}
@@ -1072,6 +1219,14 @@ type recycleFixture struct {
 	diag       *recycleLockedBuffer
 	parent     wsagent.AgentCaller
 	cfg        wsconfig.Options
+
+	// Failure-diagnostic context, touched only on the test goroutine
+	// (scenario and its cleanups). probes are evidence needles only and
+	// are never logged.
+	stages  *recycleStageClock
+	replyID string
+	sid     string
+	probes  []string
 }
 
 func (f *recycleFixture) mcpURL() string {
@@ -1202,8 +1357,9 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 		execHolders.Close()
 	})
 
-	return &recycleFixture{
+	fx := &recycleFixture{
 		t:          t,
+		stages:     newRecycleStageClock(),
 		root:       root,
 		runner:     runner,
 		daemon:     d,
@@ -1219,6 +1375,14 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 		parent:     wsagent.LeadCaller("recyclelead", root, wsagent.BackendAgy, cfg),
 		cfg:        cfg,
 	}
+	// Registered after the teardown cleanup, so it runs first (LIFO) and
+	// still sees live fixture state on any failure, wait timeouts included.
+	t.Cleanup(func() {
+		if t.Failed() {
+			fx.logFailureDiagnostics()
+		}
+	})
+	return fx
 }
 
 // ---------------------------------------------------------------------------
@@ -1318,6 +1482,8 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	val1 := "RECYCLE-PROBE-1-" + randRecycleHex(t, 4)
 	val2 := "RECYCLE-PROBE-2-" + randRecycleHex(t, 4)
 	file1, file2 := "written1.txt", "written2.txt"
+	fx.probes = []string{val1, val2}
+	fx.stages.mark("spawn")
 
 	res, err := fx.runner.AgentSpawn(fx.parent, wsagent.AgentSpawnRequest{
 		Tier:      "agy.small",
@@ -1331,6 +1497,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if replyID == "" {
 		t.Fatalf("AgentSpawn address = %q, want id:<reply>", res.Address)
 	}
+	fx.replyID = replyID
 
 	rec1 := recycleWaitRecord(t, fx, replyID, "turn 1 launch record", func(rec wsagent.Record) (bool, string) {
 		if rec.MCPToken == "" {
@@ -1353,14 +1520,27 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		t.Fatal("worker record has no session key")
 	}
 	t.Logf("recycle turn1 launched holder_present=true pid=%d", pid1)
+	fx.stages.mark("turn1_launched")
 
 	recycleWaitRecord(t, fx, replyID, "turn 1 completion", recycleTurnDone)
+	fx.stages.mark("turn1_done")
 	rec1Done := recycleRecord(t, fx, replyID)
 	if rec1Done.LastTurn == nil {
 		t.Fatal("turn 1 finished without a settled turn")
 	}
 	mark1 := rec1Done.LastTurn.Mark
-	sidFromRecord := rec1Done.SessionID
+
+	// Resolve the session before any text evidence is matched: probe
+	// text only counts on that session's reply stream.
+	sid := rec1Done.SessionID
+	if sid == "" {
+		_, in := fx.physObs.snapshot()
+		sid = recycleSessionID(in)
+	}
+	if sid == "" {
+		t.Fatal("no session id observed on physical wire or record after turn 1")
+	}
+	fx.sid = sid
 
 	// Turn 1 effect + physical text evidence.
 	wstestutil.Wait(t, "turn 1 written file", func() (bool, string) {
@@ -1370,19 +1550,13 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return string(data) == val1, "file content mismatch"
 	})
+	fx.stages.mark("turn1_file")
 	wstestutil.Wait(t, "turn 1 physical inbound text", func() (bool, string) {
 		_, in := fx.physObs.snapshot()
-		return recycleTextSince(in, 0, val1), "probe value not seen on physical inbound wire"
+		ev := recycleProbeSince(in, 0, sid, val1)
+		return ev.matched, "probe value not seen as contiguous session reply text on physical inbound wire: " + ev.String()
 	})
-
-	sid := sidFromRecord
-	if sid == "" {
-		_, in := fx.physObs.snapshot()
-		sid = recycleSessionID(in)
-	}
-	if sid == "" {
-		t.Fatal("no session id observed on physical wire or record after turn 1")
-	}
+	fx.stages.mark("turn1_text")
 
 	init1, list1, call1, statuses1, _ := fx.counter.snapshot()
 	if init1 < 1 || list1 < 1 || call1 < 1 {
@@ -1416,6 +1590,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return true, ""
 	})
+	fx.stages.mark("parked")
 	wstestutil.Wait(t, "physical session/close", func() (bool, string) {
 		out, _ := fx.physObs.snapshot()
 		return countRecycleMethod(out, "session/close") >= 1, "no session/close on physical wire yet"
@@ -1470,6 +1645,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	_, virtInBefore := fx.virtObs.offsets()
 	initBefore, listBefore, callBefore, _, _ := fx.counter.snapshot()
 	start := time.Now()
+	fx.stages.mark("turn2_deliver")
 	if _, err := fx.runner.Deliver(replyID, wsagent.Delivery{Text: recyclePrompt(file2, val2, wsKey)}); err != nil {
 		t.Fatalf("Deliver turn 2: %v", err)
 	}
@@ -1495,6 +1671,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return false, "no same-session session/prompt after resume on physical wire yet"
 	})
+	fx.stages.mark("turn2_prompt")
 	latency := promptAt.Sub(start)
 	if latency >= 5*time.Second {
 		t.Fatalf("turn 2 start latency (deliver to first same-session prompt after resume) = %v, want well under 10s", latency)
@@ -1507,6 +1684,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return recycleTurnDone(rec)
 	})
+	fx.stages.mark("turn2_done")
 	wstestutil.Wait(t, "turn 2 written file", func() (bool, string) {
 		data, err := os.ReadFile(filepath.Join(fx.root, file2))
 		if err != nil {
@@ -1514,10 +1692,13 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return string(data) == val2, "file content mismatch"
 	})
+	fx.stages.mark("turn2_file")
 	wstestutil.Wait(t, "turn 2 physical inbound text", func() (bool, string) {
 		_, in := fx.physObs.snapshot()
-		return recycleTextSince(in, physInBefore, val2), "probe value not seen on physical inbound wire for turn 2"
+		ev := recycleProbeSince(in, physInBefore, sid, val2)
+		return ev.matched, "probe value not seen as contiguous session reply text on physical inbound wire for turn 2: " + ev.String()
 	})
+	fx.stages.mark("turn2_text")
 
 	rec2 := recycleRecord(t, fx, replyID)
 	cap2 := rec2.Capability
@@ -1712,8 +1893,11 @@ func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
 		ResolveSlotHome: func() string { return slotHome },
 	}
 	ctx, cancel := wstestutil.WaitContext(t)
-	defer cancel()
 	choices, efforts, err := backend.Choices(ctx)
+	// Stop the discovery context (and its breadcrumb goroutine) as soon
+	// as discovery returns, so it cannot log stall breadcrumbs during the
+	// scenario waits that follow.
+	cancel()
 	if err != nil {
 		t.Fatalf("opted-in live agy model discovery failed (a skip is never a pass): %v", err)
 	}
