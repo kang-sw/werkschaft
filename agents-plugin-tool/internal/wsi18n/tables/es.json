@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "Los subagentes y las tareas siguen en ejecución.",
   "js.lead.stopped": "No hay ningún proceso en ejecución. El siguiente mensaje o correo inicia uno.",
   "js.lead.tier": "Nivel con nombre",
+  "js.lead.tier.group.bundle": "Paquetes personalizados",
+  "js.lead.tier.group.native": "Niveles nativos del arnés",
   "js.lead.tier.hint": "Elegir un nivel con nombre rellena el arnés, el modelo y el esfuerzo; si editas alguno, vuelve a manual. El permiso y el aislamiento de plugins siguen siendo tuyos.",
   "js.lead.tier.manual": "Manual (elige cada campo)",
   "js.lead.tier.off": "{0} no puede iniciar una sesión aquí",

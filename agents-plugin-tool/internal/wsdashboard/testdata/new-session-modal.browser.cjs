@@ -62,10 +62,14 @@ const CHOICES = {
     }
   ],
   tiers: [
-    { name: 'deep-design', trace: 'deep-design', harness: 'claude', model: 'claude-opus-4-7', effort: 'max' },
-    { name: 'fast-codex', trace: 'fast-codex', harness: 'codex', model: 'gpt-5.4-mini', effort: 'low' },
+    // Daemon order: custom bundles (group bundle; none for older daemons), then native harness tiers.
+    { name: 'deep-design', trace: 'deep-design', group: 'bundle', harness: 'claude', model: 'claude-opus-4-7', effort: 'max' },
+    { name: 'fast-codex', trace: 'fast-codex', group: 'bundle', harness: 'codex', model: 'gpt-5.4-mini', effort: 'low' },
     { name: 'ws-pin-hidden', trace: 'ws-pin-hidden', harness: 'codex', model: 'gpt-5.4', effort: 'high' },
-    { name: 'broken-tier', error: 'tier "broken-tier": unavailable' }
+    { name: 'broken-tier', error: 'tier "broken-tier": unavailable' },
+    { name: 'claude.small', trace: 'claude.small', group: 'native', harness: 'claude', model: 'claude-haiku-4-5', effort: 'low' },
+    { name: 'codex.medium', trace: 'codex.medium', group: 'native', harness: 'codex', model: 'gpt-5.4', effort: 'medium' },
+    { name: 'codex.xlarge', group: 'native', error: 'tier "codex.xlarge": no model' }
   ],
   last: {}
 };
@@ -380,7 +384,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
   await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
   await modal.locator('[data-surface="new"] [data-control="curlAccess"]:not([disabled])').click();
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 5');
   assert.equal(posts.length, 0, 'draft edits never POST');
 
   // Capability loss during launch reports the change and sends no creation.
@@ -402,9 +406,9 @@ async function runUnifiedControlsFlow(browser, base) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets OFF on fresh draft');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 6');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
   await selectGrants(modal);
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 5');
   await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').click();
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('.pmseg [data-level="workdir-write"]').click();
@@ -449,7 +453,7 @@ async function runUnifiedControlsFlow(browser, base) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets after creation');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
-  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 6');
+  await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
   await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').click();
   assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false);
   assert.equal(await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').getAttribute('aria-checked'), 'true', 'restored pre-router stays ON with whiteboard-only OFF');
@@ -800,6 +804,8 @@ async function runDelegationSidecarFlow(browser, base, width) {
       for (const width of [1280, 480]) {
         const posts = [], seq = [], labels = [];
         let leadCreated = false;
+        // The scripted /support/choices answer; the tier picker cases swap it.
+        let choicesBody = CHOICES;
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ko-KR', serviceWorkers: 'block' });
         // The dashboard theme comes from its cookie (the server stamps the
         // root's data-theme); colorScheme alone leaves every pass dark.
@@ -812,7 +818,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
           if (url.origin !== base) return route.abort();
           if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
           if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }, { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }] } });
-          if (url.pathname === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
+          if (url.pathname === '/support/choices') return route.fulfill({ json: choicesBody, headers: { 'Cache-Control': 'no-store' } });
           if (isProjectSnapshot(url)) return route.fulfill({ json: snapshotBody('on'), headers: { 'Cache-Control': 'no-store' } });
           if (url.pathname.startsWith('/agents/leads')) {
             posts.push({ path: url.pathname, body: req.postDataJSON() });
@@ -880,7 +886,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
           const modLblR = r('.ns-mod .ns-lbl');
           const effLblR = r('.ns-eff .ns-lbl');
           const modBoxR = r('.ns-mod .ns-cb-in');
-          const effBoxR = r('.ns-eff .ns-knob');
+          const effBoxR = r('.ns-eff .ns-jog');
           const wrap = el.querySelector('.ns-cta-w'), kids = [...wrap.children];
           const ctaR = r('.ns-cta-w > .ns-cta'), labR = r('.ns-cta-w > .ns-label-in'), wrapR = wrap.getBoundingClientRect();
           const labCs = getComputedStyle(el.querySelector('.ns-label-in'));
@@ -922,12 +928,12 @@ async function runDelegationSidecarFlow(browser, base, width) {
 
         if (width === 1280) {
           const boxTopDiff = Math.abs(metrics.modBox.top - metrics.effBox.top);
-          const boxHeightDiff = Math.abs(metrics.modBox.height - metrics.effBox.height);
           const lblTopDiff = Math.abs(metrics.modLbl.top - metrics.effLbl.top);
           const lblHeightDiff = Math.abs(metrics.modLbl.height - metrics.effLbl.height);
-          console.log(`RECTS ${theme}/${width}: modBox={top:${metrics.modBox.top.toFixed(2)},h:${metrics.modBox.height.toFixed(2)},w:${metrics.modBox.width.toFixed(2)}} effBox={top:${metrics.effBox.top.toFixed(2)},h:${metrics.effBox.height.toFixed(2)},w:${metrics.effBox.width.toFixed(2)}} topDiff=${boxTopDiff.toFixed(2)}px heightDiff=${boxHeightDiff.toFixed(2)}px lblTopDiff=${lblTopDiff.toFixed(2)}px lblHeightDiff=${lblHeightDiff.toFixed(2)}px`);
+          console.log(`RECTS ${theme}/${width}: modBox={top:${metrics.modBox.top.toFixed(2)},h:${metrics.modBox.height.toFixed(2)},w:${metrics.modBox.width.toFixed(2)}} effBox={top:${metrics.effBox.top.toFixed(2)},h:${metrics.effBox.height.toFixed(2)},w:${metrics.effBox.width.toFixed(2)}} topDiff=${boxTopDiff.toFixed(2)}px lblTopDiff=${lblTopDiff.toFixed(2)}px lblHeightDiff=${lblHeightDiff.toFixed(2)}px`);
           assert(boxTopDiff < 0.005, `${theme}/${width}: Model/Effort box topDiff=${boxTopDiff}px != 0`);
-          assert(boxHeightDiff < 0.005, `${theme}/${width}: Model/Effort box heightDiff=${boxHeightDiff}px != 0`);
+          // The Effort Jog (rail + stop labels) is taller than the 44px Model box; tops stay aligned.
+          assert(metrics.effBox.height >= metrics.modBox.height - 0.5, `${theme}/${width}: Effort Jog is at least the Model box height: ${JSON.stringify([metrics.modBox, metrics.effBox])}`);
           assert(lblTopDiff < 0.005, `${theme}/${width}: Model/Effort label topDiff=${lblTopDiff}px != 0`);
           assert(lblHeightDiff < 0.005, `${theme}/${width}: Model/Effort label heightDiff=${lblHeightDiff}px != 0`);
           assert(Math.abs(metrics.modLbl.height - 22) < 0.5 && Math.abs(metrics.modBox.height - 44) < 0.5, `${theme}/${width}: 22px label + 44px control: ${JSON.stringify([metrics.modLbl, metrics.modBox])}`);
@@ -946,12 +952,51 @@ async function runDelegationSidecarFlow(browser, base, width) {
 
         // Run full interactive behavior assertions in dark/1280 and light/480
         if ((theme === 'dark' && width === 1280) || (theme === 'light' && width === 480)) {
-          // 1. Searchable Named Tier pill
+          // 0. Native-only tiers keep the picker; an empty tier list hides it.
+          const tierPill = modal.locator('.ns-tier');
+          const groupHeads = () => modal.locator('.ns-tier .ns-cb-list li.ns-cb-grp').evaluateAll(ls => ls.map(l => l.getAttribute('data-tier-group')));
+          const tierOpts = () => modal.locator('.ns-tier .ns-cb-list li[role="option"]').evaluateAll(ls => ls.map(l => l.getAttribute('data-val')));
+          async function reopenWith(body) {
+            choicesBody = body;
+            await page.locator('.rpop.ns-modal:not([hidden]) .ns-x').click();
+            await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
+            return openModal();
+          }
+          await reopenWith({ ...CHOICES, tiers: CHOICES.tiers.filter(t => t.group === 'native') });
+          await tierPill.waitFor({ state: 'visible' });
+          await modal.locator('[data-tier-picker]').click();
+          await modal.locator('.ns-tier .ns-cb-list li.ns-cb-grp').first().waitFor();
+          assert.deepEqual(await groupHeads(), ['native'], 'native-only: only the native group header');
+          assert.deepEqual(await tierOpts(), ['', 'claude.small', 'codex.medium', 'codex.xlarge'], 'native-only: manual plus native tiers');
+          assert.equal(await modal.locator('.ns-tier .ns-cb-list li[data-val="codex.xlarge"]').getAttribute('aria-disabled'), 'true', 'an erroring native tier stays flagged');
+          await page.keyboard.press('Escape');
+          await reopenWith({ ...CHOICES, tiers: [] });
+          await tierPill.waitFor({ state: 'hidden' });
+          assert.equal(await tierPill.isVisible(), false, 'an empty tier list hides the picker');
+          await reopenWith(CHOICES);
+          await tierPill.waitFor({ state: 'visible' });
+
+          // 1. Searchable Named Tier pill: bundles first, native tiers second
           const tierInp = modal.locator('[data-tier-picker]');
           await tierInp.click();
+          await modal.locator('.ns-tier .ns-cb-list li.ns-cb-grp').first().waitFor();
+          assert.deepEqual(await groupHeads(), ['bundle', 'native'], 'custom bundles group precedes native tiers');
+          assert.deepEqual(await tierOpts(), ['', 'deep-design', 'fast-codex', 'broken-tier', 'claude.small', 'codex.medium', 'codex.xlarge'], 'grouped order');
+          assert.deepEqual(await modal.locator('.ns-tier .ns-cb-list li.ns-cb-grp > span:first-child').allTextContents(), ['커스텀 번들', '네이티브 하네스 티어'], 'localized group headers');
           assert.equal(await modal.locator('.ns-tier .ns-cb-list li[data-val="ws-pin-hidden"]').count(), 0, 'pin tiers stay out of the picker');
+          await tierInp.fill('medium');
+          await page.waitForFunction(() => document.querySelectorAll('.rpop.ns-modal:not([hidden]) .ns-tier .ns-cb-list li.ns-cb-grp').length === 1);
+          assert.deepEqual(await groupHeads(), ['native'], 'a group without matches hides its header');
+          assert.deepEqual(await tierOpts(), ['codex.medium'], 'search spans native tokens and efforts');
+          await modal.locator('.ns-tier .ns-cb-list li[data-val="codex.medium"]').dispatchEvent('mousedown');
+          assert.equal(await tierInp.inputValue(), 'codex.medium');
+          assert.equal(await modal.locator('[data-harness="codex"]').getAttribute('aria-checked'), 'true');
+          assert.equal(await modal.locator('[data-model-input]').inputValue(), 'gpt-5.4');
+          assert.equal(await modal.locator('[data-effort-knob]').getAttribute('aria-valuetext'), 'medium', 'a native pick fills the effort');
+          await tierInp.click();
           await tierInp.fill('fast');
-          assert.equal(await modal.locator('.ns-tier .ns-cb-list li:not(.none)').count(), 1, 'tier filter narrows list');
+          assert.equal(await modal.locator('.ns-tier .ns-cb-list li[role="option"]').count(), 1, 'tier filter narrows list');
+          assert.deepEqual(await groupHeads(), ['bundle']);
           assert.equal(await modal.locator('.ns-tier .ns-cb-list li[data-val="fast-codex"]').isVisible(), true);
           // Escape closes dropdown first, modal stays open
           await page.keyboard.press('Escape');
@@ -975,17 +1020,44 @@ async function runDelegationSidecarFlow(browser, base, width) {
           assert.match(await modal.locator('.ns-cta-sum').textContent(), /gpt-5\.4-custom/);
           await page.keyboard.press('Escape'); // closes model list
 
-          // 3. Horizontal drag Effort knob + keyboard + reset
+          // 3. Effort Jog: stops, drag with live preview, label click, keyboard, reset
           const knob = modal.locator('[data-effort-knob]');
-          const kRect = await knob.locator('.ktrack').boundingBox();
-          await page.mouse.move(kRect.x + 2, kRect.y + kRect.height / 2);
+          const jogStops = () => knob.locator('.ns-jog-dot').evaluateAll(ds => ds.map(d => d.getAttribute('data-effort')));
+          const waitJog = (text) => page.waitForFunction(t => document.querySelector('.rpop.ns-modal:not([hidden]) [data-effort-knob]')?.getAttribute('aria-valuetext') === t, text);
+          assert.equal(await knob.getAttribute('role'), 'slider');
+          assert.deepEqual(await jogStops(), ['', 'low', 'medium', 'high', 'xhigh'], 'codex: default plus four efforts');
+          assert.equal(await knob.getAttribute('aria-valuemax'), '4');
+          const kRect = await knob.locator('.ns-jog-rail').boundingBox();
+          const midY = kRect.y + kRect.height / 2;
+          await page.mouse.move(kRect.x + 2, midY);
           await page.mouse.down();
-          await page.mouse.move(kRect.x + kRect.width - 2, kRect.y + kRect.height / 2, { steps: 5 });
+          await page.mouse.move(kRect.x + kRect.width / 2, midY, { steps: 3 });
+          // Live preview while dragging: the value text follows the thumb before release.
+          await page.waitForFunction(() => document.querySelector('.rpop.ns-modal:not([hidden]) .ns-eff .ns-v')?.textContent === 'medium');
+          assert.equal(await knob.evaluate(e => e.classList.contains('dragging')), true, 'the jog marks an active drag');
+          await page.mouse.move(kRect.x + kRect.width - 2, midY, { steps: 5 });
           await page.mouse.up();
-          assert.equal(await knob.getAttribute('aria-valuetext'), 'xhigh', 'dragging to right end snaps to xhigh');
+          await waitJog('xhigh');
           assert.equal(await modal.locator('.ns-eff .ns-v').textContent(), 'xhigh');
+          assert.equal(await knob.evaluate(e => e.classList.contains('dragging')), false, 'the drag ends on release');
+          assert.equal(await knob.evaluate(e => e === document.activeElement), true, 'the drag focuses the jog');
+          await knob.locator('.ns-jog-lbl[data-jog-stop="low"]').click();
+          await waitJog('low');
+          assert.equal(await knob.locator('.ns-jog-lbl.on').getAttribute('data-jog-stop'), 'low', 'the clicked stop label is current');
+          await knob.press('ArrowRight');
+          assert.equal(await knob.getAttribute('aria-valuetext'), 'medium', 'ArrowRight steps up');
+          await knob.press('ArrowUp');
+          assert.equal(await knob.getAttribute('aria-valuetext'), 'high', 'ArrowUp steps up');
+          await knob.press('ArrowDown');
+          assert.equal(await knob.getAttribute('aria-valuetext'), 'medium', 'ArrowDown steps down');
+          await knob.press('End');
+          assert.equal(await knob.getAttribute('aria-valuetext'), 'xhigh', 'End jumps to last effort');
           await knob.press('ArrowLeft');
           assert.equal(await knob.getAttribute('aria-valuetext'), 'high', 'ArrowLeft steps down to high');
+          await knob.press('Backspace');
+          assert.equal(await knob.getAttribute('aria-valuetext'), '기본값', 'Backspace returns to the default stop');
+          assert.equal(await knob.evaluate(e => e === document.activeElement), true, 'Backspace keeps focus on the jog');
+          await knob.press('End');
           await knob.press('Home');
           assert.equal(await knob.getAttribute('aria-valuetext'), '기본값', 'Home jumps to the default stop');
           await knob.press('End');
@@ -993,10 +1065,28 @@ async function runDelegationSidecarFlow(browser, base, width) {
           await modal.locator('.ns-eff .ns-rst').click();
           assert.equal(await knob.getAttribute('aria-valuetext'), '기본값', 'reset button restores default effort');
           assert.equal(await modal.locator('.ns-eff .ns-rst').isVisible(), false);
+          await modal.locator('.ns-eff').screenshot({ path: out(`ns-jog-${theme}-${width}.png`) });
+
+          // A model with fewer efforts has fewer stops.
+          await modal.locator('[data-harness="agy"]').click();
+          await page.waitForFunction(() => document.querySelectorAll('.rpop.ns-modal:not([hidden]) [data-effort-knob] .ns-jog-dot').length === 3);
+          assert.deepEqual(await jogStops(), ['', 'low', 'high'], 'agy: default plus two efforts');
+          assert.equal(await knob.getAttribute('aria-valuemax'), '2');
+          await knob.locator('.ns-jog-lbl[data-jog-stop="high"]').click();
+          await waitJog('high');
+          await knob.press('ArrowLeft');
+          assert.equal(await knob.getAttribute('aria-valuetext'), 'low');
+          await knob.press('Backspace');
+          assert.equal(await knob.getAttribute('aria-valuetext'), '기본값');
 
           // 4. Werk empty efforts + required model
           await modal.locator('[data-harness="werk"]').click();
           assert.equal(await knob.getAttribute('aria-disabled'), 'true', 'werk with no efforts disables effort knob');
+          assert.deepEqual(await jogStops(), [''], 'no-effort model: only the default stop');
+          assert.equal(await modal.locator('.ns-eff .ns-note').isVisible(), true, 'no-effort note is shown');
+          assert.match(await modal.locator('.ns-eff .ns-note').textContent(), /노력 수준 목록을 제공하지 않습니다/);
+          await knob.locator('.ns-jog-lbl[data-jog-stop=""]').click({ force: true });
+          assert.equal(await knob.getAttribute('aria-valuetext'), '기본값', 'a disabled jog ignores clicks');
           assert.equal(await modal.locator('.ns-cta.go').isDisabled(), true, 'werk requires non-empty model before Start');
 
           // 5. Switch back to Claude: Advanced disclosure + danger CTA states + isolation switch
@@ -1030,13 +1120,10 @@ async function runDelegationSidecarFlow(browser, base, width) {
           const iso = modal.locator('[data-iso-switch]');
           const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
           const conv = modal.locator('[data-surface="new"] [data-control="convHistory"]');
-          const hiringRow = modal.locator('[data-surface="new"] [data-control="hiring"]');
           assert.equal(await iso.getAttribute('aria-checked'), 'false');
           assert.equal(await wb.getAttribute('aria-checked'), 'true');
           assert.equal(await conv.getAttribute('aria-checked'), 'false');
-          assert.equal(await hiringRow.getAttribute('aria-checked'), 'false');
-          assert.equal(await hiringRow.isDisabled(), true, 'hiring is post-creation only');
-          assert.match(await hiringRow.locator('.d-sc-hint').textContent(), /세션 생성 후 사용할 수 있습니다/);
+          assert.equal(await modal.locator('[data-surface="new"] [data-control="hiring"]').count(), 0, 'hiring is hidden on new sessions');
           assert.equal(await modal.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0);
           const pre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
           assert.equal(await pre.getAttribute('aria-checked'), 'true');

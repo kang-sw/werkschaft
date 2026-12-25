@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "하위 에이전트와 작업은 계속 실행됩니다.",
   "js.lead.stopped": "실행 중인 프로세스가 없습니다. 다음 메시지나 메일이 오면 시작합니다.",
   "js.lead.tier": "이름 있는 티어",
+  "js.lead.tier.group.bundle": "커스텀 번들",
+  "js.lead.tier.group.native": "네이티브 하네스 티어",
   "js.lead.tier.hint": "이름 있는 티어를 고르면 하네스, 모델, 노력도가 채워지고, 하나라도 수정하면 수동으로 돌아갑니다. 권한과 플러그인 격리는 그대로 직접 정합니다.",
   "js.lead.tier.manual": "수동 (항목별로 선택)",
   "js.lead.tier.off": "{0}은(는) 여기서 세션을 시작할 수 없습니다",

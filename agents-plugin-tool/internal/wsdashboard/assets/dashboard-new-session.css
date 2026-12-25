@@ -347,7 +347,26 @@
   color: var(--wb-fg);
 }
 .rpop.ns-modal .ns-cb-list li.hi,
-.rpop.ns-modal .ns-cb-list li:hover:not(.none):not(.dis) { background: var(--wb-wash); }
+.rpop.ns-modal .ns-cb-list li:hover:not(.none):not(.dis):not(.ns-cb-grp) { background: var(--wb-wash); }
+/* tier group headers: custom bundles, then native harness tiers */
+.rpop.ns-modal .ns-cb-list li.ns-cb-grp {
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 10px 4px;
+  cursor: default;
+  font: 800 10.5px/1.2 var(--wb-sans);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--wb-muted-fg);
+}
+.rpop.ns-modal .ns-cb-list li.ns-cb-grp:not(:first-child) { margin-top: 6px; }
+.rpop.ns-modal .ns-cb-list .ns-cb-grp-n {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--wb-wash);
+  font: 600 10px/1 var(--wb-mono);
+  letter-spacing: 0;
+}
 .rpop.ns-modal .ns-cb-list li[aria-selected="true"] { color: var(--wb-primary); font-weight: 700; }
 .rpop.ns-modal .ns-cb-list li.dis { opacity: .45; cursor: not-allowed; }
 .rpop.ns-modal .ns-cb-list li small {
@@ -465,65 +484,123 @@
   margin: 0 0 8px;
   line-height: 1;
 }
-.rpop.ns-modal .ns-mod .ns-cb-in,
-.rpop.ns-modal .ns-eff .ns-knob {
+.rpop.ns-modal .ns-mod .ns-cb-in {
   box-sizing: border-box;
   height: 44px;
   border-radius: 12px;
   background: var(--ns-s2);
 }
-.rpop.ns-modal .ns-eff .ns-knob {
-  display: flex;
-  align-items: center;
-  padding: 0 18px;
+/* discrete horizontal effort Jog slider (o---o---o): a filled primary rail
+   up to a circular thumb over stop dots, with clickable stop labels below.
+   --jog-p (0..1) drives the fill scale and the thumb translation, so motion
+   stays on the compositor; the rail is a size container for the cqw offset. */
+.rpop.ns-modal .ns-eff .ns-jog {
+  --jog-p: 0;
+  box-sizing: border-box;
+  padding: 10px 18px 7px;
+  border-radius: 12px;
+  background: var(--ns-s2);
   outline: none;
   touch-action: none;
-  cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  transition: background-color .1s, box-shadow .1s;
 }
-.rpop.ns-modal .ns-eff .ns-knob:focus-visible { box-shadow: 0 0 0 1.5px var(--wb-primary); }
-.rpop.ns-modal .ns-eff .ns-knob[data-off] { opacity: .42; pointer-events: none; cursor: default; }
-.rpop.ns-modal .ns-knob .ktrack {
+.rpop.ns-modal .ns-eff .ns-jog:hover:not([data-off]) { background: color-mix(in srgb, var(--wb-fg) 4%, var(--ns-s2)); }
+.rpop.ns-modal .ns-eff .ns-jog:focus-visible,
+.rpop.ns-modal .ns-eff .ns-jog.dragging {
+  box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 4px color-mix(in srgb, var(--wb-primary) 18%, transparent);
+}
+.rpop.ns-modal .ns-eff .ns-jog[data-off] { opacity: .42; pointer-events: none; cursor: default; }
+.rpop.ns-modal .ns-jog-rail {
   position: relative;
-  width: 100%;
-  height: 18px;
-  margin: 0;
+  height: 22px;
+  container-type: inline-size;
 }
-.rpop.ns-modal .ns-knob .ktrack::before {
+.rpop.ns-modal .ns-jog-rail::before,
+.rpop.ns-modal .ns-jog-fill {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  top: 8px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--wb-line);
+  top: 9px;
+  height: 4px;
+  border-radius: 999px;
 }
-.rpop.ns-modal .ns-knob .kdot {
-  position: absolute;
-  top: 4px;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  border-radius: 50%;
-  background: var(--ns-s2);
-  box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg);
-}
-.rpop.ns-modal .ns-knob .kdot.on {
-  box-shadow: inset 0 0 0 1.5px var(--wb-primary);
-}
-.rpop.ns-modal .ns-knob .kthumb {
-  position: absolute;
-  top: 1px;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  border-radius: 50%;
+.rpop.ns-modal .ns-jog-rail::before { background: color-mix(in srgb, var(--wb-fg) 16%, var(--ns-s2)); }
+.rpop.ns-modal .ns-jog-fill {
   background: var(--wb-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent);
-  transition: left .08s;
+  transform-origin: left center;
+  transform: scaleX(var(--jog-p));
+  transition: transform .12s ease;
   pointer-events: none;
 }
+.rpop.ns-modal .ns-jog-dot {
+  position: absolute;
+  z-index: 1;
+  top: 5px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 50%;
+  background: var(--ns-s2);
+  box-shadow: inset 0 0 0 2px var(--wb-muted-fg);
+  transition: background-color .1s, box-shadow .1s;
+}
+.rpop.ns-modal .ns-jog-dot.passed,
+.rpop.ns-modal .ns-jog-dot.on { background: var(--wb-primary); box-shadow: none; }
+.rpop.ns-modal .ns-jog-tt {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 22px;
+  transform: translateX(calc(var(--jog-p) * 100cqw));
+  transition: transform .12s ease;
+  pointer-events: none;
+}
+.rpop.ns-modal .ns-jog-thumb {
+  position: absolute;
+  left: -11px;
+  top: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--wb-primary);
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / .32),
+    0 0 0 4px color-mix(in srgb, var(--wb-primary) 24%, transparent),
+    inset 0 0 0 3px var(--wb-primary-fg);
+  transition: transform .1s ease;
+}
+.rpop.ns-modal .ns-jog:hover .ns-jog-thumb { transform: scale(1.06); }
+.rpop.ns-modal .ns-jog.dragging .ns-jog-thumb { transform: scale(1.12); }
+.rpop.ns-modal .ns-jog.dragging .ns-jog-fill,
+.rpop.ns-modal .ns-jog.dragging .ns-jog-tt { transition: none; }
+.rpop.ns-modal .ns-jog-lbls {
+  position: relative;
+  height: 15px;
+  margin-top: 3px;
+}
+.rpop.ns-modal .ns-jog-lbl {
+  position: absolute;
+  top: 0;
+  padding: 2px 3px;
+  border-radius: 4px;
+  transform: translateX(-50%);
+  font: 600 10.5px/1 var(--wb-mono);
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .1s;
+}
+.rpop.ns-modal .ns-jog-lbl.is-def { font-family: var(--wb-sans); }
+.rpop.ns-modal .ns-jog-lbl:hover { color: var(--wb-fg); }
+.rpop.ns-modal .ns-jog-lbl.on { color: var(--wb-primary); font-weight: 800; }
+.rpop.ns-modal .ns-jog-lbl:first-child { transform: translateX(-18%); }
+.rpop.ns-modal .ns-jog-lbl:last-child:not(:first-child) { transform: translateX(-82%); }
 .rpop.ns-modal .ns-note {
   margin: 7px 2px 0;
   font-size: 11.5px;

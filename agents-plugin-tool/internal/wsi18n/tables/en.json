@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "Subagents and running tasks keep going.",
   "js.lead.stopped": "No process runs. The next message or mail starts one.",
   "js.lead.tier": "Named tier",
+  "js.lead.tier.group.bundle": "Custom bundles",
+  "js.lead.tier.group.native": "Native harness tiers",
   "js.lead.tier.hint": "Picking a named tier fills the harness, model, and effort; editing any of them returns to manual. Permission and plugin isolation stay yours.",
   "js.lead.tier.manual": "Manual (pick each field)",
   "js.lead.tier.off": "{0} cannot start a session here",

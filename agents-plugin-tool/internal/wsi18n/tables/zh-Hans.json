@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "子代理和任务会继续运行。",
   "js.lead.stopped": "没有进程在运行。下一条消息或邮件会启动一个。",
   "js.lead.tier": "命名层级",
+  "js.lead.tier.group.bundle": "自定义组合",
+  "js.lead.tier.group.native": "原生 harness 层级",
   "js.lead.tier.hint": "选择命名层级会填入 harness、模型和强度；修改其中任何一项都会回到手动。权限和插件隔离仍由你决定。",
   "js.lead.tier.manual": "手动（逐项选择）",
   "js.lead.tier.off": "{0} 无法在此启动会话",

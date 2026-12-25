@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "Les sous-agents et les tâches continuent.",
   "js.lead.stopped": "Aucun processus ne tourne. Le prochain message ou mail en lance un.",
   "js.lead.tier": "Niveau nommé",
+  "js.lead.tier.group.bundle": "Bundles personnalisés",
+  "js.lead.tier.group.native": "Niveaux natifs du harnais",
   "js.lead.tier.hint": "Choisir un niveau nommé remplit le harnais, le modèle et l'effort ; modifier l'un d'eux revient en manuel. L'autorisation et l'isolation des plugins restent de votre ressort.",
   "js.lead.tier.manual": "Manuel (choisir chaque champ)",
   "js.lead.tier.off": "{0} ne peut pas démarrer de session ici",

@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "Unteragenten und Aufgaben laufen weiter.",
   "js.lead.stopped": "Es läuft kein Prozess. Die nächste Nachricht oder Mail startet einen.",
   "js.lead.tier": "Benannter Tier",
+  "js.lead.tier.group.bundle": "Eigene Bundles",
+  "js.lead.tier.group.native": "Native Harness-Tiers",
   "js.lead.tier.hint": "Ein benannter Tier füllt Harness, Modell und Aufwand aus; wird eines davon geändert, wechselt die Auswahl zurück auf manuell. Berechtigung und Plugin-Isolation bleiben davon unberührt.",
   "js.lead.tier.manual": "Manuell (jedes Feld einzeln wählen)",
   "js.lead.tier.off": "{0} kann hier keine Sitzung starten",

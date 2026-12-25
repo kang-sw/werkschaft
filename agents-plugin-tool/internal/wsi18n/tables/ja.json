@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "サブエージェントとタスクは引き続き実行されます。",
   "js.lead.stopped": "プロセスは動いていません。次のメッセージまたはメールで開始します。",
   "js.lead.tier": "名前付きティア",
+  "js.lead.tier.group.bundle": "カスタムバンドル",
+  "js.lead.tier.group.native": "ネイティブハーネスティア",
   "js.lead.tier.hint": "名前付きティアを選ぶとハーネス・モデル・エフォートが入力されます。いずれかを編集すると手動に戻ります。権限とプラグイン分離は引き続き自分で決めます。",
   "js.lead.tier.manual": "手動（項目を個別に選択）",
   "js.lead.tier.off": "{0} はここではセッションを開始できません",

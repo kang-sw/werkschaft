@@ -2404,6 +2404,8 @@
   "js.lead.stop.note": "子代理和工作會繼續執行。",
   "js.lead.stopped": "沒有處理程序在執行。下一則訊息或郵件會啟動一個。",
   "js.lead.tier": "命名層級",
+  "js.lead.tier.group.bundle": "自訂組合",
+  "js.lead.tier.group.native": "原生 harness 層級",
   "js.lead.tier.hint": "選擇命名層級會填入 harness、模型與強度；修改其中任一項就會回到手動。權限與外掛隔離仍由你決定。",
   "js.lead.tier.manual": "手動（逐項選擇）",
   "js.lead.tier.off": "{0} 無法在此啟動工作階段",

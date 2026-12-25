@@ -197,10 +197,11 @@
     var effVal = effL.appendChild(mk("span", "ns-v"));
     var effRst = effLbl.appendChild(rpBtn("ns-rst", wsT("js.sup.default")));
     effRst.hidden = true;
-    var effKnobEl = effSec.appendChild(mk("div", "knob ns-knob"));
+    var effJogEl = effSec.appendChild(mk("div", "ns-jog"));
     var effNote = effSec.appendChild(mk("p", "ns-note spdesc"));
     effNote.hidden = true;
-    var effortKnob = nsEffortKnob(effKnobEl, function (val) {
+    // Discrete Jog stops: the default plus the model's efforts (count varies).
+    var effortJog = nsEffortJog(effJogEl, function (val) {
       if (val !== P.effort) { P.effort = val; tierPick.manual(); }
       edited();
     }, function (shown, offNow) {
@@ -576,7 +577,7 @@
       if (modelNote.textContent !== notice) modelNote.textContent = notice;
       modelNote.hidden = !notice;
       var effDisabled = effortOff();
-      effortKnob.set([""].concat(efforts), P.effort, effDisabled);
+      effortJog.set([""].concat(efforts), P.effort, effDisabled);
       var noEff = !efforts.length && !P.effort;
       effRst.hidden = effDisabled || !P.effort;
       effNote.hidden = !noEff;
