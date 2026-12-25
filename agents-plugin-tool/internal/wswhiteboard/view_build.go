@@ -288,6 +288,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.Anchor = topicAnchor(name)
 		w := waiting[name]
 		block.WaitingReady = w.Ready
+		block.WaitingDropped = w.HasDropped
 		block.Dependencies = w.Targets
 		for i := range block.Dependencies {
 			dep := &block.Dependencies[i]

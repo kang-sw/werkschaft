@@ -130,6 +130,7 @@ func (p *BoardDisplayProjection) historyDependencies(view *View, in ViewInput) {
 	for name, t := range selected {
 		w := waiting[name]
 		t.WaitingReady = w.Ready
+		t.WaitingDropped = w.HasDropped
 		t.Dependencies = w.Targets
 		t.Waiters = nil
 		for i := range t.Dependencies {

@@ -389,8 +389,19 @@ def live_source_request(action: str, path: Path | None = None) -> dict:
 def live_source(action: str, path: Path | None = None) -> int:
     status = live_source_request(action, path)
     if action == "status":
-        for key in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
-            print(f"{key}: {status.get(key)}")
+        for key, default in (
+            ("active", None),
+            ("path", None),
+            ("generation", None),
+            ("epoch", None),
+            ("retiring", None),
+            ("build", None),
+            ("swap_allowed", None),
+            ("held", False),
+            ("hold_reason", ""),
+            ("last_error", None),
+        ):
+            print(f"{key}: {status.get(key, default)}")
     elif action == "revert":
         print("Reverted to embedded assets")
     else:

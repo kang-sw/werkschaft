@@ -1385,6 +1385,21 @@ class OutOfJobTest(unittest.TestCase):
 
 
 class LiveSourceTest(unittest.TestCase):
+    def assert_status_output(self, payload, expected):
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
+        auth = mock.Mock(status=200)
+        auth.read.return_value = b'{"name":"ws_dashboard_localhost","value":"local-cookie"}'
+        status = mock.Mock(status=200)
+        status.read.return_value = json.dumps(payload).encode()
+        conn = mock.Mock()
+        conn.getresponse.side_effect = [auth, status]
+        with mock.patch.object(dev, "load_launcher", return_value=launcher), \
+             mock.patch.object(dev.http.client, "HTTPConnection", return_value=conn), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(dev.main(["live-source", "status"]), 0)
+        self.assertEqual(out.getvalue(), expected)
+
     def test_status_uses_cookie_exchange_before_get(self):
         launcher = mock.Mock()
         launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
@@ -1405,6 +1420,95 @@ class LiveSourceTest(unittest.TestCase):
                       headers={"Cookie": "ws_dashboard_localhost=local-cookie"}),
         ])
         self.assertEqual(conn.close.call_count, 2)
+
+    def test_status_prints_all_fields_for_clean_payload(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "epoch": 3,
+            "retiring": 1,
+            "build": "dev",
+            "swap_allowed": True,
+            "swap_refusal": "",
+            "ems_url": "/dev/ems",
+            "held": False,
+            "hold_reason": "",
+            "last_error": None,
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: 3\n"
+            "retiring: 1\n"
+            "build: dev\n"
+            "swap_allowed: True\n"
+            "held: False\n"
+            "hold_reason: \n"
+            "last_error: None\n"
+        ))
+
+    def test_status_prints_hold_state(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "epoch": 3,
+            "retiring": 0,
+            "build": "dev",
+            "swap_allowed": False,
+            "swap_refusal": "git merge in progress (MERGE_HEAD)",
+            "ems_url": "/dev/ems",
+            "held": True,
+            "hold_reason": "git merge in progress (MERGE_HEAD)",
+            "last_error": "",
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: 3\n"
+            "retiring: 0\n"
+            "build: dev\n"
+            "swap_allowed: False\n"
+            "held: True\n"
+            "hold_reason: git merge in progress (MERGE_HEAD)\n"
+            "last_error: \n"
+        ))
+
+    def test_status_prints_defaults_for_older_daemon(self):
+        self.assert_status_output({
+            "active": True,
+            "path": "/tmp/live-source",
+            "generation": 7,
+            "build": "dev",
+            "swap_allowed": True,
+            "last_error": None,
+        }, (
+            "active: True\n"
+            "path: /tmp/live-source\n"
+            "generation: 7\n"
+            "epoch: None\n"
+            "retiring: None\n"
+            "build: dev\n"
+            "swap_allowed: True\n"
+            "held: False\n"
+            "hold_reason: \n"
+            "last_error: None\n"
+        ))
+
+    def test_swap_409_surfaces_hold_reason(self):
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = {"port": 12345, "token": "endpoint-token"}
+        auth = mock.Mock(status=200)
+        auth.read.return_value = b'{"name":"ws_dashboard_localhost","value":"local-cookie"}'
+        refusal = mock.Mock(status=409)
+        refusal.read.return_value = b'{"held":true,"hold_reason":"git merge in progress (MERGE_HEAD)"}'
+        conn = mock.Mock()
+        conn.getresponse.side_effect = [auth, refusal]
+        with mock.patch.object(dev, "load_launcher", return_value=launcher), \
+             mock.patch.object(dev.http.client, "HTTPConnection", return_value=conn):
+            with self.assertRaisesRegex(RuntimeError, r"git merge in progress \(MERGE_HEAD\)"):
+                dev.live_source_request("swap", dev.REPO)
 
 
 class PerfTest(unittest.TestCase):
