@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 38bf2b3f65557a4b
 sage-review-completeness-reviewed: 38bf2b3f65557a4b
+completed: 2026-12-25
 ---
 
 # Fix Darwin wslock kern.proc.all Allocation Churn and Diagnose Canary #79 Heap & Goroutine Retention
