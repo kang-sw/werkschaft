@@ -1,6 +1,8 @@
 package wsagent
 
 import (
+	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -40,6 +42,12 @@ func TestMain(m *testing.M) {
 	if out := os.Getenv(pirpcOneShotStandinEnv); out != "" {
 		pirpcOneShotStandin(out)
 	}
+	// The fake agy --version of the pre-launch probe tests: selected by the
+	// environment alone (never by an argv --version, which a test launching
+	// this binary as agy passes too), and exits before os.MkdirTemp below.
+	if mode := preLaunchProbeStandinMode(os.Getenv); mode != "" {
+		preLaunchProbeStandin(mode)
+	}
 	if out := os.Getenv(standinOutEnv); out != "" {
 		write := func(name, body string) {
 			if err := os.WriteFile(filepath.Join(out, name), []byte(body), 0o644); err != nil {
@@ -74,6 +82,15 @@ func TestMain(m *testing.M) {
 	_ = os.Setenv("WS_CONFIG_HOME", filepath.Join(home, "config"))
 	_ = os.Setenv("WS_CACHE_HOME", filepath.Join(home, "cache"))
 	legacyHarnessHome = home
+	// A test that launches this binary (or an installed agy) as a harness
+	// opted into the pre-launch version probe must never spawn it with
+	// --version: its flag parsing would exit 2. Tests inject
+	// Options.probeHarnessVersion instead. The production default is kept
+	// for TestPreLaunchProductionDefaultProbeIsTheSpawner.
+	productionHarnessVersionProbe = defaultHarnessVersionProbe
+	defaultHarnessVersionProbe = func(context.Context, string, []string, []string) (string, error) {
+		return "", errors.New("pre-launch version probe disabled in tests; inject Options.probeHarnessVersion")
+	}
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)

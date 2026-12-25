@@ -559,6 +559,9 @@ type Runner struct {
 	// versions are the harness versions processes last reported, by
 	// backend (harness_versions.go).
 	versions *harnessVersions
+	// preLaunch dedupes and remembers opt-in harnesses' pre-launch version
+	// probes by launch fingerprint (prelaunch_version_probe.go).
+	preLaunch preLaunchVersionCache
 	// exec is the hosted exec jobs' view (exec_lifecycle.go).
 	exec execState
 }

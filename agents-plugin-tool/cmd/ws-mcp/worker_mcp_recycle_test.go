@@ -43,7 +43,7 @@ func (recycleFakeAgents) AgentCollectionRelease(wsagent.AgentCaller, string) err
 func (recycleFakeAgents) AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error) {
 	return wsagent.AgentInterruptResult{}, errors.New("stub")
 }
-func (recycleFakeAgents) AgentGrant(wsagent.AgentCaller, wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
+func (recycleFakeAgents) AgentGrant(context.Context, wsagent.AgentCaller, wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
 	return wsagent.AgentGrantResult{}, errors.New("stub")
 }
 func (recycleFakeAgents) AgentRevoke(wsagent.AgentCaller, wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error) {
@@ -322,7 +322,7 @@ func TestWorkerMCPRecycleLiveGrantRevokeSameSession(t *testing.T) {
 	if reply := runProbe(); !reply.IsError || !strings.Contains(reply.Text, "not an allowed read command") {
 		t.Fatalf("ungranted command = %+v, want denial", reply)
 	}
-	cmdGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+	cmdGrant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 		Address: spawned.Address, ExtraCommands: []string{probeCmd}, Note: "recycle live command probe",
 	})
 	if err != nil {
@@ -346,7 +346,7 @@ func TestWorkerMCPRecycleLiveGrantRevokeSameSession(t *testing.T) {
 	if reply := runOutside(); !reply.IsError {
 		t.Fatalf("ungranted outside read unexpectedly succeeded: %+v", reply)
 	}
-	pathGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+	pathGrant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 		Address:    spawned.Address,
 		ExtraPaths: []wsagent.GrantPath{{Path: outside, Access: wsagent.GrantAccessRead}},
 		Note:       "recycle live path probe",

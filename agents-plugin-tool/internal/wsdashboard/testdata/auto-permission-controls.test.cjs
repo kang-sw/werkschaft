@@ -277,4 +277,67 @@ const folded = { id: 'req1', tool: 'mcp__ws__exec_shell', input: { cmd: 'npm pub
   k.posts[0].done(409, {}, '');
   assert.equal(k.allow.disabled, false, 'ordinary cards keep their existing 409 path');
 }
+// 12. The daemon's directory grant card: localized copy, the target child and
+// every directory in full, as text; any other card keeps the daemon's text.
+{
+  const rlo = String.fromCodePoint(0x202e), nul = String.fromCodePoint(0), nl = String.fromCodePoint(10), ls = String.fromCodePoint(0x2028), lrm = String.fromCodePoint(0x200e), isolate = String.fromCodePoint(0x2069);
+  const grant = (over = {}, input = {}) => ({ id: 'grant-0a1f', tool: 'ws/agent.grant', description: 'daemon prose', input: { child: 'worker-1', directories: ['/ext/a', '/ext/b'], ...input }, ...over });
+  const bodyOf = k => byCls(k.C.el, 'apb');
+  const long = '/very/long/' + 'segment/'.repeat(60) + 'leaf';
+
+  // Valid card: scoped copy, child, untruncated list; the daemon's own
+  // description and the capped JSON preview are replaced.
+  {
+    const k = card(grant({}, { directories: ['/ext/a', long] }), 1000);
+    const text = bodyOf(k).textContent;
+    assert(text.includes('js.ap.grant.ask(worker-1)'), 'names the target child');
+    assert(text.includes('js.ap.grant.reach') && text.includes('js.ap.grant.lasts'));
+    assert.equal(text.includes('daemon prose'), false, 'localized copy replaces the daemon text');
+    assert.equal(bodyOf(k).querySelectorAll('pre').length, 0, 'no capped JSON preview');
+    assert.deepEqual(byCls(bodyOf(k), 'grant-paths').children.map(li => li.textContent), ['/ext/a', long], 'every directory, untruncated, one per line');
+    k.allow.click();
+    assert.deepEqual(k.posts[0].body, { behavior: 'allow' }, 'the grant card answers like any approval');
+    assert.equal(k.posts[0].route, '/agents/root/approvals/grant-0a1f');
+  }
+  // Unusual characters: control and bidi characters are escaped, markup is text.
+  {
+    const dirs = ['/a' + nl + '/b', '/c' + rlo + 'gpj', '/d' + nul, '/e' + ls + lrm + isolate, '<b onclick=x>'];
+    const k = card(grant({}, { child: 'kid' + rlo + nl + 'x', directories: dirs }), 1000);
+    const text = bodyOf(k).textContent;
+    for (const ch of [rlo, nl, nul, ls, lrm, isolate]) assert.equal(text.includes(ch), false, 'raw U+' + ch.codePointAt(0).toString(16) + ' is escaped');
+    assert(text.includes('js.ap.grant.ask(kid\\u202e\\u000ax)'), 'the child is escaped too');
+    assert.deepEqual(byCls(bodyOf(k), 'grant-paths').children.map(li => li.textContent), ['/a\\u000a/b', '/c\\u202egpj', '/d\\u0000', '/e\\u2028\\u200e\\u2069', '<b onclick=x>']);
+    assert.equal(bodyOf(k).all(n => n.tag === 'b').length, 0, 'markup stays text');
+  }
+  // Malformed or look-alike cards fall back to the daemon's own rendering, so
+  // a harness tool call can never pose as a grant.
+  const imposters = [
+    ['wrong tool', grant({ tool: 'Bash' })],
+    ['wrong id prefix', grant({ id: 'req-0a1f' })],
+    ['non-hex id', grant({ id: 'grant-xyz' })],
+    ['bare id', grant({ id: 'grant-' })],
+    ['id suffix junk', grant({ id: 'grant-0a1f\n' })],
+    ['child fold agent_id', grant({ agent_id: 'c1' })],
+    ['child fold nonce', grant({ nonce: 'n' })],
+    ['no input', grant({ input: undefined })],
+    ['array input', grant({ input: ['x'] })],
+    ['missing child', grant({}, { child: undefined })],
+    ['empty child', grant({}, { child: '' })],
+    ['numeric child', grant({}, { child: 7 })],
+    ['no directories', grant({}, { directories: undefined })],
+    ['empty directories', grant({}, { directories: [] })],
+    ['string directories', grant({}, { directories: '/ext' })],
+    ['non-string directory', grant({}, { directories: ['/ext', 5] })],
+    ['empty directory', grant({}, { directories: ['/ext', ''] })]
+  ];
+  for (const [name, a] of imposters) {
+    const k = card(a, 1000);
+    const text = bodyOf(k).textContent;
+    assert.equal(text.includes('js.ap.grant.'), false, name + ': never rendered as a grant');
+    assert.equal(byCls(bodyOf(k), 'grant-paths'), undefined, name + ': no path list');
+    if (a.input !== undefined) assert(text.includes('daemon prose'), name + ': keeps the daemon description');
+  }
+  // An ordinary tool card never shows grant copy.
+  assert.equal(card({ id: 'x', tool: 'Bash', input: { command: 'ls' } }, 1000).C.el.textContent.includes('js.ap.grant.'), false);
+}
 console.log('auto permission controls ok');

@@ -2,14 +2,23 @@
 
 package main
 
-// Offline cold-discovery rotation evidence for decision 7945: on an empty
-// runner the first process of a worker starts before any AGY process has
-// reported its harness version, so the exec cutover is off; the runner
-// learns AGY >=1.5.14 from that process's ACP initialize, and the next
-// fresh start turns the cutover on. That is a static policy change, so the
-// retained bearer must rotate per (6659), and the versioned fake shows the
-// resulting double hash instead of normalizing it away. Once the cutover
-// is on, a further idle recycle retains the bearer.
+// Offline cold-start recycle evidence, aligned with ticket 261225's
+// pre-launch version probe (decision 7960):
+//
+//   - Failed-probe discovery (decision 7945,
+//     TestAgyWorkerRecycleColdDiscoveryRotation): the fake agy's
+//     `--version` fails, so on an empty runner the first process of a
+//     worker starts with the harness version unknown and the exec cutover
+//     off; the runner learns AGY >=1.5.14 from that process's ACP
+//     initialize, and the next fresh start turns the cutover on. That is a
+//     static policy change, so the retained bearer must rotate per (6659),
+//     and the versioned fake shows the resulting double hash instead of
+//     normalizing it away. Once the cutover is on, a further idle recycle
+//     retains the bearer.
+//   - Verified cold launch (TestAgyWorkerRecycleVerifiedColdRetention):
+//     the fake answers `--version`, so the first process already starts
+//     with the cutover on and its idle recycle retains the bearer
+//     (ON -> ON, zero rotation).
 
 import (
 	"crypto/sha256"
@@ -105,14 +114,14 @@ func recycleFakeEffectiveName(alias, tok string) string {
 }
 
 func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
-	fx := newRecycleFakeFixture(t)
+	fx := newRecycleFakeFixture(t, recycleFakeProbeFails)
 	val1 := "RECYCLE-ROT-1-" + randRecycleHex(t, 4)
 	val2 := "RECYCLE-ROT-2-" + randRecycleHex(t, 4)
 	val3 := "RECYCLE-ROT-3-" + randRecycleHex(t, 4)
 	fx.probes = []string{val1, val2, val3}
 	fx.stages.mark("spawn")
 
-	// Turn 1: cold runner, cutover off.
+	// Turn 1: cold runner, failed pre-launch probe, cutover off.
 	replyID := recycleSpawn(t, fx, recyclePrompt("rotate1.txt", val1, ""))
 	fx.replyID = replyID
 	alias := expectedRecycleAlias(replyID)
@@ -121,9 +130,12 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 	if wsKey == "" {
 		t.Fatal("worker record has no session key")
 	}
+	if n := recycleFakeVersionCalls(t, fx); n < 1 {
+		t.Fatalf("fake agy --version calls before turn 1 launch = %d, want >=1 (the failed pre-launch probe)", n)
+	}
 	done1 := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
 	if recycleCutoverOn(rec1) || done1.ExecCutoverHolder != "" {
-		t.Fatal("cold turn 1 started under the exec cutover; want native tools before any reported harness version")
+		t.Fatal("cold turn 1 started under the exec cutover; want native tools after a failed pre-launch probe and before any reported harness version")
 	}
 	sid := done1.SessionID
 	if sid == "" {
@@ -212,12 +224,103 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 	assertRecycleOutboundAlias(t, physOut[turn3.outBefore:], "session/resume", fx.proxyMCPURL(), alias)
 	recycleAssertInboundServer(t, physIn[turn3.inBefore:], sid, effective, "turn 3")
 
-	t.Logf("recycle cold rotation turn1 cutover=false turn2 cutover=true token_rotated=true old_void=true server_delta=%d handshake=%d/%d turn3 cutover=true token_same=true server_delta=%d handshake=%d/%d pid_same=true",
+	t.Logf("recycle cold rotation probe=failed turn1 cutover=false turn2 cutover=true token_rotated=true old_void=true server_delta=%d handshake=%d/%d turn3 cutover=true token_same=true server_delta=%d handshake=%d/%d pid_same=true",
 		turn2.serversD, turn2.initD, turn2.listD, turn3.serversD, turn3.initD, turn3.listD)
 
 	// No credential material in wire evidence or shard diagnostics.
 	secretText := fmt.Sprintf("%+v %+v", physOut, physIn) + fx.diag.String()
 	for i, secret := range []string{tok1, tok2, cap1, turn2.rec.Capability, turn3.rec.Capability, wsKey} {
+		if secret != "" && strings.Contains(secretText, secret) {
+			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
+		}
+	}
+}
+
+func TestAgyWorkerRecycleVerifiedColdRetention(t *testing.T) {
+	fx := newRecycleFakeFixture(t, recycleFakeProbeVerified)
+	val1 := "RECYCLE-VER-1-" + randRecycleHex(t, 4)
+	val2 := "RECYCLE-VER-2-" + randRecycleHex(t, 4)
+	fx.probes = []string{val1, val2}
+	fx.stages.mark("spawn")
+
+	// Turn 1: cold runner, verified pre-launch probe, cutover on at once.
+	replyID := recycleSpawn(t, fx, recyclePrompt("verified1.txt", val1, ""))
+	fx.replyID = replyID
+	alias := expectedRecycleAlias(replyID)
+	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
+	tok1, cap1, pid1, wsKey := rec1.MCPToken, rec1.Capability, rec1.HostPID, rec1.WSKey
+	if wsKey == "" {
+		t.Fatal("worker record has no session key")
+	}
+	if n := recycleFakeVersionCalls(t, fx); n < 1 {
+		t.Fatalf("fake agy --version calls before turn 1 launch = %d, want >=1 (the verified pre-launch probe)", n)
+	}
+	done1 := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
+	if !recycleCutoverOn(rec1) || !recycleCutoverOn(done1) {
+		t.Fatalf("cold turn 1 exec cutover launch=%t settled=%t, want on from the verified pre-launch probe", recycleCutoverOn(rec1), recycleCutoverOn(done1))
+	}
+	if done1.LastTurn == nil {
+		t.Fatal("turn 1 finished without a settled turn")
+	}
+	sid := done1.SessionID
+	if sid == "" {
+		t.Fatal("turn 1 settled without a session id")
+	}
+	fx.sid = sid
+	recycleWaitFile(t, fx, "verified1.txt", val1, "turn 1 written file")
+	recycleWaitProbe(t, fx, 0, sid, val1, "turn 1 physical inbound text")
+	init1, list1, _, statuses1, _ := fx.counter.snapshot()
+	if init1 != 1 || list1 != 1 || len(statuses1) < 1 {
+		t.Fatalf("turn 1 proxy initialize=%d tools/list=%d tools/call=%d, want 1/1/>=1", init1, list1, len(statuses1))
+	}
+	recycleAssertServerCreations(t, fx, "turn 1", 1)
+	_, void1 := recycleBindingVoid(t, fx, tok1)
+
+	// Idle park retains the cutover bearer.
+	recycleWaitParked(t, fx, replyID, tok1, "turn 1 idle park")
+	recycleWaitSessionClose(t, fx, 0, sid, "turn 1 physical session/close")
+	if _, voidPark := recycleBindingVoid(t, fx, tok1); voidPark != void1 {
+		t.Fatal("parked MCP entry is not the turn 1 live entry")
+	}
+	if code := recycleCapProbe(t, fx, cap1); code != http.StatusUnauthorized {
+		t.Fatalf("parked old capability probe = %d, want 401", code)
+	}
+	fx.stages.mark("parked1")
+
+	// Turn 2: cutover stays on, the same bearer, no new server/handshake,
+	// and the fake keeps the exact single-hash registration.
+	_, fx.turn2In = fx.physObs.offsets()
+	fx.turn2Set = true
+	turn2 := recycleDeliverTurn(t, fx, replyID, sid, wsKey, "verified2.txt", val2, "turn 2", done1.LastTurn.Mark)
+	fx.stages.mark("turn2_done")
+	if turn2.rec.MCPToken != tok1 {
+		t.Fatal("turn 2 MCP token rotated; want the retained verified-cold bearer")
+	}
+	if turn2.rec.HostPID != pid1 || turn2.rec.SessionID != sid || turn2.rec.Capability == cap1 || turn2.rec.HolderID == rec1.HolderID {
+		t.Fatalf("turn 2 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn2.rec.HostPID == pid1, turn2.rec.SessionID == sid, turn2.rec.Capability != cap1, turn2.rec.HolderID != rec1.HolderID)
+	}
+	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
+		t.Fatalf("physical starts after turn 2 = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
+	}
+	if turn2.serversD != 0 || turn2.initD != 0 || turn2.listD != 0 {
+		t.Fatalf("turn 2 server_creations=%d initialize=%d tools/list=%d, want zero", turn2.serversD, turn2.initD, turn2.listD)
+	}
+	recycleAssertServerCreations(t, fx, "turn 2", 1)
+	if _, void2 := recycleBindingVoid(t, fx, tok1); void2 != void1 {
+		t.Fatal("turn 2 MCP entry is not the turn 1 live entry")
+	}
+	physOut, physIn := fx.physObs.snapshot()
+	assertRecycleOutboundAlias(t, physOut[:turn2.outBefore], "session/new", fx.proxyMCPURL(), alias)
+	assertRecycleOutboundAlias(t, physOut[turn2.outBefore:], "session/resume", fx.proxyMCPURL(), alias)
+	recycleAssertInboundServer(t, physIn[:turn2.inBefore], sid, alias, "turn 1")
+	recycleAssertInboundServer(t, physIn[turn2.inBefore:], sid, alias, "turn 2")
+
+	t.Logf("recycle verified cold probe=verified turn1 cutover=true turn2 cutover=true token_same=true server_delta=%d handshake=%d/%d pid_same=true",
+		turn2.serversD, turn2.initD, turn2.listD)
+
+	// No credential material in wire evidence or shard diagnostics.
+	secretText := fmt.Sprintf("%+v %+v", physOut, physIn) + fx.diag.String()
+	for i, secret := range []string{tok1, cap1, turn2.rec.Capability, wsKey} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}

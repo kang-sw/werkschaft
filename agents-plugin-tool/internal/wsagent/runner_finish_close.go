@@ -143,6 +143,9 @@ func (c *conv) finishClose() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: computer use cleanup: %v\n", c.rec.ReplyID, err)
 		}
 	}
+	// Owner directory grants end with this open generation; purge them
+	// before the cascade revalidates the descendants that rested on them.
+	c.r.purgeOwnerGrants(c.record(), c.dir)
 	c.r.cascadeGrantsLater(c.rec.ReplyID)
 	if c.rec.Lead && c.rec.Parent == nil && !c.replaying && c.r.opts.OnLeadClosed != nil {
 		c.r.opts.OnLeadClosed(c.rec.ReplyID)

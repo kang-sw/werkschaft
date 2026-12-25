@@ -38,7 +38,7 @@ type AgentRunner interface {
 	AgentSpawnBatch(wsagent.AgentCaller, wsagent.AgentBatchRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentBatchResult, error)
 	AgentCollectionRelease(wsagent.AgentCaller, string) error
 	AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error)
-	AgentGrant(wsagent.AgentCaller, wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error)
+	AgentGrant(context.Context, wsagent.AgentCaller, wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error)
 	AgentRevoke(wsagent.AgentCaller, wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error)
 	AgentList(wsagent.AgentCaller) []wsagent.AgentChild
 	AgentTiers(wsagent.AgentCaller) (wsagent.AgentTiers, error)

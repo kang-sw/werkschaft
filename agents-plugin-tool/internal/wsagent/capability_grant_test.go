@@ -20,7 +20,7 @@ import (
 func mustCapabilityGrant(t *testing.T, h *harness, caller AgentCaller, id string, req AgentGrantRequest) AgentGrantResult {
 	t.Helper()
 	req.Address = AgentAddress(id)
-	result, err := h.runner.AgentGrant(caller, req)
+	result, err := h.runner.AgentGrant(context.Background(), caller, req)
 	if err != nil {
 		t.Fatalf("AgentGrant(%+v): %v", req, err)
 	}
@@ -62,17 +62,17 @@ func TestCapabilityGrantOwnership(t *testing.T) {
 	capabilityRevoke(t, h, middle, b, result.Grant.ID)
 	for name, target := range map[string]string{"self": a, "peer": sibling, "parent": lead.Parent.ReplyID, "unknown": "missing"} {
 		t.Run(name, func(t *testing.T) {
-			_, err := h.runner.AgentGrant(middle, AgentGrantRequest{Address: AgentAddress(target), ExtraPaths: []GrantPath{path}})
+			_, err := h.runner.AgentGrant(context.Background(), middle, AgentGrantRequest{Address: AgentAddress(target), ExtraPaths: []GrantPath{path}})
 			agentRefused(t, err, 404, "agent.grant:", "strictly descended")
 		})
 	}
 	// A grandchild cannot grant to its ancestor.
-	_, err = h.runner.AgentGrant(h.holderOf(b), AgentGrantRequest{Address: AgentAddress(a), ExtraPaths: []GrantPath{path}})
+	_, err = h.runner.AgentGrant(context.Background(), h.holderOf(b), AgentGrantRequest{Address: AgentAddress(a), ExtraPaths: []GrantPath{path}})
 	agentRefused(t, err, 404, "agent.grant:", "strictly descended")
 	if _, err = h.runner.CloseConversation(sibling); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.runner.AgentGrant(lead, AgentGrantRequest{Address: AgentAddress(sibling), ExtraPaths: []GrantPath{path}})
+	_, err = h.runner.AgentGrant(context.Background(), lead, AgentGrantRequest{Address: AgentAddress(sibling), ExtraPaths: []GrantPath{path}})
 	agentRefused(t, err, 404, "agent.grant:", "open hosted worker")
 }
 
@@ -154,7 +154,7 @@ func TestCapabilityGrantSubset(t *testing.T) {
 			if req.Address == "" {
 				req.Address = AgentAddress(ro)
 			}
-			_, err := h.runner.AgentGrant(lead, req)
+			_, err := h.runner.AgentGrant(context.Background(), lead, req)
 			if _, ok := err.(*requestError); !ok || !strings.HasPrefix(err.Error(), "agent.grant:") {
 				t.Fatalf("err=%v", err)
 			}
@@ -192,7 +192,7 @@ func TestCapabilityGrantAuthorityBoundsAndProvenance(t *testing.T) {
 	}
 	grand, _ := h.agentRunning(h.holderOf(a), AgentSpawnRequest{Prompt: "middle", Tier: "medium", Authority: "workdir-write"})
 	target, _ := h.agentRunning(h.holderOf(grand), AgentSpawnRequest{Prompt: "target", Tier: "small", Authority: "read-only"})
-	_, err := h.runner.AgentGrant(h.holderOf(a), AgentGrantRequest{Address: AgentAddress(target), Authority: "full"})
+	_, err := h.runner.AgentGrant(context.Background(), h.holderOf(a), AgentGrantRequest{Address: AgentAddress(target), Authority: "full"})
 	agentRefused(t, err, 403, "direct parent")
 	pending := mustCapabilityGrant(t, h, h.holderOf(a), target, AgentGrantRequest{Authority: "workdir-write", ExtraPaths: []GrantPath{{Path: h.root, Access: GrantAccessWrite}}})
 	if pending.Native != GrantNativePending || pending.Grant.Applied {
@@ -218,7 +218,7 @@ func TestCapabilityGrantAuthorityBoundsAndProvenance(t *testing.T) {
 	if err := writeGenericPermissionSelection(wsdashboard.SessionDir(h.dir, b), PermissionReadOnly); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.runner.AgentGrant(lead, AgentGrantRequest{Address: AgentAddress(b), Authority: "workdir-write"})
+	_, err = h.runner.AgentGrant(context.Background(), lead, AgentGrantRequest{Address: AgentAddress(b), Authority: "workdir-write"})
 	agentRefused(t, err, 403, "delegated provenance")
 	// A legacy-derived target is not silently given an explicit selection.
 	bdir := wsdashboard.SessionDir(h.dir, b)
@@ -229,7 +229,7 @@ func TestCapabilityGrantAuthorityBoundsAndProvenance(t *testing.T) {
 	if _, _, err := refreshPermissionSelection(bdir); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.runner.AgentGrant(lead, AgentGrantRequest{Address: AgentAddress(b), ExtraCommands: []string{"make"}})
+	_, err = h.runner.AgentGrant(context.Background(), lead, AgentGrantRequest{Address: AgentAddress(b), ExtraCommands: []string{"make"}})
 	agentRefused(t, err, 403, "legacy-derived")
 }
 
@@ -253,7 +253,7 @@ func TestCapabilityGrantTransitiveWriteReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := AgentGrantRequest{Address: AgentAddress(child), ExtraPaths: []GrantPath{{Path: extra, Access: GrantAccessWrite}}}
-	_, err := h.runner.AgentGrant(h.holderOf(parent), req)
+	_, err := h.runner.AgentGrant(context.Background(), h.holderOf(parent), req)
 	agentRefused(t, err, 403, "granter's root")
 	mustCapabilityGrant(t, h, lead, parent, AgentGrantRequest{ExtraPaths: req.ExtraPaths})
 	mustCapabilityGrant(t, h, h.holderOf(parent), child, req)
@@ -472,7 +472,7 @@ func TestCapabilityGrantCapsAndMonotonicIDs(t *testing.T) {
 		{Address: AgentAddress(id), ExtraPaths: []GrantPath{{Path: h.root, Access: GrantAccessRead}}},
 		{Address: AgentAddress(id), ExtraCommands: []string{"toolx"}},
 	} {
-		_, err := h.runner.AgentGrant(h.leadCaller(), req)
+		_, err := h.runner.AgentGrant(context.Background(), h.leadCaller(), req)
 		agentRefused(t, err, 403, "32 active")
 	}
 	result, err := h.runner.AgentRevoke(h.leadCaller(), AgentRevokeRequest{Address: AgentAddress(id), All: true})

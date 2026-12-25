@@ -124,6 +124,9 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			AutoApprove:               agyCutoverAutoApprove,
 			Instruction:               agyExecCutoverInstruction,
 			UnrequestedCommandWarning: agyUnrequestedCommandWarning,
+			// agy has no version file beside its native executable; its
+			// --version prints the bare version (1.6.4: "1.6.4\n").
+			PreLaunchVersion: &PreLaunchVersionProbe{Args: []string{"--version"}, Parse: parseAgyProbeVersion},
 		},
 		Profiles: []BuiltinProfileRegistration{
 			agentWorkerBuiltinProfile(BackendAgy, nil),
@@ -168,6 +171,32 @@ var agyDropEnv = []string{"CLAUDE", "CODEX_", "PI_", "ORCA_"}
 // agyCutoverMode is the native mode a cutover agy session runs in: the one
 // that asks before each run_command, so the daemon can refuse it.
 const agyCutoverMode = "default"
+
+// parseAgyProbeVersion reads agy --version's stdout: one line holding a
+// dotted version, optionally after the literal "agy" ("1.6.4",
+// "agy 1.6.4"). Anything else (an empty or multi-line answer, a flag, an
+// extra token, a version cutoverVersionFor cannot read) is refused.
+func parseAgyProbeVersion(stdout string) (string, bool) {
+	out := strings.TrimSpace(stdout)
+	if out == "" || strings.ContainsAny(out, "\r\n") {
+		return "", false
+	}
+	fields := strings.Fields(out)
+	if len(fields) == 2 && fields[0] == "agy" {
+		fields = fields[1:]
+	}
+	if len(fields) != 1 {
+		return "", false
+	}
+	ver := fields[0]
+	if !strings.Contains(ver, ".") {
+		return "", false
+	}
+	if _, ok := parseHarnessVersion(ver); !ok {
+		return "", false
+	}
+	return ver, true
+}
 
 // agyExecCutoverInstruction is appended to a cutover agy session's system
 // prompt at session creation, and sent once as a prompt at the end of a

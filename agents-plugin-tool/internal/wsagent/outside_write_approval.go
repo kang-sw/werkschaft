@@ -43,7 +43,8 @@ func outsideWriteApprovalInput(call wsfs.FileCall, target string) ([]byte, strin
 func (c *conv) daemonOwnedApproval(id string) bool {
 	_, exec := c.execAnswers[id]
 	_, outside := c.outsideWriteAnswers[id]
-	return exec || outside
+	_, grant := c.grantAnswers[id]
+	return exec || outside || grant
 }
 
 func (c *conv) approveOutsideWrite(ctx context.Context, call wsfs.FileCall, target string) error {

@@ -194,3 +194,17 @@
   .lmenu-setup .lmenu-knob, .lmenu-setup .lmenu-kdot, .lmenu-setup .lmenu-kthumb, .lmenu-setup .lmenu-eff-stop,
   .lmenu-setup .lmenu-hs-go, .lmenu-setup .lmenu-sel, .lmenu-setup .lmenu-ar, .lmenu-setup .lmenu-sw i, .lmenu-setup .lmenu-sw i::after, .lmenu-setup .lmenu-extchat-item, .lmenu-setup .lmenu-extchat-sw, .lmenu-setup .lmenu-extchat-sw::after, .lmenu-setup .lmenu-q { transition: none; }
 }
+/* external directory grants: every path in full on the grant approval card
+   and in the session menu's grant rows, each row with its own Revoke */
+.grant-paths { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.grant-paths code { display: block; font: 12px/1.45 var(--wb-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.apcard .grant-paths, .apanswered .grant-paths { padding: 6px 8px; border-radius: 8px; background: var(--wb-muted); max-height: 16em; overflow-y: auto; }
+.lmenu-setup .lmenu-grants[hidden] { display: none; }
+.lmenu-setup .lmenu-grants-list { display: grid; gap: 4px; min-width: 0; }
+.lmenu-setup .lmenu-grant { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 4px 4px 4px 6px; border-radius: 7px; }
+.lmenu-setup .lmenu-grant:hover { background: var(--wb-wash); }
+.lmenu-setup .lmenu-grant .grant-paths { flex: 1; color: var(--wb-fg); }
+.lmenu-setup .owner-grant-revoke { flex: none; border: 0; border-radius: 6px; padding: 2px 8px; background: transparent; color: var(--wb-fail); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.lmenu-setup .owner-grant-revoke:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-fail) 12%, transparent); }
+.lmenu-setup .owner-grant-revoke:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.lmenu-setup .owner-grant-revoke:disabled { opacity: .5; cursor: default; }

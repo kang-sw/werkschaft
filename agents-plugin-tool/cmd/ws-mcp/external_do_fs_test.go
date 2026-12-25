@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -181,7 +182,7 @@ func TestExternalWorkerDoFSLiveGrantsAndLaunchAuthority(t *testing.T) {
 			if level == wsagent.PermissionReadOnly {
 				request.Authority = string(wsagent.PermissionWorkdirWrite)
 			}
-			grant, err := fx.runner.AgentGrant(fx.parent, request)
+			grant, err := fx.runner.AgentGrant(context.Background(), fx.parent, request)
 			if err != nil {
 				t.Fatal(err)
 			}

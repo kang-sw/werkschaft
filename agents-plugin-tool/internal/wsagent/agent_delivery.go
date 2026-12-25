@@ -1053,7 +1053,7 @@ func (r *Runner) serveAgentToken(w http.ResponseWriter, req *http.Request, calle
 		if !decode(w, req, &body) {
 			return
 		}
-		result, err := r.AgentGrant(r.holderCaller(caller.record()), body)
+		result, err := r.AgentGrant(req.Context(), r.holderCaller(caller.record()), body)
 		writeAnswer(w, http.StatusOK, result, err)
 		return
 	}

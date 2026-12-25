@@ -1369,6 +1369,9 @@ type recycleFixture struct {
 	// once turn2Set), bounding per-turn probe summaries.
 	turn2In  int
 	turn2Set bool
+	// fakeVersionCalls is the fake agy's --version invocation log (empty
+	// for a live agy).
+	fakeVersionCalls string
 	// Measured alias diagnostics (logAliasDiagnostics): the measured
 	// worker's reply id (empty until spawned) and the inbound offsets
 	// where its turn 1 began on each wire and its turn 2 began on the
@@ -1781,14 +1784,19 @@ type recycleDiscovery struct {
 }
 
 // runRecycleDiscovery launches a real disposable discovery worker on the
-// fixture's runner and AGY backend with cold defaults (decision 7945):
-// its actual ACP initialize reports the harness version, so it starts
-// with the exec cutover off, and a later fresh start may turn it on, a
-// static policy change that rotates per (6659). Its separate reply id
-// keeps that expected cold rotation away from the measured alias. It
-// returns only once the discovery turn, its write, its proxy calls, its
-// idle park and its physical session/close have settled, so nothing of
-// it crosses into measurement.
+// fixture's runner and AGY backend with cold defaults. Verified mode
+// (ticket 261225, decision 7960): a real agy and the fake rehearsal's
+// recycleFakeProbeVerified both answer the runner's pre-launch
+// `--version` probe, so even this first worker on an empty runner starts
+// with the exec cutover on, and no later start crosses the static policy
+// change that would rotate per (6659). The failed-probe OFF -> ON
+// single rotation (decision 7945) is covered offline by
+// TestAgyWorkerRecycleColdDiscoveryRotation instead. The discovery
+// worker stays a separate reply id so a fresh runner's first launch
+// (and its probe) never conflates with the measured alias. It returns
+// only once the discovery turn, its write, its proxy calls, its idle
+// park and its physical session/close have settled, so nothing of it
+// crosses into measurement.
 func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 	t.Helper()
 	val := "RECYCLE-COLD-" + randRecycleHex(t, 4)
@@ -1803,8 +1811,13 @@ func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 	fx.replyID = replyID
 	rec := recycleWaitLaunched(t, fx, replyID, "discovery worker launch record")
 	done := recycleWaitTurn(t, fx, replyID, "discovery worker turn completion", nil)
-	if recycleCutoverOn(rec) || done.ExecCutoverHolder != "" {
-		t.Fatal("cold discovery worker started under the exec cutover; want native tools before any process reported its harness version")
+	if !recycleCutoverOn(rec) || !recycleCutoverOn(done) {
+		t.Fatalf("cold discovery worker exec cutover launch=%t settled=%t, want on from the verified pre-launch --version probe", recycleCutoverOn(rec), recycleCutoverOn(done))
+	}
+	if fx.fakeVersionCalls != "" {
+		if n := recycleFakeVersionCalls(t, fx); n < 1 {
+			t.Fatalf("fake agy --version calls before the discovery launch = %d, want >=1 (the pre-launch probe)", n)
+		}
 	}
 	if done.SessionID == "" {
 		t.Fatal("discovery worker settled without a session id")
@@ -1832,7 +1845,7 @@ func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 	if starts := fx.starter.starts(); len(starts) != len(startsBase)+1 || starts[len(starts)-1] != rec.HostPID {
 		t.Fatalf("discovery worker physical starts = %s, want one new start at its pid %d", recycleFormatInts(starts), rec.HostPID)
 	}
-	t.Logf("recycle discovery cold exec_cutover=false server_creations=%d initialize=%d tools_list=%d tools_call=%d parked=true session_close=true", servers, initN-initB, listN-listB, callN-callB)
+	t.Logf("recycle discovery cold exec_cutover=true server_creations=%d initialize=%d tools_list=%d tools_call=%d parked=true session_close=true", servers, initN-initB, listN-listB, callN-callB)
 	return recycleDiscovery{
 		replyID: replyID, sid: done.SessionID, tok: rec.MCPToken, capability: rec.Capability,
 		servers: servers, initN: initN - initB, listN: listN - listB, callN: callN - callB,
@@ -1882,11 +1895,12 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		t.Fatal("turn 1 finished without a settled turn")
 	}
 	mark1 := rec1Done.LastTurn.Mark
-	// The discovery worker's actual ACP initialize taught the runner the
-	// harness version, so the measured worker starts under the cutover
-	// and its idle recycle crosses no static policy change.
+	// The runner already holds the harness version (pre-launch probe and
+	// the discovery worker's ACP initialize), so the measured worker
+	// starts under the cutover and its idle recycle crosses no static
+	// policy change.
 	if !recycleCutoverOn(rec1) || !recycleCutoverOn(rec1Done) {
-		t.Fatalf("measured turn 1 exec cutover launch=%t settled=%t, want on for the bound holder after cold discovery", recycleCutoverOn(rec1), recycleCutoverOn(rec1Done))
+		t.Fatalf("measured turn 1 exec cutover launch=%t settled=%t, want on for the bound holder after verified cold discovery", recycleCutoverOn(rec1), recycleCutoverOn(rec1Done))
 	}
 
 	// Resolve the session before any text evidence is matched: probe
@@ -2123,7 +2137,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	}
 	recycleAssertOneServerCreation(t, fx, "turn 2 forwarding")
 	t.Logf("recycle forwarding fresh_capability=true forwarded_requests=%d", len(forwarded))
-	t.Logf("recycle policy cold_exec_cutover=false measured_exec_cutover=true,true cold_server_creations=%d measured_server_creations=%d cold_handshake=%d/%d measured_handshake=%d/%d,0/0 host_shared=%t",
+	t.Logf("recycle policy cold_exec_cutover=true measured_exec_cutover=true,true cold_server_creations=%d measured_server_creations=%d cold_handshake=%d/%d measured_handshake=%d/%d,0/0 host_shared=%t",
 		cold.servers, fx.proxyGen.creations()-fx.serverBase, cold.initN, cold.listN, init1-initB, list1-listB, hostShared)
 
 	// No credential material may appear in wire evidence or shard
@@ -2252,7 +2266,9 @@ func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
-	fx := newRecycleFakeFixture(t)
+	// Verified mode mirrors a real agy, which answers the pre-launch
+	// --version probe, so the live and fake scenarios share expectations.
+	fx := newRecycleFakeFixture(t, recycleFakeProbeVerified)
 	runRecycleScenario(t, fx)
 
 	// The fake prompts through the real router and mapper: every turn's
@@ -2276,9 +2292,50 @@ func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
 		recycleTolPermName, counts[recycleTolPermName], recycleTolPermDisplay, counts[recycleTolPermDisplay], recycleTolUpdDisplay, counts[recycleTolUpdDisplay])
 }
 
+// recycleFakeProbe selects how the fake agy answers the runner's
+// pre-launch `--version` probe (ticket 261225, decision 7960).
+type recycleFakeProbe int
+
+const (
+	// recycleFakeProbeVerified prints FAKE_VERSION like a real agy, so a
+	// cold start learns the version before launch (cutover ON at once).
+	recycleFakeProbeVerified recycleFakeProbe = iota
+	// recycleFakeProbeFails exits non-zero on --version, so the probe
+	// falls back to unknown (cutover OFF) and only the process's ACP
+	// initialize reports the version.
+	recycleFakeProbeFails
+)
+
+// recycleFakeVersionKnob is the script line a recycleFakeProbeFails
+// fixture flips; the variant is baked into that fixture's own script
+// copy, so it never leaks through the process environment.
+const recycleFakeVersionKnob = "FAKE_VERSION_FAILS = False\n"
+
+// recycleFakeVersionCallsName is the file, beside the fake script, to
+// which the fake appends one line per `--version` invocation.
+const recycleFakeVersionCallsName = "version-calls"
+
+// recycleFakeVersionCalls counts the fake's `--version` invocations
+// so far (zero when it never ran).
+func recycleFakeVersionCalls(t *testing.T, fx *recycleFixture) int {
+	t.Helper()
+	if fx.fakeVersionCalls == "" {
+		t.Fatal("fixture has no fake agy version-call log")
+	}
+	data, err := os.ReadFile(fx.fakeVersionCalls)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatalf("read fake agy version-call log: %v", err)
+	}
+	return strings.Count(string(data), "\n")
+}
+
 // newRecycleFakeFixture is an empty fixture over the versioned fake
-// physical agy command and an empty temp account home.
-func newRecycleFakeFixture(t *testing.T) *recycleFixture {
+// physical agy command (answering --version per probe) and an empty
+// temp account home.
+func newRecycleFakeFixture(t *testing.T, probe recycleFakeProbe) *recycleFixture {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake agy rehearsal requires a POSIX python3")
@@ -2288,7 +2345,14 @@ func newRecycleFakeFixture(t *testing.T) *recycleFixture {
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-agy")
-	if err := os.WriteFile(script, []byte(recycleFakeAgyScript), 0o755); err != nil {
+	src := recycleFakeAgyScript
+	if strings.Count(src, recycleFakeVersionKnob) != 1 {
+		t.Fatal("fake agy script lost its FAKE_VERSION_FAILS knob")
+	}
+	if probe == recycleFakeProbeFails {
+		src = strings.Replace(src, recycleFakeVersionKnob, "FAKE_VERSION_FAILS = True\n", 1)
+	}
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
 		t.Fatalf("write fake agy: %v", err)
 	}
 	if err := os.Chmod(script, 0o755); err != nil {
@@ -2298,12 +2362,17 @@ func newRecycleFakeFixture(t *testing.T) *recycleFixture {
 	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
 		t.Fatalf("mkdir fake home: %v", err)
 	}
-	return newRecycleFixture(t, script, fakeHome, "fake-model", "low")
+	fx := newRecycleFixture(t, script, fakeHome, "fake-model", "low")
+	fx.fakeVersionCalls = filepath.Join(dir, recycleFakeVersionCallsName)
+	return fx
 }
 
 // recycleFakeAgyScript is a minimal ACP-speaking physical process. It
 // reports agy 1.6.4 on ACP initialize (agentInfo.version) like a real
-// agy at or above the exec cutover's verified version, and mirrors real
+// agy at or above the exec cutover's verified version. `--version`
+// appends a line to version-calls beside the script and prints 1.6.4,
+// or, with FAKE_VERSION_FAILS (recycleFakeProbeFails), exits 3 with no
+// stdout so the runner's pre-launch probe fails. It mirrors real
 // agy MCP registration semantics: a server name reoffered with different
 // auth is registered under a suffixed effective name (double hash) and
 // handshaken over HTTP, while the same name+auth tuple reuses the cached
@@ -2319,6 +2388,7 @@ const recycleFakeAgyScript = `#` + `!/usr/bin/env python3
 import os, sys, json, re, hashlib, urllib.request, collections
 
 FAKE_VERSION = "1.6.4"
+FAKE_VERSION_FAILS = False
 servers = {}   # effective name -> (url, auth)
 by_name = {}   # offered name -> (url, auth, effective name)
 sessions = {}  # session id -> effective name of its latest registration
@@ -2493,6 +2563,11 @@ def handle_prompt(sid, params):
 def main():
     argv = sys.argv[1:]
     if "--version" in argv or "version" in argv:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "version-calls"), "a") as f:
+            f.write("1\n")
+        if FAKE_VERSION_FAILS:
+            sys.stderr.write("fake-agy: --version unavailable\n")
+            sys.exit(3)
         print(FAKE_VERSION)
         return
     if "models" in argv and "acp" not in argv:

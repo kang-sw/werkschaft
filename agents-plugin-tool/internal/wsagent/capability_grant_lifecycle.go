@@ -62,6 +62,11 @@ func (r *Runner) grantReason(rec Record, g capabilityGrant) string {
 }
 
 func (r *Runner) grantReasonWith(rec Record, g capabilityGrant, lookup func(string) (Record, bool)) string {
+	// The Owner origin decides before any granter lookup: its sentinel is
+	// never hosted, and a lead holds no other grant.
+	if reason, decided := ownerGrantReason(rec, g); decided {
+		return reason
+	}
 	by, hosted := lookup(g.By)
 	if !hosted {
 		// Only an actual lead ancestor may use the detached-lead fallback.
@@ -114,6 +119,9 @@ func (r *Runner) grantReasonWith(rec Record, g capabilityGrant, lookup func(stri
 		}
 		fits := root != "" && pathWithin(root, p.Path)
 		for _, own := range r.grantsOf(g.By, wsdashboard.SessionDir(r.opts.Dir, g.By)).Active {
+			if reason, decided := ownerGrantReason(by, own); decided && reason != "" {
+				continue
+			}
 			if issuer, ok := lookup(own.By); ok && issuer.ClosedAt != "" {
 				continue
 			}
@@ -158,7 +166,7 @@ func (c *conv) grantLevelChanged(level PermissionLevel) {
 // applyGrantLaunch runs before any idle input can start another turn. A widening
 // cannot stop a harness while its background work, held report or exec is live.
 func (c *conv) applyGrantLaunch() error {
-	if !c.dirtyGrantLaunch || c.replaying || c.closedMirror.Load() || c.workingLocked() {
+	if !c.dirtyGrantLaunch || !c.grantLaunchIdle() {
 		return nil
 	}
 	rec := c.record()
@@ -169,16 +177,46 @@ func (c *conv) applyGrantLaunch() error {
 		return fmt.Errorf("capability apply: target has no valid explicit permission selection")
 	}
 	grants := c.r.grantsOf(rec.ReplyID, c.dir)
-	var dropped []capabilityGrant
-	var reasons []string
+	launch := c.r.settlePendingAuthority(rec, &grants, current)
+	if launch.changed {
+		err = c.r.writePermissionGrants(rec.ReplyID, c.dir, launch.level, grants)
+	}
+	release()
+	if err != nil {
+		return err
+	}
+	c.finishGrantLaunch(rec, current, launch)
+	return nil
+}
+
+// grantLaunchIdle reports whether a pending elevation may apply now: the
+// loop is not replaying or closing and no own work is live. Loop-owned.
+func (c *conv) grantLaunchIdle() bool {
+	return !c.replaying && !c.closedMirror.Load() && !c.workingLocked()
+}
+
+// grantLaunch is one settlement of every pending authority grant: the level
+// to persist and the grants dropped on the way.
+type grantLaunch struct {
+	level   PermissionLevel
+	changed bool
+	dropped []capabilityGrant
+	reasons []string
+}
+
+// settlePendingAuthority marks every unapplied authority grant in grants
+// applied, or drops it with its revalidation reason, in memory only. The
+// caller holds the target write lock and all ancestor read locks and
+// persists grants at the returned level when changed.
+func (r *Runner) settlePendingAuthority(rec Record, grants *capabilityGrants, current PermissionLevel) grantLaunch {
+	var launch grantLaunch
 	keep := grants.Active[:0]
-	changed := false
 	for _, g := range grants.Active {
 		if g.Authority != "" && !g.Applied {
-			changed = true
-			if reason := c.r.grantReason(rec, g); reason != "" {
-				dropped, reasons = append(dropped, g), append(reasons, reason)
-				grants.remember(capabilityGrantEvent{ID: g.ID, Op: "revoke", By: g.By, At: c.r.opts.Now().UTC().Format(time.RFC3339Nano), Reason: reason, Summary: grantSummary(g)})
+			launch.changed = true
+			if reason := r.grantReason(rec, g); reason != "" {
+				launch.dropped, launch.reasons = append(launch.dropped, g), append(launch.reasons, reason)
+				grants.remember(capabilityGrantEvent{ID: g.ID, Op: "revoke", By: g.By, At: r.opts.Now().UTC().Format(time.RFC3339Nano), Reason: reason, Summary: grantSummary(g)})
 				continue
 			}
 			g.Applied = true
@@ -186,17 +224,17 @@ func (c *conv) applyGrantLaunch() error {
 		keep = append(keep, g)
 	}
 	grants.Active = keep
-	level := grants.appliedLevel()
-	if level.rank() == 0 {
-		level = current
+	launch.level = grants.appliedLevel()
+	if launch.level.rank() == 0 {
+		launch.level = current
 	}
-	if changed {
-		err = c.r.writePermissionGrants(rec.ReplyID, c.dir, level, grants)
-	}
-	release()
-	if err != nil {
-		return err
-	}
+	return launch
+}
+
+// finishGrantLaunch is the infallible tail of a settled launch, after its
+// write committed and admission unlocked. Loop-owned.
+func (c *conv) finishGrantLaunch(rec Record, current PermissionLevel, launch grantLaunch) {
+	changed, level, dropped, reasons := launch.changed, launch.level, launch.dropped, launch.reasons
 	c.dirtyGrantLaunch = false
 	if changed && level != current {
 		c.setStatus(func() { c.workerPermissionLevel, c.workerPermissionSource = level, "explicit" })
@@ -209,7 +247,6 @@ func (c *conv) applyGrantLaunch() error {
 	if len(dropped) > 0 {
 		c.r.cascadeGrantsLater(rec.ReplyID)
 	}
-	return nil
 }
 
 // grantWorkLater follows releaseLater's tracked off-loop pattern. Neither

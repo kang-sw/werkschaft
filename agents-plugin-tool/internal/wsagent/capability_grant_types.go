@@ -29,6 +29,12 @@ const (
 	GrantReasonParentNarrowed  = "parent-narrowed"
 	GrantReasonGranterClosed   = "granter-closed"
 	GrantReasonSuperseded      = "superseded"
+	// GrantReasonInvalid culls a malformed or wrong-origin grant (an Owner
+	// grant off a top-level lead, or a lead-held grant not from the Owner).
+	GrantReasonInvalid = "invalid"
+	// GrantReasonRolledBack undoes an Owner lead grant whose paired child
+	// grant could not be written.
+	GrantReasonRolledBack = "rolled-back"
 )
 
 // Grant bounds: entries per dimension per call, active paths and commands per
@@ -70,7 +76,8 @@ type AgentRevokeRequest struct {
 // show it.
 type AgentGrantView struct {
 	ID string `json:"id"`
-	// By is the granter's address (AgentAddress of its reply id).
+	// By is the granter's address (AgentAddress of its reply id), or "owner"
+	// for a user-approved directory grant on a top-level lead.
 	By        string      `json:"by"`
 	At        string      `json:"at"`
 	Paths     []GrantPath `json:"paths,omitempty"`
@@ -124,7 +131,9 @@ type capabilityGrants struct {
 	History   []capabilityGrantEvent `json:"history,omitempty"`
 }
 
-// capabilityGrant is one active grant. By is the granter's reply id.
+// capabilityGrant is one active grant. By is the granter's reply id, or
+// ownerGrantBy for a user-approved lead grant, which OpenGen binds to the
+// lead's open generation (older binaries purge it at recovery: fail closed).
 type capabilityGrant struct {
 	ID        string          `json:"id"`
 	By        string          `json:"by"`
@@ -134,6 +143,7 @@ type capabilityGrant struct {
 	Authority PermissionLevel `json:"authority,omitempty"`
 	Applied   bool            `json:"applied"`
 	Note      string          `json:"note,omitempty"`
+	OpenGen   uint64          `json:"open_gen,omitempty"`
 }
 
 // capabilityGrantEvent is one audit history entry (grant or revoke).

@@ -738,7 +738,7 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 		t.Fatalf("ungranted exec.shell(%s) = %+v, want read-only denial", probeCmd, reply)
 	}
 
-	cmdGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+	cmdGrant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 		Address:       spawned.Address,
 		ExtraCommands: []string{probeCmd},
 		Note:          "allow live external probe command",
@@ -795,7 +795,7 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 		t.Fatalf("ungranted outside exec.shell(%s) unexpectedly succeeded: %+v", outside, reply)
 	}
 
-	pathGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+	pathGrant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 		Address: spawned.Address,
 		ExtraPaths: []wsagent.GrantPath{
 			{Path: outside, Access: wsagent.GrantAccessRead},
@@ -933,7 +933,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		if reply := write(outsideTarget); !reply.IsError {
 			t.Fatalf("ungranted outside write succeeded: %+v", reply)
 		}
-		writeGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+		writeGrant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 			Address: spawned.Address, ExtraPaths: []wsagent.GrantPath{{Path: writeOutside, Access: wsagent.GrantAccessWrite}},
 		})
 		if err != nil {
@@ -961,7 +961,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		if reply := runOutside(); !reply.IsError {
 			t.Fatalf("ungranted outside exec.run on workdir-write worker succeeded: %+v", reply)
 		}
-		grant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+		grant, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 			Address:    spawned.Address,
 			ExtraPaths: []wsagent.GrantPath{{Path: outside, Access: wsagent.GrantAccessRead}},
 		})
@@ -1060,7 +1060,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		// While the worker's turn is still open, authority elevation stays
 		// pending until its next idle restart; the running process remains
 		// immutable read-only.
-		elev, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+		elev, err := fx.runner.AgentGrant(context.Background(), fx.parent, wsagent.AgentGrantRequest{
 			Address:   spawned.Address,
 			Authority: string(wsagent.PermissionWorkdirWrite),
 			Note:      "elevate on next idle restart",
