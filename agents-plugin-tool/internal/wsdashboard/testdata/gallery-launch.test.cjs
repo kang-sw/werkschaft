@@ -691,6 +691,9 @@ test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice va
   assert.equal(ny.weather,'clear'); assert.equal(ny.utcOffsetMin,-300); assert.ok(!('wmoCode' in ny) && !('season' in ny) && !('coverage' in ny));
   assert.equal(w.localize(null,'sydney','storm',dec).weather,'thunderstorm'); assert.equal(w.localize(null,'sydney','auto',dec).season,'summer');
   assert.equal(w.localize(feed,'tokyo','cloudy',dec).weather,'overcast');
+  assert.equal(w.localize(feed,'tokyo','partly',dec).weather,'partly_cloudy'); assert.equal(w.localize(null,'sydney','partly',dec).weather,'partly_cloudy');
+  assert.deepEqual(w.PRESET_IDS,['auto','clear','partly','cloudy','rain','snow','fog','storm'],'partly sits right after clear');
+  assert.equal(w.TEXT.ko['js.pins.launch.scenery.weather.partly'],'구름조금'); assert.equal(w.TEXT.en['js.pins.launch.scenery.weather.partly'],'Partly cloudy');
   const store = {}, writes = [];
   global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
   assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto');
@@ -699,6 +702,7 @@ test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice va
   w.placePreference('city','reykjavik'); w.placePreference('weather','fog'); w.placePreference('city','../x');
   assert.deepEqual(writes, [['ws.gallery.sceneryCity.v1','reykjavik'],['ws.gallery.sceneryWeather.v1','fog']]);
   assert.equal(w.placePreference('city'), 'reykjavik'); assert.equal(w.placePreference('weather'), 'fog');
+  w.placePreference('weather','partly'); assert.equal(store['ws.gallery.sceneryWeather.v1'],'partly'); assert.equal(w.placePreference('weather'),'partly','partly round-trips through the stored preference');
   delete global.localStorage;
 });
 test('gallery season override: auto unchanged, explicit season wins over hemisphere, live season and snow', () => {
@@ -937,6 +941,9 @@ test('framed city badge follows shell actions, persists city and weather and sen
   assert.equal(store['ws.gallery.sceneryCity.v1'],'reykjavik'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik>'); assert.equal(menu.hidden,true);
   let last=weather().at(-1); assert.ok(weather().length>before,'a city choice re-sends the gallery weather');
   assert.equal(last.weather,'clear'); assert.equal(last.utcOffsetMin,0); assert.ok(last.sunriseHour>0 && last.sunriseHour<last.sunsetHour && last.sunsetHour<24);
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='weather').map(e=>e.getAttribute('data-weather')),['auto','clear','partly','cloudy','rain','snow','fog','storm'],'weather menu order');
+  action({action:'ground',menu:'weather',ground:'partly'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryWeather.v1'],'partly'); assert.equal(weather().at(-1).weather,'partly_cloudy'); assert.equal(item('weather','partly').getAttribute('aria-checked'),'true');
   action({action:'ground',menu:'weather',ground:'storm'}); global.window.wsLayoutScheduler.flush();
   assert.equal(store['ws.gallery.sceneryWeather.v1'],'storm'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm>');
   assert.match(badge.getAttribute('aria-label'),/^<js\.pins\.launch\.scenery\.city\.pick>: /);

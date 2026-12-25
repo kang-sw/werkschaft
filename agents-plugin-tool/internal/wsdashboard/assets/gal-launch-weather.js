@@ -18,18 +18,18 @@
     {id:"los-angeles", tz:"America/Los_Angeles", lat:34.0522, lon:-118.2437}];
   CITIES.forEach(function (c) { c.label = "js.pins.launch.scenery.city." + c.id; });
   var CITY_IDS = CITIES.map(function (c) { return c.id; });
-  var PRESETS = {auto:null, clear:"clear", cloudy:"overcast", rain:"rain", snow:"snow", fog:"fog", storm:"thunderstorm"}, PRESET_IDS = Object.keys(PRESETS);
+  var PRESETS = {auto:null, clear:"clear", partly:"partly_cloudy", cloudy:"overcast", rain:"rain", snow:"snow", fog:"fog", storm:"thunderstorm"}, PRESET_IDS = Object.keys(PRESETS);
   var SEASON_IDS = ["auto", "spring", "summer", "autumn", "winter"];
   var PLACE_KEYS = {city:"ws.gallery.sceneryCity.v1", weather:"ws.gallery.sceneryWeather.v1", season:"ws.gallery.scenerySeason.v1"};
   // Temporary JS-local labels until these keys move to the wsi18n tables.
   var TEXT = {
     ko: {"city.pick":"도시·날씨·계절 고르기", "city.heading":"도시", "city.here":"현재 위치", "city.seoul":"서울", "city.tokyo":"도쿄", "city.sydney":"시드니", "city.dubai":"두바이",
       "city.paris":"파리", "city.london":"런던", "city.reykjavik":"레이캬비크", "city.new-york":"뉴욕", "city.los-angeles":"로스앤젤레스",
-      "weather.heading":"날씨", "weather.auto":"자동", "weather.clear":"맑음", "weather.cloudy":"흐림", "weather.rain":"비", "weather.snow":"눈", "weather.fog":"안개", "weather.storm":"뇌우",
+      "weather.heading":"날씨", "weather.auto":"자동", "weather.clear":"맑음", "weather.partly":"구름조금", "weather.cloudy":"흐림", "weather.rain":"비", "weather.snow":"눈", "weather.fog":"안개", "weather.storm":"뇌우",
       "season.heading":"계절", "season.auto":"자동", "season.spring":"봄", "season.summer":"여름", "season.autumn":"가을", "season.winter":"겨울"},
     en: {"city.pick":"Choose city, weather and season", "city.heading":"City", "city.here":"Current location", "city.seoul":"Seoul", "city.tokyo":"Tokyo", "city.sydney":"Sydney", "city.dubai":"Dubai",
       "city.paris":"Paris", "city.london":"London", "city.reykjavik":"Reykjavík", "city.new-york":"New York", "city.los-angeles":"Los Angeles",
-      "weather.heading":"Weather", "weather.auto":"Auto", "weather.clear":"Clear", "weather.cloudy":"Cloudy", "weather.rain":"Rain", "weather.snow":"Snow", "weather.fog":"Fog", "weather.storm":"Thunderstorm",
+      "weather.heading":"Weather", "weather.auto":"Auto", "weather.clear":"Clear", "weather.partly":"Partly cloudy", "weather.cloudy":"Cloudy", "weather.rain":"Rain", "weather.snow":"Snow", "weather.fog":"Fog", "weather.storm":"Thunderstorm",
       "season.heading":"Season", "season.auto":"Auto", "season.spring":"Spring", "season.summer":"Summer", "season.autumn":"Autumn", "season.winter":"Winter"}
   };
   Object.keys(TEXT).forEach(function (l) { var o = {}; Object.keys(TEXT[l]).forEach(function (k) { o["js.pins.launch.scenery." + k] = TEXT[l][k]; }); TEXT[l] = o; });
