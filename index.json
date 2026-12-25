@@ -490,19 +490,6 @@
         }
       }
     },
-    "261225-bug-whiteboard-held-question-leak-and-patch-preservation": {
-      "registered_at": "2026-12-24T23:08:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T23:11:15Z",
-        "impl": {
-          "branch": "impl/develop/rhyme-clump-cover"
-        }
-      }
-    },
     "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
       "registered_at": "2026-12-25T00:09:20Z"
     },
@@ -527,7 +514,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-24T22:28:58Z",
         "impl": {
           "branch": "impl/develop/share-clasp-chunk"
