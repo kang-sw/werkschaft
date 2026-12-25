@@ -64,6 +64,19 @@ type liveState struct {
 	// gitDir is the per-worktree gitdir resolved once at mount; "" means
 	// the root is not inside a Git worktree (the Git probe is then clean).
 	gitDir string
+	// armed, set once by the real watcher before the mount is published, is
+	// closed after its arming verdict has been delivered (applied or
+	// fenced) or the watcher exited first. nil means no arming to wait for.
+	armed chan struct{}
+}
+
+// waitArmed blocks until the mount's arming verdict has been delivered or
+// its watcher exited. Call it without holding publication: the arming
+// verdict takes that lock.
+func (l *liveState) waitArmed() {
+	if l != nil && l.armed != nil {
+		<-l.armed
+	}
 }
 
 func (l *liveState) holdReason() (string, bool) {
@@ -168,11 +181,19 @@ func (p *Preflight) HoldReason() string {
 // state, like SwapWithStatus. The verdict is computed outside the
 // publication lock; the watcher re-checks once armed. A nil p reverts.
 // p's scan memo is handed to the new watcher; do not reuse p afterwards.
+//
+// A freshly installed watcher starts its mount unsettled, so builds before
+// its arming verdict are neither memoized nor promoted. SwapProbed returns
+// only after that verdict was delivered (or the watcher exited), after
+// releasing publication, so callers that warm caches right after a swap
+// memoize normally. The returned status is the publication instant.
 func SwapProbed(p *Preflight) PublicationStatus {
 	publication.Lock()
-	defer publication.Unlock()
 	publishLocked(p.Root(), p)
-	return statusLocked()
+	st := statusLocked()
+	publication.Unlock()
+	st.Snapshot.live.waitArmed()
+	return st
 }
 
 // resolveGitDir walks up from dir to the nearest directory holding ".git"

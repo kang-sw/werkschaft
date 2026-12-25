@@ -26,7 +26,7 @@ func withLiveSourceChip(r *http.Request, snap *wsdevassets.Snapshot, page string
 	if reason, held := snap.HoldReason(); !held {
 		chip = `<a data-live-source-chip href="/dev/ems" style="` + chipStyle + `">Live source · ` + base + `</a>`
 	} else {
-		chip = `<a data-live-source-chip data-live-source-held="true" href="/dev/ems" title="` + html.EscapeString("Live source held: "+reason) + `" style="` + chipStyle + `;color:var(--wb-warn-ink,#e0a36c);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wb-warn,#e0a36c) 55%,transparent)">Live source held · ` + base + `</a>`
+		chip = `<a data-live-source-chip data-live-source-held="true" href="/dev/ems" title="` + html.EscapeString("Live source held: "+reason) + `" style="` + chipStyle + `;background:color-mix(in srgb,var(--wb-warn,#e0a741) 18%,var(--wb-muted,#2b2d32));color:var(--wb-warn-ink,#f6c76b)">Live source held · ` + base + `</a>`
 	}
 	// Insert before the closing body when present; legacy templates without it
 	// still get a working recovery link appended to the document.

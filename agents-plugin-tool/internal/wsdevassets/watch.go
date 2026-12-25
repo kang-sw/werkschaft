@@ -97,8 +97,18 @@ func watchRoot(m *watchMount) (watcherStop, error) {
 // publication until a clean evaluation releases it. The 1 s poll also stats
 // the gitdir markers so a Git operation starting or ending without an asset
 // change is noticed.
+//
+// The mount starts unsettled (seq 1, settled 0) until the arming verdict
+// settles it, so a build on the just-published snapshot that may predate a
+// post-preflight write is never memoized or promoted; live.armed closes
+// once that verdict is delivered or the watcher exits. Both are set here,
+// before publishLocked stores the snapshot, and only for a real watcher: a
+// fixture or a retirement-backlog mount never stays unsettled.
 func watchMountWith(m *watchMount, native func(*Root, func()) (watcherStop, error)) (watcherStop, error) {
 	root, live := m.root, m.live
+	live.seq.Add(1)
+	armed := make(chan struct{})
+	live.armed = armed
 	// seeded: the memo came from the preflight, so any file the arming
 	// scan must read changed between the preflight and arming.
 	memo, seeded := m.memo, m.memo != nil
@@ -191,7 +201,9 @@ func watchMountWith(m *watchMount, native func(*Root, func()) (watcherStop, erro
 		// since the preflight. Such a write raised no event and predates the
 		// arming fingerprint; it holds the mount when dirty and otherwise
 		// publishes a fresh revision.
-		if !evaluate(seeded) {
+		ok := evaluate(seeded)
+		close(armed)
+		if !ok {
 			return
 		}
 		for {
@@ -212,6 +224,10 @@ func watchMountWith(m *watchMount, native func(*Root, func()) (watcherStop, erro
 				if live.gitDir != "" {
 					if git := gitOpReason(live.gitDir); git != gitState {
 						gitState = git
+						// A Git-op transition is a change too: a build
+						// spanning a hold and its release must not
+						// memoize an error wrapping the stale hold.
+						live.seq.Add(1)
 						reset()
 					}
 				}

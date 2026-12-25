@@ -178,7 +178,7 @@ func (d *Daemon) handleDevLiveSourceSwap(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	status, running := d.swapDevAssetsProbed(pre)
+	status, running := d.swapDevAssets(pre)
 	if !running {
 		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
 		return

@@ -129,8 +129,10 @@ func Revert() *Snapshot {
 }
 
 // RecordError retains a live build or watcher error for recovery/status readers.
+// A hold (ErrHeld) is not a build failure and is never retained: it clears by
+// itself once the tree is clean and is reported through HoldReason instead.
 func (s *Snapshot) RecordError(err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrHeld) {
 		s.problem.Store(&err)
 	}
 }

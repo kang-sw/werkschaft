@@ -63,24 +63,13 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	return root, nil
 }
 
-// Serialize source changes with teardown even if HTTP Shutdown exhausts its
+// swapDevAssets publishes pre's preflighted root (nil reverts). It
+// serializes source changes with teardown even if HTTP Shutdown exhausts its
 // drain budget while a swap request is still validating a source path. The
 // returned status pairs the swapped snapshot with its epoch and retiring
 // count from the same publication instant, so callers need no second read.
-func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (wsdevassets.PublicationStatus, bool) {
-	d.liveAssetsMu.Lock()
-	defer d.liveAssetsMu.Unlock()
-	select {
-	case <-d.stop:
-		return wsdevassets.CurrentStatus(), false
-	default:
-		return wsdevassets.SwapWithStatus(root), true
-	}
-}
-
-// swapDevAssetsProbed publishes a preflighted clean root under the same
-// teardown serialization as swapDevAssets. pre is consumed.
-func (d *Daemon) swapDevAssetsProbed(pre *wsdevassets.Preflight) (wsdevassets.PublicationStatus, bool) {
+// pre is consumed.
+func (d *Daemon) swapDevAssets(pre *wsdevassets.Preflight) (wsdevassets.PublicationStatus, bool) {
 	d.liveAssetsMu.Lock()
 	defer d.liveAssetsMu.Unlock()
 	select {

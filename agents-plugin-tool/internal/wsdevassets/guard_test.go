@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -298,8 +299,34 @@ func waitHeld(t *testing.T, want bool, what string) PublicationStatus {
 	return st
 }
 
+// useGuardWatcher runs the production watcher, either with its platform
+// native adapter or forced into full-scan polling (the native setup returns
+// nothing, as on darwin), so every CI platform exercises both guard paths.
+func useGuardWatcher(t *testing.T, fullScan bool) {
+	t.Helper()
+	if !fullScan {
+		useRealWatcher(t)
+		return
+	}
+	replaceMountWatcher(t, func(m *watchMount) (watcherStop, error) {
+		return watchMountWith(m, func(*Root, func()) (watcherStop, error) { return nil, nil })
+	})
+	drainRetirements(t)
+}
+
+var guardWatcherModes = []struct {
+	name     string
+	fullScan bool
+}{{"native", false}, {"fullScan", true}}
+
 func TestGuardMergeHeadHoldsAndRecovers(t *testing.T) {
-	useRealWatcher(t)
+	for _, mode := range guardWatcherModes {
+		t.Run(mode.name, func(t *testing.T) { testGuardMergeHeadHoldsAndRecovers(t, mode.fullScan) })
+	}
+}
+
+func testGuardMergeHeadHoldsAndRecovers(t *testing.T, fullScan bool) {
+	useGuardWatcher(t, fullScan)
 	root, gitDir := gitTree(t, "dir", true)
 	rel := filepath.Join(AssetDirs[0], "page.js")
 	path := filepath.Join(root.Dir(), rel)
@@ -344,7 +371,13 @@ func TestGuardMergeHeadHoldsAndRecovers(t *testing.T) {
 }
 
 func TestGuardConflictMarkersHoldAndRecover(t *testing.T) {
-	useRealWatcher(t)
+	for _, mode := range guardWatcherModes {
+		t.Run(mode.name, func(t *testing.T) { testGuardConflictMarkersHoldAndRecover(t, mode.fullScan) })
+	}
+}
+
+func testGuardConflictMarkersHoldAndRecover(t *testing.T, fullScan bool) {
+	useGuardWatcher(t, fullScan)
 	root := openTree(t)
 	rel := filepath.Join(AssetDirs[0], "gal-launch-helpers.js")
 	path := filepath.Join(root.Dir(), rel)
@@ -565,4 +598,211 @@ func TestGuardArmingScanCatchesPostPreflightConflict(t *testing.T) {
 	if st.HoldReason != "conflict markers in internal/wsdashboard/assets/a.js" {
 		t.Fatalf("arming hold reason = %q", st.HoldReason)
 	}
+}
+
+// armGate blocks the first verdict (the arming verdict) of the next mount.
+type armGate struct {
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+// open releases the gated verdict; it is idempotent.
+func (g *armGate) open() { g.once.Do(func() { close(g.release) }) }
+
+// useGatedWatcher runs the production watcher; a gate stored in next blocks
+// the arming verdict of the next mount installed, before it is applied.
+func useGatedWatcher(t *testing.T) *atomic.Pointer[armGate] {
+	t.Helper()
+	next := &atomic.Pointer[armGate]{}
+	replaceMountWatcher(t, func(m *watchMount) (watcherStop, error) {
+		if gate := next.Swap(nil); gate != nil {
+			apply, first := m.apply, true
+			m.apply = func(v verdict) {
+				if first {
+					first = false
+					close(gate.entered)
+					<-gate.release
+				}
+				apply(v)
+			}
+		}
+		return watchRoot(m)
+	})
+	drainRetirements(t)
+	return next
+}
+
+// swapProbedGated publishes p while its arming verdict is gated and returns
+// the published (pre-arming) snapshot plus the pending SwapProbed result.
+func swapProbedGated(t *testing.T, next *atomic.Pointer[armGate], p *Preflight) (*armGate, *Snapshot, chan PublicationStatus) {
+	t.Helper()
+	gate := &armGate{entered: make(chan struct{}), release: make(chan struct{})}
+	// A failing test must not strand the watcher in the gated verdict.
+	t.Cleanup(gate.open)
+	next.Store(gate)
+	swapped := make(chan PublicationStatus, 1)
+	go func() { swapped <- SwapProbed(p) }()
+	wstestutil.WaitSignal(t, "arming verdict gated", gate.entered)
+	wstestutil.Wait(t, "probed mount published", func() (bool, string) {
+		return Current().Root == p.Root(), fmt.Sprintf("current root %v", Current().Root)
+	})
+	snap := Current()
+	select {
+	case <-swapped:
+		t.Fatal("SwapProbed returned before its arming verdict was applied")
+	default:
+	}
+	return gate, snap, swapped
+}
+
+func memoized[T any](snap *Snapshot, cache *Cache[T]) bool {
+	snap.memoMu.Lock()
+	defer snap.memoMu.Unlock()
+	_, ok := snap.memo[cache]
+	return ok
+}
+
+// A conflict written after Probe and loaded before the arming verdict must
+// not be pinned: the window build is served once but neither memoized nor
+// promoted, an in-flight build landing after the hold answers last-good, and
+// every later load during the hold serves last-good or ErrHeld.
+func TestGuardArmingWindowDirtyBuildNeverPinned(t *testing.T) {
+	next := useGatedWatcher(t)
+	root, other := openTree(t), openTree(t)
+	rel := filepath.Join(AssetDirs[0], "a.js")
+	path := filepath.Join(root.Dir(), rel)
+	putSource(t, path, "first")
+	warm, cold := &sourceLoader{rel: rel}, &sourceLoader{rel: rel}
+	registerTestCache(t, &warm.cache)
+	registerTestCache(t, &cold.cache)
+	mustLoadSource(t, warm, Swap(root), "first")
+	Swap(other)
+	p := Probe(root)
+	if !p.Clean() {
+		t.Fatalf("preflight held: %q", p.HoldReason())
+	}
+	dirty := "x\n" + conflictText
+	putSource(t, path, dirty)
+	gate, snap, swapped := swapProbedGated(t, next, p)
+	if got, err := warm.load(snap); err != nil || got != dirty {
+		t.Fatalf("arming-window load = %q, %v", got, err)
+	}
+	if memoized(snap, &warm.cache) {
+		t.Fatal("arming-window build memoized")
+	}
+	warm.cache.mu.Lock()
+	good := warm.cache.good.value
+	warm.cache.mu.Unlock()
+	if good != "first" {
+		t.Fatalf("arming-window build promoted: good = %q", good)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	inflight := make(chan error, 1)
+	var inflightValue string
+	go func() {
+		var err error
+		inflightValue, err = warm.cache.Load(snap, func() (string, error) {
+			close(entered)
+			<-release
+			raw, err := snap.Root.ReadFile(rel)
+			return string(raw), err
+		}, nil)
+		inflight <- err
+	}()
+	wstestutil.WaitSignal(t, "in-flight window build entered", entered)
+	gate.open()
+	var st PublicationStatus
+	wstestutil.Wait(t, "SwapProbed returns after arming", func() (bool, string) {
+		select {
+		case st = <-swapped:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	if st.Snapshot != snap {
+		t.Fatalf("SwapProbed snapshot = %p, published %p", st.Snapshot, snap)
+	}
+	held := waitHeld(t, true, "arming verdict holds the mount")
+	if held.HoldReason != "conflict markers in internal/wsdashboard/assets/a.js" || held.Snapshot != snap {
+		t.Fatalf("held status = %+v", held)
+	}
+	close(release)
+	var err error
+	wstestutil.Wait(t, "in-flight window build resolved", func() (bool, string) {
+		select {
+		case err = <-inflight:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	if err != nil || inflightValue != "first" {
+		t.Fatalf("in-flight build after hold = %q, %v; want last-good", inflightValue, err)
+	}
+	for i := 0; i < 2; i++ {
+		mustLoadSource(t, warm, Current(), "first")
+		if _, err := cold.load(Current()); !errors.Is(err, ErrHeld) {
+			t.Fatalf("cold held load err = %v", err)
+		}
+	}
+	if Current() != snap || cold.builds.Load() != 0 {
+		t.Fatalf("held mount published or built cold: current=%p snap=%p cold=%d", Current(), snap, cold.builds.Load())
+	}
+}
+
+// A clean edit written after Probe and loaded before the arming verdict is
+// served unmemoized; the arming verdict then publishes a fresh revision.
+func TestGuardArmingWindowCleanDriftPublishes(t *testing.T) {
+	next := useGatedWatcher(t)
+	root := openTree(t)
+	rel := filepath.Join(AssetDirs[0], "a.js")
+	path := filepath.Join(root.Dir(), rel)
+	putSource(t, path, "first")
+	loader := &sourceLoader{rel: rel}
+	registerTestCache(t, &loader.cache)
+	p := Probe(root)
+	putSource(t, path, "clean edit after preflight")
+	gate, snap, swapped := swapProbedGated(t, next, p)
+	mustLoadSource(t, loader, snap, "clean edit after preflight")
+	if memoized(snap, &loader.cache) {
+		t.Fatal("arming-window build memoized")
+	}
+	gate.open()
+	wstestutil.WaitSignal(t, "arming verdict publishes a fresh revision", snap.Changed())
+	var st PublicationStatus
+	wstestutil.Wait(t, "SwapProbed returns after arming", func() (bool, string) {
+		select {
+		case st = <-swapped:
+			return true, ""
+		default:
+			return false, "pending"
+		}
+	})
+	cur := Current()
+	if st.Held || st.Snapshot != snap || cur.Root != root || cur.Revision <= snap.Revision {
+		t.Fatalf("clean drift: status=%+v current revision=%d snap revision=%d", st, cur.Revision, snap.Revision)
+	}
+	if _, held := cur.HoldReason(); held {
+		t.Fatal("clean drift held the mount")
+	}
+	before := loader.builds.Load()
+	mustLoadSource(t, loader, cur, "clean edit after preflight")
+	mustLoadSource(t, loader, cur, "clean edit after preflight")
+	if loader.builds.Load() != before+1 {
+		t.Fatalf("post-arming loads not memoized: builds %d -> %d", before, loader.builds.Load())
+	}
+}
+
+// A Git-operation transition seen only by the poll bumps the change
+// sequence, so a build spanning it is not memoized.
+func TestGuardGitOpTransitionBumpsSeq(t *testing.T) {
+	useRealWatcher(t)
+	root, gitDir := gitTree(t, "dir", true)
+	snap := Swap(root)
+	live := snap.live
+	before := live.seq.Load()
+	addMarker(t, gitDir, "BISECT_LOG")
+	waitHeld(t, true, "bisect holds the mount")
+	waitEvaluated(t, live, before, "git-op transition bumped and settled seq")
 }

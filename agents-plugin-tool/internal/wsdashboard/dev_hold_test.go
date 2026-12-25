@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,8 +168,13 @@ func TestDevLiveAssetErrorHold(t *testing.T) {
 	if body := w.Body.String(); !strings.Contains(body, html.EscapeString(held.Reason)) || strings.Contains(body, held.Reason) || !strings.Contains(body, `action="/dev/ems/revert"`) {
 		t.Fatalf("local page body = %q", body)
 	}
-	if last := storedLastLiveBuildError(); last != nil {
-		t.Fatalf("hold recorded as build error: %#v", last)
+	// Neither central recorder retains a hold met mid-build (a sticky
+	// last_error would outlive the hold).
+	recordLiveBuildError(snap, fmt.Errorf("render: %w", held))
+	liveBuildReporter(snap)(held)
+	snap.RecordError(fmt.Errorf("nested: %w", held))
+	if last := storedLastLiveBuildError(); last != nil || snap.BuildError() != nil {
+		t.Fatalf("hold recorded as build error: %#v / %v", last, snap.BuildError())
 	}
 	// Non-hold live errors keep their 500 answers.
 	w = httptest.NewRecorder()
@@ -229,7 +235,7 @@ func TestDevGeneratedModuleHoldLoadsAfterClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	gen := "internal/wsdashboard/assets/generated/"
-	tool := holdTree(t, parent, map[string]string{gen + "hold-warm.mjs": "export const warm = 1;\n", gen + "hold-cold.mjs": "export const cold = 1;\n"})
+	tool := holdTree(t, parent, map[string]string{gen + "hold-warm.mjs": "export const warm = 1;\n", gen + "hold-cold.mjs": "export const cold = 1;\n", gen + "textfile-classic.mjs": "export const textfile = 1;\n"})
 	root, err := wsdevassets.Open(tool)
 	if err != nil {
 		t.Fatal(err)
@@ -274,11 +280,16 @@ func TestDevGeneratedModuleHoldLoadsAfterClear(t *testing.T) {
 	if !errors.Is(err, wsdevassets.ErrHeld) {
 		t.Fatalf("cold module while held = %v, want ErrHeld", err)
 	}
+	// The real hashed route of a module cold on this revision drops out of
+	// its wrapper while held and answers the hold, not a 404.
+	d := &Daemon{log: io.Discard}
+	coldRoute := "/s/textfile-0123456789ab.mjs"
 	w := httptest.NewRecorder()
-	if !writeLiveAssetError(w, holdRequest("127.0.0.1:55000", "localhost:29417", "/s/hold-cold.mjs"), snap, err, false) {
-		t.Fatal("hold error not written")
+	d.handleSessionRoutes(w, holdRequest("127.0.0.1:55000", "localhost:29417", coldRoute))
+	assertHeldSubresource(t, "cold hashed module route", w)
+	if strings.Contains(w.Body.String(), "export const") {
+		t.Fatalf("held module route served module bytes: %q", w.Body.String())
 	}
-	assertHeldSubresource(t, "cold module", w)
 	chipped := withLiveSourceChip(holdRequest("127.0.0.1:55000", "localhost:29417", "/"), snap, "<body></body>")
 	if !strings.Contains(chipped, `data-live-source-held="true"`) || !strings.Contains(chipped, `title="Live source held: git merge in progress (MERGE_HEAD)"`) || !strings.Contains(chipped, "Live source held · agents-plugin-tool") {
 		t.Fatalf("held chip = %q", chipped)
@@ -289,6 +300,15 @@ func TestDevGeneratedModuleHoldLoadsAfterClear(t *testing.T) {
 	waitHeld(t, false)
 	if got, err := generatedAssetFor(snap, "hold-cold.mjs"); err != nil || string(got) != "export const cold = 1;\n" {
 		t.Fatalf("cold module after clear = %q, %v", got, err)
+	}
+	if name, data := textFileAsset(); name == "" || string(data) == "" {
+		t.Fatalf("textfile module after clear = %q (%d bytes)", name, len(data))
+	} else {
+		w = httptest.NewRecorder()
+		d.handleSessionRoutes(w, holdRequest("127.0.0.1:55000", "localhost:29417", "/s/"+name))
+		if w.Code != http.StatusOK || w.Body.String() != string(data) {
+			t.Fatalf("module route after clear = %d %q", w.Code, w.Body.String())
+		}
 	}
 	if chipped := withLiveSourceChip(holdRequest("127.0.0.1:55000", "localhost:29417", "/"), snap, "<body></body>"); strings.Contains(chipped, "data-live-source-held") {
 		t.Fatalf("cleared chip still held: %q", chipped)
@@ -481,4 +501,75 @@ func TestDevHoldRoutesColdStartup(t *testing.T) {
 		}
 		return true, ""
 	})
+}
+
+// heldCopiedSource mounts a copied live tree, env-style, whose dashboard
+// assets named in conflicted carry conflict markers (plus a conflicted file
+// whose name needs escaping, which sorts first in the reason), so the mount
+// is held and every route is cold. It returns the hold status.
+func heldCopiedSource(t *testing.T, conflicted ...string) wsdevassets.PublicationStatus {
+	t.Helper()
+	root, dash := copyLiveTree(t)
+	for _, name := range conflicted {
+		raw, err := os.ReadFile(dash(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dash(name), append(append([]byte(nil), raw...), "\n"+holdConflict...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(dash("a&b-hold.js"), []byte(holdConflict), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnableDevAssets(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wsdevassets.Revert() })
+	status := wsdevassets.CurrentStatus()
+	if !status.Held || !strings.Contains(status.HoldReason, "a&b-hold.js") {
+		t.Fatalf("dirty startup status = %+v", status)
+	}
+	return status
+}
+
+// TestDevHoldColdHashedModuleRoute pins (8024) for hashed generated-module
+// routes: a module cold on the held revision answers 503 text/plain
+// no-store through the /s/ dispatcher, never a 404, the conflicted bytes,
+// or the embedded module.
+func TestDevHoldColdHashedModuleRoute(t *testing.T) {
+	f := startPageFixture(t)
+	heldCopiedSource(t, "generated/textfile-classic.mjs")
+	embeddedName, embedded := textFileOnce()
+	for _, route := range []string{"/s/" + embeddedName, "/s/textfile-0123456789ab.mjs"} {
+		w := serve(f.d, holdLocal, http.MethodGet, route, "")
+		assertHeldSubresource(t, route, w)
+		if bytes.Contains(w.Body.Bytes(), embedded[:min(64, len(embedded))]) {
+			t.Fatalf("%s served embedded module bytes", route)
+		}
+	}
+}
+
+// TestDevHoldWebFrameRouteCold pins the held, cold web card wrapper: 503
+// in a framable wrapper (SAMEORIGIN, frame-ancestors 'self', no-store) with
+// the escaped hold reason and a /dev/ems link, never the conflicted script.
+func TestDevHoldWebFrameRouteCold(t *testing.T) {
+	u := startWebUpstream(t)
+	f := startPageFixture(t)
+	reg, _ := webDevProxy(t, f, u)
+	status := heldCopiedSource(t, "webframe.js")
+	headers := map[string]string{"Host": "127.0.0.1:" + strconv.Itoa(f.d.Endpoint().Port)}
+	for k, v := range webFrameHeaders {
+		headers[k] = v
+	}
+	code, h, page := webGet(t, f.base+"/s/livesession/web/"+reg.ID+"?p=/app", headers)
+	if code != http.StatusServiceUnavailable || h.Get("Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "SAMEORIGIN" ||
+		webCSPDirective(h.Get("Content-Security-Policy"), "frame-ancestors") != "frame-ancestors 'self'" {
+		t.Fatalf("held web frame = %d %v %q", code, h, page)
+	}
+	reason := "dev assets: live source held: " + status.HoldReason
+	if !strings.Contains(page, html.EscapeString(reason)) || strings.Contains(page, "a&b-hold.js") || strings.Contains(page, "<<<<<<<") ||
+		!strings.Contains(page, `href="/dev/ems" target="_top"`) || strings.Contains(page, "<iframe") {
+		t.Fatalf("held web frame body = %q", page)
+	}
 }
