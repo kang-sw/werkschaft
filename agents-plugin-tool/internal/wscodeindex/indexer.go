@@ -96,12 +96,17 @@ type refresher struct {
 	mapped    map[string]bool
 	finalMaps []finalMap
 
-	// Written by the producer while the pipeline runs.
-	overlay      map[string]overlayEntry
-	dirtyPending map[string]int
-	missing      int
-	readFailures int
-	readErr      error
+	// Written by the producer while the pipeline runs. overlay holds at
+	// most maxOverlayPaths entries; overlayUnmapped lists its entries
+	// without a fingerprint, newest last, and overlayDropped records that a
+	// status path was left out.
+	overlay         map[string]overlayEntry
+	overlayUnmapped []string
+	overlayDropped  bool
+	dirtyPending    map[string]int
+	missing         int
+	readFailures    int
+	readErr         error
 
 	pending       map[string]int
 	lost          int
@@ -276,7 +281,9 @@ func (r *refresher) apply(clean map[string]treeEntry, changes map[string]overlay
 		}
 		kept = append(kept, key)
 	}
-	r.overlay = make(map[string]overlayEntry, len(changes))
+	r.overlay = make(map[string]overlayEntry, min(len(changes), maxOverlayPaths))
+	r.overlayUnmapped = nil
+	r.overlayDropped = false
 	r.dirtyPending = map[string]int{}
 	if err := r.pipeline(changes, prevOverlay, missing, kept); err != nil {
 		return err
@@ -435,7 +442,7 @@ func (r *refresher) produce(ctx context.Context, jobs chan<- parseJob, results c
 		if err != nil {
 			return err
 		}
-		r.overlay[p] = entry
+		r.keepOverlay(p, entry)
 		if job != nil {
 			if err := send(ctx, jobs, *job); err != nil {
 				return err
@@ -555,6 +562,28 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	paths := append(ref, missing[key]...)
 	delete(missing, key)
 	return entry, nil, &parseJob{key: key, data: data, lang: language, paths: paths}, nil
+}
+
+// keepOverlay records one status path's entry within maxOverlayPaths. Paths
+// arrive in sorted order; once the bound is reached, a mapped entry, whose
+// fingerprint spares the next refresh a read, replaces the newest unmapped
+// one, so a partial overlay holds the first mapped paths deterministically.
+func (r *refresher) keepOverlay(p string, e overlayEntry) {
+	if len(r.overlay) < maxOverlayPaths {
+		r.overlay[p] = e
+		if !e.mapped {
+			r.overlayUnmapped = append(r.overlayUnmapped, p)
+		}
+		return
+	}
+	r.overlayDropped = true
+	if !e.mapped || len(r.overlayUnmapped) == 0 {
+		return
+	}
+	last := len(r.overlayUnmapped) - 1
+	delete(r.overlay, r.overlayUnmapped[last])
+	r.overlayUnmapped = r.overlayUnmapped[:last]
+	r.overlay[p] = e
 }
 
 func (r *refresher) readFailed(err error) {

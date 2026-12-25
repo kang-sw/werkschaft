@@ -242,13 +242,14 @@ const (
 	overlayUnmap                          // the working file is gone
 )
 
-// status runs status --porcelain=v1 -z -uall and returns each listed path's
-// action. A rename source is gone; a path listed as both gone and present
-// (a staged delete with a new untracked file) is read.
+// status runs status --porcelain=v1 -z -uall and returns the action of each
+// listed indexable path; other paths are never mapped, so they are skipped.
+// A rename source is gone; a path listed as both gone and present (a staged
+// delete with a new untracked file) is read.
 func (g *codeGit) status(ctx context.Context) (map[string]overlayAction, error) {
 	out := map[string]overlayAction{}
 	set := func(p string, a overlayAction) {
-		if out[p] != overlayRead {
+		if _, ok := indexablePath(p); ok && out[p] != overlayRead {
 			out[p] = a
 		}
 	}
@@ -280,7 +281,7 @@ func (g *codeGit) status(ctx context.Context) (map[string]overlayAction, error) 
 			case y == 'D' || (x == 'D' && y == ' '):
 				set(p, overlayUnmap)
 			default:
-				out[p] = overlayRead
+				set(p, overlayRead)
 			}
 			if len(out) > maxTreeEntries {
 				return errors.New("wscodeindex: git status lists too many paths")

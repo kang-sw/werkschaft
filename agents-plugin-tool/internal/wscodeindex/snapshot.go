@@ -16,8 +16,10 @@ const (
 	// snapshotTTL bounds how long a snapshot answers without git status:
 	// unstaged edits change neither HEAD nor the index file.
 	snapshotTTL = 2 * time.Second
-	// maxOverlayPaths bounds the status paths a snapshot remembers. A larger
-	// overlay is dropped, and the next refresh lists the whole tree.
+	// maxOverlayPaths bounds the indexable status paths a snapshot remembers
+	// and the union of previous and current status paths an incremental
+	// refresh revisits. Past it the overlay keeps only a bounded subset of
+	// dirty-file fingerprints, and the next refresh lists the whole tree.
 	maxOverlayPaths  = 4096
 	maxSnapshotNotes = 8
 
@@ -93,9 +95,12 @@ type overlayEntry struct {
 //   - pending: languages whose grammar was unavailable, with the count of
 //     clean files left unmapped; once one loads, the next refresh lists the
 //     whole tree again.
-//   - overlay: the status paths of this refresh (nil when there were more
-//     than maxOverlayPaths), which an incremental refresh at the same HEAD
-//     needs to restore files that became clean again.
+//   - overlay, overlayComplete: the indexable status paths of this refresh,
+//     at most maxOverlayPaths of them. Only a complete overlay lets an
+//     incremental refresh at the same HEAD restore files that became clean
+//     again; a partial one (more paths than the bound) keeps the first
+//     mapped entries in path order, then unmapped ones, and only lends its
+//     dirty-file fingerprints to the next full listing.
 //   - needsFull: a mapping could not be written; the next refresh lists the
 //     whole tree.
 type snapshot struct {
@@ -111,6 +116,7 @@ type snapshot struct {
 	notes                     []string
 	pending                   map[string]int
 	overlay                   map[string]overlayEntry
+	overlayComplete           bool
 	needsFull                 bool
 }
 
@@ -190,13 +196,13 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		previous.objectFormat == info.objectFormat && previous.head == info.head &&
 		previous.worktreeID == r.worktreeID && previous.revision == r.revision &&
 		r.marker.Valid && r.marker.String == headMarker(info.head) &&
-		previous.overlay != nil && !previous.needsFull && !r.pendingLoaded(previous.pending)
+		previous.overlayComplete && !previous.needsFull && !r.pendingLoaded(previous.pending)
 	changes, err := g.status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if incremental && len(changes)+len(previous.overlay) > maxOverlayPaths {
-		incremental = false
+	if incremental {
+		incremental = overlayUnion(changes, previous.overlay) <= maxOverlayPaths
 	}
 	var prevOverlay map[string]overlayEntry
 	if known {
@@ -213,13 +219,26 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 	s := &snapshot{
 		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID, revision: r.revision,
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: now, config: cfg,
-		pending: r.pending, needsFull: r.lost > 0,
-	}
-	if len(changes) <= maxOverlayPaths {
-		s.overlay = r.overlay
+		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
 	}
 	s.status, s.notes = r.summary(cfg)
 	return s, nil
+}
+
+// overlayUnion counts the paths an incremental refresh revisits: the
+// current status paths plus the previous ones no longer listed. It stops
+// counting once the bound is exceeded.
+func overlayUnion(changes map[string]overlayAction, previous map[string]overlayEntry) int {
+	n := len(changes)
+	for p := range previous {
+		if n > maxOverlayPaths {
+			break
+		}
+		if _, ok := changes[p]; !ok {
+			n++
+		}
+	}
+	return n
 }
 
 func sameDir(a, b string) bool {
