@@ -250,3 +250,63 @@ func TestAgyWorkerRecycleDiagnosticStageClockCap(t *testing.T) {
 		t.Fatalf("dropped stage rendered: %q", line)
 	}
 }
+
+func TestAgyWorkerRecycleDiagnosticAliasErrorCanaries(t *testing.T) {
+	const canary = "CANARY-SECRET-7c1e"
+	const alias = "wsalias"
+	hostile := func(ev recycleWireEvent) recycleWireEvent {
+		ev.sessionID, ev.method = recycleTestSID, canary+"-method"
+		return ev
+	}
+	physical := []recycleWireEvent{
+		hostile(recycleWireEvent{serverNames: []string{canary + "-srv"}}),
+		hostile(recycleWireEvent{mcpCalls: []recycleMCPCallRef{{serverName: canary + "-srv2", toolName: canary + "-tool"}}}),
+		hostile(recycleWireEvent{toolNames: []string{canary + "-name"}}),
+		hostile(recycleWireEvent{toolNames: []string{"mcp_" + canary + "-name"}}),
+		hostile(recycleWireEvent{mcpCalls: []recycleMCPCallRef{{serverName: alias, toolName: "mcp_" + alias + "_" + canary + "_deadbeef_x"}}}),
+	}
+	var errs []error
+	for i := range physical {
+		errs = append(errs, recycleInboundAliasErr(physical[i:i+1], recycleTestSID, alias))
+		errs = append(errs, recycleCanonicalErr(physical[i:i+1], alias))
+	}
+	errs = append(errs, recycleCanonicalErr([]recycleWireEvent{hostile(recycleWireEvent{toolNames: []string{"mcp_" + alias + "_" + canary}})}, alias))
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("case %d: expected an alias error", i)
+		}
+		if strings.Contains(err.Error(), canary) {
+			t.Fatalf("case %d: alias error leaked untrusted text: %q", i, err)
+		}
+		if !strings.Contains(err.Error(), "method=other") && !strings.Contains(err.Error(), "child observed") && !strings.Contains(err.Error(), "no physical") && !strings.Contains(err.Error(), "no canonical") {
+			t.Fatalf("case %d: alias error lost its method class: %q", i, err)
+		}
+	}
+	if got := recycleErrClass(fmt.Errorf("auth failed %s", canary)); strings.Contains(got, canary) {
+		t.Fatalf("error class leaked: %q", got)
+	}
+	if got := recycleFormatInts(make([]int, 100)); !strings.HasPrefix(got, "n=100 ") || strings.Count(got, " 0")+strings.Count(got, "[0") != recycleDiagIntCap {
+		t.Fatalf("int tail not capped: %q", got)
+	}
+}
+
+func TestAgyWorkerRecycleDiagnosticProbeLinesPerTurn(t *testing.T) {
+	ev1 := recycleTestUpdate(t, recycleTestSID, "agent_message_chunk", "text", "val-one-0123456789")
+	ev2 := recycleTestUpdate(t, recycleTestSID, "agent_message_chunk", "text", "val-two-0123456789")
+	f := &recycleFixture{sid: recycleTestSID, probes: []string{"val-one-0123456789", "val-two-0123456789"}}
+	in := []recycleWireEvent{ev1}
+	lines := f.probeLines(in)
+	if len(lines) != 2 || !strings.Contains(lines[0], "matched=true") || !strings.Contains(lines[1], "turn not started") {
+		t.Fatalf("before Deliver: %q", lines)
+	}
+	f.turn2In, f.turn2Set = 1, true
+	in = append(in, ev2)
+	lines = f.probeLines(in)
+	if len(lines) != 2 || !strings.Contains(lines[0], "matched=true") || !strings.Contains(lines[1], "matched=true") {
+		t.Fatalf("after Deliver: %q", lines)
+	}
+	f.probes[0] = "val-two-0123456789"
+	if lines = f.probeLines(in); !strings.Contains(lines[0], "matched=false") {
+		t.Fatalf("turn 1 window must exclude turn 2 text: %q", lines)
+	}
+}

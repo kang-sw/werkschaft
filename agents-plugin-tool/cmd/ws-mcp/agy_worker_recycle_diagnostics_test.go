@@ -25,7 +25,32 @@ const (
 	recycleDiagOutboundTail = 16
 	recycleDiagStderrTail   = 24
 	recycleDiagStageCap     = 32
+	recycleDiagHolderCap    = 8
+	recycleDiagIntCap       = 16
 )
+
+// recycleShape renders only the length of an untrusted string.
+func recycleShape(s string) string {
+	if s == "" {
+		return "empty"
+	}
+	return "len=" + strconv.Itoa(len(s))
+}
+
+// recycleErrClass renders an error as its length and fixed classes only.
+func recycleErrClass(err error) string {
+	if err == nil {
+		return "nil"
+	}
+	return strings.TrimPrefix(recycleClassifyDiagLine(err.Error()), "src=stderr ")
+}
+
+// recycleFormatInts renders the count and at most recycleDiagIntCap
+// trailing values (statuses, pids) of vals.
+func recycleFormatInts(vals []int) string {
+	from := max(len(vals)-recycleDiagIntCap, 0)
+	return fmt.Sprintf("n=%d tail=%v", len(vals), vals[from:])
+}
 
 var (
 	recycleDiagMethods = map[string]bool{
@@ -261,6 +286,28 @@ func (c *recycleStageClock) line() string {
 	return strings.Join(parts, " ")
 }
 
+// probeLines summarizes each turn's probe over its own inbound window:
+// turn 1 ends where turn 2 began, and turn 2 is reported only once
+// Deliver was issued.
+func (f *recycleFixture) probeLines(physIn []recycleWireEvent) []string {
+	var out []string
+	for i, needle := range f.probes {
+		from, to := 0, len(physIn)
+		if i == 0 && f.turn2Set {
+			to = min(f.turn2In, len(physIn))
+		}
+		if i >= 1 {
+			if !f.turn2Set {
+				out = append(out, fmt.Sprintf("probe[%d] turn not started", i+1))
+				continue
+			}
+			from = min(f.turn2In, len(physIn))
+		}
+		out = append(out, fmt.Sprintf("probe[%d] %s", i+1, recycleProbeSince(physIn[:to], from, f.sid, needle).String()))
+	}
+	return out
+}
+
 // logFailureDiagnostics logs a compact sanitized snapshot of the fixture
 // on failure, before fixture teardown. It only uses the observers' and
 // fixture's existing locked snapshot accessors and adds no pipe reader.
@@ -283,14 +330,15 @@ func (f *recycleFixture) logFailureDiagnostics() {
 	for _, p := range starts {
 		sameStart = sameStart && p == starts[0]
 	}
-	t.Logf("recycle diag proxy initialize=%d tools_list=%d tools_call=%d call_statuses=%v agents_requests=%d agents_expected_cap=%d server_creations=%d physical_starts=%d starts_same_pid=%t",
-		initN, listN, callN, statuses, len(agentAuth), authOK, f.proxyGen.creations(), len(starts), sameStart)
+	t.Logf("recycle diag proxy initialize=%d tools_list=%d tools_call=%d call_statuses=%s agents_requests=%d agents_expected_cap=%d server_creations=%d physical_starts=%d starts_same_pid=%t",
+		initN, listN, callN, recycleFormatInts(statuses), len(agentAuth), authOK, f.proxyGen.creations(), len(starts), sameStart)
 
 	// Holder/session state. Holder ids are replaced by sorted ordinals.
 	listing := f.holders.List()
 	infos := slices.Clone(listing.Holders)
 	slices.SortFunc(infos, func(a, b wsholder.Info) int { return strings.Compare(a.ID, b.ID) })
-	for i, info := range infos {
+	t.Logf("recycle diag holders count=%d shown=%d", len(infos), min(len(infos), recycleDiagHolderCap))
+	for i, info := range infos[:min(len(infos), recycleDiagHolderCap)] {
 		state, pid, exit := "-", 0, "-"
 		if info.Child != nil {
 			state = recycleAllow(recycleDiagChildStates, info.Child.State)
@@ -319,9 +367,8 @@ func (f *recycleFixture) logFailureDiagnostics() {
 	physOut, physIn := f.physObs.snapshot()
 	dOut, dIn := f.physObs.dropped()
 	t.Logf("recycle diag physical frames out=%d in=%d dropped_out=%d dropped_in=%d session_known=%t", len(physOut), len(physIn), dOut, dIn, f.sid != "")
-	for i, needle := range f.probes {
-		ev := recycleProbeSince(physIn, 0, f.sid, needle)
-		t.Logf("recycle diag probe[%d] %s", i+1, ev.String())
+	for _, l := range f.probeLines(physIn) {
+		t.Log("recycle diag " + l)
 	}
 	for _, l := range recycleFormatFrameTail("out", physOut, base, f.sid, f.probes, recycleDiagOutboundTail) {
 		t.Log("recycle diag " + l)
