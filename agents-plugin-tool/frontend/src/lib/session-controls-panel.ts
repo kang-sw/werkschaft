@@ -1,9 +1,12 @@
 import { holdConfirm } from "./hold-confirm.ts";
 import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
 
-export function permissionCount(s: Selections): number {
-  return Number(s.dashboardControl) + Number(s.convHistory) + Number(s.extChat.length > 0)
-    + Number(s.computerUse) + Number(s.curlAccess) + Number(s.hiring);
+const visiblePermissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "curlAccess"] as const;
+const livePermissionKeys = [...visiblePermissionKeys, "hiring"] as const;
+
+export function permissionCount(s: Selections, includeHiring = true): number {
+  const keys = includeHiring ? livePermissionKeys : visiblePermissionKeys;
+  return keys.reduce((count, key) => count + Number(key === "extChat" ? s.extChat.length > 0 : s[key]), 0);
 }
 
 function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, cls: string, text?: string) {
@@ -95,7 +98,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const count = add(counter, "b", "count");
   const meter = add(counter, "span", "meter");
   meter.setAttribute("aria-hidden", "true");
-  const segments = Array.from({ length: 6 }, () => add(meter, "i", "segment"));
+  const permissionKeys = draft ? visiblePermissionKeys : livePermissionKeys;
+  const segments = Array.from({ length: permissionKeys.length }, () => add(meter, "i", "segment"));
 
   const columns = add(root, "div", "columns");
   const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember"));
@@ -107,7 +111,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const preRouter = row(modes, tr("js.controls.pre_router"), "userMessagePreRouter");
   preRouter.el.classList.add("d-sc-pre-router");
 
-  const rights = column(columns, permissions, tr("js.controls.reset"), segments.length);
+  const rights = column(columns, permissions, tr("js.controls.reset"), permissionKeys.length);
   const dashboard = row(rights, tr("js.dc.short"), "dashboardControl");
   const history = row(rights, tr("js.controls.history"), "convHistory");
   const chat = row(rights, tr("js.lead.ext_chat"), "extChat");
@@ -117,7 +121,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const plugins = new Map<string, Row>();
   const computer = row(rights, tr("js.computer_use.title"), "computerUse");
   const curl = row(rights, tr("js.controls.curl"), "curlAccess");
-  const hiring = row(rights, tr("js.hire.root.title"), "hiring");
+  const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring");
 
   const notice = add(root, "div", "notice");
   notice.setAttribute("role", "status");
@@ -145,7 +149,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   bind(history, "convHistory");
   bind(computer, "computerUse");
   bind(curl, "curlAccess");
-  bind(hiring, "hiring");
+  if (hiring) bind(hiring, "hiring");
 
   chat.el.addEventListener("click", () => {
     if (!state || chat.el.disabled) return;
@@ -297,7 +301,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       resized = true;
     }
     if (preRouterChip) show(preRouterChip, preRouterOn);
-    const n = permissionCount(s) - Number(draft && s.hiring);
+    const n = permissionCount(s, !draft);
     text(count, n + " / " + segments.length);
     segments.forEach((segment, i) => segment.classList.toggle("is-on", i < n));
 
@@ -323,10 +327,11 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
     draw(curl, s.curlAccess, s.busy || !s.curlSupported,
       curlHint || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
-    const hiringHint = draft ? tr("js.controls.hiring_new")
-      : s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
-    draw(hiring, !draft && s.hiring, s.busy || draft || s.hiringDisabled,
-      hiringHint || tr("js.controls.hiring_hint"), hiringHint || tr("js.hire.root.desc"));
+    if (hiring) {
+      const hiringHint = s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
+      draw(hiring, s.hiring, s.busy || s.hiringDisabled,
+        hiringHint || tr("js.controls.hiring_hint"), hiringHint || tr("js.hire.root.desc"));
+    }
     for (const item of restarts) item.update(s, revised);
     text(notice, s.notice || "");
     if (resized) {

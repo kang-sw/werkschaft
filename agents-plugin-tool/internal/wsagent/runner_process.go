@@ -797,6 +797,10 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.r.escalations.rootStarted(rec.ReplyID)
 	}
 	installed = true
+	if !attach && c.silent == nil && spec.MCPSession != nil {
+		// After start, so the mode is the holder this process actually got.
+		c.noteMCPNamespaceAttach(rec, spec.MCPSession.Token, c.isShardHolder(), false)
+	}
 	if c.r.escalations != nil && c.launchedNativeAuto {
 		c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)
 	}

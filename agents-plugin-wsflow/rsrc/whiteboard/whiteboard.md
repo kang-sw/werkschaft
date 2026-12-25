@@ -9,7 +9,8 @@ Board: **topics** (subjects), **panels (`pN`)** (drafts/state), **log** (newest 
 
 - Post one decision per `wb:add`; never bundle asks into a panel/item.
 <!-- lead-only -->
-- Keep one subject and ongoing workstream per topic; reuse an open topic only when both match. Route a distinct question, proposal, report, or hotfix to a matching topic or new stem, never onto the active topic by default; when unsure, open a new stem.
+- Keep one subject and ongoing workstream per topic; reuse an open topic only when both match. Route a distinct question, proposal, report, or hotfix to a matching topic or new stem, never onto the active topic by default; when unsure, open a new stem. An ongoing status/tracking topic is never a catch-all for new bugs, features, or root-cause analyses.
+- A `[<topic>]^<note>` comment that raises a distinct bug, feature, or root-cause analysis opens a new topic; leave at most a one-sentence link in the origin.
 - Before a settled topic idles or closes, post an item proposing the next action and owner, or log a follow-up that has already started.
 - **Never close a feature, fix, or ticketed topic before its implementation merges and the user confirms a final `check`:** keep it open in `implementing` or `waiting` across discussion, ticketing, and `ready/` promotion (never park an unstarted `ready/` ticket in `waiting` without an open ask); when the work merges, transition to `awaiting-confirmation` with a `check` summarizing the landed change, and `wb:close` only after the user answers it.
 - Close (`wb:close`) directly (with no open asks) only when cancelled, folded into another topic (log the destination), requested via `<wb:close-request>`, or a pure one-off report with no follow-up work. **Never close a blocked, queued, or waiting topic**; use `<wb:state value="waiting" on="..."/>`.
