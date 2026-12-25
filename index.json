@@ -481,19 +481,6 @@
         }
       }
     },
-    "261225-bug-fs-write-foreign-session-key-relative-path-guard": {
-      "registered_at": "2026-12-24T17:43:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T22:22:42Z",
-        "impl": {
-          "branch": "impl/develop/nest-rage-snore"
-        }
-      }
-    },
     "261225-bug-whiteboard-execute-zero-commit-failure-detection": {
       "registered_at": "2026-12-24T17:22:23Z",
       "lease": {
@@ -522,6 +509,9 @@
           "branch": "impl/develop/rhyme-clump-cover"
         }
       }
+    },
+    "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
+      "registered_at": "2026-12-25T00:09:20Z"
     },
     "261225-bug-wsagent-conv-rec-unsynchronized-read-race": {
       "registered_at": "2026-12-24T18:06:27Z",
