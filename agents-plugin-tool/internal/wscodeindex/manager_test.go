@@ -4,9 +4,11 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,4 +535,161 @@ func TestManagerMergeNotes(t *testing.T) {
 	if got := mergeNotes(many[:maxResultNotes]); len(got) != maxResultNotes || got[maxResultNotes-1] != many[maxResultNotes-1] {
 		t.Fatalf("exactly full notes = %q", got)
 	}
+}
+
+// parseGate holds each gated parse inside its parse slot until open closes
+// or the parse's own search is canceled, and records in-slot parses in
+// total and per clone.
+type parseGate struct {
+	mu       sync.Mutex
+	inflight int
+	maxSeen  int
+	per      []int
+	entered  []int
+	open     chan struct{}
+	openOnce sync.Once
+}
+
+func newParseGate(clones int) *parseGate {
+	return &parseGate{per: make([]int, clones), entered: make([]int, clones), open: make(chan struct{})}
+}
+
+// hook is clone's parse hook; ctx is that clone's search context.
+func (g *parseGate) hook(ctx context.Context, clone int) func(string) {
+	return func(string) {
+		g.mu.Lock()
+		g.inflight++
+		g.per[clone]++
+		g.entered[clone]++
+		g.maxSeen = max(g.maxSeen, g.inflight)
+		g.mu.Unlock()
+		select {
+		case <-g.open:
+		case <-ctx.Done():
+		}
+		g.mu.Lock()
+		g.inflight--
+		g.per[clone]--
+		g.mu.Unlock()
+	}
+}
+
+func (g *parseGate) release() { g.openOnce.Do(func() { close(g.open) }) }
+
+func (g *parseGate) state() (inflight, maxSeen int, per, entered []int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.inflight, g.maxSeen, append([]int(nil), g.per...), append([]int(nil), g.entered...)
+}
+
+func TestManagerParseCapIsProcessWideAcrossClones(t *testing.T) {
+	useFakeClock(t)
+	h := newManagerHarness(t, managerConfig{}, "go")
+	limit := cap(h.m.slots)
+	// Every clone needs more parses than the whole process may run at once,
+	// so no clone finishes while the gate is closed.
+	const clones = 3
+	files := limit + 2
+	gate := newParseGate(clones)
+	type run struct {
+		opts   Options
+		want   []string
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   chan struct{}
+		res    Result
+		err    error
+	}
+	runs := make([]*run, clones)
+	for i := range runs {
+		src := map[string]string{}
+		var want []string
+		for f := 0; f < files; f++ {
+			p, name := fmt.Sprintf("f%d.go", f), fmt.Sprintf("C%dF%d", i, f)
+			src[p] = "package p\n\nfunc " + name + "() {}\n"
+			want = append(want, p+":"+name)
+		}
+		sort.Strings(want)
+		opts := h.opts(newGitRepo(t, src))
+		opts.SharedDir = filepath.Join(t.TempDir(), "shared")
+		ctx, cancel := context.WithCancel(context.Background())
+		runs[i] = &run{opts: opts, want: want, ctx: withParseHook(ctx, gate.hook(ctx, i)), cancel: cancel, done: make(chan struct{})}
+	}
+	// Release and join every search before the harness closes the manager.
+	t.Cleanup(func() {
+		gate.release()
+		for _, r := range runs {
+			r.cancel()
+			wstestutil.WaitSignal(t, "search joined", r.done)
+		}
+	})
+	for _, r := range runs {
+		go func() {
+			defer close(r.done)
+			r.res, r.err = h.m.Search(r.ctx, r.opts, Query{Pattern: "^C[0-9]F", Limit: 100})
+		}()
+	}
+
+	// The clones' parses saturate the manager's one semaphore: every slot
+	// of m.slots is held by a gated parse, none by a per-clone pool.
+	wstestutil.Wait(t, "parses fill the shared slots", func() (bool, string) {
+		in, _, per, _ := gate.state()
+		held := len(h.m.slots)
+		return in == limit && held == limit, fmt.Sprintf("in-slot %d per clone %v, m.slots held %d of %d", in, per, held, limit)
+	})
+	_, _, per, _ := gate.state()
+	victim := -1
+	for i, n := range per {
+		if n > 0 {
+			victim = i
+			break
+		}
+	}
+	if victim < 0 {
+		t.Fatalf("no clone holds a slot: %v", per)
+	}
+
+	// Canceling a search that holds slots returns only after its workers
+	// let them go, and the other clones' parses take them over while the
+	// gate is still closed.
+	runs[victim].cancel()
+	wstestutil.WaitSignal(t, "canceled search returned", runs[victim].done)
+	if !errors.Is(runs[victim].err, context.Canceled) || len(runs[victim].res.Rows) != 0 {
+		t.Fatalf("canceled search: %+v, %v", runs[victim].res, runs[victim].err)
+	}
+	wstestutil.Wait(t, "freed slots pass to the other clones", func() (bool, string) {
+		in, _, per, _ := gate.state()
+		return in == limit && per[victim] == 0, fmt.Sprintf("in-slot %d per clone %v", in, per)
+	})
+
+	gate.release()
+	for i, r := range runs {
+		if i == victim {
+			continue
+		}
+		wstestutil.WaitSignal(t, "search finished", r.done)
+		if r.err != nil {
+			t.Fatalf("clone %d: %v", i, r.err)
+		}
+		got := rowNames(r.res)
+		sort.Strings(got)
+		assertStrings(t, fmt.Sprintf("clone %d rows", i), got, r.want...)
+	}
+	_, maxSeen, _, entered := gate.state()
+	if maxSeen != limit {
+		t.Fatalf("at most %d parses ran at once, want exactly the cap %d", maxSeen, limit)
+	}
+	for i, n := range entered {
+		if i != victim && n != files {
+			t.Fatalf("clone %d parsed %d blobs, want %d", i, n, files)
+		}
+	}
+	if held := len(h.m.slots); held != 0 {
+		t.Fatalf("%d parse slots still held after every search returned", held)
+	}
+
+	// The canceled clone recovers on an ungated search.
+	got := rowNames(h.search(runs[victim].opts, "^C[0-9]F"))
+	sort.Strings(got)
+	assertStrings(t, "recovered clone", got, runs[victim].want...)
 }

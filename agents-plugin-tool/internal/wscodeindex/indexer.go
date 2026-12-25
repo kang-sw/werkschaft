@@ -383,6 +383,7 @@ func (r *refresher) work(ctx context.Context, jobs <-chan parseJob, results chan
 		case <-ctx.Done():
 			continue
 		}
+		beforeParse(ctx, job.key.oid)
 		syms, hasError, err := extract(job.key.lang, job.lang, job.data)
 		<-r.slots
 		res := parseResult{key: job.key, parsed: true, symbols: syms, hasError: hasError, paths: job.paths}
@@ -395,6 +396,20 @@ func (r *refresher) work(ctx context.Context, jobs <-chan parseJob, results chan
 		case results <- res:
 		case <-ctx.Done():
 		}
+	}
+}
+
+type parseHookKey struct{}
+
+// withParseHook is a causal test seam: a refresh under ctx calls fn with a
+// blob's oid while its worker holds a parse slot, just before extracting it.
+func withParseHook(ctx context.Context, fn func(oid string)) context.Context {
+	return context.WithValue(ctx, parseHookKey{}, fn)
+}
+
+func beforeParse(ctx context.Context, oid string) {
+	if fn, ok := ctx.Value(parseHookKey{}).(func(string)); ok && fn != nil {
+		fn(oid)
 	}
 }
 
