@@ -165,6 +165,9 @@ func TestGrammarPackBuildDeterministicAndEmbedded(t *testing.T) {
 			t.Errorf("two builds from the same module produce different %s", what)
 		}
 	}
+	if !maps.EqualFunc(first.runtime.files, second.runtime.files, bytes.Equal) {
+		t.Error("two builds from the same module produce different runtime modules")
+	}
 	embed := filepath.Join("..", "..", "internal", "wscodeindex")
 	for name, want := range map[string][]byte{
 		"SHA256SUMS":              first.sums,
@@ -298,9 +301,15 @@ func TestGrammarPackSubsetExcludesEverywhere(t *testing.T) {
 		t.Errorf("subset notices keep %s, or the README does not name %s", extra, p.name)
 	}
 
-	out, embedDir, extract := t.TempDir(), t.TempDir(), t.TempDir()
-	if err := run(dir, out, embedDir, extract, exclude); err != nil {
+	out, embedDir, extract, runtimeDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	if err := run(dir, outputs{out: out, embed: embedDir, extract: extract, runtime: runtimeDir}, exclude); err != nil {
 		t.Fatal(err)
+	}
+	if err := verifyRuntimeModule(runtimeDir, p.runtime); err != nil {
+		t.Errorf("-runtime output: %v", err)
+	}
+	if hasRuntimeFile(base.runtime, extra+"_lex_exact_gen.go") == hasRuntimeFile(p.runtime, extra+"_lex_exact_gen.go") {
+		t.Errorf("the runtime module does not follow the exclusion of %s", extra)
 	}
 	entries, err := os.ReadDir(extract)
 	if err != nil {

@@ -142,7 +142,7 @@ func TestGrammarPackAttributionPayload(t *testing.T) {
 	var outs [2]map[string][]byte
 	for i := range outs {
 		out := t.TempDir()
-		if err := run(dir, out, "", "", excludedGrammars); err != nil {
+		if err := run(dir, outputs{out: out}, excludedGrammars); err != nil {
 			t.Fatal(err)
 		}
 		outs[i] = map[string][]byte{}

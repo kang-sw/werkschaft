@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -25,7 +26,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/odvcencio/gotreesitter"
-	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
+	grammarruntime "github.com/odvcencio/gotreesitter/grammars/wsruntime"
 )
 
 const grammarModulePath = "github.com/odvcencio/gotreesitter"
@@ -390,27 +391,80 @@ func runtimeSupportFunc(name string) string {
 	return "Register" + strings.ToUpper(name[:1]) + name[1:] + "Support"
 }
 
+// grammarRuntimePath is the local runtime module scripts/grammarpack generates
+// from the selected part of the upstream grammars/runtime package.
+const grammarRuntimePath = grammarModulePath + "/grammars/wsruntime"
+
 // TestGrammarPackLeanImports keeps the aggregate grammar catalog, which embeds
-// every blob, out of the package's dependency graph.
+// every blob, and the upstream grammars/runtime package, which compiles every
+// scanner including the copyleft ports, out of the dependency graphs of this
+// package, its tests, and ws-mcp. They link only the local runtime module,
+// whose committed copy must compile every file without tags, carry the module
+// license and provenance, and hold no forbidden scanner or non-MIT file;
+// scripts/grammarpack pins it to the generator byte for byte.
 func TestGrammarPackLeanImports(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", ".").Output()
-	if err != nil {
-		t.Fatalf("go list -deps: %v", err)
-	}
-	deps := map[string]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
-		deps[strings.TrimSpace(line)] = true
-	}
-	if deps[grammarModulePath+"/grammars"] {
-		t.Fatal("wscodeindex imports the aggregate grammars package")
-	}
-	for dep := range deps {
-		if strings.HasPrefix(dep, grammarModulePath+"/grammars/") && dep != grammarModulePath+"/grammars/runtime" &&
-			!strings.HasPrefix(dep, grammarModulePath+"/grammars/internal/") {
-			t.Errorf("wscodeindex imports blob-carrying grammar package %s", dep)
+	for _, target := range [][]string{{"-test", "."}, {filepath.Join("..", "..", "cmd", "ws-mcp")}} {
+		out, err := exec.Command("go", append([]string{"list", "-deps"}, target...)...).Output()
+		if err != nil {
+			t.Fatalf("go list -deps %v: %v", target, err)
+		}
+		deps := map[string]bool{}
+		for _, line := range strings.Split(string(out), "\n") {
+			dep, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+			deps[dep] = true
+		}
+		if deps[grammarModulePath+"/grammars"] {
+			t.Errorf("%v imports the aggregate grammars package", target)
+		}
+		for dep := range deps {
+			if strings.HasPrefix(dep, grammarModulePath+"/grammars/") && dep != grammarRuntimePath &&
+				!strings.HasPrefix(dep, grammarModulePath+"/grammars/internal/") {
+				t.Errorf("%v imports grammar package %s", target, dep)
+			}
+		}
+		if !deps[grammarRuntimePath] {
+			t.Fatalf("%v does not use %s; the guard would be vacuous", target, grammarRuntimePath)
 		}
 	}
-	if !deps[grammarModulePath+"/grammars/runtime"] {
-		t.Fatal("wscodeindex does not use grammars/runtime; the guard would be vacuous")
+
+	out, err := exec.Command("go", "list", "-f",
+		"{{.Module.Replace.Path}}\t{{.Dir}}\t{{len .IgnoredGoFiles}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}", grammarRuntimePath).Output()
+	if err != nil {
+		t.Fatalf("go list %s: %v", grammarRuntimePath, err)
+	}
+	fields := strings.Split(strings.TrimSpace(string(out)), "\t")
+	if len(fields) != 5 || fields[0] != "./third_party/gotreesitter-runtime" {
+		t.Fatalf("%s is not replaced by the committed module: %q", grammarRuntimePath, out)
+	}
+	if fields[2] != "0" || fields[3] != "0" || fields[4] != "0" {
+		t.Errorf("%s has files a build without tags ignores, or tests: %q", grammarRuntimePath, out)
+	}
+	dir := fields[1]
+	for _, name := range []string{"LICENSE", "PROVENANCE"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Size() == 0 {
+			t.Errorf("runtime module lacks %s: %v", name, err)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("runtime module Go files: %v %v", files, err)
+	}
+	spdx := regexp.MustCompile(`SPDX-License-Identifier:\s*(\S+)`)
+	for _, file := range files {
+		base := filepath.Base(file)
+		for _, name := range forbiddenScannerNames {
+			if strings.HasPrefix(base, name+"_") {
+				t.Errorf("runtime module carries %s of forbidden grammar %s", base, name)
+			}
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range spdx.FindAllSubmatch(data, -1) {
+			if string(m[1]) != "MIT" {
+				t.Errorf("runtime module file %s is licensed %s", base, m[1])
+			}
+		}
 	}
 }

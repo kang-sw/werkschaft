@@ -6,14 +6,16 @@
 //
 // Usage (from agents-plugin-tool):
 //
-//	go run ./scripts/grammarpack -embed internal/wscodeindex
+//	go run ./scripts/grammarpack -embed internal/wscodeindex -runtime third_party/gotreesitter-runtime
 //	go run ./scripts/grammarpack -out DIR [-extract DIR]
 //
 // -embed refreshes the committed SHA256SUMS, THIRD_PARTY_NOTICES,
-// grammar_names_gen.go, and grammar_scanners_gen.go. -out writes the release
-// asset with its SHA256SUMS and THIRD_PARTY_NOTICES. The asset holds the
-// selected .bin blobs and the attributionFiles, all flat regular entries.
-// -extract writes only the verified blobs, for use as
+// grammar_names_gen.go, and grammar_scanners_gen.go. -runtime refreshes the
+// local runtime module the code index links instead of the upstream
+// grammars/runtime package (see runtime.go and its PROVENANCE). -out writes
+// the release asset with its SHA256SUMS and THIRD_PARTY_NOTICES. The asset
+// holds the selected .bin blobs and the attributionFiles, all flat regular
+// entries. -extract writes only the verified blobs, for use as
 // code_index.grammar_local_dir. The tool never downloads or uploads anything;
 // it reads the module from the local module cache.
 //
@@ -21,7 +23,8 @@
 // minus excludedGrammars, with no backfill. Every selected grammar must carry a
 // positive permissive license in the module's licenses/grammars.json audit, and
 // every generated scanner registration must reach only permissive runtime
-// sources; any other outcome fails the build.
+// sources; any other outcome fails the build. The runtime module holds only
+// the selected grammars' runtime files, each of them MIT code.
 package main
 
 import (
@@ -82,6 +85,7 @@ type pack struct {
 	notices     []byte
 	gen         []byte // grammar_names_gen.go
 	scanGen     []byte // grammar_scanners_gen.go
+	runtime     *runtimeModule
 }
 
 func main() {
@@ -89,18 +93,24 @@ func main() {
 	outDir := flag.String("out", "", "write the release archive, SHA256SUMS, and THIRD_PARTY_NOTICES here")
 	embedDir := flag.String("embed", "", "write SHA256SUMS, THIRD_PARTY_NOTICES, and the generated Go files here")
 	extractDir := flag.String("extract", "", "write the selected .bin blobs here")
+	runtimeDir := flag.String("runtime", "", "write the local grammar runtime module here ("+runtimeModuleDir+")")
 	flag.Parse()
-	if *outDir == "" && *embedDir == "" && *extractDir == "" {
-		fmt.Fprintln(os.Stderr, "grammarpack: pass at least one of -out, -embed, -extract")
+	if *outDir == "" && *embedDir == "" && *extractDir == "" && *runtimeDir == "" {
+		fmt.Fprintln(os.Stderr, "grammarpack: pass at least one of -out, -embed, -extract, -runtime")
 		os.Exit(2)
 	}
-	if err := run(*moduleDir, *outDir, *embedDir, *extractDir, excludedGrammars); err != nil {
+	if err := run(*moduleDir, outputs{out: *outDir, embed: *embedDir, extract: *extractDir, runtime: *runtimeDir}, excludedGrammars); err != nil {
 		fmt.Fprintln(os.Stderr, "grammarpack:", err)
 		os.Exit(1)
 	}
 }
 
-func run(moduleDir, outDir, embedDir, extractDir string, exclude []string) error {
+// outputs names the directories one run writes; an empty name skips it.
+type outputs struct {
+	out, embed, extract, runtime string
+}
+
+func run(moduleDir string, o outputs, exclude []string) error {
 	dir, version, err := locateModule(moduleDir)
 	if err != nil {
 		return err
@@ -108,6 +118,12 @@ func run(moduleDir, outDir, embedDir, extractDir string, exclude []string) error
 	p, err := buildPack(dir, version, exclude)
 	if err != nil {
 		return err
+	}
+	outDir, embedDir, extractDir := o.out, o.embed, o.extract
+	if o.runtime != "" {
+		if err := writeRuntimeModule(o.runtime, p.runtime); err != nil {
+			return err
+		}
 	}
 	if outDir != "" {
 		if err := writeFiles(outDir, map[string][]byte{p.name: p.archive, "SHA256SUMS": p.sums, "THIRD_PARTY_NOTICES": p.notices}); err != nil {
@@ -200,6 +216,9 @@ func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 		p.blobs[name] = data
 	}
 	if p.notices, err = writeNotices(moduleDir, p, exclude); err != nil {
+		return nil, err
+	}
+	if p.runtime, err = buildRuntimeModule(moduleDir, p); err != nil {
 		return nil, err
 	}
 	moduleLicense, err := os.ReadFile(filepath.Join(moduleDir, "LICENSE"))

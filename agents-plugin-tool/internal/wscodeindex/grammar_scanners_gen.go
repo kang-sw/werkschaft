@@ -2,7 +2,7 @@
 
 package wscodeindex
 
-import grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
+import grammarruntime "github.com/odvcencio/gotreesitter/grammars/wsruntime"
 
 // grammarScannerNames lists the core98 grammars whose external scanners
 // registerGrammarScanners attaches, sorted by name.

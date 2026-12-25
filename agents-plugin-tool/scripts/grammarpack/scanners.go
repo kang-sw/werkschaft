@@ -14,8 +14,9 @@ import (
 	"strings"
 )
 
-// runtimeImport is the only grammar package the code index imports.
-const runtimeImport = modulePath + "/grammars/runtime"
+// runtimeImport is the only grammar package the code index imports: the
+// local runtime module, never the upstream grammars/runtime package.
+const runtimeImport = runtimeModulePath
 
 // scannerReg is one generated registration: grammar name and the runtime's
 // Register<X>Support function for it.
@@ -32,8 +33,9 @@ type runtimeFile struct {
 	file *ast.File
 }
 
-// runtimeSources parses the runtime package files a zero-tag, CGO_ENABLED=0
-// build compiles, so the audit sees exactly the code ws-mcp links.
+// runtimeSources parses the upstream runtime package files a zero-tag,
+// CGO_ENABLED=0 build compiles: a superset of the local runtime module, so the
+// audit is at least as strict as one over the code ws-mcp links.
 func runtimeSources(runtimeDir string) ([]runtimeFile, error) {
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = "linux", "amd64", false
