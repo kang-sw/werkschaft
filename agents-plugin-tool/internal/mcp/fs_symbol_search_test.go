@@ -2,12 +2,17 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 )
@@ -294,5 +299,98 @@ func TestFSSymbolRefusesCredentialHardLink(t *testing.T) {
 	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "hit", "kind": "fn", "format": "json"})
 	if !failed || !strings.Contains(text, "extra hard link") || strings.Contains(text, "private-hit") {
 		t.Fatalf("credential alias: %v %s", failed, text)
+	}
+}
+
+// A corrupt stored path (absolute, escaping, unclean, or not slash-canonical)
+// is rejected before the ancestor walk, which never reaches "." from an
+// absolute path.
+func TestFSSymbolScopeRejectsMalformedPaths(t *testing.T) {
+	t.Parallel()
+	matcher, err := compileFSGrepGlobMatcher("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := &fsSymbolScope{root: t.TempDir(), glob: matcher, protection: newFSProtection(nil), memo: map[string]bool{}}
+	bad := []string{"", ".", "/", "/abs/a.go", "//a.go", "../a.go", "a/../../b.go", "a/../b.go", "./a.go",
+		"a//b.go", "a/", "a/.git/x.go", ".GIT/x.go", "a\x00b.go"}
+	if runtime.GOOS == "windows" {
+		bad = append(bad, `a\b.go`, "C:/a.go", "C:a.go")
+	}
+	for _, rel := range bad {
+		if sc.include(rel) {
+			t.Errorf("include(%q) accepted a malformed path", rel)
+		}
+	}
+	if !sc.include("a/b.go") || !sc.include("a.go") {
+		t.Fatal("include rejected a canonical path")
+	}
+}
+
+// Both openers deny a protected file as not found, so the index skips it
+// without a note and the text tier without a skip count.
+func TestFSSymbolOpenersDenyAsNotFound(t *testing.T) {
+	// Not parallel: the native credential deny set reads the process
+	// environment.
+	fx := newFSFixture(t, "codex")
+	credential, err := wscred.DefaultPath(os.Getenv("WS_CACHE_HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Dir(credential), filepath.Base(credential), "private")
+	mustWrite(t, fx.root, "public.go", "package p\n")
+	matcher, err := compileFSGrepGlobMatcher("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := &fsSymbolScope{root: fx.root, glob: matcher, protection: newFSProtection(nil), memo: map[string]bool{}}
+	if !sc.protection.DeniesName(credential) {
+		t.Fatalf("fixture credential %s is not denied by name", credential)
+	}
+	for name, open := range map[string]func(string) (*os.File, error){"openIndexed": sc.openIndexed, "openText": sc.openText} {
+		if f, err := open(credential); f != nil || !errors.Is(err, fs.ErrNotExist) {
+			if f != nil {
+				f.Close()
+			}
+			t.Fatalf("%s(denied) = %v, %v; want nil, fs.ErrNotExist", name, f, err)
+		}
+		f, err := open(filepath.Join(fx.root, "public.go"))
+		if err != nil {
+			t.Fatalf("%s(public): %v", name, err)
+		}
+		f.Close()
+	}
+}
+
+// The index's lower-bound note leads, then the text tier's completeness
+// notice, ahead of settings and grammar notes, so bounded direct text keeps
+// both while dropping later notes.
+func TestFSSymbolOrderNotesKeepsLowerBoundsVisible(t *testing.T) {
+	t.Parallel()
+	capNote := fmt.Sprintf("scoped row cap %d reached: counts and pages are lower bounds; narrow pattern, path, or glob", wscodeindex.RowCap)
+	if !wscodeindex.LowerBoundNote(capNote) {
+		t.Fatalf("%q is not a lower-bound note", capNote)
+	}
+	var index []string
+	for i := 0; i < 15; i++ {
+		index = append(index, fmt.Sprintf("lang%02d grammar offline (3 files use text search): %s", i, strings.Repeat("x", 120)))
+	}
+	index = append(index[:8], append([]string{capNote}, index[8:]...)...)
+	incidental := []string{fsSymbolNoteSettings, "code_index.mirror_url ignored: " + strings.Repeat("y", 150)}
+	got := fsSymbolOrderNotes(index, []string{fsSymbolNoteTextPartial}, incidental)
+	if len(got) != len(index)+3 || got[0] != capNote || got[1] != fsSymbolNoteTextPartial ||
+		got[2] != fsSymbolNoteSettings || got[4] != index[0] || got[len(got)-1] != index[len(index)-1] {
+		t.Fatalf("ordered notes = %q", got)
+	}
+	page := fsSymbolDegradedPage()
+	page.Result.Notes = got
+	text := mustFormatFSSymbol(t, page, false, fsSymbolDirect())
+	for _, want := range []string{capNote, fsSymbolNoteTextPartial, "more notes; use format"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("direct text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, index[len(index)-1]) {
+		t.Fatalf("direct text kept every note; the bound was not exercised:\n%s", text)
 	}
 }

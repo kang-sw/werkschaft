@@ -2,10 +2,29 @@
 // worktree snapshot. It does not grant filesystem access to callers.
 package wscodeindex
 
-import "os"
+import (
+	"os"
+	"strings"
+)
 
 // RowCap bounds the scoped SQL candidate stream before RE2 and pagination.
 const RowCap = 50000
+
+// rowCapNotePrefix starts the note a search whose scoped rows reached
+// RowCap adds to Result.Notes.
+const rowCapNotePrefix = "scoped row cap "
+
+// LowerBoundNote reports whether note is the row cap notice that makes a
+// result's counts and pages lower bounds. Result.Notes lists it first; a
+// caller that adds, reorders, or bounds notes keeps it ahead of the rest.
+func LowerBoundNote(note string) bool { return strings.HasPrefix(note, rowCapNotePrefix) }
+
+// LocalPath reports whether rel is a clean, relative, slash-separated path
+// strictly beneath a root (never ".") that names nothing inside .git: the
+// shape every Result row path and Query.Include argument has in an intact
+// store. An Include rejects any other spelling, such as one read back from
+// a corrupt store, before walking its ancestors.
+func LocalPath(rel string) bool { return rel != "." && textLocalPath(rel) }
 
 // Options describes a single request. A manager may serve several clones.
 type Options struct {
@@ -17,7 +36,11 @@ type Options struct {
 	// redirect Git to another repository or index are always dropped.
 	Env []string
 	// OpenDirty, when supplied, applies the host's file guard to an absolute
-	// path before any bytes enter the shared index.
+	// path before any bytes enter the shared index. An error matching
+	// fs.ErrNotExist skips the file invisibly, as if it were absent: it is
+	// neither indexed, counted, nor noted, so a guard denies a path without
+	// revealing it. Any other error marks the result partial with a generic
+	// note that names no path and carries no error text.
 	OpenDirty func(string) (*os.File, error)
 }
 

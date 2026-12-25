@@ -74,12 +74,15 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 
 	page := fsSymbolPage{Query: q}
 	defs := len(res.Rows)
+	// tier3 holds the text tier's own completeness notices, which follow
+	// the index's lower-bound notes ahead of incidental ones.
+	var tier3 []string
 	if defs >= a.limit {
 		// (41)b: definitions fill the page; the text tier is not searched.
 		if res.NextOffset == 0 {
 			res.NextOffset = a.offset + defs
 		}
-		notes = append(notes, fsSymbolNoteTextSkipped)
+		tier3 = append(tier3, fsSymbolNoteTextSkipped)
 	} else {
 		textOffset := max(0, a.offset-(res.Confirmed+res.Candidates))
 		rows, count, textErr := wscodeindex.SearchText(ctx,
@@ -97,13 +100,13 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 				res.NextOffset = a.offset + defs + len(rows)
 			}
 			if textErr != nil {
-				notes = append(notes, fsSymbolNoteTextPartial)
+				tier3 = append(tier3, fsSymbolNoteTextPartial)
 			}
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
 		default:
 			// The error text can name paths; only the fact is reported.
-			notes = append(notes, fsSymbolNoteTextFailed)
+			tier3 = append(tier3, fsSymbolNoteTextFailed)
 		}
 		if !a.respectIgnore {
 			notes = append(notes, fsSymbolNoteNoIgnore)
@@ -112,9 +115,28 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 	for i := range res.Rows {
 		res.Rows[i].Path = sc.display(res.Rows[i].Path)
 	}
-	res.Notes = append(notes, res.Notes...)
+	res.Notes = fsSymbolOrderNotes(res.Notes, tier3, notes)
 	page.Result = res
 	return formatFSSymbolPage(page, a.jsonFormat, lim)
+}
+
+// fsSymbolOrderNotes puts the index's lower-bound notes first, then the
+// text tier's completeness notices, then this call's settings and other
+// incidental notes, then the index's remaining notes, so bounded direct
+// text, which drops later notes, keeps every note that qualifies a count.
+func fsSymbolOrderNotes(index, tier3, incidental []string) []string {
+	out := make([]string, 0, len(index)+len(tier3)+len(incidental))
+	var rest []string
+	for _, n := range index {
+		if wscodeindex.LowerBoundNote(n) {
+			out = append(out, n)
+		} else {
+			rest = append(rest, n)
+		}
+	}
+	out = append(out, tier3...)
+	out = append(out, incidental...)
+	return append(out, rest...)
 }
 
 // fsSymbolDefinitions runs the Tier 1 and 2 search. Anything short of the

@@ -462,15 +462,18 @@ func registeredLiveRoots(ctx context.Context, db *sql.DB, live []string) ([]stri
 }
 
 // mergeNotes joins note groups in order without duplicates, bounded by
-// maxResultNotes.
+// maxResultNotes. Lower-bound notes (LowerBoundNote) lead, so the bound
+// never drops them however many grammar or snapshot notes there are.
 func mergeNotes(groups ...[]string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, g := range groups {
-		for _, n := range g {
-			if n != "" && !seen[n] {
-				seen[n] = true
-				out = append(out, n)
+	for _, lead := range []bool{true, false} {
+		for _, g := range groups {
+			for _, n := range g {
+				if n != "" && !seen[n] && LowerBoundNote(n) == lead {
+					seen[n] = true
+					out = append(out, n)
+				}
 			}
 		}
 	}

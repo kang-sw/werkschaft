@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -331,8 +332,11 @@ func (sc *fsSymbolScope) include(rel string) bool {
 	return v
 }
 
+// decide rejects any path that is not clean, relative, slash-separated, and
+// outside .git (a corrupt stored path, say) before the ancestor walk below,
+// which would otherwise never reach "." from an absolute path.
 func (sc *fsSymbolScope) decide(rel string) bool {
-	if rel == "" || fsSymbolGitSegment(rel) {
+	if !wscodeindex.LocalPath(rel) {
 		return false
 	}
 	inner := rel
@@ -379,14 +383,13 @@ func (sc *fsSymbolScope) openGuarded(abs string) (*os.File, bool, error) {
 	return f, false, nil
 }
 
-// openIndexed is the index's OpenDirty. A denied file answers with the
-// worktree root's directory handle, which the indexer treats as a
-// non-regular file and skips without reading it, counting it, or naming it
-// in a note the shared snapshot could later show another caller.
+// openIndexed is the index's OpenDirty. A denied file reads as not found,
+// which the indexer skips without reading it, counting it, or naming it in
+// a note the shared snapshot could later show another caller.
 func (sc *fsSymbolScope) openIndexed(abs string) (*os.File, error) {
 	f, denied, err := sc.openGuarded(abs)
 	if denied {
-		return os.Open(sc.root)
+		return nil, fs.ErrNotExist
 	}
 	return f, err
 }

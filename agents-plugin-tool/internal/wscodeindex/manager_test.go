@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -534,6 +535,85 @@ func TestManagerMergeNotes(t *testing.T) {
 	}
 	if got := mergeNotes(many[:maxResultNotes]); len(got) != maxResultNotes || got[maxResultNotes-1] != many[maxResultNotes-1] {
 		t.Fatalf("exactly full notes = %q", got)
+	}
+}
+
+// The row cap note leads the merged notes however many snapshot and grammar
+// notes precede it, so the bound never drops it.
+func TestManagerMergeNotesKeepsRowCapFirst(t *testing.T) {
+	capped := (&pager{plan: &queryPlan{}, capped: true, rowCap: 7}).result().Notes
+	if len(capped) != 1 || !LowerBoundNote(capped[0]) {
+		t.Fatalf("row cap notes %q are not lower-bound notes", capped)
+	}
+	var grammar []string
+	for i := 0; i < 2*maxResultNotes; i++ {
+		grammar = append(grammar, fmt.Sprintf("lang%02d grammar offline (1 files use text search): fetch failed", i))
+	}
+	if LowerBoundNote(grammar[0]) {
+		t.Fatalf("%q classified as a lower-bound note", grammar[0])
+	}
+	got := mergeNotes(grammar[:maxSnapshotNotes], grammar[maxSnapshotNotes:], capped)
+	total := len(grammar) + 1
+	if len(got) != maxResultNotes || got[0] != capped[0] || got[1] != grammar[0] ||
+		got[maxResultNotes-1] != fmt.Sprintf("%d more notes omitted", total-maxResultNotes+1) {
+		t.Fatalf("merged notes = %q", got)
+	}
+}
+
+// A dirty file OpenDirty denies with fs.ErrNotExist is skipped invisibly;
+// any other open error yields one generic partial note that carries no
+// path, count, or error text, including for another caller served warm.
+func TestManagerDirtyReadFailuresStayGeneric(t *testing.T) {
+	clock := useFakeClock(t)
+	h := newManagerHarness(t, managerConfig{}, "go")
+	repo := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n"})
+	repo.write("secret.go", "package a\n\nfunc Secret() {}\n")
+	detail := "private-detail-" + filepath.Base(repo.root)
+	guarded := func(fail bool) func(string) (*os.File, error) {
+		return func(p string) (*os.File, error) {
+			switch base := filepath.Base(p); {
+			case base == "secret.go":
+				return nil, fs.ErrNotExist
+			case fail && base == "broken.go":
+				return nil, fmt.Errorf("open %s: %s: %w", p, detail, fs.ErrPermission)
+			}
+			return os.Open(p)
+		}
+	}
+	opts := h.opts(repo)
+	opts.OpenDirty = guarded(false)
+	res := h.search(opts, "Alpha|Secret")
+	assertStrings(t, "denied rows", rowNames(res), "a.go:Alpha")
+	if res.Status != "" || len(res.Notes) != 0 {
+		t.Fatalf("a denied file was visible: status %q notes %q", res.Status, res.Notes)
+	}
+
+	repo.write("broken.go", "package a\n\nfunc Broken() {}\n")
+	clock.advance(snapshotTTL)
+	opts.OpenDirty = guarded(true)
+	generic := []string{"some changed files could not be read; they use text search"}
+	check := func(what string, res Result) {
+		t.Helper()
+		assertStrings(t, what+" rows", rowNames(res), "a.go:Alpha")
+		if res.Status != grammarPartial {
+			t.Fatalf("%s status = %q, want %q", what, res.Status, grammarPartial)
+		}
+		assertStrings(t, what+" notes", res.Notes, generic...)
+		joined := strings.Join(res.Notes, "\n")
+		for _, leak := range []string{repo.root, "secret", "broken", detail, "permission", "1 "} {
+			if strings.Contains(joined, leak) {
+				t.Fatalf("%s notes leak %q: %q", what, leak, res.Notes)
+			}
+		}
+	}
+	check("failing caller", h.search(opts, "Alpha|Secret|Broken"))
+
+	// Another caller within the TTL is answered from the same snapshot.
+	c := h.clone(h.shared)
+	cached := c.snapshot(repo.root)
+	check("warm caller", h.search(h.opts(repo), "Alpha|Secret|Broken"))
+	if c.snapshot(repo.root) != cached {
+		t.Fatal("the second caller was not served from the warm snapshot")
 	}
 }
 

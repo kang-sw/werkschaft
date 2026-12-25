@@ -317,7 +317,9 @@ func (r *refresher) summary(cfg snapshotConfig) (string, []string) {
 		}
 	}
 	partial(r.missing, "%d blobs are not in the local object store; their files use text search", r.missing)
-	partial(r.readFailures, "%d changed files could not be read (%v); they use text search", r.readFailures, r.readErr)
+	// The snapshot outlives this request and answers other callers warm, so
+	// the note names no path, count, or error text from one caller's opener.
+	partial(r.readFailures, "some changed files could not be read; they use text search")
 	partial(r.lost, "%d mappings lost their blob to a concurrent sweep; the next query re-indexes", r.lost)
 	partial(boolInt(r.truncated), "more than %d indexable files; the rest use text search", maxTreeEntries)
 	if r.parseFailures > 0 {

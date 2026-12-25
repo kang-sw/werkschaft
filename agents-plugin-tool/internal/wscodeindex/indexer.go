@@ -106,7 +106,6 @@ type refresher struct {
 	dirtyPending    map[string]int
 	missing         int
 	readFailures    int
-	readErr         error
 
 	pending       map[string]int
 	lost          int
@@ -496,7 +495,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	fi, err := os.Lstat(abs)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			r.readFailed(err)
+			r.readFailures++
 		}
 		return entry, nil, nil, nil
 	}
@@ -533,7 +532,11 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	hashedNs := time.Now().UnixNano()
 	data, info, err := r.readFile(abs)
 	if err != nil {
-		r.readFailed(err)
+		// fs.ErrNotExist is also how OpenDirty denies a path: skip it
+		// without counting, like a file removed since git status.
+		if !errors.Is(err, fs.ErrNotExist) {
+			r.readFailures++
+		}
 		return entry, nil, nil, nil
 	}
 	if data == nil {
@@ -584,13 +587,6 @@ func (r *refresher) keepOverlay(p string, e overlayEntry) {
 	delete(r.overlay, r.overlayUnmapped[last])
 	r.overlayUnmapped = r.overlayUnmapped[:last]
 	r.overlay[p] = e
-}
-
-func (r *refresher) readFailed(err error) {
-	r.readFailures++
-	if r.readErr == nil {
-		r.readErr = err
-	}
 }
 
 // readFile opens abs through the host guard and returns its bytes, or nil
