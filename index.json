@@ -446,7 +446,14 @@
       }
     },
     "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
-      "registered_at": "2026-12-25T00:09:20Z"
+      "registered_at": "2026-12-25T00:09:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T12:05:27Z"
+      }
     },
     "261225-chore-readme-refresh-and-standalone-plugin-soft-deprecation": {
       "registered_at": "2026-12-24T16:44:16Z"
