@@ -607,3 +607,249 @@ func TestRaceGroupStoreRoundTripAndOldDB(t *testing.T) {
 		}
 	})
 }
+
+// raceFixtureOptions reapplies newRaceFixture's lock options after fx.open
+// replaced the Hosted (a daemon restart).
+func raceFixtureOptions(fx *hostedFixture) {
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	fx.h.opts.LockProfileFile = filepath.Join(fx.exitDir, "absent-profile.json")
+	fx.h.opts.Locks = &testLockProjector{}
+}
+
+// raceWinnerNotice waits for id's single completion notice.
+func raceWinnerNotice(t *testing.T, fx *hostedFixture, id string) execNotice {
+	t.Helper()
+	var notice execNotice
+	wstestutil.Wait(t, id+" notice", func() (bool, string) {
+		got := raceNoticeFor(fx, id)
+		if len(got) == 0 {
+			return false, "no notice yet"
+		}
+		notice = got[0]
+		return true, ""
+	})
+	return notice
+}
+
+// TestRaceGroupLockedArgvRefusesMissingGrant: a race_group row is never
+// given an ungated controller argv (decision (8089)).
+func TestRaceGroupLockedArgvRefusesMissingGrant(t *testing.T) {
+	h := &Hosted{opts: HostedOptions{LockBinary: "ws-mcp"}}
+	for _, tc := range []struct {
+		name           string
+		profile        string
+		address, token string
+	}{
+		{"local_no_endpoint", "", "", ""},
+		{"local_no_token", "", "127.0.0.1:1", ""},
+		{"remote_no_address", "builder", "", "tok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := HostedJobRow{LockDomain: "d", LockLane: "build", LockProfile: tc.profile, RaceGroup: "g"}
+			argv, err := h.lockedArgv(row, []string{"payload"}, &LockSpec{Profile: tc.profile}, tc.address, tc.token)
+			if err == nil || argv != nil || !strings.Contains(err.Error(), "race_group") || !strings.Contains(err.Error(), "ungated") {
+				t.Fatalf("argv=%q err=%v", argv, err)
+			}
+		})
+	}
+}
+
+// TestRaceGroupFailoverSurvivorWins: a sibling that ends before its gate
+// (exit 3) leaves the group; the survivor's grant then wins at once and its
+// notice lists the failed sibling, which sends no mail of its own.
+func TestRaceGroupFailoverSurvivorWins(t *testing.T) {
+	fx, clock := newRaceFixture(t)
+	a := mustRaceLaunch(t, fx, "failover")
+	b := mustRaceLaunch(t, fx, "failover")
+	fx.holders.exit(a.HolderID, 3)
+	av := waitRaceTerminal(t, fx, a.ID)
+	if av.RaceOutcome != "" || av.LockOutcome == wslock.OutcomeCancelled {
+		t.Fatalf("failed sibling=%+v", av.HostedJobRow)
+	}
+	raceNoNoticeOwed(t, fx, a.ID)
+
+	grant := startRaceResolve(fx, b.ID)
+	if got := recvRace(t, "survivor's grant", grant); got.err != nil || !got.d.Win || got.d.Winner != b.ID {
+		t.Fatalf("grant=%+v", got)
+	}
+	if n := clock.count(); n != 0 {
+		t.Fatalf("lone survivor waited a tie-break window: timers=%d", n)
+	}
+	fx.holders.exit(b.HolderID, 0)
+	notice := raceWinnerNotice(t, fx, b.ID)
+	if !strings.Contains(notice.text, "race_cancelled: "+a.ID+" failed (exited with code 3)\n") {
+		t.Fatalf("winner notice=%q", notice.text)
+	}
+	if all := fx.sessions.noticeList(); len(all) != 1 {
+		t.Fatalf("notices=%+v", all)
+	}
+	if stored, ok := fx.store.row(b.ID); !ok || stored.RaceOutcome != wsracegroup.OutcomeWinner {
+		t.Fatalf("stored winner=%+v", stored)
+	}
+}
+
+// TestRaceGroupReplacementAfterPreGateFailureFreesSlot: at cap 2, a sibling
+// that fails before its gate frees its slot, so a same-token replacement is
+// admitted (and races), while the group is otherwise still at its cap.
+func TestRaceGroupReplacementAfterPreGateFailureFreesSlot(t *testing.T) {
+	fx, clock := newRaceFixture(t)
+	a := mustRaceLaunch(t, fx, "replace")
+	b := mustRaceLaunch(t, fx, "replace")
+	var capErr *wsracegroup.CapError
+	if _, err := raceLaunch(t, fx, true, LockSpec{Lane: "build", RaceGroup: "replace"}); !errors.As(err, &capErr) || capErr.Max != wsracegroup.DefaultMaxSiblings {
+		t.Fatalf("third sibling at cap err=%v", err)
+	}
+	fx.holders.exit(a.HolderID, 3)
+	waitRaceTerminal(t, fx, a.ID)
+
+	c := mustRaceLaunch(t, fx, "replace")
+	if c.Terminal() || c.HolderID == "" || c.RaceOutcome != "" {
+		t.Fatalf("replacement=%+v", c.HostedJobRow)
+	}
+	if _, err := raceLaunch(t, fx, true, LockSpec{Lane: "build", RaceGroup: "replace"}); !errors.As(err, &capErr) {
+		t.Fatalf("group refilled to cap, err=%v", err)
+	}
+
+	grant := startRaceResolve(fx, c.ID)
+	clock.fire(t, 1)
+	if got := recvRace(t, "replacement's grant", grant); got.err != nil || !got.d.Win || got.d.Winner != c.ID {
+		t.Fatalf("grant=%+v", got)
+	}
+	bv := waitRaceTerminal(t, fx, b.ID)
+	if bv.RaceOutcome != wsracegroup.OutcomeLost || bv.LockOutcome != wslock.OutcomeCancelled {
+		t.Fatalf("loser=%+v", bv.HostedJobRow)
+	}
+	fx.holders.exit(c.HolderID, 0)
+	notice := raceWinnerNotice(t, fx, c.ID)
+	if !strings.Contains(notice.text, a.ID+" failed (exited with code 3)") || !strings.Contains(notice.text, b.ID+" race_lost") {
+		t.Fatalf("winner notice=%q", notice.text)
+	}
+	if all := fx.sessions.noticeList(); len(all) != 1 {
+		t.Fatalf("notices=%+v", all)
+	}
+}
+
+// TestRaceGroupStopPendingSiblingLeavesSurvivorRacing: a caller exec.stop on
+// a sibling not yet granted removes only that sibling (decision (8089)); the
+// survivor already waiting in the tie-break round is decided at once and
+// wins, and the stopped sibling sends no mail.
+func TestRaceGroupStopPendingSiblingLeavesSurvivorRacing(t *testing.T) {
+	fx, clock := newRaceFixture(t)
+	a := mustRaceLaunch(t, fx, "stop")
+	b := mustRaceLaunch(t, fx, "stop")
+	grant := startRaceResolve(fx, a.ID)
+	// a is inside the collection round once its window timer is armed.
+	wstestutil.Wait(t, "a's grant round open", func() (bool, string) {
+		return clock.count() >= 1, fmt.Sprintf("timers armed: %d", clock.count())
+	})
+
+	bv, err := fx.h.Stop("lead", b.ID)
+	if err != nil || !bv.Terminal() || bv.RaceOutcome == wsracegroup.OutcomeLost {
+		t.Fatalf("stopped sibling=%+v err=%v", bv.HostedJobRow, err)
+	}
+	if got := recvRace(t, "survivor's grant", grant); got.err != nil || !got.d.Win || got.d.Winner != a.ID {
+		t.Fatalf("grant=%+v", got)
+	}
+	raceNoNoticeOwed(t, fx, b.ID)
+	if v, err := fx.h.Get("lead", a.ID); err != nil || v.Terminal() || v.RaceOutcome != wsracegroup.OutcomeWinner {
+		t.Fatalf("survivor=%+v err=%v", v.HostedJobRow, err)
+	}
+	fx.holders.exit(a.HolderID, 0)
+	notice := raceWinnerNotice(t, fx, a.ID)
+	if !strings.Contains(notice.text, "race_cancelled: "+b.ID+" failed (") {
+		t.Fatalf("winner notice=%q", notice.text)
+	}
+	if all := fx.sessions.noticeList(); len(all) != 1 {
+		t.Fatalf("notices=%+v", all)
+	}
+}
+
+// TestRaceGroupLateLostAfterEndIsIdempotent: a late-lost record for a job
+// an OnLose stop already ended does not end or store it a second time.
+func TestRaceGroupLateLostAfterEndIsIdempotent(t *testing.T) {
+	fx, _ := newRaceFixture(t)
+	a := mustRaceLaunch(t, fx, "late")
+	if _, err := fx.h.Stop("lead", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	fx.h.mu.Lock()
+	j := fx.h.jobs[a.ID]
+	j.holderPinned = true
+	before, seq := j.row, j.endSeq
+	fx.h.mu.Unlock()
+	v := fx.h.raceLateLost(j, "exec-other")
+	fx.h.mu.Lock()
+	after, afterSeq, pinned, lostWinner := j.row, j.endSeq, j.holderPinned, j.raceLostWinner
+	fx.h.mu.Unlock()
+	if after.EndedAt != before.EndedAt || after.State != before.State || afterSeq != seq || pinned || lostWinner != "" {
+		t.Fatalf("re-ended: endedAt %d->%d state %s->%s endSeq %d->%d pinned=%v lost=%q", before.EndedAt, after.EndedAt, before.State, after.State, seq, afterSeq, pinned, lostWinner)
+	}
+	if !v.Terminal() || v.Outcome != OutcomeAsync {
+		t.Fatalf("view=%+v", v)
+	}
+}
+
+// TestRaceGroupRestoredRowRejectsTokenReuse: the coordinator forgets every
+// group at a daemon restart, but a restored row (running or terminal) still
+// carrying the owner's token refuses its reuse as resolved (decision (8081)),
+// so a second race cannot start while the pre-restart winner may still run.
+func TestRaceGroupRestoredRowRejectsTokenReuse(t *testing.T) {
+	fx, clock := newRaceFixture(t)
+	a := mustRaceLaunch(t, fx, "keep")
+	b := mustRaceLaunch(t, fx, "keep")
+	grant := startRaceResolve(fx, a.ID)
+	clock.fire(t, 1)
+	if got := recvRace(t, "a's grant", grant); got.err != nil || !got.d.Win {
+		t.Fatalf("grant=%+v", got)
+	}
+	waitRaceTerminal(t, fx, b.ID)
+	solo := mustRaceLaunch(t, fx, "gone")
+	fx.holders.exit(solo.HolderID, 0)
+	waitRaceTerminal(t, fx, solo.ID)
+
+	if err := fx.h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fx.open(time.Hour)
+	raceFixtureOptions(fx)
+	if v, err := fx.h.Get("lead", a.ID); err != nil || v.Terminal() || v.RaceGroup != "keep" {
+		t.Fatalf("restored winner=%+v err=%v", v.HostedJobRow, err)
+	}
+	fx.h.mu.Lock()
+	jobs := len(fx.h.jobs)
+	fx.h.mu.Unlock()
+	fx.sessions.mu.Lock()
+	approvals := len(fx.sessions.approvals)
+	fx.sessions.mu.Unlock()
+	for _, group := range []string{"keep", "gone"} {
+		_, err := raceLaunch(t, fx, true, LockSpec{Lane: "build", RaceGroup: group})
+		var resolved *wsracegroup.ResolvedError
+		if !errors.As(err, &resolved) || resolved.Group != group || !strings.Contains(err.Error(), "race_group") {
+			t.Fatalf("reuse of %q after restart err=%v", group, err)
+		}
+	}
+	fx.h.mu.Lock()
+	jobsAfter, reserved := len(fx.h.jobs), len(fx.h.race.reserved)
+	fx.h.mu.Unlock()
+	fx.sessions.mu.Lock()
+	approvalsAfter := len(fx.sessions.approvals)
+	fx.sessions.mu.Unlock()
+	if jobsAfter != jobs || reserved != 0 || approvalsAfter != approvals {
+		t.Fatalf("rejected reuse reached admission: jobs %d->%d reserved=%d approvals %d->%d", jobs, jobsAfter, reserved, approvals, approvalsAfter)
+	}
+	if _, _, _, ok := fx.h.race.coord.Outcome(a.ID); ok {
+		t.Fatal("restart kept coordinator state")
+	}
+	// A new token, and the same token under another owner, still race.
+	if v := mustRaceLaunch(t, fx, "fresh"); v.Terminal() || v.HolderID == "" {
+		t.Fatalf("fresh token=%+v", v.HostedJobRow)
+	}
+	payload, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := fx.launch(context.Background(), nil, HostedLaunch{Owner: "other", Tool: "exec.locked", Argv: []string{payload, "payload"}, Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "build", RaceGroup: "keep"}})
+	if err != nil || other.Terminal() || other.HolderID == "" {
+		t.Fatalf("other owner's token=%+v err=%v", other.HostedJobRow, err)
+	}
+}

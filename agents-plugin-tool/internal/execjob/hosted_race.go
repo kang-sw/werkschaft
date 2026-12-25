@@ -85,7 +85,7 @@ type raceAdmission struct {
 // raceAdmit reserves the job's exec id and admits it to its group. Cap and
 // resolved-token rejections return here, before any approval wait.
 func (h *Hosted) raceAdmit(owner string, spec *LockSpec) (*raceAdmission, error) {
-	id, err := h.reserveRaceID()
+	id, err := h.reserveRaceID(owner, spec.RaceGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -113,13 +113,21 @@ func (h *Hosted) raceAbandon(a *raceAdmission, cause error) {
 
 // reserveRaceID draws an unused exec id and reserves it against every other
 // draw until the job is admitted under it (or the admission is abandoned).
-func (h *Hosted) reserveRaceID() (string, error) {
+// A token whose (owner, race_group) a restored row still carries is refused
+// as resolved: the coordinator's memory-only state did not survive the
+// restart, and a pre-restart winner may still run under its holder
+// (decision (8081), best effort while the row is retained).
+func (h *Hosted) reserveRaceID(owner, group string) (string, error) {
 	for i := 0; i < 16; i++ {
 		id, err := h.newID(false)
 		if err != nil {
 			return "", err
 		}
 		h.mu.Lock()
+		if h.raceRestoredLocked(owner, group) {
+			h.mu.Unlock()
+			return "", fmt.Errorf("exec.locked: %w", &wsracegroup.ResolvedError{Group: group})
+		}
 		_, taken := h.jobs[id]
 		_, pending := h.deleting[id]
 		_, reserved := h.race.reserved[id]
@@ -131,6 +139,17 @@ func (h *Hosted) reserveRaceID() (string, error) {
 		h.mu.Unlock()
 	}
 	return "", errors.New("exec: could not draw an unused exec id")
+}
+
+// raceRestoredLocked reports whether a row loaded at daemon start (running
+// or terminal) belongs to owner's race_group token. h.mu is held.
+func (h *Hosted) raceRestoredLocked(owner, group string) bool {
+	for _, j := range h.jobs {
+		if (j.restored || j.restoredTerminal) && j.row.RaceGroup == group && j.row.Owner == owner {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hosted) unreserveRaceID(id string) {
@@ -299,6 +318,12 @@ func (h *Hosted) raceView(v HostedView) HostedView {
 func (h *Hosted) raceLateLost(j *hostedJob, winner string) HostedView {
 	h.mu.Lock()
 	j.holderPinned = false
+	if j.row.Terminal() {
+		// OnLose's stop ended the still-starting job first: its End and
+		// settlement already ran once, so it is not ended again.
+		h.mu.Unlock()
+		return h.view(j, OutcomeAsync)
+	}
 	j.raceLostWinner = winner
 	j.row.State = HostedStopped
 	if j.row.StartedAt == 0 {

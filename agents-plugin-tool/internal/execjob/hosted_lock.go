@@ -189,19 +189,23 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 // policy checks and, for local payloads, resolution and script spilling. Stored
 // Argv, Command and approval previews continue to describe the payload.
 // raceAddress and raceToken are the job's grant endpoint and secret; they are
-// forwarded only for a race_group row.
-func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec, raceAddress, raceToken string) []string {
+// forwarded only for a race_group row, which without both is refused rather
+// than started ungated (decision (8089)).
+func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec, raceAddress, raceToken string) ([]string, error) {
 	if row.LockDomain == "" {
-		return payload
+		return payload, nil
+	}
+	if row.RaceGroup != "" && (raceAddress == "" || raceToken == "") {
+		return nil, errors.New("exec.locked: race_group sibling has no winner grant endpoint; refusing to start it ungated")
 	}
 	argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}
 	// finish closes the controller flags; a race_group sibling's grant
 	// endpoint and secret are the last controller flags before "--".
-	finish := func() []string {
-		if row.RaceGroup != "" && raceAddress != "" && raceToken != "" {
+	finish := func() ([]string, error) {
+		if row.RaceGroup != "" {
 			argv = append(argv, "--race-address", raceAddress, "--race-token", raceToken)
 		}
-		return append(append(argv, "--"), payload...)
+		return append(append(argv, "--"), payload...), nil
 	}
 	if row.LockTimeoutSec > 0 && row.LockProfile == "" {
 		argv = append(argv, "--timeout", fmt.Sprintf("%ds", row.LockTimeoutSec))

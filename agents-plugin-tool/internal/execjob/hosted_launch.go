@@ -472,7 +472,19 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	launchRow := j.row
 	raceAddress, raceToken := j.raceAddress, j.raceToken
 	h.mu.Unlock()
-	argv = h.lockedArgv(launchRow, argv, req.Lock, raceAddress, raceToken)
+	if argv, err = h.lockedArgv(launchRow, argv, req.Lock, raceAddress, raceToken); err != nil {
+		// A race_group sibling without its grant endpoint never starts
+		// ungated: a stop that ended it already (and cleared its token)
+		// answers as closed, anything else fails the start.
+		h.mu.Lock()
+		closed := j.row.Terminal()
+		h.mu.Unlock()
+		unlockAuthority()
+		if closed {
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		return h.failStart(j, holder, err)
+	}
 	if req.Probe != nil {
 		argv = h.probeArgv(launchRow, argv, req.Probe, j.remoteCancelAddress, j.remoteCancelToken)
 	} else if remote {
