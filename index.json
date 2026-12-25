@@ -447,7 +447,14 @@
       "registered_at": "2026-12-24T11:47:32Z"
     },
     "261224-feat-new-session-modal-rework-and-native-harness-tiers": {
-      "registered_at": "2026-12-24T07:16:27Z"
+      "registered_at": "2026-12-24T07:16:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:30:14Z"
+      }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
