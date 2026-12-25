@@ -122,12 +122,55 @@ test('registered alps casts both shadow maps, pans as a single window, freezes a
   assert.equal(gl.getError(), gl.NO_ERROR);
 });
 
+test('the shadow projection follows cumulative light rotation, independent of wind and camera', () => {
+  const { gl, calls } = valleyGL(4096);
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alps', gl);
+  const env = sky.getEnvironmentState();
+  const view = { getEnvironmentFrame: () => env, getEnvironmentState: () => env, bindSamplers: sky.bindSamplers };
+  function render(angle: number, yaw: number) {
+    calls.length = 0;
+    env.keyDir = [Math.cos(angle * DEG), Math.sin(angle * DEG), 0];
+    const camera = buildCamera({ ...ground.getCameraDefaults(), width: 826, height: 480, yaw: yaw * DEG });
+    ground.update?.(angle, .03, env);
+    const stats = ground.render(camera, view);
+    const draws = calls.filter(c => c.name.startsWith('draw') && c.name !== 'drawBuffers');
+    assert.equal(stats.drawCalls, draws.length);
+    const directions = values(calls, 'uShadowDir');
+    assert.ok(directions.length > 0);
+    for (const dir of directions) assert.deepEqual(dir, directions[0]);
+    return { cascades: new Set(draws.filter(d => d.framebuffer).map(d => d.framebuffer)).size,
+      shadow: directions[0], light: values(calls, 'uKeyDir')[0] };
+  }
+  try {
+    const first = render(45, 0);
+    assert.equal(first.cascades, 2);
+    assert.deepEqual(first.shadow, first.light);
+    for (const [angle, pan] of [[45, 3], [45.009, -3], [45.018, 0]] as const) {
+      const hit = render(angle, pan);
+      assert.equal(hit.cascades, 0);
+      assert.deepEqual(hit.shadow, first.shadow);
+      if (angle > 45) assert.notDeepEqual(hit.light, hit.shadow);
+    }
+    const next = render(45.027, 0);
+    assert.equal(next.cascades, 2);
+    assert.deepEqual(next.shadow, next.light);
+    assert.notDeepEqual(next.shadow, first.shadow);
+    assert.equal(render(45.027, 3).cascades, 0);
+    assert.equal(render(140, 0).cascades, 2);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+});
+
 test('context loss stops drawing and rebuilds both shadow maps within the replacement context limits', () => {
   const original = valleyGL(4096), replacement = valleyGL(2048);
   const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
   const ground = defaultGroundRegistry.create('alps', original.gl);
   const camera = buildCamera({ ...ground.getCameraDefaults(), width: 351, height: 558 });
   try {
+    ground.render(camera, sky);
     original.calls.length = 0;
     ground.onContextLost!();
     assert.equal(ground.render(camera, sky).drawCalls, 0);
@@ -136,6 +179,8 @@ test('context loss stops drawing and rebuilds both shadow maps within the replac
     assert.deepEqual(replacement.calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)),
       [[2048, 2048], [2048, 2048]]);
     assert.ok(ground.render(camera, sky).drawCalls > 0);
+    const clears = replacement.calls.filter(c => c.name === 'clear' && c.framebuffer);
+    assert.equal(new Set(clears.map(c => c.framebuffer)).size, 2);
   } finally {
     ground.dispose();
     sky.dispose();

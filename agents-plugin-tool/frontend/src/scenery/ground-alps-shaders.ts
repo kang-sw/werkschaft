@@ -30,11 +30,14 @@ void main() {
 const LIGHT = `
 // Orthographic sun projection. span = depth along valley at map centre,
 // half width in metres. Both cascades share the same depth scale.
+// Receivers must sample in the projection that wrote the shadow maps.
+// uKeyDir still tracks the current sun or moon for surface lighting.
+uniform vec3 uShadowDir;
 vec3 towardsSun(vec3 point, vec2 span) {
-  vec3 across = normalize(vec3(uKeyDir.z, 0., -uKeyDir.x));
-  vec3 up = cross(uKeyDir, across);
+  vec3 across = normalize(vec3(uShadowDir.z, 0., -uShadowDir.x));
+  vec3 up = cross(uShadowDir, across);
   vec3 d = point - vec3(0.,0.,span.x);
-  return vec3(dot(d, across)/span.y, dot(d, up)/span.y, -dot(d, uKeyDir)/23000.);
+  return vec3(dot(d, across)/span.y, dot(d, up)/span.y, -dot(d, uShadowDir)/23000.);
 }
 `;
 

@@ -11,11 +11,15 @@ import { pastureFrame, PASTURE_ELEVATION, PASTURE_PARALLAX_SHIFT, PASTURE_PRECIP
 import { buildRange, buildValley, buildSpur, scatterTrees, scatterTussocks } from './ground-alps-terrain.ts';
 import { buildFalls, buildLookout, buildSpruce, buildVillage } from './ground-alps-details.ts';
 import * as shader from './ground-alps-shaders.ts';
-import { createNoise2D } from './math-utils.ts';
-import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState } from './types.ts';
+import { createNoise2D, DEG } from './math-utils.ts';
+import type { GroundAdapter, GroundFrameInput, SkyBaseGroundView, SkyCameraState, Vec3 } from './types.ts';
 
 const EYE = MEADOW_CAMERA.eye + MEADOW_CAMERA.climb * PASTURE_ELEVATION;
 const TILT = MEADOW_CAMERA.tilt + MEADOW_CAMERA.pitch * PASTURE_ELEVATION;
+
+// At 0.02 degrees, a kilometre of separation between caster and receiver
+// moves the shadow by ~35 cm, well under one valley texel (1.63 m).
+const SHADOW_COS = Math.cos(.02 * DEG);
 
 function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
   const kit = createPastureDrawKit(gl, scene);
@@ -56,11 +60,14 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
     const valley = cascade(Math.min(4096, limit), 2940, 3330);
     const range = cascade(Math.min(3072, limit), 8540, 10400);
     let shadow: typeof valley | null = null;
+    let shadowDir: Vec3 = [0, 0, 0]; // invalid until both maps have been drawn
     function configure(program: WebGLProgram) {
       const u = (name: string) => gl.getUniformLocation(program, name);
+      const direction = u('uShadowDir');
       const span = u('uShadowSpan'), a = u('uValleyMap'), b = u('uRangeMap');
       const near = u('uValleySpan'), far = u('uRangeSpan');
       return () => {
+        gl.uniform3f(direction, ...shadowDir);
         gl.uniform2f(span, shadow?.centre ?? 0, shadow?.radius ?? 0);
         if (shadow) return;
         gl.uniform2f(near, valley.centre, valley.radius);
@@ -115,17 +122,27 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       kit.mesh(MEADOW_FLOWER_VERT, MEADOW_GRASS_FRAG, flowers.verts, [3], flowers.idx, d.flowerN, d.fPos, d.fVar),
     ];
 
-    function draw(frame: Frame) {
-      gl.depthFunc(gl.LESS);
-      gl.clearDepth(1);
-      for (const map of [valley, range]) {
-        shadow = map;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, map.target);
-        gl.viewport(0, 0, map.size, map.size);
-        gl.clear(gl.DEPTH_BUFFER_BIT);
-        for (const pass of casts) pass(frame);
+    function draw(frame: Frame, light: Vec3) {
+      // Both cascades are fixed in world space. Compare unit vectors against
+      // the last bake, never against the previous frame, so slow drift adds up.
+      const alignment = shadowDir[0] * light[0] + shadowDir[1] * light[1] + shadowDir[2] * light[2];
+      const refresh = alignment < SHADOW_COS;
+      if (refresh) {
+        gl.depthFunc(gl.LESS);
+        gl.clearDepth(1);
+        shadowDir = light;
+        // Wind deflects the foliage by less than one depth texel. Keep the
+        // caster pose stable across refreshes while visible branches sway.
+        const still = { ...frame, time: 0 };
+        for (const map of [valley, range]) {
+          shadow = map;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, map.target);
+          gl.viewport(0, 0, map.size, map.size);
+          gl.clear(gl.DEPTH_BUFFER_BIT);
+          for (const pass of casts) pass(still);
+        }
+        shadow = null;
       }
-      shadow = null;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, frame.w, frame.h);
       gl.depthFunc(gl.ALWAYS);
@@ -147,7 +164,7 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       gl.disable(gl.BLEND);
       gl.depthRange(0, .5);
       for (const pass of lookout) pass(frame);
-      return 2 * casts.length + lit.length + 2 + lookout.length;
+      return (refresh ? 2 * casts.length : 0) + lit.length + 2 + lookout.length;
     }
     return { draw, dispose, forget: kit.forget, grass: d.grassN + tussocks.length / 8 };
   } catch (err) {
@@ -171,7 +188,8 @@ export function createAlpsGround(gl: WebGL2RenderingContext): GroundAdapter {
     scene.sky = sky;
     const tp = stageLighting(env);
     const [x, y, z] = tp.keyDir, c = Math.cos(shader.HEADING), s = Math.sin(shader.HEADING);
-    tp.keyDir = [x! * c - z! * s, y!, x! * s + z! * c];
+    const light: Vec3 = [x! * c - z! * s, y!, x! * s + z! * c];
+    tp.keyDir = light;
     scene.lighting = tp;
     const reduced = input?.reducedMotion;
     pastureFrame(input?.width ?? camera.width ?? width, input?.height ?? camera.height ?? height,
@@ -190,7 +208,7 @@ export function createAlpsGround(gl: WebGL2RenderingContext): GroundAdapter {
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     try {
-      let drawCalls = resources.draw(frame);
+      let drawCalls = resources.draw(frame, light);
       if (precipitationActive(env)) {
         precip ??= createStagePrecip(gl);
         precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [p[0], EYE + p[1], 0], [TILT, .15, MEADOW_CAMERA.far]);
