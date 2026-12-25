@@ -15,10 +15,11 @@ import (
 func fixtureLanguage(t *testing.T, name string) *gotreesitter.Language {
 	t.Helper()
 	moduleDir, _ := pinnedGrammarModule(t)
-	lang, err := loadGrammarLanguage(name, pinnedGrammarBlob(t, moduleDir, name))
+	lang, release, err := loadGrammarLanguage(name, pinnedGrammarBlob(t, moduleDir, name))
 	if err != nil {
 		t.Fatalf("load %s: %v", name, err)
 	}
+	t.Cleanup(release)
 	return lang
 }
 
