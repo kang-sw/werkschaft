@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 3423abaf7dbcf3b6
 sage-review-design-reviewed: 3423abaf7dbcf3b6
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # ws exec per-job GOTMPDIR lands inside the protected daemon cache
