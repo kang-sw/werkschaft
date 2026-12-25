@@ -255,6 +255,20 @@ func ensureLockedResult(ctx context.Context, dir string, o EnsureOptions) (*Clie
 	}
 	owner.Close()
 	ready, err := launchCore(ctx, dir, o)
+	// Only an opt-in PrepareLaunch attempt is classified retryable, after it
+	// joined its own child and released the hook. Every other launch error,
+	// including PrepareLaunch and start errors, fails on the first attempt.
+	for attempt := 1; ; attempt++ {
+		retry, ok := err.(*holderLaunchRetry)
+		if !ok {
+			break
+		}
+		if attempt >= holderLaunchAttempts || ctx.Err() != nil {
+			ready, err = retry.ready, retry.err
+			break
+		}
+		ready, err = launchCore(ctx, dir, o)
+	}
 	if err != nil {
 		if holderKind(o.Kind).isShard() && unpublishedShardSafe(dir, gen, o.Observe) {
 			return nil, false, true, err

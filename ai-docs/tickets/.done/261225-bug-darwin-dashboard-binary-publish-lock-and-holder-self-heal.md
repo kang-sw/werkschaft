@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 590c67f3f2a7330c
+completed: 2026-12-25
 ---
 
 # Fix macOS Dashboard Binary Overwrite Race via Publisher Lock Split and Holder Self-Heal
@@ -121,3 +122,13 @@ Implement the complete macOS canonical-binary protection and self-healing path a
      - `GOOS=linux go build ./...` and `GOOS=windows go build ./...` compile parity checks.
 
 Done when items 1-4 are implemented, the Row 85 entry is present, and every verification command above passes on darwin with the Linux and Windows cross-builds clean.
+
+### Result (e2e82e9881) - 2026-12-25
+
+- Darwin candidates stage a verified twin without publishing. The winner publishes a separate, single-link `0755` canonical executable under a persistent publisher lock, uses direct `setsid` to retain starter ancestry, and waits for executable identity before unlocking. The launch sequence is shared with Windows, which retains its environment and handle setup.
+- Core, PTY and Shard launches restore the canonical path from verified bytes. A busy starter causes the holder to drop the publisher lock before waiting. With `PrepareLaunch`, bootstrap makes at most three attempts. Each retry releases the publisher and reaps its own child. A forwarded mismatched record can also trigger the bounded retry, but the existing service and record are preserved. Fresh mismatch cleanup checks death and record identity under nonblocking locks.
+- Per (7521), this targets 0.57.0 only. The lead allocated T0 Row 89 in place of Row 85 because other work reserved Rows 85–88. The runbook distinguishes Python starter staging from daemon and holder execution.
+- Isolated Darwin race runs covered `internal/wsholdergo` and the affected holder tests again after the cancellation fixture repair. The first `internal/wsdashboard` run reached the 40-minute package timeout after 3,987 passes and seven skips. A second run of every unfinished selector plus the affected launch tests passed, including `TestFirstPaintStyleInServedPageHeads`. Comparing both logs with `go test -race -list` accounted for all 4,329 selected tests, with 4,321 passes and eight fixture or opt-in skips.
+- The lead excluded `TestLaunchdSpawnRunsAndCleansUp` and restricted `cmd/ws-mcp` to safe fixtures to avoid live launchctl and process cutover. The command race run passed with `-run '^Test(Darwin.*|ThreeProcess.*|SelfSpawn.*|HolderPTYDashboard.*|HolderPTYDistinctExecutableGenerations|ProductionCoreCutover|CoreRoutingProductionShardFirstEmptyRoot|DashboardReplacementLifetimeWiring|DaemonServeImagePredicate)$'` and no leaked direct children.
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `go vet` of the three affected packages on Darwin, Linux and Windows, Linux and Windows amd64 `CGO_ENABLED=0 go build ./...`, and `git diff --check` passed. Zero build or vet warnings. Cross-platform checks were compile-only.
+- Full review of `ee4876c262..e2e82e9881` recorded four clean large-tier receipts for correctness, fit, tests and performance. No Critical or Important findings. Minor follow-ups include avoiding stdout writes after the identity pipe closes and considering backoff for persistent daemon identity failures within the existing Windows-compatible startup deadline.
