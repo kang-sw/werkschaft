@@ -559,6 +559,9 @@
         }
       }
     },
+    "261225-feat-ready-promotion-signal-and-wb-state-rules": {
+      "registered_at": "2026-12-25T10:39:50Z"
+    },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
       "registered_at": "2026-12-25T07:09:37Z"
     },
