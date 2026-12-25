@@ -390,19 +390,6 @@
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
-    "261224-feat-new-session-modal-rework-and-native-harness-tiers": {
-      "registered_at": "2026-12-24T07:16:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:30:32Z",
-        "impl": {
-          "branch": "impl/develop/food-pout-salsa"
-        }
-      }
-    },
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z",
       "lease": {
@@ -418,42 +405,6 @@
     },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
-    },
-    "261225-bug-child-compaction-latest-instruction-ignores-mailbox": {
-      "registered_at": "2026-12-25T08:44:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T10:30:52Z",
-        "impl": {
-          "branch": "impl/develop/arise-wise-hurt"
-        }
-      }
-    },
-    "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
-      "registered_at": "2026-12-25T02:41:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T07:13:57Z",
-        "impl": {
-          "branch": "impl/develop/flop-panic-okay"
-        }
-      }
-    },
-    "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
-      "registered_at": "2026-12-25T00:09:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T12:05:27Z"
-      }
     },
     "261225-chore-readme-refresh-and-standalone-plugin-soft-deprecation": {
       "registered_at": "2026-12-24T16:44:16Z"
@@ -544,6 +495,9 @@
           "branch": "impl/develop/poem-slaw-saggy"
         }
       }
+    },
+    "261225-feat-exec-locked-race-group-multi-host": {
+      "registered_at": "2026-12-25T12:18:13Z"
     },
     "261225-feat-fs-grep-hybrid-usage-and-lexical-kinds": {
       "registered_at": "2026-12-24T17:23:32Z",
