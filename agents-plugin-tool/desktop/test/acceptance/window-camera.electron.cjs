@@ -18,6 +18,7 @@ const repo = path.resolve(desktop, '../..');
 const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   console.log('SKIP real Electron acceptance: set WS_ELECTRON_ACCEPTANCE=1');
@@ -88,11 +89,9 @@ async function runElectron() {
   console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
-  // Assertions hardcoded to macOS window metrics are reported as not run on
-  // Windows (fractional display scale rounds content sizes), never passed.
+  // Any assertion gated off on a platform must be reported as not run here,
+  // never passed (checks.json notRun; a non-empty list ends ACCEPTANCE INCOMPLETE).
   const notRun = [];
-  const MAC_GEOMETRY = 'mac-geometry: Windows harness port follow-up';
-  const macGeometry = process.platform !== 'win32';
   const skipped = (name, reason, detail = {}) => { notRun.push({ name, reason, ...detail }); console.log('NOT-RUN', name, reason, JSON.stringify(detail)); };
   async function deadline(label, work, budget = waitBudgetMs()) {
     let timer;
@@ -155,6 +154,7 @@ async function runElectron() {
   ipcMain.handle(DASHBOARD.TITLEBAR_REPORT, () => null);
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'window-camera-probe.cjs') });
   const windows = [];
+  const requestedSize = new Map(); // window -> requested content size (DIP)
   function make(width = 1100, preload = path.join(desktop, 'electron/preload.cjs')) {
     const win = new BrowserWindow({ show: true, useContentSize: true, width, height: 720,
       webPreferences: { ...policy.webPreferences({ preload, devTools: true }), backgroundThrottling: false } });
@@ -162,6 +162,7 @@ async function runElectron() {
     // completing; log it so a stalled 'closed' wait names the cause.
     win.webContents.on('will-prevent-unload', () => console.log('WILL-PREVENT-UNLOAD window', win.id));
     windows.push(win);
+    requestedSize.set(win, { width, height: 720 });
     return win;
   }
   let main = make();
@@ -572,22 +573,29 @@ async function runElectron() {
     pass('4.stale-apply-after-receiver-retirement');
   }
   async function applySecondary() {
-    // 720 DIP square contained in 1100x720 at 125% zoom. The preview
-    // starts 152 CSS px from the left, with a 576x576 CSS target.
     wc.setZoomFactor(1.25);
     secondary.webContents.setZoomFactor(1.25);
     await paint(wc);
+    // Expected viewport, drag, crop rect and image size are derived from native
+    // metrics (content bounds, display scale factor, work area, requested size)
+    // and the applied zoom, never from renderer-measured values; a work-area
+    // clamp or fractional Windows scale is followed by the derivation.
+    const metrics = win => {
+      const contentBounds = win.getContentBounds();
+      const display = screen.getDisplayMatching(win.getBounds());
+      return { contentBounds: { width: contentBounds.width, height: contentBounds.height }, scaleFactor: display.scaleFactor,
+        workArea: display.workArea, requested: requestedSize.get(win) };
+    };
+    const zoom = wc.getZoomFactor();
+    assert.equal(secondary.webContents.getZoomFactor(), zoom);
+    const derived = deriveSecondaryCrop({ main: metrics(main), secondary: metrics(secondary), zoom });
     await hover(secondary.webContents);
     const start = (await events()).length;
     key(secondary.webContents);
     const capture = await frozen(start);
     await assertShortcut(start, secondary);
     const mainViewport = await js(wc, '[innerWidth,innerHeight]');
-    if (macGeometry) {
-      assert.deepEqual(capture.viewport, { width: 576, height: 576 });
-      assert.deepEqual(mainViewport, [880, 576]);
-    }
-    drag(192, 96, 320, 160);
+    drag(...derived.drag);
     await drawing();
     // Drop the first real reply after insertion. The shell must keep the
     // review open until the pinned composer acknowledges the retry. The drop
@@ -639,10 +647,10 @@ async function runElectron() {
     assert.equal(request.source, 'secondary');
     assert.equal(request.note, '');
     const density = await js(secondary.webContents, 'devicePixelRatio');
-    if (macGeometry) {
-      assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
-      assert.deepEqual([request.width, request.height], [128*density, 64*density]);
-    }
+    const measured = { secondaryViewport: capture.viewport, mainViewport, rect: request.rect, size: [request.width, request.height] };
+    const problems = compareSecondaryCrop(derived, measured);
+    assert.deepEqual(problems, [], JSON.stringify({ problems, derived, measured }));
+    assert(Math.abs(density - derived.density) <= 0.01, `secondary devicePixelRatio ${density} != derived ${derived.density}`);
     assert.deepEqual(request.corner, [0,255,0,255]);
     assert.deepEqual(request.center, [0,0,255,255]);
     await waitFor('bounded lost-ack retry', `!document.querySelector('.wcam-layer[aria-busy]') && !!document.querySelector('dialog.wcam-layer:modal .wcam-feedback[role="alert"]')?.textContent`);
@@ -657,9 +665,13 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
     assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['']);
     assert.equal(await js(wc, `(${receiver}.activeElement === ${receiver}.querySelector('#ctext + .wsc-editor'))`), true);
-    if (macGeometry) pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
-    else skipped('4.secondary-zoom-crop-geometry', MAC_GEOMETRY, { viewport:capture.viewport, mainViewport, rect:request.rect,
-      size:[request.width, request.height], density, rest:'pinned ack/retry assertions ran' });
+    pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density, zoom, exact:derived.exact, tolerance:derived.tolerance,
+      main:{ contentBounds:derived.main.contentBounds, scaleFactor:derived.main.scaleFactor, workArea:derived.main.workArea,
+        requested:derived.main.requested, clamped:derived.main.clamped },
+      secondary:{ contentBounds:derived.secondary.contentBounds, scaleFactor:derived.secondary.scaleFactor, workArea:derived.secondary.workArea,
+        requested:derived.secondary.requested, clamped:derived.secondary.clamped },
+      derived:{ drag:derived.drag, rect:derived.rect, size:derived.size, density:derived.density,
+        secondaryViewport:derived.secondaryViewport, mainViewport:derived.mainViewport }, measured });
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);
   }
