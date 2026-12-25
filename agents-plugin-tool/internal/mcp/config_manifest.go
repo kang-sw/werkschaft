@@ -461,7 +461,13 @@ func (k declaredConfigKey) entry() configKeyEntry {
 		}},
 		NoAgentVisible: true,
 		ResolverBacked: true,
-		Declared:       &declared,
+		// Mirror every hand-written GlobalOnly registry row: a global-only
+		// declared key (manifest or extraDeclaredConfigKeys) is a machine-wide
+		// write, so handleConfigTune must demand a lead session_key. Keyless
+		// and unknown-key local calls skip roleAllowsTool, so this flag is the
+		// only gate for them.
+		RequiresLeadAuthority: wsconfig.GlobalOnly(k.Key),
+		Declared:              &declared,
 	}
 }
 
