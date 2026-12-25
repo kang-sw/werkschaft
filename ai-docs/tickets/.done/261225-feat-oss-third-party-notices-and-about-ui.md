@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 95dcfa5343e7803d
 sage-review-completeness-reviewed: 95dcfa5343e7803d
+completed: 2026-12-25
 ---
 
 # Unified Third-Party Open-Source Notices, Release/Desktop Bundling, and About UI
