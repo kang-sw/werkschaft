@@ -269,15 +269,17 @@ const (
 // status runs status --porcelain=v1 -z -uall and returns the action of each
 // listed indexable path; other paths are never mapped, so they are skipped.
 // A rename source is gone; a path listed as both gone and present (a staged
-// delete with a new untracked file) is read.
-func (g *codeGit) status(ctx context.Context) (map[string]overlayAction, error) {
-	out := map[string]overlayAction{}
+// delete with a new untracked file) is read. untracked holds the indexable
+// paths listed as "??": they are absent from git's index, so ignore rules
+// apply to them and a path-targeted refresh never treats them as tracked.
+func (g *codeGit) status(ctx context.Context) (out map[string]overlayAction, untracked map[string]bool, err error) {
+	out, untracked = map[string]overlayAction{}, map[string]bool{}
 	set := func(p string, a overlayAction) {
 		if _, ok := indexablePath(p); ok && out[p] != overlayRead {
 			out[p] = a
 		}
 	}
-	err := g.stream(ctx, nil, func(r io.Reader) error {
+	err = g.stream(ctx, nil, func(r io.Reader) error {
 		br := bufio.NewReaderSize(r, 64<<10)
 		for {
 			rec, err := readRecord(br, 0)
@@ -306,6 +308,9 @@ func (g *codeGit) status(ctx context.Context) (map[string]overlayAction, error) 
 				set(p, overlayUnmap)
 			default:
 				set(p, overlayRead)
+				if _, ok := out[p]; ok && x == '?' {
+					untracked[p] = true
+				}
 			}
 			if len(out) > maxTreeEntries {
 				return errors.New("wscodeindex: git status lists too many paths")
@@ -313,9 +318,9 @@ func (g *codeGit) status(ctx context.Context) (map[string]overlayAction, error) 
 		}
 	}, "status", "--porcelain=v1", "-z", "-uall", "--ignore-submodules=all")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, untracked, nil
 }
 
 // catFile streams the contents of oids through one git cat-file --batch per

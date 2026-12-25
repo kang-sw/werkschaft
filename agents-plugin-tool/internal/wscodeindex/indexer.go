@@ -35,6 +35,10 @@ const (
 	lastSeenRefresh = time.Hour
 )
 
+// readMappingSQL is the point lookup of one stored path on the
+// worktree_files primary key.
+const readMappingSQL = `SELECT blob_oid, parser_version, dirty FROM worktree_files WHERE worktree_id = ? AND path = ?`
+
 type mapping struct {
 	oid, version string
 	dirty        bool
@@ -95,6 +99,15 @@ type refresher struct {
 	existing  map[string]mapping
 	mapped    map[string]bool
 	finalMaps []finalMap
+
+	// untracked holds this refresh's "??" status paths. A path-targeted
+	// refresh sets carry, the previous overlay entries it keeps verbatim
+	// without touching their files or rows. distrust holds the hinted paths,
+	// whose previous fingerprint is never trusted: they are read again
+	// whatever their size and mtime.
+	untracked map[string]bool
+	carry     map[string]overlayEntry
+	distrust  map[string]bool
 
 	// Written by the producer while the pipeline runs. overlay holds at
 	// most maxOverlayPaths entries; overlayUnmapped lists its entries
@@ -195,7 +208,10 @@ func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[st
 }
 
 // runIncremental revisits only the previous and current status paths: at
-// the same HEAD every other path keeps its clean mapping.
+// the same HEAD every other path keeps its clean mapping. A path-targeted
+// refresh passes every previous overlay path in changes, so nothing is
+// restored; its carried paths are neither looked up nor revisited, and
+// mappings already read into existing are not read again.
 func (r *refresher) runIncremental(changes map[string]overlayAction, previous *snapshot) error {
 	var restore []string
 	for p := range previous.overlay {
@@ -210,21 +226,26 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 			return err
 		}
 	}
-	stmt, err := r.db.PrepareContext(r.ctx, `SELECT blob_oid, parser_version, dirty FROM worktree_files WHERE worktree_id = ? AND path = ?`)
+	stmt, err := r.db.PrepareContext(r.ctx, readMappingSQL)
 	if err != nil {
 		return fmt.Errorf("wscodeindex: read mapping: %w", err)
 	}
 	defer stmt.Close()
-	r.existing = map[string]mapping{}
+	if r.existing == nil {
+		r.existing = map[string]mapping{}
+	}
 	lookup := func(p string) error {
-		var m mapping
-		err := stmt.QueryRowContext(r.ctx, r.worktreeID, p).Scan(&m.oid, &m.version, &m.dirty)
-		if err == nil {
-			r.existing[p] = m
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("wscodeindex: read mapping: %w", err)
+		if _, carried := r.carry[p]; carried {
+			return nil
 		}
-		return nil
+		if _, read := r.existing[p]; read {
+			return nil
+		}
+		m, found, err := readMapping(r.ctx, stmt, r.worktreeID, p)
+		if found {
+			r.existing[p] = m
+		}
+		return err
 	}
 	for _, p := range restore {
 		if err := lookup(p); err != nil {
@@ -241,6 +262,20 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 		r.pending[name] = n
 	}
 	return r.apply(clean, changes, previous.overlay)
+}
+
+// readMapping reads one stored path with a statement prepared from
+// readMappingSQL.
+func readMapping(ctx context.Context, stmt *sql.Stmt, worktreeID int64, p string) (mapping, bool, error) {
+	var m mapping
+	err := stmt.QueryRowContext(ctx, worktreeID, p).Scan(&m.oid, &m.version, &m.dirty)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mapping{}, false, nil
+	}
+	if err != nil {
+		return mapping{}, false, fmt.Errorf("wscodeindex: read mapping: %w", err)
+	}
+	return m, true, nil
 }
 
 // apply plans the mapping of clean and changed paths, parses missing blobs,
@@ -495,10 +530,23 @@ func (r *refresher) produce(ctx context.Context, jobs chan<- parseJob, results c
 
 // readChanged decides one status path. Only regular indexable files are
 // read, through OpenDirty when set; an unchanged dirty file is recognized by
-// size and mtime and not read again.
+// size and mtime and not read again, unless the path is distrusted. A
+// carried path keeps its previous entry, and its stored row, untouched.
 func (r *refresher) readChanged(ctx context.Context, p string, action overlayAction, prev overlayEntry,
 	missing map[blobKey][]pathRef, scheduled map[blobKey]bool) (overlayEntry, *parseResult, *parseJob, error) {
-	entry := overlayEntry{action: action}
+	if carried, ok := r.carry[p]; ok {
+		if carried.pending != "" {
+			r.dirtyPending[carried.pending]++
+		}
+		if carried.failed {
+			r.readFailures++
+		}
+		return carried, nil, nil, nil
+	}
+	if r.distrust[p] {
+		prev = overlayEntry{}
+	}
+	entry := overlayEntry{action: action, untracked: r.untracked[p]}
 	if action != overlayRead {
 		return entry, nil, nil, nil
 	}
@@ -511,6 +559,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.readFailures++
+			entry.failed = true
 		}
 		return entry, nil, nil, nil
 	}
@@ -551,6 +600,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 		// without counting, like a file removed since git status.
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.readFailures++
+			entry.failed = true
 		}
 		return entry, nil, nil, nil
 	}
@@ -573,6 +623,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	language := r.language(lang).lang
 	if language == nil {
 		r.dirtyPending[lang]++
+		entry.pending = lang
 		return entry, nil, nil, nil
 	}
 	set()
