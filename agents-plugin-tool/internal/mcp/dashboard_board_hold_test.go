@@ -38,8 +38,8 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ReadSession baseline = (%v, %v)", ok, err)
 	}
-	if s0.CountPolicy != 3 || s0.OpenAskIDs != "1 2 4" {
-		t.Fatalf("baseline CountPolicy=%d OpenAskIDs=%q, want 3 / \"1 2 4\"", s0.CountPolicy, s0.OpenAskIDs)
+	if s0.CountPolicy != 3 || s0.OpenAskIDs != "1 2 4" || s0.OpenUnheldAskIDs != "1 2 4" {
+		t.Fatalf("baseline CountPolicy=%d OpenAskIDs=%q OpenUnheldAskIDs=%q, want 3 / \"1 2 4\" / \"1 2 4\"", s0.CountPolicy, s0.OpenAskIDs, s0.OpenUnheldAskIDs)
 	}
 	p0 := readPageOK(t, src, reg)
 	if p0.Board.CountPolicy != s0.CountPolicy {
@@ -86,8 +86,8 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 	if s1.NonLiveFingerprint == s0.NonLiveFingerprint {
 		t.Fatalf("NonLiveFingerprint did not change on hold toggle")
 	}
-	if s1.CountPolicy != 2 || s1.OpenAskIDs != "1 2 4" {
-		t.Fatalf("after hold: CountPolicy=%d OpenAskIDs=%q, want 2 / \"1 2 4\"", s1.CountPolicy, s1.OpenAskIDs)
+	if s1.CountPolicy != 2 || s1.OpenAskIDs != "1 2 4" || s1.OpenUnheldAskIDs != "2 4" {
+		t.Fatalf("after hold: CountPolicy=%d OpenAskIDs=%q OpenUnheldAskIDs=%q, want 2 / \"1 2 4\" / \"2 4\"", s1.CountPolicy, s1.OpenAskIDs, s1.OpenUnheldAskIDs)
 	}
 
 	// Board render memo invalidates for the held board, renders alpha (affected),

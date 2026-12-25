@@ -28,6 +28,41 @@ func TestOpenAskIDs(t *testing.T) {
 	}
 }
 
+func TestOpenAskIDsExcluding(t *testing.T) {
+	var empty *State
+	if got := empty.OpenAskIDsExcluding([]int{1}); got != "" {
+		t.Fatalf("nil board unheld IDs = %q", got)
+	}
+	st := &State{Items: []Item{
+		{ID: 40, Class: ClassCheck, Status: StatusOpen},
+		{ID: 12, Class: ClassPolicy, Status: StatusOpen},
+		{ID: 7, Class: ClassPolicy, Status: StatusOpen},
+		{ID: 15, Class: ClassPolicy, Status: StatusAnswered},
+		{ID: 16, Class: ClassTechnical, Status: StatusOpen},
+	}}
+	for _, tc := range []struct {
+		held []int
+		want string
+	}{
+		{nil, "7 12 40"},
+		{[]int{12}, "7 40"},
+		// Held answered/technical IDs and unknown IDs change nothing.
+		{[]int{15, 16, 99}, "7 12 40"},
+		{[]int{7, 12, 40}, ""},
+	} {
+		if got := st.OpenAskIDsExcluding(tc.held); got != tc.want {
+			t.Fatalf("OpenAskIDsExcluding(%v) = %q, want %q", tc.held, got, tc.want)
+		}
+		if got, n := len(strings.Fields(st.OpenAskIDsExcluding(tc.held))), st.OpenAskCountExcluding(tc.held); got != n {
+			t.Fatalf("OpenAskIDsExcluding(%v) has %d IDs, OpenAskCountExcluding = %d", tc.held, got, n)
+		}
+	}
+	// Raw OpenAskIDs keeps every open ask regardless of holds.
+	if got := st.OpenAskIDs(); got != "7 12 40" {
+		t.Fatalf("raw IDs = %q", got)
+	}
+}
+
 var testNow = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 
 func testEnv() Env {

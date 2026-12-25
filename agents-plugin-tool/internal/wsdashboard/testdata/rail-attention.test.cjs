@@ -308,10 +308,38 @@ assert.equal(flagged(heldRow), false, 'successful show clears a held flag');
   assert.equal(flashing(replaced), false, 'replacement after animationend never replays flash');
 }
 
+// --- Held asks: data-unheld-asks wins; absent attribute falls back to data-asks ---
+{
+  let t = 100000;
+  const heldAttn = window.WsRail.attention({ now: () => t });
+  const h = row('heldask', '1'), legacy = row('legacy', '1');
+  h.setAttribute('data-unheld-asks', '1');
+  heldAttn.sync([h, legacy], 'shown', 'New question');
+  // Ask 2 arrives already held: raw data-asks lists it, data-unheld-asks does not.
+  h.setAttribute('data-asks', '1 2');
+  heldAttn.sync([h, legacy], 'shown', 'New question');
+  assert.equal(flagged(h), false, 'held ask in data-asks only never flags');
+  assert.equal(flashing(h), false, 'held ask in data-asks only never flashes');
+  // Every ask held: an empty data-unheld-asks means none, not a fallback.
+  h.setAttribute('data-asks', '1 2 3');
+  h.setAttribute('data-unheld-asks', '');
+  heldAttn.sync([h, legacy], 'shown', 'New question');
+  assert.equal(flagged(h), false, 'empty data-unheld-asks never falls back to data-asks');
+  // A genuinely new unheld ask still flags.
+  h.setAttribute('data-asks', '1 2 3 4');
+  h.setAttribute('data-unheld-asks', '4');
+  heldAttn.sync([h, legacy], 'shown', 'New question');
+  assert.equal(flagged(h), true, 'new unheld ask flags');
+  // An older server without data-unheld-asks keeps the raw data-asks behavior.
+  legacy.setAttribute('data-asks', '1 2');
+  heldAttn.sync([h, legacy], 'shown', 'New question');
+  assert.equal(flagged(legacy), true, 'absent data-unheld-asks falls back to data-asks');
+}
+
 // --- CSS phase variables and unchanged steady-state visibility ---
 const railCss = readAssetSource('wsdashboard', 'dashboard.css');
 assert.doesNotMatch(railCss, /@keyframes attn-(?:breathe|flash)/, 'attention has no perpetual or arrival loop');
 assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*background: var\(--ring-perm\);[^}]*opacity:\s*\.16;/s, 'static amber attention wash remains visible');
 assert.match(railCss, /\.rail \.rs\.attn \.hb:not\(\.perm\)::after\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--ring-perm\)/s, 'static amber attention outline remains visible');
 
-console.log('PASS: rail attention phase preservation, pause/resume, reorder resync, 30s absent grace, reconnect baseline, CSS rules');
+console.log('PASS: rail attention phase preservation, pause/resume, reorder resync, 30s absent grace, reconnect baseline, held asks, CSS rules');

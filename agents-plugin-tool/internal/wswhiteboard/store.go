@@ -197,13 +197,18 @@ func (s *State) OpenAskCountExcluding(held []int) int {
 // OpenAskIDs is the space-separated set of open policy/check item IDs for
 // the dashboard rail. It uses the already-read state, never board files.
 // A nil state has none.
-func (s *State) OpenAskIDs() string {
-	if s == nil {
+func (s *State) OpenAskIDs() string { return s.OpenAskIDsExcluding(nil) }
+
+// OpenAskIDsExcluding is OpenAskIDs without the daemon-held IDs in held, for
+// rail attention and companion consumers. It uses already-read state only.
+func (s *State) OpenAskIDsExcluding(held []int) string {
+	if s == nil || len(s.Items) == 0 {
 		return ""
 	}
+	heldSet := makeHeldSet(held)
 	var ids []int
 	for _, item := range s.Items {
-		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) {
+		if item.Status == StatusOpen && (item.Class == ClassPolicy || item.Class == ClassCheck) && !heldSet[item.ID] {
 			ids = append(ids, item.ID)
 		}
 	}

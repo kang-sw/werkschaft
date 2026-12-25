@@ -35,6 +35,7 @@ function readFacts(fragment) {
     parent: n.closest(".rkids")?.getAttribute("data-parent") ?? null,
     busy: n.dataset.busy === "1", top: !n.hasAttribute("data-g"), active: n.dataset.active === "1",
     kap: !!n.querySelector(".kap"), err: !!n.querySelector(".hb.err"), asks: n.getAttribute("data-asks"),
+    unheldAsks: n.getAttribute("data-unheld-asks"),
     title: (n.querySelector(".rl .rid") || n.querySelector(".rid"))?.textContent || ""
   }));
 }
@@ -84,8 +85,8 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
     const fragment = parse(doc, R.rowInputHTML(input));
     const last = observed.at(-1), a = attention.at(-1);
     assert.deepEqual(plain(last.snapshot.rows), readFacts(fragment));
-    assert.deepEqual(plain(a.rows.map(n => [n.getAttribute("data-rid"), n.getAttribute("data-asks")])),
-      Array.from(fragment.querySelectorAll(".rs[data-rid]"), n => [n.dataset.rid, n.getAttribute("data-asks")]));
+    assert.deepEqual(plain(a.rows.map(n => [n.getAttribute("data-rid"), n.getAttribute("data-asks"), n.getAttribute("data-unheld-asks")])),
+      Array.from(fragment.querySelectorAll(".rs[data-rid]"), n => [n.dataset.rid, n.getAttribute("data-asks"), n.getAttribute("data-unheld-asks")]));
     assert.equal(last.baseline, baseline);
     assert.equal(a.baseline, baseline);
     assert.deepEqual(plain(last.winner), plain(domObserver.read(fragment, "p", baseline)));
@@ -110,6 +111,10 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
   delta(reordered, [["other", row("other", 'data-g="1" data-asks="a b"', '', '  Renamed   session\u202e  ')]], {
     rid: "other", kind: "ask.open", token: "ask:other:a", rank: 260, source: "rail", reason: "ask", title: "Renamed session"
   });
+  // A newly held ask arrives in raw data-asks only: no companion alert.
+  delta(reordered, [["other", row("other", 'data-g="1" data-asks="a b c" data-unheld-asks="a b"')]]);
+  assert.notEqual(observed.at(-1).winner?.kind, "ask.open", "held ask never alerts");
+  assert.equal(observed.at(-1).snapshot.rows.find(r => r.rid === "other").unheldAsks, "a b");
   delta(reordered, [["other", row("other", 'data-g="1" data-asks="a b"', '<span class="hb err"></span>')]]);
   assert.equal(observed.at(-1).winner.kind, "session.error");
   assert.ok(queued.length >= 5);

@@ -186,7 +186,8 @@ func TestSessionIndexColdStartConstantIO(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				source.set(id, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "1 2", CountUnheldAcks: 2, OpenAckIDs: "3 4", Fingerprint: id, NonLiveFingerprint: "non", Resumable: true, SnapshotUpdatedAt: now.Add(-time.Hour), SnapshotStaleAt: now.Add(-time.Minute), LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}}})
+				// OpenUnheldAskIDs is unpersisted; hydration rebuilds it from CountPolicy.
+				source.set(id, SessionData{HasBoard: true, CountPolicy: 2, OpenAskIDs: "1 2", OpenUnheldAskIDs: "1 2", CountUnheldAcks: 2, OpenAckIDs: "3 4", Fingerprint: id, NonLiveFingerprint: "non", Resumable: true, SnapshotUpdatedAt: now.Add(-time.Hour), SnapshotStaleAt: now.Add(-time.Minute), LiveStores: LiveStoreFingerprint{known: AllLiveStores, parts: [4]string{"1", "2", "3", "4"}}})
 				ageRegistration(t, dir, id)
 			}
 			first := NewIndex(opts)
@@ -768,5 +769,36 @@ func TestSessionIndexPreAckHydrationDefaults(t *testing.T) {
 	s, ok := x.Session(reg.ReplyID)
 	if !ok || s.CountPolicy != 2 || s.OpenAskIDs != "1 2" || s.CountUnheldAcks != 0 || s.OpenAckIDs != "" {
 		t.Fatalf("legacy hydration: %+v", s)
+	}
+}
+
+// OpenUnheldAskIDs is not persisted; hydration rebuilds it only when the
+// persisted hold-excluding CountPolicy proves which IDs are unheld.
+func TestSessionIndexHydratesUnheldAskIDs(t *testing.T) {
+	for _, tc := range []struct {
+		asks   string
+		unheld int
+		want   string
+	}{
+		{"1 2", 2, "1 2"},
+		{"1 2", 0, ""},
+		// Ambiguous: one of two asks is held, so no ID is surfaced.
+		{"1 2", 1, ""},
+		{"", 0, ""},
+	} {
+		reg := Registration{ReplyID: "unheldcache", Project: t.TempDir()}
+		raw, err := json.Marshal(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := &wsmeta.Snapshot{SessionIndexSeeded: true, SessionIndex: map[string]wsmeta.SessionIndexEntry{
+			reg.ReplyID: {ReplyID: reg.ReplyID, RegistrationJSON: raw, CountPolicy: tc.unheld, OpenAskIDs: tc.asks},
+		}}
+		x := NewIndex(IndexOptions{Dir: t.TempDir(), Source: newFakeSource()})
+		x.HydrateFromSnapshot(snap)
+		s, ok := x.Session(reg.ReplyID)
+		if !ok || s.OpenAskIDs != tc.asks || s.OpenUnheldAskIDs != tc.want {
+			t.Fatalf("hydrate asks=%q unheld=%d: %+v, want unheld IDs %q", tc.asks, tc.unheld, s, tc.want)
+		}
 	}
 }

@@ -343,7 +343,7 @@ func (d *Daemon) directorObserveSnapshot(replyID string, snap *wslive.Snapshot, 
 	c.mu.Unlock()
 	if d.index != nil {
 		if s, ok := d.index.Session(replyID); ok {
-			asks = s.OpenAskIDs
+			asks = s.OpenUnheldAskIDs
 		}
 	}
 	c.mu.Lock()

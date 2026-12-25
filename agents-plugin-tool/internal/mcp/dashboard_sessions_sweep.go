@@ -87,6 +87,7 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 		HasBoard:           record.Whiteboard != nil,
 		CountPolicy:        record.Whiteboard.OpenAskCountExcluding(record.boardHeld),
 		OpenAskIDs:         record.Whiteboard.OpenAskIDs(),
+		OpenUnheldAskIDs:   record.Whiteboard.OpenAskIDsExcluding(record.boardHeld),
 		CountUnheldAcks:    record.Whiteboard.OpenAckCountExcluding(record.boardHeld),
 		OpenAckIDs:         record.Whiteboard.OpenAckIDsExcluding(record.boardHeld),
 		Resumable:          record.HarnessSession != "" && record.HarnessCwd != "",

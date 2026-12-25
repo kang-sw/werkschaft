@@ -33,6 +33,7 @@ func (s *holdBoardSource) ReadSession(reg Registration) (SessionData, bool, erro
 		HasBoard:           true,
 		CountPolicy:        st.OpenAskCountExcluding(held),
 		OpenAskIDs:         st.OpenAskIDs(),
+		OpenUnheldAskIDs:   st.OpenAskIDsExcluding(held),
 		NonLiveFingerprint: fp,
 		Fingerprint:        fp,
 	}, true, nil
@@ -212,7 +213,7 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	}
 	_, shellHTML := get(t, base+"/s/sesstwo")
 	row1 := railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+	if !strings.Contains(row1, `data-asks="1 2"`) || strings.Contains(row1, `data-unheld-asks`) || !strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("initial sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 	if head, _, _ := strings.Cut(shellHTML, `<div class="rlist"`); strings.Contains(head, `class="chip policy"`) {
@@ -242,14 +243,14 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	// Wait for index Reread to reflect CountPolicy == 0 while OpenAskIDs remains "1 2".
 	waitFor(t, "sessone CountPolicy to drop to 0", func() bool {
 		s, ok := d.Index().Session("sessone")
-		return ok && s.CountPolicy == 0 && s.OpenAskIDs == "1 2"
+		return ok && s.CountPolicy == 0 && s.OpenAskIDs == "1 2" && s.OpenUnheldAskIDs == ""
 	})
 
 	// Shell rendered from sesstwo: sessone's .qbn is hidden while data-asks="1 2" stays!
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) {
-		t.Fatalf("held sessone rail row changed data-asks:\n%s", row1)
+	if !strings.Contains(row1, `data-asks="1 2" data-unheld-asks=""`) {
+		t.Fatalf("held sessone rail row changed data-asks or kept unheld asks:\n%s", row1)
 	}
 	if strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("held sessone rail row still shows .qbn when all asks are held:\n%s", row1)
@@ -275,11 +276,11 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	}
 	waitFor(t, "sessone CountPolicy to return to 1", func() bool {
 		s, ok := d.Index().Session("sessone")
-		return ok && s.CountPolicy == 1 && s.OpenAskIDs == "1 2"
+		return ok && s.CountPolicy == 1 && s.OpenAskIDs == "1 2" && s.OpenUnheldAskIDs == "2"
 	})
 	_, shellHTML = get(t, base+"/s/sesstwo")
 	row1 = railRowRe("sessone").FindString(shellHTML)
-	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
+	if !strings.Contains(row1, `data-asks="1 2" data-unheld-asks="2"`) || !strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("unheld sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
 }
