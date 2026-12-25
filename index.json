@@ -585,7 +585,14 @@
       }
     },
     "261225-feat-dev-build-local-gocache-trimpath-gotmpdir": {
-      "registered_at": "2026-12-25T07:09:31Z"
+      "registered_at": "2026-12-25T07:09:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:58:41Z"
+      }
     },
     "261225-feat-erouter-sidecar-escalate-to-lead": {
       "registered_at": "2026-12-24T17:32:22Z",
