@@ -1,14 +1,20 @@
 ---
-summary: Install/diagnose optional gotto-hando desktop control on Windows, incl. security review
+summary: Install/diagnose optional gotto-hando desktop control (local and remote SSH) on Windows, incl. security review
 ---
 
 # gotto-hando on Windows
 
-Computer Use is an optional, per-lead desktop-control capability. Enable via the
-lead permission menu, or `/computer-use <message>` in the dashboard (bare
-`/computer-use` enables without sending a message). Child workers cannot enable
-it. A read-only lead may change the toggle, but its Computer Use calls stay
-unavailable until its permission level allows them.
+Computer Use is an optional, per-lead desktop-control capability with separate
+**Allow local control** and **Allow remote control** toggles. Enable local
+control via the lead permission menu, or `/computer-use <message>` in the
+dashboard (bare `/computer-use` enables local control without sending a
+message). Child workers cannot enable either toggle. A read-only lead may change
+the toggle, but its Computer Use calls stay unavailable until its permission
+level allows them.
+
+Local installation and desktop-session sections below apply only to local
+control; remote-only sessions do not require a local `gotto-hando` binary or
+local desktop setup (see **Remote desktop control over SSH**).
 
 Toggling off cancels that lead's running or queued Computer Use operation. Normal
 cancellation asks gotto-hando to release held input; a forced kill can leave keys
@@ -110,9 +116,26 @@ toggle stays disabled with a hint pointing to `exec.lock_profiles` in Settings.
 
 Target the user account owning the remote GUI session with non-interactive key
 auth (`BatchMode=yes`, `-T`). Remote runs cap `KeepaliveSec` at 15 s
-(`ServerAliveInterval <= 5`, `ServerAliveCountMax=3`). Action calls create
-`.ws-computer-use/<utc-unix-seconds>-<32-hex>` under the login home so OpenSSH
-`ssh` and batch `sftp` share the same root without an OS probe or `mktemp`.
+(`ServerAliveInterval <= 5`, `ServerAliveCountMax=3`). OpenSSH `ssh` and batch
+`sftp` both start in the login home, so action calls create
+`.ws-computer-use/<utc-unix-seconds>-<32-hex>` under the login home without an
+OS probe or `mktemp`.
+
+Keep the remote login home private regardless of OS; the model trusts other
+processes running under the same account and does not guard against concurrent
+same-account swaps. Before creating any per-call directory, batch `sftp` checks
+`.ws-computer-use` without following symlinks (`ls -lan .`, reading `lstat`
+attributes) and refuses a symlink, non-directory, group- or other-writable
+directory, unrecognized mode, or ambiguous, malformed, or overflowing (> 256 KiB)
+listing. If `.ws-computer-use` is missing, a non-tolerant `mkdir` and
+`chmod 700` create it in the same batch (so an existing entry is never
+`chmod`-ed), and the fresh directory must then pass the same no-follow check.
+Refusal for a group- or other-writable parent names `remote ~/.ws-computer-use`
+and the mode. On POSIX hosts run `chmod 700 ~/.ws-computer-use`; if refused on
+Windows (where `chmod` may leave inherited ACL write grants), restrict the
+directory ACL by disabling inheritance as needed, removing write ACEs for
+`Everyone`, `Users`, and `Authenticated Users`, and granting access only to your
+account and `SYSTEM` before retrying.
 
 Install `gotto-hando` >= `0.2.1` on the remote host's non-interactive SSH
 `PATH` so `gotto-hando --version` succeeds over SSH. On Windows, open a new SSH
@@ -192,9 +215,11 @@ Run these steps manually to verify a Windows host from macOS.
 2. Call `ws/computer_use({ target: "remote", args: ["local", "qinfo"] })` and
    expect `session=bridge`.
 3. Call `ws/computer_use({ target: "remote", args: ["local", "cap"] })` and
-   expect at most 4 validated PNG attachments (<= 10 MiB each).
+   expect 1 to 4 validated PNG attachments (<= 10 MiB each).
 4. In PowerShell on the remote host, check that no per-call directory remains
-   under the login home.
+   under the login home. Relative paths (`.ws-computer-use/<id>`) resolve from
+   the SSH login home, even when the bridge runs from a scheduled task with a
+   different working directory.
    ```powershell
    Get-ChildItem -Path "$HOME\.ws-computer-use" -Force -ErrorAction SilentlyContinue
    ```
