@@ -175,6 +175,12 @@ func (t *holderTable) HolderEvent(id string, ev wsholder.Event) {
 	}
 }
 
+// shardHostIdentityReader is an optional local view of the physical process
+// serving a virtual child. A PID alone cannot identify a tenant across drains.
+type shardHostIdentityReader interface {
+	ShardHostIdentity(id string) (coreGenID, tenantIncarnationID string, physicalPID int, ok bool)
+}
+
 // holderChild is a lead process's child under a session holder: the
 // streamProcess's transport and the receiver of the holder's records.
 type holderChild struct {

@@ -5370,7 +5370,8 @@
             "companion_avatars",
             "companion_soul",
             "compaction",
-            "adapters"
+            "adapters",
+            "about"
           ],
           "type": "string"
         },

@@ -1804,11 +1804,37 @@ func TestMuxAliasHostPhysicalWireFirstReusedAndFallback(t *testing.T) {
 		t.Fatalf("first-start wire lost numeric precision: %s", line)
 	}
 
-	// Recycled incarnation (new ChildID, same reply_id) reuses the running
-	// host and must keep the identical alias on the physical wire.
+	// Closing the first virtual child emits session/close for s-first
+	// on the physical wire; the shared host itself stays running.
+	if err := vpFirst.Stdin().Close(); err != nil {
+		t.Fatalf("close first child stdin: %v", err)
+	}
+	closeReq := mustUnmarshalMap(t, starter.proc(0).stdin.readLine(t))
+	if closeReq["method"] != methodSessionClose || closeReq["params"].(map[string]any)["sessionId"] != "s-first" {
+		t.Fatalf("expected physical session/close for s-first, got %v", closeReq)
+	}
+	lrFirst.expectEOF(t)
+	if st := waitExitWithDeadline(t, vpFirst); st.Code != 0 {
+		t.Fatalf("first child exit = %+v, want Code 0", st)
+	}
+
+	// Recycled incarnation (new ChildID, same reply_id) resumes the
+	// same SessionID on the same physical host/PID and must keep the
+	// identical alias on the physical wire.
 	vpRecycled, lrRecycled := startChild("child-recycled", pinSession)
 	doInit(vpRecycled, lrRecycled, "i-recycled", false)
-	doSession(vpRecycled, lrRecycled, "n-recycled", "session/new", "s-recycled",
+	if vpRecycled.PID() != starter.proc(0).PID() {
+		t.Fatalf("recycled child PID = %d, want reused host PID %d", vpRecycled.PID(), starter.proc(0).PID())
+	}
+	doSession(vpRecycled, lrRecycled, "r-recycled", "session/resume", "s-first",
+		`{"jsonrpc":"2.0","id":"r-recycled","method":"session/resume","params":{"sessionId":"s-first","cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
+		[]string{testAliasReplyPin})
+
+	// A further recycled incarnation (another new ChildID, same
+	// reply_id) keeps the identical alias via session/new as well.
+	vpRecycledNew, lrRecycledNew := startChild("child-recycled-new", pinSession)
+	doInit(vpRecycledNew, lrRecycledNew, "i-recycled-new", false)
+	doSession(vpRecycledNew, lrRecycledNew, "n-recycled", "session/new", "s-recycled",
 		`{"jsonrpc":"2.0","id":"n-recycled","method":"session/new","params":{"cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
 		[]string{testAliasReplyPin})
 

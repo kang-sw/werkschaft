@@ -1019,6 +1019,31 @@ func TestMuxAliasInboundExactOnlyPermissionAndNotification(t *testing.T) {
 		}
 	})
 
+	// Suffixed (double-hash) ServerNames are not the exact alias:
+	// untouched on the names=false path, nested exact alias untouched,
+	// and the suffixed tool name is not translated either.
+	t.Run("permission_suffixed_servername_and_tool_name_untouched", func(t *testing.T) {
+		wire := `{"jsonrpc":"2.0","id":"p5","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"name":"mcp_ws_a28f1e5d_a9d79d8c_fs_read","args":{"ServerName":"ws_a28f1e5d_a9d79d8c","nested":{"ServerName":"ws_a28f1e5d"}},"rawInput":{"ServerName":"ws_d2660752_a9d79d8c"}}}}`
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		if got := tc["name"]; got != "mcp_ws_a28f1e5d_a9d79d8c_fs_read" {
+			t.Fatalf("toolCall.name = %#v, want untouched suffixed name", got)
+		}
+		args := nestedObjectForTest(t, tc, "args")
+		if got := serverNameForTest(t, args); got != "ws_a28f1e5d_a9d79d8c" {
+			t.Fatalf("args.ServerName = %q, want untouched suffixed", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, args, "nested")); got != testAliasReplyPin {
+			t.Fatalf("nested.ServerName = %q, want untouched %s", got, testAliasReplyPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != "ws_d2660752_a9d79d8c" {
+			t.Fatalf("rawInput.ServerName = %q, want untouched other-child suffixed", got)
+		}
+	})
+
 	type notifCase struct {
 		name          string
 		wire          string
@@ -1083,6 +1108,24 @@ func TestMuxAliasInboundExactOnlyPermissionAndNotification(t *testing.T) {
 			name:      "update_sibling_session_own_alias",
 			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s2","update":{"sessionUpdate":"tool_call","name":"mcp_ws_d2660752_fs_read","args":{"ServerName":"ws_a28f1e5d"},"rawInput":{"ServerName":"ws_d2660752"}}}}`,
 			wantChild: "c2", wantName: "mcp_ws_fs_read", wantArgs: testAliasReplyPin, wantRaw: "ws",
+		},
+		{
+			// Suffixed tool name keeps the extra hash as part of the
+			// preserved remainder; suffixed ServerName is untouched.
+			name:      "update_suffixed_preserves_extra_hash",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp_ws_a28f1e5d_a9d79d8c_fs_read","args":{"ServerName":"ws_a28f1e5d_a9d79d8c"},"rawInput":{"ServerName":"ws_a28f1e5d"}}}}`,
+			wantChild: "c1", wantName: "mcp_ws_a9d79d8c_fs_read", wantArgs: "ws_a28f1e5d_a9d79d8c", wantRaw: "ws",
+		},
+		{
+			name:      "update_title_fallback_suffixed_preserves_extra_hash",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","title":"mcp_ws_a28f1e5d_a9d79d8c_fs_read","args":{"ServerName":"ws_a28f1e5d_a9d79d8c"}}}}`,
+			wantChild: "c1", wantTitle: "mcp_ws_a9d79d8c_fs_read", wantArgs: "ws_a28f1e5d_a9d79d8c",
+		},
+		{
+			name:          "update_other_child_suffixed_byte_identical",
+			wire:          `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp_ws_d2660752_a9d79d8c_fs_read","args":{"ServerName":"ws_d2660752_a9d79d8c"},"rawInput":{"ServerName":"ws_a28f1e5d_a9d79d8c"}}}}`,
+			wantChild:     "c1",
+			wantIdentical: true,
 		},
 	}
 	for _, tc := range cases {

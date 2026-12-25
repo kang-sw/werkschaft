@@ -187,8 +187,18 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 }
 
 // processEnded settles what ends with a process: its turn, its waiting
-// prompts, and what it last reported.
+// prompts, and what it last reported. Ordinary process ends never retain
+// a worker MCP entry; only processEndedEvidence with a proven clean
+// idle-stop entry may.
 func (c *conv) processEnded() {
+	c.processEndedEvidence(nil)
+}
+
+// processEndedEvidence is processEnded with retention evidence: parked
+// is non-nil only when the caller proved a clean idle stop (parked by
+// tryWorkerMCPPark, then successful Close, holder StopError and holder
+// release). It is still revalidated at cleanup; every negative voids.
+func (c *conv) processEndedEvidence(parked *mcpToken) {
 	c.disarmWrapHoldCancelGrace()
 	c.disarmSupersededRecycle()
 	degenerationEnded := false
@@ -261,11 +271,28 @@ func (c *conv) processEnded() {
 			c.watched()
 		}
 	}
-	c.r.revokeToken(c.rec.ReplyID)
+	// Retention is evidence-scoped: a proven clean idle stop keeps the
+	// parked entry resolvable and the record's MCP fields, revoking only
+	// the capability - and only when no failure, close or quit raced in
+	// since the park. Every other exit voids the entry and forgets them.
+	retained := false
+	if parked != nil {
+		c.mu.Lock()
+		failed := c.closed || c.quitting || c.lastErr != "" || c.rec.TurnOpen
+		c.mu.Unlock()
+		retained = !failed && c.r.revokeCapabilityForParked(c.rec.ReplyID, parked)
+	}
+	if !retained {
+		c.r.revokeToken(c.rec.ReplyID)
+	}
 	if c.r.opts.OnRevokeDaemonGrants != nil {
 		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
 	}
-	if c.rec.Capability != "" || c.rec.MCPToken != "" {
+	if retained {
+		if c.rec.Capability != "" {
+			c.update(func(rec *Record) { rec.Capability = "" })
+		}
+	} else if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
 	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
@@ -443,6 +470,18 @@ func (c *conv) stopProcessEvidence(reason string) error {
 // names label (a trigger such as superseded_core) after the reason. The
 // label is never persisted: the registration records reason alone.
 func (c *conv) stopProcessLabelled(reason, label string) error {
+	// Superseded Core recycling also records idle_timeout, but must
+	// revoke the old bearer and resume on a fresh host. Only the idle
+	// timer may park or defer a stop for an admitted tools/call.
+	var parked *mcpToken
+	if label == "" {
+		var busy bool
+		parked, busy = c.tryWorkerMCPPark(reason)
+		if busy {
+			c.armIdle()
+			return nil
+		}
+	}
 	c.disarmWrapHoldCancelGrace()
 	if c.retiredSummaryPending() {
 		return errTreeRetainedSummary
@@ -494,6 +533,20 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		return nil
 	}
 	if c.proc == nil {
+		// No process to stop, but a parked-retained entry may still be
+		// live: a stop reaching here with none (explicit stop, letGo,
+		// finishClose, harness switch or dead-binding cleanup) is
+		// terminal for it, so void it, revoke the capability and wipe
+		// the persisted MCP fields instead of leaving a resolvable
+		// token behind. Rejoin paths never reach this branch and keep
+		// an active entry untouched.
+		if c.r.voidParkedMCP(c.rec.ReplyID) {
+			c.r.revokeCapabilityToken(c.rec.ReplyID)
+			c.update(func(rec *Record) {
+				rec.Capability = ""
+				rec.forgetMCP()
+			})
+		}
 		if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 			c.watched()
 		}
@@ -530,15 +583,26 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s\n", c.rec.ReplyID, reason)
 	}
 	c.replaying, c.replayAsked = false, false
-	c.processEnded()
+	// Retention evidence is gathered before the process-end settlement:
+	// the parked entry is passed only when Close succeeded, the holder
+	// reported no stop error and releaseHolder conclusively forgot the
+	// holder. Any negative settles through ordinary processEnded, which
+	// voids the entry exactly once - there is no separate rollback.
+	var stopErr error
+	if hp, ok := proc.(holderProcess); ok {
+		stopErr = hp.StopError()
+	}
+	evidence := parked
+	if closeErr != nil || stopErr != nil || c.rec.HolderID != "" {
+		evidence = nil
+	}
+	c.processEndedEvidence(evidence)
 	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 		c.watched()
 	}
 	c.r.signalMigrationReplaySettled(c)
-	if hp, ok := proc.(holderProcess); ok {
-		if err := hp.StopError(); err != nil {
-			return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, err)
-		}
+	if stopErr != nil {
+		return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, stopErr)
 	}
 	if c.rec.HolderID != "" {
 		// releaseHolder kept the holder's identity (an unscanned replay,

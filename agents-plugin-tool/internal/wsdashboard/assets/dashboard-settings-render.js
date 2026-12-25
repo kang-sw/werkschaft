@@ -18,6 +18,7 @@
       if (state.activeSection !== "extensions" && state.extensionsPanel && typeof state.extensionsPanel.teardownPanels === "function") {
         state.extensionsPanel.teardownPanels();
       }
+      if ((state.activeSection !== "about" || state.searchUI.query()) && state.aboutPanel) state.aboutPanel.teardown();
       if (state.activeSection !== "appearance" && state.appearancePanel && typeof state.appearancePanel.closeDropdowns === "function") {
         state.appearancePanel.closeDropdowns();
       }
@@ -66,6 +67,16 @@
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
             el("p", "", tr(sectionNotes.extensions))), state.extensionsPanel.element);
           state.extensionsPanel.refresh();
+        }
+        return;
+      }
+      if (state.activeSection === "about" && state.aboutPanel) {
+        if (!state.aboutPanel.element.isConnected) {
+          state.preferenceEditor = null;
+          teardownHarnessInstructions();
+          content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("about")),
+            el("p", "", tr(sectionNotes.about))), state.aboutPanel.element);
+          state.aboutPanel.open();
         }
         return;
       }
@@ -387,6 +398,11 @@
       if (state.extensionsPanel && typeof state.extensionsPanel.destroy === "function") {
         window.addEventListener("pagehide", function () {
           state.extensionsPanel.destroy();
+        });
+      }
+      if (state.aboutPanel) {
+        window.addEventListener("pagehide", function () {
+          state.aboutPanel.destroy();
         });
       }
       if (state.appearancePanel && typeof state.appearancePanel.destroy === "function") {

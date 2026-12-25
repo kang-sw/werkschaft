@@ -1,0 +1,269 @@
+{
+  "format": "ws-third-party-notices-policy-v1",
+  "_comment": [
+    "Hand-maintained; --import never rewrites this file.",
+    "no_license_file: reviewed license texts (under manual/) for packages whose published archive ships no license file; keyed ecosystem:name, applied only when the cached package has none.",
+    "spdx: SPDX expressions for entries the importer cannot classify or that declare none; keyed ecosystem:name.",
+    "vendored: every tracked LICENSE*/COPYING*/OFL*/NOTICE* file under agents-plugin-tool/internal/ except the Pi SDK notices."
+  ],
+  "no_license_file": {
+    "cargo:block2": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:dispatch2": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:napi": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:napi-derive": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:napi-derive-backend": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:napi-sys": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-audio-toolbox": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-avf-audio": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-audio": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-audio-types": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-foundation": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-graphics": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-media": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-core-video": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-encode": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-foundation": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-io-surface": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "cargo:objc2-speech": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "npm:tr46": {
+      "texts": [
+        "manual/MIT.txt"
+      ],
+      "note": "The npm package ships no license file; package.json declares MIT. The standard MIT text is reproduced; no copyright line is asserted here."
+    },
+    "npm:vega": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-dataflow": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-expression": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-format": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-functions": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-interpreter": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-loader": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-scale": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-scenegraph": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-selections": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-time": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    },
+    "npm:vega-util": {
+      "texts": [
+        "manual/vega-monorepo-LICENSE.txt"
+      ],
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced."
+    }
+  },
+  "spdx": {
+    "go:github.com/alecthomas/chroma/v2": "MIT AND OFL-1.1",
+    "go:github.com/klauspost/compress": "Apache-2.0 AND BSD-3-Clause AND MIT"
+  },
+  "vendored": [
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/lucide/LICENSE",
+      "component": "Lucide icons (lucide-static)",
+      "spdx": "ISC AND MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/lucide/icons/"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/nerdfont/LICENSE",
+      "component": "Symbols Nerd Font Mono (Nerd Fonts), refitted as WsNerdSymbols",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/nerdfont/WsNerdSymbols-Regular.woff2"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/xterm/LICENSE",
+      "component": "xterm.js (@xterm/xterm)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js, xterm.css"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/xterm/LICENSE.addon-fit",
+      "component": "xterm.js fit addon (@xterm/addon-fit)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/xterm/addon-fit.js"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/vrm-runtime/LICENSE.three",
+      "component": "three.js (three)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/companion-vrm-runtime.mjs"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/vrm-runtime/LICENSE.three-vrm",
+      "component": "three-vrm (@pixiv/three-vrm)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/companion-vrm-runtime.mjs"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/vrm-runtime/LICENSE.three-vrm-animation",
+      "component": "three-vrm-animation (@pixiv/three-vrm-animation)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/companion-vrm-runtime.mjs"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wsdashboard/assets/harness-font/OFL.txt",
+      "component": "Nunito ExtraBold font (subset)",
+      "spdx": "OFL-1.1",
+      "covers": "agents-plugin-tool/internal/wsdashboard/assets/harness-font/Nunito-ExtraBold-subset.woff2"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wswhiteboard/assets/katex/LICENSE",
+      "component": "KaTeX (katex)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wswhiteboard/assets/katex/katex.min.js"
+    },
+    {
+      "path": "agents-plugin-tool/internal/wswhiteboard/assets/mermaid/LICENSE",
+      "component": "Mermaid (mermaid)",
+      "spdx": "MIT",
+      "covers": "agents-plugin-tool/internal/wswhiteboard/assets/mermaid/mermaid.min.js"
+    }
+  ]
+}
