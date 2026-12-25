@@ -1,4 +1,4 @@
-import { buildGardens, hillside } from './ground-granada-land.ts';
+import { buildGardens, EYE, HALF_VIEW, hillside, SHIFT_X, SHIFT_Y } from './ground-granada-land.ts';
 import { cross3, mulberry32, normalize3, sub3 } from './math-utils.ts';
 import type { Vec3 } from './types.ts';
 
@@ -61,6 +61,7 @@ export function buildTown() {
   const rand = mulberry32(18513), plan = mulberry32(3839);
   const gardens = buildGardens(), detail = mulberry32(3281), masonry = mulberry32(3429);
   const v: number[] = [], idx: number[] = [], lights: number[] = [];
+  const visible: number[] = [];
   let houses = 0;
   const plots: Plot[] = [], buildings: Plot[] = [];
   const field = masonryField();
@@ -83,13 +84,21 @@ export function buildTown() {
   }
 
   function face(a: Vec3, b: Vec3, c: Vec3, d: Vec3, colour: Vec3, finish = 0,
-    w = 1, h = 1, inset = 0) {
+    w = 1, h = 1, inset = 0, closed = false) {
     const n = normalize3(cross3(sub3(b, a), sub3(d, a)));
     const k = v.length / TOWN_STRIDE;
     v.push(...a, ...n, ...colour, finish, 0, 0, w, h, houses, ...b, ...n, ...colour, finish, w, 0, w, h, houses,
       ...c, ...n, ...colour, finish, w - inset, h, w, h, houses, ...d, ...n, ...colour, finish, inset, h, w, h, houses);
     idx.push(k, k + 1, k + 2);
     if (c !== d) idx.push(k, k + 2, k + 3);
+    // Shadow rays can see every face. The gallery eye is above the open
+    // bottom of these blocks, so only the outward faces can show.
+    if (closed && n[1] * EYE + Math.abs(n[0]) * SHIFT_X + Math.abs(n[1]) * SHIFT_Y + .005
+      < n[0] * a[0] + n[1] * a[1] + n[2] * a[2]) return;
+    if ([a,b,c,d].every(p => p[0] > HALF_VIEW * p[2] + SHIFT_X)
+      || [a,b,c,d].every(p => -p[0] > HALF_VIEW * p[2] + SHIFT_X)) return;
+    visible.push(k, k + 1, k + 2);
+    if (c !== d) visible.push(k, k + 2, k + 3);
   }
 
   // Run counterclockwise around the footprint, starting at the SE corner.
@@ -104,7 +113,7 @@ export function buildTown() {
     for (let i = 0; i < 4; i++) {
       const next = (i + 1) % 4;
       face(ground[i]!, ground[next]!, top[next]!, top[i]!, colour, finish,
-        Math.max(1, Math.round((i % 2 ? depth : w) / spacing)), levels || 1);
+        Math.max(1, Math.round((i % 2 ? depth : w) / spacing)), levels || 1, 0, ground[i]![1] < EYE - SHIFT_Y);
     }
     face(top[0]!, top[1]!, top[2]!, top[3]!, colour, finish === TOWER || finish === PAVING ? finish : 0, w, depth);
   }
@@ -515,6 +524,6 @@ export function buildTown() {
     const trunk = footprint(x, z, 0, .5, .5);
     return !buildings.some(plot => overlaps(plot, trunk));
   }
-  return { vertices: new Float32Array(v), indices: new Uint32Array(idx), lights: new Float32Array(lights),
+  return { vertices: new Float32Array(v), indices: new Uint32Array(idx), visible: new Uint32Array(visible), lights: new Float32Array(lights),
     houses, heights: field.heights, ...gardens.finish(clearOfBuildings) };
 }

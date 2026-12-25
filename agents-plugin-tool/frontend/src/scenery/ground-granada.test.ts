@@ -30,6 +30,11 @@ test('Granada has solid rooftops, a raised belfry, plaza lights and gardens at m
     assert.equal(mesh.vertices.length % stride, 0);
     assert.ok(mesh.vertices.every(Number.isFinite));
     assert.ok(mesh.indices.every(i => i < mesh.vertices.length / stride));
+    if ('visible' in mesh) {
+      assert.ok(mesh.visible.length > 0 && mesh.visible.length < mesh.indices.length);
+      assert.equal(mesh.visible.length % 3, 0);
+      assert.ok(mesh.visible.every(i => i < mesh.vertices.length / stride));
+    }
   }
   let roof = 0, tower = 0, front = 0, back = 0, plaza = 0;
   const v = town.vertices;

@@ -94,12 +94,12 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const casters: PastureDraw[] = [], lit: PastureDraw[] = [];
-    function solid(vs: string, fs: string, mesh: { vertices: Float32Array; indices: Uint16Array | Uint32Array },
+    function solid(vs: string, fs: string, mesh: { vertices: Float32Array; indices: Uint16Array | Uint32Array; visible?: Uint32Array },
       widths: number[], instances?: Float32Array) {
       const attrs: Parameters<typeof kit.pass>[2] = [[mesh.vertices, widths]];
       if (instances) attrs.push([instances, [4, 4], 1]);
       const pass = (frag: string) => kit.pass(vs, frag, attrs, 0, instances ? instances.length / 8 : 1,
-        mesh.indices, undefined, configure);
+        frag === shader.DEPTH ? mesh.indices : mesh.visible ?? mesh.indices, undefined, configure);
       casters.push(pass(shader.DEPTH));
       lit.push(pass(fs));
     }
