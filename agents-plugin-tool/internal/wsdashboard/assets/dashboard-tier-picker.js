@@ -356,8 +356,6 @@
     function off() { return K.disabled || !K.levels.length; }
     function frac(i, n) { return n < 2 || i < 0 ? 0 : i / (n - 1); }
     function name(l) { return l || wsT("js.sup.default"); }
-    function readPhase(fn) { if (typeof wsReadPhase === "function") wsReadPhase(fn); else fn(); }
-    function writePhase(fn) { if (typeof wsWritePhase === "function") wsWritePhase(fn); else fn(); }
     // Read phase only: the nearest stop under clientX.
     function idxAt(x) {
       var n = K.levels.length;
@@ -441,11 +439,11 @@
     function queueMeasure(d) {
       if (d.queued) return;
       d.queued = true;
-      readPhase(function () {
+      window.wsReadPhase(function () {
         d.queued = false;
         if (drag !== d) return;
         var i = idxAt(d.x);
-        writePhase(function () {
+        window.wsWritePhase(function () {
           if (drag !== d || i === d.i) return;
           d.i = i;
           render(i);
@@ -465,9 +463,9 @@
       if (!d || e.pointerId !== d.id || !endDrag(d)) return;
       if (d.fixed >= 0) { choose(d.fixed); return; }
       var x = e.clientX, sig = stopSig;
-      readPhase(function () {
+      window.wsReadPhase(function () {
         var i = idxAt(x);
-        writePhase(function () {
+        window.wsWritePhase(function () {
           // A newer drag, a disabled slider, or new stops drop the release.
           if (drag) return;
           if (off() || sig !== stopSig) { render(); return; }
