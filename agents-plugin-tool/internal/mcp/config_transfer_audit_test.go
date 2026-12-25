@@ -71,6 +71,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.disabled_harnesses":                    "/excluded",
 		"mcp.code_mode":                               "agents/portable",
 		"exec.native_tool_removal":                    "agents/portable",
+		"exec.race_group_max_siblings":                "agents/portable",
 		"fs.native_tool_removal":                      "agents/portable",
 		"agent.worker_supervisor":                     "agents/portable",
 		"agent.worker_supervisor_cooldown_minutes":    "agents/portable",

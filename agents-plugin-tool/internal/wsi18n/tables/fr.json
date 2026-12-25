@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "Ouvrir",
   "js.settings.key.exec.lock_sync_excludes.label": "Exclusions de synchronisation distante",
   "js.settings.key.exec.lock_sync_excludes.description": "Tableau JSON de chaînes de motifs à exclure. Les motifs globaux, du dépôt, du projet et du profil sont combinés ; un tableau vide conserve les exclusions héritées. Union avec sync_excludes de chaque appel. Voir: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "Limite de tentatives du groupe de course",
+  "js.settings.key.exec.race_group_max_siblings.description": "Nombre maximal de tentatives exec.locked partageant un même jeton race_group pouvant attendre simultanément avant le choix d'un gagnant ; la tentative suivante est rejetée. 2 à 4, 2 par défaut. Global uniquement.",
   "wb.csr.conflict_settled": "Résolu sur le serveur pendant votre modification — votre brouillon est conservé.",
   "wb.csr.conflict_deleted": "Supprimé du serveur pendant votre modification — votre brouillon est conservé.",
   "wb.csr.conflict_dismiss": "Fermer",

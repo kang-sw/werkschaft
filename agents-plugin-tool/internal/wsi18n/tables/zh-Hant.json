@@ -8447,6 +8447,8 @@
   "js.alerthist.open": "開啟",
   "js.settings.key.exec.lock_sync_excludes.label": "遠端同步排除項",
   "js.settings.key.exec.lock_sync_excludes.description": "遠端同步排除模式的 JSON 字串陣列。合併全域、儲存庫、專案和設定中的模式；空陣列保留繼承的排除項。 與每次呼叫的 sync_excludes 合併. 參見: ws/infra.read(name: \"exec-locked-setup\").",
+  "js.settings.key.exec.race_group_max_siblings.label": "競速組嘗試上限",
+  "js.settings.key.exec.race_group_max_siblings.description": "在選出勝者之前，共用同一 race_group 權杖並可同時等待的 exec.locked 嘗試的最大數量；下一次嘗試將被拒絕。2–4，預設 2。僅限全域。",
   "wb.csr.conflict_settled": "編輯時已在伺服器上處理 — 你的草稿已保留。",
   "wb.csr.conflict_deleted": "編輯時已從伺服器移除 — 你的草稿已保留。",
   "wb.csr.conflict_dismiss": "關閉",

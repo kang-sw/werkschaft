@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 )
 
 // Launch approves req for its owner, starts it under a new holder, and
@@ -33,6 +34,11 @@ import (
 // observes the terminal transition even if its store write is still pending.
 func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLaunch) (HostedView, error) {
 	v, err := h.launchForPlatform(ctx, drain, req, goruntime.GOOS == "windows")
+	if errors.Is(err, errClosedBeforeStart) && v.RaceOutcome == wsracegroup.OutcomeLost {
+		// The race_group coordinator lost this sibling (OnLose) before
+		// its process started: that is its recorded outcome, not an error.
+		v.Outcome, err = OutcomeAsync, nil
+	}
 	if err == nil && v.Outcome == OutcomeDone && v.Terminal() && !v.Notify {
 		// The caller can finish its turn as soon as Launch returns. Refresh
 		// owner liveness now, leaving lock lifecycle work to the exit path.
@@ -108,6 +114,18 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	if lookErr != nil && !req.Legacy {
 		return HostedView{}, lookErr
 	}
+	// A race_group sibling joins its group before any approval wait, so a
+	// cap or resolved-token rejection answers at once and a late sibling
+	// is recorded race_lost without asking to run anything. Its exec id is
+	// reserved for the admission below; a failure before that admission
+	// abandons the sibling (raceAbandon) and frees its cap slot. After it,
+	// every end reaches terminal settlement, which ends the sibling.
+	var race *raceAdmission
+	if req.Lock != nil && req.Lock.RaceGroup != "" {
+		if race, err = h.raceAdmit(owner.ID, req.Lock); err != nil {
+			return HostedView{}, err
+		}
+	}
 	// A legacy launch of a missing program answers as the file-backed
 	// launch does: a failed record under a durable key. Nothing runs, so
 	// nothing asks for approval.
@@ -172,17 +190,21 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	if lookErr == nil {
 		argv[0] = bin
 		call = approvalCall(req, bin)
-		if req.UserApproved {
-			// The user's own request is this invocation's approval.
+		if req.UserApproved || race != nil && race.late {
+			// The user's own request is this invocation's approval. A late
+			// race_group sibling runs nothing and asks for nothing.
 			explicit = true
 		} else if explicit, err = approve(false); err != nil {
+			h.raceAbandon(race, err)
 			return HostedView{}, err
 		}
 	}
 	var id string
 	var j *hostedJob
 	for attempt := 1; ; attempt++ {
-		if id, err = h.newID(req.Legacy); err != nil {
+		if race != nil {
+			id = race.id
+		} else if id, err = h.newID(req.Legacy); err != nil {
 			return HostedView{}, err
 		}
 		// A job that will launch a holder is pinned from its admission: a
@@ -193,6 +215,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async, ExecLockedAvailable: req.ExecLockedAvailable}
 		if req.Lock != nil {
 			j.row.CallReason = req.Lock.CallReason
+			j.row.RaceGroup = req.Lock.RaceGroup
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
 			j.row.LockMode = req.Lock.Mode
 			j.row.LockTimeoutSec = req.Lock.TimeoutSec
@@ -205,6 +228,16 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			j.row.ProbeID, j.row.ProbeProfile, j.row.ProbeLane = newProbeID(), req.Probe.Profile, req.Probe.Lane
 		}
 		err = h.admit(j)
+		if race != nil {
+			// The reserved id is the coordinator's: no second draw.
+			if err != nil {
+				h.rings.Release(j.out)
+				h.raceAbandon(race, err)
+				return HostedView{}, err
+			}
+			h.unreserveRaceID(id)
+			break
+		}
 		if err == nil {
 			break
 		}
@@ -213,6 +246,25 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		if !errors.Is(err, errIDTaken) || attempt == 16 {
 			return HostedView{}, err
 		}
+	}
+	if race != nil && !race.late {
+		// Another sibling won while this one waited for approval, before
+		// the job was registered for the coordinator's OnLose stop.
+		if _, outcome, winner, ok := h.race.coord.Outcome(id); ok && outcome == wsracegroup.OutcomeLost {
+			race.late, race.winner = true, winner
+		}
+	}
+	if race != nil && race.late {
+		// Recorded at once: no holder, no process, no mail.
+		if req.BindJob != nil {
+			if err := req.BindJob(id); err != nil {
+				h.mu.Lock()
+				j.holderPinned = false
+				h.mu.Unlock()
+				return h.failStart(j, "", fmt.Errorf("record the model call's job: %w", err))
+			}
+		}
+		return h.raceLateLost(j, race.winner), nil
 	}
 	// Registered: a close from here on stops this job (StopOwner). A close
 	// and revival that completed between the owner read and the admission
@@ -278,6 +330,14 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		h.mu.Lock()
 		j.remoteCancelAddress, j.remoteCancelToken = address, token
 		h.mu.Unlock()
+	}
+	if race != nil {
+		if err := h.raceArm(j); err != nil {
+			h.mu.Lock()
+			j.holderPinned = false
+			h.mu.Unlock()
+			return h.failStart(j, "", err)
+		}
 	}
 	session, _ := json.Marshal(hostedHolderSession{ProbeID: j.row.ProbeID, ProbeProfile: j.row.ProbeProfile, Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken, LockExclusive: j.row.LockExclusive, LockPriority: j.row.LockPriority, LockJobBreakaway: j.row.LockJobBreakaway})
 	exitCopy := h.exitCopyPath(id)
@@ -410,8 +470,21 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 
 	h.mu.Lock()
 	launchRow := j.row
+	raceAddress, raceToken := j.raceAddress, j.raceToken
 	h.mu.Unlock()
-	argv = h.lockedArgv(launchRow, argv, req.Lock)
+	if argv, err = h.lockedArgv(launchRow, argv, req.Lock, raceAddress, raceToken); err != nil {
+		// A race_group sibling without its grant endpoint never starts
+		// ungated: a stop that ended it already (and cleared its token)
+		// answers as closed, anything else fails the start.
+		h.mu.Lock()
+		closed := j.row.Terminal()
+		h.mu.Unlock()
+		unlockAuthority()
+		if closed {
+			return h.view(j, OutcomeDone), errClosedBeforeStart
+		}
+		return h.failStart(j, holder, err)
+	}
 	if req.Probe != nil {
 		argv = h.probeArgv(launchRow, argv, req.Probe, j.remoteCancelAddress, j.remoteCancelToken)
 	} else if remote {
@@ -771,8 +844,10 @@ func (h *Hosted) newID(legacy bool) (string, error) {
 		_, taken := h.jobs[id]
 		_, pending := h.deleting[id]
 		retiring := h.retiring[id] > 0
+		// A race_group launch reserved it before its approval wait.
+		_, reserved := h.race.reserved[id]
 		h.mu.Unlock()
-		taken = taken || pending || retiring
+		taken = taken || pending || retiring || reserved
 		if !taken {
 			return id, nil
 		}
