@@ -12,14 +12,13 @@ message). Child workers cannot enable either toggle. A read-only lead may change
 the toggle, but its Computer Use calls stay unavailable until its permission
 level allows them.
 
-Local installation and desktop-session sections below apply only to local
-control; remote-only sessions do not require a local `gotto-hando` binary or
-local desktop setup (see **Remote desktop control over SSH**).
+For remote-only sessions, skip local installation and desktop setup. See
+[Remote desktop control over SSH](#remote-desktop-control-over-ssh).
 
-Toggling off either toggle cancels only that target's running or queued
-Computer Use operation. Normal cancellation asks gotto-hando to release held
-input; a forced kill can leave keys held. Read the tool result for cancellation
-and held-key diagnostics.
+Turning off local or remote control cancels only that target's running or
+queued operations. Normal cancellation asks gotto-hando to release held
+input. A forced kill can leave keys held. Check the tool result for
+cancellation and held-key diagnostics.
 
 ## Installation and status
 
