@@ -151,6 +151,19 @@ Additional constraints:
 
 Verification boundary: `internal/wsagent` and `internal/mcp` unit tests prove each failure reason, the `failure_reason` precedence, the legitimate `noop` case (including a matched update that commits with zero effects), the mixed/partial case, routed executions unchanged, and `ToolFailures` population. The full `internal/mcp` suite stays green. Deferred to Phase 2: the shipped schema prose, playbooks, compatibility row, and compat-decode tests.
 
+### Result (c7a237b7af) - 2026-12-25
+
+- Landed `60e42115ad` (spine), `58ef7ac040` (fixture fallout), `c7a237b7af` (scenario tests), and the review follow-up `ddd02937ea`.
+- `wsagent.TurnResult.ToolFailures` (`json:"-"`) is set in `finishTurnSettlement` from `TurnTelemetry().ToolCallsFailed`. It resets per turn (`TestTurnResultToolFailuresResetPerTurn`).
+- `boardExecution` counts `boardReadCalls`, `boardUpdateCalls`, and `boardUnattributedUpdates` through `Server.noteBoardExecutorCall`. Only calls from the executor caller count, re-checked for `sealed`/`childKey`.
+- In `prepare()`, `zeroCommitFailureLocked` promotes uncommitted, error-free, unrefused keys of public `TurnDone` executions to `failed`, or `partial` on mixed turns. It sets `failure_reason` with precedence unmatched_update_header > tool_failures_without_commit > no_board_tool_calls and puts per-reason recovery guidance in `error`. Routed executions and `retryable` are unchanged.
+- Fixture fallout: the fake executors now call a shared `executeWorker.readBoard(t)` helper. Four tests now intentionally assert the new outcome: `TestWhiteboardExecutePartial` (partial + unmatched_update_header), `TestWhiteboardSidecarIsolation` and `TestWhiteboardSidecarReadOnlyWerkCodeMode` (failed + no_board_tool_calls), and `TestWhiteboardExecuteRefusedEarlyHeaderIsolation`.
+- Verification:
+  - `go vet ./internal/mcp ./internal/wsagent` is clean.
+  - These focused runs pass: `TestWhiteboardExecuteZeroCommit*` (14 tests, covering every reason, precedence, read-then-noop, zero-effect matched update, explore read, attributed-refusal sibling, mixed/partial, and routed unchanged), the wsagent ToolFailures tests (3), and `-run 'Prompt|Playbook|Router|WhiteboardSidecar|WhiteboardExecute'` on `internal/mcp`.
+  - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with no new baseline rows.
+  - The full `-race` runs, one package per `exec.locked` job, did not come back green while the machine was saturated (load ~26 on 16 cores). Each run failed different unrelated tests through fork-child SIGSEGV (`git rev-parse: signal: segmentation fault`, machine note gotcha.darwin-race-fork-child-segv) and a TSAN CHECK failure, and the `internal/mcp` run timed out at 30m and then at 60m. Every failing test passed in isolated `-race -count=2/3` reruns except `TestTicketsMoveOccupiedRootAllowedSessions`, which kept failing with the same fork-child segfault and is not touched by this diff.
+
 ### Phase 2: Shipped surface, compatibility row, and compat tests
 
 Depends on Phase 1. Phase 1 and Phase 2 land in the same merge (`(7680)`).
@@ -159,6 +172,25 @@ Depends on Phase 1. Phase 1 and Phase 2 land in the same merge (`(7680)`).
 - Update `whiteboard-executor.md`, `whiteboard-execute.md` and `vanilla-whiteboard-execute.md` per `(7672)` and `(7680)`, keeping the prompt-contract test and the constraints from prior decision 9fb20434db.
 - Add the `release-compatibility.md` Scenario Sheet row (T0 transparent, `(7673)`) at the next free number.
 - Extend `whiteboard_execute_compat_test.go` for legacy decode compatibility: an unknown `failure_reason` is ignored by the legacy reader, and an absent `failure_reason` is tolerated.
+
+### Result (ddd02937ea) - 2026-12-25
+
+- `334d49e74c`: d.ts schema prose for `failure_reason` and the zero-commit `failed` semantics. `@wireDesc` was trimmed to fit the 1450 B schema cap. `tools_generated.go` and `testdata/tools_golden.json` were regenerated, and the `TestToolCatalogTiersAndBudget` signature now includes `failure_reason?: string`.
+- `3df0bef50e`: `TestWhiteboardExecuteCompatFailureReason` checks that the legacy reader ignores an unknown `failure_reason` and that an absent one is tolerated.
+- `8ec7311f97`: playbook and manual changes.
+  - `whiteboard-executor.md:74` now requires at least one `whiteboard.query` before a dispatch ends with no commit. Line 60 is unchanged.
+  - `whiteboard-execute.md` documents `failure_reason` and the dispatched-failure meaning of `retryable` and still has 12 bullets.
+  - `vanilla-whiteboard-execute.md` bullet 5 carries the same guidance.
+  - Release-compatibility Scenario Sheet **Row 85** is graded T0 transparent.
+  - `rsrc/manifest.json` was regenerated.
+- `ddd02937ea`: `TestWhiteboardSidecarExecutorPromptContract` now pins the query-confirmation rule. The router prompt helper asserts that routed checkpoint prompts keep query-only wording without `explore`.
+- Verification:
+  - The catalog, golden, generated-freshness, and schema byte-cap tests pass.
+  - `generate-package-assets.py --check` passes.
+  - The wsflow Python unittests pass (273 OK).
+  - `internal/wsrsrc` passes.
+  - The prompt, router, and sidecar tests pass.
+- Review: full scope (four `:large` lenses: correctness, fit, test, performance) over `29068b82e0..8ec7311f97`. All four returned clean with no Critical or Important findings and no escalation. The Minor test-gap and struct-layout items were fixed in `ddd02937ea`. Two correctness Minors stay open: precheck-refused updates are not counted, and a refused explore still counts as a read. Both fall in the same class as the `(7681)` blind spot.
 
 ## Verification
 
