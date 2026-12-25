@@ -729,6 +729,35 @@ func TestDirtyDeniedPathRecheckedForAdmittingSearch(t *testing.T) {
 	}
 }
 
+// An unguarded caller keeps a guard-denied snapshot within the TTL instead of
+// reopening the path with os.Open; past the TTL it falls back to git status,
+// where the default opener can repair the omission.
+func TestDirtyDeniedUnguardedCallerKeepsTTLFallback(t *testing.T) {
+	clock := useFakeClock(t)
+	log := &spawnLog{}
+	h, _ := watchedHarness(t, log, managerHooks{})
+	repo := newGitRepo(t, map[string]string{"secret.go": goFunc("Secret")})
+	repo.write("secret.go", goFunc("SecretDirty"))
+	guarded := h.opts(repo)
+	guarded.OpenDirty = func(p string) (*os.File, error) {
+		if filepath.Base(p) == "secret.go" {
+			return nil, fs.ErrNotExist
+		}
+		return os.Open(p)
+	}
+
+	assertStrings(t, "guarded", rowNames(h.search(guarded, "Secret")))
+	assertGit(t, "guarded", log, 1, 1)
+
+	unguarded := h.opts(repo)
+	assertStrings(t, "unguarded warm", rowNames(h.search(unguarded, "Secret")))
+	assertGit(t, "unguarded warm", log, 0, 0)
+
+	clock.advance(2 * snapshotTTL)
+	assertStrings(t, "unguarded TTL", rowNames(h.search(unguarded, "Secret")), "secret.go:SecretDirty")
+	assertGit(t, "unguarded TTL", log, 0, 1)
+}
+
 func containsString(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

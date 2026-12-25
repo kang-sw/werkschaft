@@ -181,7 +181,9 @@ func newManager(cfg managerConfig) *Manager {
 // background prefetch) skipped because its OpenDirty denied it is read again
 // through opts.OpenDirty, with git status, whenever q.Include admits it (nil
 // admits every path). A caller whose Include rejects it is answered without
-// that refresh.
+// that refresh. An unguarded caller (nil OpenDirty) cannot recheck the path;
+// it keeps the prior snapshot within the TTL and disables watcher vouching so
+// the TTL eventually repairs the omission through the default os.Open.
 //
 // A refresh error discards the worktree's snapshot and returns the error
 // without querying, so rows of a partially written mapping are never
@@ -263,11 +265,18 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		// A path another request's guard denied is read again through this
 		// search's guard once its own Include admits it. Checked before the
 		// hints are taken, so a canceled check leaves them pending.
-		recheck, err := prev.deniedAdmitted(ctx, q.Include)
-		if err != nil {
-			return Result{}, err
+		var recheck bool
+		var err error
+		if opts.OpenDirty != nil {
+			recheck, err = prev.deniedAdmitted(ctx, q.Include)
+			if err != nil {
+				return Result{}, err
+			}
 		}
 		t := m.takeHints(e)
+		if opts.OpenDirty == nil && prev != nil && len(prev.denied) > 0 {
+			t.hints.watching = false
+		}
 		if recheck {
 			t.hints.full = true
 		}
