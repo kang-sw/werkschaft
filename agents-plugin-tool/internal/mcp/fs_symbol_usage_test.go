@@ -245,18 +245,20 @@ func TestFSSymbolUsageTypeScriptCallTiers(t *testing.T) {
 	fsSymbolCommit(t, fx.root)
 
 	out := fsSymbolCall(t, fx, fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 100))
+	// Since the P0 grammar repairs (develop 3e16a0f86e) TypeScript confines
+	// `let = ;` to its own statement, so TgErr(4) is a clean Tier 1 call.
 	want := []string{
 		"a.ts:4 possible_call t1 TgCtor syntactic-call",
 		"a.ts:7 possible_call t1 TgCall syntactic-call",
 		"a.ts:8 possible_call t1 TgMember syntactic-call",
+		"a.ts:12 possible_call t1 TgErr syntactic-call",
 		"a.ts:9 possible_call t2 TgCb possible-call",
 		"a.ts:10 possible_call t2 TgHandlers possible-call",
-		"a.ts:12 possible_call t2 TgErr possible-call",
 	}
 	if got := fsSymbolUsageLines(out); !slices.Equal(got, want) {
 		t.Fatalf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if out.Counts.Confirmed != 3 || out.Counts.Candidates != 3 || out.IndexStatus != "" {
+	if out.Counts.Confirmed != 4 || out.Counts.Candidates != 2 || out.IndexStatus != "" {
 		t.Fatalf("counts: %+v", out)
 	}
 }

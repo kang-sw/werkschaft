@@ -148,6 +148,10 @@ func TestSearchUsageGoGroupB(t *testing.T) {
 func TestSearchUsageTypeScriptGroupB(t *testing.T) {
 	h := newUsageHarness(t, "typescript")
 	repo := newGitRepo(t, map[string]string{"a.ts": usageTSFixture})
+	// Since the P0 grammar repairs (develop 3e16a0f86e) the TypeScript
+	// grammar confines `let = ;` to its own expression_statement, so the
+	// following TgErr(4) is a clean sibling call: Tier 1, not Tier 2. The
+	// Go fixture's a.go:23 still covers the ERROR-touching Tier 2 path.
 	res := h.usage(h.usageOpts(repo), Query{Pattern: `Tg\w+`, Kinds: []string{KindRef}, Limit: 100})
 	assertStrings(t, "rows", usageLines(res),
 		"a.ts:1 import t1 TgImp",
@@ -159,9 +163,9 @@ func TestSearchUsageTypeScriptGroupB(t *testing.T) {
 		"a.ts:10 possible_call t1 TgMember syntactic-call",
 		"a.ts:13 ref t1 TgSub",
 		"a.ts:14 ref t1 TgPlain",
+		"a.ts:16 possible_call t1 TgErr syntactic-call",
 		"a.ts:11 possible_call t2 TgCb possible-call",
 		"a.ts:12 possible_call t2 TgHandlers possible-call",
-		"a.ts:16 possible_call t2 TgErr possible-call",
 	)
 	imp := h.usage(h.usageOpts(repo), Query{Pattern: `TgMod|TgReq`, Kinds: []string{KindImport, KindString}, Limit: 100})
 	assertStrings(t, "import strings", usageLines(imp),
