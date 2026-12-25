@@ -237,12 +237,18 @@
   // Bulk acknowledge: checks every ack row. Policy items stay manual.
   if (all && once(all)) all.addEventListener("change", function () {
     var on = this.checked;
-    q("label.ack > input").forEach(function (c) { c.checked = on; });
+    q("label.ack > input").forEach(function (c) { if (!heldAck(c)) c.checked = on; });
     build();
   });
+  // Held ack rows are neither ticked (which would un-hold them) nor counted.
+  function heldAck(c) {
+    var row = c.parentNode;
+    while (row && !(row.getAttribute && row.getAttribute("data-id"))) row = row.parentNode;
+    return !!row && (row.classList.contains("wb-held") || !!(window.wbPill && window.wbPill.isHeld && window.wbPill.isHeld(row)));
+  }
   function syncAll() {
     if (!all) return;
-    var acks = window.wbReplyAcks || [];
+    var acks = (window.wbReplyAcks || []).filter(function (c) { return !heldAck(c); });
     var on = acks.filter(function (c) { return c.checked; }).length;
     var total = acks.length;
     all.checked = total > 0 && on === total;

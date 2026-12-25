@@ -188,6 +188,11 @@ check("the all-ok box ticks the ack alone", [reply(), box.checked], ["02=ok", fa
 tick(all, false);
 document.querySelectorAll("button[data-tbar-ask]").forEach(click);
 check("status buttons preserve answers", [reply(), box.checked], ["", false]);
+byId("item-2").classList.add("wb-held");
+tick(all, true);
+check("the all-ok box skips a held ack", [reply(), box.checked, all.checked, all.indeterminate], ["", false, false, false]);
+byId("item-2").classList.remove("wb-held");
+tick(all, false);
 var as = byId("check-6");
 check("the assumed check has a pen and no box", [!!as.querySelector("button.note-toggle"), as.querySelector("label.ck > input")], [true, null]);
 click(as.querySelector("button.note-toggle"));

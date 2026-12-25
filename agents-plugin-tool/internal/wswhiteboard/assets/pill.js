@@ -43,9 +43,14 @@
   function noted(el) {
     return !!(window.WsBoardNotes && window.WsBoardNotes.has("item:" + el.getAttribute("data-id")));
   }
-  function responded(el) {
+  // Explicit answer controls only (option press, ack/ck checkbox, data-no);
+  // drafts, notes and sent marks are not explicit and never auto-unhold.
+  function explicitAnswer(el) {
     var box = el.querySelector("label.ack > input, label.ck > input");
-    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no") || noted(el));
+    return !!(el.querySelector('.opt[data-opt][aria-pressed="true"]') || (box && box.checked) || el.hasAttribute("data-no"));
+  }
+  function responded(el) {
+    return explicitAnswer(el) || noted(el);
   }
   // The dashboard marks an item it already sent, or holds, a reply for with
   // sent-sent / sent-held; that item is no longer open either.
@@ -184,7 +189,7 @@
       }
       if (!set[nid]) delete heldMap[nid];
       byId[nid].forEach(function (el) {
-        syncHoldDOM(el, !!set[nid] && !answered(el));
+        syncHoldDOM(el, !!set[nid] && !explicitAnswer(el));
       });
     });
     if (typeof seq === "number" && seq > appliedSeq) st._holdAppliedSeq = seq;
@@ -198,7 +203,7 @@
       if (prevHeld) heldMap[nid] = true;
       else delete heldMap[nid];
       (byId[nid] || []).forEach(function (el) {
-        syncHoldDOM(el, !!prevHeld && !answered(el));
+        syncHoldDOM(el, !!prevHeld && !explicitAnswer(el));
       });
     }
     syncTopicBars();
@@ -304,7 +309,7 @@
       if (!nid) return;
       var pend = holdPending[nid];
       var currentlyHeld = pend ? !!pend.held : domHeld(el);
-      if (answered(el)) {
+      if (explicitAnswer(el)) {
         if (currentlyHeld || domHeld(el)) {
           syncHoldDOM(el, false);
           if (!holdDraftCleared[nid]) {
@@ -485,7 +490,7 @@
           if (snap.prevDraftCleared) holdDraftCleared[nid] = true;
           else delete holdDraftCleared[nid];
           var els = liveById[nid] || byId[nid] || [];
-          els.forEach(function (el) { syncHoldDOM(el, prev && !answered(el)); });
+          els.forEach(function (el) { syncHoldDOM(el, prev && !explicitAnswer(el)); });
         });
         syncTopicBars();
         retitle();
