@@ -1,5 +1,5 @@
 ---
-summary: Required before starting or editing Werkschaft dashboard/whiteboard UI work - FE-first live-source worktree loop, hybrid /lead-mockup split, esbuild watch, contract-lock handoff to backend worktrees, /dev/ems recovery, and repo-local guardrails.
+summary: Before dashboard/whiteboard UI work - FE-first live-source loop, /lead-mockup, EMS recovery
 ---
 
 # Live UI Workflow

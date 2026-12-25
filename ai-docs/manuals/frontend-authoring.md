@@ -1,5 +1,5 @@
 ---
-summary: Required frontend authoring and runtime contract for TypeScript, scheduling, bounded residency, lifecycle, and regression gates.
+summary: Frontend contract - TypeScript authoring, scheduling, bounded residency, lifecycle, gates
 ---
 
 # Frontend Authoring & Runtime Contract

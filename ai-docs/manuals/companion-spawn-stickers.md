@@ -1,5 +1,5 @@
 ---
-summary: Companion clip:mark events, spawn intents and MixerState.spawns, manifest stickers, built-in comic-bubble presets and cues, anchors, pop(), caps, lifecycle, and the Rig Studio preview.
+summary: Companion clip:mark events, spawns, manifest stickers, comic-bubble cues, Rig Studio preview
 ---
 
 # Companion Clip Marks, Spawns, Stickers and Cues

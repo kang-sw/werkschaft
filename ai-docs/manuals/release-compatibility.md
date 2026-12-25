@@ -1,5 +1,5 @@
 ---
-summary: Required when a change touches a cross-version surface (MCP tool or argument, `/mcp` hello, shared store shape, tracker event type, config/rsrc manifest field) - directional T0–T4 tiers, source-backed scenarios, and release rules
+summary: Cross-version surface changes (MCP, hello, stores, events, manifests) - T0–T4, scenarios
 ---
 
 # Release Compatibility

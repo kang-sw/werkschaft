@@ -1,5 +1,5 @@
 ---
-summary: Native-Windows source-build dogfood / Phase C cold-load acceptance procedure
+summary: Native-Windows source-build dogfood and Phase C cold-load acceptance
 ---
 
 # Windows source-build dogfood

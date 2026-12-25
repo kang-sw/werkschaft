@@ -1,5 +1,5 @@
 ---
-summary: Required before editing canonical wsflow skills, resources, hooks, packaging, or runtime contracts
+summary: Before editing canonical wsflow skills, resources, hooks, packaging, runtime contracts
 ---
 
 # wsflow Package Maintenance

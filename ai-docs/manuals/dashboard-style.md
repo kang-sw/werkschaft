@@ -1,5 +1,5 @@
 ---
-summary: Apply Werkschaft's borderless Material tonal surface system, canonical CSS tokens, interaction patterns, and dark-theme mockup rules when styling dashboard or whiteboard UI.
+summary: Dashboard/whiteboard/mockup styling - borderless tonal surfaces, CSS tokens, interactions
 ---
 
 # Dashboard & Mockup Visual Style Guide
