@@ -125,6 +125,8 @@ const glyphs = {
   chevron: "m4.2 6.2 3.8 3.8 3.8-3.8",
   dismiss: "M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5",
   cite: "M6 4H3v9h9v-3M9 2h5v5M14 2 7 9",
+  check: "M3.4 8.4 6.5 11.4 12.6 4.6",
+  warn: "M8 2.4 14.2 13.2H1.8ZM8 6.4v3.1M8 11.4v.1",
 };
 function icon(kind: keyof typeof glyphs) {
   const ns = "http://www.w3.org/2000/svg";
@@ -169,6 +171,8 @@ const escalationKeys: Record<string, string> = {
   sent: "js.router.escalation_sent",
   failed: "js.router.escalation_failed",
 };
+// Each state keeps a distinct shape, not only a color, for the icon-only compact badge.
+const escalationGlyphs: Record<string, keyof typeof glyphs> = { sent: "check", failed: "warn" };
 // Known escalation state, or "" for none and forward-compatible unknowns.
 function escalation(c: Card) {
   const s = c.escalation_state;
@@ -422,7 +426,7 @@ export function mount(bridge: Bridge) {
     const badge = el("span", "esc-badge is-" + s);
     badge.title = title;
     badge.setAttribute("aria-label", title);
-    badge.append(s === "sending" ? spinner() : icon("arrow"), el("span", "", title));
+    badge.append(s === "sending" ? spinner() : icon(escalationGlyphs[s]!), el("span", "esc-label", title));
     if (old) old.replaceWith(badge);
     else head.insertBefore(badge, head.querySelector(".ecard-state, .hrow-time"));
   };

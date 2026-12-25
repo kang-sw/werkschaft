@@ -1,6 +1,8 @@
 // TestRouterStackBrowser serves the real dashboard frame, scripts, styles,
 // composer storage and session fragments. Only the remote replies are scripted.
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const base = process.argv[2];
@@ -541,6 +543,193 @@ async function switchAndRestart(f, item) {
   assert.equal((await frame.evaluate(() => window.WsRouterDiagnostics.snapshot())).skips.assets_skewed, 1);
 }
 
+const KO_ESC = { sending: '리드에 전달 중…', sent: '리드에 전달됨', failed: '리드 전달 실패' };
+
+// Explore-to-Lead escalation badges: state-only revisions before and after
+// settlement, the sent/failed handoff rule, and an icon-only compact badge
+// whose spinner or check/warning shape stays visible inside a fitting bar.
+async function escalationBadges(f) {
+  const { page, frame } = f;
+  await page.setViewportSize(desktop);
+  await frame.waitForFunction(w => innerWidth === w, desktop.width);
+  const at = minute => Date.UTC(2026, 11, 17, 3, minute);
+  const ids = { sent: 'esc-sent', failed: 'esc-failed', late: 'esc-late', pending: 'esc-pending' };
+  const snap = { generation: 'escalation', revision: 1, cards: [
+    makeCard(ids.sent, 'running', { sent_at: at(0), query: '전달될 탐색 질문' }),
+    makeCard(ids.failed, 'running', { sent_at: at(1), query: '전달 실패할 탐색 질문' }),
+    makeCard(ids.late, 'running', { sent_at: at(2), query: '정착 후 전달될 질문' }),
+  ] };
+  const byId = id => snap.cards.find(c => c.id === id);
+  const revise = async changes => {
+    for (const [id, extra] of Object.entries(changes)) Object.assign(byId(id), extra);
+    snap.revision++;
+    await f.publish(snap);
+  };
+  const badge = id => card(frame, id).locator('.ecard-bar .esc-badge');
+  const info = id => badge(id).evaluate(b => {
+    const r = b.getBoundingClientRect(), icon = b.firstElementChild, ir = icon.getBoundingClientRect();
+    const label = b.querySelector('.esc-label'), ics = getComputedStyle(icon);
+    return {
+      cls: b.className, title: b.title, aria: b.getAttribute('aria-label'), label: label.textContent,
+      labelShown: getComputedStyle(label).display !== 'none' && label.getClientRects().length > 0,
+      labelClipped: label.scrollWidth > label.clientWidth + 1,
+      icon: icon.localName === 'svg' ? icon.querySelector('path').getAttribute('d') : icon.className,
+      iconSize: [ir.width, ir.height],
+      iconShown: ics.display !== 'none' && ics.visibility !== 'hidden' && +ics.opacity > 0,
+      iconInside: ir.left >= r.left - 0.5 && ir.right <= r.right + 0.5 && ir.top >= r.top - 0.5 && ir.bottom <= r.bottom + 0.5,
+      size: [r.width, r.height], clipped: b.scrollWidth > b.clientWidth + 1,
+    };
+  });
+  async function expectBadge(id, state, compact) {
+    const got = await info(id);
+    const detail = id + ' ' + JSON.stringify(got);
+    assert.equal(got.cls, 'esc-badge is-' + state, detail);
+    assert.deepEqual([got.title, got.aria, got.label], [KO_ESC[state], KO_ESC[state], KO_ESC[state]], detail);
+    assert.equal(got.labelShown, !compact, detail);
+    if (!compact) assert.equal(got.labelClipped, false, detail);
+    assert.ok(got.iconShown && got.iconInside && got.iconSize.every(n => n >= 9), detail);
+    assert.equal(got.clipped, false, detail);
+    if (compact) assert.ok(got.size[0] >= 18 && got.size[1] >= 18, detail);
+    if (state === 'sending') assert.equal(got.icon, 'spin', detail);
+    else assert.match(got.icon, /^M/, detail);
+    return got.icon;
+  }
+  async function setExpanded(id, want) {
+    const node = card(frame, id);
+    if (await node.evaluate(n => !n.classList.contains('is-collapsed')) !== want) await node.locator('[data-act=toggle]').click();
+    await frame.waitForFunction(([cid, open]) => document.querySelector('#erouter-scroll .ecard[data-id="' + cid + '"]')
+      .classList.contains('is-collapsed') !== open, [id, want]);
+  }
+  const handoff = id => card(frame, id).locator('.ecard-foot [data-act=handoff]');
+  const sameNodes = () => frame.locator(cardSelector).evaluateAll(nodes =>
+    nodes.every(n => window.escNodes.get(n.dataset.id) === n));
+
+  await f.publish(snap);
+  await counts(frame, 3, 3);
+  assert.equal(await frame.locator(cardSelector + ' .esc-badge').count(), 0, 'no escalation, no badge');
+  await frame.locator(cardSelector).evaluateAll(nodes => {
+    window.escNodes = new Map(nodes.map(n => [n.dataset.id, n]));
+  });
+
+  // State-only revisions before settlement patch the badge in place.
+  await revise({ [ids.sent]: { escalation_state: 'sending' }, [ids.failed]: { escalation_state: 'sending' } });
+  await expectBadge(ids.sent, 'sending', false);
+  await expectBadge(ids.failed, 'sending', false);
+  assert.equal(await badge(ids.late).count(), 0);
+  assert.equal(await frame.locator(cardSelector + ' .ecard-state.state-t1 .spin').count(), 3, 'still running');
+  assert.ok(await sameNodes(), 'escalation must not recreate a card');
+  await revise({ [ids.sent]: { escalation_state: 'sent' }, [ids.failed]: { escalation_state: 'failed' } });
+  const check = await expectBadge(ids.sent, 'sent', false);
+  const warn = await expectBadge(ids.failed, 'failed', false);
+  assert.notEqual(check, warn, 'sent and failed differ by shape, not only color');
+  assert.equal(await frame.locator(cardSelector + ' .ecard-state.state-t1 .spin').count(), 3);
+  assert.ok(await sameNodes());
+
+  // Settlement keeps each badge; sent hides the handoff, failed and none keep it.
+  for (const c of snap.cards) Object.assign(c, { status: 'done', answer: '응답 ' + c.id, citations: ['src/' + c.id + '.go:7'] });
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal(await expectBadge(ids.sent, 'sent', false), check);
+  assert.equal(await expectBadge(ids.failed, 'failed', false), warn);
+  for (const [id, want] of [[ids.sent, 0], [ids.failed, 1], [ids.late, 1]]) {
+    await setExpanded(id, true);
+    assert.deepEqual(await card(frame, id).locator('.cite-chip').allTextContents(), ['src/' + id + '.go:7']);
+    assert.equal(await handoff(id).count(), want, id);
+    assert.equal(await card(frame, id).locator('[data-act=dismiss]').count(), 1, id);
+  }
+
+  // A state-only revision after settlement removes only the handoff control.
+  const answer = () => card(frame, ids.late).locator('.ecard-answer').evaluate(n => n === window.escLateAnswer);
+  await card(frame, ids.late).locator('.ecard-answer').evaluate(n => { window.escLateAnswer = n; });
+  await revise({ [ids.late]: { escalation_state: 'sent' } });
+  assert.equal(await expectBadge(ids.late, 'sent', false), check);
+  assert.equal(await handoff(ids.late).count(), 0, 'sent removes the handoff');
+  assert.ok(await answer(), 'the answer stays mounted');
+  assert.equal(await card(frame, ids.late).locator('.cite-chip').count(), 1);
+
+  // The failed card's handoff still stages a capsule without sending.
+  const capsules = frame.locator('.wsc-capsule.wsc-handoff');
+  const capsuleCount = await capsules.count();
+  const sent = await f.sends();
+  await handoff(ids.failed).click();
+  assert.equal(await capsules.count(), capsuleCount + 1);
+  assert.ok((await capsules.last().getAttribute('title')).includes(byId(ids.failed).query));
+  await f.flush();
+  assert.deepEqual(await f.sends(), sent, 'handoff must only stage a capsule');
+  await editor(frame).fill('');
+
+  // A sending sibling arrives while the others stay settled.
+  snap.cards.push(makeCard(ids.pending, 'running', { sent_at: at(3), query: '전달 중인 탐색 질문', escalation_state: 'sending' }));
+  snap.revision++;
+  await f.publish(snap);
+  await counts(frame, 4, 4);
+  await expectBadge(ids.pending, 'sending', false);
+  for (const id of Object.values(ids)) await setExpanded(id, false);
+  await setExpanded(ids.failed, true);
+
+  // History rows keep the full label and the same shape.
+  await frame.locator('#scbadge').click();
+  const hbadge = row(frame, ids.failed).locator('.hrow-top .esc-badge');
+  assert.equal(await hbadge.locator('.esc-label').textContent(), KO_ESC.failed);
+  assert.equal(await hbadge.locator('svg.i path').getAttribute('d'), warn);
+  await page.keyboard.press('Escape');
+  assert.equal(await frame.locator(pop).isVisible(), false);
+
+  const dir = process.env.WS_ROUTER_CAPTURE_DIR;
+  const capture = async name => {
+    if (!dir) return;
+    await fs.mkdir(dir, { recursive: true });
+    await frame.evaluate(() => document.fonts.ready.then(() => true));
+    await page.mouse.move(0, 0);
+    await frame.locator('#erouter-dock').screenshot({ path: path.join(dir, name + '.png'), animations: 'disabled' });
+  };
+  await capture('escalation-desktop');
+
+  // Compact widths: icon-only badges, distinct cues, and controls that fit.
+  for (const [i, viewport] of [mobile, { width: 340, height: 740 }].entries()) {
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(w => innerWidth === w, viewport.width);
+    await f.flush();
+    assert.equal(await frame.locator('#erouter-dock').evaluate(n => n.getBoundingClientRect().width <= 420), true);
+    assert.equal(await expectBadge(ids.pending, 'sending', true), 'spin');
+    assert.equal(await expectBadge(ids.sent, 'sent', true), check);
+    assert.equal(await expectBadge(ids.late, 'sent', true), check);
+    assert.equal(await expectBadge(ids.failed, 'failed', true), warn);
+    for (const id of Object.values(ids)) {
+      const fit = await card(frame, id).locator('.ecard-bar').evaluate(bar => {
+        const r = bar.getBoundingClientRect();
+        const parts = Array.from(bar.querySelectorAll('.route-badge, .esc-badge, .ecard-state, .ecard-acts button'))
+          .filter(n => n.getClientRects().length);
+        return {
+          overflow: bar.scrollWidth > bar.clientWidth + 1,
+          outside: parts.filter(n => { const k = n.getBoundingClientRect(); return k.left < r.left - 0.5 || k.right > r.right + 0.5; })
+            .map(n => n.className),
+          buttons: Array.from(bar.querySelectorAll('.ecard-acts button'), b => {
+            const k = b.getBoundingClientRect();
+            return [k.width, k.height];
+          }),
+        };
+      });
+      const detail = id + ' ' + JSON.stringify({ viewport, fit });
+      assert.equal(fit.overflow, false, detail);
+      assert.deepEqual(fit.outside, [], detail);
+      assert.deepEqual(fit.buttons, [[24, 24], [24, 24]], detail);
+    }
+    const action = handoff(ids.failed);
+    assert.equal(await action.isVisible(), true);
+    const [box, foot] = await Promise.all([action.boundingBox(), card(frame, ids.failed).locator('.ecard-foot').boundingBox()]);
+    assert.ok(box.width > 0 && box.x >= foot.x - 0.5 && box.x + box.width <= foot.x + foot.width + 0.5 &&
+      box.x + box.width <= viewport.width, JSON.stringify({ viewport, box, foot }));
+    if (!i) await capture('escalation-compact');
+  }
+
+  await page.setViewportSize(desktop);
+  await frame.waitForFunction(w => innerWidth === w, desktop.width);
+  await f.publish({ generation: 'escalation-clean', revision: 0, cards: [] });
+  await counts(frame, 0, 0);
+  assert.deepEqual(f.errors, []);
+}
+
 async function installToastSpy(frame) {
   await frame.evaluate(() => {
     document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
@@ -1074,6 +1263,7 @@ async function diagnosticsBrowser(browser) {
     if (process.env.WS_ROUTER_CAPTURE_DIR) {
       await require('./router-stack-capture.cjs')(browser, f, desktop, process.env.WS_ROUTER_CAPTURE_DIR);
     }
+    await escalationBadges(f);
     await failures(f);
     await switchAndRestart(f, { ...items.a, dismissed: false });
     assert.deepEqual(f.errors, []);

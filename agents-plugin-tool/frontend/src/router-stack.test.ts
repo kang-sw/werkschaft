@@ -1059,6 +1059,8 @@ test("router-stack badges escalation states before and after settlement, hides o
     assert.equal(badge.title, "js.router.escalation_sending");
     assert.equal(badge.getAttribute("aria-label"), "js.router.escalation_sending");
     assert.equal(badge.children.at(-1)!.textContent, "js.router.escalation_sending");
+    assert.equal(badge.children.at(-1)!.className, "esc-label", "compact widths hide only the label");
+    assert.equal(badge.children[0]!.className, "spin");
     assert.equal(bar.children.indexOf(badge) + 1, bar.children.indexOf(bar.querySelector(".ecard-state")!));
     await publish({ generation: "g1", revision: 3, cards: [card("c1", "running", { escalation_state: "sent" })] }, "rev-3");
     assert.equal(badgeOf(bar)!.className, "esc-badge is-sent");
@@ -1078,6 +1080,8 @@ test("router-stack badges escalation states before and after settlement, hides o
     ] }, "rev-5");
     assert.equal(badgeOf(cardNode("c2"))!.className, "esc-badge is-failed");
     assert.equal(badgeOf(cardNode("c2"))!.title, "js.router.escalation_failed");
+    const glyph = (b: FakeElement) => b.children[0]!.children[0]!.getAttribute("d");
+    assert.notEqual(glyph(badgeOf(cardNode("c1"))!), glyph(badgeOf(cardNode("c2"))!), "sent and failed differ by shape, not only color");
     const stale = handoffOf("c2")!;
     h.scroll.dispatch("click", { target: stale });
     assert.equal(refs.length, 1);

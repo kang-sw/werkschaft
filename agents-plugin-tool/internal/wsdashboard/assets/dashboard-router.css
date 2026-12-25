@@ -50,8 +50,9 @@
 .t2-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); flex: none; }
 /* Explore-to-Lead escalation chip beside the state; it can change before settlement. */
 .esc-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; max-width: 32%; padding: 0 7px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); font-size: 10.5px; font-weight: 700; white-space: nowrap; }
-.esc-badge span { overflow: hidden; text-overflow: ellipsis; }
-.esc-badge :is(.i, .spin) { width: 10px; height: 10px; flex: none; }
+.esc-badge .esc-label { overflow: hidden; text-overflow: ellipsis; }
+.esc-badge .spin { width: 10px; height: 10px; flex: none; }
+.esc-badge .i { width: 11px; height: 11px; flex: none; stroke-width: 2; }
 .esc-badge.is-sent { background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card)); color: var(--wb-ok); }
 .esc-badge.is-failed { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
 .hrow-top .esc-badge { max-width: 100%; }
@@ -157,8 +158,9 @@
   .ecard-bar { padding-inline: 5px; gap: 4px; }
   .ecard-gist, .ecard-bar .router-working { display: none; }
   .route-badge { padding-inline: 5px; }
-  .ecard-bar .esc-badge { padding-inline: 5px; }
-  .ecard-bar .esc-badge span { display: none; }
+  /* Icon-only: the spinner/check/warning shape carries the state; title and aria-label keep the text. */
+  .ecard-bar .esc-badge { justify-content: center; width: 20px; max-width: none; padding: 0; }
+  .ecard-bar .esc-badge .esc-label { display: none; }
   .spop-hd { flex-wrap: wrap; gap: 4px; }
   .spop-ftab { padding-inline: 6px; }
 }
