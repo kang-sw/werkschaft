@@ -58,6 +58,31 @@ test('the shore and floes have indexed, finite geometry spanning the water plane
   }
 });
 
+test('the near raft has large plates, fragments and chips beneath one broad left-hand divide', () => {
+  const ice = buildIce().vertices;
+  let large = 0, fragments = 0, chips = 0;
+  for (let k = 0; k < ice.length; k += 14) {
+    // Exactly one vertex per plate has zero radial fraction.
+    if (ice[k + 13] !== 0 || ice[k + 7]! > 8 || Math.abs(ice[k + 6]!) > .72 * ice[k + 7]!) continue;
+    const radius = ice[k + 8]!;
+    if (radius > .38) large++;
+    else if (radius > .1) fragments++;
+    else chips++;
+  }
+  assert.ok(large >= 3 && fragments > large && chips > fragments);
+  // Compare the projected elevation of the two sides, independent of
+  // grid resolution. A few tall spikes must not stand in for a massif.
+  const shore = buildShore().vertices, skyline = new Float32Array(72);
+  for (let k = 0; k < shore.length; k += 6) {
+    const z = shore[k + 2]!, bin = Math.floor(36 + 50 * shore[k]! / z);
+    if (bin >= 0 && bin < skyline.length) skyline[bin] = Math.max(skyline[bin]!, shore[k + 1]! / z);
+  }
+  const left = skyline.subarray(0, 36), right = skyline.subarray(36);
+  const peak = Math.max(...left);
+  assert.ok(Math.max(...right) < peak * .8);
+  assert.ok(left.filter(h => h > peak * .8).length >= 10);
+});
+
 const values = (calls: GLCall[], name: string) => calls.filter(c =>
   c.name.startsWith('uniform') && (c.args[0] as { name?: string })?.name === name).map(c => c.args.slice(1));
 

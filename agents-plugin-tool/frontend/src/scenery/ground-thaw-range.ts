@@ -4,29 +4,36 @@ const noise = createNoise2D(28162);
 const square = (x: number) => x * x;
 const bell = (x: number) => Math.exp(-square(x));
 
-// Glaciated massif above an apron of deposit fans. Distort both horizontal
-// axes before cutting the snow gullies so they descend with the same folds.
+// A snow dome with glacial cirques eroded into the near face. The glacier
+// heads stop below the divide, keeping the skyline smooth even where the
+// ravines steepen. The second, more distant divide sits beyond the saddle.
 function elevation(x: number, z: number) {
-  const bend = 420 * noise(x / 920, z / 1350) + 105 * noise(x / 330, z / 520);
-  const u = x + bend - .22 * z;
-  const v = z + 550 * noise(x / 1150, z / 1950);
-  const line = 9160 + 640 * Math.sin(x / 1380) + 270 * Math.sin(x / 620);
-  const crest = 276 + 483 * bell((x + 3100) / 2110) + 255 * bell((x - 3150) / 1780)
-    + 230 * bell((x - 7200) / 1500) + 195 * bell((x + 7900) / 1180);
-  const mass = crest * bell((v - line) / 1780);
-  const rear = (340 + 420 * noise(x * .0008, v * .0007)) * bell((v - 12800) / 1470);
-  let a = u / 790, b = v / 1430, r = 0, weight = 1;
-  for (let i = 0; i < 7; i++) {
+  const u = x - .18 * (z - 8600) + 235 * noise(x / 854, z / 1410) + 87 * noise(x / 286, z / 554);
+  const front = 8620 + 420 * Math.sin(x / 1530) + 250 * noise(x / 960, z / 1570);
+  const v = z - front;
+  const dome = 372 * bell((x + 2190) / 2140) + 157 * bell((x + 4300) / 2540)
+    + 126 * bell((x - 260) / 1240) + 114 * bell((x + 6740) / 920);
+  const shoulder = 69 + 67 * bell((x - 3610) / 1440) + 89 * bell((x - 6400) / 1250);
+  const crest = Math.max(dome, shoulder) + 65 * noise(x / 981, z / 760);
+  const divide = crest * bell(v / 1720);
+  const rear = (133 + 162 * bell((x - 3410) / 2000) + 99 * bell((x - 6580) / 2540)
+    + 83 * noise(x / 1080, z / 1010)) * bell((z - 12820) / 1840);
+  let a = u / 608, b = z / 1650, r = 0, weight = 1;
+  for (let i = 0; i < 6; i++) {
     const rib = 1 - Math.abs(2 * noise(a, b) - 1);
     r += weight * (rib * rib - .45);
-    weight *= .53;
-    [a, b] = [1.86 * a + .87 * b + 7.1, 1.86 * b - .87 * a + 4.5];
+    weight *= .49;
+    [a, b] = [1.95 * a + .65 * b + 7.1, 1.95 * b - .65 * a + 4.5];
   }
-  const apron = 142 * bell((v - 6650) / 721) * (.38 + noise(x / 1070, z / 600));
-  const h = Math.max(mass, rear, apron);
-  const shore = 4610 + 1300 * noise(x / 2280, z / 1740) - 470 * Math.cos(x / 1000);
-  const toe = Math.max(-1, Math.min(1, (z - shore) / 610));
-  return h * (.77 + .265 * r) + toe * (19 + 27 * r) + 28 * Math.min(0, toe);
+  const wall = bell((v + 980) / 636);
+  const ravine = square(noise(u / 367, z / 1880)) * wall;
+  const fan = noise(u / 681, z / 1400);
+  const apron = (69 + 68 * fan) * bell((v + 2160) / 910) * (.48 + fan + .15 * r);
+  const spurs = 53 * bell((v + 2860) / 611) * (noise(u / 748, z / 640) + .43 * r);
+  const shore = 5000 + 910 * noise(x / 1730, z / 1360) - 490 * Math.cos(x / 1140);
+  const toe = Math.max(-1, Math.min(1, (z - shore) / 690));
+  const main = divide * (1 + (.038 + .27 * wall) * r - .51 * ravine);
+  return Math.max(main + apron + spurs, rear * (1 + .115 * r)) * Math.min(1, Math.max(0, toe + .58)) + 9 * toe + 21 * Math.min(0, toe);
 }
 
 export function buildShore() {

@@ -23,10 +23,56 @@ vec2 fracture(vec2 p, vec2 a, vec2 b, float width) {
   float t = dot(p-a,delta)/dot(delta,delta);
   float s = dot(p-a,normalize(vec2(-delta.y,delta.x)));
   float pixel = max(.001,fwidth(s));
-  float end = ss(-.05,.04,t)*ss(1.05,.89,t);
-  float coverage = end*min(1.,width/pixel);
+  float end = ss(-.015,.018,t)*ss(1.023,.971,t);
+  float coverage = end*min(1.,1.45*width/pixel);
   float r = max(pixel*.68,width*.58);
-  return coverage * vec2(ss(r*1.38,r*.32,abs(s)),ss(r,.0,abs(s-width)));
+  return coverage * vec2(ss(r*1.38,r*.32,abs(s)),ss(1.28*r,.0,abs(s-1.62*r)));
+}
+
+// Pressure ridges interrupt the wind-polished surface. Snow piles up on
+// the downwind side in long tapering tongues. All lengths are in metres.
+float snowHeight(vec2 p) {
+  vec2 wind = vec2(p.x-.19*p.y,p.y+.19*p.x);
+  float swell = fbm3(wind*vec2(.41,1.13));
+  float crest = p.x+.37*p.y-1.61+.47*(swell-.5)+.09*(vn(p*6.)-.5);
+  float ridge = .048*exp(-abs(crest)*7.)+.022*exp(-abs(crest-.31)*9.);
+  float cut = wind.y+.54*swell+.31*vn(wind*.65);
+  float drift = fbm3(vec2(.69*wind.x,2.68*cut));
+  float comb = vn(vec2(1.92*wind.x,9.3*cut+drift*1.23));
+  return .011+ridge*(.24+1.21*drift)+.035*swell+.024*ss(.41,.78,drift)+.006*comb;
+}
+
+// Search from the exposed side of the drift. At grazing angles a steep
+// bank can intersect the ray more than once. Keep the nearest crossing.
+float snowSurface(vec2 base, vec2 slope) {
+  float top = .18;
+  float bottom = 0.;
+  for (int i=1;i<=18;i++) {
+    float h = .18-float(i)*.01;
+    if (snowHeight(base+slope*h)>h) {
+      bottom = h;
+      break;
+    }
+    top = h;
+  }
+  for (int i=0;i<6;i++) {
+    float h = .5*(top+bottom);
+    if (snowHeight(base+slope*h)>h) bottom = h;
+    else top = h;
+  }
+  return .5*(top+bottom);
+}
+
+float grease(vec2 p) {
+  vec2 q = plan(vec3(p.x,0.,p.y)).xy;
+  vec2 offset = vec2(.003,0.);
+  float mass = 0.;
+  for (int i=0;i<19;i++) {
+    float h = 1.-2.*texture(uHeight,q*.5+.5+offset).r;
+    mass += ss(.0,.021,h);
+    offset = mat2(-.853,.781,-.781,-.853)*offset;
+  }
+  return ss(1.,.86,max(abs(q.x),abs(q.y)))*mass/19.;
 }
 
 void main() {
@@ -51,65 +97,108 @@ void main() {
   vec2 offset = uProjection.xy * slope;
   vec3 reflected = blurred(uv+offset,vec2(.14,1.)*chop*.18);
   float fresnel = .021+.96*pow(1.-abs(ray.y),5.);
-  vec3 body = skylight() * vec3(.18,.40,.61) * (.46+.54*sun);
+  vec3 body = skylight() * vec3(.18,.40,.61) * (.92+.08*sun);
   vec3 water = mix(body,reflected * vec3(.82,.91,.985),fresnel);
   float mist = ss(6.,31.,dist);
   vec3 horizon = mix(uStageFog.rgb,skylight()*vec3(1.06,1.28,1.45),.46+.36*dusk());
-  water = mix(water,horizon,mist*.51);
+  water = mix(water,horizon,mist*.37);
   vec3 toSky = reflect(ray,normalize(vec3(slope.x,1.,slope.y)));
   float shine = pow(max(0.,dot(toSky,uKeyDir)),1300.);
   water += uKeyCol*sun*shine*(.19+.27*ripple);
-  water *= (.27+.73*ao)*mix(.82,1.,sun);
+  // Floes shadow the direct glint and subsurface light. Darkening the
+  // mirrored cloud deck here casts long opaque wedges across open water.
+  water *= .35+.65*ao;
+
+  float white = ss(.32,.91,uIce.x+.12*uWeatherEnv.y);
+  float depth = white*ss(32.,9.,dist);
+  vec2 footprint = vec2(dFdx(p.x),dFdy(p.y));
+  float stepSize = max(.012,length(footprint)*.59);
+  vec2 stepX = vec2(stepSize,0.);
+  float level = .045;
+  if (depth > 0.) {
+    vec2 slopeSnow = depth*ray.xz/ray.y;
+    level = snowSurface(p,slopeSnow);
+    p += slopeSnow*level;
+  }
   // Black ice terminates at a saw-toothed fracture line. In winter the
   // growth front moves offshore, almost welding the plates together.
-  float ridge = .49-.194*p.y + .11*sin(2.5*p.y)+.04*sin(9.2*p.y);
+  float ridge = .51-.18*p.y + .11*sin(2.5*p.y)+.04*sin(9.2*p.y);
   float front = min(ridge-p.x,11.9+.37*p.x-p.y);
+  vec2 wind = vec2(p.x-.19*p.y,p.y+.19*p.x);
   float grain = fbm3(p*28.);
+  float drift = fbm4(wind*vec2(.48,1.61));
+  float groove = wind.y+.18*drift+.063*vn(wind*2.);
+  float scour = fbm3(vec2(1.04*wind.x,groove*9.4));
+  float dust = ss(.38,.76,drift+.41*(scour-.5)+.24*(grain-.5));
   float frost = fbm3(q*vec2(3.7,15.));
   float edge = front + .23*(fbm4(p*2.)-.5) + .06*(grain-.5);
   float freeze = pow(uIce.x,1.6);
-  edge += freeze*(1.1+.943*p.y+.69*max(p.x,0.)+2.5*freeze);
+  // Once the near leads close, the boundary is the offshore ice edge.
+  // Extending the local fracture planes all the way to the horizon would
+  // leave a long triangular spike as the weather turns colder.
+  float shoal = fbm3(p*vec2(.053,.076));
+  float offshore = 10.+freeze*(17.+136.*freeze*freeze);
+  float apron = offshore*(.78+.47*shoal)-p.y+.14*p.x+1.5*(frost-.5);
+  edge += freeze*(1.1+.87*p.y+.69*max(p.x,0.)+2.5*freeze);
+  edge = mix(edge,apron,ss(.28,.66,freeze));
   edge -= 5.*uIce.z+1.04*uIce.w;
-  float feather = clamp(fwidth(front)*.48,.013,.24);
+  float feather = clamp(fwidth(edge)*.48,.009,mix(.24,6.,freeze))+uIce.w*.18;
   float sheet = ss(-feather,feather,edge);
+  water *= 1.-.31*ss(.091,.003,abs(edge))*(1.-uIce.w);
   float lead = abs(p.y-9.3-.54*p.x-.34*sin(p.x*1.7)-.24*(frost-.5));
-  sheet *= 1.-ss(.75,1.,uIce.x)*ss(.094,.031,lead)*ss(-1.4,.25,p.x);
-  vec2 splitP = p + .012*(grain-.5)+.018*(fbm3(p*3.)-.5);
+  sheet *= 1.-ss(.75,1.,uIce.x)*ss(.132,.031,lead)*ss(-1.4,.25,p.x);
+  vec2 splitP = p + .006*(grain-.5)+.012*(fbm3(p*3.)-.5);
   vec2 lines = fracture(splitP,vec2(-3.04,3.52),vec2(-1.58,8.43),.014)
     + fracture(splitP,vec2(-1.58,8.43),vec2(-.78,9.91),.008)
     + fracture(splitP,vec2(-1.59,8.41),vec2(-4.95,9.86),.009)
-    + fracture(splitP,vec2(-2.63,4.88),vec2(-1.,5.37),.007)
+    + fracture(splitP,vec2(-2.636,4.88),vec2(-1.,5.37),.005)
     + fracture(splitP,vec2(-1.,5.37),vec2(-.48,6.34),.018)
     + fracture(splitP,vec2(-.88,2.21),vec2(-1.,5.37),.011)
     + fracture(splitP,vec2(-.88,2.21),vec2(.48,4.37),.009)
     + fracture(splitP,vec2(-.06,3.52),vec2(1.49,6.21),.019)
     + fracture(splitP,vec2(1.49,6.21),vec2(5.2,7.02),.016)
     + fracture(splitP,vec2(1.49,6.21),vec2(.43,11.04),.011)
-    + fracture(splitP,vec2(-1.2,3.34),vec2(-.27,4.24),.005)
+    + fracture(splitP,vec2(-1.2,3.34),vec2(-.27,4.24),.009)
     + fracture(splitP,vec2(-.27,4.24),vec2(.43,3.98),.006)
-    + fracture(splitP,vec2(-2.53,4.73),vec2(-1.19,3.32),.006)
-    + fracture(splitP,vec2(-1.48,8.49),vec2(-.35,14.31),.02);
+    + fracture(splitP,vec2(-2.681,4.73),vec2(-1.2,3.34),.006)
+    + fracture(splitP,vec2(-1.48,8.49),vec2(-.35,14.31),.02)
+    + fracture(splitP,vec2(-.76,2.61),vec2(-.951,4.09),.005)
+    + fracture(splitP,vec2(-1.86,2.63),vec2(-.91,3.09),.007);
   vec2 bubbles = p*41.;
   float air = ss(.193,.04,length(fract(bubbles)-.5))*ss(.75,.97,hash21(floor(bubbles)));
-  float scratches = ss(.71,.84,vn(q*vec2(2.,117.)));
-  vec3 clearIce = skylight()*vec3(.44,.62,.78)*(.83+.16*frost+.16*grain+.11*scratches+.33*air);
-  vec3 sheen = blurred(uv+(grain-.5)*.002,vec2(.0004,.0039));
-  vec3 slab = mix(clearIce,sheen,clamp(.15+fresnel*.84+.05*frost,0.,.94));
-  float white = ss(.32,.83,uIce.x+frost*.18+.16*uWeatherEnv.y);
-  float ridgeLine = p.y+.32*p.x + .71*fbm3(p*.82) + .12*grain;
-  float drift = fbm4(vec2(.46*p.x,1.11*ridgeLine)+.18*frost);
-  float scour = fbm3(vec2(1.28*p.x+.19*p.y,4.73*ridgeLine+1.4*drift));
-  float resolved = ss(.28,.032,fwidth(ridgeLine));
-  scour = mix(.5,scour,resolved);
-  vec3 snow = skylight()*(.91+.21*drift)+uKeyCol*uKeyDir.y*.19*sun;
-  snow *= .73+.33*ss(3.,16.,p.y)+.22*ss(.32,.69,drift)+.12*scour;
-  snow += (scour-.44)*uKeyCol*.014*ss(11.,3.,p.y);
-  slab = mix(slab,snow*(.904+.11*frost+.08*grain),white);
-  slab *= ao*(.63+.37*sun);
-  float exposed = 1.-white*ss(.42,.74,drift)*.57;
-  slab *= 1.-.62*min(lines.x,1.)*exposed;
-  slab += skylight()*(.44*lines.y*exposed+.24*ss(.048,.004,abs(edge)));
-  float haze = 1.-exp(-dist*(.00029+.004*uAtmosphereExt.x));
+  float scratches = ss(.62,.82,vn(vec2(wind.x*3.4,groove*78.)));
+  float resolved = ss(.18,.02,stepSize);
+  float textureIce = .76+.36*grain+.098*frost+resolved*(.097*scratches+.29*air);
+  float ndl = max(0.,uKeyDir.y);
+  vec3 key = mix(uKeyCol,vec3(uKeyCol.g),dusk()*.43)*sun;
+  vec3 clearIce = (skylight()*vec3(.67,.86,.94)*textureIce+key*ndl*.052)*(.53+.47*ss(2.4,5.9,p.y));
+  vec3 sheen = blurred(uv+(grain-.5)*.006,vec2(.002,.0078));
+  vec3 slab = mix(clearIce,sheen,min(.56,.053+fresnel*.31+.045*frost+dusk()*.19*ss(3.1,7.,p.y)));
+  vec3 powder = skylight()*vec3(.96,1.,1.08)+key*ndl*.16;
+  slab = mix(slab,powder,(.038+.37*dust+.13*scratches*dust)*resolved);
+  if (uIce.w > 0.) {
+    float concentration = grease(p)+.28*(scour-.5)+.26*(grain-.5);
+    float slush = ss(.027,.5,concentration)*ss(.17,.84,uIce.w);
+    water = mix(water,mix(clearIce,powder,.45*dust),slush*.84);
+  }
+  if (white > 0.) {
+    vec3 surface = vec3(p.x,depth*level,p.y);
+    float light = directAt(surface,vec3(0.,1.,0.));
+    float dx = snowHeight(p+stepX)-snowHeight(p-stepX);
+    float dz = snowHeight(p+stepX.yx)-snowHeight(p-stepX.yx);
+    vec3 n = normalize(vec3(-dx*depth,2.*stepSize,-dz*depth));
+    vec3 diffuse = skylight()*vec3(.98,1.04,1.11)*(.86+.31*ss(.02,.085,mix(.045,level,depth)));
+    vec3 snow = diffuse + mix(uKeyCol,vec3(uKeyCol.g),dusk()*.46)*light*max(0.,dot(n,uKeyDir))*.16;
+    ao = mix(ao,occlusion(surface,n),white);
+    snow *= 1.+resolved*(.09*(scour-.5)+.12*(grain-.5)+.12*(dust-.5));
+    slab = mix(slab,snow,white);
+    gl_FragDepth = depthFromVz(hit.z*(1.-depth*level/eye.y),.75,18000.);
+  }
+  slab *= ao;
+  float exposed = 1.-white*(.61+.383*dust);
+  slab *= 1.-.66*min(lines.x,1.)*exposed;
+  slab += powder*(.37*min(lines.y,1.)*exposed+.091*ss(.035,.004,abs(edge)));
+  float haze = 1.-exp(-dist*(.000069+.004*uAtmosphereExt.x));
   vec3 col = mix(water,slab,sheet);
   outColor = outputLight(mix(col,mix(horizon,uStageFog.rgb,uAtmosphereExt.x),haze));
 }
