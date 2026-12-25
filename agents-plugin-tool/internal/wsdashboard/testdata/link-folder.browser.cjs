@@ -3,10 +3,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, rid] = process.argv.slice(2);
 // Only the missing outside path may fail an fs/stat or fs/outside fetch: the
-// verified local owner is never refused a protected path (no 403). The
-// fixture daemon wires no config registry, lock service or alert history, so
-// the shell's boot fetches of those exact routes fail with those exact codes.
-const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]|Failed to load resource: the server responded with a status of 404 \(Not Found\).*\/fs\/(stat|outside)|Failed to load resource: the server responded with a status of (500 \(Internal Server Error\) \S+\/api\/config\/snapshot\?|503 \(Service Unavailable\) \S+\/api\/(locks\?|alerts\/history))/;
+// verified local owner is never refused a protected path (no 403).
+const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]|Failed to load resource: the server responded with a status of 404 \(Not Found\).*\/fs\/(stat|outside)/;
 const PROTECTED_MSG = 'Protected system or credential path cannot be opened';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,6 +49,22 @@ async function ensureConvoVisible(frame) {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
     ctx.setDefaultTimeout(12000);
+
+    // The fixture daemon wires no config registry, lock service or alert
+    // history, yet the shell fetches them at boot. Answer exactly those
+    // same-origin GETs with empty payloads; every file route stays real.
+    const origin = new URL(base).origin;
+    const stubGet = async (match, body) => ctx.route(
+      (u) => u.origin === origin && match(u),
+      (route) => route.request().method() === 'GET' ? route.fulfill({ json: body(new URL(route.request().url())) }) : route.continue());
+    await stubGet((u) => u.pathname === '/api/config/snapshot',
+      (u) => ({ scope: u.searchParams.get('scope'), path: null, entries: [] }));
+    await stubGet((u) => u.pathname === '/api/locks' && u.search === '?history=0', () => ({
+      rev: 0, can_fence: false, hosts: [], active: [], queued: [], history: [],
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+    }));
+    await stubGet((u) => u.pathname === '/api/alerts/history',
+      () => ({ rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] }));
 
     const statRequests = [];
     const errors = [];
