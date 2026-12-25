@@ -640,7 +640,14 @@
       "registered_at": "2026-12-25T07:09:37Z"
     },
     "261225-feat-self-metrics-runtime-heap-gc-breakdown": {
-      "registered_at": "2026-12-25T08:15:05Z"
+      "registered_at": "2026-12-25T08:15:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-25T10:58:53Z"
+      }
     },
     "261225-feat-ticket-promotion-staleness-and-close-dependent-notify": {
       "registered_at": "2026-12-25T10:39:58Z"
