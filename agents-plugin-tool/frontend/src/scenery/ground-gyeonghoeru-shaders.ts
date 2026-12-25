@@ -173,17 +173,20 @@ vec3 masonry(vec2 uv, vec3 alb, vec3 p, out float groove){
 // with height (the scallop), and a falloff with distance. Corners blend the two sides.
 // Each fixture (id along its side o) differs a little: it sits up to jit.x / 2 metres off its
 // slot and its brightness and beam width vary by up to jit.y, so a row never reads as teeth.
-float sideLight(vec3 N, vec2 o, float across, float lat, float id, float dy, vec3 cone, vec2 jit){
+float sideLight(vec3 N, vec2 o, float across, float lat, float id, float dy, vec3 cone, vec2 jit, bool spot){
   vec2 h = fixtureHash(id, o);
   lat -= (h.y - 0.5) * jit.x;
-  vec3 L = vec3(o.x * across, dy, o.y * across);
+  // Pillar spots point to the fixture even on the side of a column. The waterline
+  // wall wash stays broad and perpendicular to the masonry.
+  vec2 delta = o * across - (spot ? abs(o.yx) * lat : vec2(0.0));
+  vec3 L = vec3(delta.x, dy, delta.y);
   float len = length(L), w = (cone.x + cone.y * max(-dy, 0.0)) * (1.0 + jit.y * (fract(h.x * 7.31 + h.y * 3.17) - 0.5));
   return max((dot(N, L / len) + 0.25) / 1.25, 0.0) * mix(0.18, 1.0, ss(w, 0.3 * w, abs(lat))) * (1.0 + jit.y * (2.0 * h.x - 1.0)) / (1.0 + cone.z * len * len);
 }
-float ringLight(vec3 p, vec3 N, vec2 edge, float y, vec2 gap, vec2 phase, vec3 cone, vec2 jit){
+float ringLight(vec3 p, vec3 N, vec2 edge, float y, vec2 gap, vec2 phase, vec3 cone, vec2 jit, bool spot){
   vec2 a = abs(p.xz), c = (p.xz - phase) / gap, id = floor(c + 0.5), lat = (c - id) * gap;
-  float lx = sideLight(N, vec2(sign(p.x), 0.0), edge.x - a.x, lat.y, id.y, y - p.y, cone, jit);
-  float lz = sideLight(N, vec2(0.0, sign(p.z)), edge.y - a.y, lat.x, id.x, y - p.y, cone, jit);
+  float lx = sideLight(N, vec2(sign(p.x), 0.0), edge.x - a.x, lat.y, id.y, y - p.y, cone, jit, spot);
+  float lz = sideLight(N, vec2(0.0, sign(p.z)), edge.y - a.y, lat.x, id.x, y - p.y, cone, jit, spot);
   return mix(lz, lx, ss(-1.0, 1.0, (a.x - edge.x) - (a.y - edge.y)));
 }
 
@@ -354,10 +357,29 @@ void main(){
     col += sampleStageSkyLinear(toWorld(vec3(R.x, max(R.y, 0.02), R.z))) * gloss * (0.05 + 0.4 * fr) * (1.0 - snow);
     col += lKey * 2.0 * pow(max(dot(R, K), 0.0), 40.0) * shadowed * gloss;
   }
+  // Low, warm sun. The pond and sunlit paving return light up into the eaves
+  // and onto the feet of the shaded columns. Sky fill takes over higher up.
+  vec2 ap = abs(p.xz);
+  float depth = min(HALL.x - ap.x, HALL.y - ap.y);
+  float gold = lLow * ss(0.60, 0.82, 1.0 - uGlow.b / max(uGlow.r, 0.001));
+  if (gold > 0.0 && max(ap.x - ROOF.x, ap.y - ROOF.y) < 2.0) {
+    float exposure = mix(1.0, 0.24, ss(0.0, 5.0, depth)) * ao;
+    if (p.y < DECK) exposure *= ss(-5.5, -1.5, depth);
+    float shade = (1.0 - lit) * ss(0.45, -0.45, side);
+    float bounce = (0.25 + 0.50 * ss(DECK, 1.5, p.y)) * (1.0 - max(N.y, 0.0));
+    bounce += max(-N.y, 0.0) * (1.3 + 0.4 * side) + 0.32 * ss(LOWER_TOP, DECK, p.y);
+    col += alb * gold * exposure * (uGlow * 0.14 * bounce * (1.0 - lit)
+                                  + uAmb * 0.25 * shade * (1.0 + N.y));
+    // Grazing facets catch the key. The rounded tile ends also catch it
+    // along the top lip of the fascia even where its flat normal faces down.
+    float rim = ss(0.42, 0.0, abs(dot(N, V))) * ss(-0.15, 0.5, d) * shadowed;
+    if (mat == MAT_DANCHEONG && uv.y < -0.5)
+      rim += ss(-1.6, -1.0, uv.y) * (0.18 + 0.82 * ss(-0.95, 0.35, side));
+    col += uGlow * gold * exposure * rim * (0.10 + 0.20 * alb);
+  }
   // night: lanterns glow in the upper hall; floodlights on the islet aim up at the pillars,
   // lintels, bracket band and soffits, and a waterline row throws scallops up the islet wall
   float night = uMisc.y;
-  vec2 ap = abs(p.xz);
   if (night > 0.02 && max(ap.x - ROOF.x, ap.y - ROOF.y) < 1.0) {
     col += vec3(1.0, 0.62, 0.28) * emit * night * 0.55;
     // granite lit warm reads as warm stone, not cream
@@ -365,15 +387,19 @@ void main(){
     float up = 0.0;
     if (p.y > 1.4) {
       // one fixture per pillar: they stay on their pillars and vary only in strength and beam
-      up = ringLight(p, N, HALL + 2.8, 2.0, BAY, -HALL, vec3(0.5, 0.5, 0.012), vec2(0.0, 0.22));
+      up = ringLight(p, N, HALL + 2.8, 2.0, BAY, -HALL, vec3(0.5, 0.5, 0.012), vec2(0.0, 0.22), true);
       // a hot spot at each pillar's foot; the inner rows stand behind the outer and get less
-      float depth = min(HALL.x - ap.x, HALL.y - ap.y);
-      up *= (0.7 + 0.5 * exp(-0.6 * max(p.y - 2.0, 0.0))) * mix(1.0, 0.3, ss(0.7, 4.5, depth));
+      float foot = exp(-0.6 * max(p.y - 2.0, 0.0));
+      up *= (0.7 + 0.5 * foot) * mix(1.0, 0.3, ss(0.7, 4.5, depth));
+      // The illuminated floor returns a little diffuse light to the shadow
+      // faces of the granite pillars, fading towards the ceiling and interior.
+      if (mat == MAT_STONE && depth > -0.6 && p.y < LOWER_TOP)
+        up += (0.08 + 0.16 * foot) * ao * (1.0 - 0.65 * ss(0.0, 11.0, depth)) * max(1.0 - up, 0.0);
       // light bounced off the lit stone and the hall glows on the painted undersides of the eaves
       if (!roofy) up += 0.3 * ss(-0.25, -0.75, N.y) * ss(DECK - 1.0, EAVE - 1.0, p.y) * ao;
     }
     if (p.y < 4.0 && max(ap.x - ISLAND.x, ap.y - ISLAND.y) > -3.0)
-      up += ringLight(p, N, ISLAND + 0.5, -0.15, vec2(3.6), vec2(0.0), vec3(0.2, 0.7, 0.15), vec2(0.7, 0.35));
+      up += ringLight(p, N, ISLAND + 0.5, -0.15, vec2(3.6), vec2(0.0), vec3(0.2, 0.7, 0.15), vec2(0.7, 0.35), false);
     // the floodlights come on at dusk, well before the sky is dark
     col += la * vec3(1.0, 0.68, 0.38) * up * ss(0.02, 0.45, night) * 1.05;
   }
