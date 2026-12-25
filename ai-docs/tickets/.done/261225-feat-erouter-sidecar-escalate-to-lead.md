@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fbc0699b61a1877e
 sage-review-completeness-reviewed: fbc0699b61a1877e
+completed: 2026-12-25
 ---
 
 # Sidecar Explore-to-Lead dedicated escalation tool (router.escalate_to_lead) with trusted verbatim original injection, T2 dedup, and Track 2 handoff UI
@@ -61,6 +62,8 @@ All items are settled; there is no Open Decision Queue.
 - `(7705)` [auto-confirmed technical, design review] UI propagation: each `none -> sending -> sent | failed` transition bumps `h.revision` under `withRouter` and calls `u.notify(c.id)` after the locks are released, matching the existing settle and dismiss paths (`router_history.go:142-146`, `:161`), so the badge appears without waiting for the card's later settle.
 - `(7706)` [auto-confirmed technical, design review] Track 2 helper reuse scope: an escalation happens while the card is still `running` (empty answer), so it reuses only the attachment-path and swept-notice part of Track 2's `(7311)` expansion, factored out as a shared helper, over calling the full settled-card handoff expansion (full answer up to 64 KiB, citations, evicted-card fallback).
 - `(7707)` [auto-confirmed technical, design review] Refused Lead wake: when `deliveryAdmission` refuses the wake (for example a released checkout or a failed stored-harness check) after the entry is durably written, the durable entry is the success signal: return `sent`, send no sender notice (router Explore cannot receive mail, `(7690)`), and record a router diagnostic instead, over mapping the refusal to `failed` or `unavailable` (the queued entry still reaches the Lead on its next wake, so Explore answering as well would duplicate the work).
+- `(8043)` [Lead technical clarification of `(7707)`, 2026-12-25] A known dead Lead binding is a pre-write lifecycle refusal under `(7691)`. Return `unavailable` when `deliveryAdmission` finds a dead binding, and recheck `releasedLocked` under the write locks before publication. The existing stored-harness input gate also precedes the write. A durable write with only a transient wake refusal still returns `sent`, records a diagnostic, and sends no notice. This applies only to escalation. Reject writing and waking a known dead binding because the processless Lead closes on kick and discards held input (`runner_conv_kick_input.go`, `dead_binding.go`).
+- `(8044)` [Lead technical clarification of `(7690)`, 2026-12-25] Use a concrete TypeScript return with the four literal statuses in `(7702)`, following `session.call_user`. Check Go result parity in MCP tests. This supersedes only the `@returnsGo` mechanism. The generator would erase the literals to a generic baseline with a string status, and `doc_return_shape_test.go` forbids attaching a derived shape to a concrete return. Keep both policies unchanged. The additive Explore-only tool is T0 against v0.56.2.
 
 ### Rejected alternatives
 
@@ -121,14 +124,34 @@ Scope: `wsagent/router_silent.go`, `router_history.go`, `passive_router.go`, `ro
 
 Verification: unit and race tests that call `Runner.RouterEscalate` directly (the MCP tool arrives in Phase 2) for one-shot CAS, concurrent calls, the `(7702)` status values, reuse-slot `cardID` isolation, revoked/stale refusal, T2 dedup plus ack/eviction (including a skipped T2 while a T1 take is still pending, a `failed` escalation keeping its T2, and an all-dropped batch emitting no `<ws-router>` block), escaping, revision bump on each transition, asleep-Lead wake and refused-wake handling (`(7707)`), and idempotency of the deterministic write.
 
+### Result (69dfc36323) - 2026-12-25
+
+Bound every new or reused Explore turn to its active card. The runner authenticates the caller, claims the card once, and delivers the retained query and attachment paths with a separate escaped note. Sent cards suppress passive duplicates while retaining acknowledgements for eviction. The deterministic inbox name and schema-v1 text entry are T0 against v0.56.2. Decision (8043) distinguishes a dead checkout from a temporary wake refusal.
+
+Local targeted race runs passed for wsinbox (14 cases) and wsagent (26 cases), including concurrent claims, reuse, passive accounting, and next-turn delivery after a temporary refusal. Focused handoff, roster, history, Explore, wait and Windows guard tests passed. Full four-lens review of cdb516b2969a..69dfc36323 found no Critical or Important issues. The one initial transport fixture failure passed ten isolated reruns and the selector rerun. Its existing restart at pirpc_degeneration_router_test.go:151-161 does not wait for the asynchronous holder scan in runner_startup_run.go:343-355.
+
 ### Phase 2: Exclusive MCP tool surface, codegen, and Sidecar Explore prompt
 
 Depends on Phase 1. Scope: `mcp/toolsot/`, `tools_generated.go`, `testdata/tools_golden.json`, `testdata/return-shapes/baseline.json`, `mcp/router_explore.go`, `server_inventory.go`, `server_dispatch*`, `wsagent/runner_instructions.go`, `router_silent.go`, and the vanilla-mode expectations in `router_workflow_mode_test.go` (`workflow_mode.go`/`runner_process.go` need no change, per `(7690)`). Implements `(7690)`, `(7695)`, and `(7700)`.
 
 Verification: MCP/router tests proving strict non-router/board/Lead/worker invisibility and refusal, arg spoofing ignored or refused, vanilla-mode Explore keeping the tool, and codegen parity.
 
+### Result (68a2dfdca8) - 2026-12-25
+
+Added the T0 Explore-only MCP tool and guidance to plain Explore turns. Catalog and dispatch enforce the connection role. Caller identity comes from the live connection. Board, ordinary worker and Lead calls stay closed. Decision (8044) keeps the four status literals in the concrete TypeScript return, with Go parity coverage and no change to generator policy.
+
+Full four-lens review of 69dfc36323..b7fae9bcee cleared the tool, prompts and tests. Integrated develop at 78cf9b7446 for the mailbox schema cap and sibling dashboard changes. Regenerating the MCP catalog and tools golden reproduced the automatic merge tree. Local verification on 68a2dfdca8 passed 77 MCP cases including both 1450-byte caps, golden, baseline, live host and vanilla checks, and 149 wsagent cases. Both runs had zero skips and warnings. Package asset parity passed after regenerating ignored whiteboard resources.
+
 ### Phase 3: Track 2 UI escalation state, 11 locales, compatibility row, and full verification
 
 Depends on Phase 2. Scope: `wsdashboard/router.go`, `frontend/src/router-stack.ts`, `internal/wsdashboard/assets/dashboard-router.css`, 11 `wsi18n/tables/*.json`, and the next free T0 row in `release-compatibility.md`. Implements `(7696)`, `(7697)`, and `(7703)`.
 
 Verification: frontend unit/browser tests, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and per-package `go test -race`.
+
+### Result (9e5a9435ba) - 2026-12-25
+
+The history snapshot now copies the optional escalation state under the router lock. Cards and history rows show localized sending, sent and failed badges in all 11 locales. Only sent cards suppress manual handoff. Compact cards keep a visible spinner, check or warning icon. Lite and performance reviewers cleared 68a2dfdca8..70cf3a8c84. Integrating develop at 99f1e3e7a1 preserved the external-directory grant at row 93 and assigned this T0 entry row 94. Every other file matched the automatic merge.
+
+Local verification on 9e5a9435ba passed the full locale suite (59 cases), focused MCP (77), runner (39) and dashboard tests (59), including Chromium at desktop, 390 px and 340 px. Desktop and compact captures matched the pre-merge images byte for byte. Tool generation, package asset parity and the 99-bundle rebuild passed. The build retained two existing size warnings for gallery-scenery and remote-chat.
+
+Before integration, targeted runner race tests passed five runs (145 cases) under the owner's targeted-race policy. The test-wait and Windows guards, frontend contracts, typecheck, frontend units (5,346 passed) and standalone Node tests (2,629 passed) passed with six unrelated skips. A Desktop drawer timeout passed in isolation and on rerun. The process-wide MCP file counter assertion passed five isolated runs and both subsequent selector runs.

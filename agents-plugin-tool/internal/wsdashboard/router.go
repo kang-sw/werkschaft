@@ -43,6 +43,9 @@ type RouterCard struct {
 	Attachments []wsinbox.RouterAttachment `json:"-"`
 	Citations   []string                   `json:"citations,omitempty"`
 	Dismissed   bool                       `json:"dismissed,omitempty"`
+	// EscalationState mirrors the live Lead escalation (sending, sent or
+	// failed). It is absent when none was claimed; stale daemons omit it.
+	EscalationState string `json:"escalation_state,omitempty"`
 }
 
 // RouterHistoryHost returns immutable snapshots. Updates name their

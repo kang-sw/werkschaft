@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "eb7c7fae9273b86ae9b362e48b90e74c43f83e2203e580d2527cd4a5c7468a9b",
+  "brief_sha256": "0d493ebf0f8fc1e9104ce9f3a411bae86cf194eff9b1a06b43a718874f83699a",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -122,6 +122,7 @@
     "review.receipt": "fa52ebf3f5d0c4fc699fb52f0762d36121167df81ca7abacd80d00a9448d8770",
     "review.stamp": "594c3da09da9c763075e998bde3ec3af870075a93e64da23cbb4c8390b4a5617",
     "route.resolve_implement": "861ae9f446f874bbabc347297d2a73475f66111df1b0949a98489533f68e126b",
+    "router.escalate_to_lead": "cc45fc1a202d7b68123beb7edf65ca8a55a40fd1b302918af1576000131d4037",
     "runtime.debug_events": "01238a9b408c246bce262aa113114104d6d1f5b3600aa427ad7d118ab9fc9f2d",
     "runtime.read": "dd8c6ddfca5c85bff6bdfecaf499fe35fd2c5ffcfe852d338d5711ae0b6260ac",
     "session.call_user": "69e451419ad00094c16382c6c03fc2d96065e142d63f35d26b2c5a28e0e55f8b",
@@ -305,6 +306,7 @@
     "review.receipt": "be295f0f2e70501c80860b54f0c00afb8ad0f2f48f8b1642d33636c820471325",
     "review.stamp": "9e6f71c60e906ee2aab8bfa333d7724b4acdb1d00a3acda368161c4aa2d5c0f7",
     "route.resolve_implement": "3380161ee92daf68279dc2308e412d8642b38e80265acc79967736af41b89321",
+    "router.escalate_to_lead": "b98f62fa3ef5f3439f659c95d221b917b151fad5abe74f488834a96ca8187674",
     "runtime.debug_events": "0079adcd0d68497fc63760b13da0082570dbef2d3880fe8cacfbc25ba419599b",
     "runtime.read": "e189449032f662509bb5fd0117269bbf9bdea957da201c1140cd52d9b3dfcfb4",
     "session.call_user": "f575be7ade8571a46ef25c1d2c54cde7479795b27833926b8611657040263cd0",
@@ -488,6 +490,7 @@
     "review.receipt": "Record\u003cstring, unknown\u003e",
     "review.stamp": "string",
     "route.resolve_implement": "string",
+    "router.escalate_to_lead": "{ escalated: boolean; status: \"sent\" | \"already_escalated\" | \"failed\" | \"unavailable\"; delivery_id?: string }",
     "runtime.debug_events": "string",
     "runtime.read": "Record\u003cstring, unknown\u003e",
     "session.call_user": "{ alert_id: string; status: string; delivered_to: number; urgency: string; alarm_disarmed?: boolean }",
