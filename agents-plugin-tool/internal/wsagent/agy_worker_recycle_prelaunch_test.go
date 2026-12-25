@@ -3,9 +3,6 @@ package wsagent
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +12,7 @@ import (
 
 // agy_worker_recycle_prelaunch_test.go aligns the #320 parked-entry
 // recycle with the pre-launch version probe (ticket
-// 261225-feat-agy-prelaunch-version-probe-cutover-gate, item 8): a
+// 261225-feat-agy-prelaunch-version-probe-cutover-gate, (7960)): a
 // verified cold launch starts its sharded agy worker under the exec
 // cutover and the idle-stop recycle keeps it (ON -> ON) on the same
 // bearer, while a failed probe still discovers the version from the live
@@ -37,20 +34,13 @@ func preLaunchRecycleInitialize(version string) string {
 // fingerprint.
 func newPreLaunchRecycleHarness(t *testing.T, probe *preLaunchProbe) (*leadHarness, *agyShardACPResponder, *shardFakeHolders, string) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "agy")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	if err := os.WriteFile(bin, []byte("fake agy"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, real := AgyBackend{}.registration()
+	bin := preLaunchFakeAgy(t, "fake agy")
 	var wrapped bool
 	h, acp, shardHost, _ := newAgyShardHarness(t, true, func(o *Options) {
 		o.Holders = &recycleShardIdentityHolders{shardFakeHolders: o.Holders.(*shardFakeHolders)}
 		reg := o.Backends[BackendAgy]
 		reg.Backend = AgyBackend{Command: bin}
-		reg.ExecCutover = real.ExecCutover
+		reg.ExecCutover = preLaunchShippedAgy().ExecCutover
 		o.Backends[BackendAgy] = reg
 		o.probeHarnessVersion = probe.run
 		wrapped = true
@@ -88,7 +78,7 @@ func recycleCutoverOf(r *Runner, token string) string {
 	return ""
 }
 
-// Item 8, verified cold launch: the probe's 1.6.4 starts the first worker
+// (7960) / (6659), verified cold launch: the probe's 1.6.4 starts the first worker
 // process under the cutover, and the idle-stop recycle restarts it under
 // the cutover on the same parked bearer (no rotation, no second probe).
 func TestAgyWorkerMCPRecyclePreLaunchVerifiedColdLaunchKeepsCutover(t *testing.T) {
@@ -142,7 +132,7 @@ func TestAgyWorkerMCPRecyclePreLaunchVerifiedColdLaunchKeepsCutover(t *testing.T
 	recycleCompleteTurn(t, h, shardHost, id, holder2)
 }
 
-// Item 8, failed-probe discovery: the first worker process starts with its
+// (7960) / (6659), failed-probe discovery: the first worker process starts with its
 // native tools; its live initialize report keeps 1.6.4 for the binary; the
 // idle-stop recycle restarts it under the cutover on one fresh bearer (the
 // cutover is part of the reuse key), and a further recycle keeps that

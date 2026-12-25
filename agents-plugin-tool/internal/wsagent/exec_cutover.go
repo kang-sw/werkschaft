@@ -397,16 +397,18 @@ func (r *Runner) markMCPCutover(id, backend string) {
 // noteHarnessVersion keeps a process's report of backend's version,
 // launched from binary (harnessVersions.note). The live report is
 // authoritative: it overwrites a pre-launch probe's record of the same
-// binary (logging the disagreement), and clears a failed probe of that
-// binary from the pre-launch cache so the next start of it may probe again.
+// binary (logging the disagreement without either version: the report is
+// unvalidated process output), and becomes the pre-launch cache's result
+// for that binary (preLaunchVersionCache.noteLive), so neither a failed
+// nor a disagreeing probe of it outlives the report.
 func (r *Runner) noteHarnessVersion(backend, version, binary string) {
 	prev := r.versions.note(backend, version, binary)
 	if version == "" || !validProbeFingerprint(binary) {
 		return
 	}
-	r.preLaunch.clearNegative(binary)
+	r.preLaunch.noteLive(binary, version)
 	if prev.Binary == binary && prev.Version != "" && prev.Version != version && r.opts.Log != nil {
-		fmt.Fprintf(r.opts.Log, "agent runner: %s live version report %s for %s differs from stored version %s; the live report wins\n", backend, version, binary, prev.Version)
+		fmt.Fprintf(r.opts.Log, "agent runner: %s live version report for %s differs from the stored version; the live report wins\n", backend, binary)
 	}
 }
 

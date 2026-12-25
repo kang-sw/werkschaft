@@ -85,7 +85,9 @@ func TestMain(m *testing.M) {
 	// A test that launches this binary (or an installed agy) as a harness
 	// opted into the pre-launch version probe must never spawn it with
 	// --version: its flag parsing would exit 2. Tests inject
-	// Options.probeHarnessVersion instead.
+	// Options.probeHarnessVersion instead. The production default is kept
+	// for TestPreLaunchProductionDefaultProbeIsTheSpawner.
+	productionHarnessVersionProbe = defaultHarnessVersionProbe
 	defaultHarnessVersionProbe = func(context.Context, string, []string, []string) (string, error) {
 		return "", errors.New("pre-launch version probe disabled in tests; inject Options.probeHarnessVersion")
 	}

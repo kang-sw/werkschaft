@@ -121,7 +121,9 @@ type preLaunchVersionCache struct {
 // preLaunchProbeEntry is one fingerprint's probe: ready closes when it
 // completes; version, ok and canceled are then fixed. done (under the
 // cache's mu) marks a completed entry. failedAt is when a failed probe
-// completed (for the negative TTL). A canceled entry has already left the
+// completed (for the negative TTL). live (under the cache's mu) is a live
+// report's version that arrived while the probe ran: the probe completes
+// with it as its positive result. A canceled entry has already left the
 // cache when ready closes; its waiters look again.
 type preLaunchProbeEntry struct {
 	ready    chan struct{}
@@ -130,6 +132,7 @@ type preLaunchProbeEntry struct {
 	done     bool
 	canceled bool
 	failedAt time.Time
+	live     string
 }
 
 // lookupOrProbe returns binary's probed version: a cached positive result,
@@ -196,11 +199,20 @@ func (c *preLaunchVersionCache) lookupOrProbe(ctx context.Context, binary string
 			return "", false
 		}
 		e.version, e.ok, e.done = version, ok, true
-		if !ok {
+		switch {
+		case e.live != "":
+			// A live report of the binary landed during the probe: it is
+			// authoritative over a failed or disagreeing probe.
+			e.version, e.ok = e.live, true
+		case !ok:
 			e.version = ""
 			e.failedAt = now()
 		}
-		c.order = append(c.order, binary)
+		// order lists only completed entries still in the cache: never one
+		// a live report replaced.
+		if c.entries[binary] == e {
+			c.order = append(c.order, binary)
+		}
 		close(e.ready)
 		c.mu.Unlock()
 		return e.version, e.ok
@@ -215,14 +227,30 @@ func (c *preLaunchVersionCache) removeLocked(binary string) {
 	}
 }
 
-// clearNegative forgets a completed failed probe of binary, so the next
-// start may probe it again (a live process just reported its version).
-// A positive or in-flight entry is kept.
-func (c *preLaunchVersionCache) clearNegative(binary string) {
+// noteLive reconciles the cache with a live process's report of binary's
+// version, which is authoritative over any probe of it: a completed entry
+// (positive or failed) is replaced by a positive one holding version,
+// which takes the newest FIFO slot; an in-flight probe completes with
+// version as its positive result. A binary with no entry is left alone
+// (the store holds the report). Completed entries are replaced, never
+// changed in place, since their waiters read them without mu.
+func (c *preLaunchVersionCache) noteLive(binary, version string) {
+	if version == "" {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e := c.entries[binary]; e != nil && e.done && !e.ok {
+	e := c.entries[binary]
+	switch {
+	case e == nil:
+	case !e.done:
+		e.live = version
+	default:
 		c.removeLocked(binary)
+		ready := make(chan struct{})
+		close(ready)
+		c.entries[binary] = &preLaunchProbeEntry{ready: ready, version: version, ok: true, done: true}
+		c.order = append(c.order, binary)
 	}
 }
 

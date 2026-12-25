@@ -9,13 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsexec"
 )
@@ -38,6 +37,11 @@ const (
 	// version-shaped line the probe must never parse.
 	preLaunchProbeStderrNoise = "agy 9.9.9\n"
 )
+
+// productionHarnessVersionProbe is defaultHarnessVersionProbe as the
+// package initialised it, saved by TestMain before it installs the
+// refusing stub.
+var productionHarnessVersionProbe harnessVersionProbeFunc
 
 // preLaunchProbeStandinMode is the stand-in mode the environment selects,
 // "" when none. It reads the environment only, never the arguments.
@@ -119,7 +123,7 @@ func preLaunchRecorded(t *testing.T, dir string) ([]string, []string) {
 	return strings.Split(string(args), "\x00"), strings.Split(string(env), "\n")
 }
 
-// Item 3: the production probe runs a real subprocess with its stdin
+// (7958): the production probe runs a real subprocess with its stdin
 // closed, keeps stdout only (stderr noise never parses), accepts exit 0
 // only, and fails closed past its output cap.
 func TestPreLaunchSubprocessProbeAgainstFakeAgy(t *testing.T) {
@@ -201,39 +205,18 @@ func (s *preLaunchSpawnCounter) snapshot() (int, []string) {
 	return s.calls, slices.Clone(s.env)
 }
 
-// newPreLaunchCommandHarness is newPreLaunchHarness for an agy launched
-// from command (a fresh real file when ""), with probe (nil: the runner's
-// default) injected as Options.probeHarnessVersion.
+// newPreLaunchCommandHarness is newPreLaunchFixture for an agy launched
+// from command (a fresh fake agy when "") with the shipped binary metadata,
+// so the resolver's child environment adjusts for it, and probe (nil: the
+// runner's default) injected as Options.probeHarnessVersion.
 func newPreLaunchCommandHarness(t *testing.T, command string, probe harnessVersionProbeFunc) *leadHarness {
 	t.Helper()
-	h := newLeadHarness(t)
-	if command == "" {
-		command = filepath.Join(t.TempDir(), "agy")
-		if runtime.GOOS == "windows" {
-			command += ".exe"
-		}
-		if err := os.WriteFile(command, []byte("fake agy"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, real := AgyBackend{}.registration()
-	// The shipped binary metadata makes the command an explicit binary
-	// selection, as the daemon's agy registration does, so the resolver's
-	// child environment adjusts for it.
-	h.opts.Backends[BackendAgy] = BackendRegistration{Backend: AgyBackend{Command: command}, Binary: real.Binary, Permission: builtinPermission(BackendAgy), Lifecycle: builtinLifecycle(BackendAgy), LeadProfile: LeadProfileAgy, PermissionModes: AgyPermissionModes, Catalog: AgyCatalog(), ExecCutover: real.ExecCutover}
-	h.opts.probeHarnessVersion = probe
-	clock := &preLaunchClock{now: time.Unix(1_800_000_000, 0)}
-	h.opts.preLaunchNow = clock.Now
-	h.execJobs = newFakeExecJobs()
-	h.start()
-	h.runner.SetEndpoint("http://127.0.0.1:1")
-	if fp := h.harnessBinary(BackendAgy); !validProbeFingerprint(fp) {
-		t.Fatalf("fixture agy fingerprint %q is not probeable", fp)
-	}
+	h, _ := newPreLaunchFixture(t, command, true, probe)
+	requirePreLaunchProbeable(t, h)
 	return h
 }
 
-// Item 3 end to end: a cold agy start whose launch command is this test
+// (7958) end to end: a cold agy start whose launch command is this test
 // binary runs the real probe with the environment the runner computed (the
 // sentinel added by the seam), keeps 1.6.4 for the binary's fingerprint,
 // and starts under the cutover; the next start spawns nothing.
@@ -268,7 +251,19 @@ func TestPreLaunchSubprocessColdStartStoresProbedVersion(t *testing.T) {
 	}
 }
 
-// Item 9 (7966): an agy registration launching this test binary with no
+// (7966): TestMain's stub replaces a default that is the production
+// spawner: the package's own initialiser never disables the probe.
+func TestPreLaunchProductionDefaultProbeIsTheSpawner(t *testing.T) {
+	t.Parallel()
+	if productionHarnessVersionProbe == nil {
+		t.Fatal("TestMain did not save the production default probe")
+	}
+	if got, want := reflect.ValueOf(productionHarnessVersionProbe).Pointer(), reflect.ValueOf(spawnHarnessVersionProbe).Pointer(); got != want {
+		t.Fatalf("production default probe is %#x, want spawnHarnessVersionProbe %#x", got, want)
+	}
+}
+
+// (7966): an agy registration launching this test binary with no
 // probe seam runs the package's TestMain default, which spawns nothing: the
 // start keeps native tools exactly as before the probe existed (no version
 // reported), nothing is stored, and the failure is the stub's.
@@ -302,7 +297,7 @@ func TestPreLaunchTestBinaryAsAgyNeverSpawnsUnderDefaultProbe(t *testing.T) {
 	}
 }
 
-// Item 9 (7966): TestMain selects the probe stand-in from the environment
+// (7966): TestMain selects the probe stand-in from the environment
 // alone, before it allocates the per-run home directory, and the stand-in
 // never consults its arguments; so argv --version without the sentinel is
 // never the stand-in, and the sentinel run allocates (leaks) nothing.
@@ -347,13 +342,13 @@ func TestPreLaunchProbeStandinIsEnvironmentGated(t *testing.T) {
 		switch fn := call.Fun.(type) {
 		case *ast.Ident:
 			if fn.Name == "preLaunchProbeStandinMode" && gate == token.NoPos {
-				if len(call.Args) != 1 || !isSelector(call.Args[0], "os", "Getenv") {
-					t.Errorf("TestMain selects the stand-in from %s, want os.Getenv", exprString(fset, call.Args))
+				if len(call.Args) != 1 || !preLaunchIsSelector(call.Args[0], "os", "Getenv") {
+					t.Errorf("TestMain selects the stand-in from the arguments at %s, want os.Getenv", preLaunchArgPositions(fset, call.Args))
 				}
 				gate = call.Pos()
 			}
 		case *ast.SelectorExpr:
-			if isSelector(fn, "os", "MkdirTemp") && mkdir == token.NoPos {
+			if preLaunchIsSelector(fn, "os", "MkdirTemp") && mkdir == token.NoPos {
 				mkdir = call.Pos()
 			}
 		}
@@ -365,7 +360,7 @@ func TestPreLaunchProbeStandinIsEnvironmentGated(t *testing.T) {
 	for _, name := range []string{"preLaunchProbeStandinMode", "preLaunchProbeStandin"} {
 		fd := funcNamed(files["prelaunch_probe_subprocess_test.go"], name)
 		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && isSelector(sel, "os", "Args") && name == "preLaunchProbeStandinMode" {
+			if sel, ok := n.(*ast.SelectorExpr); ok && preLaunchIsSelector(sel, "os", "Args") && name == "preLaunchProbeStandinMode" {
 				t.Errorf("%s reads os.Args", name)
 			}
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
@@ -378,7 +373,8 @@ func TestPreLaunchProbeStandinIsEnvironmentGated(t *testing.T) {
 	}
 }
 
-func isSelector(e ast.Expr, pkg, name string) bool {
+// preLaunchIsSelector reports whether e is the selector pkg.name.
+func preLaunchIsSelector(e ast.Expr, pkg, name string) bool {
 	sel, ok := e.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != name {
 		return false
@@ -387,7 +383,8 @@ func isSelector(e ast.Expr, pkg, name string) bool {
 	return ok && id.Name == pkg
 }
 
-func exprString(fset *token.FileSet, exprs []ast.Expr) string {
+// preLaunchArgPositions lists the source positions of exprs.
+func preLaunchArgPositions(fset *token.FileSet, exprs []ast.Expr) string {
 	var parts []string
 	for _, e := range exprs {
 		parts = append(parts, fset.Position(e.Pos()).String())
@@ -395,7 +392,7 @@ func exprString(fset *token.FileSet, exprs []ast.Expr) string {
 	return strings.Join(parts, ", ")
 }
 
-// Item 9 (7967): the probe's environment is the runner's daemon
+// (7967): the probe's environment is the runner's daemon
 // environment with the resolver's child adjustment for the launch, and
 // never the start's own environment, its ws-mcp token, or a stand-in
 // trigger the test did not inject.
