@@ -106,21 +106,26 @@ function buildScene(gl: WebGL2RenderingContext,scene: PastureScene) {
         gl.activeTexture(gl.TEXTURE0);
       };
     }
-    function passes(cast: boolean) {
+    function passes(cast: boolean, reflected = false) {
+      const geometry = reflected ? blocks.mirror : blocks;
+      const land = reflected ? buildCoast(true) : coast;
       const frag = (fs: string) => cast ? shader.DEPTH : fs;
-      return [
-        kit.pass(shader.CITY,frag(shader.CITY_FRAG),[[cube.vertices,[3,3]],[blocks.buildings,[4,4,4],1]],
-          0,blocks.buildings.length/12,cube.indices,undefined,configure),
-        kit.pass(shader.BEAM,frag(shader.BEAM_FRAG),[[cube.vertices,[3,3]],[blocks.beams,[4,4,2],1]],
-          0,blocks.beams.length/10,cube.indices,undefined,configure),
-        kit.pass(shader.COAST,frag(shader.COAST_FRAG),[[coast.vertices,[3,3]]],0,1,coast.indices,undefined,configure),
-        kit.pass(shader.TREE,frag(shader.TREE_FRAG),[[trees.vertices,[3,3,1]],[blocks.trees,[4,2],1]],
-          0,blocks.trees.length/6,trees.indices,undefined,configure),
+      const draws = [
+        kit.pass(shader.CITY,frag(shader.CITY_FRAG),[[cube.vertices,[3,3]],[geometry.buildings,[4,4,4],1]],
+          0,geometry.buildings.length/12,cube.indices,undefined,configure),
+        kit.pass(shader.BEAM,frag(shader.BEAM_FRAG),[[cube.vertices,[3,3]],[geometry.beams,[4,4,2],1]],
+          0,geometry.beams.length/10,cube.indices,undefined,configure),
+        kit.pass(shader.COAST,frag(shader.COAST_FRAG),[[land.vertices,[3,3]]],0,1,land.indices,undefined,configure),
       ];
+      if (!reflected) draws.push(kit.pass(shader.TREE,frag(shader.TREE_FRAG),
+        [[trees.vertices,[3,3,1]],[blocks.trees,[4,2],1]],0,blocks.trees.length/6,trees.indices,undefined,configure));
+      return draws;
     }
     const main = passes(false), caster = passes(true);
-    const lamps = kit.pass(shader.LAMP,shader.LAMP_FRAG,[[QUAD,[2]],[blocks.lights,[4,2],1]],
-      6,blocks.lights.length/6,undefined,undefined,configure);
+    const reflected = passes(false,true);
+    const lights = (data: Float32Array) => kit.pass(shader.LAMP,shader.LAMP_FRAG,[[QUAD,[2]],[data,[4,2],1]],
+      6,data.length/6,undefined,undefined,configure);
+    const lamps = lights(blocks.lights), reflectedLamps = lights(blocks.mirror.lights);
     const bay = kit.pass(FS_QUAD_VERT,shader.BAY,[[FULL_TRIANGLE,[2]]],3,0,undefined,undefined,configure);
     const fireworks = fireworkPass(kit,gl,scene);
     const previous = new Float32Array(32).fill(NaN), inputs = new Float32Array(32);
@@ -166,14 +171,16 @@ function buildScene(gl: WebGL2RenderingContext,scene: PastureScene) {
         const scale = Math.min(2,limit/Math.max(frame.w,frame.h),Math.sqrt(3900000/(frame.w*frame.h)));
         for (const view of [city,mirror]) {
           pass=view===city ? 0 : 1;
-          view.begin(Math.max(1,Math.round(frame.w*scale)),Math.max(1,Math.round(frame.h*scale)));
-          for (const render of main) render(frame);
-          draws+=main.length;
+          const size = view===city ? scale : scale*.5;
+          const drawsForView = view===city ? main : reflected;
+          view.begin(Math.max(1,Math.round(frame.w*size)),Math.max(1,Math.round(frame.h*size)));
+          for (const render of drawsForView) render(frame);
+          draws+=drawsForView.length;
           if (env.nightFactor>.14) {
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE,gl.ONE);
             gl.depthMask(false);
-            lamps(frame);
+            (view===city ? lamps : reflectedLamps)(frame);
             draws++;
             gl.disable(gl.BLEND);
             gl.depthMask(true);

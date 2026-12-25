@@ -246,32 +246,68 @@ vec3 skyAt(vec3 ray) {
   float bank=ss(.42,.92,uAtmosphereExt.x)*ss(.17,.02,ray.y);
   return mix(pow(aces(sky),vec3(.91)),uStageFog.rgb,bank);
 }
+// Project a pixel onto the sea plane. Fade the short waves before their
+// crests alias, including when a small viewport looks across the far bay.
+float wave(vec2 p,float scale,float footprint,vec2 drift) {
+  return (vn(p/scale+uTime*drift)-.5)*ss(1.55,.42,footprint/scale);
+}
 vec3 sea(vec2 uv,vec3 ray,float z) {
   vec2 p=vec2(uParallax.x+ray.x*z,z);
-  vec2 st=p*vec2(.041,.37);
-  float a=vn(st+uTime*vec2(.17,.43));
-  float b=vn(st*vec2(.42,.59)-uTime*vec2(.13,.27));
-  float chop=.68*a+.32*b-.5;
-  float night=ss(.14,.87,uMisc.y);
-  vec2 d=vec2(.018*(b-.5),.068*chop)*(1.+uWeatherEnv.z);
-  vec4 reflection=texture(uMirror,uv+d)*.36;
+  float footprint=2.*z*z/(uParallax.y*uProjection.y*uRes.y);
+  float swell=wave(p,94.,footprint,vec2(.021,.048));
+  vec2 crosswind=mat2(.8,-.6,.6,.8)*p+26.*swell;
+  float a=wave(crosswind,35.,footprint,vec2(.064,-.093));
+  float b=wave(p+vec2(13.*a,18.*swell),16.,footprint,vec2(-.04,.18));
+  float c=wave(crosswind,7.5,footprint,vec2(-.18,-.29));
+  float ripples=wave(vec2(p.x*.72+p.y*.14,p.y+8.*a),10.,footprint,vec2(.14,.26));
+  float chop=.29*swell+.56*a+.64*b+.6*c+.74*ripples;
+  float night=ss(.14,.87,uMisc.y), cloud=uAtmosphereExt.y;
+  float rough=1.+uWeatherEnv.z;
+  vec3 view=normalize(ray);
+  // The reflected structures have coverage alpha. Smear mostly in
+  // elevation and keep the contact at the foot of each pier legible.
+  vec2 shift=vec2(.0069*(a-b+.78*c),.018*chop)*rough;
+  vec2 center=uv+shift*uProjection.xy*.5;
+  vec2 blur=vec2(.00032,.00142+.00237*night)*uProjection.xy*rough;
+  vec4 mirror=texture(uMirror,center)*.25;
   for(int i=1;i<=3;i++) {
-    vec2 offset=vec2(.00128,.008)*float(i);
-    reflection+=.107*(texture(uMirror,uv+d+offset)+texture(uMirror,uv+d-offset));
+    vec2 delta=blur*float(i);
+    mirror+=.125*(texture(uMirror,center+delta)+texture(uMirror,center-delta));
   }
-  vec3 sky=skyAt(normalize(vec3(ray.x,-ray.y,1.)));
-  vec3 water=mix(vec3(.048,.365,.461),vec3(.041,.056,.136),night);
-  water+=uSeason.w*vec3(.072,.025,.008)*(1.-night);
-  float warm=ss(.51,.11,uKeyDir.y)*(1.-night)*(1.-uAtmosphereExt.y);
-  water=mix(water,vec3(.359,.26,.319),warm);
-  water=mix(water,uStageFog.rgb,.42*uAtmosphereExt.y);
-  vec3 body=water*(.69+.21*chop)+sky*(.331+.203*chop);
-  vec3 reflected=reflection.rgb*mix(vec3(.63,.76,.82),vec3(1.35,1.19,1.22),night);
-  vec3 col=mix(body,body*(1.-reflection.a)+reflected,.58+night*.35);
-  vec3 slope=normalize(vec3((b-.5)*.12,1.,chop*.28));
-  vec3 sun=reflect(normalize(ray),slope);
-  float spec=pow(max(0.,dot(sun,uKeyDir)),557.);
-  col+=spec*uKeyCol*.169;
+
+  vec3 light=stageSunDir();
+  const float co=cos(${HEADING}), si=sin(${HEADING});
+  light.xz=mat2(co,si,-si,co)*light.xz;
+  float warm=ss(.55,.14,light.y)*(1.-night)*(1.-cloud);
+  vec3 deep=mix(vec3(.003,.241,.314),vec3(.027,.123,.182),warm);
+  deep+=uSeason.w*vec3(.072,.025,.008);
+  deep=mix(deep,uStageFog.rgb,.37*cloud);
+  deep=mix(deep,vec3(.019,.036,.086),night);
+  // Rough water averages a broad patch of sky. Bias the steep reflected
+  // rays toward the bright horizon, preserving the colour of the low sun.
+  float elevation=mix(-view.y,.087,.63+.28*warm)+shift.y*3.;
+  vec3 sky=skyAt(normalize(vec3(ray.x+shift.x,elevation,1.)));
+  float az=dot(normalize(view.xz),vec2(light.z,-light.x));
+  float facing=max(0.,dot(view.xz,light.xz));
+  float haze=facing*exp(-42.*az*az);
+  sky=mix(sky,uStageFog.rgb,.16*warm);
+  sky+=vec3(.25,.14,.049)*warm*haze;
+  float grazing=clamp(1.+view.y+.052*chop,0.,1.);
+  float fresnel=.021+.979*pow(grazing,5.);
+  vec3 surface=mirror.rgb*(1.-.26*warm)+sky*(1.-mirror.a);
+  surface=mix(surface,sky,.13+warm*(.12+.17*haze));
+  float amount=.144+fresnel+warm*(.064+.69*view.y+.085*haze);
+  vec3 col=mix(deep,surface,clamp(amount,0.,1.));
+  col+=chop*(.046+.045*warm)*(1.-night);
+  col=mix(col,deep*.84+mirror.rgb*vec3(1.09,1.,1.06)+sky*.24*(1.-mirror.a),night);
+
+  // The key light crosses towards the moon during dusk. The path of
+  // sun glitter stays under the solar azimuth as the sunlight fades.
+  float across=(az+.032*(a-b))/(.018-.04*view.y);
+  float along=(-view.y-light.y-.16*chop)/.118;
+  float sparkle=ss(-.07,.29,chop+.65*b+.49*c)+.105;
+  float path=facing*exp(-across*across-along*along)*sparkle;
+  col+=path*uSunCol*.236*(1.-.42*mirror.a)*ss(.52,.08,uMisc.y)*(1.-cloud);
   float fog=ss(0.,1.,uAtmosphereExt.x)*.9;
   fog=mix(fog,1.-exp(-.00123*z*uAtmosphereExt.x),ss(.42,.92,uAtmosphereExt.x));
   col=mix(col,uStageFog.rgb,fog);

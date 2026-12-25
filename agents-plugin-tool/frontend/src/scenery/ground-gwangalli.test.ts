@@ -58,6 +58,29 @@ test('seeded structures and terrain have finite attributes and no zero-length st
   }
 });
 
+test('both coast meshes meet the seawall and the mirror omits the inland city', () => {
+  const city = buildBusan();
+  for (const mirror of [false,true]) {
+    const { vertices } = buildCoast(mirror);
+    let waterfront = 0;
+    for (let i=0; i<vertices.length; i+=6) {
+      if (Math.abs(vertices[i+2]!-headland(vertices[i]!))>.001) continue;
+      assert.equal(vertices[i+1],6);
+      waterfront++;
+    }
+    assert.ok(waterfront>0);
+  }
+  for (const [key,stride] of [['buildings',12],['beams',10],['lights',6]] as const) {
+    const reflected = city.mirror[key];
+    assert.ok(reflected.length>0 && reflected.length<city[key].length);
+    for (let i=0; i<reflected.length; i+=stride) assert.ok(reflected[i+2]!>beach(reflected[i]!));
+  }
+  const { beams } = city.mirror;
+  for (const [x,,z] of TOWERS) {
+    assert.ok(beams.some((v,i)=>i%10===0 && v===x && beams[i+2]===z));
+  }
+});
+
 function device() {
   const f = fakeGL({ trackTextures:true });
   const gl = new Proxy(f.gl,{
