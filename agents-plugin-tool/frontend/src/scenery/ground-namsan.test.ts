@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCity, prism, waterTank } from './ground-namsan-city.ts';
-import { buildLandscape, buildTree, EYE, hill, LENS, pathDistance, SUMMIT } from './ground-namsan-land.ts';
+import { buildLandscape, buildTree, EYE, hill, LENS, pathDistance, street, SUMMIT } from './ground-namsan-land.ts';
 import { seasonWeights } from './ground-namsan.ts';
 import { defaultGroundRegistry } from './ground-registry.ts';
 import { buildCamera, DEG } from './math-utils.ts';
@@ -59,6 +59,37 @@ test('seeded lots have stable identities and occupy distinct depths from the wal
     if (z > 5300) distant++;
   }
   assert.ok(homes > 200 && offices > 15 && distant > 250);
+});
+
+test('Namsan keeps neighbouring street-level buildings separate at their actual bearings', () => {
+  const { blocks } = buildCity();
+  type Lot = { x: number; z: number; w: number; d: number; c: number; s: number };
+  const lots: Lot[] = [];
+  for (let i = 0; i < blocks.length; i += 12) {
+    const x = blocks[i]!, z = blocks[i+2]!, kind = blocks[i+3]!;
+    // Only the main volume starts three metres below the local street.
+    if (kind < 1 || kind > 5 || z > 3350 || Math.abs(blocks[i+1]! + 3 - street(x,z)) > .001) continue;
+    lots.push({ x, z, w: blocks[i+4]!, d: blocks[i+6]!, c: blocks[i+8]!, s: blocks[i+9]! });
+  }
+  assert.ok(lots.length > 1500);
+  // Project both footprints onto each of the two street axes of a.
+  function separated(a: Lot, b: Lot) {
+    const dx = b.x-a.x, dz = b.z-a.z;
+    const cos = Math.abs(a.c*b.c+a.s*b.s), sin = Math.abs(a.s*b.c-a.c*b.s);
+    return 2*Math.abs(dx*a.c+dz*a.s) > a.w+cos*b.w+sin*b.d ||
+      2*Math.abs(dz*a.c-dx*a.s) > a.d+sin*b.w+cos*b.d;
+  }
+  const span = Math.max(...lots.map(l => Math.hypot(l.w,l.d)));
+  lots.sort((a,b) => a.z-b.z);
+  for (let i = 0; i < lots.length; i++) {
+    const a = lots[i]!;
+    for (let j = i+1; j < lots.length; j++) {
+      const b = lots[j]!;
+      if (b.z-a.z > span) break;
+      if (Math.abs(b.x-a.x) > span) continue;
+      if (!separated(a,b) && !separated(b,a)) assert.fail(`overlap at (${a.x}, ${a.z}) and (${b.x}, ${b.z})`);
+    }
+  }
 });
 
 test('Namsan rooftop tanks sit above low-rise sheds and clear the wall', () => {

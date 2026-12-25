@@ -56,7 +56,7 @@ export function buildCity() {
         }
         if (detailRandom() < .56) {
           // Exterior condenser unit, on the side opposite the balcony.
-          detail((side > 0 ? -.39 : .39)*w,-d*.5-.245,.98,.58,.73,0xc6c4bb,lift+.13,9);
+          detail((side > 0 ? -.35 : .35)*w,-d*.5-.245,.98,.58,.73,0xc6c4bb,lift+.13,9);
         }
       }
       if (home && detailRandom() < .48) {
@@ -65,7 +65,7 @@ export function buildCity() {
     }
     if (home && detailRandom() < .158) {
       const clay = pick(tile);
-      part(x,top-.04,z,w+.86,1.4+detailRandom()*1.7,d+.86,angle,7,clay,clay,roofs);
+      part(x,top-.04,z,w+.64,1.4+detailRandom()*1.7,d+.64,angle,7,clay,clay,roofs);
       return;
     }
     if (z > 2450) return;
@@ -146,11 +146,11 @@ export function buildCity() {
   // leave glimpses of the intervening streets and the ridge between towers.
   // x, z, frontage, depth, height, bearing, facade, cladding
   const towers = [
-    [-360,1190,35,25,56,.23,FIN,0xc6a88c],[-283,1150,43,31,65,-.14,OFFICE,0xc3b6ae],
-    [-203,1080,24,24,40,-.33,OFFICE,0xe6d5ad],[-169,1120,30,26,74,.56,GLASS,0x728792],
+    [-360,1131,35,25,56,.23,FIN,0xc6a88c],[-283,1132,43,31,65,-.14,OFFICE,0xc3b6ae],
+    [-203,1086,24,24,40,-.33,OFFICE,0xe6d5ad],[-169,1120,30,26,74,.56,GLASS,0x728792],
     [-108,1100,39,30,72,-.17,OFFICE,0xc2c8bc],[-55,1130,53,32,28,.16,OFFICE,0xbdc1ba],
-    [6,1100,36,31,55,-.041,GLASS,0x183549],[55,1145,24,28,39,.28,OFFICE,0xd9cfc5],
-    [102,1125,21,23,46,-.42,OFFICE,0xefe7d9],[182,1140,35,29,29,-.31,OFFICE,0xe6ddd4],
+    [6,1100,36,31,55,-.041,GLASS,0x183549],[55,1136,24,28,39,.28,OFFICE,0xd9cfc5],
+    [102,1125,21,23,46,-.42,OFFICE,0xefe7d9],[182,1134,35,29,29,-.31,OFFICE,0xe6ddd4],
     [308,1120,32,28,45,.26,FIN,0xe1d7c9],
     [-410,1510,31,45,112,.37,FIN,0xbab8bf],[-342,1520,56,46,91,-.06,FIN,0xcfcac5],
     [-286,1480,50,33,57,-.11,OFFICE,0xc4c4bd],[-233,1505,31,38,78,-.32,FIN,0xf5f3e9],
@@ -205,7 +205,8 @@ export function buildCity() {
     [194,695,27,16,41,.45],[232,702,29,19,38,.35],[270,719,27,18,35,.41],
     [228,799,24,22,34,.52],[266,808,25,21,43,.48],[305,812,26,24,39,.45],
   ] as const;
-  for (const [x,z,w,d,h,a] of apartments) building(x,z,w,d,h,a,FLATS,pick(plaster));
+  // The lot includes the gaps for stairwells, balconies and access.
+  for (const [x,z,w,d,h,a] of apartments) building(x,z,w-4,d-2,h,a,FLATS,pick(plaster));
 
   for (let row = 0; row < 37; row++) {
     const z0 = 378 + row*18.1;
@@ -221,17 +222,24 @@ export function buildCity() {
         for (let i = 0; i < count; i++) {
           const tx = x+16*(random()-.5), tz = z+17*(random()-.5);
           const side = pathDistance(tx,tz);
-          if (side < -7 || side > 6) tree(tx,tz,side < 0 ? 4+random()*12 : 3+random()*7);
+          if (side < -7 || side > 6) {
+            // Keep the trees on the reserved side of the walk, inside
+            // their own plot even when the next roof overhangs the alley.
+            tree(x+.59*(tx-x),z+.76*(tz-z),side < 0 ? 4+random()*12 : 3+random()*7);
+          }
         }
         continue;
       }
       const density = district(x/69,z/92);
       const floors = 1+Math.floor((.22+.78*random()**1.7)*(z > 848 ? 5.7 : 2.83+2.6*density));
       const h = floors*3.03+random()*.83;
-      const angle = .32*Math.sin(x*.023+z*.033)+.24*(random()-.5);
-      const width = step-2.34-random()*1.35, depth = 10.4+random()*4.3;
+      const angle = .28*Math.sin(x*.023+z*.033)+.18*(random()-.5);
+      const width = step-2.34-random()*1.35, depth = 9.3+random()*3.1;
       building(x,z,width,depth,h,angle,h>17?OFFICE:HOUSE,pick(paint));
-      if (random() < .43) tree(x,z-depth/2-1.6,4+random()*9);
+      if (random() < .43) {
+        const verge = depth/2+1.65;
+        tree(x+Math.sin(angle)*verge,z-Math.cos(angle)*verge,4+random()*9);
+      }
       if (row%2 === 1) {
         const base = street(x+3,z-8.2);
         part(x+3,base-.5,z-8.2,.14,5.5,.14,0,0,0x343b49);
@@ -240,11 +248,11 @@ export function buildCity() {
     }
   }
   // Smaller shops fill the frontage between the towers and office courts.
-  for (let row = 0; row < 6; row++) {
-    const z = 1050+row*125;
-    for (let x = -.51*z; x < .51*z; x += 23+random()*15) {
+  for (const [row,z] of [1058,1167,1274,1426,1582,1642].entries()) {
+    const reach = (1050+row*125)*.51;
+    for (let x = -reach; x < reach; x += 23+random()*15) {
       const h = 10+random()*20;
-      building(x,z+random()*9,14+random()*8,14+random()*9,h,.53*(random()-.5),h < 17 ? HOUSE : OFFICE,pick(paint));
+      building(x,z+(random()-.5)*6,14+random()*8,14+random()*6,h,.53*(random()-.5),h < 17 ? HOUSE : OFFICE,pick(paint));
     }
   }
   // Saplings in the verge at the foot of the stonework.
