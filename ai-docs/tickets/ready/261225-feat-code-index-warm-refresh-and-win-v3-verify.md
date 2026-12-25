@@ -59,6 +59,8 @@ Advisory Home Mac probe (2026-12-25, copy-only `devenv` DB: 150,916 syms, 12,694
 
 Owner-confirmed:
 
+- `(7998)=a` (Owner `(7567)=a`, 2026-12-25) extends the `(56)=a` Rule 8 exception to **four** stable metadata checks only for packed refs and unborn HEAD. A new loose ref can override a packed one without changing `packed-refs`, so these layouts check both files plus HEAD and index. macOS wrapper counts from `1b3c94399a` measured detached 2 (1 Lstat + 1 Stat), loose and linked 3 (2 Lstat + 1 Stat), packed and unborn 4 (3 Lstat + 1 Stat). Stable hits opened zero files and launched zero Git processes. Within the 2 s racy window, a loose-ref reread took 7 operations (2 Lstat + 3 Stat + 2 opens) and returned to 3 as stamps aged. Confirm these counts on native Office Windows V3 in Phase 2.
+
 - `(06)=a`: pure-Go optimistic layered design with 3-tier fallback stays intact; dirty overlay correctness is never traded for speed.
 - `(25)=ok`: central DB stays separate from `ext-cache.sqlite` and `indexer/index.db`; cold parse cap `min(4, NumCPU)`.
 - `(31)=a`: this is Slice 4; Slice 1 is landed, Slices 2 and 3 are siblings.
@@ -165,6 +167,14 @@ Verification (quantitative):
 - Zero `git rev-parse` process spawns on warm queries (counted in the test) and 0 new FDs. No git-spawn counting seam exists under `internal/wscodeindex` today (the only test git spawn is the `gitRepo.git` helper at `snapshot_test.go:95-105`), so the test needs one.
 - Deterministic ordering tests per `(59)`: `s.tier` -> exact-leaf -> prefix -> shorter name -> `wf.path`, `s.start_line`, `s.id`, including keyset paging across windows; `Confirmed`/`Exact` counts unchanged (`fs_symbol_integration_test.go:151,210,255,278`).
 - Existing TTL tests updated cleanly under `testing.md`; `storeSchemaVersion` stays `1` for Stage 1.
+
+### Result (18e8fd4bdd) - 2026-12-25
+
+- Implemented warm HEAD resolution and per-Manager fallback counters, Stage 1 SQLite tuning with deterministic FTS keyset paging, and a portable timing test. Packed refs are capped at 8 MiB and static metadata is revalidated after 5 minutes. The cache stays at schema v1, T0 against v0.56.2.
+- On macOS, stable detached HEAD took 2 metadata checks, loose and linked refs took 3, and packed and unborn refs took 4 under `(7998)=a`. No stable hit opened a file or launched Git. A loose-ref reread inside the 2 s racy window took 7 operations and returned to 3 as stamps aged.
+- The solo macOS timing run on 17,664 files measured 100 warm queries at p50 12.17 ms, p95 27.25 ms and max 29.28 ms with zero fallbacks and 83.58 process-wide counted wrapper operations per call. This is advisory. Office V3 measurements in Phase 2 decide Stage 2.
+- Linux passed 232 package tests and skipped one real reftable fixture because the installed Git lacked support. That fixture passed on macOS. Mac checks also passed for focused HEAD and ordering tests, four manager race tests, six MCP counting and overlay tests, timing helpers including Python-only discovery, and the wait and Windows static guards. One SSH transport warning and zero Go warnings.
+- Four independent large reviewers checked `cdb516b2969a..6503b7446455`. A fresh reviewer cleared the test repair in `18e8fd4bdd`. That repair adds coverage for an already warm layout becoming unsupported, including one fallback count and one rev-parse per observation.
 
 ### Phase 2: Cross-platform `ws` dirty-hint/prefetch + Windows `wsdirwatch` subtree watcher + native Windows V3 verification
 
