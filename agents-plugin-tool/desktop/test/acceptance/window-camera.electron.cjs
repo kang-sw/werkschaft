@@ -660,6 +660,47 @@ async function runElectron() {
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);
   }
+  // Attributes a page beforeunload veto without touching product code: lists
+  // each realm's beforeunload listeners over CDP and invokes each one alone
+  // with a synthetic cancelable event, plus the realm's visible draft state.
+  async function beforeunloadEvidence(target) {
+    const dbg = target.debugger, contexts = [], scripts = new Map();
+    const onMessage = (_event, method, params) => {
+      if (method === 'Runtime.executionContextCreated') contexts.push(params.context);
+      if (method === 'Debugger.scriptParsed') scripts.set(params.scriptId, params.url);
+    };
+    dbg.attach('1.3');
+    dbg.on('message', onMessage);
+    try {
+      await dbg.sendCommand('Runtime.enable');
+      await dbg.sendCommand('Debugger.enable');
+      const frames = [];
+      for (const context of contexts.filter(c => c.auxData?.isDefault)) {
+        const { result: win } = await dbg.sendCommand('Runtime.evaluate', { expression: 'window', contextId: context.id });
+        const { listeners } = await dbg.sendCommand('DOMDebugger.getEventListeners', { objectId: win.objectId });
+        const handlers = [];
+        for (const listener of listeners.filter(l => l.type === 'beforeunload')) {
+          const { result } = await dbg.sendCommand('Runtime.callFunctionOn', { objectId: listener.handler.objectId, returnByValue: true,
+            functionDeclaration: `function(){const e=new Event('beforeunload',{cancelable:true});let r;try{r=this.call(window,e)}catch(x){return {error:String(x)}}return {vetoed:e.defaultPrevented||typeof r==='string'}}` });
+          handlers.push({ script: scripts.get(listener.scriptId) || listener.scriptId, line: listener.lineNumber + 1, column: listener.columnNumber + 1,
+            source: String(listener.handler.description || '').slice(0, 160), ...result.value });
+        }
+        const { result: draft } = await dbg.sendCommand('Runtime.evaluate', { contextId: context.id, returnByValue: true, awaitPromise: true, expression: `(async()=>{
+          const out={url:location.href.split('?')[0]};
+          try{const c=document.querySelector('#ctext');if(c){out.composerText=String(c.value||'').slice(0,200);out.composerTextLength=String(c.value||'').length;
+            out.capsules=c.wsc?.snapshot?.().map(r=>r.kind)||null;}}catch(x){out.composerError=String(x)}
+          try{if(window.ExtDockHub?.hasUnsavedDrafts)out.extDockUnsaved=!!window.ExtDockHub.hasUnsavedDrafts()}catch(x){out.extDockError=String(x)}
+          try{if(window.WsPreview?.hasDirty)out.previewDirty=!!window.WsPreview.hasDirty()}catch(x){}
+          try{if(window.wsPrepareSessionLeave){const s=await window.wsPrepareSessionLeave({status:true});out.draft={saved:s.saved,needsDecision:s.needsDecision,answerKeys:Object.keys(s.answers||{})}}}catch(x){out.draftError=String(x)}
+          return out})()` });
+        frames.push({ ...draft.value, handlers });
+      }
+      return frames;
+    } finally {
+      dbg.removeListener('message', onMessage);
+      dbg.detach();
+    }
+  }
   async function frozen(start) {
     const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
     assert.equal(ev.type, 'frozen', ev.reason);
@@ -871,10 +912,24 @@ async function runElectron() {
       start = await step('source close arm ' + stage, () => arm(secondary));
       if (stage === 'frozen') { key(secondary.webContents); await step('source close freeze', () => frozen(start)); }
       const sourceClosed = once(secondary, 'closed');
-      secondary.close(); await step('source closed ' + stage, () => sourceClosed);
+      // Lead decision (8141): only this frozen-stage close may meet a page
+      // beforeunload veto (pre-existing, outside the camera diff). Record
+      // which handler vetoed, then confirm Leave once. Every other close,
+      // navigation and reload still stalls loudly on a veto.
+      const vetoed = stage === 'frozen' ? new Promise(resolve => secondary.webContents.once('will-prevent-unload', () => resolve('veto'))) : null;
+      secondary.close();
+      let unloadVeto = null;
+      if (vetoed && await step('source closed or vetoed ' + stage, () => Promise.race([sourceClosed.then(() => 'closed'), vetoed])) === 'veto') {
+        unloadVeto = await step('beforeunload veto evidence', () => beforeunloadEvidence(secondary.webContents));
+        fs.writeFileSync(path.join(out, 'beforeunload-veto.json'), JSON.stringify(unloadVeto, null, 2));
+        console.log('BEFOREUNLOAD-VETO', JSON.stringify(unloadVeto));
+        secondary.webContents.once('will-prevent-unload', event => event.preventDefault());
+        secondary.close();
+      }
+      await step('source closed ' + stage, () => sourceClosed);
       await until('source close cancels ' + stage, async () => await state() === 'idle');
       assert(!(await js(wc, 'wsWindowCamera.list()')).some(t => t.source === 'secondary'));
-      pass('4.source-close-' + stage);
+      pass('4.source-close-' + stage, unloadVeto ? { beforeunloadVeto: unloadVeto.map(f => ({ url: f.url, vetoing: f.handlers.filter(h => h.vetoed) })) } : {});
       secondary = make(); observe(secondary);
       await step('replacement secondary load ' + stage, () => secondary.loadURL(base + '/s/livesession'));
       await until('replacement secondary ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
