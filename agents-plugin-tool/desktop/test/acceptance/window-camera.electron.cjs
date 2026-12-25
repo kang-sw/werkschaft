@@ -676,8 +676,9 @@ async function runElectron() {
       await dbg.sendCommand('Debugger.enable');
       const frames = [];
       for (const context of contexts.filter(c => c.auxData?.isDefault)) {
-        const { result: win } = await dbg.sendCommand('Runtime.evaluate', { expression: 'window', contextId: context.id });
-        const { listeners } = await dbg.sendCommand('DOMDebugger.getEventListeners', { objectId: win.objectId });
+        const { result: win } = await dbg.sendCommand('Runtime.evaluate', { expression: 'window', contextId: context.id, objectGroup: 'veto' });
+        // handler objects are only returned when an objectGroup is named.
+        const { listeners } = await dbg.sendCommand('DOMDebugger.getEventListeners', { objectId: win.objectId, objectGroup: 'veto' });
         const handlers = [];
         for (const listener of listeners.filter(l => l.type === 'beforeunload')) {
           const { result } = await dbg.sendCommand('Runtime.callFunctionOn', { objectId: listener.handler.objectId, returnByValue: true,
