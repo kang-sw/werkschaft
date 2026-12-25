@@ -41,17 +41,26 @@ var guardGrammars = []string{"go", "json"}
 
 type guardFixture struct {
 	blobs map[string][]byte
+	files map[string][]byte // attribution file contents
 	sums  grammarSums
 }
 
 func newGuardFixture(t *testing.T) guardFixture {
 	t.Helper()
 	moduleDir, _ := pinnedGrammarModule(t)
-	f := guardFixture{blobs: map[string][]byte{}, sums: grammarSums{blobs: map[string][sha256.Size]byte{}}}
+	f := guardFixture{
+		blobs: map[string][]byte{}, files: map[string][]byte{},
+		sums: grammarSums{blobs: map[string][sha256.Size]byte{}, files: map[string][sha256.Size]byte{}},
+	}
 	for _, name := range guardGrammars {
 		data := pinnedGrammarBlob(t, moduleDir, name)
 		f.blobs[name] = data
 		f.sums.blobs[name] = sha256.Sum256(data)
+	}
+	for _, name := range grammarAttributionFiles {
+		data := []byte("guard fixture " + name + "\n")
+		f.files[name] = data
+		f.sums.files[name] = sha256.Sum256(data)
 	}
 	return f
 }
@@ -62,12 +71,58 @@ type tarEntry struct {
 	typeflag byte
 }
 
+// entries returns a valid pack: the attribution files, then the blobs.
 func (f guardFixture) entries() []tarEntry {
 	var out []tarEntry
+	for _, name := range grammarAttributionFiles {
+		out = append(out, tarEntry{name: name, data: f.files[name]})
+	}
 	for _, name := range guardGrammars {
 		out = append(out, tarEntry{name: name + ".bin", data: f.blobs[name]})
 	}
 	return out
+}
+
+// entry returns the valid entry named name.
+func (f guardFixture) entry(t *testing.T, name string) tarEntry {
+	t.Helper()
+	for _, e := range f.entries() {
+		if e.name == name {
+			return e
+		}
+	}
+	t.Fatalf("no fixture entry %s", name)
+	return tarEntry{}
+}
+
+// replaced returns the valid entries with the one named name swapped for e,
+// in place.
+func (f guardFixture) replaced(name string, e tarEntry) []tarEntry {
+	out := f.entries()
+	for i := range out {
+		if out[i].name == name {
+			out[i] = e
+		}
+	}
+	return out
+}
+
+// without returns the valid entries minus the one named name.
+func (f guardFixture) without(name string) []tarEntry {
+	return slices.DeleteFunc(f.entries(), func(e tarEntry) bool { return e.name == name })
+}
+
+// writeGuardDir writes entries as flat files into dir.
+func writeGuardDir(t *testing.T, dir string, entries []tarEntry) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.WriteFile(filepath.Join(dir, e.name), e.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func writeTestTarGz(t *testing.T, entries []tarEntry) []byte {
@@ -82,7 +137,10 @@ func writeTestTarGz(t *testing.T, entries []tarEntry) []byte {
 		}
 		hdr := &tar.Header{Typeflag: flag, Name: e.name, Mode: 0o644, Size: int64(len(e.data))}
 		if flag != tar.TypeReg {
-			hdr.Size, hdr.Linkname = 0, "go.bin"
+			hdr.Size = 0
+			if flag == tar.TypeSymlink || flag == tar.TypeLink {
+				hdr.Linkname = "go.bin"
+			}
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatal(err)
@@ -185,6 +243,23 @@ func assertNoSecret(t *testing.T, what, text string, secrets ...string) {
 func TestGrammarSumsCorruptionMatrix(t *testing.T) {
 	good := grammarSumsFile
 	lines := strings.SplitAfter(good, "\n")
+	attribution := func(name string) string {
+		for _, line := range lines {
+			if strings.HasSuffix(line, "  "+name+"\n") {
+				return line
+			}
+		}
+		t.Fatalf("SHA256SUMS has no %s line", name)
+		return ""
+	}
+	without := func(names ...string) string {
+		out := good
+		for _, name := range names {
+			out = strings.Replace(out, attribution(name), "", 1)
+		}
+		return out
+	}
+	zero := strings.Repeat("0", 64)
 	cases := map[string]string{
 		"missing":          "",
 		"whitespace only":  "   \t \n",
@@ -205,6 +280,16 @@ func TestGrammarSumsCorruptionMatrix(t *testing.T) {
 		"non-bin blob":     strings.Repeat("0", 64) + "  go.txt\n" + good,
 		"empty name blob":  strings.Repeat("0", 64) + "  .bin\n" + good,
 		"trailing garbage": good + "garbage\n",
+
+		"no attribution":         without(grammarAttributionFiles...),
+		"no LICENSE":             without("LICENSE"),
+		"no README":              without("README"),
+		"no THIRD_PARTY_NOTICES": without("THIRD_PARTY_NOTICES"),
+		"duplicate attribution":  good + attribution("LICENSE"),
+		"attribution traversal":  zero + "  ../LICENSE\n" + good,
+		"attribution nested":     zero + "  docs/README\n" + good,
+		"attribution lowercase":  zero + "  license\n" + good,
+		"attribution unknown":    zero + "  NOTICE\n" + good,
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -598,15 +683,36 @@ func TestGrammarInstallFailuresPreserveCache(t *testing.T) {
 		"oversize length":    {body: []byte("x"), length: strconv.Itoa(maxGrammarPackBytes + 1), want: "exceeds"},
 		"trusted garbage":    {body: []byte("not a pack"), trustBody: true, want: "grammar pack"},
 		"trusted truncated":  {body: good[:len(good)/2], trustBody: true, want: "grammar pack"},
-		"entry digest":       {body: writeTestTarGz(t, []tarEntry{{name: "go.bin", data: flippedGo}, entries[1]}), trustBody: true, want: errGrammarDigest.Error()},
-		"entry missing":      {body: writeTestTarGz(t, entries[:1]), trustBody: true, want: "1 of 2 grammars"},
+		"entry digest":       {body: writeTestTarGz(t, f.replaced("go.bin", tarEntry{name: "go.bin", data: flippedGo})), trustBody: true, want: errGrammarDigest.Error()},
+		"entry missing":      {body: writeTestTarGz(t, f.without("json.bin")), trustBody: true, want: "1 of 2 grammars"},
 		"entry unexpected":   {body: writeTestTarGz(t, append(slices.Clone(entries), tarEntry{name: "python.bin", data: []byte("x")})), trustBody: true, want: "unexpected entry"},
-		"entry duplicate":    {body: writeTestTarGz(t, append(slices.Clone(entries), entries[0])), trustBody: true, want: "unexpected entry"},
-		"entry nested path":  {body: writeTestTarGz(t, []tarEntry{{name: "sub/go.bin", data: f.blobs["go"]}, entries[1]}), trustBody: true, want: "unexpected entry"},
-		"entry traversal":    {body: writeTestTarGz(t, []tarEntry{{name: "../go.bin", data: f.blobs["go"]}, entries[1]}), trustBody: true, want: "unexpected entry"},
-		"entry symlink":      {body: writeTestTarGz(t, []tarEntry{{name: "go.bin", typeflag: tar.TypeSymlink}, entries[1]}), trustBody: true, want: "unexpected entry"},
-		"entry zero size":    {body: writeTestTarGz(t, []tarEntry{{name: "go.bin", data: []byte{}}, entries[1]}), trustBody: true, want: "size 0"},
-		"entry not grammars": {body: writeTestTarGz(t, []tarEntry{{name: "README", data: []byte("x")}}), trustBody: true, want: "unexpected entry"},
+		"entry duplicate":    {body: writeTestTarGz(t, append(slices.Clone(entries), f.entry(t, "go.bin"))), trustBody: true, want: "unexpected entry"},
+		"entry nested path":  {body: writeTestTarGz(t, f.replaced("go.bin", tarEntry{name: "sub/go.bin", data: f.blobs["go"]})), trustBody: true, want: "unexpected entry"},
+		"entry traversal":    {body: writeTestTarGz(t, f.replaced("go.bin", tarEntry{name: "../go.bin", data: f.blobs["go"]})), trustBody: true, want: "unexpected entry"},
+		"entry symlink":      {body: writeTestTarGz(t, f.replaced("go.bin", tarEntry{name: "go.bin", typeflag: tar.TypeSymlink})), trustBody: true, want: "unexpected entry"},
+		"entry zero size":    {body: writeTestTarGz(t, f.replaced("go.bin", tarEntry{name: "go.bin", data: []byte{}})), trustBody: true, want: "size 0"},
+		"entry not grammars": {body: writeTestTarGz(t, []tarEntry{{name: "NOTICE", data: []byte("x")}}), trustBody: true, want: "unexpected entry"},
+		"attribution only":   {body: writeTestTarGz(t, entries[:len(grammarAttributionFiles)]), trustBody: true, want: "0 of 2 grammars"},
+
+		// The attribution entries are as strict as the blobs: exact flat
+		// names, regular files, once each, listed digests, all present.
+		"attribution missing LICENSE":   {body: writeTestTarGz(t, f.without("LICENSE")), trustBody: true, want: "lacks attribution file LICENSE"},
+		"attribution missing README":    {body: writeTestTarGz(t, f.without("README")), trustBody: true, want: "lacks attribution file README"},
+		"attribution missing NOTICES":   {body: writeTestTarGz(t, f.without("THIRD_PARTY_NOTICES")), trustBody: true, want: "lacks attribution file THIRD_PARTY_NOTICES"},
+		"attribution digest":            {body: writeTestTarGz(t, f.replaced("README", tarEntry{name: "README", data: []byte("tampered README\n")})), trustBody: true, want: errGrammarDigest.Error()},
+		"attribution duplicate":         {body: writeTestTarGz(t, append(slices.Clone(entries), f.entry(t, "LICENSE"))), trustBody: true, want: "unexpected entry"},
+		"attribution nested":            {body: writeTestTarGz(t, f.replaced("README", tarEntry{name: "docs/README", data: f.files["README"]})), trustBody: true, want: "unexpected entry"},
+		"attribution traversal":         {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "../LICENSE", data: f.files["LICENSE"]})), trustBody: true, want: "unexpected entry"},
+		"attribution absolute":          {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "/LICENSE", data: f.files["LICENSE"]})), trustBody: true, want: "unexpected entry"},
+		"attribution dot prefix":        {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "./LICENSE", data: f.files["LICENSE"]})), trustBody: true, want: "unexpected entry"},
+		"attribution symlink":           {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "LICENSE", typeflag: tar.TypeSymlink})), trustBody: true, want: "unexpected entry"},
+		"attribution hard link":         {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "LICENSE", typeflag: tar.TypeLink})), trustBody: true, want: "unexpected entry"},
+		"attribution directory":         {body: writeTestTarGz(t, f.replaced("README", tarEntry{name: "README", typeflag: tar.TypeDir})), trustBody: true, want: "unexpected entry"},
+		"attribution lowercase":         {body: writeTestTarGz(t, f.replaced("LICENSE", tarEntry{name: "license", data: f.files["LICENSE"]})), trustBody: true, want: "unexpected entry"},
+		"attribution zero size":         {body: writeTestTarGz(t, f.replaced("README", tarEntry{name: "README", data: []byte{}})), trustBody: true, want: "size 0"},
+		"attribution oversize":          {body: writeTestTarGz(t, f.replaced("THIRD_PARTY_NOTICES", tarEntry{name: "THIRD_PARTY_NOTICES", data: make([]byte, maxGrammarAttributionBytes+1)})), trustBody: true, want: "has size"},
+		"attribution unknown extra":     {body: writeTestTarGz(t, append(slices.Clone(entries), tarEntry{name: "NOTICE", data: []byte("x")})), trustBody: true, want: "unexpected entry"},
+		"attribution named like a blob": {body: writeTestTarGz(t, append(slices.Clone(entries), tarEntry{name: "LICENSE.bin", data: []byte("x")})), trustBody: true, want: "unexpected entry"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -676,12 +782,99 @@ func TestGrammarInstallFailuresPreserveCache(t *testing.T) {
 		defer l.close()
 		opts := Options{CacheRoot: cacheRoot}
 		waitLanguage(t, l, opts, "go")
-		after := dirSnapshot(t, dir)
-		if len(after) != len(guardGrammars) || !bytes.Equal(after["go.bin"], f.blobs["go"]) {
-			t.Fatalf("published dir has %d entries", len(after))
-		}
+		assertGuardDir(t, f, dir)
 		assertNoInstallLeftovers(t, cacheRoot)
 	})
+}
+
+// assertGuardDir checks that dir holds exactly the fixture's blobs and
+// attribution files.
+func assertGuardDir(t *testing.T, f guardFixture, dir string) {
+	t.Helper()
+	after := dirSnapshot(t, dir)
+	if len(after) != len(guardGrammars)+len(grammarAttributionFiles) {
+		t.Fatalf("published dir has %d entries, want %d", len(after), len(guardGrammars)+len(grammarAttributionFiles))
+	}
+	for _, e := range f.entries() {
+		if !bytes.Equal(after[e.name], e.data) {
+			t.Errorf("published %s differs from the pack entry", e.name)
+		}
+	}
+}
+
+// TestGrammarDirValidNeedsAttribution keeps the attribution files beside the
+// blobs: a cache dir without them, or with a damaged one, is not a valid
+// install, so a publisher replaces it instead of keeping it.
+func TestGrammarDirValidNeedsAttribution(t *testing.T) {
+	f := newGuardFixture(t)
+	ctx := context.Background()
+	complete := t.TempDir()
+	writeGuardDir(t, complete, f.entries())
+	if !grammarDirValid(ctx, complete, f.sums) {
+		t.Fatal("a complete dir is not valid")
+	}
+	for _, name := range grammarAttributionFiles {
+		t.Run("missing "+name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeGuardDir(t, dir, f.without(name))
+			if grammarDirValid(ctx, dir, f.sums) {
+				t.Fatalf("a dir without %s is valid", name)
+			}
+		})
+		t.Run("tampered "+name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeGuardDir(t, dir, f.replaced(name, tarEntry{name: name, data: []byte("tampered\n")}))
+			if grammarDirValid(ctx, dir, f.sums) {
+				t.Fatalf("a dir with a tampered %s is valid", name)
+			}
+		})
+		t.Run("directory "+name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeGuardDir(t, dir, f.without(name))
+			if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if grammarDirValid(ctx, dir, f.sums) {
+				t.Fatalf("a dir whose %s is a directory is valid", name)
+			}
+		})
+	}
+
+	// A blob-only dir, as an older install or a local dir holds, is replaced
+	// by a complete stage.
+	parent := t.TempDir()
+	final, stage := filepath.Join(parent, "final"), filepath.Join(parent, "stage")
+	var blobs []tarEntry
+	for _, name := range guardGrammars {
+		blobs = append(blobs, f.entry(t, name+".bin"))
+	}
+	writeGuardDir(t, final, blobs)
+	writeGuardDir(t, stage, f.entries())
+	if err := publishGrammarDir(ctx, stage, final, f.sums); err != nil {
+		t.Fatal(err)
+	}
+	assertGuardDir(t, f, final)
+	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
+		t.Fatalf("publish left %v behind (err %v)", entries, err)
+	}
+}
+
+// TestGrammarLocalDirNeedsNoAttribution keeps the local-dir override
+// blob-only: attribution files are neither required nor read there.
+func TestGrammarLocalDirNeedsNoAttribution(t *testing.T) {
+	f := newGuardFixture(t)
+	local := t.TempDir()
+	writeGuardDir(t, local, []tarEntry{f.entry(t, "go.bin")})
+	rt := &refusingTransport{}
+	l := newGrammarLoaderWith(f.sums, nil, &http.Client{Transport: rt}, offlinePackURL)
+	defer l.close()
+	opts := Options{LocalDir: local}
+	if lang, status, err := l.language(context.Background(), opts, "go"); lang == nil || status != "" || err != nil {
+		t.Fatalf("blob-only local dir: lang=%v status=%q err=%v", lang != nil, status, err)
+	}
+	if notes := l.grammarNotes(opts); len(notes) != 0 || rt.calls.Load() != 0 {
+		t.Fatalf("blob-only local dir: notes=%q downloads=%d", notes, rt.calls.Load())
+	}
 }
 
 // TestGrammarFetchStateIsBounded keeps per-cache-dir fetch state bounded:

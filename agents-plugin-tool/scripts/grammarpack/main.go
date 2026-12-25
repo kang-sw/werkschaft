@@ -11,10 +11,11 @@
 //
 // -embed refreshes the committed SHA256SUMS, THIRD_PARTY_NOTICES,
 // grammar_names_gen.go, and grammar_scanners_gen.go. -out writes the release
-// asset with its SHA256SUMS and THIRD_PARTY_NOTICES. -extract writes the
-// verified blobs for use as code_index.grammar_local_dir. The tool never
-// downloads or uploads anything; it reads the module from the local module
-// cache.
+// asset with its SHA256SUMS and THIRD_PARTY_NOTICES. The asset holds the
+// selected .bin blobs and the attributionFiles, all flat regular entries.
+// -extract writes only the verified blobs, for use as
+// code_index.grammar_local_dir. The tool never downloads or uploads anything;
+// it reads the module from the local module cache.
 //
 // The selection is data driven: the module's upstream core100 language list
 // minus excludedGrammars, with no backfill. Every selected grammar must carry a
@@ -62,18 +63,25 @@ var excludedGrammars = []string{"caddy", "disassembly"}
 // upstreamSetCount is the length of the module's core100LanguageNames.
 const upstreamSetCount = 100
 
+// attributionFiles are the archive's entries beside the blobs, in archive
+// order: the module license verbatim, the pack's THIRD_PARTY_NOTICES, and a
+// short README. The code index loader accepts exactly these names.
+var attributionFiles = []string{"LICENSE", "README", "THIRD_PARTY_NOTICES"}
+
 type pack struct {
-	version  string
-	name     string   // release archive file name
-	names    []string // sorted selected grammar names
-	blobs    map[string][]byte
-	licenses []licenseEntry // one per selected name, sorted by name
-	scanners []scannerReg   // selected grammars with runtime scanner support
-	archive  []byte
-	sums     []byte
-	notices  []byte
-	gen      []byte // grammar_names_gen.go
-	scanGen  []byte // grammar_scanners_gen.go
+	version     string
+	name        string   // release archive file name
+	names       []string // sorted selected grammar names
+	blobs       map[string][]byte
+	licenses    []licenseEntry    // one per selected name, sorted by name
+	copyleft    []licenseEntry    // copyleft audit entries, never selected
+	scanners    []scannerReg      // selected grammars with runtime scanner support
+	attribution map[string][]byte // attributionFiles contents
+	archive     []byte
+	sums        []byte
+	notices     []byte
+	gen         []byte // grammar_names_gen.go
+	scanGen     []byte // grammar_scanners_gen.go
 }
 
 func main() {
@@ -175,7 +183,7 @@ func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 		core[name] = true
 	}
 	p := &pack{version: version, name: archiveName(version, len(selected)), names: selected, blobs: make(map[string][]byte, len(selected))}
-	if p.licenses, err = auditLicenses(moduleDir, selected); err != nil {
+	if p.licenses, p.copyleft, err = auditLicenses(moduleDir, selected); err != nil {
 		return nil, err
 	}
 	if p.scanners, err = scannerRegistrations(filepath.Join(grammarsDir, "runtime"), selected); err != nil {
@@ -191,13 +199,22 @@ func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 		}
 		p.blobs[name] = data
 	}
+	if p.notices, err = writeNotices(moduleDir, p, exclude); err != nil {
+		return nil, err
+	}
+	moduleLicense, err := os.ReadFile(filepath.Join(moduleDir, "LICENSE"))
+	if err != nil {
+		return nil, err
+	}
+	p.attribution = map[string][]byte{
+		"LICENSE":             moduleLicense,
+		"README":              writeReadme(p, p.copyleft),
+		"THIRD_PARTY_NOTICES": p.notices,
+	}
 	if p.archive, err = writeArchive(p); err != nil {
 		return nil, err
 	}
 	p.sums = writeSums(p)
-	if p.notices, err = writeNotices(moduleDir, p, exclude); err != nil {
-		return nil, err
-	}
 	if p.gen, err = writeNames(grammarsDir, p, core); err != nil {
 		return nil, err
 	}
@@ -259,6 +276,25 @@ func selectGrammars(names, exclude []string) ([]string, error) {
 	return selected, nil
 }
 
+// archiveEntries lists the archive's flat entry names in archive order: the
+// attribution files, then the blobs by grammar name. Both runs are sorted and
+// upper case sorts first, so the whole list is sorted.
+func (p *pack) archiveEntries() []string {
+	out := append([]string(nil), attributionFiles...)
+	for _, name := range p.names {
+		out = append(out, name+".bin")
+	}
+	return out
+}
+
+// entryData returns the bytes of one archive entry.
+func (p *pack) entryData(entry string) []byte {
+	if name, ok := strings.CutSuffix(entry, ".bin"); ok {
+		return p.blobs[name]
+	}
+	return p.attribution[entry]
+}
+
 func writeArchive(p *pack) ([]byte, error) {
 	var buf bytes.Buffer
 	gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
@@ -266,11 +302,14 @@ func writeArchive(p *pack) ([]byte, error) {
 		return nil, err
 	}
 	tw := tar.NewWriter(gz)
-	for _, name := range p.names {
-		data := p.blobs[name]
+	for _, entry := range p.archiveEntries() {
+		data := p.entryData(entry)
+		if len(data) == 0 {
+			return nil, fmt.Errorf("archive entry %s is empty", entry)
+		}
 		hdr := &tar.Header{
 			Typeflag: tar.TypeReg,
-			Name:     name + ".bin",
+			Name:     entry,
 			Mode:     0o644,
 			Size:     int64(len(data)),
 			ModTime:  time.Unix(0, 0),
@@ -289,7 +328,8 @@ func writeArchive(p *pack) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// writeSums lists every blob and then the archive, in sha256sum -c format.
+// writeSums lists every blob, then every attribution file, then the archive,
+// in sha256sum -c format.
 func writeSums(p *pack) []byte {
 	var b strings.Builder
 	line := func(data []byte, name string) {
@@ -298,6 +338,9 @@ func writeSums(p *pack) []byte {
 	}
 	for _, name := range p.names {
 		line(p.blobs[name], name+".bin")
+	}
+	for _, name := range attributionFiles {
+		line(p.attribution[name], name)
 	}
 	line(p.archive, p.name)
 	return []byte(b.String())

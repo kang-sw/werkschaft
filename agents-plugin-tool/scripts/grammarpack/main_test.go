@@ -49,7 +49,7 @@ func expectedNames(t *testing.T, moduleDir string, exclude []string) []string {
 }
 
 // archiveEntries returns the archive's entry names in order and checks each
-// entry is a metadata-free copy of its module blob.
+// entry is a flat, metadata-free regular file holding its pack bytes.
 func archiveEntries(t *testing.T, p *pack) []string {
 	t.Helper()
 	gz, err := gzip.NewReader(bytes.NewReader(p.archive))
@@ -66,36 +66,57 @@ func archiveEntries(t *testing.T, p *pack) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hdr.Typeflag != tar.TypeReg || hdr.ModTime.Unix() != 0 || hdr.Uid != 0 || hdr.Gid != 0 || hdr.Mode != 0o644 || hdr.Uname != "" {
+		if hdr.Typeflag != tar.TypeReg || hdr.ModTime.Unix() != 0 || hdr.Uid != 0 || hdr.Gid != 0 || hdr.Mode != 0o644 || hdr.Uname != "" || hdr.Format != tar.FormatUSTAR {
 			t.Fatalf("entry %q carries host metadata: %+v", hdr.Name, hdr)
+		}
+		if hdr.Name == "" || strings.ContainsAny(hdr.Name, `/\`) || hdr.Name == "." || hdr.Name == ".." {
+			t.Fatalf("entry %q is not a flat file name", hdr.Name)
 		}
 		data, err := io.ReadAll(tr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		name, ok := strings.CutSuffix(hdr.Name, ".bin")
-		if !ok || !bytes.Equal(data, p.blobs[name]) {
-			t.Fatalf("entry %q differs from the module blob", hdr.Name)
+		if want := p.entryData(hdr.Name); len(want) == 0 || !bytes.Equal(data, want) {
+			t.Fatalf("entry %q differs from its pack bytes", hdr.Name)
 		}
-		names = append(names, name)
+		names = append(names, hdr.Name)
 	}
 	return names
 }
 
-// expectedSums renders the SHA256SUMS the selected names must produce.
-func expectedSums(t *testing.T, moduleDir, packName string, names []string, archive []byte) string {
+// expectedEntries is the archive's entry list for the selected names: the
+// three attribution files, then one .bin per grammar, all sorted.
+func expectedEntries(names []string) []string {
+	out := []string{"LICENSE", "README", "THIRD_PARTY_NOTICES"}
+	for _, name := range names {
+		out = append(out, name+".bin")
+	}
+	return out
+}
+
+// expectedSums renders the SHA256SUMS the selected names must produce: the
+// module blobs, the module LICENSE, the pack README and notices, the archive.
+func expectedSums(t *testing.T, moduleDir string, p *pack, names []string) string {
 	t.Helper()
 	var b strings.Builder
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(moduleDir, "grammars", "grammar_blobs", name+".bin"))
+	line := func(data []byte, name string) {
+		sum := sha256.Sum256(data)
+		fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+	}
+	read := func(path string) []byte {
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sum := sha256.Sum256(data)
-		fmt.Fprintf(&b, "%s  %s.bin\n", hex.EncodeToString(sum[:]), name)
+		return data
 	}
-	sum := sha256.Sum256(archive)
-	fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(sum[:]), packName)
+	for _, name := range names {
+		line(read(filepath.Join(moduleDir, "grammars", "grammar_blobs", name+".bin")), name+".bin")
+	}
+	line(read(filepath.Join(moduleDir, "LICENSE")), "LICENSE")
+	line(p.attribution["README"], "README")
+	line(p.notices, "THIRD_PARTY_NOTICES")
+	line(p.archive, p.name)
 	return b.String()
 }
 
@@ -167,10 +188,10 @@ func TestGrammarPackBuildDeterministicAndEmbedded(t *testing.T) {
 	if wantName := "gotreesitter-core98-" + version + ".tar.gz"; first.name != wantName {
 		t.Fatalf("pack name = %s, want %s", first.name, wantName)
 	}
-	if got := archiveEntries(t, first); !slices.Equal(got, want) {
-		t.Fatalf("archive entries = %v, want %v", got, want)
+	if got := archiveEntries(t, first); !slices.Equal(got, expectedEntries(want)) {
+		t.Fatalf("archive entries = %v, want %v", got, expectedEntries(want))
 	}
-	if got := string(first.sums); got != expectedSums(t, dir, first.name, want, first.archive) {
+	if got := string(first.sums); got != expectedSums(t, dir, first, want) {
 		t.Fatalf("SHA256SUMS does not list exactly the selected blobs and the archive:\n%s", got)
 	}
 	if got := licenseCounts(first.licenses); !maps.Equal(got, wantLicenseCounts) {
@@ -181,10 +202,7 @@ func TestGrammarPackBuildDeterministicAndEmbedded(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"Copyright (c) 2026 Oscar Villavicencio", // module license
-		"== elixir: https://",                    // available upstream notice
-		"== MIT (applies to 93 grammars)",
-		"== Apache-2.0 (applies to 3 grammars)",
-		"== CC0-1.0 (applies to 2 grammars)",
+		"Upstream NOTICE for elixir (https://",   // available upstream notice
 	} {
 		if !bytes.Contains(first.notices, []byte(needle)) {
 			t.Errorf("THIRD_PARTY_NOTICES lacks %q", needle)
@@ -252,10 +270,10 @@ func TestGrammarPackSubsetExcludesEverywhere(t *testing.T) {
 	if wantName := "gotreesitter-core97-" + version + ".tar.gz"; p.name != wantName {
 		t.Fatalf("pack name = %s, want %s", p.name, wantName)
 	}
-	if got := archiveEntries(t, p); !slices.Equal(got, want) {
-		t.Fatalf("archive entries = %v, want %v", got, want)
+	if got := archiveEntries(t, p); !slices.Equal(got, expectedEntries(want)) {
+		t.Fatalf("archive entries = %v, want %v", got, expectedEntries(want))
 	}
-	if got := string(p.sums); got != expectedSums(t, dir, p.name, want, p.archive) {
+	if got := string(p.sums); got != expectedSums(t, dir, p, want) {
 		t.Fatalf("subset SHA256SUMS:\n%s", got)
 	}
 	if got := noticeRows(t, p.notices); !slices.Equal(got, want) {
@@ -276,6 +294,9 @@ func TestGrammarPackSubsetExcludesEverywhere(t *testing.T) {
 	if _, ok := p.blobs[extra]; ok || bytes.Contains(p.sums, []byte(" "+extra+".bin\n")) {
 		t.Errorf("blobs or SHA256SUMS keep %s", extra)
 	}
+	if grammarSections(t, p.notices)[extra] != "" || !bytes.Contains(p.attribution["README"], []byte(p.name)) {
+		t.Errorf("subset notices keep %s, or the README does not name %s", extra, p.name)
+	}
 
 	out, embedDir, extract := t.TempDir(), t.TempDir(), t.TempDir()
 	if err := run(dir, out, embedDir, extract, exclude); err != nil {
@@ -286,6 +307,7 @@ func TestGrammarPackSubsetExcludesEverywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	var extracted []string
+	// -extract stays blob-only: it feeds code_index.grammar_local_dir.
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".bin")
 		if !ok {

@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,6 +94,16 @@ func TestGrammarPackSumsMatchPinnedModule(t *testing.T) {
 	for name, want := range sums.blobs {
 		if got := sha256.Sum256(pinnedGrammarBlob(t, moduleDir, name)); got != want {
 			t.Errorf("%s.bin digest %s differs from SHA256SUMS", name, hex.EncodeToString(got[:]))
+		}
+	}
+	// The pack's LICENSE is the module license and its THIRD_PARTY_NOTICES is
+	// the committed sibling, byte for byte; scripts/grammarpack pins README.
+	if len(sums.files) != len(grammarAttributionFiles) {
+		t.Fatalf("SHA256SUMS lists %d attribution files, want %d", len(sums.files), len(grammarAttributionFiles))
+	}
+	for name, data := range pinnedAttribution(t, moduleDir) {
+		if got := sha256.Sum256(data); got != sums.files[name] {
+			t.Errorf("%s digest %s differs from SHA256SUMS", name, hex.EncodeToString(got[:]))
 		}
 	}
 	if !strings.HasPrefix(grammarReleaseURL, "https://") || !strings.HasSuffix(grammarReleaseURL, "/grammar-assets-gotreesitter-v0.59.0/gotreesitter-core98-v0.59.0.tar.gz") {
@@ -178,20 +189,48 @@ func TestGrammarPackLocalDirOverride(t *testing.T) {
 	}
 }
 
-// buildTestGrammarPack writes a flat tar.gz of the pinned Core98 blobs.
-func buildTestGrammarPack(t *testing.T, moduleDir string, sums grammarSums) []byte {
+// pinnedAttribution returns the attribution files whose bytes live outside
+// the pack: the module LICENSE and the committed THIRD_PARTY_NOTICES.
+func pinnedAttribution(t *testing.T, moduleDir string) map[string][]byte {
 	t.Helper()
-	names := make([]string, 0, len(sums.blobs))
-	for name := range sums.blobs {
-		names = append(names, name)
+	out := map[string][]byte{}
+	for name, path := range map[string]string{
+		"LICENSE":             filepath.Join(moduleDir, "LICENSE"),
+		"THIRD_PARTY_NOTICES": "THIRD_PARTY_NOTICES",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = data
 	}
-	sort.Strings(names)
+	return out
+}
+
+// buildTestGrammarPack writes a flat tar.gz of the pinned Core98 blobs and
+// attribution files, with a stand-in README whose digest it records in sums.
+func buildTestGrammarPack(t *testing.T, moduleDir string, sums *grammarSums) ([]byte, map[string][]byte) {
+	t.Helper()
+	files := pinnedAttribution(t, moduleDir)
+	files["README"] = []byte("test README\n")
+	sums.files = maps.Clone(sums.files)
+	sums.files["README"] = sha256.Sum256(files["README"])
+	names := slices.Clone(grammarAttributionFiles)
+	blobs := make([]string, 0, len(sums.blobs))
+	for name := range sums.blobs {
+		blobs = append(blobs, name+".bin")
+	}
+	sort.Strings(blobs)
+	names = append(names, blobs...)
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, name := range names {
-		data := pinnedGrammarBlob(t, moduleDir, name)
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name + ".bin", Mode: 0o644, Size: int64(len(data))}); err != nil {
+		data := files[name]
+		if blob, ok := strings.CutSuffix(name, ".bin"); ok {
+			data = pinnedGrammarBlob(t, moduleDir, blob)
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tw.Write(data); err != nil {
@@ -201,13 +240,13 @@ func buildTestGrammarPack(t *testing.T, moduleDir string, sums grammarSums) []by
 	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes()
+	return buf.Bytes(), files
 }
 
 func TestGrammarPackInstallOverTLS(t *testing.T) {
 	moduleDir, _ := pinnedGrammarModule(t)
 	sums := embeddedGrammarSums(t)
-	archive := buildTestGrammarPack(t, moduleDir, sums)
+	archive, files := buildTestGrammarPack(t, moduleDir, &sums)
 	sums.pack = sha256.Sum256(archive)
 	var requests atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,8 +278,14 @@ func TestGrammarPackInstallOverTLS(t *testing.T) {
 		t.Fatalf("pack requested %d times, want 1", n)
 	}
 	entries, err := os.ReadDir(grammarCacheDir(cacheRoot))
-	if err != nil || len(entries) != len(sums.blobs) {
-		t.Fatalf("published dir has %d entries (err %v), want %d", len(entries), err, len(sums.blobs))
+	if err != nil || len(entries) != len(sums.blobs)+len(grammarAttributionFiles) {
+		t.Fatalf("published dir has %d entries (err %v), want %d", len(entries), err, len(sums.blobs)+len(grammarAttributionFiles))
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(grammarCacheDir(cacheRoot), name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("published %s differs from the pack entry (err %v)", name, err)
+		}
 	}
 	siblings, err := os.ReadDir(filepath.Dir(grammarCacheDir(cacheRoot)))
 	if err != nil || len(siblings) != 1 {

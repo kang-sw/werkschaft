@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,19 +49,20 @@ const (
 	grammarOffline     = "offline"
 	grammarPartial     = "partial"
 
-	maxGrammarPackBytes     = 32 << 20 // compressed archive
-	maxGrammarExpandedBytes = 64 << 20 // decompressed tar stream
-	maxGrammarBlobBytes     = 8 << 20
-	maxGrammarRedirects     = 5
-	grammarFetchTimeout     = 5 * time.Minute
-	grammarRetryMin         = 30 * time.Second
-	grammarRetryMax         = 30 * time.Minute
-	grammarStageMaxAge      = time.Hour
-	grammarCacheEntries     = 16
-	grammarCacheBlobBytes   = 32 << 20
-	grammarMissEntries      = 256
-	grammarNoteEntries      = 16
-	grammarFetchEntries     = 16 // distinct cache dirs with retained fetch state
+	maxGrammarPackBytes        = 32 << 20 // compressed archive
+	maxGrammarExpandedBytes    = 64 << 20 // decompressed tar stream
+	maxGrammarBlobBytes        = 8 << 20
+	maxGrammarAttributionBytes = 1 << 20 // one attribution file
+	maxGrammarRedirects        = 5
+	grammarFetchTimeout        = 5 * time.Minute
+	grammarRetryMin            = 30 * time.Second
+	grammarRetryMax            = 30 * time.Minute
+	grammarStageMaxAge         = time.Hour
+	grammarCacheEntries        = 16
+	grammarCacheBlobBytes      = 32 << 20
+	grammarMissEntries         = 256
+	grammarNoteEntries         = 16
+	grammarFetchEntries        = 16 // distinct cache dirs with retained fetch state
 )
 
 var (
@@ -69,13 +71,36 @@ var (
 	errGrammarClosed      = errors.New("grammar loader is closed")
 )
 
+// grammarAttributionFiles are the flat attribution entries the pack carries
+// beside the blobs: the gotreesitter module license, the pack's
+// THIRD_PARTY_NOTICES, and its README. SHA256SUMS lists each of them, install
+// verifies them like blobs, and the cache dir keeps them next to the blobs.
+// A local dir holds blobs only and never needs them.
+var grammarAttributionFiles = []string{"LICENSE", "README", "THIRD_PARTY_NOTICES"}
+
 type grammarSums struct {
 	blobs map[string][sha256.Size]byte // grammar name -> blob digest
+	files map[string][sha256.Size]byte // attribution file name -> digest
 	pack  [sha256.Size]byte
 }
 
+// packEntry returns the digest and size bound of one pack entry name: a
+// listed grammar blob or a listed attribution file. Any other name, including
+// a nested or traversing path, is not a pack entry.
+func (s grammarSums) packEntry(file string) ([sha256.Size]byte, int64, bool) {
+	if digest, ok := s.files[file]; ok {
+		return digest, maxGrammarAttributionBytes, true
+	}
+	name, ok := strings.CutSuffix(file, ".bin")
+	if !ok || !validGrammarName(name) {
+		return [sha256.Size]byte{}, 0, false
+	}
+	digest, ok := s.blobs[name]
+	return digest, maxGrammarBlobBytes, ok
+}
+
 func parseGrammarSums(text string) (grammarSums, error) {
-	sums := grammarSums{blobs: make(map[string][sha256.Size]byte)}
+	sums := grammarSums{blobs: make(map[string][sha256.Size]byte), files: make(map[string][sha256.Size]byte)}
 	havePack := false
 	for i, line := range strings.Split(text, "\n") {
 		if line == "" {
@@ -100,6 +125,13 @@ func parseGrammarSums(text string) (grammarSums, error) {
 			sums.pack, havePack = digest, true
 			continue
 		}
+		if slices.Contains(grammarAttributionFiles, file) {
+			if _, dup := sums.files[file]; dup {
+				return grammarSums{}, fmt.Errorf("SHA256SUMS lists %s twice", file)
+			}
+			sums.files[file] = digest
+			continue
+		}
 		name, ok := strings.CutSuffix(file, ".bin")
 		if !ok || !validGrammarName(name) {
 			return grammarSums{}, fmt.Errorf("SHA256SUMS line %d names an unexpected file %q", i+1, file)
@@ -109,8 +141,8 @@ func parseGrammarSums(text string) (grammarSums, error) {
 		}
 		sums.blobs[name] = digest
 	}
-	if !havePack || len(sums.blobs) == 0 {
-		return grammarSums{}, errors.New("SHA256SUMS lacks the pack or blob digests")
+	if !havePack || len(sums.blobs) == 0 || len(sums.files) != len(grammarAttributionFiles) {
+		return grammarSums{}, errors.New("SHA256SUMS lacks the pack, blob, or attribution digests")
 	}
 	return sums, nil
 }
@@ -508,6 +540,11 @@ func (l *grammarLoader) loadBlob(file, name string, want [sha256.Size]byte) (*go
 }
 
 func readGrammarBlob(file string) ([]byte, error) {
+	return readGrammarFile(file, maxGrammarBlobBytes)
+}
+
+// readGrammarFile reads one regular file of at most limit bytes.
+func readGrammarFile(file string, limit int64) ([]byte, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -518,14 +555,14 @@ func readGrammarBlob(file string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("grammar blob %s is not a regular file", file)
+		return nil, fmt.Errorf("grammar file %s is not a regular file", file)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxGrammarBlobBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxGrammarBlobBytes {
-		return nil, fmt.Errorf("grammar blob %s exceeds %d bytes", file, maxGrammarBlobBytes)
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("grammar file %s exceeds %d bytes", file, limit)
 	}
 	return data, nil
 }
@@ -652,10 +689,11 @@ func (l *grammarLoader) fetch(dir string, st *grammarFetch, urls []string) {
 }
 
 // install downloads the pack to a temp file, verifies its digest, extracts and
-// verifies every blob into a stage dir, and only then publishes the dir.
+// verifies every blob and attribution file into a stage dir, and only then
+// publishes the dir.
 func (l *grammarLoader) install(ctx context.Context, dir string, urls []string) error {
 	var errs []error
-	if grammarDirValid(ctx, dir, l.sums.blobs) {
+	if grammarDirValid(ctx, dir, l.sums) {
 		return nil // another process published it
 	}
 	parent := filepath.Dir(dir)
@@ -688,24 +726,32 @@ func (l *grammarLoader) install(ctx context.Context, dir string, urls []string) 
 		return err
 	}
 	defer os.RemoveAll(stage)
-	if err := extractGrammarPack(ctx, tmp, stage, l.sums.blobs); err != nil {
+	if err := extractGrammarPack(ctx, tmp, stage, l.sums); err != nil {
 		return err
 	}
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
-	return publishGrammarDir(ctx, stage, dir, l.sums.blobs)
+	return publishGrammarDir(ctx, stage, dir, l.sums)
 }
 
-// grammarDirValid reports whether dir holds every listed blob with its digest.
-// It runs only on the background install path.
-func grammarDirValid(ctx context.Context, dir string, want map[string][sha256.Size]byte) bool {
-	for name, digest := range want {
+// grammarDirValid reports whether dir holds every listed blob and attribution
+// file with its digest. It runs only on the background install path.
+func grammarDirValid(ctx context.Context, dir string, sums grammarSums) bool {
+	check := func(file string, digest [sha256.Size]byte, limit int64) bool {
 		if context.Cause(ctx) != nil {
 			return false
 		}
-		data, err := readGrammarBlob(filepath.Join(dir, name+".bin"))
-		if err != nil || sha256.Sum256(data) != digest {
+		data, err := readGrammarFile(filepath.Join(dir, file), limit)
+		return err == nil && sha256.Sum256(data) == digest
+	}
+	for name, digest := range sums.blobs {
+		if !check(name+".bin", digest, maxGrammarBlobBytes) {
+			return false
+		}
+	}
+	for file, digest := range sums.files {
+		if !check(file, digest, maxGrammarAttributionBytes) {
 			return false
 		}
 	}
@@ -760,9 +806,11 @@ func (l *grammarLoader) download(ctx context.Context, raw string, tmp *os.File) 
 	return tmp.Sync()
 }
 
-// extractGrammarPack accepts only flat regular .bin entries listed in want,
-// each exactly once and matching its digest, within the expanded-size bound.
-func extractGrammarPack(ctx context.Context, src io.ReadSeeker, stage string, want map[string][sha256.Size]byte) error {
+// extractGrammarPack accepts only flat regular entries listed in sums, blobs
+// and attribution files alike, each exactly once, nonempty, within its size
+// bound, and matching its digest, within the expanded-size bound. Every listed
+// entry must be present.
+func extractGrammarPack(ctx context.Context, src io.ReadSeeker, stage string, sums grammarSums) error {
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -774,7 +822,8 @@ func extractGrammarPack(ctx context.Context, src io.ReadSeeker, stage string, wa
 	gz.Multistream(false)
 	expanded := &io.LimitedReader{R: gz, N: maxGrammarExpandedBytes + 1}
 	tr := tar.NewReader(expanded)
-	seen := make(map[string]bool, len(want))
+	seen := make(map[string]bool, len(sums.blobs)+len(sums.files))
+	blobs := 0
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return err
@@ -786,15 +835,17 @@ func extractGrammarPack(ctx context.Context, src io.ReadSeeker, stage string, wa
 		if err != nil {
 			return fmt.Errorf("grammar pack: %w", err)
 		}
-		name, ok := strings.CutSuffix(hdr.Name, ".bin")
-		digest, listed := want[name]
-		if hdr.Typeflag != tar.TypeReg || !ok || !validGrammarName(name) || !listed || seen[name] {
+		digest, limit, listed := sums.packEntry(hdr.Name)
+		if hdr.Typeflag != tar.TypeReg || !listed || seen[hdr.Name] {
 			return fmt.Errorf("grammar pack: unexpected entry %q", hdr.Name)
 		}
-		if hdr.Size <= 0 || hdr.Size > maxGrammarBlobBytes {
+		if hdr.Size <= 0 || hdr.Size > limit {
 			return fmt.Errorf("grammar pack: entry %q has size %d", hdr.Name, hdr.Size)
 		}
-		seen[name] = true
+		seen[hdr.Name] = true
+		if strings.HasSuffix(hdr.Name, ".bin") {
+			blobs++
+		}
 		if err := writeGrammarBlob(filepath.Join(stage, hdr.Name), tr, hdr.Size, digest); err != nil {
 			return fmt.Errorf("grammar pack: entry %q: %w", hdr.Name, err)
 		}
@@ -805,8 +856,13 @@ func extractGrammarPack(ctx context.Context, src io.ReadSeeker, stage string, wa
 	if expanded.N <= 0 {
 		return fmt.Errorf("grammar pack expands beyond %d bytes", maxGrammarExpandedBytes)
 	}
-	if len(seen) != len(want) {
-		return fmt.Errorf("grammar pack has %d of %d grammars", len(seen), len(want))
+	if blobs != len(sums.blobs) {
+		return fmt.Errorf("grammar pack has %d of %d grammars", blobs, len(sums.blobs))
+	}
+	for _, file := range grammarAttributionFiles {
+		if _, listed := sums.files[file]; listed && !seen[file] {
+			return fmt.Errorf("grammar pack lacks attribution file %s", file)
+		}
 	}
 	return nil
 }
@@ -850,14 +906,14 @@ func removeStaleGrammarStages(parent string, now time.Time) {
 // publishGrammarDir atomically renames a verified stage into place. A valid
 // dir from a concurrent publisher is kept; an invalid one is replaced with two
 // renames, which also works on Windows.
-func publishGrammarDir(ctx context.Context, stage, final string, want map[string][sha256.Size]byte) error {
+func publishGrammarDir(ctx context.Context, stage, final string, sums grammarSums) error {
 	if err := os.Rename(stage, final); err == nil {
 		return nil
 	}
 	if _, err := os.Lstat(final); err != nil {
 		return fmt.Errorf("publish grammar pack: %w", err)
 	}
-	if grammarDirValid(ctx, final, want) {
+	if grammarDirValid(ctx, final, sums) {
 		return nil
 	}
 	backup, err := os.MkdirTemp(filepath.Dir(final), ".replaced-")
