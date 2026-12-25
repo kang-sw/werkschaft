@@ -304,8 +304,7 @@ func TestConfigTuneDeclaredGlobalOnlyLeadPaths(t *testing.T) {
 	// Not parallel: the hosted connection reads its identity from the
 	// process environment (hostedSessionEnv).
 	t.Run("registered lead key", func(t *testing.T) {
-		s, _, _ := newParallelManifestServer(t, dashboardPackages[0].dashboard)
-		lead := configTuneLeadKey(t, s)
+		s, _, lead := newParallelManifestServer(t, dashboardPackages[0].dashboard)
 		for _, tc := range declaredGlobalOnlyMatrix(t) {
 			resp := configTuneCall(s, map[string]any{"key": tc.key, "value": tc.value, "session_key": lead})
 			if responseIsError(resp) {
@@ -386,8 +385,7 @@ func TestConfigTuneDeclaredGlobalOnlyLeadPaths(t *testing.T) {
 
 func TestDoConfigTuneDeclaredGlobalOnlyMatrix(t *testing.T) {
 	t.Parallel()
-	s, root, _ := newParallelManifestServer(t, dashboardPackages[0].dashboard)
-	lead := configTuneLeadKey(t, s)
+	s, root, lead := newParallelManifestServer(t, dashboardPackages[0].dashboard)
 	delegate, err := s.sessions.mint(root, roleDelegate, "")
 	if err != nil {
 		t.Fatal(err)

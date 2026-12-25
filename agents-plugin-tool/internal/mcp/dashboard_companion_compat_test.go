@@ -358,6 +358,17 @@ func TestCompanionLegacyModeIsGlobalOnlyAndNotifies(t *testing.T) {
 	}
 	s := companionCompatServer(t)
 	opts := s.configOptions()
+	projectOpts := opts
+	projectOpts.RepoRoot = s.root
+	projectPath, err := wsconfig.Path(projectOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectBefore, err := os.ReadFile(projectPath)
+	projectBeforeExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_mode", "value": "visual", "scope": "project", "session_key": companionLeadKey(t, s)})
 	// A lead key clears the authority gate, so the refusal must come from
 	// the scope check, not the session_key requirement.
@@ -366,6 +377,14 @@ func TestCompanionLegacyModeIsGlobalOnlyAndNotifies(t *testing.T) {
 	}
 	if stored := rawCompanionOverrides(t, opts); len(stored) != 0 {
 		t.Errorf("refused project-scope tune stored %v", stored)
+	}
+	projectAfter, err := os.ReadFile(projectPath)
+	projectAfterExists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if projectBeforeExists != projectAfterExists || string(projectBefore) != string(projectAfter) {
+		t.Errorf("refused project-scope tune changed %s", projectPath)
 	}
 }
 
