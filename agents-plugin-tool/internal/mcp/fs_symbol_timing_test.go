@@ -508,7 +508,12 @@ func (c fsSymbolTimingCohort) log(t *testing.T, m *wscodeindex.Manager) {
 		c.fallbacks, m.FallbackCounts())
 }
 
-func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
+// fsSymbolTimingSourceClone reads the env inputs, resolves the source
+// repository (WS_CODE_INDEX_TIMING_SOURCE or this checkout), its HEAD and the
+// grammar directory, isolates the environment, and clones that HEAD with
+// --shared into a fresh temp worktree, so the source is only read.
+func fsSymbolTimingSourceClone(t *testing.T) (in fsSymbolTimingInputs, src, head, clone, grammars string) {
+	t.Helper()
 	in, err := fsSymbolTimingInputsFromEnv(os.Getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -517,19 +522,23 @@ func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := os.Getenv(fsSymbolTimingSourceEnv)
+	src = os.Getenv(fsSymbolTimingSourceEnv)
 	if src == "" {
 		src = fsSymbolTimingGit(t, cwd, "rev-parse", "--show-toplevel")
 	}
 	common := fsSymbolTimingGit(t, src, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	head := fsSymbolTimingGit(t, src, "rev-parse", "HEAD")
-	grammars := fsSymbolTimingGrammarDir(t)
+	head = fsSymbolTimingGit(t, src, "rev-parse", "HEAD")
+	grammars = fsSymbolTimingGrammarDir(t)
 
 	fsSymbolTimingIsolate(t)
-	clone := filepath.Join(t.TempDir(), "worktree")
+	clone = filepath.Join(t.TempDir(), "worktree")
 	fsSymbolTimingGit(t, filepath.Dir(clone), "clone", "-q", "--no-checkout", "--shared", common, clone)
 	fsSymbolTimingGit(t, clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", head)
+	return in, src, head, clone, grammars
+}
 
+func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
+	in, src, head, clone, grammars := fsSymbolTimingSourceClone(t)
 	b := newFSSymbolTimingBench(t, clone, grammars, in)
 	t.Logf("inputs: source=%s head=%s grammars=%s p95_gate=%v samples=%d", src, head, grammars, in.p95, fsSymbolTimingSamples)
 	b.logSelection()
