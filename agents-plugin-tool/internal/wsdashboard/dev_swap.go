@@ -164,7 +164,21 @@ func (d *Daemon) handleDevLiveSourceSwap(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "source path outside registered workspaces and worktrees", http.StatusForbidden)
 		return
 	}
-	status, running := d.swapDevAssets(root)
+	// The explicit swap is the named exemption from the request-path disk
+	// rule: probe the candidate for a Git operation or conflict markers once,
+	// outside the publication locks, and refuse a dirty root so the active
+	// source (live or embedded) stays untouched.
+	pre := wsdevassets.Probe(root)
+	if !pre.Clean() {
+		reason := pre.HoldReason()
+		fmt.Fprintf(d.log, "dashboard: refused live assets swap path=%q: live source held: %s\n", root.Dir(), reason)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "live source held: " + reason, "held": true, "hold_reason": reason,
+		})
+		return
+	}
+	status, running := d.swapDevAssetsProbed(pre)
 	if !running {
 		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
 		return
