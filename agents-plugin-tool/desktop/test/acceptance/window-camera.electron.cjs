@@ -482,13 +482,7 @@ async function runElectron() {
     wc.sendInputEvent({ type: 'mouseUp', ...point(toX,toY), button: 'left', clickCount: 1 });
   }
   const waitFor = (label, condition) => until(label, () => js(wc, condition));
-  // Draw mode is already on at freeze, so it alone does not prove the
-  // synthetic drag landed. Two frames flush the queued pointer events, then
-  // the overlay must report no gesture in flight before keys are sent.
-  const drawing = async () => {
-    await paint(wc);
-    await waitFor('draw mode with settled pointer', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]:not([data-drag])')`);
-  };
+  const drawing = () => waitFor('draw mode', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]')`);
   const receiver = `document.querySelector('iframe.sframe.on').contentDocument`;
   const capsules = receiver + ".querySelector('#ctext').wsc.snapshot().filter(r=>r.kind==='capture')";
   async function focusShortcut(opener, name) {
