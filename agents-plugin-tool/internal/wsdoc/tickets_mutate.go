@@ -34,7 +34,7 @@ type TicketMoveOptions struct {
 	TicketStem string
 	To         string           // "idea" | "todo" | "ready"
 	SageReview SageReviewConfig // resolved per-stage sage review config
-	Today      string           // kept for symmetry; unused in the initial implementation
+	Today      string           // YYYY-MM-DD; when set, a ready/ landing writes `promoted: <Today>`
 	Env        []string         // see TicketCloseOptions.Env
 	Plain      bool             // see TicketCloseOptions.Plain
 }
@@ -86,6 +86,13 @@ type TicketMutateResult struct {
 	// refusal caught by the pre-flight is NOT one of these: it runs before the
 	// first write and is a true no-op, so it returns an empty result.
 	PartialMutationNotice string
+
+	// ReverseDependents lists open tickets whose blocked-by names the stem a
+	// tickets.close just closed. TicketsClose never fills it: the MCP close
+	// handler populates it after releasing the mutation lock (bounded,
+	// fail-open FindOpenReverseDependents scan) and formatTicketMutate renders
+	// it. Go-only like the fields above; empty means no extra output lines.
+	ReverseDependents []ReverseDependent
 }
 
 // statusDirs maps a status token to its tickets-relative directory name.
