@@ -122,6 +122,12 @@ Scope: `wsagent/router_silent.go`, `router_history.go`, `passive_router.go`, `ro
 
 Verification: unit and race tests that call `Runner.RouterEscalate` directly (the MCP tool arrives in Phase 2) for one-shot CAS, concurrent calls, the `(7702)` status values, reuse-slot `cardID` isolation, revoked/stale refusal, T2 dedup plus ack/eviction (including a skipped T2 while a T1 take is still pending, a `failed` escalation keeping its T2, and an all-dropped batch emitting no `<ws-router>` block), escaping, revision bump on each transition, asleep-Lead wake and refused-wake handling (`(7707)`), and idempotency of the deterministic write.
 
+### Result (69dfc36323) - 2026-12-25
+
+Bound every new or reused Explore turn to its active card. The runner authenticates the caller, claims the card once, and delivers the retained query and attachment paths with a separate escaped note. Sent cards suppress passive duplicates while retaining acknowledgements for eviction. The deterministic inbox name and schema-v1 text entry are T0 against v0.56.2. Decision (8043) distinguishes a dead checkout from a temporary wake refusal.
+
+Local targeted race runs passed for wsinbox (14 cases) and wsagent (26 cases), including concurrent claims, reuse, passive accounting, and next-turn delivery after a temporary refusal. Focused handoff, roster, history, Explore, wait and Windows guard tests passed. Full four-lens review of cdb516b2969a..69dfc36323 found no Critical or Important issues. The one initial transport fixture failure passed ten isolated reruns and the selector rerun. Its existing restart at pirpc_degeneration_router_test.go:151-161 does not wait for the asynchronous holder scan in runner_startup_run.go:343-355.
+
 ### Phase 2: Exclusive MCP tool surface, codegen, and Sidecar Explore prompt
 
 Depends on Phase 1. Scope: `mcp/toolsot/`, `tools_generated.go`, `testdata/tools_golden.json`, `testdata/return-shapes/baseline.json`, `mcp/router_explore.go`, `server_inventory.go`, `server_dispatch*`, `wsagent/runner_instructions.go`, `router_silent.go`, and the vanilla-mode expectations in `router_workflow_mode_test.go` (`workflow_mode.go`/`runner_process.go` need no change, per `(7690)`). Implements `(7690)`, `(7695)`, and `(7700)`.
