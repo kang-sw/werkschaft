@@ -477,19 +477,6 @@
     "261225-bug-whiteboard-executor-mcp-namespace-rotation-replace": {
       "registered_at": "2026-12-25T02:41:52Z"
     },
-    "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
-      "registered_at": "2026-12-24T18:04:09Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T03:13:41Z",
-        "impl": {
-          "branch": "impl/develop/mop-lard-poet"
-        }
-      }
-    },
     "261225-bug-whiteboard-topic-splitting-rules-and-executor-warning": {
       "registered_at": "2026-12-25T00:09:20Z"
     },
@@ -516,6 +503,9 @@
     },
     "261225-feat-dashboard-local-routes-remove-root-protected": {
       "registered_at": "2026-12-25T02:16:46Z"
+    },
+    "261225-feat-dev-build-local-gocache-trimpath-gotmpdir": {
+      "registered_at": "2026-12-25T07:09:31Z"
     },
     "261225-feat-erouter-sidecar-escalate-to-lead": {
       "registered_at": "2026-12-24T17:32:22Z"
