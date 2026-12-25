@@ -358,6 +358,18 @@ function installWindowCamera(init) {
     api.cancel = (id) => {
       if (eligible() && typeof id === 'string' && id.length <= 128) ipcRenderer.send(CHANNELS.CAMERA_CANCEL, id);
     };
+    // No user activation: main preventDefaults the relayed copy chord, so the
+    // page never sees that key press. Main checks the sender and review stage.
+    const tag = (value) => Object.prototype.toString.call(value);
+    api.copy = (payload) => {
+      const unavailable = { ok: false, code: 'unavailable' };
+      const png = payload && typeof payload === 'object' ? payload.png : undefined;
+      const text = payload && typeof payload === 'object' ? payload.text : undefined;
+      const bytes = ArrayBuffer.isView(png) ? tag(png) === '[object Uint8Array]' : tag(png) === '[object ArrayBuffer]';
+      if (!eligible() || !bytes || (text !== undefined && typeof text !== 'string')) return Promise.resolve(unavailable);
+      return ipcRenderer.invoke(CHANNELS.CAMERA_COPY, text === undefined ? { png } : { png, text })
+        .then((result) => (result && typeof result === 'object' ? result : unavailable), () => unavailable);
+    };
   }
   expose('wsWindowCamera', Object.freeze(api));
   const ready = () => {

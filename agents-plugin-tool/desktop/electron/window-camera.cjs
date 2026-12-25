@@ -13,17 +13,30 @@ const MAX_EDGE = 16384;
 const MAX_PIXELS = 32 * 1024 * 1024;
 const MAX_PNG = 64 * 1024 * 1024;
 const MAX_SNAPSHOT = 2 * 1024 * 1024;
+const MAX_COPY_PNG = 10 * 1024 * 1024; // frontend CAPTURE_IMAGE_MAX_BYTES
+const MAX_COPY_TEXT = 64 * 1024;
+
+// Logical Latin letters win over hardware positions on remapped layouts.
+// Keep the physical fallback for IME and unavailable logical keys.
+function letter(input, ch) {
+  const latin = typeof input.key === 'string' && /^[a-z]$/i.test(input.key);
+  return latin ? input.key.toLowerCase() === ch : input.code === 'Key' + ch.toUpperCase();
+}
 
 function shortcut(input, platform) {
   if (input?.type !== 'keyDown' || input.isAutoRepeat || input.isComposing || input.alt) return null;
   if (input.key === 'Escape' && !input.control && !input.meta && !input.shift) return 'cancel';
-  // Logical Latin letters win over hardware positions on remapped layouts.
-  // Keep the physical A fallback for IME and unavailable logical keys.
-  const latin = typeof input.key === 'string' && /^[a-z]$/i.test(input.key);
-  const isA = latin ? input.key.toLowerCase() === 'a' : input.code === 'KeyA';
-  if (!input.shift || !isA) return null;
+  if (!input.shift || !letter(input, 'a')) return null;
   if (input.control && !input.meta || platform === 'darwin' && input.meta && !input.control) return 'freeze';
   return null;
+}
+
+// Review-stage copy chords: Cmd+C on macOS, Ctrl+C elsewhere; Shift drops text.
+function copyShortcut(input, platform) {
+  if (input?.type !== 'keyDown' || input.isAutoRepeat || input.isComposing || input.alt || !letter(input, 'c')) return null;
+  const chord = platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta;
+  if (!chord) return null;
+  return input.shift ? 'image-only' : 'bundle';
 }
 
 function geometry(win, screen) {
@@ -37,14 +50,38 @@ function geometry(win, screen) {
   return { width, height, zoom, scale };
 }
 
+// Signature plus the leading IHDR chunk: { width, height } or null.
+function pngSize(png) {
+  if (!Buffer.isBuffer(png) || png.length < 33 || !png.subarray(0, 8).equals(PNG_MAGIC) ||
+      png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR') return null;
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+const withinPixels = ({ width, height }) => width <= MAX_EDGE && height <= MAX_EDGE && width * height <= MAX_PIXELS;
+
 function validPng(png, g) {
-  if (!Buffer.isBuffer(png) || png.length < 33 || png.length > MAX_PNG ||
-      !png.subarray(0, 8).equals(PNG_MAGIC) || png.readUInt32BE(8) !== 13 ||
-      png.toString('ascii', 12, 16) !== 'IHDR') return false;
-  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+  const size = Buffer.isBuffer(png) && png.length <= MAX_PNG ? pngSize(png) : null;
   // Electron rounds fractional display scales at the DIP boundary.
-  return w > 0 && h > 0 && w <= MAX_EDGE && h <= MAX_EDGE && w * h <= MAX_PIXELS &&
-    Math.abs(w - g.width * g.scale) <= 1 && Math.abs(h - g.height * g.scale) <= 1;
+  return !!size && withinPixels(size) &&
+    Math.abs(size.width - g.width * g.scale) <= 1 && Math.abs(size.height - g.height * g.scale) <= 1;
+}
+
+// A copy PNG is a renderer crop with annotations, so it has no fixed
+// geometry: only the shape and absolute bounds apply. Buffer or error code.
+function copyPng(value) {
+  let png;
+  if (value instanceof Uint8Array) png = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  else if (value instanceof ArrayBuffer) png = Buffer.from(value);
+  else return 'invalid-png';
+  const size = pngSize(png);
+  if (!size) return 'invalid-png';
+  return png.length <= MAX_COPY_PNG && withinPixels(size) ? png : 'too-large';
+}
+
+function copyText(text) {
+  return text === undefined || typeof text === 'string' && text.length <= MAX_COPY_TEXT &&
+    Buffer.byteLength(text, 'utf8') <= MAX_COPY_TEXT && !text.includes('\u0000');
 }
 
 function rect(value) {
@@ -85,7 +122,7 @@ function snapshotOf(json, viewport) {
 }
 
 function createWindowCamera({
-  mainWindow, getWindows, getCards, isTracked, pinned, platform, screen,
+  mainWindow, getWindows, getCards, isTracked, pinned, platform, screen, clipboard, nativeImage,
   timers = { setTimeout, clearTimeout }, now = timers.now || (() => performance.now()),
 }) {
   const documents = new WeakMap();
@@ -297,6 +334,39 @@ function createWindowCamera({
     if (!safeSend(s.frame, DASHBOARD.CAMERA_COLLECT, { id: s.id, token: s.token })) end(s, 'collect', 'failed');
   }
 
+  // Registered on the owner (the shell holding the overlay), not the target:
+  // preventDefault keeps the chord from the macOS Edit menu and Chromium's
+  // Ctrl+Shift+C inspector. end() drains it with the rest of s.cleanup.
+  function reviewInput(s, event, key) {
+    if (s.stage !== 'review') return;
+    const mode = copyShortcut(key, platform);
+    if (!mode || !valid(s) || s.owner.isDevToolsFocused()) return;
+    event.preventDefault();
+    safeSend(s.receiver, DASHBOARD.CAMERA_EVENT, { type: 'copy', id: s.id, mode });
+  }
+
+  // Only the reviewing shell document may write, and only while it reviews.
+  function copy(event, payload) {
+    const s = active;
+    if (!clipboard || !nativeImage || s?.stage !== 'review' || event.sender !== s.owner ||
+        event.senderFrame !== s.receiver || !senderIs(event, mainWindow()) || !valid(s)) {
+      return { ok: false, code: 'unavailable' };
+    }
+    if (!onlyKeys(payload, ['png', 'text'])) return { ok: false, code: 'invalid-png' };
+    const png = copyPng(payload.png);
+    if (typeof png === 'string') return { ok: false, code: png };
+    const { text } = payload;
+    if (!copyText(text)) return { ok: false, code: 'invalid-text' };
+    let image;
+    try { image = nativeImage.createFromBuffer(png); } catch { return { ok: false, code: 'invalid-png' }; }
+    if (!image || image.isEmpty()) return { ok: false, code: 'invalid-png' };
+    try {
+      // Image-only must not carry an empty text/plain slot.
+      clipboard.write(text === undefined ? { image } : { image, text });
+    } catch { return { ok: false, code: 'write-failed' }; }
+    return { ok: true };
+  }
+
   function input(s, event, key) {
     if (s.stage === 'review') return;
     const action = shortcut(key, platform);
@@ -359,6 +429,10 @@ function createWindowCamera({
       timers.clearTimeout(s.timer);
       timers.clearTimeout(s.captureTimer);
       s.stage = 'review';
+      if (!s.reviewKeys) {
+        s.reviewKeys = true;
+        watch(s, s.owner, 'before-input-event', (e, key) => reviewInput(s, e, key));
+      }
       s.cards = getCards?.();
       if (s.cards && !s.cards.suppressForCamera(true)) return end(s, 'cards', 'failed');
       s.main.focus();
@@ -369,7 +443,7 @@ function createWindowCamera({
     }
   }
 
-  return { list, arm, capture, cancel, ready, prepared, result, cardInput, invalidate, dispose };
+  return { list, arm, capture, cancel, copy, ready, prepared, result, cardInput, invalidate, dispose };
 }
 
 module.exports = { createWindowCamera };

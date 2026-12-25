@@ -70,7 +70,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
 }
 
 async function runElectron() {
-  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen } = require('electron');
+  const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen, clipboard, Menu } = require('electron');
   const [base, out, old] = process.argv.slice(-3);
   const composerOnly = process.env.CAMERA_FIXTURE_COMPOSER_ONLY === '1';
   app.setPath('userData', path.join(out, 'user-data'));
@@ -177,7 +177,7 @@ async function runElectron() {
   ipcMain.on(DASHBOARD.INIT, init);
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
-  const bridges = installNativeBridges({ ipcMain, runtime, screen, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
+  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
     isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
     isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
   const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
@@ -328,7 +328,86 @@ async function runElectron() {
     const actions = (await events()).slice(start);
     assert.deepEqual(actions.map(e => e.type), ['shortcut', 'frozen']);
     assert.equal(actions[0].target, target.id);
-    assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + 1);
+    // The target's capture listener, plus the review copy listener on the owner (main).
+    assert.equal(target.webContents.listenerCount('before-input-event'), inputBaseline.get(target.webContents.id) + (target === main ? 2 : 1));
+    assert.equal(wc.listenerCount('before-input-event'), inputBaseline.get(wc.id) + (target === main ? 2 : 1));
+  }
+  // Review copy chords and CAMERA_COPY against the real OS clipboard, with the
+  // shipped application menu (Edit > Copy accelerator) installed. This runs on
+  // the live desktop, so the prior clipboard is restored on every path.
+  // Relayed copy events are held at the owner frame's native send so the
+  // review stays open whichever frontend generation is served.
+  async function clipboardCopy() {
+    const saved = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: clipboard.readImage() };
+    const priorMenu = Menu.getApplicationMenu();
+    const { appMenuTemplate } = require(path.join(desktop, 'electron/tray-menu.cjs'));
+    const frame = wc.mainFrame, originalSend = frame.send, relayed = [];
+    frame.send = function(channel, payload) {
+      if (channel === DASHBOARD.CAMERA_EVENT && payload?.type === 'copy') return void relayed.push(payload);
+      return originalSend.call(this, channel, payload);
+    };
+    try {
+      Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform: process.platform, updateLabel: 'Check for Updates', click: () => {}, devTools: true })));
+      const mod = process.platform === 'darwin' ? 'meta' : 'control';
+      const sentinel = 'ws-camera-acceptance-sentinel';
+      clipboard.writeText(sentinel);
+      const start = (await events()).length;
+      await pick(main);
+      const capture = await frozen(start);
+      await js(wc, `window.copyKeys=[];addEventListener('keydown',e=>{if(e.code==='KeyC'||e.key.toLowerCase()==='c')copyKeys.push(e.key)},true);true`);
+      const devtools = wc.isDevToolsOpened();
+      const inputStart = inputs.get(wc.id).length;
+      const chord = shift => {
+        const modifiers = shift ? [mod, 'shift'] : [mod];
+        wc.sendInputEvent({ type: 'keyDown', keyCode: 'C', modifiers });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: 'C', modifiers });
+      };
+      chord(false);
+      await until('bundle copy chord relayed', () => relayed.length === 1);
+      chord(true);
+      await until('image-only copy chord relayed', () => relayed.length === 2);
+      await paint(wc);
+      assert.deepEqual(relayed, [{ type: 'copy', id: capture.id, mode: 'bundle' }, { type: 'copy', id: capture.id, mode: 'image-only' }]);
+      const nativeKeys = inputs.get(wc.id).slice(inputStart).filter(i => i.type === 'keyDown' && i.key.toLowerCase() === 'c');
+      assert.equal(nativeKeys.length, 2, 'native before-input-event saw both chords');
+      assert.deepEqual(await js(wc, 'copyKeys'), [], 'main consumed the chords before the renderer');
+      assert.equal(clipboard.readText(), sentinel, 'Edit menu Copy did not preempt the chord');
+      assert.equal(wc.isDevToolsOpened(), devtools, 'Cmd/Ctrl+Shift+C did not open the inspector');
+      assert.equal(await state(), 'review');
+
+      const png = nativeImage.createFromBitmap(Buffer.alloc(64 * 48 * 4, 0x80), { width: 64, height: 48 }).toPNG();
+      const text = 'Window capture acceptance [Image #1]\nNote (JSON): ""\nEnd window capture';
+      const copy = payload => js(wc, `(()=>{const png=Uint8Array.from(atob('${png.toString('base64')}'),c=>c.charCodeAt(0));return wsWindowCamera.copy(${payload})})()`);
+      assert.deepEqual(await copy('{png:new Uint8Array(8)}'), { ok: false, code: 'invalid-png' });
+      assert.deepEqual(await copy('{png,text:"a\\u0000b"}'), { ok: false, code: 'invalid-text' });
+      assert.equal(clipboard.readText(), sentinel, 'refused copies leave the clipboard');
+      assert.deepEqual(await copy(`{png,text:${JSON.stringify(text)}}`), { ok: true });
+      const bundle = { formats: clipboard.availableFormats(), text: clipboard.readText(), image: clipboard.readImage() };
+      assert(!bundle.image.isEmpty(), 'bundle image readable');
+      assert.deepEqual(bundle.image.getSize(), { width: 64, height: 48 });
+      assert.equal(bundle.text.replace(/\r\n/g, '\n'), text);
+      assert(bundle.formats.includes('text/plain'), JSON.stringify(bundle.formats));
+      assert.deepEqual(await copy('{png}'), { ok: true });
+      const imageOnly = { formats: clipboard.availableFormats(), image: clipboard.readImage() };
+      assert(!imageOnly.image.isEmpty(), 'image-only image readable');
+      assert(!imageOnly.formats.includes('text/plain'), JSON.stringify(imageOnly.formats));
+      assert.equal(clipboard.readText(), '');
+      await cancelReview();
+      assert.deepEqual(await copy('{png,text:"late"}'), { ok: false, code: 'unavailable' });
+      assert.equal(clipboard.readText(), '', 'no write outside review');
+      pass('6.review-clipboard-copy', { mod, bundleFormats: bundle.formats, imageOnlyFormats: imageOnly.formats,
+        crlf: bundle.text.includes('\r\n'), devtoolsOpened: wc.isDevToolsOpened() });
+    } finally {
+      frame.send = originalSend;
+      Menu.setApplicationMenu(priorMenu);
+      const restore = {};
+      if (saved.text) restore.text = saved.text;
+      if (saved.html) restore.html = saved.html;
+      if (saved.rtf) restore.rtf = saved.rtf;
+      if (!saved.image.isEmpty()) restore.image = saved.image;
+      if (Object.keys(restore).length) clipboard.write(restore);
+      else clipboard.clear();
+    }
   }
   function press(keyCode, modifiers = []) {
     for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers });
@@ -633,6 +712,8 @@ async function runElectron() {
       }
     }
     wc.setZoomFactor(1);
+    await focusMain();
+    await step('review clipboard copy', clipboardCopy);
     await focusMain();
     await step('current picker and stale Apply', staleApply);
     await step('secondary Apply', applySecondary);

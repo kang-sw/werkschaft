@@ -190,11 +190,12 @@ function installNativeBridges(options = {}) {
   // and replies from the exact collecting frame may come from a secondary.
   const camera = createWindowCamera({
     mainWindow, pinned, platform, timers, screen: options.screen, getCards: options.getCards,
-    getWindows: options.getWindows, isTracked: isCaptureSender,
+    getWindows: options.getWindows, isTracked: isCaptureSender, clipboard, nativeImage,
   });
   handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
   handle(DASHBOARD.CAMERA_ARM, false, camera.arm);
   handle(DASHBOARD.CAMERA_CAPTURE, false, camera.capture);
+  handle(DASHBOARD.CAMERA_COPY, () => ({ ok: false, code: 'unavailable' }), camera.copy);
   on(DASHBOARD.CAMERA_CANCEL, camera.cancel);
   subscribe(ipcMain, DASHBOARD.CAMERA_READY, camera.ready);
   subscribe(ipcMain, DASHBOARD.CAMERA_PREPARED, camera.prepared);
