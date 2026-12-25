@@ -4,6 +4,7 @@ related:
   261114-research-selection-cross-entry-capsule-count: "existing historical evidence and unresolved native keyboard-range question"
   261114-feat-ws-dashboard-selection-mention-note: "selection-note behavior and preserved browser acceptance gap"
   261114-feat-ws-selection-bundle-comment: "overlapping composer/history surface; no cause or prerequisite inferred"
+dropped: 2026-12-25
 ---
 
 # Selection-note browser chip-count failure
@@ -50,3 +51,8 @@ The research also records owner `670,675=a`: merge-first acceptance did not auth
 After explicit diagnostic/implementation authorization, reconcile the supplied command's package with the test definition and recover the exact baseline/output. Establish whether the native keyboard gesture selects one or multiple immutable source entries, when the count first diverges, and whether the later repeated action changes it. Reuse the existing research ledger; do not assume either a duplicate attachment or an incorrect expectation before the evidence distinguishes them. Preserve the source-range and note/provenance contract when correcting the proven cause. Return a requested change to that contract for decision rather than silently relaxing acceptance.
 
 Verification: record candidate and baseline SHAs, the exact package/test/browser command, dependency and browser availability, raw output, native selected range, source entry identities, and chip counts before and after each action. Exercise the preserved five-chip assertion, repeated-action idempotence, empty-note composer-text behavior, and existing narrow/wide cases after a separately granted slot. Keep executed acceptance distinct from static inspection; do not claim a fix, first-bad commit or runtime success from this idea capture.
+
+
+## Resolution (2026-12-25)
+
+Owner (7564)=a: superseded — browser test rewritten 2026-12-05 and parent research dropped.
