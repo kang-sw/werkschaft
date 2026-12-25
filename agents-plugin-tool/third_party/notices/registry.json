@@ -1,0 +1,2878 @@
+{
+  "cargo": [
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2014 The Rust Project Developers"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+        }
+      ],
+      "name": "bitflags",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "2.13.2"
+    },
+    {
+      "attribution": [
+        "Mads Marquart <mads@marquart.dk>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "block2",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "0.6.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2014 Alex Crichton"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ],
+      "name": "cfg-if",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.5"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2025 rutrum"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "e100f7104b0df01d9ca81432d47c21ec30c86ab8b3d706f6c5c61f5a3c0a661c"
+        }
+      ],
+      "name": "convert_case",
+      "spdx": "MIT",
+      "version": "0.12.0"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+        }
+      ],
+      "name": "ctor",
+      "spdx": "Apache-2.0 OR MIT",
+      "version": "1.0.14"
+    },
+    {
+      "attribution": [
+        "Mads Marquart <mads@marquart.dk>",
+        "Mary <mary@mary.zone>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "dispatch2",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-channel",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-core",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-executor",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-io",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-macro",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-sink",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-task",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors",
+        "Copyright (c) 2016 Alex Crichton",
+        "Copyright (c) 2017 The Tokio Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ],
+      "name": "futures-util",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.34"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "itoa",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.19"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) The Rust Project Developers"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+        }
+      ],
+      "name": "libc",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.2.191"
+    },
+    {
+      "copyright": [
+        "Copyright © 2015, Simonas Kazlauskas"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f"
+        }
+      ],
+      "name": "libloading",
+      "spdx": "ISC",
+      "version": "0.9.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a8ad31b1c3f40dca5a84119351b8fa8ddc868edd77fad8a8ebf6d8f2d16fa4ae"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+        }
+      ],
+      "name": "link-section",
+      "spdx": "Apache-2.0 OR MIT",
+      "version": "0.19.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015 Andrew Gallant"
+      ],
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        },
+        {
+          "name": "UNLICENSE",
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+        }
+      ],
+      "name": "memchr",
+      "spdx": "Unlicense OR MIT",
+      "version": "2.8.3"
+    },
+    {
+      "attribution": [
+        "Nathan Sobo <nathan@github.com>",
+        "Yinan Long <lynweklm@gmail.com>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "napi",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "3.16.3"
+    },
+    {
+      "attribution": [
+        "LongYinan <lynweklm@gmail.com>",
+        "Forehalo <forehalo@gmail.com>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "napi-derive",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "3.7.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "napi-derive-backend",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "8.0.0"
+    },
+    {
+      "attribution": [
+        "LongYinan <lynweklm@gmail.com>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "napi-sys",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "3.4.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright 2018 Parity Technologies (UK) Ltd."
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a"
+        }
+      ],
+      "name": "nohash-hasher",
+      "spdx": "Apache-2.0 OR MIT",
+      "version": "0.2.0"
+    },
+    {
+      "attribution": [
+        "Mads Marquart <mads@marquart.dk>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "0.6.5"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-audio-toolbox",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-avf-audio",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-audio",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-audio-types",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-foundation",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-graphics",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-media",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-core-video",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "attribution": [
+        "Mads Marquart <mads@marquart.dk>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-encode",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "4.1.0"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-foundation",
+      "note": "The crate ships no license file; Cargo.toml declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-io-surface",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "objc2-speech",
+      "note": "The crate ships no license file; Cargo.toml declares Zlib OR Apache-2.0 OR MIT, of which this distribution elects MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "Zlib OR Apache-2.0 OR MIT",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "pin-project-lite",
+      "spdx": "Apache-2.0 OR MIT",
+      "version": "0.2.17"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "proc-macro2",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.107"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "quote",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.47"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "rustc-hash",
+      "spdx": "Apache-2.0 OR MIT",
+      "version": "2.1.3"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "semver",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.28"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "serde",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.229"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "serde_core",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.229"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "serde_derive",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.229"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "serde_json",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.154"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2019 Carl Lerche"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18"
+        }
+      ],
+      "name": "slab",
+      "spdx": "MIT",
+      "version": "0.4.12"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "syn",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "2.0.119"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "syn",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "3.0.10"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright © 1991-2023 Unicode, Inc."
+      ],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "name": "LICENSE-UNICODE",
+          "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+        }
+      ],
+      "name": "unicode-ident",
+      "spdx": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "version": "1.0.27"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2015 The Rust Project Developers"
+      ],
+      "files": [
+        {
+          "name": "COPYRIGHT",
+          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+        }
+      ],
+      "name": "unicode-segmentation",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.13.3"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.62.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-collections",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-core",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.62.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-future",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-implement",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.60.2"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-interface",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.59.3"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-link",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.2.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-numerics",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.3.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-result",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.4.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-strings",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.5.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ],
+      "name": "windows-threading",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "0.2.1"
+    },
+    {
+      "attribution": [
+        "David Tolnay <dtolnay@gmail.com>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ],
+      "name": "zmij",
+      "spdx": "MIT",
+      "version": "1.0.23"
+    }
+  ],
+  "format": "ws-third-party-notices-registry-v1",
+  "go": [
+    {
+      "copyright": [
+        "Copyright (C) 2017 Alec Thomas",
+        "Copyright (c) 2012 Red Hat, Inc."
+      ],
+      "files": [
+        {
+          "name": "COPYING",
+          "sha256": "13654b052f885cb3fa47d7343e13975d9c8a64c3bcd84993c35d5eb01f22b23f"
+        }
+      ],
+      "name": "github.com/alecthomas/chroma/v2",
+      "spdx": "MIT AND OFL-1.1",
+      "version": "v2.24.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Doug Clark"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "9be5d04bb4d706914d5bf943710da4afeb42048f7c529902fb57c82762a991a9"
+        }
+      ],
+      "name": "github.com/dlclark/regexp2",
+      "spdx": "MIT",
+      "version": "v1.12.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016 Dmitry Panov",
+        "Copyright (c) 2012 Robert Krimen"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8a1266c1dd7d22027455bea83b92087f606c8d5fc701b269a8411f008ed49a99"
+        }
+      ],
+      "name": "github.com/dop251/goja",
+      "spdx": "MIT",
+      "version": "v0.0.0-20260603125802-cfe4039cb6d7"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2005-2008  Dustin Sallings <dustin@spy.net>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "a973b4498c13eb74baa2a8e5c351426a6826f2fcdd909916dbe53ee2e755fd71"
+        }
+      ],
+      "name": "github.com/dustin/go-humanize",
+      "spdx": "MIT",
+      "version": "v1.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2020 Evan Wallace"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681"
+        }
+      ],
+      "name": "github.com/evanw/esbuild",
+      "spdx": "MIT",
+      "version": "v0.28.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016 The github.com/go-sourcemap/sourcemap Contributors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "92e002c4f78b8f80445cf72c4bd33d78e4998371a5eff80886c5648a7974a19f"
+        }
+      ],
+      "name": "github.com/go-sourcemap/sourcemap",
+      "spdx": "BSD-2-Clause",
+      "version": "v2.1.3+incompatible"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2018-2024, The Gofrs",
+        "Copyright (c) 2015-2020, Tim Heckman"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0e46d33e7c6b9d1f58a6b547ec0a0f6341648ac6686f2e775ea5901977e1beaa"
+        }
+      ],
+      "name": "github.com/gofrs/flock",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.12.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2012 Dave Grijalva",
+        "Copyright (c) 2021 golang-jwt maintainers"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2ce2d18a4c90147990d4ea9b690bcb7a5e13239e8a31ef68bedd0f99f79e0cf6"
+        }
+      ],
+      "name": "github.com/golang-jwt/jwt/v5",
+      "spdx": "MIT",
+      "version": "v5.3.1"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ],
+      "name": "github.com/google/pprof",
+      "spdx": "Apache-2.0",
+      "version": "v0.0.0-20240409012703-83162a5b38cd"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2009,2014 Google Inc. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d"
+        }
+      ],
+      "name": "github.com/google/uuid",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.6.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014 HashiCorp, Inc."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "6c7088eb877b5d7e6e0e9d27e822ea25fcda2e83f9eba59bb5f1418a656796e0"
+        }
+      ],
+      "name": "github.com/hashicorp/golang-lru/v2",
+      "spdx": "MPL-2.0",
+      "version": "v2.0.7"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2012 The Go Authors. All rights reserved.",
+        "Copyright (c) 2019 Klaus Post. All rights reserved.",
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright 2016-2017 The New York Times Company",
+        "Copyright (c) 2015 Klaus Post",
+        "Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.",
+        "Copyright 2016 The filepathx Authors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf"
+        }
+      ],
+      "name": "github.com/klauspost/compress",
+      "spdx": "Apache-2.0 AND BSD-3-Clause AND MIT",
+      "version": "v1.18.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "08eab1118c80885fa1fa6a6dd7303f65a379fcb3733e063d20d1bbc2c76e6fa1"
+        }
+      ],
+      "name": "github.com/mattn/go-isatty",
+      "spdx": "MIT",
+      "version": "v0.0.20"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2022 Nuno Cruces"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "38ae43959daf953a393a585b2988672cb65a5a541aca0d0be5e72595a0a16883"
+        }
+      ],
+      "name": "github.com/ncruces/go-strftime",
+      "spdx": "MIT",
+      "version": "v0.1.9"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2026 Oscar Villavicencio"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "b174fbe1e1cffafb096528de3e8361c90a0d97e7e3f1a32061aae51e983a7cfc"
+        }
+      ],
+      "name": "github.com/odvcencio/gotreesitter",
+      "spdx": "MIT",
+      "version": "v0.59.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2012 The Go Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "dd26a7abddd02e2d0aba97805b31f248ef7835d9e10da289b22e3b8ab78b324d"
+        }
+      ],
+      "name": "github.com/remyoudompheng/bigfft",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.0.0-20230129092748-24d4a6f8daec"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2019 Yusuke Inuzuka"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c1d6f653c38c80294dc7994647ba0dcc508ce64a86996303c804efa2f7982bff"
+        }
+      ],
+      "name": "github.com/yuin/goldmark",
+      "spdx": "MIT",
+      "version": "v1.8.7"
+    },
+    {
+      "copyright": [
+        "Copyright 2009 The Go Authors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "golang.org/x/crypto",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.35.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2009 The Go Authors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "golang.org/x/net",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.35.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2009 The Go Authors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "golang.org/x/sys",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.30.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2009 The Go Authors."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "golang.org/x/text",
+      "spdx": "BSD-3-Clause",
+      "version": "v0.22.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016 The GC Authors. All rights reserved.",
+        "Copyright (c) 2009 The Go Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "4719790df5e9d33b1cef3a67df8264fb1e3e7f54f3ca900c562e84a951de62d9"
+        }
+      ],
+      "name": "modernc.org/gc/v3",
+      "spdx": "BSD-3-Clause",
+      "version": "v3.0.0-20240107210532-573471604cb6"
+    },
+    {
+      "copyright": [
+        "Copyright © 2005-2020 Rich Felker, et al.",
+        "Copyright © 1993,2004 Sun Microsystems or",
+        "Copyright © 2003-2011 David Schultz or",
+        "Copyright © 2003-2009 Steven G. Kargl or",
+        "Copyright © 2003-2009 Bruce D. Evans or",
+        "Copyright © 2008 Stephen L. Moshier or",
+        "Copyright © 2017-2018 Arm Limited",
+        "Copyright © 1999-2019, Arm Limited.",
+        "Copyright © 1994 David Burren. It is licensed under a BSD license.",
+        "Copyright (c) 2017 The Libc Authors. All rights reserved.",
+        "Copyright (c) 2009 The Go Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "COPYRIGHT-MUSL",
+          "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+        },
+        {
+          "name": "LICENSE",
+          "sha256": "95ff867eb55a56935fa7492406cfa953fb7c13ca73f4c0a86ae05756b4605600"
+        },
+        {
+          "name": "LICENSE-GO",
+          "sha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+        }
+      ],
+      "name": "modernc.org/libc",
+      "spdx": "BSD-3-Clause AND MIT",
+      "version": "v1.52.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014 The mathutil Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "bfa9bf72a72ca009fd62a8f84fca3dca67e51d93af96352723646599898b6cf5"
+        }
+      ],
+      "name": "modernc.org/mathutil",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.6.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2017 The Memory Authors. All rights reserved.",
+        "Copyright (c) 2009 The Go Authors. All rights reserved.",
+        "Copyright (c) 2011, Evan Shaw <edsrzf@gmail.com>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "59895e669f48f168b6b858358f6005779cdf40a265f7828813061b56af67b496"
+        },
+        {
+          "name": "LICENSE-GO",
+          "sha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+        },
+        {
+          "name": "LICENSE-MMAP-GO",
+          "sha256": "121d4529907b7d822d7665bde14ae142dc8a119356991fbc759ed562444dc02f"
+        }
+      ],
+      "name": "modernc.org/memory",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.8.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2017 The Sqlite Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "c6fe05491a60ae13bcd223088d2705e36dede24e5587226231d2459ada5c4822"
+        }
+      ],
+      "name": "modernc.org/sqlite",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.30.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014 The strutil Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0f594b710bedb0335b15155204150cb1aac98e76144b52b852b43ce6a65eaaad"
+        }
+      ],
+      "name": "modernc.org/strutil",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.2.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2009 The Go Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+        }
+      ],
+      "name": "modernc.org/token",
+      "spdx": "BSD-3-Clause",
+      "version": "v1.1.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2009 The Go Authors. All rights reserved."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+        },
+        {
+          "name": "PATENTS",
+          "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+        }
+      ],
+      "name": "std",
+      "spdx": "BSD-3-Clause",
+      "version": "go1.23.12"
+    }
+  ],
+  "npm": [
+    {
+      "copyright": [
+        "Copyright (c) 2022 Paul Miller (https://paulmillr.com)",
+        "Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "24d0608c3320a3e27ac35e1b36ee222b096e372ccd981351f4db7ff4c2b0bfd0"
+        }
+      ],
+      "name": "@noble/ciphers",
+      "spdx": "MIT",
+      "version": "2.4.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2022 Paul Miller (https://paulmillr.com)"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429"
+        }
+      ],
+      "name": "@noble/curves",
+      "spdx": "MIT",
+      "version": "2.4.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2022 Paul Miller (https://paulmillr.com)"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3239e134eb6e6d64538ca76498c7fcb08a395249dd9d4af9927bf6d0169ee429"
+        }
+      ],
+      "name": "@noble/hashes",
+      "spdx": "MIT",
+      "version": "2.4.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+        }
+      ],
+      "name": "ansi-regex",
+      "spdx": "MIT",
+      "version": "5.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+        }
+      ],
+      "name": "ansi-styles",
+      "spdx": "MIT",
+      "version": "4.3.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015, Contributors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "2dc0465729366c3a7890dfa9e972a1ba7048a26c02116fb8b419a6a1ac110149"
+        }
+      ],
+      "name": "cliui",
+      "spdx": "ISC",
+      "version": "8.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2011-2016 Heather Arthur <fayearthur@gmail.com>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "119fee4adef95a6af980129b12bbc02ef32a0a75737cbdd31b6922c0db0050bc"
+        }
+      ],
+      "name": "color-convert",
+      "spdx": "MIT",
+      "version": "2.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015 Dmitry Ivanov"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "9060d3e477a57e94563100d089ee07a1bf3342f149fd7366913abf2b4b54f04b"
+        }
+      ],
+      "name": "color-name",
+      "spdx": "MIT",
+      "version": "1.1.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2011 TJ Holowaychuk <tj@vision-media.ca>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b"
+        }
+      ],
+      "name": "commander",
+      "spdx": "MIT",
+      "version": "2.20.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2011 TJ Holowaychuk <tj@vision-media.ca>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b"
+        }
+      ],
+      "name": "commander",
+      "spdx": "MIT",
+      "version": "7.2.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2023 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3e6849627f74ff73c257a3ae1efb574015d94fc1035c05ec3c15805165efcbc4"
+        }
+      ],
+      "name": "d3-array",
+      "spdx": "ISC",
+      "version": "3.2.4"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-array",
+      "spdx": "ISC",
+      "version": "3.2.5"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-color",
+      "spdx": "ISC",
+      "version": "3.1.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2018-2026 Observable, Inc.",
+        "Copyright 2021 Mapbox"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "f7e8b7069fb78f477175e34302c56b62e73aa0b70a48b64510817d6390094414"
+        }
+      ],
+      "name": "d3-delaunay",
+      "spdx": "ISC",
+      "version": "6.0.6"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-dispatch",
+      "spdx": "ISC",
+      "version": "3.0.2"
+    },
+    {
+      "copyright": [
+        "Copyright 2013-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "86dfa68e0bbd9a3c151e4c97be48fe58bb56023eff2e796552668fd838a4b69a"
+        }
+      ],
+      "name": "d3-dsv",
+      "spdx": "ISC",
+      "version": "3.0.2"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-force",
+      "spdx": "ISC",
+      "version": "3.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-format",
+      "spdx": "ISC",
+      "version": "3.1.3"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock",
+        "Copyright 2008-2012 Charles Karney"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "3ded44a2c7935c8f5236f0543069406fdf7256b61b9eaeaddd007e80f19bc959"
+        }
+      ],
+      "name": "d3-geo",
+      "spdx": "ISC",
+      "version": "3.1.2"
+    },
+    {
+      "copyright": [
+        "Copyright 2013-2026 Mike Bostock",
+        "Copyright 2015 Ricky Reusser"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "8b5406f9f462813bb100b711d9f7486313e2d1dade12731facc188b95662dbd3"
+        }
+      ],
+      "name": "d3-geo-projection",
+      "spdx": "ISC",
+      "version": "4.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-hierarchy",
+      "spdx": "ISC",
+      "version": "3.1.3"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-interpolate",
+      "spdx": "ISC",
+      "version": "3.0.2"
+    },
+    {
+      "copyright": [
+        "Copyright 2015-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "f5dff44740d51a1849b4d16b657eccf60577fb5d28d8ee46d33dcc780a11f94a"
+        }
+      ],
+      "name": "d3-path",
+      "spdx": "ISC",
+      "version": "3.1.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-quadtree",
+      "spdx": "ISC",
+      "version": "3.0.2"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-scale",
+      "spdx": "ISC",
+      "version": "4.0.3"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock",
+        "Copyright 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "667e7fd523c85aefbe152167ae59d6cdc0f944720c11d1f17ecef8783d1dcb9b"
+        }
+      ],
+      "name": "d3-scale-chromatic",
+      "spdx": "ISC",
+      "version": "3.1.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-shape",
+      "spdx": "ISC",
+      "version": "3.2.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-time",
+      "spdx": "ISC",
+      "version": "3.1.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-time-format",
+      "spdx": "ISC",
+      "version": "4.1.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2010-2026 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+        }
+      ],
+      "name": "d3-timer",
+      "spdx": "ISC",
+      "version": "3.0.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2026, Mapbox"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808"
+        }
+      ],
+      "name": "delaunator",
+      "spdx": "ISC",
+      "version": "5.1.0"
+    },
+    {
+      "copyright": [
+        "Copyright Mathias Bynens <https://mathiasbynens.be/>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE-MIT.txt",
+          "sha256": "483acb265f182907d1caf6cff9c16c96f31325ed23792832cc5d8b12d5f88c8a"
+        }
+      ],
+      "name": "emoji-regex",
+      "spdx": "MIT",
+      "version": "8.0.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "9a9edad7baae52622bddf3c15b2ef8a33d2c89f2d25408ad13e8a7481c6b0c97"
+        }
+      ],
+      "name": "escalade",
+      "spdx": "MIT",
+      "version": "3.2.0"
+    },
+    {
+      "copyright": [
+        "Copyright 2018 Stefan Penner"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "902dbb4154679fb2b8d7c33878183f45b268d01eae5e5033dddaa8852d45f213"
+        }
+      ],
+      "name": "get-caller-file",
+      "spdx": "ISC",
+      "version": "2.0.5"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2011 Alexander Shtuchkin"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "f9c6da891840e8951696e472b3c7d6f6d3ab2c7325f1dd30c0813244c15b288c"
+        }
+      ],
+      "name": "iconv-lite",
+      "spdx": "MIT",
+      "version": "0.6.3"
+    },
+    {
+      "copyright": [
+        "Copyright 2021 Mike Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "9ea8903938dab5f12c4572d60725069bec2d1b0dc3bcc210b09bae946a5ebb1f"
+        }
+      ],
+      "name": "internmap",
+      "spdx": "ISC",
+      "version": "2.0.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+        }
+      ],
+      "name": "is-fullwidth-code-point",
+      "spdx": "MIT",
+      "version": "3.0.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014, 2016, 2017, 2019, 2021, 2022 Simon Lydell"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2d51145876dda3dd13253463b852aa83b78aa598b90fca1709f39f1740ff9a2f"
+        }
+      ],
+      "name": "json-stringify-pretty-compact",
+      "spdx": "MIT",
+      "version": "4.0.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016 David Frank"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "8700b66aa0486bf6885b090235c08d2e5800083fbf08ec79aef1354d087f4f4d"
+        }
+      ],
+      "name": "node-fetch",
+      "spdx": "MIT",
+      "version": "2.7.0"
+    },
+    {
+      "copyright": [
+        "(c) You must retain, in the Source form of any Derivative Works",
+        "Copyright (c) 2023 Paul Miller (https://paulmillr.com)"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "01b4bb058a35cf06dde9e3447b34f4af535df2ec1423393893e517e8ee83ba53"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "a28ed32fefc835792e60abb49765b76491b0ce3acdbd94b37db1daced79b4319"
+        }
+      ],
+      "name": "qr",
+      "spdx": "(MIT OR Apache-2.0)",
+      "version": "0.7.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2011 Troy Goode <troygoode@gmail.com>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "a92e52eb1fa7cd746e3827bf01d3a3589bbc8e1e51348b1da042aad165525ad1"
+        }
+      ],
+      "name": "require-directory",
+      "spdx": "MIT",
+      "version": "2.1.1"
+    },
+    {
+      "attribution": [
+        "Vladimir Agafonkin"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd"
+        }
+      ],
+      "name": "robust-predicates",
+      "spdx": "Unlicense",
+      "version": "3.0.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014-2016, Michael Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "e273680c43c2ab5bb3b50af28de6a08000b333396834db7bf6129cd6f130c9cd"
+        }
+      ],
+      "name": "rw",
+      "spdx": "BSD-3-Clause",
+      "version": "1.3.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2018 Nikita Skovoroda <chalkerx@gmail.com>"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "4bc935e71be198c67ddf3c2b5fddb195f6edc182bfc155a96a6db61b44b494b9"
+        }
+      ],
+      "name": "safer-buffer",
+      "spdx": "MIT",
+      "version": "2.1.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+        }
+      ],
+      "name": "string-width",
+      "spdx": "MIT",
+      "version": "4.2.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "48da2f39e100d4085767e94966b43f4fa95ff6a0698fba57ed460914e35f94a0"
+        }
+      ],
+      "name": "strip-ansi",
+      "spdx": "MIT",
+      "version": "6.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright 2012-2019 Michael Bostock"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "4c4d15b635e04e691825a76db7d33f7f2033b55669a7430011694f31e6c65999"
+        }
+      ],
+      "name": "topojson-client",
+      "spdx": "ISC",
+      "version": "3.1.0"
+    },
+    {
+      "attribution": [
+        "Sebastian Mayr <npm@smayr.name>"
+      ],
+      "copyright": [],
+      "files": [
+        {
+          "name": "MIT.txt",
+          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f"
+        }
+      ],
+      "name": "tr46",
+      "note": "The npm package ships no license file; package.json declares MIT. The standard MIT text is reproduced; no copyright line is asserted here.",
+      "spdx": "MIT",
+      "version": "0.0.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Microsoft Corporation.",
+        "Copyright (c) Microsoft Corporation."
+      ],
+      "files": [
+        {
+          "name": "CopyrightNotice.txt",
+          "sha256": "f8b254da37e08406ccb6c9d8321ef584d1b22f44f9e12d5436325aeea0e6d60b"
+        },
+        {
+          "name": "LICENSE.txt",
+          "sha256": "5989359645911c04a140c49d89496b13feca980bbf36d2250a12d3b9d06250d6"
+        }
+      ],
+      "name": "tslib",
+      "spdx": "0BSD",
+      "version": "2.8.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "5.33.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-canvas",
+      "spdx": "BSD-3-Clause",
+      "version": "1.2.7"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-crossfilter",
+      "spdx": "BSD-3-Clause",
+      "version": "4.1.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-dataflow",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "5.7.8"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-encode",
+      "spdx": "BSD-3-Clause",
+      "version": "4.10.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-event-selector",
+      "spdx": "BSD-3-Clause",
+      "version": "3.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-expression",
+      "spdx": "BSD-3-Clause",
+      "version": "5.1.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-expression",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "5.2.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-force",
+      "spdx": "BSD-3-Clause",
+      "version": "4.2.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-format",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "1.1.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-functions",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "5.18.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-geo",
+      "spdx": "BSD-3-Clause",
+      "version": "4.4.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-hierarchy",
+      "spdx": "BSD-3-Clause",
+      "version": "4.1.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-interpreter",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "1.2.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-label",
+      "spdx": "BSD-3-Clause",
+      "version": "1.3.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015, University of Washington Interactive Data Lab."
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "f618900fd0d64046963b29f40590cdd1e341a2f41449f99110d82fd81fea808c"
+        }
+      ],
+      "name": "vega-lite",
+      "spdx": "BSD-3-Clause",
+      "version": "5.23.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-loader",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "4.5.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-parser",
+      "spdx": "BSD-3-Clause",
+      "version": "6.6.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-projection",
+      "spdx": "BSD-3-Clause",
+      "version": "1.6.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-regression",
+      "spdx": "BSD-3-Clause",
+      "version": "1.3.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-runtime",
+      "spdx": "BSD-3-Clause",
+      "version": "6.2.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-scale",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "7.4.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-scenegraph",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "4.13.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-selections",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "5.6.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-statistics",
+      "spdx": "BSD-3-Clause",
+      "version": "1.9.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-time",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "2.1.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-transforms",
+      "spdx": "BSD-3-Clause",
+      "version": "4.12.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-typings",
+      "spdx": "BSD-3-Clause",
+      "version": "1.5.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "vega-monorepo-LICENSE.txt",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-util",
+      "note": "The npm package ships no LICENSE file. Its repository, vega/vega, licenses every package under the BSD-3-Clause text that sibling vega/vega packages (for example vega-runtime) ship verbatim; that text is reproduced.",
+      "spdx": "BSD-3-Clause",
+      "version": "1.17.4"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-view",
+      "spdx": "BSD-3-Clause",
+      "version": "5.16.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-view-transforms",
+      "spdx": "BSD-3-Clause",
+      "version": "4.6.2"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-voronoi",
+      "spdx": "BSD-3-Clause",
+      "version": "4.2.5"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015-2023, University of Washington Interactive Data Lab"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        }
+      ],
+      "name": "vega-wordcloud",
+      "spdx": "BSD-3-Clause",
+      "version": "4.1.7"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2014, Domenic Denicola"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "sha256": "a889cc4dbee2ae172c179856b25d75b0b7a5a136e1b97109b9b590b2ff1a879c"
+        }
+      ],
+      "name": "webidl-conversions",
+      "spdx": "BSD-2-Clause",
+      "version": "3.0.1"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015–2016 Sebastian Mayr"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "6b7a1792144374d84dc5ed3655b8bbe2754d06f4f1f64a9fb8b9de2d6f448b85"
+        }
+      ],
+      "name": "whatwg-url",
+      "spdx": "MIT",
+      "version": "5.0.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)"
+      ],
+      "files": [
+        {
+          "name": "license",
+          "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3"
+        }
+      ],
+      "name": "wrap-ansi",
+      "spdx": "MIT",
+      "version": "7.0.0"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2015, Contributors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2034cce3b6fafcddd642c4175e01d3ddfc332a53b9f20fdc46b1466dc89ac469"
+        }
+      ],
+      "name": "y18n",
+      "spdx": "ISC",
+      "version": "5.0.8"
+    },
+    {
+      "copyright": [
+        "Copyright 2010 James Halliday (mail@substack.net); Modified work Copyright 2014 Contributors (ben@npmjs.com)"
+      ],
+      "files": [
+        {
+          "name": "LICENSE",
+          "sha256": "2f1a503bfab84b3ba7393627308b3274501e459e3b5185bbb56bbf16cb1602d4"
+        }
+      ],
+      "name": "yargs",
+      "spdx": "MIT",
+      "version": "17.7.3"
+    },
+    {
+      "copyright": [
+        "Copyright (c) 2016, Contributors"
+      ],
+      "files": [
+        {
+          "name": "LICENSE.txt",
+          "sha256": "365496ca1f56da40b23c9815fc40fa9005847b2f8f8fd1c1a4929ef25ec8cd1d"
+        }
+      ],
+      "name": "yargs-parser",
+      "spdx": "ISC",
+      "version": "21.1.1"
+    }
+  ]
+}

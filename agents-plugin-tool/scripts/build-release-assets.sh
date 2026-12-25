@@ -37,6 +37,7 @@ test -s "$tool_dir/internal/wsdashboard/assets/generated/ws-view-vega-lite-class
 
 python3 "$script_dir/generate-package-assets.py"
 python3 "$script_dir/generate-package-assets.py" --check
+python3 "$script_dir/generate-third-party-notices.py" --check
 
 dist_dir=$tool_dir/dist
 rm -rf "$dist_dir"
