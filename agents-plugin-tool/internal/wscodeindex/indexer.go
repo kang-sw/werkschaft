@@ -35,6 +35,10 @@ const (
 	lastSeenRefresh = time.Hour
 )
 
+// readMappingSQL is the point lookup of one stored path on the
+// worktree_files primary key.
+const readMappingSQL = `SELECT blob_oid, parser_version, dirty FROM worktree_files WHERE worktree_id = ? AND path = ?`
+
 type mapping struct {
 	oid, version string
 	dirty        bool
@@ -96,6 +100,15 @@ type refresher struct {
 	mapped    map[string]bool
 	finalMaps []finalMap
 
+	// untracked holds this refresh's "??" status paths. A path-targeted
+	// refresh sets carry, the previous overlay entries it keeps verbatim
+	// without touching their files or rows. distrust holds the hinted paths,
+	// whose previous fingerprint is never trusted: they are read again
+	// whatever their size and mtime.
+	untracked map[string]bool
+	carry     map[string]overlayEntry
+	distrust  map[string]bool
+
 	// Written by the producer while the pipeline runs. overlay holds at
 	// most maxOverlayPaths entries; overlayUnmapped lists its entries
 	// without a fingerprint, newest last, and overlayDropped records that a
@@ -106,11 +119,19 @@ type refresher struct {
 	dirtyPending    map[string]int
 	missing         int
 	readFailures    int
+	// deniedSeen counts the changed paths, read or carried, whose entry is
+	// denied, before the overlay bound may have dropped some of them.
+	deniedSeen int
 
 	pending       map[string]int
 	lost          int
 	parseFailures int
 	truncated     bool
+
+	// full is set by runFull; bulk records that the pipeline flushed a
+	// batch on its size threshold. Together they mark a bulk cold index,
+	// which checkpoints the WAL once after its final commit.
+	full, bulk bool
 }
 
 // langState is one grammar's availability for the duration of a refresh.
@@ -169,6 +190,7 @@ func (r *refresher) ref() worktreeRef {
 
 // runFull lists all of HEAD and diffs it with the stored mapping.
 func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[string]overlayEntry) error {
+	r.full = true
 	clean := map[string]treeEntry{}
 	if r.info.head != "" {
 		truncated, err := r.git.lsTree(r.ctx, r.info.objectFormat, nil, func(p string, e treeEntry) {
@@ -203,7 +225,10 @@ func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[st
 }
 
 // runIncremental revisits only the previous and current status paths: at
-// the same HEAD every other path keeps its clean mapping.
+// the same HEAD every other path keeps its clean mapping. A path-targeted
+// refresh passes every previous overlay path in changes, so nothing is
+// restored; its carried paths are neither looked up nor revisited, and
+// mappings already read into existing are not read again.
 func (r *refresher) runIncremental(changes map[string]overlayAction, previous *snapshot) error {
 	var restore []string
 	for p := range previous.overlay {
@@ -218,21 +243,26 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 			return err
 		}
 	}
-	stmt, err := r.db.PrepareContext(r.ctx, `SELECT blob_oid, parser_version, dirty FROM worktree_files WHERE worktree_id = ? AND path = ?`)
+	stmt, err := r.db.PrepareContext(r.ctx, readMappingSQL)
 	if err != nil {
 		return fmt.Errorf("wscodeindex: read mapping: %w", err)
 	}
 	defer stmt.Close()
-	r.existing = map[string]mapping{}
+	if r.existing == nil {
+		r.existing = map[string]mapping{}
+	}
 	lookup := func(p string) error {
-		var m mapping
-		err := stmt.QueryRowContext(r.ctx, r.worktreeID, p).Scan(&m.oid, &m.version, &m.dirty)
-		if err == nil {
-			r.existing[p] = m
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("wscodeindex: read mapping: %w", err)
+		if _, carried := r.carry[p]; carried {
+			return nil
 		}
-		return nil
+		if _, read := r.existing[p]; read {
+			return nil
+		}
+		m, found, err := readMapping(r.ctx, stmt, r.worktreeID, p)
+		if found {
+			r.existing[p] = m
+		}
+		return err
 	}
 	for _, p := range restore {
 		if err := lookup(p); err != nil {
@@ -249,6 +279,20 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 		r.pending[name] = n
 	}
 	return r.apply(clean, changes, previous.overlay)
+}
+
+// readMapping reads one stored path with a statement prepared from
+// readMappingSQL.
+func readMapping(ctx context.Context, stmt *sql.Stmt, worktreeID int64, p string) (mapping, bool, error) {
+	var m mapping
+	err := stmt.QueryRowContext(ctx, worktreeID, p).Scan(&m.oid, &m.version, &m.dirty)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mapping{}, false, nil
+	}
+	if err != nil {
+		return mapping{}, false, fmt.Errorf("wscodeindex: read mapping: %w", err)
+	}
+	return m, true, nil
 }
 
 // apply plans the mapping of clean and changed paths, parses missing blobs,
@@ -301,7 +345,15 @@ func (r *refresher) apply(clean map[string]treeEntry, changes map[string]overlay
 	if err := r.pipeline(changes, prevOverlay, missing, kept); err != nil {
 		return err
 	}
-	return r.finish()
+	if err := r.finish(); err != nil {
+		return err
+	}
+	// Only a bulk full refresh pays for the checkpoint; incremental and
+	// small refreshes leave the WAL to SQLite's automatic checkpoints.
+	if r.full && r.bulk {
+		checkpointStore(r.ctx, r.db)
+	}
+	return nil
 }
 
 func (r *refresher) blobExists(ctx context.Context, key blobKey) (bool, error) {
@@ -371,6 +423,7 @@ func (r *refresher) pipeline(changes map[string]overlayAction, prevOverlay map[s
 			batch = append(batch, res)
 			symbols += len(res.symbols)
 			if len(batch) >= writeBatchBlobs || symbols >= writeBatchSymbols {
+				r.bulk = true
 				if writeErr = r.commitBatch(ctx, batch); writeErr != nil {
 					cancel(writeErr)
 				}
@@ -494,10 +547,26 @@ func (r *refresher) produce(ctx context.Context, jobs chan<- parseJob, results c
 
 // readChanged decides one status path. Only regular indexable files are
 // read, through OpenDirty when set; an unchanged dirty file is recognized by
-// size and mtime and not read again.
+// size and mtime and not read again, unless the path is distrusted. A
+// carried path keeps its previous entry, and its stored row, untouched.
 func (r *refresher) readChanged(ctx context.Context, p string, action overlayAction, prev overlayEntry,
 	missing map[blobKey][]pathRef, scheduled map[blobKey]bool) (overlayEntry, *parseResult, *parseJob, error) {
-	entry := overlayEntry{action: action}
+	if carried, ok := r.carry[p]; ok {
+		if carried.pending != "" {
+			r.dirtyPending[carried.pending]++
+		}
+		if carried.failed {
+			r.readFailures++
+		}
+		if carried.denied {
+			r.deniedSeen++
+		}
+		return carried, nil, nil, nil
+	}
+	if r.distrust[p] {
+		prev = overlayEntry{}
+	}
+	entry := overlayEntry{action: action, untracked: r.untracked[p]}
 	if action != overlayRead {
 		return entry, nil, nil, nil
 	}
@@ -510,6 +579,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.readFailures++
+			entry.failed = true
 		}
 		return entry, nil, nil, nil
 	}
@@ -547,9 +617,16 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	data, info, err := r.readFile(abs)
 	if err != nil {
 		// fs.ErrNotExist is also how OpenDirty denies a path: skip it
-		// without counting, like a file removed since git status.
+		// without counting, like a file removed since git status. The
+		// file existed a moment ago, so a host guard may have hidden it
+		// from this request only; denied lets a later search whose own
+		// verdict admits the path read it again (see snapshot.denied).
 		if !errors.Is(err, fs.ErrNotExist) {
 			r.readFailures++
+			entry.failed = true
+		} else if r.opts.OpenDirty != nil {
+			entry.denied = true
+			r.deniedSeen++
 		}
 		return entry, nil, nil, nil
 	}
@@ -572,6 +649,7 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	language := r.language(lang).lang
 	if language == nil {
 		r.dirtyPending[lang]++
+		entry.pending = lang
 		return entry, nil, nil, nil
 	}
 	set()

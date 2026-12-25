@@ -1,6 +1,8 @@
-// Package wsdirwatch provides a low-overhead, zero-steady-stat native
-// directory watcher for immediate entries (such as config files) inside a
-// single directory.
+// Package wsdirwatch provides low-overhead native watchers. Start and
+// StartFile are zero-steady-stat watchers for immediate entries (such as
+// config files) inside a single directory. WatchSubtree (Windows only; other
+// platforms return ErrSubtreeUnsupported) reports changes anywhere below a
+// supported local root through one recursive directory handle.
 package wsdirwatch
 
 import (

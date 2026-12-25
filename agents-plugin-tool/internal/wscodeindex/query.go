@@ -1,12 +1,14 @@
 package wscodeindex
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -32,6 +34,23 @@ var queryKinds = map[string]bool{
 	queryKindDef: true, kindFn: true, kindMethod: true, kindType: true,
 	kindConst: true, kindVar: true, kindMacro: true, kindTest: true,
 }
+
+// The candidate probe's bounds (see probe). probeMaxRows candidates plus one
+// sentinel row are the most the probe reads, and probeMaxPathBytes caps the
+// path bytes it retains; either overflow hands the query to the ordered FTS
+// windows. These bounds keep the probe's resident candidate slice near
+// 1 MiB plus at most 4 MiB of paths.
+const (
+	probeMaxRows      = 16384
+	probeMaxPathBytes = 4 << 20
+)
+
+// Reasons an attempted probe falls back to the ordered FTS windows.
+const (
+	probeFallbackRows        = "rows"        // more than probeMaxRows candidates
+	probeFallbackBytes       = "bytes"       // retained paths over probeMaxPathBytes
+	probeFallbackUnsupported = "unsupported" // a name, qname, or path Go cannot key as SQLite does
+)
 
 // queryColumns is the select list shared by both query shapes; scanRow reads
 // it in this order.
@@ -87,17 +106,27 @@ func runQuery(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap 
 // run feeds the pager every scoped statement in result order until the
 // row cap is reached or the rowset ends.
 //
-// The FTS path needs a sort (bm25 rank is computed per match), so each
+// The FTS path needs a sort (its order keys are computed per match), so each
 // statement is a bounded top-N window of rowCap+1 rows: SQLite never sorts
 // more than that. A window that fills while Include excluded some of its rows
 // cannot prove the cap, so the next window continues strictly after the last
-// row's (tier, rank, path, start_line, id) key in the same read snapshot. No
+// row's ftsKey in the same read snapshot. No
 // row is read twice or skipped, and only rows passing Include count toward
 // the cap. Each window re-enumerates the trigram matches but holds at most
 // rowCap+1 rows, and a window only follows one that returned rowCap+1 rows,
 // so a query costs at most 1 + fetched/(rowCap+1) bounded passes.
+//
+// A small page of a case-sensitive name literal first tries the unsorted
+// candidate probe (see probeEligible and probe); only when the probe cannot
+// serve the query does it fall through to those ordered windows.
 func (pg *pager) run(ctx context.Context, conn *sql.Conn, worktreeID int64) error {
 	p := pg.plan
+	if p.probeEligible(pg.rowCap) {
+		served, err := pg.probe(ctx, conn, worktreeID)
+		if err != nil || served {
+			return err
+		}
+	}
 	if p.ftsMatch == "" {
 		for _, stmt := range p.scanStatements(worktreeID) {
 			if _, err := pg.consume(ctx, conn, stmt); err != nil {
@@ -306,19 +335,127 @@ func ftsExpression(literals []string, matchIn string) string {
 type queryStatement struct {
 	sql  string
 	args []any
-	// keyed statements also select symbols_fts.rank and s.id after
-	// queryColumns, so the pager can record the row's ftsKey.
+	// keyed statements also select the exact, prefix, and name-length keys
+	// and s.id after queryColumns, so the pager can record the row's ftsKey.
 	keyed bool
 }
 
 // ftsKey is a row's position in the FTS order; it is unique per row because
-// a worktree maps each path once and s.id names one symbol.
+// a worktree maps each path once and s.id names one symbol. exact and prefix
+// are 0 for a match and 1 otherwise; they are order keys only when the plan
+// has an exact literal.
 type ftsKey struct {
-	tier  int
-	rank  float64
-	path  string
-	start int
-	id    int64
+	tier    int
+	exact   int
+	prefix  int
+	nameLen int
+	path    string
+	start   int
+	id      int64
+}
+
+// sqlExpr is an SQL fragment with its positional arguments in text order.
+type sqlExpr struct {
+	sql  string
+	args []any
+}
+
+// orderKeys returns the exact-leaf and prefix key expressions of the FTS
+// order, each 0 for a matching row and 1 otherwise, and whether they order
+// at all. They exist only when the plan has an exact literal, so a regex or
+// multi-literal plan never picks an arbitrary literal as its reference.
+//
+// The comparisons are GLOB patterns whose every rune is a literal or a
+// character class of its simple-fold orbit under the plan's fold mode, so they
+// agree with exactLeaf (strings.EqualFold or ==) without SQLite's ASCII-only
+// case folding and without any user rune acting as a wildcard. The exact key
+// is true exactly when exactLeaf holds for name or qname (see
+// exactLeafGlobForms); the prefix key is true when name or qname starts with
+// the literal. A literal containing NUL, which GLOB cannot express, matches
+// no row.
+func (p *queryPlan) orderKeys() (exact, prefix sqlExpr, ok bool) {
+	if p.exact == "" {
+		return sqlExpr{}, sqlExpr{}, false
+	}
+	lit, valid := globLiteral(p.exact, p.exactFold)
+	if !valid {
+		return sqlExpr{sql: "1"}, sqlExpr{sql: "1"}, true
+	}
+	key := func(patterns []string) sqlExpr {
+		if len(patterns) == 0 {
+			return sqlExpr{sql: "1"}
+		}
+		var conds []string
+		var args []any
+		for _, col := range []string{"s.name", "s.qname"} {
+			for _, pat := range patterns {
+				conds = append(conds, col+" GLOB ?")
+				args = append(args, pat)
+			}
+		}
+		return sqlExpr{sql: "(CASE WHEN " + strings.Join(conds, " OR ") + " THEN 0 ELSE 1 END)", args: args}
+	}
+	var leaf []string
+	for _, form := range exactLeafGlobForms(p.exact) {
+		leaf = append(leaf, form+lit)
+	}
+	return key(leaf), key([]string{lit + "*"}), true
+}
+
+// exactLeafGlobForms returns the GLOB prefixes F for which s GLOB F+e holds
+// exactly when leafName(s) equals e (rune-wise under folding; ':' and '.'
+// have no fold partners, so the structure is fold-independent):
+//   - "": s is e itself, when leafName(e) == e;
+//   - "*::": the last "::" precedes e, when e has no "::", does not start
+//     with ':', and has no '.' before its last byte;
+//   - "*.": the last '.' precedes e, when e has no '.' and either no "::" or
+//     ends with "::" (then leafName skips the trailing "::").
+func exactLeafGlobForms(e string) []string {
+	var forms []string
+	if leafName(e) == e {
+		forms = append(forms, "")
+	}
+	dot := strings.LastIndexByte(e, '.')
+	colons := strings.Contains(e, "::")
+	if !colons && !strings.HasPrefix(e, ":") && (dot < 0 || dot == len(e)-1) {
+		forms = append(forms, "*::")
+	}
+	if dot < 0 && (!colons || strings.HasSuffix(e, "::")) {
+		forms = append(forms, "*.")
+	}
+	return forms
+}
+
+// globLiteral returns a GLOB pattern matching exactly s, rune by rune: each
+// rune with a simple-fold orbit becomes a class of the orbit when fold is set,
+// and the GLOB metacharacters * ? [ become one-rune classes. Fold orbits hold
+// only cased letters, so no class contains ] ^ or -. It reports false for a
+// NUL rune, which ends a GLOB pattern.
+func globLiteral(s string, fold bool) (string, bool) {
+	var b strings.Builder
+	for _, r := range s {
+		if r == 0 {
+			return "", false
+		}
+		if fold && unicode.SimpleFold(r) != r {
+			b.WriteByte('[')
+			b.WriteRune(r)
+			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+				b.WriteRune(f)
+			}
+			b.WriteByte(']')
+			continue
+		}
+		switch r {
+		case '*', '?', '[':
+			b.WriteByte('[')
+			b.WriteRune(r)
+			b.WriteByte(']')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), true
 }
 
 func (p *queryPlan) kindFilter() (string, []any) {
@@ -333,28 +470,48 @@ func (p *queryPlan) kindFilter() (string, []any) {
 }
 
 // ftsStatement returns one bounded window of the FTS path in result order:
-// at most window rows, strictly after after when it is set. It drives from
-// symbols_fts through CROSS JOINs, so the planner cannot start from
-// worktree_files, and LIMIT keeps the sort a top-N of window rows. It never
-// uses OFFSET; the keyset predicate resumes the order instead.
+// at most window rows, strictly after after when it is set. The order is
+// s.tier, then (only with an exact literal) the exact-leaf and prefix keys,
+// then length(s.name), wf.path, s.start_line, s.id; every key is cheap and
+// deterministic, and the keyset predicate compares exactly that tuple. It
+// drives from symbols_fts through CROSS JOINs, so the planner cannot start
+// from worktree_files, and LIMIT keeps the sort a top-N of window rows. It
+// never uses OFFSET; the keyset predicate resumes the order instead.
 func (p *queryPlan) ftsStatement(worktreeID int64, window int, after *ftsKey) queryStatement {
 	kindSQL, kindArgs := p.kindFilter()
-	args := append([]any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
+	exact, prefix, ordered := p.orderKeys()
+	selectKeys := "1 AS exact_key, 1 AS prefix_key"
+	orderKeys := "s.tier, name_len, wf.path, s.start_line, s.id"
+	var args []any
+	if ordered {
+		selectKeys = exact.sql + " AS exact_key, " + prefix.sql + " AS prefix_key"
+		orderKeys = "s.tier, exact_key, prefix_key, name_len, wf.path, s.start_line, s.id"
+		args = append(append(args, exact.args...), prefix.args...)
+	}
+	args = append(args, worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix)
+	args = append(args, kindArgs...)
 	afterSQL := ""
 	if after != nil {
-		afterSQL = `
-  AND (s.tier, symbols_fts.rank, wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?)`
-		args = append(args, after.tier, after.rank, after.path, after.start, after.id)
+		if ordered {
+			afterSQL = `
+  AND (s.tier, ` + exact.sql + `, ` + prefix.sql + `, length(s.name), wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?, ?, ?)`
+			args = append(append(args, exact.args...), prefix.args...)
+			args = append(args, after.tier, after.exact, after.prefix, after.nameLen, after.path, after.start, after.id)
+		} else {
+			afterSQL = `
+  AND (s.tier, length(s.name), wf.path, s.start_line, s.id) > (?, ?, ?, ?, ?)`
+			args = append(args, after.tier, after.nameLen, after.path, after.start, after.id)
+		}
 	}
 	args = append(args, window)
-	return queryStatement{keyed: true, args: args, sql: `SELECT ` + queryColumns + `, symbols_fts.rank, s.id
+	return queryStatement{keyed: true, args: args, sql: `SELECT ` + queryColumns + `, ` + selectKeys + `, length(s.name) AS name_len, s.id
 FROM symbols_fts
 CROSS JOIN symbols s ON s.id = symbols_fts.rowid
 CROSS JOIN worktree_files wf
   ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
 WHERE symbols_fts MATCH ?
   AND substr(s.parser_version, 1, ?) = ?` + kindSQL + afterSQL + `
-ORDER BY s.tier, symbols_fts.rank, wf.path, s.start_line, s.id
+ORDER BY ` + orderKeys + `
 LIMIT ?`}
 }
 
@@ -387,10 +544,18 @@ type pager struct {
 	matched int
 	capped  bool
 	res     Result
-	// fetched counts rows read from SQL and queries the statements run.
+	// fetched counts rows the ordered statements (FTS windows or scans) read
+	// and queries the ordered statements run; the probe never adds to them.
 	fetched, queries int
 	// last is the key of the last row a keyed statement returned.
 	last ftsKey
+	// probeQueries and probeRows count candidate probe statements and the
+	// rows they read, including an overflow sentinel; hydrations counts page
+	// fetches after a served probe. probeFallback names why an attempted
+	// probe handed the query to the ordered path ("" when it served it or
+	// was never attempted): one of the probeFallback* reasons.
+	probeQueries, probeRows, hydrations int
+	probeFallback                       string
 }
 
 // consume reads stmt's rows into the pager and returns how many it read.
@@ -406,12 +571,12 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		kind, name, qname, sig sql.RawBytes
 		meta                   sql.RawBytes
 		path                   string
-		rank                   float64
+		exact, prefix, nameLen int
 		id                     int64
 	)
 	dest := []any{&tier, &kind, &name, &qname, &sig, &start, &end, &meta, &path}
 	if stmt.keyed {
-		dest = append(dest, &rank, &id)
+		dest = append(dest, &exact, &prefix, &nameLen, &id)
 	}
 	p := pg.plan
 	n := 0
@@ -422,7 +587,7 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		n++
 		pg.fetched++
 		if stmt.keyed {
-			pg.last = ftsKey{tier: tier, rank: rank, path: path, start: start, id: id}
+			pg.last = ftsKey{tier: tier, exact: exact, prefix: prefix, nameLen: nameLen, path: path, start: start, id: id}
 		}
 		if pg.include != nil && !pg.include(path) {
 			continue
@@ -464,6 +629,263 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		return n, fmt.Errorf("wscodeindex: query rows: %w", err)
 	}
 	return n, nil
+}
+
+// probeEligible reports whether the unsorted candidate probe may serve the
+// query under rowCap. It covers the warm hot path, a small page (at most the
+// default limit) of a case-sensitive literal searched in names, for which Go
+// reproduces every FTS order key exactly: the exact-leaf key is exactLeaf
+// (the GLOB forms of orderKeys are its SQL spelling), the prefix key is a
+// byte prefix, and the name length is a rune count. Folded literals, regexes,
+// signature and all-column searches, and large pages keep the ordered
+// windows. The probe also needs rowCap >= probeMaxRows: a complete candidate
+// set then never reaches the cap, so Go never has to reproduce which rows a
+// cap window keeps, and a smaller cap is already a cheap bounded top-N. A
+// literal holding NUL, which GLOB cannot express, or U+FFFD keeps the
+// ordered path too.
+func (p *queryPlan) probeEligible(rowCap int) bool {
+	return p.ftsMatch != "" && p.matchIn == matchInName && p.exact != "" && !p.exactFold &&
+		p.limit <= defaultQueryLimit && rowCap >= probeMaxRows &&
+		!strings.ContainsRune(p.exact, 0) && !strings.ContainsRune(p.exact, utf8.RuneError)
+}
+
+// probeStatement selects every FTS candidate of the worktree with the same
+// FTS, join, parser-version, and kind predicates as ftsStatement, but only
+// the order inputs (tier, name, qname, start_line, path, id), with no order
+// keys and no ORDER BY, so SQLite streams matches without a temp b-tree or
+// sorter. LIMIT reads at most probeMaxRows+1 rows: the extra one proves an
+// overflow.
+func (p *queryPlan) probeStatement(worktreeID int64) queryStatement {
+	kindSQL, kindArgs := p.kindFilter()
+	args := []any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}
+	args = append(append(args, kindArgs...), probeMaxRows+1)
+	return queryStatement{args: args, sql: `SELECT s.tier, s.name, s.qname, s.start_line, wf.path, s.id
+FROM symbols_fts
+CROSS JOIN symbols s ON s.id = symbols_fts.rowid
+CROSS JOIN worktree_files wf
+  ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
+WHERE symbols_fts MATCH ?
+  AND substr(s.parser_version, 1, ?) = ?` + kindSQL + `
+LIMIT ?`}
+}
+
+// probeRow is one probed candidate: its precomputed FTS order key and RE2
+// verdict. Only path is retained from the row's text.
+type probeRow struct {
+	path          string
+	id            int64
+	start, tier   int
+	nameLen       int32
+	exact, prefix uint8 // 0 for a match, 1 otherwise, as in ftsKey
+	matched       bool
+}
+
+// compareProbeRows orders candidates by ftsStatement's ORDER BY: tier,
+// exact-leaf and prefix keys, name rune length, path (BINARY, as Go string
+// comparison), start line, and id.
+func compareProbeRows(a, b probeRow) int {
+	if c := cmp.Compare(a.tier, b.tier); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.exact, b.exact); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.prefix, b.prefix); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.nameLen, b.nameLen); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.path, b.path); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.start, b.start); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+// probeKeyable reports whether s is text whose SQLite GLOB, length(), and
+// BINARY comparison results Go reproduces with leaf and byte-prefix tests,
+// rune counts, and string comparison: valid UTF-8 without NUL.
+func probeKeyable(s string) bool {
+	return strings.IndexByte(s, 0) < 0 && utf8.ValidString(s)
+}
+
+// probe tries to serve an eligible query from one bounded, unsorted read of
+// its candidates. It returns false, with the pager's results untouched and
+// Include never called, when the set overflows probeMaxRows or
+// probeMaxPathBytes or holds a row Go cannot key exactly; the probe rows are
+// closed by then and run continues with the ordered FTS windows in the same
+// read snapshot. Otherwise it orders the complete set in Go by ftsStatement's
+// key, then applies Include, the cap, RE2, the counts, and the page window in
+// that order, exactly as consume does, and hydrates only the page's rows.
+func (pg *pager) probe(ctx context.Context, conn *sql.Conn, worktreeID int64) (bool, error) {
+	cands, err := pg.probeCandidates(ctx, conn, worktreeID)
+	if err != nil || cands == nil {
+		return false, err
+	}
+	p := pg.plan
+	slices.SortFunc(cands, compareProbeRows)
+	var page []int
+	for i := range cands {
+		if ctx.Err() != nil {
+			return false, context.Cause(ctx)
+		}
+		c := &cands[i]
+		if pg.include != nil && !pg.include(c.path) {
+			continue
+		}
+		pg.scoped++
+		if pg.scoped > pg.rowCap {
+			pg.capped = true
+			break
+		}
+		if !c.matched {
+			continue
+		}
+		idx := pg.matched
+		pg.matched++
+		if c.tier == tierConfirmed {
+			pg.res.Confirmed++
+			if c.exact == 0 {
+				pg.res.Exact++
+			}
+		} else {
+			pg.res.Candidates++
+		}
+		if idx >= p.offset && idx < p.offset+p.limit {
+			page = append(page, i)
+		}
+	}
+	if ctx.Err() != nil {
+		return false, context.Cause(ctx)
+	}
+	if err := pg.hydrate(ctx, conn, cands, page); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// probeCandidates runs the probe statement and returns the complete keyed
+// candidate set, or nil with probeFallback set when the probe cannot serve
+// the query. It retains only each row's path and fixed-size keys; name and
+// qname are keyed and matched as they stream.
+func (pg *pager) probeCandidates(ctx context.Context, conn *sql.Conn, worktreeID int64) ([]probeRow, error) {
+	p := pg.plan
+	stmt := p.probeStatement(worktreeID)
+	pg.probeQueries++
+	rows, err := conn.QueryContext(ctx, stmt.sql, stmt.args...)
+	if err != nil {
+		return nil, fmt.Errorf("wscodeindex: query: %w", err)
+	}
+	defer rows.Close()
+	var (
+		tier, start       int
+		name, qname, path string
+		id                int64
+		pathBytes         int
+	)
+	cands := make([]probeRow, 0, 64)
+	for rows.Next() {
+		if err := rows.Scan(&tier, &name, &qname, &start, &path, &id); err != nil {
+			return nil, fmt.Errorf("wscodeindex: query row: %w", err)
+		}
+		pg.probeRows++
+		if len(cands) == probeMaxRows {
+			pg.probeFallback = probeFallbackRows
+			return nil, nil
+		}
+		if pathBytes += len(path); pathBytes > probeMaxPathBytes {
+			pg.probeFallback = probeFallbackBytes
+			return nil, nil
+		}
+		if !probeKeyable(name) || !probeKeyable(qname) || strings.IndexByte(path, 0) >= 0 {
+			pg.probeFallback = probeFallbackUnsupported
+			return nil, nil
+		}
+		c := probeRow{path: path, id: id, start: start, tier: tier,
+			nameLen: int32(utf8.RuneCountInString(name)), exact: 1, prefix: 1}
+		if p.exactLeaf(name) || p.exactLeaf(qname) {
+			c.exact = 0
+		}
+		if strings.HasPrefix(name, p.exact) || strings.HasPrefix(qname, p.exact) {
+			c.prefix = 0
+		}
+		c.matched = p.re.MatchString(name) || p.re.MatchString(qname)
+		cands = append(cands, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("wscodeindex: query rows: %w", err)
+	}
+	return cands, nil
+}
+
+// probeSymbol is the hydrated text of one page symbol.
+type probeSymbol struct {
+	found                  bool
+	kind, name, qname, sig string
+	end                    int
+	meta                   []byte
+}
+
+// hydrate appends the page rows, cands[page[i]] in order, to the result with
+// one batched read of their symbols' remaining columns in the query's read
+// snapshot. A symbol mapped at several paths is read once and yields one row
+// per path, each with its own Meta map. An empty page reads nothing.
+func (pg *pager) hydrate(ctx context.Context, conn *sql.Conn, cands []probeRow, page []int) error {
+	if len(page) == 0 {
+		return nil
+	}
+	syms := make(map[int64]*probeSymbol, len(page))
+	args := make([]any, 0, len(page))
+	for _, i := range page {
+		if id := cands[i].id; syms[id] == nil {
+			syms[id] = &probeSymbol{}
+			args = append(args, id)
+		}
+	}
+	pg.hydrations++
+	rows, err := conn.QueryContext(ctx, `SELECT id, kind, name, qname, sig, end_line, meta FROM symbols WHERE id IN (?`+
+		strings.Repeat(", ?", len(args)-1)+`)`, args...)
+	if err != nil {
+		return fmt.Errorf("wscodeindex: query page: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		s := probeSymbol{found: true}
+		if err := rows.Scan(&id, &s.kind, &s.name, &s.qname, &s.sig, &s.end, &s.meta); err != nil {
+			return fmt.Errorf("wscodeindex: query page row: %w", err)
+		}
+		if dst := syms[id]; dst != nil {
+			*dst = s
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("wscodeindex: query page rows: %w", err)
+	}
+	for _, i := range page {
+		c := cands[i]
+		s := syms[c.id]
+		if !s.found {
+			// The snapshot that listed the candidate holds it, so this is a
+			// store fault, never a race.
+			return fmt.Errorf("wscodeindex: query page: symbol %d missing from the read snapshot", c.id)
+		}
+		row := Row{Path: c.path, Symbol: Symbol{
+			Kind: s.kind, Name: s.name, QName: s.qname, Sig: s.sig,
+			Start: c.start, End: s.end, Tier: c.tier,
+		}}
+		if len(s.meta) > 0 {
+			var m map[string]any
+			if json.Unmarshal(s.meta, &m) == nil && len(m) > 0 {
+				row.Meta = m
+			}
+		}
+		pg.res.Rows = append(pg.res.Rows, row)
+	}
+	return nil
 }
 
 func (p *queryPlan) matches(name, qname, sig []byte) bool {

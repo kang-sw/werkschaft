@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 56d6b6ad7b534fcc
 sage-review-completeness-reviewed: 56d6b6ad7b534fcc
+completed: 2026-12-26
 ---
 
 # Code Index Warm Refresh, SQLite Optimization, and Native Windows V3 Verification (Slice 4)
@@ -57,7 +58,13 @@ Advisory Home Mac probe (2026-12-25, copy-only `devenv` DB: 150,916 syms, 12,694
 
 ## Decisions
 
+- `(8270)=a` — Owner WB `(7627)=a`, 2026-12-26 08:24 KST. Accept Slice 4 with a documented exception to the warm p95 target of <50 ms after the stop under `(7601)=b`. Office V3 measured 59.74 ms on devenv and 52.98 ms on Repo B. Both missed. Controls A and C passed at 41.44 and 41.49 ms. Post-idle and full post-edit passed at 30.03 and 46.17 ms, and all 23 query tests passed. Workdir-write post-edit measured 570.80 ms (advisory). The held ticket `261226-feat-code-index-scoped-staging-event-suppression` carries the remaining warm-latency and workdir-write work. This decision authorizes closure with the measured misses and leaves the 50 ms target unchanged.
+
+- (7601)=b / (8055)=b, Owner 2026-12-26 06:55 KST via HD. For Phase 2 this supersedes the Stage 2 remedy and post-miss closure in (57), (60) and (64). Keep the Office warm p95 gate below 50 ms. Allow 1–2 days plus review for an unsorted narrow candidate read, ordering in Go with a bounded SQL fallback and batched page hydration. Limit production edits to `internal/wscodeindex/query.go` and tests to direct coverage. No schema, migration, on-disk or Row 88 changes. If any Office repo still misses, stop with measurements and return for direction. See the Phase 2 edition.
+
 Owner-confirmed:
+
+- `(7998)=a` (Owner `(7567)=a`, 2026-12-25) extends the `(56)=a` Rule 8 exception to **four** stable metadata checks only for packed refs and unborn HEAD. A new loose ref can override a packed one without changing `packed-refs`, so these layouts check both files plus HEAD and index. macOS wrapper counts from `1b3c94399a` measured detached 2 (1 Lstat + 1 Stat), loose and linked 3 (2 Lstat + 1 Stat), packed and unborn 4 (3 Lstat + 1 Stat). Stable hits opened zero files and launched zero Git processes. Within the 2 s racy window, a loose-ref reread took 7 operations (2 Lstat + 3 Stat + 2 opens) and returned to 3 as stamps aged. Confirm these counts on native Office Windows V3 in Phase 2.
 
 - `(06)=a`: pure-Go optimistic layered design with 3-tier fallback stays intact; dirty overlay correctness is never traded for speed.
 - `(25)=ok`: central DB stays separate from `ext-cache.sqlite` and `indexer/index.db`; cold parse cap `min(4, NumCPU)`.
@@ -90,7 +97,7 @@ Auto-confirmed during fact grounding and Sage review (2026-12-25), acknowledged 
 - `(69)` (technical, design review round 2): watcher handle bound and lifetime. `maxManagerClones = 8` (`manager.go:20`) x `maxCloneSnapshots = 32` (`manager.go:23`) would imply up to 256 handles, so the `WatchSubtree` count is capped at 32 per `Manager` in total, matching the bound `(58)=a` states. Snapshots beyond the cap use `git status` + TTL and record a `(65)` fallback reason. A watcher closes when its snapshot is evicted or its clone store is closed under least-recently-used eviction, and `Close` joins it via `wg`. Rejected: 1 handle per snapshot across all clones (up to 256 handles).
 - `(65)` (technical, review): both new fallback paths (in-process HEAD -> `git rev-parse`, and `WatchSubtree` -> `git status` + TTL) increment an internal per-`Manager` counter by reason, readable by tests and logged at debug level; the timing test and the Office V3 report assert or report these counters. No new MCP tool, field, or config key (T0). Rejected: silent degradation (a permanently degraded repo would quietly restore the 38-47 ms spawn or the post-TTL stall).
 
-**Compatibility Tier: T0 transparent** (`ai-docs/manuals/release-compatibility.md:253`, Row 88). Zero new MCP tools/args, zero new `code_index.*` config keys, warm state strictly in-process, `code-index.sqlite` schema v1 preserved; the conditional Stage 2 uses a separate versioned cache file `code-index-v2.sqlite` so older binaries stay unaffected. Update the Row 88 notes if Stage 2 adds `code-index-v2.sqlite` or the deterministic sort behavior is documented.
+**Compatibility Tier: T0 transparent** (`ai-docs/manuals/release-compatibility.md`, Row 88). The amended phase preserves `code-index.sqlite` schema v1, cache names, deterministic ordering, configuration and MCP contracts. All additional query state is request-local.
 
 ## Constraints
 
@@ -166,6 +173,14 @@ Verification (quantitative):
 - Deterministic ordering tests per `(59)`: `s.tier` -> exact-leaf -> prefix -> shorter name -> `wf.path`, `s.start_line`, `s.id`, including keyset paging across windows; `Confirmed`/`Exact` counts unchanged (`fs_symbol_integration_test.go:151,210,255,278`).
 - Existing TTL tests updated cleanly under `testing.md`; `storeSchemaVersion` stays `1` for Stage 1.
 
+### Result (18e8fd4bdd) - 2026-12-25
+
+- Implemented warm HEAD resolution and per-Manager fallback counters, Stage 1 SQLite tuning with deterministic FTS keyset paging, and a portable timing test. Packed refs are capped at 8 MiB and static metadata is revalidated after 5 minutes. The cache stays at schema v1, T0 against v0.56.2.
+- On macOS, stable detached HEAD took 2 metadata checks, loose and linked refs took 3, and packed and unborn refs took 4 under `(7998)=a`. No stable hit opened a file or launched Git. A loose-ref reread inside the 2 s racy window took 7 operations and returned to 3 as stamps aged.
+- The solo macOS timing run on 17,664 files measured 100 warm queries at p50 12.17 ms, p95 27.25 ms and max 29.28 ms with zero fallbacks and 83.58 process-wide counted wrapper operations per call. This is advisory. Office V3 measurements in Phase 2 decide Stage 2.
+- Linux passed 232 package tests and skipped one real reftable fixture because the installed Git lacked support. That fixture passed on macOS. Mac checks also passed for focused HEAD and ordering tests, four manager race tests, six MCP counting and overlay tests, timing helpers including Python-only discovery, and the wait and Windows static guards. One SSH transport warning and zero Go warnings.
+- Four independent large reviewers checked `cdb516b2969a..6503b7446455`. A fresh reviewer cleared the test repair in `18e8fd4bdd`. That repair adds coverage for an already warm layout becoming unsupported, including one fallback count and one rev-parse per observation.
+
 ### Phase 2: Cross-platform `ws` dirty-hint/prefetch + Windows `wsdirwatch` subtree watcher + native Windows V3 verification
 
 Depends on Phase 1.
@@ -174,9 +189,9 @@ Goals:
 
 - Implement `(58)=a` cross-platform generation bump and bounded singleflight prefetch with the `(63)` plumbing and guarded scope, plus the `(66)` path-targeted refresh that skips `git status` for hinted and watcher paths.
 - Implement the Windows-only `WatchSubtree` mode with the `(62)` contract (watcher-healthy reuse past `snapshotTTL`, clean degradation), the `(67)` ignore rule, the `(68)` delivery barrier, the `(69)` handle cap and lifetime, and `(65)` fallback counters.
-- Run the native Windows V3 verification per `ai-docs/manuals/windows-dogfood.md`; if any Office V3 repo (`devenv` or a C++ repo) misses `<50 ms` warm p95 after Stage 1, land `(57)=a` Stage 2 here per `(60)=a`/`(64)`; a repo still missing after Stage 2 is recorded in the `### Result` with a follow-up ticket.
+- Verify the revised query path on native Office Windows V3 under `ai-docs/manuals/windows-dogfood.md` and the (7601)=b decision below.
 
-Files: `internal/mcp/server_fs_write.go`, `internal/wscodeindex/manager.go`, `index.go` (invariant comment), `snapshot.go` and `indexer.go` (`(66)` targeted refresh into the incremental path), `internal/wsdirwatch/watch*.go`, corresponding tests, and (only if Stage 2 lands in this phase) `internal/wscodeindex/store.go`, `query.go` (`ftsExpression`/`ftsStatement`, `query.go:288-359`, for `match_in=signature`/`all`), the FTS row write path in `indexer.go`, their tests, and `ai-docs/manuals/release-compatibility.md` Row 88 notes.
+Files: `internal/mcp/server_fs_write.go`, `internal/wscodeindex/manager.go`, `index.go` (invariant comment), `snapshot.go` and `indexer.go` (`(66)` targeted refresh into the incremental path), `internal/wsdirwatch/watch*.go`, corresponding tests. The approved revision adds only `internal/wscodeindex/query.go` and its direct tests.
 
 Verification (quantitative):
 
@@ -191,5 +206,108 @@ Verification (quantitative):
 - At most 32 `WatchSubtree` handles per `Manager`; watchers close on snapshot eviction, clone-store eviction, and `Close` (`(69)`).
 - `(61)=a` gates on the Office V3 run: post-edit `fs.grep` p95 `<100 ms`, and post-idle (`>2 s`) warm p95 `<50 ms` on `devenv` with a healthy watcher.
 - Waits use unified `wstestutil.Wait*`; `CGO_ENABLED=0` cross-builds for `darwin/arm64`, `linux/amd64`, `windows/amd64` pass.
-- Native Windows V3 report on the Office PC: 0 V3/SQLite lock errors, warm p95 `<50 ms` on `devenv` + C++ repos (any repo still missing after Stage 2 is recorded with a follow-up ticket per `(60)=a`), post-TTL and post-edit latency against the `(61)=a` gates, `(65)` fallback counters, and file-op counts per `performance.md` Rule 7.
+- Native Windows V3 report on the Office PC: 0 V3/SQLite lock errors, warm p95 `<50 ms` on `devenv` and each Office repo (stop on any miss under `(7601)=b`), post-TTL and post-edit latency against the `(61)=a` gates, `(65)` fallback counters, and file-op counts per `performance.md` Rule 7.
 - Static, wait, and process guards pass: `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, `TestWindowsTestStaticGuards`, `TestTestwaitRatchet`.
+
+#### Local checkpoint at `723e5361af`
+
+Phase 2 stays open for native Office V3. The branch includes guarded write hints and background prefetch, targeted overlays and Windows subtree watches. An admitting foreground search rechecks dirty paths that a prior guard denied. Guardless reads keep the TTL. A fake watcher reproduced the indefinite omission fixed in `73d8e20383` and `562e0f5fa8`. A separate intermittent credential-alias test failure under load passed three isolated retries. Its cause remains unconfirmed.
+
+- Under `(8050)`, each retained watcher event still advances the root generation under `(62)`. A root can start at most one watcher-triggered background `git status` between foreground refreshes. This bounds idle Git scans during build churn. Targeted reads can continue until a batch needs another status. That batch stays pending for the next refresh. On path-list overflow the root requires a full refresh and discards the list. The refresh rechecks all prior dirty fingerprints. Write hints, guard checks and the freshness guarantees in `(06)=a`, `(62)`, `(66)` and `(67)` still apply.
+- Full review covered `effeaff5ee..93ca838ae4` after integrating the usage search, C/C++ and router changes. Fresh correctness and performance reviews covered the repair in `93ca838ae4..723e5361af`.
+- On macOS, 490 index and 357 MCP cases passed, plus 115 and 65 cases respectively under targeted race checks repeated five times. The unchanged directory watcher passed 26 cases and skipped one kqueue basename check. All four guards, the three target builds, Windows test compilation and Windows vet passed. No Go warnings.
+
+The seven opt-in timing tests passed on macOS, where post-edit and post-idle targets are advisory. The final clone had 17,748 files. Each latency test ran alone. The counts below cover process-wide wrapper calls during each search. The fallback maps were empty. macOS uses the TTL without a native subtree watcher.
+
+| Search at `723e5361af` | Samples | p50 (ms) | p95 (ms) | Counted file operations per search |
+|---|---:|---:|---:|---:|
+| Warm | 100 | 14.23 | 40.46 | 80.27 |
+| Immediately after in-place edit | 40 | 930.60 | 1883.49 | 3.00 |
+| Immediately after scoped replacement | 40 | 803.22 | 960.17 | 3.00 |
+| After more than 2 s idle | 24 | 801.76 | 948.78 | 3.00 |
+
+Warm p95 met 50 ms and missed the 30 ms stretch goal. The other three p95 values missed their respective targets in every Mac run. In the same row order, earlier p95 values in ms were 32.87, 189.52, 191.95 and 337.82 at `562e0f5fa8`, and 35.42, 532.29, 554.57 and 562.16 at `93ca838ae4`. The timings alone do not isolate the source of this variation. Office V3 decides the gates and Stage 2.
+
+#### Edition (f2817adc68) - 2026-12-26
+
+At `be478a193b` Office V3 warm p95 in ms was 73.13 on devenv, 45.12 on A, 76.65 on B and 42.89 on C. Healthy devenv passed post-idle (42.85) and in-place post-edit (55.34). Scoped replacement remained advisory at 557.60 under (8045). No V3/SQLite lock errors occurred. Diagnostic profiles (8056) implicated SQLite's bounded ordering tree and column conversions, plus page reads on `Res`. Precreating the config home did not reduce file operations or warm p95.
+
+Under (7601)=b / (8055)=b the revised candidate query must keep the same FTS, worktree, parser and kind filters. Bound rows and retained bytes. Process only a complete candidate set in Go. On overflow close the probe and use the existing ordered SQL path before any Include callback. Keep one deferred read snapshot for validation, candidate reads, any fallback and one batched page fetch. Preserve tier, exact-leaf, prefix, shorter name, path, start and ID order, Include before scoped cap before RE2, exact counts, duplicate paths and paging. Check plan shape, reference parity, fallback and hydration. Rerun the unchanged Office gates after review.
+
+#### Office V3 verification handoff
+
+Follow `ai-docs/manuals/windows-dogfood.md` on native Windows with V3 enabled, a local fixed drive outside OneDrive for both the checkout and TEMP, Git, Go and the pinned Core98 pack. Use the reviewed branch and a dedicated PowerShell from `agents-plugin-tool`. Set `WS_CODE_INDEX_TIMING_GRAMMAR_DIR` to the pack's absolute grammar blob directory if it is outside the module cache. Run each timing test alone to keep the process-wide wrapper counters interpretable. Keep logs outside the fixture. Set `$repoA`, `$repoB` and `$repoC` to the same three Office repository paths (A and B C++, C Rust) before running. Preserve each log and exit code so a failed gate on one repository leaves the rest measurable.
+
+```powershell
+$devenv = (Resolve-Path ..).Path
+$logs = Join-Path $env:TEMP ("index-v3-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $logs | Out-Null
+$env:GOCACHE = (go env GOCACHE)
+$env:GOMODCACHE = (go env GOMODCACHE)
+$env:HOME = $logs
+$env:TEMP = $env:TMP = $env:TMPDIR = $logs
+$env:XDG_CONFIG_HOME = Join-Path $logs 'config'
+$env:XDG_DATA_HOME = Join-Path $logs 'data'
+$env:XDG_CACHE_HOME = Join-Path $logs 'cache'
+$env:WS_MCP_NAMESPACE = $null
+$env:WS_RSRC_DEV_CHECKOUT = $null
+function Invoke-IndexVerification($label, $package, $pattern, $timeout, [switch]$Timing) {
+    $options = @('-count=1', '-v', '-timeout', $timeout, '-run', $pattern)
+    if ($Timing) { $options += @('-tags', 'timing') }
+    $log = Join-Path $logs "$label.log"
+    go test @options $package *> $log
+    $code = $LASTEXITCODE
+    Select-String -Path $log -Pattern '--- FAIL|DATA RACE|panic|WARN|--- SKIP|file ops|p95=|fallbacks|^ok\s'
+    "$label exit=$code log=$log"
+}
+$repos = @($devenv, $repoA, $repoB, $repoC)
+$env:CGO_ENABLED = '0'
+$env:WS_CODE_INDEX_TIMING_P95 = '50ms'
+$env:WS_CODE_INDEX_TIMING_QUERIES = $null
+$env:WS_CODE_INDEX_TIMING_KINDS = $null
+Invoke-IndexVerification subtree ./internal/wsdirwatch '^Test(WatchSubtree|Subtree|WatchReportsEntryNames)' '15m'
+Invoke-IndexVerification index ./internal/wscodeindex '^Test(Head|Manager|Targeted|Dirty|Watch|Prefetch|Query)' '20m'
+Invoke-IndexVerification mcp ./internal/mcp '^Test(FSSymbol|FSGrep|CodeIndex|DoFSGrepSymbol|FSWrite|FSEdit)' '50m'
+$i = 0
+foreach ($repo in $repos) {
+    if (!$repo) { throw 'Set repoA, repoB and repoC to the Office checkouts' }
+    $env:WS_CODE_INDEX_TIMING_SOURCE = (Resolve-Path $repo).Path
+    Invoke-IndexVerification "warm-$i" ./internal/mcp '^TestFSSymbolWarmDefinitionLatency$' '50m' -Timing
+    $i++
+}
+$env:WS_CODE_INDEX_TIMING_SOURCE = $devenv
+Invoke-IndexVerification refresh ./internal/mcp '^TestFSSymbolRefreshLatency$' '50m' -Timing
+```
+
+- Check exits and skips for each command. Confirm `TestWatchSubtreeNativeDeliversNestedChangesDrainsAndCloses`, `TestWatchWindowsNativeExternalEdit`, watcher admission and teardown. Distinguish injected overflow coverage from any real kernel overflow observed under bulk churn in a disposable clone. Check that the MCP fixture sees external edits with live watchers. Confirm the `(7998)=a` stable 2/3/4 checks and 7-to-3 racy transition. Report V3/SQLite lock errors (expect zero), fallback counts by reason, p50/p95, wrapper-only file operations per call and before/after file activity per Rule 7. Counters exclude raw filesystem calls including the classification `Lstat`. Check for first-sample outliers after the cohort’s own `git status`, which can update the index.
+- If feasible, also watch a disposable Windows worktree during a real in-tree build. For `(8050)`, trace the background `git status` count between foreground searches and record watcher fallbacks and warm p95 separately. The timing tests clone HEAD, so building in the source checkout alone does not exercise their watcher.
+- Under `(7601)=b`, stop on any Office warm p95 at or above 50 ms. Report the measurements with Phase 2 open for direction.
+- On devenv with a healthy watcher, require p95 below 50 ms after idle and below 100 ms after in-place edits. Report scoped replacements separately under `(8045)`. If their p95 reaches 100 ms or more, record the gap explicitly and propose registering exact staging paths before creation for watched roots only, excluding them until publication and delivery while keeping the final target visible.
+- Carry this limitation into the Phase 2 Result. The watcher drops Git internals except observed `.git/info/exclude` and `.git/config` changes. All unknown and untracked paths go through Git. An external ignore source change alone can leave previously untracked paths visible or missing until a new in-root untracked or unknown path event, cold start or full status refresh. No extra warm stats are spent on external ignore files.
+
+### Result (bc107197bd) - 2026-12-26
+
+The Owner accepted the two warm latency misses under `(8270)=a`. Phase 2 delivered guarded write hints, bounded prefetch, targeted overlay refresh, Windows subtree watches and the query-only revision. Small, case-sensitive name-literal pages use an unsorted six-column FTS read, Go ordering and batched page hydration in one read snapshot. A probe beyond 16,384 candidates or 4 MiB of paths, or with unsupported text, falls back to ordered SQL before invoking Include. Compatibility remains T0 with no schema, cache filename or protocol change.
+
+Native Office Windows V3 ran on `becdac93e9` with Go 1.26.3, CGO disabled, the pinned Core98 v0.59.0 pack, V3 and DLP active. Latencies are in milliseconds. Prior p95 is from `be478a193b`. File operations are process-wide wrapper counts per search.
+
+| Cohort | n | p50 | Prior p95 | Final p95 | File ops | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| Warm devenv | 100 | 35.93 | 73.13 | 59.74 | 38.95 | Miss, accepted exception |
+| Warm B (C++) | 100 | 31.52 | 76.65 | 52.98 | 38.97 | Miss, accepted exception |
+| Warm A (C++) | 100 | 33.67 | 45.12 | 41.44 | 38.95 | Pass |
+| Warm C (Rust) | 100 | 29.00 | 42.89 | 41.49 | 38.96 | Pass |
+| Post-idle devenv | 24 | 25.78 | 42.85 | 30.03 | 38.96 | Pass, <50 ms |
+| Full post-edit | 40 | 36.21 | 55.34 | 46.17 | 41.02 | Pass, <100 ms |
+| Workdir-write post-edit | 40 | 538.07 | 557.60 | 570.80 | 40.95 | Advisory miss |
+
+Office passed 23/23 query tests including all seven probe tests. The watcher stayed healthy, advancing three generations per full edit and eight per scoped replacement, with no generation change over idle. All six commands reported zero lock errors, warnings or skips. Manager fallback maps were empty. They do not expose per-query probe fallback. The earlier native run also passed 22 subtree, 93 index and 99 MCP cases, with four symlink-related skips across index and MCP. The isolated Mac warm cohort at `becdac93e9` measured p50/p95 10.21/24.52 ms with 83.58 wrapper operations per search.
+
+Full review covered `f2817adc68..becdac93e9` with clean correctness, fit, test and performance receipts. The later merge of develop `9f2a5b2b2a` into `bc107197bd` left all reviewed Go paths unchanged. Local verification after that merge passed 497 index, 26 directory watcher and 101 targeted MCP cases, all four static/process guards, and targeted race checks (62 index and 9 MCP). One macOS basename test skipped because kqueue may omit entry names. Untagged vet and Windows test compilation passed for all three packages. CGO-free ws-mcp builds passed for darwin/arm64, linux/amd64 and windows/amd64. Zero Go warnings. The Office measurements above remain tied to the pre-merge reviewed commit.
+
+The held ticket `261226-feat-code-index-scoped-staging-event-suppression` carries the remaining warm-latency and workdir-write work. Under `(67)`, changes to an external ignore source alone can leave previously untracked paths visible or missing until an in-root untracked or unknown event, cold start or full status refresh. The watcher observes in-tree ignore changes, `.git/info/exclude` and `.git/config`, and sends unknown and untracked paths through Git without extra warm stats for external ignore files.
+
+
+## Resolution (2026-12-26)
+
+Owner WB (7627)=a / (8270)=a accepted the documented Office warm p95 exception. Four clean full-review receipts cover f2817adc68..becdac93e9. Post-review merge bc107197bd kept the reviewed code unchanged. Remaining latency work is carried by 261226-feat-code-index-scoped-staging-event-suppression.

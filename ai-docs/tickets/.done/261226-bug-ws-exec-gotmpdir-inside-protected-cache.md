@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 3423abaf7dbcf3b6
 sage-review-design-reviewed: 3423abaf7dbcf3b6
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # ws exec per-job GOTMPDIR lands inside the protected daemon cache
@@ -182,3 +183,60 @@ Verification:
   `TestFSBraceBasenameGlobs` with `GOTMPDIR` set to the per-job path the
   regression test obtains from the new Hosted launch. Record in `### Result`
   that the restaged end-to-end check was not run.
+
+### Result (fa3c3da63f) - 2026-12-26
+
+Grounded consumer: the Go 1.26 `testing` package. `t.TempDir()` creates its
+directory under `$GOTMPDIR` when set. A probe showed `t.TempDir()` landing
+under the injected GOTMPDIR while `os.TempDir()` stayed at `$TMPDIR`. So
+internal/mcp fixtures rooted at `t.TempDir()` landed inside the guarded
+cache, and the (8145) premise holds.
+
+Landed (range `60d755abb8..fa3c3da63f`, incl. merge of develop `4b63f7b8e3`, mockup-only):
+
+- `c36390f902` (`internal/execjob/dev_go_wsdev*.go`, wsdev-only):
+  - Per-job GOTMPDIR is now `<os.TempDir()>/ws-gotmp-<sha256(Clean(ExitDir))[:12]>/<exec id>`.
+  - `devGoTmpRoots` is shared by `devInit` (ExitDir) and `devLegacyLaunchEnv`
+    (CacheRoot + `dashboard/exec-exits`), so both derive the same root.
+  - (8211) The old `<ExitDir>/gotmp` stays ws-owned. Its children go through
+    the same identity-checked sweep and claim, and the emptied old root is
+    removed.
+  - (8210)/(8213) These refusals fail closed with one log line:
+    - a root beneath ExitDir, the cache above it, the default cache root or
+      the home default cache, checked before mkdir and on the resolved
+      spelling;
+    - Unix only: a root not owned by the euid or with group/other mode bits.
+  - A wsdev TestMain isolates the temp-dir seam, so no `ws-gotmp-*` roots leak.
+- `cd37c49e32` (8146) `TestExecGoTmpDirGuardedFS` (`internal/mcp/exec_gotmp_guard_wsdev_test.go`):
+  - A real Hosted `exec.run` launches the test binary as a helper.
+  - The helper calls `t.TempDir()` and runs fs.write/read/grep against the
+    guarded cache.
+  - Red against the pre-fix execjob files (protected refusal); green at HEAD.
+- `bba06548eb`, `fa3c3da63f` (8212): adds testing.md review-sweep step 6, the
+  wsdev lane (`./internal/execjob` plus the focused mcp regression test). CI
+  and the shard scripts are unchanged.
+
+Verification:
+
+- go vet passes untagged, with wsdev, and with GOOS=windows wsdev (execjob,
+  mcp). GOOS=windows go build -tags wsdev passes.
+- `go test -tags wsdev -count=1 ./internal/execjob` ok (55s).
+- Targeted `-race` over the TestDevGo* sweep/cleanup/refusal tests ok.
+- `TestExecGoTmpDirGuardedFS` passes.
+- `TestFSBraceBasenameGlobs` passes with GOTMPDIR at a `$TMPDIR` path outside
+  the cache and fails with the live pre-fix daemon's cache GOTMPDIR.
+- `TestWindowsTestStaticGuards` and `./internal/wstestutil` ok.
+- 0 `ws-gotmp-*` entries left in `$TMPDIR`.
+
+Not run: the restaged-daemon end-to-end check through ws exec. The lead owns
+daemon reloads after landing.
+
+Review: full, four large lenses (correctness, fit, test, performance), round
+1 clean with Minor only. The fit Minor on testing.md wording was fixed in
+`fa3c3da63f`. Remaining Minors are left as follow-up candidates:
+
+- ownership recognition depends on the checking process's TMPDIR;
+- a contrived re-created-root race on multi-user Linux;
+- the Windows shared TEMP assumption;
+- `ws-gotmp-*` roots from other packages' Hosted tests under `-tags wsdev`;
+- duplicated guard and fixture helpers.
