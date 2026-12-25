@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,6 +105,20 @@ type cloneState struct {
 
 // NewManager returns an idle manager. Close releases it.
 func NewManager() *Manager { return newManager(managerConfig{}) }
+
+// NewManagerWithGrammarSource is NewManager with the Core98 pack fetched
+// through client from packURL instead of the default transport and the
+// release URL; a configured mirror is still tried first. client must not be
+// nil. The protections are unchanged: packURL and every redirect hop must be
+// HTTPS without credentials, and the embedded SHA256SUMS verify the pack and
+// every extracted file. It lets a host or test pin the grammar source.
+func NewManagerWithGrammarSource(client *http.Client, packURL string) *Manager {
+	if client == nil {
+		panic("wscodeindex: NewManagerWithGrammarSource needs a non-nil client")
+	}
+	sums, err := parseGrammarSums(grammarSumsFile)
+	return newManager(managerConfig{loader: newGrammarLoaderWith(sums, err, client, packURL)})
+}
 
 func newManager(cfg managerConfig) *Manager {
 	if cfg.gcInterval == 0 {
