@@ -591,7 +591,10 @@ async function runElectron() {
     // intercepts the receiver's post to the shell (window.parent.postMessage
     // resolves to this own property): a shell capture listener with
     // stopImmediatePropagation did not reliably keep the shell's own listener
-    // from consuming the ack under Windows Electron 45 (run-QITsEv).
+    // from consuming the ack under Windows Electron 45 (run-QITsEv). The
+    // native post is restored on that first ack: forwarding through this
+    // shell-realm wrapper would make the shell the incumbent, so the retry
+    // would arrive with e.source === shell window and be ignored (run-2Xw6aX).
     await js(wc, `(() => {
       const target = ${receiver}.defaultView;
       window.requests = [];
@@ -599,14 +602,14 @@ async function runElectron() {
       target.addEventListener('message', e => {
         if (e.origin === location.origin && e.source === window && e.data?.wsShell === 'camera-attach') requests.push(e.data);
       },true);
+      addEventListener('message', e => {
+        if (e.origin === location.origin && e.source === target && e.data?.wsShell === 'camera-ack') acks.push(e.data);
+      },true);
       const post = window.postMessage;
-      window.restoreShellPost = () => { window.postMessage = post; };
       window.postMessage = function dropFirstAck(data, ...rest) {
-        if (data?.wsShell === 'camera-ack') {
-          acks.push(data);
-          if (acks.length === 1) return;
-        }
-        return post.call(this, data, ...rest);
+        if (data?.wsShell !== 'camera-ack') return post.call(this, data, ...rest);
+        window.postMessage = post;
+        acks.push(data);
       };
     })()`);
     press('Enter');
@@ -642,7 +645,6 @@ async function runElectron() {
     assert.equal(secondary.webContents.listenerCount('before-input-event'), inputBaseline.get(secondary.webContents.id) + 1);
     press('Enter');
     await waitFor('retry acknowledged', 'acks.length===2');
-    await js(wc, 'restoreShellPost()');
     await cleanCamera();
     assert.equal(await state(), 'idle');
     assert.deepEqual(await js(wc, 'acks'), [ack,ack]);
