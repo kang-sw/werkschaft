@@ -1184,8 +1184,16 @@ func (h *recycleCountingProxyHost) creations() int {
 
 func recycleAssertOneServerCreation(t *testing.T, fx *recycleFixture, where string) {
 	t.Helper()
-	if n := fx.proxyGen.creations(); n != 1 {
-		t.Fatalf("%s: /mcp server creations = %d, want exactly 1 (cached server reused)", where, n)
+	recycleAssertServerCreations(t, fx, where, 1)
+}
+
+// recycleAssertServerCreations counts /mcp server creations since
+// fx.serverBase, so a discovery worker's own server never counts as
+// measured evidence.
+func recycleAssertServerCreations(t *testing.T, fx *recycleFixture, where string, want int) {
+	t.Helper()
+	if n := fx.proxyGen.creations() - fx.serverBase; n != want {
+		t.Fatalf("%s: measured /mcp server creations = %d, want exactly %d", where, n, want)
 	}
 }
 
@@ -1231,6 +1239,9 @@ type recycleFixture struct {
 	// once turn2Set), bounding per-turn probe summaries.
 	turn2In  int
 	turn2Set bool
+	// serverBase is the /mcp server creation count measured evidence
+	// starts from (a settled discovery worker's server is excluded).
+	serverBase int
 }
 
 func (f *recycleFixture) mcpURL() string {
@@ -1481,17 +1492,13 @@ func recyclePrompt(file, value, sessionKey string) string {
 	return fmt.Sprintf("Call the ws MCP %s tool exactly once to write the file %s in your current working directory with exact content %q.%s Do not use native file tools or any other tool. After the write succeeds, return only the exact content you wrote.", recycleScenarioTool, file, value, keyClause)
 }
 
-func runRecycleScenario(t *testing.T, fx *recycleFixture) {
+// recycleSpawn starts a workdir-write agy.small worker and returns its
+// reply id.
+func recycleSpawn(t *testing.T, fx *recycleFixture, prompt string) string {
 	t.Helper()
-	val1 := "RECYCLE-PROBE-1-" + randRecycleHex(t, 4)
-	val2 := "RECYCLE-PROBE-2-" + randRecycleHex(t, 4)
-	file1, file2 := "written1.txt", "written2.txt"
-	fx.probes = []string{val1, val2}
-	fx.stages.mark("spawn")
-
 	res, err := fx.runner.AgentSpawn(fx.parent, wsagent.AgentSpawnRequest{
 		Tier:      "agy.small",
-		Prompt:    recyclePrompt(file1, val1, ""),
+		Prompt:    prompt,
 		Authority: string(wsagent.PermissionWorkdirWrite),
 	})
 	if err != nil {
@@ -1501,9 +1508,14 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if replyID == "" {
 		t.Fatalf("AgentSpawn address (%s), want id:<reply>", recycleShape(res.Address))
 	}
-	fx.replyID = replyID
+	return replyID
+}
 
-	rec1 := recycleWaitRecord(t, fx, replyID, "turn 1 launch record", func(rec wsagent.Record) (bool, string) {
+// recycleWaitLaunched waits until replyID's process holds a token,
+// capability, host pid and gs- shard holder.
+func recycleWaitLaunched(t *testing.T, fx *recycleFixture, replyID, what string) wsagent.Record {
+	t.Helper()
+	return recycleWaitRecord(t, fx, replyID, what, func(rec wsagent.Record) (bool, string) {
 		if rec.MCPToken == "" {
 			return false, "mcp token not yet issued"
 		}
@@ -1514,10 +1526,207 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 			return false, "host pid not yet recorded"
 		}
 		if !strings.HasPrefix(rec.HolderID, "gs-") {
-			return false, "holder id = " + rec.HolderID + ", want gs- shard holder"
+			return false, "holder id is not a gs- shard holder yet"
 		}
 		return true, ""
 	})
+}
+
+// recycleWaitTurn waits for a settled done turn whose mark is beyond
+// after (nil for a conversation's first turn), so a stale completion
+// never satisfies a later turn.
+func recycleWaitTurn(t *testing.T, fx *recycleFixture, replyID, what string, after *uint64) wsagent.Record {
+	t.Helper()
+	return recycleWaitRecord(t, fx, replyID, what, func(rec wsagent.Record) (bool, string) {
+		if after != nil && rec.LastTurn != nil && rec.LastTurn.Mark <= *after {
+			return false, "the turn has not settled yet"
+		}
+		return recycleTurnDone(rec)
+	})
+}
+
+// recycleWaitParked waits for replyID's idle park: capability revoked,
+// tok retained and holder released.
+func recycleWaitParked(t *testing.T, fx *recycleFixture, replyID, tok, what string) {
+	t.Helper()
+	recycleWaitRecord(t, fx, replyID, what, func(rec wsagent.Record) (bool, string) {
+		if rec.Capability != "" {
+			return false, "capability still present"
+		}
+		if rec.MCPToken != tok {
+			return false, "mcp token not retained"
+		}
+		if rec.HolderID != "" {
+			return false, "holder still bound"
+		}
+		return true, ""
+	})
+}
+
+// recycleWaitFile waits until file in the fixture root holds exactly val.
+func recycleWaitFile(t *testing.T, fx *recycleFixture, file, val, what string) {
+	t.Helper()
+	wstestutil.Wait(t, what, func() (bool, string) {
+		data, err := os.ReadFile(filepath.Join(fx.root, file))
+		if err != nil {
+			return false, recycleErrClass(err)
+		}
+		return string(data) == val, "file content mismatch"
+	})
+}
+
+// recycleWaitProbe waits for val as contiguous sid reply text on the
+// physical inbound wire at or after offset from.
+func recycleWaitProbe(t *testing.T, fx *recycleFixture, from int, sid, val, what string) {
+	t.Helper()
+	wstestutil.Wait(t, what, func() (bool, string) {
+		_, in := fx.physObs.snapshot()
+		ev := recycleProbeSince(in, from, sid, val)
+		return ev.matched, "probe value not seen as contiguous session reply text on the physical inbound wire: " + ev.String()
+	})
+}
+
+// recycleSessionCloses counts physical session/close frames for sid at
+// or after outbound offset from.
+func recycleSessionCloses(events []recycleWireEvent, from int, sid string) int {
+	n := 0
+	for _, ev := range events[min(from, len(events)):] {
+		if ev.method == "session/close" && ev.sessionID == sid {
+			n++
+		}
+	}
+	return n
+}
+
+// recycleWaitSessionClose waits for a physical session/close of sid at or
+// after outbound offset from.
+func recycleWaitSessionClose(t *testing.T, fx *recycleFixture, from int, sid, what string) {
+	t.Helper()
+	wstestutil.Wait(t, what, func() (bool, string) {
+		out, _ := fx.physObs.snapshot()
+		return recycleSessionCloses(out, from, sid) >= 1, "no session/close for the session on the physical wire yet"
+	})
+}
+
+// recycleCutoverOn reports whether rec's bound process started under the
+// exec cutover (Record.ExecCutoverHolder names its current holder).
+func recycleCutoverOn(rec wsagent.Record) bool {
+	return rec.ExecCutoverHolder != "" && rec.ExecCutoverHolder == rec.HolderID
+}
+
+// recycleAssertStarts proves physical starts since base (the discovery
+// worker's) are either none, with pid being the last host base started
+// (the measured worker reused that live host), or exactly one at pid.
+// It returns whether the measured worker shares the discovery host.
+func recycleAssertStarts(t *testing.T, fx *recycleFixture, base []int, pid int, where string) bool {
+	t.Helper()
+	starts := fx.starter.starts()
+	if len(starts) < len(base) || !slices.Equal(starts[:len(base)], base) {
+		t.Fatalf("%s: physical starts = %s, want the prefix %s", where, recycleFormatInts(starts), recycleFormatInts(base))
+	}
+	extra := starts[len(base):]
+	switch {
+	case len(extra) == 0 && len(base) > 0 && base[len(base)-1] == pid:
+		return true
+	case len(extra) == 1 && extra[0] == pid:
+		return false
+	}
+	t.Fatalf("%s: measured physical starts = %s after %s, want at most one start, at pid %d", where, recycleFormatInts(extra), recycleFormatInts(base), pid)
+	return false
+}
+
+// recycleDiscovery is the sanitized-ready evidence a settled cold
+// discovery worker leaves for exclusion from measured evidence.
+type recycleDiscovery struct {
+	replyID, sid, tok, capability string
+	servers                       int
+	initN, listN, callN           int
+}
+
+// runRecycleDiscovery launches a real disposable discovery worker on the
+// fixture's runner and AGY backend with cold defaults (decision 7945):
+// its actual ACP initialize reports the harness version, so it starts
+// with the exec cutover off, and a later fresh start may turn it on, a
+// static policy change that rotates per (6659). Its separate reply id
+// keeps that expected cold rotation away from the measured alias. It
+// returns only once the discovery turn, its write, its proxy calls, its
+// idle park and its physical session/close have settled, so nothing of
+// it crosses into measurement.
+func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
+	t.Helper()
+	val := "RECYCLE-COLD-" + randRecycleHex(t, 4)
+	const file = "discovery.txt"
+	outBase, inBase := fx.physObs.offsets()
+	creationsBase := fx.proxyGen.creations()
+	initB, listB, callB, _, _ := fx.counter.snapshot()
+	startsBase := fx.starter.starts()
+	fx.probes = []string{val}
+	fx.stages.mark("discovery_spawn")
+	replyID := recycleSpawn(t, fx, recyclePrompt(file, val, ""))
+	fx.replyID = replyID
+	rec := recycleWaitLaunched(t, fx, replyID, "discovery worker launch record")
+	done := recycleWaitTurn(t, fx, replyID, "discovery worker turn completion", nil)
+	if recycleCutoverOn(rec) || done.ExecCutoverHolder != "" {
+		t.Fatal("cold discovery worker started under the exec cutover; want native tools before any process reported its harness version")
+	}
+	if done.SessionID == "" {
+		t.Fatal("discovery worker settled without a session id")
+	}
+	fx.sid = done.SessionID
+	recycleWaitFile(t, fx, file, val, "discovery worker written file")
+	recycleWaitProbe(t, fx, inBase, done.SessionID, val, "discovery worker physical inbound text")
+	recycleWaitParked(t, fx, replyID, rec.MCPToken, "discovery worker idle park")
+	recycleWaitSessionClose(t, fx, outBase, done.SessionID, "discovery worker physical session/close")
+	fx.stages.mark("discovery_parked")
+
+	initN, listN, callN, statuses, _ := fx.counter.snapshot()
+	if initN-initB < 1 || listN-listB < 1 || callN-callB < 1 {
+		t.Fatalf("discovery worker proxy initialize=%d tools/list=%d tools/call=%d, want each >=1", initN-initB, listN-listB, callN-callB)
+	}
+	for _, st := range statuses[callB:] {
+		if st != http.StatusOK {
+			t.Fatalf("discovery worker tools/call HTTP status = %d, want 200", st)
+		}
+	}
+	servers := fx.proxyGen.creations() - creationsBase
+	if servers != 1 {
+		t.Fatalf("discovery worker /mcp server creations = %d, want exactly 1", servers)
+	}
+	if starts := fx.starter.starts(); len(starts) != len(startsBase)+1 || starts[len(starts)-1] != rec.HostPID {
+		t.Fatalf("discovery worker physical starts = %s, want one new start at its pid %d", recycleFormatInts(starts), rec.HostPID)
+	}
+	t.Logf("recycle discovery cold exec_cutover=false server_creations=%d initialize=%d tools_list=%d tools_call=%d parked=true session_close=true", servers, initN-initB, listN-listB, callN-callB)
+	return recycleDiscovery{
+		replyID: replyID, sid: done.SessionID, tok: rec.MCPToken, capability: rec.Capability,
+		servers: servers, initN: initN - initB, listN: listN - listB, callN: callN - callB,
+	}
+}
+
+func runRecycleScenario(t *testing.T, fx *recycleFixture) {
+	t.Helper()
+	cold := runRecycleDiscovery(t, fx)
+	// Measured evidence starts here: every wire slice, counter, start
+	// and server creation below is taken relative to these baselines.
+	physOutBase, physInBase := fx.physObs.offsets()
+	_, virtInBase := fx.virtObs.offsets()
+	initB, listB, callB, _, _ := fx.counter.snapshot()
+	startsBase := fx.starter.starts()
+	fx.serverBase = fx.proxyGen.creations()
+
+	val1 := "RECYCLE-PROBE-1-" + randRecycleHex(t, 4)
+	val2 := "RECYCLE-PROBE-2-" + randRecycleHex(t, 4)
+	file1, file2 := "written1.txt", "written2.txt"
+	fx.probes = []string{val1, val2}
+	fx.sid = ""
+	fx.stages.mark("spawn")
+
+	replyID := recycleSpawn(t, fx, recyclePrompt(file1, val1, ""))
+	if replyID == cold.replyID {
+		t.Fatal("measured worker reused the discovery worker's reply id")
+	}
+	fx.replyID = replyID
+
+	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
 	tok1, cap1, holder1, pid1 := rec1.MCPToken, rec1.Capability, rec1.HolderID, rec1.HostPID
 	wsKey := rec1.WSKey
 	if wsKey == "" {
@@ -1526,52 +1735,50 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	t.Logf("recycle turn1 launched holder_present=true pid=%d", pid1)
 	fx.stages.mark("turn1_launched")
 
-	recycleWaitRecord(t, fx, replyID, "turn 1 completion", recycleTurnDone)
+	rec1Done := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
 	fx.stages.mark("turn1_done")
-	rec1Done := recycleRecord(t, fx, replyID)
 	if rec1Done.LastTurn == nil {
 		t.Fatal("turn 1 finished without a settled turn")
 	}
 	mark1 := rec1Done.LastTurn.Mark
+	// The discovery worker's actual ACP initialize taught the runner the
+	// harness version, so the measured worker starts under the cutover
+	// and its idle recycle crosses no static policy change.
+	if !recycleCutoverOn(rec1) || !recycleCutoverOn(rec1Done) {
+		t.Fatalf("measured turn 1 exec cutover launch=%t settled=%t, want on for the bound holder after cold discovery", recycleCutoverOn(rec1), recycleCutoverOn(rec1Done))
+	}
 
 	// Resolve the session before any text evidence is matched: probe
 	// text only counts on that session's reply stream.
 	sid := rec1Done.SessionID
 	if sid == "" {
 		_, in := fx.physObs.snapshot()
-		sid = recycleSessionID(in)
+		sid = recycleSessionID(in[physInBase:])
 	}
 	if sid == "" {
 		t.Fatal("no session id observed on physical wire or record after turn 1")
 	}
+	if sid == cold.sid {
+		t.Fatal("measured session conflated with the discovery worker's session")
+	}
 	fx.sid = sid
 
 	// Turn 1 effect + physical text evidence.
-	wstestutil.Wait(t, "turn 1 written file", func() (bool, string) {
-		data, err := os.ReadFile(filepath.Join(fx.root, file1))
-		if err != nil {
-			return false, err.Error()
-		}
-		return string(data) == val1, "file content mismatch"
-	})
+	recycleWaitFile(t, fx, file1, val1, "turn 1 written file")
 	fx.stages.mark("turn1_file")
-	wstestutil.Wait(t, "turn 1 physical inbound text", func() (bool, string) {
-		_, in := fx.physObs.snapshot()
-		ev := recycleProbeSince(in, 0, sid, val1)
-		return ev.matched, "probe value not seen as contiguous session reply text on physical inbound wire: " + ev.String()
-	})
+	recycleWaitProbe(t, fx, physInBase, sid, val1, "turn 1 physical inbound text")
 	fx.stages.mark("turn1_text")
 
 	init1, list1, call1, statuses1, _ := fx.counter.snapshot()
-	if init1 < 1 || list1 < 1 || call1 < 1 {
-		t.Fatalf("turn 1 counting proxy: initialize=%d tools/list=%d tools/call=%d, want each >=1", init1, list1, call1)
+	if init1-initB < 1 || list1-listB < 1 || call1-callB < 1 {
+		t.Fatalf("turn 1 counting proxy: initialize=%d tools/list=%d tools/call=%d, want each >=1", init1-initB, list1-listB, call1-callB)
 	}
-	for _, st := range statuses1 {
+	for _, st := range statuses1[callB:] {
 		if st != http.StatusOK {
 			t.Fatalf("turn 1 model tools/call HTTP status = %d, want 200", st)
 		}
 	}
-	t.Logf("recycle turn1 proxy initialize=%d tools_list=%d tools_call=%d statuses=%s", init1, list1, call1, recycleFormatInts(statuses1))
+	t.Logf("recycle turn1 proxy initialize=%d tools_list=%d tools_call=%d statuses=%s", init1-initB, list1-listB, call1-callB, recycleFormatInts(statuses1[callB:]))
 	bind1, void1 := recycleBindingVoid(t, fx, tok1)
 	recycleAssertOneServerCreation(t, fx, "turn 1")
 
@@ -1582,26 +1789,10 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 
 	// Idle stop parks the session: capability revoked, token retained,
 	// holder released, physical session/close observed, one start only.
-	recycleWaitRecord(t, fx, replyID, "idle park", func(rec wsagent.Record) (bool, string) {
-		if rec.Capability != "" {
-			return false, "capability still present"
-		}
-		if rec.MCPToken != tok1 {
-			return false, "mcp token not retained"
-		}
-		if rec.HolderID != "" {
-			return false, "holder still bound: " + rec.HolderID
-		}
-		return true, ""
-	})
+	recycleWaitParked(t, fx, replyID, tok1, "idle park")
 	fx.stages.mark("parked")
-	wstestutil.Wait(t, "physical session/close", func() (bool, string) {
-		out, _ := fx.physObs.snapshot()
-		return countRecycleMethod(out, "session/close") >= 1, "no session/close on physical wire yet"
-	})
-	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
-		t.Fatalf("physical starts = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
-	}
+	recycleWaitSessionClose(t, fx, physOutBase, sid, "physical session/close")
+	hostShared := recycleAssertStarts(t, fx, startsBase, pid1, "parked")
 	bindPark, voidPark := recycleBindingVoid(t, fx, tok1)
 	if bindPark != bind1 || voidPark != void1 {
 		t.Fatal("parked MCP entry is not the turn 1 live entry (binding/void identity changed)")
@@ -1663,7 +1854,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	wstestutil.Wait(t, "physical session/prompt after resume", func() (bool, string) {
 		out, _ := fx.physObs.snapshot()
 		for _, ev := range out[physOutBefore:] {
-			if ev.method == "session/resume" && resumeAt.IsZero() {
+			if ev.method == "session/resume" && ev.sessionID == sid && resumeAt.IsZero() {
 				resumeAt = ev.at
 			}
 			if ev.method == "session/prompt" && ev.sessionID == sid {
@@ -1683,30 +1874,18 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	}
 	t.Logf("recycle turn2 open latency_ms=%d resume_latency_ms=%d", latency.Milliseconds(), resumeAt.Sub(start).Milliseconds())
 
-	recycleWaitRecord(t, fx, replyID, "turn 2 completion", func(rec wsagent.Record) (bool, string) {
-		if rec.LastTurn != nil && rec.LastTurn.Mark <= mark1 {
-			return false, "turn 2 has not settled yet"
-		}
-		return recycleTurnDone(rec)
-	})
+	recycleWaitTurn(t, fx, replyID, "turn 2 completion", &mark1)
 	fx.stages.mark("turn2_done")
-	wstestutil.Wait(t, "turn 2 written file", func() (bool, string) {
-		data, err := os.ReadFile(filepath.Join(fx.root, file2))
-		if err != nil {
-			return false, err.Error()
-		}
-		return string(data) == val2, "file content mismatch"
-	})
+	recycleWaitFile(t, fx, file2, val2, "turn 2 written file")
 	fx.stages.mark("turn2_file")
-	wstestutil.Wait(t, "turn 2 physical inbound text", func() (bool, string) {
-		_, in := fx.physObs.snapshot()
-		ev := recycleProbeSince(in, physInBefore, sid, val2)
-		return ev.matched, "probe value not seen as contiguous session reply text on physical inbound wire for turn 2: " + ev.String()
-	})
+	recycleWaitProbe(t, fx, physInBefore, sid, val2, "turn 2 physical inbound text")
 	fx.stages.mark("turn2_text")
 
 	rec2 := recycleRecord(t, fx, replyID)
 	cap2 := rec2.Capability
+	if !recycleCutoverOn(rec2) {
+		t.Fatal("measured turn 2 exec cutover off for the bound holder; want on")
+	}
 	if rec2.MCPToken != tok1 {
 		t.Fatal("turn 2 MCP token rotated; want the retained token")
 	}
@@ -1722,8 +1901,8 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if rec2.SessionID != sid {
 		t.Fatalf("turn 2 session id (%s) != retained session (%s)", recycleShape(rec2.SessionID), recycleShape(sid))
 	}
-	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
-		t.Fatalf("physical starts after turn 2 = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
+	if recycleAssertStarts(t, fx, startsBase, pid1, "turn 2") != hostShared {
+		t.Fatal("turn 2 physical start set changed since the park")
 	}
 	if got := fx.holders.ChildPID(rec2.HolderID); got != pid1 {
 		t.Fatalf("turn 2 shard child pid = %d, want %d", got, pid1)
@@ -1740,16 +1919,19 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	// Alias contract per turn on both wires.
 	alias := expectedRecycleAlias(replyID)
 	physOut, physIn := fx.physObs.snapshot()
-	assertRecycleOutboundAlias(t, physOut, "session/new", fx.proxyMCPURL(), alias)
+	if n := countRecycleMethod(physOut[physOutBase:physOutBefore], "session/new"); n != 1 {
+		t.Fatalf("measured turn 1 physical session/new frames = %d, want exactly 1 (discovery frames excluded)", n)
+	}
+	assertRecycleOutboundAlias(t, physOut[physOutBase:physOutBefore], "session/new", fx.proxyMCPURL(), alias)
 	assertRecycleOutboundAlias(t, physOut[physOutBefore:], "session/resume", fx.proxyMCPURL(), alias)
-	if err := recycleInboundAliasErr(physIn[:physInBefore], sid, alias); err != nil {
+	if err := recycleInboundAliasErr(physIn[physInBase:physInBefore], sid, alias); err != nil {
 		t.Fatalf("turn 1 inbound alias: %v", err)
 	}
 	if err := recycleInboundAliasErr(physIn[physInBefore:], sid, alias); err != nil {
 		t.Fatalf("turn 2 inbound alias: %v", err)
 	}
 	virtOut, virtIn := fx.virtObs.snapshot()
-	if err := recycleCanonicalErr(virtIn[:virtInBefore], alias); err != nil {
+	if err := recycleCanonicalErr(virtIn[virtInBase:virtInBefore], alias); err != nil {
 		t.Fatalf("turn 1 canonical child side: %v", err)
 	}
 	if err := recycleCanonicalErr(virtIn[virtInBefore:], alias); err != nil {
@@ -1800,11 +1982,13 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	}
 	recycleAssertOneServerCreation(t, fx, "turn 2 forwarding")
 	t.Logf("recycle forwarding fresh_capability=true forwarded_requests=%d", len(forwarded))
+	t.Logf("recycle policy cold_exec_cutover=false measured_exec_cutover=true,true cold_server_creations=%d measured_server_creations=%d cold_handshake=%d/%d measured_handshake=%d/%d,0/0 host_shared=%t",
+		cold.servers, fx.proxyGen.creations()-fx.serverBase, cold.initN, cold.listN, init1-initB, list1-listB, hostShared)
 
 	// No credential material may appear in wire evidence or shard
 	// diagnostics. (Counts, alias, pid and latency only are logged.)
 	secretText := fmt.Sprintf("%+v %+v %+v", physOut, physIn, virtIn) + fx.diag.String()
-	for i, secret := range []string{tok1, cap1, cap2, wsKey} {
+	for i, secret := range []string{tok1, cap1, cap2, wsKey, cold.tok, cold.capability} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}
@@ -1927,6 +2111,14 @@ func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
+	fx := newRecycleFakeFixture(t)
+	runRecycleScenario(t, fx)
+}
+
+// newRecycleFakeFixture is an empty fixture over the versioned fake
+// physical agy command and an empty temp account home.
+func newRecycleFakeFixture(t *testing.T) *recycleFixture {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake agy rehearsal requires a POSIX python3")
 	}
@@ -1945,21 +2137,29 @@ func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
 	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
 		t.Fatalf("mkdir fake home: %v", err)
 	}
-	fx := newRecycleFixture(t, script, fakeHome, "fake-model", "low")
-	runRecycleScenario(t, fx)
+	return newRecycleFixture(t, script, fakeHome, "fake-model", "low")
 }
 
 // recycleFakeAgyScript is a minimal ACP-speaking physical process. It
-// mirrors real agy MCP registration semantics: a server name reoffered
-// with different auth is registered under a suffixed effective name and
+// reports agy 1.6.4 on ACP initialize (agentInfo.version) like a real
+// agy at or above the exec cutover's verified version, and mirrors real
+// agy MCP registration semantics: a server name reoffered with different
+// auth is registered under a suffixed effective name (double hash) and
 // handshaken over HTTP, while the same name+auth tuple reuses the cached
 // registration with zero new HTTP. session/close does not deregister.
+// Every session/new gets a unique session id, session/resume keeps the
+// offered one, and a prompt calls through its own session's latest
+// registration (name and credential), never another session's or a
+// stale one.
 const recycleFakeAgyScript = `#` + `!/usr/bin/env python3
-import sys, json, re, hashlib, urllib.request
+import os, sys, json, re, hashlib, urllib.request
 
+FAKE_VERSION = "1.6.4"
 servers = {}   # effective name -> (url, auth)
 by_name = {}   # offered name -> (url, auth, effective name)
-append_text = [""]
+sessions = {}  # session id -> effective name of its latest registration
+session_params = {}  # session id -> its latest session/new|resume params
+next_session = [0]
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -1996,7 +2196,7 @@ def server_auth(srv):
     return ""
 
 def handshake(url, auth):
-    http_mcp(url, auth, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-agy", "version": "1.6.1"}})
+    http_mcp(url, auth, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-agy", "version": FAKE_VERSION}})
     http_mcp(url, auth, "notifications/initialized", notify=True)
     http_mcp(url, auth, "tools/list", {})
 
@@ -2050,9 +2250,9 @@ def handle_prompt(sid, params):
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fake-agy: unrecognized prompt"}}}})
         return {"stopReason": "end_turn"}
     fname, token = m.group(1), m.group(2)
-    if not servers:
+    eff = sessions.get(sid)
+    if eff is None or eff not in servers:
         return {"stopReason": "end_turn"}
-    eff = next(iter(servers))
     url, auth = servers[eff]
     args = {"path": fname, "content": token}
     key = find_session_key(text)
@@ -2062,7 +2262,7 @@ def handle_prompt(sid, params):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "kind": "other", "status": "in_progress", "rawInput": blob, "args": blob}}})
     result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
     if "session_key" in json.dumps(result) and "session_key" not in args:
-        key = find_session_key(append_text[0], text)
+        key = find_session_key(session_params.get(sid, ""), text)
         if key:
             args["session_key"] = key
             blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
@@ -2076,12 +2276,11 @@ def handle_prompt(sid, params):
 def main():
     argv = sys.argv[1:]
     if "--version" in argv or "version" in argv:
-        print("1.6.1")
+        print(FAKE_VERSION)
         return
     if "models" in argv and "acp" not in argv:
         print("fake-model\tFake")
         return
-    sid = "fake-session-1"
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -2095,16 +2294,23 @@ def main():
         params = msg.get("params") or {}
         if method == "initialize":
             if mid is not None:
-                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}}})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentInfo": {"name": "agy", "version": FAKE_VERSION}, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}}})
         elif method in ("session/new", "session/resume"):
-            append_text[0] = json.dumps(params)
-            if params.get("sessionId"):
-                sid = params["sessionId"]
-            register(params.get("mcpServers") or [])
+            if method == "session/new":
+                next_session[0] += 1
+                sid = "fake-session-%d-%d" % (os.getpid(), next_session[0])
+            else:
+                sid = params.get("sessionId") or ""
+                if not sid:
+                    if mid is not None:
+                        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "session/resume needs a sessionId"}})
+                    continue
+            session_params[sid] = json.dumps(params)
+            sessions[sid] = register(params.get("mcpServers") or [])
             if mid is not None:
                 send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "default"}]}, "models": {"currentModelId": "fake-model", "availableModels": [{"modelId": "fake-model"}]}}})
         elif method == "session/prompt":
-            result = handle_prompt(params.get("sessionId", sid), params)
+            result = handle_prompt(params.get("sessionId") or "", params)
             if mid is not None:
                 send({"jsonrpc": "2.0", "id": mid, "result": result})
         elif method in ("session/close", "session/set_mode", "session/set_config_option", "session/set_model", "session/cancel"):
