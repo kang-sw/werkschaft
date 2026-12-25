@@ -92,6 +92,33 @@ function device() {
   return { ...f,gl };
 }
 
+test('a night pan keeps the main city including lamps below 240k triangles', () => {
+  const { gl,calls } = device();
+  const sky = createSkyBase(fakeGL().gl,{ profile:'rail-compact' });
+  const ground = defaultGroundRegistry.create('gwangalli',gl);
+  const view = { ...ground.getCameraDefaults(),width:351,height:558 };
+  try {
+    sky.applyWeatherState({ tod:'blue',weather:'clear',season:'summer' });
+    ground.render(buildCamera(view),sky);
+    calls.length=0;
+    ground.render(buildCamera({ ...view,yaw:3*DEG,pitch:-2*DEG }),sky);
+    const views = new Map<WebGLFramebuffer,number>();
+    for (const { framebuffer,name,args } of calls) {
+      if (!framebuffer) continue;
+      let triangles = 0;
+      if (name==='drawElementsInstanced') triangles=Number(args[1])*Number(args[4])/3;
+      if (name==='drawArraysInstanced') triangles=Number(args[2])*Number(args[3])/3;
+      if (triangles) views.set(framebuffer,(views.get(framebuffer) ?? 0)+triangles);
+    }
+    assert.equal(views.size,2);
+    const [main,mirror] = [...views.values()];
+    assert.ok(main!<240000 && mirror!<main!,String([main,mirror]));
+    assert.ok(!calls.some(c=>c.name==='bufferData' || c.name==='texImage2D'));
+  } finally {
+    ground.dispose(); sky.dispose();
+  }
+});
+
 test('the two fireworks draws reuse a settled bay and stop under reduced motion', t => {
   const { gl,calls,live } = device();
   const sky = createSkyBase(fakeGL().gl,{ profile:'rail-compact' });

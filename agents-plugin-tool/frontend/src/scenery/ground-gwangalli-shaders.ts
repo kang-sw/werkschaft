@@ -29,6 +29,11 @@ uniform int uPass;
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 out vec3 vWorld, vN;
+vec3 facingSides(vec3 center,mat3 basis) {
+  if(uPass==2) return vec3(1.);
+  vec3 eye=vec3(uParallax.x,uPass==1 ? -uParallax.y : uParallax.y,0.);
+  return step(vec3(0.),(eye-center)*basis)*2.-1.;
+}
 void place(vec3 p) {
   vWorld = p;
   if(uPass==2) gl_Position = vec4(lightSpace(p),1.);
@@ -118,10 +123,23 @@ void main() {
   place(aSite.xyz+q*aSite.w*vec3(1.,.8+.54*aVar.y,1.));
 }
 `;
-export const TREE_FRAG = SURFACE + `
+const CROWN = `
 in vec2 vLeaf;
+float foliage() {
+  float noise=vn(vN.xy*6.+vN.z*1.5+vLeaf.y*71.);
+  if(vLeaf.x>0. && length(vN*vec3(1.,1.,.5))>.51+.24*noise) discard;
+  return noise;
+}
+`;
+export const TREE_DEPTH = HEADER + `
+in vec3 vN;
+` + CROWN + `
+void main() { foliage(); }
+`;
+export const TREE_FRAG = SURFACE + CROWN + `
 void main() {
-  vec3 leaf = vLeaf.x>0. ? forest(vLeaf.y) : vec3(.199,.136,.105);
+  float tint=foliage();
+  vec3 leaf = vLeaf.x>0. ? forest(vLeaf.y)*(.64+.52*tint) : vec3(.199,.136,.105);
   outColor=shade(leaf,normalize(vN),.84,vec3(0.));
 }
 `;
@@ -135,15 +153,18 @@ out vec3 vPaint;
 out vec2 vGrid;
 void main() {
   mat2 turn = mat2(aStyle.x,aStyle.y,-aStyle.y,aStyle.x);
-  vec3 q = aPos*aSize.xyz;
+  mat3 basis=mat3(aStyle.x,0.,aStyle.y, 0.,1.,0., -aStyle.y,0.,aStyle.x);
+  vec3 sides=facingSides(aSite.xyz+vec3(0.,aSize.y*.5,0.),basis);
+  vec3 pos=aPos*sides;
+  pos.y+=(1.-sides.y)*.5;
+  vec3 q = pos*aSize.xyz;
   q.xz = turn*q.xz;
-  vN=aNormal;
-  vN.xz=turn*aNormal.xz;
-  vWall=vec4(aSite.w,aSize.w,aPos.y,abs(aNormal.x));
-  vPaint=rgb(aNormal.y>.9 ? aStyle.w : aStyle.z);
+  vN=basis*(aNormal*sides);
+  vWall=vec4(aSite.w,aSize.w,pos.y,abs(aNormal.x));
+  vPaint=rgb(vN.y>.9 ? aStyle.w : aStyle.z);
   float width = abs(aNormal.x)>.5 ? aSize.z : aSize.x;
   vec2 cells = max(vec2(1.),round(vec2(width,aSize.y)/vec2(aSite.w>2.5 ? 2.4 : 3.65,3.17)));
-  vGrid=vec2(dot(aPos.xz,abs(aNormal.zx))+.5,aPos.y)*cells;
+  vGrid=vec2(dot(pos.xz,abs(aNormal.zx))+.5,pos.y)*cells;
   place(aSite.xyz+q);
 }
 `;
@@ -191,9 +212,13 @@ void main() {
   vec3 dir=normalize(aEnd.xyz-aStart.xyz);
   vec3 side=abs(dir.y)>.9999 ? vec3(1.,0.,0.) : normalize(vec3(-dir.z,0.,dir.x));
   vec3 up=cross(side,dir);
-  vN=mat3(side,dir,up)*aNormal;
+  mat3 basis=mat3(side,dir,up);
+  vec3 sides=facingSides(.5*(aStart.xyz+aEnd.xyz),basis);
+  vec3 pos=aPos*sides;
+  pos.y+=(1.-sides.y)*.5;
+  vN=basis*(aNormal*sides);
   vStyle=vec4(rgb(aStyle.x),aStyle.y);
-  place(mix(aStart.xyz,aEnd.xyz,aPos.y)+side*aPos.x*aStart.w+up*aPos.z*aEnd.w);
+  place(mix(aStart.xyz,aEnd.xyz,pos.y)+side*pos.x*aStart.w+up*pos.z*aEnd.w);
 }
 `;
 export const BEAM_FRAG = SURFACE + `

@@ -1,5 +1,6 @@
 import { createNoise2D, fbm2D, mulberry32, smoothstep, TAU } from './math-utils.ts';
 import { buildBridge, buildExpressway, motorway, roadDistance } from './ground-gwangalli-bridge.ts';
+import { EYE } from './ground-gwangalli-shaders.ts';
 import { barges } from './ground-gwangalli-fireworks.ts';
 import type { Vec3 } from './types.ts';
 
@@ -23,11 +24,23 @@ function ridge(x: number, z: number) {
 export function buildCoast(mirror = false) {
   const vertices: number[] = [], indices: number[] = [];
   function grid(nx: number, nz: number, width: number, far: boolean) {
+    const shoreRows = 8, inlandStride = far && !mirror ? 4 : 1;
+    const rows = shoreRows+(nz-shoreRows)*inlandStride;
     for (let i=0; i<=nx; i++) {
       const x = width*(i/nx-.5);
+      const start = far ? headland(x) : beach(x);
+      const step = (10200-start)/rows;
       for (let j=0; j<=nz; j++) {
-        const z = far ? headland(x)+(10200-headland(x))*j/nz : beach(x)-j*10;
-        const y = far ? ridge(x,z) : Math.min(5,j*1.3);
+        // Keep full detail at the seawall. Inland, keep the highest
+        // apparent point in each four-row strip to preserve the skyline.
+        const stride = j>shoreRows ? inlandStride : 1;
+        const row = shoreRows+1+(j-shoreRows-1)*stride;
+        let z = far ? start+row*step : start-(j===nz ? 1400 : j*10);
+        let y = far ? ridge(x,z) : Math.min(5,j*1.3);
+        for (let t=1;t<stride;t++) {
+          const depth=start+(row+t)*step, h=ridge(x,depth);
+          if ((h-EYE)*z>(y-EYE)*depth) { y=h; z=depth; }
+        }
         const k = vertices.length/6;
         const dx = far ? ridge(x-7,z)-ridge(x+7,z) : 0;
         const dz = far ? ridge(x,z-7)-ridge(x,z+7) : j < 4 ? 1.8 : 0;
@@ -38,10 +51,29 @@ export function buildCoast(mirror = false) {
   }
   if (mirror) grid(160,54,13200,true);
   else {
-    grid(470,232,13200,true);
-    grid(230,140,2560,false);
+    grid(256,64,13200,true);
+    // The four rows of sloping sand meet one flat plain under the city.
+    grid(230,5,2560,false);
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) };
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
+}
+
+// A short stem and a solid crown. The fragment shader trims the tips of
+// the octahedron to give each cluster a different, rounded outline.
+export function buildBayTree() {
+  return {
+    vertices:new Float32Array([
+      .73,.61,0, 1,0,0,1,    0,.61,.73, 0,0,1,1,
+      -.73,.61,0, -1,0,0,1,  0,.61,-.73, 0,0,-1,1,
+      0,1.28,0, 0,1,0,1,     0,-.06,0, 0,-1,0,1,
+      -.036,0,0, -1,0,0,0,   .036,0,0, 1,0,0,0,   0,.45,0, 0,1,0,0,
+    ]),
+    indices:new Uint16Array([
+      0,1,4, 1,2,4, 2,3,4, 3,0,4,
+      0,1,5, 1,2,5, 2,3,5, 3,0,5,
+      6,7,8,
+    ]),
+  };
 }
 
 export function buildBusan() {
