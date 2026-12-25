@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -766,7 +767,7 @@ func TestAgentWakeRefusedMailsTheSender(t *testing.T) {
 	}
 }
 
-func (f *fakePiAgents) AgentGrant(c wsagent.AgentCaller, r wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
+func (f *fakePiAgents) AgentGrant(_ context.Context, c wsagent.AgentCaller, r wsagent.AgentGrantRequest) (wsagent.AgentGrantResult, error) {
 	f.record(c)
 	return wsagent.AgentGrantResult{Address: r.Address, Grant: wsagent.AgentGrantView{ID: "g1", Paths: r.ExtraPaths, Commands: r.ExtraCommands, Authority: r.Authority}, Native: "applied"}, f.agent.err
 }

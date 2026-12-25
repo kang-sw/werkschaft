@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cfd2c4bae705dc8f
 sage-review-completeness-reviewed: cfd2c4bae705dc8f
+completed: 2026-12-25
 ---
 
 # Code Index C/C++ 3-Tier Extractor, .h Override, and Macro/Prototype Hardening (Slice 3)
@@ -137,3 +138,28 @@ Goals:
    - `parser_version` isolation: non-C/C++ rows stay mapped and unextracted-again; C/C++ rows re-extract.
    - `go test -race` for `internal/wscodeindex`, `go vet`, the three cross-builds, and the static/wait/process guards.
    - Post-land: re-run the Office PC C++ recall audit and record the numbers in this ticket.
+
+### Result (e23d5f8623) - 2026-12-25
+
+Landed on `impl/develop/quack-nylon-gown` (`0270ebc65c` feature, `e23d5f8623` review repairs, `b2abdb54df` develop `3d5c6b4525` merge).
+
+- `grammar.go`: `.h`/`.H` -> `cpp` after `grammarFilenames`, before the generated suffix tables; `grammar_names_gen.go` untouched.
+- `extract_cpp.go` + `extract_cpp_gap.go` (new): `visitCpp` for `c`/`cpp` (prototypes `decl:true`; data members and function-pointer variables skipped; `a::b` namespaces; `template` tag; `typedef struct _X {…} X, *PX`; `STDMETHOD(name)`/`STDMETHOD_(type,name)` read the last macro argument; misparsed `class API Name {}` becomes a Tier 2 type with members). Length-preserving masked retry (`__declspec(...)`, calling conventions, uppercase `*_API`/`*_EXPORT`/`*_DLL`; `#` lines, comments and literals untouched) accepted only with strictly fewer ERROR nodes, tagged `macro_masked`, with the masked export macro kept in the signature. Root-level header-guard ERROR exemption (`#ifndef`/`#ifdef`/`#if` leaf, >90% of comment-trimmed content) tags `guarded`; nested and own-header errors still demote. Lenient containers judge tier by header only. C/C++ ERROR-gap token scanner (type-keyword heads, C-style function heads at gap depth 0, STDMETHOD names; type-less `;` calls are never emitted).
+- `extract.go`: per-language budget (`extractParseBudget`), tree release in its own defer ahead of `recover`, `def.lenient`/`def.tags`, `scope.guarded`, C/C++ dispatch in `visit`/`visitError`.
+- `store.go`: `parserVersion = prefix + lang + parserRevisions[lang]`, `c`/`cpp` = `+r2`, every other language unchanged; `storeSchemaVersion` stays 1. Row 88 in `release-compatibility.md` amended in place.
+- Budget values ((71)): C/C++ first parse 256 MiB (shared) / `cppParseTimeoutMicros` 30 s; masked retry `cppMaskedParseMemoryBytes` 128 MiB / `cppMaskedParseTimeoutMicros` 15 s (worst case 45 s < shared 60 s). Other constants: `cppGuardPermille` 900, `cppMaxMaskParenBytes` 256, `cppGapMaxSteps` 24.
+
+Verification:
+- `go vet ./internal/wscodeindex/...` and `go test -count=1 ./internal/wscodeindex/...`: pass on `e23d5f8623` and again on the integrated head `b2abdb54df`.
+- `go test ./internal/mcp -run '^TestFSSymbolFormat'`: pass, including the new `TestFSSymbolFormatCppMetaTags` (text and JSON for `macro_masked`/`guarded`/`template`).
+- `CGO_ENABLED=0 go build ./internal/wscodeindex/... ./cmd/...` for darwin/arm64, linux/amd64 and windows/amd64: pass (on `0270ebc65c`).
+- Guards: `TestTestwaitRatchet`, `TestWindowsTestStaticGuards` (`internal/wstestutil`), `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard` (`cmd/ws-mcp`): pass.
+- Fixtures: five Office buckets with exact symbol lists (reference-return 18/18 Tier 1; macro-decorated misses 0; guarded wrong-kind 0); `TestExtractCppHeuristics` pins each heuristic with positive and negative cases; `(74)` recall 41/43 (95%) top-5 Tier 1+2 and 43/43 with Tier 3; `TestStoreParserVersionCppRevision` pins the exact strings plus mapping refusal and sweep.
+- `-race` not run: the change adds no concurrency or shared state (Owner `(7569)=a` worker policy).
+
+Decisions:
+- The store revision test lives in `extract_cpp_test.go`, not `store_test.go`, to avoid conflicts with the concurrent Slice 4 edits there.
+- `PURE` is not masked (outside the `(63)` list), so `STDMETHOD(x)(...) PURE;` is Tier 2 (still found by `kind`). Suggested follow-up: add `PURE` to the mask list.
+- A K&R definition in a `.h` file is lost under `cpp` (it is still a Tier 3 text hit); this is pinned as an accepted `(62)=a` cost.
+- Review: full, four `:large` lenses on `3e16a0f86e..0270ebc65c` (correctness, fit and performance clean; test had 1 Important, now repaired), then a Round 2 test lens on `0270ebc65c..e23d5f8623`: clean.
+- Post-land Office PC C++ recall audit: pending; it runs after landing.

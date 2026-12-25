@@ -6599,19 +6599,19 @@
     "name": "agent.collection_release"
   },
   {
-    "description": "Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.",
+    "description": "Requires lead/forwarder with workdir-write or full. Adds paths, commands or authority for a descendant within your reach. Paths/commands apply to ws tools now; authority/native access at next idle restart. External write: explicit workdir-write top-level interactive hosted lead can request Owner approval for an existing directory (ws tool write/delegate until revoked or lead close). Direct MCP defaults to text.",
     "inputSchema": {
       "properties": {
         "address": {
-          "description": "Descendant address from agent.spawn or agent.list, including subtree rows.",
+          "description": "Descendant address (agent.spawn/list, incl. subtree).",
           "type": "string"
         },
         "authority": {
-          "description": "Raise to workdir-write or full, capped at your level and the parent's. Empty string leaves authority unset with paths or commands.",
+          "description": "Raise to workdir-write/full, capped by you and parent. Empty leaves unset.",
           "type": "string"
         },
         "extra_commands": {
-          "description": "Bare program names for a read-only descendant's ws exec.",
+          "description": "Bare program names for read-only ws exec.",
           "items": {
             "type": "string"
           },
@@ -6619,7 +6619,7 @@
           "type": "array"
         },
         "extra_paths": {
-          "description": "Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.",
+          "description": "Absolute existing paths; read admits external exec cwd, write for fs.write/edit.",
           "items": {
             "properties": {
               "access": {
@@ -6647,7 +6647,7 @@
           "type": "string"
         },
         "note": {
-          "description": "Reason shown to the descendant and kept in audit history.",
+          "description": "Audited reason shown to descendant.",
           "type": "string"
         },
         "session_key": {

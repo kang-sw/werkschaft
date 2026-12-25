@@ -73,7 +73,14 @@ func (r *Runner) recoverCapabilityGrantsWith(records []Record, canonical func(st
 			keep := grants.Active[:0]
 			removed := false
 			for _, g := range grants.Active {
-				if reason := r.grantReasonWith(rec, g, lookup); reason != "" {
+				reason := r.grantReasonWith(rec, g, lookup)
+				if reason == "" && g.By == ownerGrantBy && !r.ownerGrantPathsIntact(g) {
+					reason = GrantReasonInvalid
+				}
+				if reason != "" && (rec.Lead || g.By == ownerGrantBy) {
+					r.logOwnerGrantRemoval(rec.ReplyID, g, reason)
+				}
+				if reason != "" {
 					removed = true
 					grants.remember(capabilityGrantEvent{ID: g.ID, Op: "revoke", By: g.By, At: r.opts.Now().UTC().Format(time.RFC3339Nano), Reason: reason, Summary: grantSummary(g)})
 				} else {
