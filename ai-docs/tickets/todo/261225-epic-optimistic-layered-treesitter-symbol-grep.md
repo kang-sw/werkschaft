@@ -31,11 +31,11 @@ sage-review-design: required
    - Landed: core `blob_oid` layered SQLite store in `internal/wscodeindex`, lean external Core98 grammar loader (`gotreesitter-core98-v0.59.0.tar.gz`) with local MIT-only `./third_party/gotreesitter-runtime`, global-only `code_index.*` config keys, Go/TS/TSX/JS/Python Group A definition extractor (`extract.go`, `extract_generic.go`), and the additive T0 `fs.grep` `kind` (Group A values) + `match_in` surface with grouped text and interned tabular JSON output, Tier 3 fallback, and `release-compatibility.md` Row 88 (`ai-docs/manuals/release-compatibility.md:252`, T0).
    - Generic AST extractor (`extract_generic.go`) already extracts basic C/Rust definitions and recurses through `#ifndef`; real legacy C++ recall still needs Office PC empirical measurement.
 2. Slice 2 — `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds`
-   - Slice 1 is landed; next to promote to `ready/` per `(48)=a`. Additively extends `kind` with Group B (`possible_call`, `import`, `type_ref`, `ref`) and Group C (`code`, `comment`, `string`) via the hybrid prefilter + on-demand AST path.
+   - Status: `ready/` (landed on `develop` `57229b62`). Additively extends `kind` with Group B (`possible_call`, `import`, `type_ref`, `ref`) and Group C (`code`, `comment`, `string`) via the hybrid prefilter + on-demand AST path.
 3. Slice 3 — `261225-feat-code-index-cpp-rust-3tier-extractor`
-   - Slice 1 is landed; stays in `todo/` (deferred per `(48)=a`) until Office PC legacy C++ benchmarks justify scope. Custom C/C++ and Rust 3-tier extractor, `reference_declarator` fix, and file-wrapping header guard exemption.
+   - Stays in `todo/`; a C++-only narrowing update comes next per `(55)=a`. Rust is split out into a separate `todo/` ticket, pending an Office PC Rust empirical benchmark. Custom C/C++ 3-tier extractor, `reference_declarator` fix (`T& foo()` 0/18 blind spot), and file-wrapping header guard exemption. Follows Slice 4 per `(54)=a`.
 4. Slice 4 — `261225-feat-code-index-warm-refresh-and-win-v3-verify`
-   - Slice 1 is landed; stays in `todo/` (deferred per `(48)=a`) until Office PC Windows V3 benchmarks identify real pain points. Also follows `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds` and `261225-feat-code-index-cpp-rust-3tier-extractor`. Warm `git status` floor reduction and native Windows V3 verification.
+   - Office PC Windows V3 benchmarks satisfied the `(48)=a` deferral gate; promoted to `ready/` (`0e10ff2a52`) ahead of Slice 3 per `(54)=a`, with decisions `(60)=a` and `(61)=a` settled in the ticket. Scope per `(56)`-`(58)=a`: in-process warm HEAD fast path, two-stage T0 SQLite optimization, cross-platform `ws` dirty-hint/prefetch with a Windows-only subtree watcher, and native Windows V3 verification.
 
 ## Cross-Child Decisions
 
@@ -130,7 +130,7 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
   - Slice 1: `261225-feat-code-index-core-and-symbol-grep` (no prerequisite).
   - Slice 2: `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds` (blocked by Slice 1).
   - Slice 3: `261225-feat-code-index-cpp-rust-3tier-extractor` (blocked by Slice 1; parallelizable with Slice 2; covers both C/C++ and Rust to close the `FactProgram` 0-defs gap).
-  - Slice 4: `261225-feat-code-index-warm-refresh-and-win-v3-verify` (blocked by Slices 1, 2, and 3).
+  - Slice 4: `261225-feat-code-index-warm-refresh-and-win-v3-verify` (blocked by Slice 1; per `(54)=a` promoted to `ready/` ahead of Slice 3, with no `blocked-by` on Slices 2 or 3).
   - Rejected: 3-slice variants bundling Group B/C into Slice 2 of the old plan (xlarge bloat, delays Go/TS `possible_call`) or into Slice 1 (monolith).
 - `(32)=ok`: verified technical defaults:
   1. Direct lean import (`gotreesitter` + `grammars/runtime`, zero aggregate `grammars`, zero build tags) supersedes `-tags grammar_blobs_external` while preserving 100% of the `(24)=b` external pack HTTPS + embedded SHA-256 + atomic publish + `LoadLanguage` errors-as-values contract.
@@ -148,6 +148,12 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
   - Pack is Core98: `gotreesitter-core98-v0.59.0.tar.gz`, 98 grammars, sha256 `7492be46...`; GPL-3.0 `caddy`/`disassembly` removed per `(7522)=a`; release tag `grammar-assets-gotreesitter-v0.59.0 --latest=false` per `(7783)=a`. This supersedes "Core100" in `(24)=b`, `(30)=c`, and `(32)=ok`.
   - Runtime import is the local MIT-only `./third_party/gotreesitter-runtime`, wired by a `go.mod` `replace` for `github.com/odvcencio/gotreesitter/grammars/wsruntime` (0 build tags, copyleft scanners excluded per `(7782)=a`, commit `779827b483`); the aggregate `grammars` import stays banned. This supersedes the direct `grammars/runtime` import in `(30)=c`.
   - Compatibility row is Row 88 (T0), not Row 83.
+- Office PC benchmark result (2026-12-25) satisfying the `(48)=a` deferral gate: Windows + AhnLab V3 on `C0000146`, `0/4` repos met `<50 ms` warm p95, due to the per-warm-call `git rev-parse`, the SQLite broad-prefix scan, and the post-TTL synchronous `git status`. The `.h` -> cpp mapping fix cleared 413 error files with 0 regressions; the `T& foo()` blind spot measured 0/18.
+- `(54)=a`: Slice 4 is refined and promoted before Slice 3 (sequential), based on the Office PC results. This supersedes the `(31)=a` ordering where Slice 4 followed Slice 3.
+- `(55)=a`: Slice 3 is narrowed to C++-only; Rust is split into a separate `todo/` ticket pending an Office PC Rust empirical benchmark.
+- `(56)=a`: Slice 4 caches static worktree metadata and resolves `HEAD` in-process via 2-3 `os.Stat`s (with automatic `git rev-parse` fallback); owner-approved `performance.md` Rule 8 exception to Rule 4.
+- `(57)=a`: Slice 4 two-stage T0 SQLite strategy: Stage 1 `cache_size` + post-bulk `wal_checkpoint(TRUNCATE)` + deterministic ordering instead of BM25 rank; conditional Stage 2 `sig` FTS split in a versioned `code-index-v2.sqlite`; warm state stays in-process.
+- `(58)=a`: Slice 4 cross-platform `ws` dirty-hint/prefetch for `fs.edit`/`fs.write` plus a Windows-only 1-handle `ReadDirectoryChangesW` subtree watcher; TTL backstop elsewhere.
 - `(49)`-`(52)=ok` (Slice 2 cross-child invariants; full text in `261225-feat-fs-grep-hybrid-usage-and-lexical-kinds`):
   - The 1450 B `fs.grep` `tools/list` wire-schema cap is preserved via `@rawSchema` on `kind` plus tightened descriptions (~1360 B `wsflow`).
   - The Slice 1 `SymbolGrep` return shape is reused for Group B/C as a T0 extension of Row 88.
@@ -175,6 +181,6 @@ Owner-confirmed only; evidence in `261203-research-ws-code-review-graph-go-port-
   - Slice 1: Group A `kind` + `match_in` returns the agreed text/JSON formats for Go/TS/TSX/JS/Python with Tier 3 fallback and no silent 0-result; multi-worktree attach reuses clean blobs with verified zero working-tree opens; warm definition query `<50 ms` p95 end to end on warm hits on `devenv` (snapshot reuse and conditional Tier 3 per `(41)=b`); shipped prompt docs and harness-wording goldens untouched (`(42)=ok`); zero-aggregate-import guard green; Row 88 landed.
   - Slice 2: shipped prompt docs and harness-wording goldens teach the full 15-kind `kind`/`match_in` surface (`(42)=ok`); Group B/C kinds return correct direct vs indirect/callback/macro/`ERROR` call separation with honest `[syntactic-call]` / `[possible-call]` tags; 200-file candidate cap reports truncation; dirty-worktree results are fresh without SQLite growth.
   - Slice 3: C/C++ and Rust fixtures reach `>=90%` top-5 recall with Tier 1+2 and `100%` with Tier 3 fallback; file-wrapping guard headers keep Tier 1 with a `guarded` flag.
-  - Slice 4: event-driven persistent warm refresh replaces the Slice 1 TTL-bounded reuse (`(41)=b`); warm refresh `<30 ms` on a clean/small-dirty repo (vs 130-200 ms baseline) with dirty-write correctness under rapid edits; native Windows V3 file-op and latency baseline recorded.
+  - Slice 4: in-process warm fast path, T0 SQLite tuning, and `ws` dirty-hint/prefetch (plus Windows subtree watcher) per `(56)`-`(58)=a`; warm p95 `<50 ms` on `devenv` and the Office C++ repos (target `<30 ms`) with dirty-write correctness; native Windows V3 file-op and latency report recorded.
 - Dropped: the Go-native index is superseded by another owner-approved symbol-search approach, or Slice 1 shows the recall/latency contract cannot be met.
 - Deferred: Slice 3 or Slice 4 may be deferred while Slices 1-2 (Go/TS/JS/Python Group A/B/C) ship, if the owner confirms.
