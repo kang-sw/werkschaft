@@ -329,8 +329,8 @@ async function runElectron() {
     assert(layout.focus && layout.covered && layout.aboveSettings, JSON.stringify(layout));
     // At fractional zoom (0.8) the 26 CSS px bar is 20.8 DIP, which Chromium's
     // 1/64 px LayoutUnit snaps to 20.796875 (25.99609375 CSS px). Allow one
-    // LayoutUnit at the smallest zoom in the loop; coverage stays exact above.
-    const unit = 1 / 64 / 0.8;
+    // LayoutUnit at the modal's current zoom; coverage stays exact above.
+    const unit = 1 / 64 / wc.getZoomFactor();
     const barWant = [0, height - 26, width, 26];
     assert(layout.bar.length === 4 && layout.bar.every((v, i) => Math.abs(v - barWant[i]) <= unit),
       JSON.stringify({ bar: layout.bar, want: barWant }));
