@@ -414,6 +414,7 @@ export const SOLID_FRAG = FRAG_HEAD + SOLID_BODY;
 // ---- foliage ----------------------------------------------------------------
 
 const LEAF_BODY = `
+uniform float uSpring;
 in vec3 vPos;
 in vec3 vNrm;
 in vec4 vCol;
@@ -422,18 +423,16 @@ out vec4 outColor;
 
 // lit and shaded tone for a species in the current season; bare is 1 for a dormant crown
 void leafTone(float sp, float seed, float tone, out vec3 lit, out vec3 dark, out float bare){
-  float autumn = lSeason.z, winter = lSeason.x, spring = lSeason.w;
+  float autumn = lSeason.z, winter = lSeason.x, spring = uSpring * (1.0 - winter);
   bare = 0.0;
-  // summer greens run from yellowish to bluish between clumps
-  vec3 gl = mix(vec3(0.34, 0.54, 0.12), vec3(0.50, 0.66, 0.16), spring) * mix(vec3(1.08, 1.02, 0.80), vec3(0.86, 0.98, 1.18), tone), gd = vec3(0.06, 0.20, 0.07);
   if (sp < 0.5) { // pine: warm olive to cool blue-green needles
     lit = mix(mix(vec3(0.23, 0.34, 0.08), vec3(0.14, 0.29, 0.16), tone), vec3(0.17, 0.27, 0.12), winter);
     dark = mix(vec3(0.045, 0.10, 0.045), vec3(0.025, 0.085, 0.075), tone);
     return;
   }
   if (sp < 1.5) { // willow
-    lit = mix(mix(vec3(0.50, 0.70, 0.18), vec3(0.62, 0.80, 0.28), spring), vec3(0.60, 0.64, 0.20), autumn * 0.7) * (0.82 + 0.22 * tone);
-    dark = mix(vec3(0.10, 0.24, 0.05), vec3(0.24, 0.27, 0.06), autumn * 0.7);
+    lit = mix(mix(vec3(0.50, 0.70, 0.18), vec3(0.58, 0.89, 0.25), spring), vec3(0.60, 0.64, 0.20), autumn * 0.7) * (0.82 + 0.22 * tone);
+    dark = mix(mix(vec3(0.10, 0.24, 0.05), vec3(0.22, 0.45, 0.09), spring), vec3(0.24, 0.27, 0.06), autumn * 0.7);
     bare = winter * 0.85;
     return;
   }
@@ -459,7 +458,15 @@ void leafTone(float sp, float seed, float tone, out vec3 lit, out vec3 dark, out
   else { al = vec3(1.00, 0.78, 0.12); ad = vec3(0.70, 0.42, 0.04); }                 // framing branch
   // a little variety from tree to tree
   al *= 0.9 + 0.2 * seed; ad *= 0.9 + 0.2 * fract(seed * 7.3);
-  if (sp > 4.5 && sp < 5.5) { gl = mix(gl, vec3(1.0, 0.80, 0.86), spring); }
+  vec3 gl = mix(vec3(0.34, 0.54, 0.12), vec3(0.47, 0.87, 0.18), spring) * mix(vec3(1.08, 1.02, 0.80), vec3(0.86, 0.98, 1.18), tone);
+  vec3 gd = mix(vec3(0.06, 0.20, 0.07), vec3(0.16, 0.42, 0.09), spring);
+  // A few rounded crowns along the bank share the cherries' short bloom.
+  // Petals stay rose in shade, then give way to young leaves before summer.
+  if (sp > 4.5 || (sp > 3.5 && seed < 0.16)) {
+    float bloom = ss(0.55, 0.96, spring);
+    gl = mix(gl, mix(vec3(1.0, 0.34, 0.51), vec3(1.0, 0.71, 0.83), tone), bloom);
+    gd = mix(gd, vec3(0.69, 0.18, 0.30), bloom);
+  }
   // each clump turns at its own pace: some keep a green-gold cast while others are in full colour
   float turn = sp > 5.5 ? autumn : autumn * ss(0.0, 0.7, 0.3 + 0.7 * fract(seed * 13.7 + tone * 0.61));
   vec3 turning = mix(gl, al, 0.5) * vec3(1.0, 1.06, 0.72);
@@ -579,6 +586,11 @@ void main(){
   // sun shining through the leaves when the crown stands against it
   float back = pow(max(dot(V, K), 0.0), 4.0);
   col += lit * lKey * back * (0.7 + 0.6 * leafy) * (sp < 0.5 ? 0.25 : 1.0) * sh;
+  // Thin petals on the framing spray transmit light through their undersides.
+  if (sp > 5.5 && sp < 6.5) {
+    float through = ss(0.55, 0.96, uSpring) * (1.0 - L) * (0.35 + 0.65 * n2);
+    col += vec3(1.0, 0.52, 0.72) * through * (0.8 * lSky + 0.5 * lKey * sh);
+  }
   col += alb * uGlow * 0.10 * lLow * L;
   float snow = lSeason.y * ss(0.15, 0.7, N.y) * (sp < 0.5 ? 0.9 : 0.5) * ss(0.25, 0.6, leafy);
   col = mix(col, vec3(0.86, 0.89, 0.95) * (lKey * (0.1 + L) + lSky * 0.95), snow);

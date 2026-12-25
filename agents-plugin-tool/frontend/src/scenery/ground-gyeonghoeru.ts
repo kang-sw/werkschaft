@@ -531,6 +531,10 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
       if (r.leafCount <= 0) return;
       g.bindVertexArray(r.sceneVao);
       bindCommon(r.leaf, skyBase, env, tp, cam!, mirror, vw, vh, time, !mirror);
+      if (mirror) {
+        const { from, to, t } = input?.seasonPhase ?? { from: env.season, to: env.season, t: 0 };
+        g.uniform1f(r.leaf.u('uSpring'), (from === 'spring' ? 1 - t : 0) + (to === 'spring' ? t : 0));
+      }
       g.drawElements(g.TRIANGLES, r.leafCount, g.UNSIGNED_INT, r.solidCount * 4);
     };
     const far = (mirror: boolean, vw: number, vh: number) => {
