@@ -591,7 +591,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-25T10:57:34Z"
+        "touched_at": "2026-12-25T10:58:11Z",
+        "impl": {
+          "branch": "impl/develop/poem-slaw-saggy"
+        }
       }
     },
     "261225-feat-fs-grep-hybrid-usage-and-lexical-kinds": {
