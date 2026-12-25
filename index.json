@@ -548,6 +548,9 @@
     },
     "261225-feat-remote-attach-scratch-outbox-and-clear-error": {
       "registered_at": "2026-12-25T07:09:37Z"
+    },
+    "261225-feat-self-metrics-runtime-heap-gc-breakdown": {
+      "registered_at": "2026-12-25T08:15:05Z"
     }
   }
 }
