@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -95,10 +96,56 @@ func formatTicketMutate(verb string, result wsdoc.TicketMutateResult) string {
 	if result.Tip != "" {
 		fmt.Fprintf(&b, "tip: %s\n", result.Tip)
 	}
+	if verb == "closed" {
+		b.WriteString(formatReverseDependentsLine(stem, result))
+	}
 	if instruction := ticketMutateNextInstruction(verb, result); instruction != "" {
 		fmt.Fprintf(&b, "next_instruction: %s\n", instruction)
 	}
 	return b.String()
+}
+
+// unstartedReadyAdvisory scans ready/ only and returns the soft backlog line,
+// or "" below thresholds. Fail-open: any error yields "". A ticket counts as
+// unleased when no ownership view exists or its level is Unowned; Unknown
+// lease state stays quiet.
+func (s *Server) unstartedReadyAdvisory(root string, ownership *ownershipView) string {
+	ready, _, err := wsdoc.TicketsFindPage(root, wsdoc.TicketFindOptions{Env: s.environ(), Statuses: []string{"ready"}})
+	if err != nil {
+		return ""
+	}
+	unleased := func(t wsdoc.TicketInfo) bool {
+		return ownership == nil || ownership.ownership(t.Stem, t.Status).Level == wsdoc.OwnershipUnowned
+	}
+	return wsdoc.UnstartedReadyAdvisory(ready, unleased, time.Now())
+}
+
+// formatReverseDependentsLine renders the close-time dependents line, or "".
+func formatReverseDependentsLine(stem string, result wsdoc.TicketMutateResult) string {
+	deps := result.ReverseDependents
+	if len(deps) == 0 {
+		return ""
+	}
+	const maxShown = 10
+	parts := make([]string, 0, maxShown)
+	for i, d := range deps {
+		if i >= maxShown {
+			break
+		}
+		detail := d.Status
+		if _, phase, ok := strings.Cut(d.Edge, "#"); ok && phase != "" {
+			detail += ", #" + phase
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s)", d.Stem, detail))
+	}
+	list := strings.Join(parts, ", ")
+	if len(deps) > maxShown {
+		list += fmt.Sprintf(", +%d more", len(deps)-maxShown)
+	}
+	if strings.Contains(filepath.ToSlash(result.NewPath), ".dropped/") {
+		return fmt.Sprintf("dependents: open ticket(s) still blocked-by dropped %s: %s; repoint or remove each blocked-by: edge, or drop/re-scope the dependent — dispatch stays blocked on a whole-ticket edge to a dropped prerequisite.\n", stem, list)
+	}
+	return fmt.Sprintf("dependents: blocked-by %s is now satisfied for open ticket(s): %s; re-check their dispatch readiness and prune the stale blocked-by: reference if desired.\n", stem, list)
 }
 
 // ticketMutateNextInstruction surfaces the action-time follow-on for a

@@ -9,7 +9,7 @@ import (
 // Explicit allowlist: projection never exposes newly added fields implicitly.
 var ticketQueryAllowedFields = []string{
 	"stem", "path", "status", "title", "parent", "related", "plans", "skeletons",
-	"completed", "dropped", "result_present", "unresolved_phases", "phases",
+	"completed", "dropped", "promoted", "result_present", "unresolved_phases", "phases",
 	"matching_snippets", "mentions_ticket_stem", "route_facts_present", "route_facts",
 	"hidden", "blocked_by", "dispatch_blocked", "blocked_headings", "assignee",
 	"assignee_gate", "ownership",
