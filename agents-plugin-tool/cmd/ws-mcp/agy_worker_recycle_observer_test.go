@@ -804,3 +804,227 @@ func TestAgyWorkerRecycleAliasActiveNamePhysical(t *testing.T) {
 		}
 	}
 }
+
+// recycleDiagField returns the first space-separated key=value token's
+// value in a diagnostic line ("" when absent).
+func recycleDiagField(line, key string) string {
+	for _, tok := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(tok, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func recycleDiagWant(t *testing.T, line string, kv ...string) {
+	t.Helper()
+	for i := 0; i+1 < len(kv); i += 2 {
+		if got := recycleDiagField(line, kv[i]); got != kv[i+1] {
+			t.Errorf("%s=%q, want %q in %q", kv[i], got, kv[i+1], line)
+		}
+	}
+}
+
+// TestAgyWorkerRecycleAliasDiagIdentityClasses pins the diagnostic
+// classes: a foreign single hash stays foreign even though
+// recycleHasExtraHash's mcp_ws_ fallback flags it.
+func TestAgyWorkerRecycleAliasDiagIdentityClasses(t *testing.T) {
+	const alias = recycleTestAlias
+	if !recycleHasExtraHash("mcp_ws_deadbeef_fs.write", alias) {
+		t.Fatal("checker premise changed: foreign single hash no longer flagged by recycleHasExtraHash")
+	}
+	for _, c := range []struct{ name, class string }{
+		{"mcp_" + alias + "_fs.write", recycleIDExact},
+		{"mcp_" + alias + "_fs_write", recycleIDExact},
+		{"mcp_" + alias + "_agent.list", recycleIDExact},
+		{"mcp_ws_fs.write", recycleIDCanonical},
+		{"mcp_ws_fs_write", recycleIDCanonical},
+		{"mcp_ws_deadbeef_fs.write", recycleIDForeign},
+		{"mcp_ws_DEADBEEF_fs_write", recycleIDForeign},
+		{"mcp_other_fs.write", recycleIDForeign},
+		{"mcp_" + alias + "_deadbeef_fs.write", recycleIDExtra},
+		{"mcp_" + alias + "_fda85415_fs_write", recycleIDExtra},
+		{"mcp_ws_deadbeef_cafebabe_fs.write", recycleIDExtra},
+		{"mcp_" + alias + "_fs.write_deadbeef", recycleIDExtra},
+		{"mcp_ws_fs.write_deadbeef", recycleIDExtra},
+		{"fs.write_deadbeef", recycleIDExtra},
+		{"fs.write", ""},
+		{"Write", ""},
+	} {
+		if got, _ := recycleNameIdentity(c.name, alias); got != c.class {
+			t.Errorf("name %q class=%q, want %q", c.name, got, c.class)
+		}
+	}
+	for _, c := range []struct{ server, tool, class string }{
+		{alias, "fs.write", recycleIDExact},
+		{alias, "", recycleIDExact},
+		{"ws", "fs_write", recycleIDCanonical},
+		{"ws_deadbeef", "fs.write", recycleIDForeign},
+		{alias + "_deadbeef", "fs.write", recycleIDExtra},
+		{alias, "fs.write_deadbeef", recycleIDExtra},
+		{alias, "mcp_ws_deadbeef_cafebabe_fs.write", recycleIDExtra},
+		{"", "mcp_ws_deadbeef_fs.write", recycleIDForeign},
+	} {
+		if got, _ := recycleBlobIdentity(c.server, c.tool, alias); got != c.class {
+			t.Errorf("blob {%q,%q} class=%q, want %q", c.server, c.tool, got, c.class)
+		}
+	}
+}
+
+// TestAgyWorkerRecycleAliasDiagTurnEquality: identities are compared in
+// memory, so same-length different extra hashes differ, identical exact
+// names are equal, and absent evidence is never equal.
+func TestAgyWorkerRecycleAliasDiagTurnEquality(t *testing.T) {
+	const alias = recycleTestAlias
+	upd := func(name string) recycleWireEvent { return recycleUpdFrame(t, "tool_call", name, "", "") }
+	p := "mcp_" + alias + "_fs.write"
+
+	lines := recycleAliasDiagLines("physical", []recycleWireEvent{upd(p), upd("mcp_" + alias + "_fs_write")}, 0, 1, true, recycleTestSID, alias, false)
+	recycleDiagWant(t, lines[0], "turn", "1", "exact", "1", "evidence", "1", "missing", "false", "verdict", "pass")
+	recycleDiagWant(t, lines[1], "turn", "2", "exact", "1", "evidence", "1", "verdict", "pass")
+	recycleDiagWant(t, lines[2], "exact", "equal", "extra", "none", "foreign", "none", "all", "equal")
+
+	x1, x2 := "mcp_"+alias+"_aaaaaaaa_fs.write", "mcp_"+alias+"_bbbbbbbb_fs.write"
+	lines = recycleAliasDiagLines("physical", []recycleWireEvent{upd(x1), upd(x2)}, 0, 1, true, recycleTestSID, alias, false)
+	for _, l := range lines[:2] {
+		recycleDiagWant(t, l, "extra", "1", "exact", "0", "evidence", "0", "missing", "true", "verdict", "fail")
+		if !strings.Contains(l, fmt.Sprintf("extra=name:%d]", len(x1))) {
+			t.Errorf("extra length not shown: %q", l)
+		}
+	}
+	recycleDiagWant(t, lines[2], "extra", "differ", "all", "differ")
+	lines = recycleAliasDiagLines("physical", []recycleWireEvent{upd(x1), upd(x1)}, 0, 1, true, recycleTestSID, alias, false)
+	recycleDiagWant(t, lines[2], "extra", "equal")
+
+	// Turn 2 not started, started but empty, and nothing at all.
+	lines = recycleAliasDiagLines("physical", []recycleWireEvent{upd(p)}, 0, 0, false, recycleTestSID, alias, false)
+	recycleDiagWant(t, lines[1], "state", "not-started", "missing", "true")
+	recycleDiagWant(t, lines[2], "exact", "t1-only", "all", "t1-only")
+	lines = recycleAliasDiagLines("physical", []recycleWireEvent{upd(p)}, 0, 1, true, recycleTestSID, alias, false)
+	recycleDiagWant(t, lines[1], "state", "measured", "frames", "0", "missing", "true", "verdict", "fail")
+	recycleDiagWant(t, lines[2], "exact", "t1-only")
+	lines = recycleAliasDiagLines("child", nil, 0, 0, true, recycleTestSID, alias, true)
+	recycleDiagWant(t, lines[0], "missing", "true", "verdict", "fail")
+	recycleDiagWant(t, lines[2], "exact", "none", "canonical", "none", "all", "none")
+}
+
+// TestAgyWorkerRecycleAliasDiagMixedAndIsolatedTurns: a good hit never
+// masks a foreign or extra entry in the same turn, out-of-session frames
+// are only counted, and discovery/turn-2 frames stay out of turn 1.
+func TestAgyWorkerRecycleAliasDiagMixedAndIsolatedTurns(t *testing.T) {
+	const alias = recycleTestAlias
+	p := "mcp_" + alias + "_fs.write"
+	other := recycleAliasFrame(t, recycleTestUpd, nil, recycleAliasTool("tool_call", "mcp_ws_deadbeef_fs.write", "", ""))
+	other.sessionID = "sess-other"
+	in := []recycleWireEvent{
+		recycleUpdFrame(t, "tool_call", "mcp_ws_cafebabe_fs.write", "", ""), // discovery, before base
+		recycleUpdFrame(t, "tool_call", p, "", recycleAliasBlob(alias, "fs.write")),
+		recycleUpdFrame(t, "tool_call", "mcp_ws_deadbeef_fs.write", "", ""),
+		other,
+		recycleUpdFrame(t, "tool_call_update", p, "Run mcp_"+alias+"_deadbeef_fs.write", ""), // turn 2
+	}
+	lines := recycleAliasDiagLines("physical", in, 1, 4, true, recycleTestSID, alias, false)
+	// The blob fills both args and rawInput: two blob entries.
+	recycleDiagWant(t, lines[0], "frames", "2", "other_session", "1", "exact", "3", "foreign", "1", "extra", "0", "evidence", "3", "verdict", "fail")
+	if !strings.Contains(lines[0], "foreign.name@update=1") || !strings.Contains(lines[0], "exact.blob@update=2") {
+		t.Errorf("turn 1 breakdown: %q", lines[0])
+	}
+	recycleDiagWant(t, lines[1], "exact", "1", "extra", "1", "foreign", "0", "evidence", "1", "verdict", "fail")
+	if !strings.Contains(lines[1], "extra.display@update=1") {
+		t.Errorf("turn 2 extra must be attributed to the display title: %q", lines[1])
+	}
+	recycleDiagWant(t, lines[2], "exact", "equal", "foreign", "t1-only", "extra", "t2-only", "all", "differ")
+
+	// An unknown session scopes nothing and gives no physical verdict.
+	lines = recycleAliasDiagLines("physical", in, 1, 4, true, "", alias, false)
+	recycleDiagWant(t, lines[0], "frames", "3", "other_session", "0", "foreign", "2", "verdict", "unknown-session")
+}
+
+// TestAgyWorkerRecycleAliasDiagChildPermissionVsUpdate: on the child
+// wire a permission frame (names kept, names=false) is tolerated but
+// never canonical evidence, even with a paired canonical blob; a
+// permitted paired update display counts separately from its canonical
+// name; a bare leaked update alias is exact and untolerated.
+func TestAgyWorkerRecycleAliasDiagChildPermissionVsUpdate(t *testing.T) {
+	const alias = recycleTestAlias
+	p := "mcp_" + alias + "_fs.write"
+	canonBlob := recycleAliasBlob("ws", "fs.write")
+	permOnly := []recycleWireEvent{recyclePermFrame(t, p, "Run "+p, canonBlob)}
+	l := recycleAliasDiagLines("child", permOnly, 0, 0, false, recycleTestSID, alias, true)[0]
+	recycleDiagWant(t, l, "evidence", "0", "missing", "true", "verdict", "fail", "exact", "2", "canonical", "2")
+	for _, want := range []string{"exact.name@perm=1", "exact.display@perm=1", "canonical.blob@perm=2", "permission-name=1", "permission-display=1"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("permission-only child line lacks %s: %q", want, l)
+		}
+	}
+
+	paired := append(slices.Clone(permOnly), recycleUpdFrame(t, "tool_call", "mcp_ws_fs.write", "Run "+p, canonBlob))
+	l = recycleAliasDiagLines("child", paired, 0, 0, false, recycleTestSID, alias, true)[0]
+	recycleDiagWant(t, l, "verdict", "pass", "missing", "false", "evidence", "3")
+	for _, want := range []string{"canonical.name@update=1", "exact.display@update=1", "canonical.blob@update=2", "update-display=1", "permission-name=1"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("paired update child line lacks %s: %q", want, l)
+		}
+	}
+
+	leaked := append(slices.Clone(paired), recycleUpdFrame(t, "tool_call_update", p, "", ""), recycleUpdFrame(t, "tool_call_update", "", p, ""))
+	l = recycleAliasDiagLines("child", leaked, 0, 0, false, recycleTestSID, alias, true)[0]
+	recycleDiagWant(t, l, "verdict", "fail", "evidence", "3")
+	for _, want := range []string{"exact.name@update=1", "exact.title@update=1", "update-display=1"} {
+		if !strings.Contains(l, want) {
+			t.Errorf("leaked update child line lacks %s: %q", want, l)
+		}
+	}
+	if strings.Contains(l, "update-name") || strings.Contains(l, "permission-title=") {
+		t.Errorf("bare leaked update must not be tolerated: %q", l)
+	}
+}
+
+// TestAgyWorkerRecycleAliasDiagBoundedNoSecrets: hostile names, servers
+// and sessions never reach the lines, which stay a fixed count and a
+// bounded size however many distinct lengths are observed.
+func TestAgyWorkerRecycleAliasDiagBoundedNoSecrets(t *testing.T) {
+	const canary = "CANARY-SECRET-51d0"
+	const alias = recycleTestAlias
+	var in []recycleWireEvent
+	for i := 0; i < 64; i++ {
+		pad := strings.Repeat("x", i)
+		in = append(in,
+			recycleUpdFrame(t, "tool_call", "mcp_ws_c0ffee11_"+canary+pad, "Run mcp_"+canary+pad, recycleAliasBlob(alias+"_c0ffee11", canary+pad)),
+			recyclePermFrame(t, "mcp_"+alias+"_c0ffee11_"+canary+pad, "", recycleAliasBlob(canary+pad, "fs.write")),
+		)
+	}
+	hostile := recycleAliasFrame(t, canary+"-method", nil, recycleAliasTool("tool_call", "mcp_ws_c0ffee11_fs.write", canary, ""))
+	in = append(in, hostile)
+	var lines []string
+	for _, child := range []bool{false, true} {
+		got := recycleAliasDiagLines("w", in, 0, len(in)/2, true, recycleTestSID, alias, child)
+		if len(got) != 3 {
+			t.Fatalf("want 3 lines per wire, got %d", len(got))
+		}
+		lines = append(lines, got...)
+	}
+	for _, l := range lines {
+		for _, leak := range []string{canary, "c0ffee11", "fda85415", recycleTestSID, "mcp_", "ws_", "Run "} {
+			if strings.Contains(l, leak) {
+				t.Errorf("line leaked %q: %q", leak, l)
+			}
+		}
+		if len(l) > 2048 {
+			t.Errorf("line not bounded (%d bytes): %q", len(l), l)
+		}
+	}
+	if !strings.Contains(lines[0], ",+") {
+		t.Errorf("distinct lengths must be capped: %q", lines[0])
+	}
+	// The hostile-method frame is last, so it sits in turn 2.
+	if !strings.Contains(lines[1], "@other=") || !strings.Contains(lines[4], "@other=") {
+		t.Errorf("hostile method must classify as other: %q / %q", lines[1], lines[4])
+	}
+
+	// The fixture entry point before the measured worker exists.
+	(&recycleFixture{t: t}).logAliasDiagnostics()
+	obs := &recycleWireObserver{}
+	f := &recycleFixture{t: t, physObs: obs, virtObs: obs, aliasReply: "reply-x", sid: recycleTestSID}
+	f.logAliasDiagnostics()
+}

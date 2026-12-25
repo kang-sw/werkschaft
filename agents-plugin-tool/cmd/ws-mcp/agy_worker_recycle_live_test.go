@@ -1369,6 +1369,13 @@ type recycleFixture struct {
 	// once turn2Set), bounding per-turn probe summaries.
 	turn2In  int
 	turn2Set bool
+	// Measured alias diagnostics (logAliasDiagnostics): the measured
+	// worker's reply id (empty until spawned) and the inbound offsets
+	// where its turn 1 began on each wire and its turn 2 began on the
+	// virtual wire (physical: turn2In).
+	aliasReply               string
+	aliasPhysIn, aliasVirtIn int
+	virtTurn2In              int
 	// serverBase is the /mcp server creation count measured evidence
 	// starts from (a settled discovery worker's server is excluded).
 	serverBase int
@@ -1834,6 +1841,9 @@ func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 
 func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	t.Helper()
+	// Registered before any assertion: logs the measured per-turn alias
+	// classification on success and on the first failure alike.
+	defer fx.logAliasDiagnostics()
 	cold := runRecycleDiscovery(t, fx)
 	// Measured evidence starts here: every wire slice, counter, start
 	// and server creation below is taken relative to these baselines.
@@ -1842,6 +1852,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	initB, listB, callB, _, _ := fx.counter.snapshot()
 	startsBase := fx.starter.starts()
 	fx.serverBase = fx.proxyGen.creations()
+	fx.aliasPhysIn, fx.aliasVirtIn = physInBase, virtInBase
 
 	val1 := "RECYCLE-PROBE-1-" + randRecycleHex(t, 4)
 	val2 := "RECYCLE-PROBE-2-" + randRecycleHex(t, 4)
@@ -1854,7 +1865,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if replyID == cold.replyID {
 		t.Fatal("measured worker reused the discovery worker's reply id")
 	}
-	fx.replyID = replyID
+	fx.replyID, fx.aliasReply = replyID, replyID
 
 	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
 	tok1, cap1, holder1, pid1 := rec1.MCPToken, rec1.Capability, rec1.HolderID, rec1.HostPID
@@ -1971,7 +1982,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	initBefore, listBefore, callBefore, _, _ := fx.counter.snapshot()
 	start := time.Now()
 	fx.stages.mark("turn2_deliver")
-	fx.turn2In, fx.turn2Set = physInBefore, true
+	fx.turn2In, fx.virtTurn2In, fx.turn2Set = physInBefore, virtInBefore, true
 	if _, err := fx.runner.Deliver(replyID, wsagent.Delivery{Text: recyclePrompt(file2, val2, wsKey)}); err != nil {
 		t.Fatalf("Deliver turn 2 failed (%s)", recycleErrClass(err))
 	}

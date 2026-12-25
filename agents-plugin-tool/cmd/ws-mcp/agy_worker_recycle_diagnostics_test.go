@@ -11,6 +11,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -382,5 +383,334 @@ func (f *recycleFixture) logFailureDiagnostics() {
 	t.Logf("recycle diag stderr lines=%d shown=%d", total, len(lines))
 	for _, l := range lines {
 		t.Log("recycle diag " + l)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Per-turn, per-wire alias diagnostics (lead decision 7980). They never
+// gate the scenario: the checkers above stay the sole assertion and only
+// their pass/fail verdict is reused here. Output is fixed classes,
+// counts and lengths; observed identities are compared in memory only.
+// ---------------------------------------------------------------------------
+
+// Alias identity classes of one observed MCP name, title or blob.
+const (
+	recycleIDCanonical = "canonical" // mcp_ws_<tool> / ServerName "ws"
+	recycleIDExact     = "exact"     // the measured alias's single hash
+	recycleIDForeign   = "foreign"   // one other hash, or another server
+	recycleIDExtra     = "extra"     // a second hash segment or a trailing _<8hex>
+)
+
+var recycleIDClasses = []string{recycleIDExact, recycleIDForeign, recycleIDExtra, recycleIDCanonical}
+
+// recycleDiagLensCap bounds the distinct src:len entries shown per class.
+const recycleDiagLensCap = 4
+
+func recycleIDRank(class string) int {
+	return map[string]int{recycleIDCanonical: 1, recycleIDExact: 2, recycleIDForeign: 3, recycleIDExtra: 4}[class]
+}
+
+// recycleNameIdentity classifies one MCP tool name (display prefix
+// already removed) against alias by parsing its hash segments itself,
+// so a foreign single hash (mcp_ws_<other>_<tool>) is never mistaken
+// for an extra one the way recycleHasExtraHash's mcp_ws_ fallback
+// would. id is the hash signature (tool spelling ignored) used for the
+// in-memory turn comparison; it is never logged. A non-MCP name without
+// a trailing hash returns "".
+func recycleNameIdentity(name, alias string) (class, id string) {
+	rest, ok := strings.CutPrefix(name, "mcp_")
+	if !ok {
+		if recycleHasExtraHash(name, alias) {
+			return recycleIDExtra, "~" + name[len(name)-8:]
+		}
+		return "", ""
+	}
+	seg, ok := strings.CutPrefix(rest, "ws_")
+	if !ok {
+		server, _, _ := strings.Cut(rest, "_")
+		return recycleIDForeign, "o:" + server
+	}
+	var hashes []string
+	for len(seg) > 9 && seg[8] == '_' && recycleIsHex8(seg[:8]) {
+		hashes = append(hashes, seg[:8])
+		seg = seg[9:]
+	}
+	id = strings.Join(hashes, "_")
+	trailing := false
+	if n := len(seg); n > 9 && seg[n-9] == '_' && recycleIsHex8(seg[n-8:]) {
+		trailing, id = true, id+"~"+seg[n-8:]
+	}
+	switch {
+	case len(hashes) == 0 && !trailing:
+		return recycleIDCanonical, "ws"
+	case len(hashes) == 1 && !trailing && "ws_"+hashes[0] == alias:
+		return recycleIDExact, id
+	case len(hashes) == 1 && !trailing:
+		return recycleIDForeign, id
+	default:
+		return recycleIDExtra, id
+	}
+}
+
+// recycleBlobIdentity classifies a {ServerName, ToolName} blob as the
+// name mcp_<server>_<tool>, keeping the worse class when ToolName is
+// itself a full MCP name.
+func recycleBlobIdentity(server, tool, alias string) (string, string) {
+	if server == "" {
+		return recycleNameIdentity(tool, alias)
+	}
+	t := tool
+	if t == "" {
+		t = "T"
+	}
+	class, id := recycleNameIdentity("mcp_"+server+"_"+t, alias)
+	if c2, id2 := recycleNameIdentity(tool, alias); recycleIDRank(c2) > recycleIDRank(class) {
+		return c2, id2
+	}
+	return class, id
+}
+
+// recycleFrameTag classifies where an entry sat: a permission's
+// params.toolCall, an update's params.update, any other pairing of those
+// two methods and objects (mixed), or another method.
+func recycleFrameTag(method string, toolCall bool) string {
+	switch {
+	case method == "session/request_permission" && toolCall:
+		return "perm"
+	case method == "session/update" && !toolCall:
+		return "update"
+	case method == "session/request_permission" || method == "session/update":
+		return "mixed"
+	default:
+		return "other"
+	}
+}
+
+// recycleAliasTally is one wire's alias evidence over one measured turn.
+type recycleAliasTally struct {
+	started   bool
+	frames    int // in-session frames in the window
+	otherSess int // out-of-session frames carrying MCP names or blobs
+	evidence  int // entries the wire's checker counts as required evidence
+	verdict   string
+	by        map[string]int             // class.src@frame -> entries
+	tolerated map[string]int             // tolerance class -> entries
+	lens      map[string]map[string]bool // class -> {src:len}
+	ids       map[string]map[string]bool // class -> identities (memory only)
+}
+
+func (a *recycleAliasTally) add(class, src, frame, id string, n int) {
+	a.by[class+"."+src+"@"+frame]++
+	if a.lens[class] == nil {
+		a.lens[class], a.ids[class] = map[string]bool{}, map[string]bool{}
+	}
+	a.lens[class][src+":"+strconv.Itoa(n)] = true
+	a.ids[class][id] = true
+}
+
+func (a *recycleAliasTally) count(class string) int {
+	n := 0
+	for k, v := range a.by {
+		if strings.HasPrefix(k, class+".") {
+			n += v
+		}
+	}
+	return n
+}
+
+// recycleTallyAlias classifies window (one turn of one wire) for the
+// measured alias. Frames outside sid are only counted; sid == "" scopes
+// nothing. child selects the virtual wire's evidence rule, tolerance
+// classes and checker (recycleCanonicalErr); otherwise the physical
+// ones (recycleInboundAliasErr).
+func recycleTallyAlias(window []recycleWireEvent, sid, alias string, child bool) recycleAliasTally {
+	a := recycleAliasTally{started: true, by: map[string]int{}, tolerated: map[string]int{},
+		lens: map[string]map[string]bool{}, ids: map[string]map[string]bool{}}
+	scenario := func(tool string) bool { return tool == recycleScenarioTool || tool == "fs_write" }
+	for _, ev := range window {
+		if sid != "" && ev.sessionID != sid {
+			if len(ev.toolNames) > 0 || len(ev.mcpCalls) > 0 {
+				a.otherSess++
+			}
+			continue
+		}
+		a.frames++
+		for _, call := range ev.mcpCalls {
+			class, id := recycleBlobIdentity(call.serverName, call.toolName, alias)
+			if class == "" {
+				continue
+			}
+			a.add(class, "blob", recycleFrameTag(ev.method, !call.update), id, len(call.serverName)+len(call.toolName))
+			if child && ev.method == "session/update" && call.update && call.serverName == "ws" && scenario(call.toolName) ||
+				!child && call.serverName == alias && scenario(call.toolName) {
+				a.evidence++
+			}
+		}
+		for i, v := range ev.toolNames {
+			inner, display := strings.CutPrefix(v, recycleDisplayPrefix)
+			class, id := recycleNameIdentity(inner, alias)
+			if class == "" {
+				continue
+			}
+			src, frame := "unsourced", "other"
+			if i < len(ev.toolSrc) {
+				s := ev.toolSrc[i]
+				src, frame = "name", recycleFrameTag(ev.method, s.toolCall)
+				if s.title {
+					src = "title"
+					if display {
+						src = "display"
+					}
+				}
+			}
+			a.add(class, src, frame, id, len(v))
+			if child {
+				if tol := recycleChildTolerated(ev, i, alias); tol != "" {
+					a.tolerated[tol]++
+				}
+				if ev.method == "session/update" && recycleActiveName(ev, i) && !ev.toolSrc[i].toolCall &&
+					(v == "mcp_ws_"+recycleScenarioTool || v == "mcp_ws_fs_write") {
+					a.evidence++
+				}
+				continue
+			}
+			if recyclePhysicalDisplayTolerated(ev, i, alias) {
+				a.tolerated["physical-display"]++
+			}
+			if _, ok := recycleAliasForms(alias)[v]; ok && recycleActiveName(ev, i) {
+				a.evidence++
+			}
+		}
+	}
+	var err error
+	switch {
+	case child:
+		err = recycleCanonicalErr(window, alias)
+	case sid == "":
+		a.verdict = "unknown-session"
+		return a
+	default:
+		err = recycleInboundAliasErr(window, sid, alias)
+	}
+	a.verdict = "pass"
+	if err != nil {
+		a.verdict = "fail"
+	}
+	return a
+}
+
+// recycleSortedKV renders a fixed-domain count map as sorted k=v pairs.
+func recycleSortedKV(m map[string]int) string {
+	keys := slices.Sorted(maps.Keys(m))
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+strconv.Itoa(m[k]))
+	}
+	return "[" + strings.Join(parts, " ") + "]"
+}
+
+func (a recycleAliasTally) line(wire string, turn int) string {
+	if !a.started {
+		return fmt.Sprintf("recycle alias-diag wire=%s turn=%d state=not-started missing=true", wire, turn)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "recycle alias-diag wire=%s turn=%d state=measured frames=%d other_session=%d verdict=%s evidence=%d missing=%t",
+		wire, turn, a.frames, a.otherSess, a.verdict, a.evidence, a.evidence == 0)
+	for _, c := range recycleIDClasses {
+		fmt.Fprintf(&b, " %s=%d", c, a.count(c))
+	}
+	fmt.Fprintf(&b, " tolerated=%s by=%s lens=[", recycleSortedKV(a.tolerated), recycleSortedKV(a.by))
+	first := true
+	for _, c := range recycleIDClasses {
+		if len(a.lens[c]) == 0 {
+			continue
+		}
+		lens := slices.Sorted(maps.Keys(a.lens[c]))
+		more := ""
+		if len(lens) > recycleDiagLensCap {
+			more = fmt.Sprintf(",+%d", len(lens)-recycleDiagLensCap)
+			lens = lens[:recycleDiagLensCap]
+		}
+		if !first {
+			b.WriteByte(' ')
+		}
+		first = false
+		fmt.Fprintf(&b, "%s=%s%s", c, strings.Join(lens, ","), more)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+// recycleCompareIDs compares two identity sets: equal only when both
+// hold evidence and match exactly.
+func recycleCompareIDs(a, b map[string]bool) string {
+	switch {
+	case len(a) == 0 && len(b) == 0:
+		return "none"
+	case len(b) == 0:
+		return "t1-only"
+	case len(a) == 0:
+		return "t2-only"
+	case maps.Equal(a, b):
+		return "equal"
+	default:
+		return "differ"
+	}
+}
+
+// recycleAliasEqLine compares turn 1 and turn 2 identities per class and
+// across all classes (class-qualified).
+func recycleAliasEqLine(wire string, t1, t2 recycleAliasTally) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "recycle alias-diag wire=%s t1==t2", wire)
+	all1, all2 := map[string]bool{}, map[string]bool{}
+	for _, c := range recycleIDClasses {
+		fmt.Fprintf(&b, " %s=%s", c, recycleCompareIDs(t1.ids[c], t2.ids[c]))
+		for id := range t1.ids[c] {
+			all1[c+":"+id] = true
+		}
+		for id := range t2.ids[c] {
+			all2[c+":"+id] = true
+		}
+	}
+	fmt.Fprintf(&b, " all=%s", recycleCompareIDs(all1, all2))
+	return b.String()
+}
+
+// recycleAliasDiagLines renders one wire's turn 1, turn 2 and equality
+// lines. in is the wire's whole inbound slice; base is where measured
+// turn 1 began and turn2 where turn 2 began (when turn2Set), so the
+// discovery worker and the other turn are excluded by offset.
+func recycleAliasDiagLines(wire string, in []recycleWireEvent, base, turn2 int, turn2Set bool, sid, alias string, child bool) []string {
+	base = min(max(base, 0), len(in))
+	end1 := len(in)
+	var t2 recycleAliasTally
+	if turn2Set {
+		end1 = min(max(turn2, base), len(in))
+		t2 = recycleTallyAlias(in[end1:], sid, alias, child)
+	}
+	t1 := recycleTallyAlias(in[base:end1], sid, alias, child)
+	return []string{t1.line(wire, 1), t2.line(wire, 2), recycleAliasEqLine(wire, t1, t2)}
+}
+
+// logAliasDiagnostics logs the measured worker's per-turn alias
+// classification for both inbound wires. runRecycleScenario defers it
+// before any measured assertion, so it runs on success and on the first
+// failure alike, from the observers' locked snapshots only.
+func (f *recycleFixture) logAliasDiagnostics() {
+	t := f.t
+	t.Helper()
+	if f.aliasReply == "" {
+		t.Log("recycle alias-diag measured=not-started")
+		return
+	}
+	alias := expectedRecycleAlias(f.aliasReply)
+	_, physIn := f.physObs.snapshot()
+	_, virtIn := f.virtObs.snapshot()
+	t.Logf("recycle alias-diag session_known=%t turn2_started=%t", f.sid != "", f.turn2Set)
+	lines := recycleAliasDiagLines("physical", physIn, f.aliasPhysIn, f.turn2In, f.turn2Set, f.sid, alias, false)
+	lines = append(lines, recycleAliasDiagLines("child", virtIn, f.aliasVirtIn, f.virtTurn2In, f.turn2Set, f.sid, alias, true)...)
+	for _, l := range lines {
+		t.Log(l)
 	}
 }
