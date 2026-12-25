@@ -1407,7 +1407,7 @@
   "js.controls.import_unsupported": "Desative o Sidecar do quadro branco, o chat externo, o controle do computador, HTTP externo (curl) e o pré-roteador antes de importar uma sessão do Claude.",
   "js.controls.import_delegation": "A importação do Claude não pode usar uma substituição de delegação da sessão. Reabra Nova sessão e deixe Preferir subagentes sem alterações.",
   "js.controls.pre_router": "Pré-roteador",
-  "js.controls.pre_router_hint": "Encaminha perguntas somente leitura para um explorador. Quando o Sidecar estiver ativo, solicitações do quadro podem ir para ele. Mensagens com anexos (imagens, arquivos, seleções da web ou logs de console) também são encaminhadas. Ao ativar, ele faz pré-aquecimento em segundo plano. A primeira inicialização pode levar até 5 minutos. Use Ctrl/Cmd+Shift+Enter ou segure Enviar para direcionar diretamente ao Líder.",
+  "js.controls.pre_router_hint": "Encaminha perguntas somente leitura e, com o Sidecar ativo, solicitações do quadro antes de acordar o Líder.",
   "js.controls.label_unsupported": "Este daemon não consegue confirmar um nome de sessão na criação. Limpe o nome ou atualize o daemon.",
   "js.controls.live": "Sessão atual · Configurações compartilhadas",
   "js.controls.modes": "Modos · Fluxo de trabalho",

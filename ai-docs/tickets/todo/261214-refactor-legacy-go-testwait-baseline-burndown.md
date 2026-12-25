@@ -1,8 +1,6 @@
 ---
 title: "잔여 Go 레거시 testwait 베이스라인(wsdashboard·wsagent·mcp 등) 단계적 소각"
 parent: 261214-epic-unified-ci-test-criteria-and-wait-ratchet
-blocked-by:
-  - 261214-feat-unified-go-test-wait-criteria-and-static-guards
 related:
   261214-refactor-hot-package-test-wait-migration: Phase 1b hot-package burn-down completed ahead of this ticket
 ---

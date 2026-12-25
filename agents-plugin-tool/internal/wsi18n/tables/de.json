@@ -1407,7 +1407,7 @@
   "js.controls.import_unsupported": "Whiteboard-Sidecar, externen Chat, Computersteuerung, externes HTTP (curl) und Pre-Router deaktivieren, bevor eine Claude-Sitzung importiert wird.",
   "js.controls.import_delegation": "Der Claude-Import kann keine Delegierungsüberschreibung der Sitzung verwenden. Öffne „Neue Sitzung“ erneut und lasse „Subagenten bevorzugen“ unangetastet.",
   "js.controls.pre_router": "Pre-Router",
-  "js.controls.pre_router_hint": "Leitet schreibgeschützte Fragen an einen Explorer weiter. Bei aktiviertem Sidecar können Board-Anfragen dorthin gehen. Nachrichten mit Anhängen (Bildern, Dateien, Web-Auswahlen oder Konsolenprotokollen) werden ebenfalls geroutet. Beim Einschalten wärmt sich der Router im Hintergrund vor. Der erste Start kann bis zu 5 Minuten dauern. Ctrl/Cmd+Shift+Enter oder Gedrückthalten von Senden steuert direkt an den Lead.",
+  "js.controls.pre_router_hint": "Leitet schreibgeschützte Fragen und, bei aktiviertem Sidecar, Board-Anfragen weiter, bevor der Lead geweckt wird.",
   "js.controls.label_unsupported": "Dieser Daemon kann einen Sitzungsnamen beim Erstellen nicht bestätigen. Namen leeren oder Daemon aktualisieren.",
   "js.controls.live": "Aktuelle Sitzung · Gemeinsame Einstellungen",
   "js.controls.modes": "Modi · Workflow",

@@ -25,7 +25,7 @@ Eliminate the four root causes of recurring cross-OS / `-race` test non-determin
 
 ## Child Tickets
 
-- `261210-bug-test-nondeterminism-immediate-cache-and-shutdown-joins` — Phase 1 (`todo/`): immediately seal the 6 verified missing boundaries (`compaction_summary_compat_test.go` invalidation + deterministic barrier-driven shutdown joins for the 5 audited background goroutine leaks).
+- `261210-bug-test-nondeterminism-immediate-cache-and-shutdown-joins` — Phase 1 (`.done/`): immediately seal the 6 verified missing boundaries (`compaction_summary_compat_test.go` invalidation + deterministic barrier-driven shutdown joins for the 5 audited background goroutine leaks).
 - Planned (Phase 2): Owned injectable `ConfigStore` isolating snapshots, watchers, clocks, hooks, and notification registrations per test while preserving package-level compatibility adapters (`blocked-by: 261210-bug-test-nondeterminism-immediate-cache-and-shutdown-joins`).
 - Planned (Phase 3): Instance-scoped test I/O observer alongside global operational `FileIOCounters`, plus admission-fenced task owners that block new admissions and join active work before releasing dependencies (`blocked-by: Phase 2`).
 - Planned (Phase 4): Automated regression guardrails (config-write contract lint, expanded timer-family AST ratchet, permitted background-launch rules, per-package `goleak`/`VerifyTestMain`) and `ai-docs/manuals/testing.md` hardening (`blocked-by: Phase 3`).

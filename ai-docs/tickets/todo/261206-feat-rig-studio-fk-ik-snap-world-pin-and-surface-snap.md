@@ -1,6 +1,5 @@
 ---
 title: "Rig Studio FK↔IK 1클릭 스냅 · 상체 임시 월드 핀(Counter-IK) · 소품 표면 스냅 및 발 IK"
-blocked-by: 261206-feat-rig-studio-multi-ik-4pt-palm-fingertip-and-declutter
 ---
 
 # Rig Studio FK↔IK One-Click Snap, Temporary World-Pin Counter-IK, Prop Surface Snap, and Foot IK
@@ -26,7 +25,7 @@ This Wave 4 follow-up captures the authoring helpers deliberately split from the
   - `ai-docs/manuals/performance.md`
   - `ai-docs/manuals/testing.md`
   - `ai-docs/manuals/dashboard-style.md`
-  - `ai-docs/manuals/frontend-typescript.md`
+  - `ai-docs/manuals/frontend-authoring.md`
   - `ai-docs/manuals/companion-pet-rigging.md`
 - Preserve Wave 1's unified selection/gizmo state and Ticket 2's shared-FK transaction semantics. Snap, pin, surface, and foot IK controls must use the existing authoring gesture/history path rather than introducing a second draft store.
 - World-Pin Counter-IK is temporary and authoring-only. Do not serialize it as the runtime hips-relative `[pin]` cue, and clear it deterministically when the author exits the mode, changes target scope, or commits the edit.

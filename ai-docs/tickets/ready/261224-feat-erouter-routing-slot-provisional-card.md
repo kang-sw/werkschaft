@@ -1,7 +1,5 @@
 ---
 title: 사전 라우터 "세션 라우팅 중" 임시 슬롯 카드 분리 및 발송 대기열 중복 숨김
-blocked-by:
-  - 261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff
 related:
   261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff: prerequisite (Track 2; builds directly on Track 2 eligibility, pre-staged attachment routing, handoff contract, and rich card rendering in the same composer and router-stack files)
   261224-feat-erouter-sticky-header-and-paper-plane-badge: landed Track 1 sticky header and paper-plane badge

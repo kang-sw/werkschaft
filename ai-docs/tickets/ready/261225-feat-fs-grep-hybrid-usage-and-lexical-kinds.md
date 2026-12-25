@@ -1,8 +1,6 @@
 ---
 title: "fs.grep 하이브리드 용례·possible_call·어휘 영역 kind 확장 (Slice 2)"
 parent: 261225-epic-optimistic-layered-treesitter-symbol-grep
-blocked-by:
-  - 261225-feat-code-index-core-and-symbol-grep
 related:
   261225-feat-code-index-cpp-rust-3tier-extractor: sibling extractor slice (deferred per (48)=a)
   261225-feat-code-index-core-and-symbol-grep: landed Slice 1 (.done/)

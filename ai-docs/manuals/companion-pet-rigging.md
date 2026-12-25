@@ -1,100 +1,114 @@
 ---
-summary: VRM companion manifests, Clip V2 sentinel defaults, and Rig Studio authoring and previews.
+summary: VRM companion manifests, Clip V2 sentinel defaults, Rig Studio authoring and previews
 ---
 
 # Werkschaft Lead Companion: VRM Rigging
 
-The live companion uses `ws-companion-vrm/v1` packs. Legacy
-`ws-companion/v1` packs remain on disk, are skipped by scans, and are rejected
-by zip imports. The retired 2D pipeline is preserved in
-[historical art and rigging](../ref/companion-2d-art-history.md) and
+Live companion uses `ws-companion-vrm/v1` packs. Legacy `ws-companion/v1` packs
+stay on disk, are skipped by scans, rejected by zip imports. Retired 2D
+pipeline: [historical art and rigging](../ref/companion-2d-art-history.md),
 [historical pack and runtime behavior](../ref/companion-2d-runtime-history.md).
 
 ## 3D VRM Control-Rig Studio, Action Catalog & Target Attach (`ws-companion-clip/v1`)
 
-Local 3D VRM packs (`ws-companion-vrm/v1`, hand-made or `Kind: "local"` imported packs) support authored keyframe clips (`.clip.json`), imported `.vrma` binary animations, per-pack prop calibration, and a dynamic Tier-1 action catalog, authored through the standalone Control-Rig Studio at `/companion/studio?pack=<id>`.
+Local VRM packs (`ws-companion-vrm/v1`, hand-made or `Kind: "local"` imports)
+support keyframe clips (`.clip.json`), imported `.vrma`, per-pack prop
+calibration, and a dynamic Tier-1 action catalog, authored in Control-Rig
+Studio at `/companion/studio?pack=<id>`.
 
 ### Additive `pack.json` Sections (T0)
 
-- `actions`: ordered array (≤ 64 entries) of `{ key, kind: "clip"|"vrma", file, description?, expression?, prop?, expose_to_agent?, loop?, duration_s? }`. Keys match `^[a-z][a-z0-9_]{0,31}$` and cannot collide with the original seven reserved sentinel names (`idle`, `laptop_work`, `phone_hold`, `phone_typing`, `phone_putdown`, `knock_startle`, `wakeup_jolt`) or Windows reserved names. For the eight newer sentinel names, routing follows the declaration: an explicitly declared action remains an action; a sentinel declaration routes as a sentinel. Files live under `clips/<key>.clip.json` (≤ 256 KiB) or `clips/<key>.vrma` (≤ 4 MiB).
-- `sentinels`: optional map overriding any of the 15 built-in runtime states: `idle`, `laptop_work`, `phone_hold`, `phone_typing`, `phone_putdown`, `knock_startle`, `wakeup_jolt`, `sleepy`, `reaction`, `dizzy`, `dizzy_shake`, `dizzy_recover`, `annoyed_tap`, `phone_browse`, `phone_facedown_merong`. Sentinels are driven automatically by runtime beats and never appear in the agent `<<<ACTIONS>>>` catalog.
-- `calibration`: optional `{ props: { <propId>: { offset?: [x,y,z], rotation_deg?: [x,y,z], scale?: 0.25..4 } } }` applied through `C.vrmCoLeadProps` for built-in props (`smartphone`, `laptop`). Unknown subkeys are preserved.
-- `props`: reserved Stage 2/3 prop registry (`≤ 16` items, `rigid` | `chain`, `sockets`, `kit_offsets`, 5-state `lifecycle`). Validated leniently and preserved byte-for-byte on Studio writes.
+- `actions`: ordered array (≤ 64) of `{ key, kind: "clip"|"vrma", file, description?, expression?, prop?, expose_to_agent?, loop?, duration_s? }`. Keys match `^[a-z][a-z0-9_]{0,31}$`; never the original seven reserved sentinels (`idle`, `laptop_work`, `phone_hold`, `phone_typing`, `phone_putdown`, `knock_startle`, `wakeup_jolt`) or Windows reserved names. The eight newer sentinel names route per declaration (declared action stays action; sentinel declaration routes as sentinel). Files: `clips/<key>.clip.json` (≤ 256 KiB) or `clips/<key>.vrma` (≤ 4 MiB).
+- `sentinels`: optional map overriding any of the 15 built-in runtime states: `idle`, `laptop_work`, `phone_hold`, `phone_typing`, `phone_putdown`, `knock_startle`, `wakeup_jolt`, `sleepy`, `reaction`, `dizzy`, `dizzy_shake`, `dizzy_recover`, `annoyed_tap`, `phone_browse`, `phone_facedown_merong`. Driven by runtime beats; never in the agent `<<<ACTIONS>>>` catalog.
+- `calibration`: optional `{ props: { <propId>: { offset?: [x,y,z], rotation_deg?: [x,y,z], scale?: 0.25..4 } } }` via `C.vrmCoLeadProps` for built-in props (`smartphone`, `laptop`); unknown subkeys preserved.
+- `props`: reserved Stage 2/3 prop registry (`≤ 16` items, `rigid` | `chain`, `sockets`, `kit_offsets`, 5-state `lifecycle`); lenient validation; preserved byte-for-byte on Studio writes.
 
 ### `.clip.json` (`ws-companion-clip/v1`) & Target Attach Space Constraints
 
-- Each clip carries `schema: "ws-companion-clip/v1"`, `key`, `duration_s` (`0.1..30`), `loop`, `easing`, optional `prop`, and `keyframes` (`1..32` strictly ascending `t`; Studio UI edits up to 8).
-- `hands.<side>.ik` stores the wrist target in **chest-local space normalized by that side's arm chain length**, with `pole` giving the elbow bend-plane direction. Multiplying by the active VRM's arm chain length retargets clips across models with different proportions.
-- `target_attach` supports independent `gaze`, `head`, `hand_l`, and `hand_r` space constraints: `{ space, offset?: [x,y,z], weight?: 0..1 }` where `space` is `free`, `camera`, `prop:<id>#<anchor>` (`prop:smartphone#grip`, `prop:smartphone#screen`, `prop:laptop#keyboard`, `prop:laptop#screen`), or `bone:<humanoidBone>`. Non-`free` targets override the effector or look point with the resolved world anchor plus local offset, guaranteeing cross-kit contact convergence.
-- `socket_handoff: { prop, to_socket }` is preserved on keyframes for Stage 2 runtime support.
+- `schema: "ws-companion-clip/v1"`, `key`, `duration_s` (`0.1..30`), `loop`, `easing`, optional `prop`, `keyframes` (`1..32`, strictly ascending `t`; Studio UI edits ≤ 8).
+- `hands.<side>.ik`: wrist target in **chest-local space normalized by that side's arm chain length**; `pole` = elbow bend-plane direction. Multiply by the active VRM's arm chain length to retarget.
+- `target_attach`: independent `gaze`, `head`, `hand_l`, `hand_r` constraints `{ space, offset?: [x,y,z], weight?: 0..1 }`; `space` = `free`, `camera`, `prop:<id>#<anchor>` (`prop:smartphone#grip`, `prop:smartphone#screen`, `prop:laptop#keyboard`, `prop:laptop#screen`), or `bone:<humanoidBone>`. Non-`free` overrides effector/look point with resolved world anchor + local offset (cross-kit contact convergence).
+- `socket_handoff: { prop, to_socket }` preserved on keyframes for Stage 2 runtime.
 
 ### Instruction Clips (`ws-companion-clip/v2`, v2.1)
 
-Rig Studio uses four panes: the left AI Asset Deck, the center 3D Viewport with
-IK/Look/Pole/Prop gizmos and Live Dashboard PiP, the center bottom Context
-Drawer, and the right embedded Studio Agent chat. The drawer has Mode A for
-clip/v2 timeline and cue tuning, Mode B for legacy read-only playback and
-conversion, Mode C for prop/badge calibration, and Mode D for the State Machine
-and Event Simulator. The deck follows the selection and flashes on chat navigation.
+**Studio UI.** AI Asset Deck (left; tracks selection, flashes on chat nav) ·
+3D Viewport (IK/Look/Pole/Prop gizmos, Live Dashboard PiP) · Context Drawer
+(bottom; A clip/v2 timeline+cues, B legacy read-only playback+conversion, C
+prop/badge calibration, D State Machine + Event Simulator) · Studio Agent chat
+(right). Pack menu: `.vrm` drop/import, fork stock → local, activate on live
+dashboard. Export: `GET /api/companion/packs/{id}/export-check` checklist →
+`export.zip` (in memory); archives accept bounded depth-1 `clips-v2/`,
+`clips/`. Quick menu/Settings → `/companion/studio?pack=<id>&tab=sm`.
 
-The pack menu supports `.vrm` drop/import, forking stock packs into local copies,
-and activating the viewed pack on the live dashboard. Export opens a checklist
-using `GET /api/companion/packs/{id}/export-check`; the user can then request
-`export.zip`. Both export operations build in memory. Archive validation accepts
-bounded depth-1 `clips-v2/` and `clips/` entries. The main dashboard companion
-quick menu and Settings link to `/companion/studio?pack=<id>&tab=sm` to open Mode D.
+**Agent links** `<ws:act name="studio.*">label</ws:act>`, params as attributes:
+`studio.clip.focus` (`clip`; optional seconds `t` or 30fps `frame`; optional
+cue index/mark `cue`) · `studio.bone.select` (`gizmo` `ik|look|pole|prop`
+and/or `bone`/`target`) · `studio.tab.open` (`tab` `timeline|calibration|sm`,
+`simulator` → `sm`; optional `prop` or `event`) · `studio.sm.focus` (optional
+`event`/`state`) · `studio.export.open` (checklist). Simulator event IDs:
+`lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`,
+`error`, `turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`,
+`other_done`, `scroll`, `hover`, `window_mode`, `morning`, `afternoon`,
+`evening`, `night`, `voice_on`, `voice_transcribing`, `voice_off`,
+`typing_on`, `typing_off`, `clip_mark` (pickers fed from the selected clip's
+compiled marks; [clip marks, spawns and stickers](companion-spawn-stickers.md)).
+Iframe sends `wsHostAction: "invoke"` + request ID; Studio accepts only its own
+same-origin chat frame, acks synchronously before preview loading, handles
+every `studio.*` (invalid target → toast), answers others `handled: false`.
+Links only navigate, preview, open modals; save, conversion, deletion,
+download stay explicit user operations.
 
-Studio Agent links use `<ws:act name="studio.*">label</ws:act>` with parameters
-as attributes: `studio.clip.focus` takes `clip`, optional seconds `t` or 30fps
-`frame`, and optional cue index/mark `cue`; `studio.bone.select` takes `gizmo`
-(`ik|look|pole|prop`) and/or `bone`/`target`; `studio.tab.open` takes `tab`
-(`timeline|calibration|sm`, with `simulator` normalized to `sm`), optional `prop`
-or `event`; `studio.sm.focus` takes optional `event`/`state`; and
-`studio.export.open` opens the checklist. Canonical simulator event IDs are
-`lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`, `error`,
-`turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`, `other_done`,
-`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, `night`,
-`voice_on`, `voice_transcribing`, `voice_off`, `typing_on`, `typing_off`, and
-`clip_mark` (clip and mark pickers fed from the selected clip's compiled marks;
-see [clip marks, spawns and stickers](companion-spawn-stickers.md)).
-The iframe sends `wsHostAction: "invoke"` with a request ID; Studio accepts only
-its own same-origin chat frame and synchronously acknowledges before preview
-loading. All `studio.*` requests are handled, with invalid targets reported by
-a toast; other namespaces receive `handled: false`. Links only navigate,
-preview, or open modals. Saving, conversion, deletion, and download remain
-explicit user operations.
+**Storage and routes.**
 
-- Store v2 instructions in `clips-v2/<key>.clip2.json` (≤ 256 KiB). Declare them in the optional `clips_v2` manifest member with an `actions` array and a `sentinels` object keyed by sentinel ID. Entries take `key`, `description`, `expression`, `prop`, `expose`, `loop`, and `duration_s`. The file path comes from the key. Use `expose: true` to list an action for agents.
-- The clip header uses `schema: "ws-companion-clip/v2"` and matching `key`. Optional fields select the blend mode, mask, duration (`dur`), fades, and loop. `steps` holds instruction arrays. Place cues at absolute `["at", seconds]` timestamps on the integer-millisecond grid. `loop: [start, end]` repeats the half-open loop body and plays the tail on release. Cue value slots accept typed expressions for scalar, vector, and world-point values.
-- A `blend` cue references a pack key or a bundled `std:<group>/<name>` clip. The bundled library provides hand presets, effects, poses, and built-in motions such as `std:motion/wave` and `std:motion/phone_check`. The reachable closure is limited to four dependency edges and 32 expanded instances. Pack dependencies resolve to v2 first and use legacy v1 when the v2 key is absent.
-- Fetch pack clips from `GET /api/companion/packs/{id}/clips-v2/{key}.clip2.json?rev={rev}` using the revision returned by the pack catalog. Read bundled assets at `/api/companion/clips-v2/std/{group}/{name}.clip2.json`. Local same-origin authors can `PUT` or `DELETE /api/companion/packs/{id}/clips-v2/{key}` with `If-Match: "{rev}"`. A PUT uses `{ "clip": {...}, "entry": {...} }` and validates the clip and its closure before publishing a new pack revision.
-- Rig Studio edits local v2 instructions through compact numeric chips, structured rows, stage gizmos, and a collapsible JSON source editor. Timeline groups retain their `at` and `mark` instructions; Undo/Redo restores the editable AST and recompiles against the cached closure. Pointer drags stay in memory and release schedules a save after 300 ms. Metadata and exposure changes use the same v2 PUT contract. The sole authoring workflow is clip/v2; legacy v1 and VRMA clips retain read-only playback. Convert v1 with `POST /api/companion/packs/{id}/clips-v2/{key}/convert-v1`: this T0 backup conversion leaves `clips/<key>.clip.json` untouched and reports lossy or unsupported input through `warnings[]`.
-- Editing the body of an already declared clip does not recompute its `loop` or `duration_s` in the `pack.json` `clips_v2` manifest entry. A successful pack revision refresh and an accurate Studio preview do not change this. If timing or loop behavior changed, check and align `loop` and `duration_s` on that entry explicitly and preserve unrelated entry metadata. Loaded preview uses clip timing, while some readers can fall back to the manifest fields.
-- Draft pose Undo/Redo takes priority over AST history; Key clears draft history after committing the pose. Alt+Click sets the orbit pivot. IK cues support in-place editing and stage picking for targets and poles. Inspector accordion sections group the authoring controls.
-- Bundled `std:` clips preview read-only. Unpack one or all into the active local pack to edit them; new catalog entries default to `expose: false`. Official and other nonlocal packs preview read-only with Fork to Local, which switches to an editable copy while preserving the source pack.
-- The Studio Agent chat is a real session iframe for the local pack. Before sending, Studio flushes dirty clips and calibration and submits the current selection and recent tweaks to the session's memory context. A save failure leaves the draft intact. Agent file changes arrive through SSE, retain playhead, accumulated loop time, and orbit, and become Undo/Redo steps. Invalid agent bytes show a validation error while retaining the last valid preview; undoing that error saves the valid snapshot with the fresh revision.
-- The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog to seed a new or custom clip; refuses an existing key without `overwrite:true`), `studio.materialize` (copy an inherited base `clip_key` into `clips-v2/<key>.clip2.json` and `pack.json`, or `state_machine: true` into `state-machine.js` and `pack.json` before local editing), `studio.inspect` (pack and live Studio snapshot including `local_clips_v2`, `inherited_clips_v2`, and `state_machine_source`), `studio.capture` (four-view/contact-sheet PNG inspection, including optional skeletal trace or layered replay), `studio.view_attachment` (inspect an image in the session inbox/attachments; accepts a bare filename or an absolute path within that session root, regular PNG/JPEG/WebP/GIF up to 10 MiB), and `studio.preview` (`select` by local or inherited `clip_key` or `std_ref`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
-- **Sparse inheritance workflow:** `ws-companion-vrm/v1` packs inherit embedded default Clip V2 actions/sentinels and the embedded default `state-machine.js` without storing local copies on disk; inherited assets already play, resolve as `blend` dependencies, and preview via `studio.preview` without local files, keeping forks and exports sparse. To edit an inherited asset locally, follow `studio.inspect` → `studio.materialize` (`clip_key` or `state_machine: true`) → `fs.read` / `fs.edit` → `studio.preview` / `studio.capture`. Use `GET /api/companion/state-machine/reference.js` only when no effective script exists (`state_machine_source: "none"`).
-- Awareness is shared by `studio.inspect` and the model-only `<ws-studio-context>` packet: `selected_at_s`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera` (`preset`, `position`, `target`), bounded `locked_keyframes`, `draft_pose` (`dirty`, `auto_key`, `draft_at_s`, bounded deltas), and server-authoritative `last_capture`. Browser context posts cannot set capture attachment paths. Preserve locked poses and timestamps; locks remain authoring metadata outside clip-v2 JSON. Normal chat preserves the uncommitted draft. Seek, playback, clip/pack switch, and external reload clear it, so commit with Key or copy the pose before those operations.
-- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full", frames?: number, start_sec?: number, end_sec?: number, times_sec?: number[], view?: "quad" | "front_side" | "current" | "front" | "side" | "top", layered?: boolean, layered_events?: [{ at_sec, kind, payload? }], layered_preset?: "smoke", layered_duration_sec?: number})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`. Use `true` to inspect the pose without prop occlusion. A solo request returns an offscreen 2×2 PNG (Current Perspective, Front, Side, Top). Multi-frame and layered requests return a labeled Contact Sheet (see [Multi-frame Studio capture](#multi-frame-studio-capture)). Capture preserves the live camera, pose, and playhead. The wait is bounded to 15 seconds for one frame and 30 seconds for a sequence (including layered replay) and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`, plus sequence metadata when applicable. In layered mode the result sets `layered: true`, includes `layered_events` only when non-empty, and sets `layered_events_truncated: true` only when truncated. Capture returns structured JSON in both output modes and, when the attachment is readable, also returns the rendered image inline as `ImageContent`. Text-only clients such as `werk mcpclient` can use `attachment_path`.
-- Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Layered uploads add `layered` (`1`), optional `layered_events` (JSON array, up to 64 KiB), and `layered_events_truncated` (`1` when true). A layered capture can also post `layered` (`1`), a non-empty `layered_error` note (up to 1 KiB), and the bound `capture_id` with no image, resolving that request as `captured:false` without writing an attachment or changing `last_capture`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, layered timeline shape, and payload size. An MCP upload must claim its active `capture_id` waiter before writing. Duplicate, unknown, and timed-out IDs write nothing. A layered timeline must also fit the requested horizon. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs. The active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
-- Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending. With chat unavailable it offers PNG preview/download. The Mode D `Layered Capture` button stages a layered upload when Studio chat is available and falls back to the contact-sheet and event-JSON preview described under [Rig Studio preview](companion-spawn-stickers.md#rig-studio-preview) only when chat is unavailable or the upload fails before the 30-second deadline. Automated captures report failures instead of opening that preview. Captures do not lock keys or dispatch an AI turn.
-- The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
+- `clips-v2/<key>.clip2.json` (≤ 256 KiB), declared in optional `clips_v2` member: `actions` array + `sentinels` object keyed by sentinel ID; entries `key`, `description`, `expression`, `prop`, `expose`, `loop`, `duration_s`; path from key; `expose: true` lists for agents.
+- Header `schema: "ws-companion-clip/v2"` + matching `key`; optional blend mode, mask, duration (`dur`), fades, loop. `steps` = instruction arrays; cues at absolute `["at", seconds]` on the integer-millisecond grid; `loop: [start, end]` repeats the half-open body, tail plays on release. Cue value slots take typed scalar, vector, world-point expressions.
+- `blend` cue → pack key or bundled `std:<group>/<name>` (hand presets, effects, poses, motions e.g. `std:motion/wave`, `std:motion/phone_check`). Closure ≤ 4 dependency edges, ≤ 32 expanded instances. Pack deps resolve v2 first, legacy v1 if the v2 key is absent.
+- `GET /api/companion/packs/{id}/clips-v2/{key}.clip2.json?rev={rev}` (rev from pack catalog); bundled `/api/companion/clips-v2/std/{group}/{name}.clip2.json`. Local same-origin `PUT`/`DELETE /api/companion/packs/{id}/clips-v2/{key}` with `If-Match: "{rev}"`; PUT `{ "clip": {...}, "entry": {...} }` validates clip + closure before publishing a new pack revision.
+- `POST /api/companion/packs/{id}/clips-v2/{key}/convert-v1`: T0 backup conversion; `clips/<key>.clip.json` untouched; lossy/unsupported input → `warnings[]`.
+- Separate namespace = T0 downgrade/re-upgrade. Key-creating routes reject v1/v2 collisions; loader picks v2 if an older writer made a colliding v1 key. Same-ID install guard protects packs with authored clips; downgrade-only reinstall = release-compatibility scenario 33.
 
-State-machine scripts receive `user:voice_activity` on voice active/stage changes
-and `user:typing_activity` on typing active edges. Optional `ctx.input.voice`
-and `ctx.input.typing` expose bounded activity metadata; `ctx.ui.composerTyping`
-reflects main-composer typing. Typing clears immediately on empty input or blur,
-and after 2500 ms without input; IME composition holds active until commit,
-cancel, or blur. Payloads carry only source/surface/stage enums, active booleans,
-and bounded timestamps. Scripts running on older daemons must tolerate
-`ctx.input === undefined`.
+**Authoring.**
+
+- clip/v2 is the sole authoring workflow; legacy v1 and VRMA are read-only playback. Editors: numeric chips, structured rows, stage gizmos, collapsible JSON source. Timeline groups keep their `at` and `mark` instructions; Undo/Redo restores the editable AST and recompiles against the cached closure. Drags stay in memory; release schedules a save after 300 ms. Metadata/exposure use the same v2 PUT.
+- Body edits of a declared clip do **not** recompute `loop`/`duration_s` on its `pack.json` `clips_v2` entry, even after a successful revision refresh and accurate preview. When timing/loop changed, align both explicitly, preserving unrelated entry metadata (preview uses clip timing; some readers fall back to the manifest).
+- Draft pose Undo/Redo outranks AST history; Key clears draft history after committing. Alt+Click = orbit pivot. IK cues: in-place editing, stage picking of targets/poles. Inspector accordions group controls.
+- `std:` clips preview read-only; Unpack one/all into the active local pack to edit (new entries `expose: false`). Official/nonlocal packs: read-only + Fork to Local (editable copy, source preserved).
+
+**Studio Agent.**
+
+- Real session iframe for the local pack. Before send, Studio flushes dirty clips + calibration and submits selection + recent tweaks to session memory context; save failure keeps the draft. Agent file changes arrive via SSE, keep playhead, accumulated loop time, orbit, and become Undo/Redo steps. Invalid agent bytes → validation error, last valid preview kept; undoing it saves the valid snapshot at the fresh revision.
+- Context also: selection, playhead/playback, selected cue/target, recent tweaks, validation errors, VRM bones and expressions.
+- Pack-bound MCP tools (connection pinned to the bound pack; hidden and refused elsewhere; compact text, `format:"json"` for structured):
+  `studio.std_list` (embedded std templates) · `studio.std_read` (one template, always verbatim bytes) · `studio.unpack` (template → `clips-v2/` + catalog to seed a new/custom clip; existing key needs `overwrite:true`) · `studio.materialize` (inherited `clip_key` → `clips-v2/<key>.clip2.json` + `pack.json`, or `state_machine: true` → `state-machine.js` + `pack.json`) · `studio.inspect` (pack + live Studio snapshot incl. `local_clips_v2`, `inherited_clips_v2`, `state_machine_source`) · `studio.capture` (below) · `studio.view_attachment` (session inbox/attachments image by bare filename or absolute path in that session root; regular PNG/JPEG/WebP/GIF ≤ 10 MiB) · `studio.preview` (`select` local/inherited `clip_key` or `std_ref`, `play`, `pause`, `seek`, `reload` on the open tab; `acked:false` if no tab, bounded wait missed, or apply failed).
+- **Sparse inheritance workflow:** `ws-companion-vrm/v1` packs inherit embedded default Clip V2 actions/sentinels and default `state-machine.js` without local copies; inherited assets play, resolve as `blend` deps, preview via `studio.preview`; forks/exports stay sparse. Local edit: `studio.inspect` → `studio.materialize` (`clip_key` or `state_machine: true`) → `fs.read` / `fs.edit` → `studio.preview` / `studio.capture`. `GET /api/companion/state-machine/reference.js` only when no effective script exists (`state_machine_source: "none"`).
+- Awareness (`studio.inspect` + model-only `<ws-studio-context>`): `selected_at_s`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera` (`preset`, `position`, `target`), bounded `locked_keyframes`, `draft_pose` (`dirty`, `auto_key`, `draft_at_s`, bounded deltas), server-authoritative `last_capture`. Browser context posts cannot set capture attachment paths. Preserve locked poses/timestamps (authoring metadata outside clip-v2 JSON). Chat keeps the uncommitted draft; seek, playback, clip/pack switch, external reload clear it — commit with Key or copy the pose first.
+
+**`studio.capture`** — preapproved read-only, bound Rig Studio role only,
+omitted from shipped `runtime.json`:
+
+```ts
+studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full", frames?: number, start_sec?: number, end_sec?: number, times_sec?: number[], view?: "quad" | "front_side" | "current" | "front" | "side" | "top", layered?: boolean, layered_events?: [{ at_sec, kind, payload? }], layered_preset?: "smoke", layered_duration_sec?: number})
+```
+
+- `hide_props` default `false` (`true` = no prop occlusion). Solo → offscreen 2×2 PNG (Current Perspective, Front, Side, Top); multi-frame/layered → labeled Contact Sheet ([Multi-frame Studio capture](#multi-frame-studio-capture)). Live camera, pose, playhead preserved. Wait ≤ 15 s single, ≤ 30 s sequence/layered; no stage → `connected:false`.
+- Result: `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, `note` (+ sequence/layered metadata). Structured JSON in both output modes; inline `ImageContent` when the attachment is readable; text-only clients (`werk mcpclient`) use `attachment_path`.
+- Upload `POST /api/companion/studio/capture` (multipart; or raw `image/png` with metadata as query params): `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, `focus_source`, file `image`. Layered adds `layered` (`1`), optional `layered_events` (JSON array ≤ 64 KiB), `layered_events_truncated` (`1`). Layered failure: `layered` (`1`) + non-empty `layered_error` (≤ 1 KiB) + bound `capture_id`, no image → `captured:false`, no attachment, `last_capture` unchanged.
+- Server checks same-origin, active Studio binding, PNG bytes, layered timeline shape (fits requested horizon), size. MCP upload must claim its active `capture_id` waiter before writing; duplicate/unknown/timed-out IDs write nothing. Manual `4-View` omits `capture_id`. Standard session attachment names/URLs; active `last_capture` pinned through normal sweeps until superseded and aged out.
+- Capture, Keyframe Lock, chat send are independent; captures never lock keys or dispatch an AI turn. Manual `4-View` stages an attachment ref in open Studio chat without sending (no chat → PNG preview/download). Mode D `Layered Capture` stages a layered upload when chat is available; contact-sheet + event-JSON preview ([Rig Studio preview](companion-spawn-stickers.md#rig-studio-preview)) only when chat is unavailable or upload fails before the 30 s deadline. Automated captures report failures instead.
+
+**State-machine input.** `user:voice_activity` on voice active/stage changes;
+`user:typing_activity` on typing active edges. Optional `ctx.input.voice` /
+`ctx.input.typing` carry bounded activity metadata; `ctx.ui.composerTyping` =
+main-composer typing. Typing clears on empty input or blur, and after 2500 ms
+idle; IME composition holds active until commit, cancel, blur. Payloads: only
+source/surface/stage enums, active booleans, bounded timestamps. Tolerate
+`ctx.input === undefined` (older daemons).
 
 #### Clip V2 `ik` palm options and validation
 
-The `ik` cue can bind a native four-point Arm/Palm constraint. Each point is a
-single Point, so it may use the normal Point grammar, including prop or socket
-anchors.
+`ik` can bind a native four-point Arm/Palm constraint; each point is a single
+Point (normal grammar, incl. prop/socket anchors).
 
 | Constraint point | Option |
 |---|---|
@@ -103,652 +117,238 @@ anchors.
 | Index MCP | `palm_index` |
 | Little MCP | `palm_little` |
 
-- `palm_index` and `palm_little` must appear together. When both are present,
-  the palm frame (Wrist, Index MCP, Little MCP) fully determines hand
-  orientation and overrides `rot`, `rot_of`, and `aim` in readers that support
-  palm options.
-- Authoring writes `rot` set to the solved hand orientation, so a reader that
-  ignores the palm options keeps the authored orientation and runs the cue as
-  plain wrist IK.
-- Hand-size retargeting keeps the authored MCP midpoint as contact and shifts
-  the wrist along the palm axis for differently sized hands.
-- Hard errors: only one of `palm_index`/`palm_little`; palm options with
-  `tip:"index"`, with a solver other than `two_bone`, with a `["pin"]` target,
-  or on the `head` effector; and a palm Point anchored to the cue's own IK
-  owner (for example `palm_l`, `leftHand`, or a left finger bone on `hand_l`).
-- Anchor cycles across multiple cues are rejected when the clip compiles. At
-  runtime, a cycle formed across blended clips drops only the palm anchors, so
-  the cue plays as plain wrist IK with its written `rot`.
+- `palm_index` + `palm_little` together only; the palm frame (Wrist, Index MCP, Little MCP) then fixes hand orientation, overriding `rot`, `rot_of`, `aim` in palm-aware readers. Authoring writes `rot` = solved orientation, so palm-unaware readers run plain wrist IK.
+- Hand-size retargeting keeps the authored MCP midpoint as contact, shifting the wrist along the palm axis.
+- Hard errors: only one of the pair; palm options with `tip:"index"`, non-`two_bone` solver, `["pin"]` target, or `head` effector; palm Point anchored to the cue's own IK owner (e.g. `palm_l`, `leftHand`, left finger bone on `hand_l`). Cross-cue anchor cycles fail compile; a runtime cycle across blended clips drops only palm anchors (plain wrist IK, written `rot`).
 
-**Forward-tolerant validation.** The TypeScript and Go validators agree on
-this scope. Unknown data warns and is ignored; the raw `steps` AST and stored
-bytes stay untouched, so supported rewrites keep it.
+**Forward-tolerant validation** (TS and Go validators agree): unknown data warns
+and is ignored; raw `steps` AST and stored bytes untouched, so supported
+rewrites keep it.
 
-- Warn and ignore: unknown header fields; unknown opcodes; unknown operand
-  literals of known opcodes (reserved or unknown `ik` effectors such as
-  `foot_l`/`foot_r`, unknown reflex channel or state, unknown prop placement
-  kind); unknown option names; unknown literals of known enum options (the
-  option is dropped and its default applies); unknown mask members (dropped).
-  An unknown string mask becomes an empty mask.
-- An ignored step contributes no cue, duration, or loop span.
-- Still hard errors: unknown humanoid bone names in `bone` steps and `pose`
-  keys; wrong arity or value type for a known opcode or option; duplicate or
-  inherited keys; the existing mutual-exclusion rules; and the palm rules above.
-- Warnings return as an optional `warnings` list on clip PUT, unpack,
-  `studio.unpack`, `studio.inspect`, and Studio events. MCP text adds a
-  warnings line only when the list is nonempty.
-- Cost (T1 display-degraded): 0.55.0 and 0.55.1 readers still hard-reject clips
-  that use palm options. Authoring writes the palm options only when the user
-  applies a four-point palm binding.
+- Warn+ignore: unknown header fields, opcodes, operand literals of known opcodes (reserved/unknown `ik` effectors like `foot_l`/`foot_r`, unknown reflex channel/state, unknown prop placement kind), option names, enum literals of known options (option dropped, default applies), mask members (dropped; unknown string mask → empty). Ignored steps add no cue, duration, loop span.
+- Hard errors: unknown humanoid bones in `bone` steps and `pose` keys; wrong arity/value type for known opcode/option; duplicate or inherited keys; existing mutual-exclusion rules; palm rules.
+- Optional `warnings` list on clip PUT, unpack, `studio.unpack`, `studio.inspect`, Studio events; MCP text adds a warnings line only when nonempty.
+- Cost (T1 display-degraded): 0.55.0/0.55.1 readers hard-reject palm-option clips; authoring writes them only when the user applies a four-point palm binding.
 
 ### Runtime Playback, Isolation & Live Refresh
 
-- Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. For each sentinel, selection follows pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel entry → `std:motion/<key>` → procedural motion. Every bundled sentinel default is an overlay: a pack pose/gesture VRMA animation keeps priority over it. An explicit pack sentinel entry wins. Missing, failed, or cold clip playback uses the procedural base. Laptop swap and additive breathing, sway, gaze, eye (blink and saccade, gated by the resolved reflex), FX and breakout layers remain procedural. Procedural arm/hand writes yield only on bones owned by the active sample; a clip prop opcode owns its prop transform until release.
-- Looping sentinel clips (such as an `idle` override) animate on the existing VRM stage tick without calling `markVrmActivity`, preserving idle power cadence. Loop defaults are true for `idle`, `laptop_work`, `phone_typing`, `sleepy`, `reaction`, `dizzy`, and `phone_browse`; the other sentinels are one-shots. Studio seeds every override from its matching `std:motion/<key>`.
-- The Studio uses a separate esbuild runtime bundle (`/s/companion-rig-studio-<hash>.mjs`, ≤ 360 KiB gz) so the main dashboard VRM bundle (`companion-vrm-runtime.mjs`) stays byte-identical and free of `OrbitControls`/`TransformControls`. Shared dashboard playback modules (`dashboard-companion-vrm-ik.js` + `dashboard-companion-vrm-clip.js`) stay within 24 KiB unminified.
-- After saving, importing, or deleting a clip in `/companion/studio`, the Studio posts `{ type: "companion-packs-changed", pack, rev }` on `BroadcastChannel("ws-companion-packs")`; open dashboards refresh their pack snapshot in place with no page reload.
+- Matching v2 entry beats legacy (legacy order: sentinel overrides, actions, binary animations). Per sentinel: pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel → `std:motion/<key>` → procedural. Bundled sentinel defaults are overlays (pack pose/gesture VRMA keeps priority; explicit pack sentinel wins). Missing/failed/cold playback → procedural base. Laptop swap and additive breathing, sway, gaze, eye (blink/saccade gated by resolved reflex), FX, breakout stay procedural. Procedural arm/hand writes yield only on bones the active sample owns; a clip prop opcode owns its prop transform until release.
+- Looping sentinel clips (e.g. `idle` override) run on the existing VRM stage tick without `markVrmActivity` (idle power cadence kept). Loop default true: `idle`, `laptop_work`, `phone_typing`, `sleepy`, `reaction`, `dizzy`, `phone_browse`; others one-shot. Studio seeds each override from its `std:motion/<key>`.
+- Studio bundle `/s/companion-rig-studio-<hash>.mjs` (≤ 360 KiB gz) is separate so `companion-vrm-runtime.mjs` stays byte-identical and free of `OrbitControls`/`TransformControls`. Shared `dashboard-companion-vrm-ik.js` + `dashboard-companion-vrm-clip.js` ≤ 24 KiB unminified.
+- After clip save/import/delete, Studio posts `{ type: "companion-packs-changed", pack, rev }` on `BroadcastChannel("ws-companion-packs")`; open dashboards refresh the pack snapshot in place.
 
 ### VRM Pack Manifest Field Reference (`ws-companion-vrm/v1`)
 
-Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack are retired (owner decision `(1777)=a`, T0/T1); local scan silently skips legacy 2D directories on disk without deleting them. Active packs use `ws-companion-vrm/v1`:
+Legacy 2D packs (`ws-companion/v1`) and the built-in 2D `default` pack are
+retired (owner decision `(1777)=a`, T0/T1); local scan silently skips legacy 2D
+directories without deleting them.
 
 | Field | Role |
 |---|---|
-| `schema` | Required format marker: `"ws-companion-vrm/v1"`. |
-| `id` | Required pack ID matching the directory name (`^[a-z0-9][a-z0-9_-]{0,63}$`; `default` and `auto` reserved). |
+| `schema` | Required: `"ws-companion-vrm/v1"`. |
+| `id` | Required; equals directory name (`^[a-z0-9][a-z0-9_-]{0,63}$`; `default`, `auto` reserved). |
 | `name` | Required non-blank display name. |
-| `model` | Required plain `.vrm` filename in the pack directory (GLB v2 with `VRM` 0.x or `VRMC_vrm` 1.0 extension, ≤ 32 MiB). |
-| `thumbnail` | Optional plain `.png` or `.webp` preview filename (≤ 2 MiB, ≤ 4096 px per side). |
-| `vroidSourceUrl` | Optional `https://` link to the original character model page. |
-| `autoMatch` | Optional `{ "harnesses": [...], "models": [...] }` hint tags (≤ 32 tags each, 1–128 printable ASCII chars). |
+| `model` | Required plain `.vrm` filename (GLB v2 with `VRM` 0.x or `VRMC_vrm` 1.0 extension, ≤ 32 MiB). |
+| `thumbnail` | Optional plain `.png`/`.webp` (≤ 2 MiB, ≤ 4096 px per side). |
+| `vroidSourceUrl` | Optional `https://` link to the original model page. |
+| `autoMatch` | Optional `{ "harnesses": [...], "models": [...] }` hint tags (≤ 32 each, 1–128 printable ASCII chars). |
 | `persona` | Optional untrusted character voice `{ "name", "voice", "quipLanguage", "voice_by_lang" }`. |
-| `expressionMap` | Optional map (≤ 16 entries) from expression ID to `{ "preset" | "custom", "weight"? }` (`weight` in `0..1`). |
-| `animations` | Optional map (≤ 16 entries) from animation ID to plain `.vrma` filename (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
-| `stateMachine` | Optional plain `.js` filename in the pack directory (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). When omitted or empty on a `ws-companion-vrm/v1` pack, the pack inherits the embedded default script (`state_machine_source: "inherited"`); `studio.materialize` with `state_machine: true` copies it to `state-machine.js` and adds `"stateMachine": "state-machine.js"` for local editing. The daemon only checks those limits and never executes it; the script runs only in the dashboard's browser Worker sandbox. A missing or invalid file is a non-fatal diagnostic: the last-good script stays served. Local forks author it through the Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which also adds `"props": []` when absent so an older binary treats the pack as authored and never replaces it. |
-| `stickers` | Optional map (≤ 32 entries) from sticker ID (`^[a-z][a-z0-9_]{0,31}$`) to `{ "file", "size_m"?, "pivot"?, "layer"? }`: a top-level `.png`/`.webp` (≤ 2 MiB, ≤ 1024 px), `size_m` `0.01..0.5` (default `0.08`), `pivot` `[u, v]` (default `[0.5, 0.5]`), `layer` `scene` (default) or `overlay`. Bad entries drop with a pack diagnostic; files join pack assets; Studio writes and export preserve the member and files. See [clip marks, spawns and stickers](companion-spawn-stickers.md). |
-| `notifications` | Optional `{ "auto_cues"?: boolean }`. `auto_cues: false` gates the pack-emitted notification cues through `ctx.notifications.autoCues` (default on; the host runs no cue pass under `update`); a non-boolean value is ignored with a diagnostic. |
-
-
+| `expressionMap` | Optional map (≤ 16) expression ID → `{ "preset" \| "custom", "weight"? }` (`weight` `0..1`). |
+| `animations` | Optional map (≤ 16) animation ID → plain `.vrma` (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
+| `stateMachine` | Optional plain `.js` (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). Omitted/empty → inherits embedded default (`state_machine_source: "inherited"`); `studio.materialize` `state_machine: true` copies it and adds `"stateMachine": "state-machine.js"`. Daemon checks limits only, never executes; runs only in the dashboard browser Worker sandbox. Missing/invalid → non-fatal diagnostic, last-good stays served. Forks author via Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which adds `"props": []` when absent so older binaries treat the pack as authored and never replace it. |
+| `stickers` | Optional map (≤ 32) sticker ID (`^[a-z][a-z0-9_]{0,31}$`) → `{ "file", "size_m"?, "pivot"?, "layer"? }`: top-level `.png`/`.webp` (≤ 2 MiB, ≤ 1024 px); `size_m` `0.01..0.5` (default `0.08`); `pivot` `[u, v]` (default `[0.5, 0.5]`); `layer` `scene` (default) or `overlay`. Bad entries drop with a diagnostic; files join pack assets; Studio writes/export preserve them. [Stickers](companion-spawn-stickers.md). |
+| `notifications` | Optional `{ "auto_cues"?: boolean }`; `auto_cues: false` gates pack-emitted notification cues via `ctx.notifications.autoCues` (default on; no host cue pass under `update`); non-boolean ignored with a diagnostic. |
 
 ### Multi-frame Studio capture
 
-`studio.capture` accepts `frames` for uniform samples with optional `start_sec`
-(default 0) and `end_sec` (default clip duration), or ordered `times_sec`.
-Times must be finite and in 0..600 seconds; ranges require `frames` and an end
-strictly after the start. `hide_props` applies across the sheet.
+- Sampling: `frames` uniform over optional `start_sec` (default 0)..`end_sec` (default clip duration), or ordered `times_sec`. Finite, 0..600 s; ranges need `frames` and end > start. `hide_props` applies sheet-wide.
+- Frame limits: `front_side` (sequence default) 2..6; `quad` 2..4; `current`/`front`/`side`/`top` 2..12. One labeled Contact Sheet PNG: front/side and single-angle ≤ 2048×1488, quad ≤ 2048×1968. Single capture: default 1024×1024 quad; explicit front/side or single-angle 1024×528.
+- Samples clamp to loaded duration; looping samples at/after loop end use pre-wrap time (end − 0.001 s), incl. partial v2 loops and unrounded VRMA duration. `frame_times_s` and `note` report actual times. No evaluable clip → current pose once + explanatory note.
+- Framing locks once; playback, playhead, draft pose, selected bone, gizmos, visibility restore via the editor's normal refresh path, even after render errors.
+- Uploads report actual `mode`, `view`, `frame_count`, `frame_times_s`, `note`; an older tab ignoring sequence args is identified as a single quad capture.
 
-The default sequence view is `front_side` (2..6 frames); `quad` supports 2..4;
-`current`, `front`, `side`, and `top` support 2..12. One labeled Contact Sheet
-PNG is returned. Front/side and single-angle sheets reach at most 2048×1488;
-quad sheets reach 2048×1968. Single capture defaults to the unchanged 1024×1024
-quad; explicit front/side or single-angle capture is 1024×528.
+#### Skeletal trace overlay
 
-Samples clamp to the loaded duration. Looping samples at or beyond the loop end
-use the pre-wrap time (end minus 0.001 seconds), including partial v2 loops and
-the unrounded VRMA duration. The returned `frame_times_s` and `note` describe
-actual evaluated times. With no evaluable clip, the current pose is captured
-once and a note explains the fallback. Capture locks camera framing once and
-restores playback, playhead, draft pose, selected bone, gizmos and visibility
-through the editor's normal refresh path, including after rendering errors.
-Uploads report actual `mode`, `view`, `frame_count`, `frame_times_s` and `note`;
-an older tab which ignores sequence arguments is identified as a single quad
-capture. Single requests wait 15 seconds; sequence requests wait 30 seconds.
+`overlay:"skeletal_trace"` (default `"none"`) exposes inter-frame jitter, IK
+snaps, motion-arc kinks. `trace_steps` integer 4..24 (default 12);
+`trace_bones` `"key"` (default) | `"full"`; both require the overlay; unknown
+values, bad types/ranges rejected.
+
+- Intervals: `frames:N` → N+1 boundaries over the range; each tile traces its interval into a sharp end-of-interval skeleton over a ~22% ghost avatar. `times_sec`: tile 0 looks back t1−t0, later tiles start at the preceding timestamp; order preserved; unordered/duplicate predecessors look back min(0.25, duration*0.15). Single capture traces [max(0, playhead−0.25), playhead] ([0, min(0.25, duration)] at playhead 0). Endpoints clamped and loop-pre-wrapped; sub-steps never cross the loop seam; `frame_times_s` = tile end times. Deterministic `vrm.update(0)` seeks, no spring-bone physics.
+- Look: tapered bones, side-colored sockets, green/rose/amber paths with growing frame beads, bottom legend; backdrop-adaptive colors. Magenta rings mark reversals past a tile-scaled minimum swing (~7 px at 512 px). Key: body bones + 13 key paths; full adds finger bones, sockets, subdued paths. Capture popover: Off (default) / Trace Body / Trace Body+Fingers, remembered per browser.
+- Upload `mode` strictly `single|sequence`; additive `overlay` form/query accepts absent, empty, `none`, `skeletal_trace`, else 400 `invalid overlay`. Result and `last_capture` carry `overlay:"skeletal_trace"` only for a rendered trace. No evaluable clip → `skeletal_trace skipped: no evaluable clip selected`; older tab without overlay → `skeletal_trace overlay not rendered` (suppressed by the skip note).
+- Compat: no-trace calls unchanged (T0). Older daemons reject new args at MCP argument precheck; external callers discover via `tools/list` or retry without overlay args after an unknown-argument refusal. Studio Agent prompt/schema ship in the same binary. Older tabs ignore additive SSE fields → ordinary PNG + daemon fallback note (T1 display degradation).
 
 #### Layered Mode D replay capture
 
-`layered: true` opts into deterministic forward-only replay of the bound state
-machine and mixer across `times_sec`. It returns the same Contact Sheet plus a
-timestamped event timeline. Omitting `layered` or passing `false` preserves
-solo capture behavior unchanged.
+`layered: true` = deterministic forward-only replay of the bound state machine
+and mixer across `times_sec`: same Contact Sheet + timestamped event timeline.
+Omitted/`false` = unchanged solo capture.
 
-**Limits.** `layered: true` requires `times_sec` with 2 to the view limit
-entries (`quad` 4, `front_side` 6, single views 12), each finite in 0 to 30
-seconds and non-decreasing. `layered_events`, `layered_preset: "smoke"`, and
-`layered_duration_sec` require `layered: true`. Events (at most 64) and the
-smoke preset are mutually exclusive. Layered capture excludes `frames`,
-`start_sec`, `end_sec`, and skeletal-trace options. Views, sheet sizes, and
-`hide_props` match multi-frame capture. The effective duration defaults to the
-last `times_sec` value, and `layered_duration_sec` may extend it up to 30
-seconds. Duplicate or zero timestamps render without advancing time. Each input
-event is `{ at_sec, kind, payload? }` with `at_sec` within the effective
-duration, a trimmed `kind` of 1 to 64 characters, and an optional JSON-object
-`payload`. The serialized event list is capped at 64 KiB.
-
-**Input handling.** Input events pass request validation but are not delivered
-verbatim to the state machine. Replay sanitizes each event against known event
-kinds and per-kind payload fields. Unknown kinds and events whose payload fails
-validation are skipped. Known payload fields are validated, clamped, or
-defaulted, and unlisted payload keys are dropped. Supplying neither events nor
-the smoke preset runs a reset state machine from `t = 0`. Inputs apply at the
-first 50 ms tick at or after `at_sec`, with `at_sec: 0` applied on the initial
-zero-delta tick. Inputs pending at a non-grid horizon flush in one final partial
-tick.
-
-**Clock and presets.** Replay uses the UTC epoch `2026-01-15T10:00:00Z` for its
-simulated clock and event times, so runs do not depend on the local timezone.
-The `layered_preset: "smoke"` preset replays the standard smoke sequence at that
-UTC epoch and rebases its timestamp-bearing payloads without changing ordinary
-smoke runs. Both update and built-in or legacy state machines replay
-deterministically with holds advanced in simulation time, and replay-fired
-`clip:mark` events feed into later state-machine ticks.
-
-**Isolation.** Replay runs a fresh isolated state machine. Replay memory writes
-are dropped and never touch live memory or mirror to the daemon. Live updates
-and mixer scheduling are held during replay and resume afterward along with the
-script, mixer, playhead, playback, selected bone, and other editor state. Live
-spawn sprites are cleared when replay starts and again when it exits. Clips are
-awaited before sampling, and sticker textures get a bounded wait of at most 2
-seconds or the remaining deadline, with still-loading textures reported in
-`note`. A loading or unavailable state machine or replay engine, a fallback, or
-a pack change fails the capture cleanly.
-
-**Result and events.** A layered result sets `layered: true` and includes
-`layered_events` only when non-empty. It sets `layered_events_truncated: true`
-only when the 256-entry or 64 KiB serialized limit drops later events. Event
-`t_sec` values keep fractional simulation seconds and are clamped non-decreasing
-within the horizon. Every event has `t_sec` and `type`, and its variant adds
-these fields.
-
-- `layer` adds `lane`, `clip`, and `action` (`enter`, `exit`, or `change`).
-- `fade` adds `lane`, `clip`, `phase` (`in`, `out`, or `crossfade`), and
-  `weight` from 0 to 1.
-- `mark` adds `clip`, `mark`, and optional `lane` when a clip mark fires.
-- `spawn` adds `id`, `seq`, `action` (`spawn` or `despawn`), and optional `kind`,
-  `asset_id`, `anchor`, and `ttl_ms`. Spawn entries come from actual sprite
-  lifetimes reconciled with mixer commands and deduplicated. They include
-  natural TTL expiry, owner changes, explicit despawn, and budget eviction.
-  Reset, dispose, and hide releases are omitted.
-
-Examples of a custom-event request and a timeline fragment.
-
-```json
-{
-  "layered": true,
-  "view": "front_side",
-  "times_sec": [0, 0.5, 1],
-  "layered_events": [
-    { "at_sec": 0, "kind": "lead:state_change", "payload": { "phase": "thinking", "inactive": false } },
-    { "at_sec": 0.5, "kind": "mail:received" }
-  ]
-}
-```
-
-```json
-[
-  { "t_sec": 0, "type": "layer", "lane": "base", "clip": "idle", "action": "enter" },
-  { "t_sec": 0.05, "type": "mark", "clip": "idle", "mark": "done", "lane": "base" },
-  { "t_sec": 0.1, "type": "spawn", "id": "spark", "action": "spawn", "kind": "particle", "asset_id": "sparkle", "anchor": "head", "seq": 3, "ttl_ms": 800 },
-  { "t_sec": 0.9, "type": "spawn", "id": "spark", "action": "despawn", "kind": "particle", "asset_id": "sparkle", "anchor": "head", "seq": 3, "ttl_ms": 800 },
-  { "t_sec": 1, "type": "fade", "lane": "base", "clip": "idle", "phase": "out", "weight": 0 },
-  { "t_sec": 1, "type": "layer", "lane": "base", "clip": "idle", "action": "exit" }
-]
-```
-
-**Deadlines and failures.** Layered capture shares the 30-second multi-frame
-wall-clock deadline. The deadline covers queueing, replay, sampling, and upload.
-The 30-second simulation horizon bounds work to at most 600 ticks but does not
-guarantee completion. Expiry or cancellation aborts replay, restores live
-execution, and releases the capture queue. With no connected tab, or when the
-stage disconnects before the request is published, the result is
-`connected: false` with a note. Once published, a silent disconnect or the
-30-second timeout returns `connected: true` and `captured: false` with a note
-(`the Rig Studio stage did not capture within 30 seconds` on timeout). A failed
-layered capture posted for a bound request resolves that request immediately as
-`captured: false` with the failure note and writes no attachment or
-`last_capture` change. An expired capture does not post that result, and late
-uploads are rejected.
-
-**Compatibility.** Solo calls and older callers remain compatible. Sending
-`layered` to an older binary is rejected as an unknown argument. An older Rig
-Studio tab returns a plain PNG without layered metadata, which the daemon
-reports as `captured: true` with note `layered replay not rendered (older Rig
-Studio tab)` and no timeline. An older daemon rejects the layered upload, so a
-manual `Layered Capture` uses the local preview fallback when its deadline has
-not expired.
+- **Limits.** `times_sec` required: 2..view limit (`quad` 4, `front_side` 6, single views 12), finite 0..30 s, non-decreasing; duplicates/zero render without advancing time. `layered_events`, `layered_preset: "smoke"`, `layered_duration_sec` require `layered: true`; events (≤ 64) and smoke are mutually exclusive; no `frames`, `start_sec`, `end_sec`, or trace options. Views, sheet sizes, `hide_props` as multi-frame. Effective duration = last `times_sec`, extendable to 30 s via `layered_duration_sec`. Event `{ at_sec, kind, payload? }`: `at_sec` within duration, trimmed `kind` 1..64 chars, optional JSON-object `payload`; serialized list ≤ 64 KiB.
+- **Input handling.** Not delivered verbatim: sanitized against known kinds and per-kind payload fields; unknown kinds/invalid payloads skip; known fields validated, clamped, or defaulted; unlisted keys drop. No events or preset → reset state machine from `t = 0`. Inputs apply at the first 50 ms tick ≥ `at_sec` (`at_sec: 0` on the initial zero-delta tick); pending inputs at a non-grid horizon flush in one final partial tick.
+- **Clock/presets.** Sim clock/event times at UTC epoch `2026-01-15T10:00:00Z` (timezone-independent); smoke preset replays the standard smoke sequence there, rebasing timestamp-bearing payloads (ordinary smoke runs unchanged). Update and built-in/legacy machines replay deterministically, holds in sim time; replay-fired `clip:mark` feeds later ticks. Example event: `{ "at_sec": 0, "kind": "lead:state_change", "payload": { "phase": "thinking", "inactive": false } }`.
+- **Isolation.** Fresh isolated state machine; memory writes dropped (no live memory, no daemon mirror). Live updates and mixer scheduling hold during replay, then resume with script, mixer, playhead, playback, selected bone, editor state. Live spawn sprites cleared on replay start and exit. Clips awaited before sampling; sticker textures wait ≤ 2 s or remaining deadline, stragglers noted in `note`. Loading/unavailable state machine or replay engine, fallback, or pack change fails cleanly.
+- **Result/events.** `layered: true`; `layered_events` only when non-empty; `layered_events_truncated: true` only when the 256-entry or 64 KiB serialized cap drops later events. `t_sec` keeps fractional sim seconds, clamped non-decreasing within horizon. Every event: `t_sec`, `type`; `layer` + `lane`, `clip`, `action` (`enter`|`exit`|`change`); `fade` + `lane`, `clip`, `phase` (`in`|`out`|`crossfade`), `weight` 0..1; `mark` + `clip`, `mark`, optional `lane`; `spawn` + `id`, `seq`, `action` (`spawn`|`despawn`), optional `kind`, `asset_id`, `anchor`, `ttl_ms` — from actual sprite lifetimes reconciled with mixer commands, deduplicated; includes TTL expiry, owner change, explicit despawn, budget eviction; omits reset, dispose, hide releases.
+- **Deadlines/failures.** Shares the 30 s wall-clock deadline (queueing, replay, sampling, upload). 30 s sim horizon bounds work to ≤ 600 ticks, not completion. Expiry/cancel aborts replay, restores live execution, releases the capture queue. No tab or disconnect before publish → `connected: false` + note. After publish, silent disconnect or 30 s timeout → `connected: true`, `captured: false` + note (`the Rig Studio stage did not capture within 30 seconds`). A failed layered capture posted for a bound request resolves at once as `captured: false` with its note, no attachment or `last_capture` change; expired captures do not post it; late uploads rejected.
+- **Compatibility.** Solo/older callers unchanged. `layered` to an older binary → unknown-argument rejection. Older Rig Studio tab → plain PNG, `captured: true`, note `layered replay not rendered (older Rig Studio tab)`, no timeline. Older daemon rejects layered upload → manual `Layered Capture` uses the local preview fallback if its deadline has not expired.
 
 ## Historical 2D schema field reference
 
-### `pack.json` Field Reference (Names Used by the Schema)
-
-Fields the validator reads strictly (a wrong type fails the pack) are marked *strict*; everything else passes through.
-
-| Field | Meaning |
-|---|---|
-| `schema`, `id`, `name`, `canvas` | *Strict.* Format marker `ws-companion/v1`; the pack ID (equals the directory name); display name; logical canvas `[width, height]`, each 64 to 2048. |
-| `poses` | *Strict.* Open map; `stand` with at least one layer is required. |
-| `gestures` | *Strict.* Open map of gesture groups. |
-| `layers` | *Strict.* List of drawn layers inside a pose, gesture, prop, or fx entry (see the layer keys in the [historical timing grammar](../ref/companion-2d-runtime-history.md)). |
-| `replaces` | Gesture group: layer IDs of the pose the gesture swaps out. |
-| `headAnchor` | Pose group: `[x, y]` head position (see the [historical art gates](../ref/companion-2d-runtime-history.md#mandatory-official-art--motion-craft-gates)). |
-| `autoMatch` | *Strict.* Optional hint object: `harnesses` and `models`, each at most 32 printable-ASCII tags of 1 to 128 characters. |
-| `harnesses`, `models` | The two `autoMatch` tag lists. |
-| `head` | *Strict.* Shared head: `egg` (the egg-head channels), `eyes` (`sclera`, `irisFill`, `irisLine`, `frameLower`, `lidCoverL`, `lidCoverR`, `lidLashL`, `lidLashR`, `browL`, `browR`), and `mouths` (a map of mouth name to raster). |
-| `egg`, `eyes`, `mouths` | The three `head` parts above. |
-| `sclera`, `irisFill`, `irisLine`, `frameLower`, `lidCoverL`, `lidCoverR`, `lidLashL`, `lidLashR`, `browL`, `browR` | Raster file names of the live-eye layers (Track 1 expressions). |
-| `hairs` | *Strict.* Hair styles by ID, each with `back`, `front`, and `acc` channel objects. |
-| `back`, `front`, `acc` | The hair layers at `z10`, `z50`, and `z55`. |
-| `hairFill` | Fill channel of a hair layer, next to the layer channels `file`, `line`, `jacketFill`, `accentFill`, `skinFill`, `detail`. |
-| `scenarios` | *Strict.* Scenario overrides by ID. Keys: `on`, `when`, `steps` (each with `ms` and a beat), `priority`, `cooldownMs`, `durationMs`, `disabled`. |
-| `ms`, `priority`, `cooldownMs`, `durationMs` | Scenario step time in milliseconds; scenario priority; cooldown and total duration in milliseconds (nonnegative). |
-| `expression`, `gesture`, `gaze`, `stage`, `quip` | Beat fields of a scenario or step (`pose` is the sixth): the expression, gesture, gaze target, stage effect, and quip text to play. |
-| `fills` | *Strict.* Tint channel to raster on any layer, frame, egg, or hair part ([historical outfit recipe](../ref/companion-2d-art-history.md#3a-paper-doll-head-set-outfit-baked-columns--authoring-recipe)). A `fills`-only layer or frame is valid only in `outfits` columns and `attachments`. |
-| `outfits` | *Strict.* Outfits by ID: `poses` and `gestures` maps of columns (`layers`, `headAnchor`, `handAnchor`, `feetPivot`, `replaces`) plus a `palette`. Only `layers` is checked; the rest pass through ([historical outfit recipe](../ref/companion-2d-art-history.md#3a-paper-doll-head-set-outfit-baked-columns--authoring-recipe)). |
-| `attachments` | *Strict.* Attachments by ID: `slot`, `bind`, `z`, `layers`, and `columns` (per-column `layers` for a body item). Only the layer lists are checked; `slot` and `bind` are lint and runtime fields. |
-| `eyesets` | *Strict.* Eye sets by ID, each with the `head.eyes` keys. |
-| `palette`, `defaultOutfit`, `registration` | Pack palette (`<channel>` to `#rrggbb`), default outfit ID, and the lint registration (`headAnchor`, `feetPivot`, `tolerance`). Pass through. |
-
-For the fields a pack may add on top (`persona`, `props`, `fx`, `motions`, `presets`, `easings`, `stageEffects`, `propMotions`, `physics`, `passive`, `mode`, `fps`, `frames`, `motion`, `z`, `pivot`, `pose`, `fallback`, `headScale`, `handAnchor`, `decal`, `disabled`, `when`, `steps`), see the [historical art contract](../ref/companion-2d-art-history.md) and [timing grammar](../ref/companion-2d-runtime-history.md).
-
-For inter-frame jitter, IK snaps and motion-arc kinks, request
-`overlay:"skeletal_trace"` (default `"none"`). `trace_steps` is an integer
-4..24 (default 12); `trace_bones` is `"key"` (default) or `"full"`.
-Both trace options require the skeletal_trace overlay; unknown values and
-invalid types or ranges are rejected.
-
-In trace mode, `frames:N` uses N+1 boundaries over the resolved range.
-Each tile traces its interval into a sharp skeleton at the interval end over
-a ~22% ghost avatar. With `times_sec`, tile 0 looks back by t1-t0 and later
-tiles start at the preceding timestamp. Requested order is preserved;
-unordered or duplicate predecessors use a lookback of min(0.25, duration*0.15).
-Single capture traces [max(0, playhead-0.25), playhead], or
-[0, min(0.25, duration)] at playhead 0, with the end pose at the interval end.
-Endpoints are clamped and loop-pre-wrapped; sub-steps never cross the loop
-seam. `frame_times_s` reports tile end times. Sampling uses deterministic
-`vrm.update(0)` seeks and excludes spring-bone physics.
-
-The trace uses neutral tapered armature bones, side-colored circular sockets,
-and separate green/rose/amber motion paths with growing frame beads. The
-compact bottom legend identifies bones, sockets, paths, start, end and reversal
-markers. Colors adapt to the resolved capture backdrop. Magenta rings mark
-direction reversals after a tile-scaled minimum swing (about 7 px at 512 px),
-suppressing micro-jitter. Key mode keeps body bones and 13 key paths; full mode
-adds miniature finger bones, sockets and subdued finger paths.
-
-The Capture popover offers Off, Trace Body and Trace Body+Fingers. It
-remembers the local browser choice and defaults to Off.
-
-Upload `mode` remains strictly `single|sequence`. The additive form/query
-`overlay` accepts absent, empty or `none`, or `skeletal_trace`; other values
-return 400 `invalid overlay`. Result and server-owned `last_capture` carry
-`overlay:"skeletal_trace"` only when the upload reports a rendered trace.
-Without an evaluable clip the ordinary capture carries
-`skeletal_trace skipped: no evaluable clip selected`. An older tab answering
-a trace request without overlay gets `skeletal_trace overlay not rendered`;
-the explicit skip note suppresses that extra warning.
-
-Compatibility is directional: legacy calls without trace arguments remain
-unchanged (T0). Older daemons reject the new arguments in MCP argument
-precheck; external callers must discover support through `tools/list` or
-retry without overlay arguments after an unknown-argument refusal. The
-embedded Studio Agent prompt and schema ship in the same binary. Older tabs
-ignore the additive SSE fields and return an ordinary PNG with the daemon's
-fallback note (T1 display degradation).
+Retired `ws-companion/v1` `pack.json` field table:
+[archived 2D schema field reference](../.old/companion-pet-rigging-legacy-2d.md).
 
 ## Brain activity in state machines
 
-`ctx.brain` optionally exposes only `phase`, `runningSubagents`, and
-`runningExecJobs`; `ctx.lead` continues to describe the workspace lead. Phase
-priority is the Brain’s own active turn (`working`), then running children
-(`waiting_subagent`), then background exec (`bg_job`), then `idle`. A close,
-dispose, Brain session handoff, or absent Brain clears activity. Viewed
-workspace navigation preserves the separate Brain snapshot.
-
-`brain:phase` uses the usual `{kind, atMs, payload}` event envelope; payload
-contains `prev`, `next`, and both counts. Only a phase change emits an edge.
-`brain:phase` (together with `ctx.brain`) is the phase authority, while
-`brain:state` stays emitted as an informational event and does not drive phase in
-the default pack. Pack authors can prioritize phone_hold followed by
-phone_browse/phone_typing while working, and phone_putdown followed by laptop
-clips otherwise. Rig Studio simulator presets `brain_working`,
-`brain_waiting_subagent`, `brain_bg_job`, and `brain_idle` exercise these
-transitions. These additive metadata fields are T0: older readers ignore them
-and existing packs continue loading.
-
+- `ctx.brain` optionally exposes only `phase`, `runningSubagents`, `runningExecJobs` (`ctx.lead` still = workspace lead). Priority: Brain's own turn (`working`) → running children (`waiting_subagent`) → background exec (`bg_job`) → `idle`. Close, dispose, Brain session handoff, absent Brain clear it; viewed-workspace navigation keeps the separate Brain snapshot.
+- `brain:phase` (`{kind, atMs, payload}`; payload `prev`, `next`, both counts) fires only on phase change and, with `ctx.brain`, is the phase authority; `brain:state` stays informational, not driving phase in the default pack.
+- Suggested: phone_hold → phone_browse/phone_typing while working; phone_putdown → laptop clips otherwise. Simulator presets `brain_working`, `brain_waiting_subagent`, `brain_bg_job`, `brain_idle`. Additive metadata, T0.
 
 ## Declarative conductor and shared layered mixer
 
-A pack may export update(dtMs, events, ctx) instead of legacy onEvent/tick.
-The host prefers update when both exist. The live host runs only update: a
-legacy-only script renders through the default conductor below (T1 display
-change). Keep the legacy exports to support older hosts: update-only scripts
-fall back to built-ins on older binaries (T1 display degradation). Existing
-clips keep their behavior (T0). The browser sandbox still exposes metadata
-only.
+**Entry points.** `update(dtMs, events, ctx)` replaces legacy
+`onEvent`/`tick` (preferred when both exist). Live host runs only `update`;
+legacy-only scripts render via the default conductor (T1 display change). Keep
+legacy exports: older hosts fall update-only scripts back to built-ins (T1
+display degradation). Existing clips unchanged (T0); sandbox still
+metadata-only.
 
-At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
-{ base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?,
-nextTickMs? }. A plain in-budget null or undefined return holds the previous
-state without a Worker result reply. A clean hold that called
-`ctx.swapLaptop()` or `ctx.setMemory(...)` still emits an `update-result` so
-the host can commit it. Liveness replies occur at 1 Hz. Hidden/collapsed stages
-pause updates and one wake update carries elapsed dtMs and pending events.
-nextTickMs slows the tick to 50..1000ms; an event brings it forward to the next
-50ms boundary. { fallback:true } restores built-ins until the next desired
-state; built-ins means the default conductor below.
+**Tick.** 20 Hz; ≤ 32 batched events; returns replacement MixerState
+`{ base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?, nextTickMs? }`.
+In-budget `null`/`undefined` = hold, no Worker result reply — unless the tick
+called `ctx.swapLaptop()` or `ctx.setMemory(...)`, which still emits
+`update-result` for commit. Liveness replies 1 Hz. Hidden/collapsed stages
+pause; one wake update carries elapsed dtMs + pending events. `nextTickMs`
+slows to 50..1000 ms; an event pulls forward to the next 50 ms boundary.
+`{ fallback:true }` restores built-ins (default conductor) until the next
+desired state.
 
-breakout is { mode: bleed|roam|docked, target?, reason?, durationMs?, seq }
-(durationMs clamps to 250..10000). It dedupes by seq like spawns and fires once
-per new seq; docked aborts an active breakout. The host keeps its viewport
-guards: the companion and rail visible, the document visible, and no modal dim.
-A seq a guard blocks is consumed, not replayed. The rail-alert desk lock keys
-off target "rail-alert". Only a directed beat with a resolvable clip may carry
-a breakout; it enters the same actuator, and a clip-less directed beat's
-breakout is ignored under update. An older host warns and drops the field, so
-the pack gets no lean (T1 display degradation).
+**`breakout`** `{ mode: bleed|roam|docked, target?, reason?, durationMs?, seq }`
+(`durationMs` 250..10000): seq-deduped like spawns, fires once per new seq;
+`docked` aborts an active one. Host guards stay (companion + rail visible,
+document visible, no modal dim); a guard-blocked seq is consumed, not replayed.
+Rail-alert desk lock keys off target `"rail-alert"`. Older host warns and drops
+it (no lean; T1 display degradation).
 
-reflex is { blink?, saccade?: auto|on|off }; omitted means auto. Per reflex and
-frame, a clip's on/off wins over MixerState, auto or no cue defers to
-MixerState.reflex, and the default is on. The clip value comes from the mixer's
-resolved reflex across the base and every overlay, additive overlays included.
-off stops the blink pulse or freezes micro-saccades; gaze targets still apply,
-and the expression's own lid weight stays part of the face. Older hosts drop
-the field with a warning (T0).
+**`reflex`** `{ blink?, saccade?: auto|on|off }` (omitted = auto). Per reflex
+and frame: clip on/off > MixerState; auto/no cue → `MixerState.reflex`; default
+on. Clip value = mixer's resolved reflex over base and all overlays (additive
+too). `off` stops blink pulse / freezes micro-saccades; gaze targets and the
+expression's own lid weight still apply. Older hosts drop it with a warning
+(T0).
 
-The face under update is the resolvable directed beat's expression, then
-MixerState.expression, then idle. The host picks no face from posture; a
-clip-less directed beat's expression is ignored.
+**Directed beats.** Only a directed (Puppeteer) beat with a resolvable clip
+replaces the script's base (taking base ownership while playing), may carry a
+breakout (same actuator), and sets the face. Clip-less directed beats keep the
+script's base and overlays, contribute gaze, quip, fx; their breakout and
+expression are ignored under update. Face order: resolvable directed beat →
+`MixerState.expression` → idle; host picks no face from posture.
 
-The default conductor is the embedded default pack's update script, served by
-`GET /api/companion/default-pack/state-machine`. It runs for a legacy
-onEvent/tick pack, a declared `stateMachine` that is missing or never loaded,
-a script load or fetch failure, and the built-in engine preference. If the
-default conductor itself fails to load or requests fallback, the static
-sentinel selection shows with no behavior and no cues, reported once. When a
-running pack requests { fallback:true }, a lazily created second sandbox runs
-the default conductor on the same event stream and drives the rig while the
-pack keeps receiving events; the pack's next non-fallback state disposes it.
-At most one exists, and a pack switch or stop disposes it. Every authority
-switch resets the spawns and breakout seq dedupe, so a returning pack with
-lower seq values is not suppressed.
+**Default conductor** = embedded default pack's update script
+(`GET /api/companion/default-pack/state-machine`). Runs for legacy
+`onEvent`/`tick` packs, declared `stateMachine` missing/never loaded, script
+load/fetch failure, built-in engine preference. If it fails to load or requests
+fallback: static sentinel selection, no behavior or cues, reported once. A
+running pack's `{ fallback:true }` lazily spawns one second sandbox running the
+default conductor on the same event stream, driving the rig while the pack
+still receives events; the pack's next non-fallback state, a pack switch, or
+stop disposes it. Every authority switch resets spawns and breakout seq dedupe
+(a returning pack's lower seqs are not suppressed).
 
-A script owns the `base` when `update` is active, `MixerState.base` is not
-omitted (`base !== undefined`, including `base: null`), and no directed beat
-with a resolvable clip is playing. The host runs no co-lead choreography for
-any pack: there are no activity weights, phone modes or browse, idle roam,
-merong, knock recoil, session-switch dizzy, phone-arm IK, ghost-palm sync, or
-avatar keyboard reach, and no host 45 s doze timer or passive doze beat. What
-remains:
+**Base ownership.** Script owns `base` when `update` is active,
+`MixerState.base` is not omitted (`base !== undefined`, incl. `base: null`),
+and no resolvable directed beat plays. Omitted `base` → static `idle` sentinel
+(sentinel selection above, down to procedural neutral targets), no co-lead
+weights; overlays/spawns still apply. `base: null` → procedural neutral
+targets. Host runs no co-lead choreography for any pack: no activity weights,
+phone modes or browse, idle roam, merong, knock recoil, session-switch dizzy,
+phone-arm IK, ghost-palm sync, avatar keyboard reach, 45 s doze timer, passive
+doze beat. Host keeps only:
 
-- Props, the laptop accent and seed, and the pending laptop swap.
-- The rail-alert desk lock, active while a breakout targets "rail-alert".
-- Knock feedback: classification into `knock_startle`, `wakeup_jolt`, or
-  `annoyed_tap` (the third poke inside 4 s; `wakeup_jolt` when the current
-  MixerState declares the sleep face, `idle_doze`), the FX ring, the label, and
-  `POST /api/companion/knock`. The script receives the classified knock as the
-  `ui:pointer` payload field `knock: { kind, count, dirX?, dirY? }` (pre-update
-  hosts omit `knock`; pre-directional hosts omit `dirX`/`dirY`; see below).
-- The 45 s `ui:idle` cadence.
+- Props, laptop accent and seed, pending laptop swap; rail-alert desk lock (while a breakout targets `"rail-alert"`); the 45 s `ui:idle` cadence.
+- Knock feedback: classify `knock_startle`, `wakeup_jolt` (current MixerState declares the sleep face `idle_doze`), or `annoyed_tap` (third poke inside 4 s); FX ring, label, `POST /api/companion/knock`. Script gets `ui:pointer` payload `knock: { kind, count, dirX?, dirY? }` (pre-update hosts omit `knock`; pre-directional omit `dirX`/`dirY`).
+- Dynamic viewport scissor + roam/bleed breakout renderer (actuator foundation for every pack, driven by `MixerState.breakout` and resolvable directed beats).
 
-Omitting `base` selects the static `idle` sentinel (the sentinel selection
-above, down to procedural neutral targets) with no co-lead weights; overlays
-and spawns still apply. base:null leaves procedural neutral targets.
+**Frame-rate tiers:** breakout 60 fps > active 30 fps (playing one-shot,
+non-resting loop, typing via shared inputState, pending laptop swap, knock FX,
+speech) > idle 6 fps after 90 s inactivity. Resting loops (idle, idle_relaxed,
+sleepy, sleepy_deep) permit idle cadence; other loops stay active while
+unfinished, unheld, not fading out, weight > 0. Speech end resets the activity
+clock.
 
-The dynamic viewport scissor and the roam/bleed breakout renderer remain the
-host actuator foundation. MixerState.breakout and the directed beats of
-resolvable clips drive it, and it is available to every pack.
+**`createLayeredClipMixer`** (live VRM + Studio simulator): base + four ordered
+overlays, each keeping clip mask and blend mode. Identity (id, clip,
+section/range, seq): same state keeps clocks; changed seq replays a one-shot.
+Weight/speed ramp over `crossfadeMs` (default 200 ms); clip/section changes
+crossfade; removed overlays fade out; a base switching to an uncached clip
+holds the current base until resolved, then crossfades. Layer may pick a named
+section (first mark → next mark or clip end) or `startSec`/`endSec`;
+`loop:true` wraps within; `speed:0` freezes. VRMA stays exclusive and freezes
+desired layer clocks until it ends. spawns dedupe by (id,seq), render via the
+host spawn renderer ([contract](companion-spawn-stickers.md)).
 
-Frame-rate tiers: breakout (60 fps) over active (30 fps: a playing one-shot
-clip, a non-resting loop, typing from shared inputState, a pending laptop
-swap, knock FX, or speech) over idle (6 fps after 90 s without activity).
-Resting loops (idle, idle_relaxed, sleepy, sleepy_deep) permit idle cadence;
-other loops stay active while unfinished, unheld, not fading out, and weighted
-above zero. Speech ending also resets the activity clock.
+**Metadata and events.** Alerts, messenger state, route/focus/visibility,
+input, scenery, lifecycle, Brain state, session switches; new event kinds reach
+update scripts only.
 
-createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
-and four ordered overlays retain each clip's mask and blend mode. Identity is
-(id, clip, section/range, seq); repeated states preserve clocks, and changed
-seq replays a one-shot. Weight and speed ramp over crossfadeMs (200ms by
-default); clip/section changes crossfade, and removed overlays fade out. When a
-base layer switches to an uncached clip, the mixer keeps the current base active
-until the new clip resolves, then crossfades. A layer may select a named section
-(its first mark through the next mark or clip end) or a numeric
-startSec/endSec range. loop:true wraps within that range; speed:0 freezes.
-Omitted base delegates to the static sentinel selection, while base:null leaves
-procedural neutral targets. Only directed Puppeteer beats carrying a resolvable
-clip replace the script's base (and yield script base ownership while playing);
-directed beats without a resolvable clip keep the script's base and overlays
-active while contributing their gaze, quip, and fx. VRMA remains
-exclusive and freezes desired layer clocks until it ends. spawns dedupe by
-(id,seq) and render through the host spawn renderer
-([contract](companion-spawn-stickers.md)).
-
-Live metadata includes alerts, messenger state, route/focus/visibility, input,
-scenery, lifecycle, Brain state and session switches. New event kinds reach
-update scripts only. `mail:received` (empty payload, one per lead mail.recv)
-arrives next to `messenger:unread`, which keeps the companion Brain messenger
-count. ctx.notifications is { autoCues, disabled }: autoCues is false when the
-manifest sets `notifications.auto_cues: false`, and disabled lists the
-notification cue IDs whose scenario is `disabled: true`. The host runs no cue
-pass under update; the script owns its cues
-([cues](companion-spawn-stickers.md)). Every playing layer queues
-clip:mark {clip,mark,timeSec}; scrub stays silent, with four marks per frame
-and sixteen per second maximum.
-In the Studio simulator, legacy `onEvent` scripts also get one `clip:mark`
-call per forwarded mark; the built-in engine ignores it. Scripts answer with
-the declarative `spawn` intent field or `MixerState.spawns[]`, and the host
-renders host-resolved stickers
-and comic-bubble presets (details, caps, anchors, `pop()`, and the Studio
-`clip_mark` preview: [clip marks, spawns and stickers](companion-spawn-stickers.md)).
-On session:switch the visible laptop stays unchanged while
-ctx.pendingLaptopSwap is true. A pack calls the Worker-local ctx.swapLaptop()
-at its chosen mark; a clean return commits accent and variant together.
-The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
-Epoch checks discard stale replies. Studio records pending state and helper
-calls without a laptop mesh. Its simulator renders the same mixer without
-changing the inspected selection, playhead or play state.
+- `mail:received` (empty payload, one per lead mail.recv) arrives beside `messenger:unread` (keeps the Brain messenger count).
+- `ctx.notifications` = `{ autoCues, disabled }`: `autoCues` false when manifest `notifications.auto_cues: false`; `disabled` = notification cue IDs whose scenario is `disabled: true`. No host cue pass under update; script owns cues ([cues](companion-spawn-stickers.md)).
+- Every playing layer queues `clip:mark {clip,mark,timeSec}`; scrub silent; ≤ 4 marks/frame, ≤ 16/s. Studio simulator also forwards each mark to legacy `onEvent` scripts as one `clip:mark` call (built-in engine ignores it). Scripts answer via declarative `spawn` intent or `MixerState.spawns[]`; host renders host-resolved stickers and comic-bubble presets (caps, anchors, `pop()`, Studio `clip_mark` preview: [clip marks, spawns and stickers](companion-spawn-stickers.md)).
+- `session:switch`: visible laptop unchanged while `ctx.pendingLaptopSwap`; pack calls Worker-local `ctx.swapLaptop()` at its chosen mark; clean return commits accent + variant together. Fallback: hidden-laptop check + 1500 ms first-switch deadline. Epoch checks drop stale replies. Studio records pending state and helper calls without a laptop mesh; its simulator renders the same mixer without changing inspected selection, playhead, play state.
 
 ### Ephemeral state-machine memory
 
-Update scripts may persist a small snapshot across a full page refresh through
-optional `ctx.memory` and `ctx.setMemory`. It lives in host-page RAM and an
-asynchronous daemon RAM mirror, writes no disk or browser storage, starts
-empty after a daemon restart, and adds no script capability or sandbox change.
+Optional `ctx.memory` / `ctx.setMemory` persist a small snapshot across full
+page refresh: host-page RAM + async daemon RAM mirror; no disk or browser
+storage; empty after daemon restart; no new capability or sandbox change.
 
-- **Optional API.** The literal shapes are
+```ts
+ctx.memory?: { schema: 1, value: Record<string, unknown>, savedAtMs: number }
+ctx.setMemory?(payload: { schema: 1, value: Record<string, unknown>, ttlMs?: number } | null): void
+// e.g. ctx.setMemory?.({ schema: 1, value: { count: (ctx.memory?.value?.count ?? 0) + 1 }, ttlMs: 60000 });
+```
 
-  ```ts
-  ctx.memory?: { schema: 1, value: Record<string, unknown>, savedAtMs: number }
-  ctx.setMemory?(payload: { schema: 1, value: Record<string, unknown>, ttlMs?: number } | null): void
-  ```
-
-  `ctx.memory` is omitted when unset or expired. `savedAtMs` is the host-stamped
-  epoch-ms write time. Guard both members for older hosts.
-
-  ```js
-  const count = (ctx.memory?.value?.count ?? 0) + 1;
-  ctx.setMemory?.({ schema: 1, value: { count }, ttlMs: 60000 });
-  ```
-
-  Clear the slot with `ctx.setMemory?.(null)`. The last valid call in a tick
-  wins.
-
-- **Limits and validation.** `value` must be a plain JSON object, with no
-  array root, no functions, symbols, `undefined`, `NaN`, or `Infinity`, depth
-  at most 4, and no `__proto__`, `constructor`, or `prototype` keys. The write
-  envelope `{ schema, value, ttlMs? }` and host-stamped snapshot
-  `{ schema, value, savedAtMs }` each fit at most 1024 UTF-8 JSON bytes.
-  `ttlMs` is optional, finite, and in `(0, 1800000]` when present, defaults to
-  1800000 ms, and rejects invalid provided values without clamping. An invalid
-  call warn-drops without a strike and the rest of the update survives.
-- **Commits and deadlines.** A write commits only on a clean, in-budget
-  `update()` return, including a hold. The host stamps `savedAtMs` once and
-  keeps the original absolute deadline in RAM. An unexpired identical heartbeat
-  keeps the existing snapshot and deadline. In-flight or coalesced mirror
-  writes may be lost on a full page refresh.
-- **Bootstrap.** On startup, the daemon snapshot fetch runs in parallel with
-  the script fetch and is bounded to 500 ms. A failed fetch or malformed or
-  expired data resolves as empty and never stalls boot. Restore keeps the original
-  deadline and completes before `host.load()`, outside the Worker init window,
-  so the first `update()` reads `ctx.memory` synchronously.
-- **Isolation and privacy.** The slot key is the local principal plus pack ID
-  only, with no LAN sharing. Never put session IDs, conversation content, or
-  persistent browser identifiers in payloads, keys, logs, or telemetry. Only
-  the primary live conductor reads or writes the slot. Default and fallback
-  conductors get empty reads and dropped writes. Rig Studio stays sim-local and
-  never touches the live slot (`setMemory` there is harmless and never strikes).
-- **Compatibility (T0/T1).** Older packs that never touch these members run
-  unchanged on a newer host (T0). A newer pack guards with `ctx.memory` and
-  `ctx.setMemory?.(...)` and silently degrades to cold start on a host without
-  them (T0/T1). A newer browser on an older daemon treats the missing route as
-  empty memory and runs host RAM only (T0). An older browser on a newer daemon
-  never calls the route and leaves daemon RAM empty (T0).
+- **API.** `ctx.memory` omitted when unset/expired; `savedAtMs` = host-stamped epoch ms. Guard both for older hosts. `ctx.setMemory?.(null)` clears; last valid call per tick wins.
+- **Limits.** `value` plain JSON object: no array root, functions, symbols, `undefined`, `NaN`, `Infinity`; depth ≤ 4; no `__proto__`, `constructor`, `prototype` keys. Envelope `{ schema, value, ttlMs? }` and snapshot `{ schema, value, savedAtMs }` each ≤ 1024 UTF-8 JSON bytes. `ttlMs` finite in `(0, 1800000]`, default 1800000 ms; invalid → rejected, not clamped. Invalid call warn-drops, no strike; rest of update survives.
+- **Commits.** Only on a clean, in-budget `update()` return (incl. hold). `savedAtMs` stamped once; original absolute deadline kept in RAM. Unexpired identical heartbeat keeps snapshot and deadline. In-flight/coalesced mirror writes may be lost on full refresh.
+- **Bootstrap.** Daemon snapshot fetch parallel to script fetch, ≤ 500 ms; failure/malformed/expired → empty, never stalls boot. Restore keeps the original deadline and finishes before `host.load()` (outside Worker init), so the first `update()` reads `ctx.memory` synchronously.
+- **Isolation/privacy.** Slot key = local principal + pack ID; no LAN sharing. Never put session IDs, conversation content, or persistent browser identifiers in payloads, keys, logs, telemetry. Only the primary live conductor reads/writes; default/fallback conductors get empty reads, dropped writes. Rig Studio is sim-local (`setMemory` harmless, never strikes).
+- **Compat.** Packs not using it: unchanged (T0). Guarded newer pack on older host → cold start (T0/T1). Newer browser + older daemon → missing route = empty, host RAM only (T0). Older browser + newer daemon → daemon RAM stays empty (T0).
 
 ### Knock coordinates, directional `MixerState.gaze`, and live 3D gaze parity
 
-- **`ui:pointer` `payload.knock` (`dirX`, `dirY`):** `Knock` is
-  `{ kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap", count: number, dirX?: number, dirY?: number }`.
-  On pointer knocks, the host normalizes pointer client coordinates `(fxX, fxY)`
-  against `rect = S.hit.getBoundingClientRect()`:
-
-  ```js
-  dirX = clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1)
-  dirY = clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1)
-  ```
-
-  Axes follow normalized screen space: left/top = `-1`, center = `0`,
-  right/bottom = `+1` (`+dirX` right, `+dirY` down). `dirX` and `dirY` are
-  omitted (`undefined`) on keyboard activation, missing or non-finite pointer
-  coordinates, or nonpositive `rect.width` / `rect.height`. DTO sanitation
-  (`frontend/src/lib/companion-state-machine/dto.ts`) preserves `{ kind, count }`,
-  clamps finite `dirX`/`dirY` to `[-1, 1]`, and drops only malformed optional
-  coordinates without dropping `knock`, `count`, or the pointer event (T0).
-- **`MixerState.gaze` (`GazeTarget`):** accepts either a string (`"cursor"`,
-  `"camera"`, `"prop:<id>"`, landmark IDs, `"scan"`, `"up"`, `"down"`, etc.) or
-  a `DirectionalGazeTarget` object
-  `{ target: "dir", x: number, y: number, weight?: number }` (`+x` right, `+y`
-  down). `mixer-state.ts` requires `target === "dir"` and finite `x` / `y`
-  clamped to `[-1, 1]`; optional `weight` must be finite and clamps to `[0, 1]`,
-  defaulting to `1.0` when omitted. Parsing is forward-tolerant for `gaze` only:
-  any malformed or unknown `gaze` value (wrong `target`, missing or non-finite
-  `x`/`y`, non-finite `weight`, or any non-string, non-object value) drops only
-  `gaze` with a warning (`warn(...)`) and never throws a `Violation` (no strike;
-  the rest of `MixerState` survives). Rig Studio clip preview reads the Clip V2
-  layered-mixer gaze (`loaded.gaze()`), not `MixerState.gaze`.
-- **Post-clip head/eye composition and phone attenuation:** ordinary string
-  `gaze` retains existing passive behavior. An active directional object sets
-  target strength `g = clamp(weight ?? 1.0, 0, 1)` (`0` when inactive) and
-  bypasses the passive `smoothedHead` and `eyeActuator.follow` smoothing; the
-  host ramps an internal scalar `gEff` toward `g` using a cubic-eased attack
-  (~`0.15` s) and release (~`0.25` s) with scalar state only (no per-frame
-  allocation, avoiding single-frame steps) and composes **after** clip
-  evaluation:
-  - Blends the completed clip head/neck pose toward the directional head target
-    (yaw `13 * x` deg, pitch `5 * y` deg, roll `-2 * x` deg) by `gEff`.
-  - Blends the final eye look target toward the directional eye target (yaw
-    `7 * x` deg, pitch `-4 * y` deg, or the equivalent 3D world-space
-    directional eye target) by `gEff`.
-  - Attenuates phone-screen eye convergence by `(1 - gEff)` (settling at
-    `(1 - g)`), so clips with strong look weights and phone convergence such as
-    `phone_browse` (`0.85` plus convergence) and `laptop_work` (`0.45`) visibly
-    turn both head and eyes toward the knock direction.
-- **Live 3D parity for `"camera"` and `"prop:<id>"`:** live runtime resolves
-  `"camera"` and `"prop:<id>"` directly in 3D world space using the same order
-  as Rig Studio preview: `"camera"` uses the actual 3D camera world position
-  (preserving framing offsets, never 2D screen projection which collapses the
-  camera's own position at `w = 0` to `NaN`); `"prop:<id>"` checks `screen`
-  anchor -> `grip` anchor -> `rest` position (refreshing ancestor transforms via
-  prop anchor lookup). When the named prop is hidden or missing, both head and
-  eyes fall back safely to passive/cursor gaze without throwing or staring at a
-  hidden anchor. For resolved 3D targets, the head tracks the same point by
-  computing head-to-target yaw and pitch from the head bone's world position
-  (`getNormalizedBoneNode("head")`) and mapping them through the passive head
-  gains (`gx = yaw_right / 12 deg`, `gy = -pitch_up / 8 deg`, clamped to
-  `[-1, 1]`, or equivalent angle-space target) so the head does not stay on the
-  cursor while the eyes fix on the camera or prop.
-- **External pack compatibility gate:** to support older hosts, external packs should gate
-  emitting `{ target: "dir", x: knock.dirX, y: knock.dirY }` on finite
-  `knock.dirX` and `knock.dirY` (`Number.isFinite(knock?.dirX) && Number.isFinite(knock?.dirY)`),
-  falling back to a string target such as `"camera"` when coordinates are
-  absent. Older hosts never populate `dirX`/`dirY` on `payload.knock`, and older
-  `mixer-state.ts` validators reject any non-string `MixerState.gaze` with a
-  `Violation` + strike (replacing the pack with the fallback after 3 consecutive
-  strikes); gating on finite `dirX`/`dirY` prevents older hosts from receiving
-  object gaze and also handles keyboard knocks or nonpositive hit rects on
-  current hosts. Packs that dedupe emitted `MixerState` values by string key
-  should serialize directional gaze explicitly (e.g. `dir:<x>,<y>[,<weight>]`)
-  instead of interpolating the object as `[object Object]`.
+- **`ui:pointer` `payload.knock` (`dirX`, `dirY`):** `Knock` = `{ kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap", count: number, dirX?: number, dirY?: number }`; with `rect = S.hit.getBoundingClientRect()` and pointer client `(fxX, fxY)`: `dirX = clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1)`, `dirY = clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1)`. Left/top `-1`, center `0`, right/bottom `+1` (`+dirX` right, `+dirY` down). Omitted on keyboard activation, missing/non-finite coords, nonpositive `rect.width`/`rect.height`. DTO sanitation (`frontend/src/lib/companion-state-machine/dto.ts`) keeps `{ kind, count }`, clamps finite `dirX`/`dirY` to `[-1, 1]`, drops only malformed coords — never `knock`, `count`, or the event (T0).
+- **`MixerState.gaze` (`GazeTarget`):** string (`"cursor"`, `"camera"`, `"prop:<id>"`, landmark IDs, `"scan"`, `"up"`, `"down"`, …) or `DirectionalGazeTarget` `{ target: "dir", x: number, y: number, weight?: number }` (`+x` right, `+y` down). `mixer-state.ts`: `target === "dir"`, finite `x`/`y` clamped `[-1, 1]`, optional finite `weight` clamped `[0, 1]` (default `1.0`). Malformed/unknown `gaze` (wrong `target`, bad `x`/`y`/`weight`, non-string non-object) drops only `gaze` via `warn(...)` — never a `Violation` or strike. Rig Studio clip preview reads Clip V2 layered-mixer gaze (`loaded.gaze()`), not `MixerState.gaze`.
+- **Post-clip composition:** string `gaze` keeps passive behavior. Directional: strength `g = clamp(weight ?? 1.0, 0, 1)` (`0` inactive), bypassing passive `smoothedHead` and `eyeActuator.follow`; host ramps scalar `gEff` → `g` with cubic-eased attack ~`0.15` s / release ~`0.25` s (scalar state, no per-frame allocation, no single-frame steps), applied **after** clip evaluation: head/neck blend toward yaw `13 * x`, pitch `5 * y`, roll `-2 * x` deg; eye look target toward yaw `7 * x`, pitch `-4 * y` deg (or 3D world-space equivalent); phone-screen eye convergence × `(1 - gEff)` (settling `(1 - g)`), so `phone_browse` (`0.85` + convergence) and `laptop_work` (`0.45`) visibly turn head and eyes toward the knock.
+- **Live 3D parity (`"camera"`, `"prop:<id>"`):** resolved in 3D world space, same order as Rig Studio preview. `"camera"` = actual camera world position (framing offsets kept; never 2D screen projection, which yields `NaN` at `w = 0`). `"prop:<id>"`: `screen` anchor → `grip` anchor → `rest` position (ancestor transforms refreshed via prop anchor lookup). Hidden/missing prop → head and eyes fall back to passive/cursor gaze, no throw. Head tracks the same point: yaw/pitch from head bone world position (`getNormalizedBoneNode("head")`) through passive gains (`gx = yaw_right / 12 deg`, `gy = -pitch_up / 8 deg`, clamped `[-1, 1]`, or angle-space equivalent), so the head never stays on the cursor while eyes fix on camera/prop.
+- **External pack compatibility gate:** emit `{ target: "dir", x: knock.dirX, y: knock.dirY }` only when `Number.isFinite(knock?.dirX) && Number.isFinite(knock?.dirY)`, else a string target such as `"camera"`. Older hosts never set `dirX`/`dirY`, and older `mixer-state.ts` rejects non-string `MixerState.gaze` with `Violation` + strike (3 consecutive strikes → fallback replaces the pack); the gate also covers keyboard knocks and nonpositive hit rects. Packs deduping `MixerState` by string key serialize directional gaze explicitly (e.g. `dir:<x>,<y>[,<weight>]`), never `[object Object]`.
 
 ## Body Asset Director catalog and commands
 
-The Body Asset Director sidecar turns session and Brain triggers into directed
-Clip V2, gaze, sticker `pop`, and `quip` commands against the resolved pack's
-catalog.
+Director sidecar turns session and Brain triggers into directed Clip V2, gaze,
+sticker `pop`, and `quip` commands against the resolved pack's catalog.
 
 ### Manifest `tags` on `clips_v2.actions[]`
 
-- Entries in `clips_v2.actions[]` accept an optional `tags` array of at most 8
-  strings matching `^[a-z][a-z0-9_]{0,23}$` to give the Director structured
-  selection hints.
-- Non-array or `null` values, invalid or duplicate tags, and tags past the
-  eighth drop with a pack clip warning while the action entry still loads.
-  `tags` on `clips_v2.sentinels` entries are ignored.
-- Author `tags` directly in `pack.json` (Rig Studio has no tag editor). A
-  Studio metadata save (`PUT /api/companion/packs/{id}/clips-v2/{key}`) that
-  omits `tags` preserves existing tags, an explicit `tags: []` clears them,
-  and every Go manifest write path keeps them.
+Optional `tags`: ≤ 8 strings `^[a-z][a-z0-9_]{0,23}$` (Director selection
+hints). Non-array/`null`, invalid/duplicate, and past-eighth tags drop with a
+pack clip warning; the action still loads. Ignored on `clips_v2.sentinels`.
+Author in `pack.json` (no Studio tag editor); a Studio metadata save
+(`PUT /api/companion/packs/{id}/clips-v2/{key}`) omitting `tags` preserves
+them, `tags: []` clears, every Go manifest write path keeps them.
 
 ### Director catalog
 
-- Built lazily from the resolved pack (the pack supplying the persona), for
-  local VRM packs only (`Source: "local"` with local origin), and cached per
-  `(pack ID, rev)`. A pack change or revision bump rebuilds it once; Director
-  turns perform zero file I/O.
-- Lists exposed, loaded `clips_v2.actions` entries; sentinels, click-only
-  gestures, and bundled `std:` motions are excluded. Legacy v1 exposed actions
-  remain listed under `Legacy gestures:` as `gesture` IDs.
-- Each Clip V2 action renders on one line with its key, mask (header enum,
-  `custom` for an array mask, or `touched` when omitted), duration (`dur` from
-  the clip header, else manifest `duration_s`, else omitted), `loop` when
-  looping, sections (root clip `["mark", name]` names in step order, first
-  occurrence kept, timing-ID shaped names up to 64 characters, each spanning to
-  the next strictly later mark or the clip end), `tags`, and description cut to
-  60 runes:
-
-  `- wave [upper 1.8s] §enter,peak #greet,happy — waves both hands`
-
-- The whole catalog block (clip lines, legacy gestures, and pop vocabulary) is
-  budgeted to 6,000 runes. Over budget, clip and legacy-gesture descriptions
-  drop first, then trailing clip lines are cut with `(+N more)`, then trailing
-  legacy-gesture lines. The pop vocabulary (pack `stickers` IDs, 4 cue
-  presets, 10 accent presets, and anchors `head`, `side`, `laptop`) is never
-  cut.
+- Lazily built from the resolved (persona-supplying) pack, local VRM only (`Source: "local"`, local origin), cached per `(pack ID, rev)`; pack/rev change rebuilds once; turns do zero file I/O.
+- Lists exposed, loaded `clips_v2.actions`; excludes sentinels, click-only gestures, `std:` motions. Legacy v1 exposed actions under `Legacy gestures:` as `gesture` IDs.
+- One line per action: key; mask (header enum, `custom` for array, `touched` if omitted); duration (header `dur` → manifest `duration_s` → omitted); `loop` if looping; sections (root `["mark", name]` names in step order, first occurrence, timing-ID shaped ≤ 64 chars, each to the next strictly later mark or clip end); `tags`; description cut to 60 runes. E.g. `- wave [upper 1.8s] §enter,peak #greet,happy — waves both hands`.
+- Block budget 6,000 runes (clip lines, legacy gestures, pop vocabulary). Over budget: drop clip and legacy-gesture descriptions, then trailing clip lines (`(+N more)`), then trailing legacy-gesture lines. Pop vocabulary (pack `stickers` IDs, 4 cue presets, 10 accent presets, anchors `head`, `side`, `laptop`) never cut.
 
 ### Director reply fields and `noop`
 
-- **`clip` / `section`:** `clip` names an exposed, loaded Clip V2 action and
-  drives the base layer, superseding `scenario` and any non-`phone_*` `gesture`
-  in the same reply (`phone_*` gestures keep their reflex-hold behavior).
-  Optional `section` names one of that clip's marks and plays from that mark to
-  the next strictly later mark or the clip end.
-- **`overlay`:** names an exposed, loaded Clip V2 action whose header `mask` is
-  not `full`. It plays as overlay layer `id: "directed"` with `seq` from the
-  command's `seq`, drawn on top after script overlays. When 4 script overlays
-  are already active, `directed` takes the fourth slot (and on a 32-instance
-  budget overflow, the last script overlay is refused first); the displaced
-  script overlay fades out while keeping its identity and clock, then later
-  resumes at its elapsed time (live one-shot), stays finished (completed or
-  would-have-finished one-shot), or fades back in (loop) without replaying.
-- **`gaze`:** one of `cursor`, `caret`, `scan`, `up`, `down`, `composer-top`,
-  `whiteboard-ask`, or `hud-roster`.
-- **`pop`:** string ID (`"sweat"`) or `{ id, at }` (`{"id":"confetti","at":"side"}`).
-  Unknown `id` values drop the pop; an invalid `at` (anything outside `head`,
-  `side`, `laptop`) drops only `at` so the pop takes its preset default anchor.
-  Pop-only commands are valid (no body beat or `quip` needed). On the stage, a
-  pop renders only while the character, rail, and document are visible,
-  independent of whether the body accepts a directed beat; see
-  [clip marks, spawns and stickers](companion-spawn-stickers.md) for presets,
-  anchors, caps, and `pop()` rendering.
-- **`noop`:** `{"noop":true}` (even beside other fields) or `{}` means do
-  nothing: nothing is published and no failure backoff step is added (quiet
-  call accounting still runs). Action fields that are empty strings or `null`
-  count as absent, so `{"clip":"","pop":null}` is also a `noop`; `ttl_ms` and
-  `breakout_target` alone do not count as actions. The Director prompt prefers
-  `noop` for routine turns. Replies whose named fields are all invalid or
-  malformed still discard with failure backoff.
-- **TTL & anti-repetition:** without `ttl_ms`, a command carrying a one-shot
-  `clip` (or `overlay` when `clip` is absent) takes the `section` span or whole
-  clip duration, while looping or duration-less clips default to `6000` ms; the
-  result is clamped to `1000..15000` ms (an explicit `ttl_ms` wins before
-  clamping). An 8-entry in-memory ring of published Director commands (cleared
-  on pack or revision change; `noop` omitted) prepends a `recent:` line newest
-  first to discourage repeating a clip or pop.
+- **`clip` / `section`:** exposed, loaded Clip V2 action driving the base layer; supersedes `scenario` and non-`phone_*` `gesture` in the same reply (`phone_*` keep reflex-hold). Optional `section` = one of its marks; plays to the next strictly later mark or clip end.
+- **`overlay`:** exposed, loaded action whose header `mask` ≠ `full`; plays as overlay `id: "directed"`, `seq` = command `seq`, above script overlays. With 4 script overlays, `directed` takes the fourth slot (on 32-instance overflow the last script overlay is refused first); the displaced overlay fades out keeping identity and clock, then resumes at elapsed time (live one-shot), stays finished (completed/would-have-finished one-shot), or fades back in (loop), never replaying.
+- **`gaze`:** `cursor`, `caret`, `scan`, `up`, `down`, `composer-top`, `whiteboard-ask`, `hud-roster`.
+- **`pop`:** `"sweat"` or `{ id, at }` (`{"id":"confetti","at":"side"}`). Unknown `id` drops the pop; `at` outside `head`/`side`/`laptop` drops only `at` (preset default anchor). Pop-only commands valid. Renders only while character, rail, document visible, independent of directed-beat acceptance ([clip marks, spawns and stickers](companion-spawn-stickers.md)).
+- **`noop`:** `{"noop":true}` (even with other fields) or `{}` publishes nothing, adds no failure backoff (quiet call accounting still runs). Empty-string/`null` action fields count as absent (`{"clip":"","pop":null}` = `noop`); `ttl_ms`, `breakout_target` alone are not actions. Prompt prefers `noop` for routine turns. All-invalid/malformed named fields still discard with failure backoff.
+- **TTL & anti-repetition:** no `ttl_ms` → one-shot `clip` (else `overlay`) uses `section` span or clip duration; looping/duration-less `6000` ms; clamped `1000..15000` ms (explicit `ttl_ms` applies before clamping). 8-entry in-memory ring of published commands (cleared on pack/rev change; `noop` omitted) prepends a newest-first `recent:` line against repeating a clip or pop.

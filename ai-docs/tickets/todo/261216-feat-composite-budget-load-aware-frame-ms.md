@@ -1,7 +1,5 @@
 ---
 title: "프론트엔드 컴포짓 예산 게이트 부하 인지 프레임 시간 리포팅 및 처리 ((4986)=a)"
-blocked-by:
-  - 261213-feat-frontend-composite-accumulation-budget-gate
 related:
   261213-feat-frontend-composite-accumulation-budget-gate: follow-up-load-aware-opted-in-frame-ms
 ---
