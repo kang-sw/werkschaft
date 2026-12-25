@@ -37,9 +37,8 @@ var errDevGoTmpForeign = errors.New("not inside this daemon's Go temp root")
 type devHostedState struct {
 	// owned is <ExitDir>/gotmp: an inherited GOTMPDIR under it is ws-owned.
 	// root equals owned once its directory was set up; "" disables per-job
-	// directories. Both, and rootInfo, are immutable after NewHosted.
+	// directories. Both, and rootID, are immutable after NewHosted.
 	owned, root string
-	rootInfo    os.FileInfo
 	rootID      wsgocache.FileID
 	// remove is an unexported test seam replacing os.RemoveAll after the
 	// root identity check.
@@ -92,7 +91,7 @@ func (h *Hosted) devInit() {
 		h.logf("prepare Go temp root %s: %v; per-job GOTMPDIR disabled", owned, err)
 		return
 	}
-	h.dev.root, h.dev.rootInfo, h.dev.rootID = owned, info, id
+	h.dev.root, h.dev.rootID = owned, id
 }
 
 // devPlainDir reports a directory that is neither a symlink nor a reparse
