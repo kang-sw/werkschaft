@@ -2,6 +2,7 @@
 import { precipitationActive, stageLighting } from '../companion-stage/sky-adapter.ts';
 import { createStagePrecip } from '../companion-stage/sky-precip.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
+import { cullToWedge } from './ground-gyeonghoeru-mesh.ts';
 import { buildCourt, poolEnd, poolWidth } from './ground-alhambra-mesh.ts';
 import * as shader from './ground-alhambra-shaders.ts';
 import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
@@ -89,10 +90,19 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
       };
     }
     const mesh = buildCourt();
-    const solids = (vs: string, fs: string) => kit.pass(vs, fs, [[mesh.vertices, [3, 3, 3, 1, 2, 1, 1]]],
-      0, 1, mesh.indices, undefined, configure);
+    const solids = (vs: string, fs: string, indices: Uint32Array = mesh.indices) =>
+      kit.pass(vs, fs, [[mesh.vertices, [3, 3, 3, 1, 2, 1, 1]]], 0, 1, indices, undefined, configure);
     const caster = solids(shader.DEPTH_VERT, shader.DEPTH_FRAG);
-    const court = solids(shader.COURT_VERT, shader.COURT_FRAG);
+    // A second index list shares the vertex buffer. Its sides enclose
+    // the portrait frustum plus the full pan and eye shift. Off-camera
+    // objects still cast shadows, even when using the narrower list.
+    const slope = .36, shift = .6;
+    const narrow = cullToWedge({
+      verts: mesh.vertices, idx: mesh.indices, solidCount: mesh.indices.length,
+      leafCount: 0, triangles: mesh.indices.length/3,
+    }, [0, 0, -shift/slope], 0, Math.atan(slope));
+    const portrait = solids(shader.COURT_VERT, shader.COURT_FRAG, narrow.idx);
+    const full = solids(shader.COURT_VERT, shader.COURT_FRAG);
     const sky = kit.pass(shader.SKY_VERT, shader.SKY, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, configure);
     const x = poolWidth/2;
     const plane = new Float32Array([-x, 0, x, 0, x, poolEnd, -x, 0, x, poolEnd, -x, poolEnd]);
@@ -114,6 +124,10 @@ function buildScene(gl: WebGL2RenderingContext, scene: PastureScene) {
         draws++;
       }
       gl.depthFunc(gl.LEQUAL);
+      // The mirror sees a slightly wider angle. Fall back to the full
+      // court for either a wider aspect ratio or an outlying camera.
+      const reach = (1/shader.MIRROR_MARGIN + Math.abs(frame.projection[2])) / frame.projection[0];
+      const court = reach <= slope && Math.abs(scene.parallax[0]) <= shift ? portrait : full;
       reflected = true;
       gl.bindFramebuffer(gl.FRAMEBUFFER, mirror.fbo);
       gl.viewport(0, 0, mirror.w, mirror.h);

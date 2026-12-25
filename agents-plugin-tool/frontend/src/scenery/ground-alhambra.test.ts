@@ -137,3 +137,29 @@ test('context loss stops draws and restoration creates fresh court and pool atta
   assert.equal(b.live.size, 0);
   assert.equal(b.gl.getError(), b.gl.NO_ERROR);
 });
+
+test('portrait keeps its culled court through pan, with full shadow casters and a wide fallback', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const ground = defaultGroundRegistry.create('alhambra', gl);
+  const count = (width: number, height: number, yaw: number) => {
+    calls.length = 0;
+    ground.render(buildCamera({ ...ground.getCameraDefaults(), width, height, yaw: yaw*DEG }), sky);
+    const draws = calls.filter(c => c.name === 'drawElementsInstanced');
+    const main = Number(draws.at(-1)!.args[1]);
+    assert.equal(draws.at(-2)!.args[1], main, 'the mirror must include the same geometry');
+    return { main, first: Number(draws[0]!.args[1]) };
+  };
+  try {
+    sky.stepBake(0, 0);
+    const { main, first: full } = count(351, 558, 0);
+    assert.ok(main > 0 && main < full);
+    assert.equal(count(351, 558, 3).main, main);
+    assert.equal(count(351, 558, -3).main, main);
+    assert.equal(count(351, 558, 7).main, full);
+    assert.equal(count(826, 480, 0).main, full);
+  } finally {
+    ground.dispose();
+    sky.dispose();
+  }
+});

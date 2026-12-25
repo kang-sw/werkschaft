@@ -3,10 +3,11 @@ import { STAGE_WEATHER_UNIFORMS, TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS
 import { material as M } from './ground-alhambra-mesh.ts';
 
 export const HEADING = 1.84;
+export const MIRROR_MARGIN = .969;
 const VIEW = `
 uniform vec4 uParallax;
 uniform highp int uMirrorPass;
-const float margin = .969;
+const float margin = ${MIRROR_MARGIN};
 vec3 eye() { return vec3(uParallax.xy,0.); }
 vec4 project(vec3 p) {
   if (uMirrorPass == 1) p.y = -p.y;
@@ -134,24 +135,30 @@ vec3 flood(vec3 p, vec3 n) {
   float hall = ss(30.12,33.7,p.z)*ss(7.18,6.41,p.y);
   float gate = ss(2.,2.87,x);
   float wall = ss(11.39,11.82,x)*ss(31.8,29.1,p.z);
-  bool left = p.x<0.;
-  vec2 panel = vec2(x,p.y);
-  float beam = uplight(panel,left ? vec4(3.773,2.082,.117,.716) : vec4(4.184,2.312,-.198,.961))
-             + uplight(panel,left ? vec4(6.59,2.53,-.12,.748) : vec4(7.179,2.377,.18,.636))
-             + uplight(panel,left ? vec4(10.617,2.671,.31,1.134) : vec4(10.271,2.3,-.23,1.17));
-  float wash = (.863+beam+.092*ss(6.,2.45,p.y))*ss(1.22,1.99,p.y);
-  wash += .515*ss(2.12,1.39,p.y);
-  wash *= .946+.062*cos(1.07*p.x);
-  wash *= .883+.14*ss(3.85,6.31,x)+.095*ss(2.,4.88,p.y);
-  wash += .068*sin(1.52*p.x+p.y*.5);
-  wash += .385*ss(8.85,11.57,x)*ss(1.51,2.233,p.y);
-  float entry = .231+.274*ss(1.721,5.62,p.y);
-  entry += .311*ss(.109,.271,p.x+.091*sin(p.y*2.))*ss(5.068,4.89,p.y)*ss(36.,35.,p.z);
-  entry += .305*ss(37.,39.,p.z)*ss(2.,3.57,p.y);
-  entry += .186*ss(38.,40.,p.z)*ss(2.9,1.42,p.y);
-  entry *= 1.-.59*ss(34.,34.1,p.z)*ss(36.,35.,p.z);
-  float inside = mix(entry,wash,gate)*ss(45.,37.1,p.z);
   float lip = ss(29.68,29.93,p.z)*ss(30.487,30.201,p.z);
+  // Only recessed walls and the inner lip receive direct beams.
+  float beam = 0., inside = 0.;
+  if (hall>0. || lip>0.) {
+    bool left = p.x<0.;
+    vec2 panel = vec2(x,p.y);
+    beam = uplight(panel,left ? vec4(3.773,2.082,.117,.716) : vec4(4.184,2.312,-.198,.961))
+         + uplight(panel,left ? vec4(6.59,2.53,-.12,.748) : vec4(7.179,2.377,.18,.636))
+         + uplight(panel,left ? vec4(10.617,2.671,.31,1.134) : vec4(10.271,2.3,-.23,1.17));
+  }
+  if (hall>0.) {
+    float wash = (.863+beam+.092*ss(6.,2.45,p.y))*ss(1.22,1.99,p.y);
+    wash += .515*ss(2.12,1.39,p.y);
+    wash *= .946+.062*cos(1.07*p.x);
+    wash *= .883+.14*ss(3.85,6.31,x)+.095*ss(2.,4.88,p.y);
+    wash += .068*sin(1.52*p.x+p.y*.5);
+    wash += .385*ss(8.85,11.57,x)*ss(1.51,2.233,p.y);
+    float entry = .231+.274*ss(1.721,5.62,p.y);
+    entry += .311*ss(.109,.271,p.x+.091*sin(p.y*2.))*ss(5.068,4.89,p.y)*ss(36.,35.,p.z);
+    entry += .305*ss(37.,39.,p.z)*ss(2.,3.57,p.y);
+    entry += .186*ss(38.,40.,p.z)*ss(2.9,1.42,p.y);
+    entry *= 1.-.59*ss(34.,34.1,p.z)*ss(36.,35.,p.z);
+    inside = mix(entry,wash,gate)*ss(45.,37.1,p.z);
+  }
   float arch = .668+.136*cos(.317*p.x)+.041*sin(1.721*x+1.);
   arch *= .936+.235*max(0.,-n.y)+.514*max(0.,n.z)+.223*n.x*sin(p.x*1.91);
   float soffit = lip*(.405+.656*gate)*(.45+.55*max(0.,-n.y));
@@ -242,9 +249,11 @@ void main() {
     vec3 direct = uKeyCol*(.205*diffuse*shadow*(1.-.85*cloud));
     vec3 bounce = vec3(.161,.111,.067)*deep*ss(37.,33.,p.z);
     sunlightColor = albedo*(indirect+direct+bounce);
-    vec3 view = normalize(eye()-p);
-    float sheen = pow(max(dot(n,normalize(view+uKeyDir)),0.),18.);
-    sunlightColor += wet*(.176*sheen*shadow*uKeyCol+.087*max(0.,n.y)*uAmb);
+    if (wet>0.) {
+      vec3 view = normalize(eye()-p);
+      float sheen = pow(max(dot(n,normalize(view+uKeyDir)),0.),18.);
+      sunlightColor += wet*(.176*sheen*shadow*uKeyCol+.087*max(0.,n.y)*uAmb);
+    }
   }
   if (night > 0.) {
     vec3 warm = flood(p,n);

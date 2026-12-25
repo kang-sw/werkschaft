@@ -285,7 +285,9 @@ function garden(m: MeshBuilder) {
       const end = Math.max(0, v-.89);
       return [sign*(edge(z)+end*end*8+.021*Math.cos(173*u+23*v)*Math.sin(121*u-41*v)), .14+(top(z)-.14)*v+.013*Math.sin(193*u+37*v), z];
     }, green, myrtle,{flip: sign < 0});
-    m.patch(363, 14,(u, v)=>{
+    // The eye stays below the clipped crown. Preserve every point on
+    // the visible rim, with fewer subdivisions behind it across the top.
+    m.patch(363, 3,(u, v)=>{
       const z = u*24.95;
       return [sign*(edge(z)+.104+v*1.43), top(z)+.022*Math.cos(191*u+37*v), z];
     }, green, myrtle,{flip: sign < 0});
