@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 710da552e109f07d
 sage-review-completeness-reviewed: 710da552e109f07d
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Close Root-Scope and Subtree Asymmetry Between Model File Write Protection and Cache Read Guard
