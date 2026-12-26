@@ -354,6 +354,13 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   pre-test if `node`, Playwright, or default headless Chromium is unusable (does
   not prove the full Chromium build `preview-pdf.browser.cjs` needs). Pass
   `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
+- **Files on another host:** a partial checkout or `sync_dirs` upload needs
+  `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts`, `ai-docs/manuals`,
+  `ai-docs/assets` and `ai-docs/tickets/assets` (tests compare against approved
+  mockups there). Two `wsdashboard` tests also need `esbuild` in
+  `frontend/node_modules`: `remote_chat_group_sender_browser_test.go` and
+  `companion_scroll_producer_browser_test.go`. A red from a missing file is a
+  host condition, not a result.
 - **Retries & inventory:** `WS_TEST_MAX_RETRIES=1` separates flakes from reds.
   `selected-tests.log` in `WS_SHARD_LOG_DIR` only lists the selected names;
   compare it with the test logs to find tests without a result.
