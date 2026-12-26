@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 type wakeLockService struct{ p *wslockview.Projector }
@@ -120,6 +123,98 @@ func TestLockWakeWave2aFieldsProjectionAndHistory(t *testing.T) {
 	e := entries[0]
 	if e.AttemptID != doneID || e.Capacity != 3 || e.SlotIndex == nil || *e.SlotIndex != 0 || len(e.Slots) != 3 || !e.Exclusive || e.Priority != "user" || !e.JobBreakaway {
 		t.Fatalf("history entry=%+v", e)
+	}
+}
+
+// lockWakeLiveHost is an agent host that only names its live credentials.
+type lockWakeLiveHost struct {
+	stubAgentHost
+	live *wsredact.LiveTokens
+}
+
+func (h lockWakeLiveHost) LiveTokens() *wsredact.LiveTokens { return h.live }
+
+// TestLiveTokenLockWakeCommand: the command a lock controller posts is masked
+// before the projection, the drawer and the history take it, also where the
+// drawer's short label cuts it.
+func TestLiveTokenLockWakeCommand(t *testing.T) {
+	digestOf := func(seed string) string {
+		sum := sha256.Sum256([]byte("synthetic lock wake " + seed))
+		return hex.EncodeToString(sum[:])
+	}
+	token, digest := digestOf("token"), digestOf("digest")
+	command := "go run ./send -note " + strings.Repeat("n", 40) + " " + token + " " + digest
+	for _, known := range []bool{true, false} {
+		t.Run(fmt.Sprintf("known=%t", known), func(t *testing.T) {
+			d, p, h, _ := lockHistoryFixture(t)
+			want := command // Without a live value nothing changes.
+			if known {
+				d.agents = lockWakeLiveHost{live: wsredact.NewLiveTokens([]string{token}, nil, nil)}
+				want = strings.ReplaceAll(command, token, "***")
+			}
+			send := func(id, event string) {
+				t.Helper()
+				body := map[string]any{"domain": id, "lane": "multi", "profile": "build", "event": event, "command": command, "started_at": 200}
+				if event == "running" {
+					body["remote"] = map[string]any{"state": "running", "holder": map[string]any{"pid": 51}}
+				}
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if w := releaseLockWake(t, d, string(raw)); w.Code != http.StatusNoContent {
+					t.Fatalf("%s wake = %d %s", event, w.Code, w.Body.String())
+				}
+			}
+			view := func() (locksView, string) {
+				t.Helper()
+				w := lockRequest(d, http.MethodGet, "/api/locks", "", "127.0.0.1:12", "")
+				var v locksView
+				if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+					t.Fatal(err)
+				}
+				return v, w.Body.String()
+			}
+			check := func(what, got, want string) {
+				t.Helper()
+				if got != want {
+					t.Errorf("%s = %q, want %q", what, got, want)
+				}
+			}
+			id := uuid.NewString()
+			p.Track(id, execjob.LockMeta{ExecID: "exec_live", Owner: "lead", Lane: "multi", Profile: "build"})
+			send(id, "running")
+			state, err := p.State()
+			if err != nil || len(state.Remote) != 1 || len(state.Remote[0].Attempts) != 1 {
+				t.Fatalf("state = %+v, %v", state, err)
+			}
+			check("projected command", state.Remote[0].Attempts[0].Details.Command, want)
+			active, body := view()
+			if len(active.Active) != 1 {
+				t.Fatalf("active = %+v", active.Active)
+			}
+			check("active command", active.Active[0].Command, want)
+			check("active label", active.Active[0].ShortLabel, lockShortLabel(want))
+			if known && strings.Contains(body, token[:16]) {
+				t.Errorf("the drawer shows the value: %s", body)
+			}
+
+			send(id, "released")
+			entries := h.Snapshot().Entries
+			if len(entries) != 1 {
+				t.Fatalf("history = %+v", entries)
+			}
+			check("recorded command", entries[0].Command, want)
+			past, body := view()
+			if len(past.History) != 1 {
+				t.Fatalf("shown history = %+v", past.History)
+			}
+			check("history command", past.History[0].Command, want)
+			check("history label", past.History[0].ShortLabel, want[:min(len(want), 160)]) // The history's own cut.
+			if known && strings.Contains(body, token[:16]) {
+				t.Errorf("the history shows the value: %s", body)
+			}
+		})
 	}
 }
 
