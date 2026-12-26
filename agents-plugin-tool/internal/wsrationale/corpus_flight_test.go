@@ -211,7 +211,8 @@ func TestCorpusCacheFlightSharesIdenticalBuild(t *testing.T) {
 	}
 	flightWaitMisses(t, c, 4)
 
-	// Flights are per key: another corpus builds while this one is parked.
+	// Flights are per key: another corpus builds while this one is parked. These
+	// synthetic builds run outside the build slot, which only Query's builds take.
 	other := flightInputs()
 	other.key.root = "elsewhere"
 	flightStart(t, c, "other key", &flightCall{in: other}).requireServed(t, true)
