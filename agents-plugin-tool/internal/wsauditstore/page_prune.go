@@ -30,15 +30,21 @@ func (s *Store) knownContextSource(info *sessionInfo, seg retainedSegment, calls
 	c := s.cachedSegment(segmentPageKey(info, seg, generation...))
 	return contextSourceMatches(seg, c, calls, requests)
 }
-func contextSourceMatches(seg retainedSegment, c *pageSegment, calls, requests map[string]bool) bool {
-	if c == nil {
-		return true
-	}
+
+// segmentScope is the originScope of the events in one cold segment.
+func segmentScope(seg retainedSegment, c *pageSegment) string {
 	o := EventOrigin{Archived: !seg.raw, Position: recordPosition(seg, 0)}
 	if c.header.State != nil && c.header.State.History != nil {
 		o.Generation = c.header.State.History.Generation
 	}
-	scope := originScope(o) + "/"
+	return originScope(o)
+}
+
+func contextSourceMatches(seg retainedSegment, c *pageSegment, calls, requests map[string]bool) bool {
+	if c == nil {
+		return true
+	}
+	scope := segmentScope(seg, c) + "/"
 	for _, e := range c.events {
 		if calls[scope+e.CallID] || calls[scope+e.ParentID] || requests[scope+e.RequestPrev] {
 			return true

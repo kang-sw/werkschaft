@@ -404,17 +404,9 @@ func (d *Daemon) registerRemoteChatRoutes(mux *http.ServeMux) {
 
 func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 	// Inner middleware (accessGuard's latency timing writer) may wrap the
-	// guard's writer; walk the Unwrap chain to reach it.
-	for rw := w; rw != nil; {
-		if g, ok := rw.(*remoteGuardWriter); ok {
-			g.route = true
-			break
-		}
-		u, ok := rw.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			break
-		}
-		rw = u.Unwrap()
+	// guard's writer.
+	if g, ok := findWriter[*remoteGuardWriter](w); ok {
+		g.route = true
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if !remoteChatAllowed(w, r) {

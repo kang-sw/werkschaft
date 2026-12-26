@@ -984,7 +984,12 @@ async function flush() {
 }
 
 const SERVER_ENTRY = { route: '/s/{session}/fragment', method: 'GET', status: 200, duration_ms: 512,
-  completed_at: '2026-12-14T07:00:00.123Z', completed_at_ms: 1765695600123, session_label: 'lead-a', query: 'secret=1' };
+  completed_at: '2026-12-14T07:00:00.123Z', completed_at_ms: 1765695600123, session_label: 'lead-a', query: 'secret=1',
+  queue_wait_ms: 1.239, attempts: 2, segments_visited: 3, archives_opened: 1, bytes_inflated: 4096,
+  phases: { handler: 4.567, 'db-read': 2 } };
+
+const OLDER_SERVER_ENTRY = { route: '/api/insights/jobs/{id}', method: 'post', status: 503, duration_ms: 1400,
+  completed_at_ms: 1765695500000 };
 
 function snapshot(entries) {
   return { threshold_ms: 400, capacity: 10, entries };
@@ -1018,7 +1023,7 @@ test('formatJSON stays synchronous before open: schema v1 with serverLatency not
 });
 
 test('opening fetches the snapshot once; ok state reaches JSON, Markdown and the Server tab', async () => {
-  const fetch = fakeFetch(() => httpResponse(200, snapshot([SERVER_ENTRY, { route: '/api/insights/jobs/{id}', method: 'post', status: 503, duration_ms: 1400, completed_at_ms: 1765695500000 }])));
+  const fetch = fakeFetch(() => httpResponse(200, snapshot([SERVER_ENTRY, OLDER_SERVER_ENTRY])));
   const env = loadJankEnv({ fetch });
   env.WsJank.openModal({ triggerEl: env.triggerBtn });
   assert.equal(fetch.calls.length, 1);
@@ -1036,15 +1041,19 @@ test('opening fetches the snapshot once; ok state reaches JSON, Markdown and the
   assert.equal(json.serverLatency.capacity, 10);
   assert.match(json.serverLatency.fetchedAt, /^\d{4}-\d\d-\d\dT/);
   assert.deepEqual(json.serverLatency.entries[0], { route: '/s/{session}/fragment', method: 'GET', status: 200, durationMs: 512,
-    completedAt: '2026-12-14T07:00:00.123Z', completedAtMs: 1765695600123, sessionLabel: 'lead-a' });
+    completedAt: '2026-12-14T07:00:00.123Z', completedAtMs: 1765695600123, sessionLabel: 'lead-a', queueWaitMs: 1.24,
+    attempts: 2, segmentsVisited: 3, archivesOpened: 1, bytesInflated: 4096,
+    phases: { handler: 4.57, 'db-read': 2 } });
   assert.equal(json.serverLatency.entries[1].method, 'POST');
   assert.equal(json.serverLatency.entries[1].sessionLabel, undefined);
+  assert.deepEqual(Object.keys(json.serverLatency.entries[1]), ['route', 'method', 'status', 'durationMs', 'completedAt', 'completedAtMs']);
   assert.ok(!JSON.stringify(json).includes('secret=1'), 'unknown server fields are dropped');
 
   const md = env.WsJank.formatMarkdown();
   assert.match(md, /## Server HTTP Latency/);
   assert.match(md, /1\. \*\*512ms\*\* `GET \/s\/\{session\}\/fragment` -> 200 @ 2026-12-14T07:00:00\.123Z · session `lead-a`/);
-  assert.match(md, /2\. \*\*1400ms\*\* `POST \/api\/insights\/jobs\/\{id\}` -> 503/);
+  assert.match(md, /1\. \*\*512ms\*\* `GET \/s\/\{session\}\/fragment` -> 200 @ 2026-12-14T07:00:00\.123Z · session `lead-a` · queueWaitMs=1\.24ms · attempts=2 · segmentsVisited=3 · archivesOpened=1 · bytesInflated=4096 · handler=4\.57ms · db-read=2ms/);
+  assert.match(md, /^2\. \*\*1400ms\*\* `POST \/api\/insights\/jobs\/\{id\}` -> 503 @ \d\d:\d\d:\d\d\.\d{3}$/m);
 
   const m = modalParts(env);
   assert.equal(m.uiPanel.hidden, false);
@@ -1057,11 +1066,47 @@ test('opening fetches the snapshot once; ok state reaches JSON, Markdown and the
   const rows = m.serverPanel.querySelectorAll('.d-jank-srv-row');
   assert.equal(rows.length, 2);
   assert.match(rows[0].textContent, /512ms.*GET.*\/s\/\{session\}\/fragment.*200.*lead-a/);
+  assert.doesNotMatch(rows[0].textContent, /queueWaitMs|handler=4\.57ms/);
   assert.ok(rows[1].querySelector('.d-jank-sev-crit'));
   assert.equal(fetch.calls.length, 1, 'switching tabs never fetches');
   m.refresh.dispatch('click');
   assert.equal(fetch.calls.length, 2);
   assert.equal(fetch.calls[1].method, 'GET');
+});
+
+test('sanitizes invalid server counters and bounded phase names in both exports', async () => {
+  const phases = {};
+  for (let i = 0; i < 34; i++) phases['phase' + String(i).padStart(2, '0')] = i + 0.125;
+  phases['this-phase-name-is-way-too-long-for-the-export'] = 1;
+  phases['not valid'] = 2;
+  Object.defineProperty(phases, '__proto__', { value: 3, enumerable: true });
+  Object.defineProperty(phases, 'constructor', { value: 4, enumerable: true });
+  phases.invalidNaN = NaN;
+  phases.invalidInfinity = Infinity;
+  phases.invalidNegative = -1;
+  phases.invalidString = '5';
+  const invalid = { route: '/s/{session}/fragment', method: 'GET', status: 200, duration_ms: 512,
+    completed_at_ms: 1765695600123, queue_wait_ms: NaN, attempts: Infinity, segments_visited: -1,
+    archives_opened: '1', bytes_inflated: true, phases };
+  const fetch = fakeFetch(() => httpResponse(200, snapshot([invalid])));
+  const env = loadJankEnv({ fetch });
+  env.WsJank.openModal({ triggerEl: env.triggerBtn });
+  await flush();
+
+  const json = JSON.parse(env.WsJank.formatJSON());
+  const entry = json.serverLatency.entries[0];
+  assert.deepEqual(Object.keys(entry), ['route', 'method', 'status', 'durationMs', 'completedAt', 'completedAtMs', 'phases']);
+  assert.equal(Object.keys(entry.phases).length, 32);
+  assert.equal(entry.phases.phase00, 0.13);
+  assert.equal(entry.phases.phase31, 31.13);
+  assert.equal(entry.phases['this-phase-name-is-way-too-long-for-the-export'], undefined);
+  assert.equal(entry.phases['not valid'], undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(entry.phases, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(entry.phases, 'constructor'), false);
+
+  const md = env.WsJank.formatMarkdown();
+  assert.match(md, /phase00=0\.13ms/);
+  assert.doesNotMatch(md, /not valid|this-phase-name-is-way-too-long|invalidNaN|invalidInfinity|invalidNegative|invalidString/);
 });
 
 test('a 404 from an older daemon degrades to unsupported without breaking the UI tab', async () => {
