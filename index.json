@@ -763,7 +763,14 @@
       "registered_at": "2026-12-25T15:42:09Z"
     },
     "261227-bug-launcher-hides-failed-frontend-build": {
-      "registered_at": "2026-12-26T15:29:31Z"
+      "registered_at": "2026-12-26T15:29:31Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T15:39:26Z"
+      }
     },
     "261227-chore-frontend-builder-rust-toolchain": {
       "registered_at": "2026-12-26T15:16:20Z"
