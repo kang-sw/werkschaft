@@ -61,12 +61,17 @@ func TestComposerChipHandoffFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := assets.data
+	// placeMention places through the shared layout scheduler (wsReadPhase).
+	layoutPhase, err := os.ReadFile("../wswhiteboard/assets/layout-phase.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	js := string(mustAsset(t, "dashboard.js"))
 	remove := regexp.MustCompile(`    u = t.closest\("\[data-unmchip\]"\);\n    if \(u\) \{[^\n]+\}`).FindString(js)
 	if remove == "" {
 		t.Fatal("missing production mention removal action")
 	}
-	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "lockMention", "saveMention", "refreshSelectionChip", "releaseSelection", "ensureBoardPopup", "openSelectionMemo", "finishSelection", "putSelectionCapsule", "addMention")
+	functions := dashboardFuncs(t, "region", "boardBoxes", "boardQ", "inBoard", "effectTopic", "effectJump", "renderChips", "renderSelectionChips", "selectionNote", "editSelection", "dropSelection", "validMentions", "hideMention", "placeMention", "ensureMentionChip", "adoptMention", "requestHostMention", "mentionPoint", "readHostMention", "writeHostMention", "placeAt", "lockMention", "saveMention", "refreshSelectionChip", "releaseSelection", "ensureBoardPopup", "openSelectionMemo", "finishSelection", "putSelectionCapsule", "addMention")
 	page := `<!doctype html><html lang="en" data-theme="light" data-rid="chip-fixture"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
@@ -89,7 +94,7 @@ body { margin: 0; padding: 24px; background: var(--wb-bg); color: var(--wb-fg); 
 <textarea id="ctext" class="handoff-composer" rows="2" aria-label="Fixture composer">Ordinary composer text stays unchanged by bundle edits.</textarea>
 <div class="handoff-history"><h2>Compact history answer chips</h2><p>Hover the bold ID/topic or the clipped note: each whole chip has the same full original multiline title. Inspect its title attribute to compare the complete text (native tooltip display is browser-owned).</p>` + history + `</div>
 <p><small>Real renderer, CSS, chip controls, ID navigation, card disclosure and history loader. No session transport, draft persistence or network access. Unrelated controls are outside this fixture's acceptance scope.</small></p></section></div></main>
-<script>` + string(wsi18n.Script(wsi18n.Default)) + `</script><script>` + string(d.MentionScript) + `</script><script>` + string(d.AnswersScript) + `</script><script>(function () {` + string(d.FormScript) + `})();</script><script>` + string(d.CardsScript) + `</script>
+<script>` + string(wsi18n.Script(wsi18n.Default)) + `</script><script>` + string(d.MentionScript) + `</script><script>` + string(d.AnswersScript) + `</script><script>(function () {` + string(d.FormScript) + `})();</script><script>` + string(d.CardsScript) + `</script><script>` + string(layoutPhase) + `</script>
 <script>(function () {
 var doc=document,root=doc.documentElement,grid=null,tkApi=null,effectJumpEpoch=0;
 function q(s,el){return Array.prototype.slice.call((el||doc).querySelectorAll(s));}
@@ -105,6 +110,7 @@ function commandRow(){}
 function fileCandidates(q,done){done([]);}
 function noteVoiceInputCommitted(){recomputeVoiceInput();}
 var rid='chip-fixture',mbtn=null,mnote=null,mimgs=null,mpend=null,mcomposing=false;
+var MSYNC=1,MFOLLOW=2,MPLACE=4,mbits=0,mjob={owner:{},key:'host-mention'},msize=null;
 var bselections=[
 {mentions:[{topic:'handoff',id:'1089',entry:'e7',text:'Selection with no memo yet'}],comment:'',images:[]},
 {mentions:[{topic:'handoff',entry:'e8',text:'A second captured quote with its own saved memo'}],comment:'Saved memo 한글\nSecond line stays intact.',images:[]},

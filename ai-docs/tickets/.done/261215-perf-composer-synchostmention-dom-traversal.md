@@ -9,6 +9,7 @@ related:
 sage-review-design-reviewed: 54ca2a0336e5125a
 sage-review-completeness-reviewed: 54ca2a0336e5125a
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Optimize syncHostMention DOM Traversal and Forced Layout
@@ -119,3 +120,62 @@ Phase 1 is done when all of the following hold:
 - Every verification command listed above passes, or each failure is shown to be a pre-existing baseline failure.
 - The `(8622)` acceptance gates hold.
 - The `### Result` records the before/after evidence for every `(8620)` path.
+
+### Result (71640c347d) - 2026-12-26
+
+What landed (range `6f52372caf..71640c347d`):
+
+- `dashboard-composer-selections.js`: the `selectionchange`, capturing scroll/resize `follow`, and direct `placeMention` paths now only record intent bits (`MSYNC`/`MFOLLOW`/`MPLACE`). Each queues one keyed `wsReadPhase(readHostMention, mjob)`. The read step reads the selection, the frame rect, and the chip size. Its `wsWritePhase(writeHostMention)` re-checks `mpend` identity and the lock against the read snapshot and requeues on a mismatch `(8623)`. `placeMention` keeps its synchronous state (`mpend`, `mbtn.hidden`, provisional `screenX`), and its geometry follows in the next phase pair. A chip that was hidden, or that now shows a different mention, stays `visibility:hidden` until `placeAt` positions it. The file has no rAF left.
+- `selectionMentions` is a bounded `TreeWalker` walk from the range start to the first node past the range end, with a per-call, per-parent text verdict cache. There is no board-wide `[data-entry]` sweep and no full common-ancestor walk. The diagram fallback builds a string instead of cloning detached DOM. Provenance still comes only from host-owned entry wrappers.
+- `dashboard-composer-selections-scope.js`: `mjob = {owner, key: "host-mention"}`. Session reset calls `wsLayoutScheduler.cancelOwner(mjob.owner)` and clears `mbits`; this replaces `cancelAnimationFrame(mraf)`.
+- frontendcontract: the `raf (top)` row and four `scroll-listener-read` rows for this file are retired, and `scroll-listener (top)` became a designated adapter. `DebtCeiling` went from 240 to 234 (lowered only).
+- New gate: `TestHostMentionSyncBrowser` (`testdata/host-mention-sync.browser.cjs`). It loads the real dashboard page in headless Chromium on a large synthetic board (7 topics x 200 entries, grown to 30 topics for the scale check). It counts `intersectsNode` and `nextNode`, traces forced layouts with CDP, and attributes their stacks. Its assertions:
+  - typing and caret moves traverse nothing;
+  - every path has zero unscheduled mention-path layouts and `schedulerMaxPerFlush <= 1`;
+  - traversal stays at or below 400/400 per path;
+  - scroll and resize really re-run the follow sync;
+  - one sync costs about the same on the 1x and 4x boards;
+  - the chip settles at the independently computed range end, and quote insert, memo edit, and hide behave as before.
+- Harnesses updated for dependency injection only; no assertion changed in `TestBoardMentionFromSelection` or `selection-capture.browser.cjs` (gate (a)). `selection-capture.browser.cjs` now injects `inBoard`. The `wbmention_test.go` fake walker yields elements and supports `currentNode`. `session-swap-audit-bootstrap-composer.test.cjs` now asserts the scheduler is cancelled on reset. The `selection_composer_test.go` runtime now loads `dashboard-layout-answers.js`, `layout-phase.js`, and the `assetsSkewed` declaration; these were missing before this ticket. The chip fixture extractor now includes the split helpers.
+
+Before (base `6f52372caf`) and after (head), headless Chromium, same harness:
+
+| `(8620)` path | intersectsNode / nextNode before | after | Forced layouts on the mention path |
+|---|---|---|---|
+| typing + caret | 0 / 0 | 0 / 0 | none |
+| drag (non-collapsed, 3 entries) | 19634 / 8421 | 189 / 161 | before: 1 unscheduled (`placeMention` `offsetWidth` after its write, called from `syncHostMention`); after: 0 |
+| shift-extend (12 keys) | 2602 / 1202 | 36 / 34 | after: 0, `schedulerMaxPerFlush` 0 |
+| rapid burst (41 changes in one task) | 2602 / 1202 | 33 / 31 | after: 0 |
+| scroll follow (10 steps) | 26010 / 12020 | 320 / 310 | after: 0 unscheduled, `schedulerMaxPerFlush` 1; scroll event dispatch 22.3 ms -> 1.9 ms |
+| resize follow (4 events) | 10418 / 4808 | 46 / 31 | after: 0 |
+| drag on the 4x board | 58082 / 8421 (grows with the board) | 237 / 161 | after: 0 |
+| one programmatic sync, 1x vs 4x board | grows with the board (`boardQ` sweep) | 33 / 31-34 at both sizes | 0 |
+| session swap (`TestSwapForcedLayoutsBrowser`) | 6 / 8 / 6 forced layouts per swap (limit 5), FAIL | 5 / 8 / 6 and 5 / 9 / 6, FAIL | none attributed to `hostMention`/`syncHostMention`/`readHostMention`/`placeAt`/`selectionMentions`, before or after |
+
+After the change, latency is: largest frame cost 3.2 ms on drag, 2.3 ms on scroll, 0.5 ms on shift-extend. The 400/400 traversal gate comes from the baseline, per `(8622)(c)`: base cost 2602/1202 for one three-entry sync and up to 26010/12020 per path, so 400 keeps every path under 2% of base while holding headroom over the measured 320/310.
+
+Pre-existing, not regressions: `TestSwapForcedLayoutsBrowser` fails on the base with the same counts and no mention stacks (reproduced twice on the base). On the base, a real viewport resize collapses the board selection without firing `selectionchange`, which leaves a stale visible chip; the harness measures resize with window `resize` events instead. The offline `WS_COMPOSER_CHIP_FIXTURE` page fails to initialize for reasons in files this ticket does not touch: `window.WsTextFile` is not loaded, `applyChipNav` is undefined, and a gallery fetch is blocked by CSP.
+
+Verification at head `71640c347d`:
+
+- Frontend: `npm run --prefix agents-plugin-tool/frontend build` passed with no generated-asset diff. `npm run --prefix agents-plugin-tool/frontend verify` passed: 2576 pass, 0 fail.
+- `go test ./internal/frontendcontract/` passed.
+- `go vet -tags browser ./internal/wsdashboard/` is clean.
+- `go test -tags browser` passed for `TestHostMentionSyncBrowser` (3 consecutive runs), `TestSelectionCaptureBrowser`, `TestBoardMentionFromSelection`, `TestSelectionComposer*` (4), `TestSelectionAutoTagFollowsMemoInput`, `TestSelectionSessionSendChords`, `TestComposerChipHandoffFixture`, `TestSessionSwapAuditBootstrapComposer`, and `TestBoardFreeCanvasContracts`.
+- Review: full scope, with four `:large` lenses over `6f52372caf..ffd5a6c5b4`. One Important finding (fixture extractor) was fixed in `71640c347d`. Round 2 correctness closure over `ffd5a6c5b4..71640c347d` was clean.
+- Live visual check: this deviates from the L65/L115 wording under `(8320)=b`. The headless real-Chromium gate (`TestHostMentionSyncBrowser` plus the focused browser set above) is accepted as the Phase 1 visual evidence for mention placement and caret behavior. No live-source slot was used, because on the Home Mac a live check would also run headless against the same embedded bundle.
+
+Follow-ups:
+
+- Owned by Main: after the next forward-only daemon reload, run a headless live check of drag/shift-extend chip placement, scroll follow, and caret insert in the post-reload battery.
+- `TestSwapForcedLayoutsBrowser` is red on develop with or without this change, and its stacks are not attributed to host-mention functions.
+- A real viewport resize collapses the board selection without firing `selectionchange`, which leaves a stale visible chip. This predates this ticket.
+- The offline `WS_COMPOSER_CHIP_FIXTURE` page needs `WsTextFile`, `applyChipNav`, and CSP repairs.
+- Deferred Minors from review:
+  - Executable cases for the bounded walk's element-container start and climb-to-next-sibling branches.
+  - A test for the `writeHostMention` stale requeue.
+  - A frame-mention scheduler flush case in the node composer fixture.
+  - Reusing the same host mention on scroll follow instead of copying it again in `adoptMention` each frame; the base had the same cost.
+  - Renaming the `text1` loop variable.
+
+Decisions: compatibility is pure T0, with no daemon, MCP, store, or config change. `placeMention` stays synchronous for state because `editSelection` and the tests open the memo right after it. The 1x vs 4x comparison allows slack of up to 1.25x + 8, because unrelated page walkers move `nextNode` between 31 and 34.
