@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -198,7 +197,7 @@ func TestDarwinLaunchDetachedHoldsPublisherUntilIdentity(t *testing.T) {
 			}
 			launchCtx, stop := context.WithCancel(ctx)
 			type result struct {
-				cmd *exec.Cmd
+				cmd *launchHandle
 				err error
 			}
 			done := make(chan result, 1)
@@ -215,8 +214,7 @@ func TestDarwinLaunchDetachedHoldsPublisherUntilIdentity(t *testing.T) {
 					r = &v
 				}
 				if r.cmd != nil {
-					r.cmd.Process.Kill()
-					r.cmd.Wait()
+					_ = abortLaunch(ctx, r.cmd)
 				}
 				input.Close()
 			})
@@ -319,7 +317,7 @@ func TestDarwinLaunchDetachedRetriesUnprovenImage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+			t.Cleanup(func() { _ = abortLaunch(ctx, cmd) })
 			darwinReaped(t, readDarwinMarker(t, filepath.Join(l.dir, "first")))
 			assertDarwinStable(t, l.canonical, l.sum)
 			if !darwinLockFree(t, l.lockPath) {
@@ -332,7 +330,7 @@ func TestDarwinLaunchDetachedRetriesUnprovenImage(t *testing.T) {
 				}
 			}
 			admit.Close()
-			if err := cmd.Wait(); err != nil {
+			if err := <-launchDone(cmd); err != nil {
 				t.Fatal(err)
 			}
 		})
