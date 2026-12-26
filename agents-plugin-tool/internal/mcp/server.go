@@ -57,6 +57,8 @@ type Server struct {
 	rationaleCacheClosed bool
 	rationaleCorpus      *wsrationale.CorpusCache
 	rationaleCorpusOwned bool
+	// callTracker is the daemon-injected call tracker; nil tracks nothing.
+	callTracker *CallTracker
 	// codeIndex* is the code index manager (code_index.go), with the same
 	// lifecycle as rationaleCache: daemon-injected, or created on first use
 	// and owned (closed by Close) by a standalone server.

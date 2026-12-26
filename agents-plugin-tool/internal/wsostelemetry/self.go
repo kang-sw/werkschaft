@@ -72,6 +72,8 @@ type SelfRuntime struct {
 	HeapReleasedBytes uint64 // /memory/classes/heap/released:bytes
 	HeapStacksBytes   uint64 // /memory/classes/heap/stacks:bytes
 	GCHeapGoalBytes   uint64 // /gc/heap/goal:bytes
+	GCHeapLiveBytes   uint64 // /gc/heap/live:bytes, as of the last completed GC
+	AllocBytesTotal   uint64 // /gc/heap/allocs:bytes, cumulative
 	GCCyclesTotal     uint64 // /gc/cycles/total:gc-cycles
 	Goroutines        uint64 // /sched/goroutines:goroutines
 
@@ -93,7 +95,8 @@ type SelfRuntime struct {
 // SelfSample is one stored sample. Rates are per second over the interval
 // since the previous sample and never negative; CPUPct is single-core percent
 // (100 = one fully busy logical core; it can exceed 100). Gauges are values at
-// TS. Audit fields are count deltas over the same interval.
+// TS. Audit fields are count deltas over the same interval, and
+// AllocBytesDelta is the heap bytes allocated over it (0 when unknown).
 type SelfSample struct {
 	TS                                         int64 // Unix epoch ms
 	CPUPct                                     float64
@@ -102,13 +105,14 @@ type SelfSample struct {
 	RSSBytes, HeapAllocBytes, Goroutines       uint64
 	WSFileIOOpsS                               float64
 	AuditRetentionPasses, AuditRingReloads     uint64
+	AllocBytesDelta                            uint64
 }
 
 // SelfSeriesPoint is one SelfRing.Window answer entry, in the self-metrics
 // JSON series shape. A downsampled point averages rates and gauges over the
-// written member buckets, keeps the members' peaks in the *Max fields (IOOpsSMax
-// is the peak of per-sample read+write+other ops/s), and sums the audit count
-// deltas. TS is the latest member's bucket start.
+// written member buckets, keeps the members' peaks in the *Max and *_max_bytes
+// fields (IOOpsSMax is the peak of per-sample read+write+other ops/s), and sums
+// the audit count and alloc byte deltas. TS is the latest member's bucket start.
 type SelfSeriesPoint struct {
 	TS                   int64   `json:"ts_ms"`
 	CPUPct               float64 `json:"cpu_pct"`
@@ -121,6 +125,10 @@ type SelfSeriesPoint struct {
 	IOWriteBytesS        float64 `json:"io_write_bytes_s"`
 	RSSBytes             uint64  `json:"rss_bytes"`
 	HeapAllocBytes       uint64  `json:"heap_alloc_bytes"`
+	RSSMaxBytes          uint64  `json:"rss_max_bytes"`
+	GCHeapGoalBytes      uint64  `json:"gc_heap_goal_bytes"`
+	GCHeapLiveBytes      uint64  `json:"gc_heap_live_bytes"`
+	AllocBytesDelta      uint64  `json:"alloc_bytes_delta"`
 	Goroutines           uint64  `json:"goroutines"`
 	WSFileIOOpsS         float64 `json:"ws_file_io_ops_s"`
 	WSFileIOOpsSMax      float64 `json:"ws_file_io_ops_s_max"`

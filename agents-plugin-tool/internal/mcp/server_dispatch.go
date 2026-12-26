@@ -14,7 +14,14 @@ import (
 )
 
 func (s *Server) callTool(ctx context.Context, req request) response {
-	return s.callToolInternal(ctx, req, dispatchOptions{})
+	if s.callTracker == nil {
+		return s.callToolInternal(ctx, req, dispatchOptions{})
+	}
+	tracked := s.callTracker.begin(len(req.Params))
+	defer tracked.end()
+	resp := s.callToolInternal(ctx, req, dispatchOptions{tracked: tracked})
+	tracked.setResponse(resp)
+	return resp
 }
 
 type dispatchOptions struct {
@@ -39,6 +46,8 @@ type dispatchOptions struct {
 	// explicit per-call output signal: callers must not infer it by
 	// parsing refusal text, and policy refusals never set it.
 	strictArgSchema **wsdo.InputSchema
+	// tracked, when non-nil, is the outer call's tracker handle.
+	tracked *trackedCall
 }
 
 // splitGuardArguments returns the typed guard view when one was supplied
@@ -173,6 +182,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	opts.tracked.setToolName(params.Name)
 	if params.Name == curlTool && !opts.preflight {
 		var finish func(response)
 		ctx, finish = s.beginCurlAudit(ctx, req.ID, params.Meta, opts)

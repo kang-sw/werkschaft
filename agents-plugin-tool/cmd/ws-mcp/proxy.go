@@ -62,7 +62,9 @@ type proxyHost struct {
 	rationaleCorpusCache *wsrationale.CorpusCache
 	// codeIndex is the daemon-owned code index manager shared by every
 	// hosted server; the daemon closes it on shutdown, never a server.
-	codeIndex   *wscodeindex.Manager
+	codeIndex *wscodeindex.Manager
+	// callTracker is shared by every hosted server; nil unless profiling is on.
+	callTracker *mcp.CallTracker
 	dir         string
 	port        int
 	lan         bool
@@ -833,6 +835,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		RationaleCache:       h.rationaleCache,
 		RationaleCorpusCache: h.rationaleCorpusCache,
 		CodeIndex:            h.codeIndex,
+		CallTracker:          h.callTracker,
 		WhiteboardSeen:       h.whiteboardSeen,
 		LeadDelegationGate:   h.leadDelegationGate,
 		Root:                 root,

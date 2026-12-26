@@ -8,6 +8,7 @@ type SelfDeltas struct {
 	initialized, osValid bool
 	os                   SelfReading
 	c                    SelfCounters
+	allocTotal           uint64
 }
 
 func (d *SelfDeltas) Reset() { *d = SelfDeltas{} }
@@ -21,7 +22,9 @@ func selfDelta(a, b uint64) uint64 {
 // Next returns false when establishing a baseline.
 func (d *SelfDeltas) Next(now time.Time, os SelfReading, osOK bool, c SelfCounters, rt SelfRuntime) (s SelfSample, ok bool) {
 	wall := now.Sub(d.at)
-	defer func() { d.at, d.initialized, d.osValid, d.os, d.c = now, true, osOK, os, c }()
+	defer func() {
+		d.at, d.initialized, d.osValid, d.os, d.c, d.allocTotal = now, true, osOK, os, c, rt.AllocBytesTotal
+	}()
 	if !d.initialized || wall <= 0 {
 		return s, false
 	}
@@ -30,6 +33,10 @@ func (d *SelfDeltas) Next(now time.Time, os SelfReading, osOK bool, c SelfCounte
 	s.WSFileIOOpsS = float64(selfDelta(c.FileIOTotal, d.c.FileIOTotal)) / sec
 	s.AuditRetentionPasses = selfDelta(c.AuditRetentionPasses, d.c.AuditRetentionPasses)
 	s.AuditRingReloads = selfDelta(c.AuditRingReloads, d.c.AuditRingReloads)
+	// A zero total is an unsupported or missing reading, not a counter value.
+	if d.allocTotal != 0 && rt.AllocBytesTotal != 0 {
+		s.AllocBytesDelta = selfDelta(rt.AllocBytesTotal, d.allocTotal)
+	}
 	if osOK {
 		s.RSSBytes = os.RSSBytes
 		if d.osValid {

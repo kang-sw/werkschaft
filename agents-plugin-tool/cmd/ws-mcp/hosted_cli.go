@@ -102,6 +102,7 @@ func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 	opts.RationaleCache = c.host.rationaleCache
 	opts.RationaleCorpusCache = c.host.rationaleCorpusCache
 	opts.CodeIndex = c.host.codeIndex
+	opts.CallTracker = c.host.callTracker
 	opts.WhiteboardSeen = c.host.whiteboardSeen
 	opts.LeadDelegationGate = c.host.leadDelegationGate
 	opts.Notes = c.host.notes

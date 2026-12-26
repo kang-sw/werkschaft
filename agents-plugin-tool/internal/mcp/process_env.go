@@ -90,6 +90,9 @@ type ServerOptions struct {
 	// means no code index; a standalone server creates and owns one on its
 	// first code index query and closes it on Close.
 	CodeIndex *wscodeindex.Manager
+	// CallTracker is the daemon's call tracker, shared by every hosted server;
+	// nil tracks nothing.
+	CallTracker *CallTracker
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// LiveTokens supplies the daemon's live credentials, masked by exact value
@@ -374,6 +377,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.rationaleCacheHosted = opts.Live != nil
 	s.codeIndex = opts.CodeIndex
 	s.codeIndexHosted = opts.Live != nil
+	s.callTracker = opts.CallTracker
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
