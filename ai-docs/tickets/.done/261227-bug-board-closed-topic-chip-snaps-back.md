@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ac4071400bcd0f64
 sage-review-completeness-reviewed: ac4071400bcd0f64
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # A chip into a later closed page snaps back to the old topic
@@ -148,3 +149,20 @@ Verification:
   allow-list has not landed yet, note that in the Result).
 - The Result names the breaking commit (or each breaking commit if the bisect range contains
   more than one break).
+
+### Result (91d913e41f) - 2026-12-27
+
+- **Breaking commit:** `84bf00ced40009e25371ba678c8cbd3eb1d08018` (`feat(wsdashboard): add default "Open" board state filter`), proven by a 13-step, 0-skip bisect of `d344e3965f..4b9a6e11d5` (confirmed endpoints: `d344e3965f` PASS 1.94s, `4b9a6e11d5` FAIL 12.55s; base `51cb113aaf85` FAIL 12.38s with anchor stuck on `t:source` and destination virtualized off-window).
+- **Root cause & fix:**
+  1. `1477bdcac9` (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-frames-nav.js`, 29,601 B LF-only, `<= 30,720 B` ceiling): default `stateFilter='open'` marks closed topics with `data-state-filtered`, so `boardJump` calls `WsCards.revealTopic(target, reveal)` -> `selectFilter('all')` -> `countTopics()` -> `WsBoardAnchor.settle()` -> `virtualReconcile({full:true})`, which collapsed the off-window destination and detached `#e1` before `reveal()` selected it. `boardJump` now acquires `virtualHoldTarget(topicKey(holdTopic))` across `WsCards.revealTopic`, releases it in callback `finally`, on synchronous throw, and on `cancelBoardJump`, and retries lookup once if `target.isConnected === false`. `testdata/board-closed-chip.browser.cjs` adds condition-based waits confirming `WsBoardAnchor.key() === 't:destination'` and that destination stays unvirtualized/unfiltered after closed-page settle; `waiting_on_navigation_test.go` adds `TestBoardJumpHoldsFilteredTopicAcrossReveal`.
+  2. `199542244d` (`agents-plugin-tool/internal/wswhiteboard/assets/stream-navigation.js`, 24,584 B LF-only): `wbHistory.loadTarget` -> `landTarget` -> `navigate()` ran `kit.jump` on a `display:none` filtered topic, flushing `BoardViewport` and collapsing the destination before `boardJump` reached `revealTopic`. `navigate()` now returns early when the node's `.topic` has `data-state-filtered` so the caller reveals the topic first and navigates once visible; `stream_script_test.go` adds a focused Node fixture case.
+  3. `724acdd711`: merged `develop` `f5ade4106362a409a983672087ac2cd29eaf1592` into `impl/develop/spray-cold-take`.
+  4. `91d913e41f` (`agents-plugin-tool/internal/wsdashboard/waiting_on_navigation_test.go`): expanded `TestBoardJumpHoldsFilteredTopicAcrossReveal` per review to cover synchronous reveal callback, throwing `reveal()` callback, removed-target single retry without acquiring a second hold, skipped-callback cancellation, and extracted `dashboard.js` lifecycle wiring (`visibilitychange` visible/hidden, `pagehide`, `popstate`, `close`, `onSessionReset`).
+- **Compatibility tier:** **T0** against `v0.56.2` (browser JS navigation/anchor fix only; no MCP, HTTP, or persistent store contract change).
+- **Allow-list note (`261226`):** The browser-sweep `(9369)` allow-list file from `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` has not landed on base (`51cb113aaf85`) or integrated `develop` (`f5ade4106362`) and was not created here. Once it lands, it must **drop** `TestBoardClosedPageChipBrowser`.
+- **Verification:**
+  - Pre-merge (`199542244d`): `TestBoardClosedPageChipBrowser` `-count=5` 5/5 PASS (2.92s, 2.26s, 2.10s, 2.16s, 2.00s); `TestBoardCrossTopicChipBrowser` PASS (2.16s); `TestBoardStubContracts` PASS (72/72); `TestBoardJSONGoldenParity`, `TestCSSClassesDoNotCollideAcrossModules`, `TestBoardStateFilterOpen`, `TestWaitingOnTopicFilterReveal`, `TestBoardJumpHoldsFilteredTopicAcrossReveal`, `TestWaitingOnTopicFragmentBridge`, `TestBoardEntryFrameBridgeStaysNarrow` PASS; `wswhiteboard` `TestHistoryScriptWholeItemWindowsAndGapNavigationUnderNode` PASS (1.12s) and `go test -short ./internal/wswhiteboard` PASS.
+  - Integrated head (`724acdd711`, frontend built, `WS_REQUIRE_FRONTEND_BUILD=1`): `TestBoardClosedPageChipBrowser` PASS (2.06s), `TestBoardJSONGoldenParity` PASS (0.05s), `TestCSSClassesDoNotCollideAcrossModules` PASS (0.03s), `TestBoardStubContracts` PASS (72/72, 1.08s), `TestScriptLineStartMetadata` PASS (0.19s, compact source map 353,212 B, ran not skipped).
+  - Final code head (`91d913e41f`, `WS_REQUIRE_FRONTEND_BUILD=1`): `TestBoardJSONGoldenParity` PASS (0.14s), `TestCSSClassesDoNotCollideAcrossModules` PASS (0.03s), `TestScriptLineStartMetadata` PASS (0.44s), `TestWaitingOnTopicFilterReveal` PASS (0.11s), `TestBoardJumpHoldsFilteredTopicAcrossReveal` PASS (0.08s), `TestWaitingOnTopicFragmentBridge` PASS (0.07s).
+- **Review:** Lead-approved `lite` (`code-review-lite` + `code-review-performance:medium`) over `f5ade4106362..724acdd711`: both clean (no Critical/Important; Q1 confirmed every reachable path releases `virtualHoldTarget`; Q2 confirmed `wbHistory.navigate` early return swallows no caller's jump); both emitted `escalation:` for hold lifecycle/cancellation/retry requiring uncapped `:large` review-handler clearance before merge.
+

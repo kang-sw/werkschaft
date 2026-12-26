@@ -587,7 +587,9 @@ func TestCodexLeadSyntheticReattachMidTurn(t *testing.T) {
 			}
 			h.holders.out(holder, codexSyntheticEnd("t1", "first", "completed"))
 			joined := h.envelope("two") + "\n\n" + h.envelope("three")
-			eventually(t, "held input once after old turn ends", func() bool { return slices.Equal(codexUserInputs(h, holder), []string{h.envelope("one"), joined}) })
+			eventually(t, "held input once after old turn ends", func() bool {
+				return slices.Equal(codexUserInputs(h, holder), []string{h.envelope("one"), withRejoinPosture(joined)})
+			})
 			ids := codexCallIDs(h, holder, "turn/start")
 			if len(ids) != 2 || ids[0] == ids[1] || strings.Split(ids[0], "/")[2] == strings.Split(ids[1], "/")[2] || len(h.holders.acpInputs(holder, "initialize")) != 1 {
 				t.Fatalf("per-attach request epoch, no new handshake: %v", ids)
@@ -652,7 +654,9 @@ func TestCodexLeadSyntheticReplayGapOrdersRecoveryBeforeFollowUps(t *testing.T) 
 					h.holders.out(holder, codexSyntheticEnd("t1", "recovered first", "completed"))
 				}
 				joined := h.envelope("two") + "\n\n" + h.envelope("three")
-				eventually(t, "recovered turn followed by held input", func() bool { return slices.Equal(codexUserInputs(h, holder), []string{h.envelope("one"), joined}) })
+				eventually(t, "recovered turn followed by held input", func() bool {
+					return slices.Equal(codexUserInputs(h, holder), []string{h.envelope("one"), withRejoinPosture(joined)})
+				})
 				codexApplied(t, h, id, holder)
 				var order []string
 				for _, entry := range h.ring(id) {

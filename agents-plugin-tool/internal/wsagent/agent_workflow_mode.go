@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -77,6 +78,55 @@ func (r *Runner) sessionConfigWriter() wsconfig.SessionWriter {
 		return writer
 	}
 	return nil
+}
+
+// sessionOverrideStore is a key store whose session overrides can be written
+// and then restored exactly. OwnOverride reads the session's own record only,
+// unlike GetOverride, which also answers with a parent session's value.
+type sessionOverrideStore interface {
+	wsconfig.SessionReader
+	wsconfig.SessionWriter
+	OwnOverride(sessionKey, itemKey string) (string, bool)
+}
+
+// sessionOverrides returns the one store that both sessionConfigReader and
+// sessionConfigWriter select, or nil when they would select different stores
+// or that store cannot tell an own override from an inherited one.
+func (r *Runner) sessionOverrides() sessionOverrideStore {
+	if r == nil {
+		return nil
+	}
+	for _, keys := range []any{r.opts.LeadKeys, r.opts.Keys} {
+		_, reads := keys.(wsconfig.SessionReader)
+		_, writes := keys.(wsconfig.SessionWriter)
+		if reads || writes {
+			store, _ := keys.(sessionOverrideStore)
+			return store
+		}
+	}
+	return nil
+}
+
+const (
+	delegationPostureOn  = "on"
+	delegationPostureOff = "off"
+)
+
+// effectiveDelegationPosture resolves workflow.prefer_subagent to "on" or
+// "off" through session > project > repo > global > builtin on for cfg's
+// anchors; an empty sessionKey skips the session layer. Any value other than
+// on reads as off, as the MCP readers do. On a read error the builtin on
+// accompanies the error.
+func (r *Runner) effectiveDelegationPosture(cfg wsconfig.Options, sessionKey string) (string, error) {
+	resolver := wsconfig.NewResolver(cfg, map[string]string{wsconfig.ItemWorkflowPreferSubagent: delegationPostureOn}, r.sessionConfigReader(), nil)
+	value, err := resolver.Get(sessionKey, wsconfig.ItemWorkflowPreferSubagent)
+	if err != nil {
+		return delegationPostureOn, fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
+	}
+	if strings.EqualFold(strings.TrimSpace(value.Value), delegationPostureOn) {
+		return delegationPostureOn, nil
+	}
+	return delegationPostureOff, nil
 }
 
 // scopedWorkflowMode is the fresh layered walk both discovery and a

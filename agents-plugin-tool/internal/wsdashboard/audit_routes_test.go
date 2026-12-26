@@ -321,8 +321,8 @@ func TestAuditSummariesLinkCallsAndRequests(t *testing.T) {
 		// usage: c7's ctx_after is still null, not r8's ctx.
 		ev(18, wsaudit.KindToolCall, 10000, func(e *wsaudit.Envelope) { e.CallID, e.Meta = "c7", req("r6", "r5", int64(3000)) }),
 		ev(19, wsaudit.KindToolCall, 11000, func(e *wsaudit.Envelope) { e.CallID, e.Meta = "c8", req("r8", "r7", int64(4000)) }),
-		// An event naming r8 as prev_id without ctx settles r8's ctx_after
-		// as null, though a later event with the same prev_id has usage.
+		// r9's first event names r8 without ctx; its later event carries the
+		// usage, which is r8's ctx_after.
 		ev(20, wsaudit.KindAssistantText, 12000, func(e *wsaudit.Envelope) { e.Meta = req("r9", "r8", nil) }),
 		ev(21, wsaudit.KindThinking, 12000, func(e *wsaudit.Envelope) { e.Meta = req("r9", "r8", int64(5000)) }),
 	}
@@ -362,7 +362,7 @@ func TestAuditSummariesLinkCallsAndRequests(t *testing.T) {
 	check("e16", map[string]any{"duration_ms": null, "request_id": null, "ctx_before": null, "ctx_after": null, "attached": "[]"})
 	check("e17", map[string]any{"duration_ms": null, "request_id": "r5", "ctx_before": 2000, "ctx_after": 3000})
 	check("e18", map[string]any{"request_id": "r6", "ctx_before": 3000, "ctx_after": null})
-	check("e19", map[string]any{"request_id": "r8", "ctx_before": 4000, "ctx_after": null})
+	check("e19", map[string]any{"request_id": "r8", "ctx_before": 4000, "ctx_after": 5000})
 	for _, id := range []string{"e4", "e7", "e9", "e10", "e15"} {
 		if _, ok := byID[id]["duration_ms"]; ok {
 			t.Errorf("non-tool_call %s carries the call fields: %v", id, byID[id])
@@ -532,9 +532,9 @@ func TestAuditEventServesTruncatedBodiesWithRangeFollowUps(t *testing.T) {
 }
 
 // TestAuditStoredTruncBodyKeepsItsMarkerAndMiddleOut pins the store-level
-// truncation through the API: stored_trunc returned unchanged, summary
-// lengths and range offsets in stored bytes, and search never finding the
-// omitted middle, nor a match glued across the seam, while line numbers
+// truncation through the API: stored_trunc returned unchanged, summary and
+// envelope lengths in pre-truncation bytes, range offsets in stored bytes,
+// and search never finding the omitted middle, nor a match glued across the seam, while line numbers
 // count the stored body's lines.
 func TestAuditStoredTruncBodyKeepsItsMarkerAndMiddleOut(t *testing.T) {
 	head, tail := "line one\nhead ends alpha", "beta tail starts\nlast line"
@@ -546,16 +546,18 @@ func TestAuditStoredTruncBodyKeepsItsMarkerAndMiddleOut(t *testing.T) {
 	d := auditDaemon(fx)
 
 	p := auditJSON[pageOut](t, d, "/s/sess/audit/events", 200)
-	if int(p.Events[0]["out_bytes"].(float64)) != len(ev.Out) {
-		t.Fatalf("out_bytes = %v, want the stored %d", p.Events[0]["out_bytes"], len(ev.Out))
+	original := ev.StoredTrunc.Out.OriginalBytes
+	if int(p.Events[0]["out_bytes"].(float64)) != original {
+		t.Fatalf("out_bytes = %v, want the original %d", p.Events[0]["out_bytes"], original)
 	}
 	type envOut struct {
 		StoredTrunc wsaudit.StoredTrunc `json:"stored_trunc"`
 		Out         string              `json:"out"`
 		Truncated   bool                `json:"truncated"`
+		OutBytes    int                 `json:"out_bytes"`
 	}
 	env := auditJSON[envOut](t, d, "/s/sess/audit/event/e1", 200)
-	if env.StoredTrunc.Out == nil || *env.StoredTrunc.Out != *ev.StoredTrunc.Out || env.Out != ev.Out || env.Truncated {
+	if env.StoredTrunc.Out == nil || *env.StoredTrunc.Out != *ev.StoredTrunc.Out || env.Out != ev.Out || env.Truncated || env.OutBytes != original {
 		t.Fatalf("envelope = %+v", env)
 	}
 	r := auditJSON[rangeOut](t, d, fmt.Sprintf("/s/sess/audit/event/e1?part=out&offset=%d", len(head)), 200)

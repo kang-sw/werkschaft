@@ -947,6 +947,7 @@ type Daemon struct {
 	holders           HolderHost
 	boardAuditBackend BoardAuditBackend
 	boardAudits       boardAuditHub
+	cardOpens         cardOpenHub
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
 	accountChangedHook func()

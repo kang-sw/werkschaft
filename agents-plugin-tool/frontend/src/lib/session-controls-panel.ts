@@ -1,5 +1,5 @@
 import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./hold-confirm.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RestartKey, Selections, WorkflowMode } from "./session-controls.ts";
 
 const visiblePermissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "curlAccess"] as const;
 const livePermissionKeys = [...visiblePermissionKeys, "hiring"] as const;
@@ -57,8 +57,7 @@ function column(parent: HTMLElement, label: string, note: string, count?: number
   const head = add(col, "div", "heading");
   const name = add(head, "span", "title", label);
   if (count) add(name, "span", "total", String(count));
-  add(head, "span", "note", note);
-  return col;
+  return { col, note: add(head, "span", "note", note) };
 }
 
 function selection(ids: readonly string[]) {
@@ -144,6 +143,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   let expanded = false;
   let resized = false;
   let preRouterChip: HTMLElement | undefined;
+  const compacting = new Map<HTMLButtonElement, HoldController>();
 
   const root = host.ownerDocument.createElement("div");
   root.className = "d-session-controls";
@@ -180,16 +180,17 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const segments = Array.from({ length: permissionKeys.length }, () => add(meter, "i", "segment"));
 
   const columns = add(root, "div", "columns");
-  const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember"));
+  const { col: modes, note: remember } = column(columns, tr("js.controls.modes"), tr("js.controls.remember"));
   const unsupported = tr("js.controls.unsupported");
   const unavailable = add(modes, "div", "unavailable", unsupported);
   const board = row(modes, tr("js.controls.whiteboard"), "whiteboardOnly");
   const sub = add(modes, "div", "sub");
   const sidecar = row(sub, tr("js.router.board"), "whiteboardSidecar");
+  const workflow = draft ? undefined : add(modes, "div", "workflow");
   const preRouter = row(modes, tr("js.controls.pre_router"), "userMessagePreRouter");
   preRouter.el.classList.add("d-sc-pre-router");
 
-  const rights = column(columns, permissions, tr("js.controls.reset"), permissionKeys.length);
+  const { col: rights } = column(columns, permissions, tr("js.controls.reset"), permissionKeys.length);
   const dashboard = row(rights, tr("js.dc.short"), "dashboardControl");
   const history = row(rights, tr("js.controls.history"), "convHistory");
   const chat = row(rights, tr("js.lead.ext_chat"), "extChat");
@@ -215,7 +216,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   notice.setAttribute("role", "status");
   notice.setAttribute("aria-live", "polite");
   const footer = add(root, "div", "footer");
-  add(footer, "span", "reminder", tr("js.controls.footer_modes"));
+  const footerModes = add(footer, "span", "reminder", tr("js.controls.footer_modes"));
   add(footer, "span", "reminder", tr("js.controls.footer_permissions"));
 
   function toggle(target: Row, key: Exclude<ControlKey, "extChat">) {
@@ -232,7 +233,6 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   // A live change compacts the session, so it needs a hold. A draft has
   // nothing to compact and keeps the plain click.
-  const compacting = new Map<HTMLButtonElement, HoldController>();
   function bindCompacting(el: HTMLButtonElement, confirm: () => void) {
     if (draft) return el.addEventListener("click", confirm, { signal });
     const controller = holds?.attach(el, {
@@ -303,6 +303,125 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     text(target.hint, hint);
     attr(el, "title", description);
     attr(el, "aria-description", description);
+  }
+
+  function modeTitle(mode: WorkflowMode) {
+    return tr(mode === "wsflow" ? "js.workflow.mode.wsflow.title" : "js.workflow.mode.vanilla.title");
+  }
+
+  function workflowGroup(parent: HTMLElement, key: "mode" | "posture", label: string) {
+    const group = add(parent, "div", "workflow-" + key);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    return group;
+  }
+
+  function resetButton(parent: HTMLElement, key: "mode" | "posture") {
+    const reset = button(parent, "workflow-reset");
+    reset.dataset.workflowReset = key;
+    return reset;
+  }
+
+  function mountMode(parent: HTMLElement) {
+    const label = tr("js.lead.workflow_mode.label");
+    const group = workflowGroup(parent, "mode", label);
+    group.dataset.control = "workflowMode";
+    const head = add(group, "div", "workflow-heading");
+    add(head, "span", "name", label);
+    const badge = add(head, "span", "workflow-override", tr("js.controls.workflow_override"));
+    const bar = add(group, "div", "workflow-options");
+    function bindMode(el: HTMLButtonElement, mode: WorkflowMode | "") {
+      bindCompacting(el, () => {
+        if (state && !el.disabled) options.workflow?.({ workflow_mode: mode });
+      });
+      return el;
+    }
+    const choices = (["wsflow", "vanilla"] as const).map(mode => {
+      const el = bindMode(button(bar, "workflow-option", modeTitle(mode)), mode);
+      el.dataset.workflowMode = mode;
+      return { el, mode };
+    });
+    const hint = add(group, "span", "hint");
+    const reset = bindMode(resetButton(group, "mode"), "");
+    const chip = add(chips, "span", "chip");
+    let active: WorkflowMode | undefined;
+    let target: WorkflowMode | undefined;
+    return (s: PanelState, visible: boolean) => {
+      const changed = active !== s.workflowModeEffective || target !== s.workflowModeWorkspace;
+      active = s.workflowModeEffective;
+      target = s.workflowModeWorkspace;
+      show(group, visible);
+      show(chip, visible);
+      show(badge, visible && active !== target);
+      if (active) text(chip, modeTitle(active));
+      if (target) text(reset, tr("js.lead.workflow_mode.default", modeTitle(target)));
+      const warning = tr("js.controls.workflow_mode_hint");
+      const plain = tr("js.lead.workflow_mode.plain_hint");
+      text(hint, s.workflowModePlainFolder ? plain : warning);
+      function action(el: HTMLButtonElement, blocked: boolean, description: string) {
+        const disabled = !visible || s.busy || blocked || !options.workflow || !compacting.has(el);
+        if (disabled || changed) compacting.get(el)?.cancel();
+        if (el.disabled !== disabled) el.disabled = disabled;
+        const title = disabled ? description : description + " · " + tr("js.hold.hint");
+        attr(el, "title", title);
+        attr(el, "aria-description", title);
+      }
+      for (const { el, mode } of choices) {
+        const unavailable = mode === "wsflow" && !!s.workflowModePlainFolder;
+        attr(el, "aria-pressed", String(mode === active));
+        const summary = tr(mode === "wsflow" ? "js.workflow.mode.wsflow.summary" : "js.workflow.mode.vanilla.summary");
+        action(el, unavailable || mode === active, unavailable ? plain : summary + " · " + warning);
+      }
+      action(reset, !s.workflowModeSessionOverride, warning);
+    };
+  }
+
+  function mountPosture(parent: HTMLElement) {
+    const label = tr("js.lead.workflow_prefer_subagent.label");
+    const group = workflowGroup(parent, "posture", label);
+    const toggle = row(group, label);
+    toggle.el.dataset.control = "workflowPreferSubagent";
+    const badge = add(toggle.name, "span", "workflow-override", tr("js.controls.workflow_override"));
+    const reset = resetButton(group, "posture");
+    const description = tr("js.lead.workflow_prefer_subagent.description");
+    toggle.el.addEventListener("click", () => {
+      if (state && !toggle.el.disabled) {
+        options.workflow?.({ workflow_prefer_subagent: state.workflowPreferSubagent === "on" ? "off" : "on" });
+      }
+    }, { signal });
+    reset.addEventListener("click", () => {
+      if (!reset.disabled) options.workflow?.({ workflow_prefer_subagent: "" });
+    }, { signal });
+    return (s: PanelState, visible: boolean) => {
+      const disabled = !visible || s.busy || !options.workflow;
+      show(group, visible);
+      show(badge, visible && s.workflowPreferSubagent !== s.workflowPreferSubagentWorkspace);
+      draw(toggle, s.workflowPreferSubagent === "on", disabled, description);
+      const value = tr(s.workflowPreferSubagentWorkspace === "on" ? "js.dc.on" : "js.dc.off");
+      const title = tr("js.lead.workflow_mode.default", value);
+      text(reset, title);
+      attr(reset, "title", title);
+      const resetDisabled = disabled || !s.workflowPreferSubagentSessionOverride;
+      if (reset.disabled !== resetDisabled) reset.disabled = resetDisabled;
+    };
+  }
+
+  let drawMode: ReturnType<typeof mountMode> | undefined;
+  let drawPosture: ReturnType<typeof mountPosture> | undefined;
+
+  function drawWorkflow(s: PanelState) {
+    if (!workflow) return false;
+    const mode = s.capable && !!s.workflowModeSupported && !!s.workflowModeEffective && !!s.workflowModeWorkspace;
+    const posture = s.capable && !!s.workflowPreferSubagentSupported
+      && !!s.workflowPreferSubagent && !!s.workflowPreferSubagentWorkspace;
+    show(workflow, mode || posture);
+    show(remember, !mode && !posture);
+    show(footerModes, !mode && !posture);
+    if (mode) drawMode ??= mountMode(workflow);
+    if (posture) drawPosture ??= mountPosture(workflow);
+    drawMode?.(s, mode);
+    drawPosture?.(s, posture);
+    return mode;
   }
 
   function drawPlugins(s: PanelState) {
@@ -525,7 +644,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     if (revised || boardDisabled || board.el.getAttribute("aria-checked") !== String(on)) boardHold?.cancel();
     if (revised) for (const hold of compacting.values()) hold.cancel();
     show(root, true);
-    show(none, !on && !preRouterOn);
+    const workflowMode = drawWorkflow(s);
+    show(none, !on && !preRouterOn && !workflowMode);
     show(boardChip, on);
     show(sidecarChip, on && s.whiteboardSidecar);
     if (preRouterOn && !preRouterChip) {

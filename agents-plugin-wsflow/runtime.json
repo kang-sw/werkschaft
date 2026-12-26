@@ -18,6 +18,7 @@
     "session.children": ">=0.57.0-dev <0.58.0",
     "session.request_hire": ">=0.57.0-dev <0.58.0",
     "session.call_user": ">=0.57.0-dev <0.58.0",
+    "session.open_card": ">=0.57.0-dev <0.58.0",
     "session.roster": ">=0.57.0-dev <0.58.0",
     "session.list_user_commands": ">=0.57.0-dev <0.58.0",
     "session.register_user_command": ">=0.57.0-dev <0.58.0",
