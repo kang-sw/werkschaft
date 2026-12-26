@@ -739,6 +739,25 @@ func (s *sessionStore) getOverride(sessionKey, itemKey string) (string, bool) {
 	return value, found
 }
 
+// ownOverride returns the Overrides entry for itemKey held by sessionKey's own
+// record only. Unlike getOverride it never walks the Parent chain and never
+// touches the record, so a caller can tell an own entry from an inherited one
+// and restore exactly what the session held.
+func (s *sessionStore) ownOverride(sessionKey, itemKey string) (string, bool) {
+	d, err := s.dirs()
+	if err != nil {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.readRecord(d, sessionKey, partKey)
+	if !ok {
+		return "", false
+	}
+	value, found := record.Overrides[itemKey]
+	return value, found
+}
+
 // walkLineage visits record (the already-read record of key) and then each
 // readable ancestor along its Parent chain, nearest first, until visit returns
 // true, a link is unreadable, or a key repeats. It never touches a record. The
