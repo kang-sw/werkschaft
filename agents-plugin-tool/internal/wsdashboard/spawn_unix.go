@@ -20,7 +20,7 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
 	if runtime.GOOS == "darwin" {
-		// Match the PATH provided by the launchd wrapper.
+		// Match the PATH a launchd relay job provides.
 		// Environ carries PWD for dir.
 		cmd.Env = append(wspathenv.DarwinFallback(cmd.Environ()), extraEnv...)
 	} else if len(extraEnv) > 0 {

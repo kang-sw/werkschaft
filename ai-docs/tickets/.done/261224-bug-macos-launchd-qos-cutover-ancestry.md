@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fa16739ee8c3095f
 sage-review-completeness-reviewed: fa16739ee8c3095f
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Restore macOS Daemon Interactive QoS While Preserving Cutover Starter Ancestry and Detached Holder Lifecycles
@@ -214,6 +215,13 @@ Add a kernel-proven attested-ancestry input to the cutover exclusion set
    green. `go vet` + `go test ./internal/wsproctree` on darwin and a `!darwin`
    build check.
 
+### Result (59d871629b) - 2026-12-26
+
+- `74a76bbe38` installs a single process-lifetime ancestry decision before the dashboard identity line and lock. The Darwin child receives a fixed 80-byte PID and birth record on fd 3, acknowledges a verified commit and marks the exit writer on fd 4 close-on-exec. The private marker carries no identity. Each census revalidates the starter and walks its parents. Rejection logs the reason and blocks kills until possible older starters disappear.
+- The recovery functions still use only self ancestry. Darwin's shared process listing now checks full executable paths for truncated staged starter names. This lets existing canonical-image rules classify a verified staged sibling in recovery as well as in the dashboard census. Unknown proof stays blocked.
+- `59d871629b` adds separate fake-backend cases alongside the existing cutover tests and checks inherited descriptors in an isolated helper. The full Darwin `go test -count=1 ./internal/wsproctree`, focused intake tests, Darwin vet, Linux build, Windows vet, OS static guard and five targeted race repetitions with GOMAXPROCS=2 passed on Go 1.23.12. Zero warnings. The wait ratchet flagged only the two positive deadlines present at `bd8fd2dc3e` in `board_frame_residency_browser_test.go:62` and `board_panel_fold_browser_test.go:116`. The lead routed them separately.
+- Full independent correctness, fit, test and performance review at large covered `bd8fd2dc3e..59d871629b`. All four were clean. Minor notes concerned helper naming and placement, the broader Darwin lookup above, and testing acknowledgment order at process startup. Phase 2 supplies the relay and live checks. Compatibility remains T0.
+
 ### Phase 2: launchd Interactive Relay Launch, Fallback, and Cleanup
 
 Depends on Phase 1. Route darwin Cold and Replace launches through the relay
@@ -245,3 +253,11 @@ Depends on Phase 1. Route darwin Cold and Replace launches through the relay
    `TestThreeProcessLiveGuard`. Cross-platform `go vet` / `go build` for
    `!darwin`. Targeted `-race -run '^(...)$'` only on touched concurrent code
    (Owner `(7569)=a`).
+
+### Result (918c83506d) - 2026-12-26
+
+- `7b03fbe354` and `44618ce3b7` route non-strict macOS cold and Replace starts through a per-launch Interactive job. The starter strips the leading dashboard role once, proves the reported child while its relay parent is alive, and confirms that PID before the relay attests. The relay stops an unconfirmed child. Only a pre-grant failure or an explicit failed start with a closed notify writer permits direct fallback. Strict starts and test fixtures stay direct. T0 row 107 was added in `d459eb88e7`.
+- `8cd8310d3f` covers refused bootstrap, expired connect budget, late relay exclusion, malformed grants, failed reports, identity abort and direct launch isolation. The scoped live test in `044bb3fd97` measured starter priority 20, cold and Replace daemon priority 31, detached grandchild priority 31 and fallback priority 20. The daemon survived label removal and the grandchild also survived daemon exit. The real cutover algorithm ran against a test-only process table with a controlled sibling exit. It selected only the sibling and preserved the attested starter. Preflight, admission and EOF delivery passed. No scoped jobs remained.
+- Darwin focused dashboard tests, `TestSelfSpawnGuard`, `TestThreeProcessLiveGuard`, Windows static guards, Darwin/Linux/Windows vet and Linux/Windows builds passed. A repeated race run exposed a test setup error. `918c83506d` sets the net.Pipe read deadline before the peer can close. The intake cases then passed 30 targeted race repetitions and the combined concurrent launch checks passed five at GOMAXPROCS=2 on Go 1.23.12. Zero Go warnings. The wait ratchet still flagged only the two base deadlines documented in Phase 1.
+- Native Windows Go 1.26.2 on verified archive `d459eb88e7` passed 16 focused tests including canonical image, publisher, breakaway and hidden console checks. `TestDetachedWindowsJobLifetime` skipped under SSH and CIM because both runners already belonged to a Job. The isolated interactive retry returned no completion signal. The lead deferred that check to Windows CI. The temporary task and directories were removed. SSH emitted 10 key exchange warnings.
+- Full independent correctness, fit, test and performance reviews at large covered `bd8fd2dc3e..918c83506d` across both phases. All four recorded clean receipts. Sixteen minor notes remain, including possible early argv visibility, plist loss of XML-invalid environment bytes, fallback log rotation, stale launchd comments, live-test timing and test coverage gaps. No Critical or Important findings. The private marker is `--relay-fds` (plural).

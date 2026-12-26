@@ -563,7 +563,8 @@ func formatCutoverDiagnosticForLog(diag wsdashboard.CutoverDiagnostic) string {
 // .test processes, so wsproctree's go-test guard cannot fire) use it
 // to install the synthetic empty backend below in both the starter
 // and its detached successor, so compiling/running such a binary can
-// never enumerate or signal host processes.
+// never enumerate or signal host processes. Such binaries also launch
+// dashboards directly, so fixtures never submit launchd jobs.
 var cutoverBackendStubForTest string
 
 func installCutoverBackendStubForTest() {
@@ -571,6 +572,7 @@ func installCutoverBackendStubForTest() {
 		return
 	}
 	wsproctree.InstallCutoverBackend(emptyCutoverBackend{})
+	wsdashboard.ForceDirectDashboardLaunch()
 }
 
 // emptyCutoverBackend is a synthetic process table that is always
