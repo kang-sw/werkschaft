@@ -471,7 +471,14 @@
       }
     },
     "261226-chore-tier-role-test-helper-and-write-trace-pin": {
-      "registered_at": "2026-12-26T05:41:51Z"
+      "registered_at": "2026-12-26T05:41:51Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:51:04Z"
+      }
     },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
