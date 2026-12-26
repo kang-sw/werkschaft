@@ -430,7 +430,14 @@
       }
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
-      "registered_at": "2026-12-26T05:04:13Z"
+      "registered_at": "2026-12-26T05:04:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T18:59:06Z"
+      }
     },
     "261226-bug-shared-host-worker-shard-pool-split": {
       "registered_at": "2026-12-26T12:27:49Z",
