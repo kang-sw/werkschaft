@@ -129,6 +129,7 @@ type generation struct {
 	inflight              int    // protected by Hub.mu
 	retiring              bool
 	shard                 shardRetirement
+	parkedPins            string // last logged retirement-parking pin set; protected by Hub.mu
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
 	// (lazily created, capacity 1) restarts its backoff on a new displacement.
 	// Both are protected by Hub.mu.

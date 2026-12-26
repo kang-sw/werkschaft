@@ -23,7 +23,7 @@ func (c *conv) compactIdle() bool {
 		}
 		if c.turnDaemonInternal && !c.turn && !c.compacting && !c.compactCommand {
 			c.finishAlarmCompactionBoundary()
-			c.armIdle()
+			c.armCompactionSettledIdle()
 			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 		}
 	}()

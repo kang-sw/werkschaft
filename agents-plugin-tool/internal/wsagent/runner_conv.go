@@ -1020,10 +1020,18 @@ func (c *conv) waitForReplay(ctx context.Context) error {
 // stop manually right now. Daemon children and hosted exec jobs survive sleep.
 // Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
+	return c.safeStopSelfHoldingLocked(c.holding)
+}
+
+// safeStopSelfHoldingLocked is safeStopSelfLocked with the holding reading
+// supplied by the caller: the superseded-Core recycle passes its
+// holder-scoped view (supersededHolding) instead of cached c.holding.
+// Caller holds c.mu.
+func (c *conv) safeStopSelfHoldingLocked(holding bool) bool {
 	if c.boardRoute.Load() != nil || c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
-	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
+	if len(c.approvals) != 0 || c.turn || holding || c.bgTasks > 0 || c.cmpActive {
 		return false
 	}
 	if c.loopBusy.Load() || c.live.hasRunningNativeAgents() {

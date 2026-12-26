@@ -695,7 +695,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				c.watched()
 			}
 			if !c.turn && !c.compacting && !c.compactCommand {
-				c.armIdle()
+				c.armCompactionSettledIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}) {
