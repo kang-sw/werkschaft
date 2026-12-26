@@ -160,7 +160,8 @@ func TestClaudeChildNativeAutoLaunchBindsHolder(t *testing.T) {
 	if rec := h.record(id); rec.HolderID != next || rec.HolderNativeAutoID != "" || rec.heldNativeAuto() {
 		t.Fatalf("manual relaunch kept the binding: holder=%q native=%q", rec.HolderID, rec.HolderNativeAutoID)
 	}
-	// The relaunched Manual holder has no binding: its auto init is refused.
+	// The relaunched Manual holder has no binding: its dontAsk init passes
+	// and the conversation stays Manual.
 	h.holders.out(next, initLine("claude-s1", "dontAsk"))
 	h.sync(id, next)
 	if n := h.holders.opCount("stop " + next); n != 0 {
