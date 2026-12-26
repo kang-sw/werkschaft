@@ -42,7 +42,7 @@ test('pack swap reports identity, owns pass order, failed reload keeps the commi
   f.sky.drawSkyBackdrop = () => { assert.fail('pack omits ws-sky'); };
   f.sky.drawPrecipitation = () => { assert.fail('pack omits ws-precip'); };
   f.order.length = 0; f.frame(34); assert.equal(f.order.includes('ground'), false);
-  assert.deepEqual(f.h.getStats().pack, { id: 'meadow', layer: 'dev', rev: 'one' });
+  assert.deepEqual(f.h.getStats().pack, { id: 'pasture', layer: 'dev', rev: 'one' });
   assert.deepEqual((f.canvas as unknown as { __wsSceneryStats: unknown }).__wsSceneryStats, f.h.getStats());
   const bad = galleryPack(); bad.rev = 'bad'; bad.text['out.glsl'] = '#include "missing.glsl"';
   assert.equal((await f.h.setShaderPack(bad))?.ok, false);
@@ -84,7 +84,7 @@ test('context-loss quarantine restores safe ground and clearQuarantine commits t
   assert.ok(events.includes('quarantine'));
   f.order.length = 0; f.frame(150); assert.ok(f.order.includes('ground')); assert.equal(f.h.getStats().pack, null);
   f.h.clearQuarantine(); f.order.length = 0; f.frame(184);
-  assert.equal(f.h.getStats().pack?.id, 'meadow'); assert.equal(f.order.includes('ground'), false); f.h.dispose();
+  assert.equal(f.h.getStats().pack?.id, 'pasture'); assert.equal(f.order.includes('ground'), false); f.h.dispose();
 });
 test('cadence OR preserves active pack fps while an idle dry pack stays at 6', async () => {
   const f = fixture();
@@ -105,12 +105,12 @@ test('pending parallel compilation keeps reduced-motion frames scheduled until t
   assert.equal(f.frames.size, 1);
   f.frame(t += 200); f.frame(t += 200); assert.equal(f.frames.size, 1); assert.equal(f.h.getStats().pack, null);
   f.r.parallelComplete = true; f.frame(t += 200);
-  assert.equal((await loaded)?.ok, true); assert.equal(f.h.getStats().pack?.id, 'meadow'); assert.equal(f.frames.size, 0);
+  assert.equal((await loaded)?.ok, true); assert.equal(f.h.getStats().pack?.id, 'pasture'); assert.equal(f.frames.size, 0);
   f.h.dispose();
 });
 test('initial pack option and idle pending loads keep rendering, and visibility still suspends compilation', async () => {
   const f = packHostFixture(), h = mount({ ...f.options, shaderPack: galleryPack(), isIdle: () => true });
-  assert.equal(h.getStats().pack?.id, 'meadow');
+  assert.equal(h.getStats().pack?.id, 'pasture');
   h.setPresentation({ visible: true, width: 320, height: 180 }); f.frame(0);
   f.r.options.parallel = true;
   const next = galleryPack(); next.rev = 'parallel'; next.text['out.glsl'] += '\n// reload';

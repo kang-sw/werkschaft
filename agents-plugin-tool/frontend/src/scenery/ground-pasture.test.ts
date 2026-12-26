@@ -5,11 +5,12 @@ import { generateMeadowInstances } from '../companion-stage/geometry.ts';
 import * as meadow from '../companion-stage/shader-meadow.ts';
 import { focalLength } from '../companion-stage/window-geometry.ts';
 import * as pasture from './ground-pasture-shaders.ts';
-import { createPastureGround, pastureFrame, PASTURE_ELEVATION, PASTURE_GROUND_ID, PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
+import { createPastureGround, createPastureGroundAsync, pastureFrame, PASTURE_ELEVATION, PASTURE_GROUND_ID, PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
 import { createDefaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import { createSkyBase } from './sky-base.ts';
+import { trackInitResources } from './init-tasks.ts';
 import { buildCamera, DEG } from './math-utils.ts';
-import { fakeGL } from './testing/sky-fixture.ts';
+import { controlledTasks, fakeGL } from './testing/sky-fixture.ts';
 import type { GroundFrameInput, SkyBaseGroundView, SkyEnvironmentFrame } from './types.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
 
@@ -36,9 +37,9 @@ const camera = () => buildCamera({ eye: [0, 1, 0], width: 702, height: 1116 });
 const uniformValues = (calls: GLCall[], name: string) =>
   calls.filter(c => c.name === 'uniform1f' && (c.args[0] as { name?: string } | null)?.name === name).map(c => c.args[1]);
 
-test('pasture is registered beside the default meadow ground', () => {
+test('pasture is registered as the default ground', () => {
   const registry = createDefaultGroundRegistry();
-  assert.equal(DEFAULT_GROUND_ID, 'meadow');
+  assert.equal(DEFAULT_GROUND_ID, PASTURE_GROUND_ID);
   assert.equal(registry.has(PASTURE_GROUND_ID), true);
   const { gl } = fakeGL();
   const ground = registry.create(PASTURE_GROUND_ID, gl);
@@ -250,5 +251,72 @@ test('only the gallery drives uParallax: every meadow program declares it, the s
   for (const file of ['companion-stage/renderer.ts', 'companion-stage/sky-precip.ts', 'companion-stage-window.ts']) {
     const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     assert.equal(text.includes('uParallax'), false, `${file} leaves uParallax at its zero default`);
+  }
+});
+
+/** A pasture build driven one task at a time, stopping once `stop` has been reported. */
+async function stagedBuild(gl: WebGL2RenderingContext, stop?: string) {
+  const queue = controlledTasks(), abort = new AbortController(), stages: string[] = [];
+  let settled = false;
+  const ground = createPastureGroundAsync(gl, { signal: abort.signal, yieldTask: queue.yieldTask,
+    onStage: stage => stages.push(stage.name) });
+  const done = () => { settled = true; };
+  ground.then(done, done);
+  await queue.until(() => stop === undefined ? settled : stages.includes(stop));
+  return { ground, abort, stages };
+}
+
+test('the staged build uploads and draws exactly what the synchronous build does', async () => {
+  // One context for both builds, so enum values compare equal.
+  const { gl, calls } = fakeGL();
+  const skies = [skyView(), skyView()];
+  const uploads = (from: GLCall[]) => from.filter(c => c.name === 'bufferData').map(c => c.args[1]);
+  const sources = (from: GLCall[]) => from.filter(c => c.name === 'shaderSource').map(c => c.args[1]);
+  const submitted = (from: GLCall[]) => from.filter(c => /^(draw|uniform)/.test(c.name)).map(c => [c.name, ...c.args]);
+  const built = createPastureGround(gl);
+  const syncBuild = calls.splice(0);
+  const later = await (await stagedBuild(gl)).ground;
+  const stagedCalls = calls.splice(0);
+  try {
+    assert.ok(uploads(syncBuild).length > 0 && sources(syncBuild).length > 0);
+    assert.deepEqual(uploads(stagedCalls), uploads(syncBuild));
+    assert.deepEqual(sources(stagedCalls), sources(syncBuild));
+    built.renderFrame!(camera(), skies[0]!.view, frameInput());
+    const syncFrame = calls.splice(0);
+    later.renderFrame!(camera(), skies[1]!.view, frameInput());
+    assert.equal(submitted(syncFrame).filter(([name]) => String(name).startsWith('draw')).length, 6);
+    assert.deepEqual(submitted(calls), submitted(syncFrame));
+  } finally { built.dispose(); later.dispose(); for (const sky of skies) sky.dispose(); }
+});
+
+const PASTURE_STAGES = ['pasture instances', 'pasture-terrain compile', 'pasture-terrain uniforms', 'pasture-grass buffers',
+  'pasture-trees compile', 'pasture-flowers buffers', 'pasture-motes uniforms', 'pasture-shadows buffers'];
+
+test('aborting a staged build deletes everything it created', async () => {
+  for (const stage of PASTURE_STAGES) {
+    const { gl, live } = fakeGL({ trackTextures: true });
+    const build = await stagedBuild(gl, stage);
+    if (stage !== 'pasture instances') assert.ok(live.size > 0, stage);
+    build.abort.abort();
+    await assert.rejects(build.ground, /cancelled/, stage);
+    assert.equal(live.size, 0, stage);
+  }
+});
+
+test('aborting a staged build on a lost context makes no delete calls', async () => {
+  for (const stage of PASTURE_STAGES.slice(1)) {
+    const base = fakeGL();
+    let lost = false;
+    const gl = new Proxy(base.gl, { get(target, key) {
+      return key === 'isContextLost' ? () => lost : Reflect.get(target, key);
+    } });
+    // Mid-compile the program helper still issues deletes; the renderer's init proxy swallows them.
+    const inFlight = / (compile|uniforms)$/.test(stage);
+    const build = await stagedBuild(inFlight ? trackInitResources(gl).gl : gl, stage);
+    lost = true;
+    base.calls.length = 0;
+    build.abort.abort();
+    await assert.rejects(build.ground, /cancelled/, stage);
+    assert.deepEqual(base.calls.filter(c => c.name.startsWith('delete')), [], stage);
   }
 });

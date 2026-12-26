@@ -46,7 +46,7 @@ function fixture(options: FakeWindowOptions & { canvas?: boolean; scheduler?: bo
   const mainOptions: HostOptions[] = [];
   let disposedProxies = 0;
   const hostOptions: HostOptions = {
-    host: host as unknown as HTMLElement, externalPresentation: true, asyncInit: true, groundId: 'meadow', reduced: false,
+    host: host as unknown as HTMLElement, externalPresentation: true, asyncInit: true, groundId: 'pasture', reduced: false,
     t: key => key,
     onInitStage: (stage, ms) => events.push(['stage', stage, ms]),
     onReady: stats => events.push(['ready', stats]),
@@ -86,7 +86,7 @@ test('init starts a named classic blob worker, transfers the canvas and posts th
   assert.deepEqual(first!.transfer, [init.canvas]);
   assert.deepEqual({ ...init, canvas: undefined }, {
     type: 'init', canvas: undefined, width: 0, height: 0, dpr: 2, hidden: false, active: true, weather: { weather: 'rain' },
-    options: { groundId: 'meadow', idleAfterMs: 4000, asyncInit: true, shaderPack: null, reduced: false },
+    options: { groundId: 'pasture', idleAfterMs: 4000, asyncInit: true, shaderPack: null, reduced: false },
   });
   // Before the first snapshot: not ready, empty init stats, stats from the mirrored weather/seed.
   assert.equal(f.proxy.isReady(), false); assert.equal(f.proxy.isContextLost(), false);
@@ -643,4 +643,14 @@ test('a missing activity-lease registry is tolerated', () => {
   f.worker.reply({ type: 'snapshot', snapshot: snapshotOf({ looping: true }) });
   f.proxy.dispose();
   assert.equal((f.host as FakeElement).children.length, 0);
+});
+
+test('the init stats copy keeps the ground fallback', () => {
+  const f = fixture();
+  const groundFallback = { requested: 'retired-ground', resolved: 'pasture' };
+  const initStats = { ...snapshotOf().initStats, ready: true, groundFallback };
+  f.worker.reply({ type: 'ready', snapshot: snapshotOf({ ready: true, initStats }) });
+  assert.deepEqual(f.proxy.getInitStats().groundFallback, groundFallback);
+  assert.deepEqual((f.events[0]![1] as SceneryInitStats).groundFallback, groundFallback);
+  f.proxy.dispose();
 });
