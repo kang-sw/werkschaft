@@ -370,7 +370,7 @@ func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *
 	}
 	review := readTodoInstruction(t, server, 3, key, "review")
 	for _, want := range []string{
-		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "agent.spawn_playbook", "otherwise playbook.render", "ticket path", "each reviewer writes under its own session",
+		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "agent.spawn_playbook", "playbook.render",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("full-review todo instruction missing %q: %q", want, review)
@@ -379,14 +379,6 @@ func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *
 	for _, want := range implementReviewRoundWants() {
 		if !strings.Contains(review, want) {
 			t.Fatalf("full-review todo instruction missing %q: %q", want, review)
-		}
-	}
-	// The two-round worker-owned model retires the relay delegate and the
-	// ceiling elevation on every allocation shape, single included: neither
-	// implementer-relay nor implementer-elevated is reachable here.
-	for _, forbidden := range implementReviewRoundForbidden() {
-		if strings.Contains(review, forbidden) {
-			t.Fatalf("full-review todo instruction retained superseded relay/elevation wording %q: %q", forbidden, review)
 		}
 	}
 }

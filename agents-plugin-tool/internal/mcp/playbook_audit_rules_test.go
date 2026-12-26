@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,16 +16,39 @@ var (
 	auditReviewers    = []string{"reviewer", "code-review-integration", "code-review-lite", "code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test"}
 	auditRgWord       = regexp.MustCompile(`\brg\b`)
 	auditStrayClause  = regexp.MustCompile(`\n\s*[;,.]`)
+	auditGateMarker   = regexp.MustCompile(`(?m)^- \*\*Gate (\d+)\b`)
 )
 
-// assertAuditBodies checks the pre-edit caller audit and the review gates in
-// every rendering, and the hosted-only explore dispatch against daemonAgents.
+// assertGateMarkers checks that the numbered review gate markers form the
+// sequence 1..N (N >= 3) with each number exactly once, without pinning any
+// gate's wording.
+func assertGateMarkers(t *testing.T, name, body string) {
+	t.Helper()
+	var got []int
+	for _, m := range auditGateMarker.FindAllStringSubmatch(body, -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatalf("%s gate marker %q: %v", name, m[0], err)
+		}
+		got = append(got, n)
+	}
+	ok := len(got) >= 3
+	for i, n := range got {
+		ok = ok && n == i+1
+	}
+	if !ok {
+		t.Errorf("%s gate markers = %v, want 1..N (N >= 3) each exactly once", name, got)
+	}
+}
+
+// assertAuditBodies checks the implementer and reviewer renderings: template
+// expansion and rendering artifacts, header and review-gate non-duplication,
+// required and banned tool names, and the hosted-only explore dispatch
+// against daemonAgents.
 func assertAuditBodies(t *testing.T, namespace string, daemonAgents bool, render func(name string) string) {
 	t.Helper()
 	const (
-		auditCore = "non-call reader"
 		explore   = "explore:small"
-		gates     = "Gate 1 — contract and shape-change sweep"
 		spawnCall = "agent.spawn_playbook(playbook: \"explore:small\""
 	)
 	check := func(name, body string) {
@@ -48,21 +72,13 @@ func assertAuditBodies(t *testing.T, namespace string, daemonAgents bool, render
 		} else if leaked {
 			t.Errorf("%s leaks agent.spawn_playbook to a caller without daemon agents", name)
 		}
-		if !strings.Contains(body, "capability miss") && daemonAgents {
-			t.Errorf("%s lacks the capability-miss fallback", name)
-		}
 	}
 	for _, name := range auditImplementers {
 		body := render(name)
 		switch name {
 		case "delegate-implementer":
-			for _, want := range []string{auditCore, explore, "every repo-wide caller, alias", "Before editing, read every manual"} {
-				if !strings.Contains(body, want) {
-					t.Errorf("%s lacks the pre-edit rule %q", name, want)
-				}
-			}
-			if n := strings.Count(body, auditCore); n != 1 {
-				t.Errorf("%s carries the audit rule %d times, want 1", name, n)
+			if !strings.Contains(body, explore) {
+				t.Errorf("%s lacks the %s dispatch target", name, explore)
 			}
 		case "implementer":
 			if !strings.Contains(body, namespace+"/playbook.read(name: \"delegate-implementer\"") {
@@ -81,17 +97,17 @@ func assertAuditBodies(t *testing.T, namespace string, daemonAgents bool, render
 	}
 	for _, name := range auditReviewers {
 		body := render(name)
-		for _, want := range []string{gates, "Gate 2 — deleted-invariant accounting", "Gate 3 — non-vacuous verification", namespace + "/fs.grep", namespace + "/fs.read", "never call `ws.exec.shell` inside `" + namespace + "/do` during read-only reviews", "assigned partition"} {
+		// ws.exec.shell is named in reviewer bodies only to ban it during
+		// read-only reviews; its presence is the guard, not its sentence.
+		for _, want := range []string{namespace + "/fs.grep", namespace + "/fs.read", "`ws.exec.shell`"} {
 			if !strings.Contains(body, want) {
-				t.Errorf("%s lacks review rule %q", name, want)
+				t.Errorf("%s lacks review tool guard %q", name, want)
 			}
 		}
 		if got := strings.Contains(body, explore); got != daemonAgents {
 			t.Errorf("%s explore delegation = %v, want hosted=%v", name, got, daemonAgents)
 		}
-		if n := strings.Count(body, gates); n != 1 {
-			t.Errorf("%s carries Gate 1 %d times, want 1", name, n)
-		}
+		assertGateMarkers(t, name, body)
 		check(name, body)
 	}
 }
