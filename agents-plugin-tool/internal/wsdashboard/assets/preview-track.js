@@ -189,7 +189,7 @@
     var tr = card._pvTrack, st = card._pvEdit, ratio = Math.max(0, Math.min(1, elapsed / HOLD_DURATION_MS));
     tr.arc.style.strokeDashoffset = (tr.perimeter * (1 - ratio)).toFixed(2);
     var rem = (Math.max(0, HOLD_DURATION_MS - elapsed) / 1000).toFixed(2), text;
-    if (tr.tracking || tr.starting) text = wsT("js.preview.track.hold.stop", rem);
+    if (tr.hold.stop) text = wsT("js.preview.track.hold.stop", rem);
     else if (st && !st.viewOnly) text = wsT("js.preview.track.hold.edit", rem);
     else text = wsT("js.preview.track.hold.start", rem);
     if (tr.tip.textContent !== text) tr.tip.textContent = text;
@@ -200,9 +200,11 @@
     clearTimeout(tr.suppressTimer);
     tr.suppress = false;
     trackRing(card);
-    var h = tr.hold = { source: source, t0: performance.now(), raf: 0 };
+    // The hold does what its tip said at the start: a watch that resumes or
+    // drops under it must not turn a start into a stop, or the reverse.
+    var h = tr.hold = { source: source, t0: performance.now(), raf: 0, stop: !!(tr.tracking || tr.starting) };
     tr.btn.classList.add("is-holding");
-    tr.tip.classList.toggle("is-stop", !!(tr.tracking || tr.starting));
+    tr.tip.classList.toggle("is-stop", h.stop);
     tr.tip.classList.add("is-open");
     holdPaint(card, 0);
     tr.onHoldVis = tr.onHoldVis || function () { if (doc.hidden) holdCancel(card); };
@@ -237,17 +239,18 @@
     if (holdEnd(card)) tr.suppress = true;
   }
   function holdDone(card) {
-    var tr = card._pvTrack;
+    var tr = card._pvTrack, stop = tr.hold.stop, on = tr.tracking || tr.starting;
     holdEnd(card);
     tr.suppress = true;
-    if (tr.tracking || tr.starting) {
+    if (stop) {
       stopTracking(card, "user");
-      trackAnim(card, "is-track-pop");
-    } else if (trackEligible(card)) startTracking(card);
+      if (on) trackAnim(card, "is-track-pop");
+    } else if (!on && trackEligible(card)) startTracking(card);
   }
 
   // Live-watch intent, kept per browser tab so a session swap, a dropped frame
-  // or a reload resumes it: card id -> { path, root } per card owner. Another
+  // or a reload resumes it: card id -> { path, root } per card owner, with the
+  // page identity answerKey uses (a worktree page counts as its own). Another
   // frame of the tab may write the same key, so every edit reads it afresh.
   // Storage failures only lose the resume.
   var TRACK_STORE = "ws.dashboard.preview-track.";

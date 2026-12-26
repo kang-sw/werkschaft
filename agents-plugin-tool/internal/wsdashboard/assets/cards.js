@@ -19,6 +19,9 @@
   //                           // (or a promise for false) keeps the card,
   //                           // and the kind may close it later
   //                           // (optional)
+  //     removed(card) {},     // the user closed the card, before close and
+  //                           // even if it never opened; page teardown
+  //                           // does not call it (optional)
   //     close(card) {},       // the card is going away (optional)
   //     folded(card) {},      // a node shown under a folded header, or null (optional)
   //     sized(card) {},       // the body's size changed (optional)
