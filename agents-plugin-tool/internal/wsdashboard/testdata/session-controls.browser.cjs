@@ -4,6 +4,8 @@
 // popover and rail right-click menu with synchronized live state, hold-to-
 // confirm whiteboard-only gestures (500ms ON / 1500ms OFF and cancellation),
 // sidecar gating and busy state, hiring, restart badges, Stop now, and cleanup.
+// Controls that compact a running session (the live Sidecar row and the
+// workflow-mode Apply button) need a 500ms hold; the New Session draft does not.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,6 +36,11 @@ const OFF_TITLE = '1.5초간 눌러 화이트보드 전용 끄기';
 const SIDECAR_BUSY = '세션과 보드가 유휴 상태일 때까지 기다리세요.';
 const RESTART_BADGE = '재시작 필요';
 const STOP_NOW = '지금 중지';
+const HOLD_HINT = '길게 눌러 실행';
+const SIDECAR_SEL = '[data-surface="composer"] [data-control="whiteboardSidecar"]';
+const RAIL_SIDECAR_SEL = '[data-surface="rail"] [data-control="whiteboardSidecar"]';
+const APPLY_SEL = '[data-workflow-mode-banner] button[data-wm-act="apply"]';
+const APPLY_PATH = '/agents/livesession/apply-workflow-mode';
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
 
@@ -65,9 +72,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       },
       hiring: { enabled: false, hired: false, locked: '' },
       preRouterStatus: 0,
-      posts: [], boardPosts: [], preRouterPosts: []
+      posts: [], boardPosts: [], preRouterPosts: [],
+      applyPosts: [], applyGate: null
     };
     const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
+    const sidecarPosts = () => posts.filter(item => 'whiteboard_sidecar' in item.body).map(item => item.body);
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== base) return route.abort();
@@ -106,6 +115,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           S.state[key + '_effective'] = S.state[key];
         }
         return route.fulfill({ json: S.state });
+      }
+      if (p === APPLY_PATH && m === 'POST') {
+        S.applyPosts.push(req.postDataJSON());
+        await S.applyGate;
+        return route.fulfill({ json: { ok: true, status: 'already_applied' } });
       }
       if (p === '/s/livesession/whiteboard-only' && m === 'POST') {
         const body = req.postDataJSON();
@@ -247,6 +261,37 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         });
       }, geo.parentPoints);
       assert.deepEqual(blocked, [], `${label}: panel must not be covered by parent overlays`);
+    }
+    // Stops an armed hold half way for inspection: the 500ms confirm timer is
+    // withheld and the fill animation paused, so a slow screenshot cannot race
+    // the confirmation. Leaving the control then cancels without confirming.
+    async function inspectMidHold(scope, selector, inspect) {
+      const button = scope.locator(selector), owner = button.page();
+      await scope.evaluate(() => {
+        const original = window.setTimeout;
+        window.setTimeout = (fn, delay, ...args) => delay === 500 ? 0 : original.call(window, fn, delay, ...args);
+        window.holdRestore = () => { window.setTimeout = original; delete window.holdRestore; };
+      });
+      try {
+        await button.hover();
+        await owner.mouse.down();
+        await waitAttr(scope, selector, 'data-hold-state', 'holding');
+        const fill = await button.evaluate(el => {
+          const animation = el.getAnimations({ subtree: true })
+            .find(a => a.effect.target === el && a.effect.pseudoElement === '::before');
+          animation.pause();
+          animation.currentTime = 250;
+          return new DOMMatrix(getComputedStyle(el, '::before').transform).a;
+        });
+        assert.ok(fill > .3 && fill < .7, `${selector} fill is half way: ${fill}`);
+        await inspect(button);
+        const box = await button.boundingBox();
+        await owner.mouse.move(box.x + box.width / 2, box.y + box.height + 8);
+        await waitAttr(scope, selector, 'data-hold-state', null);
+        await owner.mouse.up();
+      } finally {
+        await scope.evaluate(() => window.holdRestore());
+      }
     }
     // The rail popover overlaps the frame; dispatch click on covered composer
     // controls so the shared live owner path runs without moving focus.
@@ -555,19 +600,68 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await composer.locator('[data-restart="userMessagePreRouter"]').count(), 0, 'pre-router adds no restart badge');
     assert.equal(await composer.locator('.d-sc-restart').count(), 4, 'only the four permission restart bands exist');
     const sidecar = composer.locator('[data-control="whiteboardSidecar"]');
-    await sidecar.waitFor({ state: 'visible' });
-    await frame.waitForFunction(() => {
-      const el = document.querySelector('[data-surface="composer"] [data-control="whiteboardSidecar"]');
-      return !!el && !el.disabled;
-    });
+    const sidecarReady = () => frame.locator(SIDECAR_SEL + ':not([disabled])').waitFor();
+    await sidecarReady();
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardOnly', true);
+    await closeRail(railPop);
 
-    // Enable sidecar, then observe busy gating in both surfaces.
+    // Short click only shows the hold hint. Leave, blur and Escape abort an
+    // armed hold. The exact POST list after the first real hold, below, also
+    // proves that none of these gestures posted late.
+    await sidecar.click();
+    const hint = frame.locator('.d-hold-reject-badge');
+    await hint.waitFor({ state: 'visible' });
+    assert.equal(await hint.textContent(), HOLD_HINT);
+    assert.deepEqual(sidecarPosts(), [], 'short click never posts');
+
+    await sidecar.hover();
+    await page.mouse.down();
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    const sidecarBox = await sidecar.boundingBox();
+    await page.mouse.move(sidecarBox.x + sidecarBox.width / 2, sidecarBox.y + sidecarBox.height + 8);
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.mouse.up();
+    assert.deepEqual(sidecarPosts(), [], 'pointer leave never posts');
+    assert.equal(await hint.count(), 0, 'pointer leave is silent');
+
+    await sidecar.focus();
+    await page.mouse.move(0, 0);
+    await sidecar.hover();
+    await page.mouse.down();
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    await sidecar.blur();
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.mouse.up();
+    assert.deepEqual(sidecarPosts(), [], 'blur never posts');
+
+    await sidecar.focus();
+    await page.keyboard.down('Space');
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    await page.keyboard.press('Escape');
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.keyboard.up('Space');
+    assert.deepEqual(sidecarPosts(), [], 'Escape never posts');
+    assert.equal(await composer.isVisible(), true, 'Escape during a hold leaves the panel open');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(await sidecar.getAttribute('aria-checked'), 'false');
+
+    await inspectMidHold(frame, SIDECAR_SEL, async button => {
+      if (!shots) return;
+      await page.screenshot({ path: out('hold-composer-sidecar-mid.png') });
+      await button.screenshot({ path: out('hold-composer-sidecar-mid-row.png'), animations: 'allow' });
+    });
+
+    // Hold the composer row to turn sidecar on, then observe busy gating in both surfaces.
     const sidecarResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
-    await activate(sidecar);
+    await hold(frame, SIDECAR_SEL, {
+      ready: async () => assert.deepEqual(sidecarPosts(), [], 'no POST before release')
+    });
     assert.deepEqual((await sidecarResp).request().postDataJSON(), { whiteboard_sidecar: true });
+    assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }], 'one hold posts once');
+    railPop = await openRail();
+    rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(frame, 'composer', 'whiteboardSidecar', true);
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
     await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 6');
@@ -617,12 +711,35 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
+    await page.locator(RAIL_SIDECAR_SEL + ':not([disabled])').waitFor();
+    await inspectMidHold(page, RAIL_SIDECAR_SEL, async button => {
+      if (!shots) return;
+      await page.screenshot({ path: out('hold-rail-sidecar-mid.png') });
+      await button.screenshot({ path: out('hold-rail-sidecar-mid-row.png'), animations: 'allow' });
+    });
     const sidecarOffResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
-    await activate(composer.locator('[data-control="whiteboardSidecar"]'));
+    await hold(page, RAIL_SIDECAR_SEL, {
+      ready: async () => assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }], 'no POST before release')
+    });
     assert.deepEqual((await sidecarOffResp).request().postDataJSON(), { whiteboard_sidecar: false });
     await waitChecked(frame, 'composer', 'whiteboardSidecar', false);
     await waitChecked(page, 'rail', 'whiteboardSidecar', false);
     await closeRail(railPop);
+
+    // Keyboard holds post once each, leaving sidecar off.
+    for (const [key, on] of [['Enter', true], ['Space', false]]) {
+      await sidecarReady();
+      const before = sidecarPosts();
+      const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
+      await hold(frame, SIDECAR_SEL, {
+        key, ready: async () => assert.deepEqual(sidecarPosts(), before, key + ' posts nothing before release')
+      });
+      assert.deepEqual((await response).request().postDataJSON(), { whiteboard_sidecar: on });
+      await waitChecked(frame, 'composer', 'whiteboardSidecar', on);
+    }
+    await sidecarReady();
+    assert.deepEqual(sidecarPosts(), [true, false, true, false].map(on => ({ whiteboard_sidecar: on })),
+      'each sidecar hold posted exactly once');
 
     // Silent OFF cancellation: leave cancels with no warning and no request.
     const board2 = composer.locator('[data-control="whiteboardOnly"]');
@@ -837,6 +954,90 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       'child session has no shared controls');
     assert.equal(await page.locator('[data-surface="rail"] [data-control="userMessagePreRouter"]').count(), 0,
       'non-lead child session has no pre-router card');
+
+    // Stale lead state shows the workflow-mode mismatch banner, whose Apply
+    // button also needs a hold.
+    Object.assign(S.state, {
+      workflow_mode_applied: 'wsflow', workflow_mode_effective: 'vanilla', workflow_mode_stale: true
+    });
+    await page.goto(base + '/s/livesession');
+    await page.locator('iframe.sframe.on').waitFor();
+    const modeFrame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await modeFrame.waitForFunction(() => document.readyState === 'complete' && !!window.WsHoldConfirm);
+    const apply = modeFrame.locator(APPLY_SEL);
+    const card = modeFrame.locator('[data-workflow-mode-banner]');
+    await modeFrame.locator(APPLY_SEL + ':not([disabled])').waitFor();
+    assert.equal(await apply.getAttribute('title'), HOLD_HINT);
+    if (shots) {
+      await page.screenshot({ path: out('hold-banner-rest.png') });
+      await card.screenshot({ path: out('hold-banner-rest-card.png') });
+    }
+
+    await apply.click();
+    const applyHint = modeFrame.locator('.d-hold-reject-badge');
+    await applyHint.waitFor({ state: 'visible' });
+    assert.equal(await applyHint.textContent(), HOLD_HINT);
+    assert.deepEqual(S.applyPosts, [], 'short click never applies');
+    if (shots) await page.screenshot({ path: out('hold-banner-rejected.png') });
+
+    for (const theme of ['light', 'dark']) {
+      await modeFrame.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await inspectMidHold(modeFrame, APPLY_SEL, async button => {
+        const colors = await button.evaluate(el => {
+          const probe = el.appendChild(document.createElement('span'));
+          const resolve = value => { probe.style.background = value; return getComputedStyle(probe).backgroundColor; };
+          const result = {
+            fill: getComputedStyle(el, '::before').backgroundColor,
+            override: resolve('color-mix(in srgb, var(--wb-primary-fg) 35%, transparent)'),
+            failure: resolve('color-mix(in srgb, var(--wb-fail, var(--rs-err)) 35%, transparent)')
+          };
+          probe.remove();
+          return result;
+        });
+        assert.equal(colors.fill, colors.override, theme + ' fill uses the primary button override');
+        assert.notEqual(colors.fill, colors.failure, theme + ' fill is not the failure color');
+        if (!shots) return;
+        await page.screenshot({ path: out(`hold-banner-mid-${theme}.png`) });
+        await card.screenshot({ path: out(`hold-banner-mid-${theme}-card.png`), animations: 'allow' });
+      });
+    }
+    assert.deepEqual(S.applyPosts, [], 'cancelled holds never apply');
+
+    let releaseApply;
+    S.applyGate = new Promise(resolve => { releaseApply = resolve; });
+    const applyRequest = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === APPLY_PATH);
+    await hold(modeFrame, APPLY_SEL, {
+      ready: async () => assert.deepEqual(S.applyPosts, [], 'no POST before release')
+    });
+    await applyRequest;
+    // Back to a current mode before the daemon answers, so the re-read clears it.
+    delete S.state.workflow_mode_stale;
+    S.state.workflow_mode_applied = 'vanilla';
+    releaseApply();
+    await card.waitFor({ state: 'detached' });
+    assert.deepEqual(S.applyPosts, [{ expected_mode: 'vanilla' }], 'one hold applies exactly once');
+
+    // A New Session draft has nothing to compact: one click changes Sidecar.
+    if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
+      await page.locator('#railbtn').click();
+    }
+    await page.locator('#rail .rnew').first().click();
+    const modal = page.locator('.rpop.ns-modal:not([hidden])');
+    await modal.waitFor();
+    await modal.evaluate(el => {
+      for (const tg of el.querySelectorAll('.ns-acc-tg[aria-expanded="false"]')) if (tg.getClientRects().length) tg.click();
+    });
+    const draftBoard = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
+    await draftBoard.waitFor();
+    if ((await draftBoard.getAttribute('aria-checked')) !== 'true') await draftBoard.click();
+    const draftSidecar = modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]');
+    await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"][aria-checked="true"]:not([disabled])').waitFor();
+    const livePosts = sidecarPosts().length;
+    await draftSidecar.click();
+    assert.equal(await draftSidecar.getAttribute('aria-checked'), 'false', 'draft sidecar changes on a single click');
+    assert.equal(await draftSidecar.getAttribute('data-hold-state'), null);
+    assert.equal(await page.locator('.d-hold-reject-badge').count(), 0, 'draft click shows no hold hint');
+    assert.equal(sidecarPosts().length, livePosts, 'a draft change posts no live setting');
 
     assert.deepEqual(errors, [], 'page errors');
     console.log('session controls console browser QA passed');
