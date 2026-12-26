@@ -58,6 +58,32 @@ func (s *Server) httpAuthRequestCallerRefusal(key string) (sessionEntry, string)
 	return entry, ""
 }
 
+// httpAuthRequestPreview stands in for the input wherever a recipe call is
+// previewed. The arguments are untrusted until the handler and daemon have
+// admitted them, so they are never marshaled into an audit or live preview.
+const httpAuthRequestPreview = httpAuthRequestSecretTool + ": recipe withheld"
+
+// httpAuthRequestArgumentName is how a refusal or diagnostic names an
+// unsupported argument of the recipe tool. A name can itself be a pasted
+// token, so only the known owner-only names are repeated back.
+func httpAuthRequestArgumentName(k string) string {
+	switch k {
+	case "client_id", "scopes", "secret", "token", "interactive":
+		return k
+	}
+	return "(unnamed)"
+}
+
+// targetsHTTPAuthRequest reports whether a call of the canonical tool name is
+// the recipe tool, either itself or wrapped in a call envelope.
+func (s *Server) targetsHTTPAuthRequest(name string, args map[string]any) bool {
+	if name == "call" {
+		target, _ := args["tool"].(string)
+		name = s.canonicalInnerToolName(s.connectionDescriptor().aliases.canonical(target))
+	}
+	return name == httpAuthRequestSecretTool
+}
+
 // decodeHTTPAuthRecipe reads the recipe strictly: any argument outside the
 // allowlist is refused by name only, a non-string value by field name, and
 // no refusal ever carries a supplied value.
@@ -76,12 +102,10 @@ func decodeHTTPAuthRecipe(args map[string]any) (wsdashboard.HTTPAuthRecipe, erro
 		if len(unknown) > 8 {
 			return wsdashboard.HTTPAuthRecipe{}, fmt.Errorf("%s: %d unsupported arguments; send only session_key and the non-secret recipe fields", httpAuthRequestSecretTool, len(unknown))
 		}
-		sort.Strings(unknown)
 		for i, k := range unknown {
-			if !plainArgumentName(k) {
-				unknown[i] = "(unnamed)"
-			}
+			unknown[i] = httpAuthRequestArgumentName(k)
 		}
+		sort.Strings(unknown)
 		return wsdashboard.HTTPAuthRecipe{}, fmt.Errorf("%s: unsupported arguments: %s; send only session_key and the non-secret recipe fields", httpAuthRequestSecretTool, strings.Join(unknown, ", "))
 	}
 	values := make(map[string]string, len(httpAuthRequestRecipeFields))
@@ -107,20 +131,6 @@ func decodeHTTPAuthRecipe(args map[string]any) (wsdashboard.HTTPAuthRecipe, erro
 		Prefix: values["prefix"], TokenEndpoint: values["token_endpoint"], Visibility: values["visibility"],
 		Reason: values["reason"],
 	}, nil
-}
-
-// plainArgumentName admits a short identifier-like argument name; anything
-// else could be a pasted value and is not repeated back.
-func plainArgumentName(k string) bool {
-	if k == "" || len(k) > 64 {
-		return false
-	}
-	for _, r := range k {
-		if !(r == '_' || r == '-' || r == '.' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *Server) handleHTTPAuthRequestSecret(id json.RawMessage, args map[string]any) response {

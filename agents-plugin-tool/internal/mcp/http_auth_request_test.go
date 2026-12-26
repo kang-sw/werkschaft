@@ -1,12 +1,15 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -118,6 +121,88 @@ func TestHTTPAuthRequestStrictArgumentsNeverEchoValues(t *testing.T) {
 	// an argument name that looks like a pasted value is not repeated.
 	if _, err := decodeHTTPAuthRecipe(map[string]any{"session_key": "k", canary + " Bearer x": "v"}); err == nil || strings.Contains(err.Error(), canary) {
 		t.Fatalf("decode echoed an unknown argument: %v", err)
+	}
+}
+
+// Every refusal path withholds argument names that could be pasted tokens.
+func TestHTTPAuthRequestRefusalsMaskUnsupportedNames(t *testing.T) {
+	f := newLiveFixture(t, true)
+	s := f.server
+	s.descriptor = connectionDescriptor{callFallback: true}
+	const canary = "ghp_syntheticCanaryName0123456789"
+	args := httpAuthRecipeArgs(f.keyA)
+	args[canary] = "v"
+	args["token"] = "v"
+	check := func(path, got string) {
+		t.Helper()
+		if strings.Contains(got, canary) {
+			t.Fatalf("%s echoed an unsupported argument name", path)
+		}
+		if !strings.Contains(got, "(unnamed)") || !(strings.Contains(got, "(unnamed), token") || strings.Contains(got, "argument: token")) {
+			t.Fatalf("%s lost the safe argument names", path)
+		}
+	}
+	check("direct", hireToolCall(t, s, httpAuthRequestSecretTool, args))
+	check("call", hireToolCall(t, s, "call", map[string]any{"session_key": f.keyA, "tool": "ws." + httpAuthRequestSecretTool, "arguments": args}))
+	envelope := map[string]any{"session_key": f.keyA, "tool": httpAuthRequestSecretTool, canary: "v", "token": "v"}
+	check("call envelope", hireToolCall(t, s, "call", envelope))
+	check("script preflight", strictDoArguments(httpAuthRequestSecretTool, args, true))
+	_, err := decodeHTTPAuthRecipe(args)
+	if err == nil {
+		t.Fatal("decode admitted unsupported arguments")
+	}
+	check("decode", err.Error())
+	for _, event := range s.debug.recent(0) {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), canary) {
+			t.Fatal("debug event echoed an unsupported argument name")
+		}
+	}
+}
+
+// A rejected script call reaches the audit sink before the daemon sees it, so
+// its recipe is withheld there whatever it carries.
+func TestHTTPAuthRequestScriptAuditWithholdsRejectedRecipe(t *testing.T) {
+	f := newLiveFixture(t, true)
+	s := f.server
+	const canary = "syntheticCanary5d1e"
+	var mu sync.Mutex
+	var envelopes []wsaudit.Envelope
+	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+		mu.Lock()
+		defer mu.Unlock()
+		envelopes = append(envelopes, ev)
+		return nil
+	})
+	// Object.assign keeps the argument shape dynamic, so preflight admits the
+	// script and the refusal happens at the audited runtime call.
+	code := `const extra = {}; extra["` + canary + `_name"] = "` + canary + `";
+const args = Object.assign({target_url: "https://user:` + canary + `@api.example.com/v1?k=` + canary + `", slot: "example", auth_method: "bearer", reason: "password=` + canary + `"}, extra);
+ws.http_auth.request_secret(args);`
+	got := hireToolCall(t, s, "do", map[string]any{"session_key": f.keyA, "code": code})
+	if !strings.Contains(got, "(unnamed)") {
+		t.Fatal("script call was not refused for its unsupported argument")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	inner := 0
+	for _, ev := range envelopes {
+		if ev.Subkind != httpAuthRequestSecretTool {
+			continue
+		}
+		inner++
+		if ev.Kind == wsaudit.KindToolCall && ev.In != httpAuthRequestPreview {
+			t.Fatal("audit input preview is not the fixed metadata text")
+		}
+		if strings.Contains(ev.In+ev.Out, canary) {
+			t.Fatal("audit envelope carries recipe content")
+		}
+	}
+	if inner != 2 {
+		t.Fatalf("audit envelopes for the refused call = %d, want 2", inner)
 	}
 }
 

@@ -166,7 +166,11 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"
 			if schemaClosed(schema) && !allowed {
-				problems = append(problems, "unknown argument: "+key)
+				shown := key
+				if name == httpAuthRequestSecretTool {
+					shown = httpAuthRequestArgumentName(key)
+				}
+				problems = append(problems, "unknown argument: "+shown)
 			}
 			continue
 		}
@@ -674,7 +678,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	innerKey, _ := args["session_key"].(string)
 	preview := "curl: HTTP request"
-	if canonical != curlTool {
+	if s.targetsHTTPAuthRequest(canonical, args) {
+		preview = httpAuthRequestPreview
+	} else if canonical != curlTool {
 		input, _ := json.Marshal(args)
 		preview = doPreview(string(input), callerKey, innerKey)
 	}
