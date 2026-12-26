@@ -140,10 +140,12 @@ func (c *CorpusCache) endFlight(flight *corpusFlight, entry *corpusCacheEntry, r
 	}
 	flight.ended = true
 	defer close(flight.done)
-	flight.retry = retry
 	if c.inflight[flight.key] != flight {
+		// Clear detached this build. Its waiters must also finish uncached
+		// even if the leader was canceled during shutdown.
 		return
 	}
+	flight.retry = retry
 	delete(c.inflight, flight.key)
 	if entry != nil && c.putLocked(entry) {
 		flight.entry = entry
