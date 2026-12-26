@@ -86,7 +86,14 @@
       "registered_at": "2026-12-12T14:50:03Z"
     },
     "261116-bug-ws-ticket-close-result-heading-recurrence": {
-      "registered_at": "2026-12-26T04:17:17Z"
+      "registered_at": "2026-12-26T04:17:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:14:16Z"
+      }
     },
     "261116-feat-ws-dashboard-generalized-mentions": {
       "registered_at": "2026-11-16T13:07:35Z"
