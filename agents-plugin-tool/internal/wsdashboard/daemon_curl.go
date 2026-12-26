@@ -324,6 +324,11 @@ func (d *Daemon) DaemonCurl(ctx context.Context, req DaemonCurlRequest) (DaemonC
 			Message: fmt.Sprintf("request body exceeds %d bytes", daemonCurlMaxReqBytes),
 		}
 	}
+	// Slot grants are owner-only: refuse before the confirmation gate so no
+	// prior one-click approval for this method and path can admit them.
+	if err := daemonCurlSlotGrantRefusal(method, cleanPath, req.Body); err != nil {
+		return DaemonCurlResponse{}, err
+	}
 
 	// Server-side fail-closed classification: only GET and HEAD are immediate;
 	// every other method passes through the top-level shell 1-click gate.
