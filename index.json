@@ -448,19 +448,6 @@
     "261226-epic-ws-prepare-intent-tool-selector": {
       "registered_at": "2026-12-26T12:59:56Z"
     },
-    "261226-feat-agent-open-file-explorer-card-tool": {
-      "registered_at": "2026-12-26T13:04:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:35:29Z",
-        "impl": {
-          "branch": "impl/develop/lusty-coil-amino"
-        }
-      }
-    },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
       "registered_at": "2026-12-26T11:47:04Z",
       "lease": {
