@@ -680,6 +680,9 @@
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
     },
+    "261227-chore-dogfood-small-hints-batch": {
+      "registered_at": "2026-12-26T17:14:04Z"
+    },
     "261227-chore-frontend-builder-rust-toolchain": {
       "registered_at": "2026-12-26T15:16:20Z"
     },
