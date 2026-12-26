@@ -503,7 +503,14 @@
       "registered_at": "2026-12-26T11:47:04Z"
     },
     "261226-feat-daemon-memory-step-attribution-and-pprof-dump": {
-      "registered_at": "2026-12-26T13:02:17Z"
+      "registered_at": "2026-12-26T13:02:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T13:20:00Z"
+      }
     },
     "261226-feat-gallery-scenery-finished-scenes-landing": {
       "registered_at": "2026-12-26T10:47:59Z",
