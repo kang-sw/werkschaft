@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b0f943538e6de647
 sage-review-completeness-reviewed: b0f943538e6de647
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # v0.57.0 Public Site Simplification, Install Page Split, README Build from Source, and Motion-Graphics Template Installation
@@ -115,3 +116,24 @@ Ahead of the `v0.57.0` public launch, the Werkschaft web surface and contributor
    - Headless Playwright run of `scripts/verify-werkschaft-site.mjs` passes on desktop (1440px) and mobile (390px) in EN and KO with zero console errors and zero horizontal overflow (never headful on Home Mac).
    - `ai-docs/paged-templates/motion-graphics/{template.html,template.md}` match expected SHA-256s, pass leak grep with zero hits, and `template.html` renders all 7 skeleton pages with zero overflow in headless Chromium.
    - `git diff -- site/remote/ site/changelog.html` is empty; no stale `docs.html` links remain in `README.md` or `site/index.html` / `site/install.html`; no `/#download` link remains in `README.md` or `SECURITY.md`.
+
+### Result (fe055b8b5a) - 2026-12-26
+
+Landed on `impl/develop/serve-boil-armed` over `dbabf7fd36..fe055b8b5a` (7 commits):
+
+- `4fd7318234` motion-graphics template: `ai-docs/paged-templates/motion-graphics/{template.html,template.md}` copied byte-for-byte from `~/.ws/paged-templates/motion-graphics/` (SHA-256 `cb5bb013…68ce3d` / `3030322f…81c6f0` match; leak grep only false positives such as `.mask-line` and design "Tokens").
+- `d786ec5f5b` spine: `site/media-data.js` (`window.WS_MEDIA.tour`: `fallbackUrl`, `defaultLang`, per-language `key/label/htmlLang/src/type/poster/durationSec/tracks[]`; all four `src` stay `null` until the v0.57.0 MP4 upload).
+- `98be6000b1` site split: minimal `site/index.html` (nav Home/Install/Changelog/GitHub, theme + EN/KO, hero Download CTA block `id="download"` -> `./install.html`, GitHub CTA, no-JS `id="security"` Code Signing Policy link plus inline `#security` -> `./install.html#security` redirect, `#tour` section driven by new `site/tour.js` + `site/landing.css` with a placeholder for missing/malformed/pending/invalid/failed media); new `site/install.html` (OS tabs, 5 `CORE_ASSETS` + `Werkschaft-SHA256SUMS`, `#security` accordion, no-JS GitHub Latest fallback); `site/docs.html` meta-refresh + canonical + no-script stub; `app.js`/`i18n.js`/`styles.css` slimmed (stage/feature/docs/hero choreography and `ws.*`/`st.*`/`arch.*`/`feat.*` keys removed; every `changelog.html` key and hook kept); the 9 legacy assets removed.
+- `de371f794f` + `a903a0ba31` tests: `scripts/test-werkschaft-release-data.mjs` checks moved to install/index/docs/changelog, plus a per-page i18n key test and media-manifest round-trips through the real `WsTour.normalize` for the shipped (pending) manifest and an in-memory published one, so the release-cut URL edit stays CI-green. `scripts/verify-werkschaft-site.mjs` now covers landing/install/changelog/docs (storyboard loop dropped).
+- `15e8933835` + `fe055b8b5a` docs: README `## Build from source` (Go 1.23+, Node 24+, Python 3, Electron 45.3.2 pinned by `agents-plugin-tool/desktop/package.json`; from `agents-plugin-tool/`: `node frontend/build.mjs --install`, `python3 scripts/generate-package-assets.py`, then the canonical `go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp`; not `-tags wsdev` / `scripts/dev.py`; links the desktop README). The 3 `docs.html` links now point to the site home `#tour` or to Build from source. The download CTA and the SECURITY.md `### Verifying downloads` link point to `install.html`.
+
+Verification (final head `fe055b8b5a`):
+- `node --check` on all `site/*.js` and `site/remote/*.{js,mjs}`: pass.
+- `node --test scripts/test-werkschaft-release-data.mjs`: 17/17 pass.
+- Headless Playwright `scripts/verify-werkschaft-site.mjs` (chrome-headless-shell): exit 0, 76 rendered states PASS. Covers landing/install/changelog in EN/KO, light/dark, 1440/390; install actual, complete-fixture, missing-data and no-JS states; media fixture/malformed/missing; docs redirect; `#security` deep links. Zero console errors and zero horizontal overflow.
+- Template: SHA-256 match. All 7 skeleton pages render 1280x720 in headless Chromium with zero overflow and zero errors.
+- No references remain to the 9 deleted assets (apart from the test's guard list). `git diff` over `site/remote/`, `site/changelog.*`, `site/release-data.js`, `.github/` and `agents-plugin-*` is empty. No `docs.html` link is left in README or the index/install pages, and no `/#download` link in README or SECURITY.
+
+Review: full (correctness, fit, test, performance at large). Round 1 found two Importants: a README build without the generators, and a CI test that pinned the pending manifest. Both were fixed in `a903a0ba31`/`fe055b8b5a`, and Round 2 closure came back clean.
+
+Decisions: `site/release-data.js` keeps its stale v0.54.2 snapshot because Pages CI regenerates it. `index.html` loads `release-data.js` only to show the version on its CTA. The `changelog.html` footer `#stage`/`#architecture`/`#features` anchors now land at the top of the landing page, since `changelog.html` must stay untouched.
