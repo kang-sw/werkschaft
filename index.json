@@ -677,6 +677,9 @@
         }
       }
     },
+    "261227-bug-window-resize-cancels-armed-capture": {
+      "registered_at": "2026-12-26T16:13:34Z"
+    },
     "261227-chore-frontend-builder-rust-toolchain": {
       "registered_at": "2026-12-26T15:16:20Z"
     },
