@@ -391,6 +391,11 @@ test('the percentage stands in for the meter with its level, once in the accessi
   const idleAhead = await show({ percent: 64, ...burn(0) }), idle = await show(burn(0));
   assert.deepEqual([idleAhead.text, idleAhead.cls, idleAhead.hatch, idleAhead.strip], ['64%', 'usage-pct over', true, false], 'zero burn, hatched bar');
   assert.deepEqual([idle.text, idle.cls, idle.hatch, idle.strip], ['40%', 'usage-pct', false, false], 'zero burn, plain bar');
+  // A drawn strip outranks the hatch: this pace is ahead, but the burn lasts until the reset.
+  const easing = await show({ percent: 64, ...burn(5) });
+  assert.deepEqual([easing.cls, easing.hatch, easing.strip], ['usage-pct under', true, true], 'slow burn, hatched bar');
+  // 51% used at 50% elapsed is hatched at 56px but not at 36px, the bar the number replaces.
+  assert.equal((await show({ percent: 51 })).cls, 'usage-pct', 'the compact bar decides');
   // The level is in words too: the value, the burn against the sustainable rate, and the pace.
   assert.match(hot.title, /: 40%; pace −10%; burn 30\.0%\/d over last 6h; sustainable 17\.1%\/d until reset; /);
   assert.match(ahead.title, /: 64%; pace \+14%; /);
