@@ -410,6 +410,9 @@
     "261226-bug-claude-reload-ws-tool-loss-recovery": {
       "registered_at": "2026-12-26T12:25:14Z"
     },
+    "261226-bug-file-explorer-gmk-placeholder-and-grid-overflow": {
+      "registered_at": "2026-12-26T13:29:49Z"
+    },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
     },
