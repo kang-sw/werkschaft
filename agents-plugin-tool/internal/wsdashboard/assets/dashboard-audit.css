@@ -481,7 +481,7 @@
 }
 
 /* Banners */
-.au-banner {
+.au-banner, .au-partial {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -496,6 +496,16 @@
 
 .au-banner strong {
   color: var(--wb-fg);
+}
+
+.au-partial {
+  flex: none;
+  justify-content: space-between;
+  margin: 8px 12px 0;
+}
+
+.au-partial[hidden] {
+  display: none;
 }
 
 .au-red-summary {

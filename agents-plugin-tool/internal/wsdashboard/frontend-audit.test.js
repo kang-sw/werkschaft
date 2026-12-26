@@ -1011,3 +1011,184 @@ test('audit display preserves independent .au-att badge and call inspector links
   assert.deepEqual(Array.from(win.callSummary.attached), attachedForC1);
   assert.deepEqual(Array.from(win.linkedEvents.map((e) => e.id)), attachedForC1);
 });
+
+// Each yield lets the pending fetch chain advance; the bound only stops a hang.
+async function until(cond, what) {
+  for (let i = 0; i < 1000 && !cond(); i++) await new Promise(setImmediate);
+  assert.ok(cond(), what);
+}
+const okAnswer = (body) => ({ ok: true, status: 200, async json() { return body; } });
+const failAnswer = (status, body) => ({ ok: false, status, async text() { return body || ''; } });
+const callEvent = { id: 'in1', call_id: 'c1', kind: 'tool_call' };
+const resultEvent = { id: 'r1', call_id: 'c1', kind: 'tool_result' };
+
+function inspector(lookup, envelope) {
+  const lookups = [], envelopes = [];
+  const h = loadAuditControllerHarness(async (url) => {
+    if (url.includes('/events?call=')) {
+      lookups.push(url);
+      return lookup(url.endsWith('include_archived=1'), lookups.length);
+    }
+    envelopes.push(url);
+    return envelope ? envelope(url) : okAnswer({ ...callEvent, in: 'x' });
+  });
+  const win = () => h.ctx.WsAudit.windows()[0];
+  const open = async () => {
+    h.ctx.WsAudit.openCall('c1');
+    await until(() => !win().loading, 'call lookup settled');
+  };
+  const click = (selector) => {
+    const btn = h.makeEl('BUTTON');
+    btn.matches = (sel) => sel === selector;
+    win().el.appendChild(btn);
+    win().el.dispatchEvent({ type: 'click', target: btn });
+  };
+  return { h, lookups, envelopes, win, open, click };
+}
+
+test('inspector asks RAW once for a call it holds', async () => {
+  const s = inspector(() => okAnswer({ call: callEvent, events: [callEvent, resultEvent] }));
+  await s.open();
+  assert.equal(s.lookups.length, 1);
+  assert.ok(s.lookups[0].endsWith('call=c1&include_archived=0'), s.lookups[0]);
+});
+
+test('inspector falls back to the archive and keeps call and result', async () => {
+  const s = inspector((archived) => okAnswer(archived ? { call: callEvent, events: [callEvent, resultEvent] } : { call: null, events: [] }));
+  await s.open();
+  assert.equal(s.lookups.length, 2);
+  assert.ok(s.lookups[1].endsWith('include_archived=1'), s.lookups[1]);
+  assert.equal(s.win().primaryEventId, 'in1');
+  assert.equal(s.win().resultEventId, 'r1');
+  assert.equal(s.win().partialCall, false);
+});
+
+test('inspector keeps the empty state for a complete miss', async () => {
+  const s = inspector(() => okAnswer({ call: null, events: [] }));
+  await s.open();
+  assert.equal(s.win().emptyState, true);
+  assert.equal(s.win().errorState, null);
+});
+
+for (const [body, incomplete] of [['{"error":"event not retained","incomplete":true}', true], ['{"error":"event not retained"}', false]]) {
+  test('an event 404 offers a retry only when the scan was incomplete=' + incomplete, async () => {
+    const s = inspector(() => okAnswer({ call: null, events: [] }), () => failAnswer(404, body));
+    s.h.ctx.WsAudit.openEvent('gone');
+    await until(() => s.win().errorState, 'event error state');
+    const html = s.h.ctx.auRenderWindowError(s.win().errorState);
+    assert.equal(s.win().errorState.incomplete, incomplete);
+    assert.equal(html.includes('data-au-retry'), incomplete);
+    assert.ok(html.includes(incomplete ? 'js.audit.err.incomplete.title' : 'js.audit.err.gone.title'), html);
+  });
+}
+
+test('an incomplete call answer with nothing to show is a retryable error', async () => {
+  const s = inspector((archived) => okAnswer({ call: null, events: [], incomplete: archived }));
+  await s.open();
+  assert.equal(s.win().emptyState, false);
+  assert.equal(s.win().errorState.incomplete, true);
+  assert.ok(s.h.ctx.auRenderWindowError(s.win().errorState).includes('data-au-retry'));
+  s.click('[data-au-retry]');
+  await until(() => s.lookups.length === 4 && !s.win().loading, 'retry asked again');
+});
+
+test('an incomplete call answer with events shows them beside a retry', async () => {
+  const s = inspector((archived, n) => okAnswer(n > 2 ? { call: callEvent, events: [callEvent] }
+    : { call: null, events: [resultEvent], incomplete: archived }));
+  const banner = () => s.win().el.querySelector('.au-partial');
+  s.h.ctx.WsAudit.openCall('c1');
+  for (const name of ['au-panel', 'au-partial']) {
+    const el = s.h.makeEl('DIV');
+    el.className = name;
+    s.win().el.appendChild(el);
+  }
+  await until(() => !s.win().loading && s.win().activeEnvelope, 'events shown');
+  assert.equal(s.win().partialCall, true);
+  assert.equal(s.win().linkedEvents.length, 1);
+  assert.equal(banner().hidden, false);
+  s.click('[data-au-retry-call]');
+  await until(() => s.lookups.length === 3 && !s.win().loading && s.win().activeEnvelope, 'retry resolved');
+  assert.equal(s.win().partialCall, false);
+  assert.equal(banner().hidden, true);
+});
+
+test('a failed archive lookup keeps RAW events with a retry, or errors without any', async () => {
+  const withEvents = inspector((archived) => archived ? failAnswer(503) : okAnswer({ call: null, events: [resultEvent] }));
+  await withEvents.open();
+  assert.equal(withEvents.win().partialCall, true);
+  assert.equal(withEvents.win().errorState, null);
+  const bare = inspector((archived) => archived ? failAnswer(503) : okAnswer({ call: null, events: [] }));
+  await bare.open();
+  assert.equal(bare.win().errorState.status, 503);
+  assert.equal(bare.win().emptyState, false);
+});
+
+const hydrationPage = (events, more) => okAnswer({ events, before: '', after: '', end: true, ...more });
+const called = (id, callId) => ({ id, seq: 1, kind: 'tool_call', call_id: callId, duration_ms: 5 });
+function hydration(answer, callIds) {
+  const urls = [];
+  const h = loadAuditControllerHarness(async (url) => {
+    urls.push(url);
+    const q = new URL('http://localhost' + url).searchParams;
+    return answer(q.get('before'), q.get('after'));
+  });
+  const rows = callIds.map((id) => {
+    const row = makeCallRow(h.makeEl, id);
+    h.convo.appendChild(row);
+    return row;
+  });
+  const add = (id) => {
+    const row = makeCallRow(h.makeEl, id);
+    h.convo.appendChild(row);
+    return row;
+  };
+  return { h, urls, rows, add };
+}
+
+test('backward hydration continues over an incomplete empty page', async () => {
+  const s = hydration((before) => before === 'cur1' ? hydrationPage([called('e1', 'c1')])
+    : hydrationPage([], { before: 'cur1', end: false, incomplete: true }), ['c1', 'c_missing']);
+  await s.h.ctx.WsAudit.hydrate();
+  assert.equal(s.urls.length, 2);
+  assert.ok(s.rows.every((r) => r.getAttribute('data-au-hydrated') === '1'));
+});
+
+for (const [label, stuck] of [['a repeated cursor', 'cur1'], ['a missing cursor', '']]) {
+  test('backward hydration never reports the end on ' + label, async () => {
+    const s = hydration((before, after) => {
+      if (after) return hydrationPage([], { after });
+      return hydrationPage([], { before: before ? stuck : 'cur1', after: 'a1', end: false, incomplete: true });
+    }, ['c_missing']);
+    await s.h.ctx.WsAudit.hydrate();
+    assert.equal(s.urls.length, 2);
+    assert.equal(s.rows[0].getAttribute('data-au-hydrated'), null);
+    await s.h.ctx.WsAudit.hydrate();
+    assert.ok(s.urls[s.urls.length - 1].includes('before=cur1'), 'cursor kept for the next pass');
+    assert.equal(s.rows[0].getAttribute('data-au-hydrated'), null);
+  });
+}
+
+test('forward hydration continues over an incomplete empty page', async () => {
+  const s = hydration((before, after) => {
+    if (after === 'a1') return hydrationPage([], { after: 'a2', incomplete: true });
+    if (after === 'a2') return hydrationPage([called('e2', 'c2')], { after: 'e2' });
+    return hydrationPage([called('e1', 'c1')], { before: 'e1', after: 'a1' });
+  }, ['c1']);
+  await s.h.ctx.WsAudit.hydrate();
+  const late = s.add('c2');
+  await s.h.ctx.WsAudit.hydrate();
+  assert.equal(s.urls.length, 3);
+  assert.equal(late.getAttribute('data-au-hydrated'), '1');
+});
+
+for (const [label, cursor] of [['a repeated cursor', 'a1'], ['a missing cursor', '']]) {
+  test('forward hydration stops unknown on ' + label, async () => {
+    const s = hydration((before, after) => after ? hydrationPage([], { after: cursor, incomplete: true })
+      : hydrationPage([called('e1', 'c1')], { before: 'e1', after: 'a1' }), ['c1']);
+    await s.h.ctx.WsAudit.hydrate();
+    const late = s.add('c2');
+    await s.h.ctx.WsAudit.hydrate();
+    assert.equal(s.urls.length, 2);
+    assert.equal(late.getAttribute('data-au-hydrated'), null);
+  });
+}

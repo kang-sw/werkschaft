@@ -454,6 +454,8 @@
   "js.audit.err.generic.title": "No se pudo cargar el evento",
   "js.audit.err.gone.sub": "Este evento ya no está en el anillo de auditoría.",
   "js.audit.err.gone.title": "Evento no retenido",
+  "js.audit.err.incomplete.sub": "No se ha leído todo el historial de auditoría. Reintenta para continuar.",
+  "js.audit.err.incomplete.title": "Búsqueda sin terminar",
   "js.audit.err.retry": "Reintentar",
   "js.audit.err.stale.action": "Reiniciar desde el más antiguo",
   "js.audit.err.stale.sub": "Eventos antiguos rotaron más allá de este cursor.",

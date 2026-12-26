@@ -134,6 +134,9 @@
     if (st.pending) return Promise.resolve();
     st.pending = true;
 
+    // An incomplete page is short or empty without being the last one. One
+    // with no new cursor leaves the rest unknown, which is never the end.
+    var forwardUnknown = false;
     function walkForward() {
       if (!current() || !st.after || !auHasUnhydratedRows()) return Promise.resolve();
       var prevAfter = st.after;
@@ -143,7 +146,11 @@
         auMergeHydrationEvents(st, evs);
         if (page && page.after) st.after = page.after;
         auApplyHydration(st.events, false);
-        if (evs.length === 500 && page && page.after && page.after !== prevAfter && auHasUnhydratedRows()) {
+        if (page && page.incomplete && (!page.after || page.after === prevAfter)) {
+          forwardUnknown = true;
+          return;
+        }
+        if (page && (page.incomplete || evs.length === 500) && page.after && page.after !== prevAfter && auHasUnhydratedRows()) {
           return walkForward();
         }
       });
@@ -151,12 +158,19 @@
 
     function walkBackward() {
       if (!current() || st.end || !st.before || !auHasUnhydratedRows()) return Promise.resolve();
+      var prevBefore = st.before;
       return auFetchEventsPage(sessionId, "&before=" + encodeURIComponent(st.before)).then(function (page) {
         if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
+        var incomplete = !!(page && page.incomplete);
         auMergeHydrationEvents(st, evs);
+        // Keep the cursor so a later pass asks again.
+        if (incomplete && (!page.before || page.before === prevBefore)) {
+          auApplyHydration(st.events, false);
+          return;
+        }
         st.before = page && page.before ? page.before : "";
-        st.end = !!(page && page.end) || !st.before;
+        st.end = !incomplete && (!!(page && page.end) || !st.before);
         auApplyHydration(st.events, false);
         if (!st.end && st.before && auHasUnhydratedRows()) {
           return walkBackward();
@@ -172,7 +186,9 @@
         st.initialized = true;
         st.before = page && page.before ? page.before : "";
         st.after = page && page.after ? page.after : "";
-        st.end = !!(page && page.end) || !st.before;
+        var incomplete = !!(page && page.incomplete);
+        st.end = !incomplete && (!!(page && page.end) || !st.before);
+        if (incomplete && !st.before) st.initialized = false;
         auMergeHydrationEvents(st, evs);
         auApplyHydration(st.events, false);
       });
@@ -184,7 +200,7 @@
       if (!current()) return;
       st.pending = false;
       st.staleRetried = false;
-      if (st.end) auApplyHydration(st.events, true);
+      if (st.end && !forwardUnknown) auApplyHydration(st.events, true);
     }).catch(function (err) {
       if (!current()) return;
       if (err && err.status === 410 && !st.staleRetried) {

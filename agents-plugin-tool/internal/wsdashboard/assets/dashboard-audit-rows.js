@@ -367,14 +367,17 @@
 
     // since <= at < until, newest page first, bounded: a capped result is ok
     // with capped=true and floor = the oldest fetched event's time, so the
-    // caller claims coverage only down to there.
+    // caller claims coverage only down to there, and none without a floor. An
+    // incomplete page (the server's scan budget ran out) continues from its
+    // cursor however few events it holds; its cursor may lie below them, so
+    // the floor stays at or above what was scanned. unknown=true says the walk
+    // stopped short of the events it was asked for, so it is not done.
     function auFetchInterval(since, until, updateLatestAfter) {
       if (!auRowsRid || !window.fetch) return Promise.resolve({ ok: false });
       var before = "";
       var restarted = false;
       var anyAdded = false;
-      var maxPages = since ? AU_MAX_INTERVAL_PAGES : 1;
-      var pages = 0, floor = "";
+      var pages = 0, floor = "", got = 0;
       var epoch = auEpoch, candidateAfter = "";
       function step() {
         if (epoch !== auEpoch) return Promise.resolve({ ok: false });
@@ -394,18 +397,25 @@
           return r.json();
         }).then(function (page) {
           if (epoch !== auEpoch) return { ok: false };
-          if (page && page.restart) { pages = 0; return step(); }
+          if (page && page.restart) { pages = 0; got = 0; floor = ""; candidateAfter = ""; return step(); }
           pages++;
           if (page && Array.isArray(page.events) && page.events.length) {
             if (auStoreEvents(page.events)) anyAdded = true;
             floor = page.events[0].at || floor;
+            got += page.events.length;
           }
-          if (updateLatestAfter && !before && page && page.after) candidateAfter = page.after;
-          var more = page && !page.end && page.before;
-          if (!more || pages >= maxPages) {
+          // The first page holding events is the newest one.
+          if (updateLatestAfter && !candidateAfter && page && page.after) candidateAfter = page.after;
+          var incomplete = !!(page && page.incomplete);
+          var stuck = incomplete && (!page.before || page.before === before);
+          var more = !stuck && page && !page.end && page.before;
+          // With no lower bound the walk reads one page's worth of events.
+          var short = incomplete && got < AU_EVENT_PAGE_LIMIT;
+          if (!more || pages >= (since || short ? AU_MAX_INTERVAL_PAGES : 1)) {
             if (candidateAfter) auLatestAfter = candidateAfter;
             if (anyAdded) auScheduleReconcile();
-            return { ok: true, page: page, epoch: epoch, capped: !!more, floor: more ? floor : "" };
+            var capped = !!more || stuck;
+            return { ok: true, page: page, epoch: epoch, capped: capped, unknown: stuck || short, floor: capped ? floor : "" };
           }
           before = page.before;
           // One page per frame: parsing and storing the next page never piles
@@ -416,9 +426,11 @@
       return step();
     }
 
-    // The lower bound a fetch of `wanted` actually covers.
+    // The lower bound a fetch of `wanted` actually covers; "" claims nothing.
     function auCoveredFrom(res, wanted) {
-      return res && res.capped && res.floor && auCmpStrNs(res.floor, wanted) > 0 ? res.floor : wanted;
+      if (!res || !res.capped) return wanted;
+      if (!res.floor) return "";
+      return auCmpStrNs(res.floor, wanted) > 0 ? res.floor : wanted;
     }
 
     function auRefreshLatestAfter() {
@@ -449,7 +461,7 @@
               page.events.forEach(function (ev) { if (ev && ev.kind === "subagent") auNewAgents.add(ev); });
               auScheduleReconcile();
             }
-            if (page && page.events && page.events.length && nextAfter && nextAfter !== cursor) return auYield().then(step);
+            if (page && (page.incomplete || (page.events && page.events.length)) && nextAfter && nextAfter !== cursor) return auYield().then(step);
             return { ok: true };
           });
         }).catch(function () { return { ok: false }; });

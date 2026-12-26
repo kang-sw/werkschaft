@@ -429,7 +429,6 @@
     return { status: "error", httpStatus: code, message: msg, entries: [] };
   }
 
-  // Whitelist-only copy of one server entry (sanitized again as defense in depth).
   function optionalServerNumber(value, round) {
     if (typeof value !== "number" || !isFinite(value) || value < 0) return null;
     return round ? Math.round(value * 100) / 100 : value;
@@ -453,6 +452,7 @@
     return Object.keys(out).length ? out : null;
   }
 
+  // Whitelist-only copy of one server entry (sanitized again as defense in depth).
   function sanitizeServerEntry(e) {
     if (!e || typeof e !== "object") return null;
     var method = typeof e.method === "string" ? e.method.toUpperCase() : "";

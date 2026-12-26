@@ -454,6 +454,8 @@
   "js.audit.err.generic.title": "无法加载审计事件",
   "js.audit.err.gone.sub": "此事件已不在此会话的审计环中。",
   "js.audit.err.gone.title": "事件未保留",
+  "js.audit.err.incomplete.sub": "审计历史尚未全部读取。请重试以继续。",
+  "js.audit.err.incomplete.title": "搜索尚未完成",
   "js.audit.err.retry": "重试",
   "js.audit.err.stale.action": "从最早位置重新开始",
   "js.audit.err.stale.sub": "较旧的保留事件已轮转超出此游标。",

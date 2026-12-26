@@ -536,7 +536,7 @@ test('Antigravity approval audit requests pair with the live owner by call ID', 
 
 for (const failedPart of ['bundle', 'body']) {
   test('reopening the inline audit preview retries a failed HTTP ' + failedPart, async () => {
-    const bundle = '/s/s1/audit/events?call=c1';
+    const bundle = '/s/s1/audit/events?call=c1&include_archived=0';
     const body = '/s/s1/audit/event/in1?part=in&len=4096';
     const calls = [];
     let finishFailure;
@@ -1027,7 +1027,7 @@ test('subagent audit rows attach to nearby wake owner, spawn call, or covering t
 
 for (const initialInflight of [false, true]) {
   test('running duration never refetches completion, initial inflight=' + initialInflight, async () => {
-    const bundle = '/s/s1/audit/events?call=c1';
+    const bundle = '/s/s1/audit/events?call=c1&include_archived=0';
     const urls = [];
     let completed = false, release;
     const f = turnFixture(false, async url => {
@@ -1036,7 +1036,7 @@ for (const initialInflight of [false, true]) {
       if (initialInflight && urls.length === 1) {
         await new Promise(resolve => { release = resolve; });
       }
-      return auditPage({ events: completed ? [{ id: 'result', call_id: 'c1', kind: 'tool_result' }] : [] });
+      return auditPage({ call: { id: 'in1' }, events: completed ? [{ id: 'result', call_id: 'c1', kind: 'tool_result' }] : [] });
     });
     const row = f.call.querySelector('.au-row');
     row.classList.add('au-run');
@@ -2137,4 +2137,127 @@ test('audit display handles history replay and live incremental updates with ind
   assert.equal(failRow.querySelector('.au-pv').textContent, 'failed · exit 3 · policy failed');
   assert.equal(failRow.querySelector('.au-pv').title, 'failed · exit 3 · policy failed');
   assert.equal(turn.querySelector('.turn-audit-counts').textContent, 'Hook 3 · Thinking 1');
+});
+
+function inlinePreview(answer) {
+  const urls = [];
+  const f = turnFixture(false, async url => {
+    urls.push(url);
+    if (url.includes('/events?call=')) return answer(url);
+    return auditPage({ data: url.includes('part=out') ? 'output' : 'input', end: true });
+  });
+  const toggle = async (open) => {
+    f.call.toggleAttribute('open', open);
+    f.dom.doc.dispatchEvent({ type: 'toggle', target: f.call });
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+  };
+  const lookups = () => urls.filter(u => u.includes('/events?call='));
+  return { f, urls, toggle, lookups };
+}
+const rawLookup = '/s/s1/audit/events?call=c1&include_archived=0';
+const archiveLookup = '/s/s1/audit/events?call=c1&include_archived=1';
+const heldCall = {
+  call: { id: 'in1', in_bytes: 5 },
+  events: [{ id: 'r1', call_id: 'c1', kind: 'tool_result', out_bytes: 6 }]
+};
+
+test('inline preview of a call RAW holds sends exactly one lookup', async () => {
+  const p = inlinePreview(() => auditPage(heldCall));
+  await p.toggle(true);
+  assert.deepEqual(p.lookups(), [rawLookup]);
+  assert.equal(p.f.call.querySelector('.au-call-input')?.textContent, 'input');
+});
+
+test('inline preview falls back to the archive and shows its input and output', async () => {
+  const p = inlinePreview(url => auditPage(url === rawLookup ? { call: null, events: [] } : heldCall));
+  await p.toggle(true);
+  assert.deepEqual(p.lookups(), [rawLookup, archiveLookup]);
+  assert.equal(p.f.call.querySelector('.au-call-input')?.textContent, 'input');
+  assert.ok(p.urls.some(u => u.includes('/event/r1?part=out')), p.urls.join(' '));
+});
+
+for (const [label, archive] of [
+  ['fails', () => ({ ok: false, status: 503 })],
+  ['is incomplete without a call', () => auditPage({ call: null, events: [], incomplete: true })]
+]) {
+  test('inline preview renders no partial answer and retries when the archive lookup ' + label, async () => {
+    let recovered = false;
+    const p = inlinePreview(url => {
+      if (url === rawLookup) return auditPage({ call: null, events: heldCall.events });
+      return recovered ? auditPage(heldCall) : archive();
+    });
+    await p.toggle(true);
+    assert.deepEqual(p.urls, [rawLookup, archiveLookup]);
+    assert.equal(p.f.call.hasAttribute('data-au-preview'), false);
+    assert.equal(p.f.call.querySelector('.au-call-input'), null);
+    recovered = true;
+    await p.toggle(false);
+    await p.toggle(true);
+    assert.deepEqual(p.lookups(), [rawLookup, archiveLookup, rawLookup, archiveLookup]);
+    assert.equal(p.f.call.querySelector('.au-call-input')?.textContent, 'input');
+  });
+}
+
+const spanFrom = '2026-11-20T10:00:00Z';
+const incompletePage = (before, events = []) => ({ events, before, after: '', end: false, incomplete: true });
+function pagedRows(pages) {
+  const urls = [];
+  const h = raceRowsHarness(async url => {
+    urls.push(url);
+    return auditPage(pages[Math.min(urls.length, pages.length) - 1]);
+  });
+  return { ...h, urls };
+}
+
+for (const since of [spanFrom, '']) {
+  const span = since ? 'bounded' : 'unbounded';
+  test(span + ' interval fetch continues over an incomplete empty page', async () => {
+    const { ctx, urls } = pagedRows([incompletePage('cur1'), { events: [{ id: 'a', kind: 'thinking', at: spanFrom }], end: true }]);
+    const res = await ctx.auFetchInterval(since, '', false);
+    assert.equal(urls.length, 2);
+    assert.equal(urlParams(urls[1]).get('before'), 'cur1');
+    assert.equal(res.capped, false);
+    assert.equal(res.unknown, false);
+    assert.ok(ctx.auEventsById.a);
+  });
+  for (const [label, pages, requests] of [
+    ['a repeated cursor', [incompletePage('cur1'), incompletePage('cur1')], 2],
+    ['a missing cursor', [incompletePage('')], 1]
+  ]) {
+    test(span + ' interval fetch stops unknown and claims no coverage on ' + label, async () => {
+      const { ctx, urls } = pagedRows(pages);
+      const res = await ctx.auFetchInterval(since, '', false);
+      assert.equal(urls.length, requests);
+      assert.equal(res.unknown, true);
+      assert.equal(res.capped, true);
+      assert.equal(ctx.auCoveredFrom(res, since), '');
+    });
+  }
+}
+
+test('coverage floor stays at the returned events when the resume cursor lies below them', async () => {
+  const at = '2026-11-20T10:00:05Z';
+  const { ctx } = pagedRows([incompletePage('deep', [{ id: 'a', kind: 'thinking', at }]), incompletePage('deep')]);
+  const res = await ctx.auFetchInterval(spanFrom, '', false);
+  assert.equal(res.unknown, true);
+  assert.equal(ctx.auCoveredFrom(res, spanFrom), at);
+});
+
+test('a stuck walk marks neither coverage nor the unbounded fetch done', async () => {
+  const { ctx, dom } = pagedRows([incompletePage('')]);
+  dom.doc.dispatchEvent({ type: 'ws-entries-merged', detail: { oldestAt: spanFrom } });
+  await ctx.auFetchQueue;
+  assert.equal(ctx.auCoveredSince, '');
+  dom.doc.dispatchEvent({ type: 'ws-history-page', detail: { oldestAt: '', end: true, empty: true } });
+  await ctx.auFetchQueue;
+  assert.equal(ctx.auUnboundedDone, false);
+});
+
+test('live refresh continues over an incomplete empty page', async () => {
+  const { ctx, urls } = pagedRows([{ events: [], after: 'scanned', incomplete: true, end: true }, { events: [], after: 'scanned', end: true }]);
+  ctx.auLatestAfter = 'start';
+  await ctx.auRefreshLatestAfter();
+  assert.equal(urls.length, 2);
+  assert.equal(urlParams(urls[1]).get('after'), 'scanned');
 });

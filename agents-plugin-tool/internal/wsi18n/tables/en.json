@@ -454,6 +454,8 @@
   "js.audit.err.generic.title": "Could not load audit event",
   "js.audit.err.gone.sub": "This event is no longer in the session's audit ring.",
   "js.audit.err.gone.title": "Event not retained",
+  "js.audit.err.incomplete.sub": "Not all of the audit history was read. Retry to continue.",
+  "js.audit.err.incomplete.title": "Search not finished",
   "js.audit.err.retry": "Retry",
   "js.audit.err.stale.action": "Restart from oldest",
   "js.audit.err.stale.sub": "Older retained events rotated past this cursor.",

@@ -454,6 +454,8 @@
   "js.audit.err.generic.title": "Audit-Ereignis konnte nicht geladen werden",
   "js.audit.err.gone.sub": "Dieses Ereignis ist nicht mehr im Audit-Ring der Sitzung.",
   "js.audit.err.gone.title": "Ereignis nicht erhalten",
+  "js.audit.err.incomplete.sub": "Der Audit-Verlauf wurde nicht vollständig gelesen. Zum Fortsetzen erneut versuchen.",
+  "js.audit.err.incomplete.title": "Suche nicht abgeschlossen",
   "js.audit.err.retry": "Erneut versuchen",
   "js.audit.err.stale.action": "Ab dem ältesten neu starten",
   "js.audit.err.stale.sub": "Ältere Ereignisse wurden über diesen Cursor hinaus rotiert.",

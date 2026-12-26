@@ -7,7 +7,7 @@
           return auFetchInterval(oldest, "", true).then(function (res) {
             if (res && res.ok && res.epoch === auEpoch) {
               var cov = auCoveredFrom(res, oldest);
-              if (!auCoveredSince || auCmpStrNs(cov, auCoveredSince) < 0) auCoveredSince = cov;
+              if (cov && (!auCoveredSince || auCmpStrNs(cov, auCoveredSince) < 0)) auCoveredSince = cov;
             }
           });
         });
@@ -15,7 +15,7 @@
         auEnqueue(function () {
           if (auUnboundedDone) return Promise.resolve();
           return auFetchInterval("", "", true).then(function (res) {
-            if (res && res.ok && res.epoch === auEpoch) auUnboundedDone = true;
+            if (res && res.ok && !res.unknown && res.epoch === auEpoch) auUnboundedDone = true;
           });
         });
       }
@@ -32,7 +32,7 @@
         if (d.empty && d.end && !oldest) {
           if (!auUnboundedDone) {
             p = auFetchInterval("", "", true).then(function (res) {
-              if (res && res.ok && res.epoch === auEpoch) auUnboundedDone = true;
+              if (res && res.ok && !res.unknown && res.epoch === auEpoch) auUnboundedDone = true;
             });
           }
           return p;
@@ -40,12 +40,12 @@
         if (oldest && auCoveredSince && auCmpStrNs(oldest, auCoveredSince) < 0) {
           var prevUpper = auCoveredSince;
           p = auFetchInterval(oldest, prevUpper, false).then(function (res) {
-            if (res && res.ok && res.epoch === auEpoch) auCoveredSince = auCoveredFrom(res, oldest);
+            if (res && res.ok && res.epoch === auEpoch) auCoveredSince = auCoveredFrom(res, oldest) || auCoveredSince;
             return res;
           });
         } else if (oldest && !auCoveredSince) {
           p = auFetchInterval(oldest, "", true).then(function (res) {
-            if (res && res.ok && res.epoch === auEpoch) auCoveredSince = auCoveredFrom(res, oldest);
+            if (res && res.ok && res.epoch === auEpoch) auCoveredSince = auCoveredFrom(res, oldest) || auCoveredSince;
             return res;
           });
         }
@@ -54,7 +54,7 @@
             // A capped span leaves a gap above `oldest`; rows below it wait.
             if (pageEpoch !== auEpoch || !res || !res.ok || res.capped) return;
             return auFetchInterval("", oldest, false).then(function (res) {
-              if (res && res.ok && res.epoch === auEpoch) auOpenBelowDone = true;
+              if (res && res.ok && !res.unknown && res.epoch === auEpoch) auOpenBelowDone = true;
             });
           });
         }
@@ -77,13 +77,13 @@
           return auFetchInterval(auCoveredSince || oldest, "", true).then(function (res) {
             if (res && res.ok && res.epoch === auEpoch) {
               var cov = auCoveredFrom(res, oldest);
-              if (!auCoveredSince || auCmpStrNs(cov, auCoveredSince) < 0) auCoveredSince = cov;
+              if (cov && (!auCoveredSince || auCmpStrNs(cov, auCoveredSince) < 0)) auCoveredSince = cov;
             }
           });
         }
         if (d.empty && !oldest) {
           return auFetchInterval("", "", true).then(function (res) {
-            if (res && res.ok && res.epoch === auEpoch) auUnboundedDone = true;
+            if (res && res.ok && !res.unknown && res.epoch === auEpoch) auUnboundedDone = true;
           });
         }
         return Promise.resolve();
@@ -212,8 +212,13 @@
       detail.setAttribute("data-au-tok-snap", tokEl ? tokEl.textContent.trim() : "");
       detail.setAttribute("data-au-out-inflight", "");
       var base = "/s/" + encodeURIComponent(auRowsRid) + "/audit", settled = false, failed = false, applied = false;
-      auInlineJSON(base + "/events?call=" + encodeURIComponent(call)).then(function (bundle) {
-        if (!bundle || epoch !== (typeof auEpoch === "number" ? auEpoch : 0) || !detail.isConnected) return;
+      function current() { return epoch === (typeof auEpoch === "number" ? auEpoch : 0) && detail.isConnected; }
+      auLookupCall(base + "/events?call=" + encodeURIComponent(call), auInlineJSON, current).then(function (found) {
+        var bundle = found && found.answer;
+        if (!bundle || !current()) return;
+        // Applying a partial answer would set data-au-preview and block the
+        // retry on the next open.
+        if (found.error || (bundle.incomplete && !bundle.call)) throw found.error || new Error("Audit preview incomplete");
         var result = (bundle.events || []).find(function (ev) { return auIsResultSummary(ev, call); });
         settled = !!result;
         return Promise.all([auInlineCallBody(base, bundle.call, "in"), auInlineCallBody(base, result, "out")]);

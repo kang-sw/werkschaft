@@ -454,6 +454,8 @@
   "js.audit.err.generic.title": "Impossibile caricare l’evento",
   "js.audit.err.gone.sub": "Questo evento non è più nell’anello di audit.",
   "js.audit.err.gone.title": "Evento non conservato",
+  "js.audit.err.incomplete.sub": "Non è stata letta tutta la cronologia di audit. Riprova per continuare.",
+  "js.audit.err.incomplete.title": "Ricerca non completata",
   "js.audit.err.retry": "Riprova",
   "js.audit.err.stale.action": "Ricomincia dal più vecchio",
   "js.audit.err.stale.sub": "Eventi più vecchi hanno superato questo cursore.",

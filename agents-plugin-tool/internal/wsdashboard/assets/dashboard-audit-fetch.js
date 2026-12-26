@@ -20,11 +20,19 @@
       options.signal = ctl.signal;
     }
     return fetch(url, options).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
+      if (!r.ok) return r.text().then(function (msg) {
+        // A 404 marked incomplete means the scan budget ran out, not a miss.
+        var incomplete = false;
+        if (r.status === 404) { try { incomplete = JSON.parse(msg).incomplete === true; } catch (_) {} }
+        throw { status: r.status, message: msg, incomplete: incomplete };
+      });
       return r.json();
     }).finally(function () {
       if (ctl) { auRequests.delete(ctl); if (win) win.requests.delete(ctl); }
     });
+  }
+  function auErrorState(err) {
+    return { status: err && err.status || 0, message: err && err.message || String(err), incomplete: !!(err && err.incomplete) };
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     auControllerEpoch++;
@@ -454,6 +462,8 @@
     var outErr = win.tab === "out" && !win.inspectEventId && win.resultError;
     var outLoading = win.tab === "out" && !win.inspectEventId && win.resultLoading && !win.resultEnvelope;
     if (tbar) tbar.hidden = !codeTab || !!win.errorState || !!win.emptyState || !!outErr || !!outLoading;
+    var partialEl = win.el.querySelector(".au-partial");
+    if (partialEl) partialEl.hidden = !win.partialCall || !!win.loading || !!win.errorState;
     if (wrapBtn) wrapBtn.setAttribute("aria-pressed", win.wrap ? "true" : "false");
 
     if (win.loading) {
@@ -551,6 +561,22 @@
     return ev.kind === "tool_result" || (ev.kind === "subagent" && ev.subkind === "tool_result");
   }
 
+  // One call lookup, RAW first: the archive is scanned only for a call RAW does
+  // not hold, and its answer replaces the RAW one. Resolves null once current()
+  // turns false. A failed archive request resolves with the RAW answer and the
+  // error, so each caller decides what a partial answer is worth.
+  function auLookupCall(url, fetchJSON, current) {
+    return fetchJSON(url + "&include_archived=0").then(function (raw) {
+      if (!current()) return null;
+      if (raw && raw.call) return { answer: raw };
+      return fetchJSON(url + "&include_archived=1").then(function (answer) {
+        return current() ? { answer: answer } : null;
+      }, function (error) {
+        return current() ? { answer: raw, error: error } : null;
+      });
+    });
+  }
+
   function auAutoEventTab(ev) {
     if (!ev) return "in";
     if (ev.kind === "other") return "raw";
@@ -600,7 +626,7 @@
     }).catch(function (err) {
       if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
-      win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
+      win.errorState = auErrorState(err);
       auRenderWindowBody(win);
     });
   }
@@ -634,7 +660,7 @@
       if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.resultLoading = false;
       win.resultEnvelope = null;
-      win.resultError = { status: err && err.status || 0, message: err && err.message || String(err) };
+      win.resultError = auErrorState(err);
       auRenderWindowBody(win);
     });
   }

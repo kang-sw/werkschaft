@@ -498,6 +498,9 @@
 
   function auRenderWindowError(errState) {
     if (!errState) return "";
+    if (errState.incomplete) {
+      return '<div class="au-state"><strong>' + auEsc(wsT("js.audit.err.incomplete.title")) + "</strong><span>" + auEsc(wsT("js.audit.err.incomplete.sub")) + '</span><button type="button" class="au-retry-btn" data-au-retry>' + auEsc(wsT("js.audit.err.retry")) + "</button></div>";
+    }
     if (errState.status === 410) {
       return '<div class="au-state"><strong>' + auEsc(wsT("js.audit.err.stale.title")) + "</strong><span>" + auEsc(wsT("js.audit.err.stale.sub")) + '</span><button type="button" class="au-retry-btn" data-au-restart>' + auEsc(wsT("js.audit.err.stale.action")) + "</button></div>";
     }
@@ -544,6 +547,7 @@
           '<button type="button" class="au-wbtn au-wrap-btn" aria-pressed="true">' + auEsc(wsT("js.audit.wrap")) + "</button>" +
           '<button type="button" class="au-wbtn au-copy-btn">' + auEsc(wsT("js.audit.copy")) + "</button>" +
         "</div>" +
+        '<div class="au-partial" hidden><span>' + auEsc(wsT("js.audit.err.incomplete.sub")) + '</span><button type="button" class="au-retry-btn" data-au-retry-call>' + auEsc(wsT("js.audit.err.retry")) + "</button></div>" +
         '<div class="au-panel" role="tabpanel"></div>' +
       "</div>" +
       '<div class="au-resize" aria-hidden="true"></div>';
