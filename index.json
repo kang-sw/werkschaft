@@ -368,19 +368,6 @@
         }
       }
     },
-    "261226-bug-audit-call-archive-scan-and-latency-observability": {
-      "registered_at": "2026-12-26T10:30:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T10:43:38Z",
-        "impl": {
-          "branch": "impl/develop/cramp-bolt-truce"
-        }
-      }
-    },
     "261226-bug-claude-reload-ws-tool-loss-recovery": {
       "registered_at": "2026-12-26T12:25:14Z",
       "lease": {
@@ -394,31 +381,8 @@
         }
       }
     },
-    "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
-      "registered_at": "2026-12-26T10:41:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T14:27:25Z"
-      }
-    },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
       "registered_at": "2026-12-26T12:48:50Z"
-    },
-    "261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub": {
-      "registered_at": "2026-12-26T10:40:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T11:45:22Z",
-        "impl": {
-          "branch": "impl/develop/unwed-drown-mummy"
-        }
-      }
     },
     "261226-bug-scenery-world-cones-and-pits": {
       "registered_at": "2026-12-26T13:49:27Z"
@@ -481,32 +445,6 @@
         }
       }
     },
-    "261226-bug-worker-final-result-lost-before-child-checkpoint": {
-      "registered_at": "2026-12-26T12:42:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T12:53:53Z",
-        "impl": {
-          "branch": "impl/develop/width-thus-bats"
-        }
-      }
-    },
-    "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
-      "registered_at": "2026-12-26T10:44:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T12:07:30Z",
-        "impl": {
-          "branch": "impl/develop/guy-dares-fog"
-        }
-      }
-    },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
@@ -549,19 +487,6 @@
         "touched_at": "2026-12-26T13:24:13Z",
         "impl": {
           "branch": "impl/develop/gray-rogue-rival"
-        }
-      }
-    },
-    "261226-feat-preview-card-live-watch-session-persistence": {
-      "registered_at": "2026-12-26T13:04:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:21:36Z",
-        "impl": {
-          "branch": "impl/develop/coke-romp-wand"
         }
       }
     },
@@ -716,19 +641,6 @@
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
     },
-    "261227-bug-reload-after-session-swap-spurious-leave-prompt": {
-      "registered_at": "2026-12-26T16:13:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:02:52Z",
-        "impl": {
-          "branch": "impl/develop/unwed-doily-debit"
-        }
-      }
-    },
     "261227-bug-script-line-start-map-over-size-ceiling": {
       "registered_at": "2026-12-26T17:35:12Z",
       "lease": {
@@ -744,19 +656,6 @@
     },
     "261227-bug-small-visual-faults-from-browser-lane": {
       "registered_at": "2026-12-26T17:42:37Z"
-    },
-    "261227-bug-window-resize-cancels-armed-capture": {
-      "registered_at": "2026-12-26T16:13:34Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:02:39Z",
-        "impl": {
-          "branch": "impl/develop/bunny-that-prone"
-        }
-      }
     },
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
