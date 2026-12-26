@@ -700,19 +700,6 @@
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
       "registered_at": "2026-12-26T12:59:28Z"
     },
-    "261226-refactor-live-snapshot-publish-single-parse-sharing": {
-      "registered_at": "2026-12-26T12:59:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:21:28Z",
-        "impl": {
-          "branch": "impl/develop/apple-stark-elves"
-        }
-      }
-    },
     "261226-refactor-rationale-corpus-cache-idle-expiry-and-singleflight": {
       "registered_at": "2026-12-26T13:02:17Z",
       "lease": {
