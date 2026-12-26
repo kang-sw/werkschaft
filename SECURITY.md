@@ -133,7 +133,7 @@ ARM64 remain separate downloads with their own `SHA256SUMS`.
 ### Verifying downloads
 
 Use the asset and digest from the **same release**. The
-[download page](https://kang-sw.github.io/werkschaft/#download) shows published
+[download page](https://kang-sw.github.io/werkschaft/install.html) shows published
 GUI assets with their GitHub SHA-256 digests and disables missing formats.
 Compute the downloaded file's digest and compare all 64 hexadecimal characters:
 

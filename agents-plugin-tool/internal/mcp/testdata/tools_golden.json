@@ -1020,7 +1020,7 @@
     "name": "fs.read"
   },
   {
-    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind finds definitions, usages or code/comment/string zones (limit 20) as line-range rows; text fills short pages. See ws/doc.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. Symbols and outlines: code.symbols. See ws/doc.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1046,49 +1046,11 @@
           "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
-        "kind": {
-          "anyOf": [
-            {
-              "enum": [
-                "def",
-                "fn",
-                "method",
-                "type",
-                "const",
-                "var",
-                "macro",
-                "test",
-                "possible_call",
-                "import",
-                "type_ref",
-                "ref",
-                "code",
-                "comment",
-                "string"
-              ],
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ]
-        },
         "limit": {
           "type": "integer"
         },
         "literal": {
           "type": "boolean"
-        },
-        "match_in": {
-          "enum": [
-            "name",
-            "signature",
-            "all"
-          ],
-          "type": "string"
         },
         "mode": {
           "enum": [
@@ -4480,7 +4442,7 @@
     "name": "playbook.render"
   },
   {
-    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.",
+    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch. Attach one-shot or situational commands as command; standing, reusable ones belong to session.register_user_command.",
     "inputSchema": {
       "properties": {
         "alarm_id": {
@@ -4488,7 +4450,7 @@
           "type": "string"
         },
         "command": {
-          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
+          "description": "One inspectable one-shot bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
           "properties": {
             "cwd": {
               "type": "string"
@@ -4617,7 +4579,7 @@
     "name": "session.roster"
   },
   {
-    "description": "Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [run] [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e. The -- separator is required. Inspect with session.list_user_commands.",
+    "description": "Hosted leads only. Register a persistent bash card by stable id, only for standing, reusable workflow commands; one-shot or situational ones go via session.call_user command. The user approves each run. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [run] [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e. The -- separator is required.",
     "inputSchema": {
       "properties": {
         "command": {
@@ -4637,7 +4599,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Stable command id. Reuse to update.",
+          "description": "Long-lived command id. Reuse to update.",
           "type": "string"
         },
         "label": {
@@ -5369,6 +5331,7 @@
             "extensions",
             "profiles",
             "account",
+            "http_auth",
             "voice",
             "companion",
             "companion_avatars",
@@ -6975,5 +6938,165 @@
       "type": "object"
     },
     "name": "router.escalate_to_lead"
+  },
+  {
+    "description": "Tree-sitter symbols: omit pattern for a file/dir outline; with pattern find definitions, or AST-classified calls/imports/refs and code/comment/string zones. Line-range rows, limit 20 (outline 100). Raw text: fs.grep. See ws/doc.",
+    "inputSchema": {
+      "properties": {
+        "case_insensitive": {
+          "type": "boolean"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "type": "string"
+        },
+        "glob": {
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "def",
+                "fn",
+                "method",
+                "type",
+                "const",
+                "var",
+                "macro",
+                "test",
+                "possible_call",
+                "import",
+                "type_ref",
+                "ref",
+                "code",
+                "comment",
+                "string"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "literal": {
+          "type": "boolean"
+        },
+        "match_in": {
+          "enum": [
+            "name",
+            "signature",
+            "all"
+          ],
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "path": {
+          "description": "File or directory; absolute, or root-relative unless split. Defaults to the session root.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "RE2 pattern; exact text if literal=true. Omit for an outline of path.",
+          "type": "string"
+        },
+        "respect_gitignore": {
+          "type": "boolean"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "code.symbols"
+  },
+  {
+    "description": "Top-level leads only. Propose non-secret auth recipe; owner enters secret. Returns pending; outcome by mail. See ws/doc.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "description": "Optional one-label host alias.",
+          "type": "string"
+        },
+        "auth_method": {
+          "description": "Suggested method; the owner may override it.",
+          "enum": [
+            "bearer",
+            "header",
+            "basic",
+            "query",
+            "oauth2_client_credentials"
+          ],
+          "type": "string"
+        },
+        "field": {
+          "description": "Header or query parameter name for header/query.",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Header value prefix for header.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Owner-facing reason (required).",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller's top-level lead session key.",
+          "type": "string"
+        },
+        "slot": {
+          "description": "Slot name: 1-64 lowercase letters, digits, '.', '_' or '-'.",
+          "type": "string"
+        },
+        "target_slot_id": {
+          "description": "Stored slot ID (slt_...) to change.",
+          "type": "string"
+        },
+        "target_url": {
+          "description": "HTTP(S) URL scope: host and optional path prefix the credential applies to.",
+          "type": "string"
+        },
+        "token_endpoint": {
+          "description": "Token URL; required for oauth2_client_credentials.",
+          "type": "string"
+        },
+        "visibility": {
+          "description": "Suggested visibility; defaults to explicit-grant.",
+          "enum": [
+            "default-shared",
+            "explicit-grant"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "target_url",
+        "slot",
+        "auth_method",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "name": "http_auth.request_secret"
   }
 ]

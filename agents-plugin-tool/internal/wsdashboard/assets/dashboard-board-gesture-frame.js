@@ -274,7 +274,7 @@ function reset() {
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
   resetCol = col;
   clearRuntime(); pending.clear(); forgetEcho();
-  // The ask dock's reserve belongs to the board it sat on: the next board
+  // The stuck jump bar's reserve belongs to the board it sat on: the next board
   // reports its own (pill-pager re-delivers on its first scan).
   anchorSized.dock = 0; if (viewSizes) delete viewSizes.dock;
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;

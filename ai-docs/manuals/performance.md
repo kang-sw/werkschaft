@@ -44,16 +44,21 @@ never require eager preload of history.
    write on the interactive path is user-visible latency. Active-store pattern: update memory,
    append, return.
 6. **Spawn a process only when no in-process route exists.** A new process is
-   scanned at launch and pays every file touch of its startup. Resident `ws-mcp`
-   processes are capped at **max 3 per owner/cache root** in same-version steady
-   state — 1 daemon, 1 Core holder, 1 PTY holder. Under the `0.56.0` **T3** clean
+   scanned at launch and pays every file touch of its startup. The steady-state
+   resident `ws-mcp` budget is **3 per owner/cache root** — 1 daemon, 1 Core
+   holder, 1 PTY holder. Under the `0.56.0` **T3** clean
    Core cutover (`(5792)=a`), eligible adapter shards run inside the Core holder
    with zero standalone `kind=shard` processes or fallback selection. Only three
    closed conditional exceptions apply; any change to them needs owner approval
    under Rule 8: remote host lock workers (`lock-remote-*`), build-hash-mismatch or
    non-pipe native lock fallback, and the direct CLI `serve --stdio` bridge.
-   Same-supported-minor holder generation drain is transient lifecycle work,
-   one-shot `wssplash` is non-resident, legacy Python holders are drain-only,
+   Same-supported-minor holder generation drain is transient lifecycle work: a
+   draining superseded Core process retained across a graceful reload under
+   `(7420)=a` waits on its bound live execs/turns without forced termination and
+   sits outside the steady-state 3-process count, with no hard numeric ceiling
+   for this expected exception. Prolonged superseded-Core residency is surfaced
+   via alert-only max-age / retirement-parking logs, not forced stop. One-shot
+   `wssplash` is non-resident, legacy Python holders are drain-only,
    `lock-supervisor` is dispatch-only. Default and CI suites enforce this immediately via AST
    classification in
    [`TestSelfSpawnGuard`](../../agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go)

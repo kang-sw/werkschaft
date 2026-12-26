@@ -23,6 +23,16 @@ import (
 // blocking — while traversal still passes through them to owned
 // descendants of an owned root. ownUser == "" blocks every candidate.
 func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown) cutoverScopeResult {
+	return computeCutoverScopeRelay(procs, bases, ownUser, selfPID, known, relayAncestryState{})
+}
+
+// computeCutoverScopeRelay is computeCutoverScope with the committed
+// relay ancestry input (see applyRelayAncestry): an accepted, re-proven
+// attestation widens the exclusion set by the attested starter and its
+// kernel ancestor chain; an unprovable attestation, an incomplete
+// attested chain, or a rejected attestation with an older possible
+// starter alive makes ancestry incomplete, blocking every kill.
+func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown, relay relayAncestryState) cutoverScopeResult {
 	if known == nil {
 		known = map[int]cutoverKnown{}
 	}
@@ -45,6 +55,14 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		}
 	}
 	ancestry, ancestryComplete := cutoverAncestry(byPID, selfPID)
+	ancestryGap := "self ancestry chain is absent or incomplete"
+	if ancestryComplete {
+		var relayGap string
+		ancestry, ancestryComplete, relayGap = applyRelayAncestry(byPID, selfPID, ownUser, ancestry, relay)
+		if !ancestryComplete {
+			ancestryGap = relayGap
+		}
+	}
 	foreign := func(p ProcInfo) bool {
 		return ownUser != "" && p.UID != "" && p.UID != ownUser
 	}
@@ -82,7 +100,7 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		}
 		switch {
 		case !ancestryComplete:
-			addBlocked(p, "self ancestry chain is absent or incomplete")
+			addBlocked(p, ancestryGap)
 		case ownUser == "":
 			addBlocked(p, "current user unknown; same-user proof unavailable")
 		case p.UID == "":
@@ -121,7 +139,7 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		case foreign(p):
 			delete(known, pid)
 		case !ancestryComplete:
-			addBlocked(p, "self ancestry chain is absent or incomplete")
+			addBlocked(p, ancestryGap)
 			delete(known, pid)
 		case ownUser == "" || p.UID == "":
 			addBlocked(p, "known descendant owner is unverifiable")
@@ -178,7 +196,7 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 				delete(known, kid)
 				queue = append(queue, frame{pid: kid}) // through-node only
 			case !ancestryComplete:
-				addBlocked(child, "self ancestry chain is absent or incomplete")
+				addBlocked(child, ancestryGap)
 				queue = append(queue, frame{pid: kid, blocked: true})
 			case ownUser == "":
 				addBlocked(child, "descendant owner is unverifiable")

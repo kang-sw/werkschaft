@@ -1,7 +1,7 @@
 import type { ToggleView } from "../session-hire-model.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
-import { mount, permissionCount } from "./session-controls-panel.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey } from "./session-controls.ts";
+import { curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from "./session-controls-panel.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, RestartKey } from "./session-controls.ts";
 
 interface Agent {
   id: string;
@@ -36,6 +36,7 @@ interface Agent {
   computer_use_access?: boolean;
   computer_use_access_effective?: boolean;
   curl_access?: boolean;
+  curl_slot_grants?: string[];
   ext_chat_access?: string[];
   ext_chat_access_effective?: string[];
 }
@@ -74,10 +75,18 @@ type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
   extChat: "ext_chat_access", computerUse: "computer_use_access", curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
+  curlSlotGrants: "curl_slot_grants",
 } as const;
 
 function ids(values?: string[]) {
-  return [...new Set((Array.isArray(values) ? values : []).map(id => id.trim()).filter(Boolean))].sort();
+  return [...new Set((Array.isArray(values) ? values : []).filter(id => typeof id === "string").map(id => id.trim()).filter(Boolean))].sort();
+}
+
+// Only an owner-controlled top-level lead may read the HTTP auth slot list
+// and change its grants; the backend refuses grants anywhere else.
+function slotEligible(st?: Agent) {
+  return !!st?.lead && !st.is_child && !st.parent && !st.parent_id && !!st.can_control && !st.companion_role
+    && st.status !== "closed" && st.status !== "handed_off";
 }
 
 function pending(st: Agent): RestartKey[] {
@@ -167,6 +176,10 @@ class LiveOwner {
   private legacyComputer = false;
   private probedComputer = false;
   private plugins: ControlPlugin[] = [];
+  private curlSlots?: CurlSlot[];
+  private curlSlotsStatus: CurlSlotsStatus = "idle";
+  private slotRead?: AbortController;
+  private slotSeq = 0;
   private hire?: ToggleView;
   private hireRead = 0;
   private hiringPending = false;
@@ -199,6 +212,7 @@ class LiveOwner {
         this.lifetime.abort();
         this.discovery?.abort();
         this.catalog?.abort();
+        this.slotRead?.abort();
         owners.delete(this.id);
         remember(this.id, {
           board: this.revision > 0 ? { on: this.confirmed, rev: this.revision } : undefined,
@@ -358,8 +372,36 @@ class LiveOwner {
     // The board-work bit is only projected by the individual GET.
     this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
     if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
+    if (!slotEligible(this.agent)) this.dropSlots();
+    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
     this.probeComputer();
     this.draw();
+  }
+
+  // A lost permission forgets the slot list at once; held grants stay server
+  // state and are never rewritten from here.
+  private dropSlots() {
+    this.slotRead?.abort();
+    this.slotRead = undefined;
+    ++this.slotSeq;
+    this.curlSlots = undefined;
+    this.curlSlotsStatus = "idle";
+  }
+
+  // The latest read wins; the previous list stays visible while it reloads.
+  private loadSlots() {
+    if (!slotEligible(this.agent)) return this.dropSlots();
+    this.slotRead?.abort();
+    const read = this.slotRead = new AbortController();
+    const seq = ++this.slotSeq;
+    if (!this.curlSlots) this.curlSlotsStatus = "loading";
+    void request<unknown>("/api/http-auth/slots", read.signal).then(({ data }) => {
+      if (read.signal.aborted || seq !== this.slotSeq || this.lifetime.signal.aborted) return;
+      this.slotRead = undefined;
+      this.curlSlots = curlSlotsFrom(data);
+      this.curlSlotsStatus = this.curlSlots ? "ready" : "error";
+      this.draw();
+    });
   }
 
   private async hiring() {
@@ -417,6 +459,7 @@ class LiveOwner {
       if (Array.isArray(data?.plugins)) this.plugins = data.plugins.filter(p => typeof p?.plugin_id === "string");
       this.draw();
     });
+    this.loadSlots();
     if (rail) return;
     const catalog = this.catalog = new AbortController();
     void request<{ harnesses: Support[] }>("/support/choices", catalog.signal).then(({ data }) => {
@@ -448,7 +491,8 @@ class LiveOwner {
       computerSupported: h?.computer_use_access ?? (!!h && computerEvidence),
       computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
       curlSupported: h?.curl_access === true,
-      curlAccess: !!st?.curl_access,
+      curlAccess: !!st?.curl_access, curlSlotGrants: ids(st?.curl_slot_grants),
+      curlSlots: this.curlSlots ?? [], curlSlotsStatus: this.curlSlotsStatus,
       convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
       hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
       hiringReason: this.hire?.reasonKey ? tr(this.hire.reasonKey) : "",
@@ -476,6 +520,8 @@ class LiveOwner {
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
       || (key === "curlAccess" && !s.curlSupported)
+      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSupported || !s.curlAccess
+        || !slotEligible(this.agent) || !curlGrantAllowed(s, value)))
       || (key === "hiring" && s.hiringDisabled)) return;
     void this.write(key, typeof value === "boolean" ? value : [...value]);
   }
@@ -517,6 +563,8 @@ class LiveOwner {
         : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
       if (refused) this.discover();
       if (key === "hiring") void this.hiring();
+      // A refused grant usually means the slot list changed underneath.
+      if (key === "curlSlotGrants") this.loadSlots();
     }
     this.draw();
     if (key !== "hiring") this.listeners.values().next().value?.refresh();

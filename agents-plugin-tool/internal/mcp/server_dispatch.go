@@ -305,7 +305,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -636,6 +636,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleUserCommandTool(ctx, req.ID, params.Name, params.Arguments)
 	case "session.request_hire", "session.roster":
 		return s.handleSessionHire(req.ID, params.Name, params.Arguments)
+	case httpAuthRequestSecretTool:
+		return s.handleHTTPAuthRequestSecret(req.ID, params.Arguments)
 	case sessionCallUserTool:
 		return s.handleSessionCallUser(ctx, req.ID, params.Arguments)
 	case "agenda.set":
@@ -688,7 +690,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
 		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
-	case "fs.read", "fs.grep", "fs.list", "fs.glob":
+	case "fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols":
 		return s.callFS(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)

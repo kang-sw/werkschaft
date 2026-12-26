@@ -382,6 +382,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "updates-popover-") {
+		if name, data := updatesPopoverAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "user-alert-") {
 		if name, data := userAlertAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

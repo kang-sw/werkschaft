@@ -1,0 +1,164 @@
+/* Werkschaft landing — focused hero, download CTA and 4-language tour video. */
+
+/* Hero */
+.lp-hero {
+  position:relative; overflow:clip;
+  min-height:calc(100svh - var(--nav-h) - 72px);
+  display:flex; align-items:center;
+  padding:clamp(64px, 11vh, 128px) 0 clamp(64px, 10vh, 112px);
+}
+.lp-aura {
+  position:absolute; left:50%; top:46%; z-index:0; pointer-events:none;
+  width:min(1180px, 100%); height:min(640px, 84vh);
+  transform:translate3d(-50%, -50%, 0);
+  background:
+    radial-gradient(closest-side at 44% 46%,
+      var(--glow-ember) 0%,
+      color-mix(in srgb, var(--glow-ember) 38%, transparent) 38%,
+      transparent 74%),
+    radial-gradient(closest-side at 58% 54%,
+      var(--glow-amber) 0%,
+      color-mix(in srgb, var(--glow-amber) 38%, transparent) 38%,
+      transparent 74%);
+}
+.lp-copy {
+  position:relative; z-index:1;
+  max-width:780px; margin:0 auto; text-align:center;
+  display:flex; flex-direction:column; align-items:center;
+}
+.hero-ci {
+  display:inline-flex; align-items:center; justify-content:center;
+  max-width:100%; line-height:0;
+}
+.hero-ci .ci-img { height:clamp(50px, 6.2vw, 74px); width:auto; max-width:min(100%, 392px); }
+.slogan {
+  margin-top:9px;
+  font-size:clamp(14px, 1.35vw, 15.5px); font-weight:400;
+  letter-spacing:.045em; line-height:1.4;
+  color:var(--wb-muted-fg);
+}
+.thesis {
+  margin-top:20px;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px 0;
+  font-size:clamp(13.5px, 1.25vw, 14.5px); line-height:1.45;
+  color:color-mix(in srgb, var(--wb-fg) 78%, var(--wb-muted-fg));
+}
+.thesis li { display:inline-flex; align-items:center; white-space:nowrap; }
+.thesis li + li::before { content:"·"; margin:0 13px; color:var(--bd-hi); font-weight:600; }
+.lp-lead {
+  margin-top:18px; max-width:600px;
+  font-size:14.5px; line-height:1.65; color:var(--wb-muted-fg);
+  text-wrap:balance;
+}
+
+/* Download CTA block (id="download" keeps legacy #download deep links) */
+.lp-cta { margin-top:30px; display:flex; flex-direction:column; align-items:center; gap:14px; scroll-margin-top:calc(var(--nav-h) + 96px); }
+.cta { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
+.cta-meta {
+  display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 10px;
+  font-family:var(--wb-mono); font-size:11.5px; color:var(--wb-muted-fg);
+}
+.cta-meta-sep { opacity:.45; }
+.cta-meta a {
+  display:inline-flex; align-items:center; gap:5px;
+  text-decoration:underline; text-decoration-color:var(--bd-hi); text-underline-offset:3px;
+  transition:color .14s, text-decoration-color .14s;
+}
+.cta-meta a:hover { color:var(--wb-fg); text-decoration-color:currentColor; }
+.cta-meta svg { width:12px; height:12px; flex:none; }
+
+.lp-scroll {
+  margin-top:34px;
+  display:inline-flex; flex-direction:column; align-items:center; gap:5px;
+  font-family:var(--wb-mono); font-size:10.5px; font-weight:500;
+  letter-spacing:.12em; text-transform:uppercase; color:var(--wb-muted-fg);
+  transition:color .16s;
+}
+.lp-scroll:hover { color:var(--wb-fg); }
+.scroll-stem { width:1px; height:16px; background:linear-gradient(180deg, transparent, var(--bd-hi)); }
+.scroll-chev {
+  width:13px; height:13px; display:block;
+  fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round;
+  animation:ws-cue-bob 2.6s ease-in-out infinite;
+}
+@keyframes ws-cue-bob {
+  0%, 100% { transform:translateY(0); }
+  50% { transform:translateY(3px); }
+}
+
+/* Tour video */
+.tour-head {
+  max-width:1080px; margin:0 auto 20px;
+  display:flex; align-items:flex-end; justify-content:space-between; gap:14px 24px; flex-wrap:wrap;
+}
+.tour-head .sec-h { margin:0; }
+.tour-sub { margin-top:6px; font-size:13.5px; line-height:1.55; color:var(--wb-muted-fg); max-width:560px; }
+.tour-langs[hidden] { display:none; }
+.tour-langs button { height:28px; padding:0 11px; font-size:12px; }
+.tour-body { max-width:1080px; margin:0 auto; }
+.tour-frame {
+  position:relative; aspect-ratio:16 / 9;
+  border-radius:12px; background:var(--wb-card);
+  border:1px solid var(--bd-dim); box-shadow:var(--wb-shadow-hi);
+}
+.tour-frame.is-ph { display:flex; }
+.tour-frame.is-video { overflow:hidden; background:#000; }
+.tour-video { display:block; width:100%; height:100%; background:#000; object-fit:contain; }
+/* Captions sit on bright frames too. The percentage keeps the engine's
+   video-relative cue size, so a narrow player does not wrap authored lines.
+   Never list ::cue with a vendor pseudo-element: one unknown selector drops the rule. */
+video.tour-video::cue {
+  background-color:rgba(15, 23, 42, 0.88); color:#ffffff;
+  font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif;
+  font-size:100%; line-height:1.4; text-shadow:0 1px 2px rgba(0, 0, 0, 0.8);
+}
+/* Han glyphs shared with Japanese take their Simplified Chinese forms. */
+video.tour-video:lang(zh-Hans)::cue {
+  font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif;
+}
+.tour-ph {
+  position:relative; flex:1; min-width:0;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+  padding:32px 24px; text-align:center; border-radius:inherit;
+  background:
+    radial-gradient(closest-side at 50% 42%, var(--glow-stage-ember), transparent 78%),
+    var(--wb-well);
+}
+.tour-ph-ic {
+  width:52px; height:52px; border-radius:50%;
+  display:inline-flex; align-items:center; justify-content:center;
+  background:var(--wb-card); color:var(--wb-fg);
+  box-shadow:0 0 0 1px var(--bd-dim), var(--wb-shadow);
+  margin-bottom:4px;
+}
+.tour-ph-ic svg { width:24px; height:24px; margin-left:2px; }
+.tour-ph-chip {
+  font-family:var(--wb-mono); font-size:11px; letter-spacing:.02em;
+  padding:2px 8px; border-radius:999px;
+  background:var(--wb-wash); color:var(--wb-muted-fg);
+}
+.tour-ph-t { font-size:16px; font-weight:600; letter-spacing:-.02em; color:var(--wb-fg); }
+.tour-ph-p { max-width:440px; font-size:13.5px; line-height:1.6; color:var(--wb-muted-fg); text-wrap:balance; }
+.tour-ph-link { margin-top:6px; }
+.tour-meta {
+  margin-top:10px; text-align:right;
+  font-family:var(--wb-mono); font-size:11.5px; color:var(--wb-muted-fg); font-variant-numeric:tabular-nums;
+}
+.tour-meta[hidden] { display:none; }
+
+@media (max-width:600px) {
+  .lp-hero { min-height:0; padding:48px 0 52px; }
+  .lp-aura { height:420px; }
+  .hero-ci .ci-img { height:42px; max-width:min(100%, 268px); }
+  .thesis { flex-direction:column; gap:3px; }
+  .thesis li + li::before { display:none; }
+  .lp-lead { font-size:14px; }
+  .cta { width:100%; }
+  .cta .btn-lg { width:100%; }
+  .lp-scroll { margin-top:26px; }
+  .tour-langs { width:100%; }
+  .tour-langs button { flex:1; padding:0 6px; }
+  .tour-frame { border-radius:10px; }
+  .tour-frame.is-ph { aspect-ratio:auto; }
+  .tour-ph { padding:28px 18px; }
+}

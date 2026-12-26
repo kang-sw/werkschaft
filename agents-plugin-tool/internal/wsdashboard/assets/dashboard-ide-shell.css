@@ -79,12 +79,13 @@
 /* Seamless 26px global bottom status bar (3-column grid). With no #talert the
    middle cell is empty, so the side cells size to content and the usage pill
    may use all the free middle space instead of being capped at half the bar
-   (rail.js botWatch still collapses it to .bu when it genuinely does not fit).
+   (rail.js botWatch steps it down in stages when it does not fit in full).
    On wide bars (>= 1100px) a visible #talert restores the symmetric 1fr auto
    1fr grid that keeps it centred on the viewport. The left cell never shrinks below its content, so
    the Home / Werkschaft settings / UI settings labels are never clipped: the
-   usage pill (rail.js botWatch -> .bu) and the middle cell give way first, and
-   at <= 600px the labels collapse to icons (title/aria-label keep the name). */
+   usage pill, the Updates label (rail.js botWatch) and the middle cell give way
+   first, and at <= 600px the labels collapse to icons (title/aria-label keep
+   the name). */
 .shell-bottom {
   position: fixed;
   left: 0;
@@ -134,8 +135,9 @@
    as wide as the left one. With full labels (601-1099px) the auto middle track
    would claim up to 44vw first and squeeze #slot-bot-right to nothing, so a
    visible #talert keeps the default grid there (the alert sits in the 1fr
-   middle). At <= 600px the left cell is icon-only, and rail.js botWatch -> .bu
-   compacts the pill when the symmetric right cell is tight. */
+   middle). At <= 600px the left cell is icon-only, and rail.js botWatch
+   steps the pill down when the symmetric right cell is tight. botWatch tells
+   the two grids apart by the column .bot-usage-room starts in. */
 @media (max-width: 600px), (min-width: 1100px) {
   .shell-bottom:has(.talert:not([hidden])) {
     grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
@@ -145,8 +147,11 @@
     inset-inline-start: 0;
   }
 }
+/* Sized to its content even where the symmetric grid makes the track wider, so
+   botWatch reads the width the buttons really need. */
 .shell-bottom .bot-left {
   grid-column: 1;
+  justify-self: start;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -179,21 +184,24 @@
   gap: 6px;
   overflow: hidden;
 }
-/* Stage 1 (rail.js botWatch -> .bu-base) hides the weekly m.n%/d burn spans
-   in place. Each outer span collapses to zero width and keeps its 2.5px row
-   gap, so the pill loses exactly the inner .usage-burn-v widths, which keep
-   their natural inline size for ResizeObserver. overflow: clip also keeps
-   the hidden text out of #slot-bot-right's scroll width (botFit's botOver). */
-.shell-bottom.bu-base .bot-right .usage-burn {
-  max-width: 0;
-  overflow: clip;
-  visibility: hidden;
-}
-/* Keep the label parts at their natural widths for ResizeObserver while
-   the mini trigger alone paints and takes up space in the right track. */
-.shell-bottom.bu .bot-right .usage-toggle {
+/* Step-down stages (rail.js BOT_STAGES, cumulative, in this order):
+   .bu-compact narrows the quota meters through the usage.css width tokens and
+   hides the non-quota text with its OpenRouter key label (the Antigravity
+   group labels stay); .bu-upicon folds the Updates label; .bu-percent
+   swaps each meter for its percentage (usage.css); .bu leaves the mini
+   trigger. Whatever a stage hides leaves the flow but keeps its own width
+   for ResizeObserver, clipped and right-aligned so it neither paints nor
+   widens a scroll area. Under .bu the label parts likewise keep their last
+   widths while the mini trigger alone takes up space in the right track. */
+.shell-bottom.bu-compact .usage-toggle {
   position: relative;
   overflow: clip;
+}
+.shell-bottom.bu-compact .usage-toggle .usage-column,
+.shell-bottom.bu-compact .usage-toggle .usage-harness[data-or-key] > .usage-group-label {
+  position: absolute;
+  right: 0;
+  visibility: hidden;
 }
 .shell-bottom.bu .bot-right .usage-toggle > :not(.usage-mini) {
   display: inline-flex;
@@ -569,3 +577,125 @@
   }
 }
 
+
+/* --- Updates popover (#upbtn → #upop): Desktop Shell + harness CLIs.
+   Tonal cards on the shared .rpop surface; placed fixed above the footer by
+   updates-popover.ts, hidden until the first placement lands. */
+.shell-bottom .up-toggle { position: relative; }
+.shell-bottom .up-toggle[hidden] { display: none; }
+/* The label stage: a 22px icon like the <= 600px bar. The label and the count
+   stay measurable (see .bu-compact above); the count shows as the same corner
+   dot, drawn by ::after so that .up-cnt keeps the width of its number. */
+.shell-bottom.bu-upicon .up-toggle {
+  width: 22px;
+  padding: 0;
+  overflow: clip;
+}
+.shell-bottom.bu-upicon .up-toggle .bot-lbl,
+.shell-bottom.bu-upicon .up-cnt {
+  position: absolute;
+  right: 0;
+  visibility: hidden;
+}
+.shell-bottom.bu-upicon .up-cnt {
+  top: 3px;
+  right: 3px;
+}
+.shell-bottom.bu-upicon .up-cnt::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--wb-primary);
+  opacity: .8;
+  visibility: visible;
+}
+.shell-bottom .up-cnt {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  color: var(--wb-primary);
+}
+.shell-bottom .up-cnt[hidden] { display: none; }
+@media (max-width: 600px) {
+  .shell-bottom .up-cnt {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    padding: 0;
+    font-size: 0;
+    background: var(--wb-primary);
+    opacity: .8;
+  }
+}
+.rpop.up-pop {
+  width: 352px;
+  display: block;
+  box-shadow: var(--wb-shadow-hi);
+  padding: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rpop.up-pop[hidden] { display: none; }
+.rpop.up-pop:not([data-placed]) { visibility: hidden; }
+.rpop.up-pop[data-narrow] { width: auto; }
+.rpop.up-pop:focus { outline: none; }
+.up-pop .upd-hd { display: flex; align-items: center; gap: 8px; padding: 2px 6px 8px; }
+.up-pop .upd-hd h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.up-pop .upd-chk { margin-left: auto; font-size: 11px; color: var(--wb-muted-fg); }
+.up-pop .upd-ibtn { width: 24px; height: 24px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.up-pop .upd-ibtn:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.up-pop .upd-ibtn:disabled { cursor: default; }
+.up-pop .upd-ibtn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.up-pop .upd-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, transparent); color: var(--wb-warn-ink, var(--wb-warn)); font-size: 11.5px; }
+.up-pop .upd-notice .upd-act { margin-left: auto; }
+.up-pop .upd-card { margin: 0 0 6px; padding: 9px 10px 8px; border-radius: 10px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); }
+.up-pop .upd-card:last-child { margin-bottom: 0; }
+.up-pop .upd-card-t { margin: 0 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--wb-muted-fg); }
+.up-pop .upd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 28px; min-width: 0; }
+.up-pop .upd-row.slim { min-height: 24px; }
+.up-pop .upd-nm { min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pop .upd-row.dim .upd-nm { font-weight: 500; color: var(--wb-muted-fg); }
+.up-pop .upd-vs { font: 11px/1.2 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.up-pop .upd-vs b { color: var(--wb-fg); font-weight: 600; }
+.up-pop .upd-sp { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.up-pop .upd-mut { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--wb-muted-fg); }
+.up-pop .upd-mut svg { width: 11px; height: 11px; fill: none; stroke: var(--wb-ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.up-pop .upd-act { height: 24px; padding: 0 10px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; cursor: pointer; transition: background .12s; }
+.up-pop .upd-act:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 28%, transparent); }
+.up-pop .upd-act:disabled { opacity: .5; cursor: default; }
+.up-pop .upd-act.upd-ghost { background: transparent; color: var(--wb-muted-fg); }
+.up-pop .upd-act.upd-ghost:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.up-pop .upd-act:focus-visible, .up-pop .upd-lnk:focus-visible, .up-pop .upd-ibtn:focus-visible, .up-pop .upd-out summary:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.up-pop .upd-lnk { padding: 0; border: 0; background: transparent; font-size: 11px; color: var(--wb-muted-fg); text-decoration: underline; text-underline-offset: 2px; opacity: .78; cursor: pointer; transition: opacity .12s, color .12s; }
+.up-pop .upd-lnk:hover { opacity: 1; color: var(--wb-fg); }
+.up-pop .upd-under { display: flex; flex-wrap: wrap; gap: 12px; padding: 2px 0; }
+.up-pop .upd-sub { padding: 2px 0; font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.up-pop .upd-sub.upd-warn { color: var(--wb-warn-ink, var(--wb-warn)); }
+.up-pop .upd-plan { margin: 4px 0 2px; padding: 9px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); font-size: 11.5px; color: var(--wb-muted-fg); }
+.up-pop .upd-q { margin-bottom: 6px; color: var(--wb-fg); }
+.up-pop .upd-sess { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 0; font-size: 12px; color: var(--wb-fg); }
+.up-pop .upd-sess > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pop .upd-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.up-pop .upd-bar { height: 4px; margin: 2px 0 7px; overflow: hidden; border-radius: 999px; background: var(--wb-wash); }
+.up-pop .upd-bar i { display: block; height: 100%; width: 100%; transform: scaleX(.04); transform-origin: left center; border-radius: inherit; background: var(--wb-primary); opacity: .85; animation: upd-bar-fill 8s cubic-bezier(.3, .1, .3, 1) forwards; }
+@keyframes upd-bar-fill { from { transform: scaleX(.04); } to { transform: scaleX(.92); } }
+.up-pop .upd-cmd { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 4px; padding: 6px 9px; border-radius: 8px; background: var(--wb-wash); font: 11px/1.35 var(--wb-mono); color: var(--wb-fg); overflow-wrap: anywhere; user-select: text; }
+.up-pop .upd-cmd::before { content: "$"; color: var(--wb-muted-fg); }
+.up-pop .upd-out { margin: 2px 0 4px; font-size: 11px; color: var(--wb-muted-fg); }
+.up-pop .upd-out summary { cursor: pointer; border-radius: 4px; }
+.up-pop .upd-out pre { margin: 4px 0 0; max-height: 160px; overflow: auto; padding: 6px 9px; border-radius: 8px; background: var(--wb-wash); font: 10.5px/1.4 var(--wb-mono); color: var(--wb-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.up-pop .spin { width: 13px; height: 13px; }
+/* Settings keeps one quiet pointer to the Updates popover. */
+.gmenu .up-gnote { display: block; padding: 4px 4px 2px; font-size: 11.5px; line-height: 1.4; color: var(--wb-muted-fg); }
+@media (prefers-reduced-motion: reduce) {
+  .up-pop .upd-bar i { animation: none; transform: scaleX(.5); }
+}

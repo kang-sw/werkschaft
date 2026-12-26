@@ -370,6 +370,7 @@ test('ordinary eviction keeps exemptions, height and anchor, hide promotes a gra
 test('shell fitting survives frame reset, cancels on replacement/pagehide and rebinds on pageshow', () => {
   const h = dashboard(), { c, doc, add } = h;
   const wrap = add(doc.body, 'div', { class: 'dwrap' });
+  c.getComputedStyle = () => ({ gridColumnStart: '2', getPropertyValue: () => '' });
   function strips() {
     const top = add(wrap, 'div', { class: 'top' });
     const left = add(top, 'div', { class: 'top-left' });
@@ -395,7 +396,11 @@ test('shell fitting survives frame reset, cancels on replacement/pagehide and re
     assert.equal(ro(room).length, 1);
     left.scrollWidth = compact ? 100 : 40;
     ro(top)[0].fn([]);
-    ro(room)[0].fn([{ target: room, borderBoxSize: [{ inlineSize: compact ? 8 : 80 }] }]);
+    const size = compact ? 8 : 80;
+    ro(room)[0].fn([
+      { target: bar, contentBoxSize: [{ inlineSize: size + 16 }] },
+      { target: room, borderBoxSize: [{ inlineSize: size }] },
+    ]);
     assert.equal(h.writes.size, 1);
     assert.equal(h.frames.size, 1);
   }

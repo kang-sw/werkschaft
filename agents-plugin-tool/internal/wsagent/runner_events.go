@@ -248,7 +248,7 @@ func (c *conv) handle(ev Event) {
 				c.watched()
 			}
 			if !c.turn && !c.compacting && !c.compactCommand {
-				c.armIdle()
+				c.armCompactionSettledIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 			}
 		}
@@ -532,7 +532,7 @@ func (c *conv) handle(ev Event) {
 				c.watched()
 			}
 			if !c.turn && !c.compacting && !c.compactCommand {
-				c.armIdle()
+				c.armCompactionSettledIdle()
 			}
 		}
 	case ev.Notice != "":
@@ -565,6 +565,7 @@ func (c *conv) handle(ev Event) {
 						c.restartIfDue()
 						c.kickCompactionNudge()
 						c.maybeArmIdleCompactionNudge()
+						c.armSupersededRecycle(supersededTurnGrace)
 					}
 				}
 				c.refreshHolding()

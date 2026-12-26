@@ -273,7 +273,7 @@ func (s *Server) leadDelegationRefusal(name string, args, meta map[string]any) s
 		return ""
 	}
 	raw, _ := args["path"].(string)
-	if name == "fs.glob" && raw == "" {
+	if (name == "fs.glob" || name == "code.symbols") && raw == "" {
 		raw = "."
 	}
 	if strings.TrimSpace(raw) == "" || s.conversation == "" || !s.leadGateEligible() {

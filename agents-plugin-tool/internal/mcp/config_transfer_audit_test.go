@@ -128,6 +128,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.port":                              "/excluded",
 		"dashboard.lan_enabled":                       "/excluded",
 		"dashboard.dev_source_swap_enabled":           "/excluded",
+		"dashboard.harness_update_check_enabled":      "adapters/skip",
 		"dashboard.mailbox_undelivered_minutes":       "adapters/skip",
 		"dashboard.audit_session_cap_mib":             "adapters/portable",
 		"dashboard.audit_total_cap_mib":               "adapters/portable",

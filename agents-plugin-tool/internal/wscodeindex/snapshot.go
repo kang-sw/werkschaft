@@ -485,7 +485,7 @@ func (r *refresher) summary(cfg snapshotConfig) (string, []string) {
 	partial(r.lost, "%d mappings lost their blob to a concurrent sweep; the next query re-indexes", r.lost)
 	partial(boolInt(r.truncated), "more than %d indexable files; the rest use text search", maxTreeEntries)
 	if r.parseFailures > 0 {
-		notes = append(notes, fmt.Sprintf("%d files failed to parse and have no symbols", r.parseFailures))
+		notes = append(notes, fmt.Sprintf("%d"+parseFailedNoteSuffix, r.parseFailures))
 	}
 	if len(notes) > maxSnapshotNotes {
 		notes = append(notes[:maxSnapshotNotes-1], fmt.Sprintf("%d more notes omitted", len(notes)-maxSnapshotNotes+1))

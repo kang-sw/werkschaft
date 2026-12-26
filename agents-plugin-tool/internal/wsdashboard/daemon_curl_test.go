@@ -38,26 +38,27 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 	}
 
 	constValues := map[string]string{
-		"ProxyPath":                ProxyPath,
-		"SelfMetricsPath":          SelfMetricsPath,
-		"SessionPeersPath":         SessionPeersPath,
-		"ProxyHTTPPath":            ProxyHTTPPath,
-		"FullStopPath":             FullStopPath,
-		"companionChangedPath":     companionChangedPath,
-		"LockWakePath":             LockWakePath,
-		"LockTelemetryPath":        LockTelemetryPath,
-		"LockTransferTunePath":     LockTransferTunePath,
-		"wscred.TokenRoutePath":    wscred.TokenRoutePath,
-		"credentialChangePath":     credentialChangePath,
-		"EndpointChangePath":       EndpointChangePath,
-		"RuntimeFetchPath":         RuntimeFetchPath,
-		"MetaAgentRecordPath":      MetaAgentRecordPath,
-		"MetaHostedDescendantPath": MetaHostedDescendantPath,
-		"MetaUnregisterCheckPath":  MetaUnregisterCheckPath,
-		"MetaPrunePath":            MetaPrunePath,
-		"MetaSessionPromotePath":   MetaSessionPromotePath,
-		"ConfigChangedPath":        ConfigChangedPath,
-		"pwaPrefix":                pwaPrefix,
+		"ProxyPath":                 ProxyPath,
+		"SelfMetricsPath":           SelfMetricsPath,
+		"SessionPeersPath":          SessionPeersPath,
+		"ProxyHTTPPath":             ProxyHTTPPath,
+		"FullStopPath":              FullStopPath,
+		"companionChangedPath":      companionChangedPath,
+		"LockWakePath":              LockWakePath,
+		"LockTelemetryPath":         LockTelemetryPath,
+		"LockTransferTunePath":      LockTransferTunePath,
+		"wscred.TokenRoutePath":     wscred.TokenRoutePath,
+		"credentialChangePath":      credentialChangePath,
+		"EndpointChangePath":        EndpointChangePath,
+		"RuntimeFetchPath":          RuntimeFetchPath,
+		"MetaAgentRecordPath":       MetaAgentRecordPath,
+		"MetaHostedDescendantPath":  MetaHostedDescendantPath,
+		"MetaUnregisterCheckPath":   MetaUnregisterCheckPath,
+		"MetaPrunePath":             MetaPrunePath,
+		"MetaSessionPromotePath":    MetaSessionPromotePath,
+		"ConfigChangedPath":         ConfigChangedPath,
+		"pwaPrefix":                 pwaPrefix,
+		"httpAuthOAuthCallbackPath": httpAuthOAuthCallbackPath,
 	}
 
 	resolveExpr := func(expr ast.Expr) (string, bool) {
@@ -254,6 +255,26 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 		"/%61pi/account/status",
 		"/api/config/snapshot",
 		"/api/config/set",
+		httpAuthRoutePrefix,
+		httpAuthRoutePrefix + "/",
+		"/api/http-auth/slots",
+		"/api/http-auth/requests",
+		"/api/http-auth/registrations",
+		"/api/http-auth/save",
+		"/api/http-auth/reject",
+		"/api/http-auth/delete",
+		"/api/http-auth/oauth/device/start",
+		"/api/http-auth/oauth/pkce/start",
+		"/api/http-auth/oauth/cancel",
+		"/api/http-auth/oauth/config",
+		"/api/http-auth/oauth/flows/oaf_x",
+		"/api/http-auth/oauth/authorize/oaf_x",
+		httpAuthOAuthCallbackPath,
+		"/API/HTTP-AUTH/OAuth/Callback",
+		"/API/HTTP-AUTH/Slots",
+		"/api//http-auth/./save",
+		"/%61pi/http-auth/slots",
+		"/api/http-%61uth/requests",
 		"/api/catalog",
 		"/api/catalog/",
 		"/api/catalog/consent",
@@ -465,6 +486,24 @@ func TestDaemonCurlExtChatPrivacy(t *testing.T) {
 					t.Fatalf("inline query -> %v, want invalid_request", err)
 				}
 			})
+		}
+	}
+}
+
+func TestDaemonCurlRefusesHarnessUpdateRoutesForEveryMethod(t *testing.T) {
+	d := &Daemon{}
+	for _, path := range []string{
+		"/api/updates", "/api/updates/", "/api/updates/check", "/API/Updates/Check", "/api/%75pdates",
+		"/api//updates/./check", "/api/harness", "/api/harness/", "/api/harness/claude/stop",
+		"/api/harness/claude/update", "/API/HARNESS/claude/UPDATE", "/api/%68arness/claude/update",
+		"/api/harness/claude%2Fupdate", "/api/harness/x/y/z",
+	} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "DELETE"} {
+			_, err := d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: method, Path: path})
+			control, ok := IsDaemonControlError(err)
+			if !ok || control.Code != "forbidden_path" {
+				t.Errorf("%s %s: %v", method, path, err)
+			}
 		}
 	}
 }

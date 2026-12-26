@@ -26,6 +26,9 @@ type fsCutoverInputs struct {
 }
 
 // fsCutoverReplacement is the complete daemon file surface a worker must admit.
+// It names only tools that replace a native file tool: code.symbols is
+// admitted beside fs.grep (ChildSafeWSTools) but replaces nothing, so a
+// profile allowlist without it keeps the cutover.
 func fsCutoverReplacement(level PermissionLevel) []string {
 	tools := []string{"fs.read", "fs.grep", "fs.list", "fs.glob"}
 	if level == PermissionWorkdirWrite || level == PermissionFull {

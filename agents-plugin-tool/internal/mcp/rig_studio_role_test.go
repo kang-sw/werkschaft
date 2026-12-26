@@ -78,7 +78,7 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 		"studio.unpack":          true,
 		"studio.materialize":     true,
 	}
-	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.edit", "fs.write", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.unpack", "studio.materialize", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
+	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "code.symbols", "fs.glob", "fs.edit", "fs.write", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.unpack", "studio.materialize", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
 		refusal := s.companionMarkerAllowsTool(entry, name)
 		if (refusal == "") != allowed[name] {
 			t.Fatalf("%s: %q", name, refusal)
@@ -174,6 +174,10 @@ func TestRigStudioFSConfinementAndNonAllowlistedTools(t *testing.T) {
 	}
 	if text, failed := rigStudioCallTool(t, s, "fs.grep", map[string]any{"session_key": key, "path": ".", "pattern": "wave"}); failed || !strings.Contains(text, "wave.clip2.json") {
 		t.Fatalf("fs.grep = %v, %s", failed, text)
+	}
+	// Symbol search stays outside the Studio toolset: the call is refused.
+	if _, failed := rigStudioCallTool(t, s, "code.symbols", map[string]any{"session_key": key, "path": ".", "pattern": "wave"}); !failed {
+		t.Fatal("code.symbols in Rig Studio session was not refused")
 	}
 	if text, failed := rigStudioCallTool(t, s, "fs.edit", map[string]any{
 		"session_key": key,

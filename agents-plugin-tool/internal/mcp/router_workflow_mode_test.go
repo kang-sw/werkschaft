@@ -26,7 +26,7 @@ import (
 // routerReadTools fixture) names the hand-off.
 func TestWorkflowModeRouterExploreDiscoveryAndCall(t *testing.T) {
 	hidden := []string{"tickets.query", "git.status", "git.diff", "git.log"}
-	kept := []string{"fs.glob", "fs.grep", "fs.list", "fs.read", wsagent.RouterEscalateTool, "transcript.read", "transcript.search"}
+	kept := []string{"code.symbols", "fs.glob", "fs.grep", "fs.list", "fs.read", wsagent.RouterEscalateTool, "transcript.read", "transcript.search"}
 	sent := wsagent.RouterEscalationResult{Escalated: true, Status: wsagent.RouterEscalationSent, DeliveryID: "20261225T120000.000000000Z-0123abcd"}
 
 	build := func(t *testing.T, vanilla bool) (*Server, *routerEscalateSpy) {

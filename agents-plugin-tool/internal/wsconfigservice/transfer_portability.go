@@ -151,6 +151,8 @@ func TransferClassification(key string) (category, disposition string) {
 	switch key {
 	case "dashboard.enabled":
 		return "adapters", "skip"
+	case "dashboard.harness_update_check_enabled":
+		return "adapters", "skip"
 	case "dashboard.mailbox_undelivered_minutes":
 		return "adapters", "skip"
 	case "dashboard.voice_backend":

@@ -21,8 +21,8 @@ import (
 )
 
 // The (61)=a gates: on a devenv-scale worktree served by one Manager, the
-// fs.grep issued immediately after a same-Manager fs.edit answers in under
-// 100 ms at p95, and a warm fs.grep after more than 2 s of idleness answers
+// code.symbols issued immediately after a same-Manager fs.edit answers in under
+// 100 ms at p95, and a warm code.symbols after more than 2 s of idleness answers
 // in under 50 ms at p95 with a healthy subtree watcher. Both gate on the
 // Office PC (Windows + V3); elsewhere they are advisory and only reported.
 //
@@ -36,7 +36,7 @@ import (
 // After the cold seed, one tracked, median-sized, non-test Go file gets a
 // probe function through a real fs.write. Each post-edit sample renames the
 // probe with a real fs.edit, alternating a name the timed query matches and
-// one it does not, and times only the fs.grep issued right after the edit
+// one it does not, and times only the code.symbols issued right after the edit
 // returns: no wait and no priming call between them. That call must count
 // exactly one more or one fewer definition than the last, so it saw the
 // edit itself; a separate, untimed query scoped to the file then confirms
@@ -47,11 +47,11 @@ import (
 // any miss reported explicitly). After each cohort git status must list
 // only the edited file, so no temp or other untracked file is left behind.
 // The post-idle cohort then waits until more than fsSymbolRefreshIdle has
-// passed since the last fs.grep returned before each timed call.
+// passed since the last code.symbols returned before each timed call.
 //
 // On Windows the seed must leave a healthy subtree watcher on the root
 // (Manager.WatchGeneration), and every cohort must start and end with it
-// healthy. The log reports, per cohort, the timed fs.grep p50/p95/max, the
+// healthy. The log reports, per cohort, the timed code.symbols p50/p95/max, the
 // fs.edit or idle durations, wsstate.FileIOTotal deltas (wrapper-only and
 // process-wide) for the timed calls, the edits and the checks, the
 // Manager.FallbackCounts delta on every OS, and the watcher generation and
@@ -79,7 +79,7 @@ var fsSymbolRefreshOffNames = []string{"WsRefreshProbeOff", "Xqzjvk", "Kvjzqx"}
 var fsSymbolTimingCountsRE = regexp.MustCompile(`(?m)^counts: \{confirmed: (\d+), exact: \d+, candidates: (\d+), text: not_counted\}$`)
 
 // fsSymbolRefreshProbeName is probe seq's function name: on names match re
-// (the timed identifier query q, as fs.grep matches a name or qname), off
+// (the timed identifier query q, as code.symbols matches a name or qname), off
 // names do not.
 func fsSymbolRefreshProbeName(re *regexp.Regexp, q string, seq int, on bool) (string, error) {
 	if on {
@@ -97,7 +97,7 @@ func fsSymbolRefreshProbeName(re *regexp.Regexp, q string, seq int, on bool) (st
 	return "", fmt.Errorf("every off probe name %q matches the timed query %q", fsSymbolRefreshOffNames, q)
 }
 
-// fsSymbolTimingDefCount is the Tier 1 and 2 count a text-format fs.grep
+// fsSymbolTimingDefCount is the Tier 1 and 2 count a text-format code.symbols
 // kind reply reports, when it skipped the text tier.
 func fsSymbolTimingDefCount(text string) (int, bool) {
 	m := fsSymbolTimingCountsRE.FindStringSubmatch(text)
@@ -170,7 +170,7 @@ type fsSymbolRefreshRun struct {
 	on           bool   // the current probe matches query
 	seq          int
 	base         int       // query's definition count with an off probe
-	last         time.Time // when the last fs.grep returned
+	last         time.Time // when the last code.symbols call returned
 	seedGen      uint64
 	seedWatch    bool
 }
@@ -231,7 +231,7 @@ func newFSSymbolRefreshRun(b *fsSymbolTimingBench) *fsSymbolRefreshRun {
 		"path": filepath.FromSlash(r.file), "content": content + "\nfunc " + r.probe + "() {}\n",
 	})
 	r.check("")
-	text, failed := b.fx.call("fs.grep", b.args(r.query))
+	text, failed := b.fx.call("code.symbols", b.args(r.query))
 	r.last = time.Now()
 	if failed || strings.Contains(text, "index_status:") {
 		t.Fatalf("baseline %q: %s", r.query, text[:min(len(text), 2000)])
@@ -288,7 +288,7 @@ type fsSymbolRefreshCohort struct {
 	name                    string
 	gate                    time.Duration
 	gated                   bool
-	greps                   []time.Duration // timed fs.grep calls, sorted
+	greps                   []time.Duration // timed code.symbols calls, sorted
 	edits                   []time.Duration // the fs.edit before each (post-edit), sorted
 	idles                   []time.Duration // the idle gap before each (post-idle), sorted
 	grepIO, editIO, checkIO int64           // wsstate.FileIOTotal deltas
@@ -313,7 +313,7 @@ func (r *fsSymbolRefreshRun) end(c *fsSymbolRefreshCohort) *fsSymbolRefreshCohor
 	return c
 }
 
-// timedGrep times one fs.grep of the query and requires it to skip the
+// timedGrep times one code.symbols of the query and requires it to skip the
 // text tier on a healthy index and to count want definitions.
 func (r *fsSymbolRefreshRun) timedGrep(c *fsSymbolRefreshCohort, want int, sample string) {
 	t := r.t
@@ -321,7 +321,7 @@ func (r *fsSymbolRefreshRun) timedGrep(c *fsSymbolRefreshCohort, want int, sampl
 	args := r.b.args(r.query)
 	io := wsstate.FileIOTotal()
 	start := time.Now()
-	text, failed := r.b.fx.call("fs.grep", args)
+	text, failed := r.b.fx.call("code.symbols", args)
 	took := time.Since(start)
 	c.grepIO += wsstate.FileIOTotal() - io
 	r.last = time.Now()
@@ -330,14 +330,14 @@ func (r *fsSymbolRefreshRun) timedGrep(c *fsSymbolRefreshCohort, want int, sampl
 		t.Fatalf("%s: %v did not skip the text tier on a healthy index:\n%s", sample, args, text[:min(len(text), 2000)])
 	}
 	if got, _ := fsSymbolTimingDefCount(text); got != want {
-		t.Fatalf("%s: %q counted %d definitions, want %d with probe %q: the edit is not visible to the immediate fs.grep",
+		t.Fatalf("%s: %q counted %d definitions, want %d with probe %q: the edit is not visible to the immediate code.symbols call",
 			sample, r.query, got, want, r.probe)
 	}
 	c.greps = append(c.greps, took)
 }
 
 // postEdit binds level, then n times renames the probe through a real
-// fs.edit and times the fs.grep issued as soon as it returns.
+// fs.edit and times the code.symbols issued as soon as it returns.
 func (r *fsSymbolRefreshRun) postEdit(name string, level wsfs.Authority, gate time.Duration, gated bool, n int) *fsSymbolRefreshCohort {
 	t := r.t
 	t.Helper()
@@ -375,13 +375,13 @@ func (r *fsSymbolRefreshRun) postEdit(name string, level wsfs.Authority, gate ti
 }
 
 // postIdle n times waits until more than fsSymbolRefreshIdle has passed
-// since the last fs.grep returned, then times one fs.grep.
+// since the last code.symbols returned, then times one code.symbols.
 func (r *fsSymbolRefreshRun) postIdle(gate time.Duration, gated bool, n int) *fsSymbolRefreshCohort {
 	t := r.t
 	t.Helper()
 	c := r.begin("post-idle", gate, gated)
 	for i := 0; i < n; i++ {
-		wstestutil.Wait(t, "more than the idle window since the last fs.grep", func() (bool, string) {
+		wstestutil.Wait(t, "more than the idle window since the last code.symbols call", func() (bool, string) {
 			idle := time.Since(r.last)
 			return idle > fsSymbolRefreshIdle, "idle " + idle.String()
 		})
@@ -407,7 +407,7 @@ func (c *fsSymbolRefreshCohort) log(t *testing.T) []string {
 			fsSymbolTimingPct(c.edits, 0.5), fsSymbolTimingPct(c.edits, 0.95), c.edits[len(c.edits)-1])
 	}
 	if len(c.idles) > 0 {
-		t.Logf("%s: idle before each fs.grep min=%v max=%v", c.name, c.idles[0], c.idles[len(c.idles)-1])
+		t.Logf("%s: idle before each code.symbols call min=%v max=%v", c.name, c.idles[0], c.idles[len(c.idles)-1])
 	}
 	var failures []string
 	if strings.HasPrefix(verdict, "MISS") {
@@ -507,7 +507,7 @@ func TestFSSymbolTimingRefreshHelpers(t *testing.T) {
 
 // TestFSSymbolTimingRefreshCohorts runs the refresh cohorts end to end on a
 // small Go repository with few samples and no gates: every edit is seen by
-// the immediate fs.grep and bumps the root's hint generation, both write
+// the immediate code.symbols and bumps the root's hint generation, both write
 // bindings leave only the edited file modified, and the idle cohort waits
 // past the snapshot TTL.
 func TestFSSymbolTimingRefreshCohorts(t *testing.T) {

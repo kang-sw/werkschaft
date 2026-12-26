@@ -160,6 +160,7 @@ function bootGallery(opts = {}) {
     innerHeight: 1000,
     getSelection() { return null; },
     addEventListener(type, fn) { (win.listeners[type] = win.listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) { const l = win.listeners[type] || [], i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
   };
 
   function getComputedStyle(el) {

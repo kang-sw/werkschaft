@@ -116,6 +116,17 @@ func TestLeadDelegationToolsOncePerWindow(t *testing.T) {
 	}
 }
 
+// TestLeadDelegationGatesCodeSymbols: code.symbols is an fs read tool, so the
+// first eligible call in a window gets the delegation nudge like fs.grep.
+func TestLeadDelegationGatesCodeSymbols(t *testing.T) {
+	t.Parallel()
+	f, _ := newLeadGateFixture(t)
+	text, failed := f.call("code.symbols", map[string]any{"path": "src/foo.go", "pattern": "old"})
+	if want := fmt.Sprintf(leadDelegationNudge, "code.symbols", f.s.runtimeNamespace()); !failed || text != want {
+		t.Fatalf("first = %v %q; want %q", failed, text, want)
+	}
+}
+
 func TestLeadDelegationConcurrentDispatch(t *testing.T) {
 	t.Parallel()
 	f, _ := newLeadGateFixture(t)

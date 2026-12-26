@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
@@ -24,6 +26,14 @@ func main() {
 	// so neither a starter nor its detached successor can ever
 	// enumerate or signal host processes under test.
 	installCutoverBackendStubForTest()
+	// A relay-launched dashboard hands over its starter attestation
+	// before anything else: the relay waits for the ack, and the
+	// identity line below may let the starter release its publisher
+	// lock. This also strips the private relay descriptor marker before
+	// flag parsing (no-op outside macOS).
+	if len(os.Args) > 1 && os.Args[1] == "dashboard" {
+		os.Args = append(os.Args[:2:2], wsdashboard.AcceptDashboardRelay(os.Args[2:])...)
+	}
 	// daemon-recover owns stdout for exactly one JSON line: still
 	// verify the executable identity when the caller presents one,
 	// but never spend the identity handshake line on stdout.
@@ -70,6 +80,15 @@ func main() {
 		case "daemon-start":
 			daemonStart(os.Args[2:])
 			return
+		case wsproctree.DashboardRelayCommand:
+			// The private launchd relay exists only on macOS; elsewhere the
+			// name stays an ordinary hosted CLI argument.
+			if runtime.GOOS == "darwin" {
+				if wsdashboard.DashboardRelayMain(os.Args[2:]) != nil {
+					os.Exit(1)
+				}
+				os.Exit(0)
+			}
 		case "mailbox":
 			if len(os.Args) > 2 && os.Args[2] == "wait" {
 				mailboxWait(os.Args[3:])

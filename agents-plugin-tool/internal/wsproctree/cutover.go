@@ -185,8 +185,11 @@ const (
 // Python holder proven from OS argv, and every descendant of those
 // roots, matched again in later enumerations by PID+birth so a
 // reparented descendant never falls out of scope. Self and launcher
-// ancestry are always excluded, and when the self-ancestry chain is
-// absent or incomplete nothing is reportable as killable. Processes
+// ancestry are always excluded (plus, for a relay-launched daemon, the
+// re-proven attested starter and its ancestor chain; see
+// cutover_relay.go), and when the self-ancestry chain, an attested
+// chain, or a relay attestation is absent or incomplete nothing is
+// reportable as killable. Processes
 // proven to belong to a different user are excluded entirely.
 // Census is read-only and never reads holder record files.
 func Census(ctx context.Context, stateDir string) ([]Survivor, error) {
@@ -438,7 +441,7 @@ func censusScope(ctx context.Context, backend CutoverBackend, stateDir string, k
 	}
 	ownUser, userErr := backend.CurrentUser(ctx)
 
-	res := computeCutoverScope(procs, cutoverBases(absDir), ownUser, backend.SelfPID(), known)
+	res := computeCutoverScopeRelay(procs, cutoverBases(absDir), ownUser, backend.SelfPID(), known, loadRelayAncestry())
 	if userErr != nil {
 		res.gaps = append(res.gaps, fmt.Errorf("current user: %w", userErr))
 	}

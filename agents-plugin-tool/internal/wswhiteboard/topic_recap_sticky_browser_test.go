@@ -17,15 +17,16 @@ import (
 )
 
 // topicRecapStickyState is a representative thread: a stored topic recap long
-// enough to need the 2-line clamp, folded log runs, an unpaired panel, and a
-// paired panel + reply turn with an about quote.
+// enough to need the 2-line clamp, folded log runs, an unpaired panel, a
+// paired panel + reply turn with an about quote, and an open question whose
+// jump bar makes the topic clip (not hide) its overflow.
 func topicRecapStickyState(t *testing.T) *State {
 	t.Helper()
 	st := &State{}
 	day := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
 	long := strings.Repeat("- body line for the sticky range\n", 40)
 	steps := []string{
-		`<wb:topic name="s" label="Whiteboard look rework" recap="Phase 2 restyles the thread into Option A: calm tonal panels, 1-line fold runs, paired reply turns, and a recap bar that stays inside the sticky topic head so stuck panel headers stack below it without overlap even when the recap wraps past two lines. The remaining sentences only exist to overflow the clamp at desktop widths: open questions move to the pager dock in the next leaf, storage keeps explicit folds only, and every frequent header action stays reachable while a panel header is stuck."><wb:log>planning started</wb:log></wb:topic>`,
+		`<wb:topic name="s" label="Whiteboard look rework" recap="Phase 2 restyles the thread into Option A: calm tonal panels, 1-line fold runs, paired reply turns, and a recap bar that stays inside the sticky topic head so stuck panel headers stack below it without overlap even when the recap wraps past two lines. The remaining sentences only exist to overflow the clamp at desktop widths: open questions expand inline under a sticky jump bar, storage keeps explicit folds only, and every frequent header action stays reachable while a panel header is stuck."><wb:log>planning started</wb:log><wb:add class="policy"><wb:title>Keep the recap bar inside the sticky head?</wb:title><wb:option>Yes</wb:option><wb:option>No</wb:option></wb:add></wb:topic>`,
 		logXML("s", "map of the surface written"),
 		logXML("s", "mockup Option A approved"),
 		logXML("s", "restyle landed in the worktree"),
@@ -57,7 +58,9 @@ func topicRecapStickyState(t *testing.T) *State {
 // short viewports: the topic recap bar renders inside .tophead (clamped to two
 // lines) so --wb-topic-head-h covers it, a stuck unpaired summary and a stuck
 // paired head/tools row sit directly below the topic head without overlap,
-// and the designed stuck actions stay visible.
+// and the designed stuck actions stay visible, while the open-question jump bar
+// (which makes the topic overflow: clip) sticks to the bottom without
+// trapping either sticky head.
 // WS_TOPIC_RECAP_STICKY_SHOTS=<dir> saves viewport captures for the mockup
 // comparison.
 func TestTopicRecapStickyBrowser(t *testing.T) {

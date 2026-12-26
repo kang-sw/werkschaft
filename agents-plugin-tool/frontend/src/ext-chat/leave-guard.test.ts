@@ -62,7 +62,7 @@ const lifecycleSource = readFileSync(
   'utf8',
 );
 const hookStart = lifecycleSource.indexOf('function wsExtDraftsUnsaved()');
-const hookEnd = lifecycleSource.indexOf('// --- desktop app update', hookStart);
+const hookEnd = lifecycleSource.indexOf('var jankMenuMounted = false;', hookStart);
 const lifecycleHookSource = hookStart >= 0 && hookEnd > hookStart ? lifecycleSource.slice(hookStart, hookEnd) : '';
 
 type CloseReady = () => Promise<boolean>;

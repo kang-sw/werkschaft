@@ -107,7 +107,7 @@ query: "Close"
 kind: [fn, method]
 counts: {confirmed: 4, exact: 1, candidates: 1, text: 3}
 showing: "1..6 (confirmed, possible, text)"
-tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: drop kind"
+tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: fs.grep"
 ---
 @a/s.go
   10-14  S:: func (s *S) Close() error  [doc:2L]
@@ -445,7 +445,7 @@ func TestFSSymbolFormatDoBudgetFailsClosed(t *testing.T) {
 	page := fsSymbolManyPage(10, 0, 500)
 	for _, jsonFormat := range []bool{false, true} {
 		out, err := formatFSSymbolPage(page, jsonFormat, fsSymbolInDo(2048))
-		if out != "" || !errors.Is(err, wsdo.ErrPayloadCeiling) || !strings.Contains(err.Error(), "fs.grep") ||
+		if out != "" || !errors.Is(err, wsdo.ErrPayloadCeiling) || !strings.Contains(err.Error(), "code.symbols") ||
 			!strings.Contains(err.Error(), fsSymbolNarrowing) {
 			t.Fatalf("json=%v over ceiling: %q, %v", jsonFormat, out, err)
 		}

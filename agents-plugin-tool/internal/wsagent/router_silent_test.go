@@ -130,9 +130,9 @@ func (f *silentFixture) explore(t *testing.T) silentWorker {
 	var want []string
 	switch spec.parentWorkflowMode {
 	case "wsflow", "":
-		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search", "router.escalate_to_lead"}
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search", "router.escalate_to_lead"}
 	case "vanilla":
-		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search", "router.escalate_to_lead"}
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols", "transcript.read", "transcript.search", "router.escalate_to_lead"}
 	default:
 		t.Fatalf("explorer launch mode = %q, want wsflow or vanilla", spec.parentWorkflowMode)
 	}

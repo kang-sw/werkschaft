@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Werkschaft — Desktop downloads</title>
+<meta name="description" content="Download the Werkschaft desktop app for macOS, Windows, and Linux, verify SHA-256 digests, and read the code signing policy.">
+<meta property="og:title" content="Install Werkschaft — Desktop downloads">
+<meta property="og:description" content="Werkschaft desktop app downloads for macOS, Windows, and Linux with SHA-256 digests and an honest code signing policy.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kang-sw.github.io/werkschaft/install.html">
+<link rel="canonical" href="https://kang-sw.github.io/werkschaft/install.html">
+<link rel="icon" type="image/svg+xml" href="./werkschaft-mark.svg">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./download.css">
+</head>
+<body id="top" data-title-key="title.install">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="site-nav">
+  <div class="nav-in">
+    <a class="brand nav-brand" href="./index.html" aria-label="Werkschaft">
+      <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="124" height="26">
+      <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="124" height="26">
+    </a>
+    <nav class="links" data-i18n-aria="nav.aria" aria-label="Primary">
+      <a href="./index.html" data-i18n="nav.home">Home</a>
+      <a href="./install.html" aria-current="page" data-i18n="nav.install">Install</a>
+      <a href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
+    </nav>
+    <div class="nav-act">
+      <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ko" aria-pressed="false">KO</button>
+      </div>
+      <button type="button" class="seg-btn" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="Switch theme">
+        <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label" data-i18n="theme.light">Light</span>
+      </button>
+      <a class="btn btn-ghost gh" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
+        <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="sec sec-first wrap" id="download" aria-labelledby="dl-h">
+    <div class="dl-head">
+      <div class="dl-head-l">
+        <h1 class="sec-h inst-h1" id="dl-h" data-i18n="inst.h1">Install Werkschaft</h1>
+        <span class="dl-meta-line"><span class="dl-meta-ver">Latest release</span><span class="dl-meta-sep" aria-hidden="true">·</span><span data-i18n="dl.badge">Apache-2.0 · Local-only</span></span>
+      </div>
+      <div class="dl-os-tabs" role="tablist" data-i18n-aria="dl.os.aria" aria-label="Operating system">
+        <button type="button" class="dl-os-tab" id="dl-tab-mac" role="tab" data-os="mac" aria-selected="true" aria-controls="dl-panel-mac">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.6 8.4c0-1.5 1.2-2.2 1.3-2.3-.7-1-1.8-1.2-2.2-1.2-1-.1-1.9.6-2.4.6s-1.2-.6-2-.5c-1 0-2 .6-2.5 1.5-1.1 1.9-.3 4.7.8 6.2.5.7 1.1 1.5 1.9 1.5.8 0 1.1-.5 2-.5s1.2.5 2 .5 1.3-.7 1.8-1.4c.6-.8.8-1.6.8-1.7 0 0-1.5-.6-1.5-2.7zM10 3.7c.4-.5.7-1.2.6-1.9-.6 0-1.4.4-1.8.9-.4.4-.7 1.2-.6 1.9.7.1 1.4-.3 1.8-.9z"/></svg>
+          <span data-i18n="os.mac">macOS</span>
+          <span class="dl-det" hidden></span>
+        </button>
+        <button type="button" class="dl-os-tab" id="dl-tab-win" role="tab" data-os="win" aria-selected="false" aria-controls="dl-panel-win">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3.4l5.3-.7v4.9H2zm6.1-.8L14 1.8v5.8H8.1zM2 8.4h5.3v4.9L2 12.6zm6.1 0H14v5.8l-5.9-.8z"/></svg>
+          <span data-i18n="os.win">Windows</span>
+          <span class="dl-det" hidden></span>
+        </button>
+        <button type="button" class="dl-os-tab" id="dl-tab-lin" role="tab" data-os="lin" aria-selected="false" aria-controls="dl-panel-lin">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="10.4" rx="2"/><path d="M4.8 6.4L7.2 8 4.8 9.6M8.4 9.8h2.8"/></svg>
+          <span data-i18n="os.lin">Linux</span>
+          <span class="dl-det" hidden></span>
+        </button>
+      </div>
+    </div>
+
+    <p class="inst-lead" data-i18n="inst.lead">Download the desktop app for your operating system, then compare its SHA-256 digest with the release before opening it.</p>
+
+    <div class="dl-stage" id="dl-stage">
+      <div class="dl-card">
+        <h3>Desktop downloads</h3>
+        <p class="dl-trust-p">Choose Windows x64 setup (recommended), or MSI and portable ZIP alternatives. macOS Apple Silicon uses DMG; Linux x64 uses AppImage. Check GitHub Latest for the formats published in that release.</p>
+        <div class="dl-actions">
+          <a class="btn btn-primary" href="https://github.com/kang-sw/werkschaft/releases/latest">View available desktop downloads</a>
+        </div>
+        <p class="dl-trust-p">Windows builds are unsigned and macOS builds are unsigned and not notarized. SmartScreen or Gatekeeper may warn. Compare the SHA-256 digest on the release page before opening a download.</p>
+      </div>
+    </div>
+
+    <div class="dl-prereq" role="region" data-i18n-aria="dl.pre.aria" aria-label="Prerequisites and included components">
+      <div class="dl-pre-col">
+        <div class="dl-pre-head">
+          <span class="dl-lbl" data-i18n="dl.pre.bring">Works with (you bring)</span>
+          <span class="dl-pre-note" data-i18n="dl.pre.bring.note">Uses your existing local CLI subscriptions</span>
+        </div>
+        <div class="dl-items">
+          <span class="dl-item"><span class="dl-hdot is-claude" aria-hidden="true"></span>Claude Code</span>
+          <span class="dl-item"><span class="dl-hdot is-codex" aria-hidden="true"></span>Codex CLI</span>
+          <span class="dl-item"><span class="dl-hdot is-agy" aria-hidden="true"></span>Antigravity</span>
+          <span class="dl-item"><span class="dl-hdot is-pi" aria-hidden="true"></span>Pi</span>
+          <span class="dl-item"><span class="dl-hdot is-git" aria-hidden="true"></span>Git</span>
+        </div>
+      </div>
+      <div class="dl-pre-div" aria-hidden="true"></div>
+      <div class="dl-pre-col">
+        <span class="dl-lbl" data-i18n="dl.pre.inst">Werkschaft installs</span>
+        <div class="dl-items">
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i1">Desktop app</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i2">Local ws daemon</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i3">MCP runtime</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i4">Zero cloud proxy</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="dl-policy" id="dl-policy">
+      <span class="sec-anchor" id="security" aria-hidden="true"></span>
+      <button type="button" class="dl-pol-btn" id="dl-pol-btn" aria-expanded="false" aria-controls="dl-pol-body">
+        <span class="dl-pol-left">
+          <svg class="dl-pol-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></svg>
+          <span class="dl-pol-title" data-i18n="dl.pol.t">Code Signing Policy</span>
+          <span class="dl-pol-summary">
+            <span data-i18n="dl.pol.s1">Unsigned (Windows)</span>
+            <span data-i18n="dl.pol.s2">Unsigned + SHA-256 (macOS)</span>
+            <span data-i18n="dl.pol.s3">Local-only runtime</span>
+          </span>
+        </span>
+        <span class="dl-pol-toggle">
+          <span id="dl-pol-toggle-lbl" data-i18n="dl.pol.open">Details</span>
+          <svg class="dl-pol-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </span>
+      </button>
+      <div class="dl-pol-body" id="dl-pol-body" hidden>
+        <div class="dl-pol-grid">
+          <div class="dl-pol-col">
+            <h4 data-i18n="dl.pol.c1.t">Code Signing Policy</h4>
+            <ul class="dl-pol-list">
+              <li data-i18n="dl.pol.c1.b1">Windows installers and portable builds are unsigned while SignPath Foundation enrollment is pending. SmartScreen may warn; verify SHA-256 before running.</li>
+              <li data-i18n="dl.pol.c1.b2">macOS builds are unsigned and not notarized. After verifying the digest, use Privacy &amp; Security → Open Anyway if Gatekeeper blocks the app.</li>
+              <li data-i18n="dl.pol.c1.b3">Linux uses AppImage. SHA-256 digests and updater Minisign signatures verify integrity; they are distinct from platform code signing.</li>
+            </ul>
+          </div>
+          <div class="dl-pol-col">
+            <h4 data-i18n="dl.pol.c2.t">Security &amp; Local Boundary</h4>
+            <ul class="dl-pol-list">
+              <li data-i18n="dl.pol.c2.b1">Local-only execution: No Werkschaft cloud proxy, hosted relay, or background telemetry.</li>
+              <li data-i18n="dl.pol.c2.b2">Credential isolation: Uses your existing CLI auth, OS keychain, or owner-only 0600 local files.</li>
+              <li data-i18n="dl.pol.c2.b3">Verifiable source: Apache-2.0 repository with public release workflows and published checksums.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="dl-pol-more"><a class="dl-link-mut" href="https://github.com/kang-sw/werkschaft/blob/main/SECURITY.md" target="_blank" rel="noopener" data-i18n="dl.pol.full">Full policy: SECURITY.md ↗</a></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="ft ft-compact wrap" id="footer" data-i18n-aria="ft.aria" aria-label="Footer">
+  <div class="ft-row">
+    <a class="ft-id" href="./index.html">
+      <img class="ft-mark" src="./werkschaft-mark.svg" alt="" width="24" height="24">
+      <span class="ft-word">WERKSCHAFT</span>
+    </a>
+    <ul class="ft-links">
+      <li><a href="./install.html" data-i18n="nav.install">Install</a></li>
+      <li><a href="./changelog.html" data-i18n="nav.changelog">Changelog</a></li>
+      <li><a href="#security" data-i18n="ft.c3.t2">Code Signing Policy</a></li>
+      <li><a href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">GitHub</a></li>
+      <li><a href="https://github.com/kang-sw/werkschaft/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel">Releases</a></li>
+      <li><a href="https://github.com/kang-sw/werkschaft/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic">Apache-2.0 License</a></li>
+    </ul>
+  </div>
+  <div class="ft-bot">
+    <p class="ft-copy" data-i18n="ft.copy">© 2026 Werkschaft · Apache-2.0 · Local-first multi-agent workspace</p>
+    <a class="ft-top-link" href="#top" data-i18n="ft.top">Back to top ↑</a>
+  </div>
+</footer>
+
+<script src="./release-data.js"></script>
+<script src="./i18n.js"></script>
+<script src="./download.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

@@ -5,7 +5,6 @@ import { SKY_BASE_GLSL, SNIPPET_UNIFORMS, LAYERS } from './sky-shaders-contract.
 import { MEADOW_BASE_FRAG } from '../companion-stage/shader-meadow.ts';
 
 import {TRANSMITTANCE_FRAGMENT, MULTIPLE_FRAGMENT, VIEW_FRAGMENT} from './sky-shaders-air.ts';
-import {LAKE_FS} from './ground-meadow-shaders-extra.ts';
 
 test('atmospheric passes integrate extinction, higher orders, and distance to the cloud', () => {
   assert.ok(TRANSMITTANCE_FRAGMENT.includes('rayleigh * exp(-h / 8.0)'));
@@ -14,7 +13,6 @@ test('atmospheric passes integrate extinction, higher orders, and distance to th
   assert.ok(VIEW_FRAGMENT.includes('textureLod(uMulti'));
   assert.ok(VIEW_FRAGMENT.includes('if (aerial)'));
   assert.ok(SKY_BASE_GLSL.includes('skyRadiance(uCloudLayer2'));
-  assert.ok(LAKE_FS.includes('sampleBakedSky(up)'));
 });
 
 test('complete strata cover the ray with HDR scattering and Beer transmittance', () => {

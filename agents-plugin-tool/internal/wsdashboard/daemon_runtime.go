@@ -444,11 +444,20 @@ func (d *Daemon) Close() {
 		// The companion director's coalesce and idle timers stop with it.
 		d.director.stop()
 		d.closeGuideMonitors()
+		// Interactive OAuth sign-ins end and their device pollers join.
+		d.httpAuthOAuth.close()
+		// The HTTP auth request loop writes the metadata store; join it first.
+		if d.httpAuthProposals.done != nil {
+			<-d.httpAuthProposals.done
+		}
 		d.closeMeta()
 		d.closeConfigChanged()
 		d.accountSignIn.stop()
 		d.slotSignIn.stop()
 		d.harnessAuth.stop()
+		// Cancels and joins a background remote update check, so a GET
+		// waiting on a cold check returns before the HTTP drain.
+		d.updates.shutdown()
 		d.piLogin.stop()
 		d.piNative.stop(d)
 		// The composer's runs and background loop end with the stop (a

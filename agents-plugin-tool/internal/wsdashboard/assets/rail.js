@@ -98,6 +98,10 @@
     if (f.dashboardControl === true) body.dashboard_control_access = true;
     if (f.computerUseAccess === true) body.computer_use_access = true;
     if (f.curlAccess === true) body.curl_access = true;
+    // Explicit HTTP auth slot grants only ride along with curl access.
+    if (f.curlAccess === true && Array.isArray(f.curlSlotGrants) && f.curlSlotGrants.length) {
+      body.curl_slot_grants = f.curlSlotGrants.map(String);
+    }
     if (f.whiteboardSidecar === true && f.whiteboardFirst === true) body.whiteboard_sidecar = true;
     if (typeof f.userMessagePreRouter === "boolean") body.user_message_pre_router = f.userMessagePreRouter;
     if (f && typeof f.workflowMode === "string" && f.workflowMode) body.workflow_mode = f.workflowMode;
@@ -454,10 +458,58 @@
     if (win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
     fit();
   }
-  // botOver / botFit / botWatch condense the relocated bottom-right usage handle
-  // in two stages when it overflows #slot-bot-right: .shell-bottom.bu-base hides
-  // the weekly m.n%/d burn spans first, then .bu (always with .bu-base) leaves
-  // only the mini trigger. Both restore as soon as the right cell widens again.
+  // BOT_STAGES lists how the bottom bar steps down when the relocated usage
+  // handle overflows #slot-bot-right: the first stage whose bar fits wins, and a
+  // stage keeps the classes of every stage before it. Each entry names its class
+  // on .shell-bottom and what the class gives back:
+  //   meter   the usage.css width tokens every .qm goes from and to;
+  //   text    handle text the class takes out of the flow, with the 4px gap
+  //           before it;
+  //   labels  left-cell buttons whose labels the class folds (botLabelRoom);
+  //   swap    the usage.css width token every .qm has by then, and the text beside
+  //           each meter that takes its place. Wide text gives back nothing or less than nothing.
+  // The last stage is the fallback and gives nothing back. Every stage is tried
+  // against its own width, so one that does not narrow the bar is never the first
+  // to fit and is passed over the same way each time. A new stage is one
+  // entry plus its CSS, which must keep hidden parts at their own width (out of
+  // the flow and visibility: hidden, never display: none) so they stay measurable.
+  var BOT_STAGES = [
+    { cls: "bu-compact", meter: ["--qm-w", "--qm-w-compact"], text: ".usage-column, .usage-harness[data-or-key] > .usage-group-label" },
+    { cls: "bu-upicon", labels: "#upbtn" },
+    { cls: "bu-percent", swap: ["--qm-w-compact", ".usage-pct"] },
+    { cls: "bu" }
+  ];
+  // botLabelRoom is the width a left-cell .bot-btn gives back when it folds to
+  // its 22px icon, from the observed widths of its parts: 6px padding per side
+  // and a 4px gap between parts. The parts keep these widths while folded, so
+  // the answer is the same in either state. It is 0 for a button that is hidden
+  // or that CSS already shows without its label.
+  // It assumes that every folded button is 22px wide. A button that keeps a badge
+  // when folded (Memo) is wider, so its folded width must be supplied here first.
+  function botLabelRoom(btn, widths) {
+    var width = 12, parts = 0, labelled = false;
+    Array.prototype.forEach.call(btn.children, function (el) {
+      if (!widths.has(el)) return;
+      width += widths.get(el) + (parts++ ? 4 : 0);
+      if (el.classList.contains("bot-lbl")) labelled = true;
+    });
+    return labelled ? Math.max(0, width - 22) : 0;
+  }
+  // botRoom returns the right cell's room as a function of the px the left cell
+  // gives back. inner is the bar's three tracks, left the left cell at its
+  // natural width, folded what it gives back right now, and track the measured
+  // .bot-usage-room. Without an alert the right cell may take all the left one
+  // leaves. The symmetric grid instead centres the alert between two equal side
+  // tracks until the left cell needs more than its half, so there a narrower
+  // left cell helps only while it is the wider side.
+  function botRoom(inner, left, folded, track, symmetric) {
+    if (!symmetric) return function (freed) { return inner - left + freed; };
+    var now = left - folded;
+    var sides = track >= now ? 2 * track : now + track; // all but the alert
+    // An alert squeezed by the natural left cell takes back whatever it frees.
+    if (sides <= left) return function () { return 0; };
+    return function (freed) { return Math.min(sides / 2, sides - left + freed); };
+  }
   function botOver(bar) {
     var right = bar && bar.querySelector("#slot-bot-right, .bot-right");
     if (!right) return false;
@@ -471,27 +523,24 @@
     var bbox = btn.getBoundingClientRect();
     return bbox.width > 0 && (bbox.left < rbox.left - 0.5 || bbox.right > rbox.right + 0.5);
   }
-  // botFit is the synchronous fallback without ResizeObserver. It returns 1
-  // when the bar collapsed to the mini trigger (.bu) and 0 otherwise; whether
-  // stage 1 hid the burn spans is reported by .bu-base on the bar.
+  // botFit is the synchronous fallback without ResizeObserver: it tries the
+  // stages in order with a trial layout each. It returns 1 when the bar collapsed
+  // to the mini trigger (.bu) and 0 otherwise; the classes on the bar report the
+  // stages in between.
   function botFit(bar, win) {
     win = win || window;
     if (!bar || !bar.classList) return 0;
-    var cl = bar.classList;
-    cl.remove("bu");
-    cl.remove("bu-base");
-    if (!botOver(bar)) return 0;
-    cl.add("bu-base");
-    // Without burn spans stage 1 changes nothing, so skip its trial layout.
-    if (bar.querySelector(".usage-burn") && !botOver(bar)) return 0;
-    cl.add("bu");
-    return 1;
+    var cl = bar.classList, stage = 0;
+    BOT_STAGES.forEach(function (s) { cl.remove(s.cls); });
+    while (stage < BOT_STAGES.length && botOver(bar)) cl.add(BOT_STAGES[stage++].cls);
+    return stage === BOT_STAGES.length ? 1 : 0;
   }
-  // The auto right track shrinks with the compact pill. Observe its full
-  // allowance in the grid independently of .bu, and keep the real label
-  // parts and the inner burn values measurable in every stage. Font loads and
-  // counter changes then arrive as sizes, without a synchronous layout read or
-  // a trial expansion.
+  // botWatch picks the stage from observed sizes alone, without a synchronous
+  // layout read or a trial expansion. Everything a stage hides stays measurable,
+  // so the natural handle and the natural left cell are rebuilt as measured plus
+  // what the classes now on the bar give back. The choice therefore never depends
+  // on the stage it is made in, and the stages cannot flap. Font loads, counter
+  // changes and a hidden or relabelled button all arrive as sizes.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
@@ -504,75 +553,111 @@
     room.className = "bot-usage-room";
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
-    var widths = new Map(), burns = new Set(), button, pending, stopped = false;
+    // Per stage: the handle text, the left-cell buttons and the swapped-in text it acts on.
+    var widths = new Map(), meters = 0, texts = [], buttons = [], swaps = [], left, button, pending, stopped = false;
+    // What each stage gives back, in the handle (pill) and in the left cell.
+    function stageGives() {
+      var style = button && meters ? win.getComputedStyle(button) : null;
+      function token(name) { return parseFloat(style.getPropertyValue(name)); }
+      return BOT_STAGES.map(function (s, i) {
+        var give = { pill: 0, left: 0 };
+        if (style && s.meter) {
+          var d = token(s.meter[0]) - token(s.meter[1]);
+          if (d > 0) give.pill += meters * d;
+        }
+        texts[i].forEach(function (el) { if (widths.has(el)) give.pill += widths.get(el) + 4; });
+        buttons[i].forEach(function (el) { give.left += botLabelRoom(el, widths); });
+        // The token stays known while the class hides the meter. May be negative.
+        if (style && s.swap) swaps[i].forEach(function (el) { if (widths.has(el)) give.pill += (token(s.swap[0]) || 0) - widths.get(el); });
+        return give;
+      });
+    }
     function phasedFit(entries) {
       if (stopped) return;
       entries.forEach(function (entry) {
-        var box = entry.borderBoxSize[0];
+        // The bar counts without its own padding, every other box in full.
+        var box = (entry.target === bar ? entry.contentBoxSize : entry.borderBoxSize)[0];
         if (box.inlineSize || box.blockSize) widths.set(entry.target, box.inlineSize);
         else widths.delete(entry.target);
       });
-      // usage.css gives the full pill 7px padding per side. Both rows
-      // use a 6px gap, including between the pill and its neighbours.
-      var full = 14, labels = 0, burn = 0;
-      widths.forEach(function (width, el) {
-        if (el === room) return;
-        if (burns.has(el)) {
-          burn += width;
-        } else if (el.parentNode === button) {
-          full += width + (labels++ ? 6 : 0);
-        } else {
-          full += width + 6;
-        }
-      });
-      // .bu-base collapses each .usage-burn to zero width in place (its flex
-      // gap stays), so the pill with burn spans is exactly the base pill plus
-      // the inner .usage-burn-v widths, which keep their natural size.
-      var cl = bar.classList, base = cl.contains("bu-base") ? full : full - burn;
-      var available = widths.get(room) || 0;
-      var stage = available <= 0 || base + burn <= available + 0.5 ? 0 :
-        base <= available + 0.5 ? 1 : 2;
-      var hide = stage >= 1, compact = stage === 2;
       if (pending) pending.cancel();
       pending = null;
-      if (cl.contains("bu-base") === hide && cl.contains("bu") === compact) return;
+      if (!widths.has(room)) return; // the bar is not rendered
+      // usage.css gives the full pill 7px padding per side and a 4px gap
+      // between its label parts; the right row keeps a 6px gap between the
+      // pill and its neighbours.
+      var need = 14, labels = 0;
+      Array.prototype.forEach.call(right ? right.children : [], function (el) {
+        if (el !== button && widths.has(el)) need += widths.get(el) + 6;
+      });
+      Array.prototype.forEach.call(button ? button.children : [], function (el) {
+        if (widths.has(el)) need += widths.get(el) + (labels++ ? 4 : 0);
+      });
+      // Undo the stages now on the bar.
+      var cl = bar.classList, gives = stageGives(), folded = 0;
+      BOT_STAGES.forEach(function (s, i) {
+        if (!cl.contains(s.cls)) return;
+        need += gives[i].pill;
+        folded += gives[i].left;
+      });
+      // An alert at the bar's symmetric widths moves the room to the third column.
+      var symmetric = win.getComputedStyle(room).gridColumnStart === "3";
+      // The bar has an 8px gap on each side of its middle track.
+      var available = botRoom((widths.get(bar) || 0) - 16, (widths.get(left) || 0) + folded, folded, widths.get(room), symmetric);
+      var stage = 0, freed = 0;
+      while (stage < BOT_STAGES.length && need > available(freed) + 0.5) {
+        need -= gives[stage].pill;
+        freed += gives[stage].left;
+        stage++;
+      }
+      if (BOT_STAGES.every(function (s, i) { return cl.contains(s.cls) === i < stage; })) return;
       function apply() {
         if (stopped) return;
         pending = null;
-        cl.toggle("bu-base", hide);
-        cl.toggle("bu", compact);
+        BOT_STAGES.forEach(function (s, i) { cl.toggle(s.cls, i < stage); });
       }
       if (sched) pending = sched.writePhase(apply, job);
       else apply();
     }
     var ro = new win.ResizeObserver(phasedFit);
     function observe(el) { ro.observe(el, { box: "border-box" }); }
+    function pick(root, sel) { return root && sel ? Array.prototype.slice.call(root.querySelectorAll(sel)) : []; }
     // drawFooter replaces the button's children. Only rebind on structural
-    // changes to the two flex rows, never on nested lock/count text edits.
+    // changes to the flex rows, never on nested lock/count text edits.
     function bind() {
       if (stopped) return;
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
-      burns.clear();
+      meters = 0;
       ro.disconnect();
       changes.disconnect();
       changes.observe(bar, { childList: true });
       right = bar.querySelector("#slot-bot-right, .bot-right");
-      button = null;
+      left = bar.querySelector("#slot-bot-left, .bot-left");
+      button = right && right.querySelector(".usage-toggle");
+      // drawFooter rebuilds every meter with the button's children.
+      if (button) meters = button.querySelectorAll(".qm").length;
+      texts = BOT_STAGES.map(function (s) { return pick(button, s.text); });
+      buttons = BOT_STAGES.map(function (s) { return pick(left, s.labels); });
+      swaps = BOT_STAGES.map(function (s) { return pick(button, s.swap && s.swap[1]); });
       if (!right) return;
+      observe(bar);
       observe(room);
-      button = right.querySelector(".usage-toggle");
       Array.prototype.forEach.call(right.children, function (el) { if (el !== button) observe(el); });
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
       });
-      // drawFooter rebuilds every burn span with the button's children.
-      if (button) Array.prototype.forEach.call(button.querySelectorAll(".usage-burn-v"), function (el) {
-        burns.add(el);
-        observe(el);
+      texts.concat(swaps).forEach(function (els) { els.forEach(observe); });
+      if (left) observe(left);
+      buttons.forEach(function (els) {
+        els.forEach(function (el) {
+          Array.prototype.forEach.call(el.children, observe);
+          changes.observe(el, { childList: true });
+        });
       });
       changes.observe(right, { childList: true });
+      if (left) changes.observe(left, { childList: true });
       if (button) changes.observe(button, { childList: true });
     }
     var changes = new win.MutationObserver(bind);
@@ -581,7 +666,10 @@
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
-      burns.clear();
+      meters = 0;
+      texts = [];
+      buttons = [];
+      swaps = [];
       ro.disconnect();
       changes.disconnect();
       room.remove();
