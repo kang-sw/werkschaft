@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -610,7 +611,7 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 	t.Setenv(wsagent.EnvPermissionLevel, string(wsagent.PermissionReadOnly))
 	t.Setenv(wsagent.EnvAllowedTools, "git.commit")
 	t.Setenv(wsagent.EnvNoDashboard, "1")
-	for _, name := range []string{wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
+	for _, name := range []string{wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsharnessenv.WorkerMarker} {
 		t.Setenv(name, "ambient-worker-value")
 	}
 	root := t.TempDir()
@@ -623,7 +624,7 @@ func TestDropHarnessSessionEnvLeavesNoSessionToInherit(t *testing.T) {
 	}
 	before.Close()
 	DropHarnessSessionEnv()
-	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPermissionLevel, wsagent.EnvAllowedTools, wsagent.EnvNoDashboard, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
+	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPermissionLevel, wsagent.EnvAllowedTools, wsagent.EnvNoDashboard, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsharnessenv.WorkerMarker} {
 		if value, ok := os.LookupEnv(name); ok {
 			t.Fatalf("%s still set to %q", name, value)
 		}
