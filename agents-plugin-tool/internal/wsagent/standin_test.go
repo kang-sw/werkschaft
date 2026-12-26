@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // standinOutEnv names the directory a stand-in harness writes its records
@@ -75,7 +77,8 @@ func TestMain(m *testing.M) {
 	}
 	// Hosted package resolution reads machine-global config and daemon state.
 	// Never let test launches consult the developer's actual configuration.
-	home, err := os.MkdirTemp("", "wsagent-test-homes-")
+	// NewSuiteHome reclaims homes that killed or timed-out earlier runs left behind.
+	home, err := wstestutil.NewSuiteHome("wsagent-test-homes-")
 	if err != nil {
 		panic(err)
 	}
