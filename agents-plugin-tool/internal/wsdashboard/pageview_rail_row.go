@@ -612,6 +612,28 @@ func (r RailRow) Stopped() bool {
 	return r.Archived || r.Lifecycle == SessionAsleep || r.Lifecycle == SessionStopped
 }
 
+// LiveWork reports whether a rail row carries genuinely live work that must
+// not be masked by a SessionStopped label. It is evaluated at render time,
+// after orderTree and railSetBusy have populated Active and child rollups:
+// Active on a stopped row already covers Subagents, runningAgents,
+// BackgroundTasks, OwnExecJobs, and any active attached child.
+func (r RailRow) LiveWork() bool {
+	return r.Active || r.SubtreeExecJobs > 0 || r.KidBusy > 0 || r.KidRunning > 0
+}
+
+// StoppedLabel reports whether a rail row should render the "stopped" status
+// label. Compaction and live work both take precedence over SessionStopped.
+func (r RailRow) StoppedLabel() bool {
+	return r.Lifecycle == SessionStopped && !r.Compacting && !r.LiveWork()
+}
+
+// railLiveForBusy reports whether railSetBusy propagates activity onto r: a
+// live row, or a SessionStopped row whose live subagents, background tasks,
+// own exec jobs, or live children must keep it active or busy.
+func (r RailRow) railLiveForBusy() bool {
+	return r.Live || r.Lifecycle == SessionStopped
+}
+
 // leadWorking reports a phase in which the lead works: anything but idle
 // (or none) and a permission wait.
 func leadWorking(phase string) bool {
