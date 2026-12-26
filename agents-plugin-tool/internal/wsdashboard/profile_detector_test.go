@@ -223,6 +223,13 @@ func TestProfileDetectorFollowUpTiming(t *testing.T) {
 	for i := 7; i < 20; i++ {
 		wantProfileReasons(t, "only once", r.tick(time.Duration(i)*5*time.Second, 2*profileTestBase, uint64(i+10)))
 	}
+
+	// An allocation burst can run several GCs within one tick.
+	r = newProfileDetectorRig()
+	r.tick(0, profileTestBase, 7)
+	wantProfileReasons(t, "step", r.tick(5*time.Second, 2*profileTestBase, 7), profileStep)
+	wantProfileReasons(t, "count jumped past the second GC", r.tick(10*time.Second, 2*profileTestBase, 12), profileFollowUp)
+	wantProfileReasons(t, "no second follow-up", r.tick(15*time.Second, 2*profileTestBase, 13))
 }
 
 func TestProfileDetectorNewerStepReplacesFollowUp(t *testing.T) {

@@ -28,8 +28,15 @@ const (
 // profileCollector reports a settable RSS.
 type profileCollector struct {
 	selfMetricsFakeCollector
-	mu  sync.Mutex
-	rss uint64
+	mu    sync.Mutex
+	rss   uint64
+	noRSS bool // set before the sampler reads the capabilities
+}
+
+func (c *profileCollector) Capabilities() wsostelemetry.SelfCapabilities {
+	caps := c.selfMetricsFakeCollector.Capabilities()
+	caps.RSS = !c.noRSS
+	return caps
 }
 
 func (c *profileCollector) Read() (wsostelemetry.SelfReading, error) {
@@ -61,9 +68,12 @@ type profileRig struct {
 
 func (r *profileRig) profiles() string { return filepath.Join(r.dir, profilesDirName) }
 
-func newProfileRig(t *testing.T) *profileRig {
+func newProfileRig(t *testing.T, opts ...func(*profileCollector)) *profileRig {
 	t.Helper()
 	r := &profileRig{clock: newMetricsFakeClock(), collector: &profileCollector{rss: profileTestBase}, log: &syncBuffer{}, dir: t.TempDir(), gc: 1}
+	for _, opt := range opts {
+		opt(r.collector)
+	}
 	r.m = newSelfMetricsManager(r.collector, nil, r.clock.clock())
 	r.m.sampler = wsostelemetry.NewSelfSampler(wsostelemetry.SelfSources{Collector: r.collector, Runtime: func() wsostelemetry.SelfRuntime {
 		r.mu.Lock()
@@ -209,6 +219,30 @@ func TestProfileCaptureRunWritesOnlyAfterStep(t *testing.T) {
 	r.stop()
 	if r.log.String() != "" {
 		t.Fatalf("log=%s", r.log.String())
+	}
+}
+
+func TestProfileCaptureUnreadableRSSStepsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		noRSS bool
+		rss   []uint64
+	}{
+		// A failed read reports 0, which must not become the window minimum.
+		{"zero sample", false, []uint64{profileTestBase, 0, profileTestBase}},
+		{"no RSS capability", true, []uint64{profileTestBase, 2 * profileTestBase}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newProfileRig(t, func(c *profileCollector) { c.noRSS = tc.noRSS })
+			r.start(t)
+			for _, rss := range tc.rss {
+				r.tick(t, 5*time.Second, rss, 1)
+			}
+			r.stop() // joins the writer, so an accepted capture is on disk
+			if _, err := os.Lstat(r.profiles()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("captured %v (err=%v)", profileFiles(t, r.profiles()), err)
+			}
+		})
 	}
 }
 
@@ -511,6 +545,32 @@ func TestProfilePruneBytes(t *testing.T) {
 	keptProfiles(t, w.dir, newBaseline, large)
 }
 
+func TestProfilePruneBytesStopsUnderCap(t *testing.T) {
+	w := newPruneWriter(t)
+	seedProfile(t, w.dir, profileStep, 0, 20<<20)
+	younger := seedProfile(t, w.dir, profileStep, 1, 10<<20)
+	baseline := seedProfile(t, w.dir, profileBaseline, 2, 20<<20)
+	written := seedProfile(t, w.dir, profileStep, 3, 30<<20)
+	if err := w.prune(written); err != nil {
+		t.Fatal(err)
+	}
+	keptProfiles(t, w.dir, younger, baseline, written)
+}
+
+func TestProfilePruneCountsFreeBytes(t *testing.T) {
+	w := newPruneWriter(t)
+	seedProfile(t, w.dir, profileStep, 0, 40<<20) // over the count cap
+	var steps []string
+	for i := 1; i < profileKeepSteps; i++ {
+		steps = append(steps, seedProfile(t, w.dir, profileStep, i, 1))
+	}
+	written := seedProfile(t, w.dir, profileStep, profileKeepSteps, 30<<20)
+	if err := w.prune(written); err != nil {
+		t.Fatal(err)
+	}
+	keptProfiles(t, w.dir, append(steps, written)...)
+}
+
 func TestProfilePruneClockMovedBack(t *testing.T) {
 	w := newPruneWriter(t)
 	var steps, baselines []string
@@ -527,6 +587,21 @@ func TestProfilePruneClockMovedBack(t *testing.T) {
 	job = testProfileJob(profileStep, 2)
 	w.capture(job)
 	keptProfiles(t, w.dir, append(append([]string{baseline, job.stem()}, steps[1:]...), baselines[1:]...)...)
+
+	// A later step over the byte cap still keeps this process's baseline, not
+	// the one whose name sorts newest.
+	w.writeHeap = func(out io.Writer) error {
+		chunk := make([]byte, 1<<20)
+		for range profileKeepBytes/len(chunk) + 1 {
+			if _, err := out.Write(chunk); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	job = testProfileJob(profileStep, 3)
+	w.capture(job)
+	keptProfiles(t, w.dir, baseline, job.stem())
 }
 
 func TestProfilePruneFailedBaselineIsNoComparisonBase(t *testing.T) {

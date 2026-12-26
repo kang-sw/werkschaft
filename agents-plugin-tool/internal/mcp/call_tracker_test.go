@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -217,7 +218,11 @@ func TestCallToolTracksOnlyOuterRegisteredNames(t *testing.T) {
 	t.Parallel()
 	const secret = "sk-SECRET-4f9a1c"
 	s, key := newParallelDoTestServer(t)
-	s.descriptor = connectionDescriptor{callFallback: true}
+	aliases, err := buildToolAliasTable(wsagent.ToolNameSchemeSanitize, []string{"runtime.read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.descriptor = connectionDescriptor{aliases: aliases, callFallback: true}
 	s.descriptorResolved = true
 
 	for name, tc := range map[string]struct {
@@ -227,6 +232,7 @@ func TestCallToolTracksOnlyOuterRegisteredNames(t *testing.T) {
 		succeed bool
 	}{
 		"unregistered name": {tool: "tool-" + secret, args: map[string]any{"session_key": key}, want: unknownToolName},
+		"host alias":        {tool: aliases.advertised("runtime.read"), args: map[string]any{"session_key": key, "format": "json"}, want: "runtime.read", succeed: true},
 		"call envelope":     {tool: "call", args: map[string]any{"tool": "runtime.read", "arguments": map[string]any{"format": "json"}, "session_key": key}, want: "call", succeed: true},
 		"do":                {tool: "do", args: map[string]any{"session_key": key, "code": `return ws.doc({tool:"doc",format:"json"}); // ` + secret}, want: "do", succeed: true},
 		"secret arguments":  {tool: "doc", args: map[string]any{"session_key": key, "tool": secret}, want: "doc"},
