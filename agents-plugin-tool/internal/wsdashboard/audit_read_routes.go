@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -173,6 +174,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	for kind := range kinds {
 		query.Kinds = append(query.Kinds, kind)
 	}
+	slices.Sort(query.Kinds)
 	query.Since, err = auditTime(q, "since")
 	if err != nil {
 		return err

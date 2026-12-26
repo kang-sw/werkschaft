@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -49,6 +50,22 @@ type EventPage struct {
 
 var pageSnapshotGap = func() {} // test seam between generation and inventory
 
+// normalized detaches q from the caller's memory and gives every order of the
+// same Kinds one page key. The key encodes the whole query, Scan included.
+func (q EventReadQuery) normalized() EventReadQuery {
+	q.Kinds = append([]wsaudit.Kind(nil), q.Kinds...)
+	slices.Sort(q.Kinds)
+	if q.Since != nil {
+		since := *q.Since
+		q.Since = &since
+	}
+	if q.Until != nil {
+		until := *q.Until
+		q.Until = &until
+	}
+	return q
+}
+
 func (q EventReadQuery) match(e eventIndex) bool {
 	if q.EventID != "" && !e.addressedBy(q.EventID) {
 		return false
@@ -87,6 +104,8 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	if err != nil {
 		return EventPage{}, err
 	}
+	q = q.normalized()
+	encoded, keyErr := json.Marshal(q)
 	dir := sessionDirName(wsaudit.NormalizeID(session))
 	wait := time.Millisecond
 	for attempt := 0; ; attempt++ {
@@ -103,7 +122,6 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		pageSnapshotGap()
 		entries, globalRev, sessionRev := s.segments.snapshotWithSessionRev(dir)
 		fence.inventory = sessionRev
-		encoded, keyErr := json.Marshal(q)
 		key := pageKey{pageFence: fence, query: string(encoded)}
 		var page EventPage
 		hit := false
@@ -112,9 +130,9 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		var err error
 		if !hit {
-			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, sessionRev, q, stats)
+			page, err = s.pageAttempt(ctx, session, info, entries, &key.pageFence, q, stats)
 		}
-		exact, consistent := s.pageConsistency(fence)
+		exact, consistent := s.pageConsistency(key.pageFence)
 		if exact || (consistent && err == nil) {
 			page.InventoryRevision = globalRev
 			// A repeated incomplete read must scan again, further over the
@@ -131,7 +149,9 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	}
 }
 
-func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery, stats *ReadStats) (EventPage, error) {
+// pageAttempt scans once under fence, which it moves only past a coverage
+// change it published itself.
+func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, fence *pageFence, q EventReadQuery, stats *ReadStats) (EventPage, error) {
 	stats.attempt()
 	reuseLimit, _ := s.segmentBudgets()
 	reuse := &pageSegmentReuse{limit: reuseLimit}
@@ -216,7 +236,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		for i, seg := range passSources {
 			var cached *pageSegment
 			if !seg.raw || info.view.Load() == nil {
-				cached = s.pageSegment(segmentPageKey(info, seg, gen), reuse)
+				cached = s.pageSegment(segmentPageKey(info, seg, fence.gen), reuse)
 			}
 			// Only work past the cursor is bounded: the seek, including the
 			// segment that holds the cursor, always runs whole.
@@ -249,10 +269,10 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 					return visitPageSegment(ctx, seg, cached, visit)
 				}
 				if !charged {
-					return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, gen)
+					return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, fence.gen)
 				}
 				var opened ReadStats
-				err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, &opened, gen)
+				err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, &opened, fence.gen)
 				budget.spend(opened)
 				if stats != nil {
 					stats.add(opened)
@@ -424,6 +444,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		}
 	}
 	page.HistoryUnknown = historyCoverageUnknown(entries, history)
+	cut := page.Cut
 	if page.HistoryUnknown {
 		page.Cut = false
 	}
@@ -449,7 +470,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, stats, gen)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, stats, fence.gen)
 	}
 	if err != nil {
 		return EventPage{}, err
@@ -457,7 +478,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	for _, ref := range all.refs {
 		page.Origins = append(page.Origins, ref.origin)
 	}
-	if err := s.memoReadCoverage(ctx, info, entries, gen, revision, history, proofs, stats); err != nil {
+	if err := s.memoReadCoverage(ctx, info, entries, fence, history, proofs, &page, cut, stats); err != nil {
 		return EventPage{}, err
 	}
 	return page, nil
