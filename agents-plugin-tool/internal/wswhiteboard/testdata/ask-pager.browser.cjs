@@ -170,6 +170,30 @@ async function settledAt(p, page, what) {
       near(picked.scrollLeft, 0, `${tag}: no scroll on an answer`);
       assert.equal(picked.strip[0].dots[0], 'ans', `${tag}: the strip marks the answer`);
 
+      // An ask growing in place (a ^note memo opening) only re-stacks its
+      // page: no regroup and no page turn (8294); the dock follows it.
+      const GROW = 40;
+      const sizeFirst = grow => p.evaluate(({ sel, grow }) => {
+        const u = [...document.querySelector(sel).children].find(n => !n.classList.contains('wb-pg-ui'));
+        const h = u.getBoundingClientRect().height;
+        u.style.minHeight = grow ? (h + grow) + 'px' : '';
+        return h;
+      }, { sel: ASKS, grow });
+      const grownFrom = await sizeFirst(GROW);
+      await waitUntil(`${tag}: the dock follows the grown ask`, async () => {
+        const m = await model(p);
+        return Math.abs(m.units[0].h - (grownFrom + GROW)) <= 1 && Math.abs(m.height - (m.barH + 4 + pageHeights(m)[0] + 12)) <= 1.5;
+      });
+      const grown = await model(p);
+      assert.equal(layout(grown), layout(before), `${tag}: no regroup on a size change`);
+      assert.equal(active(grown), 0, `${tag}: no page turn on a size change`);
+      near(grown.scrollLeft, 0, `${tag}: no scroll on a size change`);
+      let gy = 0;
+      grown.units.filter(u => u.page === 0).forEach((u, j) => { if (j) gy += GAP; near(u.y, gy, `${tag}: ${u.key} re-stacked below the grown ask`); gy += u.h; });
+      await sizeFirst(0);
+      await waitUntil(`${tag}: the dock follows the restored ask`, async () => Math.abs((await model(p)).units[0].h - grownFrom) <= 1);
+      assert.equal(layout(await model(p)), layout(before), `${tag}: no regroup after the ask shrinks back`);
+
       // A batch answer spans pages: tick the closing check on the last page.
       const last = pageCount(picked) - 1, firstReply = picked.reply;
       await p.click(`${ASKS} .wb-pg-pg[data-pg="${last}"]`);
