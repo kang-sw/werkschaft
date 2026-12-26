@@ -558,7 +558,14 @@
       "registered_at": "2026-12-26T17:01:07Z"
     },
     "261227-bug-lan-viewer-requests-local-only-routes": {
-      "registered_at": "2026-12-26T18:22:55Z"
+      "registered_at": "2026-12-26T18:22:55Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T23:01:26Z"
+      }
     },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
