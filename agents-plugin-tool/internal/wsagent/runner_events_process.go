@@ -352,7 +352,8 @@ func (c *conv) clearAgyInternalPrompt() bool {
 
 // releaseHolder forgets the holder of an ended lead process, unless it
 // could not be ended: then the record keeps it, and the next start ends it
-// before anything runs (retireHolder).
+// before anything runs (retireHolder). A child that exited with its exit
+// acknowledgement pending keeps the holder too, without a session error.
 func (c *conv) releaseHolder(proc Process) {
 	c.holderIdleLine = 0
 	hp, ok := proc.(holderProcess)
@@ -373,7 +374,10 @@ func (c *conv) releaseHolder(proc Process) {
 			return
 		}
 	}
-	if err := hp.StopError(); err != nil {
+	if err := hp.StopError(); exitAckPending(err) {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: holder %s kept until the next start: %v\n", c.rec.ReplyID, c.rec.HolderID, err)
+		return
+	} else if err != nil {
 		c.setStatus(func() { c.lastErr = "end the session's process: " + err.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: stop holder %s: %v\n", c.rec.ReplyID, c.rec.HolderID, err)
 		return
@@ -460,7 +464,8 @@ func (c *conv) stopProcess(reason string) {
 // stopProcessEvidence is stopProcess with honest retirement evidence
 // for tree stop: a retained retired-holder summary, a still-retiring
 // holder, a failed process Close or a failed holder StopError returns
-// an error instead of claiming the process ended. stopProcess above
+// an error instead of claiming the process ended. A child that exited
+// with only its exit acknowledgement pending did end. stopProcess above
 // preserves every existing consumer's behavior by ignoring it.
 func (c *conv) stopProcessEvidence(reason string) error {
 	return c.stopProcessLabelled(reason, "")
@@ -601,6 +606,12 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		c.watched()
 	}
 	c.r.signalMigrationReplaySettled(c)
+	if exitAckPending(stopErr) {
+		if id, _, held := proc.(holderProcess).HolderInfo(); held && id == c.rec.HolderID {
+			// The child ended. Its holder stays fenced for retireHolder.
+			return closeErr
+		}
+	}
 	if stopErr != nil {
 		return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, stopErr)
 	}

@@ -98,7 +98,7 @@ func (c *conv) retireCrossHarnessWorker(hp holderProcess) {
 		hp.Detach()
 		c.events = nil
 	}
-	if err := c.r.opts.Holders.Stop(id); err != nil &&
+	if err := c.r.opts.Holders.Stop(id); err != nil && !exitAckPending(err) &&
 		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		c.crossHarnessRetiring = true
 		// The next beat asks again; replaying keeps checkReattach running.
@@ -239,7 +239,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	// Keep the detached association until Stop succeeds. A failed Stop may
 	// already have removed the holder, so retry before the ordinary list/gone
 	// path, which would publish a second terminal result for this turn.
-	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil {
+	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil && !exitAckPending(err) {
 		c.setStatus(func() { c.lastErr = fmt.Sprintf("retire downgraded worker: %v", err) })
 		return true
 	}

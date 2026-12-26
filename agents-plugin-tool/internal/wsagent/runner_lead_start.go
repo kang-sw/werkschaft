@@ -635,7 +635,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 
 // retireHolder ends the holder the record names, if it still exists, and
 // forgets it; an error means its process may still run, and no new one
-// starts.
+// starts. A pending exit acknowledgement is no error: the process exited.
 func (c *conv) retireHolder() error {
 	id := c.rec.HolderID
 	if id == "" {
@@ -646,7 +646,7 @@ func (c *conv) retireHolder() error {
 	}
 	inventory := holderInventory(c.r.opts.Holders, id)
 	if inventoryHasHolder(inventory, id) {
-		if err := stopHolder(c.r.opts.Holders, id); err != nil {
+		if err := stopHolder(c.r.opts.Holders, id); err != nil && !exitAckPending(err) {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
 	} else if inventory.Incomplete {

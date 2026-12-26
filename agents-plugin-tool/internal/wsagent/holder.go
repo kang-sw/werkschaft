@@ -322,7 +322,8 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 // retryable; ambiguous mutation outcomes and shutdown fences never are. An
 // unknown holder is never retryable, even joined with a draining refusal.
 func shardAdmissionRetryable(err error, reserved bool) bool {
-	if err == nil || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, errRunnerStopping) ||
+	if err == nil || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, wsholder.ErrExitAckPending) ||
+		errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, errRunnerStopping) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
@@ -427,7 +428,8 @@ func (h *holderChild) spawn(id string, cmd *exec.Cmd) error {
 	}
 	if err != nil {
 		h.table.remove(id, h)
-		if stopErr := h.host.Stop(id); h.admissionEvents != nil && errors.Is(stopErr, wsholder.ErrStopping) {
+		if stopErr := h.host.Stop(id); h.admissionEvents != nil &&
+			(errors.Is(stopErr, wsholder.ErrStopping) || errors.Is(stopErr, wsholder.ErrExitAckPending)) {
 			err = errors.Join(err, stopErr)
 		}
 		return fmt.Errorf("start %s: %w", h.base, err)
@@ -506,6 +508,18 @@ func (h *holderChild) kill() {
 
 func inventoryHasHolder(inventory wsholder.Listing, id string) bool {
 	return slices.ContainsFunc(inventory.Holders, func(info wsholder.Info) bool { return info.ID == id })
+}
+
+// exitAckPending reports a stop whose child exited while the holder still owes
+// the exit acknowledgement. An error joined with any other failure does not
+// count: errors.Unwrap never enters a join, so the other failure stays visible.
+func exitAckPending(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == wsholder.ErrExitAckPending {
+			return true
+		}
+	}
+	return false
 }
 
 // A shard can disappear from the index between a listing and Stop.
