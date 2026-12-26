@@ -7,7 +7,7 @@
     var {syncShell, view, query, requestedProvider, adapters, sectionNotes, compactionThresholdKeys,
       buckets, catalog, extension, preferences, content, search, tr, el, button, append, send,
       navigate, transferProjectInfo, workflowContextInfo, loadProjectWorkflowSnapshot,
-      publishWorkflowModeState, projectWorkflowRequestUrl, isCompanionSection} = ctx;
+      projectWorkflowRequestUrl, isCompanionSection} = ctx;
     var {scopeHref, scopeName, svgIcon, renderHeader, specFor, editable, sectionName, request,
       accountLink, selectSection, showTierRouting, matches, sectionEntries, renderCounts,
       probeCompanionAttention, renderCompanionSoulCount, renderSections, teardownHarnessInstructions,
@@ -19,6 +19,7 @@
         state.extensionsPanel.teardownPanels();
       }
       if ((state.activeSection !== "about" || state.searchUI.query()) && state.aboutPanel) state.aboutPanel.teardown();
+      if ((state.activeSection !== "http_auth" || state.searchUI.query()) && state.httpAuthPanel) state.httpAuthPanel.teardown();
       if (state.activeSection !== "appearance" && state.appearancePanel && typeof state.appearancePanel.closeDropdowns === "function") {
         state.appearancePanel.closeDropdowns();
       }
@@ -67,6 +68,16 @@
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
             el("p", "", tr(sectionNotes.extensions))), state.extensionsPanel.element);
           state.extensionsPanel.refresh();
+        }
+        return;
+      }
+      if (state.activeSection === "http_auth" && state.httpAuthPanel) {
+        if (!state.httpAuthPanel.element.isConnected) {
+          state.preferenceEditor = null;
+          teardownHarnessInstructions();
+          content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("http_auth")),
+            el("p", "", tr(sectionNotes.http_auth))), state.httpAuthPanel.element);
+          state.httpAuthPanel.open();
         }
         return;
       }
@@ -321,7 +332,6 @@
       state.snapshot = current;
       var preloadedProject = loadedEntries.find(function (entry) { return entry.scope === "project"; }) || null;
       await loadProjectWorkflowSnapshot(workflowContextInfo(projInfo), undefined, preloadedProject);
-      publishWorkflowModeState();
       if (typeof renderLegacyNotice === "function") renderLegacyNotice();
       renderCounts();
       if (!drafts) renderContent();
@@ -400,6 +410,11 @@
           state.extensionsPanel.destroy();
         });
       }
+      if (state.httpAuthPanel) {
+        window.addEventListener("pagehide", function () {
+          state.httpAuthPanel.destroy();
+        });
+      }
       if (state.aboutPanel) {
         window.addEventListener("pagehide", function () {
           state.aboutPanel.destroy();
@@ -450,8 +465,7 @@
         var wfInfo = workflowContextInfo();
         var wfUrl = projectWorkflowRequestUrl(wfInfo);
         if (wfUrl) await loadProjectWorkflowSnapshot(wfInfo, wfUrl);
-        else { state.projectWorkflowInfo = wfInfo; state.projectWorkflowSnapshot = null; }
-        publishWorkflowModeState();
+        else { state.projectWorkflowSnapshot = null; }
       } catch (error) {
         state.failure = error.code || "config_error";
       }

@@ -91,13 +91,18 @@ func TestSessionControlsBrowser(t *testing.T) {
 		return ok1 && ok2 && live.Hosted && board.ParentReplyID == "livesession", ""
 	})
 
-	ctx, cancel := wstestutil.WaitContext(t)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/session-controls.browser.cjs", f.base, shots)
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
-	t.Log(string(out))
-	if err != nil {
-		t.Fatalf("session controls console in Chromium: %v", err)
+	// Each pass launches its own browser, so each gets its own wait budget.
+	for _, pass := range []string{"desktop", "phone"} {
+		t.Run(pass, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "node", "testdata/session-controls.browser.cjs", f.base, shots, pass)
+			cmd.WaitDelay = 5 * time.Second
+			out, err := cmd.CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatalf("session controls console in Chromium: %v", err)
+			}
+		})
 	}
 }

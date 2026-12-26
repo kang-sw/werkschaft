@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 import { createRequire } from 'node:module';
-import { mount, permissionCount } from './session-controls-panel.ts';
+import { CURL_STORE_HREF, curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from './session-controls-panel.ts';
 import type { PanelOptions, PanelState } from './session-controls.ts';
 
 const require = createRequire(import.meta.url);
@@ -97,6 +97,10 @@ function row(h: Harness, key: string, scope?: any): any {
 
 function pointer(dom: any, el: any, type: string) {
   el.dispatchEvent(fixture.makeEvent(type, { button: 0, isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+function trustedClick(el: any) {
+  el.dispatchEvent(fixture.makeEvent('click', { isTrusted: true, detail: 1 }));
 }
 
 function fireTimer(dom: any, ms: number) {
@@ -252,7 +256,7 @@ test('sidecar gating, busy state, and unsupported hint', () => {
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
   assert.equal(sidecar.getAttribute('aria-checked'), 'true');
-  sidecar.click();
+  holdPointer(h.dom, sidecar);
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarBusy: true, revision: 3 }));
@@ -410,7 +414,10 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
   assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_read_only');
   row(h, 'curlAccess').click();
+  assert.deepEqual(h.changes, [['hiring', true]], 'a synthetic click never changes the curl grant');
+  trustedClick(row(h, 'curlAccess'));
   assert.deepEqual(h.changes, [['hiring', true], ['curlAccess', true]]);
+  assert.equal(row(h, 'curlAccess').getAttribute('data-ws-dom-exclude'), '1');
   assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false, 'curlAccess has no restart band');
 
   h.panel.update(baseState({ curlSupported: true, readOnly: false, revision: 5 }));
@@ -501,4 +508,337 @@ test('close, Escape, focus, resize, and destroy remove listeners and DOM', () =>
   // Updates after destroy are inert.
   h.panel.update(baseState({ notice: 'late', revision: 5 }));
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
+});
+
+function release(dom: any) {
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+function holdPointer(dom: any, el: any) {
+  pointer(dom, el, 'pointerdown');
+  fireTimer(dom, 500);
+  release(dom);
+}
+
+function keyUp(dom: any, keyName: string) {
+  dom.window.dispatchEvent(fixture.makeEvent('keyup', { key: keyName }));
+}
+
+const liveOn = (over: Partial<PanelState> = {}) =>
+  baseState({ whiteboardOnly: true, whiteboardSidecar: true, ...over });
+
+test('live sidecar ignores a click and an early release shows the hold hint', () => {
+  const h = mountPanel(liveOn());
+  const sidecar = row(h, 'whiteboardSidecar');
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+
+  pointer(h.dom, sidecar, 'pointerdown');
+  assert.equal(sidecar.getAttribute('data-hold-state'), 'holding');
+  release(h.dom);
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+  assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.hold.hint');
+});
+
+for (const on of [true, false]) {
+  test('live sidecar confirms once after a 500ms pointer hold from ' + (on ? 'on' : 'off'), () => {
+    const h = mountPanel(liveOn({ whiteboardSidecar: on }));
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    fireTimer(h.dom, 500);
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.deepEqual(h.changes, [], 'readiness alone does not confirm');
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, [['whiteboardSidecar', !on]]);
+    assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  });
+}
+
+for (const keyName of ['Enter', ' ']) {
+  test('live sidecar confirms once after a 500ms ' + (keyName === ' ' ? 'Space' : keyName) + ' hold', () => {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    key(sidecar, keyName);
+    fireTimer(h.dom, 500);
+    key(sidecar, keyName, { repeat: true });
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false, 'a repeat does not rearm');
+    assert.deepEqual(h.changes, []);
+    keyUp(h.dom, keyName);
+    keyUp(h.dom, keyName);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+  });
+}
+
+const interruptions: Array<[string, (h: Harness, sidecar: any) => void]> = [
+  ['pointercancel', h => { h.dom.window.dispatchEvent(fixture.makeEvent('pointercancel', { pointerId: 1 })); }],
+  // The controller listens for element blur in the document's capture phase.
+  ['blur', (h, sidecar) => { h.dom.document.dispatchEvent(fixture.makeEvent('blur', { target: sidecar })); }],
+  ['window blur', h => { h.dom.window.dispatchEvent(fixture.makeEvent('blur')); }],
+  ['a disabling update', h => { h.panel.update(liveOn({ sidecarBusy: true })); }],
+  ['Whiteboard-only turning off', h => { h.panel.update(liveOn({ whiteboardOnly: false })); }],
+  ['a flipped sidecar value', h => { h.panel.update(liveOn({ whiteboardSidecar: false })); }],
+  ['a changed revision', h => { h.panel.update(liveOn({ revision: 2 })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of interruptions) {
+  for (const phase of ['holding', 'ready']) {
+    test('live sidecar ' + phase + ' hold is dropped by ' + name, () => {
+      const h = mountPanel(liveOn());
+      const sidecar = row(h, 'whiteboardSidecar');
+      pointer(h.dom, sidecar, 'pointerdown');
+      if (phase === 'ready') fireTimer(h.dom, 500);
+      assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+      interrupt(h, sidecar);
+      assert.equal(sidecar.getAttribute('data-hold-state'), null);
+      assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false);
+      release(h.dom);
+      assert.deepEqual(h.changes, []);
+    });
+  }
+}
+
+test('live sidecar hold survives an unrelated update and confirms once', () => {
+  for (const phase of ['holding', 'ready']) {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    if (phase === 'ready') fireTimer(h.dom, 500);
+    h.panel.update(liveOn({ notice: 'unrelated', dashboardControl: true }));
+    assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+    if (phase === 'holding') fireTimer(h.dom, 500);
+    release(h.dom);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]], phase);
+  }
+});
+
+test('live sidecar hold survives the curl slot list loading but not a grant being written', () => {
+  const curl = { curlSupported: true, curlAccess: true };
+  const slots = { ...curl, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' as const };
+
+  const loading = mountPanel(liveOn({ ...curl, curlSlotsStatus: 'loading' }));
+  const kept = row(loading, 'whiteboardSidecar');
+  pointer(loading.dom, kept, 'pointerdown');
+  loading.panel.update(liveOn(slots));
+  assert.equal(kept.getAttribute('data-hold-state'), 'holding');
+  fireTimer(loading.dom, 500);
+  release(loading.dom);
+  assert.deepEqual(loading.changes, [['whiteboardSidecar', false]]);
+
+  const writing = mountPanel(liveOn(slots));
+  const dropped = row(writing, 'whiteboardSidecar');
+  pointer(writing.dom, dropped, 'pointerdown');
+  writing.panel.update(liveOn({ ...slots, busy: true }));
+  assert.equal(dropped.getAttribute('data-hold-state'), null);
+  writing.panel.update(liveOn(slots));
+  release(writing.dom);
+  assert.deepEqual(writing.changes, []);
+});
+
+test('without WsHoldConfirm live sidecar fails closed', () => {
+  const h = mountPanel(liveOn(), {}, { hold: false });
+  const sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true);
+  sidecar.click();
+  key(sidecar, ' ');
+  key(sidecar, 'Enter');
+  keyUp(h.dom, ' ');
+  keyUp(h.dom, 'Enter');
+  assert.deepEqual(h.changes, []);
+});
+
+test('only the live sidecar description carries the hold hint', () => {
+  const live = mountPanel(liveOn());
+  for (const name of ['title', 'aria-description']) {
+    assert.equal(row(live, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint · js.hold.hint');
+  }
+  const draft = mountPanel(liveOn(), { surface: 'new' });
+  for (const name of ['title', 'aria-description']) {
+    assert.equal(row(draft, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint');
+  }
+});
+
+test('draft sidecar emits on a single click even with WsHoldConfirm installed', () => {
+  const h = mountPanel(liveOn(), { surface: 'new' });
+  assert.ok((h.dom.window as any).WsHoldConfirm);
+  row(h, 'whiteboardSidecar').click();
+  assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+});
+
+const draftInterruptions: Array<[string, (h: Harness) => void]> = [
+  ['a busy update', h => { h.panel.update(liveOn({ busy: true })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of draftInterruptions) {
+  test('draft sidecar press interrupted by ' + name + ' emits nothing', () => {
+    const h = mountPanel(liveOn(), { surface: 'new' });
+    const sidecar = row(h, 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, false);
+    pointer(h.dom, sidecar, 'pointerdown');
+    interrupt(h);
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, []);
+  });
+}
+
+const disabledSidecars: Array<[string, Partial<PanelState>, boolean, string]> = [
+  ['unsupported', { sidecarSupported: false }, true, 'js.controls.unsupported'],
+  ['busy', { sidecarBusy: true }, true, 'js.controls.sidecar_busy'],
+  ['missing WsHoldConfirm', {}, false, 'js.controls.sidecar_hint'],
+];
+
+for (const [name, over, hold, description] of disabledSidecars) {
+  test('a live sidecar disabled by ' + name + ' does not advertise the hold', () => {
+    const enabled = row(mountPanel(liveOn()), 'whiteboardSidecar');
+    assert.equal(enabled.disabled, false);
+    const sidecar = row(mountPanel(liveOn(over), {}, { hold }), 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, true);
+    for (const attribute of ['title', 'aria-description']) {
+      assert.equal(enabled.getAttribute(attribute), 'js.controls.sidecar_hint · js.hold.hint');
+      assert.equal(sidecar.getAttribute(attribute), description);
+    }
+  });
+}
+
+const curlSlotsFixture = [
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+  { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer', git_host: 'github.com' },
+  { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header', alias: 'bot' },
+];
+
+test('curl slot selector renders only under granted curl access with chips, checkbox rows, and hints', () => {
+  const h = mountPanel(baseState({ curlSupported: true, curlAccess: false, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const sub = h.root.querySelector('.d-sc-curl');
+  assert.ok(sub, 'curl slot group renders');
+  assert.equal(sub.hidden, true, 'hidden while curl access is off');
+  assert.equal(sub.getAttribute('data-ws-dom-exclude'), '1');
+  assert.equal(sub.getAttribute('role'), 'group');
+  assert.equal(sub.getAttribute('aria-label'), 'js.controls.curl_slots');
+
+  h.panel.update(baseState({ curlSupported: false, curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 2 }));
+  assert.equal(sub.hidden, true, 'hidden while curl is unsupported');
+
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 3 }));
+  assert.equal(sub.hidden, false);
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_summary(1|1)');
+  const chips = sub.querySelectorAll('.d-sc-curl-chip');
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0].textContent, 'openrouter.ai · js.controls.curl_linked');
+  assert.equal(sub.querySelector('[data-curl-slot="or"]'), null, 'default-shared slots are read-only chips');
+  const ci = sub.querySelector('[data-curl-slot="gh:ci"]');
+  const bot = sub.querySelector('[data-curl-slot="gh:bot"]');
+  assert.equal(ci.getAttribute('role'), 'checkbox');
+  assert.equal(ci.getAttribute('aria-checked'), 'true');
+  assert.equal(bot.getAttribute('aria-checked'), 'false');
+  assert.equal(ci.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.bearer · js.controls.curl_git_host(github.com)');
+  assert.equal(bot.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.header · js.controls.curl_alias(bot)');
+  assert.equal(sub.querySelector('.d-sc-curl-n').textContent, '1');
+  assert.equal(sub.querySelectorAll('.d-sc-curl-n')[1].textContent, '1 / 2');
+  assert.equal(sub.querySelector('.d-sc-curl-collide'), null, 'no overlapping granted targets');
+});
+
+test('curl slot grants change only on trusted clicks for listed explicit-grant slots', () => {
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const bot = () => h.root.querySelector('[data-curl-slot="gh:bot"]');
+  bot().click();
+  assert.deepEqual(h.changes, [], 'a synthetic click never grants a slot');
+  trustedClick(bot());
+  assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:bot', 'gh:ci']]], 'trusted click emits sorted ids');
+  trustedClick(h.root.querySelector('[data-curl-slot="gh:ci"]'));
+  assert.deepEqual(h.changes[1], ['curlSlotGrants', []], 'revoking the last grant emits an empty list');
+
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', busy: true, revision: 2 }));
+  assert.equal(bot().disabled, true, 'busy disables slot rows');
+  trustedClick(bot());
+  assert.equal(h.changes.length, 2, 'disabled rows ignore clicks');
+});
+
+test('curl slot selector keeps a missing held grant revoke-only and flags colliding targets', () => {
+  const overlap = [
+    ...curlSlotsFixture,
+    { id: 'gh:ops', slot: 'ops', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
+  ];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci', 'gh:ops', 'gone'], curlSlots: overlap, curlSlotsStatus: 'ready' }));
+  const gone = h.root.querySelector('[data-curl-slot="gone"]');
+  assert.ok(gone, 'a held grant missing from the list stays visible');
+  assert.equal(gone.disabled, false);
+  assert.equal(gone.getAttribute('aria-checked'), 'true');
+  assert.equal(gone.querySelector('.d-sc-hint').textContent, 'js.controls.curl_slot_missing');
+  trustedClick(gone);
+  assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:ci', 'gh:ops']]], 'a missing grant can be revoked');
+  const boxes = h.root.querySelectorAll('.d-sc-curl-collide');
+  assert.equal(boxes.length, 1);
+  assert.equal(boxes[0].getAttribute('role'), 'status');
+  assert.equal(boxes[0].querySelector('.d-sc-curl-collide-title').textContent, 'js.controls.curl_collision(api.github.com|2|ci, ops)');
+
+  // Once revoked, the missing id is no longer offered and cannot be re-granted.
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: overlap, curlSlotsStatus: 'ready', revision: 2 }));
+  assert.equal(h.root.querySelector('[data-curl-slot="gone"]'), null);
+});
+
+test('curl slot selector shows loading, unavailable, and empty hints without offering grants', () => {
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotsStatus: 'loading' }));
+  const empty = () => [...h.root.querySelectorAll('.d-sc-curl-empty')].map((n: any) => n.textContent);
+  assert.deepEqual(empty(), ['js.controls.curl_loading']);
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_hint', 'no summary before the list is ready');
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlotsStatus: 'error', revision: 2 }));
+  assert.deepEqual(empty(), ['js.controls.curl_unavailable']);
+  assert.equal(h.root.querySelector('.d-sc-curl-empty').getAttribute('role'), 'status');
+  assert.equal(h.root.querySelector('[data-curl-slot="gh:ci"]'), null, 'an unread list offers no rows');
+  h.panel.update(baseState({ curlAccess: true, curlSlots: [], curlSlotsStatus: 'ready', revision: 3 }));
+  assert.deepEqual(empty(), ['js.controls.curl_shared_none', 'js.controls.curl_explicit_none']);
+});
+
+test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unlisted additions', () => {
+  assert.equal(curlSlotsFrom(null), undefined);
+  assert.equal(curlSlotsFrom({ slots: 'x' }), undefined);
+  const out = curlSlotsFrom({ slots: [
+    { id: 'a', slot: 's', target_url: 'https://x.test/', visibility: 'explicit-grant', auth_method: 'bearer', secret: 'nope', token: 'nope' },
+    { id: '', slot: 's', target_url: 'https://y.test/' },
+    { id: 'b', slot: 3, target_url: 'https://y.test/' },
+  ] });
+  assert.equal(out?.length, 1);
+  assert.deepEqual(Object.keys(out![0] ?? {}).filter(k => (out![0] as any)[k] !== undefined).sort(),
+    ['allow_http_plaintext', 'auth_method', 'id', 'slot', 'target_url', 'visibility']);
+  const s = { curlSlots: curlSlotsFixture, curlSlotGrants: ['zombie'] };
+  assert.equal(curlGrantAllowed(s, ['gh:ci', 'zombie']), true);
+  assert.equal(curlGrantAllowed(s, ['or']), false, 'default-shared slots are never granted');
+  assert.equal(curlGrantAllowed(s, ['unknown']), false);
+  assert.equal(curlGrantAllowed(s, []), true);
+});
+
+test('curl footer Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
+  const opened: string[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  h.dom.window.wsOpenSettings = (href: string) => { opened.push(href); };
+  const store = h.root.querySelector('[data-curl-store]');
+  assert.ok(store, 'Manage store link renders in the curl footer');
+  assert.equal(store.textContent, 'js.controls.curl_manage_store');
+  assert.equal(store.getAttribute('data-ws-dom-exclude'), '1');
+  assert.ok(h.root.querySelector('.d-sc-curl-foot').contains(store));
+  store.click();
+  assert.deepEqual(opened, [], 'synthetic clicks are ignored');
+  trustedClick(store);
+  assert.deepEqual(opened, [CURL_STORE_HREF]);
+  assert.equal(CURL_STORE_HREF, '/settings?section=http_auth');
+
+  delete h.dom.window.wsOpenSettings;
+  const tabs: unknown[][] = [];
+  h.dom.window.open = (...args: unknown[]) => { tabs.push(args); return null; };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(tabs, [[CURL_STORE_HREF, '_blank', 'noopener']], 'outside the shell a new tab keeps any draft');
+});
+
+test('curl footer Manage store prefers the openStore callback', () => {
+  const calls: number[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
+  h.dom.window.wsOpenSettings = () => { throw new Error('callback must win'); };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(calls, [1]);
 });

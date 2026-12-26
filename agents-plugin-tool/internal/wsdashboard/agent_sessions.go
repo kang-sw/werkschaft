@@ -589,12 +589,12 @@ func (s agentSessions) LockBoardIncarnation(reg Registration, token string) (fun
 }
 
 // RecordDashboardAnswer forwards board-answer arrivals for lead sessions.
-func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time) error {
+func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time, items, topics []string) error {
 	if reg.Agent {
 		return nil
 	}
 	if source, ok := s.inner.(DashboardAnswerSource); ok {
-		return source.RecordDashboardAnswer(reg, id, now)
+		return source.RecordDashboardAnswer(reg, id, now, items, topics)
 	}
 	return nil
 }
@@ -672,10 +672,12 @@ func (s agentSessions) ForgetSession(replyID string) {
 	}
 }
 
+var _ LiveSnapshotHolder = agentSessions{}
+
 // SetLiveSnapshot forwards to the configured source (LiveSnapshotHolder).
-func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, snap wslive.Snapshot) {
+func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, live LiveSnapshot) {
 	if h, ok := s.inner.(LiveSnapshotHolder); ok {
-		h.SetLiveSnapshot(stateDir, replyID, snap)
+		h.SetLiveSnapshot(stateDir, replyID, live)
 	}
 }
 

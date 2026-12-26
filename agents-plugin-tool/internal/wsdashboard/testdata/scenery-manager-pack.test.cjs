@@ -16,11 +16,11 @@ class Element extends EventTarget {
   querySelector() { return null; }
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function fixture(groundId = 'meadow') {
+function fixture(groundId = 'pasture', {registry = true} = {}) {
   const win = new EventTarget(), doc = new EventTarget(), host = new Element();
   doc.documentElement = new Element('html'); doc.createElement = tag => new Element(tag);
   const listeners = new Set(), engineListeners = new Set(), calls = [], sources = [], loads = [], leases = [];
-  let resolved, mountOptions, disposed = false, holdLoad = null, holdApply = null, pack = null, packEpoch = 0;
+  let resolved, mountOptions, mounts = 0, requestedGround = groundId, disposed = false, holdLoad = null, holdApply = null, pack = null, packEpoch = 0;
   const feed = {
     resolve(slot, scene) { calls.push(['resolve', slot, scene]); return resolved; },
     subscribe(fn) { calls.push(['subscribe']); listeners.add(fn); return () => listeners.delete(fn); },
@@ -44,11 +44,16 @@ function fixture(groundId = 'meadow') {
   function publish(patch = {}) {
     manager.setPresentation({rid:'r1', slotId:'gallery', on:true, visible:true, host,
       rect:{left:0, top:0, width:320, height:180}, ...patch},
-    {options:{groundId, loadScenery:async () => ({mount(options) { mountOptions = options; return handle; }})}});
+    {options:{groundId:requestedGround, loadScenery:async () => {
+      const module = {mount(options) { mountOptions = options; mounts++; return handle; }};
+      if (registry) module.defaultGroundRegistry = {has: id => ['pasture', 'neutral'].includes(id)};
+      return module;
+    }}});
   }
   const entry = rev => ({id:groundId, layer:'dev', rev});
   return {manager, doc, win, calls, sources, loads, leases, listeners, engineListeners, handle, publish, entry,
-    get mountOptions() { return mountOptions; }, get disposed() { return disposed; },
+    get mountOptions() { return mountOptions; }, get mounts() { return mounts; },
+    request(id) { requestedGround = id; publish(); }, get disposed() { return disposed; },
     get held() { return leases.filter(l => !l.released).length; },
     resolve(value) { resolved = value; },
     event(type, value) { for (const fn of listeners) fn({type, event:value}); },
@@ -63,8 +68,8 @@ function fixture(groundId = 'meadow') {
 test('no feed calls before mounting; pre-catalog mount stays legacy and first catalog applies the gallery pack', async () => {
   const f = fixture(); assert.deepEqual(f.calls, []);
   f.publish({on:false}); await flush(); assert.deepEqual(f.calls, []);
-  await f.mount(); assert.equal(f.mountOptions.groundId, 'meadow'); assert.deepEqual(f.sources, []); assert.equal(f.held, 0);
-  assert.deepEqual(f.calls.find(c => c[0] === 'resolve'), ['resolve','gallery','meadow']);
+  await f.mount(); assert.equal(f.mountOptions.groundId, 'pasture'); assert.deepEqual(f.sources, []); assert.equal(f.held, 0);
+  assert.deepEqual(f.calls.find(c => c[0] === 'resolve'), ['resolve','gallery','pasture']);
   f.resolve(f.entry('one')); f.event('catalog'); await flush();
   assert.equal(f.sources.at(-1).rev, 'one'); assert.equal(f.held, 1);
   f.resolve(null); f.event('catalog'); await flush();
@@ -105,12 +110,12 @@ test('generation guards discard transport results after removal, suspension and 
 test('newer revisions win a transport race; a failed reload keeps the applied pack lease and quarantine releases it', async () => {
   const f = fixture(), finish = new Map(); f.resolve(f.entry('one')); await f.mount();
   f.holdLoad(entry => new Promise(resolve => finish.set(entry.rev, () => resolve(entry))));
-  f.resolve(f.entry('two')); f.event('revision', {id:'meadow'});
-  f.resolve(f.entry('three')); f.event('revision', {id:'meadow'});
+  f.resolve(f.entry('two')); f.event('revision', {id:'pasture'});
+  f.resolve(f.entry('three')); f.event('revision', {id:'pasture'});
   finish.get('three')(); await flush(); finish.get('two')(); await flush();
   assert.deepEqual(f.sources.filter(Boolean).map(s => s.rev), ['one', 'three']);
   f.holdLoad(null); f.holdApply(() => Promise.resolve({ok:false, issues:[]}));
-  f.resolve(f.entry('broken')); f.event('revision', {id:'meadow'}); await flush(); assert.equal(f.held, 1);
+  f.resolve(f.entry('broken')); f.event('revision', {id:'pasture'}); await flush(); assert.equal(f.held, 1);
   f.engine({type:'quarantine'}); assert.equal(f.held, 0);
   f.manager.dispose();
 });
@@ -143,17 +148,17 @@ test('the status overlay sits beside the aria-hidden background and receives ide
   assert.ok(overlayHost.parentNode && overlayHost.parentNode === bg.parentNode, 'local mode appends beside the background in the launcher host');
   assert.equal(overlayHost.hidden, false, 'a live scene shows the overlay host');
   assert.deepEqual(log.track, ['one']); assert.deepEqual(log.source, ['one']);
-  f.engine({type: 'error', id: 'meadow', layer: 'dev', rev: 'one', issues: []});
-  f.event('error', {id: 'meadow', file: 'out.glsl', message: 'bad'});
+  f.engine({type: 'error', id: 'pasture', layer: 'dev', rev: 'one', issues: []});
+  f.event('error', {id: 'pasture', file: 'out.glsl', message: 'bad'});
   assert.deepEqual(log.events.map(e => e.type), ['error', 'error']);
   assert.equal(log.events[1].event.file, 'out.glsl');
   f.holdLoad(() => Promise.reject(new Error('transport')));
-  f.resolve(f.entry('two')); f.event('revision', {id: 'meadow'}); await flush();
+  f.resolve(f.entry('two')); f.event('revision', {id: 'pasture'}); await flush();
   assert.deepEqual(log.track, ['one', 'two']);
   assert.equal(log.events.at(-1).message, 'transport');
   log.created[0].reload(); assert.equal(cleared, 1);
   assert.equal(log.created[0].quarantined(), false, 'an applied pack is drawing');
-  f.engine({type: 'quarantine', id: 'meadow', layer: 'dev', rev: 'one', reason: 'slow-frames'});
+  f.engine({type: 'quarantine', id: 'pasture', layer: 'dev', rev: 'one', reason: 'slow-frames'});
   assert.equal(log.events.at(-1).type, 'quarantine');
   assert.equal(log.created[0].quarantined(), true, 'a quarantined host hides its pack');
   f.manager.dispose();
@@ -174,7 +179,7 @@ test('reload-no-source releases leases despite stale stats, preserves explicitNu
   assert.equal(f.held, 0);
   assert.equal(f.loads.length, 1);
   // A late committed event while explicitNull is active cannot reacquire from stale stats.
-  f.engine({type: 'committed', id: 'meadow', layer: 'dev', rev: 'one'});
+  f.engine({type: 'committed', id: 'pasture', layer: 'dev', rev: 'one'});
   assert.equal(f.held, 0);
   assert.equal(f.leases.length, 1);
 
@@ -193,7 +198,7 @@ test('quarantine followed by removal, repeated nulls, and reload-no-source settl
   f.handle.clearQuarantine = () => { cleared++; f.engine({type: 'reload-no-source'}); };
   f.resolve(f.entry('one')); await f.mount();
   assert.equal(f.held, 1);
-  f.engine({type: 'quarantine', id: 'meadow', layer: 'dev', rev: 'one', reason: 'slow-frames'});
+  f.engine({type: 'quarantine', id: 'pasture', layer: 'dev', rev: 'one', reason: 'slow-frames'});
   assert.equal(f.held, 0);
   assert.equal(log.created[0].quarantined(), true);
 
@@ -214,4 +219,29 @@ test('quarantine followed by removal, repeated nulls, and reload-no-source settl
   assert.equal(log.created[0].quarantined(), false);
   f.manager.dispose();
   assert.equal(f.held, 0);
+});
+
+test('an unknown ground id looks up the default ground pack, warns once and never remounts onto the same ground', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const f = fixture('retired-ground'); await f.mount();
+  assert.equal(f.mountOptions.groundId, 'retired-ground', 'the renderer receives the id as requested');
+  assert.deepEqual(f.calls.find(c => c[0] === 'resolve'), ['resolve','gallery','pasture']);
+  assert.equal(warn.mock.callCount(), 1);
+  const message = warn.mock.calls[0].arguments.join(' ');
+  assert.ok(message.includes('retired-ground') && message.includes('pasture'));
+  for (const id of ['pasture', 'another-retired-ground', 'retired-ground']) {
+    f.request(id); await f.manager.ensureMounted(); await flush();
+  }
+  assert.equal(f.mounts, 1); assert.equal(f.disposed, false);
+  f.request('neutral'); await f.manager.ensureMounted(); await flush();
+  assert.equal(f.mounts, 2);
+  f.manager.dispose();
+});
+test('a scenery module without a ground registry still mounts the requested id', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const f = fixture('retired-ground', {registry: false}); await f.mount();
+  assert.equal(f.mounts, 1); assert.equal(f.mountOptions.groundId, 'retired-ground');
+  assert.deepEqual(f.calls.find(c => c[0] === 'resolve'), ['resolve','gallery','retired-ground']);
+  assert.equal(warn.mock.callCount(), 0);
+  f.manager.dispose();
 });

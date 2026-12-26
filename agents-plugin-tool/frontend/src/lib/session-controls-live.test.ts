@@ -33,6 +33,10 @@ function loadHireModel(dom: any) {
   return dom.window.WsSessionHireModel;
 }
 
+function trustedClick(el: any) {
+  el.dispatchEvent(fixture.makeEvent('click', { isTrusted: true, detail: 1 }));
+}
+
 function instrumentFetch(dom: any) {
   const textCalls: string[] = [];
   const base = dom.fetch;
@@ -553,8 +557,7 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.equal(control.on(), true);
   const sidecar = rowIn(pop, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
-  sidecar.click();
-  await flush();
+  await holdRow(dom, sidecar, 500);
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { whiteboard_sidecar: true });
   assert.equal(rowIn(pop, 'whiteboardSidecar').getAttribute('aria-checked'), 'true');
@@ -567,14 +570,14 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
 
   // Curl access writes through the generic settings route and toggles live without any restart band.
-  rowIn(pop, 'curlAccess').click();
+  trustedClick(rowIn(pop, 'curlAccess'));
   await flush();
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
   assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
   // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
-  rowIn(pop, 'curlAccess').click();
+  trustedClick(rowIn(pop, 'curlAccess'));
   await flush();
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
@@ -1048,4 +1051,108 @@ test('released state is bounded and evicts the oldest session', () => {
   assert.equal(ownerFor('live-cap-7').info().rev, 0);
   assert.equal(ownerFor('live-cap-8').info().rev, 1, 'the most recent 32 survive');
   assert.equal(ownerFor('live-cap-39').info().rev, 1);
+});
+
+const liveSlots = [
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+  { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
+  { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header' },
+];
+
+function slotReads(dom: any) {
+  return dom.fetchCalls.filter((call: any) => call.method === 'GET' && String(call.url) === '/api/http-auth/slots').length;
+}
+
+test('live curl slot grants read owner metadata and write only trusted, listed grants', async () => {
+  let refuse = false;
+  const env = setupLive({
+    id: 'live-slots',
+    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots,
+    fetchImpl: (_url: string, _init: any, call: any) => {
+      if (refuse && call.method === 'POST' && call.body && 'curl_slot_grants' in call.body) {
+        return env.dom.makeResponse(400, { error: 'unknown slot' });
+      }
+      return env.dom.route(call);
+    },
+  });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  assert.equal(slotReads(dom), 1, 'an eligible lead reads the slot list once on open');
+  const slot = (id: string) => pop.querySelector('[data-curl-slot="' + id + '"]');
+  assert.equal(slot('gh:ci').getAttribute('aria-checked'), 'true');
+  assert.equal(slot('gh:bot').getAttribute('aria-checked'), 'false');
+  assert.equal(slot('or'), null, 'default-shared slots stay read-only chips');
+
+  slot('gh:bot').click();
+  await flush();
+  assert.equal(postCalls(dom, '/agents/live-slots/settings').length, 0, 'a synthetic click never writes a grant');
+  trustedClick(slot('gh:bot'));
+  await flush();
+  let posts = postCalls(dom, '/agents/live-slots/settings');
+  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot', 'gh:ci'] });
+  assert.equal(slot('gh:bot').getAttribute('aria-checked'), 'true');
+
+  // Unlisted or default-shared additions never reach the wire.
+  ownerFor('live-slots').change('curlSlotGrants', ['gh:bot', 'gh:ci', 'or'], tr);
+  ownerFor('live-slots').change('curlSlotGrants', ['gh:bot', 'gh:ci', 'nope'], tr);
+  await flush();
+  assert.equal(postCalls(dom, '/agents/live-slots/settings').length, posts.length);
+
+  // A refused write rolls back and re-reads the list.
+  refuse = true;
+  const before = slotReads(dom);
+  trustedClick(slot('gh:ci'));
+  await flush();
+  posts = postCalls(dom, '/agents/live-slots/settings');
+  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot'] });
+  assert.equal(slot('gh:ci').getAttribute('aria-checked'), 'true', 'refused revoke rolls back');
+  assert.ok(slotReads(dom) > before, 'a refused grant write re-reads the slot list');
+  control.destroy();
+});
+
+test('live curl slot list is never read without control and a late answer after losing it is dropped', async () => {
+  const lan = setupLive({
+    id: 'live-slots-lan',
+    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots,
+  });
+  const c1 = composer(lan.hooks as any, lan.dom.trigger as any, { on: false, rev: 1 });
+  c1.sync({ ...lan.dom.agent });
+  await flush();
+  const pop1 = await openPanel(lan.dom);
+  assert.equal(slotReads(lan.dom), 0, 'no slot read without can_control');
+  assert.equal(pop1.querySelector('[data-curl-slot]'), null);
+  ownerFor('live-slots-lan').change('curlSlotGrants', [], tr);
+  await flush();
+  assert.equal(postCalls(lan.dom, '/agents/live-slots-lan/settings').length, 0, 'no grant write without can_control');
+  c1.destroy();
+
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const late = setupLive({
+    id: 'live-slots-late',
+    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: [] },
+    curlSlots: liveSlots,
+    fetchImpl: (_url: string, _init: any, call: any) => String(call.url) === '/api/http-auth/slots'
+      ? gate.then(() => late.dom.route(call)) : late.dom.route(call),
+  });
+  const c2 = composer(late.hooks as any, late.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...late.dom.agent });
+  await flush();
+  const pop2 = await openPanel(late.dom);
+  assert.equal(slotReads(late.dom), 1);
+  assert.equal(pop2.querySelector('.d-sc-curl-empty').textContent, 'js.controls.curl_loading');
+  c2.sync({ ...late.dom.agent, can_control: false });
+  await flush();
+  release();
+  await flush();
+  assert.equal(pop2.querySelector('[data-curl-slot]'), null, 'a late slot list after losing control is discarded');
+  ownerFor('live-slots-late').change('curlSlotGrants', ['gh:ci'], tr);
+  await flush();
+  assert.equal(postCalls(late.dom, '/agents/live-slots-late/settings').length, 0);
+  c2.destroy();
 });

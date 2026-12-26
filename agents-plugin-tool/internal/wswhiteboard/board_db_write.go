@@ -100,17 +100,7 @@ func (b *BoardDB) updateLockedCoW(fn func(*State) error) error {
 	if err := fn(work); err != nil {
 		return err
 	}
-	return b.commitWorkLocked(work, nil)
-}
-
-// updateCoW is Update under updateLockedCoW's controlled-caller contract.
-func (b *BoardDB) updateCoW(fn func(*State) error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return fmt.Errorf("whiteboard board DB is closed")
-	}
-	return b.updateLockedCoW(fn)
+	return b.commitLocked(work, nil, false)
 }
 
 // ApplyInputContext is the committed board's input-stamping evidence for a
@@ -128,7 +118,9 @@ type ApplyInputContext struct {
 // and commits the result in one transaction, without deep-copying the board:
 // the batch appends onto capacity-clipped shared entry slices. A refused batch
 // (problems with no accepted command, or an unpartitioned input) commits
-// nothing and reports committed false with a nil error.
+// nothing and reports committed false with a nil error. A batch whose only
+// accepted commands are wb:snooze writes those topic exceptions and nothing
+// else: the board and its revision stay as they are.
 //
 // afterApply, when non-nil and the batch appended entries, receives detached
 // copies of those fresh entries in entry-ID order and may edit their fields;
@@ -152,6 +144,12 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 	if work == nil || (len(problems) > 0 && (out.Accepted == 0 || out.Unpartitioned)) {
 		return out, problems, false, nil
 	}
+	if out.snoozeOnly {
+		if err := b.commitSnoozesLocked(&out); err != nil {
+			return out, problems, false, err
+		}
+		return out, problems, true, nil
+	}
 	if afterApply != nil {
 		if err := b.stampFreshLocked(work, beforeEntry, afterApply); err != nil {
 			return out, problems, false, err
@@ -159,9 +157,18 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 		// Inputs are stamped only now, so the missing-about warning is read here.
 		out.Warnings = append(out.Warnings, ReplyAboutWarnings(work, beforeEntry)...)
 	}
-	if err := b.commitWorkLocked(work, out.MockupBundles); err != nil {
+	var snoozed []TopicSnooze
+	if err := b.commitLocked(work, out.MockupBundles, false, func(tx *sql.Tx, dirs map[string]string) (func(), error) {
+		rows, changed, err := b.snoozeRowsLocked(out.snoozes, work, dirs)
+		if err != nil {
+			return nil, err
+		}
+		snoozed = changed
+		return b.putTopicHygieneLocked(tx, rows)
+	}); err != nil {
 		return out, problems, false, err
 	}
+	out.recordSnoozes(snoozed)
 	if len(heldBefore) > 0 {
 		b.applyHoldOutcomeLocked(&out, heldBefore)
 	}
@@ -280,18 +287,18 @@ func (b *BoardDB) stampFreshLocked(work *State, beforeEntry int, afterApply func
 	return nil
 }
 
-// commitWorkLocked commits a working copy that no caller retains or edits
-// after return; see commitLocked.
-func (b *BoardDB) commitWorkLocked(work *State, bundles []MockupBundle) error {
-	return b.commitLocked(work, bundles, false)
-}
-
 // commitLocked normalizes work's receipts, skips a byte-for-byte unchanged
 // board, and otherwise commits work as the new board. detach deep-copies work
 // after the unchanged check, for a work the callback may still reference:
 // the committed State then shares selected payloads with the immutable
 // projection and generation lookup.
-func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool) error {
+//
+// Each hygiene write runs inside the same transaction and publishes its
+// in-memory mirror only after the commit. An unchanged board commits nothing,
+// so a hygiene write must accompany a work that differs from the board. A
+// topic closed in work loses its snooze here; a hygiene write builds on the
+// committed rows, so it must leave the row of a topic closed in work alone.
+func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool, hygiene ...hygieneWrite) error {
 	work.MetadataRevision = max(work.MetadataRevision, b.state.MetadataRevision)
 	if work.StaleNudgeRevision == "" {
 		work.StaleNudgeRevision = b.state.StaleNudgeRevision
@@ -337,6 +344,18 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if err := writeBoardDisplay(tx, prepared.display, priorDisplay, afterRows.Dirs, b.generation+1); err != nil {
 		return err
 	}
+	clearClosed, err := b.clearClosedSnoozesLocked(tx, work, afterRows.Dirs)
+	if err != nil {
+		return err
+	}
+	publishHygiene := append(make([]func(), 0, len(hygiene)+1), clearClosed)
+	for _, write := range hygiene {
+		publish, err := write(tx, afterRows.Dirs)
+		if err != nil {
+			return err
+		}
+		publishHygiene = append(publishHygiene, publish)
+	}
 	if err := b.hit("transaction-before-commit"); err != nil {
 		return err
 	}
@@ -363,6 +382,10 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	// would needlessly drop every other topic's cached timeline view.
 	if clearAllHolds || len(clearHoldIDs) > 0 {
 		b.holdRev++
+		b.hygieneRev++
+	}
+	for _, publish := range publishHygiene {
+		publish()
 	}
 	b.generation++
 	b.nextTopic = afterRows.NextTopic

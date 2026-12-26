@@ -161,6 +161,9 @@ type DaemonOptions struct {
 	// lazy backfill only after that pass, and closes it in Close. On a start
 	// error the caller still owns it. nil runs no warm-up.
 	RationaleCache *wsrationalecache.Manager
+	// RationaleCorpusCache reports the counters of the in-RAM rationale corpus
+	// cache for /api/self/metrics. The caller keeps ownership; nil reports none.
+	RationaleCorpusCache CounterSource
 	// rationaleWarmer, rationaleRunner, and rationaleWarmAfter replace the
 	// warm-up's cache, git runner, and delay timer (tests).
 	rationaleWarmer    rationaleWarmer
@@ -207,7 +210,13 @@ type DaemonOptions struct {
 	Holders HolderHost
 	// Pprof serves net/http/pprof under /debug/pprof/ to loopback viewers
 	// only (pprof_route.go; PprofEnv); false serves no such route.
+	// It also turns on automatic heap captures under Dir/profiles.
 	Pprof bool
+	// ProfileCalls snapshots the MCP calls a heap capture's sidecar lists;
+	// nil lists none. It is called on the sampling goroutine, so it must not
+	// block or do I/O, and the caller owns the returned slices. Pprof off
+	// never calls it.
+	ProfileCalls func() ProfileCalls
 	// WorkspacesFile is the stored workspace list's file (workspaces.go),
 	// which belongs in the config home; empty keeps no stored workspace and
 	// serves no workspace route (workspace_routes.go).
@@ -855,6 +864,9 @@ type Daemon struct {
 	rationaleCache      rationaleWarmer
 	rationaleWarmCancel context.CancelFunc
 	rationaleWarmDone   chan struct{}
+	// rationaleCorpusCache is the caller-owned corpus cache's counters (nil
+	// without one).
+	rationaleCorpusCache CounterSource
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
@@ -912,6 +924,15 @@ type Daemon struct {
 	hireInLoop    bool // guarded by hireMu
 	hireWake      chan struct{}
 	hireDone      chan struct{}
+	// httpAuthProposals holds durable HTTP auth secret requests
+	// (http_auth_proposals.go).
+	httpAuthProposals httpAuthProposalQueue
+	// httpAuthNonces holds the owner's single-use registration nonces
+	// (http_auth_nonce.go).
+	httpAuthNonces httpAuthNonceStore
+	// httpAuthOAuth holds the owner's in-memory interactive OAuth sign-ins
+	// (http_auth_oauth_flow.go).
+	httpAuthOAuth httpAuthOAuthFlows
 	pollDone      chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()

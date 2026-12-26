@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -98,6 +99,7 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 	if s.boards == nil {
 		record.Whiteboard = nil
 		record.boardHeld = nil
+		record.boardSnoozes = nil
 		record.boardUnavailable = true
 		return nil
 	}
@@ -105,6 +107,7 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 	err := s.boards.useLegacy(record.Root, key, legacy, activity, func(slot *whiteboardSlot) error {
 		record.Whiteboard = nil
 		record.boardHeld = nil
+		record.boardSnoozes = nil
 		record.boardMockups = nil
 		if slot.board != nil {
 			switch mode {
@@ -122,6 +125,7 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 				record.boardRevision, record.boardHeld = slot.board.Revision(), slot.board.HeldIDs()
 			case boardReadFull:
 				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.SnapshotWithHolds()
+				record.boardSnoozes = slot.board.ActiveSnoozes(time.Now())
 			}
 			record.boardInstance = slot.board.Instance()
 			record.boardMockups = slot.board.MockupIndex()
@@ -208,7 +212,7 @@ func (s *sessionStore) applyWhiteboard(record *sessionRecord, key string, legacy
 			outcome.Warnings = append(outcome.Warnings, wswhiteboard.ReplyAboutWarnings(initial, before)...)
 		}
 		dir := s.boards.boardDirForKey(key)
-		board, err := wswhiteboard.CreateBoardDBWithBundles(dir, initial, outcome.MockupBundles, s.boards.options)
+		board, err := wswhiteboard.CreateBoardDBFromBatch(dir, initial, &outcome, s.boards.options)
 		if err == nil {
 			slot.board = board
 		}

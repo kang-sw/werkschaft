@@ -2,6 +2,7 @@
 title: "데몬 리로드 중 Claude ws 도구 소실 턴 침묵 정지 복구 (#593)"
 blocked-by:
   - 261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub
+  - 261226-bug-worker-final-result-lost-before-child-checkpoint
 related:
   261215-fix-claude-http-mcp-empty-tools-and-recovery: prior symptom where Claude reattach reported connected MCP server with empty tools list
   261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub: sibling reload ticket for still-open or unknown turns; this ticket covers turns that settled done after ws tool loss

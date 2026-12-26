@@ -24,11 +24,13 @@ type BoardRouteRequest struct {
 
 // BoardRouteExecution owns one reservation. Bind installs a private marker
 // for one executor before the worker starts.
-// Finish seals apply and returns the verified report before Release permits
-// a new writer. Release is required even if admission or launch fails.
+// Finish seals apply and returns the verified report and whether the execution
+// completed cleanly (status completed or noop, with no failed or partial
+// intents) before Release permits a new writer. Release is required even if
+// admission or launch fails.
 type BoardRouteExecution interface {
 	Bind(childKey string) error
 	Prompt() string
-	Finish(TurnResult) string
+	Finish(TurnResult) (report string, clean bool)
 	Release()
 }
