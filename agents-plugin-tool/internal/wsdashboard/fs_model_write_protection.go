@@ -16,6 +16,19 @@ import (
 
 var errModelDaemonState = errors.New("daemon state is read-only to model file tools")
 
+// ModelFileWriteOptions pins the trusted inputs for a single model write.
+// State selects the primary cache. Home and StateDir add the caller's home
+// and explicit daemon directory to the process protections. Only a bound
+// file call supplies the scratch pair, taken from the same wsfs.Files and
+// admitted authority that will perform the mutation. Grants leave it empty.
+type ModelFileWriteOptions struct {
+	State            wsstate.Options
+	Home             string
+	StateDir         string
+	ScratchBase      string
+	ScratchWriteRoot string
+}
+
 // NewModelFileWriteProtection protects the daemon's state directory on
 // write calls. Read calls use the file credential guard without state restrictions.
 func NewModelFileWriteProtection() *modelFileWriteProtection {
