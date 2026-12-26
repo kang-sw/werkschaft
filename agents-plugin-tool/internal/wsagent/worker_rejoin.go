@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -27,9 +28,13 @@ func (c *conv) clearWorkerRejoin() {
 
 // Restore only after the holder identity, including its harness PID, matches.
 // An absent or stale HTTP route waits for a safe idle restart, just as leads do.
-func (c *conv) restoreWorkerMCP() {
+// token and endpoint are restoreToken's: they replace the recorded association
+// in a copy of the saved environment. A worker whose record shows it held a
+// token but that got none is stale too, never attached with the recorded value.
+func (c *conv) restoreWorkerMCP(token, endpoint string) {
 	rec := c.record()
-	if rec.WebResearchOnly || !c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+	unissued := token == "" && (rec.Capability != "" || rec.MCPEnv[EnvPiToken] != "")
+	if !unissued && (rec.WebResearchOnly || !c.r.opts.Backends[rec.Backend].WorkerHTTPMCP) {
 		return
 	}
 	logOutcome := func(outcome string) {
@@ -46,8 +51,14 @@ func (c *conv) restoreWorkerMCP() {
 		logOutcome("no saved environment")
 	case c.workerMCPEnv == nil:
 		logOutcome("no captured harness environment")
+	case unissued:
+		logOutcome("no capability token issued")
 	default:
-		session := c.r.attachMCP(rec.ReplyID, rec.MCPToken, rec.MCPEnv, rec.workDir(), rec.HostPID, rec.Backend)
+		env := maps.Clone(rec.MCPEnv)
+		if token != "" {
+			env[EnvPiToken], env[EnvPiEndpoint] = token, endpoint
+		}
+		session := c.r.attachMCP(rec.ReplyID, rec.MCPToken, env, rec.workDir(), rec.HostPID, rec.Backend)
 		if session != nil {
 			level := PermissionLevel(rec.MCPEnv[EnvPermissionLevel])
 			c.bindMCPFileWrites(session, rec, level)
@@ -98,7 +109,7 @@ func (c *conv) retireCrossHarnessWorker(hp holderProcess) {
 		hp.Detach()
 		c.events = nil
 	}
-	if err := c.r.opts.Holders.Stop(id); err != nil &&
+	if err := c.r.opts.Holders.Stop(id); err != nil && !exitAckPending(err) &&
 		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 		c.crossHarnessRetiring = true
 		// The next beat asks again; replaying keeps checkReattach running.
@@ -239,7 +250,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	// Keep the detached association until Stop succeeds. A failed Stop may
 	// already have removed the holder, so retry before the ordinary list/gone
 	// path, which would publish a second terminal result for this turn.
-	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil {
+	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil && !exitAckPending(err) {
 		c.setStatus(func() { c.lastErr = fmt.Sprintf("retire downgraded worker: %v", err) })
 		return true
 	}

@@ -670,10 +670,37 @@ type conv struct {
 	// wrapTurnSeen marks a turn start seen since the ask.
 	replayGap      bool
 	replayBoundary bool
-	wrapHold       bool
-	wrapTurnSeen   bool
-	wrapGraceC     <-chan time.Time
-	wrapGraceStop  func()
+	// replayTurnGap narrows replayGap to losses that may include records of
+	// the open worker turn. replayStartKept and replayStartLost record what
+	// the first turn boundary after the last loss shows of that turn's start.
+	replayTurnGap   bool
+	replayStartKept bool
+	replayStartLost bool
+	// codexTurn is the last applied Codex turn start whose end has not been
+	// applied, with the holder it came from; StartSeq is unused. The mapper
+	// may already be on a later turn.
+	codexTurn codexWorkerTurn
+	// codexReplayTurn is the start a replay showed for the open worker turn,
+	// kept until ReplayDone tells whether records before it were lost.
+	codexReplayTurn *codexWorkerTurn
+	// codexTurnLoss is the holder and boundary of a worker turn that may have
+	// lost records: a later start cannot be told apart from that turn's own.
+	codexTurnLoss codexWorkerTurn
+	// codexRead is the recovery of the open worker turn from Codex's saved
+	// history, while wrapHold waits for it.
+	codexRead     codexReadState
+	wrapHold      bool
+	wrapTurnSeen  bool
+	wrapGraceC    <-chan time.Time
+	wrapGraceStop func()
+	// Codex worker steers (codex_worker_steers.go). codexReplaySeen: this
+	// replay delivered a record. codexSteerGap: the first one came after
+	// records that were never applied. codexSteersHeld: an answer or message
+	// was held while steers were pending.
+	codexReplaySeen bool
+	codexSteerGap   bool
+	codexSteersHeld bool
+	codexSteerFence codexSteerFence
 	// superseded is the superseded-Core turn-boundary recycle
 	// (superseded_core.go).
 	superseded supersededRecycle
@@ -907,6 +934,7 @@ type conv struct {
 	steerDrainMark uint64
 
 	settling *settlementAttempt // under mu, nil between attempts
+	reported reportedTurn       // under mu, memory only (reported_turn.go)
 
 	pendingSettlement *settlementRetry // loop-owned, never persisted
 

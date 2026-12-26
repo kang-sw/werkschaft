@@ -21,7 +21,7 @@ const breakawayApplies = false
 func startDetached(exe string, args []string, dir string, _ bool) (*exec.Cmd, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
-	cmd.Env = childenv.Scrub(os.Environ(), runtime.GOOS == "windows")
+	cmd.Env = childenv.Scrub(childenv.ScrubInheritedGoTmp(os.Environ(), runtime.GOOS == "windows"), runtime.GOOS == "windows")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return cmd, cmd.Start()
 }

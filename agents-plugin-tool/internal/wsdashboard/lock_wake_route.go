@@ -112,6 +112,8 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	if !body.LaneFallback {
 		body.RequestedLane = ""
 	}
+	// The controller posts its raw command; the history and the drawer show it.
+	body.Command = d.liveTokens().Mask(body.Command)
 	svc := d.LockService()
 	if svc == nil || svc.LockProjection() == nil {
 		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)

@@ -4,7 +4,7 @@
       return s;
     }
     var keys = {
-      heading: "js.usage.heading", close: "js.usage.close", legend: "js.usage.legend", refresh: "js.usage.refresh",
+      heading: "js.usage.heading", footerSummary: "js.usage.footer_summary", close: "js.usage.close", legend: "js.usage.legend", refresh: "js.usage.refresh",
       fiveHour: "js.usage.fivehour", weekly: "js.usage.weekly", age: "js.usage.age",
       unavailable: "js.usage.unavailable", signInRequired: "js.usage.signinrequired", disabled: "js.usage.disabled",
       pending: "js.usage.pending", chart: "js.usage.chart", baseline: "js.usage.baseline",
@@ -218,7 +218,7 @@
         if (item.slot) parts.push(item.slot.id, item.slot.activePiSlot, item.source, entry.pending, entry.openrouter?.creditsRestricted);
         if (entry.harness === "openrouter" && entry.openrouter) {
           var or = entry.openrouter;
-          parts.push("or", or.balance, or.usageDaily, or.limitRemaining, or.totalCostUsd, or.totalInputTokens, or.totalOutputTokens);
+          parts.push("or", or.creditsRestricted, or.balance, or.usageDaily, or.limitRemaining, or.totalCostUsd, or.totalInputTokens, or.totalOutputTokens);
         } else if (entry.harness === "werk_openai" && !enabled.length && entry.werk) {
           var wk = entry.werk;
           parts.push("wk", wk.totalInputTokens, wk.totalOutputTokens, wk.planPaused ? 1 : 0);
@@ -238,6 +238,12 @@
         }
       });
       return parts.map(function (v) { return v === undefined || v === null ? "" : String(v); }).join("\x1f");
+    }
+    // One window's share of the button's accessible name: what its meter shows, without the pace detail.
+    function footerWindowSummary(fw) {
+      var label = windowLabel(fw.w.kind);
+      if (fw.noReading) return label + " " + t("unavailable");
+      return label + " " + Math.round(fw.w.percent) + "%" + (fw.noRecent ? " " + t("stale") : "");
     }
     function qmVar(node, name, full, compact) {
       setVar(node, "--" + name, full + "px");
@@ -311,7 +317,7 @@
     }
     function drawFooter() {
       var button = host.querySelector(".usage-toggle"); if (!button) return false;
-      var now = Date.now(), rendered = 0;
+      var now = Date.now(), details = [];
       var items = [];
       sorted(data.entries).forEach(function (entry) {
         if (entry.pending || (orSlots && entry.harness === "openrouter")) return;
@@ -333,7 +339,7 @@
       items.forEach(function (item) {
         var entry = item.entry, enabled = item.enabled;
         var group = el("span", "usage-harness");
-        var mark = el("span", "usage-mark"), hasStale = false, shown = 0;
+        var mark = el("span", "usage-mark"), hasStale = false, shown = 0, spoken = [];
         var name = localizedEntryName(entry), groupLabel = footerGroupLabel(entry);
         mark.appendChild(icon(entry, true)); group.appendChild(mark);
         if (agyCount >= 2 && groupLabel) {
@@ -363,9 +369,13 @@
             var daily = key === "keyBal" && typeof or.usageDaily === "number" ? formatUsd(or.usageDaily) : "";
             var orCol = textColumn(mark, t(key), value, name + " " + t(desc) + ": " + value + (daily ? "; " + t("spendDaily") + ": " + daily : ""));
             if (daily) orCol.appendChild(el("span", "usage-pace", daily));
+            spoken.push(t(desc) + " " + value);
+            if (daily) spoken.push(t("spendDaily") + " " + daily);
             add(orCol);
           } else if (item.slot) {
-            add(el("span", "usage-empty", openRouterStatus(entry)));
+            var status = openRouterStatus(entry);
+            add(el("span", "usage-empty", status));
+            spoken.push(status);
           }
         } else if (entry.harness === "werk_openai" && !enabled.length && entry.werk) {
           var wk = entry.werk, wkTok = (wk.totalInputTokens || 0) + (wk.totalOutputTokens || 0);
@@ -373,6 +383,8 @@
             var wkCol = textColumn(mark, t("keyTok"), formatTokens(wkTok), name + ": " + formatTokens(wkTok) + (wk.planPaused ? " (" + t("planPaused") + ")" : ""));
             if (wk.planPaused) wkCol.appendChild(el("span", "usage-pace over", t("planPaused")));
             add(wkCol);
+            spoken.push(t("colTokens") + " " + formatTokens(wkTok));
+            if (wk.planPaused) spoken.push(t("planPaused"));
           }
         } else {
           ["five_hour", "seven_day"].forEach(function (kind) {
@@ -386,15 +398,22 @@
             meter.appendChild(percentNode(fw));
             meter.title = footerWindowTitle(name, fw, now);
             meter.setAttribute("aria-label", meter.title);
+            spoken.push(footerWindowSummary(fw));
             add(meter); hasStale = hasStale || fw.old;
           });
         }
         if (hasStale) mark.appendChild(clock());
         group.title = name;
-        if (!shown) group.appendChild(el("span", "usage-empty", entry.harness === "werk_openai" && entry.werk ? t("localUsage") : (entry.status === "sign-in required" ? t("signInRequired") : (entry.status === "key rejected" ? t("keyRejected") : "usage unavailable"))));
-        button.appendChild(group); rendered++;
+        if (!shown) {
+          var empty = entry.harness === "werk_openai" && entry.werk ? t("localUsage") : (entry.status === "sign-in required" ? t("signInRequired") : (entry.status === "key rejected" ? t("keyRejected") : "usage unavailable"));
+          group.appendChild(el("span", "usage-empty", empty));
+          spoken.push(empty === "usage unavailable" ? t("unavailable") : empty);
+        }
+        button.appendChild(group);
+        details.push(name + " " + spoken.join(", "));
       });
-      if (!rendered) button.appendChild(el("span", "usage-empty", "Plan usage"));
+      if (!details.length) button.appendChild(el("span", "usage-empty", t("heading")));
+      button.setAttribute("aria-label", details.length ? t("footerSummary", t("heading"), details.join("; ")) : t("heading"));
       armReset();
       return true;
     }

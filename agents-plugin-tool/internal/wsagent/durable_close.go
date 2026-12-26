@@ -113,7 +113,9 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 	now := c.r.opts.Now()
 	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
 	selection.admission.Lock()
+	var reported bool
 	closed, err := c.commitDurableRecordIf(done, func(rec *Record) {
+		_, reported = c.reportedMarkLocked()
 		if done != nil {
 			clearTransientQueues(rec)
 		}
@@ -129,7 +131,7 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 		rec.Capability = ""
 		rec.forgetMCP()
 	}, func() {
-		c.closed = true
+		c.closed, c.reported.closed = true, reported
 	})
 	selection.admission.Unlock()
 	if err != nil {

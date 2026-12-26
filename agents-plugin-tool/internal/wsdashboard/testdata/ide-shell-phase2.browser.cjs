@@ -149,15 +149,16 @@ async function settleBar(page, width) {
 }
 
 // Settle, then measure the bar: the usage handle's budget is what the live left
-// cell and the handle's right-cell siblings leave of the bar, with the Updates
-// label (budget) and with that button folded to its icon (budgetIcon). Stages:
-// 0 full, 1 .bu-compact, 2 .bu-upicon, 3 .bu-percent, 4 .bu.
+// cell and the handle's right-cell siblings leave of the bar, with every left label
+// shown (budget) and with all of them folded to icons (budgetIcon). Stages: 0 full,
+// 1 .bu-compact, 2 .bu-icons, 3 .bu-percent, 4 .bu, 5 .bu-nokbd. Beside an alert that
+// caps the right cell the handle reaches 3 and 4 without the folded labels of stage 2.
 async function measureBar(page, width) {
   await settleBar(page, width);
   return page.evaluate(() => {
     const bar = document.getElementById('shell-bottom'), cs = getComputedStyle(bar), b = bar.getBoundingClientRect();
     const left = document.getElementById('slot-bot-left'), right = document.getElementById('slot-bot-right');
-    const center = document.getElementById('slot-bot-center').getBoundingClientRect();
+    const center = document.getElementById('slot-bot-center').getBoundingClientRect(), alert = document.getElementById('talert');
     const toggle = right.querySelector('.usage-toggle'), ts = getComputedStyle(toggle);
     const shown = el => el.getBoundingClientRect().width > 0;
     const l = left.getBoundingClientRect(), r = right.getBoundingClientRect(), t = toggle.getBoundingClientRect();
@@ -165,14 +166,22 @@ async function measureBar(page, width) {
     const siblings = [...right.children].filter(el => el !== toggle && shown(el));
     const siblingW = siblings.reduce((sum, el) => sum + el.getBoundingClientRect().width + gap, 0);
     const available = b.right - parseFloat(cs.paddingRight) - l.right - 2 * parseFloat(cs.columnGap);
-    const compact = bar.classList.contains('bu-compact'), folded = bar.classList.contains('bu-upicon');
-    const swapped = bar.classList.contains('bu-percent'), mini = bar.classList.contains('bu');
-    // The label and the hidden text keep their own widths, so what a stage gives back is measurable in every stage.
-    const upbtn = document.getElementById('upbtn'), upW = upbtn.getBoundingClientRect().width;
-    const upParts = [...upbtn.children].map(el => el.getBoundingClientRect().width).filter(w => w > 0);
-    const labelW = upbtn.querySelector('.bot-lbl').getBoundingClientRect().width;
-    const upNatural = folded && labelW ? 12 + upParts.reduce((sum, w) => sum + w, 0) + 4 * (upParts.length - 1) : upW;
-    const labelFree = labelW ? upNatural - 22 : 0;
+    const inner = b.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2 * parseFloat(cs.columnGap);
+    const compact = bar.classList.contains('bu-compact'), folded = bar.classList.contains('bu-icons');
+    const swapped = bar.classList.contains('bu-percent'), mini = bar.classList.contains('bu'), keyless = bar.classList.contains('bu-nokbd');
+    // The labels and the hidden text keep their own widths, so what a stage gives back is measurable in every stage.
+    // A labelled button is its parts with 4px between them and 6px at each end. As an icon it is 22px wide,
+    // but Memo keeps its count beside the icon, with 5px at each end.
+    const buttons = [...left.querySelectorAll('.bot-btn')].filter(el => shown(el) && el.querySelector('.bot-lbl')).map(el => {
+      const parts = [...el.children].map(part => [part, part.getBoundingClientRect().width]).filter(([, w]) => w > 0);
+      const row = (list, pad) => 2 * pad + list.reduce((sum, [, w]) => sum + w, 0) + 4 * (list.length - 1);
+      const label = el.querySelector('.bot-lbl'), gone = getComputedStyle(label).display === 'none';
+      const icon = el.classList.contains('memo-count') ? row(parts.filter(([part]) => part !== label), 5) : 22;
+      return { id: el.id || el.className, w: el.getBoundingClientRect().width, natural: gone ? icon : row(parts, 6), icon, gone,
+        labelShown: !gone && getComputedStyle(label).visibility === 'visible', named: !!el.title && !!el.getAttribute('aria-label') };
+    });
+    const labelFree = buttons.reduce((sum, el) => sum + el.natural - el.icon, 0);
+    const leftNatural = l.width + buttons.reduce((sum, el) => sum + el.natural - el.w, 0), leftIcons = leftNatural - labelFree;
     const texts = [...toggle.querySelectorAll('.usage-column, .usage-harness[data-or-key] > .usage-group-label')];
     const textW = texts.reduce((sum, el) => sum + el.getBoundingClientRect().width + 4, 0);
     const meters = toggle.querySelectorAll('.qm').length;
@@ -184,17 +193,15 @@ async function measureBar(page, width) {
     const labels = [...toggle.children].filter(el => !el.classList.contains('usage-mini')).map(el => el.getBoundingClientRect().width);
     const pill = mini ? labels.reduce((sum, w) => sum + w, 0) + 4 * (labels.length - 1) + 14 : t.width;
     const natural = pill + (compact ? shrink : 0) + (swapped ? swapFree : 0), compactW = natural - shrink, percentW = compactW - swapFree;
-    const budget = available - siblingW - (folded ? labelFree : 0), budgetIcon = budget + labelFree;
     return {
-      stage: mini ? 4 : swapped ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, swapFree, natural, compactW, percentW, labels, toggleW: t.width,
-      leftW: l.width, leftIds: [...left.children].filter(shown).map(el => el.id || el.className), upbtnW: upW, labelFree,
-      labelShown: labelW > 0 && getComputedStyle(upbtn.querySelector('.bot-lbl')).visibility === 'visible',
-      upbtnName: [upbtn.title, upbtn.getAttribute('aria-label')], textShown: texts.some(el => getComputedStyle(el).visibility === 'visible'),
-      available, roomW: bar.querySelector('.bot-usage-room').getBoundingClientRect().width,
+      stage: keyless ? 5 : mini ? 4 : swapped ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, swapFree, natural, compactW, percentW, labels, toggleW: t.width,
+      leftW: l.width, leftNatural, leftIcons, buttons, labelFree, floor: buttons.some(el => el.gone), vw: window.innerWidth,
+      textShown: texts.some(el => getComputedStyle(el).visibility === 'visible'),
+      available, inner, roomW: bar.querySelector('.bot-usage-room').getBoundingClientRect().width,
       siblings: siblings.map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().width), siblingW,
-      budget, budgetIcon,
-      // The first stage these widths allow.
-      expected: [natural <= budget + 0.5, compactW <= budget + 0.5, compactW <= budgetIcon + 0.5, percentW <= budgetIcon + 0.5, true].indexOf(true),
+      budget: inner - leftNatural - siblingW, budgetIcon: inner - leftIcons - siblingW,
+      // From 1100px a visible alert is centred between two equal side cells.
+      alertW: !alert.hidden && window.innerWidth >= 1100 ? center.width : 0,
       barsShown: [...toggle.querySelectorAll('.qm')].filter(visible).length, pctsShown: pcts.filter(visible).length,
       meterW: [...toggle.querySelectorAll('.qm')].map(el => el.getBoundingClientRect().width),
       leftRight: l.right, centerRight: center.right, rightLeft: r.left, rightRight: r.right, toggleLeft: t.left, toggleRight: t.right,
@@ -204,23 +211,46 @@ async function measureBar(page, width) {
   });
 }
 
+// The stage these widths ask for, and whether the left labels show. folded: the labels
+// were icons just before, and return only with 16px to spare.
+function expectedBar(m, folded) {
+  const spare = folded ? 16 : 0, cap = m.alertW ? (m.inner - m.alertW) / 2 : Infinity;
+  // The handle's room beside a left cell of width w. 0.5px is the layout's own rounding.
+  const room = w => (m.alertW ? Math.min(cap, 2 * cap - w) : m.inner - w) - m.siblingW + 0.5;
+  const labels = room(m.leftNatural), icons = room(m.leftIcons);
+  let stage = [m.natural <= labels, m.compactW <= labels, m.compactW <= icons, m.percentW <= icons, 24 <= icons, true].indexOf(true);
+  if (stage < 2 && (m.floor || m.compactW + spare > labels)) stage = 2;
+  // An alert's cap too narrow for the compact handle: folding the labels cannot help it.
+  const handle = [m.natural, m.compactW, m.compactW, m.percentW, 24, 24][stage];
+  const capped = !m.floor && m.compactW > cap - m.siblingW + 0.5 + spare && handle + spare <= labels;
+  return { stage, labels: stage < 2 || capped };
+}
+
 function assertBarFits(label, m) {
   const detail = `${label}: ${JSON.stringify(m)}`;
   assert.ok(m.overflow <= 0, `0px horizontal overflow; ${detail}`);
+  assert.equal(m.floor, m.vw <= 600, `CSS alone removes the labels at 600px and below only; ${detail}`);
   assert.equal(m.leftClipped, false, `bot-left is not clipped; ${detail}`);
   assert.ok(m.leftRight <= m.toggleLeft + 0.5, `bot-left does not collide with the usage handle; ${detail}`);
   assert.ok(m.toggleLeft >= m.rightLeft - 0.5 && m.toggleRight <= m.rightRight + 0.5, `usage handle stays inside the right cell; ${detail}`);
 }
 
-// The bar shows the first stage its measured widths allow, and each stage hides
-// only its own parts: the Updates label stays until the compact handle is too wide.
-function assertStageOrder(label, m) {
+// The bar shows the stage its measured widths ask for, and each stage hides only its
+// own parts: the left labels fold together once the compact handle does not fit beside
+// them. before is the measurement the bar came from; without one the labels may have
+// been in either state while the page loaded, which matters only inside the 16px margin.
+function assertStageOrder(label, m, before) {
   const detail = `${label}: ${JSON.stringify(m)}`;
-  assert.equal(m.stage, m.expected, `first stage that fits; ${detail}`);
-  assert.equal(m.labelShown, m.stage < 2, `Updates label folds after the compact handle and before the percentages; ${detail}`);
+  const labels = m.buttons.map(el => el.labelShown), shows = labels[0];
+  assert.ok(m.buttons.length >= 5 && labels.every(v => v === shows), `the left labels show or fold together; ${detail}`);
+  const wanted = (before ? [!before.buttons[0].labelShown] : [false, true]).map(folded => expectedBar(m, folded));
+  assert.ok(wanted.some(want => want.stage === m.stage && want.labels === shows), `the stage the measured widths ask for, ${JSON.stringify(wanted)}; ${detail}`);
+  for (const el of m.buttons) {
+    assert.ok(Math.abs(el.w - (shows ? el.natural : el.icon)) <= 0.5, `${el.id} has its ${shows ? 'labelled' : 'icon'} width; ${detail}`);
+    assert.ok(el.named, `${el.id} keeps its title and accessible name; ${detail}`);
+  }
   assert.equal(m.barsShown, m.stage < 3 ? m.meters : 0, `meters show until the percentages replace them; ${detail}`);
   assert.equal(m.pctsShown, m.stage === 3 ? m.meters : 0, `percentages show only in their own stage; ${detail}`);
-  assert.ok(m.upbtnName.every(Boolean), `#upbtn keeps its title and accessible name; ${detail}`);
   if (m.textW) assert.equal(m.textShown, m.stage < 1, `non-quota text hides with the compact handle; ${detail}`);
 }
 
@@ -235,7 +265,7 @@ function meterStacks(page) {
   });
 }
 
-// Each level's painted colour as percentage text, and its contrast on the handle as it is painted now.
+// Contrast of the window tags and percentage levels on the current button surface.
 function levelContrast(page) {
   return page.evaluate(() => {
     const toggle = document.querySelector('#slot-bot-right .usage-toggle'), pct = toggle.querySelector('.usage-pct'), was = pct.className;
@@ -249,23 +279,64 @@ function levelContrast(page) {
       .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
     const back = [];
     for (let el = toggle; el; el = el.parentElement) back.unshift(getComputedStyle(el).backgroundColor);
-    const bg = lum(paint(back)), out = { ratios: {}, colours: {} };
+    const bg = lum(paint(back));
+    const contrast = fg => (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    const tags = [...toggle.querySelectorAll('.usage-wtag')].map(tag => {
+      const css = getComputedStyle(tag);
+      return { text: tag.textContent, visible: css.visibility === 'visible' && tag.offsetWidth > 0,
+        ratio: contrast(lum(paint([...back, css.color]))) };
+    });
+    const out = { ratios: {}, colours: {}, tags, hovered: toggle.matches(':hover'),
+      theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark' };
     for (const level of ['', 'under', 'over', 'none']) {
       pct.className = 'usage-pct ' + level;
       const colour = paint([...back, getComputedStyle(pct).color]), fg = lum(colour);
       out.colours[level || 'neutral'] = colour.join();
-      out.ratios[level || 'neutral'] = Math.round((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) * 100) / 100;
+      out.ratios[level || 'neutral'] = contrast(fg);
     }
     pct.className = was;
     return out;
   });
 }
 
-// The four-provider bar at 1100px per locale. Longer left labels may leave no room
-// for the meters even with the Updates label folded, so only the order is fixed.
+// Without meters and balance text, the titles and accessible names still say the level and the value.
+async function assertPercentNames(page, label) {
+  const names = await page.evaluate(() => {
+    const read = el => ({ title: el.title, aria: el.getAttribute('aria-label'), shown: getComputedStyle(el).visibility === 'visible', pct: (el.querySelector('.usage-pct') || {}).textContent });
+    return {
+      meters: [...document.querySelectorAll('#slot-bot-right .usage-meter')].map(read),
+      mark: read(document.querySelector('#slot-bot-right .usage-mark[aria-label]')),
+      silent: [...document.querySelectorAll('#slot-bot-right .usage-pct')].every(el => el.getAttribute('aria-hidden') === 'true')
+    };
+  });
+  for (const meter of names.meters) {
+    assert.ok(meter.shown && meter.title === meter.aria && meter.title.includes(': ' + meter.pct + ';'), `${label}: meter name (${JSON.stringify(meter)})`);
+    assert.ok(/\d%\/[dh]/.test(meter.title), `${label}: burn against the sustainable rate in words (${JSON.stringify(meter)})`);
+  }
+  assert.ok(names.mark.shown && names.mark.title === names.mark.aria && names.mark.title.includes('$4.12'), `${label}: the mark carries the balance (${JSON.stringify(names.mark)})`);
+  assert.ok(names.silent, `${label}: percentages are not announced a second time`);
+}
+
+// Narrow the page until the folded bar has room for the percentages but not for the
+// meters. The locks capsule drops readings by the bar's width, so measure again each time.
+async function narrowToPercent(page, label, m) {
+  let width = 1100;
+  for (let i = 0; i < 5 && m.stage !== 3; i++) {
+    const before = m;
+    width -= Math.round(m.budgetIcon - (m.compactW + m.percentW) / 2);
+    await page.setViewportSize({ width, height: 800 });
+    m = await measureBar(page, width);
+    assertStageOrder(`${label}, ${width}px`, m, before);
+    assertBarFits(`${label}, ${width}px`, m);
+  }
+  assert.equal(m.stage, 3, `${label}: percentages at ${width}px (${JSON.stringify(m)})`);
+  return m;
+}
+
+// The four-provider bar at 1100px per locale. Longer left labels fold where the compact
+// handle does not fit beside them, so only the order is fixed.
 async function checkLocales(browser) {
   for (const theme of ['dark', 'light']) {
-    let percentCases = 0;
     for (const [locale, variant] of [['en-US', ''], ['ko-KR', ''], ['de-DE', ''], ['en-US', 'count'], ['en-US', 'spent'], ['ko-KR', 'spent'], ['de-DE', 'spent']]) {
       const counted = variant === 'count', payload = variant === 'spent' ? makeSpentPayload : makeProvidersPayload;
       const lang = locale.slice(0, 2), label = `1100px ${lang}${variant ? ' ' + variant : ''}`;
@@ -284,8 +355,10 @@ async function checkLocales(browser) {
       if (theme === 'dark') console.log(`${label}:`, JSON.stringify(m));
       assertStageOrder(label, m);
       assertBarFits(label, m);
+      // Folding every label frees far more than the compact handle lacks at this width.
+      assert.ok(m.stage <= 2, `${label}: the four-provider handle keeps its meters (${JSON.stringify(m)})`);
       if (counted) {
-        assert.equal(m.stage, 2, `${label}: the count takes the room of the Updates label (${JSON.stringify(m)})`);
+        assert.equal(m.stage, 2, `${label}: the count takes the room of the labels (${JSON.stringify(m)})`);
         const dot = await page.evaluate(() => {
           const u = document.getElementById('upbtn').getBoundingClientRect(), count = document.getElementById('upcnt');
           const c = count.getBoundingClientRect(), s = getComputedStyle(count, '::after');
@@ -294,23 +367,9 @@ async function checkLocales(browser) {
         assert.deepEqual(dot, ['visible', '5px', 3, 3], `${label}: the count shows as the corner dot`);
       }
       await shot(page, `footer-1100-${lang}-${theme}${variant ? '-' + variant : ''}`, { clip: { x: 0, y: 774, width: 1100, height: 26 } });
-      if (m.stage === 3) {
-        percentCases++;
-        // Without meters and balance text, the titles and accessible names still say the level and the value.
-        const names = await page.evaluate(() => {
-          const read = el => ({ title: el.title, aria: el.getAttribute('aria-label'), shown: getComputedStyle(el).visibility === 'visible', pct: (el.querySelector('.usage-pct') || {}).textContent });
-          return {
-            meters: [...document.querySelectorAll('#slot-bot-right .usage-meter')].map(read),
-            mark: read(document.querySelector('#slot-bot-right .usage-mark[aria-label]')),
-            silent: [...document.querySelectorAll('#slot-bot-right .usage-pct')].every(el => el.getAttribute('aria-hidden') === 'true')
-          };
-        });
-        for (const meter of names.meters) {
-          assert.ok(meter.shown && meter.title === meter.aria && meter.title.includes(': ' + meter.pct + ';'), `${label}: meter name (${JSON.stringify(meter)})`);
-          assert.ok(/\d%\/[dh]/.test(meter.title), `${label}: burn against the sustainable rate in words (${JSON.stringify(meter)})`);
-        }
-        assert.ok(names.mark.shown && names.mark.title === names.mark.aria && names.mark.title.includes('$4.12'), `${label}: the mark carries the balance (${JSON.stringify(names.mark)})`);
-        assert.ok(names.silent, `${label}: percentages are not announced a second time`);
+      if (lang === 'de' || variant === 'spent') {
+        await narrowToPercent(page, label, m);
+        await assertPercentNames(page, label);
       }
       if (lang === 'de' && !variant) {
         // The percentages carry the level colour as text, at rest and hovered.
@@ -319,15 +378,19 @@ async function checkLocales(browser) {
         await toggle.hover();
         await page.waitForFunction(was => getComputedStyle(document.querySelector('#slot-bot-right .usage-toggle')).backgroundColor !== was, plain);
         const hover = await levelContrast(page);
-        console.log(`percentage contrast, ${theme}:`, JSON.stringify({ rest, hover }));
-        for (const [state, { ratios, colours }] of Object.entries({ rest, hover })) {
+        console.log(`footer contrast, ${theme}:`, JSON.stringify({ rest, hover }));
+        for (const [state, sample] of Object.entries({ rest, hover })) {
+          const { ratios, colours, tags } = sample;
+          assert.equal(sample.theme, theme);
+          assert.equal(sample.hovered, state === 'hover');
+          assert.equal(tags.length, m.meters, `${theme}/${state}: one tag per meter`);
+          for (const tag of tags) assert.ok(tag.visible && tag.ratio >= 4.5, `${theme}/${state}: window tag ${JSON.stringify(tag)}`);
           for (const [level, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${theme}/${state}: ${level} percentage contrast ${ratio}`);
           assert.equal(new Set([colours.over, colours.under, colours.neutral]).size, 3, `${theme}/${state}: each level has its own colour (${JSON.stringify(colours)})`);
         }
       }
       await context.close();
     }
-    assert.ok(percentCases > 0, `${theme}: no 1100px case reached the percentages, so their names went unchecked`);
   }
 }
 
@@ -573,6 +636,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(narrowBar.bu, true, '360px bar compacts usage toggle (.bu)');
         assert.ok(narrowBar.overflow <= 0, `360px bar has 0px overflow (${narrowBar.overflow})`);
         assert.equal(narrowBar.gearVis, true, '#gear remains visible at 360px');
+        await shot(page, 'phase2-dark-360-talert', { clip: { x: 0, y: 734, width: 360, height: 26 } });
 
         // Narrow slide-over rail ends above the 26px bottom bar.
         await page.locator('#railbtn').click();
@@ -597,7 +661,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
 
       // 2b. The usage handle steps down against the measured right-cell budget at
       //     1100px: full meters, then compact meters without the non-quota text
-      //     (.bu-compact), then the Updates label folds (.bu-upicon), then percentages
+      //     (.bu-compact), then all left labels fold (.bu-icons), then percentages
       //     instead of meters (.bu-percent), then the mini trigger (.bu). Every sibling stays visible and every budget is measured.
       if (theme === 'dark') {
         const showUsage = async (payload, meters) => {
@@ -674,49 +738,62 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(base1100.shrink, 60, '1100px: three meters give back 20px each');
         await setPill(0);
         const start = await measureBar(page, 1100);
-        const { budget, shrink, labelFree, swapFree } = start;
-        assert.ok(labelFree > 8, `1100px: the Updates label has something to give back (${JSON.stringify(start)})`);
+        const { budget, budgetIcon, shrink, labelFree, swapFree } = start;
+        assert.ok(labelFree > 100, `1100px: five labels have far more to give back than one (${JSON.stringify(start)})`);
+        assert.ok(Math.abs(budgetIcon - budget - labelFree) <= 0.5, `1100px: the folded labels go to the handle (${JSON.stringify(start)})`);
         assert.ok(swapFree > 24, `1100px: percentages are narrower than the compact meters (${JSON.stringify(start)})`);
         const fill = target => target - start.natural;
         assert.ok(fill(budget - 1) > 0, `1100px: filler has room (${JSON.stringify(start)})`);
 
+        let before = start;
         for (const [label, target, stage] of [
           ['1px under the natural budget', budget - 1, 0],
           ['past the natural budget, within the compact budget', budget + shrink / 2, 1],
-          ['past the compact budget, within what the Updates label gives back', budget + shrink + labelFree / 2, 2],
+          ['1px under the compact budget', budget + shrink - 1, 1],
+          ['1px past the compact budget', budget + shrink + 1, 2],
+          ['past the compact budget, within what the labels give back', budget + shrink + labelFree / 2, 2],
           ['past the folded budget, within what the percentages give back', budget + shrink + labelFree + swapFree / 2, 3],
           ['24px past the last budget', budget + shrink + labelFree + swapFree + 24, 4],
           ['within the percentages again', budget + shrink + labelFree + swapFree / 2, 3],
           ['within the folded budget again', budget + shrink + labelFree / 2, 2],
-          ['within the compact budget again', budget + shrink / 2, 1],
+          ['within the compact budget by less than the 16px margin', budget + shrink - 15, 2],
+          ['within the compact budget by more than the 16px margin', budget + shrink - 17, 1],
+          ['inside the margin again, with the labels shown', budget + shrink - 8, 1],
           ['back under the natural budget', budget - 1, 0]
         ]) {
           await setPill(fill(target));
           const m = await measureBar(page, 1100);
           assert.equal(m.stage, stage, `1100px, ${label}: stage ${stage} (${JSON.stringify(m)})`);
-          assertStageOrder(`1100px, ${label}`, m);
+          assertStageOrder(`1100px, ${label}`, m, before);
           if (stage < 4) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
           if (stage < 4) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
           assertBarFits(`1100px, ${label}`, m);
+          before = m;
         }
 
         await page.setViewportSize({ width: 520, height: 800 });
         const narrow = await measureBar(page, 520);
         assert.equal(narrow.stage, 4, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
+        assertStageOrder('520px', narrow, before);
         assertBarFits('520px', narrow);
 
         // A visible wide #talert takes the middle at 1100px: the pill cannot keep its meters.
         await page.setViewportSize({ width: 1100, height: 800 });
+        const wideAgain = await measureBar(page, 1100);
+        assert.equal(wideAgain.stage, 0, `1100px: the labels and the full pill return from 520px (${JSON.stringify(wideAgain)})`);
         await setAlert('Approval waiting for a long-running tool call needing attention');
         const withAlert = await measureBar(page, 1100);
+        console.log('1100px + wide #talert:', JSON.stringify(withAlert));
         assert.equal(withAlert.stage, 4, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
+        assertStageOrder('1100px + wide #talert', withAlert, wideAgain);
+        assertBarFits('1100px + wide #talert', withAlert);
         assert.ok(withAlert.centerRight <= withAlert.toggleLeft + 0.5, `1100px + #talert: alert does not overlap the collapsed handle (${JSON.stringify(withAlert)})`);
-        assert.ok(withAlert.overflow <= 0, `1100px + #talert: 0px overflow (${JSON.stringify(withAlert)})`);
 
         // Clearing the alert frees the middle again: the full pill returns.
         await setAlert('');
         const cleared = await measureBar(page, 1100);
         assert.equal(cleared.stage, 0, `1100px: pill expands again once #talert clears (${JSON.stringify(cleared)})`);
+        assertStageOrder('1100px, #talert cleared', cleared, withAlert);
         assertBarFits('1100px, #talert cleared', cleared);
         await page.evaluate(() => document.getElementById('wide-pill-filler').remove());
         await page.setViewportSize({ width: 1920, height: 1080 });

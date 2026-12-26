@@ -148,6 +148,8 @@
       globalPanels.push(p);
     });
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
+    // Only this server-confirmed catalog may drop remembered live watches.
+    if (window.WsPreview && window.WsPreview.pruneTracking) window.WsPreview.pruneTracking(true, globalPanels.map(function (p) { return p.id; }));
     if (gal && galEl) {
       var previous = globalShown;
       paintGallery(0);

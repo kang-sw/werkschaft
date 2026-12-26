@@ -172,6 +172,8 @@ type EphemeralCallLog struct {
 	maxBodyBytes  int
 	fieldCapBytes int64
 	now           func() time.Time
+	// liveTokens is set before the log is shared; nil masks by pattern only.
+	liveTokens wsredact.LiveLookup
 
 	mu                 sync.Mutex
 	seq                uint64
@@ -294,12 +296,12 @@ func (l *EphemeralCallLog) finish(id string, spec ephemeralFinishSpec) {
 
 	// Redact and cap outside the lock so concurrent transitions and readers
 	// never contend on regex scanning.
-	sysBody := prepareEphemeralBody(rawSys, fieldCap)
-	promptBody := prepareEphemeralBody(rawPrompt, fieldCap)
-	outputBody := prepareEphemeralBody(spec.output, fieldCap)
+	sysBody := prepareEphemeralBody(rawSys, fieldCap, l.liveTokens)
+	promptBody := prepareEphemeralBody(rawPrompt, fieldCap, l.liveTokens)
+	outputBody := prepareEphemeralBody(spec.output, fieldCap, l.liveTokens)
 	var errBody *EphemeralCallBody
 	if spec.hasError {
-		eb := prepareEphemeralBody(spec.errText, fieldCap)
+		eb := prepareEphemeralBody(spec.errText, fieldCap, l.liveTokens)
 		errBody = &eb
 	}
 
@@ -449,8 +451,8 @@ func (l *EphemeralCallLog) Get(id string) (EphemeralCallDetail, bool) {
 	fieldCap := l.fieldCapBytes
 	l.mu.Unlock()
 
-	sysBody := prepareEphemeralBody(rawSys, fieldCap)
-	promptBody := prepareEphemeralBody(rawPrompt, fieldCap)
+	sysBody := prepareEphemeralBody(rawSys, fieldCap, l.liveTokens)
+	promptBody := prepareEphemeralBody(rawPrompt, fieldCap, l.liveTokens)
 	summary.Flags.Redacted = sysBody.Redactions > 0 || promptBody.Redactions > 0
 	summary.Flags.Truncated = sysBody.Truncated || promptBody.Truncated
 	return EphemeralCallDetail{
@@ -509,7 +511,7 @@ func (l *EphemeralCallLog) nextIDLocked(seq uint64, nowMs int64) string {
 	return fmt.Sprintf("ep_%d_%d", seq, nowMs)
 }
 
-func prepareEphemeralBody(body string, capBytes int64) EphemeralCallBody {
+func prepareEphemeralBody(body string, capBytes int64, live wsredact.LiveLookup) EphemeralCallBody {
 	if body == "" {
 		return EphemeralCallBody{
 			Text:          "",
@@ -518,7 +520,7 @@ func prepareEphemeralBody(body string, capBytes int64) EphemeralCallBody {
 			Redactions:    0,
 		}
 	}
-	masked, matches := wsredact.Redact(body)
+	masked, matches := live.Redact(body)
 	redactions := 0
 	for _, m := range matches {
 		if m.Length > 0 {

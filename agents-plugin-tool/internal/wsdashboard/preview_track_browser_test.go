@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -28,8 +29,12 @@ func TestPreviewTrackBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	addLivePeer(t, f)
+	// The peer must stay live, with its conversation gallery, for the whole
+	// suite: a stale one is a page of another kind, which no swap reaches.
+	writeSnapshot(t, f.dir, "livepeer", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
+	trackSnapshot := addTrackSession(t, f)
 	bindTestAlertHistory(t, f.d)
 	projection, err := wslockview.New(t.TempDir())
 	if err != nil {
@@ -56,6 +61,42 @@ func TestPreviewTrackBrowser(t *testing.T) {
 			}
 		})
 	}
+	// The remembered watch across swaps, reloads and page exits. Every scenario
+	// has its own browser, files and storage, so each runs alone.
+	for _, scenario := range []string{
+		"swap_rearm", "reload_rearm", "stop_clears", "close_clears", "retarget_clears",
+		"delete_clears", "edit_clears", "failed_clears", "dirty_skips", "second_tab",
+		"deferred_keeps", "global_card", "hidden_defers", "no_convo_gallery",
+		"exit_window", "exit_outside", "exit_hold_refresh", "hold_resume_race", "malformed_store", "throwing_store",
+	} {
+		t.Run("persist_"+scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, node, "testdata/preview-track-persist.browser.cjs", f.base, f.project, scenario, trackSnapshot).CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatalf("Chromium preview tracking persistence %s: %v", scenario, err)
+			}
+		})
+	}
+}
+
+// addTrackSession adds a session of its own for the no_convo_gallery scenario,
+// which rewrites the returned snapshot file to serve the same session with and
+// without its conversation gallery.
+func addTrackSession(t *testing.T, f *pageFixture) string {
+	t.Helper()
+	const id = "livetrack"
+	now := time.Now()
+	register(t, f.dir, id, f.project, now)
+	f.src.setPage(id, PageContent{HasBoard: true, Seq: 2, Board: boardRegions(t, "track board text")})
+	writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 3600000})
+	f.d.Index().Refresh()
+	wstestutil.Wait(t, id+" in the index", func() (bool, string) {
+		_, ok := f.d.Index().Session(id)
+		return ok, id + " session in daemon index"
+	})
+	return wslive.SnapshotPath(SessionDir(f.dir, id))
 }
 
 const previewTrackBrowserScript = `

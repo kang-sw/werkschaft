@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -209,6 +210,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 					env[name] = value
 				}
 				env[EnvAllowedTools], env[EnvPiToken], env[EnvPiEndpoint] = "", "", ""
+				env[wsharnessenv.WorkerMarker], env[EnvAgentSessionKey] = "", ""
 				for _, name := range mailboxIdentityEnv {
 					env[name] = ""
 				}
@@ -550,6 +552,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if attach {
+		c.clearReplay()
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil
 	}
@@ -565,7 +568,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 	c.steerSeq, c.steerAnswers = 0, 0
-	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
+	c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
 	c.update(func(rec *Record) {
 		rec.resetHolder(id, pid)
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
@@ -634,7 +637,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 
 // retireHolder ends the holder the record names, if it still exists, and
 // forgets it; an error means its process may still run, and no new one
-// starts.
+// starts. A pending exit acknowledgement is no error: the process exited.
 func (c *conv) retireHolder() error {
 	id := c.rec.HolderID
 	if id == "" {
@@ -645,7 +648,7 @@ func (c *conv) retireHolder() error {
 	}
 	inventory := holderInventory(c.r.opts.Holders, id)
 	if inventoryHasHolder(inventory, id) {
-		if err := stopHolder(c.r.opts.Holders, id); err != nil {
+		if err := stopHolder(c.r.opts.Holders, id); err != nil && !exitAckPending(err) {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
 	} else if inventory.Incomplete {

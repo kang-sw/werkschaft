@@ -327,6 +327,7 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    ent.docId = null;
     shCamBump(ent);
   }
   function shSwapped(ent, m) {
@@ -709,6 +710,7 @@
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
     shCamBump(shOn);
+    shOn.docId = null;
     shOn.loaded = false;
     shOn.ready = false;
     shOn.settingsSent = false;

@@ -429,6 +429,29 @@
     return { status: "error", httpStatus: code, message: msg, entries: [] };
   }
 
+  function optionalServerNumber(value, round) {
+    if (typeof value !== "number" || !isFinite(value) || value < 0) return null;
+    return round ? Math.round(value * 100) / 100 : value;
+  }
+
+  function sanitizeServerPhases(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    var proto = Object.getPrototypeOf(raw);
+    if (proto !== Object.prototype && proto !== null) return null;
+    var out = {};
+    var names = Object.keys(raw);
+    for (var i = 0; i < names.length && Object.keys(out).length < 32; i++) {
+      var name = scrubString(names[i]);
+      if (!name || name.length > 32 ||
+        name === "__proto__" || name === "constructor" ||
+        !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) continue;
+      var value = optionalServerNumber(raw[names[i]], true);
+      if (value === null) continue;
+      Object.defineProperty(out, name, { value: value, enumerable: true, configurable: true, writable: true });
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   // Whitelist-only copy of one server entry (sanitized again as defense in depth).
   function sanitizeServerEntry(e) {
     if (!e || typeof e !== "object") return null;
@@ -442,6 +465,19 @@
       completedAtMs: roundMs(e.completed_at_ms)
     };
     if (typeof e.session_label === "string" && e.session_label) out.sessionLabel = clampStr(scrubString(e.session_label), 96);
+    var fields = [
+      ["queue_wait_ms", "queueWaitMs", true],
+      ["attempts", "attempts", false],
+      ["segments_visited", "segmentsVisited", false],
+      ["archives_opened", "archivesOpened", false],
+      ["bytes_inflated", "bytesInflated", false]
+    ];
+    for (var i = 0; i < fields.length; i++) {
+      var value = optionalServerNumber(e[fields[i][0]], fields[i][2]);
+      if (value !== null) out[fields[i][1]] = value;
+    }
+    var phases = sanitizeServerPhases(e.phases);
+    if (phases) out.phases = phases;
     return out;
   }
 

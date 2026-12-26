@@ -27,7 +27,7 @@
       }).catch(function (err) {
         if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
         win.loading = false;
-        win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
+        win.errorState = auErrorState(err);
         auRenderWindowBody(win);
       });
     }
@@ -56,6 +56,8 @@
     win.linkedEvents = [];
     win.errorState = null;
     win.emptyState = false;
+    win.partialCall = false;
+    win.cutCall = false;
     win.loading = true;
     win.activeMatch = 0;
     win.search = ""; win.regex = false; win.caseSensitive = false;
@@ -71,17 +73,32 @@
     auRenderWindowBody(win);
 
     var url = "/s/" + encodeURIComponent(win.rid || auSessionRid()) + "/audit/events?call=" + encodeURIComponent(callId);
-    auFetchSession(url, { credentials: "same-origin", cache: "no-store" }, win).then(function (ans) {
-      if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
+    function current() { return reqToken === win.reqToken && auWindowCurrent(win); }
+    auLookupCall(url, function (u) {
+      return auFetchSession(u, { credentials: "same-origin", cache: "no-store" }, win);
+    }, current).then(function (found) {
+      if (!found || !current()) return;
+      var ans = found.answer;
       win.callSummary = ans && ans.call ? ans.call : null;
       win.linkedEvents = Array.isArray(ans && ans.events) ? ans.events : [];
       var targetId = win.callSummary ? win.callSummary.id : (win.linkedEvents[0] ? win.linkedEvents[0].id : "");
+      // Events left out for size are gone for good: say so, offer no retry. A
+      // RAW answer beside a failed archive request is not the last word.
+      var cut = !found.error && !!(ans && ans.truncated);
+      // Without the call, a failed or unfinished archive scan proves nothing
+      // about what is missing.
+      var partial = !cut && !win.callSummary && !!(found.error || (ans && ans.incomplete));
+      win.cutCall = cut;
       if (!targetId) {
         win.loading = false;
-        win.emptyState = true;
+        if (found.error) win.errorState = auErrorState(found.error);
+        else if (cut) win.errorState = { truncated: true };
+        else if (partial) win.errorState = { incomplete: true };
+        else win.emptyState = true;
         auRenderWindowBody(win);
         return;
       }
+      win.partialCall = partial;
       var resEv = win.linkedEvents.find(function (ev) {
         return ev && ev.id !== targetId && auIsResultSummary(ev, callId);
       });
@@ -91,7 +108,7 @@
     }).catch(function (err) {
       if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
-      win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
+      win.errorState = auErrorState(err);
       auRenderWindowBody(win);
     });
   }
@@ -322,6 +339,17 @@
     }
   }
 
+  // Both labels live on the button, so toggling needs no i18n lookup.
+  function auToggleB64(btn) {
+    var open = btn.getAttribute("aria-expanded") !== "true";
+    var other = btn.getAttribute("data-au-b64-alt");
+    btn.setAttribute("data-au-b64-alt", btn.textContent);
+    btn.textContent = other;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.parentNode.setAttribute("data-au-b64", open ? "expanded" : "collapsed");
+    btn.nextSibling.hidden = !open;
+  }
+
   function auAttachWindowEvents(win) {
     win.el.addEventListener("pointerdown", function () { auFocusWindow(win); });
     win.el.addEventListener("focusin", function () { auFocusWindow(win); });
@@ -329,6 +357,8 @@
       var groupCall = e.target && e.target.closest && e.target.closest("[data-au-group-call]");
       if (groupCall) { auLoadCallIntoWindow(win, groupCall.getAttribute("data-au-group-call"), null); return; }
       var t = e.target;
+      var b64 = t.closest("[data-au-b64-toggle]");
+      if (b64) { auToggleB64(b64); return; }
       if (t.closest(".au-close")) { auCloseWindow(win); return; }
       if (t.closest(".au-pin")) { auTogglePin(win); return; }
       if (t.closest(".au-prev")) { auStepCall(win, -1); return; }
@@ -388,6 +418,10 @@
       }
       if (t.closest("[data-au-restart]")) {
         if (!win.inlineData) auLoadCallIntoWindow(win, win.callId, null);
+        return;
+      }
+      if (t.closest("[data-au-retry-call]")) {
+        auLoadCallIntoWindow(win, win.callId, null);
         return;
       }
       if (t.closest("[data-au-retry]")) {
@@ -453,7 +487,7 @@
     win.callId = opts.callId || ""; win.eventId = opts.inspectEventId ? "" : eventId; win.inspectEventId = opts.inspectEventId || null;
     win.activeSummary = opts.summary || null; win.callSummary = opts.callSummary || null;
     win.primaryEventId = opts.primaryEventId || ""; win.resultEventId = opts.resultEventId || ""; win.resultEnvelope = null; win.resultError = null; win.resultLoading = false; win.linkedEvents = opts.linkedEvents || [];
-    win.errorState = null; win.emptyState = false; win.activeMatch = 0;
+    win.errorState = null; win.emptyState = false; win.partialCall = win.cutCall = false; win.activeMatch = 0;
     win.search = opts.search || ""; win.regex = !!opts.regex; win.caseSensitive = !!opts.caseSensitive;
     var rowEl = opts.rowEl, kind = opts.kind || (rowEl && rowEl.getAttribute("data-kind")) || (opts.summary && opts.summary.kind) || "";
     var pv = rowEl && rowEl.querySelector(".au-pv, .au-sysrow-lbl");
@@ -517,7 +551,7 @@
     ++win.reqToken;
     win.inlineData = null; win.triggerEl = null;
     win.callId = ""; win.eventId = ""; win.inspectEventId = null;
-    win.loading = false; win.errorState = null; win.emptyState = false;
+    win.loading = false; win.errorState = null; win.emptyState = false; win.partialCall = win.cutCall = false;
     win.activeEnvelope = null; win.activeSummary = null; win.callSummary = null;
     win.resultEnvelope = null; win.resultError = null; win.resultLoading = false;
     win.toolLabel = "ws/do"; win.tab = "events";
@@ -581,6 +615,8 @@
     win.loading = false;
     win.errorState = null;
     win.emptyState = false;
+    win.partialCall = false;
+    win.cutCall = false;
     win.activeMatch = 0;
     win.search = "";
     win.regex = false;

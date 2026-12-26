@@ -1,6 +1,9 @@
 package wsagent
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +17,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -1312,4 +1317,958 @@ func TestSupersededCoreBackgroundDrainRearms(t *testing.T) {
 	}
 	waitProcessStopped(t, h, lead)
 	assertIdleTimeoutReason(t, h, lead)
+}
+
+// TestSupersededCoreStopBlockerModeSkipsOnlyWaitingInput: in the pre-dispatch
+// mode each waiting-input source alone lets the stop through, and none of
+// them hides a real blocker that holds beside it.
+func TestSupersededCoreStopBlockerModeSkipsOnlyWaitingInput(t *testing.T) {
+	t.Parallel()
+	h, host, _ := newSupersededHarness(t, false)
+	lead, _ := h.settledLead()
+	worker, workerHolder := spawnRunningChild(t, h, lead)
+	host.supersede(workerHolder)
+	h.holders.out(workerHolder, recoveryWorkerReply("done")...)
+	h.idle(worker)
+	c := h.runner.conv(worker)
+
+	type source struct {
+		name         string
+		set, restore func()
+	}
+	locked := func(fn func()) func() {
+		return func() { c.mu.Lock(); defer c.mu.Unlock(); fn() }
+	}
+	waiting := []source{
+		{"queued_input",
+			locked(func() { c.rec.Queued = []QueuedInput{{Text: "next"}} }),
+			locked(func() { c.rec.Queued = nil })},
+		{"queued_signal",
+			func() {
+				select {
+				case c.inboxC <- struct{}{}:
+				default:
+				}
+			},
+			func() {
+				select {
+				case <-c.inboxC:
+				default:
+				}
+			}},
+		{"mail_debounce",
+			func() { c.mailDebounce.timerC = make(chan time.Time) },
+			func() { c.mailDebounce.timerC = nil }},
+		{"held_input", locked(func() { c.held = 1 }), locked(func() { c.held = 0 })},
+		{"holding by held exec notice",
+			locked(func() { c.held, c.heldExec = 1, 1 }),
+			locked(func() { c.held, c.heldExec = 0, 0 })},
+		{"holding by mail",
+			locked(func() { c.rec.Mail = []string{"mail"} }),
+			locked(func() { c.rec.Mail = nil })},
+		{"holding by child report",
+			locked(func() { c.rec.Reports = []string{"report"} }),
+			locked(func() { c.rec.Reports = nil })},
+	}
+	var execLive *map[string]int
+	var session string
+	blockers := []source{
+		{"native_subagent",
+			func() { c.live.runningNativeAgents.Store(1) },
+			func() { c.live.runningNativeAgents.Store(0) }},
+		{"pending_approval",
+			locked(func() { c.approvals = append(c.approvals, ApprovalRequest{}) }),
+			locked(func() { c.approvals = nil })},
+		{"live_exec",
+			func() { execLive = c.r.exec.live.Load(); m := map[string]int{c.id: 1}; c.r.exec.live.Store(&m) },
+			func() { c.r.exec.live.Store(execLive) }},
+		{"no_session_id",
+			locked(func() { session, c.rec.SessionID = c.rec.SessionID, "" }),
+			locked(func() { c.rec.SessionID = session })},
+		{"loop_busy", func() { c.loopBusy.Store(true) }, func() { c.loopBusy.Store(false) }},
+		{"compaction_active", locked(func() { c.cmpActive = true }), locked(func() { c.cmpActive = false })},
+		{"background_grace",
+			func() { c.bgGraceTimer = &time.Timer{} },
+			func() { c.bgGraceTimer = nil }},
+		{"pending_steer",
+			locked(func() { c.steered = []steeredReport{{Text: "steer"}} }),
+			locked(func() { c.steered = nil })},
+		{"pending_settlement",
+			func() { c.pendingSettlement = &settlementRetry{} },
+			func() { c.pendingSettlement = nil }},
+		{"retiring_holder",
+			func() { c.workerRetiring = true },
+			func() { c.workerRetiring = false }},
+		{"wrap_hold",
+			func() { c.wrapHold = true },
+			func() { c.wrapHold = false }},
+		{"turn_open",
+			locked(func() { c.rec.TurnOpen = true }),
+			locked(func() { c.rec.TurnOpen = false })},
+	}
+	eval := func(sources ...source) (dispatch, stop string) {
+		c.do(func() {
+			for _, s := range sources {
+				s.set()
+			}
+			dispatch, stop = c.supersededStopBlockerMode(true), c.supersededStopBlocker()
+			for _, s := range slices.Backward(sources) {
+				s.restore()
+			}
+		})
+		return dispatch, stop
+	}
+	if dispatch, stop := eval(); dispatch != "" || stop != "" {
+		t.Fatalf("idle worker blocked: dispatch=%q stop=%q", dispatch, stop)
+	}
+	if dispatch, stop := eval(waiting...); dispatch != "" || stop == "" {
+		t.Fatalf("all waiting input: dispatch=%q stop=%q, want only the stop blocked", dispatch, stop)
+	}
+	for _, w := range waiting {
+		if dispatch, stop := eval(w); dispatch != "" || stop == "" {
+			t.Errorf("%s: dispatch=%q stop=%q, want only the stop blocked", w.name, dispatch, stop)
+		}
+		for _, b := range blockers {
+			if dispatch, _ := eval(w, b); dispatch != b.name {
+				t.Errorf("%s beside %s: dispatch blocker = %q", w.name, b.name, dispatch)
+			}
+		}
+	}
+}
+
+// supersededShardHolders is the shard-capable fake host that also reports
+// superseded holders.
+type supersededShardHolders struct {
+	*shardFakeHolders
+	marks *supersededFakeHolders
+}
+
+func (s *supersededShardHolders) HolderSuperseded(id string) bool {
+	return s.marks.HolderSuperseded(id)
+}
+
+// retire puts holder id on a superseded Core: it is marked, and the next
+// launch of its shard key opens a new shard.
+func (s *supersededShardHolders) retire(id string) {
+	s.marks.supersede(id)
+	s.shardMu.Lock()
+	defer s.shardMu.Unlock()
+	delete(s.shardBuckets, s.holderShardKey[id])
+}
+
+// sharedWorkerUpgrade is a shared-host Codex worker over a host that reports
+// superseded holders, with every Options.Timer a fake and every turn/start
+// recorded per holder, since a stopped fake holder forgets its inputs.
+type sharedWorkerUpgrade struct {
+	*codexShardHarness
+	host   *supersededShardHolders
+	timers *leverTimers
+	mu     sync.Mutex
+	turns  map[string][]string
+}
+
+func newSharedWorkerUpgrade(t *testing.T) *sharedWorkerUpgrade {
+	t.Helper()
+	f := newCodexShardHarness(t)
+	f.runner.Close()
+	u := &sharedWorkerUpgrade{
+		codexShardHarness: f, timers: &leverTimers{}, turns: map[string][]string{},
+		host: &supersededShardHolders{shardFakeHolders: f.host, marks: &supersededFakeHolders{ids: map[string]bool{}, known: map[string]bool{}}},
+	}
+	answer := f.host.acp
+	f.host.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+		if method == "turn/start" {
+			u.mu.Lock()
+			u.turns[holder] = append(u.turns[holder], string(params))
+			u.mu.Unlock()
+		}
+		return answer(holder, method, params)
+	}
+	f.opts.Holders, f.opts.Timer = u.host, u.timers.start
+	// The Codex harness only records child mail; a parent conversation needs it
+	// delivered.
+	f.opts.ChildMail = f.recordChildMail(f.mailLog)
+	f.startRunner()
+	return u
+}
+
+func (u *sharedWorkerUpgrade) turnsOn(holder string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.turns[holder])
+}
+
+// turnsWith counts the turns, on any holder, whose input holds text.
+func (u *sharedWorkerUpgrade) turnsWith(text string) int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := 0
+	for _, turns := range u.turns {
+		for _, turn := range turns {
+			n += strings.Count(turn, text)
+		}
+	}
+	return n
+}
+
+// finishTurn ends rec's turn and waits for the loop to settle it.
+func (u *sharedWorkerUpgrade) finishTurn(rec Record) {
+	u.t.Helper()
+	u.endTurn(rec, "")
+	codexApplied(u.t, u.leadHarness, rec.ReplyID, rec.HolderID)
+	u.idle(rec.ReplyID)
+	u.quiesce(rec.ReplyID)
+}
+
+// waitingOnGrace checks that the turn end left the worker on its holder with
+// the grace armed and not yet fired.
+func (u *sharedWorkerUpgrade) waitingOnGrace(rec Record) {
+	u.t.Helper()
+	_, d, armed := armedSuperseded(u.runner.conv(rec.ReplyID), u.timers)
+	if !armed || d != supersededTurnGrace {
+		u.t.Fatalf("turn end: recycle armed=%v delay=%v, want %v", armed, d, supersededTurnGrace)
+	}
+	if got := u.record(rec.ReplyID).HolderID; got != rec.HolderID || u.holders.opCount("stop "+rec.HolderID) != 0 {
+		u.t.Fatalf("turn end restarted the idle worker: holder %q, was %q", got, rec.HolderID)
+	}
+}
+
+func (u *sharedWorkerUpgrade) restarts() int {
+	return strings.Count(u.log.String(), "restarting shared worker before dispatch")
+}
+
+// movedOnce checks that the worker left old for a marked shard of its own
+// (replacement checks the marker), that old closed without another turn, and
+// that input ran once, on the new shard.
+func (u *sharedWorkerUpgrade) movedOnce(old Record, input string) Record {
+	u.t.Helper()
+	fresh := u.replacement(old, "thread/resume")
+	eventually(u.t, "the input's turn on the new shard", func() bool { return len(u.turnsOn(fresh.HolderID)) == 1 })
+	if fresh.HostPID == old.HostPID || u.host.spawned(fresh.HolderID).Env[wsharnessenv.WorkerMarker] != "1" {
+		u.t.Fatalf("replacement %s is not a marked worker shard of its own", fresh.HolderID)
+	}
+	if u.holders.opCount("stop "+old.HolderID) == 0 {
+		u.t.Fatalf("old shard holder did not close: %v", u.holders.opList())
+	}
+	if n := len(u.turnsOn(old.HolderID)); n != 1 {
+		u.t.Fatalf("old shard took %d turns, want only the first", n)
+	}
+	if u.turnsWith(input) != 1 || !strings.Contains(u.turnsOn(fresh.HolderID)[0], input) {
+		u.t.Fatalf("input %q ran %d times, want once on the new shard", input, u.turnsWith(input))
+	}
+	if u.restarts() != 1 {
+		u.t.Fatalf("restarts = %d, want 1: %s", u.restarts(), u.log.String())
+	}
+	return fresh
+}
+
+// TestSupersededCoreSharedWorkerNextInputMovesShard: a turn open on an old
+// shard finishes there, and the input sent inside the grace runs once on a
+// marked shard while the old one closes.
+func TestSupersededCoreSharedWorkerNextInputMovesShard(t *testing.T) {
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	u.host.retire(old.HolderID)
+	u.finishTurn(old)
+	u.waitingOnGrace(old)
+	if u.restarts() != 0 {
+		t.Fatalf("idle turn end restarted the worker: %s", u.log.String())
+	}
+	u.send(old.ReplyID, "upgrade-next-input")
+	fresh := u.movedOnce(old, "upgrade-next-input")
+	u.finishTurn(fresh)
+	if u.turnsWith("upgrade-next-input") != 1 || len(u.turnsOn(fresh.HolderID)) != 1 {
+		t.Fatal("the input ran again after its turn")
+	}
+}
+
+// TestSupersededCoreSharedWorkerChildReportMovesShard: the same when the
+// input inside the grace is a child's report.
+func TestSupersededCoreSharedWorkerChildReportMovesShard(t *testing.T) {
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	spawned, err := u.runner.Spawn(SpawnSpec{
+		Profile: AgentWorkerProfile(BackendCodex), PermissionLevel: PermissionWorkdirWrite,
+		delegatedAuthority: true, Root: u.root, Prompt: "subtask", Tier: "small",
+		Parent: &ParentRef{Kind: ParentConversation, ReplyID: old.ReplyID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := u.openTurn(spawned.ID)
+	u.host.retire(old.HolderID)
+	u.finishTurn(old)
+	u.waitingOnGrace(old)
+	report := "done " + child.HolderID
+	u.endTurn(child, "")
+	// The child's own turn input never holds its reply, so the only turn that
+	// does is the parent's.
+	fresh := u.movedOnce(old, report)
+	u.finishTurn(fresh)
+	if u.turnsWith(report) != 1 {
+		t.Fatalf("the report ran %d times", u.turnsWith(report))
+	}
+}
+
+// TestSupersededCoreSharedWorkerLoopGuard: a replacement that lands on a
+// superseded Core too is not restarted again.
+func TestSupersededCoreSharedWorkerLoopGuard(t *testing.T) {
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	u.host.marks.supersedeAll()
+	u.host.retire(old.HolderID)
+	u.finishTurn(old)
+	u.waitingOnGrace(old)
+	u.send(old.ReplyID, "first-input")
+	fresh := u.movedOnce(old, "first-input")
+	u.finishTurn(fresh)
+	u.send(fresh.ReplyID, "second-input")
+	eventually(t, "the second input's turn", func() bool { return len(u.turnsOn(fresh.HolderID)) == 2 })
+	u.quiesce(fresh.ReplyID)
+	if got := u.record(fresh.ReplyID).HolderID; got != fresh.HolderID || u.holders.opCount("stop "+fresh.HolderID) != 0 {
+		t.Fatalf("loop guard: holder %q, was %q", got, fresh.HolderID)
+	}
+	if u.restarts() != 1 || u.turnsWith("second-input") != 1 {
+		t.Fatalf("restarts = %d, second input ran %d times", u.restarts(), u.turnsWith("second-input"))
+	}
+	if n := strings.Count(u.log.String(), "not stopping again"); n != 1 {
+		t.Fatalf("loop-guard line logged %d times, want 1: %s", n, u.log.String())
+	}
+}
+
+// TestSupersededCoreSharedWorkerNativeSubagentStays: input that arrives while
+// a native subagent runs on the old shard runs there; neither the worker nor
+// the subagent is stopped.
+func TestSupersededCoreSharedWorkerNativeSubagentStays(t *testing.T) {
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	u.host.out(old.HolderID, codexSyntheticNotification("item/started", map[string]any{
+		"threadId": old.SessionID, "turnId": "turn-" + old.HolderID,
+		"item": map[string]any{"type": "subAgentActivity", "id": "sub-1", "kind": "started", "agentThreadId": "child-thread", "agentPath": "/root/probe"},
+	}))
+	u.host.retire(old.HolderID)
+	u.finishTurn(old)
+	c := u.runner.conv(old.ReplyID)
+	var guard string
+	c.do(func() { guard = c.supersededStopBlockerMode(true) })
+	if guard != "native_subagent" {
+		t.Fatalf("dispatch blocker = %q, want native_subagent", guard)
+	}
+	u.waitingOnGrace(old)
+	u.send(old.ReplyID, "subagent-input")
+	eventually(t, "the input's turn on the old shard", func() bool { return len(u.turnsOn(old.HolderID)) == 2 })
+	u.quiesce(old.ReplyID)
+	if got := u.record(old.ReplyID).HolderID; got != old.HolderID || u.holders.opCount("stop "+old.HolderID) != 0 || u.restarts() != 0 {
+		t.Fatalf("worker restarted under a native subagent: holder %q restarts=%d", got, u.restarts())
+	}
+	if !c.live.hasRunningNativeAgents() {
+		t.Fatal("the native subagent was stopped")
+	}
+}
+
+// newSharedRejoin drives sharedWorkerUpgrade's worker through the #589 rejoin
+// steps: every turn has its own id, the test answers each thread/read, and
+// every turn/start is still recorded per holder.
+func newSharedRejoin(t *testing.T) (*sharedWorkerUpgrade, *codexRejoin) {
+	t.Helper()
+	u := newSharedWorkerUpgrade(t)
+	w := &codexRejoin{leadHarness: u.leadHarness, got: u.mailLog, next: u.startRunner}
+	w.script()
+	u.holders.set(func() {
+		base := u.holders.acp
+		u.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+			if method == "turn/start" {
+				u.mu.Lock()
+				u.turns[holder] = append(u.turns[holder], string(params))
+				u.mu.Unlock()
+			}
+			return base(holder, method, params)
+		}
+	})
+	rec := u.startWorker()
+	w.id, w.holder = rec.ReplyID, rec.HolderID
+	w.waitPrompts(1)
+	w.thread = w.record(w.id).SessionID
+	w.holders.out(w.holder, w.turnEnd("turn-1", "full", turnItem("r0", "agentMessage", "first result")))
+	w.waitResults("first result")
+	waitHolderSeqApplied(t, w.leadHarness, w.id, w.holder)
+	w.send(w.id, "second task")
+	w.waitPrompts(2)
+	assertStoredCodexTurn(t, w.leadHarness, w.id, w.holder, "turn-2")
+	return u, w
+}
+
+// heldWithoutRecycle: the open turn is being recovered on its superseded
+// shard with input waiting, and nothing restarts or writes to it.
+func (u *sharedWorkerUpgrade) heldWithoutRecycle(w *codexRejoin) {
+	u.t.Helper()
+	w.held()
+	c := u.runner.conv(w.id)
+	var superseded bool
+	var guard string
+	c.doT(u.t, func(func(string, ...any)) {
+		_, superseded = c.supersededHolder()
+		guard = c.supersededStopBlockerMode(true)
+	})
+	if !superseded || guard == "" {
+		u.t.Fatalf("open turn: superseded=%v dispatch blocker=%q", superseded, guard)
+	}
+	if u.restarts() != 0 || u.holders.opCount("stop "+w.holder) != 0 || u.record(w.id).HolderID != w.holder || len(u.turnsOn(w.holder)) != 2 {
+		u.t.Fatalf("open turn was recycled or written to: restarts=%d turns=%d ops=%v", u.restarts(), len(u.turnsOn(w.holder)), u.holders.opList())
+	}
+}
+
+// recycledAfterRecovery checks the single move off old onto a fresh marked
+// shard and returns its record and the one prompt it got.
+func (u *sharedWorkerUpgrade) recycledAfterRecovery(old Record) (Record, string) {
+	u.t.Helper()
+	fresh := u.replacement(old, "thread/resume")
+	eventually(u.t, "the waiting input's turn on the new shard", func() bool { return len(u.turnsOn(fresh.HolderID)) == 1 })
+	if fresh.HostPID == old.HostPID || u.host.spawned(fresh.HolderID).Env[wsharnessenv.WorkerMarker] != "1" {
+		u.t.Fatalf("replacement %s is not a marked worker shard of its own", fresh.HolderID)
+	}
+	if u.holders.opCount("stop "+old.HolderID) == 0 || len(u.turnsOn(old.HolderID)) != 2 || u.restarts() != 1 {
+		u.t.Fatalf("recycle: restarts=%d old turns=%d ops=%v", u.restarts(), len(u.turnsOn(old.HolderID)), u.holders.opList())
+	}
+	return fresh, u.turnsOn(fresh.HolderID)[0]
+}
+
+// TestSupersededCoreSharedWorkerRejoin589RecoveryAndRequeue: a superseded
+// shared worker whose open turn is recovered after a reload is not recycled
+// until that recovery settles, and the recycle neither drops nor repeats the
+// input the recovery requeues or the input that waited for it.
+func TestSupersededCoreSharedWorkerRejoin589RecoveryAndRequeue(t *testing.T) {
+	prompt := turnItem("p", "userMessage", "second task")
+
+	t.Run("mixed_steers_and_waiting_input", func(t *testing.T) {
+		u, w := newSharedRejoin(t)
+		w.holders.out(w.holder, w.line("item/started", "turn-2", prompt))
+		// Neither body is a substring of the other.
+		taken := w.steer(rejoinSteer{body: "consumed-steer"})
+		w.steer(rejoinSteer{body: "untaken-steer", notice: true, answer: "refused"})
+		old := w.record(w.id)
+		w.stop()
+		ids := codexCallIDs(w.leadHarness, w.holder, "turn/steer")
+		w.holders.out(w.holder, jsonLine(map[string]any{"id": ids[1], "error": map[string]any{"message": "no active turn"}}))
+		w.lose("trim")
+		u.host.retire(old.HolderID)
+		w.next()
+
+		read := w.waitRead()
+		// Mail, so it waits behind the requeued steer: a queued send would
+		// go ahead of every report.
+		w.mail.deliverFrom(w.record(w.id).WSKey, leadParent.ReplyID, "after-reload")
+		u.heldWithoutRecycle(w)
+		w.answer(read, w.saved("active", savedTurn("turn-2", "inProgress", prompt)))
+		u.heldWithoutRecycle(w)
+		reply := turnItem("r", "agentMessage", "turn-2 reply")
+		w.holders.out(w.holder, w.line("item/started", "turn-2", steerItem(1, taken)),
+			w.line("item/completed", "turn-2", reply), w.turnEnd("turn-2", "summary", reply))
+		read = w.waitRead()
+		// The turn ended, but its history has not arrived yet.
+		u.heldWithoutRecycle(w)
+		w.answer(read, w.saved("idle", savedTurn("turn-2", "completed", prompt, steerItem(1, taken), reply)))
+
+		fresh, sent := u.recycledAfterRecovery(old)
+		if strings.Count(sent, "untaken-steer") != 1 || strings.Count(sent, "after-reload") != 1 ||
+			strings.Index(sent, "untaken-steer") > strings.Index(sent, "after-reload") || strings.Contains(sent, "consumed-steer") {
+			t.Fatalf("prompt on the new shard = %q", sent)
+		}
+		if u.turnsWith("untaken-steer") != 1 || u.turnsWith("after-reload") != 1 {
+			t.Fatalf("requeued input ran %d times, waiting input %d times", u.turnsWith("untaken-steer"), u.turnsWith("after-reload"))
+		}
+		// The turn that did not take the steer is not the task's end.
+		w.holder = fresh.HolderID
+		w.checkResults("first result")
+		w.holders.out(w.holder, w.turnEnd("turn-3", "full", turnItem("r3", "agentMessage", "final after requeue")))
+		w.waitResults("first result", "final after requeue")
+		w.settledInput()
+		if u.restarts() != 1 || len(u.turnsOn(fresh.HolderID)) != 1 {
+			t.Fatalf("after the final turn: restarts=%d turns=%d", u.restarts(), len(u.turnsOn(fresh.HolderID)))
+		}
+	})
+
+	t.Run("taken_only_with_waiting_input", func(t *testing.T) {
+		u, w := newSharedRejoin(t)
+		w.holders.out(w.holder, w.line("item/started", "turn-2", prompt))
+		taken := w.steer(rejoinSteer{body: "taken-only"})
+		old := w.record(w.id)
+		w.stop()
+		reply := turnItem("r", "agentMessage", "recovered reply")
+		w.holders.out(w.holder, w.line("item/started", "turn-2", steerItem(1, taken)),
+			w.line("item/completed", "turn-2", reply), w.turnEnd("turn-2", "summary", reply))
+		w.lose("trim")
+		u.host.retire(old.HolderID)
+		w.next()
+
+		read := w.waitRead()
+		u.send(w.id, "after-taken")
+		u.heldWithoutRecycle(w)
+		w.answer(read, w.saved("idle", savedTurn("turn-2", "completed", prompt, steerItem(1, taken), reply)))
+
+		fresh, sent := u.recycledAfterRecovery(old)
+		if strings.Count(sent, "after-taken") != 1 || strings.Contains(sent, "taken-only") || strings.Contains(sent, "second task") {
+			t.Fatalf("prompt on the new shard = %q", sent)
+		}
+		if u.turnsWith("after-taken") != 1 || u.turnsWith("second task") != 1 || u.turnsWith("taken-only") != 0 {
+			t.Fatalf("inputs ran again: %v", u.turns)
+		}
+		w.holder = fresh.HolderID
+		w.waitResults("first result", "recovered reply")
+		w.holders.out(w.holder, w.turnEnd("turn-3", "full", turnItem("r3", "agentMessage", "after result")))
+		w.waitResults("first result", "recovered reply", "after result")
+		w.settledInput()
+		if u.restarts() != 1 || len(u.turnsOn(fresh.HolderID)) != 1 {
+			t.Fatalf("after the last turn: restarts=%d turns=%d", u.restarts(), len(u.turnsOn(fresh.HolderID)))
+		}
+	})
+}
+
+// retiredFinishedWorker is a shared worker idle on a superseded shard with
+// the grace armed.
+func retiredFinishedWorker(t *testing.T) (*sharedWorkerUpgrade, Record) {
+	t.Helper()
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	u.host.retire(old.HolderID)
+	u.finishTurn(old)
+	u.waitingOnGrace(old)
+	return u, old
+}
+
+// TestSupersededCoreSharedWorkerExitAckPending: the pre-dispatch recycle
+// never runs on a fenced holder, moves past a pending exit acknowledgement,
+// and keeps the fence and the input on any other stop failure.
+func TestSupersededCoreSharedWorkerExitAckPending(t *testing.T) {
+	t.Run("fenced_exit_ack_pending_skips_recycle", func(t *testing.T) {
+		u, old := retiredFinishedWorker(t)
+		id := old.ReplyID
+		setHolderStopErr(u.holders, wsholder.ErrExitAckPending)
+		if err := recycleStopEvidence(t, u.leadHarness, id, "idle_timeout"); err != nil {
+			t.Fatalf("stop evidence for an exited child: %v", err)
+		}
+		if st, rec := u.state(id), u.record(id); st.Process || st.Error != "" || rec.HolderID != old.HolderID {
+			t.Fatalf("stopped worker = %+v, record holder %q, want fenced %q", st, rec.HolderID, old.HolderID)
+		}
+		if u.restarts() != 0 {
+			t.Fatalf("recycle ran on a fenced worker: %s", u.log.String())
+		}
+		c := u.runner.conv(id)
+		u.holders.vanish(old.HolderID)
+		u.holders.set(func() { u.holders.incomplete = true })
+		var err error
+		c.doT(t, func(func(string, ...any)) { err = c.retireHolder() })
+		if !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || u.record(id).HolderID != old.HolderID {
+			t.Fatalf("partial listing retired the holder: %v", err)
+		}
+		u.holders.set(func() { u.holders.incomplete = false })
+
+		u.send(id, "after-fenced-exit-ack")
+		fresh := u.replacement(old, "thread/resume")
+		eventually(t, "the input's turn", func() bool { return len(u.turnsOn(fresh.HolderID)) == 1 })
+		if fresh.HostPID == old.HostPID || u.host.spawned(fresh.HolderID).Env[wsharnessenv.WorkerMarker] != "1" {
+			t.Fatalf("replacement %s is not a marked worker shard of its own", fresh.HolderID)
+		}
+		if st := u.state(id); st.Error != "" || u.restarts() != 0 || u.turnsWith("after-fenced-exit-ack") != 1 {
+			t.Fatalf("state=%+v restarts=%d input ran %d times", st, u.restarts(), u.turnsWith("after-fenced-exit-ack"))
+		}
+	})
+
+	t.Run("live_recycle_handles_exit_ack_pending_and_joined_error", func(t *testing.T) {
+		t.Run("exit_ack_pending", func(t *testing.T) {
+			u, old := retiredFinishedWorker(t)
+			setHolderStopErr(u.holders, wsholder.ErrExitAckPending)
+			u.send(old.ReplyID, "during-retiring-shard")
+			fresh := u.movedOnce(old, "during-retiring-shard")
+			if st := u.state(fresh.ReplyID); st.Error != "" {
+				t.Fatalf("restarted worker error = %q", st.Error)
+			}
+		})
+
+		t.Run("joined_error_keeps_fence_and_input", func(t *testing.T) {
+			u, old := retiredFinishedWorker(t)
+			id := old.ReplyID
+			launches := len(u.host.launches())
+			setHolderStopErr(u.holders, ackPendingJoined())
+			u.send(id, "held-across-joined-err")
+			eventually(t, "the refused restart", func() bool { return u.restarts() == 1 && u.state(id).Error != "" })
+			u.quiesce(id)
+			if rec := u.record(id); rec.HolderID != old.HolderID || len(u.host.launches()) != launches ||
+				len(u.turnsOn(old.HolderID)) != 1 || u.turnsWith("held-across-joined-err") != 0 {
+				t.Fatalf("joined failure: holder=%q launches=%d ran=%d", rec.HolderID, len(u.host.launches()), u.turnsWith("held-across-joined-err"))
+			}
+			u.reportedFailedStart(id, "previous process could not be ended")
+			if u.turnsWith("held-across-joined-err") != 0 {
+				t.Fatalf("held input ran %d times before the retry", u.turnsWith("held-across-joined-err"))
+			}
+			setHolderStopErr(u.holders, nil)
+			u.holders.vanish(old.HolderID)
+			u.send(id, "retry-wake")
+			u.ranTogetherOnFresh(old, "held-across-joined-err", "retry-wake")
+		})
+	})
+}
+
+// bearerFromEnv lets the shard harness's app-server admit a dedicated
+// holder, whose thread bearer travels in its environment rather than in the
+// thread's MCP headers.
+func (u *sharedWorkerUpgrade) bearerFromEnv() {
+	u.holders.set(func() {
+		base := u.holders.acp
+		u.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+			if method == "thread/start" && !strings.HasPrefix(holder, "gs-") {
+				var req map[string]any
+				if err := json.Unmarshal(params, &req); err != nil {
+					return "", err.Error(), true
+				}
+				server, _ := jsonAt(params, "config", "mcp_servers", "ws").(map[string]any)
+				env, _ := server["bearer_token_env_var"].(string)
+				server["http_headers"] = map[string]any{"Authorization": "Bearer " + u.holders.spawned(holder).Env[env]}
+				req["config"] = map[string]any{"mcp_servers": map[string]any{"ws": server}}
+				params = json.RawMessage(jsonLine(req))
+			}
+			return base(holder, method, params)
+		}
+	})
+}
+
+// reportedFailedStart checks that id's failed replacement start reached its
+// parent once, after the first turn's result, as a TurnFailed covering every
+// send, so nothing waits on an unreported failure.
+func (u *sharedWorkerUpgrade) reportedFailedStart(id, cause string) {
+	u.t.Helper()
+	wstestutil.Wait(u.t, "the failed start's report", func() (bool, string) {
+		return len(u.mailLog.list()) >= 2, u.log.String()
+	})
+	u.quiesce(id)
+	mails := u.mailLog.list()
+	if len(mails) != 2 || !strings.Contains(mails[1].env.Content, cause) {
+		u.t.Fatalf("parent mail = %+v, want the first result and one failure naming %q", mails, cause)
+	}
+	rec := u.record(id)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || rec.LastTurn.Mark != rec.Sends {
+		u.t.Fatalf("failed start: turn open=%v sends=%d last turn=%+v", rec.TurnOpen, rec.Sends, rec.LastTurn)
+	}
+}
+
+// ranTogetherOnFresh checks that one turn on a fresh marked worker shard
+// carries both inputs, each once.
+func (u *sharedWorkerUpgrade) ranTogetherOnFresh(old Record, held, wake string) {
+	u.t.Helper()
+	fresh := u.replacement(old, "thread/resume")
+	eventually(u.t, "the held input's turn", func() bool { return len(u.turnsOn(fresh.HolderID)) == 1 })
+	if fresh.HostPID == old.HostPID || u.host.spawned(fresh.HolderID).Env[wsharnessenv.WorkerMarker] != "1" {
+		u.t.Fatalf("replacement %s is not a marked worker shard of its own", fresh.HolderID)
+	}
+	sent := u.turnsOn(fresh.HolderID)[0]
+	for _, input := range []string{held, wake} {
+		if u.turnsWith(input) != 1 || !strings.Contains(sent, input) {
+			u.t.Fatalf("input %q ran %d times, prompt on the new shard = %q", input, u.turnsWith(input), sent)
+		}
+	}
+}
+
+// TestSupersededCoreSharedWorkerFailedReplacementStartReportsParentAndKeepsInput:
+// a replacement that cannot start reports to the parent once and keeps the
+// input, which runs with the next send's on a fresh shard.
+func TestSupersededCoreSharedWorkerFailedReplacementStartReportsParentAndKeepsInput(t *testing.T) {
+	u, old := retiredFinishedWorker(t)
+	id := old.ReplyID
+	u.holders.set(func() { u.holders.spawnErr = errors.New("spawn refused") })
+	u.send(id, "first-after-upgrade")
+	u.reportedFailedStart(id, "spawn refused")
+	c := u.runner.conv(id)
+	var processless bool
+	c.doT(t, func(func(string, ...any)) { processless = c.proc == nil })
+	if !processless || u.state(id).Error == "" || u.restarts() != 1 {
+		t.Fatalf("failed start: processless=%v state=%+v restarts=%d", processless, u.state(id), u.restarts())
+	}
+	if u.holders.opCount("stop "+old.HolderID) == 0 || len(u.turnsOn(old.HolderID)) != 1 || u.turnsWith("first-after-upgrade") != 0 {
+		t.Fatalf("old shard turns=%d input ran %d times ops=%v", len(u.turnsOn(old.HolderID)), u.turnsWith("first-after-upgrade"), u.holders.opList())
+	}
+	u.holders.set(func() { u.holders.spawnErr = nil })
+	u.send(id, "second-wake")
+	u.ranTogetherOnFresh(old, "first-after-upgrade", "second-wake")
+}
+
+// TestSupersededCoreSharedWorkerRecycleDefersUntilPublication: a rejoined
+// worker stopped before the daemon publishes starts its replacement only once
+// serving opens. Its child still works, or the rejoin would put the finished
+// worker to sleep.
+func TestSupersededCoreSharedWorkerRecycleDefersUntilPublication(t *testing.T) {
+	u := newSharedWorkerUpgrade(t)
+	old := u.startWorker()
+	id := old.ReplyID
+	spawned, err := u.runner.Spawn(SpawnSpec{
+		Profile: AgentWorkerProfile(BackendCodex), PermissionLevel: PermissionWorkdirWrite,
+		delegatedAuthority: true, Root: u.root, Prompt: "subtask", Tier: "small",
+		Parent: &ParentRef{Kind: ParentConversation, ReplyID: id},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.openTurn(spawned.ID)
+	u.finishTurn(old)
+	detachFinishedAtShutdown(u.leadHarness)
+	u.runner.Close()
+	u.holders.restart()
+	u.host.retire(old.HolderID)
+
+	r := NewRunner(u.opts)
+	u.runner = r
+	r.shardVersions.probe = func(context.Context, []string, []string, string) string { return "codex-cli 0.177.1" }
+	r.SetEndpoint(codexSyntheticEndpoint)
+	serving := make(chan struct{})
+	r.StartForPublication(func(string, string) { u.notes.Add(1) }, serving)
+	t.Cleanup(r.Close)
+	t.Cleanup(u.host.drain)
+	c := r.conv(id)
+	if c == nil {
+		t.Fatal("the worker was not restored")
+	}
+	wstestutil.Wait(t, "the worker rejoined idle on the old shard", func() (bool, string) {
+		var ok bool
+		c.do(func() { ok = c.proc != nil && !c.replaying && !c.turn && c.r.scanDone() })
+		return ok, u.log.String()
+	})
+	launches := len(u.host.launches())
+
+	u.send(id, "before-serving")
+	var processless, deferred bool
+	c.doT(t, func(func(string, ...any)) { processless, deferred = c.proc == nil, c.kickDeferred.Load() })
+	if !processless || !deferred || u.restarts() != 1 || u.holders.opCount("stop "+old.HolderID) == 0 {
+		t.Fatalf("before serving: processless=%v deferred=%v restarts=%d ops=%v", processless, deferred, u.restarts(), u.holders.opList())
+	}
+	if got := len(u.host.launches()); got != launches || u.turnsWith("before-serving") != 0 {
+		t.Fatalf("before serving: launches %d -> %d, input ran %d times", launches, got, u.turnsWith("before-serving"))
+	}
+
+	close(serving)
+	fresh := u.movedOnce(old, "before-serving")
+	if got := len(u.host.launches()); got != launches+1 || len(u.turnsOn(fresh.HolderID)) != 1 {
+		t.Fatalf("after serving: launches %d -> %d", launches, got)
+	}
+}
+
+// TestSupersededCoreSharedWorkerSkipsDedicatedWorkerAndSharedLead: input sent
+// during the grace runs on the existing holder for a shared lead and for a
+// worker on a dedicated holder.
+func TestSupersededCoreSharedWorkerSkipsDedicatedWorkerAndSharedLead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		shard bool
+		start func(*testing.T, *sharedWorkerUpgrade) Record
+	}{
+		{"shared_lead", true, func(_ *testing.T, u *sharedWorkerUpgrade) Record { return u.startLead("slot-a") }},
+		{"dedicated_worker", false, func(t *testing.T, u *sharedWorkerUpgrade) Record {
+			u.bearerFromEnv()
+			resolver := wsconfig.NewResolver(u.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCodexAppServerMultiplexer, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			return u.startWorker()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newSharedWorkerUpgrade(t)
+			old := tc.start(t, u)
+			c := u.runner.conv(old.ReplyID)
+			var shard bool
+			c.doT(t, func(func(string, ...any)) { shard = c.isShardHolder() })
+			if shard != tc.shard {
+				t.Fatalf("holder %q shard = %v, want %v", old.HolderID, shard, tc.shard)
+			}
+			u.host.marks.supersede(old.HolderID)
+			u.finishTurn(old)
+			u.waitingOnGrace(old)
+			u.send(old.ReplyID, "grace-input")
+			eventually(t, "the input's turn on the existing holder", func() bool { return len(u.turnsOn(old.HolderID)) == 2 })
+			u.quiesce(old.ReplyID)
+			if got := u.record(old.ReplyID).HolderID; got != old.HolderID || u.holders.opCount("stop "+old.HolderID) != 0 || u.restarts() != 0 || u.turnsWith("grace-input") != 1 {
+				t.Fatalf("holder %q, was %q: restarts=%d input ran %d times", got, old.HolderID, u.restarts(), u.turnsWith("grace-input"))
+			}
+		})
+	}
+}
+
+// useStoreMail restarts the runner over the production mail store, so child
+// results are admitted by key, which marks the turn reported before its
+// checkpoint.
+func (u *sharedWorkerUpgrade) useStoreMail() *storeMail {
+	u.t.Helper()
+	u.runner.Close()
+	mail := newStoreMail(admissionStore(u.t))
+	mail.configure(&u.opts)
+	u.startRunner()
+	return mail
+}
+
+// startExpectingExec restarts the runner as a daemon that has not bound its
+// hosted exec jobs yet.
+func (u *sharedWorkerUpgrade) startExpectingExec() {
+	u.t.Helper()
+	u.runner.Close()
+	r := NewRunner(u.opts)
+	u.runner = r
+	r.shardVersions.probe = func(context.Context, []string, []string, string) string { return "codex-cli 0.177.1" }
+	r.SetEndpoint(codexSyntheticEndpoint)
+	r.ExpectExecJobs()
+	r.Start(func(string, string) { u.notes.Add(1) })
+	u.t.Cleanup(r.Close)
+	u.t.Cleanup(u.host.drain)
+	wstestutil.WaitSignal(u.t, "Codex shard runner rejoin", r.rejoined)
+}
+
+// waitPendingSettlement waits until id's turn end is held unsettled, and
+// checks that both recycle paths are blocked by it.
+func (u *sharedWorkerUpgrade) waitPendingSettlement(id string, reported bool) {
+	u.t.Helper()
+	c := u.runner.conv(id)
+	wstestutil.Wait(u.t, "a pending settlement", func() (bool, string) {
+		var ok bool
+		c.do(func() {
+			ok = c.pendingSettlement != nil && c.record().TurnOpen
+			c.mu.Lock()
+			ok = ok && (!reported || c.reported.key != "")
+			c.mu.Unlock()
+		})
+		return ok, u.log.String()
+	})
+	var dispatch, stop string
+	c.doT(u.t, func(func(string, ...any)) {
+		dispatch, stop = c.supersededStopBlockerMode(true), c.supersededStopBlocker()
+	})
+	if dispatch != "pending_settlement" || stop != "pending_settlement" {
+		u.t.Fatalf("blockers: dispatch=%q stop=%q, want pending_settlement", dispatch, stop)
+	}
+}
+
+// heldByPendingSettlement fires the recycle timer and sends input: neither
+// restarts id, and the input stays held.
+func (u *sharedWorkerUpgrade) heldByPendingSettlement(old Record, input string) {
+	u.t.Helper()
+	c := u.runner.conv(old.ReplyID)
+	restarts := u.restarts()
+	fireSuperseded(u.t, c, u.timers)
+	if !strings.Contains(u.log.String(), "stop deferred by pending_settlement") {
+		u.t.Fatalf("no deferred-stop line: %s", u.log.String())
+	}
+	u.send(old.ReplyID, input)
+	if u.restarts() != restarts || u.holders.opCount("stop "+old.HolderID) != 0 || u.record(old.ReplyID).HolderID != old.HolderID ||
+		len(u.turnsOn(old.HolderID)) != 1 || u.turnsWith(input) != 0 {
+		u.t.Fatalf("pending settlement did not hold the worker: restarts=%d ran=%d ops=%v", u.restarts(), u.turnsWith(input), u.holders.opList())
+	}
+}
+
+// TestSupersededCoreSharedWorkerPendingFinalResultAndChildCheckpointHoldRecycle:
+// an unsettled turn end keeps its superseded shared worker until it settles,
+// while a parent woken by that child's admitted report moves on its own.
+func TestSupersededCoreSharedWorkerPendingFinalResultAndChildCheckpointHoldRecycle(t *testing.T) {
+	t.Run("pending_final_result_holds_recycle", func(t *testing.T) {
+		u := newSharedWorkerUpgrade(t)
+		mail := u.useStoreMail()
+		old := u.startWorker()
+		u.host.retire(old.HolderID)
+		c := u.runner.conv(old.ReplyID)
+		allow := rejectChildCheckpoint(c)
+		u.endTurn(old, "")
+		u.waitPendingSettlement(old.ReplyID, true)
+		u.heldByPendingSettlement(old, "after-pending-final")
+
+		allow()
+		c.doT(t, func(func(string, ...any)) { c.heartbeat() })
+		fresh := u.movedOnce(old, "after-pending-final")
+		if got := mail.mailTo(t, leadParent.ReplyID); len(got) != 1 || !strings.Contains(got[0], "done "+old.HolderID) {
+			t.Fatalf("lead mail = %q, want the first result once", got)
+		}
+		if rec := u.record(fresh.ReplyID); rec.LastTurn == nil {
+			t.Fatalf("the first turn's checkpoint is missing: %+v", rec)
+		}
+	})
+
+	t.Run("await_exec_pending_final_result_holds_recycle", func(t *testing.T) {
+		u := newSharedWorkerUpgrade(t)
+		u.startExpectingExec()
+		old := u.startWorker()
+		u.host.retire(old.HolderID)
+		u.endTurn(old, "")
+		u.waitPendingSettlement(old.ReplyID, false)
+		c := u.runner.conv(old.ReplyID)
+		var await bool
+		c.doT(t, func(func(string, ...any)) { await = c.pendingSettlement.awaitExec })
+		if !await {
+			t.Fatal("the turn end does not wait for the exec binding")
+		}
+		u.heldByPendingSettlement(old, "after-exec-bind")
+		if mails := u.mailLog.list(); len(mails) != 0 {
+			t.Fatalf("result published before the binding: %+v", mails)
+		}
+
+		u.runner.BindExecJobs(newFakeExecJobs())
+		fresh := u.movedOnce(old, "after-exec-bind")
+		eventually(t, "the first result", func() bool { return len(u.mailLog.list()) == 1 })
+		if got := u.mailLog.list()[0].env.Content; !strings.Contains(got, "done "+old.HolderID) {
+			t.Fatalf("lead mail = %q", got)
+		}
+		if rec := u.record(fresh.ReplyID); rec.LastTurn == nil {
+			t.Fatalf("the first turn's checkpoint is missing: %+v", rec)
+		}
+	})
+
+	t.Run("reported_child_checkpoint_holds_child_recycle_while_parent_finishes", func(t *testing.T) {
+		u := newSharedWorkerUpgrade(t)
+		mail := u.useStoreMail()
+		parent := u.startWorker()
+		spawned, err := u.runner.Spawn(SpawnSpec{
+			Profile: AgentWorkerProfile(BackendCodex), PermissionLevel: PermissionWorkdirWrite,
+			delegatedAuthority: true, Root: u.root, Prompt: "subtask", Tier: "small",
+			Parent: &ParentRef{Kind: ParentConversation, ReplyID: parent.ReplyID},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := u.openTurn(spawned.ID)
+		u.host.retire(parent.HolderID)
+		u.host.retire(child.HolderID)
+		u.finishTurn(parent)
+		u.waitingOnGrace(parent)
+
+		cc := u.runner.conv(child.ReplyID)
+		allow := rejectChildCheckpoint(cc)
+		report := "done " + child.HolderID
+		u.endTurn(child, "")
+		u.waitPendingSettlement(child.ReplyID, true)
+
+		freshParent := u.movedOnce(parent, report)
+		if got := mail.mailTo(t, leadParent.ReplyID); len(got) != 0 {
+			t.Fatalf("lead mail before the parent's last turn ended: %q", got)
+		}
+		u.finishTurn(freshParent)
+		wstestutil.Wait(t, "the parent's final result", func() (bool, string) {
+			got := mail.mailTo(t, leadParent.ReplyID)
+			return len(got) == 1, fmt.Sprintf("mail=%q", got)
+		})
+		if got := mail.mailTo(t, leadParent.ReplyID); !strings.Contains(got[0], "done "+freshParent.HolderID) {
+			t.Fatalf("lead mail = %q", got)
+		}
+		// Sent only now: input the reported turn does not cover makes the child
+		// its parent's work again.
+		u.waitPendingSettlement(child.ReplyID, true)
+		u.heldByPendingSettlement(child, "child-followup")
+
+		allow()
+		cc.doT(t, func(func(string, ...any)) { cc.heartbeat() })
+		freshChild := u.replacement(child, "thread/resume")
+		eventually(t, "the follow-up's turn", func() bool { return len(u.turnsOn(freshChild.HolderID)) == 1 })
+		if freshChild.HostPID == child.HostPID || u.host.spawned(freshChild.HolderID).Env[wsharnessenv.WorkerMarker] != "1" {
+			t.Fatalf("replacement %s is not a marked worker shard of its own", freshChild.HolderID)
+		}
+		if u.restarts() != 2 || u.turnsWith("child-followup") != 1 || len(u.turnsOn(child.HolderID)) != 1 ||
+			!strings.Contains(u.turnsOn(freshChild.HolderID)[0], "child-followup") {
+			t.Fatalf("restarts=%d follow-up ran %d times", u.restarts(), u.turnsWith("child-followup"))
+		}
+		if got := mail.mailTo(t, leadParent.ReplyID); len(got) != 1 {
+			t.Fatalf("lead mail = %q, want one result", got)
+		}
+	})
 }

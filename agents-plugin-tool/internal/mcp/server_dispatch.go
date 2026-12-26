@@ -204,6 +204,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.routerExploreRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	// The canonical name covers direct calls, ws/do (static and runtime) and
+	// ws/call; refuse before any forwarding or handler side effect. A ws/call
+	// schema lookup never re-enters with the inner name, so it stays open.
+	if refusal := s.nestedWorkerRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if s.routerExplore {
 		opts.suppressPiggyback = true
 	}

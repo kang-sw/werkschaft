@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,8 @@ type EventReadQuery struct {
 	Since, Until                  *time.Time
 	MaxRecords                    int
 	MaxBytes                      int64
+	// Scan bounds the archives read, where MaxRecords only bounds the matches.
+	Scan ScanBound
 }
 
 type EventPage struct {
@@ -36,9 +39,51 @@ type EventPage struct {
 	ContextOrigins []EventOrigin
 	End            bool
 	CursorFound    bool
+	// Incomplete reports that the scan budget ran out: a match missing from
+	// this page may still be retained.
+	Incomplete bool
+	// Resume is the cursor that continues an incomplete page in the same
+	// direction: the EventAddress of the oldest scanned event, or the newest one
+	// for an After page. It is "" when no scanned segment held an event.
+	Resume string
+	// ResumePosition is the CursorPosition of that event. Its address alone may
+	// also name an event of another generation, where the walk would go on.
+	ResumePosition string
+	// Truncated reports that a call lookup dropped its oldest matches, other
+	// than the call event, for size. Unlike Incomplete, reading again cannot
+	// bring them back. Both may be set.
+	Truncated bool
+}
+
+type scannedEvent struct {
+	eventIndex
+	seg *retainedSegment // nil when no event was scanned
+}
+
+func (e scannedEvent) cursor() (id, position string) {
+	if e.seg == nil {
+		return "", ""
+	}
+	return EventAddress(e.ID, e.Seq), recordPosition(*e.seg, e.offset)
 }
 
 var pageSnapshotGap = func() {} // test seam between generation and inventory
+
+// normalized detaches q from the caller's memory and gives every order of the
+// same Kinds one page key. The key encodes the whole query, Scan included.
+func (q EventReadQuery) normalized() EventReadQuery {
+	q.Kinds = append([]wsaudit.Kind(nil), q.Kinds...)
+	slices.Sort(q.Kinds)
+	if q.Since != nil {
+		since := *q.Since
+		q.Since = &since
+	}
+	if q.Until != nil {
+		until := *q.Until
+		q.Until = &until
+	}
+	return q
+}
 
 func (q EventReadQuery) match(e eventIndex) bool {
 	if q.EventID != "" && !e.addressedBy(q.EventID) {
@@ -65,9 +110,21 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	if q.Before != "" && q.After != "" {
 		return EventPage{}, errors.New("audit cursors are mutually exclusive")
 	}
-	if err := s.flushForRead(ctx); err != nil {
+	// Looked up once: the scan below counts into the stats it is handed, never
+	// into whatever its context carries.
+	var stats *ReadStats
+	if collector := readCollector(ctx); collector != nil {
+		stats = new(ReadStats)
+		defer func() { collector.merge(*stats) }()
+	}
+	waitStart := stats.waitStart()
+	err := s.flushForRead(ctx)
+	stats.waited(waitStart)
+	if err != nil {
 		return EventPage{}, err
 	}
+	q = q.normalized()
+	encoded, keyErr := json.Marshal(q)
 	dir := sessionDirName(wsaudit.NormalizeID(session))
 	wait := time.Millisecond
 	for attempt := 0; ; attempt++ {
@@ -84,7 +141,6 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		pageSnapshotGap()
 		entries, globalRev, sessionRev := s.segments.snapshotWithSessionRev(dir)
 		fence.inventory = sessionRev
-		encoded, keyErr := json.Marshal(q)
 		key := pageKey{pageFence: fence, query: string(encoded)}
 		var page EventPage
 		hit := false
@@ -93,14 +149,16 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		var err error
 		if !hit {
-			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, sessionRev, q)
+			page, err = s.scanPage(ctx, key, keyErr == nil, &fence, stats, func(ctx context.Context, fence *pageFence, stats *ReadStats) (EventPage, error) {
+				return s.pageAttempt(ctx, session, info, entries, fence, q, stats)
+			})
+			if errors.Is(err, ErrClosed) || errors.Is(err, errPageScanPanic) {
+				return EventPage{}, unavailable(err)
+			}
 		}
 		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
 			page.InventoryRevision = globalRev
-			if exact && err == nil && !hit && keyErr == nil {
-				s.cachePage(key, page)
-			}
 			return page, unavailable(err)
 		}
 		if err := s.waitViewRetry(ctx, session, attempt, wait); err != nil {
@@ -110,9 +168,13 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	}
 }
 
-func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery) (EventPage, error) {
-	budget, _ := s.segmentBudgets()
-	reuse := &pageSegmentReuse{limit: budget}
+// pageAttempt scans once under fence, which it moves only past a coverage
+// change it published itself.
+func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, fence *pageFence, q EventReadQuery, stats *ReadStats) (EventPage, error) {
+	stats.attempt()
+	reuseLimit, _ := s.segmentBudgets()
+	reuse := &pageSegmentReuse{limit: reuseLimit, slot: s.newArchiveSlot()}
+	defer reuse.slot.release() // last, once the selection is cleared
 	if s.opts.pageReuseObserved != nil {
 		defer func() { s.opts.pageReuseObserved(reuse.bytes) }()
 	}
@@ -152,7 +214,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	passes := [][]retainedSegment{sources}
 	skippedArchives := false
-	if ascending && !strings.HasPrefix(q.CursorPosition, "a:") {
+	if ascending && !ArchivedPosition(q.CursorPosition) {
 		var raw []retainedSegment
 		for _, seg := range sources {
 			if seg.raw {
@@ -169,7 +231,11 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	maxRecords := q.MaxRecords
 	// One metadata-only lookahead proves End, without decoding another body.
 	lim := WindowReadLimits{MaxRecords: maxRecords, MaxBytes: q.MaxBytes}
-	all := recordSelection{limits: lim}
+	callLimit := s.callSelectionLimit(q)
+	selection := func() recordSelection {
+		return recordSelection{limits: lim, callID: q.CallID, callBytes: callLimit}
+	}
+	all := selection()
 	defer all.clear()
 	cursor := q.Before
 	if ascending {
@@ -177,40 +243,88 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	anyEvent := false
 	olderMatches := false
+	budget := s.newScanBudget(q)
+	lineBudget := s.lineCaptureBudget(q)
+	var oldest, newest scannedEvent // in source order
 	var visited []retainedSegment
 	for pass, passSources := range passes {
 		if pass > 0 {
 			// Retry from fresh selection state: an archive cursor keeps the
 			// historical oldest-first semantics.
 			all.clear()
-			all.truncated = false
+			all.truncated, all.cut = false, false
 			anyEvent, olderMatches = false, false
+			oldest, newest = scannedEvent{}, scannedEvent{}
 			visited, proofs, history = nil, nil, nil
 			skippedArchives = false
 		}
-		for _, seg := range passSources {
+		for i, seg := range passSources {
+			var cached *pageSegment
+			if !seg.raw || info.view.Load() == nil {
+				key := segmentPageKey(info, seg, fence.gen)
+				cached = s.pageSegment(key, reuse)
+				// The bounds the call index gives hold no match, so the scan
+				// takes only the header and event addresses from them.
+				if cached == nil && page.CursorFound && q.CallID != "" {
+					cached = s.callRuledOut(key, q.CallID, reuse)
+				}
+			}
+			// Only work past the cursor is bounded: the seek, including the
+			// segment that holds the cursor, always runs whole.
+			charged := false
+			if page.CursorFound && !seg.raw {
+				if sealedBeforeSince(seg, q) {
+					continue
+				}
+				charged = cached == nil
+				if charged && !budget.allows() {
+					// A page that is already full is an ordinary one: its own
+					// first or last match continues it.
+					page.Incomplete = maxRecords <= 0 || len(all.refs) < maxRecords
+					page.End = false
+					break
+				}
+			}
 			visited = append(visited, seg)
+			stats.segmentVisited()
 			if err := ctx.Err(); err != nil {
 				return EventPage{}, err
 			}
-			local := recordSelection{limits: lim}
+			local := selection()
 			seenCursor := page.CursorFound
 			more := false
-			skip, hasEvents := false, false
-			var cached *pageSegment
-			if !seg.raw || info.view.Load() == nil {
-				cached = s.pageSegment(segmentPageKey(info, seg, gen), reuse)
-				skip, hasEvents = pageSourceEmpty(seg, cached, q, cursor)
-			}
+			callSelected := false
+			skip, hasEvents := pageSourceEmpty(seg, cached, q, cursor)
 			inspect := func(visit func(readMetadata, recordRef) (bool, error)) error {
 				if cached != nil {
 					return visitPageSegment(ctx, seg, cached, visit)
 				}
-				return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, gen)
+				if !charged {
+					return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, fence.gen)
+				}
+				var opened ReadStats
+				err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, &opened, fence.gen)
+				budget.spend(opened)
+				if stats != nil {
+					stats.add(opened)
+				}
+				return err
 			}
 			anyEvent = anyEvent || hasEvents
+			firstEvent := true
+			scanned := func(e eventIndex) {
+				if firstEvent {
+					firstEvent, oldest = false, scannedEvent{e, &passSources[i]}
+				}
+				newest = scannedEvent{e, &passSources[i]}
+			}
+			if skip && hasEvents {
+				scanned(cached.events[0])
+				scanned(cached.events[len(cached.events)-1])
+			}
 			visit := func(e eventIndex, ref recordRef) (bool, error) {
 				anyEvent = true
+				scanned(e)
 				ref.origin.Position = recordPosition(seg, e.offset)
 				if e.addressedBy(cursor) && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
 					page.CursorFound = true
@@ -240,7 +354,15 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 						return false, nil
 					}
 				}
+				call := q.CallID != "" && e.CallID == q.CallID && IsCallEvent(e.CallID, e.Kind, e.Subkind)
+				// A newer segment already lost matches for size, so older ones would
+				// leave a gap. Only the first call event of this segment is spared.
+				if all.cut && (callSelected || !call) {
+					return true, nil
+				}
+				callSelected = callSelected || call
 				local.add(ref)
+				local.keepLine(ref.scan, lineBudget-all.kept)
 				return true, nil
 			}
 			var err error
@@ -327,16 +449,17 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				page.End = page.End && !local.truncated
 			} else {
 				// Merge the older source before the already-selected newer suffix.
-				merged := recordSelection{limits: lim, truncated: all.truncated || local.truncated}
-				for _, ref := range local.refs {
+				merged := selection()
+				merged.truncated, merged.cut = all.truncated || local.truncated, all.cut || local.cut
+				for _, ref := range local.list() {
 					merged.add(ref)
 				}
-				for _, ref := range all.refs {
+				for _, ref := range all.list() {
 					merged.add(ref)
 				}
 				all.clear()
 				all = merged
-				page.End = !all.truncated
+				page.End = !all.truncated && !all.cut
 			}
 			local.clear()
 			if more {
@@ -348,17 +471,31 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 
 				break
 			}
+			// Results follow their call, so nothing older belongs to it. A result
+			// alone never stops the scan: its call may be in an older segment.
+			if !ascending && callSelected {
+				page.End = page.End && i == len(passSources)-1
+				break
+			}
 		}
 		if page.CursorFound {
 			break
 		}
 	}
 	page.HistoryUnknown = historyCoverageUnknown(entries, history)
+	cut := page.Cut
 	if page.HistoryUnknown {
 		page.Cut = false
 	}
 	if ascending {
 		page.End = !olderMatches && !skippedArchives
+	}
+	if page.Incomplete {
+		last := oldest
+		if ascending {
+			last = newest
+		}
+		page.Resume, page.ResumePosition = last.cursor()
 	}
 	if !page.CursorFound && !anyEvent && !skippedArchives {
 		page.CursorFound = true
@@ -366,13 +503,16 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	if !page.CursorFound {
 		return page, nil
 	}
-	evs, err := s.decodeRefs(ctx, all.refs)
+	page.Truncated = all.cut
+	// One owner per line, or decoding could not release the call's.
+	all.refs, all.call = all.list(), nil
+	evs, err := s.decodeRefs(ctx, all.refs, reuse.slot, stats)
 	if err != nil {
 		return EventPage{}, err
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, gen)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, stats, fence.gen)
 	}
 	if err != nil {
 		return EventPage{}, err
@@ -380,7 +520,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	for _, ref := range all.refs {
 		page.Origins = append(page.Origins, ref.origin)
 	}
-	if err := s.memoReadCoverage(ctx, info, entries, gen, revision, history, proofs); err != nil {
+	if err := s.memoReadCoverage(ctx, info, entries, fence, history, proofs, &page, cut, stats); err != nil {
 		return EventPage{}, err
 	}
 	return page, nil

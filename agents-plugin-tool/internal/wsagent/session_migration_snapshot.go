@@ -286,6 +286,7 @@ func cloneMigrationSteered(in []steeredReport) []steeredReport {
 		out[i] = steer
 		out[i].InboxClaims = slices.Clone(steer.InboxClaims)
 		out[i].Queued = cloneMigrationQueued(steer.Queued)
+		out[i].Senders = slices.Clone(steer.Senders)
 	}
 	return out
 }
@@ -900,7 +901,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 	}
 
 	rec := cloneMigrationRecord(frozen.Source)
-	ring := frozen.Ring
+	ring := wscompact.MaskRing(frozen.Ring, r.LiveTokens)
 	dialogRes := wscompact.BuildRingDialog(ring, "ring", rec.WSKey)
 	dialogRes.Playbook = wscompact.Scrub(dialogRes.Playbook, rec.WSKey)
 	postCutDialog := wscompact.BuildPostCutRingDialog(ring, "ring", rec.WSKey)
@@ -964,7 +965,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 				foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 				result := runSummaryFold(foldCtx, summaryFold{
 					Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: summaryFoldMaxPasses,
-					Resolved: in.summary, Sleep: w.foldSleep(),
+					Resolved: in.summary, Sleep: w.foldSleep(), LiveTokens: r.LiveTokens,
 					Request: EphemeralRequest{
 						Acquire:              spec,
 						ResponseSchema:       slices.Clone(frozen.Route.Schema),
@@ -991,6 +992,6 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 		}
 	}
 
-	checkpoint, _, _ = buildRotationCheckpoint(in, true, frozen.TurnRotations+1, r.opts.RestoreBundle != nil)
+	checkpoint, _, _ = buildRotationCheckpoint(in, r.LiveTokens, true, frozen.TurnRotations+1, r.opts.RestoreBundle != nil)
 	return checkpoint, fallback, nil
 }

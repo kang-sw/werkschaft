@@ -177,7 +177,7 @@
 }
 
 .au-tok {
-  min-width: 34px;
+  min-width: 84px;
   text-align: right;
   color: var(--conv-trace-dim);
 }
@@ -481,7 +481,7 @@
 }
 
 /* Banners */
-.au-banner {
+.au-banner, .au-partial, .au-cut {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -496,6 +496,17 @@
 
 .au-banner strong {
   color: var(--wb-fg);
+}
+
+.au-partial, .au-cut {
+  flex: none;
+  justify-content: space-between;
+  margin: 8px 12px 0;
+  border: 0;
+}
+
+.au-partial[hidden], .au-cut[hidden] {
+  display: none;
 }
 
 .au-red-summary {
@@ -584,6 +595,16 @@
   );
   color: var(--wb-fg);
   font: 700 10.5px/1.5 var(--wb-mono);
+}
+
+/* Collapsed encoded payload; the chip takes its look from .au-red */
+.au-b64-chip {
+  cursor: pointer;
+  user-select: none;
+}
+
+.au-b64-chip:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
 }
 
 /* Seen cutoff line */

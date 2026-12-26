@@ -190,9 +190,17 @@ var WsJank = (function () {
   function lineIndex(entry) {
     if (entry._lineStarts) return entry._lineStarts;
     if (Array.isArray(entry.lineStarts)) return entry.lineStarts; // older metadata
-    if (typeof entry.lineDeltas !== "string") return null;
-    var index = [0], pos = 0;
-    if (entry.lineDeltas) entry.lineDeltas.split(",").forEach(function (delta) { pos += parseInt(delta, 36); index.push(pos); });
+    if (typeof entry.lineCodes !== "string") return null;
+    // Each line-start delta is [0-9a-z]*[A-Z]: base-36 quotient, base-26 final digit.
+    var index = [0], pos = 0, q = 0, hasDigits = false, codes = entry.lineCodes;
+    for (var i = 0; i < codes.length; i++) {
+      var c = codes.charCodeAt(i);
+      if (c >= 65 && c <= 90) { pos += q * 26 + (c - 65); index.push(pos); q = 0; hasDigits = false; }
+      else if (c >= 48 && c <= 57) { q = q * 36 + (c - 48); hasDigits = true; }
+      else if (c >= 97 && c <= 122) { q = q * 36 + (c - 87); hasDigits = true; }
+      else return null; // malformed: degrade to approx-fallback
+    }
+    if (hasDigits) return null; // unterminated delta
     Object.defineProperty(entry, "_lineStarts", { value: index });
     return index;
   }

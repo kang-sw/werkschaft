@@ -203,10 +203,11 @@ func TestDoSanitizeAuditAndLivePreview(t *testing.T) {
 	t.Cleanup(func() { s.live.drop(key, ls) })
 
 	in, out := doSanBase64("auditin", 200), doSanBase64("auditout", 204)
-	path := writeDoFixture(t, s, "audit.txt", "Bearer "+doSanBearer+" "+doSanJWT+" "+out+"\n")
+	writeDoFixture(t, s, "audit.txt", "Bearer "+doSanBearer+" "+doSanJWT+" "+out+"\n")
 	resp := runDoArgs(t, s, key, map[string]any{
-		"code":  `ws.fs.grep({path: ws.blob("P"), literal: true, pattern: ws.blob("Q")}); ws.fs.grep({path: ws.blob("P"), pattern: "Bearer"}); return 1;`,
-		"blobs": map[string]any{"P": path, "Q": "Bearer " + doSanBearer + " " + doSanJWT + " " + in},
+		"code": `ws.fs.grep({path: ws.blob("P"), literal: true, pattern: ws.blob("Q")}); ws.fs.grep({path: ws.blob("P"), pattern: "Bearer"}); return 1;`,
+		// Keep the pattern within the live preview cap regardless of temp-root length.
+		"blobs": map[string]any{"P": "audit.txt", "Q": "Bearer " + doSanBearer + " " + doSanJWT + " " + in},
 	})
 	if responseIsError(resp) {
 		t.Fatal(doResponseText(resp))

@@ -47,6 +47,21 @@ func assertPageCacheAccounting(t *testing.T, s *Store) (pages, pageBytes, segs, 
 	if len(s.reads.segments) > segmentCacheEntries {
 		t.Fatalf("segment entries over cap: %d > %d", len(s.reads.segments), segmentCacheEntries)
 	}
+	calls := &s.reads.calls
+	sumCalls := 0
+	for _, ses := range calls.sessions {
+		sum := callIndexSessionBytes + len(ses.dir)
+		for _, c := range ses.segments {
+			sum += c.bytes
+		}
+		if sum != ses.bytes || len(ses.segments) == 0 {
+			t.Fatalf("call index session accounting drift: tracked=%d actual=%d segments=%d", ses.bytes, sum, len(ses.segments))
+		}
+		sumCalls += sum
+	}
+	if sumCalls != calls.bytes || calls.bytes > s.callIndexLimit() || calls.use.Len() != len(calls.sessions) {
+		t.Fatalf("call index accounting drift: tracked=%d actual=%d limit=%d uses=%d sessions=%d", calls.bytes, sumCalls, s.callIndexLimit(), calls.use.Len(), len(calls.sessions))
+	}
 	return len(s.reads.pages), s.reads.pageBytes, len(s.reads.segments), s.reads.segmentBytes
 }
 

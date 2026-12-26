@@ -566,12 +566,16 @@ func (c *conv) recoverSlot2aTurn(cause error) error {
 		defer func() {
 			// Rotation's internal prompt can replace a held worker's boundary.
 			// Retain the original reportable turn even when rotation/send fails.
-			if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.LastTurnStartedAt != boundary.LastTurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq {
+			if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.LastTurnStartedAt != boundary.LastTurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq || rec.TurnStartHolderID != boundary.TurnStartHolderID || rec.TurnPromptSeq != boundary.TurnPromptSeq || rec.WorkerTurn != boundary.WorkerTurn {
 				c.update(func(rec *Record) {
 					rec.TurnOpen = boundary.TurnOpen
 					rec.TurnStartedAt = boundary.TurnStartedAt
 					rec.LastTurnStartedAt = boundary.LastTurnStartedAt
-					rec.TurnStartSeq = boundary.TurnStartSeq
+					// An exact restore, so a rotated holder never trusts the
+					// previous holder's sequence.
+					rec.TurnStartSeq, rec.TurnStartHolderID = boundary.TurnStartSeq, boundary.TurnStartHolderID
+					rec.TurnPromptSeq = boundary.TurnPromptSeq
+					rec.WorkerTurn = boundary.WorkerTurn
 					// Keep the logical turn's union segment with its boundary.
 					rec.ActivityStartedAt = boundary.ActivityStartedAt
 					if rec.TurnOpen {

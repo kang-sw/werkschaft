@@ -1101,7 +1101,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if smMarshalErr != nil {
 		return nil, smMarshalErr
 	}
-	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), "")
+	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{commandShortcutModule}, trackerScriptFiles...), "")
 	if tErr != nil {
 		return nil, tErr
 	}
