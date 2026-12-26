@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eedfbc434704d574
 sage-review-completeness-reviewed: eedfbc434704d574
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Codify Prohibition on Verbatim Prose-Pin Tests and Retire Existing Go and Python Prose Locks
