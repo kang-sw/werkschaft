@@ -10,6 +10,8 @@ const (
 	rtHeapReleased
 	rtHeapStacks
 	rtGCHeapGoal
+	rtGCHeapLive
+	rtAllocBytes
 	rtGCCycles
 	rtGoroutines
 	rtTotal
@@ -31,6 +33,8 @@ var runtimeSampleNames = [rtSampleCount]string{
 	rtHeapReleased:  "/memory/classes/heap/released:bytes",
 	rtHeapStacks:    "/memory/classes/heap/stacks:bytes",
 	rtGCHeapGoal:    "/gc/heap/goal:bytes",
+	rtGCHeapLive:    "/gc/heap/live:bytes",
+	rtAllocBytes:    "/gc/heap/allocs:bytes",
 	rtGCCycles:      "/gc/cycles/total:gc-cycles",
 	rtGoroutines:    "/sched/goroutines:goroutines",
 	rtTotal:         "/memory/classes/total:bytes",
@@ -89,6 +93,8 @@ func (r *RuntimeStats) Read() SelfRuntime {
 		HeapReleasedBytes:    released,
 		HeapStacksBytes:      r.u64(rtHeapStacks),
 		GCHeapGoalBytes:      r.u64(rtGCHeapGoal),
+		GCHeapLiveBytes:      r.u64(rtGCHeapLive),
+		AllocBytesTotal:      r.u64(rtAllocBytes),
 		GCCyclesTotal:        r.u64(rtGCCycles),
 		Goroutines:           r.u64(rtGoroutines),
 	}

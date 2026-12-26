@@ -120,6 +120,8 @@ type selfMetricsCurrent struct {
 	HeapStacksBytes      uint64                `json:"heap_stacks_bytes"`
 	GCHeapGoalBytes      uint64                `json:"gc_heap_goal_bytes"`
 	GCCyclesTotal        uint64                `json:"gc_cycles_total"`
+	GCHeapLiveBytes      uint64                `json:"gc_heap_live_bytes"`
+	AllocBytesTotal      uint64                `json:"alloc_bytes_total"`
 	Goroutines           uint64                `json:"goroutines"`
 	RuntimeTotalBytes    uint64                `json:"runtime_total_bytes"`
 	HeapSysBytes         uint64                `json:"heap_sys_bytes"`
@@ -230,6 +232,7 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		RuntimeTotalBytes: rt.RuntimeTotalBytes, HeapSysBytes: rt.HeapSysBytes, MSpanInuseBytes: rt.MSpanInuseBytes, MSpanFreeBytes: rt.MSpanFreeBytes,
 		MCacheInuseBytes: rt.MCacheInuseBytes, MCacheFreeBytes: rt.MCacheFreeBytes, MetadataOtherBytes: rt.MetadataOtherBytes,
 		OSStacksBytes: rt.OSStacksBytes, ProfilingBucketBytes: rt.ProfilingBucketBytes, OtherSysBytes: rt.OtherSysBytes,
+		GCHeapLiveBytes: rt.GCHeapLiveBytes, AllocBytesTotal: rt.AllocBytesTotal,
 		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),
