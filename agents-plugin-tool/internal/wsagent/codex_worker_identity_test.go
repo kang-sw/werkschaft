@@ -13,7 +13,7 @@ import (
 func codexIdentityRecord() Record {
 	rec := Record{ReplyID: "r", Backend: BackendCodex, Parent: &leadParent, TurnOpen: true, TurnStartedAt: 1, HolderID: "h1"}
 	rec.setTurnStartSeq(7)
-	rec.CodexWorkerTurn = rec.bindCodexTurn("t1")
+	rec.WorkerTurn = rec.bindCodexTurn("t1")
 	return rec
 }
 
@@ -25,9 +25,9 @@ func TestCodexWorkerIdentityTrust(t *testing.T) {
 		want string
 	}{
 		{"bound", func(*Record) {}, "t1"},
-		{"zero boundary", func(r *Record) { r.setTurnStartSeq(0); r.CodexWorkerTurn = r.bindCodexTurn("t0") }, "t0"},
-		{"absent", func(r *Record) { r.CodexWorkerTurn = nil }, ""},
-		{"empty id", func(r *Record) { r.CodexWorkerTurn = &codexWorkerTurn{HolderID: "h1", StartSeq: 7} }, ""},
+		{"zero boundary", func(r *Record) { r.setTurnStartSeq(0); r.WorkerTurn = r.bindCodexTurn("t0") }, "t0"},
+		{"absent", func(r *Record) { r.WorkerTurn = nil }, ""},
+		{"empty id", func(r *Record) { r.WorkerTurn = &codexWorkerTurn{HolderID: "h1", StartSeq: 7} }, ""},
 		{"another harness", func(r *Record) { r.Backend = BackendClaude }, ""},
 		{"lead", func(r *Record) { r.Lead = true }, ""},
 		{"no parent", func(r *Record) { r.Parent = nil }, ""},
@@ -38,7 +38,7 @@ func TestCodexWorkerIdentityTrust(t *testing.T) {
 		{"boundary of an earlier holder", func(r *Record) { r.TurnStartHolderID = "h0" }, ""},
 		{"no holder on any side", func(r *Record) {
 			r.HolderID, r.TurnStartHolderID = "", ""
-			r.CodexWorkerTurn = &codexWorkerTurn{ID: "t1", StartSeq: 7}
+			r.WorkerTurn = &codexWorkerTurn{ID: "t1", StartSeq: 7}
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,8 +66,8 @@ func TestCodexWorkerIdentityClears(t *testing.T) {
 	} {
 		rec := seed
 		clear(&rec)
-		if rec.CodexWorkerTurn != nil {
-			t.Errorf("%s kept %+v", name, rec.CodexWorkerTurn)
+		if rec.WorkerTurn != nil {
+			t.Errorf("%s kept %+v", name, rec.WorkerTurn)
 		}
 	}
 	if seed.codexWorkerTurnID() != "t1" {
@@ -78,7 +78,7 @@ func TestCodexWorkerIdentityClears(t *testing.T) {
 // An older writer keeps the member unread, so it can go stale but not vanish.
 func TestCodexWorkerIdentityOlderWriter(t *testing.T) {
 	t.Parallel()
-	if raw := string(mustJSON(t, Record{ReplyID: "r"})); strings.Contains(raw, "codex_worker_turn") {
+	if raw := string(mustJSON(t, Record{ReplyID: "r"})); strings.Contains(raw, "worker_turn") {
 		t.Fatalf("empty member was written: %s", raw)
 	}
 	for _, tc := range []struct {
@@ -99,8 +99,8 @@ func TestCodexWorkerIdentityOlderWriter(t *testing.T) {
 		if err := json.Unmarshal(mustJSON(t, old), &next); err != nil {
 			t.Fatal(err)
 		}
-		if next.CodexWorkerTurn == nil || *next.CodexWorkerTurn != (codexWorkerTurn{ID: "t1", HolderID: "h1", StartSeq: 7}) {
-			t.Fatalf("%s: older rewrite changed the member: %+v", tc.name, next.CodexWorkerTurn)
+		if next.WorkerTurn == nil || *next.WorkerTurn != (codexWorkerTurn{ID: "t1", HolderID: "h1", StartSeq: 7}) {
+			t.Fatalf("%s: older rewrite changed the member: %+v", tc.name, next.WorkerTurn)
 		}
 		if got := next.codexWorkerTurnID(); got != tc.want {
 			t.Errorf("%s: codexWorkerTurnID = %q, want %q", tc.name, got, tc.want)
@@ -132,7 +132,7 @@ func TestCodexWorkerIdentityStampIsDurable(t *testing.T) {
 				rec := h.record(id)
 				return !rec.TurnOpen && rec.LastTurn != nil, fmt.Sprintf("open=%v", rec.TurnOpen)
 			})
-			if turn := h.record(id).CodexWorkerTurn; turn != nil {
+			if turn := h.record(id).WorkerTurn; turn != nil {
 				t.Fatalf("settled turn kept %+v", turn)
 			}
 			h.send(id, "second task")
@@ -152,19 +152,19 @@ func TestCodexWorkerIdentitySettlementBeforeStart(t *testing.T) {
 	c := recordConv(t, Record{
 		ReplyID: "worker", WSKey: "worker-key", Root: t.TempDir(), Backend: BackendCodex,
 		Parent: &leadParent, TurnOpen: true, TurnMark: 1, Sends: 1, TurnStartedAt: 1000,
-		HolderID: "h1", TurnStartHolderID: "h1", TurnStartSeq: 7, CodexPromptSeq: 7,
-		CodexWorkerTurn: &codexWorkerTurn{ID: "t1", HolderID: "h1", StartSeq: 7},
+		HolderID: "h1", TurnStartHolderID: "h1", TurnStartSeq: 7, TurnPromptSeq: 7,
+		WorkerTurn: &codexWorkerTurn{ID: "t1", HolderID: "h1", StartSeq: 7},
 	})
 	if rec := c.record(); !rec.codexStartPending() || rec.codexWorkerTurnID() != "t1" {
-		t.Fatalf("fixture: marker=%d turn=%+v", rec.CodexPromptSeq, rec.CodexWorkerTurn)
+		t.Fatalf("fixture: marker=%d turn=%+v", rec.TurnPromptSeq, rec.WorkerTurn)
 	}
 	if err := c.checkpointChildTurn(TurnResult{Status: TurnFailed, mark: 1}, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	check := func(where string, rec Record) {
 		t.Helper()
-		if rec.TurnOpen || rec.CodexPromptSeq != 0 || rec.CodexWorkerTurn != nil {
-			t.Errorf("%s: open=%v marker=%d turn=%+v", where, rec.TurnOpen, rec.CodexPromptSeq, rec.CodexWorkerTurn)
+		if rec.TurnOpen || rec.TurnPromptSeq != 0 || rec.WorkerTurn != nil {
+			t.Errorf("%s: open=%v marker=%d turn=%+v", where, rec.TurnOpen, rec.TurnPromptSeq, rec.WorkerTurn)
 		}
 	}
 	check("settlement write", queuedMailSnapshot(t, c))
@@ -181,7 +181,7 @@ func assertStoredCodexTurn(t *testing.T, h *leadHarness, id, holder, want string
 	h.runner.conv(id).doT(t, func(func(string, ...any)) { h.runner.conv(id).persistSeq() })
 	rec := h.record(id)
 	if start := ringSeq(t, h, holder, "turn/started"); rec.HolderSeq < start || rec.codexWorkerTurnID() != want {
-		t.Fatalf("stored cursor=%d (start %d) turn=%+v, want %s", rec.HolderSeq, start, rec.CodexWorkerTurn, want)
+		t.Fatalf("stored cursor=%d (start %d) turn=%+v, want %s", rec.HolderSeq, start, rec.WorkerTurn, want)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestCodexWorkerIdentityReplay(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCodexIdentityConv(t)
 			c.replaying = true
-			c.rec.TurnStartSeq, c.rec.CodexPromptSeq, c.rec.CodexWorkerTurn = tc.start, tc.marker, tc.turn
+			c.rec.TurnStartSeq, c.rec.TurnPromptSeq, c.rec.WorkerTurn = tc.start, tc.marker, tc.turn
 			for _, ev := range tc.events {
 				// handle's order around noteCodexTurn, without a process.
 				before := ev.Seq != 0 && ev.Seq <= c.rec.TurnStartSeq
@@ -231,7 +231,7 @@ func TestCodexWorkerIdentityReplay(t *testing.T) {
 					c.replayStartLost = !c.replayStartKept
 				}
 				if (ev.TurnStart || ev.TurnEnd) && !before {
-					c.rec.CodexPromptSeq = 0
+					c.rec.TurnPromptSeq = 0
 				}
 				if ev.TurnStart && !before {
 					c.adoptCodexTurn(ev)
@@ -248,7 +248,7 @@ func newCodexIdentityConv(t *testing.T) *conv {
 	t.Helper()
 	c := &conv{deferRecordPersist: true, r: &Runner{}}
 	c.rec = codexIdentityRecord()
-	c.rec.CodexWorkerTurn = nil
+	c.rec.WorkerTurn = nil
 	return c
 }
 
@@ -332,7 +332,7 @@ func TestCodexWorkerIdentityPromotion(t *testing.T) {
 		c.rec.TurnOpen, c.rec.TurnStartedAt = false, 0
 		c.compactInternalTurn = true
 		c.noteGenuineSteer()
-		if turn := c.rec.CodexWorkerTurn; turn != nil {
+		if turn := c.rec.WorkerTurn; turn != nil {
 			t.Fatalf("promotion under a new holder bound %+v", turn)
 		}
 	})
@@ -345,7 +345,7 @@ func TestCodexWorkerIdentityRejoin(t *testing.T) {
 	h, _ := workerRecoveryHarness(t, BackendCodex, true)
 	id, holder, boundary := openSecondWorkerTurn(t, h, BackendCodex)
 	stopReplayDaemon(h)
-	if turn := h.record(id).CodexWorkerTurn; turn == nil || *turn != (codexWorkerTurn{ID: "t2", HolderID: holder, StartSeq: boundary}) {
+	if turn := h.record(id).WorkerTurn; turn == nil || *turn != (codexWorkerTurn{ID: "t2", HolderID: holder, StartSeq: boundary}) {
 		t.Fatalf("stored turn = %+v, want t2 under %s at %d", turn, holder, boundary)
 	}
 	rejoinReplayDaemon(t, h)
@@ -365,7 +365,7 @@ func TestCodexWorkerIdentityRejoin(t *testing.T) {
 			return
 		}
 		if c.codexTurn.ID != "t2" || c.rec.codexWorkerTurnID() != "t2" {
-			failf("rejoined running=%+v record=%+v", c.codexTurn, c.rec.CodexWorkerTurn)
+			failf("rejoined running=%+v record=%+v", c.codexTurn, c.rec.WorkerTurn)
 		}
 	})
 }
@@ -381,14 +381,14 @@ func TestCodexWorkerIdentitySlotRollback(t *testing.T) {
 	c.doT(t, func(failf func(string, ...any)) {
 		before = c.record()
 		if before.codexWorkerTurnID() != "t2" {
-			failf("identity before the rollback = %+v", before.CodexWorkerTurn)
+			failf("identity before the rollback = %+v", before.WorkerTurn)
 			return
 		}
 		_ = c.recoverSlot2aTurn(errors.New("resume rejected"))
 		after = c.record()
 	})
-	if after.TurnStartSeq != boundary || after.CodexWorkerTurn == nil || *after.CodexWorkerTurn != *before.CodexWorkerTurn {
-		t.Fatalf("rollback restored boundary=%d turn=%+v, want %d %+v", after.TurnStartSeq, after.CodexWorkerTurn, boundary, before.CodexWorkerTurn)
+	if after.TurnStartSeq != boundary || after.WorkerTurn == nil || *after.WorkerTurn != *before.WorkerTurn {
+		t.Fatalf("rollback restored boundary=%d turn=%+v, want %d %+v", after.TurnStartSeq, after.WorkerTurn, boundary, before.WorkerTurn)
 	}
 	if after.HolderID == holder {
 		t.Fatalf("fixture: the rotation kept holder %s", holder)

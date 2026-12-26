@@ -194,7 +194,7 @@ func (c *conv) checkpointSteerCoverage(mark uint64, origin *steerOrigin) error {
 	c.rec.UnansweredInputs = next.UnansweredInputs
 	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
 	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
-	c.rec.CodexWorkerTurn = next.CodexWorkerTurn
+	c.rec.WorkerTurn = next.WorkerTurn
 	c.rec.Drained = next.Drained
 	c.rec.LastTurn, c.rec.Voided = next.LastTurn, next.Voided
 	c.turnMark, c.voided = next.TurnMark, max(c.voided, next.Voided)

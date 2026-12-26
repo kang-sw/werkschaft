@@ -30,7 +30,7 @@ func newCodexSteerWorker(t *testing.T, steered ...steeredReport) (*conv, *codexS
 		TurnOpen: true, HolderID: "holder", TurnStartHolderID: "holder", HolderSeq: 10, TurnStartSeq: 5,
 		Steered: steered, SteerSeq: len(steered),
 	}
-	rec.CodexWorkerTurn = rec.bindCodexTurn("t1")
+	rec.WorkerTurn = rec.bindCodexTurn("t1")
 	return restoreCodexSteerWorker(t, rec)
 }
 
@@ -218,7 +218,7 @@ func TestCodexWorkerSteerReconcileMixed(t *testing.T) {
 
 func TestCodexWorkerSteerUnprovenTurn(t *testing.T) {
 	c, _, _ := newCodexSteerWorker(t, pendingSteers("a")...)
-	c.rec.CodexWorkerTurn = nil
+	c.rec.WorkerTurn = nil
 	if err := c.reconcileCodexWorkerSteers([]codexItem{userItem("p", "x"), userItem("i", "a")}); err == nil || len(c.steered) != 1 {
 		t.Fatalf("err=%v pending=%d, want the steer undecided", err, len(c.steered))
 	}
@@ -232,7 +232,7 @@ func TestCodexWorkerSteerReceiptIsAtomic(t *testing.T) {
 	c.onPersistRecord = func(rec Record) error {
 		if len(rec.Steered) < 2 {
 			writes++
-			if !rec.CodexWorkerTurn.echoes().has("i") {
+			if !rec.WorkerTurn.echoes().has("i") {
 				t.Error("a write dropped the steer without its item")
 			}
 		}
@@ -429,13 +429,13 @@ func TestCodexWorkerSteerGuidance(t *testing.T) {
 	c.steered = nil
 	c.handle(echoEvent("g", "wrap up", 11))
 	c.steered = pendingSteers("wrap up")
-	if e := c.rec.CodexWorkerTurn.echoes(); len(e.Guidance) != 0 || !e.has("g") {
+	if e := c.rec.WorkerTurn.echoes(); len(e.Guidance) != 0 || !e.has("g") {
 		t.Fatalf("evidence after the echo = %+v", e)
 	}
 	for range maxCodexGuidance + 3 {
 		c.noteCodexGuidance("x")
 	}
-	if n := len(c.rec.CodexWorkerTurn.echoes().Guidance); n != maxCodexGuidance {
+	if n := len(c.rec.WorkerTurn.echoes().Guidance); n != maxCodexGuidance {
 		t.Fatalf("guidance digests = %d, want %d", n, maxCodexGuidance)
 	}
 }
@@ -449,12 +449,12 @@ func TestCodexWorkerSteerEvidenceIsImmutable(t *testing.T) {
 	for i := 1; i <= maxCodexEchoes; i++ {
 		c.handle(echoEvent(fmt.Sprintf("i%d", i), "x", uint64(11+i)))
 	}
-	if e := before.CodexWorkerTurn.echoes(); len(e.Items) != 1 || e.Truncated {
+	if e := before.WorkerTurn.echoes(); len(e.Items) != 1 || e.Truncated {
 		t.Fatalf("an earlier copy changed: %+v", e)
 	}
 	c.stampCodexTurn("t1")
 	after := c.record()
-	if e := after.CodexWorkerTurn.echoes(); len(e.Items) != maxCodexEchoes || !e.Truncated || e.has("i0") || !e.has("i1") {
+	if e := after.WorkerTurn.echoes(); len(e.Items) != maxCodexEchoes || !e.Truncated || e.has("i0") || !e.has("i1") {
 		t.Fatalf("evidence = %d items, truncated=%v", len(e.Items), e.Truncated)
 	}
 }
@@ -482,8 +482,8 @@ func TestCodexWorkerSteerOlderWriter(t *testing.T) {
 			if err := json.Unmarshal(mustJSON(t, old), &rec); err != nil {
 				t.Fatal(err)
 			}
-			if !rec.CodexWorkerTurn.echoes().has("p") {
-				t.Fatalf("older rewrite dropped the evidence: %+v", rec.CodexWorkerTurn)
+			if !rec.WorkerTurn.echoes().has("p") {
+				t.Fatalf("older rewrite dropped the evidence: %+v", rec.WorkerTurn)
 			}
 			next, _, _ := restoreCodexSteerWorker(t, rec)
 			next.saveSteered()
@@ -505,7 +505,7 @@ func TestCodexWorkerSteerOlderWriter(t *testing.T) {
 	// The start was passed by a daemon that stored no identity.
 	t.Run("start already replayed", func(t *testing.T) {
 		c, _, _ := newCodexSteerWorker(t, pendingSteers("same")...)
-		c.rec.CodexWorkerTurn, c.rec.CodexPromptSeq, c.replaying = nil, c.rec.TurnStartSeq, true
+		c.rec.WorkerTurn, c.rec.TurnPromptSeq, c.replaying = nil, c.rec.TurnStartSeq, true
 		c.noteCodexTurn(Event{TurnStart: true, codexTurnID: "t1", Seq: 6, Replay: true}, false)
 		c.noteCodexTurn(Event{ReplayDone: true}, false)
 		c.replaying = false
@@ -515,7 +515,7 @@ func TestCodexWorkerSteerOlderWriter(t *testing.T) {
 	})
 	t.Run("start first seen in the replay", func(t *testing.T) {
 		c, _, _ := newCodexSteerWorker(t, pendingSteers("same", "same")...)
-		c.rec.CodexWorkerTurn, c.rec.CodexPromptSeq, c.replaying = nil, c.rec.TurnStartSeq, true
+		c.rec.WorkerTurn, c.rec.TurnPromptSeq, c.replaying = nil, c.rec.TurnStartSeq, true
 		c.noteCodexTurn(Event{TurnStart: true, codexTurnID: "t1", Seq: 11}, false)
 		c.handle(echoEvent("i", "same", 12))
 		c.noteCodexTurn(Event{ReplayDone: true}, false)
