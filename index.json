@@ -88,28 +88,8 @@
     "261116-bug-ws-ticket-close-result-heading-recurrence": {
       "registered_at": "2026-12-26T04:17:17Z"
     },
-    "261116-feat-orchestration-profile-foundation": {
-      "registered_at": "2026-11-16T13:10:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T04:36:24Z"
-      }
-    },
     "261116-feat-ws-dashboard-generalized-mentions": {
       "registered_at": "2026-11-16T13:07:35Z"
-    },
-    "261117-feat-role-scoped-workflow-context": {
-      "registered_at": "2026-11-17T05:54:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T04:36:31Z"
-      }
     },
     "261117-feat-ws-exec-mux-terminal": {
       "registered_at": "2026-11-17T10:17:08Z"
@@ -194,16 +174,6 @@
     },
     "261129-research-companion-puppeteer-control-sheet": {
       "registered_at": "2026-11-29T14:18:16Z"
-    },
-    "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
-      "registered_at": "2026-11-29T22:56:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T04:36:37Z"
-      }
     },
     "261130-feat-ws-batch-merge-handler-and-merge-plan": {
       "registered_at": "2026-11-30T14:35:15Z"
@@ -440,7 +410,14 @@
       "registered_at": "2026-12-25T14:41:03Z"
     },
     "261226-bug-claude-rejoin-live-auto-init-refusal": {
-      "registered_at": "2026-12-26T02:48:36Z"
+      "registered_at": "2026-12-26T02:48:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T04:42:33Z"
+      }
     },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
