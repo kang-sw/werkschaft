@@ -405,8 +405,9 @@ func TestWorkerReplayCodexPromptAwaitingStart(t *testing.T) {
 }
 
 // A steer promotes a Codex turn that already runs, so the promoted boundary
-// follows that turn's start. Evicting the start loses the reply, whatever
-// turn starts afterwards; keeping it does not.
+// follows that turn's start. Evicting the start requires saved history, whatever
+// turn starts afterwards. This server refuses that read; keeping the start
+// lets the turn continue without recovery.
 func TestWorkerReplayCodexPromotedTurn(t *testing.T) {
 	t.Parallel()
 	for _, mode := range replayLossModes {

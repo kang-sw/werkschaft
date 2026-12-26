@@ -372,3 +372,80 @@ func TestCodexWorkerRejoin(t *testing.T) {
 		}
 	}
 }
+
+// A genuine steer promotes an internal advisory after its turn/started. Even
+// when that start leaves replay, the promoted identity recovers the full reply
+// and the history acknowledges the steer without sending it again.
+func TestCodexWorkerRejoinPromotedTurn(t *testing.T) {
+	for _, transport := range codexTransports {
+		for _, mode := range replayLossModes {
+			t.Run(transport+"/"+mode, func(t *testing.T) {
+				w := newCodexRejoin(t, transport)
+				c := w.runner.conv(w.id)
+				// The daemon's own advisory, as sendCompactionNudge sends it.
+				c.doT(t, func(failf func(string, ...any)) {
+					if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send("advisory") }); err != nil {
+						failf("advisory prompt: %v", err)
+						return
+					}
+					c.compactInternalTurn = true
+					c.beginTurn(false)
+				})
+				w.waitPrompts(2)
+				start := ringSeq(t, w.leadHarness, w.holder, "turn/started")
+				text := w.steer(rejoinSteer{body: "promote"})
+				rec := w.record(w.id)
+				if !rec.TurnOpen || rec.TurnStartSeq < start || rec.TurnStartHolderID != w.holder ||
+					rec.CodexPromptSeq != 0 || rec.codexWorkerTurnID() != "turn-2" {
+					t.Fatalf("promoted turn: start=%d record=%+v", start, rec)
+				}
+
+				one := turnItem("r1", "agentMessage", "one")
+				two := turnItem("r2", "agentMessage", "two")
+				w.holders.out(w.holder, w.line("item/completed", "turn-2", one))
+				waitHolderSeqApplied(t, w.leadHarness, w.id, w.holder)
+				w.stop()
+				steer := steerItem(1, text)
+				w.holders.out(w.holder, w.line("item/started", "turn-2", steer),
+					w.line("item/completed", "turn-2", two), w.turnEnd("turn-2", "summary", two))
+				next := w.lose(mode)
+				if next <= start || next <= rec.TurnStartSeq+1 {
+					t.Fatalf("loss starts at %d, want past start=%d and promoted boundary=%d", next, start, rec.TurnStartSeq)
+				}
+				// Prove replay cannot deliver the start, before the new daemon attaches.
+				w.holders.set(func() {
+					h := w.holders.holders[w.holder]
+					if mode == "trim" {
+						if uint64(h.first) < start {
+							t.Fatalf("trim retained start=%d: first=%d", start, h.first)
+						}
+					} else if h.lostFrom > start || h.lostTo <= start {
+						t.Fatalf("gap [%d,%d) retained start=%d", h.lostFrom, h.lostTo, start)
+					}
+				})
+				w.next()
+				read := w.waitRead()
+				w.held()
+				prompt := turnItem("p", "userMessage", w.prompts()[1])
+				prompt["clientId"], steer["clientId"] = nil, nil
+				w.answer(read, w.saved("idle", savedTurn("turn-2", "completed", prompt, steer, one, two)))
+				w.waitResults("first result", "one\n\ntwo")
+				w.checkPrompts(2)
+				if got := w.written("turn/steer"); !slices.Equal(got, []string{text}) {
+					t.Fatalf("steers = %q, want the original steer once", got)
+				}
+				var replies []string
+				for _, entry := range w.ring(w.id) {
+					if entry.Kind == wslive.RingReply {
+						replies = append(replies, entry.Text)
+					}
+				}
+				if !slices.Equal(replies, []string{"first result", "one", "two"}) {
+					t.Fatalf("conversation replies = %q", replies)
+				}
+				w.settledInput()
+				w.reloadRepeatsNothing()
+			})
+		}
+	}
+}
