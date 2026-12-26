@@ -455,9 +455,10 @@
     fit();
   }
   // botOver / botFit / botWatch condense the relocated bottom-right usage handle
-  // in two stages when it overflows #slot-bot-right: .shell-bottom.bu-base hides
-  // the weekly m.n%/d burn spans first, then .bu (always with .bu-base) leaves
-  // only the mini trigger. Both restore as soon as the right cell widens again.
+  // in two stages when it overflows #slot-bot-right: .shell-bottom.bu-compact
+  // narrows every quota meter from --qm-w to --qm-w-compact first, then .bu
+  // (which keeps .bu-compact) leaves only the mini trigger. Both restore as soon
+  // as the right cell widens again.
   function botOver(bar) {
     var right = bar && bar.querySelector("#slot-bot-right, .bot-right");
     if (!right) return false;
@@ -473,25 +474,27 @@
   }
   // botFit is the synchronous fallback without ResizeObserver. It returns 1
   // when the bar collapsed to the mini trigger (.bu) and 0 otherwise; whether
-  // stage 1 hid the burn spans is reported by .bu-base on the bar.
+  // stage 1 narrowed the meters is reported by .bu-compact on the bar.
   function botFit(bar, win) {
     win = win || window;
     if (!bar || !bar.classList) return 0;
     var cl = bar.classList;
     cl.remove("bu");
-    cl.remove("bu-base");
+    cl.remove("bu-compact");
     if (!botOver(bar)) return 0;
-    cl.add("bu-base");
-    // Without burn spans stage 1 changes nothing, so skip its trial layout.
-    if (bar.querySelector(".usage-burn") && !botOver(bar)) return 0;
+    cl.add("bu-compact");
+    // Without a meter stage 1 changes nothing, so skip its trial layout.
+    if (bar.querySelector(".usage-meter") && !botOver(bar)) return 0;
     cl.add("bu");
     return 1;
   }
   // The auto right track shrinks with the compact pill. Observe its full
   // allowance in the grid independently of .bu, and keep the real label
-  // parts and the inner burn values measurable in every stage. Font loads and
-  // counter changes then arrive as sizes, without a synchronous layout read or
-  // a trial expansion.
+  // parts measurable in every stage. Font loads and counter changes then arrive
+  // as sizes, without a synchronous layout read or a trial expansion. Stage 1
+  // only swaps each meter's width token, so the natural (full-width) pill is the
+  // measured pill plus n meters times the token difference while .bu-compact
+  // is on; no trial layout at the full width is needed to undo it.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
@@ -504,7 +507,14 @@
     room.className = "bot-usage-room";
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
-    var widths = new Map(), burns = new Set(), button, pending, stopped = false;
+    var widths = new Map(), meters = 0, button, pending, stopped = false;
+    // Full minus compact meter width from the usage.css tokens on the handle.
+    function meterDelta() {
+      if (!button || !meters) return 0;
+      var style = win.getComputedStyle(button);
+      var d = parseFloat(style.getPropertyValue("--qm-w")) - parseFloat(style.getPropertyValue("--qm-w-compact"));
+      return isFinite(d) && d > 0 ? d : 0;
+    }
     function phasedFit(entries) {
       if (stopped) return;
       entries.forEach(function (entry) {
@@ -512,35 +522,34 @@
         if (box.inlineSize || box.blockSize) widths.set(entry.target, box.inlineSize);
         else widths.delete(entry.target);
       });
-      // usage.css gives the full pill 7px padding per side. Both rows
-      // use a 6px gap, including between the pill and its neighbours.
-      var full = 14, labels = 0, burn = 0;
+      // usage.css gives the full pill 7px padding per side and a 4px gap
+      // between its label parts; the right row keeps a 6px gap between the
+      // pill and its neighbours.
+      var measured = 14, labels = 0;
       widths.forEach(function (width, el) {
         if (el === room) return;
-        if (burns.has(el)) {
-          burn += width;
-        } else if (el.parentNode === button) {
-          full += width + (labels++ ? 6 : 0);
+        if (el.parentNode === button) {
+          measured += width + (labels++ ? 4 : 0);
         } else {
-          full += width + 6;
+          measured += width + 6;
         }
       });
-      // .bu-base collapses each .usage-burn to zero width in place (its flex
-      // gap stays), so the pill with burn spans is exactly the base pill plus
-      // the inner .usage-burn-v widths, which keep their natural size.
-      var cl = bar.classList, base = cl.contains("bu-base") ? full : full - burn;
+      // Read phase: the label parts keep their inline size under .bu, so the
+      // measured pill is the compact pill whenever .bu-compact is on.
+      var cl = bar.classList, d = meterDelta(), shrink = meters * d;
+      var natural = measured + (cl.contains("bu-compact") ? shrink : 0);
       var available = widths.get(room) || 0;
-      var stage = available <= 0 || base + burn <= available + 0.5 ? 0 :
-        base <= available + 0.5 ? 1 : 2;
-      var hide = stage >= 1, compact = stage === 2;
+      var stage = available <= 0 || natural <= available + 0.5 ? 0 :
+        shrink > 0 && natural - shrink <= available + 0.5 ? 1 : 2;
+      var narrow = stage >= 1 && shrink > 0, mini = stage === 2;
       if (pending) pending.cancel();
       pending = null;
-      if (cl.contains("bu-base") === hide && cl.contains("bu") === compact) return;
+      if (cl.contains("bu-compact") === narrow && cl.contains("bu") === mini) return;
       function apply() {
         if (stopped) return;
         pending = null;
-        cl.toggle("bu-base", hide);
-        cl.toggle("bu", compact);
+        cl.toggle("bu-compact", narrow);
+        cl.toggle("bu", mini);
       }
       if (sched) pending = sched.writePhase(apply, job);
       else apply();
@@ -554,7 +563,7 @@
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
-      burns.clear();
+      meters = 0;
       ro.disconnect();
       changes.disconnect();
       changes.observe(bar, { childList: true });
@@ -567,11 +576,8 @@
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
       });
-      // drawFooter rebuilds every burn span with the button's children.
-      if (button) Array.prototype.forEach.call(button.querySelectorAll(".usage-burn-v"), function (el) {
-        burns.add(el);
-        observe(el);
-      });
+      // drawFooter rebuilds every meter with the button's children.
+      if (button) meters = button.querySelectorAll(".qm").length;
       changes.observe(right, { childList: true });
       if (button) changes.observe(button, { childList: true });
     }
@@ -581,7 +587,7 @@
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
-      burns.clear();
+      meters = 0;
       ro.disconnect();
       changes.disconnect();
       room.remove();

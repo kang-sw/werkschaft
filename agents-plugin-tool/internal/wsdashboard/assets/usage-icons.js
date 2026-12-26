@@ -12,6 +12,7 @@
       lastReading: "js.usage.lastreading", idealTitle: "js.usage.idealtitle",
       nowTitle: "js.usage.nowtitle", now: "js.usage.now", estimatedTitle: "js.usage.estimatedtitle",
       burnRate: "js.usage.burn_rate", burnBudget: "js.usage.burn_budget",
+      paceDelta: "js.usage.pace_delta", resetsIn: "js.usage.resets_in",
       interval: "js.usage.interval", stale: "js.usage.stale",
       resets: "js.usage.resets", unknown: "js.usage.unknown", notLoggedIn: "js.usage.notloggedin",
       ideal: "js.usage.ideal", estimated: "js.usage.estimated",
@@ -95,7 +96,7 @@
     };
     function t(key) { return window.wsT.apply(null, [keys[key]].concat(Array.prototype.slice.call(arguments, 1))); }
     function locale() { return (window.wsI18n && window.wsI18n.lang) || "en"; }
-    // Shared by the footer column tooltip and the popover 7D number cell: rate over window, plus budget when the reset is ahead.
+    // Popover number cell title: rate over window, plus the sustainable budget when the reset is ahead.
     function burnTitle(w, at) {
       var v = burnValue(w);
       if (v === null) return "";
@@ -175,6 +176,40 @@
         if (!doc.hidden) refresh(false);
       }, nearest - now + 100);
     }
+    // Meter widths in px; they mirror usage.css --qm-w / --qm-w-compact, which
+    // rail.js botWatch reads to undo the compact stage when it sizes the handle.
+    var QM_W = 56, QM_WC = 36, TRI_DN = "M0 0H5L2.5 4Z", TRI_UP = "M2.5 0L5 4H0Z";
+    // One quota window's footer state. Geometry is evaluated at wall-clock now for
+    // both meter widths, so the ▲ crossing and the burn colour always agree and the
+    // compact stage switches widths in CSS without a redraw.
+    function footerWindow(w, entry, now) {
+      var at = observation(w, entry), noRecent = unreported(at, now);
+      var noReading = (noRecent && !at) || typeof w.percent !== "number" || !isFinite(w.percent);
+      var models = [QM_W, QM_WC].map(function (W) {
+        var m = meterModel(noReading ? null : w, now, W);
+        // A stale reading keeps its usage and pace but drops the burn strip, whose rate is as old as the reading.
+        if (noRecent) { m.burnSpan = null; m.cap = false; m.state = ""; }
+        // Without a reset time neither cursor has a scale.
+        if (m.tcol === null) m.ucol = null;
+        return m;
+      });
+      return { w: w, at: at, old: stale(at, now), noRecent: noRecent, noReading: noReading, models: models,
+        delta: noRecent ? null : pace(w, now), burn: noRecent ? null : burnValue(w) };
+    }
+    function footerWindowTitle(name, fw, now) {
+      var w = fw.w, kind = w.kind, m = fw.models[0];
+      if (fw.noRecent || fw.noReading) {
+        var last = lastReading(w, fw.at, now);
+        return name + " " + windowLabel(kind) + ": " + noRecentLabel(kind) + (last ? "; " + last + "; " + observedAge(fw.at, now) : "; " + t("unavailable"));
+      }
+      var parts = [name + " " + windowLabel(kind) + ": " + Math.round(w.percent) + "%"];
+      if (fw.delta !== null) parts.push(t("paceDelta", signedDelta(fw.delta)));
+      if (fw.burn !== null) parts.push(t("burnRate", burnText(fw.burn, kind), burnWindowText(burnWindowMs(w))));
+      if (m.ucol !== null) parts.push(t("burnBudget", m.safe.toFixed(1) + burnUnitText(kind)));
+      parts.push(w.resetsAt ? t("resetsIn", remainText(w.resetsAt - now)) : t("resets", t("unknown")));
+      parts.push(observedAge(fw.at, now));
+      return parts.join("; ");
+    }
     function footerSig(items, now) {
       var agyCount = items.filter(function (item) { return item.entry.harness === "agy"; }).length;
       var parts = [locale(), String(items.length), String(agyCount)];
@@ -192,25 +227,64 @@
           ["five_hour", "seven_day"].forEach(function (kind) {
             var w = enabled.filter(function (v) { return v.kind === kind; })[0];
             if (!w) { parts.push(kind, "-"); return; }
-            var at = observation(w, entry), old = stale(at, now), noRecent = unreported(at, now);
-            var ageMin = at ? Math.max(0, Math.floor((now - at) / 60000)) : -1;
-            var delta = noRecent ? "" : pace(w, now);
-            parts.push(
-              kind,
-              (noRecent && !at) ? "—" : Math.round(w.percent),
-              old ? 1 : 0,
-              noRecent ? 1 : 0,
-              delta === null ? "n" : delta,
-              ageMin,
-              at,
-              w.resetsAt || 0
-            );
-            if (kind === "seven_day") parts.push(noRecent ? "" : burnText(burnValue(w)), noRecent ? "" : burnState(w, at), noRecent ? "" : w.dailyBurnWindowMs);
+            // Every input that moves a meter pixel or colour (both widths) and every tooltip input.
+            var fw = footerWindow(w, entry, now);
+            parts.push(kind, meterSig(fw.models[0]), meterSig(fw.models[1]), fw.old ? 1 : 0, fw.noRecent ? 1 : 0,
+              fw.noReading ? "" : Math.round(w.percent), fw.delta === null ? "n" : fw.delta, fw.at,
+              fw.at ? Math.floor((now - fw.at) / 60000) : -1, w.resetsAt ? Math.round((w.resetsAt - now) / 60000) : 0,
+              fw.burn === null ? "" : burnText(fw.burn, kind), fw.burn === null ? "" : burnWindowMs(w),
+              fw.models[0].ucol === null ? "" : fw.models[0].safe.toFixed(1));
           });
           if (entry.harness === "werk_openai" && entry.werk) parts.push("wkl");
         }
       });
       return parts.map(function (v) { return v === undefined || v === null ? "" : String(v); }).join("\x1f");
+    }
+    function qmVar(node, name, full, compact) {
+      setVar(node, "--" + name, full + "px");
+      setVar(node, "--" + name + "c", compact + "px");
+    }
+    // A horizontal part [x0, x1]; a part that rounds away at one width keeps a zero-width box there.
+    function qmSpan(cls, full, compact) {
+      var n = el("i", cls), f = full || [0, 0], c = compact || [0, 0];
+      qmVar(n, "x", f[0], c[0]);
+      qmVar(n, "w", f[1] - f[0], c[1] - c[0]);
+      return n;
+    }
+    // 5x4 triangle cursor with its tip centred on pixel column col.
+    function qmTri(cls, full, compact, d) {
+      var n = svgNode("svg", { "class": cls, viewBox: "0 0 5 4", "aria-hidden": "true" });
+      n.appendChild(svgNode("path", { d: d }));
+      qmVar(n, "x", full - 2, compact - 2);
+      return n;
+    }
+    function meterNode(models) {
+      var f = models[0], c = models[1], qm = el("span", "qm"), track = el("i", "qm-track");
+      qm.appendChild(track);
+      if (f.ux > 0 || c.ux > 0) {
+        var fill = el("i", "qm-fill");
+        qmVar(fill, "w", f.ux, c.ux);
+        track.appendChild(fill);
+      }
+      if (f.hatch || c.hatch) track.appendChild(qmSpan("qm-hatch", f.hatch, c.hatch));
+      if (f.tcol !== null) qm.appendChild(qmTri("qm-tri", f.tcol, c.tcol, TRI_DN));
+      if (f.burnSpan) {
+        var tone = f.state || "neutral";
+        // The cap precedes the strip so usage.css squares the strip's clamped end with a sibling selector.
+        if (f.cap) qm.appendChild(el("i", "qm-cap " + tone));
+        qm.appendChild(qmSpan("qm-burn " + tone, f.burnSpan, c.burnSpan));
+      }
+      if (f.ucol !== null) qm.appendChild(qmTri("qm-up", f.ucol, c.ucol, TRI_UP));
+      return qm;
+    }
+    // Compact key + value text for non-quota entries (OpenRouter balance, local token totals).
+    function textColumn(keyText, value, title) {
+      var col = el("span", "usage-column"), cur = el("span", "usage-current");
+      cur.appendChild(el("span", "usage-key", keyText));
+      cur.appendChild(el("span", "usage-number", value));
+      col.appendChild(cur);
+      col.title = title;
+      return col;
     }
     function drawFooter() {
       var button = host.querySelector(".usage-toggle"); if (!button) return false;
@@ -236,7 +310,7 @@
       items.forEach(function (item) {
         var entry = item.entry, enabled = item.enabled;
         var group = el("span", "usage-harness");
-        var mark = el("span", "usage-mark"), columns = el("span", "usage-columns"), hasStale = false;
+        var mark = el("span", "usage-mark"), hasStale = false, shown = 0;
         var name = localizedEntryName(entry), groupLabel = footerGroupLabel(entry);
         mark.appendChild(icon(entry, true)); group.appendChild(mark);
         if (agyCount >= 2 && groupLabel) {
@@ -247,6 +321,7 @@
           group.appendChild(el("span", "usage-group-label", item.source));
           name += " · " + item.source;
         }
+        function add(node) { group.appendChild(node); shown++; }
         if (entry.harness === "openrouter" && (item.slot || entry.openrouter)) {
           var or = entry.openrouter || {}, value, key, desc;
           if (typeof or.balance === "number" && !or.creditsRestricted) {
@@ -261,70 +336,38 @@
             key = "keyTok"; desc = "colTokens"; value = formatTokens((or.totalInputTokens || 0) + (or.totalOutputTokens || 0));
           }
           if (key) {
-            var orCol = el("span", "usage-column"), orCur = el("span", "usage-current");
-            orCur.appendChild(el("span", "usage-key", t(key)));
-            orCur.appendChild(el("span", "usage-number", value));
-            orCol.appendChild(orCur);
+            var orCol = textColumn(t(key), value, name + " " + t(desc) + ": " + value);
             if (key === "keyBal" && typeof or.usageDaily === "number") orCol.appendChild(el("span", "usage-pace", formatUsd(or.usageDaily)));
-            orCol.title = name + " " + t(desc) + ": " + value;
             orCol.setAttribute("aria-label", orCol.title);
-            columns.appendChild(orCol);
+            add(orCol);
           } else if (item.slot) {
-            columns.appendChild(el("span", "usage-empty", openRouterStatus(entry)));
+            add(el("span", "usage-empty", openRouterStatus(entry)));
           }
         } else if (entry.harness === "werk_openai" && !enabled.length && entry.werk) {
           var wk = entry.werk, wkTok = (wk.totalInputTokens || 0) + (wk.totalOutputTokens || 0);
           if (wkTok > 0 || wk.planPaused) {
-            var wkCol = el("span", "usage-column");
-            var wkCur = el("span", "usage-current");
-            wkCur.appendChild(el("span", "usage-key", t("keyTok")));
-            wkCur.appendChild(el("span", "usage-number", formatTokens(wkTok)));
-            wkCol.appendChild(wkCur);
+            var wkCol = textColumn(t("keyTok"), formatTokens(wkTok), name + ": " + formatTokens(wkTok) + (wk.planPaused ? " (" + t("planPaused") + ")" : ""));
             if (wk.planPaused) wkCol.appendChild(el("span", "usage-pace over", t("planPaused")));
-            wkCol.title = name + ": " + formatTokens(wkTok) + (wk.planPaused ? " (" + t("planPaused") + ")" : "");
             wkCol.setAttribute("aria-label", wkCol.title);
-            columns.appendChild(wkCol);
+            add(wkCol);
           }
         } else {
           ["five_hour", "seven_day"].forEach(function (kind) {
             var w = enabled.filter(function (v) { return v.kind === kind; })[0];
             if (!w) return;
-            var at = observation(w, entry), old = stale(at, now), noRecent = unreported(at, now);
-            var column = el("span", "usage-column" + (noRecent ? " usage-stale" : ""));
-            var current = el("span", "usage-current"), number;
-            if (noRecent && !at) {
-              number = el("span", "usage-number", "—");
-            } else {
-              number = el("span", "usage-number", Math.round(w.percent));
-              number.appendChild(el("span", "usage-percent", "%"));
-            }
-            current.appendChild(el("span", "usage-key", kind === "five_hour" ? t("key5h") : t("keyWeekly")));
-            current.appendChild(number);
-            column.appendChild(current);
-            if (noRecent) {
-              var last = lastReading(w, at, now);
-              column.title = name + " " + windowLabel(kind) + ": " + noRecentLabel(kind) + (last ? "; " + last + "; " + observedAge(at, now) : "; " + t("unavailable"));
-            } else {
-              var delta = pace(w, now);
-              var comparison = delta === null ? "—" : signedDelta(delta);
-              column.appendChild(el("span", "usage-pace" + (delta > 0 ? " over" : delta < 0 ? " under" : ""), comparison));
-              column.title = name + " " + label(kind) + ": " + Math.round(w.percent) + "%; " + (delta === null ? "pace unavailable" : "pace " + comparison + " (percentage points)") + "; " + age(at, now);
-              var burn = kind === "seven_day" ? burnValue(w) : null;
-              if (burn !== null) {
-                var bState = burnState(w, at), bv = el("span", "usage-burn-v", burnText(burn));
-                var bEl = el("span", "usage-burn" + (bState ? " " + bState : ""));
-                bEl.appendChild(bv); column.appendChild(bEl);
-                column.title += "; " + burnTitle(w, at);
-              }
-            }
-            column.setAttribute("aria-label", column.title);
-            columns.appendChild(column); hasStale = hasStale || old;
+            var fw = footerWindow(w, entry, now);
+            var meter = el("span", "usage-meter" + (fw.noRecent ? " usage-stale" : ""));
+            meter.setAttribute("data-kind", kind);
+            meter.appendChild(el("span", "usage-wtag", kind === "five_hour" ? t("key5h") : t("keyWeekly")));
+            meter.appendChild(meterNode(fw.models));
+            meter.title = footerWindowTitle(name, fw, now);
+            meter.setAttribute("aria-label", meter.title);
+            add(meter); hasStale = hasStale || fw.old;
           });
         }
         if (hasStale) mark.appendChild(clock());
         group.title = name;
-        if (columns.children.length) group.appendChild(columns);
-        else group.appendChild(el("span", "usage-empty", entry.harness === "werk_openai" && entry.werk ? t("localUsage") : (entry.status === "sign-in required" ? t("signInRequired") : (entry.status === "key rejected" ? t("keyRejected") : "usage unavailable"))));
+        if (!shown) group.appendChild(el("span", "usage-empty", entry.harness === "werk_openai" && entry.werk ? t("localUsage") : (entry.status === "sign-in required" ? t("signInRequired") : (entry.status === "key rejected" ? t("keyRejected") : "usage unavailable"))));
         button.appendChild(group); rendered++;
       });
       if (!rendered) button.appendChild(el("span", "usage-empty", "Plan usage"));

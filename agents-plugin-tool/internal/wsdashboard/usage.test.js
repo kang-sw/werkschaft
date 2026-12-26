@@ -264,9 +264,9 @@ test('footer and popover show detected harnesses, safe text, and retain last val
   const mounted = env.window.WsUsage.mount(env.doc, env.top);
   await flush();
   assert.equal(groups(env.button).length, 2);
-  assert.equal(groups(env.button)[0].querySelector('.usage-columns').children.length, 2);
-  assert.equal(groups(env.button)[1].querySelector('.usage-columns').children.length, 1);
-  assert.equal(groups(env.button)[1].querySelector('.usage-number').textContent, '96%');
+  assert.equal(nodes(groups(env.button)[0], '.usage-meter').length, 2);
+  assert.equal(nodes(groups(env.button)[1], '.usage-meter').length, 1);
+  assert.match(groups(env.button)[1].querySelector('.usage-meter').title, /^Codex \/ GPT Weekly: 96%; /);
   const pop = mounted.makePopover(() => {}, () => {}); pop.open(); pop.focus(); await flush();
   const text = pop.el.textContent;
   assert.ok(text.indexOf('Claude') < text.indexOf('Codex'));
@@ -293,14 +293,17 @@ test('fractional percentages round like the server and pace, in footer and popov
   for (const [percent, want] of cases) {
     env.set({ entries: [{ harness: 'codex', asOf: at, windows: [{ kind: 'seven_day', percent, resetsAt, asOf: at }] }] });
     env.ticks[0].fn(); await flush();
-    assert.equal(env.button.querySelector('.usage-number').textContent, want + '%', String(percent));
-    assert.ok(env.button.querySelector('.usage-column').title.includes('Weekly: ' + want + '%;'), String(percent));
+    assert.ok(env.button.querySelector('.usage-meter').title.includes('Weekly: ' + want + '%;'), String(percent));
     assert.ok(pop.el.textContent.includes(want + '%'), String(percent));
   }
   pop.close();
 });
 
-test('footer matches normal, over-pace and weekly-only reference columns', async () => {
+// Inline geometry of one meter part: [--x, --w, --xc, --wc] as written (absent vars stay undefined).
+const geom = n => ['--x', '--w', '--xc', '--wc'].map(k => n.style[k]);
+const kinds = n => n.children.map(c => (c.className || '').split(' ')[0]);
+
+test('footer meters follow the DOM contract with dual-width integer geometry and pace tooltips', async () => {
   const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
   const w = (kind, percent, elapsed) => ({ kind, percent, asOf: at, resetsAt: at + (1 - elapsed) * (kind === 'five_hour' ? 5 * 3600000 : 7 * 86400000) });
   const entries = [
@@ -309,15 +312,81 @@ test('footer matches normal, over-pace and weekly-only reference columns', async
   ];
   env.set({ entries });
   env.window.WsUsage.mount(env.doc, env.top); await flush();
-  const columns = groups(env.button).map(g => g.querySelector('.usage-columns').children);
-  assert.deepEqual(columns.map(c => c.length), [2, 1]);
-  assert.deepEqual(columns.flatMap(c => c.map(v => v.querySelector('.usage-key').textContent)), ['5h', 'wk', 'wk']);
+  const meters = groups(env.button).map(g => nodes(g, '.usage-meter'));
+  assert.deepEqual(meters.map(m => m.length), [2, 1]);
+  assert.deepEqual(groups(env.button).map(g => g.children[0].className), ['usage-mark', 'usage-mark']);
+  const flat = meters.flat();
+  assert.deepEqual(flat.map(m => m.attributes['data-kind']), ['five_hour', 'seven_day', 'seven_day']);
+  assert.deepEqual(flat.map(m => m.querySelector('.usage-wtag').textContent), ['5h', 'wk', 'wk']);
   assert.deepEqual([env.window.wsT('js.usage.key5h'), env.window.wsT('js.usage.keyweekly')], ['5h', 'wk']);
-  assert.deepEqual(columns.flatMap(c => c.map(v => v.querySelector('.usage-number').textContent)), ['20%', '53%', '38%']);
-  assert.deepEqual(columns.flatMap(c => c.map(v => v.querySelector('.usage-pace').textContent)), ['−13%', '−13%', '−7%']);
+  assert.deepEqual(flat.map(m => m.title.split('; ').slice(0, 2).join('; ')), ['Claude 5-hour: 20%; pace −13%', 'Claude Weekly: 53%; pace −13%', 'Codex / GPT Weekly: 38%; pace −7%']);
+  for (const m of flat) assert.equal(m.attributes['aria-label'], m.title);
+  // Claude 5h: 20% used at 1/3 elapsed, no burn reading: fill, ▼ and ▲ only.
+  const five = flat[0], qm = five.querySelector('.qm');
+  assert.deepEqual(kinds(five), ['usage-wtag', 'qm']);
+  assert.deepEqual(kinds(qm), ['qm-track', 'qm-tri', 'qm-up']);
+  assert.deepEqual(kinds(qm.querySelector('.qm-track')), ['qm-fill']);
+  assert.deepEqual(geom(qm.querySelector('.qm-fill')), [undefined, '11px', undefined, '7px']);
+  // ▼ tip on the elapsed column (19 of 56, 12 of 36); the 5x4 svg starts 2px left of it.
+  assert.deepEqual(geom(qm.querySelector('.qm-tri')).slice(0, 3), ['17px', undefined, '10px']);
+  // ▲ tip on 100 - safe rate (80% over 3.33h = 24%/h -> 76%: 43 of 56, 27 of 36).
+  assert.deepEqual(geom(qm.querySelector('.qm-up')).slice(0, 3), ['41px', undefined, '25px']);
+  assert.equal(qm.querySelector('.qm-tri').tagName, 'svg');
+  assert.match(five.title, /; sustainable 24\.0%\/h until reset; resets in 3h 20m; value from 0 min ago$/);
+  // Over pace: usage past the elapsed column is hatched between the two columns.
   entries[0].windows[1].percent = 64;
   env.ticks[0].fn(); await flush();
-  assert.equal(groups(env.button)[0].querySelector('.over').textContent, '+31%');
+  const over = nodes(groups(env.button)[0], '.usage-meter')[0];
+  assert.match(over.title, /^Claude 5-hour: 64%; pace \+31%; /);
+  assert.deepEqual(geom(over.querySelector('.qm-hatch')), ['19px', '17px', '12px', '11px']);
+  assert.deepEqual(geom(over.querySelector('.qm-fill')), [undefined, '36px', undefined, '23px']);
+});
+
+test('footer meter widths mirror the usage.css tokens and the compact stage only swaps them', async () => {
+  const css = readAssetSource('wsdashboard', 'usage.css');
+  const icons = fs.readFileSync(__dirname + '/assets/usage-icons.js', 'utf8');
+  const token = name => Number(css.match(new RegExp(name + ': (\\d+)px;'))[1]);
+  const js = name => Number(icons.match(new RegExp(name + ' = (\\d+)'))[1]);
+  assert.deepEqual([js('QM_W'), js('QM_WC')], [token('--qm-w'), token('--qm-w-compact')]);
+  assert.deepEqual([token('--qm-w'), token('--qm-w-compact')], [56, 36]);
+  // A 50% window fills exactly half of either token width.
+  const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
+  env.set({ entries: [{ harness: 'claude', asOf: at, windows: [{ kind: 'seven_day', percent: 50, asOf: at, resetsAt: at + 3 * 86400000 }] }] });
+  env.window.WsUsage.mount(env.doc, env.top); await flush();
+  assert.deepEqual(geom(env.button.querySelector('.qm-fill')), [undefined, token('--qm-w') / 2 + 'px', undefined, token('--qm-w-compact') / 2 + 'px']);
+  // Compact selectors read the compact vars; the full rules read the full ones.
+  assert.match(css, /\.qm \{[^}]*width: var\(--qm-w\);[^}]*height: 20px;/);
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.qm \{ width: var\(--qm-w-compact\); \}/);
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.qm-fill \{ width: var\(--wc\); \}/);
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.qm-hatch, \.shell-bottom\.bu-compact \.usage-toggle \.qm-burn \{ left: var\(--xc\); width: var\(--wc\); \}/);
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.qm > svg \{ left: var\(--xc\); \}/);
+  // Colour tokens for both themes, washes only.
+  for (const name of ['--q-track', '--q-fill', '--q-hatch', '--q-tri']) assert.match(css, new RegExp('\\.usage-toggle \\{[^}]*' + name + ': '), name);
+  assert.match(css, /:root\[data-theme="light"\] \.usage-toggle \{[^}]*--q-fill: color-mix\(in srgb, var\(--wb-primary\) 58%, transparent\);[^}]*--q-tri: /);
+  assert.match(css, /\.qm-burn\.over, \.qm-cap\.over \{ background: var\(--wb-fail\); \}/);
+  assert.match(css, /\.qm-burn\.under, \.qm-cap\.under \{ background: var\(--wb-ok\); \}/);
+  // Retired text-column rules leave nothing behind.
+  for (const gone of ['.usage-burn', '.usage-percent', '.usage-columns', '.tcen .usage-number', '.tcen .usage-pace', 'bu-base']) assert.ok(!css.includes(gone), gone);
+});
+
+test('unchanged footer data keeps the same meter nodes; any pixel or tooltip input rebuilds', async () => {
+  const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
+  const w = { kind: 'seven_day', percent: 40, asOf: at, resetsAt: at + 2 * 86400000, dailyBurnPct: 10, dailyBurnWindowMs: 3600000 };
+  env.set({ entries: [{ harness: 'claude', asOf: at, windows: [w] }] });
+  env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const first = env.button.querySelector('.usage-meter');
+  env.ticks[0].fn(); await flush();
+  assert.equal(env.button.querySelector('.usage-meter'), first, 'same data keeps the DOM');
+  const step = async (patch) => { Object.assign(w, patch); env.ticks[0].fn(); await flush(); return env.button.querySelector('.usage-meter'); };
+  // A rate change below the displayed precision moves no pixel and no tooltip text.
+  assert.equal(await step({ dailyBurnPct: 10.04 }), first, 'sub-precision change keeps the DOM');
+  const seen = new Set([first]);
+  for (const patch of [{ dailyBurnPct: 10.4 }, { dailyBurnPct: 50 }, { dailyBurnWindowMs: 6 * 3600000 }]) {
+    const m = await step(patch);
+    assert.ok(!seen.has(m), JSON.stringify(patch));
+    seen.add(m);
+  }
+  assert.match(env.button.querySelector('.usage-meter').title, /burn 50\.0%\/d over last 6h/);
 });
 
 test('stale boundary is strictly after 30 minutes, per window', async () => {
@@ -331,11 +400,14 @@ test('stale boundary is strictly after 30 minutes, per window', async () => {
   assert.equal(env.button.querySelector('.usage-stale'), null);
   env.now(at + 30 * 60000 + 1); mounted.sync();
   const staleCol = env.button.querySelector('.usage-stale');
-  assert.equal(staleCol.className, 'usage-column usage-stale');
-  assert.equal(staleCol.querySelector('.usage-number').textContent, '20%');
-  assert.equal(staleCol.querySelector('.usage-pace'), null);
+  assert.equal(staleCol.className, 'usage-meter usage-stale');
+  assert.equal(staleCol.attributes['data-kind'], 'five_hour');
+  // The last usage stays drawn (muted via the stale tokens); burn is as old as the reading, so it goes.
+  assert.deepEqual(geom(staleCol.querySelector('.qm-fill')), [undefined, '11px', undefined, '7px']);
+  assert.equal(staleCol.querySelector('.qm-burn'), null);
   assert.ok(env.button.querySelector('.usage-clock'));
   assert.match(staleCol.attributes['aria-label'], /No recent 5-hour report/);
+  assert.match(readAssetSource('wsdashboard', 'usage.css'), /\.usage-meter\.usage-stale \{[^}]*--q-fill: [^}]*--wb-muted-fg/);
 });
 
 test('history composes into the single coalesced viewer request and schedules follow-ups on open', async () => {
@@ -359,11 +431,11 @@ test('nearest reset timer redraws expired windows and refreshes usage', async ()
   const at = Date.UTC(2026, 10, 15, 12, 0), reset = at + 1000, env = environment(at);
   env.set({ entries: [{ harness: 'claude', asOf: at, windows: [{ kind: 'five_hour', percent: 42, asOf: at, resetsAt: reset }] }] });
   env.window.WsUsage.mount(env.doc, env.top); await flush();
-  assert.equal(env.button.querySelector('.usage-number').textContent, '42%');
+  assert.match(env.button.querySelector('.usage-meter').title, /: 42%; /);
   const timer = env.timers.find(t => t.live && t.ms === 1100);
   assert.ok(timer);
   env.now(reset + 100); timer.fn();
-  assert.equal(env.button.querySelector('.usage-number'), null);
+  assert.equal(env.button.querySelector('.usage-meter'), null);
   assert.ok(env.button.textContent.includes('usage unavailable'));
   await flush();
   assert.equal(env.calls.length, 2);
@@ -626,85 +698,82 @@ async function burnFooter(windows, { harness = 'claude', noRecent = false, local
   const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at + (noRecent ? 31 * 60000 : 0), locale);
   env.set({ entries: [{ harness, asOf: at, windows: windows(at).map(w => ({ asOf: at, ...w })) }] });
   const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
-  return { env, mounted, at, burn: () => nodes(env.button, '.usage-burn'), columns: () => nodes(env.button, '.usage-column') };
+  return { env, mounted, at, burn: () => nodes(env.button, '.qm-burn'), meters: () => nodes(env.button, '.usage-meter') };
 }
 const weekly = (extra, over = {}) => at => [{ kind: 'seven_day', percent: 40, resetsAt: at + 2 * 86400000, ...extra, ...over }];
 
-test('weekly burn renders after pace with two-level structure and %/d formatting', async () => {
-  const { burn, columns } = await burnFooter(weekly({ dailyBurnPct: 12.34, dailyBurnWindowMs: 6 * 3600000 }));
+test('burn strip spans from the right edge by the rate, under the bar, after the ▼', async () => {
+  const { burn, meters } = await burnFooter(weekly({ dailyBurnPct: 12.34, dailyBurnWindowMs: 6 * 3600000 }));
   assert.equal(burn().length, 1);
-  assert.equal(burn()[0].children.length, 1);
-  assert.equal(burn()[0].children[0].className, 'usage-burn-v');
-  assert.equal(burn()[0].textContent, '12.3%/d');
-  const kids = columns()[0].children.map(c => c.className.split(' ')[0]);
-  assert.deepEqual(kids.slice(-2), ['usage-pace', 'usage-burn']);
+  // 12.34%/d of the width from the right edge: [49, 56] and [32, 36].
+  assert.deepEqual(geom(burn()[0]), ['49px', '7px', '32px', '4px']);
+  assert.deepEqual(kinds(meters()[0].querySelector('.qm')), ['qm-track', 'qm-tri', 'qm-burn', 'qm-up']);
+  // A zero rate draws no strip; the tooltip still reports it.
   const zero = await burnFooter(weekly({ dailyBurnPct: 0, dailyBurnWindowMs: 3600000 }));
-  assert.equal(zero.burn()[0].textContent, '0.0%/d');
+  assert.equal(zero.burn().length, 0);
+  assert.match(zero.meters()[0].title, /; burn 0\.0%\/d over last 1h; /);
+  // Above 100%/unit the strip is clamped at the left wall with a 1x4 cap drawn before it.
+  const capped = await burnFooter(weekly({ dailyBurnPct: 120, dailyBurnWindowMs: 3600000 }));
+  assert.deepEqual(kinds(capped.meters()[0].querySelector('.qm')), ['qm-track', 'qm-tri', 'qm-cap', 'qm-burn', 'qm-up']);
+  assert.equal(capped.env.button.querySelector('.qm-cap').className, 'qm-cap over');
+  assert.deepEqual(geom(capped.burn()[0]), ['0px', '56px', '0px', '36px']);
 });
 
-test('weekly burn colors compare rate times rest days against remaining quota', async () => {
+test('burn strip colours compare rate times rest units against remaining quota', async () => {
   const cls = async (extra, over) => (await burnFooter(weekly({ dailyBurnWindowMs: 3600000, ...extra }, over))).burn()[0].className;
-  assert.equal(await cls({ dailyBurnPct: 40 }), 'usage-burn over'); // 40*2 > 60
-  assert.equal(await cls({ dailyBurnPct: 30 }), 'usage-burn under'); // 30*2 == 60 is not over
-  assert.equal(await cls({ dailyBurnPct: 10 }), 'usage-burn under');
-  assert.equal(await cls({ dailyBurnPct: 99 }, { resetsAt: 0 }), 'usage-burn');
-  assert.equal(await cls({ dailyBurnPct: 99 }, { resetsAt: Date.UTC(2026, 10, 15, 12, 0) + 1 }), 'usage-burn under'); // near-zero restDays
-  assert.equal(await cls({ dailyBurnPct: 0.1 }, { percent: 100 }), 'usage-burn over'); // quota exhausted
+  assert.equal(await cls({ dailyBurnPct: 40 }), 'qm-burn over'); // 40*2 > 60
+  assert.equal(await cls({ dailyBurnPct: 30 }), 'qm-burn under'); // 30*2 == 60 is not over
+  assert.equal(await cls({ dailyBurnPct: 10 }), 'qm-burn under');
+  assert.equal(await cls({ dailyBurnPct: 99 }, { resetsAt: 0 }), 'qm-burn neutral');
+  assert.equal(await cls({ dailyBurnPct: 99 }, { resetsAt: Date.UTC(2026, 10, 15, 12, 0) + 1 }), 'qm-burn under'); // near-zero restDays
 });
 
-test('burn is omitted for stale, five_hour, openrouter and missing fields', async () => {
+test('burn strip is omitted for stale, exhausted, openrouter and missing fields', async () => {
   const stale = await burnFooter(weekly({ dailyBurnPct: 5, dailyBurnWindowMs: 3600000 }), { noRecent: true });
   assert.equal(stale.burn().length, 0);
+  // A five_hour window reads its hourly field, never the daily one.
   const five = await burnFooter(at => [{ kind: 'five_hour', percent: 20, resetsAt: at + 3600000, dailyBurnPct: 5 }]);
   assert.equal(five.burn().length, 0);
+  assert.equal((await burnFooter(weekly({ dailyBurnPct: 0.1 }, { percent: 100 }))).burn().length, 0);
   assert.equal((await burnFooter(weekly({}))).burn().length, 0);
   assert.equal((await burnFooter(weekly({ dailyBurnPct: null }))).burn().length, 0);
   const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
   env.set({ entries: [{ harness: 'openrouter', openrouter: { balance: 5, usageDaily: 1 }, windows: [{ kind: 'seven_day', percent: 40, asOf: at, resetsAt: at + 86400000, dailyBurnPct: 9 }] }] });
   env.window.WsUsage.mount(env.doc, env.top); await flush();
-  assert.equal(nodes(env.button, '.usage-burn').length, 0);
+  assert.equal(nodes(env.button, '.usage-meter').length, 0);
+  // Non-quota entries keep compact key + value text.
+  assert.deepEqual(kinds(env.button.querySelector('.usage-column')), ['usage-current', 'usage-pace']);
+  assert.equal(env.button.querySelector('.usage-number').textContent, '$5.00');
 });
 
-test('weekly tooltip appends localized burn rate, window and sustainable budget', async () => {
-  const { columns } = await burnFooter(weekly({ dailyBurnPct: 12.34, dailyBurnWindowMs: 8280000 }));
-  const title = columns()[0].title;
-  assert.match(title, /pace .*; value from 0 min ago; burn 12\.3%\/d over last 2\.3h; sustainable 30\.0%\/d until reset$/);
-  assert.equal(columns()[0].attributes['aria-label'], title);
+test('meter tooltip carries used, pace, localized burn with its window, safe rate and reset', async () => {
+  const { meters } = await burnFooter(weekly({ dailyBurnPct: 12.34, dailyBurnWindowMs: 8280000 }));
+  const title = meters()[0].title;
+  assert.match(title, /^Claude Weekly: 40%; pace .*; burn 12\.3%\/d over last 2\.3h; sustainable 30\.0%\/d until reset; resets in 2d 0h; value from 0 min ago$/);
+  assert.equal(meters()[0].attributes['aria-label'], title);
+  // Unknown reset: no cursors and no safe rate.
   const six = await burnFooter(weekly({ dailyBurnPct: 1, dailyBurnWindowMs: 6 * 3600000 }, { resetsAt: 0 }));
-  assert.match(six.columns()[0].title, /over last 6h$/);
+  assert.match(six.meters()[0].title, /; burn 1\.0%\/d over last 6h; Resets unknown; value from 0 min ago$/);
+  assert.deepEqual(kinds(six.meters()[0].querySelector('.qm')), ['qm-track', 'qm-burn']);
+  // five_hour: %/h over the hourly window, safe rate per hour.
+  const five = await burnFooter(at => [{ kind: 'five_hour', percent: 20, resetsAt: at + 2 * 3600000, hourlyBurnPct: 12.5, hourlyBurnWindowMs: 3600000 }]);
+  assert.match(five.meters()[0].title, /^Claude 5-hour: 20%; pace .*; burn 12\.5%\/h over last 1h; sustainable 40\.0%\/h until reset; resets in 2h 0m; /);
+  assert.equal(five.burn()[0].className, 'qm-burn under');
+  // Localized: the new tooltip keys resolve in another locale.
+  const ko = await burnFooter(weekly({ dailyBurnPct: 12.34, dailyBurnWindowMs: 8280000 }), { locale: 'ko' });
+  assert.ok(ko.meters()[0].title.includes(ko.env.window.wsT('js.usage.resets_in', '2d 0h')));
 });
 
-test('footer redraws when only burn text, state or window changes', async () => {
-  const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
-  const w = { kind: 'seven_day', percent: 40, asOf: at, resetsAt: at + 2 * 86400000, dailyBurnPct: 10, dailyBurnWindowMs: 3600000 };
-  env.set({ entries: [{ harness: 'claude', asOf: at, windows: [w] }] });
+test('no reading renders an empty track only', async () => {
+  const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at + 31 * 60000);
+  // Neither the entry nor the window carries an observation time.
+  env.set({ entries: [{ harness: 'claude', windows: [{ kind: 'seven_day', percent: 40, resetsAt: at + 86400000 }] }] });
   env.window.WsUsage.mount(env.doc, env.top); await flush();
-  const seen = new Set(), first = () => nodes(env.button, '.usage-burn')[0];
-  const step = async (patch) => { Object.assign(w, patch); env.ticks[0].fn(); await flush(); const b = first(); seen.add(b.className + '|' + b.textContent + '|' + env.button.querySelector('.usage-column').title); return b; };
-  assert.equal((await step({})).textContent, '10.0%/d');
-  assert.equal((await step({ dailyBurnPct: 10.4 })).textContent, '10.4%/d');
-  assert.equal((await step({ dailyBurnPct: 50 })).className, 'usage-burn over');
-  assert.match(env.button.querySelector('.usage-column').title, /over last 1h/);
-  await step({ dailyBurnWindowMs: 6 * 3600000 });
-  assert.match(env.button.querySelector('.usage-column').title, /over last 6h/);
-  assert.equal(seen.size, 4);
-});
-
-test('burn styles follow pace typography and header host hides it', () => {
-  const css = readAssetSource('wsdashboard', 'usage.css');
-  assert.match(css, /\.usage-burn \{[^}]*font: 600 10px[^}]*white-space: nowrap[^}]*color: var\(--wb-muted-fg\)/);
-  assert.match(css, /\.usage-burn\.over \{ color: var\(--wb-fail\); \}/);
-  assert.match(css, /\.usage-burn\.under \{ color: var\(--wb-ok\); \}/);
-  assert.match(css, /\.tcen \.usage-burn \{ display: none; \}/);
-  assert.match(css, /\.shell-bottom \.usage-burn \{ font-size: 9.5px; line-height: 1; \}/);
-  assert.match(css, /\.usage-burn-v \{ display: inline-block; \}/);
-});
-
-test('bottom bar mid-dot separates the trend delta from the burn value', () => {
-  const css = readAssetSource('wsdashboard', 'usage.css');
-  assert.match(css, /\.shell-bottom \.usage-pace \+ \.usage-burn > \.usage-burn-v::before \{ content: "\\00b7"; margin-right: 2\.5px; color: var\(--wb-muted-fg\); \}/);
-  // The existing bottom-bar burn size rule must stay verbatim; the dot is pseudo content on the value node.
-  assert.match(css, /\.shell-bottom \.usage-burn \{ font-size: 9\.5px; line-height: 1; \}/);
+  const meter = env.button.querySelector('.usage-meter');
+  assert.equal(meter.className, 'usage-meter usage-stale');
+  assert.deepEqual(kinds(meter.querySelector('.qm')), ['qm-track']);
+  assert.equal(meter.querySelector('.qm-track').children.length, 0);
+  assert.equal(meter.title, 'Claude Weekly: ' + env.window.wsT('js.usage.norecentweekly') + '; ' + env.window.wsT('js.usage.unavailable'));
 });
 
 // Popover 7D number cell shows the weekly daily burn rate; footer and popover share burnTitle().
@@ -729,7 +798,8 @@ test('popover 7D cell renders the weekly burn rate with state and the footer too
   // 4.2%/d over 3 rest days is 12.6 < 60 remaining percentage points, so under; budget is 60 / 3 = 20.0%/d.
   const title = env.window.wsT('js.usage.burn_rate', '4.2%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '20.0%/d');
   assert.equal(burn.title, title);
-  assert.ok(nodes(env.button, '.usage-column').some(c => c.title.endsWith('; ' + title)), 'footer column carries the same burn title');
+  const meter = nodes(env.button, '.usage-meter').find(m => m.attributes['data-kind'] === 'seven_day');
+  assert.ok(meter.title.includes('; ' + title + '; '), 'footer meter carries the same burn rate and budget');
 });
 
 test('popover 7D burn cell marks over-pace burn and keeps the budget in its title', async () => {
@@ -739,6 +809,16 @@ test('popover 7D burn cell marks over-pace burn and keeps the budget in its titl
   assert.equal(burn.textContent, '9.5%/d');
   // 9.5%/d over 3 rest days is 28.5 > 10 remaining points, so over; budget is 10 / 3 = 3.3%/d.
   assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '9.5%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '3.3%/d'));
+});
+
+test('popover 5H cell renders the hourly burn rate with state and safe rate in its title', async () => {
+  const { env, pop } = await burnPopover([burnFiveHour({ hourlyBurnPct: 12, hourlyBurnWindowMs: 3600000 }), burnWeekly()]);
+  const cell = nodes(pop.el, '.up-nc').find(c => c.attributes['data-kind'] === 'five_hour');
+  const burn = cell.querySelector('.up-nc-b');
+  assert.equal(burn.textContent, '12.0%/h');
+  // 12%/h over 2 rest hours is 24 < 60 remaining points, so under; budget is 60 / 2 = 30.0%/h.
+  assert.equal(burn.className, 'up-nc-b under');
+  assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '12.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '30.0%/h'));
 });
 
 test('popover burn cell renders nothing for five_hour, missing-field and stale weekly windows', async () => {

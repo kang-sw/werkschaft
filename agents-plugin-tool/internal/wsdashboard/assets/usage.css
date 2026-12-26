@@ -1,7 +1,23 @@
 /* The plan usage handle (header .tcen and relocated bottom bar .shell-bottom)
-   and its unified 2-chart popover. Where the bar runs short (.tu / .bu) the
-   handle collapses to its compact trigger (.usage-mini). */
-.usage-toggle { color: var(--wb-fg); cursor: pointer; font: inherit; text-align: left; }
+   and its unified 2-chart popover. Each quota window is a single-bar meter;
+   where the bottom bar runs short it first narrows the meters (.bu-compact),
+   and where the bar runs out (.tu / .bu) the handle collapses to its compact
+   trigger (.usage-mini). */
+/* Meter widths: usage-icons.js QM_W / QM_WC mirror these, and rail.js botWatch
+   reads them to size the handle at either width without a trial layout. */
+.usage-toggle {
+  --qm-w: 56px;
+  --qm-w-compact: 36px;
+  --q-track: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+  --q-fill: color-mix(in srgb, var(--wb-primary) 66%, transparent);
+  --q-hatch: var(--wb-fail);
+  --q-tri: color-mix(in srgb, var(--wb-fg) 96%, transparent);
+  color: var(--wb-fg); cursor: pointer; font: inherit; text-align: left;
+}
+:root[data-theme="light"] .usage-toggle {
+  --q-fill: color-mix(in srgb, var(--wb-primary) 58%, transparent);
+  --q-tri: color-mix(in srgb, var(--wb-fg) 88%, transparent);
+}
 .tcen > .usage-toggle { color: var(--wb-fg); font-size: 12px; }
 .tcen > .usage-toggle:hover .usage-mini { color: var(--wb-fg); }
 .tcen > .usage-toggle[aria-expanded="true"] { box-shadow: inset 0 -2px 0 var(--wb-primary), var(--wb-shadow-hi); }
@@ -9,38 +25,27 @@
 .usage-harness + .usage-harness::before { content: ""; align-self: center; width: 1px; height: 20px; margin: 0 2px; background: var(--wb-line); }
 .usage-mark { position: relative; display: inline-flex; align-items: center; width: 19px; height: 16px; flex: none; margin-right: 3px; }
 .usage-clock { position: absolute; width: 9px; height: 9px; right: -4px; bottom: -3px; border-radius: 50%; background: var(--wb-card); color: var(--wb-warn-ink); box-shadow: 0 0 0 1px var(--wb-card); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.usage-columns { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .usage-group-label { display: inline-flex; align-items: center; white-space: nowrap; font-size: 10px; font-weight: 600; line-height: 1; color: var(--wb-fg); }
-.tcen .usage-number { font-size: 10.5px; line-height: 1.1; }
-.tcen .usage-key, .tcen .usage-percent { line-height: 1.1; }
-.tcen .usage-pace { font-size: 9.5px; line-height: 1.1; }
 .usage-mini { display: none; color: var(--wb-muted-fg); }
 .usage-mini svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dwrap > .top.tu .tcen > .usage-toggle { width: var(--toph, 36px); padding: 2px 0 0; justify-content: center; }
 .dwrap > .top.tu .tcen > .usage-toggle > :not(.usage-mini) { display: none; }
 .dwrap > .top.tu .tcen > .usage-toggle > .usage-mini { display: inline-flex; }
 /* Relocated bottom-right global status bar usage handle (26px bar, single-line pill,
-   compact step-down via .shell-bottom.bu driven by rail.js botWatch). */
-.shell-bottom .usage-toggle { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); color: var(--wb-fg); font-size: 11px; line-height: 1; white-space: nowrap; flex: none; }
+   step-down via .shell-bottom.bu-compact then .bu, driven by rail.js botWatch). */
+.shell-bottom .usage-toggle { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); color: var(--wb-fg); font-size: 11px; line-height: 1; white-space: nowrap; flex: none; }
 .shell-bottom .usage-toggle:hover, .shell-bottom .usage-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); }
 .shell-bottom .usage-toggle[aria-expanded="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 38%, transparent); }
 .shell-bottom .usage-toggle:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
 .shell-bottom .usage-harness { gap: 4px; }
 .shell-bottom .usage-harness + .usage-harness::before { height: 11px; margin: 0 2px; }
-.shell-bottom .usage-mark { height: 14px; margin-right: 2px; }
+.shell-bottom .usage-mark { height: 14px; margin-right: 0; }
 .shell-bottom .usage-clock { bottom: -2px; right: -3px; background: var(--d-shell-bg, var(--wb-card)); box-shadow: 0 0 0 1px var(--d-shell-bg, var(--wb-card)); }
-.shell-bottom .usage-columns { gap: 6px; }
 .shell-bottom .usage-column { flex-direction: row; align-items: baseline; gap: 2.5px; }
 .shell-bottom .usage-current { gap: 2px; }
 .shell-bottom .usage-number { font-size: 10.5px; line-height: 1; }
-.shell-bottom .usage-key, .shell-bottom .usage-percent { line-height: 1; }
+.shell-bottom .usage-key { line-height: 1; }
 .shell-bottom .usage-pace { font-size: 9.5px; line-height: 1; }
-.shell-bottom .usage-burn { font-size: 9.5px; line-height: 1; }
-/* Mid-dot between the trend delta and the weekly burn. It sits on .usage-burn-v,
-   not .usage-burn, so its width stays inside the .usage-burn-v measurement that
-   rail.js botWatch sums in both .bu-base and .bu states. The + selector keeps it
-   off the pill whenever the delta is absent, and visibility hiding removes it. */
-.shell-bottom .usage-pace + .usage-burn > .usage-burn-v::before { content: "\00b7"; margin-right: 2.5px; color: var(--wb-muted-fg); }
 .shell-bottom .usage-mini svg { width: 14px; height: 14px; }
 .shell-bottom.bu .usage-toggle { width: 24px; padding: 0; justify-content: center; }
 .shell-bottom.bu .usage-toggle > :not(.usage-mini) { display: none; }
@@ -49,16 +54,34 @@
 .usage-current { display: flex; align-items: baseline; gap: 3px; }
 .usage-number { font: 700 11px/1.2 var(--wb-mono, monospace); letter-spacing: -.035em; }
 .usage-key { color: var(--wb-muted-fg); font: 500 9px/1.2 var(--wb-sans, sans-serif); }
-.usage-percent { font-size: 9px; font-weight: 500; }
 .usage-pace { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; }
 .usage-pace.under { color: var(--wb-ok); }
 .usage-pace.over { color: var(--wb-fail); }
-.usage-burn { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--wb-muted-fg); }
-.usage-burn-v { display: inline-block; }
-.usage-burn.under { color: var(--wb-ok); }
-.usage-burn.over { color: var(--wb-fail); }
-.tcen .usage-burn { display: none; }
-.usage-stale, .usage-stale .usage-pace, .usage-stale .usage-burn { color: var(--wb-muted-fg); }
+/* Quota window meter: window tag + 20px box = 1px pad | 4px ▼ | 7px bar | 1px gap |
+   3px burn | 4px ▲. usage-icons.js writes every horizontal position for both
+   widths as inline --x/--w (full) and --xc/--wc (compact) in integer px, so the
+   compact stage switches widths here without a redraw. */
+.usage-meter { display: inline-flex; align-items: center; gap: 4px; height: 20px; flex: none; }
+.usage-meter + .usage-meter { margin-left: 4px; }
+.usage-wtag { font: 600 9px/1 var(--wb-sans, sans-serif); color: var(--wb-muted-fg); letter-spacing: -.01em; white-space: nowrap; }
+.qm { position: relative; display: block; flex: none; width: var(--qm-w); height: 20px; overflow: visible; }
+.qm i, .qm > svg { position: absolute; display: block; }
+.qm-track { left: 0; top: 5px; width: 100%; height: 7px; border-radius: 1.5px; overflow: hidden; background: var(--q-track); }
+.qm-fill { left: 0; top: 0; bottom: 0; width: var(--w); background: var(--q-fill); }
+.qm-hatch { left: var(--x); top: 0; bottom: 0; width: var(--w); background-color: var(--q-fill); background-image: linear-gradient(135deg, var(--q-hatch) 0 22%, transparent 22% 50%, var(--q-hatch) 50% 72%, transparent 72% 100%); background-size: 5px 5px; }
+.qm > svg { left: var(--x); top: 1px; width: 5px; height: 4px; overflow: visible; fill: var(--q-tri); }
+.qm > svg.qm-up { top: 16px; }
+.qm-burn { left: var(--x); top: 13px; width: var(--w); height: 3px; border-radius: 1px 0 0 1px; background: var(--wb-muted-fg); }
+.qm-cap + .qm-burn { border-radius: 0; }
+.qm-cap { left: -1px; top: 12px; width: 1px; height: 4px; background: var(--wb-muted-fg); }
+.qm-burn.under, .qm-cap.under { background: var(--wb-ok); }
+.qm-burn.over, .qm-cap.over { background: var(--wb-fail); }
+.shell-bottom.bu-compact .usage-toggle .qm { width: var(--qm-w-compact); }
+.shell-bottom.bu-compact .usage-toggle .qm-fill { width: var(--wc); }
+.shell-bottom.bu-compact .usage-toggle .qm-hatch, .shell-bottom.bu-compact .usage-toggle .qm-burn { left: var(--xc); width: var(--wc); }
+.shell-bottom.bu-compact .usage-toggle .qm > svg { left: var(--xc); }
+/* A window without a recent report keeps its last usage and pace, muted. */
+.usage-meter.usage-stale { --q-fill: color-mix(in srgb, var(--wb-muted-fg) 45%, transparent); --q-hatch: var(--wb-muted-fg); --q-tri: var(--wb-muted-fg); color: var(--wb-muted-fg); }
 .usage-empty, .usage-meta, .usage-plan, .usage-status { color: var(--wb-muted-fg); }
 
 /* ---- Unified 2-chart popover (.rpop.usage-pop) ---- */

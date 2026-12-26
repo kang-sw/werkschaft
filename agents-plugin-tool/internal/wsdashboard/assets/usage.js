@@ -57,7 +57,6 @@
     if (entry.group === "claude_gpt") return "Claude/GPT";
     return entry.label;
   }
-  function label(kind) { return kind === "five_hour" ? "5-hour" : "Weekly"; }
   function observation(w, entry) { return w.asOf || (entry && entry.asOf) || 0; }
   function stale(at, now) { return !!at && now - at > 30 * 60000; }
   function unreported(at, now) { return !at || stale(at, now); }
