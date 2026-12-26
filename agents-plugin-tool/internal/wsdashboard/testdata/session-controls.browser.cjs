@@ -986,9 +986,22 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         const colors = await button.evaluate(el => {
           const probe = el.appendChild(document.createElement('span'));
           const resolve = value => { probe.style.background = value; return getComputedStyle(probe).backgroundColor; };
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const luminance = (...layers) => {
+            for (const layer of layers) { ctx.fillStyle = layer; ctx.fillRect(0, 0, 1, 1); }
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), v => {
+              const c = v / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const fill = getComputedStyle(el, '::before').backgroundColor;
+          const label = luminance(resolve('var(--wb-primary-fg)'));
+          const filled = luminance(resolve('var(--wb-primary)'), fill);
           const result = {
-            fill: getComputedStyle(el, '::before').backgroundColor,
-            override: resolve('color-mix(in srgb, var(--wb-primary-fg) 35%, transparent)'),
+            fill,
+            contrast: (Math.max(label, filled) + 0.05) / (Math.min(label, filled) + 0.05),
+            override: resolve('color-mix(in srgb, var(--wb-fg) 35%, transparent)'),
             failure: resolve('color-mix(in srgb, var(--wb-fail, var(--rs-err)) 35%, transparent)')
           };
           probe.remove();
@@ -996,6 +1009,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         });
         assert.equal(colors.fill, colors.override, theme + ' fill uses the primary button override');
         assert.notEqual(colors.fill, colors.failure, theme + ' fill is not the failure color');
+        assert.ok(colors.contrast >= 4.5, `${theme} label stays readable on the fill: ${colors.contrast.toFixed(2)}:1`);
         if (!shots) return;
         await page.screenshot({ path: out(`hold-banner-mid-${theme}.png`) });
         await card.screenshot({ path: out(`hold-banner-mid-${theme}-card.png`), animations: 'allow' });
