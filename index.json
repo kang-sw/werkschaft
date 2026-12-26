@@ -416,7 +416,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T04:42:33Z"
+        "touched_at": "2026-12-26T04:43:07Z",
+        "impl": {
+          "branch": "impl/develop/wing-antsy-brink"
+        }
       }
     },
     "261226-feat-scenery-auto-new-location-button": {
