@@ -391,6 +391,26 @@ the row is allocated.
   `cmd/ws-mcp/agy_worker_recycle_live_test.go` with its discovery test.
 - Targeted `-race` runs on the touched rejoin tests.
 
+### Result (586af47a38) - 2026-12-26
+
+A start now draws an independent association nonce before publishing the
+capability. The record holds that nonce in both legacy fields and the holder
+keeps its hash. After ownership checks, rejoin creates a fresh token and clones
+the saved MCP environment for the current endpoint and token. A failed mint
+marks the route stale. The saved allowlist still applies. A missing allowlist
+retains its unrestricted legacy behavior.
+
+Tests covered serialized records, start and rejoin draw failures, park and
+failed starts, repeated rejoin for all four backends and skew in both
+directions. The new daemon refuses the old token and the nonce. Downgrading
+to v0.56.2 makes the saved association a working credential on that daemon,
+so it still needs the record's 0600 protection. This is T0 under (7742).
+
+The integrated Linux run passed 72 targeted race tests, three timing-tagged
+offline recycle tests and nine forwarding and static checks. No tests skipped
+and Go emitted zero warnings. SSH emitted one key-exchange warning. Live AGY
+was excluded. The offline fake exercised the same recycle scenario.
+
 ### Phase 3: Redact live token values exactly (C)
 
 **Gap.** The `secret_assignment` rule (`internal/wsredact/redact.go:94`, keyed by
