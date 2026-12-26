@@ -110,8 +110,39 @@ func TestShardDowngradeRetirementIncompleteStop(t *testing.T) {
 	testDowngradeRetirement(t, "shard incomplete")
 }
 
+// The held child exited while its shard still owes the acknowledgement: the
+// first attempt retires it, with no error and no heartbeat retry.
+func TestDowngradeRetirementExitAckPending(t *testing.T) {
+	testDowngradeRetirement(t, "exit ack pending")
+}
+
+func TestCrossHarnessRetirementExitAckPending(t *testing.T) {
+	t.Parallel()
+	h, got := workerRecoveryHarness(t, BackendAgy)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	crossHarnessAgyNextDaemon(t, h, id)
+	h.holders.set(func() { h.holders.stopErr = wsholder.ErrExitAckPending })
+	h.startAt("http://127.0.0.1:1")
+	wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+	wstestutil.Wait(t, "the record to forget the holder", func() (bool, string) {
+		rec := h.record(id)
+		return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "" && len(got.lead()) == 1,
+			fmt.Sprintf("holder=%q turnOpen=%v closedAt=%q mails=%+v", rec.HolderID, rec.TurnOpen, rec.ClosedAt, got.lead())
+	})
+	if st := h.state(id); st.Process || st.Error != wantAgyCrossHarnessRefusal {
+		t.Fatalf("state = %+v, want only the cross-harness refusal", st)
+	}
+	if h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 1 {
+		t.Fatalf("an ended child was stopped again or relaunched: %v", h.holders.opList())
+	}
+}
+
 func testDowngradeRetirement(t *testing.T, stopError string) {
 	t.Helper()
+	exitAckPending := stopError == "exit ack pending"
+	if exitAckPending {
+		stopError = ""
+	}
 	h, reports := newHeldWorkerHarness(t)
 	worker, holder := spawnRecoveryWorker(t, h)
 	h.runner.Close()
@@ -151,6 +182,9 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	}()
 	// Completion accumulated during downgrade must never publish a second report.
 	h.holders.out(holder, recoveryWorkerReply("late result")...)
+	if exitAckPending {
+		h.holders.set(func() { h.holders.stopErr = wsholder.ErrExitAckPending })
+	}
 	if stopError != "" {
 		h.opts.heartbeat = time.Hour
 		h.holders.set(func() { h.holders.stopErr = errors.New("fixture stop failure") })
@@ -372,7 +406,12 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	default:
 		wantStops = 2
 	}
-	if h.holders.opCount("stop "+holder) != wantStops {
+	if stops := h.holders.opCount("stop " + holder); exitAckPending {
+		// The still-listed holder may also be asked by the orphan sweep.
+		if stops == 0 || h.state(worker.ID).Error != "" {
+			t.Fatalf("pending retirement: stops=%d error=%q", stops, h.state(worker.ID).Error)
+		}
+	} else if stops != wantStops {
 		t.Fatalf("retirement stop attempts: %v", h.holders.opList())
 	}
 	h.restart()
