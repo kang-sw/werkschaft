@@ -172,7 +172,10 @@ func (r *boardRouteExecution) Prompt() string {
 }
 
 func (r *boardRouteExecution) Finish(result wsagent.TurnResult) (string, bool) {
-	r.finish.Do(func() { r.report = r.p.prepare(result).Message })
+	r.finish.Do(func() {
+		res, clean := r.p.prepareWithClean(result)
+		r.report, r.clean = res.Message, clean
+	})
 	return r.report, r.clean
 }
 
