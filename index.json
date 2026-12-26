@@ -468,7 +468,14 @@
       "registered_at": "2026-12-26T06:29:34Z"
     },
     "261226-feat-unified-updates-popover-shell-and-harness-helper": {
-      "registered_at": "2026-12-26T06:29:29Z"
+      "registered_at": "2026-12-26T06:29:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T06:44:01Z"
+      }
     },
     "261226-feat-wb-look-thread-rework": {
       "registered_at": "2026-12-25T23:19:44Z",
