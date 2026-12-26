@@ -19,6 +19,7 @@ func TestOutboxBubbleHydratesUserCommandCard(t *testing.T) {
 		composerFunc(t, src, "parseUcmdBlock") +
 		composerFunc(t, src, "splitUcmdParts") +
 		composerFunc(t, src, "formatUcmdPreview") +
+		composerFunc(t, src, "outboxText") +
 		composerFunc(t, src, "outboxRow") +
 		composerFunc(t, src, "outboxBubble")
 	runNode(t, "outbox ucmd hydration", `

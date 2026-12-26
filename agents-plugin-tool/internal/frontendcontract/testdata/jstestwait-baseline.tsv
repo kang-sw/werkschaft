@@ -229,7 +229,6 @@ internal/wsdashboard/testdata/board-toolbar-collapse.browser.cjs	(top)	playwrigh
 internal/wsdashboard/testdata/board-toolbar-collapse.browser.cjs	(top)	playwright-timeout	locator.waitFor({timeout:10000})	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-toolbar-collapse.browser.cjs	(top)	playwright-timeout	page.waitForFunction({timeout:3000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-topic-maximize.browser.cjs	wait	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/board-units.browser.cjs	(top)	playwright-timeout	freshPage.waitForFunction({timeout:15000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-units.browser.cjs	check	set-timeout	setTimeout(20)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/capsules.browser.cjs	(top)	playwright-timeout	locator.waitFor({timeout:3000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/capsules.browser.cjs	(top)	playwright-timeout	raw.waitForFunction({timeout:3000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

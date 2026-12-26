@@ -15,7 +15,8 @@ function snapshot({ html, sel }) {
     inputs: [...row.querySelectorAll(':scope > .owner-input .input-excerpt')].map(n => n.textContent),
     folds: [...row.querySelectorAll(':scope > details.system-run')].map(f => ({
       key: f.getAttribute('data-key'), anchor: f.getAttribute('data-history-anchor'),
-      label: f.querySelector(':scope > summary .lbl').textContent, n: f.querySelectorAll(':scope > .wb-entry').length
+      fromAt: f.querySelector(':scope > summary .wb-range-at').getAttribute('data-from-at'),
+      toAt: f.querySelector(':scope > summary .wb-range-at').getAttribute('data-to-at'), n: f.querySelectorAll(':scope > .wb-entry').length
     })),
     entries: [...row.querySelectorAll('.wb-entry[data-entry]')].map(e => e.getAttribute('data-entry'))
   });

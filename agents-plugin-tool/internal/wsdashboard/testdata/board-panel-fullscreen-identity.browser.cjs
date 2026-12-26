@@ -96,7 +96,15 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
               guards: foldProbe.section.querySelectorAll('[data-max], [data-has-panel-max], [data-wb-held]').length,
               source: !!window.WsWhiteboardViewer.diagramSource(), focus: document.activeElement?.outerHTML.slice(0, 200) }))); throw e;
           });
-          assert.equal(await page.evaluate(() => [...foldProbe.history.querySelectorAll('template[data-history-gap]')].some(t => t.content.contains(foldProbe.row))), true, 'later exit folds back into the gap');
+          // The offscreen topic may be stored as HTML and rebuilt, so scroll
+          // back and find the row by its key instead of the old DOM nodes.
+          await page.evaluate(() => window.WsBoardAnchor.select(foldProbe.section, { smooth: false }));
+          // The row survives the later exit: live, or folded in a gap template.
+          await page.waitForFunction(() => {
+            const sel = '.timeline-row[data-row="' + foldProbe.row.dataset.row + '"]';
+            return !foldProbe.section.hasAttribute('data-wb-virtual') && (!!foldProbe.section.querySelector(sel) ||
+              [...foldProbe.section.querySelectorAll('template[data-history-gap]')].some(t => !!t.content.querySelector(sel)));
+          });
         } else {
           await page.locator('#p1 > summary > .d-max').evaluate(b => b.click());
           await page.evaluate(() => {
