@@ -877,7 +877,7 @@ func TestDoObservabilityInMemory(t *testing.T) {
 		}
 	}
 	secret := "sk-abcdefghijklmnopqrstuvwx"
-	preview := doPreview("Bearer abcdefghijklmnop "+secret+" "+key, key)
+	preview := s.doPreview("Bearer abcdefghijklmnop "+secret+" "+key, key)
 	if strings.Contains(preview, secret) || strings.Contains(preview, key) || strings.Contains(preview, "abcdefghijklmnop") {
 		t.Fatal(preview)
 	}

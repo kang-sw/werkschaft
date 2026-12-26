@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/dop251/goja"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // SpillThreshold is the outer return body size above which a hosted ws/do
@@ -46,9 +48,9 @@ func FormatResult(result Result, trace bool, limits Limits, spill Spiller) strin
 			// no header, line diagnostics, or trace.
 			return result.SplitBaseRefusal
 		}
-		return formatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+		return formatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l, result.sanitize)
 	}
-	return formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, trace), spill)
+	return formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, trace), spill, result.sanitize)
 }
 
 // resultHeaderErr mirrors Run's deferred error header: a static refusal with
@@ -62,10 +64,10 @@ func resultHeaderErr(result Result) error {
 
 // formatSuccess normalizes raw limits once for formatSuccessSpill.
 func formatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
-	return formatSuccessSpill(val, hasVal, trace, totalMS, normalizeLimits(limits), includeTrace, nil)
+	return formatSuccessSpill(val, hasVal, trace, totalMS, normalizeLimits(limits), includeTrace, nil, nil)
 }
 
-func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool, spill Spiller) string {
+func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool, spill Spiller, sanitize func(string) string) string {
 	result := "(ok)"
 	if v, ok := val.(goja.Value); ok {
 		if goja.IsUndefined(v) {
@@ -79,25 +81,25 @@ func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64,
 		enc := json.NewEncoder(&b)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(val); err != nil {
-			return formatError(fmt.Errorf("serialize return value: %w", err), nil, nil, trace, totalMS, limits)
+			return formatError(fmt.Errorf("serialize return value: %w", err), nil, nil, trace, totalMS, limits, sanitize)
 		}
 		// Custom marshalers may supply whitespace even to Encoder.
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, b.Bytes()); err != nil {
-			return formatError(err, nil, nil, trace, totalMS, limits)
+			return formatError(err, nil, nil, trace, totalMS, limits, sanitize)
 		}
 		// The threshold measures the inlined body alone, never the trace.
 		if spill != nil && compact.Len() > SpillThreshold {
 			if nudge, ok := spillReturn(val, compact.Bytes(), spill); ok {
 				total, ret := returnBudgets(limits)
-				_, full := boundedResponse(nudge, "", trace, totalMS, total, ret, includeTrace)
+				_, full := boundedResponse(nudge, "", trace, totalMS, total, ret, includeTrace, sanitize)
 				return full
 			}
 		}
 		result = compact.String()
 	}
 	total, ret := returnBudgets(limits)
-	_, full := boundedResponse(result, returnTruncateHint, trace, totalMS, total, ret, includeTrace)
+	_, full := boundedResponse(result, returnTruncateHint, trace, totalMS, total, ret, includeTrace, sanitize)
 	return full
 }
 
@@ -133,28 +135,44 @@ func spillReturn(val any, compact []byte, spill Spiller) (string, bool) {
 // Any input schemas carried by the errors (ArgumentError, possibly wrapped or
 // joined) or diagnostics follow that leading portion, before the trace.
 func FormatError(err error, secondary error, diagnostics []Diagnostic, trace []TraceEntry, totalMS int64, limits Limits) string {
-	return formatError(err, secondary, diagnostics, trace, totalMS, normalizeLimits(limits))
+	return formatError(err, secondary, diagnostics, trace, totalMS, normalizeLimits(limits), nil)
+}
+
+// sanitizeDisplayText masks secrets and then elides encoded payloads in text
+// shown to the model. It must see the original line breaks, so it runs before
+// formatOneLine and any truncation. A nil mask falls back to
+// wsredact.DoCredentials.
+func sanitizeDisplayText(s string, mask func(string) string) string {
+	if s == "" {
+		return ""
+	}
+	if mask != nil {
+		s = mask(s)
+	} else {
+		s = wsredact.DoCredentials(s)
+	}
+	return wsredact.ElideEncodedPayloads(s)
 }
 
 // formatError assumes normalized limits. Schema bytes come only from slack
 // under both budgets, so enrichment never displaces baseline bytes.
-func formatError(err error, secondary error, diagnostics []Diagnostic, trace []TraceEntry, totalMS int64, limits Limits) string {
+func formatError(err error, secondary error, diagnostics []Diagnostic, trace []TraceEntry, totalMS int64, limits Limits, sanitize func(string) string) string {
 	var b strings.Builder
 	b.WriteString("error")
 	if err != nil {
 		b.WriteString(": ")
-		b.WriteString(formatOneLine(err.Error()))
+		b.WriteString(formatOneLine(sanitizeDisplayText(err.Error(), sanitize)))
 	}
 	if secondary != nil {
 		b.WriteString("\ncleanup error: ")
-		b.WriteString(formatOneLine(secondary.Error()))
+		b.WriteString(formatOneLine(sanitizeDisplayText(secondary.Error(), sanitize)))
 	}
 	for _, d := range diagnostics {
-		fmt.Fprintf(&b, "\nL%d %s", d.Line, formatOneLine(d.Message))
+		fmt.Fprintf(&b, "\nL%d %s", d.Line, formatOneLine(sanitizeDisplayText(d.Message, sanitize)))
 	}
 	base := b.String()
 	total, ret := returnBudgets(limits)
-	boundedBase, baseline := boundedResponse(base, "", trace, totalMS, total, ret, true)
+	boundedBase, baseline := boundedResponse(base, "", trace, totalMS, total, ret, true, sanitize)
 	schemas := collectInputSchemas(err, secondary, diagnostics)
 	if len(schemas) == 0 {
 		return baseline
@@ -283,8 +301,10 @@ func returnBudgets(l Limits) (int, int) {
 
 // boundedResponse truncates result to ret (notice closed with hint), then
 // appends the bounded trace if includeTrace. It also returns the bounded
-// body so the schema path inserts its appendix without re-truncating.
-func boundedResponse(result, hint string, trace []TraceEntry, totalMS int64, total, ret int, includeTrace bool) (string, string) {
+// body so the schema path inserts its appendix without re-truncating. Only
+// trace summaries are sanitized here: result is either a success return body
+// or an already sanitized error body.
+func boundedResponse(result, hint string, trace []TraceEntry, totalMS int64, total, ret int, includeTrace bool, sanitize func(string) string) (string, string) {
 	result = formatTruncateHint(result, ret, hint)
 	if !includeTrace {
 		return result, result
@@ -308,7 +328,7 @@ func boundedResponse(result, hint string, trace []TraceEntry, totalMS int64, tot
 			cleanup = " [cleanup]"
 		}
 		line := fmt.Sprintf("\nL%d %s%s %s (%dms)", entry.Line, formatOneLine(entry.Tool), cleanup, status, entry.DurationMS)
-		if summary := formatOneLine(entry.Summary); summary != "" {
+		if summary := formatOneLine(sanitizeDisplayText(entry.Summary, sanitize)); summary != "" {
 			line += " " + formatTruncate(summary, 512)
 		}
 		// Reserve the omission notice before accepting a line, so truncation never
@@ -327,8 +347,52 @@ func boundedResponse(result, hint string, trace []TraceEntry, totalMS int64, tot
 	return result, b.String()
 }
 
+// formatOneLine replaces invalid UTF-8 runs with U+FFFD, collapses each run of
+// Unicode space to one ' ' and trims both ends. It returns s itself when s is
+// already in that form, since error text can be several megabytes.
 func formatOneLine(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, "\ufffd"), unicode.IsSpace), " ")
+	var b strings.Builder
+	last := 0 // s[:last] is already handled; 0 until something must change.
+	for i := 0; i < len(s); {
+		if c := s[i]; c > ' ' && c < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		invalid := r == utf8.RuneError && size == 1
+		if !invalid && !unicode.IsSpace(r) {
+			i += size
+			continue
+		}
+		end := i + size
+		for end < len(s) {
+			next, n := utf8.DecodeRuneInString(s[end:])
+			if invalid && (next != utf8.RuneError || n != 1) || !invalid && !unicode.IsSpace(next) {
+				break
+			}
+			end += n
+		}
+		// A single ' ' between two words is already normalized.
+		if s[i] == ' ' && end == i+1 && i > 0 && end < len(s) {
+			i = end
+			continue
+		}
+		if last == 0 {
+			b.Grow(len(s))
+		}
+		b.WriteString(s[last:i])
+		if invalid {
+			b.WriteRune(utf8.RuneError)
+		} else if i > 0 && end < len(s) {
+			b.WriteByte(' ')
+		}
+		i, last = end, end
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // formatTruncate includes its notice in the byte budget. Very small budgets
