@@ -620,7 +620,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T19:16:38Z"
+        "touched_at": "2026-12-26T19:17:07Z",
+        "impl": {
+          "branch": "impl/develop/gave-oboe-thee"
+        }
       }
     },
     "261227-bug-exec-chips-missing-in-badge-strip": {
