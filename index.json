@@ -454,23 +454,10 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T13:35:29Z",
         "impl": {
           "branch": "impl/develop/lusty-coil-amino"
-        }
-      }
-    },
-    "261226-feat-audit-metrics-separation-and-base64-collapse": {
-      "registered_at": "2026-12-26T14:29:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:42:01Z",
-        "impl": {
-          "branch": "impl/develop/proxy-cross-deity"
         }
       }
     },
