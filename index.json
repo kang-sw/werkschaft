@@ -477,19 +477,6 @@
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
     },
-    "261226-feat-whiteboard-inline-asks-sticky-jump-bar": {
-      "registered_at": "2026-12-26T08:45:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T08:57:43Z",
-        "impl": {
-          "branch": "impl/develop/yard-dress-tasty"
-        }
-      }
-    },
     "261226-research-windows-code-index-parent-dir-modified-events": {
       "registered_at": "2026-12-26T02:46:16Z"
     },
