@@ -6,10 +6,15 @@
   // lists after its answer block (wsinbox mentions). A topic body is a
   // sandboxed frame whose selection this page cannot read, so the frame
   // reports it ({wbDoc: "sel"}, doc-frame.js) and the button stands over it.
-  var mbtn = null, mnote = null, mimgs = null, mpend = null, mraf = 0, mcomposing = false;
+  // mbits collects the sync intents (selection change, scroll or resize
+  // follow, direct placement) queued for the next keyed read phase of mjob;
+  // mjob owns its scheduler steps, so a session reset cancels them
+  // explicitly. msize caches the chip's last measured size.
+  var mbtn = null, mnote = null, mimgs = null, mpend = null, mcomposing = false;
+  var MSYNC = 1, MFOLLOW = 2, MPLACE = 4, mbits = 0, mjob = { owner: {}, key: "host-mention" }, msize = null;
   if (typeof onSessionReset === "function") onSessionReset(function () {
-    if (mraf) cancelAnimationFrame(mraf);
-    mraf = 0;
+    if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(mjob.owner);
+    mbits = 0;
     frameSelections.clear();
     hostSelectionHeld = false;
     hideMention();
@@ -27,10 +32,11 @@
   function mentionOf(topic, startId, endId, text, entry) {
     text = (text || "").trim();
     if (!topic || !text) return null;
-    var m = { topic: topic, text: text };
-    if (startId && startId === endId) m.id = startId;
-    if (entry && /^e[1-9][0-9]*$/.test(entry)) m.entry = entry;
-    return m;
+    // Built without property writes: the read-phase contract treats an `id`
+    // assignment as a DOM write.
+    return Object.assign({ topic: topic, text: text },
+      startId && startId === endId ? { id: startId } : null,
+      entry && /^e[1-9][0-9]*$/.test(entry) ? { entry: entry } : null);
   }
   // Only host-owned topic and pinned-panel wrappers supply provenance.
   function selectionContainer(n) {

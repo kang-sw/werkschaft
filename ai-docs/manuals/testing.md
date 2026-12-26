@@ -1,5 +1,5 @@
 ---
-summary: Before changing Go tests/support code - unified waits, ratchet, OS/CI-parity guards, lanes
+summary: Before changing Go/Python tests/support code - unified waits, ratchet, OS/CI-parity guards, no prose pins, lanes
 ---
 
 # Testing
@@ -228,6 +228,38 @@ env -u WS_MCP_NAMESPACE go test -count=1 -v -run '^TestTestwaitInventory$' ./int
   `Wait`, or `WaitContext`.
 - **Go toolchain:** match `agents-plugin-tool/go.mod` (`go 1.23.0`; CI installs
   via `go-version-file`). No Go 1.24+ APIs (e.g. `t.Context()`).
+
+## No verbatim prose-pin tests
+
+Applies to Go and Python tests, including `agents-plugin-wsflow/tests/`. Never
+assert that playbook, skill, prompt, manual, or guidance text contains, omits,
+or repeats a specific sentence, phrase, heading, or label. Such a pin checks no
+behavior, yet every compression or clarification either breaks an unrelated
+test or keeps a legacy clause alive to satisfy it (Owner precedent
+`84b1f825f5`: a doctrine-phrase pin relaxed to frontmatter-only inspection).
+
+Assert the contract instead; only these categories may name text:
+
+- **Option, config, and mode branching:** the token or block a mode, config
+  value, or capability selects is present or absent (review `lite`/`full`/
+  `none`, override precedence, capability gating); pin the shortest
+  distinguishing token, not its surrounding sentence.
+- **Rendering and template substitution:** variables expand, no `{{` survives,
+  spliced namespaces, credentials, paths, and interpolated values appear.
+- **Regenerable harness goldens:** whole-output goldens refreshed by a
+  documented regenerate command (`internal/mcp/testdata/harness-wording/`).
+- **Structural, manifest, i18n, and tier parity:** frontmatter fields, section
+  presence, non-emptiness, or non-duplication, manifest checks, locale parity,
+  tier and role tables.
+- **Security and tool-name guards:** required tool names (`fs.grep`,
+  `fs.read`), banned calls (`ws.exec.shell` in read-only review, `\brg\b`),
+  hosted-only boundaries, MCP response schema fields, and protocol tokens that
+  callers parse (`merge_confirm:`, `unresolved:`).
+
+When a check mixes a guard token with prose, keep only the token. When retiring
+a pin, delete it rather than rewrite it as a weaker pin; never replace a heading
+pin with a check that re-pins the heading text. Before adding a structural
+assertion, reuse existing parity tests instead of duplicating them.
 
 ## Commands and lanes
 

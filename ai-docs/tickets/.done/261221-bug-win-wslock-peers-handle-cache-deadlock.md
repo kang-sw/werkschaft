@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 14aa651eac4742bf
 sage-review-completeness-reviewed: 14aa651eac4742bf
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Windows wslock peer Job Object handle cache defeats kill-on-close
@@ -371,3 +372,68 @@ non-Windows `wslock` package tests pass.
 Deferred: the `v0.56.0-canary.4` cutover changes themselves (related
 ticket), and any POSIX or remote-profile handle lifecycle changes (none
 expected).
+
+### Result (3480c78a2f) - 2026-12-26
+
+Landed Mechanism 1 ((7699)=a with (8900)-(8905)) in
+`agents-plugin-tool/internal/wslock/`:
+
+- `openDomain` sets an immutable `windowsDomain.peer` marker and no longer
+  opens the named Job at attach time. The `jobGone`/`jobErr` fields are
+  removed. Peer `Empty`, `fence`, `readUsage` and `JobProcessIDs` open the
+  Job per call through `openPeerJobLocked` under `d.mu` and close it before
+  they return. Only the FILETIME-verified `SYNCHRONIZE` process handle stays
+  cached on `Lock.peers`.
+- A peer `fence` opens one transient handle at entry. It uses that handle for
+  `TerminateJobObject` and the whole drain loop (`peerFenceEmpty`), and
+  closes it under `d.mu` on return.
+- Job-gone fails closed. `Empty` returns `ErrDomainNotEmpty` unless
+  `Probe() == Dead`, which also latches `emptyProven`. `fence` stays pending
+  until `Probe() == Dead`. When `ctx` expires, its error wraps
+  `ErrDomainNotEmpty` joined with `ctx.Err()` and names the job-gone,
+  exit-unproven state. Any other open error is returned on every call.
+- Owner domains and the `Probe`/poll path are unchanged. `windowsDomain.openJob`
+  is a test-only opener seam.
+
+Verification:
+
+- Pre-fix, on native Windows 11 (ThinkPad, go1.26.2): the characterization
+  in Background shows that only the named-Job-only supervisor shape pins.
+  Both new supervisor-shape regression tests were run on `d153acbafc`
+  (copied without the post-fix `d.peer` assertion; OID verified from the
+  git-archive header). `TestWindowsObserverPeerDoesNotPinSupervisorOnOwnerClose`
+  and `TestWindowsObserverPeerDoesNotPinSupervisorOnControllerKill` both
+  FAILED: `Probe` stayed `Alive` for the full 60s `wstestutil` budget.
+- Post-fix, on native Windows at `3480c78a2f` (OID verified): 20 targeted
+  tests PASS. These are the new tests plus the existing Fence, peer, usage
+  and anchor tests on the changed paths, including
+  `TestWindowsDomainPeerHandlePinsUntilExplicitFence` and
+  `TestWindowsAnchorCallerDeathKillsDomain`. The nine new or edited tests
+  each PASS in isolation. The full `internal/wslock` package PASSES
+  (non-race). Targeted `go test -race` over the 20 tests PASSES with no
+  DATA RACE.
+- Locally: `GOOS=windows go vet ./internal/wslock/...`,
+  `GOOS=windows go test -c` and `GOOS=windows go build ./...` all OK.
+  `gofmt` is clean. On Darwin, `go test ./internal/wslock` PASSES, and
+  `TestTestwaitRatchet` plus `TestWindowsTestStaticGuards` PASS unbaselined.
+- Review: full, four lenses at large tier over `d153acbafc..3480c78a2f`.
+  All returned clean with Minors only.
+
+Decisions and notes:
+
+- On a peer whose Job is gone, external `Empty` keeps today's
+  `ErrDomainNotEmpty` "not proven empty" result ((8902)). The "pending"
+  rule in (8904) applies inside `fence`'s drain loop.
+- Known fail-closed edge (correctness review, Minor; reachability is narrow):
+  take a peer whose process state is unprovable (`procUnknown`) while its
+  Job still exists. `Fence` can return nil without latching `emptyProven`,
+  because the existing `proc == 0 ⇒ exited` default is unchanged. Closing
+  its transient handle then destroys the Job, so the next `Empty` returns
+  `ErrDomainNotEmpty`. Before the fix it returned true through the cached
+  handle. Explicit stop of such a record now fails closed, and no automatic
+  reap applies to `Unknown` peers.
+
+
+## Resolution (2026-12-26)
+
+Mechanism 1 transient peer Job handle landed in 3480c78a2f; native Windows fail-before/pass-after verified; full review clean.
