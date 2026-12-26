@@ -439,19 +439,6 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
-    "261226-bug-superseded-core-recycle-holder-scope-and-max-age": {
-      "registered_at": "2026-12-26T08:50:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T10:13:21Z",
-        "impl": {
-          "branch": "impl/develop/curly-dingo-idiom"
-        }
-      }
-    },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z"
     },
@@ -542,7 +529,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T12:03:55Z"
+        "touched_at": "2026-12-26T12:04:22Z",
+        "impl": {
+          "branch": "impl/develop/hut-wind-quirk"
+        }
       }
     },
     "261226-research-windows-code-index-parent-dir-modified-events": {
