@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -21,7 +22,38 @@ const (
 	shardWakeJitterMin = 10 * time.Millisecond
 	shardWakeJitterMax = 50 * time.Millisecond
 	maxShardSlotGates  = 1024
+
+	shardRoleLead   = "lead"
+	shardRoleWorker = "worker"
 )
+
+// shardRole classifies a shared-host launch as lead only when StartSpec.Lead is
+// set; any unclassified launch defaults to worker so accidental authority fails
+// closed.
+func shardRole(spec StartSpec) string {
+	if spec.Lead != nil {
+		return shardRoleLead
+	}
+	return shardRoleWorker
+}
+
+// shardRoleEnv strips any case-variant worker marker and appends
+// WS_MCP_WORKER=1 for non-lead shards. Call after the host's scrub and before
+// hashing the shard profile so lead shards never inherit the marker.
+func shardRoleEnv(env []string, role string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, wsharnessenv.WorkerMarker) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if role != shardRoleLead {
+		out = append(out, wsharnessenv.WorkerMarker+"=1")
+	}
+	return out
+}
 
 type shardGateEntry struct {
 	sem  chan struct{}
