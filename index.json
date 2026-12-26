@@ -600,6 +600,9 @@
         }
       }
     },
+    "261227-bug-board-filter-arrow-key-focus-jumps-back": {
+      "registered_at": "2026-12-26T19:33:18Z"
+    },
     "261227-bug-escape-in-article-does-not-restore-maximized-panel": {
       "registered_at": "2026-12-26T18:35:34Z",
       "lease": {
