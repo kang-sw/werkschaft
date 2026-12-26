@@ -66,10 +66,10 @@ type httpAuthRouteFixture struct {
 	secrets []string
 }
 
-func newHTTPAuthRouteFixture(t *testing.T) *httpAuthRouteFixture {
+func newHTTPAuthRouteFixture(t *testing.T, options ...func(*DaemonOptions)) *httpAuthRouteFixture {
 	t.Helper()
 	host := &httpAuthRouteHost{}
-	f := startPageFixture(t, func(o *DaemonOptions) { o.Agents = host })
+	f := startPageFixture(t, append(options, func(o *DaemonOptions) { o.Agents = host })...)
 	authDir := filepath.Join(wstestutil.CanonicalTempDir(t), "auth")
 	if err := os.MkdirAll(authDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -451,6 +451,64 @@ func TestHTTPAuthRouteRequestMutationAndReject(t *testing.T) {
 	}
 	waitHTTPAuthOutcomes(t, f.d, httpAuthTestRequester, 2)
 	f.expectError(t, "registrations", map[string]string{"request_id": missingID}, http.StatusNotFound, "request_not_found")
+}
+
+func TestHTTPAuthRouteRequestKeepsForgeMappingOnlyForSameTarget(t *testing.T) {
+	f := newHTTPAuthRouteFixture(t)
+	const gitHost = "git.example.test"
+	target, apiHost, err := wshttpauth.ForgeTarget(wshttpauth.ForgeGitLab, gitHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := httpAuthRouteProfile("example", target)
+	profile.GitHost, profile.APIHost = gitHost, apiHost
+	existing := f.save(t, map[string]any{"nonce": f.register(t, "", "").Nonce,
+		"profile": profile, "secret": map[string]string{"value": f.secret(t)}}).Slot
+
+	mutate := func(targetURL string) wshttpauth.Slot {
+		recipe := httpAuthTestRecipe()
+		recipe.TargetSlotID, recipe.TargetURL = existing.ID, targetURL
+		id := requestHTTPAuth(t, f.d, recipe)
+		return f.save(t, map[string]any{"nonce": f.register(t, id, "").Nonce, "request_id": id,
+			"profile": wshttpauth.Slot{}, "keep_secret": true, "confirm_mutation": true, "confirm_secret_reuse": true}).Slot
+	}
+	if got := mutate(target); got.GitHost != gitHost || got.APIHost != apiHost {
+		t.Fatalf("same target mapping = %q %q", got.GitHost, got.APIHost)
+	}
+	if got := mutate("https://other.example.test/v1"); got.TargetURL == target || got.GitHost != "" || got.APIHost != "" {
+		t.Fatalf("changed target = %+v", got)
+	}
+}
+
+// httpAuthFailingStore makes every save fail with an unrecognized error.
+type httpAuthFailingStore struct {
+	*wshttpauth.Store
+	err error
+}
+
+func (s httpAuthFailingStore) SaveIfGeneration(wshttpauth.Slot, wshttpauth.Material, uint64) (wshttpauth.Slot, error) {
+	return wshttpauth.Slot{}, s.err
+}
+
+func TestHTTPAuthRouteUnexpectedErrorLogsClassOnly(t *testing.T) {
+	log := &syncLogBuf{}
+	f := newHTTPAuthRouteFixture(t, func(o *DaemonOptions) { o.Log = log })
+	const marker = "synthetic-error-detail"
+	f.d.httpAuth.store = httpAuthFailingStore{Store: f.store, err: errors.New(marker)}
+	secret := f.secret(t)
+	f.expectError(t, "save", map[string]any{"nonce": f.register(t, "", "").Nonce,
+		"profile": httpAuthRouteProfile("example", "https://api.example.test/v1"), "secret": map[string]string{"value": secret}},
+		http.StatusInternalServerError, "internal")
+
+	text := log.String()
+	if !strings.Contains(text, "dashboard: HTTP auth route save: unexpected error class *errors.errorString\n") {
+		t.Fatal("missing fixed diagnostic line")
+	}
+	for _, v := range []string{marker, secret, "api.example.test"} {
+		if strings.Contains(text, v) {
+			t.Fatal("diagnostic log echoed a request or error value")
+		}
+	}
 }
 
 func TestHTTPAuthNonceSingleUseExpiryAndBound(t *testing.T) {

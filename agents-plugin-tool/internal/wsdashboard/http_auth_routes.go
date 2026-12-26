@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -158,6 +159,11 @@ func (d *Daemon) handleHTTPAuth(w http.ResponseWriter, r *http.Request) {
 		out, err = write(w, r)
 	}
 	if err != nil {
+		if _, code := httpAuthErrorCode(err); code == "internal" && d.log != nil {
+			// sub is one of the fixed route keys above. The class is the Go
+			// type only: an error message may carry request values.
+			fmt.Fprintf(d.log, "dashboard: HTTP auth route %s: unexpected error class %T\n", sub, err)
+		}
 		writeHTTPAuthError(w, err)
 		return
 	}
@@ -502,6 +508,11 @@ func httpAuthRequestSave(a *HTTPAuth, writer httpAuthWriter, intent httpAuthNonc
 		return wshttpauth.Slot{}, httpAuthFail(http.StatusConflict, "slot_mismatch")
 	case !body.ConfirmMutation:
 		return wshttpauth.Slot{}, httpAuthFail(http.StatusBadRequest, "confirm_mutation_required")
+	}
+	// A same-target edit that names neither forge host keeps the stored
+	// mapping. A new target never inherits one bound to the old target.
+	if cand.TargetURL == old.TargetURL && cand.GitHost == "" && cand.APIHost == "" {
+		cand.GitHost, cand.APIHost = old.GitHost, old.APIHost
 	}
 	if body.KeepSecret {
 		if old.Method != cand.Method {
