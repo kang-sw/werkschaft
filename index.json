@@ -512,6 +512,9 @@
         }
       }
     },
+    "261226-feat-preview-card-live-watch-session-persistence": {
+      "registered_at": "2026-12-26T13:04:02Z"
+    },
     "261226-feat-quota-footer-single-bar-meter": {
       "registered_at": "2026-12-26T09:42:24Z",
       "lease": {
