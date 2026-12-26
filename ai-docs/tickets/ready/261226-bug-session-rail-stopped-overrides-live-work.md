@@ -119,6 +119,28 @@ Steps (decisions per (8960)-(8967)):
 
 Verification boundary: the targeted commands in (8963), with failures reported verbatim.
 
+### Result (cd7e53729c) - 2026-12-27
+
+Landed on `impl/develop/proxy-edge-crib` (`ed51777340`, `f5c6400040`, `14561d8dad`, `572e52ae60`; merged with `develop` `fcbe5ecaed` at `cd7e53729c`):
+
+- `agents-plugin-tool/internal/wsdashboard/pageview_rail_row.go`: added `RailRow.LiveWork()`, `RailRow.StoppedLabel()`, and `railLiveForBusy()`, and split the `railRow` snapshot block so `Working`, `permission`, `Approval`, and `Failure` stay gated on `row.Exit == nil && (compacting || lifecycle != SessionStopped) && adapterPresent(snap, now)`, while `Subagents`, `runningAgents` (with `runningNativeAgents`), and `BackgroundTasks` also derive for non-compacting `SessionStopped` rows when `adapterPresent(snap, now)`. `SessionAsleep`, `railRowHover`, and `Stopped()` remain unchanged.
+- `agents-plugin-tool/internal/wsdashboard/rail_layout.go`: updated `railSetBusy` to propagate `Active` and child `kidBusy` onto `SessionStopped` rows via `railLiveForBusy()`, while gating worktree-wide `ExecJobs` on `r.Live && r.Lifecycle != SessionStopped` so project-wide exec jobs never light a stopped row even while its registration heartbeat is still fresh (`Live == true`, e.g. immediately after `child_exited`).
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl`: unified `hitip`, `rrow` `rstate`, and `rhc-pill` through `.StoppedLabel`, adding the `not (and (eq .Lifecycle "stopped") .LiveWork)` guard on the generic `.Stopped` branch in `rhc-pill` so live stopped rows emit neither `head.stopped` nor `hostexit.stopped`. No CSS, i18n, exec-chip, or non-rail template changes.
+- `agents-plugin-tool/internal/wsdashboard/rail_stopped_live_test.go`: added deterministic unit and markup tests covering cases (i)–(vii), aged vs fresh heartbeat boundaries, `SessionAsleep` preservation, and `rrow`/`hitip`/`rhc-pill` rendering in `ko` and `en`.
+
+Snapshot freshness verification (Background open question): verified in `internal/wsagent/runner_conversation.go:674`, `internal/wsdashboard/live_hosted.go:243`, `internal/wsagent/runner_conv.go:1114`, and `internal/wslive/snapshot.go:600-603` that an open hosted lead holds its `InProcessLiveSlot` (`KeepAliveInProcess()`) until conversation teardown (`closeSlot`), not host process exit (`HostStopped`), so `snap.InProcessLive` stays true and `adapterPresent(snap, now)` remains true while children update the lead's live state; once the slot closes or an external writer stops heartbeating, `snap.Stale(now)` turns true and leftovers stay zeroed.
+
+Verification on merged head `cd7e53729c` (local Mac, `env -u GOTMPDIR`, no `-race`):
+- `(cd agents-plugin-tool/frontend && node build.mjs)` — pass (built 106 bundles in 365ms).
+- `env -u GOTMPDIR go vet ./internal/wsdashboard` — pass (0 warnings).
+- `env -u GOTMPDIR WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -v ./internal/wsdashboard -run '^(TestRailStoppedLive|TestRailLifecycle|TestRailMarkupKidBusy|TestRailMarkupAvatarBadges|TestRailRowCompacting|TestRailProcesslessRows|TestRailBusy|TestRailMarkupBusy|TestBoardJSONGoldenParity|TestCSSClassesDoNotCollideAcrossModules|TestScriptLineStartMetadata)'` — pass (2.901s).
+- `env -u GOTMPDIR go test -count=1 ./internal/wstestutil -run '^TestTestwaitRatchet$'` — pass (2.597s).
+
+Decisions and review notes:
+- Compatibility tier: T0 (internal dashboard view model and server-rendered template only).
+- Decision (8965) refinement: excluded `SessionStopped` explicitly from worktree-wide `ExecJobs` (`r.Live && r.Lifecycle != SessionStopped && r.ExecJobs > 0`) because a newly stopped hosted lead still has `r.Live == true` until `LiveWindow` elapses.
+- Review (`lite`: `code-review-lite` + `code-review-performance:medium` over `fcbe5ecaed..cd7e53729c`): both clean, zero Critical/Important, no escalation signal. Note from review: stopped rows with live work now emit `data-busy="1"` / `data-active="1"` (consumed by virtual-group work styling), while `assets/dashboard-companion-stage-signals.js:95,122` still skips `.stopped` rows (pre-existing, out of scope for this Go/template-only change; no tray/companion completion edge change claimed).
+
 ## Constraints
 
 - T0 only: no wire, store, MCP, or hello change. Keep forward-tolerant rendering.
