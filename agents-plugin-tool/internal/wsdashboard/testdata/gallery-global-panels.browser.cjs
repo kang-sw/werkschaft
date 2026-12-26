@@ -9,7 +9,7 @@ const capturesDir = process.env.WS_GALLERY_GLOBAL_CAPTURES || '';
 const { runSelectionScenarios } = require('./gallery-global-cursor.browser.cjs');
 const STORE_PREFIX = 'ws.dashboard.cards.';
 const TID = 'term-gal-global-1';
-const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]/;
+const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|frame-ancestors.*\[::1\]/;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, label, ms = 12000) {
   const end = Date.now() + ms;

@@ -328,7 +328,9 @@ function createEnv(o = {}) {
   };
   vm.createContext(ctx);
   const liveGetById = doc.getElementById;
+  if (o.local !== false) root.setAttribute('data-sysopen', '1');
   if (!o.autoAttach) doc.getElementById = () => null;
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-frontend-capture.js'), ctx);
   if (o.chunker !== false && chunkerBuilt) vm.runInContext(chunkerJS, ctx);
   vm.runInContext(voicePttJS, ctx);
   vm.runInContext(voiceJS, ctx);

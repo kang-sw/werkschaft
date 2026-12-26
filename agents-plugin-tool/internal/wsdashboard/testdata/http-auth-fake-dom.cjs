@@ -128,11 +128,14 @@ function all(root, out = []) {
   return out;
 }
 
-function makeDoc() {
+function makeDoc(opts) {
   const doc = { activeElement: null, visibilityState: 'visible', listeners: [] };
   doc.createElement = (tag) => new FakeNode(doc, tag);
   doc.createTextNode = (text) => new FakeNode(doc, '', text);
+  doc.documentElement = new FakeNode(doc, 'html');
+  if (!opts || opts.local !== false) doc.documentElement.setAttribute('data-sysopen', '1');
   doc.body = new FakeNode(doc, 'body');
+  doc.documentElement.appendChild(doc.body);
   doc.getElementById = (id) => all(doc.body).find((n) => n.nodeType === 1 && n.id === id) || null;
   doc.addEventListener = (type, fn) => doc.listeners.push({ type, fn });
   doc.removeEventListener = (type, fn) => { doc.listeners = doc.listeners.filter((l) => l.type !== type || l.fn !== fn); };
