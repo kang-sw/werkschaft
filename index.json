@@ -685,7 +685,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:48:30Z"
+        "touched_at": "2026-12-26T17:49:09Z",
+        "impl": {
+          "branch": "impl/develop/motor-cadet-giver"
+        }
       }
     },
     "261227-bug-exec-chips-missing-in-badge-strip": {
