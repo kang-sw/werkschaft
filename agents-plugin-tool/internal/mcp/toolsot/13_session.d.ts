@@ -33,7 +33,7 @@ declare namespace ws {
      * Owner-enabled top-level leads only. Request an owner-approved hosted peer without blocking. Give an owner-facing reason for approval and recovery_context for compaction (max 16 KiB). Harness, model, effort and label prefill owner controls. The peer shares your worktree, cannot hire and grants no stop/close authority. Mail brings the outcome (approved, rejected, expired after 30 minutes or withdrawn) with recovery_context.
      * @returnShape { request_id: string; status: string; notice: string }
      * @tier 2
-     * @brief Request a hosted peer. Enabled top-level leads only.
+     * @brief Request a hosted peer. Enabled top-level lead only.
      */
     function request_hire(args: {
       /**
@@ -98,7 +98,7 @@ declare namespace ws {
     /**
      * Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [run] [--lane <lane>] [--profile <name>] -- <cmd>. The -- separator is required. Inspect with session.list_user_commands.
      * @tier 2
-     * @brief Upsert a hosted lead's command card. Users approve each run.
+     * @brief Upsert a hosted lead's command card; users approve runs.
      */
     function register_user_command(args: {
       /**

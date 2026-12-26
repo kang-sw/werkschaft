@@ -174,7 +174,7 @@ declare namespace ws {
      * A top-level lead or its executor can delegate broad searches of the board and cited files to a small read-only explorer. The English report includes a summary, exact lookup commands and gaps. Prefer direct reads for known IDs when available. Waits up to wait_sec, then returns async with agent_id and delivers the report by mail. Sync calls block ws/do. Call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Delegate read-only searches across the board and cited files.
+     * @brief Delegate read-only board and cited-file searches.
      */
     function explore(args: {
       /**
@@ -243,7 +243,7 @@ declare namespace ws {
     /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
-     * @brief Restore a board zip with backup. Inspect the result with whiteboard.query.
+     * @brief Restore a board zip with backup. Inspect: whiteboard.query.
      */
     function load(args: {
       /**
@@ -263,7 +263,7 @@ declare namespace ws {
     /**
      * For a top-level lead, or a store's support conversation, whose writes go to its own store only. Read the `tracker` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 2
-     * @brief Apply events as a top-level lead or as support for your own store only.
+     * @brief Apply events. Top-level or own-store support only.
      */
     function update(args: {
       /**
@@ -376,7 +376,7 @@ declare namespace ws {
      *   to: string | null; status: string | null; ts: string; }[] | null
      * };
      * @tier 2
-     * @brief Inspect stores and items as a top-level lead or store support.
+     * @brief Inspect stores and items. Top-level or store support.
      */
     function query(args: {
       /**
@@ -399,7 +399,7 @@ declare namespace ws {
      * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search an authorized wiki or inspect page history. Top-level lead or store support only.
+     * @brief Search an authorized wiki or page history. Top-level or store support only.
      */
     function query(args: {
       /**
@@ -456,7 +456,7 @@ declare namespace ws {
      * Signed edits for top-level leads or store support. Conflicts since base return both texts and tip. Other edits merge and return the next base.
      * @returnShape { wiki: string; op: string; path: string; commit: string; merged: boolean; created: boolean; images: { oid: string; name?: string }[]; warnings: { ref: string; kind: string; detail: string }[] }
      * @tier 2
-     * @brief Write, rename, delete or restore pages as a top-level lead or support for your own store.
+     * @brief Write, rename, delete or restore pages. Top-level or own-store support.
      */
     function update(args: {
       /**
@@ -531,7 +531,7 @@ declare namespace ws {
     /**
      * Show one item of your store as a card in your store's chat; the user can open it. For a store's support conversation only. An item of another store comes back as text, with no card.
      * @tier 2
-     * @brief Store support conversation only. Show an item card in chat or text for another store.
+     * @brief Store support chat only. Show an item card in chat; text for another store.
      */
     function show(args: {
       /**
@@ -554,7 +554,7 @@ declare namespace ws {
      * Send UI commands last. On narrow screens search, scope and view hide chat and later commands are lost, so use at most one of those operations.
      * @wireDesc For a store's support conversation only. Changes only your store's view while the chat is open. Find IDs with tracker.query. Send UI commands last with at most one search, scope or view. On narrow screens these hide chat and later commands are lost.
      * @tier 2
-     * @brief Store support conversation only. Search, focus or switch views. Find IDs with tracker.query.
+     * @brief Store support chat only. Search, focus or switch views. IDs: tracker.query.
      */
     function ui(args: {
       /**
@@ -592,7 +592,7 @@ declare namespace ws {
      * Read-only Git search over the user's local repositories covers log, show, grep, blame, or ls-files; suited for repo-wide content search over large Git-tracked trees. Call it without repo to list the roots it may read (project roots of non-agent sessions the local dashboard saw in the last 180 days, plus agent.git_search_roots), then pass one of them, or a directory inside one, as repo. options takes only flags from the command's allowlist, each value attached (--name=value, -n5); a refused flag's answer lists the accepted ones. Read a file's contents with show and a revision such as HEAD:path/to/file.
      * @wireDesc Read-only local Git search. Omit repo to list project roots from non-agent dashboard sessions seen in the last 180 days plus agent.git_search_roots. Read files with show and HEAD:path/to/file. Refused flags list allowed ones.
      * @tier 2
-     * @brief Search local Git history and tracked files read-only. Omit repo to list allowed roots.
+     * @brief Search local Git history and tracked files read-only. No repo lists roots.
      */
     function search(args: {
       /**

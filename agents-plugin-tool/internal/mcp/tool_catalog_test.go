@@ -402,8 +402,8 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			tiers   []ToolTier
 			max     int
 		}{
-			{"standard lead", lead, nil, 24500},
-			{"full lead", fullLead, nil, 32500},
+			{"standard lead", lead, nil, 24000},
+			{"full lead", fullLead, nil, 32000},
 			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, tierOneLeadByteCap},
 			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8100},
 		} {

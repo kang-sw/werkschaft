@@ -5,7 +5,7 @@ declare namespace ws {
      * [Deprecated T0 alias] Companion-work lead only. Worker forwarding does not grant access. Returns a structured deprecation notice. Brain replies directly in Companion Messenger without a Body relay.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] Brain now replies directly in Companion Messenger.
+     * @brief [Deprecated T0 alias] Brain replies in Companion Messenger.
      */
     function report(args: {
       /**

@@ -6,7 +6,7 @@ declare namespace ws {
    * @wireDesc Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.
    * @returnsGo mcp.curlToolResponse
    * @tier 2
-   * @brief Send HTTP with live lead access, managed credentials and bounded media files.
+   * @brief Send HTTP with live lead access, managed credentials, bounded media.
    * @additionalProperties false
    */
   function curl(args: {

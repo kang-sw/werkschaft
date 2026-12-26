@@ -161,7 +161,7 @@ declare namespace ws {
      * };
      * @catalogReturn { address: string; state: string; label?: string }[] | { active: { address: string; state: string; label?: string }[]; recent_inactive: { address: string; label?: string }[] }
      * @tier 1
-     * @brief List active children, up to 10 recent inactive names and counts for the rest.
+     * @brief List active children, up to 10 recent inactive, and rest counts.
      */
     function list(args: {
       /**
@@ -186,7 +186,7 @@ declare namespace ws {
      * Requires a lead or forwarding worker. Find agent.spawn role tiers, bundles, aliases and explicit <harness>.<size> or @lead.<size>. agent.reject_bare_spawn_tier can bar bare sizes. Unavailable routes explain why. Direct MCP defaults to text.
      * @returnsGo wsagent.AgentTiers
      * @tier 2
-     * @brief Find role, bundle, bare and explicit <harness>.<size> or @lead.<size> tiers.
+     * @brief Find role, bundle, bare, explicit <harness>.<size> or @lead.<size> tiers.
      */
     function tiers(args: {
       /**
@@ -265,7 +265,7 @@ declare namespace ws {
      * Requires lead/forwarder with workdir-write or full. Adds paths, commands or authority for a descendant within your reach. Paths/commands apply to ws tools now; authority/native access at next idle restart. External write: explicit workdir-write top-level interactive hosted lead can request Owner approval for an existing directory (ws tool write/delegate until revoked or lead close). Direct MCP defaults to text.
      * @returnsGo wsagent.AgentGrantResult
      * @tier 2
-     * @brief Grant a descendant paths, read-only commands or authority within your reach.
+     * @brief Grant a descendant paths, read-only commands or authority you hold.
      */
     function grant(args: {
       /** Your ws session key. */

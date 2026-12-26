@@ -6,7 +6,7 @@ declare namespace ws {
      * @wireDesc Hosted leads and workers with a transcript host can search retained audit and ring history without history opt-in. Use next_cursor to continue after the 64 MiB audit scan cap. See ws/doc for hit details.
      * @returnsGo wsdashboard.TranscriptSearchResponse
      * @tier 2
-     * @brief Search across compactions for yourself or owned descendants. Hits feed transcript.read.
+     * @brief Search compactions of yours/owned descendants; feeds transcript.read.
      */
     function search(args: {
       /**
@@ -70,7 +70,7 @@ declare namespace ws {
      * Requires a hosted lead or worker with a transcript host. No conv_history_access opt-in needed. Read one record with neighbors or page forward from the oldest retained record without id. Long records continue via next_cursor. history_evicted means the requested ID or span predates retained history.
      * @returnsGo wsdashboard.TranscriptReadResponse
      * @tier 2
-     * @brief Read verbatim history from one source for yourself or an owned descendant by ID or page.
+     * @brief Read verbatim history of yourself/owned descendant by ID/page.
      */
     function read(args: {
       /**

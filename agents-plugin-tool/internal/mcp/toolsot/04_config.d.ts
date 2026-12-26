@@ -5,7 +5,7 @@ declare namespace ws {
      * Inspect the resolved configuration path, overrides and read-only tuning-knob catalog. Check config.tune writers, field options, current values, harnesses and allowed/default scopes. Supply session_key to include session overrides and repo scope alongside project, global and builtin values.
      * @returnsGo mcp.configListView
      * @tier 2
-     * @brief Inspect resolved settings and the tuning catalog before writing a key.
+     * @brief Inspect resolved settings and tuning catalog before writing.
      */
     function list(args: {
       /**
@@ -30,7 +30,7 @@ declare namespace ws {
      * Leads can write or reset a setting by key. Check config.list for values, scopes and harnesses. Pass strings for scalar knobs, {tier, backend, model, effort} for agents.tier (project or global), and a profile object for worktree.profile.<name>. Harness buckets reject other backends. Route across harnesses via agent.tier_routing, whose project-only bare map redirects bare sizes. Repo scope leaves .ws-workflow/config.json unstaged. Include the reported path in your next git.commit.
      * @returnShape string | { schema_version: number; agents: { tiers?: Record<string, { provider?: string; backend?: string; model?: string; effort?: string; }>; model_aliases?: Record<string, Record<string, { provider?: string; backend?: string; model?: string; effort?: string; }> | null>; }; overrides?: Record<string, string>; structured_overrides?: Record<string, unknown>; legacy_copy?: { source: string; copied_at: string; }; warnings: string[]; }
      * @tier 2
-     * @brief Lead-only. Write or reset a setting at an allowed scope. Pass objects directly.
+     * @brief Lead-only. Write or reset an allowed-scope setting; pass objects.
      */
     function tune(args: {
       /**
@@ -68,7 +68,7 @@ declare namespace ws {
      * Resolve one key or an ordered batch through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys, never both. Bulk JSON isolates per-key errors. Manifest keys return typed values, falling back to defaults with warnings on invalid data. Other scalar keys return strings or unset. Profiles can return objects. Direct calls default to text, ws/do to JSON.
      * @returnShape { key: string; value: unknown; scope: string; warnings?: string[] } | { mode: "resolved-v1"; results: ({ key: string; ok: true; value: unknown; scope: string; warnings?: string[] } | { key: string; ok: false; error: { message: string } })[] }
      * @tier 2
-     * @brief Read one key or an ordered batch with scope provenance. Choose key or keys.
+     * @brief Read one key or ordered batch with scope provenance.
      * @schemaOneOf [{"not":{"required":["keys"]},"required":["key"]},{"not":{"required":["key"]},"required":["keys"]}]
      */
     function get(args: {
@@ -101,7 +101,7 @@ declare namespace ws {
      * @returnsGo mcp.resolveAgentTierResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Resolve a tier to backend, model and effort with harness fallback.
+     * @brief Resolve a tier to backend, model, effort; harness fallback.
      */
     function resolve_agent(args: {
       /**
