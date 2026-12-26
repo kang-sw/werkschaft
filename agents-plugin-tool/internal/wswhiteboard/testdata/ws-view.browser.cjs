@@ -215,6 +215,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await tileA.locator(".wsv-tile-title").click();await pause(200);
   assert.equal(await tileA.getAttribute("data-ws-active"),"true");
   assert.equal(await shell3.locator(".wsv-slot-item.wsv-slot-dim").count(),3);
+  // The dim is an opacity transition (--wsv-dur); read it once it has settled.
+  await shell3.locator(".wsv-slot-item.wsv-slot-dim").evaluateAll(ns=>Promise.all(ns.flatMap(n=>n.getAnimations()).map(a=>a.finished.catch(()=>{}))));
   const dimOpacities=await shell3.locator(".wsv-slot-item.wsv-slot-dim").evaluateAll(ns=>ns.map(n=>getComputedStyle(n).opacity));
   for(const op of dimOpacities)assert.equal(op,"0.48","dimmed sibling opacity 0.48");
   assert.equal(await shell3.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0);

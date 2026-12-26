@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -98,6 +99,20 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		o.Sessions = &boardJSONPageFake{pageFake: o.Sessions.(*pageFake)}
 	})
 	writeTestPNG(t, filepath.Join(f.project, "relay.png"), color.RGBA{R: 40, G: 140, B: 220, A: 255})
+	if anchor {
+		// The session the anchor script swaps to: a board without open
+		// questions, so no dock reserve may follow it from boardsession.
+		calm := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{Name: "calm", Body: "<p>Calm board without open questions.</p>"}}}
+		board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(calm, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := f.src.page("livesession")
+		page.HasBoard = true
+		page.Board = board
+		f.src.setPage("livesession", page)
+		f.d.Index().Refresh()
+	}
 	var mu sync.Mutex
 	st := &wswhiteboard.State{}
 	tick := 0
@@ -128,6 +143,10 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		case "motion":
 			st = &wswhiteboard.State{}
 			apply(`<wb:topic name="alpha"><wb:log>Initial log</wb:log><wb:add class="policy"><wb:title>Choose a release</wb:title><wb:option>Stable</wb:option><wb:option>Preview</wb:option></wb:add></wb:topic>`)
+		case "reply-append":
+			// A log lands folded in a 1-line run ((7595)=a), where arrival
+			// motion never plays; a reply stays an exposed row.
+			apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>Append %d</wb:reply></wb:topic>", tick+1))
 		case "motion-edit":
 			// Change exactly one existing card without regrouping any log rows.
 			st.Seq++
@@ -163,6 +182,12 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			apply("<wb:topic name=\"alpha\"><wb:reply>Mixed arrival.</wb:reply></wb:topic>")
 		case "anchor-burst":
 			apply("<wb:topic name=\"alpha\"><wb:reply>First arrival.</wb:reply><wb:reply>Second arrival.</wb:reply></wb:topic>")
+		case "anchor-runway":
+			// An ask-free topic taller than the board leads it, so beta's
+			// docked asks sit wholly below the fold at the top.
+			for i := 1; i <= 24; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"runway\"><wb:reply>Runway row %02d. %s</wb:reply></wb:topic>", i, strings.Repeat("Context that keeps the questions below the fold. ", 8)))
+			}
 		case "selection":
 			// Keep e1 (reply or panel) keyed while changing its body and a
 			// sibling in the same publication. Panel versioning is tested separately.
@@ -226,6 +251,9 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			for i := 0; i < 160; i++ {
 				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d. %s</wb:log></wb:topic>", i, strings.Repeat("Deferred log content wraps across the board. ", 8)))
 			}
+			// The head recap line shows the latest log when no recap is set; an
+			// explicit one-line recap keeps the metadata op from resizing the head.
+			st.Topics[0].Recap = "Metadata initial"
 		case "closed":
 			st = closedTopicsBoard(2*wswhiteboard.ClosedCap + 3)
 			apply("<wb:topic name=\"alpha\"><wb:log>Open topic</wb:log></wb:topic>")
@@ -252,8 +280,18 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		if op == "metadata" {
 			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
 		}
-		if anchor && len(view.Topics) == 2 && (view.Topics[0].Name == "alpha") != alphaFirst {
-			view.Topics[0], view.Topics[1] = view.Topics[1], view.Topics[0]
+		if anchor {
+			// alpha/beta follow alphaFirst; the runway topic, once published, leads.
+			rank := func(name string) int {
+				switch {
+				case name == "runway":
+					return 0
+				case (name == "alpha") == alphaFirst:
+					return 1
+				}
+				return 2
+			}
+			sort.SliceStable(view.Topics, func(i, j int) bool { return rank(view.Topics[i].Name) < rank(view.Topics[j].Name) })
 		}
 		if op == "ordered" || op == "reverse" || op == "both-headers" {
 			// Move the framed topic itself through the existing card placement path.

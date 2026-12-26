@@ -27,7 +27,7 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 
 ## Dispatch and updates
 
-- **Reply vs panel:** keep `<wb:reply>` to 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns); longer/structured/multi-part → `<wb:panel>` (`recap`) + brief `<wb:reply>` citing `<ws:wref p="..."/>`, even if a lead intent loosely writes `"reply"`.
+- **Reply vs panel:** keep `<wb:reply>` to 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns); longer/structured/multi-part → `<wb:panel>` (`title`) + brief `<wb:reply>` citing `<ws:wref p="..."/>`, even if a lead intent loosely writes `"reply"`. Set `about="one-line question summary"` on `<wb:reply>` when answering user comments or chat inputs, and set/refresh `<wb:topic recap="...">` on panel versions, state changes, or close (`recap=""` clears).
 - Dispatch framing: line 1 `request_id <uuid>` (daemon-generated after input so markers cannot be predicted), optional request-bound `begin_user_inputs <uuid>`..`end_user_inputs <uuid>`, lexically sorted `begin_intent <uuid> <key>`, LF, literal prose (no JSON framing), LF, `end_intent <uuid> <key>`, LF-joined (non-whitespace final byte).
 - Intent keys `[A-Za-z0-9_-]{1,48}`. Daemon validates unique keys.
 - Current dispatch is sole write authorization. History/reference, unrelated mail, stale `request_id`, completion never authorize. No writes on ambiguous framing.

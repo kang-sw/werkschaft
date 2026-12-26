@@ -3,7 +3,7 @@ kind: print
 ---
 # Whiteboard
 
-Board: **topics** (subjects), **panels (`pN`)** (drafts/state), **log** (newest log/panel `recap` headlines), **items (`(nn)`)** (asks/verbatim answers), **states** below.
+Board: **topics** (subjects, `recap` head), **panels (`pN`)** (drafts/state), **log** (1-line rows; newest log/panel `title` fallback headline), **items (`(nn)`)** (asks/verbatim answers), **states** below.
 
 ## Rules
 
@@ -31,13 +31,13 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 
 ```xml
 <!-- ? = optional (omit only ? itself in XML), one target for relate/unrelate, id/ids, no role on ticket, wb:floor raises counter to id only if higher -->
-<wb:topic name="topic-stem" label?="Title">
-  <wb:panel name?="state" id?="pN" recap?="one-line" src?="path">
+<wb:topic name="topic-stem" label?="Title" recap?="one-line">
+  <wb:panel name?="state" id?="pN" title?="one-line" src?="path">
     Markdown, or <wb:raw>raw HTML / <ws:view></wb:raw>, or:
     <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
   </wb:panel>
   <wb:log>one-line inline Markdown log</wb:log>
-  <wb:reply about?="short context" panel?="panel-name|pN">1–2 short sentences, compact Markdown and raw <ws:wref .../></wb:reply>
+  <wb:reply about?="one-line question summary" panel?="panel-name|pN">1–2 short sentences, compact Markdown and raw <ws:wref .../></wb:reply>
   <wb:add id?="12" class="policy|technical|announced|check">
     <wb:title>inline Markdown</wb:title>
     <wb:option?>choice (policy only; auto a, b, c)</wb:option>
@@ -60,9 +60,10 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 - Link active descendant `agent`s (and `wb:unrelate` when done/replaced), `ticket`s (no `role`), and related `topic`s via `wb:relate` in the same update; blocking waits use `wb:state value="waiting" on="..."`.
 <!-- /lead-only -->
 
-- `wb:log`: one-line status milestone; older fold to latest 3; newest is headline.
-- `wb:reply`: direct answer: 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns); stays expanded inline as a one-shot message, reopens closed topic.
-- Longer/structured/multi-part → `wb:panel` (`recap`) + brief `wb:reply` with `<ws:wref p="..."/>`.
+- `wb:topic recap`: one-line situation summary; refresh on panel version, state change, or close (`""` clears; recap-only group OK; omission warns).
+- `wb:log`: one-line status milestone; folds to 1-line rows.
+- `wb:reply`: direct answer: 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns); stays expanded inline as a one-shot message, reopens closed topic. Set `about` when answering user comments/chat.
+- Longer/structured/multi-part → `wb:panel` (`title`) + brief `wb:reply` with `<ws:wref p="..."/>`.
 - Reply parser:
   - `about`/`panel`: optional single trimmed UTF-8 lines ≤1024 B/≤128 B; `panel` `name`/`pN` (unresolved warns; posts); no other attributes or duplicate `about`/`panel`.
   - Body: non-empty valid UTF-8 ≤65,536 B before/after `<` escaping; no `U+FDD0`.
@@ -71,14 +72,14 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 - `wb:reply panel`: pairs reply to summarized panel; same update (any order) or adjacent stream = one card: header, always-visible reply, collapsible body.
   - Later reply naming earlier panel: chronological `re: #pN` chip; unresolved name waits until written.
   - Selectors topic-local; other-topic `pN` only links (no card); use `panel`, not repeated content.
-- `wb:panel`: long-form/multi-paragraph explanation, comparison, durable doc, state, mockup, or `<ws:view>`; new ones need `recap`.
+- `wb:panel`: long-form/multi-paragraph explanation, comparison, durable doc, state, mockup, or `<ws:view>`; new ones need `title`.
 
 - Items: classes `policy`/`technical`/`announced`/`check`; **only `policy`** takes options `a`/`b`/`c`, `wb:recommend` (`a: <why>`); omit `id` to mint or ticket ID.
 - Policy `value`: letter (optionally `, <text>`), or `""` for note-only comments (records `commented`). Answer the policy note then patch `status="open"` or add a follow-up ask to re-ask. Other classes use `ok`, `no` or text.
 - Patches: status `open`/`withdrawn`/`superseded`. `clear` takes space-separated `options`/`links` and each prohibits only its same named field (`options` with `<wb:option>`, `links` with `<wb:link>`).
 - Patch edits: title/class/options or reopen re-asks; policy conversion: `status="open"`, `class="policy"`, options together.
 - Panels (parser): reuse `name` or `id="pN"` versions the panel. `wb:change` patches the latest version (`wb:old` matches once, empty `wb:new` deletes).
-- Panel granularity: open a new named `wb:panel` (distinct `name`, concise `recap`) on each new independently reviewable sub-step or milestone; reuse `name`/`id="pN"` or `wb:change` only to revise the same artifact or update a single live state panel; a live state panel is a compact current snapshot, so rewrite/prune completed or superseded entries rather than append-only logging. More detail inside the current checkpoint stays in its panel; a checkpoint needing its own citation or review decision opens a new panel. `<v:beat>` sections (a `<ws:view>` section) sit inside one panel; they do not replace a new panel on a sub-step transition.
+- Panel granularity: open a new named `wb:panel` (distinct `name`, concise `title`) on each new independently reviewable sub-step or milestone; reuse `name`/`id="pN"` or `wb:change` only to revise the same artifact or update a single live state panel; a live state panel is a compact current snapshot, so rewrite/prune completed or superseded entries rather than append-only logging. More detail inside the current checkpoint stays in its panel; a checkpoint needing its own citation or review decision opens a new panel. `<v:beat>` sections (a `<ws:view>` section) sit inside one panel; they do not replace a new panel on a sub-step transition.
 - Panel `src`: snapshots once—re-post edits; never mix with body/`wb:change`; full HTML via `src` only.
 - Panel Markdown: payloads/`wb:option`/`wb:why`/`wb:recommend`: block Markdown (local `![alt](path)`; no external loads); titles inline Markdown; HTML blocks stay HTML across blank lines until closed.
 - Backtick-wrap angle-bracket text (`` `Vec<T>` ``) or it vanishes as unknown HTML tag.

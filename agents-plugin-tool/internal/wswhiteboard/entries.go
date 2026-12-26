@@ -233,11 +233,22 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 			}
 		}
 	}
-	recap, recapOK := cmd.Attr("recap")
-	if patch && !recapOK {
+	// title is canonical; recap= is a hidden deprecated alias (warned at the
+	// accept site in applyCommands). Both fill the same stored Entry.Recap;
+	// when both are given title wins.
+	title, hasTitle := cmd.Attr("title")
+	alias, hasAlias := cmd.Attr("recap")
+	var recap string
+	var recapOK bool
+	switch {
+	case hasTitle:
+		recap, recapOK = title, wsxmlcmd.NonEmpty(p, cmd.At("title"), title)
+	case hasAlias:
+		recap, recapOK = alias, wsxmlcmd.NonEmpty(p, cmd.At("recap"), alias)
+	case patch:
 		recap, recapOK = latest.Recap, latest.ID != ""
-	} else {
-		recap, recapOK = wsxmlcmd.RequiredAttr(p, cmd, "recap")
+	default:
+		recap, recapOK = wsxmlcmd.RequiredAttr(p, cmd, "title")
 	}
 	sourceRoot := env.SourceRoot
 	body := cmd.Body

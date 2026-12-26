@@ -80,7 +80,7 @@ func attributed(cmd command, author string) command {
 		attrs := make([]wsxmlcmd.Attr, len(cmd.Attrs))
 		copy(attrs, cmd.Attrs)
 		for i := range attrs {
-			if attrs[i].Name == "recap" {
+			if attrs[i].Name == "title" || attrs[i].Name == "recap" {
 				if recap := strings.TrimSpace(attrs[i].Value); recap != "" {
 					attrs[i].Value = prefix + recap
 				}

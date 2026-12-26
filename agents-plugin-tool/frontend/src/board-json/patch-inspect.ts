@@ -102,7 +102,8 @@ export function isClientOnlyElement(node: Node): boolean {
     cl.contains(CHOICE_NOTICE_CLASS) ||
     cl.contains("bpc-pending-pill") ||
     cl.contains("sheet-width") ||
-    cl.contains("doc-frame-next")
+    cl.contains("doc-frame-next") ||
+    cl.contains("wb-pg-ui")
   );
 }
 

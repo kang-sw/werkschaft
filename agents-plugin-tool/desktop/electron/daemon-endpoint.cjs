@@ -635,10 +635,19 @@ function locksViewMatchesPlan(plan, locksView) {
   return !locksViewConflicts(locksView, plan.domains, { legacy: plan.legacy === true });
 }
 
-// { kind: 'stopped' | 'incomplete' (remaining, remainingItems) |
+// The daemon's count of external launcher MCP sessions open at the stop
+// (proxy_sessions), or undefined when it is absent (an older daemon) or
+// not a non-negative safe integer: callers read undefined as unknown.
+function proxySessionsOf(answer) {
+  const value = ownField(answer, 'proxy_sessions');
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+// { kind: 'stopped' (proxySessions?) | 'incomplete' (remaining, remainingItems) |
 // 'unsupported' | 'unauthorized' | 'already-stopping' | 'unknown' }.
 // On 409, remaining is the original wire count and remainingItems the
-// projected records (see full-stop-diagnostics.cjs).
+// projected records (see full-stop-diagnostics.cjs). A stopped outcome
+// carries proxySessions only when the daemon reported a valid count.
 function classifyFullStop(status, body) {
   let answer = null;
   try {
@@ -648,7 +657,11 @@ function classifyFullStop(status, body) {
   const error = typeof answer?.error === 'string' ? answer.error : null;
   const remaining = Array.isArray(answer?.remaining) ? answer.remaining : null;
   switch (status) {
-    case 202: return answer && answer.shutting_down === true && remaining && remaining.length === 0 ? { kind: 'stopped' } : { kind: 'unknown' };
+    case 202: {
+      if (!(answer && answer.shutting_down === true && remaining && remaining.length === 0)) return { kind: 'unknown' };
+      const proxySessions = proxySessionsOf(answer);
+      return proxySessions === undefined ? { kind: 'stopped' } : { kind: 'stopped', proxySessions };
+    }
     case 409: {
       if (!(remaining && remaining.length)) return { kind: 'unknown' };
       // A 409 claiming shutting_down is contradictory (the daemon

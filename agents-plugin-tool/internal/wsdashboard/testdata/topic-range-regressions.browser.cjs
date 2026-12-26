@@ -162,9 +162,9 @@ const SEL = 'section.topic[data-topic="range"]';
         await page.waitForFunction(sel => !document.querySelector(sel + ' .history-gap[data-gap-dir="both"]'), SEL);
       }
     } else if (finding === 'FOLD') {
-      // The latest batch is one long log run, folded but for the latest
-      // three. A closed fold counts at its expanded height, so the initial
-      // fill reads no range page, instead of every page until 1000 collapsed px.
+      // The latest batch is one long log run, folded whole into a 1-line run
+      // (no latest-three tail since the 1-line fold runs). A closed fold
+      // counts at its expanded height, so the initial fill reads no range page, instead of every page until 1000 collapsed px.
       const m = await page.evaluate(sel => {
         const h = document.querySelector(sel + ' .wb-history'), f = h.querySelector('.history-live details.wb-lfold');
         if (!f) return null;
@@ -184,7 +184,7 @@ const SEL = 'section.topic[data-topic="range"]';
         const row = live.querySelector('[id="e140"]').closest('.timeline-row');
         return { row: row.getAttribute('data-row'), count: row.getAttribute('data-count'), key: f.getAttribute('data-key'), n: f.querySelectorAll('.wb-entry').length, lbl: f.querySelector('.lbl').textContent };
       }, SEL);
-      assert.deepEqual([loaded.row, loaded.count, loaded.key, loaded.n, loaded.lbl.split(' ')[0]], ['e101', '40', 'system:e141', 47, '47'], 'FOLD: eager rows after the load ' + JSON.stringify(loaded));
+      assert.deepEqual([loaded.row, loaded.count, loaded.key, loaded.n, loaded.lbl.split(' ')[0]], ['e101', '40', 'system:e141', 50, '50'], 'FOLD: eager rows after the load ' + JSON.stringify(loaded));
     } else throw new Error('unknown finding ' + finding);
     await settled();
     assert.deepEqual(errors, [], 'no browser errors');

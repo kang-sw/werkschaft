@@ -1360,7 +1360,6 @@ internal/wswhiteboard/testdata/history-autofold.cjs	run	wait-for-timeout	p.waitF
 internal/wswhiteboard/testdata/history-autofold.cjs	run	wait-for-timeout	p.waitForTimeout(1800)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/history-autofold.cjs	run	wait-for-timeout	p.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/history-autofold.cjs	run	wait-for-timeout	p.waitForTimeout(300)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wswhiteboard/testdata/history-autofold.cjs	run	wait-for-timeout	p.waitForTimeout(600)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/history-fold-bar.cjs	(top)	wait-for-timeout	m.waitForTimeout(200)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/history-fold-bar.cjs	(top)	wait-for-timeout	p.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/history-fold-bar.cjs	(top)	wait-for-timeout	p.waitForTimeout(300)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

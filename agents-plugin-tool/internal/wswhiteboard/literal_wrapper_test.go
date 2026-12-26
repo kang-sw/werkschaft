@@ -17,7 +17,7 @@ func literalWrapperContextInputs() []string {
 
 func literalPanelOriginInputs() []string {
 	return []string{
-		"<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">`<wb:change><wb:old>x</wb:panel><wb:foo>y</wb:old><wb:new>z</wb:new></wb:change></wb:panel><wb:log>q </wb:foo>` </wb:panel><wb:log>r</wb:log></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">`<wb:change><wb:old>x</wb:panel><wb:foo>y</wb:old><wb:new>z</wb:new></wb:change></wb:panel><wb:log>q </wb:foo>` </wb:panel><wb:log>r</wb:log></wb:topic>",
 		"<wb:topic name=\"t\"><wb:panel name=\"p\">`<wb:change><wb:old>x</wb:panel>y`</wb:old><wb:new>z</wb:new></wb:change></wb:panel></wb:topic>",
 	}
 }
@@ -81,7 +81,7 @@ func TestLiteralWrapperContextApplyNoSilentMerge(t *testing.T) {
 	const seedBody = "S[a ` b</wb:old><wb:new>c</wb:new></wb:change><wb:change><wb:old>x </wb:change> y ` z]"
 	const want = "S[c</wb:old><wb:new>c</wb:new></wb:change><wb:change><wb:old>w]"
 	st := &State{}
-	seed := `<wb:topic name="t"><wb:panel name="p" recap="r"><![CDATA[` + seedBody + `]]></wb:panel></wb:topic>`
+	seed := `<wb:topic name="t"><wb:panel name="p" title="r"><![CDATA[` + seedBody + `]]></wb:panel></wb:topic>`
 	if out, p := Apply(st, seed, testEnv()); len(p) != 0 || out.Accepted != 1 {
 		t.Fatalf("seed: %+v %v", out, p)
 	}

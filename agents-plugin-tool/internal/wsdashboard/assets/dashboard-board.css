@@ -143,6 +143,11 @@ details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > 
 details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .sheet-width { grid-column: 4; grid-row: 1; height: 22px; }
 details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .d-min { grid-column: 5; grid-row: 1; }
 .mockup-wrap[data-zoom] > iframe.doc-frame { width: 100%; height: 100%; zoom: var(--wb-zoom, 1); }
+/* A document frame never measured yet (no kept height) reserves a band in a
+   shown panel, so the per-frame near gate (dashboard-frames.js frameOwnNear)
+   sees a tall topic's open panels apart rather than all at one 0px line. */
+section.topic { --wb-frame-reserve: 240px; }
+section.topic div.doc-frame[data-srcdoc]:not([style*="height"]) { min-height: var(--wb-frame-reserve); }
 @media (max-width: 640px) { .bcard[data-max] .bc-in { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 /* Maximized board topics and panels. */
 .tbar :is(.d-max, .d-min) { color: inherit; opacity: .45; }
@@ -160,7 +165,7 @@ details.entry-panel[open][data-max] { display: flex; flex-direction: column; ove
 details.entry-panel[open][data-max]::details-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 details.entry-panel[open][data-max] > summary { flex: 0 0 auto; }
 details.entry-panel[open][data-max] > :not(summary):not(.doc-body) { flex: 0 0 auto; }
-details.entry-panel[open][data-max] > .doc-body { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; display: flex; flex-direction: column; overflow: hidden; }
+details.entry-panel[open][data-max] > .doc-body { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; overflow: hidden; }
 details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
 @media (max-width: 640px) { section.topic[data-max], details.entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 /* Paired reply cards (div.entry-panel): the same panel actions sit in the
@@ -180,7 +185,7 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > .d-zoom-grp { display: inline-flex; }
 .wb-paired-b > .entry-panel[data-max] > [data-panel-note-slot] { grid-row: 2; }
 .wb-paired-b > .entry-panel[data-max] > .wb-pair-reply { grid-row: 3; }
-.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body { grid-row: 6; min-height: 0; margin: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body { grid-row: 6; min-height: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; overflow: hidden; }
 .wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body[hidden] { display: none; }
 .wb-paired-b > .entry-panel[data-max] > .entry-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
 .wb-paired-b > .entry-panel[data-max] > .entry-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }

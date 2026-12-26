@@ -176,7 +176,7 @@ func TestStaleNudgeUsesLogAndPanelActivity(t *testing.T) {
 		name, command string
 	}{
 		{"log-only", `<wb:log>Current state</wb:log>`},
-		{"panel-only", `<wb:panel recap="Current panel">payload</wb:panel>`},
+		{"panel-only", `<wb:panel title="Current panel">payload</wb:panel>`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var commands strings.Builder

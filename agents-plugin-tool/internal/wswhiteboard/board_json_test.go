@@ -101,7 +101,7 @@ func TestBoardJSONParityAndLegacyBytes(t *testing.T) {
 	pairs := replyPairingHistoryFixture()
 	states := map[string]*State{"sample": sampleState(), "stream": streamFixture(), "lazy": lazyFixture(t), "pairs": &pairs, "empty": {}}
 	rich := &State{}
-	mustApply(t, rich, `<wb:topic name="rich"><wb:add class="policy"><wb:title>Choice</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>Reason</wb:why></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Technical</wb:title></wb:add><wb:add class="announced"><wb:title>Announced</wb:title></wb:add><wb:panel name="design" recap="first">first body</wb:panel><wb:panel name="design" recap="second">second body &lt;ws:wref q="1"/&gt;</wb:panel><wb:reply>answer</wb:reply><wb:log>Latest &lt;ws:wref q="1"/&gt;</wb:log></wb:topic>`)
+	mustApply(t, rich, `<wb:topic name="rich"><wb:add class="policy"><wb:title>Choice</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>Reason</wb:why></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Technical</wb:title></wb:add><wb:add class="announced"><wb:title>Announced</wb:title></wb:add><wb:panel name="design" title="first">first body</wb:panel><wb:panel name="design" title="second">second body &lt;ws:wref q="1"/&gt;</wb:panel><wb:reply>answer</wb:reply><wb:log>Latest &lt;ws:wref q="1"/&gt;</wb:log></wb:topic>`)
 	states["rich"] = rich
 	for name, st := range states {
 		for _, lazy := range []bool{false, true} {
@@ -279,7 +279,7 @@ func shellNodeKey(kind string) bool {
 
 func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="active"><wb:add class="policy"><wb:title>Question</wb:title><wb:option>one</wb:option><wb:option>two</wb:option></wb:add><wb:add class="technical"><wb:title>Reference target</wb:title></wb:add><wb:panel name="design" recap="Design">Panel references <ws:wref topic="active"/></wb:panel><wb:log>Log references <ws:wref topic="active"/></wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="active"><wb:add class="policy"><wb:title>Question</wb:title><wb:option>one</wb:option><wb:option>two</wb:option></wb:add><wb:add class="technical"><wb:title>Reference target</wb:title></wb:add><wb:panel name="design" title="Design">Panel references <ws:wref topic="active"/></wb:panel><wb:log>Log references <ws:wref topic="active"/></wb:log></wb:topic>`)
 	cache := map[string]NodeRender{}
 	counts := map[string]int{}
 	inside := false
@@ -352,7 +352,9 @@ func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 	}
 	mustApply(t, st, `<wb:topic name="active"><wb:log>One appended log</wb:log></wb:topic>`)
 	appended := build()
-	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 6 {
+	// The appended log joins the run row after the panel ((8405)), so that
+	// run's summary node re-renders along with the two log entries.
+	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 7 {
 		t.Fatalf("append render %+v", counts)
 	}
 	d, changed := appended.DeltaFrom(base)
@@ -412,7 +414,7 @@ func TestBoardJSONSemanticIdentitiesAndInputs(t *testing.T) {
 		if v.Topics[i].Name == "inputs" {
 			// This fixture tests all four headers as live topology. Gap selection
 			// itself is covered by the lazy-history parity fixtures above.
-			v.Topics[i].Timeline = []timelinePart{{Rows: allTimelineRows(v.Topics[i])}}
+			v.Topics[i].Timeline = []timelinePart{{Rows: runTimelineRows(v.Topics[i])}}
 		}
 	}
 	b := assertBoardParity(t, v, BoardJSONReuse{})

@@ -85,6 +85,17 @@ function snapshot({ html, sel }) {
     }, SEL);
     await frames();
     assert.deepEqual(requests.map(r => r.query), [], 'opening the board reads no topic history');
+    // Every log now folds into a 1-line run, so the fixture topic fits the
+    // viewport; give the scroller room below so an insert above the reader
+    // can be compensated (the anchor checks below need scroll travel). A
+    // sheet, not inline style: the live update below replaces the section;
+    // padding, not margin: a trailing margin adds no scroll overflow.
+    await page.evaluate(sel => {
+      const s = document.createElement('style');
+      s.textContent = `${sel}{padding-bottom:3000px}`;
+      document.head.appendChild(s);
+    }, SEL);
+    await frames();
     const initial = await gaps();
     assert.deepEqual(initial.map(g => [g.lazy, g.after, g.before]), [[true, '0', '141'], [true, '141', '181']], 'leading and middle lazy gaps');
     const leadCount = +initial[0].count;

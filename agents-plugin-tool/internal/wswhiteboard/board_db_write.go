@@ -156,6 +156,8 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 		if err := b.stampFreshLocked(work, beforeEntry, afterApply); err != nil {
 			return out, problems, false, err
 		}
+		// Inputs are stamped only now, so the missing-about warning is read here.
+		out.Warnings = append(out.Warnings, ReplyAboutWarnings(work, beforeEntry)...)
 	}
 	if err := b.commitWorkLocked(work, out.MockupBundles); err != nil {
 		return out, problems, false, err

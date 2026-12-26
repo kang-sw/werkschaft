@@ -46,7 +46,7 @@ func renderWhiteboardSummariesFor(board *wswhiteboard.State, readTool string) st
 	var items []topicEntry
 	totalLen := len("\n### Whiteboard topics\n")
 	for _, t := range res.Topics {
-		if t.Closed || t.LatestSummary == nil {
+		if t.Closed || t.Recap == "" && t.LatestSummary == nil {
 			continue
 		}
 		row := sessionTopicRow(board, t)
@@ -105,7 +105,13 @@ func sessionTopicRow(board *wswhiteboard.State, t wswhiteboard.QueryTopic) strin
 	if name == "" {
 		name = t.Name
 	}
-	return "- " + name + ": " + strings.ReplaceAll(board.TextRefs(t.LatestSummary.Summary()), "\n", "\n  ") + "\n"
+	// A stored topic recap wins; the latest agent line or panel recap is the
+	// fallback.
+	summary := t.Recap
+	if summary == "" {
+		summary = t.LatestSummary.Summary()
+	}
+	return "- " + name + ": " + strings.ReplaceAll(board.TextRefs(summary), "\n", "\n  ") + "\n"
 }
 
 // The shared agent.list classifier and inactive summary remain unchanged.

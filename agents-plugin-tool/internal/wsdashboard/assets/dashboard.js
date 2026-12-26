@@ -378,8 +378,13 @@
   // (SHUT_KEY), each "<session>/<data-key>": the key names the entry, so an
   // overwrite (a new entry under the same panel id) is not matched and
   // opens by the server's default again. Opening the panel by hand removes
-  // it; beyond SHUT_CAP the least recently folded is dropped.
-  var SHUT_KEY = "ws.dashboard.panelshut", SHUT_CAP = 200, shutSet = null;
+  // it; beyond SHUT_CAP the least recently folded is dropped. Only a toggle
+  // the reader asked for (the panel's _wbPanelIntent mark, set by the
+  // whiteboard's fold controls) is written: a server-closed default, a morph
+  // or a restore never is. The v2 key drops the old list once, since it
+  // mixed such programmatic folds with the reader's own (8291).
+  var SHUT_KEY = "ws.dashboard.panelshut.v2", SHUT_OLD = "ws.dashboard.panelshut", SHUT_CAP = 200, shutSet = null;
+  if (load(SHUT_OLD) !== null) save(SHUT_OLD, null);
   function isPanel(d) { return d.classList.contains("entry-panel") && d.hasAttribute("data-key"); }
   // A paired reply card is a div.entry-panel, not a <details>; the board's
   // shared disclosure helper (stream.js, window.wbPanel) reads and drives both.
@@ -444,10 +449,14 @@
     // A graft's temporary open attribute is not an actual reader open.
     // Shared panel policy accepts folds, but acknowledges updates only on
     // explicit summary/navigation intent. Historical folds keep this path.
+    // Read the reader's mark first: the shared policy consumes it.
+    var intent = isPanel(d) ? d._wbPanelIntent : null;
     if (isPanel(d) && /^p[1-9][0-9]*$/.test(d.getAttribute("id") || "") && window.wbHistory && window.wbHistory.panelToggle && !window.wbHistory.panelToggle(d)) return;
     var k = openKey(d), open = foldOpen(d);
     if (k) openState[k] = open;
-    if (isPanel(d)) shutPut(shutId(d), !open);
+    if (!isPanel(d)) return;
+    if (d._wbPanelIntent === intent) delete d._wbPanelIntent;
+    if (intent && intent.user && intent.open === open) shutPut(shutId(d), !open);
   }, true);
   function restoreOpenOne(d) {
     if (isPeer(d)) { d.open = load(PEER_KEY + d.getAttribute("data-peer")) === "1"; if (typeof syncTurnAria === "function") syncTurnAria(d); return; }

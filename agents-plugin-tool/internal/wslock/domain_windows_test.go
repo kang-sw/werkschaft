@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -912,6 +913,283 @@ func TestWindowsDomainPeerHandlePinsUntilExplicitFence(t *testing.T) {
 	}
 	if empty, err := peer.Empty(); err != nil || !empty {
 		t.Fatalf("fenced domain empty=%v err=%v", empty, err)
+	}
+}
+
+// observerPeer caches the peer for identity in observer exactly as the daemon
+// projector does: through Lock.Snapshot -> loadPeer.
+func observerPeer(t *testing.T, observer *Lock, identity Identity) *windowsDomain {
+	t.Helper()
+	snap, err := observer.Snapshot(testContext(t))
+	if err != nil {
+		t.Fatalf("observer Snapshot: %v", err)
+	}
+	for _, a := range snap.Attempts {
+		if a.Identity.Domain != identity.Domain {
+			continue
+		}
+		if a.Liveness != Alive {
+			t.Fatalf("observer attempt liveness = %v, want Alive", a.Liveness)
+		}
+		observer.peersMu.Lock()
+		p := observer.peers[a.ID]
+		observer.peersMu.Unlock()
+		if p == nil {
+			t.Fatalf("observer did not cache peer %s", a.ID)
+		}
+		d, ok := p.domain.(*windowsDomain)
+		if !ok || !d.peer {
+			t.Fatalf("cached peer domain = %T (peer=%v), want peer *windowsDomain", p.domain, ok && d.peer)
+		}
+		return d
+	}
+	t.Fatalf("observer snapshot lacks domain %s: %+v", identity.Domain, snap.Attempts)
+	return nil
+}
+
+func waitPeerDiesAndProvesEmpty(t *testing.T, peer *windowsDomain) {
+	t.Helper()
+	wstestutil.Wait(t, "owner kill-on-close terminates supervisor despite cached observer peer", func() (bool, string) {
+		live := peer.Probe()
+		return live == Dead, fmt.Sprintf("probe=%v", live)
+	})
+	wstestutil.Wait(t, "observer peer proves domain empty", func() (bool, string) {
+		empty, err := peer.Empty()
+		return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)
+	})
+}
+
+func TestWindowsObserverPeerDoesNotPinSupervisorOnOwnerClose(t *testing.T) {
+	dir := t.TempDir()
+	s := startSupervisor(t)
+	id := s.domain.Identity()
+	owner := testLock(t, dir, Options{})
+	lease, err := owner.Acquire(testContext(t), s.domain)
+	if err != nil {
+		t.Fatalf("owner Acquire: %v", err)
+	}
+	t.Cleanup(func() { _ = lease.Abandon() })
+	observer := testLock(t, dir, Options{})
+	peer := observerPeer(t, observer, id)
+
+	// Peer telemetry and membership still read the live Job, transiently.
+	readings := ReadUsage([]*Lock{observer})
+	if len(readings) != 1 || readings[0].Unavailable != "" || readings[0].Procs < 1 {
+		t.Fatalf("live peer usage = %+v, want accounting with >=1 process", readings)
+	}
+	pids, err := peer.JobProcessIDs()
+	if err != nil || !slices.Contains(pids, uint32(id.PID)) {
+		t.Fatalf("peer JobProcessIDs = (%v, %v), want supervisor %d", pids, err, id.PID)
+	}
+	if empty, err := peer.Empty(); err != nil || empty {
+		t.Fatalf("live peer Empty() = (%v, %v), want (false, nil)", empty, err)
+	}
+
+	// The owner closes its (last) Job handle without fencing: KILL_ON_JOB_CLOSE
+	// alone must terminate the supervisor while the observer keeps its peer.
+	if err := s.domain.Close(); err != nil {
+		t.Fatalf("owner domain Close: %v", err)
+	}
+	waitPeerDiesAndProvesEmpty(t, peer)
+	if err := peer.Fence(testContext(t)); err != nil {
+		t.Fatalf("observer peer Fence after owner close: %v", err)
+	}
+	if empty, err := peer.Empty(); err != nil || !empty {
+		t.Fatalf("observer peer Empty() after Fence = (%v, %v), want (true, nil)", empty, err)
+	}
+}
+
+// TestWindowsPeerPinControllerHelper is the controller process of
+// TestWindowsObserverPeerDoesNotPinSupervisorOnControllerKill: it owns a
+// supervisor-shape domain, publishes it as a lock holder, and waits to be killed.
+func TestWindowsPeerPinControllerHelper(t *testing.T) {
+	dir := os.Getenv("WSLOCK_PEER_PIN_DIR")
+	if dir == "" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		os.Exit(2)
+	}
+	sup := exec.Command(exe, "-test.run=^TestWindowsAnchorHelperProcess$")
+	sup.Env = append(os.Environ(), "WSLOCK_ANCHOR_TEST_HELPER=1", "WSLOCK_ANCHOR_HELPER_MODE=sleep_forever")
+	d, err := startDomain(sup, uuid.NewString())
+	if err != nil {
+		os.Exit(3)
+	}
+	l, err := New(dir, Options{})
+	if err != nil {
+		os.Exit(4)
+	}
+	if _, err := l.Acquire(context.Background(), d); err != nil {
+		os.Exit(5)
+	}
+	fmt.Printf("%d\n", d.Identity().PID)
+	// Stay alive until the test kills this controller.
+	_, _ = windows.WaitForSingleObject(windows.CurrentProcess(), windows.INFINITE)
+	os.Exit(6)
+}
+
+func TestWindowsObserverPeerDoesNotPinSupervisorOnControllerKill(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := exec.Command(exe, "-test.run=^TestWindowsPeerPinControllerHelper$")
+	controller.Env = isolatedAnchorTestEnv(t, "WSLOCK_PEER_PIN_DIR="+dir)
+	controller.Stderr = os.Stderr
+	stdout, err := controller.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Start(); err != nil {
+		t.Fatalf("start controller helper: %v", err)
+	}
+	defer func() {
+		_ = controller.Process.Kill()
+		_ = controller.Wait()
+	}()
+
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read controller helper output: %v", err)
+	}
+	supPID, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || supPID <= 0 {
+		t.Fatalf("invalid supervisor pid %q: %v", line, err)
+	}
+	// A process handle never pins the Job; it only guarantees teardown if the
+	// regression returns and the supervisor survives the controller.
+	supHandle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(supPID))
+	if err != nil {
+		t.Fatalf("OpenProcess supervisor %d: %v", supPID, err)
+	}
+	t.Cleanup(func() {
+		_ = windows.TerminateProcess(supHandle, 1)
+		_ = windows.CloseHandle(supHandle)
+	})
+
+	observer := testLock(t, dir, Options{})
+	snap, err := observer.Snapshot(testContext(t))
+	if err != nil || len(snap.Attempts) != 1 || snap.Attempts[0].Identity.PID != supPID {
+		t.Fatalf("observer snapshot = %+v, %v; want supervisor %d", snap.Attempts, err, supPID)
+	}
+	peer := observerPeer(t, observer, snap.Attempts[0].Identity)
+
+	if err := controller.Process.Kill(); err != nil {
+		t.Fatalf("kill controller: %v", err)
+	}
+	_ = controller.Wait()
+	waitPeerDiesAndProvesEmpty(t, peer)
+}
+
+func TestWindowsObserverPeerFenceHoldsLastJobHandleAfterOwnerClose(t *testing.T) {
+	s := startSupervisor(t)
+	id := s.domain.Identity()
+	pin, err := openNamedJob(id.Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pinOnce sync.Once
+	releasePin := func() { pinOnce.Do(func() { _ = windows.CloseHandle(pin) }) }
+	defer releasePin()
+	if err := s.domain.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pd, err := openDomain(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pd.Close()
+	peer := pd.(*windowsDomain)
+	if peer.Probe() != Alive {
+		t.Fatalf("pinned supervisor Probe() = %v, want Alive", peer.Probe())
+	}
+	// Drop the external pin right after Fence opens its transient handle, so
+	// that handle is the Job's last one for terminate and the drain loop.
+	opens := 0
+	peer.mu.Lock()
+	peer.openJob = func(name string) (windows.Handle, error) {
+		opens++
+		h, openErr := openNamedJob(name)
+		releasePin()
+		return h, openErr
+	}
+	peer.mu.Unlock()
+
+	if err := peer.Fence(testContext(t)); err != nil {
+		t.Fatalf("peer Fence holding the last Job handle: %v", err)
+	}
+	if empty, err := peer.Empty(); err != nil || !empty {
+		t.Fatalf("peer Empty() after Fence = (%v, %v), want (true, nil)", empty, err)
+	}
+	if opens != 1 {
+		t.Fatalf("transient Job opens = %d, want exactly 1 across Fence and latched Empty", opens)
+	}
+	// Fence closed its transient handle: nothing keeps the Job alive.
+	if h, err := openNamedJob(id.Domain); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		if h != 0 {
+			_ = windows.CloseHandle(h)
+		}
+		t.Fatalf("openNamedJob after peer Fence err = %v, want ERROR_FILE_NOT_FOUND", err)
+	}
+}
+
+func peerJobOpenErr(err error) func(string) (windows.Handle, error) {
+	return func(string) (windows.Handle, error) { return 0, err }
+}
+
+func TestWindowsPeerFenceJobGonePendsUntilSupervisorExit(t *testing.T) {
+	proc, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(proc)
+	d := &windowsDomain{peer: true, identity: Identity{Domain: "gone"}, proc: proc,
+		openJob: peerJobOpenErr(windows.ERROR_FILE_NOT_FOUND)}
+	if empty, err := d.Empty(); empty || !errors.Is(err, ErrDomainNotEmpty) {
+		t.Fatalf("job-gone live peer Empty() = (%v, %v), want (false, ErrDomainNotEmpty)", empty, err)
+	}
+	reached := false
+	ctx := &fenceBoundaryContext{Context: testContext(t), atWait: func() {
+		reached = true
+		if d.Probe() != Alive {
+			t.Fatal("supervisor must still be unsignaled at wait boundary")
+		}
+		if err := windows.SetEvent(proc); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	terminated := false
+	err = d.fence(ctx, func(windows.Handle, uint32) error { terminated = true; return nil }, nil)
+	if err != nil || !reached || terminated {
+		t.Fatalf("fence = %v, waited = %v, terminated = %v; want pending then nil without terminate", err, reached, terminated)
+	}
+	if empty, err := d.Empty(); err != nil || !empty {
+		t.Fatalf("Empty() after job-gone fence = (%v, %v), want latched (true, nil)", empty, err)
+	}
+}
+
+func TestWindowsPeerFenceJobGoneUnprovableExitFailsClosed(t *testing.T) {
+	d := &windowsDomain{peer: true, identity: Identity{Domain: "gone"}, procUnknown: true,
+		openJob: peerJobOpenErr(windows.ERROR_FILE_NOT_FOUND)}
+	base, cancel := context.WithCancel(testContext(t))
+	defer cancel()
+	reached := false
+	ctx := &fenceBoundaryContext{Context: base, atWait: func() {
+		reached = true
+		cancel()
+	}}
+	err := d.Fence(ctx)
+	if !reached || !errors.Is(err, ErrDomainNotEmpty) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Fence = %v, waited = %v; want pending until ctx, then ErrDomainNotEmpty joined with context.Canceled", err, reached)
+	}
+	d.mu.Lock()
+	proven := d.emptyProven
+	d.mu.Unlock()
+	if proven {
+		t.Fatal("unprovable supervisor exit must not latch emptyProven")
 	}
 }
 

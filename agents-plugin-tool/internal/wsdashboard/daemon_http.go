@@ -322,9 +322,14 @@ const FullStopPath = "/shutdown/all"
 
 // FullStopResult lists each stopped or remaining session under the holder
 // response shape. ShuttingDown is true only after all sessions have ended.
+// ProxySessions counts the launcher MCP sessions (ProxyPath) still open when
+// the answer was written, before Close drains them: an external client that
+// may start a successor daemon through its normal recovery. Older daemons
+// omit it; shells read its absence as unknown.
 type FullStopResult struct {
 	ShuttingDown bool `json:"shutting_down"`
 	wsholder.StopAllResult
+	ProxySessions int `json:"proxy_sessions"`
 }
 
 // ignoreUnverifiedRemoteFullStop is the optional opt-in full-stop surface
@@ -423,12 +428,15 @@ func (d *Daemon) handleShutdownAll(w http.ResponseWriter, r *http.Request) {
 			resumeDurable()
 		}
 		logFullStopRemaining(d.log, len(result.Stopped), result.Remaining)
+		result.ProxySessions = d.launcherProxySessions()
 		writeJSON(w, http.StatusConflict, result)
 		return
 	}
 	d.fullStopAccepted = true
 	result.ShuttingDown = true
 	fmt.Fprintf(d.log, "dashboard: full stop: %d session(s) stopped; shutting down\n", len(result.Stopped))
+	// Counted before go d.Close() drains the hosted sessions.
+	result.ProxySessions = d.launcherProxySessions()
 	writeJSON(w, http.StatusAccepted, result)
 	go d.Close()
 }

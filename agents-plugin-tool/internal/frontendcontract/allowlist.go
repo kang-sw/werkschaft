@@ -69,11 +69,15 @@ func Validate(vs []Violation, as []Allowance, ceiling int) []string {
 	if debt != ceiling {
 		errors = append(errors, fmt.Sprintf("debt rows %d differ from ceiling %d (lower the ceiling when retiring rows)", debt, ceiling))
 	}
+	reported := map[string]bool{}
 	for _, v := range vs {
 		if _, ok := entries[v.Key()]; ok {
 			used[v.Key()] = true
-		} else {
-			errors = append(errors, v.String())
+		} else if key, ok := callerAllowance(v, entries); ok {
+			used[key] = true
+		} else if s := v.String(); !reported[s] {
+			reported[s] = true
+			errors = append(errors, s)
 		}
 	}
 	for _, a := range as {
@@ -82,4 +86,21 @@ func Validate(vs []Violation, as []Allowance, ceiling int) []string {
 		}
 	}
 	return errors
+}
+
+// callerAllowance matches the nearest caller row on the violation's scroll
+// path: same rule and file, named, and never (top), so a (top) row cannot act
+// as a file-wide exemption for helpers.
+func callerAllowance(v Violation, entries map[string]Allowance) (string, bool) {
+	for i := len(v.Callers) - 1; i >= 0; i-- {
+		c := v.Callers[i]
+		if c.File != v.File || c.Symbol == "" || c.Symbol == "(top)" {
+			continue
+		}
+		key := v.Rule + "\t" + c.File + "\t" + c.Symbol
+		if _, ok := entries[key]; ok {
+			return key, true
+		}
+	}
+	return "", false
 }

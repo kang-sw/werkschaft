@@ -440,7 +440,7 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"reserve same-panel updates for revising the same artifact or an explicit single live state board",
 		"more detail inside the current checkpoint is not a new sub-step",
 		"keep `<wb:reply>` to 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns)",
-		"longer/structured/multi-part → `<wb:panel>` (`recap`) + brief `<wb:reply>` citing `<ws:wref p=\"...\"/>`, even if a lead intent loosely writes `\"reply\"`",
+		"longer/structured/multi-part → `<wb:panel>` (`title`) + brief `<wb:reply>` citing `<ws:wref p=\"...\"/>`, even if a lead intent loosely writes `\"reply\"`",
 		"Accepted immutable `wb:reply` length/structure warning: never resend/rewrite/duplicate to clear.",
 		"Author unsent content panel-first.",
 		"Report unresolved warnings under `## Issues`.",

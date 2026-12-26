@@ -172,15 +172,20 @@ async function exercise(browser, legacy) {
       if (shots) await tab.screenshot({ path: path.join(shots, 'board-history-unread.png') });
     }
     // Unified bottom capsule: the new-arrival segment shares the single 28px
-    // row with the below-fold question segments, separated by a divider.
-    // View the top so the tall first topic's trailing questions sit below the fold.
+    // row with the below-fold question segments, separated by a divider. An
+    // ask-free runway topic leads the board, so at the top beta's asks (its
+    // open-question dock, pill-pager.js) sit wholly below the fold and the
+    // dock reserves nothing at the board's bottom edge.
+    await publish('anchor-runway');
+    await page.waitForFunction(() => document.querySelector('#r-board > section.topic')?.getAttribute('data-topic') === 'runway');
+    await settled();
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
     await settled();
     await page.waitForFunction(() => {
       const p = document.querySelector('.wb-oq-bot .oq-pill');
       return !!p && p.getAnimations({ subtree: true }).every(a => a.playState !== 'running');
     });
-    const capsule = await page.evaluate(() => {
+    const probeCapsule = () => page.evaluate(() => {
       const wrap = document.querySelector('.wb-oq-bot');
       const pill = wrap?.querySelector('.oq-pill');
       const unread = pill?.querySelector('.oq-unread');
@@ -188,6 +193,7 @@ async function exercise(browser, legacy) {
       const arrow = pill?.querySelector('.oq-arr');
       const unreadArr = pill?.querySelector('.oq-unread-arr');
       const unreadLbl = pill?.querySelector('.oq-unread-label');
+      const col = document.querySelector('#bcol');
       const rect = el => {
         if (!el || el.hidden) return null;
         const r = el.getBoundingClientRect();
@@ -210,8 +216,15 @@ async function exercise(browser, legacy) {
         arrowVisible: visible(arrow),
         segments: [...(pill?.querySelectorAll('.oq-seg') || [])].filter(visible).map(seg => ({ k: seg.dataset.k, text: seg.textContent, rect: rect(seg) })),
         directSibling: !!document.querySelector('.wb-oq-bot > .oq-unread'),
+        dock: rect(document.querySelector('section.topic[data-topic="beta"] > .wb-asks[data-wb-pg="on"]')),
+        col: rect(col),
+        reserve: wbAskPager.dockReserve(),
+        boundDockH: Math.max(0, ...wbAskPager.docks.filter(p => !p.stopped).map(p => p.dockH)),
+        usable: parseFloat(col.style.getPropertyValue('--board-usable')),
       };
     });
+    const capsule = await probeCapsule();
+    console.log('capsule dock', JSON.stringify({ dock: capsule.dock, boundDockH: capsule.boundDockH, reserve: capsule.reserve }));
     const unreadNow = await page.evaluate(() => wbPill.unread);
     assert(unreadNow > 0, 'unread arrivals present before capsule geometry probe');
     assert.equal(capsule.pillVisible, true, 'bottom capsule visible with unread arrivals and below-fold questions');
@@ -233,6 +246,11 @@ async function exercise(browser, legacy) {
       assert(Math.abs(part.mid - capsule.pill.mid) <= 0.6, 'capsule parts share one row');
       assert(part.y >= capsule.pill.y - 0.5 && part.bottom <= capsule.pill.bottom + 0.5, 'capsule part stays inside 28px row');
     }
+    // Beta's dock is bound but off screen: below the fold, or zero-size while
+    // its topic sits outside the rendered window.
+    assert(capsule.dock && (capsule.dock.h === 0 || capsule.dock.y >= capsule.col.bottom), 'beta\'s dock is off screen: ' + JSON.stringify(capsule.dock));
+    assert.equal(capsule.reserve, 0, 'a dock off screen reserves nothing at the bottom edge (bound dock height ' + capsule.boundDockH + ')');
+    assert(capsule.usable > 0, 'bounded board publishes its usable height');
     if (shots) {
       await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-merged.png') });
       await page.locator('.wb-oq-bot .oq-pill').screenshot({ path: path.join(shots, 'board-bottom-capsule-pill.png') });
@@ -285,6 +303,64 @@ async function exercise(browser, legacy) {
     await tab.emulateMedia({ reducedMotion: 'no-preference' });
     await page.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
     await settled();
+
+    // Beta's head at the top: its asks dock at the board's bottom edge, the
+    // capsule rides above the dock with no below-fold question segment, and
+    // the dock's height is the anchor's bottom reserve.
+    await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
+      col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
+    });
+    await settled();
+    await page.waitForFunction(() => {
+      const a = document.querySelector('section.topic[data-topic="beta"] > .wb-asks[data-wb-pg="on"]');
+      if (!a) return false;
+      const r = a.getBoundingClientRect(), c = document.querySelector('#bcol').getBoundingClientRect();
+      return Math.abs(r.bottom - c.bottom) <= 1 && wbAskPager.dockReserve() > 0;
+    });
+    await settled();
+    const docked = await probeCapsule();
+    assert(docked.dock, 'open questions dock at the bottom');
+    assert(Math.abs(docked.dock.bottom - docked.col.bottom) <= 1, 'the dock sticks to the board bottom edge');
+    assert(docked.pill.bottom <= docked.dock.y + 0.5, 'the capsule sits above the dock');
+    assert.equal(docked.dividerVisible, false, 'no divider without question segments');
+    assert.deepEqual(docked.segments, [], 'docked questions are on screen: no below-fold question segment');
+    assert(Math.abs(docked.reserve - docked.dock.h) <= 1, 'the stuck dock reserves its height: ' + JSON.stringify([docked.reserve, docked.dock.h]));
+    assert(Math.abs((capsule.usable - docked.usable) - docked.dock.h) <= 1, 'the anchor band clears the stuck dock: ' + JSON.stringify([capsule.usable, docked.usable, docked.dock.h]));
+    if (shots) await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-dock.png') });
+
+    // Maximized, beta is its own scroll sheet even while it docks a pager:
+    // the docking topic's clip must not override the sheet's overflow, so
+    // tall content scrolls and the dock sticks to the sheet's bottom edge.
+    const betaSel = 'section.topic[data-topic="beta"]';
+    await page.evaluate(sel => {
+      const t = document.querySelector(sel), pad = document.createElement('div');
+      pad.id = 'max-pad'; pad.style.height = '2400px';
+      t.insertBefore(pad, t.querySelector(':scope > .wb-asks'));
+    }, betaSel);
+    assert.equal(await page.locator(betaSel + ' > .tophead .tbar .d-max').count(), 1, 'beta carries its maximize button');
+    // The sheet's scroll is under test, not the button's hit target: fire the
+    // delegated maximize action the way board-panel-fullscreen-mermaid does.
+    await page.locator(betaSel + ' > .tophead .tbar .d-max').dispatchEvent('click');
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-max'), betaSel);
+    const sheet = await page.evaluate(sel => {
+      const t = document.querySelector(sel);
+      t.scrollTop = 600;
+      return { overflow: getComputedStyle(t).overflowY, sh: t.scrollHeight, ch: t.clientHeight, top: t.scrollTop };
+    }, betaSel);
+    console.log('maximized pager sheet', JSON.stringify(sheet));
+    assert(sheet.sh > sheet.ch, 'the maximized sheet overflows: ' + JSON.stringify(sheet));
+    assert.equal(sheet.overflow, 'auto', 'the maximized sheet stays a scroller while it docks a pager');
+    assert(sheet.top > 0, 'the maximized sheet scrolls its overflow: ' + JSON.stringify(sheet));
+    await page.waitForFunction(sel => {
+      const t = document.querySelector(sel), a = t.querySelector(':scope > .wb-asks[data-wb-pg="on"]');
+      return !!a && Math.abs(a.getBoundingClientRect().bottom - t.getBoundingClientRect().bottom) <= 1;
+    }, betaSel);
+    await page.locator(betaSel + ' > .tophead .tbar .d-min').dispatchEvent('click');
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), betaSel);
+    await page.evaluate(() => document.getElementById('max-pad').remove());
+    await settled();
+
     // Return to the top so the held question is below the fold again.
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
     await settled();
@@ -328,6 +404,30 @@ async function exercise(browser, legacy) {
         assert(Math.abs(landed.top - landed.max) <= 1);
       }
     }
+
+    // Guard: with a dock stuck at the bottom, no dock reserve follows a swap
+    // to an ask-free board. The drop ordering (teardown reports reaching a
+    // dead viewport) is not reproduced in this fixture: here they land after
+    // the new board binds.
+    await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
+      col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
+    });
+    await settled();
+    await page.waitForFunction(() => wbAskPager.dockReserve() > 0);
+    await tab.evaluate(() => document.querySelector('iframe.sframe.on').contentWindow.postMessage({ wsShell: 'swap', rid: 'livesession', path: '/s/livesession', hash: '', anchor: '' }, location.origin));
+    await page.waitForFunction(() => location.pathname === '/s/livesession' && !!document.querySelector('#bcol section.topic[data-topic="calm"]') && !document.querySelector('.wb-asks'));
+    await settled();
+    const swapped = await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), s = col.style, reply = col.querySelector('.reply');
+      return { reserve: wbAskPager.dockReserve(), h: parseFloat(s.getPropertyValue('--board-h')), ins: parseFloat(s.getPropertyValue('--board-toolbar')),
+        usable: parseFloat(s.getPropertyValue('--board-usable')), reply: reply ? reply.getBoundingClientRect().height : 0 };
+    });
+    // --board-usable = h - toolbar - (6 + reply clearance + dock): the dock term is what remains.
+    const dockTerm = swapped.h - swapped.ins - swapped.usable - 6 - (swapped.reply ? swapped.reply + 14 : 0);
+    console.log('swap reserve', JSON.stringify({ ...swapped, dockTerm }));
+    assert.equal(swapped.reserve, 0, 'the swapped-in board has no dock reserve');
+    assert(Math.abs(dockTerm) <= 1, 'no dock reserve survives the session swap: ' + JSON.stringify({ ...swapped, dockTerm }));
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error('anchor diagnostics', { legacy, errors, sockets }, await page?.evaluate(() => ({
