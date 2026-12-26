@@ -107,7 +107,7 @@ func (c *CorpusCache) joinFlight(key corpusCacheKey, stale *corpusCacheEntry, mi
 // leadFlight builds the corpus for the caller that registered flight. The
 // flight ends on every exit, including a panic in build, which propagates to
 // the leader's caller. A corpus too large to retain ends the flight before
-// the build, so waiters build in parallel instead of queueing behind it.
+// the build, since waiters could not reuse it. They then build for themselves.
 func (c *CorpusCache) leadFlight(ctx context.Context, flight *corpusFlight, in corpusInputs, build corpusBuildFunc) (entry *corpusCacheEntry, err error) {
 	var built *corpusCacheEntry
 	defer func() { c.endFlight(flight, built, isContextError(err)) }()
@@ -150,6 +150,36 @@ func (c *CorpusCache) endFlight(flight *corpusFlight, entry *corpusCacheEntry, r
 	if entry != nil && c.putLocked(entry) {
 		flight.entry = entry
 	}
+}
+
+// withBuildSlot runs build while holding the cache's only build slot, so cold
+// corpora are built one at a time across all keys. It waits for the slot on
+// ctx, without holding mu, and returns ctx.Err without calling build if ctx
+// has ended by the time the slot is granted. The slot is released on every
+// exit, including a panic in build, which propagates. build runs on the
+// caller's goroutine and must not take the slot again or wait for a flight.
+func (c *CorpusCache) withBuildSlot(ctx context.Context, build func() (*corpusCacheEntry, error)) (*corpusCacheEntry, error) {
+	c.mu.Lock()
+	c.ensureInitLocked()
+	slot := c.buildSlot
+	c.mu.Unlock()
+
+	select {
+	case slot <- struct{}{}:
+	default:
+		c.recordBuildWait()
+		select {
+		case slot <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	defer func() { <-slot }()
+	// The grant may have raced the end of ctx.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return build()
 }
 
 func isContextError(err error) bool {

@@ -441,8 +441,8 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 // live-read here so a hit can be validated against exact current bytes
 // while skipping ticket parsing and record/BM25 construction. A miss goes
 // through CorpusCache.acquire, which shares one build between concurrent
-// misses. No lock is held across reads, validation, sizing, snapshot, or
-// assembly.
+// misses, and every build takes the cache's build slot. No lock is held
+// across reads, validation, sizing, snapshot, or assembly.
 func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, key corpusCacheKey, finish func(Result) Result) (Result, error) {
 	cache := opts.CorpusCache
 	entry := cache.lookup(key)
@@ -463,7 +463,9 @@ func queryScanCached(ctx context.Context, root string, opts Options, since, unti
 		in := corpusInputs{key: key, commits: commits, truncatedAt: truncatedAt, tickets: liveTickets}
 		needStats := len(tokenize(opts.Query)) > 0
 		entry, err = cache.acquire(ctx, in, entry, func(ctx context.Context, retain bool) (*corpusCacheEntry, error) {
-			return buildCorpus(ctx, in, needStats, retain)
+			return cache.withBuildSlot(ctx, func() (*corpusCacheEntry, error) {
+				return buildCorpus(ctx, in, needStats, retain)
+			})
 		})
 		if err != nil {
 			return Result{}, err

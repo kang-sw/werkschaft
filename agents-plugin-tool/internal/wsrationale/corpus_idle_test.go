@@ -256,7 +256,7 @@ func TestCorpusCacheIdleStaleCallbacks(t *testing.T) {
 	idleRequire(t, c, clock, 0, 1)
 }
 
-func idleCounts(entries, bytes, stores, evictions, idle, hits, misses, bypasses, shared int64) map[string]int64 {
+func idleCounts(entries, bytes, stores, evictions, idle, hits, misses, bypasses, shared, waits int64) map[string]int64 {
 	return map[string]int64{
 		"entries":             entries,
 		"bytes":               bytes,
@@ -267,6 +267,7 @@ func idleCounts(entries, bytes, stores, evictions, idle, hits, misses, bypasses,
 		"misses":              misses,
 		"bypasses":            bypasses,
 		"singleflight_shared": shared,
+		"build_waits":         waits,
 	}
 }
 
@@ -286,7 +287,7 @@ func idleDistinctCache(t *testing.T) (*CorpusCache, *idleClock) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stores, c.evictions, c.idleEvictions = 3, 4, 5
-	c.hits, c.misses, c.bypasses, c.shared = 6, 7, 8, 9
+	c.hits, c.misses, c.bypasses, c.shared, c.buildWaits = 6, 7, 8, 9, 10
 	return c, clock
 }
 
@@ -295,12 +296,12 @@ func TestCorpusCacheCountersSnapshot(t *testing.T) {
 	if got := none.Counters(); got != nil {
 		t.Fatalf("nil cache Counters() = %v, want nil", got)
 	}
-	zero := idleCounts(0, 0, 0, 0, 0, 0, 0, 0, 0)
+	zero := idleCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 	idleRequireCounts(t, (&CorpusCache{}).Counters(), zero)
 	idleRequireCounts(t, NewCorpusCache(CorpusCacheLimits{}).Counters(), zero)
 
 	c, clock := idleDistinctCache(t)
-	want := idleCounts(2, 300, 3, 4, 5, 6, 7, 8, 9)
+	want := idleCounts(2, 300, 3, 4, 5, 6, 7, 8, 9, 10)
 	got := c.Counters()
 	idleRequireCounts(t, got, want)
 
@@ -315,12 +316,12 @@ func TestCorpusCacheCountersSnapshot(t *testing.T) {
 	// Later cache changes do not reach a snapshot.
 	idlePut(c, clock, "c", 50)
 	idleRequireCounts(t, held, want)
-	idleRequireCounts(t, c.Counters(), idleCounts(3, 350, 4, 4, 5, 6, 7, 8, 9))
+	idleRequireCounts(t, c.Counters(), idleCounts(3, 350, 4, 4, 5, 6, 7, 8, 9, 10))
 }
 
 func TestCorpusCacheCountersClearPreservesCumulative(t *testing.T) {
 	c, clock := idleDistinctCache(t)
-	want := idleCounts(0, 0, 3, 4, 5, 6, 7, 8, 9)
+	want := idleCounts(0, 0, 3, 4, 5, 6, 7, 8, 9, 10)
 	c.Clear()
 	idleRequireCounts(t, c.Counters(), want)
 	c.Clear()

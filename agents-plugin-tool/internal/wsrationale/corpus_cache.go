@@ -51,7 +51,8 @@ type CorpusCacheLimits struct {
 // is guarded by mu), so hit validation and assembly run lock-free on them.
 //
 // Concurrent misses on one key share a single build (see acquire in
-// corpus_flight.go).
+// corpus_flight.go), and at most one build runs at a time across all keys
+// (see withBuildSlot).
 //
 // Counters reports current entries and accounted bytes. Clear preserves
 // the cumulative counters. Evictions count capacity removals only and
@@ -81,6 +82,11 @@ type CorpusCache struct {
 
 	inflight map[corpusCacheKey]*corpusFlight // builds a miss may still join
 
+	// buildSlot holds one token while a corpus build runs. It is created once
+	// and never replaced, not even by Clear: a build that outlives Clear still
+	// holds the slot.
+	buildSlot chan struct{}
+
 	accountedBytes int64
 	hits           uint64
 	misses         uint64
@@ -89,6 +95,10 @@ type CorpusCache struct {
 	evictions      uint64
 	idleEvictions  uint64
 	shared         uint64
+	// buildWaits counts builds that found buildSlot taken: once per build, when
+	// it starts to wait, and also if its context ends before it gets the slot.
+	// Hits and callers that only join a flight never count. Clear keeps it.
+	buildWaits uint64
 }
 
 // Counters returns an independent snapshot for the daemon's self metrics.
@@ -109,6 +119,7 @@ func (c *CorpusCache) Counters() map[string]int64 {
 		"misses":              int64(c.misses),
 		"bypasses":            int64(c.bypasses),
 		"singleflight_shared": int64(c.shared),
+		"build_waits":         int64(c.buildWaits),
 	}
 }
 
@@ -159,6 +170,9 @@ func (c *CorpusCache) ensureInitLocked() {
 	}
 	if c.inflight == nil {
 		c.inflight = map[corpusCacheKey]*corpusFlight{}
+	}
+	if c.buildSlot == nil {
+		c.buildSlot = make(chan struct{}, 1)
 	}
 }
 
@@ -286,6 +300,12 @@ func (c *CorpusCache) recordShared() {
 func (c *CorpusCache) recordBypass() {
 	c.mu.Lock()
 	c.bypasses++
+	c.mu.Unlock()
+}
+
+func (c *CorpusCache) recordBuildWait() {
+	c.mu.Lock()
+	c.buildWaits++
 	c.mu.Unlock()
 }
 
