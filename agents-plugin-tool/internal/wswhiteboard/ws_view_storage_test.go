@@ -26,7 +26,7 @@ A-->B
 </ws:view>`
 
 func wsViewPanelCommand(body string) string {
-	return `<wb:topic name="plan"><wb:panel name="view" recap="view">` + "<![CDATA[" + body + "]]>" + `</wb:panel></wb:topic>`
+	return `<wb:topic name="plan"><wb:panel name="view" title="view">` + "<![CDATA[" + body + "]]>" + `</wb:panel></wb:topic>`
 }
 
 func wsViewStoredPanel(t *testing.T, s *State) Entry {

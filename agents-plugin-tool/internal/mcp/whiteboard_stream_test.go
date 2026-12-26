@@ -121,7 +121,7 @@ func TestWhiteboardStreamRefreshesPanelLogItemAndRestart(t *testing.T) {
 		name, commands, marker string
 	}{
 		{"agent log", `<wb:topic name="stream"><wb:log>agent-line-marker</wb:log></wb:topic>`, "agent-line-marker"},
-		{"panel", `<wb:topic name="stream"><wb:panel recap="panel-recap-marker">panel-payload-marker</wb:panel></wb:topic>`, "panel-recap-marker"},
+		{"panel", `<wb:topic name="stream"><wb:panel title="panel-recap-marker">panel-payload-marker</wb:panel></wb:topic>`, "panel-recap-marker"},
 		{"item patch", `<wb:patch id="1"><wb:title>patched-item-marker</wb:title></wb:patch>`, "patched-item-marker"},
 	} {
 		f.update(t, step.commands)
@@ -192,7 +192,7 @@ func TestWhiteboardStreamRefreshesPanelLogItemAndRestart(t *testing.T) {
 
 func TestWhiteboardStreamMetadataMatchesDBAuthority(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	f.update(t, `<wb:topic name="versions"><wb:body>content-marker</wb:body><wb:add class="technical"><wb:title>item-marker</wb:title></wb:add><wb:log>agent-marker</wb:log><wb:panel recap="old-recap">old-payload</wb:panel><wb:panel id="p2" recap="latest-recap">latest-payload</wb:panel></wb:topic>`)
+	f.update(t, `<wb:topic name="versions"><wb:body>content-marker</wb:body><wb:add class="technical"><wb:title>item-marker</wb:title></wb:add><wb:log>agent-marker</wb:log><wb:panel title="old-recap">old-payload</wb:panel><wb:panel id="p2" title="latest-recap">latest-payload</wb:panel></wb:topic>`)
 	rec, err := f.s.sessions.readWhiteboard(f.key)
 	if err != nil {
 		t.Fatal(err)

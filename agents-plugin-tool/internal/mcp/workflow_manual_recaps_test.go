@@ -117,15 +117,36 @@ func TestRenderSessionStateAuthoredReferences(t *testing.T) {
 	}
 }
 
+// The stored topic recap (<wb:topic recap>) is the topic's summary line; the
+// latest agent line or panel recap is only its fallback.
+func TestRenderSessionStateStoredTopicRecapWins(t *testing.T) {
+	t.Parallel()
+
+	board := &wswhiteboard.State{Topics: []wswhiteboard.TopicDoc{
+		{Name: "stored", Recap: "stored topic recap", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryAgent, At: "2026-11-13T13:00:00Z", Text: "newer agent line"}}},
+		{Name: "only", Recap: "recap without history"},
+		{Name: "fallback", Entries: []wswhiteboard.Entry{{ID: "e2", Kind: wswhiteboard.EntryAgent, At: "2026-11-13T13:00:00Z", Text: "fallback agent line"}}},
+	}}
+	got := renderSessionState(sessionRecord{Whiteboard: board})
+	for _, want := range []string{"- stored: stored topic recap\n", "- only: recap without history\n", "- fallback: fallback agent line\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "newer agent line") {
+		t.Fatalf("head entry won over the stored recap:\n%s", got)
+	}
+}
+
 func TestRenderSessionStateNoSummaryNoHeading(t *testing.T) {
 	t.Parallel()
 
 	boards := map[string]*wswhiteboard.State{
-		"nil":                            nil,
-		"body only":                      {Topics: []wswhiteboard.TopicDoc{{Name: "beta", Body: "b"}}},
-		"legacy recap is not a fallback": {Topics: []wswhiteboard.TopicDoc{{Name: "legacy", Recap: "must be imported by loader, not read here"}}},
-		"closed agent":                   {Topics: []wswhiteboard.TopicDoc{{Name: "g", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryAgent, Text: "closed"}}}}, ClosedTopics: []string{"g"}},
-		"system only":                    {Topics: []wswhiteboard.TopicDoc{{Name: "s", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntrySystem, Text: "not an agent"}}}}},
+		"nil":                 nil,
+		"body only":           {Topics: []wswhiteboard.TopicDoc{{Name: "beta", Body: "b"}}},
+		"closed stored recap": {Topics: []wswhiteboard.TopicDoc{{Name: "legacy", Recap: "closed topics stay out"}}, ClosedTopics: []string{"legacy"}},
+		"closed agent":        {Topics: []wswhiteboard.TopicDoc{{Name: "g", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntryAgent, Text: "closed"}}}}, ClosedTopics: []string{"g"}},
+		"system only":         {Topics: []wswhiteboard.TopicDoc{{Name: "s", Entries: []wswhiteboard.Entry{{ID: "e1", Kind: wswhiteboard.EntrySystem, Text: "not an agent"}}}}},
 	}
 	for name, board := range boards {
 		if got := renderSessionState(sessionRecord{Whiteboard: board}); strings.Contains(got, "### Whiteboard") {

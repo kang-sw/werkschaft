@@ -11,7 +11,7 @@ func TestWhiteboardMermaidAdvisoryAndBrowserFeedback(t *testing.T) {
 	t.Parallel()
 	f := newParallelWhiteboardFixture(t)
 	wswhiteboard.RecordMermaidError(f.replyID(), "p91", "e92", "browser syntax error\nprivate long stack")
-	commands := "<wb:topic name=\"diagram\"><wb:panel recap=\"diagram\"><wb:raw><ws:view><v:mermaid>sequenceDiagram\nA->>B: bad; text\n</v:mermaid></ws:view></wb:raw></wb:panel></wb:topic>"
+	commands := "<wb:topic name=\"diagram\"><wb:panel title=\"diagram\"><wb:raw><ws:view><v:mermaid>sequenceDiagram\nA->>B: bad; text\n</v:mermaid></ws:view></wb:raw></wb:panel></wb:topic>"
 	res := f.call(t, "whiteboard.update", map[string]any{"commands": commands})
 	text := toolText(t, res)
 	if isToolError(res) || strings.Count(text, "warning:") < 2 || !strings.Contains(text, "p91 (e92)") || strings.Contains(text, "private long stack") {
@@ -31,7 +31,7 @@ func TestWhiteboardRenderFeedbackAdvisoryAndBrowserFeedback(t *testing.T) {
 	wswhiteboard.RecordRenderError(session, "p91", "e92", "chart", 1, 1, "chart failure")
 	wswhiteboard.RecordRenderError(session, "p91", "e92", "chart", 1, 2, "chart failure")
 	wswhiteboard.RecordRenderError(session, "p91", "e92", "chart", 1, 1, "chart failure")
-	commands := `<wb:topic name="feedback"><wb:panel name="diagram" recap="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
+	commands := `<wb:topic name="feedback"><wb:panel name="diagram" title="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
 	res := f.call(t, "whiteboard.update", map[string]any{"commands": commands})
 	text := toolText(t, res)
 	if isToolError(res) {

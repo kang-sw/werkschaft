@@ -128,7 +128,7 @@ func TestPageSourceAssembly(t *testing.T) {
 			t.Errorf("missing %s: got %v", missing, err)
 		}
 	}
-	wantPillFiles := []string{"pill.js", "pill-ui.js"}
+	wantPillFiles := []string{"pill.js", "pill-ui.js", "pill-pager.js"}
 	calls = nil
 	raw, err = readPageSource(func(name string) ([]byte, error) {
 		calls = append(calls, name)

@@ -327,7 +327,9 @@ func TestTopicTicketIcon(t *testing.T) {
 // has no summary line; and a legacy recap stays a card under the head.
 func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 	st := checkBoard(t)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>agent line</wb:log></wb:topic>`)
+	// checkBoard stores a recap, which would win the summary line; clear it so
+	// the head shows the latest log (TestTopicRecapHeadPrecedence covers both).
+	mustApply(t, st, `<wb:topic name="t" recap=""><wb:log>agent line</wb:log></wb:topic>`)
 	page := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	section := page[strings.Index(page, `data-topic="t"`):]
 	head := section[:strings.Index(section, `<div class="tbody wb-asks">`)]
@@ -349,7 +351,7 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 	}
 
 	panel := &State{}
-	mustApply(t, panel, `<wb:topic name="panel-only"><wb:panel recap="only a panel">body</wb:panel></wb:topic>`)
+	mustApply(t, panel, `<wb:topic name="panel-only"><wb:panel title="only a panel">body</wb:panel></wb:topic>`)
 	for _, layout := range layouts() {
 		page := render(t, BuildView(panel, ViewInput{Layout: layout, ReplyID: "r"}))
 		wantAll(t, page, `<div class="tsub"><div class="trecap" data-entry="e1" data-kind="panel"`,
@@ -365,8 +367,10 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 
 	legacy := &State{Topics: []TopicDoc{{Name: "l", Recap: "old recap", Changed: 1}}}
 	page = render(t, BuildView(legacy, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
-	if !strings.Contains(page, `</div></div><div class="trecap">`) {
-		t.Error("a legacy recap is not a card under the head")
+	// A stored recap with no log or panel summary is still the head's recap
+	// bar, inside the sticky .tophead (never a card scrolling under it).
+	if !strings.Contains(page, `<div class="tsub"><div class="trecap">`) || strings.Contains(page, `</div></div><div class="trecap">`) {
+		t.Error("a legacy recap is not the head's recap bar")
 	}
 }
 

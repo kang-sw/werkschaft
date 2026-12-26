@@ -49,7 +49,7 @@ func TestReplyPanelSelectorValidation(t *testing.T) {
 }
 
 func TestReplyPanelBatchResolutionAndEffects(t *testing.T) {
-	panel := `<wb:panel name="analysis" recap="detail">version one</wb:panel>`
+	panel := `<wb:panel name="analysis" title="detail">version one</wb:panel>`
 	for _, selector := range []string{"analysis", "p1"} {
 		for _, replyFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/replyFirst=%v", selector, replyFirst), func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestReplyPanelBatchResolutionAndEffects(t *testing.T) {
 				if replyFirst {
 					commands = reply + panel
 				}
-				out := mustApply(t, st, `<wb:topic name="a">`+commands+`<wb:log>status</wb:log></wb:topic>`)
+				out := mustApply(t, st, `<wb:topic name="a" recap="r">`+commands+`<wb:log>status</wb:log></wb:topic>`)
 				assertReplyPanel(t, st, out, "version one")
 				if len(out.Warnings) != 0 {
 					t.Fatal(out.Warnings)
@@ -70,17 +70,17 @@ func TestReplyPanelBatchResolutionAndEffects(t *testing.T) {
 	for _, selector := range []string{"analysis", "p1"} {
 		t.Run("last version/"+selector, func(t *testing.T) {
 			st := &State{}
-			out := mustApply(t, st, `<wb:topic name="a"><wb:reply panel="`+selector+`">answer</wb:reply>`+panel+`<wb:panel id="p1" recap="new">version two</wb:panel></wb:topic>`)
+			out := mustApply(t, st, `<wb:topic name="a"><wb:reply panel="`+selector+`">answer</wb:reply>`+panel+`<wb:panel id="p1" title="new">version two</wb:panel></wb:topic>`)
 			assertReplyPanel(t, st, out, "version two")
 		})
 		t.Run("newest existing/"+selector, func(t *testing.T) {
 			st := &State{}
 			mustApply(t, st, `<wb:topic name="a">`+panel+`</wb:topic>`)
-			mustApply(t, st, `<wb:topic name="a"><wb:panel id="p1" recap="new">version two</wb:panel></wb:topic>`)
+			mustApply(t, st, `<wb:topic name="a"><wb:panel id="p1" title="new">version two</wb:panel></wb:topic>`)
 			out := mustApply(t, st, replyXML(` panel="`+selector+`"`, "answer"))
 			assertReplyPanel(t, st, out, "version two")
 			pinned := lastReply(t, st)
-			mustApply(t, st, `<wb:topic name="a"><wb:panel id="p1" recap="later">version three</wb:panel></wb:topic>`)
+			mustApply(t, st, `<wb:topic name="a"><wb:panel id="p1" title="later">version three</wb:panel></wb:topic>`)
 			if !reflect.DeepEqual(lastReply(t, st), pinned) {
 				t.Fatal("later batch repinned historical reply")
 			}
@@ -120,7 +120,7 @@ func assertReplyPanel(t *testing.T, st *State, out Outcome, payload string) {
 
 func TestReplyPanelTopicLocalWarningsAndRollback(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="other"><wb:panel name="analysis" recap="other">other payload</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="other"><wb:panel name="analysis" title="other">other payload</wb:panel></wb:topic>`)
 	out := mustApply(t, st, replyXML(` panel="analysis"`, "name remains local"))
 	e := lastReply(t, st)
 	if e.ForPanel != "analysis" || e.ForEntry != "" || len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "unresolved") {
@@ -128,7 +128,7 @@ func TestReplyPanelTopicLocalWarningsAndRollback(t *testing.T) {
 	}
 	// A prior dangling reply stays immutable when a later batch supplies its name.
 	original := e
-	out = mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" recap="local">local payload</wb:panel><wb:reply panel="analysis">local answer</wb:reply></wb:topic>`)
+	out = mustApply(t, st, `<wb:topic name="a" recap="r"><wb:panel name="analysis" title="local">local payload</wb:panel><wb:reply panel="analysis">local answer</wb:reply></wb:topic>`)
 	if !reflect.DeepEqual(lastReply(t, st), original) {
 		t.Fatal("old dangling reply rewritten")
 	}
@@ -142,7 +142,7 @@ func TestReplyPanelTopicLocalWarningsAndRollback(t *testing.T) {
 	}
 
 	cross := &State{}
-	mustApply(t, cross, `<wb:topic name="other"><wb:panel name="analysis" recap="other">other payload</wb:panel></wb:topic>`)
+	mustApply(t, cross, `<wb:topic name="other"><wb:panel name="analysis" title="other">other payload</wb:panel></wb:topic>`)
 	out = mustApply(t, cross, replyXML(` panel="p1"`, "cross topic"))
 	assertReplyPanel(t, cross, out, "other payload")
 	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "topic-local") {
@@ -174,7 +174,7 @@ func TestReplyPanelTopicLocalWarningsAndRollback(t *testing.T) {
 
 func TestReplyPanelWarningsMergeAndWrefIsolation(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" recap="detail">panel payload</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" title="detail">panel payload</wb:panel></wb:topic>`)
 	before := NewReferenceLookup(st)
 	out := mustApply(t, st, replyXML(` panel="p1"`, "paired reply")+replyXML(` panel="missing"`, "pending reply")+panelXML("a", "lint", `<wb:raw><ws:view><v:unknown/></ws:view></wb:raw>`))
 	warnings := strings.Join(out.Warnings, "\n")
@@ -194,7 +194,7 @@ func TestReplyPanelFinalizationPreservesEffectSnapshots(t *testing.T) {
 	mustApply(t, st, replyXML(` panel="analysis"`, "answer"))
 	// Exercise the finalizer with the same shared entry backing as command snapshots.
 	out := Outcome{Effects: semanticEffects(&State{}, st)}
-	mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" recap="detail">payload</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" title="detail">payload</wb:panel></wb:topic>`)
 	snapshot := effectSnapshot(st)
 	finishReplyPairings(st, &out)
 	if snapshot.Topics[0].Entries[0].ForPanel != "analysis" || snapshot.Topics[0].Entries[0].ForEntry != "" {
@@ -225,7 +225,7 @@ func TestReplyPanelT1SQLiteAndPrePairingDecoder(t *testing.T) {
 	for _, selector := range []string{"analysis", "pending"} {
 		t.Run(selector, func(t *testing.T) {
 			st := &State{}
-			mustApply(t, st, `<wb:topic name="a"><wb:reply panel="`+selector+`">answer</wb:reply><wb:panel name="analysis" recap="detail">payload</wb:panel></wb:topic>`)
+			mustApply(t, st, `<wb:topic name="a"><wb:reply panel="`+selector+`">answer</wb:reply><wb:panel name="analysis" title="detail">payload</wb:panel></wb:topic>`)
 			want := lastReply(t, st)
 			dir := t.TempDir()
 			board := openTestBoardDB(t, dir, st, BoardDBOptions{})

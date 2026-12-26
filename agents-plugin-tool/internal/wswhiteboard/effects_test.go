@@ -25,7 +25,7 @@ func TestSemanticEffectsResolvedIdentitiesAndCommandOrder(t *testing.T) {
 <wb:topic name="design" label="Design" tickets="261115-feat-example">
 <wb:add class="policy"><wb:title>Choose</wb:title><wb:option>First</wb:option><wb:option>Second</wb:option><wb:recommend>a</wb:recommend><wb:why>Reason</wb:why><wb:link>docs/a.md</wb:link></wb:add>
 <wb:body>old body</wb:body><wb:edit><wb:old>old</wb:old><wb:new>new</wb:new></wb:edit>
-<wb:panel recap="first">payload one</wb:panel><wb:panel id="p2" recap="second">payload two</wb:panel><wb:log>Ready</wb:log>
+<wb:panel title="first">payload one</wb:panel><wb:panel id="p2" title="second">payload two</wb:panel><wb:log>Ready</wb:log>
 </wb:topic>
 <wb:answer id="41" value="b">Second, please.</wb:answer>
 <wb:topic name="other"><wb:add id="60" class="check"><wb:title>Check</wb:title></wb:add></wb:topic>`)
@@ -74,7 +74,7 @@ func TestSemanticEffectsResolvedIdentitiesAndCommandOrder(t *testing.T) {
 
 func TestSemanticEffectsImplicitWithdrawalReopenAdoptionAndEviction(t *testing.T) {
 	s := &State{}
-	mustApply(t, s, `<wb:topic name="Old"><wb:add class="check"><wb:title>Confirm</wb:title></wb:add><wb:body>Content</wb:body><wb:panel recap="keep">Panel</wb:panel></wb:topic>`)
+	mustApply(t, s, `<wb:topic name="Old"><wb:add class="check"><wb:title>Confirm</wb:title></wb:add><wb:body>Content</wb:body><wb:panel title="keep">Panel</wb:panel></wb:topic>`)
 	out := mustApply(t, s, `<wb:topic name="Old"><wb:close result="Finished"/></wb:topic>`)
 	wantEffect(t, out.Effects, "item", "status", StatusOpen, StatusWithdrawn)
 	wantEffect(t, out.Effects, "topic", "closed", "", "closed")

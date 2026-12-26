@@ -12,7 +12,7 @@ function measureFrame() {
     padTop = parseFloat(style.paddingTop) || 0;
     viewH = bounded ? col.clientHeight : 0; // the one viewport-height source
   }
-  if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; }
+  if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; if (isNum(viewSizes.dock)) sized.dock = viewSizes.dock; }
   viewSizes = null;
   var top = !board || bounded || isFree || (flags & SCROLLED) || jump ? col.scrollTop || 0 : sampledTop;
   if (flags & SCROLLED) {
@@ -274,6 +274,9 @@ function reset() {
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
   resetCol = col;
   clearRuntime(); pending.clear(); forgetEcho();
+  // The ask dock's reserve belongs to the board it sat on: the next board
+  // reports its own (pill-pager re-delivers on its first scan).
+  anchorSized.dock = 0; if (viewSizes) delete viewSizes.dock;
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
   depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1; epoch++;
   nodes = []; nodeByKey = new Map(); keyByNode = new WeakMap(); mounted = new Set();
@@ -364,7 +367,8 @@ var viewport = {
     if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
-  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
+  // false: a dead viewport dropped the sizes (the caller reports again later).
+  recordViewportSizes(sizes) { if (isDead(false)) return false; viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); return true; },
   releaseNode(n, opts) {
     if (!n) return;
     BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);

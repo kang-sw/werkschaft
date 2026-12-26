@@ -40,6 +40,9 @@ func eagerRangeOracle(t *testing.T, view View, topic string, first, last int, at
 					r := row
 					r.Key, r.From, r.To = e.ID, e.Clock, e.Clock
 					r.Page = EntryPage{Count: 1, Runs: []EntryRun{{Systems: []EntryView{e}}}}
+					if len(row.Members) > 0 {
+						r.Members = []timelineRow{row.Members[i]}
+					}
 					if i > 0 {
 						r.Inputs = nil
 					}

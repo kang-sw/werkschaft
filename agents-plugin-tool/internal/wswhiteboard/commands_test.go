@@ -178,7 +178,7 @@ func TestPanelAndLogCodeLiteralsAreInert(t *testing.T) {
 	old := "`<wb:old></wb:panel><wb:change/>`"
 	newText := "~~~xml\n<wb:new></wb:panel><wb:change/>\n~~~"
 	st = &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="sample" recap="Literal"><![CDATA[`+old+`]]></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="sample" title="Literal"><![CDATA[`+old+`]]></wb:panel></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:panel name="sample"><wb:change><wb:old>`+old+`</wb:old><wb:new>`+newText+`</wb:new></wb:change></wb:panel></wb:topic>`)
 	if latest := queryResult(t, st, `{"panel":"p1"}`).Direct.Entry; latest.Text != newText {
 		t.Fatal("literal operands did not patch stored payload verbatim")
@@ -187,11 +187,11 @@ func TestPanelAndLogCodeLiteralsAreInert(t *testing.T) {
 
 func TestUnmatchedCodeInSeparateLegacyBodiesStaysSeparate(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="one">a `+"`"+`</wb:panel><wb:panel recap="two">b `+"`"+`</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="one">a `+"`"+`</wb:panel><wb:panel title="two">b `+"`"+`</wb:panel></wb:topic>`)
 	if st.PanelCounter != 2 || queryResult(t, st, `{"panel":"p1"}`).Direct.Entry.Text != "a `" || queryResult(t, st, `{"panel":"p2"}`).Direct.Entry.Text != "b `" {
 		t.Fatal("unmatched backticks merged separate full panel writes")
 	}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="three">c `+"`"+`</wb:panel><wb:log>d `+"`"+`</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="three">c `+"`"+`</wb:panel><wb:log>d `+"`"+`</wb:log></wb:topic>`)
 	if latest, _ := st.LatestAgent("t"); st.PanelCounter != 3 || latest.Text != "d `" {
 		t.Fatal("unmatched backticks merged panel/log writes")
 	}
@@ -199,7 +199,7 @@ func TestUnmatchedCodeInSeparateLegacyBodiesStaysSeparate(t *testing.T) {
 	if st.TopicBody("t") != "beta `" {
 		t.Fatal("unmatched operand backticks changed legacy edit")
 	}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="work" recap="four">alpha `+"`"+`</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="work" title="four">alpha `+"`"+`</wb:panel></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:panel name="work"><wb:change><wb:old>alpha `+"`"+`</wb:old><wb:new>beta `+"`"+`</wb:new></wb:change></wb:panel></wb:topic>`)
 	if queryResult(t, st, `{"panel":"p4"}`).Direct.Entry.Text != "beta `" {
 		t.Fatal("unmatched operand backticks changed panel patch")
@@ -220,7 +220,7 @@ func TestLiteralNestedOpenersCannotSwallowFollowingCommands(t *testing.T) {
 			}
 			payload := "Writing ` <wb:" + leaf + ` id="p2"> is how`
 			first := "<wb:" + leaf + attrs + ">" + payload + "</wb:" + leaf + ">"
-			tail := "<wb:log>done ` ok</wb:log><wb:panel recap=\"s\">two</wb:panel>"
+			tail := "<wb:log>done ` ok</wb:log><wb:panel title=\"s\">two</wb:panel>"
 			input := `<wb:topic name="t">` + first + tail + `</wb:topic>`
 			if leaf == "answer" {
 				input = first + `<wb:topic name="t">` + tail + `</wb:topic>`
@@ -246,7 +246,7 @@ func TestLiteralNestedOpenersCannotSwallowFollowingCommands(t *testing.T) {
 }
 
 func TestLiteralContainerFieldCloseCannotSwallowCommands(t *testing.T) {
-	input := "<wb:topic name=\"t\"><wb:panel recap=\"r\">a `</wb:panel><wb:add class=\"technical\"><wb:title>literal </wb:add> `</wb:title></wb:add><wb:panel recap=\"s\">two</wb:panel></wb:topic>"
+	input := "<wb:topic name=\"t\"><wb:panel title=\"r\">a `</wb:panel><wb:add class=\"technical\"><wb:title>literal </wb:add> `</wb:title></wb:add><wb:panel title=\"s\">two</wb:panel></wb:topic>"
 	cmds, parseProblems := parse(input)
 	st := &State{}
 	out, applyProblems := Apply(st, input, testEnv())
@@ -264,7 +264,7 @@ func TestLiteralContainerFieldCloseCannotSwallowCommands(t *testing.T) {
 
 func TestLastFieldCodeCannotPairWithFollowingCommands(t *testing.T) {
 	for _, field := range []string{"why", "recommend", "link"} {
-		for _, next := range []string{"<wb:log>c `d</wb:log>", "<wb:panel recap=\"c `\">end</wb:panel>"} {
+		for _, next := range []string{"<wb:log>c `d</wb:log>", "<wb:panel title=\"c `\">end</wb:panel>"} {
 			input := `<wb:topic name="t"><wb:add class="technical"><wb:title>x</wb:title><wb:` + field + ">a `b</wb:" + field + `></wb:add>` + next + `</wb:topic>`
 			cmds := mustParse(t, input)
 			if len(cmds) != 2 || cmds[0].FieldsOf("wb:" + field)[0] != "a `b" {
@@ -274,7 +274,7 @@ func TestLastFieldCodeCannotPairWithFollowingCommands(t *testing.T) {
 	}
 	for _, patch := range []bool{false, true} {
 		st := &State{}
-		mustApply(t, st, topicXML("t", "original")+panelCommandXML("t", `name="work" recap="first"`, "original"))
+		mustApply(t, st, topicXML("t", "original")+panelCommandXML("t", `name="work" title="first"`, "original"))
 		change := "<wb:old>original</wb:old><wb:new>c `d</wb:new>"
 		edit := "<wb:edit>" + change + "</wb:edit>"
 		if patch {
@@ -465,7 +465,7 @@ func TestEscapedOldOperandRefusesWhenBothSpellingsOccur(t *testing.T) {
 		t.Fatalf("decoded edit body = %q", got)
 	}
 
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" recap="r"><wb:raw><b> and &lt;b&gt;</wb:raw></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" title="r"><wb:raw><b> and &lt;b&gt;</wb:raw></wb:panel></wb:topic>`)
 	change := func(old string) string {
 		return `<wb:topic name="t"><wb:panel name="m"><wb:change><wb:old>` + old + `</wb:old><wb:new>X</wb:new></wb:change></wb:panel></wb:topic>`
 	}
@@ -500,21 +500,21 @@ func lastPanelText(t *testing.T, st *State, topic string) string {
 // with decoded text; escaped text decodes in every body.
 func TestRawElementAndEscapedTextApply(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" recap="r"><wb:raw><div><b>a < b</b></div></wb:raw></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" title="r"><wb:raw><div><b>a < b</b></div></wb:raw></wb:panel></wb:topic>`)
 	if got := lastPanelText(t, st, "t"); got != `<div><b>a < b</b></div>` {
 		t.Fatalf("raw panel = %q", got)
 	}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" recap="r"><wb:raw><![CDATA[x]]> ]]> </wb:panel> &lt;</wb:raw></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" title="r"><wb:raw><![CDATA[x]]> ]]> </wb:panel> &lt;</wb:raw></wb:panel></wb:topic>`)
 	if got := lastPanelText(t, st, "t"); got != `<![CDATA[x]]> ]]> </wb:panel> &lt;` {
 		t.Fatalf("raw markers = %q", got)
 	}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" recap="r">a &lt; b <wb:raw><i>c</i></wb:raw> d</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="m" title="r">a &lt; b <wb:raw><i>c</i></wb:raw> d</wb:panel></wb:topic>`)
 	if got := lastPanelText(t, st, "t"); got != `a < b <i>c</i> d` {
 		t.Fatalf("mixed = %q", got)
 	}
 
 	escaped := "&lt;b&gt;x&lt;/b&gt;"
-	mustApply(t, st, `<wb:topic name="e"><wb:panel name="p" recap="r">`+escaped+` tail</wb:panel><wb:log>x &lt; y &amp; z</wb:log>`+
+	mustApply(t, st, `<wb:topic name="e"><wb:panel name="p" title="r">`+escaped+` tail</wb:panel><wb:log>x &lt; y &amp; z</wb:log>`+
 		`<wb:add id="1" class="policy"><wb:title>`+escaped+`</wb:title><wb:option>`+escaped+`</wb:option><wb:option>b</wb:option><wb:why>`+escaped+`</wb:why></wb:add></wb:topic>`+
 		`<wb:answer id="1" value="a">`+escaped+`</wb:answer>`)
 	if got := lastPanelText(t, st, "e"); got != "<b>x</b> tail" {
@@ -533,7 +533,7 @@ func TestRawElementAndEscapedTextApply(t *testing.T) {
 	}
 
 	// Old-style input stores what it stored before.
-	mustApply(t, st, `<wb:topic name="o"><wb:panel name="p" recap="r">a <b>bold</b> & c <![CDATA[</wb:panel>]]></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="o"><wb:panel name="p" title="r">a <b>bold</b> & c <![CDATA[</wb:panel>]]></wb:panel></wb:topic>`)
 	if got := lastPanelText(t, st, "o"); got != "a <b>bold</b> & c </wb:panel>" {
 		t.Fatalf("old-style = %q", got)
 	}
@@ -547,8 +547,8 @@ func TestRawElementAndEscapedTextApply(t *testing.T) {
 // whitespace between commands and between fields is ignored.
 func TestPlaybookCommandsExampleParses(t *testing.T) {
 	example := `<wb:topic name="rollout" label="Rollout">
-  <wb:panel name="state" recap="Parser lands first">**Markdown**. a &lt; b is escaped here.</wb:panel>
-  <wb:panel name="mockup" recap="Toolbar mockup"><wb:raw><div class="bar"><b>a < b</b></div></wb:raw></wb:panel>
+  <wb:panel name="state" title="Parser lands first">**Markdown**. a &lt; b is escaped here.</wb:panel>
+  <wb:panel name="mockup" title="Toolbar mockup"><wb:raw><div class="bar"><b>a < b</b></div></wb:raw></wb:panel>
   <wb:panel name="state">
     <wb:change><wb:old>lands first</wb:old><wb:new>landed</wb:new></wb:change>
   </wb:panel>
@@ -692,7 +692,7 @@ func TestTopicGroupScopesItsCommands(t *testing.T) {
 // The old forms are refused, and the refusal of a body written straight in
 // wb:topic shows the form that replaced it.
 func TestTopicGroupRefusesTheOldForms(t *testing.T) {
-	newForm := `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`
+	newForm := `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" title="...">...</wb:panel></wb:topic>`
 	for name, tc := range map[string]struct {
 		in   string
 		want []string

@@ -39,10 +39,10 @@ func mixedAt(t *testing.T, s *State, input, accepted string, now time.Time) []st
 
 func TestCommandAcceptanceNamedPanelPatchAndFailedRetry(t *testing.T) {
 	s := &State{}
-	mustApply(t, s, panelCommandXML("t", `name="work" recap="Status"`, "Pending"))
+	mustApply(t, s, panelCommandXML("t", `name="work" title="Status"`, "Pending"))
 	original := queryResult(t, s, `{"panel":"p1"}`).Direct.Entry
 	good := `<wb:panel name="work">` + panelChangeXML("Pending", "Complete") + `</wb:panel>`
-	bad := `<wb:panel id="p1" recap="Retry">` + panelChangeXML("Complete", "Resolved") + `</wb:panel>`
+	bad := `<wb:panel id="p1" title="Retry">` + panelChangeXML("Complete", "Resolved") + `</wb:panel>`
 	skippedPatch := `<wb:panel name="work">` + panelChangeXML("Resolved", "Final") + `</wb:panel>`
 	skipped := `<wb:topic name="t" tickets="bad">` + skippedPatch + `</wb:topic>`
 	out, problems := Apply(s, `<wb:topic name="t">`+good+bad+`<wb:log>accepted once</wb:log></wb:topic>`+skipped, testEnv())
@@ -59,7 +59,7 @@ func TestCommandAcceptanceNamedPanelPatchAndFailedRetry(t *testing.T) {
 		t.Fatalf("retry membership: %s", out.Failed)
 	}
 	retry := strings.TrimSuffix(strings.TrimPrefix(out.Failed, "<wb:failed>\n"), "\n</wb:failed>")
-	retry = strings.Replace(retry, `id="p1" recap="Retry"`, `id="p1" name="work" recap="Retry"`, 1)
+	retry = strings.Replace(retry, `id="p1" title="Retry"`, `id="p1" name="work" title="Retry"`, 1)
 	retry = strings.Replace(retry, `tickets="bad"`, `tickets="261115-feat-example"`, 1)
 	accepted := mustApply(t, s, retry)
 	panels, logs := 0, 0
@@ -80,7 +80,7 @@ func TestCommandAcceptanceNamedPanelPatchAndFailedRetry(t *testing.T) {
 
 func TestCommandAcceptanceRejectedNamedPatchKeepsOperandBoundaries(t *testing.T) {
 	s := &State{}
-	mustApply(t, s, panelCommandXML("t", `name="work" recap="Status"`, "Pending"))
+	mustApply(t, s, panelCommandXML("t", `name="work" title="Status"`, "Pending"))
 	good := panelCommandXML("t", `name="work"`, panelChangeXML("Pending", "Complete"))
 	operand := `</wb:panel></wb:topic><wb:topic name="literal"><wb:floor id="999"/>`
 	rejected := `<wb:topic name="t">junk<wb:panel name="work">` + panelChangeXML(operand, "unused") + `</wb:panel></wb:topic>`
@@ -114,7 +114,7 @@ func TestCommandAcceptanceRejectedWrappedTicksKeepPrefix(t *testing.T) {
 
 func TestCommandAcceptanceWrappedSkipLabelsAndFragmentDedup(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, panelCommandXML("ok", `name="work" recap="Status"`, "Pending"))
+	mustApply(t, st, panelCommandXML("ok", `name="work" title="Status"`, "Pending"))
 	patch := `<wb:panel name="work">` + panelChangeXML("Pending", "Complete") + `</wb:panel>`
 	empty := `<wb:topic name="empty"></wb:empty-fragment></wb:topic>`
 	skipped := "<wb:topic name=\"bad\">junk<wb:panel name=\"work\"><wb:change><wb:old typo=\"x\">a `</wb:old><wb:new>b `</wb:new></wb:change></wb:panel></wb:topic>"
@@ -210,7 +210,7 @@ func TestCommandAcceptanceParserPayloadsAndScopes(t *testing.T) {
 	body := "\n\t<div>raw &amp; <wb:like>HTML</wb:like></div>\n<![CDATA[own </wb:panel> closing text]]>\n"
 	badGroup := `<wb:topic name='g' label='Title &amp; More' tickets='bad'>`
 	unknown := `<wb:unknown recap='Rejected'>` + body + `</wb:unknown>`
-	badAttr := `<wb:panel recap="Also rejected" extra="keep">` + body + `</wb:panel>`
+	badAttr := `<wb:panel title="Also rejected" extra="keep">` + body + `</wb:panel>`
 	accepted := topicXML("large", strings.Repeat("accepted only ", 100))
 	input := accepted + badGroup + unknown + badAttr + `</wb:topic>`
 	out, p := Apply(s, input, testEnv())
@@ -237,7 +237,7 @@ func TestCommandAcceptanceParserPayloadsAndScopes(t *testing.T) {
 	}
 	// A recoverable parse error is local even without failed metadata.
 	fresh := &State{}
-	mixed(t, fresh, `<wb:topic name="t"><wb:panel recap="bad" typo="x">kept raw</wb:panel><wb:log>valid</wb:log></wb:topic><wb:unknown>raw <b>payload</b></wb:unknown>`, logXML("t", "valid"))
+	mixed(t, fresh, `<wb:topic name="t"><wb:panel title="bad" typo="x">kept raw</wb:panel><wb:log>valid</wb:log></wb:topic><wb:unknown>raw <b>payload</b></wb:unknown>`, logXML("t", "valid"))
 }
 
 func TestCommandAcceptanceStrayFragments(t *testing.T) {
@@ -406,7 +406,7 @@ func TestCommandAcceptanceNestedGroupBoundaries(t *testing.T) {
 		})
 	}
 	s := &State{}
-	mustApply(t, s, `<wb:topic name="t"><wb:log><![CDATA[<wb:topic name="literal"></wb:topic>]]></wb:log><wb:panel recap='<wb:topic'>raw <wb:topic name="literal"></wb:topic></wb:panel></wb:topic>`)
+	mustApply(t, s, `<wb:topic name="t"><wb:log><![CDATA[<wb:topic name="literal"></wb:topic>]]></wb:log><wb:panel title='<wb:topic'>raw <wb:topic name="literal"></wb:topic></wb:panel></wb:topic>`)
 }
 
 func TestCommandAcceptanceDuplicateTargetCloseGuard(t *testing.T) {

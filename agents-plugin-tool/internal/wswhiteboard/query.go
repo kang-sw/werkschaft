@@ -45,7 +45,13 @@ type QueryTopic struct {
 	StateDiagnostic *StateDiagnostic `json:"state_diagnostic,omitempty"`
 	// LatestAgent remains the latest agent log line, never a panel or system event.
 	LatestAgent *Entry
-	// LatestSummary is the latest agent line or panel recap. Panel Text is omitted.
+	// Recap is the topic's stored recap (<wb:topic recap="...">), the summary
+	// line that wins over LatestSummary; RecapAt is its update time. Both are
+	// "" when the topic has none.
+	Recap   string `json:"recap,omitempty"`
+	RecapAt string `json:"recap_at,omitempty"`
+	// LatestSummary is the latest agent line or panel recap, the summary
+	// line's fallback when no Recap is stored. Panel Text is omitted.
 	LatestSummary *Entry
 	// Entries contain selected stream metadata/log text; panel Text is never
 	// populated here. Panels is discovery's latest matching version per pN.

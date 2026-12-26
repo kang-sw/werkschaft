@@ -29,7 +29,7 @@ func hydrationFixture(t *testing.T) (*whiteboardFixture, *DashboardSessionSource
 	f := newWhiteboardFixture(t)
 	writeTicket(t, f.root, "todo", "261206-feat-hydration", "Hydration")
 	mustWrite(t, f.root, "shots/hydration.png", "first-image")
-	f.update(t, "<wb:topic name='A' tickets='261206-feat-hydration'><wb:body>![image](shots/hydration.png)</wb:body><wb:panel recap='plan'>first ![image](shots/hydration.png)</wb:panel><wb:log>first-log</wb:log></wb:topic><wb:topic name='B'><wb:log>unrelated</wb:log></wb:topic>")
+	f.update(t, "<wb:topic name='A' tickets='261206-feat-hydration'><wb:body>![image](shots/hydration.png)</wb:body><wb:panel title='plan'>first ![image](shots/hydration.png)</wb:panel><wb:log>first-log</wb:log></wb:topic><wb:topic name='B'><wb:log>unrelated</wb:log></wb:topic>")
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	_, _, rec, ok, err := src.lookupRecord(reg)
@@ -295,7 +295,7 @@ func TestDashboardTopicHydrationMemoEveryMode(t *testing.T) {
 					t.Fatalf("%s builds=%d want%d", label, b, builds)
 				}
 			}
-			f.update(t, "<wb:topic name='A'><wb:panel id='p1' recap='plan'>changed ![image](shots/hydration.png)</wb:panel><wb:log>changed</wb:log></wb:topic>")
+			f.update(t, "<wb:topic name='A'><wb:panel id='p1' title='plan'>changed ![image](shots/hydration.png)</wb:panel><wb:log>changed</wb:log></wb:topic>")
 			check("board")
 			moveHydrationTicket(t, f.root, "todo", "ready")
 			src.invalidateSession(reg)
@@ -321,7 +321,7 @@ func TestDashboardTopicHydrationMemoEveryMode(t *testing.T) {
 }
 func TestDashboardTopicHydrationLegacyDifferential(t *testing.T) {
 	f, src, reg, _ := hydrationFixture(t)
-	f.update(t, "<wb:topic name='A'><wb:panel id='p1' recap='plan'>second version</wb:panel></wb:topic>")
+	f.update(t, "<wb:topic name='A'><wb:panel id='p1' title='plan'>second version</wb:panel></wb:topic>")
 	var closed strings.Builder
 	for i := 0; i < 35; i++ {
 		fmt.Fprintf(&closed, "<wb:topic name='closed%d'><wb:log>past %d</wb:log><wb:close result='done'/></wb:topic>", i, i)

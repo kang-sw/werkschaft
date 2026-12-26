@@ -9,7 +9,7 @@ import (
 )
 
 func TestNamedPanelPatchRefusesPanelToOperandCodeSpan(t *testing.T) {
-	testNamedPanelPatchRefusesCrossing(t, "<wb:panel name=\"p\" recap=\"r2\">` <wb:change><wb:old>alpha ` x</wb:old><wb:new>z</wb:new></wb:change></wb:panel>")
+	testNamedPanelPatchRefusesCrossing(t, "<wb:panel name=\"p\" title=\"r2\">` <wb:change><wb:old>alpha ` x</wb:old><wb:new>z</wb:new></wb:change></wb:panel>")
 }
 
 func TestNamedPanelPatchRefusesPanelToWrapperCodeSpan(t *testing.T) {
@@ -18,7 +18,7 @@ func TestNamedPanelPatchRefusesPanelToWrapperCodeSpan(t *testing.T) {
 		"` <wb:change> ` <wb:old>alpha</wb:old><wb:new>z</wb:new></wb:change>",
 		"` <wb:change><wb:old>alpha</wb:old><wb:new>z</wb:new> ` </wb:change>",
 	} {
-		testNamedPanelPatchRefusesCrossing(t, `<wb:panel name="p" recap="r2">`+body+`</wb:panel>`)
+		testNamedPanelPatchRefusesCrossing(t, `<wb:panel name="p" title="r2">`+body+`</wb:panel>`)
 	}
 }
 
@@ -40,7 +40,7 @@ func testNamedPanelPatchRefusesCrossing(t *testing.T, patch string) {
 		}
 	}
 	s := &State{}
-	mustApply(t, s, panelCommandXML("t", `name="p" recap="r"`, "alpha beta"))
+	mustApply(t, s, panelCommandXML("t", `name="p" title="r"`, "alpha beta"))
 	before := s.clone()
 	out, p := Apply(s, input, testEnv())
 	if len(p) == 0 || out.Accepted != 0 || out.Unpartitioned || !strings.Contains(out.Failed, patch) || !reflect.DeepEqual(s, before) {

@@ -246,7 +246,7 @@ func TestWhiteboardLegacyConversionThroughReadersAndRestart(t *testing.T) {
 				if !row.whiteboard.Valid || !bytes.Equal(bytes.TrimSpace([]byte(row.whiteboard.String)), bytes.TrimSpace(expected)) {
 					t.Fatalf("sessions.db rollback board changed: got %q, want %s", row.whiteboard.String, expected)
 				}
-				f.update(t, `<wb:topic name="stemless / CON: .."><wb:log>post-conversion only</wb:log><wb:panel recap="new panel">new payload</wb:panel></wb:topic>`)
+				f.update(t, `<wb:topic name="stemless / CON: .."><wb:log>post-conversion only</wb:log><wb:panel title="new panel">new payload</wb:panel></wb:topic>`)
 				if got := readFileForTest(t, legacyPath); !bytes.Equal(got, original) {
 					t.Fatal("new-format update dual-wrote the old representation")
 				}
@@ -404,7 +404,7 @@ func TestSessionRecordNewerSchemaPreservesLegacyBoard(t *testing.T) {
 
 func TestWhiteboardDBChangeInvalidatesDashboardWithoutSeqChange(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	f.update(t, `<wb:topic name="t"><wb:add class="check"><wb:title>before-marker</wb:title></wb:add><wb:panel recap="a panel">payload</wb:panel><wb:log>an agent line</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="t"><wb:add class="check"><wb:title>before-marker</wb:title></wb:add><wb:panel title="a panel">payload</wb:panel><wb:log>an agent line</wb:log></wb:topic>`)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	first := readPageOK(t, src, reg)
@@ -452,7 +452,7 @@ func TestWhiteboardGenericMutationKeepsEntryLocatorsAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apply(`<wb:topic name="t"><wb:log>same text</wb:log><wb:log>same text</wb:log><wb:panel recap="version one">first payload</wb:panel></wb:topic>`)
+	apply(`<wb:topic name="t"><wb:log>same text</wb:log><wb:log>same text</wb:log><wb:panel title="version one">first payload</wb:panel></wb:topic>`)
 	first, err := f.s.sessions.readWhiteboard(f.key)
 	if err != nil {
 		t.Fatal(err)
@@ -465,7 +465,7 @@ func TestWhiteboardGenericMutationKeepsEntryLocatorsAfterRestart(t *testing.T) {
 	if !reflect.DeepEqual(entries[1], wantDefault) {
 		t.Fatalf("default event metadata changed: %+v", entries[1])
 	}
-	apply(`<wb:topic name="t"><wb:panel id="p1" recap="version two">second payload</wb:panel></wb:topic>`)
+	apply(`<wb:topic name="t"><wb:panel id="p1" title="version two">second payload</wb:panel></wb:topic>`)
 	f.s = restartTestBoardOwner(t, f.s, f.root, "restart")
 	restarted := f.s
 	rec, err := restarted.sessions.readWhiteboard(f.key)

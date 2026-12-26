@@ -33,6 +33,11 @@ func queryHeaderParts(r QueryResult, t QueryTopic, body bool) []queryPart {
 		parts = append(parts, queryPart{name: "state", text: sb.String()})
 	}
 	sb.Reset()
+	writeQueryRecap(&sb, t, r.references)
+	if sb.Len() > 0 {
+		parts = append(parts, queryPart{name: "recap", text: sb.String()})
+	}
+	sb.Reset()
 	writeQueryCurrent(&sb, t.LatestSummary, r.references)
 	if sb.Len() > 0 {
 		parts = append(parts, queryPart{name: "current", text: sb.String()})

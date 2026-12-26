@@ -27,14 +27,14 @@ func TestTopicHeaderTimeIsLastTopicTouch(t *testing.T) {
 	touch("item add", addXML(ClassCheck, "t", "look"))
 	touch("body edit", `<wb:topic name="t"><wb:body>first body</wb:body></wb:topic>`)
 	touch("log", `<wb:topic name="t"><wb:log>a log line</wb:log></wb:topic>`)
-	touch("panel add", `<wb:topic name="t"><wb:panel recap="a panel">panel body</wb:panel></wb:topic>`)
+	touch("panel add", `<wb:topic name="t"><wb:panel title="a panel">panel body</wb:panel></wb:topic>`)
 	panel := ""
 	for _, e := range st.Topics[st.topicDocIndex("t")].Entries {
 		if e.Kind == EntryPanel {
 			panel = e.PanelID
 		}
 	}
-	touch("panel republish", `<wb:topic name="t"><wb:panel id="`+panel+`" recap="the panel, again">panel body v2</wb:panel></wb:topic>`)
+	touch("panel republish", `<wb:topic name="t"><wb:panel id="`+panel+`" title="the panel, again">panel body v2</wb:panel></wb:topic>`)
 	touch("item answer", `<wb:answer id="1" value="ok">ok</wb:answer>`)
 	touch("item patch", `<wb:patch id="1" status="open"/>`)
 	touch("second item add", addXML(ClassCheck, "t", "another look"))

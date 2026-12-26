@@ -1,13 +1,20 @@
 // Panel fold state, clocks, link menus, and history bindings.
   // Current panel folds follow pN; historical-version folds still use their
   // independent entry keys. The additive browser record is not board data.
+  // A record exists only once the reader explicitly folds or unfolds a panel
+  // (a fold control or header click, a paired head button): first sight,
+  // capture, restore and server-closed defaults never write one, so the
+  // server's default (every latest panel of an open topic opens) stands.
+  // The v2 key drops the old auto-captured records once: those could not be
+  // told from real folds, so earlier folds and read marks reset (8291).
   function panelStateKit(win) {
     var doc = win.document || document, html = doc.documentElement;
     var scope = html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'));
     if (!scope) return null;
-    var KEY = 'ws.whiteboard.panels', CAP = 200, records = new Map(), loaded = new Set(), storage = null;
+    var KEY = 'ws.whiteboard.panels.v2', OLD_KEY = 'ws.whiteboard.panels', CAP = 200, records = new Map(), loaded = new Set(), storage = null;
     try {
       storage = win.localStorage;
+      if (storage.getItem(OLD_KEY) !== null) storage.removeItem(OLD_KEY);
       var saved = JSON.parse(storage.getItem(KEY) || '[]');
       if (Array.isArray(saved)) saved.forEach(function (r) {
         if (r && typeof r.key === 'string' && /\/p[1-9][0-9]*$/.test(r.key) && typeof r.folded === 'boolean' && /^e[1-9][0-9]*$/.test(r.read || '') && /^e[1-9][0-9]*$/.test(r.seen || '')) {
@@ -30,31 +37,17 @@
       if (!/^p[1-9][0-9]*$/.test(id || '') || !/^e[1-9][0-9]*$/.test(entry || '')) return null;
       return { panel: panel, article: article, id: id, entry: entry, key: scope + '/' + id };
     }
-    function legacy(i) {
-      var shut;
-      try { shut = JSON.parse(storage && storage.getItem('ws.dashboard.panelshut') || '[]'); } catch (_) { return null; }
-      if (!Array.isArray(shut)) return null;
-      // Earlier versions are sibling rows of the history, live or inert in a gap.
-      var history = i.article.closest('.wb-history') || i.article, versions = [i.article];
-      [history].concat(Array.from(history.querySelectorAll('template')).map(function (t) { return t.content; })).forEach(function (r) {
-        if (r) versions = versions.concat(Array.from(r.querySelectorAll('.wb-entry[data-entry]')));
-      });
-      var old = versions.find(function (a) {
-        return a.getAttribute('data-panel') === i.id && shut.indexOf(scope + '/entry:' + a.getAttribute('data-entry')) >= 0;
-      });
-      return old && old.getAttribute('data-entry');
-    }
-    function record(i) {
-      var r = records.get(i.key);
-      if (!r) {
-        var old = legacy(i);
-        r = { key: i.key, folded: !!old || !isPanelOpen(i.panel), read: old || i.entry, seen: i.entry };
-        put(r);
-      }
+    // An explicit reader fold (open false) or unfold (open true) is the
+    // only writer that may create a record.
+    function chose(i, open) {
+      var r = records.get(i.key) || { key: i.key, folded: !open, read: i.entry, seen: i.entry };
+      r.folded = !open; r.seen = i.entry;
+      if (open) r.read = i.entry;
+      put(r);
       return r;
     }
     function badge(i, r) {
-      var pending = r.folded && r.read !== i.entry, b = i.panel.querySelector('.wb-panel-updated');
+      var pending = !!r && r.folded && r.read !== i.entry, b = i.panel.querySelector('.wb-panel-updated');
       if (b) b.hidden = !pending;
       i.article.classList.toggle('wb-panel-pending', pending);
     }
@@ -62,8 +55,11 @@
       var i = info(panel);
       if (!i) return false;
       var intent = panel._wbPanelIntent;
-      if (isPanelOpen(panel) && intent && intent.open && intent.entry === i.entry) toggle(panel);
-      var r = record(i), changed = r.seen !== i.entry;
+      if (intent && intent.entry === i.entry && intent.open === isPanelOpen(panel)) toggle(panel);
+      var r = records.get(i.key);
+      // No reader choice: the server's open/closed default stands untouched.
+      if (!r) { badge(i, null); return true; }
+      var changed = r.seen !== i.entry;
       r.seen = i.entry;
       if (!r.folded && r.read !== i.entry) { r.read = i.entry; changed = true; }
       if (isPanelOpen(panel) !== !r.folded) setPanelOpen(panel, !r.folded);
@@ -74,14 +70,17 @@
     function toggle(panel) {
       var i = info(panel);
       if (!i) return false;
-      var r = record(i), intent = panel._wbPanelIntent, open = isPanelOpen(panel);
-      // Native toggle is also emitted for programmatic attribute changes.
-      // Only explicit opening intent may acknowledge a pending new version.
-      if (open && (!intent || !intent.open || intent.entry !== i.entry)) { badge(i, r); return false; }
-      r.folded = !open; r.seen = i.entry;
-      if (open) r.read = i.entry;
+      var r = records.get(i.key), intent = panel._wbPanelIntent, open = isPanelOpen(panel);
+      // Native toggle is also emitted for programmatic attribute changes
+      // (server defaults, morphs, restores). Only a matching explicit intent
+      // reaches storage; a navigation open (no user mark) only updates a
+      // choice the reader already made, so it acknowledges a pending fold.
+      if (!intent || intent.entry !== i.entry || intent.open !== open || (!intent.user && !r)) {
+        if (intent && intent.open === open) delete panel._wbPanelIntent;
+        badge(i, r); return false;
+      }
       delete panel._wbPanelIntent;
-      put(r); badge(i, r);
+      badge(i, chose(i, open));
       return true;
     }
     function opened(panel) {
@@ -92,33 +91,23 @@
       toggle(panel);
     }
     function panels(root) { return Array.from(root.querySelectorAll('.entry-panel[data-key]')).filter(function (p) { return !!info(p); }); }
+    // A capture carries the reader's existing choices only; it never turns
+    // a panel's current (server or transient) state into a record.
     function capturePanels(root) {
-      return panels(root).map(function (p) {
-        var i = info(p), r = record(i);
-        if (!isPanelOpen(p) && !r.folded) { r.folded = true; put(r); }
-        return { key: r.key, folded: r.folded, read: r.read, seen: i.entry };
+      var out = [];
+      panels(root).forEach(function (p) {
+        var i = info(p), r = records.get(i.key);
+        if (r) out.push({ key: r.key, folded: r.folded, read: r.read, seen: i.entry });
       });
+      return out;
     }
     function restoreSnapshot(root, saved) {
-      if (Array.isArray(saved.panels)) {
-        saved.panels.forEach(function (r) {
-          if (r && typeof r.key === 'string' && r.key.indexOf(scope + '/') === 0 && !loaded.has(r.key) && typeof r.folded === 'boolean' && /^e[1-9][0-9]*$/.test(r.read || '') && /^e[1-9][0-9]*$/.test(r.seen || '')) put(Object.assign({}, r));
-        });
-      } else {
-        // Old standalone snapshots knew entry keys only. Resolve those
-        // against trusted renderer metadata, including earlier versions.
-        (saved.folds || []).forEach(function (f) {
-          var m = /^entry:(e[1-9][0-9]*)$/.exec(f[0]);
-          if (!m || f[1] !== false) return;
-          var a = root.querySelector('.wb-entry[data-entry="' + m[1] + '"]'), id = a && a.getAttribute('data-panel');
-          panels(root).forEach(function (p) {
-            var i = info(p);
-            if (i.id === id && !loaded.has(i.key)) {
-              put({ key: i.key, folded: true, read: m[1], seen: i.entry }); loaded.add(i.key);
-            }
-          });
-        });
-      }
+      // Entry-key `folds` without `panels` were whole-DOM states, server
+      // defaults included: they are not reader choices and are ignored.
+      if (!Array.isArray(saved.panels)) return;
+      saved.panels.forEach(function (r) {
+        if (r && typeof r.key === 'string' && r.key.indexOf(scope + '/') === 0 && !loaded.has(r.key) && typeof r.folded === 'boolean' && /^e[1-9][0-9]*$/.test(r.read || '') && /^e[1-9][0-9]*$/.test(r.seen || '')) put(Object.assign({}, r));
+      });
     }
 
     function panelHeader(e) {
@@ -180,11 +169,7 @@
       e.preventDefault();
       // Dedicated controls always fold; the header body only opens closed panels.
       if (fold || (!panel.open && !panel.classList.contains('msg'))) {
-        var i = info(panel);
-        if (i) {
-          panel._wbPanelIntent = { entry: i.entry, open: !panel.open };
-          if (panel.open) { var r = record(i); r.folded = true; put(r); }
-        }
+        intend(panel, !panel.open);
         panel.open = !panel.open;
         summary.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', String(panel.open)); });
         return;
@@ -207,12 +192,14 @@
       if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
       else sc.scrollTo({ top: top, behavior: 'instant' });
     }
-    // An explicit reader fold or open, as panelHeader records it.
+    // An explicit reader fold or open (a fold control, a header click, a
+    // paired head button). Every panel carries the mark, historical versions
+    // too: the host's toggle listener persists only marked toggles. A latest
+    // fold is written at once, before any morph can replace the element.
     function intend(panel, open) {
-      var i = info(panel);
-      if (!i) return;
-      panel._wbPanelIntent = { entry: i.entry, open: open };
-      if (!open) { var r = record(i); r.folded = true; put(r); }
+      var i = info(panel), a = panel.closest && panel.closest('.wb-entry[data-entry]');
+      panel._wbPanelIntent = { entry: i ? i.entry : a && a.getAttribute('data-entry'), open: open, user: true };
+      if (i && !open) chose(i, false);
     }
     doc.addEventListener('click', panelHeader, true);
     doc.addEventListener('keydown', panelHeader, true);

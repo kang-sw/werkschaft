@@ -158,7 +158,8 @@ function boardReadingRestore() {
 const aCls = (e, k) => !!e?.classList?.contains(k);
 function anchorToolbarFace() { var b = window.WsCards?.toolbar?.(); return (b && (b.firstElementChild || b)) || null; }
 function anchorRailInset() { return anchorSized.bar ? anchorSized.bar + 6 : anchorSized.inset; }
-function anchorBotReserve() { return ANCHOR_BOT + (anchorSized.reply ? anchorSized.reply + 14 : 0); }
+// The stuck open-question dock (pill-pager.js) sits above the reply bar.
+function anchorBotReserve() { return ANCHOR_BOT + (anchorSized.reply ? anchorSized.reply + 14 : 0) + (anchorSized.dock || 0); }
 function anchorSetVar(s, k, v) { if (s && s.getPropertyValue?.(k) !== v) s.setProperty(k, v); }
 function anchorApplySizes(col) {
   if (!col?.style) return;

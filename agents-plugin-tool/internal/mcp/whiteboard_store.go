@@ -205,6 +205,7 @@ func (s *sessionStore) applyWhiteboard(record *sessionRecord, key string, legacy
 		}
 		if batch.stampInitial != nil {
 			batch.stampInitial(initial, before)
+			outcome.Warnings = append(outcome.Warnings, wswhiteboard.ReplyAboutWarnings(initial, before)...)
 		}
 		dir := s.boards.boardDirForKey(key)
 		board, err := wswhiteboard.CreateBoardDBWithBundles(dir, initial, outcome.MockupBundles, s.boards.options)
