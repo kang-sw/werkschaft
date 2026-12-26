@@ -493,6 +493,9 @@
         }
       }
     },
+    "261226-bug-ws-do-split-non-ascii-allocation": {
+      "registered_at": "2026-12-26T14:05:04Z"
+    },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z",
       "lease": {
