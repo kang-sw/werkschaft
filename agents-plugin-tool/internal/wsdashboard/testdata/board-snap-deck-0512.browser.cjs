@@ -276,6 +276,7 @@ function buildBootstrapScript(savedCards) {
       function frag(html) { var t = doc.createElement("template"); t.innerHTML = html; return t.content; }
       function wsT(k) { return window.wsT(k); }
       function toast() {}
+      function desktopShell() { return false; }
       function load(k) { return k === "ws.dashboard.cards.t0512" ? ${JSON.stringify(JSON.stringify(savedCards || { topics: [], cards: [] }))} : null; }
       function save() {}
       function post() { return Promise.resolve({}); }

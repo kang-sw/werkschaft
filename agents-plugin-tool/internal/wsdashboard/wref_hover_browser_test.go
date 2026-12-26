@@ -42,9 +42,14 @@ func TestWrefHoverBrowser(t *testing.T) {
 		source += ` <ws:wref ` + target + `>42</ws:wref> <ws:wref ` + target + `>Long paired 한글 reference label wraps naturally over lines</ws:wref>`
 	}
 	rendered := wswhiteboard.RenderText(source, wswhiteboard.TextTargets{References: refs})
-	frameScript, err := os.ReadFile("../wswhiteboard/assets/doc-frame.js")
-	if err != nil {
-		t.Fatal(err)
+	// doc-frame.js schedules through layout-phase.js, so that loads first.
+	var frameScript []byte
+	for _, name := range []string{"layout-phase.js", "doc-frame.js"} {
+		part, err := os.ReadFile("../wswhiteboard/assets/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frameScript = append(append(frameScript, part...), '\n')
 	}
 	frameBody := fmt.Sprintf(`<html><head><meta name="wb-doc-key" content="entry:e9"><style>%s</style></head><body><div class="doc-body">%s</div><script>function wbWatchChanges(){}</script><script>%s</script></body></html>`, assets.CSS, rendered, frameScript)
 	d := &Daemon{cache: newPageCache(nil, nil)}

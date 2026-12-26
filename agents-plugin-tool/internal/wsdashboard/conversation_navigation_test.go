@@ -137,7 +137,7 @@ func TestConversationPresentationMergePreservesIdentityAndDisclosures(t *testing
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "entryKeys", "emitAuditEvent", "callSummary", "childByClass", "liveCallStore", "liveCallStashPut", "liveCallStashTake", "flushCallDetailsUpdated", "collectCallDetails", "syncCallSummary", "syncCallDetails", "graftLiveCalls", "mergeEntries", "gapped", "gappedKey", "firstEntryEl", "lastEntryEl", "evictEntries", "trimTrackerEntries")
+	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "entryKeys", "emitAuditEvent", "callSummary", "childByClass", "liveCallStore", "liveCallStashPut", "liveCallStashTake", "flushCallDetailsUpdated", "collectCallDetails", "syncCallSummary", "syncCallDetails", "graftLiveCalls", "mergeEntries", "gapped", "gappedKey", "firstEntryEl", "lastEntryEl", "evictEntries", "trimTrackerEntries", "convoWBIndex", "convoWBStore", "convoWBFlag", "convoWBJoined", "convoWBReconcile", "convoWBPut", "convoWBRemove")
 	runNode(t, "conversation keyed insertion", `
 var bad=[],ENTRY_CAP=150,restored=[];
 function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(label+': '+JSON.stringify(got));}

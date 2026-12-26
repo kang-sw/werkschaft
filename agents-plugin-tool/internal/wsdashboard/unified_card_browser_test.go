@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -49,6 +50,15 @@ func TestUnifiedCardPageZeroBrowser(t *testing.T) {
 	}
 	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
+	// The two running agents below make the page fetch the exec HUD routes.
+	f.d.SetExecJobs(&changesService{
+		execTreeFake: &execTreeFake{execJobsFake: &execJobsFake{}, trees: map[string][]ExecTreeNode{
+			"livesession": {{ID: "livesession", Label: "root"}},
+		}},
+		read: func(_ execjob.HUDScope, cursor string) (execjob.HUDDelta, error) {
+			return execjob.HUDDelta{Cursor: "1", Reset: cursor != "1"}, nil
+		},
+	})
 
 	// The ring: 400 entries of varying height, so older pages load on wheel.
 	entries := make([]wslive.RingEntry, 0, 400)
