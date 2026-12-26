@@ -171,7 +171,6 @@
         video = document.createElement('video');
         video.className = 'tour-video';
         video.controls = true;
-        video.setAttribute('controls', '');
         video.setAttribute('playsinline', '');
         video.setAttribute('preload', 'metadata');
         stage.replaceChildren(video);

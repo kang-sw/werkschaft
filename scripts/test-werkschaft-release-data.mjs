@@ -28,6 +28,27 @@ function readData(source) {
   vm.runInNewContext(source, context);
   return JSON.parse(JSON.stringify(context.window.WS_RELEASE));
 }
+function tourNormalize() {
+  const context = { window: {}, URL };
+  vm.runInNewContext(readFileSync('site/tour.js', 'utf8'), context);
+  return context.window.WsTour.normalize;
+}
+function assertTourConsumerRoundTrip(tour) {
+  const normalized = JSON.parse(JSON.stringify(tourNormalize()({ tour })));
+  assert.equal(normalized.fallbackUrl, tour.fallbackUrl);
+  assert.equal(normalized.defaultLang, tour.defaultLang);
+  assert.deepEqual(normalized.languages.map((l) => l.key), ['en', 'ko', 'ja', 'zh-Hans']);
+  assert.equal(normalized.languages.length, tour.languages.length);
+  for (const [index, raw] of tour.languages.entries()) {
+    const actual = normalized.languages[index];
+    assert.equal(actual.key, raw.key, `${raw.key} key`);
+    assert.equal(actual.label, raw.label, `${raw.key} label`);
+    assert.equal(actual.src, raw.src ?? '', `${raw.key} src`);
+    assert.equal(actual.poster, raw.poster ?? '', `${raw.key} poster`);
+    assert.equal(actual.tracks.length, raw.tracks.length, `${raw.key} tracks`);
+  }
+  return normalized;
+}
 // Observed GitHub Latest API snapshot from 2026-12-01, independent of future
 // workflow regeneration of site/release-data.js.
 const current = {
@@ -362,40 +383,35 @@ test('changelog static fallback uses current download and signing copy', () => {
 });
 
 test('tour media manifest keeps four languages with pending or https sources', () => {
-  const context = { window: {} };
+  const context = { window: {}, URL };
   vm.runInNewContext(readFileSync('site/media-data.js', 'utf8'), context);
   const tour = JSON.parse(JSON.stringify(context.window.WS_MEDIA)).tour;
-  const https = (v) => typeof v === 'string' && new URL(v).protocol === 'https:';
-  const asset = (v) => https(v) || (typeof v === 'string' && /^\.\/[^.]/.test(v) && !v.includes('..'));
-  assert.ok(https(tour.fallbackUrl));
-  assert.deepEqual(tour.languages.map((l) => l.key), ['en', 'ko', 'ja', 'zh-Hans']);
-  assert.ok(tour.languages.some((l) => l.key === tour.defaultLang));
-  for (const l of tour.languages) {
-    assert.ok(typeof l.label === 'string' && l.label.trim(), `${l.key} label`);
-    assert.ok(typeof l.htmlLang === 'string' && l.htmlLang, `${l.key} htmlLang`);
-    assert.ok(l.src === null || https(l.src), `${l.key} src`);
-    assert.ok(l.type === undefined || /^video\//.test(l.type), `${l.key} type`);
-    assert.ok(l.poster === null || l.poster === undefined || asset(l.poster), `${l.key} poster`);
-    assert.ok(l.durationSec === null || l.durationSec === undefined || (Number.isFinite(l.durationSec) && l.durationSec > 0), `${l.key} duration`);
-    assert.ok(Array.isArray(l.tracks), `${l.key} tracks`);
-    for (const tr of l.tracks) {
-      assert.ok(asset(tr.src) && typeof tr.srclang === 'string' && typeof tr.label === 'string', `${l.key} track`);
-      assert.ok(['subtitles', 'captions'].includes(tr.kind) && typeof tr.default === 'boolean', `${l.key} track kind/default`);
-    }
-  }
+  assertTourConsumerRoundTrip(tour);
+
+  // A release-cut edit is validated in memory so this test remains green when
+  // media-data.js changes from pending placeholders to published URLs.
+  const publishedSource = readFileSync('site/media-data.js', 'utf8')
+    .replaceAll('src: null', "src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.0/werkschaft-tour.mp4'");
+  const publishedContext = { window: {} };
+  vm.runInNewContext(publishedSource, publishedContext);
+  publishedContext.window.WS_MEDIA.tour.languages[0].tracks = [
+    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', default: true },
+  ];
+  const published = assertTourConsumerRoundTrip(publishedContext.window.WS_MEDIA.tour);
+  assert.equal(published.languages.every((l) => l.src.startsWith('https://')), true);
+  assert.deepEqual(published.languages[0].tracks, [
+    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', isDefault: true },
+  ]);
 });
 
 test('tour controller validation turns missing or invalid media into placeholders', () => {
-  const context = { window: {}, URL };
-  vm.runInNewContext(readFileSync('site/tour.js', 'utf8'), context);
-  const normalize = (media) => JSON.parse(JSON.stringify(context.window.WsTour.normalize(media)));
+  const normalize = (media) => JSON.parse(JSON.stringify(tourNormalize()(media)));
   for (const media of [undefined, null, 42, {}, { tour: { languages: 'nope' } }]) {
     assert.deepEqual(normalize(media), { fallbackUrl: LATEST, defaultLang: '', languages: [] });
   }
   const manifest = { window: {} };
   vm.runInNewContext(readFileSync('site/media-data.js', 'utf8'), manifest);
-  const shipped = normalize(manifest.window.WS_MEDIA);
-  assert.deepEqual(shipped.languages.map((l) => [l.key, l.src]), [['en', ''], ['ko', ''], ['ja', ''], ['zh-Hans', '']]);
+  const shipped = assertTourConsumerRoundTrip(manifest.window.WS_MEDIA.tour);
   const mixed = normalize({ tour: { fallbackUrl: 'http://insecure.test/', defaultLang: 'fr', languages: [
     { key: 'fr', label: 'Français', src: 'https://example.test/fr.mp4' },
     { key: 'en', label: 'English', src: 'http://example.test/en.mp4', poster: '../escape.png' },

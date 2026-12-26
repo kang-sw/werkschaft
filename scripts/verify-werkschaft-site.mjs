@@ -128,13 +128,27 @@ try {
         assert.deepEqual(labels, TOUR_KEYS, name + ' tour switcher');
         assert.deepEqual((await tourState(page)).pressed, [lang], name + ' tour follows site language');
         for (const key of TOUR_KEYS) {
+          const entry = media.tour.languages.find((l) => l.key === key);
+          let publishedURL = false;
+          try { publishedURL = typeof entry.src === 'string' && new URL(entry.src).protocol === 'https:'; } catch {}
+          if (publishedURL) {
+            await page.route(entry.src, (route) => route.fulfill({ status: 204 }));
+          }
           await page.locator(`#tour-langs [data-tour-lang="${key}"]`).click();
           const state = await tourState(page);
-          const entry = media.tour.languages.find((l) => l.key === key);
           assert.deepEqual(state.pressed, [key], name + ' pressed ' + key);
-          assert.equal(state.videos, 0, name + ' no empty player ' + key);
-          assert.ok(state.placeholder && state.chip === entry.label, name + ' placeholder ' + key);
-          assert.equal(state.link, media.tour.fallbackUrl, name + ' fallback ' + key);
+          if (publishedURL) {
+            const video = page.locator('#tour-stage video');
+            assert.equal(state.videos, 1, name + ' published player ' + key);
+            assert.equal(await video.getAttribute('controls'), '', name + ' controls ' + key);
+            assert.equal(await video.getAttribute('playsinline'), '', name + ' playsinline ' + key);
+            assert.equal(await video.getAttribute('preload'), 'metadata', name + ' preload ' + key);
+            assert.equal(await video.locator('source').getAttribute('src'), entry.src, name + ' source ' + key);
+          } else {
+            assert.equal(state.videos, 0, name + ' no empty player ' + key);
+            assert.ok(state.placeholder && state.chip === entry.label, name + ' placeholder ' + key);
+            assert.equal(state.link, media.tour.fallbackUrl, name + ' fallback ' + key);
+          }
         }
         // Site language and tour language are independent once the viewer picks one.
         const other = lang === 'en' ? 'ko' : 'en';
