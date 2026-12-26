@@ -399,6 +399,22 @@ func TestHourlyBurnCodexSeriesIsolation(t *testing.T) {
 	}
 }
 
+func TestHourlyBurnFiveHourMemoFollowsHarnessTrait(t *testing.T) {
+	ext := HarnessTraitSet{"fixture": {SeparateFiveHourHistory: true}, "codex": {}}
+	for _, c := range []struct {
+		harness, kind string
+		want          burnMemo
+	}{
+		{"fixture", "five_hour", burnMemoCodexHist},
+		{"fixture", "seven_day", burnMemoHist},
+		{"codex", "five_hour", burnMemoHist},
+	} {
+		if got := burnMemoFor(ext, c.harness, c.kind); got != c.want {
+			t.Errorf("%s %s memo = %d, want %d", c.harness, c.kind, got, c.want)
+		}
+	}
+}
+
 func TestHourlyBurnAgySeriesIsolation(t *testing.T) {
 	agy := func(v planUsageSample) planUsageSample {
 		v.Harness, v.Group, v.Source = "agy", "gemini", "agy"
