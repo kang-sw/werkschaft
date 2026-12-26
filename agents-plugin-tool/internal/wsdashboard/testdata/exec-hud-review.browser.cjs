@@ -398,7 +398,7 @@ async function run(browser, { lang, scheme }) {
     await page.keyboard.press('Enter');
     await view.waitForSelector('.xconf');
     await post('/patch', { id: 'exec_f2', state: 'exited', exit_code: 0 });
-    await view.waitForSelector('.xconf', { state: 'detached', timeout: 5000 });
+    await view.waitForSelector('.xconf', { state: 'detached' });
     fi = await focusInfo(view);
     assert.ok(fi.inPeek && fi.visible, 'I5: focus stays in the panel when the job ends under the confirmation: ' + JSON.stringify(fi));
     await page.keyboard.press('Escape');
@@ -668,9 +668,9 @@ async function run(browser, { lang, scheme }) {
     await openChip(view, 'exec_o1');
     await openChip(bv, 'exec_o1');
     await stopOpenJob();
-    await bv.waitForSelector(chip('exec_o1'), { state: 'detached', timeout: 5000 });
-    await bv.waitForSelector(dot('exec_o1', 'stopped'), { state: 'attached', timeout: 5000 });
-    await bv.waitForSelector('.xnotice[data-ns="none"]', { timeout: 5000 });
+    await bv.waitForSelector(chip('exec_o1'), { state: 'detached' });
+    await bv.waitForSelector(dot('exec_o1', 'stopped'), { state: 'attached' });
+    await bv.waitForSelector('.xnotice[data-ns="none"]');
     await B.ctx.close();
     await closeAny();
   });
@@ -739,8 +739,8 @@ async function run(browser, { lang, scheme }) {
     await waitStat(s => (s.held.stop || 0) >= 1, 3000, 'the stop answer, its snapshot taken, held');
     // a newer list is shown (the tab turns stopped, the chip leaves) before the stop's own answer is released
     await post('/patch', { id: 'exec_o3', state: 'stopped', stopped_by_user: true });
-    await view.waitForSelector(dot('exec_o3', 'stopped'), { state: 'attached', timeout: 5000 });
-    await view.waitForSelector(chip('exec_o3'), { state: 'detached', timeout: 5000 });
+    await view.waitForSelector(dot('exec_o3', 'stopped'), { state: 'attached' });
+    await view.waitForSelector(chip('exec_o3'), { state: 'detached' });
     await post('/set', {});
     await view.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
     assert.match(await view.locator('.xtoast').textContent(), T.stopped, 'ORDER: the toast says the job was stopped');
@@ -787,7 +787,7 @@ async function run(browser, { lang, scheme }) {
     // the stop's own answer alone: the job turns stopped and the toast appears (the lists are held)
     await view.waitForSelector(dot('exec_s1', 'stopped'), { state: 'attached', timeout: 8000 });
     await view.waitForSelector(chip('exec_s1'), { state: 'detached', timeout: 3000 });
-    await view.waitForSelector('.xtoast:not([hidden])', { timeout: 3000 });
+    await view.waitForSelector('.xtoast:not([hidden])');
     assert.match(await view.locator('.xtoast').textContent(), T.stopped, 'STOP-TERMINAL: the toast comes from the stop answer');
     assert.equal(await view.evaluate(() => window.__tn), 1, 'STOP-TERMINAL: one toast');
     await waitStat(s => (s.held.list || 0) >= 1, 5000, 'a list held at the daemon (the one after the stop)');
