@@ -102,6 +102,10 @@
   function navigate(node, options) {
     node = resolveTarget(node);
     if (!node) return null;
+    // A topic hidden by the board state filter has no layout or anchor slot
+    // yet; callers reveal the topic first and navigate once it is visible.
+    var filteredTopic = node.closest && node.closest('.topic');
+    if (filteredTopic && filteredTopic.hasAttribute && filteredTopic.hasAttribute('data-state-filtered')) return node;
     // On the dashboard a topic may stand on a docked gallery page that is
     // not shown: that page shows first. A docked topic scrolls in its
     // pane's body (.gal-pbody) under a head that does not stick.
