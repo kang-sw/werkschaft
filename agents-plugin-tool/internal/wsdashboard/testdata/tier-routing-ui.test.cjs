@@ -1010,6 +1010,31 @@ test('Option A resting anatomy preserves exception and operational warning signa
   assert.ok(card.querySelector('.wire.d-agy'));
 });
 
+test('stored pointer at a hidden packaged role keeps its raw label without dangling error or wire', async () => {
+  // The backend omits hidden roles (deprecated implementer redirect) from the
+  // card list but keeps them resolvable, so the edge is non-dangling and flagged
+  // hidden_target.
+  const {card, win, state} = await mountEditor({
+    storedGlobal: {nodes: {legacy: {'*': 'implementer:*'}}},
+    adjustView: v => {
+      v.nodes = v.nodes.filter(n => n.name !== 'implementer');
+      for (const n of v.nodes) for (const e of n.edges || []) {
+        if (e.kind === 'node' && e.to === 'implementer') { e.dangling = false; e.hidden_target = true; }
+      }
+    }
+  });
+  const legacyCard = card.querySelector('[data-node="legacy"]');
+  assert.ok(legacyCard, 'legacy card renders');
+  assert.equal(card.querySelector('[data-node="implementer"]'), null, 'hidden role gets no card');
+  assert.equal(legacyCard.querySelector('.unavail-mark'), null, 'hidden target is not a dangling error');
+  const targets = Array.from(card.querySelectorAll('.wire')).map(w => w.dataset.target);
+  assert.ok(!targets.includes('n:implementer') && !targets.includes('missing:implementer'), 'no wire into a hidden role');
+  const node = win.WsTierModel.findNode(state.view, 'legacy');
+  const edge = node.edges.find(e => e.selector === '*');
+  assert.equal(win.WsTierModel.edgeTargetId(edge), 'hidden:implementer');
+  assert.equal(win.WsTierGraph.directTargetText(node, edge), 'implementer');
+});
+
 const escape = win => win.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}});
 
 test('destination legend removed; terminal hover previews, terminal click opens harness modal, wire pin and layered Escape still work', async () => {
