@@ -481,7 +481,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T08:57:04Z"
+        "touched_at": "2026-12-26T08:57:43Z",
+        "impl": {
+          "branch": "impl/develop/yard-dress-tasty"
+        }
       }
     },
     "261226-research-windows-code-index-parent-dir-modified-events": {
