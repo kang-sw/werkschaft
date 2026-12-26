@@ -20,6 +20,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wsstore"
 )
@@ -729,7 +730,13 @@ func overlayEnv(base []string, env map[string]string) []string {
 	if base == nil {
 		base = os.Environ()
 	}
-	return mergeLaunchEnv(base, env, goruntime.GOOS == "windows")
+	out := mergeLaunchEnv(base, env, goruntime.GOOS == "windows")
+	// The overlay may blank a worker's identity as well as supply one, so
+	// both sides decide.
+	if wsharnessenv.IsWorker(base) || wsharnessenv.IsWorker(out) {
+		return wsharnessenv.WorkerExec(out)
+	}
+	return out
 }
 
 type lockedWriter struct {

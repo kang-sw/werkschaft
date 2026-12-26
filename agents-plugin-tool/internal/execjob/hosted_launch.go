@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -516,6 +517,10 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 			unlockAuthority()
 			return h.view(j, OutcomeDone), errClosedBeforeStart
 		}
+	}
+	// Environ comes from the caller, whichever way it was built.
+	if wsharnessenv.IsWorker(spawnEnviron) {
+		spawnEnviron = wsharnessenv.WorkerExec(spawnEnviron)
 	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(spawnEnviron), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen, MonitorCPU: monitorHostedCPU(req)})
 	unlockAuthority()

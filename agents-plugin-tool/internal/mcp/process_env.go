@@ -28,6 +28,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
@@ -504,13 +505,20 @@ func (s *Server) getenv(key string) string {
 // Getenv is getenv for the command layer that hosts proxy connections.
 func (s *Server) Getenv(key string) string { return s.getenv(key) }
 
-// environ is the caller process's whole environment, the one every
-// subprocess a tool starts runs under.
+// environ is the environment every subprocess a tool starts runs under: the
+// caller process's whole environment, without a worker's daemon credentials.
+// In-process credential reads go through getenv, which stays raw.
 func (s *Server) environ() []string {
+	var env []string
 	if s.env == nil {
-		return wspathenv.DarwinFallback(os.Environ())
+		env = wspathenv.DarwinFallback(os.Environ())
+	} else {
+		env = wspathenv.DarwinFallback(append([]string(nil), s.env.list...))
 	}
-	return wspathenv.DarwinFallback(append([]string(nil), s.env.list...))
+	if wsharnessenv.IsWorker(env) {
+		return wsharnessenv.WorkerExec(env)
+	}
+	return env
 }
 
 // Environ is environ for the command layer.
@@ -682,14 +690,15 @@ func readHostedRow(path string) wsdashboard.Registration {
 // variables that tie a ws-mcp to one harness session or spawned worker:
 // the hosted-session variables, the harness PID, a hosted session's ws-mcp
 // credentials, and a spawned worker's permission level, tool allowlist,
-// dashboard flag, forwarding token, endpoint, and configuration session key.
+// dashboard flag, forwarding token, endpoint, configuration session key, and
+// worker marker.
 // The dashboard daemon calls it at start. Its environment is that of
 // whichever session's launcher started it, and the conversations it spawns,
 // with the ws-mcp each attaches without a launcher, would otherwise read
 // that session's as their own, reach its server with its token, or inherit
 // a read-only worker's authority gate.
 func DropHarnessSessionEnv() {
-	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvMCPSessionURL, wsagent.EnvMCPSessionToken, wsagent.EnvPermissionLevel, wsagent.EnvAllowedTools, wsagent.EnvNoDashboard, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey} {
+	for _, name := range []string{envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvMCPSessionURL, wsagent.EnvMCPSessionToken, wsagent.EnvPermissionLevel, wsagent.EnvAllowedTools, wsagent.EnvNoDashboard, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsharnessenv.WorkerMarker} {
 		_ = os.Unsetenv(name)
 	}
 }
