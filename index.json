@@ -427,7 +427,17 @@
       }
     },
     "261226-bug-scenery-world-raised-rivers": {
-      "registered_at": "2026-12-26T12:10:45Z"
+      "registered_at": "2026-12-26T12:10:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T12:34:20Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/come-gains-mocha"
+        }
+      }
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
