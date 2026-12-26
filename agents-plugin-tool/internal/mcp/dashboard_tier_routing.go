@@ -240,7 +240,7 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 	if err != nil {
 		return dashboardTierView{}, err
 	}
-	roles := tierRolesFromDeclarations(declared)
+	roles := wsagent.TierRolesFromPlaybooks(declared)
 	descriptions := make(map[string]string, len(declared))
 	for _, d := range declared {
 		if !d.Hidden {

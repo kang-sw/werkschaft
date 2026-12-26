@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -23,30 +22,11 @@ func shippedWorkflowModeRoles(t *testing.T) ([]wsconfig.TierRole, map[string]wsc
 	if len(declared) != 35 {
 		t.Fatalf("shipped tier-role declarations = %d, want 35", len(declared))
 	}
-	roles := make([]wsconfig.TierRole, 0, len(declared)+1)
-	byName := map[string]wsconfig.TierRole{}
-	for _, d := range declared {
-		role := wsconfig.TierRole{
-			Name:   d.Role,
-			Parent: d.Parent,
-			Size:   wsconfig.NormalizedTier(d.Size),
-			Modes:  append([]string(nil), d.Modes...),
-			Hidden: d.Hidden,
-		}
-		roles = append(roles, role)
+	roles := TierRolesFromPlaybooks(declared)
+	byName := make(map[string]wsconfig.TierRole, len(roles))
+	for _, role := range roles {
 		byName[role.Name] = role
 	}
-	var decisionModes []string
-	for _, spec := range wsflowmode.List() {
-		decisionModes = append(decisionModes, string(spec.ID))
-	}
-	decision := wsconfig.TierRole{
-		Name:  wsconfig.DecisionTierRole,
-		Size:  wsconfig.SingleSlotNominalTier(wsconfig.DecisionTierRole),
-		Modes: decisionModes,
-	}
-	roles = append(roles, decision)
-	byName[decision.Name] = decision
 	return roles, byName
 }
 

@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 519e65d2820f1129
 sage-review-completeness-reviewed: 519e65d2820f1129
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Unify TierRole test conversion helper and pin hidden implementer write-trace behavior
@@ -94,3 +95,9 @@ Post-merge audit identified two small test-hygiene gaps left over from `261210`:
 3. **Verification (`(9103)`):**
    - From `agents-plugin-tool/`: `go vet ./internal/mcp ./internal/wsagent`.
    - Targeted `go test -run '^(...)$'` (no `-race`) covering: every test using `shippedTierRoleNodes` / `shippedRoutingHarness` (`supervisor_test.go`, `agent_tier_routing_test.go`), `TestAgentTiersShippedRolesWorkflowModeToggles`, `TestCompactionSummaryStageLoadsSchemaAndRouting`, the moved `wsagent` conversion test, `TestPackagedTierRolesHideOnlyImplementer`, `TestHiddenImplementerOmittedFromDashboardAndConfigListings`, and the new write-trace test.
+
+### Result (f5064c3d71) - 2026-12-26
+
+Landed `wsagent.TierRoleFromPlaybook`/`TierRolesFromPlaybooks` (`internal/wsagent/tier_roles.go`), retired `mcp.tierRolesFromDeclarations`, moved its test to `wsagent/tier_roles_test.go` (now with `Hidden`), switched the four hand-copied test conversions to the helper, and added `TestConfigTuneWriteTraceHiddenImplementer` pinning (8645). No assertion shifted under (9106).
+
+Verification: `go vet ./internal/mcp ./internal/wsagent` clean; targeted `-run` for Tier/Supervisor/WorkflowMode/Shipped (wsagent) and Tier/Compaction (mcp) pass; hand-copy grep empty. Lite review clean (range 158811aa7c..f5064c3d71).
