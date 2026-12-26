@@ -526,7 +526,14 @@
       }
     },
     "261226-feat-preview-card-live-watch-session-persistence": {
-      "registered_at": "2026-12-26T13:04:02Z"
+      "registered_at": "2026-12-26T13:04:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T13:20:24Z"
+      }
     },
     "261226-feat-quota-footer-single-bar-meter": {
       "registered_at": "2026-12-26T09:42:24Z",
