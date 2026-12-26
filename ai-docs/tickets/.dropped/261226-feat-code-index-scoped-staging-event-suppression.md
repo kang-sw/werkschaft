@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 7339e33f2f04ba49
 sage-review-completeness-reviewed: 7339e33f2f04ba49
 promoted: 2026-12-26
+dropped: 2026-12-26
 ---
 
 # Suppress code index refresh work caused by scoped write staging files on Windows
@@ -105,3 +106,27 @@ Grounded 2026-12-26 at `impl/develop/until-duh-twirl` tip `a2651e9d77` (all seam
 4. Keep the registration active through publication or discard and handle close. Finish per (8242): release authority, drain already-completed notifications outside `Manager.mu` and write authority, then retire the matching token; on failure apply (8245). A stale release must never clear a newer registration. Detach tokens on watcher failure, eviction and Close.
 5. Verify success, cancellation, write and publication errors, exclusive-create collision, orphaned temp, same-prefix user file, destination rename, mixed and late events, registration cap, concurrent writes, watcher loss, re-arm and Close, plus protected paths, idle cold roots, scratch occupancy and (8050) churn. Also verify that `WriteStream` with `StagingName` set never calls it, that a non-Windows or Rig Studio `callFSWrite` installs no hook, and that an error return drains only after `releaseNow()` (8242). Use causal barriers and targeted `-race` for changed concurrency paths.
 6. Repeat the Office V3 refresh timing cohorts on the same checkout and grammar pack. Record p50/p95, edit duration, first-search content, actual status counts, generation deltas, watcher health, fallback reasons, file activity and lock errors against the gate chosen in (8136), plus the (8246) counters. Done when (8247) holds.
+
+### Result (a9e7f931dd) - 2026-12-26
+
+Phase 1 stopped at step 1 under (8241). Owner (7662)=a dropped the sibling-only design. No suppression code landed. Home Discuss will open a separate research ticket for Windows parent-directory `MODIFIED` events.
+
+Office ran `TestFSSymbolOfficeTrace` under `exec.locked` with V3 and DLP active, source `becdac93e9` and Core98 v0.59.0. The disposable trace commit `9998ece37d` ran on a separate branch that Home Main deleted without merging. The run exited 0 with 724 events, zero dropped or unpublished, and no warnings, skips or lock errors. The watcher stayed healthy, fallback counts stayed empty and the first search saw all eight edits.
+
+| Edit mode (4 samples each) | Generation per edit | Edit p95 (ms) | First grep p50 / p95 (ms) | Edit + grep range (ms) | Index status scans |
+|---|---:|---:|---:|---:|---:|
+| Full, in place | +3 | 23.72 | 42.13 / 45.12 | 57.13–68.83 | 0 |
+| Workdir-write, replacement | +8 | 28.50 | 112.63 / 151.37 | 136.54–174.89 | 4 |
+
+The in-place grep passed the <100 ms threshold. Scoped grep missed the advisory <100 ms target. These are diagnostic samples. Steps 2–6, including the post-change timing cohorts, did not run.
+
+Each scoped sibling creation started a watcher prefetch. Windows also reported two `FILE_ACTION_MODIFIED` events for the parent `agents-plugin-tool/internal/wsdirwatch` per replacement. All four `watcher_prefetch` refreshes (38, 49, 59, 70) rejected that parent at trace sequences 374, 482, 573 and 681 respectively. Each recorded `not_indexable`, then `targeted_rejected`, then an admitted `git status` at sequences 378, 486, 577 and 685. Foreground searches waited 67.68–103.78 ms on the clone queue. Neither write prefetch nor foreground refresh launched a status scan. Counts exclude fixture checks.
+
+The parent sorts before the sibling and destination. Classification stops on the first rejection (`wscodeindex/targeted.go:119–123,171–172` → `wscodeindex/snapshot.go:296–314` at `a9e7f931dd`). None of the four classifiers reached the `.ws-write-<32hex>` name. Suppressing that exact name alone would leave the parent-triggered scan in place. Suppressing the parent by association could hide unrelated changes and would violate (67).
+
+The verbatim Office packet includes all delivered names and actions by batch, timings and refresh IDs in `scratch/chemoupstairsicypreachy/261226/office-trace-8241/parts-1-7.md` (SHA-256 `219a28aa7d9de7c6b70a7caa2d589ce5c453d260723dfaa0f7d59bc7974c305f`).
+
+
+## Resolution (2026-12-26)
+
+Stopped at Phase 1 step 1 per (8241); Owner (7662)=a; parent-dir MODIFIED handling re-scoped into a separate research ticket.

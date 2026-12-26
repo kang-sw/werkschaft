@@ -67,11 +67,28 @@ func leadSessionOverrides(lead *LeadOptions) []leadSessionOverride {
 // create opens a conversation; lead is a lead's spawn choices, spawn a
 // spawned conversation's (Runner.Spawn), at most one of them set.
 func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpec) (state State, createErr error) {
-	var extChatAccess []string
+	var extChatAccess, curlSlotGrants []string
+	releaseCurlGrants := func() {}
 	if lead != nil {
 		var err error
 		extChatAccess, err = normalizeExtChatAccess(lead.ExtChatAccess)
 		if err != nil {
+			return State{}, err
+		}
+		if curlSlotGrants, err = normalizeCurlSlotGrants(lead.CurlSlotGrants); err != nil {
+			return State{}, err
+		}
+		if lead.CompanionRole != "" {
+			curlSlotGrants = nil
+		}
+	}
+	if len(curlSlotGrants) > 0 {
+		// Outermost lock: hold the grant writers' side from validation until
+		// the conversation is published, so a concurrent purge either sees
+		// the new record or the deleted slot fails validation here.
+		releaseCurlGrants = sync.OnceFunc(r.lockCurlSlotGrants())
+		defer releaseCurlGrants()
+		if err := r.validateCurlSlotGrantsLocked(curlSlotGrants, nil); err != nil {
 			return State{}, err
 		}
 	}
@@ -398,6 +415,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.CurlAccess = rec.Parent == nil && lead.CurlAccess
+		if rec.Parent == nil {
+			rec.CurlSlotGrants = slices.Clone(curlSlotGrants)
+		}
 		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
@@ -689,6 +709,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	} else {
 		c = r.startConvWith(rec, seed, spawnPending, claimWidth, nil)
 	}
+	releaseCurlGrants()
 	if assignedLabel != "" {
 		if r.createdLeadLabels == nil {
 			r.createdLeadLabels = map[string]string{}

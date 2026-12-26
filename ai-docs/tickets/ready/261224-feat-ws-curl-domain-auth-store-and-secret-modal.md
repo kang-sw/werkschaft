@@ -95,6 +95,7 @@ Verified baseline facts informing this design:
 - **(8132)=a [policy, Owner-confirmed 2026-12-26 as board `7600=a`]:** GitHub interactive sign-in (`oauth2_device`) uses a Werkschaft-registered **GitHub OAuth App** with Device Flow enabled; its public `client_id` ships as a build constant (no client secret); scopes `repo` / `read:org`. GitHub OAuth App tokens are non-expiring, so `refresh_token` rotation applies to GitLab PKCE (and any future GitHub App) only — the approved mockup's GitHub `refresh_token: true` (`mock-api.js#L54`) is corrected at implementation. GHE hosts take a user-supplied OAuth App `client_id` (same UX as self-hosted GitLab, `mock-api.js#L597`) or fall back to PAT. The Owner registers the OAuth App before Phase 2 lands. Also settles the matching open question in `261224-feat-forge-github-gitlab-builtin-extension`.
   - *Rejected:* `(8132)` b GitHub App (expiring user tokens, fine-grained permissions, private-repo access only where installed); `(8132)` c no built-in client (user-supplied `client_id` for every GitHub host, or PAT only).
 - **(8127) [technical, auto-confirmed per promotion task]:** Split the former single phase into Phase 1 (backend: store, consumer API, `ws/curl` slot resolution, session grant persistence, redaction/sensitive paths, T0 row) and Phase 2 (registration MCP tool, dashboard routes, interactive sign-in initiation, four UI surfaces, locales, mockup parity) without changing scope, for reviewability as invited by the promotion request.
+- **Phase 1 compatibility (Scenario Sheet row 99).** On Track 2 `0.57.0`, each addition is T0. This covers the sealed `auth/http-auth.json` schema v1, optional `slot` argument on `ws/curl`, additional `managed_provider` string values, and `curl_slot_grants` on session records and settings/create requests. Callers check for support before sending optional fields to older strict decoders. No config manifest field changed. Track 2 owns the existing T3 boundary.
 
 ## Constraints
 
@@ -190,6 +191,22 @@ Backend-only slice. Phase 2 consumes every seam introduced here.
 - **Session grants:** `default-shared` auto-usable with `curl_access` on; `explicit-grant` refused unless granted; grant list round-trips with `omitempty`; grants keyed by slot ID — deleting slot `X` purges it from every grant list and a recreated `X` is not usable by sessions that granted the old one; child and non-top-level sessions get 403 (extend `internal/wsagent/curl_access_test.go`).
 - **Redaction & paths:** `PRIVATE-TOKEN` pinned in `wsredact` tests; unified `RedactCredentials` keeps caller outputs masked for `sk-`, `ghp_`, `AIza`, Bearer, `ws_dashboard_*` cookie, `?token=`/`?login=` inputs; JS/TS copies pass the shared parity fixture; `.config/gh` and `.config/glab-cli` denied in `wssensitive` and `fs_denied`.
 - **Suites:** targeted `go test -race -run '^(...)'` on store cache, token cache, and grant seams only (no unfiltered mega-package `-race`); `go vet ./...`; Windows amd64 vet/test compile for the store.
+
+### Result (a32d1b25eb) - 2026-12-26
+
+Phase 1 landed on `impl/develop/fall-manor-decay`. The daemon uses `auth/http-auth.json` (schema version 1, staged sibling `http-auth.json.staged`) with `PurposeHTTPAuth` and the shared keyring. The linked OpenRouter slot reads through the existing provider source. The consumer API exposes metadata through `Resolve` and injects credentials through `RoundTripper` for trusted daemon callers. Consumers must treat response bodies as private.
+
+- Scoped slot selection covers Bearer, custom headers, Basic, query parameters, OAuth client credentials and interactive tokens. The token cache coalesces concurrent exchanges. Refresh persists by comparing the stored generation. Device tokens can omit expiry and refresh material.
+- `ws/curl` resolves targets and checks redirects against the store. It rechecks explicit grants at dispatch, dial and file publication. Deletion purges grants by immutable ID. Recreating a slot never restores access from its old ID.
+- Active credentials are masked in response and audit text. Downloads containing a managed credential are refused, including across stream boundaries and after media decoding. Excessive masking work withholds text or refuses the stream. Shared redaction fixtures cover Go and the browser helpers. Sensitive paths now cover glab and the auth files.
+
+**Verification**
+
+- Full branch review of `148380181f..a32d1b25eb` cleared correctness, fit, test and performance at large. All four reviewers recorded clean receipts. No Critical or Important findings. The 19 minor notes include refresh cancellation or missing expiry, future-schema diagnostics, grant cleanup during session transitions, and test and performance follow-ups.
+- `go vet ./...`, `git diff --check` and the integrated focused Go run passed (216 top-level tests, six packages, zero skips). Store, keyring, redaction and path suites passed (100 tests before the final overlapping-mask change, followed by focused redaction tests). Targeted `go test -race` passed for store/keyring (4), grants and cold metadata (16), and OAuth and live revocation (8). Windows amd64 vet and test compilation passed for the store and keyring. Dashboard Windows vet passed. The Windows DACL test was cross-compiled only.
+- MCP generation, golden parity and TypeScript catalog syntax passed. Frontend build with `--install`, `npm run --prefix frontend verify`, and package asset generation and `--check` passed after integrating the draft harness fix from `86a5950310` (7,994 frontend tests passed, six optional skips). Builds, vet and tests produced zero warnings. Ticket verification flagged one review freshness warning after the T0 record and Phase 1 result were added. The phase plans are unchanged.
+
+Phase 2 remains open. It owns registration, interactive sign-in initiation, the four UI surfaces and their side-by-side mockup verification. Before it lands, the Owner must register the GitHub OAuth App and supply its public `client_id` per (8132).
 
 ### Phase 2: Async Top-Level-Lead Secret Registration Tool, Dashboard Routes, and Four UI Surfaces
 

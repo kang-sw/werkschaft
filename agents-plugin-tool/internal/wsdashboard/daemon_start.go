@@ -441,6 +441,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		d.planUsage.seedSlots()
 		startPricing(d.planUsage)
 	}
+	// One HTTP auth service per daemon, bound to the port actually listening.
+	// d.credentials is already a nil interface without a store.
+	d.httpAuth = newDaemonHTTPAuth(opts.Dir, listener.Addr().(*net.TCPAddr).Port, d.credentials, opts.Agents)
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
 	if hooks.afterStartupResources != nil {

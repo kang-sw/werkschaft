@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -29,9 +30,14 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 	current := filepath.Dir(path)
 	legacy := filepath.Join(filepath.Dir(filepath.Dir(current)), filepath.Base(current))
 	committed, retiring, staged := wscred.GenerationPaths(path)
-	// The keyring lives only beside the current store; legacy roots never held one.
+	// The keyring and the sealed HTTP auth store live only beside the current
+	// store; legacy roots never held either.
 	keyring := filepath.Join(current, wssecret.KeyringName)
-	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}, nil
+	files = []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}
+	for _, name := range httpAuthStoreNames() {
+		files = append(files, filepath.Join(current, name))
+	}
+	return []string{current, legacy}, files, nil
 }
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
@@ -95,8 +101,9 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 		if !fileSet[path] {
 			return os.Stat(path)
 		}
-		// wssecret.Open follows a committed keyring symlink as it does credentials.json.
-		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName {
+		// wssecret.Open follows a committed keyring symlink as it does
+		// credentials.json, and the HTTP auth store opens its committed name.
+		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName || base == wshttpauth.FileName {
 			file, info, err := wscred.OpenCredentialFileForRead(path)
 			if err != nil {
 				if p.identityErr == nil {

@@ -144,6 +144,10 @@ type Record struct {
 	CurlAccess bool `json:"curl_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
+	// CurlSlotGrants are the immutable HTTP auth slot IDs this top-level lead
+	// may use through ws/curl beyond default-shared slots: sorted, unique, and
+	// omitted when empty. Slot deletion purges its ID (T0 additive).
+	CurlSlotGrants []string `json:"curl_slot_grants,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session
 	// ("companion-body" or "companion-work"). Companion sessions stay unlisted
 	// from the session rail, roster, idle-lead sleep list, and mail
