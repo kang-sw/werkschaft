@@ -761,6 +761,9 @@
     },
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
+    },
+    "261227-feat-sidecar-pre-auto-dismiss-router-card": {
+      "registered_at": "2026-12-26T15:04:46Z"
     }
   }
 }
