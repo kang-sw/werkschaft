@@ -580,7 +580,14 @@
       }
     },
     "261227-bug-settings-gear-loses-workspace-for-folded-archived-session": {
-      "registered_at": "2026-12-26T22:31:22Z"
+      "registered_at": "2026-12-26T22:31:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T23:38:38Z"
+      }
     },
     "261227-bug-small-visual-faults-from-browser-lane": {
       "registered_at": "2026-12-26T17:42:37Z"
