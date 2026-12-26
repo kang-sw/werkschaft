@@ -23,6 +23,9 @@ It then seeds the same build into each local-devenv package dir of this checkout
 compatibility stamp, so the next session start does not rebuild the same source
 locally. --no-seed skips that.
 
+`pprof heap|allocs|goroutine|profile [--out PATH]` saves one read-only daemon
+profile (profile takes --seconds 1..30) without showing the login credential.
+
 The daemon is started with WS_RSRC_ROOT/WS_SKILLS_ROOT pointing at this
 checkout's agents-plugin-wsflow package, as its launcher would set them.
 
@@ -57,6 +60,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from dev_lib import build as _dev_build, launch as _dev_launch, perf as _dev_perf, rollback as _dev_rollback
+from dev_lib import pprof as _dev_pprof
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL_DIR = REPO / "agents-plugin-tool"
@@ -339,6 +343,10 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         return result
 
 
+def localhost_cookie(token: str, send) -> str:
+    return _dev_pprof.localhost_cookie(_DEV, token, send)
+
+
 def live_source_request(action: str, path: Path | None = None) -> dict:
     launcher = load_launcher()
     endpoint = launcher.read_daemon_endpoint(launcher.proxy_daemon_dir(dict(os.environ)))
@@ -360,12 +368,9 @@ def live_source_request(action: str, path: Path | None = None) -> dict:
         finally:
             conn.close()
 
-    _, data, _ = request("POST", "/auth/cookie", {"Authorization": f"Bearer {endpoint['token']}"})
-    cookie = json.loads(data)
-    if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
-        raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
+    cookie = localhost_cookie(endpoint["token"], lambda *call: request(*call)[1])
     if action == "status":
-        _, data, _ = request("GET", "/api/dev/live-source", {"Cookie": f"ws_dashboard_localhost={cookie['value']}"})
+        _, data, _ = request("GET", "/api/dev/live-source", {"Cookie": cookie})
         return json.loads(data)
     body = None
     if action == "swap":
@@ -375,7 +380,7 @@ def live_source_request(action: str, path: Path | None = None) -> dict:
         if not any(generated.glob("*.mjs")):
             print(f"warning: no .mjs bundles in {generated}; build frontend bundles before loading pages", file=sys.stderr)
         body = json.dumps({"path": str(path)}).encode("utf-8")
-    headers = {"Origin": origin, "Cookie": f"ws_dashboard_localhost={cookie['value']}",
+    headers = {"Origin": origin, "Cookie": cookie,
                "Content-Type": "application/json"}
     route = "/api/dev/live-source/swap" if action == "swap" else "/dev/ems/revert"
     status, data, _ = request("POST", route, headers, body)
@@ -438,8 +443,11 @@ def main(argv: list[str]) -> int:
     swap = live_sub.add_parser("swap", help="serve assets from a worktree")
     swap.add_argument("path", type=Path)
     live_sub.add_parser("revert", help="restore embedded assets")
+    _dev_pprof.add_parser(sub)
     args = parser.parse_args(argv)
     try:
+        if args.command == "pprof":
+            return _dev_pprof.run(_DEV, args)
         if args.command == "perf-log":
             if args.last <= 0:
                 parser.error("--last must be positive")

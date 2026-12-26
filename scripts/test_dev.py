@@ -1,10 +1,13 @@
 """Tests for scripts/dev.py seeding and mocked explicit lifecycle coordination."""
 from contextlib import ExitStack
+import http.server
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
+import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1716,6 +1719,216 @@ class ReplacementVersionTest(unittest.TestCase):
                        {"outcome": "unavailable"}, {"outcome": "running"}):
             with self.subTest(report=report):
                 dev.check_replacement_version(launcher, Path("staged"), report)
+
+
+class PprofTest(unittest.TestCase):
+    TOKEN = "planted-endpoint-token"
+    COOKIE = "planted-cookie-value"
+    HEALTH = {"pid": 4242, "version": "0.56.0-dev", "content_hash": "abc123"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.requests = []
+        self.replies = {
+            "/health": (200, json.dumps(self.HEALTH).encode()),
+            "/auth/cookie": (200, json.dumps({"name": "ws_dashboard_localhost", "value": self.COOKIE}).encode()),
+        }
+        self.profile_reply = (200, b"profile-bytes")
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def serve(self):
+                test.requests.append((self.command, self.path, dict(self.headers)))
+                reply = test.replies.get(self.path, test.profile_reply)
+                if reply is None:  # drop the connection without answering
+                    return
+                status, body, *length = reply
+                self.send_response(status)
+                self.send_header("Content-Length", str(length[0] if length else len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = serve
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = False
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.endpoint = {"port": server.server_address[1], "token": self.TOKEN}
+        launcher = mock.Mock()
+        launcher.read_daemon_endpoint.return_value = self.endpoint
+        for patch in (mock.patch.object(dev, "load_launcher", return_value=launcher),
+                      mock.patch.object(dev.tempfile, "gettempdir", return_value=self.tmp.name)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_cli(self, *argv):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+             mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            try:
+                code = dev.main(["pprof", *argv])
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_no_secret(self, *texts):
+        for text in texts:
+            self.assertNotIn(self.TOKEN, text)
+            self.assertNotIn(self.COOKIE, text)
+
+    def assert_failure(self, message):
+        target = self.dir / "out.pb.gz"
+        code, out, err = self.run_cli("heap", "--out", str(target))
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertIn(message, err)
+        self.assert_no_secret(err)
+        self.assertEqual(list(self.dir.iterdir()), [])
+        # The exception itself and its traceback carry no credential either.
+        try:
+            dev._dev_pprof.fetch(dev._DEV, "heap", None)
+        except RuntimeError as exc:
+            self.assertIsNone(exc.__context__)
+            self.assertIsNone(exc.__cause__)
+            self.assert_no_secret("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)), repr(exc))
+        else:
+            self.fail("fetch succeeded")
+
+    def test_each_profile_name_and_path(self):
+        for argv, path in ((["heap"], "/debug/pprof/heap"),
+                           (["allocs"], "/debug/pprof/allocs"),
+                           (["goroutine"], "/debug/pprof/goroutine"),
+                           (["profile"], "/debug/pprof/profile?seconds=10")):
+            with self.subTest(argv=argv):
+                self.requests.clear()
+                code, out, err = self.run_cli(*argv)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual([request[:2] for request in self.requests],
+                                 [("GET", "/health"), ("POST", "/auth/cookie"), ("GET", path)])
+                self.assertEqual(self.requests[1][2]["Authorization"], f"Bearer {self.TOKEN}")
+                self.assertEqual(self.requests[2][2]["Cookie"], f"ws_dashboard_localhost={self.COOKIE}")
+                [written] = self.dir.glob(f"ws-pprof-{argv[0]}-4242-*Z.pb.gz")
+                self.assertEqual(written.read_bytes(), b"profile-bytes")
+                self.assertEqual(out, f"path={written} bytes=13 pid=4242 version=0.56.0-dev "
+                                      "content_hash=abc123 status=200\n")
+                self.assert_no_secret(out, str(written), written.read_bytes().decode())
+                written.unlink()
+
+    def test_seconds_bounds_and_timeout(self):
+        real = dev.http.client.HTTPConnection
+        for seconds in ("1", "30"):
+            with self.subTest(seconds=seconds), \
+                 mock.patch.object(dev.http.client, "HTTPConnection", wraps=real) as connect:
+                self.assertEqual(self.run_cli("profile", "--seconds", seconds)[0], 0)
+                self.assertEqual(self.requests[-1][1], f"/debug/pprof/profile?seconds={seconds}")
+                self.assertEqual(connect.call_args.kwargs["timeout"], 30 + int(seconds))
+        self.requests.clear()
+        for seconds in ("0", "31", "-1", "1.5"):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.run_cli("profile", "--seconds", seconds)[0], 2)
+        self.assertEqual(self.requests, [])
+
+    def test_unknown_name_and_free_parameters_are_refused(self):
+        for argv in (["cmdline"], ["trace"], ["heap?gc=1"], ["heap", "--gc", "1"], ["heap", "--seconds", "5"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_cli(*argv)[0], 2)
+        self.assertEqual(self.requests, [])
+
+    def test_refused_login_at_exchange_and_at_profile(self):
+        self.profile_reply = (401, self.COOKIE.encode())
+        self.assert_failure("the login was refused")
+        self.replies["/auth/cookie"] = (401, self.TOKEN.encode())
+        self.assert_failure("the login was refused")
+
+    def test_profiling_off(self):
+        self.profile_reply = (404, b"404 page not found")
+        self.assert_failure("WS_MCP_DASHBOARD_PPROF is not set")
+
+    def test_error_body_is_not_echoed(self):
+        self.profile_reply = (500, f"{self.TOKEN} {self.COOKIE}".encode())
+        self.assert_failure("HTTP 500")
+
+    def test_response_carrying_a_credential_is_not_written(self):
+        for secret in (self.TOKEN, self.COOKIE):
+            self.profile_reply = (200, f"x {secret} y".encode())
+            self.assert_failure("contains the login credential")
+
+    def test_connection_errors_at_each_step(self):
+        for route in ("/health", "/auth/cookie", "/debug/pprof/heap"):
+            with self.subTest(route=route):
+                saved = dict(self.replies)
+                self.replies[route] = None
+                self.assert_failure("RemoteDisconnected")
+                self.replies = saved
+
+    def test_library_errors_quoting_headers_are_reduced_to_their_type(self):
+        # http.client names an invalid header value, credential included.
+        self.endpoint["token"] = self.TOKEN + "\n"
+        self.assert_failure("ValueError")
+        self.endpoint["token"] = self.TOKEN
+        self.replies["/auth/cookie"] = (200, json.dumps(
+            {"name": "ws_dashboard_localhost", "value": self.COOKIE + "\n"}).encode())
+        self.assert_failure("ValueError")
+
+    def test_truncated_response(self):
+        self.profile_reply = (200, b"short", 500)
+        self.assert_failure("cut short")
+
+    def test_oversize_body(self):
+        limit = 1024
+        with mock.patch.object(dev._dev_pprof, "MAX_BYTES", limit):
+            self.profile_reply = (200, b"x" * (limit + 1))
+            self.assert_failure("exceeds 1024 bytes")
+            self.profile_reply = (200, b"x" * limit)
+            self.assertEqual(self.run_cli("heap")[0], 0)
+        self.assertEqual(dev._dev_pprof.MAX_BYTES, 256 * 1024 * 1024)
+
+    def test_existing_output_file_is_kept(self):
+        target = self.dir / "out.pb.gz"
+        target.write_bytes(b"keep")
+        code, _, err = self.run_cli("heap", "--out", str(target))
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", err)
+        self.assertEqual(self.requests, [])
+        # The exclusive open holds when the file appears after the pre-check.
+        with mock.patch.object(dev.os.path, "lexists", return_value=False):
+            code, out, err = self.run_cli("heap", "--out", str(target))
+        self.assertEqual((code, out), (1, ""))
+        self.assert_no_secret(err)
+        self.assertEqual(target.read_bytes(), b"keep")
+
+    def test_failed_write_leaves_no_partial_file(self):
+        target = self.dir / "out.pb.gz"
+        real = dev.os.fdopen
+
+        def failing(fd, mode):
+            stream = real(fd, mode)
+            wrapper = mock.MagicMock()
+            wrapper.__enter__.return_value.fileno.side_effect = stream.fileno
+            wrapper.__enter__.return_value.write.side_effect = OSError("disk full")
+            wrapper.__exit__.side_effect = lambda *exc: stream.close()
+            return wrapper
+
+        with mock.patch.object(dev.os, "fdopen", side_effect=failing):
+            code, _, err = self.run_cli("heap", "--out", str(target))
+        self.assertEqual(code, 1)
+        self.assertIn("disk full", err)
+        self.assertFalse(target.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_output_file_mode(self):
+        previous = os.umask(0)
+        self.addCleanup(os.umask, previous)
+        target = self.dir / "out.pb.gz"
+        self.assertEqual(self.run_cli("heap", "--out", str(target))[0], 0)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":
