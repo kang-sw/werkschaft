@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
@@ -326,6 +327,8 @@ func releaseWorktreeAs(ctx context.Context, runner wsgit.Runner, env []string, w
 		return res, errors.New(msg)
 	}
 	unlock()
+	// Only after hygiene, boundary/notice and lease drop (they read repo/project config); a later read re-arms.
+	wsconfig.ForgetRoot(target)
 	return res, nil
 }
 
