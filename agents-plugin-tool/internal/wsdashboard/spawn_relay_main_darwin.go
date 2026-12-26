@@ -3,7 +3,10 @@ package wsdashboard
 // Relay process side of the macOS launchd relay launch (see
 // spawn_relay_darwin.go for the protocol). The relay is the job's only
 // process-group member; it starts exactly one setsid dashboard from its own
-// executable, hands it the starter attestation, and boots out its own job.
+// executable, waits for the starter to confirm the reported pid, hands the
+// daemon the starter attestation, and boots out its own job. A daemon the
+// starter never confirms is killed while it is still this relay's unreaped
+// child.
 
 import (
 	"context"
@@ -50,26 +53,19 @@ func (f relayFiles) close() {
 }
 
 // DashboardRelayMain runs the private macOS relay subcommand with argv
-// [socket, nonce hex, own label, dashboard args...]. It logs failures to
-// stderr (the job's dashboard.stderr.log) and boots out its own job last.
+// [socket, nonce hex, own label, dashboard flags...] (relayJobArgv; the
+// flags carry no "dashboard" role). It logs failures to stderr (the job's
+// dashboard.stderr.log) and boots out its own job last.
 func DashboardRelayMain(args []string) error {
 	if len(args) < 3 {
 		err := errors.New("dashboard-relay: missing arguments")
 		fmt.Fprintln(os.Stderr, "ws-mcp", err)
 		return err
 	}
-	sock, nonceHex, label := args[0], args[1], args[2]
-	nonce, nerr := hex.DecodeString(nonceHex)
-	var err error
-	switch {
-	case nerr != nil || len(nonce) != relayNonceSize:
-		err = errors.New("dashboard-relay: malformed nonce")
-	case !relayLabelPattern.MatchString(label) && !relayTestLabelPattern.MatchString(label):
-		err = errors.New("dashboard-relay: malformed label")
-	case !filepath.IsAbs(sock) || filepath.Base(sock) != relaySocketName || len(sock) >= relaySunPathMax:
-		err = errors.New("dashboard-relay: malformed socket path")
-	default:
-		err = runRelay(sock, nonce, args[3:])
+	label := args[2]
+	sock, nonce, flags, err := parseRelayArgs(args)
+	if err == nil {
+		err = runRelay(sock, nonce, flags)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ws-mcp dashboard-relay:", err)
@@ -85,7 +81,26 @@ func DashboardRelayMain(args []string) error {
 	return err
 }
 
-func runRelay(sock string, nonce []byte, daemonArgs []string) error {
+// parseRelayArgs validates the relay job's argv[2:] and returns its socket,
+// nonce and the dashboard flags.
+func parseRelayArgs(args []string) (sock string, nonce []byte, flags []string, err error) {
+	if len(args) < 3 {
+		return "", nil, nil, errors.New("dashboard-relay: missing arguments")
+	}
+	sock, nonceHex, label := args[0], args[1], args[2]
+	nonce, nerr := hex.DecodeString(nonceHex)
+	switch {
+	case nerr != nil || len(nonce) != relayNonceSize:
+		return "", nil, nil, errors.New("dashboard-relay: malformed nonce")
+	case !relayLabelPattern.MatchString(label) && !relayTestLabelPattern.MatchString(label):
+		return "", nil, nil, errors.New("dashboard-relay: malformed label")
+	case !filepath.IsAbs(sock) || filepath.Base(sock) != relaySocketName || len(sock) >= relaySunPathMax:
+		return "", nil, nil, errors.New("dashboard-relay: malformed socket path")
+	}
+	return sock, nonce, args[3:], nil
+}
+
+func runRelay(sock string, nonce []byte, flags []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), relayDialTimeout+relayGrantTimeout)
 	defer cancel()
 	d := net.Dialer{Timeout: relayDialTimeout}
@@ -110,29 +125,69 @@ func runRelay(sock string, nonce []byte, daemonArgs []string) error {
 	if _, err := conn.Write(append([]byte(relayHelloMagic), nonce...)); err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
+	return relayHandoff(conn, starter.PID, starter.Birth, flags, startRelayDaemon)
+}
+
+// relayStarted is the relay's started daemon. Until release it is the
+// relay's unreaped child, so its pid cannot be reused and stop may signal it.
+type relayStarted struct {
+	pid     int
+	attest  net.Conn // relay end of the attestation socketpair; nil if unusable
+	stop    func() error
+	release func() error
+}
+
+type relayStartFunc func(files relayFiles, sum string, flags []string) (relayStarted, error)
+
+// relayHandoff runs the relay side after the hello: receive the grant,
+// start the daemon, report its pid, await the starter's confirm (bounded by
+// relayGrantTimeout), and only then attest. Without the confirm the daemon
+// is stopped before its attestation channel closes.
+func relayHandoff(conn *net.UnixConn, starterPID int, starterBirth string, flags []string, start relayStartFunc) error {
+	_ = conn.SetDeadline(time.Now().Add(relayGrantTimeout))
 	files, sum, ackWait, err := recvRelayGrant(conn)
 	if err != nil {
 		// Every received descriptor is closed: no daemon can exist.
-		_ = writeRelayReport(conn, relayReportFail, 0)
+		_ = writeRelayFrame(conn, relayReportFail, 0)
 		return err
 	}
-	cmd, attest, err := startRelayDaemon(files, sum, daemonArgs)
+	d, err := start(files, sum, flags)
 	files.close() // the daemon owns its copies
 	if err != nil {
-		_ = writeRelayReport(conn, relayReportFail, 0)
+		_ = writeRelayFrame(conn, relayReportFail, 0)
 		return fmt.Errorf("start dashboard: %w", err)
 	}
-	daemon := cmd.Process.Pid
-	_ = cmd.Process.Release() // launchd reaps the daemon after this relay exits
-	if err := writeRelayReport(conn, relayReportPID, daemon); err != nil {
-		fmt.Fprintf(os.Stderr, "ws-mcp dashboard-relay: report dashboard pid %d: %v\n", daemon, err)
+	if err := relayAwaitConfirm(conn, d.pid); err != nil {
+		kerr := d.stop()
+		if d.attest != nil {
+			_ = d.attest.Close()
+		}
+		_ = d.release()
+		return fmt.Errorf("dashboard pid %d was not confirmed by the starter and was stopped: %w", d.pid, errors.Join(err, kerr))
 	}
-	if attest == nil {
-		return fmt.Errorf("dashboard pid %d attestation channel unavailable", daemon)
+	_ = d.release() // launchd reaps the daemon after this relay exits
+	if d.attest == nil {
+		return fmt.Errorf("dashboard pid %d attestation channel unavailable", d.pid)
 	}
-	defer attest.Close()
-	if err := SendRelayAttestation(attest, starter.PID, starter.Birth, time.Now().Add(min(ackWait, relayMaxAckWait))); err != nil {
-		return fmt.Errorf("dashboard pid %d attestation: %w", daemon, err)
+	defer d.attest.Close()
+	if err := SendRelayAttestation(d.attest, starterPID, starterBirth, time.Now().Add(min(ackWait, relayMaxAckWait))); err != nil {
+		return fmt.Errorf("dashboard pid %d attestation: %w", d.pid, err)
+	}
+	return nil
+}
+
+// relayAwaitConfirm reports pid and reads the starter's confirm for exactly
+// that pid.
+func relayAwaitConfirm(conn *net.UnixConn, pid int) error {
+	if err := writeRelayFrame(conn, relayReportPID, pid); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	confirm := make([]byte, relayReportSize)
+	if _, err := io.ReadFull(conn, confirm); err != nil {
+		return fmt.Errorf("confirm: %w", err)
+	}
+	if string(confirm[:4]) != relayConfirm || binary.BigEndian.Uint64(confirm[4:]) != uint64(pid) {
+		return errors.New("malformed confirm")
 	}
 	return nil
 }
@@ -214,15 +269,16 @@ func relayModeAllowed(mode, set uint16) bool {
 // startRelayDaemon starts the relay's only permitted child: this same
 // executable as a relay-marked dashboard in its own session, with the
 // granted stdio, the attestation socketpair end at fd 3, and the starter's
-// exit-notify writer at fd 4. It returns the relay's attestation end.
-func startRelayDaemon(files relayFiles, sum string, args []string) (*exec.Cmd, net.Conn, error) {
+// exit-notify writer at fd 4. args are the job's dashboard flags; this adds
+// the only "dashboard" role (TestSelfSpawnGuard pins the argv shape).
+func startRelayDaemon(files relayFiles, sum string, args []string) (relayStarted, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return nil, nil, err
+		return relayStarted{}, err
 	}
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("attestation socketpair: %w", err)
+		return relayStarted{}, fmt.Errorf("attestation socketpair: %w", err)
 	}
 	unix.CloseOnExec(pair[0])
 	unix.CloseOnExec(pair[1])
@@ -238,18 +294,11 @@ func startRelayDaemon(files relayFiles, sum string, args []string) (*exec.Cmd, n
 	cmd.ExtraFiles = []*os.File{daemonEnd, files.notify}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return nil, nil, err
+		return relayStarted{}, err
 	}
-	attest, err := net.FileConn(relayEnd)
-	if err != nil {
-		// The daemon's intake sees EOF and records the rejection.
-		return cmd, nil, nil
-	}
-	return cmd, attest, nil
-}
-
-func writeRelayReport(conn net.Conn, kind string, pid int) error {
-	b := binary.BigEndian.AppendUint64([]byte(kind), uint64(pid))
-	_, err := conn.Write(b)
-	return err
+	d := relayStarted{pid: cmd.Process.Pid, stop: cmd.Process.Kill, release: cmd.Process.Release}
+	if attest, err := net.FileConn(relayEnd); err == nil {
+		d.attest = attest
+	} // else the daemon's intake sees EOF and records the rejection
+	return d, nil
 }

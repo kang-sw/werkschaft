@@ -13,8 +13,9 @@ import (
 // direct child, so the handle is the *exec.Cmd itself.
 type launchHandle = exec.Cmd
 
-// abortLaunch kills and reaps a direct child; reaping proves its exit.
-func abortLaunch(cmd *launchHandle) error {
+// abortLaunch kills and reaps a direct child; reaping proves its exit. The
+// start context bounds only macOS relay launches.
+func abortLaunch(_ context.Context, cmd *launchHandle) error {
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	return nil

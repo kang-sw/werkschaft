@@ -214,7 +214,7 @@ func TestDarwinLaunchDetachedHoldsPublisherUntilIdentity(t *testing.T) {
 					r = &v
 				}
 				if r.cmd != nil {
-					_ = abortLaunch(r.cmd)
+					_ = abortLaunch(ctx, r.cmd)
 				}
 				input.Close()
 			})
@@ -317,7 +317,7 @@ func TestDarwinLaunchDetachedRetriesUnprovenImage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = abortLaunch(cmd) })
+			t.Cleanup(func() { _ = abortLaunch(ctx, cmd) })
 			darwinReaped(t, readDarwinMarker(t, filepath.Join(l.dir, "first")))
 			assertDarwinStable(t, l.canonical, l.sum)
 			if !darwinLockFree(t, l.lockPath) {

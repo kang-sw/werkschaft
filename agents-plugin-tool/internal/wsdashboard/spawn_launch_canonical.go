@@ -76,7 +76,7 @@ func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []
 	if err = wsexecidentity.Await(ctx, ready, sum); err != nil {
 		// Retry only once the unproven child's exit is proven, still under
 		// the publisher lock.
-		if aerr := abortLaunch(cmd); aerr != nil {
+		if aerr := abortLaunch(ctx, cmd); aerr != nil {
 			return nil, fmt.Errorf("child executable identity: %v: %w", err, aerr)
 		}
 		return nil, fmt.Errorf("%w: %v", errLaunchIdentity, err)
@@ -88,7 +88,7 @@ func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []
 		stop := context.AfterFunc(ctx, func() { ready.Close() })
 		defer stop()
 		if err := relayPreflight(ready, stdout); err != nil {
-			return nil, errors.Join(err, abortLaunch(cmd))
+			return nil, errors.Join(err, abortLaunch(ctx, cmd))
 		}
 	}
 	return cmd, nil

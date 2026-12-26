@@ -11,6 +11,12 @@ package wsdashboard
 // explicitly reports a failed start and the exit-notify pipe proves no
 // process holds the writer.
 //
+// The starter confirms a reported pid only after proving it while the relay
+// still parents it (the relay waits for the confirm before it attests, so it
+// cannot exit and reparent the daemon first). Without the confirm the relay
+// kills its still-unreaped child, so its pid cannot have been reused, and
+// closes the attestation socketpair: no unconfirmed daemon outlives the relay.
+//
 // Wire format (all sizes fixed):
 //
 //	relay -> starter  hello   "WSRH" + 32-byte nonce
@@ -19,6 +25,11 @@ package wsdashboard
 //	                          stderr, exit-notify writer)
 //	relay -> starter  report  "WSRP" + daemon pid (uint64 BE), or
 //	                          "WSRF" + 0 when no daemon was started
+//	starter -> relay  confirm "WSRC" + the reported pid (uint64 BE), sent
+//	                          only for a proven "WSRP" report
+//
+// The relay job's argv carries the dashboard flags without the "dashboard"
+// role; the relay's startRelayDaemon restores exactly one role.
 
 import (
 	"context"
@@ -69,6 +80,8 @@ const (
 	relayGrantMagic  = "WSRG"
 	relayReportPID   = "WSRP"
 	relayReportFail  = "WSRF"
+	relayConfirm     = "WSRC"
+	relayDaemonRole  = "dashboard"
 	relaySocketName  = "relay.sock"
 	relayDaemonFlags = 2 // argv[1:3] of a relay-launched daemon
 )
@@ -84,6 +97,9 @@ var relayScopePattern = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
 // relayInspect is the targeted process proof (replaceable by in-package tests).
 var relayInspect = wsproctree.InspectRelayProcess
+
+// relaySignal delivers the abort signal (replaceable by in-package tests).
+var relaySignal = unix.Kill
 
 var (
 	relayForceDirect atomic.Bool
@@ -208,26 +224,37 @@ func newRelayLaunch(c relayChild) *launchHandle {
 func launchDone(h *launchHandle) <-chan error { return h.done }
 
 // abortLaunch stops a launched dashboard and proves its exit. A direct child
-// is killed and reaped. A relay-launched daemon is signalled only after a
-// synchronous exit-pipe check and a fresh birth/owner/image proof, then its
-// exit-notify EOF is awaited; an error means its exit is not proven.
-func abortLaunch(h *launchHandle) error {
+// is killed and reaped (ctx is unused). A relay-launched daemon is signalled
+// only after a synchronous exit-pipe check and a fresh birth/owner/image
+// proof, then its exit-notify EOF is awaited for at most relayAbortWait
+// within the remaining start ctx; an error means its exit is not proven.
+func abortLaunch(ctx context.Context, h *launchHandle) error {
 	if h.cmd != nil {
 		_ = h.cmd.Process.Kill()
 		<-h.exited
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), relayAbortWait)
-	defer cancel()
 	kerr := h.killRelayChild(ctx)
+	if h.relayExited() {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, relayAbortWait)
+	defer cancel()
 	select {
 	case <-h.exited:
 		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("relay-launched dashboard exit not proven: %w", errors.Join(kerr, ctx.Err()))
+	case <-wctx.Done():
+		if h.relayExited() {
+			return nil
+		}
+		return fmt.Errorf("relay-launched dashboard exit not proven: %w", errors.Join(kerr, wctx.Err()))
 	}
 }
 
+// killRelayChild signals the relay-launched daemon only while its
+// exit-notify pipe is open and a fresh proof matches the launched
+// incarnation. The proof has its own budget, so an expired start ctx still
+// stops a proven daemon; only the exit wait is bound to the start ctx.
 func (h *launchHandle) killRelayChild(ctx context.Context) error {
 	c := h.child
 	if h.relayExited() {
@@ -236,7 +263,7 @@ func (h *launchHandle) killRelayChild(ctx context.Context) error {
 	if c.pid <= 1 {
 		return errors.New("relay-reported pid was never proven")
 	}
-	pctx, cancel := context.WithTimeout(ctx, relayProofTimeout)
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), relayProofTimeout)
 	p, found, err := relayInspect(pctx, c.pid)
 	cancel()
 	if err != nil {
@@ -251,7 +278,7 @@ func (h *launchHandle) killRelayChild(ctx context.Context) error {
 	if h.relayExited() {
 		return nil
 	}
-	return unix.Kill(c.pid, unix.SIGKILL)
+	return relaySignal(c.pid, unix.SIGKILL)
 }
 
 // relayExited synchronously checks the exit-notify pipe for EOF, without
@@ -286,6 +313,10 @@ func relayLaunch(ctx context.Context, path, sum string, args []string, dir strin
 	if !ok {
 		return nil, "", nil
 	}
+	flags, ok := relayJobFlags(args)
+	if !ok {
+		return nil, "", nil // only dashboard daemons use the relay
+	}
 	launchctl, err := exec.LookPath("launchctl")
 	if err != nil {
 		return nil, fmt.Sprintf("launchctl unavailable: %v", err), nil
@@ -301,7 +332,7 @@ func relayLaunch(ctx context.Context, path, sum string, args []string, dir strin
 	}
 	defer errLog.Close()
 	plist := filepath.Join(s.dir, "job.plist")
-	argv := append([]string{wsproctree.DashboardRelayCommand, s.sock, hex.EncodeToString(s.nonce), s.label}, args...)
+	argv := relayJobArgv(s.sock, hex.EncodeToString(s.nonce), s.label, flags)
 	if err := os.WriteFile(plist, relayPlist(s.label, path, argv, dir, os.Environ()), 0o600); err != nil {
 		return nil, fmt.Sprintf("write relay job: %v", err), nil
 	}
@@ -341,6 +372,41 @@ func relayLaunch(ctx context.Context, path, sum string, args []string, dir strin
 		})
 	}
 	return h, "", nil
+}
+
+// relayJobFlags strips exactly one leading "dashboard" role: the relay
+// restores it (startRelayDaemon), so the daemon's flag parser sees every
+// flag. Any other launch is not a dashboard daemon and stays direct.
+func relayJobFlags(args []string) ([]string, bool) {
+	if len(args) == 0 || args[0] != relayDaemonRole {
+		return nil, false
+	}
+	return append([]string(nil), args[1:]...), true
+}
+
+// relayJobArgv is the relay job's ProgramArguments: the relay role, its
+// session, and the dashboard flags (without the role).
+func relayJobArgv(sock, nonceHex, label string, flags []string) []string {
+	return append([]string{wsproctree.DashboardRelayCommand, sock, nonceHex, label}, flags...)
+}
+
+// relayDeadliner is a connection, listener or pipe with deadlines.
+type relayDeadliner interface{ SetDeadline(time.Time) error }
+
+// relayBindDeadline sets c's deadline to the earlier of d and ctx's
+// deadline and expires it once ctx ends. The deadline is set before the
+// cancellation hook registers (and is already expired for a done ctx), so
+// it can never overwrite a cancellation. Callers must not set c's deadline
+// again before calling stop.
+func relayBindDeadline(ctx context.Context, c relayDeadliner, d time.Time) (stop func() bool) {
+	if cd, ok := ctx.Deadline(); ok && cd.Before(d) {
+		d = cd
+	}
+	if ctx.Err() != nil {
+		d = time.Unix(1, 0)
+	}
+	_ = c.SetDeadline(d)
+	return context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
 }
 
 // relaySession is one launch's private socket and job identity.
@@ -407,11 +473,7 @@ func (s *relaySession) closeListener() {
 // this socket, and the session nonce.
 func acceptRelay(ctx context.Context, s *relaySession, canonical string) (*net.UnixConn, wsproctree.ProcInfo, error) {
 	deadline := time.Now().Add(relayConnectBudget)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	_ = s.ln.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = s.ln.SetDeadline(time.Unix(1, 0)) })
+	stop := relayBindDeadline(ctx, s.ln, deadline)
 	conn, err := s.ln.AcceptUnix()
 	stop()
 	if err != nil {
@@ -423,9 +485,8 @@ func acceptRelay(ctx context.Context, s *relaySession, canonical string) (*net.U
 			conn.Close()
 		}
 	}()
-	stopConn := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	stopConn := relayBindDeadline(ctx, conn, deadline)
 	defer stopConn()
-	_ = conn.SetDeadline(deadline)
 	uid, pid, err := unixPeer(conn)
 	if err != nil {
 		return nil, wsproctree.ProcInfo{}, err
@@ -459,8 +520,11 @@ func acceptRelay(ctx context.Context, s *relaySession, canonical string) (*net.U
 	return conn, p, nil
 }
 
-// grantRelay sends the descriptor grant and reads the relay's report. See
-// relayLaunch for the result convention.
+// grantRelay sends the descriptor grant, reads the relay's report, proves a
+// reported pid while the relay still parents it, and only then confirms it.
+// Every post-grant failure withholds the confirm, so the relay stops its
+// child, and returns an error: no second launch is granted. See relayLaunch
+// for the result convention.
 func grantRelay(ctx context.Context, conn *net.UnixConn, relay wsproctree.ProcInfo, canonical, sum string, stdin, stdout, errLog *os.File) (*launchHandle, string, error) {
 	notifyR, notifyW, err := os.Pipe()
 	if err != nil {
@@ -481,9 +545,12 @@ func grantRelay(ctx context.Context, conn *net.UnixConn, relay wsproctree.ProcIn
 		defer null.Close()
 		stdin = null
 	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	if err := ctx.Err(); err != nil {
+		_ = notifyW.Close()
+		return nil, fmt.Sprintf("start ended before the relay grant: %v", err), nil
+	}
+	stop := relayBindDeadline(ctx, conn, time.Now().Add(relayReportTimeout))
 	defer stop()
-	_ = conn.SetDeadline(time.Now().Add(relayReportTimeout))
 	ackWait := uint32(math.MaxUint32)
 	if d, ok := ctx.Deadline(); ok {
 		ackWait = uint32(min(max(time.Until(d).Milliseconds(), 0), math.MaxUint32))
@@ -503,34 +570,45 @@ func grantRelay(ctx context.Context, conn *net.UnixConn, relay wsproctree.ProcIn
 		return nil, fmt.Sprintf("relay grant not delivered: %v", err), nil
 	}
 	// Handoff: the relay may start a daemon from here on.
+	decline := func(cause error) (*launchHandle, string, error) {
+		// Without a confirm the relay stops its unreaped child; the
+		// starter never signals an unconfirmed pid itself.
+		_ = conn.Close()
+		if eerr := relayNotifyEOF(ctx, notifyR, relayAbortWait); eerr != nil {
+			return nil, "", fmt.Errorf("%w; relay-launched dashboard exit not proven: %w", cause, eerr)
+		}
+		return nil, "", cause
+	}
 	if err == nil && n < len(grant) {
 		_, err = conn.Write(grant[n:])
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("dashboard relay grant: %w", err)
+		return decline(fmt.Errorf("dashboard relay grant: %w", err))
 	}
 	report := make([]byte, relayReportSize)
 	if _, err := io.ReadFull(conn, report); err != nil {
-		return nil, "", fmt.Errorf("dashboard relay report: %w", err)
+		return decline(fmt.Errorf("dashboard relay report: %w", err))
 	}
 	pid := binary.BigEndian.Uint64(report[4:])
 	switch {
 	case string(report[:4]) == relayReportFail && pid == 0:
-		if relayNotifyEOF(notifyR, relayAbortWait) {
-			return nil, "relay could not start the dashboard", nil
+		if eerr := relayNotifyEOF(ctx, notifyR, relayAbortWait); eerr != nil {
+			return nil, "", fmt.Errorf("dashboard relay reported a failed start but the exit-notify writer stayed open: %w", eerr)
 		}
-		return nil, "", errors.New("dashboard relay reported a failed start but the exit-notify writer stayed open")
+		return nil, "relay could not start the dashboard", nil
 	case string(report[:4]) != relayReportPID || pid <= 1 || pid > math.MaxInt32:
-		return nil, "", errors.New("malformed dashboard relay report")
+		return decline(errors.New("malformed dashboard relay report"))
 	}
-	child := relayChild{notify: notifyR}
-	if p, err := proveRelayDaemon(ctx, int(pid), relay.PID, canonical); err != nil {
-		fmt.Fprintf(errLog, "ws-mcp: relay-reported dashboard pid %d is unproven and will not be signalled: %v\n", pid, err)
-	} else {
-		child.pid, child.birth, child.uid, child.image = p.PID, p.Birth, p.UID, p.ImagePath
+	p, err := proveRelayDaemon(ctx, int(pid), relay.PID, canonical)
+	if err != nil {
+		fmt.Fprintf(errLog, "ws-mcp: relay-reported dashboard pid %d is unproven; launch declined: %v\n", pid, err)
+		return decline(fmt.Errorf("relay-reported dashboard pid %d is unproven: %w", pid, err))
+	}
+	if err := writeRelayFrame(conn, relayConfirm, int(pid)); err != nil {
+		return decline(fmt.Errorf("confirm dashboard pid %d to the relay: %w", pid, err))
 	}
 	keep = true
-	return newRelayLaunch(child), "", nil
+	return newRelayLaunch(relayChild{pid: p.PID, birth: p.Birth, uid: p.UID, image: p.ImagePath, notify: notifyR}), "", nil
 }
 
 // proveRelayDaemon proves the relay-reported pid is the relay's live
@@ -554,11 +632,19 @@ func proveRelayDaemon(ctx context.Context, pid, relayPID int, canonical string) 
 	return p, nil
 }
 
-// relayNotifyEOF reports whether r reaches EOF within wait.
-func relayNotifyEOF(r *os.File, wait time.Duration) bool {
-	if err := r.SetReadDeadline(time.Now().Add(wait)); err != nil {
-		return false
+// relayNotifyEOF waits for r to reach EOF for at most wait within ctx; nil
+// proves no process holds the exit-notify writer any more.
+func relayNotifyEOF(ctx context.Context, r *os.File, wait time.Duration) error {
+	stop := relayBindDeadline(ctx, r, time.Now().Add(wait))
+	defer stop()
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return errors.Join(err, ctx.Err())
 	}
-	_, err := io.Copy(io.Discard, r)
-	return err == nil
+	return nil
+}
+
+// writeRelayFrame writes one fixed-size report or confirm frame.
+func writeRelayFrame(conn net.Conn, kind string, pid int) error {
+	_, err := conn.Write(binary.BigEndian.AppendUint64([]byte(kind), uint64(pid)))
+	return err
 }
