@@ -413,19 +413,6 @@
     "261226-bug-superseded-core-recycle-holder-scope-and-max-age": {
       "registered_at": "2026-12-26T08:50:22Z"
     },
-    "261226-chore-user-command-persistent-only-guidance-and-schema": {
-      "registered_at": "2026-12-26T09:32:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T09:42:18Z",
-        "impl": {
-          "branch": "impl/develop/cameo-yam-lend"
-        }
-      }
-    },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
@@ -480,7 +467,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T09:24:55Z",
         "impl": {
           "branch": "impl/develop/serve-boil-armed"
