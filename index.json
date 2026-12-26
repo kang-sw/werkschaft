@@ -433,7 +433,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T14:07:01Z"
+        "touched_at": "2026-12-26T14:08:23Z",
+        "impl": {
+          "branch": "impl/develop/gem-woof-jet"
+        }
       }
     },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
