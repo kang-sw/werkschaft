@@ -68,6 +68,7 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 		auditError(w, http.StatusServiceUnavailable, "audit store unavailable")
 		return
 	}
+	r = withReadCollector(w, r)
 	var err error
 	switch {
 	case rest == "events":

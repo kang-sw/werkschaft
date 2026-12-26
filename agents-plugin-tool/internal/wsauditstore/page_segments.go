@@ -88,9 +88,9 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 // ID, time and context selection entirely in RAM. Bodies and RAW handles are
 // acquired only for the selected references, never retained by this cache.
 func (s *Store) inspectPageSegment(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), generation ...uint64) error {
-	return s.inspectPageSegmentReuse(ctx, info, seg, visit, nil, generation...)
+	return s.inspectPageSegmentReuse(ctx, info, seg, visit, nil, nil, generation...)
 }
-func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), reuse *pageSegmentReuse, generation ...uint64) error {
+func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), reuse *pageSegmentReuse, stats *ReadStats, generation ...uint64) error {
 	gen := info.gen.Load()
 	if len(generation) > 0 {
 		gen = generation[0]
@@ -143,7 +143,7 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 	if seg.raw {
 		err = s.inspectRaw(ctx, info.dir, seg, collect)
 	} else {
-		err = s.inspectArchive(ctx, seg, collect)
+		err = s.inspectArchive(ctx, seg, stats, collect)
 	}
 	if err == nil && !overflow && !multipleHeaders && selectedErr == nil {
 		// Publish only complete, validated metadata at exact capacity.

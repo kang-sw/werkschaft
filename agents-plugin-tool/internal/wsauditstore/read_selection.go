@@ -169,12 +169,13 @@ func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment,
 
 // inspectArchive makes no files and retains no decoded envelopes. Metadata
 // selection runs first; only chosen offsets are decoded on a second stream.
-func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error)) error {
+func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *ReadStats, visit func(readMetadata, recordRef) (bool, error)) error {
 	f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 	if err != nil {
 		return err
 	}
 	defer closeFile(f)
+	stats.archiveOpened()
 	gz, err := openGzip(bufio.NewReaderSize(contextReader{ctx, pageInspectReader{f}}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
@@ -182,7 +183,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 	defer gz.Close()
 	generation := ""
 	first := true
-	err = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+	err = scanLines(ctx, stats.inflated(gz), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 		m, err := metadata(raw)
 		if err != nil {
 			return false, err
@@ -204,7 +205,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 	return err
 }
 
-func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Envelope, error) {
+func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, stats *ReadStats) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
 	rawGroups := map[*segmentReader][]int{}
@@ -259,9 +260,10 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 		if err != nil {
 			return nil, err
 		}
+		stats.archiveOpened()
 		gz, e := openGzip(bufio.NewReaderSize(contextReader{ctx, pageDecodeReader{f}}, archiveVerifyBufferBytes))
 		if e == nil {
-			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+			e = scanLines(ctx, stats.inflated(gz), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 				i, ok := wanted[off]
 				if !ok {
 					return true, nil

@@ -37,7 +37,7 @@ type archiveProof struct {
 // an archived source ledger. Publication is writer-owned and RAM-only: cold
 // reads create no files or index checkpoints. The next normal writer action
 // can persist this evidence through the existing header/index path.
-func (s *Store) memoReadCoverage(ctx context.Context, info *sessionInfo, entries []retainedSegment, gen, revision uint64, h *historyEvidence, proofs []archiveProof) error {
+func (s *Store) memoReadCoverage(ctx context.Context, info *sessionInfo, entries []retainedSegment, gen, revision uint64, h *historyEvidence, proofs []archiveProof, stats *ReadStats) error {
 	if len(proofs) == 0 || !historyCoverageUnknown(entries, h) {
 		return nil
 	}
@@ -55,6 +55,7 @@ func (s *Store) memoReadCoverage(ctx context.Context, info *sessionInfo, entries
 	if !changed {
 		return nil
 	}
+	waitStart := stats.waitStart()
 	_, err := s.call(ctx, job{kind: jobReadHistory, fn: func() {
 		sessionRev, _ := s.segments.sessionFence(info.dir)
 		if info.gen.Load() != gen || info.busy.Load() != 0 || sessionRev != revision {
@@ -81,5 +82,6 @@ func (s *Store) memoReadCoverage(ctx context.Context, info *sessionInfo, entries
 			r.view.Unlock()
 		}
 	}})
+	stats.waited(waitStart)
 	return err
 }

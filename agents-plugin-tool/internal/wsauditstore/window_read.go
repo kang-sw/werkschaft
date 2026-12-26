@@ -163,7 +163,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 				refs = append(append([]recordRef(nil), refs...), *w.compaction)
 			}
 			var events []wsaudit.Envelope
-			events, err = s.decodeRefs(ctx, refs)
+			events, err = s.decodeRefs(ctx, refs, nil)
 			if err == nil {
 				for _, ref := range refs {
 					out.Archived = out.Archived || ref.origin.Archived
@@ -339,7 +339,7 @@ func (w *windowRecords) archived(ctx context.Context, s *Store, info *sessionInf
 		return nil
 	}
 	if h == nil {
-		err := s.inspectArchive(ctx, archives[len(archives)-1], func(m readMetadata, _ recordRef) (bool, error) {
+		err := s.inspectArchive(ctx, archives[len(archives)-1], nil, func(m readMetadata, _ recordRef) (bool, error) {
 			if m.State != nil {
 				h = cloneHistory(m.State.History)
 			}
@@ -363,7 +363,7 @@ func (w *windowRecords) archived(ctx context.Context, s *Store, info *sessionInf
 			continue
 		}
 		include := false
-		err := s.inspectArchive(ctx, seg, func(m readMetadata, ref recordRef) (bool, error) {
+		err := s.inspectArchive(ctx, seg, nil, func(m readMetadata, ref recordRef) (bool, error) {
 			if m.T == lineHeader {
 				include = m.State != nil && m.State.History != nil && m.State.History.Generation == h.Generation
 				for _, origin := range h.Legacy {

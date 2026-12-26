@@ -48,7 +48,7 @@ func (e eventIndex) projection() wsaudit.Envelope {
 
 // Page context contains only the call/request projections needed by selected
 // summaries. It does not retain arbitrary Meta trees or unselected bodies.
-func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []retainedSegment, selected []wsaudit.Envelope, refs []recordRef, reuse *pageSegmentReuse, attemptGen ...uint64) ([]wsaudit.Envelope, []EventOrigin, error) {
+func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []retainedSegment, selected []wsaudit.Envelope, refs []recordRef, reuse *pageSegmentReuse, stats *ReadStats, attemptGen ...uint64) ([]wsaudit.Envelope, []EventOrigin, error) {
 	calls, requests := map[string]bool{}, map[string]bool{}
 	for i, ev := range selected {
 		scope := originScope(refs[i].origin)
@@ -111,7 +111,7 @@ func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []re
 			}
 			return true, nil
 		}
-		err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, attemptGen...)
+		err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, attemptGen...)
 		if err != nil {
 			return nil, nil, err
 		}

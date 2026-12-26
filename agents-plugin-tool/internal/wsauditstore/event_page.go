@@ -65,7 +65,17 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	if q.Before != "" && q.After != "" {
 		return EventPage{}, errors.New("audit cursors are mutually exclusive")
 	}
-	if err := s.flushForRead(ctx); err != nil {
+	// Looked up once: the scan below counts into the stats it is handed, never
+	// into whatever its context carries.
+	var stats *ReadStats
+	if collector := readCollector(ctx); collector != nil {
+		stats = new(ReadStats)
+		defer func() { collector.merge(*stats) }()
+	}
+	waitStart := stats.waitStart()
+	err := s.flushForRead(ctx)
+	stats.waited(waitStart)
+	if err != nil {
 		return EventPage{}, err
 	}
 	dir := sessionDirName(wsaudit.NormalizeID(session))
@@ -93,7 +103,7 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		var err error
 		if !hit {
-			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, sessionRev, q)
+			page, err = s.pageAttempt(ctx, session, info, entries, fence.gen, sessionRev, q, stats)
 		}
 		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
@@ -110,7 +120,8 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 	}
 }
 
-func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery) (EventPage, error) {
+func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery, stats *ReadStats) (EventPage, error) {
+	stats.attempt()
 	budget, _ := s.segmentBudgets()
 	reuse := &pageSegmentReuse{limit: budget}
 	if s.opts.pageReuseObserved != nil {
@@ -190,6 +201,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		}
 		for _, seg := range passSources {
 			visited = append(visited, seg)
+			stats.segmentVisited()
 			if err := ctx.Err(); err != nil {
 				return EventPage{}, err
 			}
@@ -206,7 +218,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				if cached != nil {
 					return visitPageSegment(ctx, seg, cached, visit)
 				}
-				return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, gen)
+				return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, gen)
 			}
 			anyEvent = anyEvent || hasEvents
 			visit := func(e eventIndex, ref recordRef) (bool, error) {
@@ -366,13 +378,13 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	if !page.CursorFound {
 		return page, nil
 	}
-	evs, err := s.decodeRefs(ctx, all.refs)
+	evs, err := s.decodeRefs(ctx, all.refs, stats)
 	if err != nil {
 		return EventPage{}, err
 	}
 	page.Events = evs
 	if q.WithContext {
-		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, gen)
+		page.Context, page.ContextOrigins, err = s.pageContext(ctx, info, visited, evs, all.refs, reuse, stats, gen)
 	}
 	if err != nil {
 		return EventPage{}, err
@@ -380,7 +392,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	for _, ref := range all.refs {
 		page.Origins = append(page.Origins, ref.origin)
 	}
-	if err := s.memoReadCoverage(ctx, info, entries, gen, revision, history, proofs); err != nil {
+	if err := s.memoReadCoverage(ctx, info, entries, gen, revision, history, proofs, stats); err != nil {
 		return EventPage{}, err
 	}
 	return page, nil
