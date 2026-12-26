@@ -128,6 +128,10 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		case "motion":
 			st = &wswhiteboard.State{}
 			apply(`<wb:topic name="alpha"><wb:log>Initial log</wb:log><wb:add class="policy"><wb:title>Choose a release</wb:title><wb:option>Stable</wb:option><wb:option>Preview</wb:option></wb:add></wb:topic>`)
+		case "reply-append":
+			// A log lands folded in a 1-line run ((7595)=a), where arrival
+			// motion never plays; a reply stays an exposed row.
+			apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>Append %d</wb:reply></wb:topic>", tick+1))
 		case "motion-edit":
 			// Change exactly one existing card without regrouping any log rows.
 			st.Seq++
@@ -226,6 +230,9 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			for i := 0; i < 160; i++ {
 				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:log>History %d. %s</wb:log></wb:topic>", i, strings.Repeat("Deferred log content wraps across the board. ", 8)))
 			}
+			// The head recap line shows the latest log when no recap is set; an
+			// explicit one-line recap keeps the metadata op from resizing the head.
+			st.Topics[0].Recap = "Metadata initial"
 		case "closed":
 			st = closedTopicsBoard(2*wswhiteboard.ClosedCap + 3)
 			apply("<wb:topic name=\"alpha\"><wb:log>Open topic</wb:log></wb:topic>")
