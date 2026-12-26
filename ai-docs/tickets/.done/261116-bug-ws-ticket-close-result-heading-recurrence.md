@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 25e6cd663f9758b4
 sage-review-completeness-reviewed: 25e6cd663f9758b4
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # tickets.close still warns about missing Result for nested phase outcomes
@@ -215,3 +216,9 @@ Verification (`go test ./internal/wsdoc/ -run` on touched tests plus the
   `ticketUnresolvedPhaseWarning` (`UnresolvedPhases` keeps listing `[dropped]`
   phases as today; only the warning excludes them).
 - Existing tests listed in Route Facts stay green.
+
+### Result (1b5614b501) - 2026-12-26
+
+Landed shared fence/quote-aware `scanTicketPhases` (wsdoc/tickets_parse.go); `ticketPhases` and `ticketUnresolvedPhaseWarning(raw, repairHint)` route through it. Nested `#### Result` stays unresolved and is named with line numbers; the `tickets.close` tip adds the promotion hint, the verify warning does not. Strict `### Result` recognition and phase scope unchanged; no producer changes.
+
+Verification: `go vet ./internal/wsdoc`, `go test ./internal/wsdoc`, `go test ./internal/mcp -run '^TestServeStdioTicketsClose'` all ok; new tests in tickets_phase_scan_test.go. Lite review (range 6f52372caf..1b5614b501): clean. The performance lens was not run (large tier refused under medium cap).
