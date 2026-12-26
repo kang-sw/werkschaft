@@ -83,6 +83,7 @@ El.prototype.matches1 = function (sel) {
   var ok = m[2].split(".").filter(Boolean).every(function (c) { return (" " + self.className + " ").indexOf(" " + c + " ") >= 0; });
   return ok && (m[3].match(/[a-z-]+/g) || []).every(function (a) { return a in self.attrs; });
 };
+El.prototype.matches = function (sel) { var self = this; return sel.split(",").some(function (s) { return self.matches1(s); }); };
 El.prototype.closest = function (sel) {
   for (var e = this; e && e.nodeType === 1; e = e.parentNode) if (sel.split(",").some(function (s) { return e.matches1(s); })) return e;
   return null;
@@ -108,10 +109,18 @@ var c5title = c5.add(new El("b")), c5opt = c5.add(new El("button", "opt")), note
 var tRecap = new Text(recap), tTitle = new Text(c5title), tOpt = new Text(c5opt), tRow = new Text(c6), tPlan = new Text(t2), tOther = new Text(other);
 var doc = { activeElement: null }, sel = null, bad = [];
 var window = { getSelection: function () { return sel; } };
+// Document order below root; elements too when whatToShow includes them.
+doc.createTreeWalker = function (root, show) {
+  var all = [], i = 0;
+  (function visit(n) { (n.children || []).forEach(function (c) { if (c.nodeType === 3 || show & 1) all.push(c); visit(c); }); })(root);
+  return { set currentNode(n) { i = all.indexOf(n) + 1; }, nextNode: function () { return all[i++] || null; } };
+};
 function region(name) { return name === "board" ? board : null; }
 function selection(a, f, text) {
   return { anchorNode: a, focusNode: f, isCollapsed: !text, rangeCount: 1, toString: function () { return text; },
-    getRangeAt: function () { return { startContainer: a, endContainer: f, getClientRects: function () { return [{ right: 10, bottom: 20 }, { right: 30, bottom: 40 }]; } }; } };
+    getRangeAt: function () { return { startContainer: a, startOffset: 0, endContainer: f, endOffset: f.nodeValue.length, commonAncestorContainer: page,
+      intersectsNode: function (n) { var all = texts(page), i = all.indexOf(a), j = all.indexOf(f); return texts(n).some(function (x) { var k = all.indexOf(x); return k >= i && k <= j; }); },
+      getClientRects: function () { return [{ right: 10, bottom: 20 }, { right: 30, bottom: 40 }]; } }; } };
 }
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 `+src.String()+`
@@ -171,7 +180,6 @@ Range.prototype.toString = function () {
 };
 Range.prototype.getClientRects = function () { return [{ right: 30, bottom: 40 }]; };
 doc.createRange = function () { return new Range(); };
-doc.createTreeWalker = function (root) { var all = texts(root), i = 0; return { nextNode: function () { return all[i++] || null; } }; };
 function nativeSelection(a, start, b, end, backwards) {
   var r = new Range(a, start, b, end);
   return { anchorNode: backwards ? b : a, focusNode: backwards ? a : b, isCollapsed: false, rangeCount: 1, toString: function () { return r.toString(); }, getRangeAt: function () { return r; } };

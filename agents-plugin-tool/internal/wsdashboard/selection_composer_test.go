@@ -274,7 +274,10 @@ func selectionProductionRuntime(t *testing.T) string {
 		}
 		return string(b)
 	}
-	base := read("dashboard.js")
+	// dashboard-layout-answers.js follows dashboard.js in pages.go and holds
+	// the layout bindings (deferred, PANE, convo, ConvoScroll, grid) split out
+	// of it.
+	base := read("dashboard.js") + read("dashboard-layout-answers.js")
 	// Follow pages.go's fragment order, including the real initialization
 	// bindings that the former function-only harnesses accidentally omitted.
 	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "deferred =", "PANE =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "triggerTopic", "readAnswers", "paneShown", "tabShown", "setCheckNo", "writeAnswers"}, false)
@@ -354,6 +357,7 @@ vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
 ['toast.js','mention.js','capsules.js','ws-input.js'].forEach(n=>vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard',n),host.context));
 vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard','rail.js'),host.context);
 vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wswhiteboard','board-popup-composer.js'),host.context);
+vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wswhiteboard','layout-phase.js'),host.context);
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
 // These cases retain the separate-chip fallback path; the browser suite
 // exercises the live inline editor and its ordered capsule delivery.
