@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "平文 HTTP には明示的な同意が必要",
   "js.http_auth.modal.guard.plaintext_ok": "平文 HTTP を許可 (プライベートホスト)",
   "js.http_auth.modal.guard.query_mask": "クエリ値はログでマスク",
-  "js.http_auth.modal.interrupted.body": "結果は不明です。以下の現在の値を確認してから保存し直してください。確認は試行のたびに新しく発行されます。",
+  "js.http_auth.modal.interrupted.body": "まず設定の「HTTP 認証ストア」を確認してください。新しいスロットがすでにある場合、「拒否」はキャンセルを通知し、スロットは残ります。再承認するには、このリクエストが作成したスロットだと確認してから「削除」してください。スロットがなければ、内容を確認して再試行してください。",
   "js.http_auth.modal.interrupted.title": "前回の保存が中断されました。",
   "js.http_auth.modal.later": "後で決める",
   "js.http_auth.modal.lead_locked_hint": "ターゲット、スロット、挿入方法はリードが固定しています。シークレットの入力と公開範囲の決定だけを行ってください。",

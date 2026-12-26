@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "HTTP in chiaro solo con consenso esplicito",
   "js.http_auth.modal.guard.plaintext_ok": "HTTP in chiaro consentito (host privato)",
   "js.http_auth.modal.guard.query_mask": "valore di query mascherato nei log",
-  "js.http_auth.modal.interrupted.body": "Il risultato è sconosciuto. Controlla i valori attuali qui sotto e salva di nuovo; per ogni tentativo viene emessa una nuova conferma.",
+  "js.http_auth.modal.interrupted.body": "Controlla prima «Archivio di autenticazione HTTP» in Impostazioni. Se il nuovo slot esiste già, «Rifiuta» comunica l’annullamento e lo conserva. Per approvare di nuovo, verifica prima che lo abbia creato questa richiesta, poi «Elimina». Se non esiste, ricontrolla e riprova.",
   "js.http_auth.modal.interrupted.title": "L’ultimo salvataggio è stato interrotto.",
   "js.http_auth.modal.later": "Decidi più tardi",
   "js.http_auth.modal.lead_locked_hint": "Il lead ha fissato destinazione, slot e inserimento. Tu fornisci solo il segreto e decidi la visibilità.",

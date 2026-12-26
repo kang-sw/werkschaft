@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "HTTP sin cifrar requiere autorización expresa",
   "js.http_auth.modal.guard.plaintext_ok": "HTTP sin cifrar permitido (host privado)",
   "js.http_auth.modal.guard.query_mask": "valor de consulta enmascarado en los registros",
-  "js.http_auth.modal.interrupted.body": "Se desconoce su resultado. Revisa los valores actuales a continuación y vuelve a guardar; se emite una confirmación nueva en cada intento.",
+  "js.http_auth.modal.interrupted.body": "Primero revisa «Almacén de autenticación HTTP» en Ajustes. Si la nueva ranura ya existe, «Rechazar» comunica la cancelación y la conserva. Para aprobar de nuevo, confirma primero que esta solicitud la creó y luego usa «Eliminar». Si no existe, revisa y reintenta.",
   "js.http_auth.modal.interrupted.title": "El último guardado se interrumpió.",
   "js.http_auth.modal.later": "Decidir más tarde",
   "js.http_auth.modal.lead_locked_hint": "El líder fijó el destino, la ranura y la inyección. Tú solo aportas el secreto y decides la visibilidad.",

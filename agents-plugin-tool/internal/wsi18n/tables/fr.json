@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "HTTP non chiffré soumis à accord explicite",
   "js.http_auth.modal.guard.plaintext_ok": "HTTP non chiffré autorisé (hôte privé)",
   "js.http_auth.modal.guard.query_mask": "valeur de requête masquée dans les journaux",
-  "js.http_auth.modal.interrupted.body": "Son résultat est inconnu. Vérifiez les valeurs actuelles ci-dessous et enregistrez à nouveau ; une nouvelle confirmation est émise à chaque tentative.",
+  "js.http_auth.modal.interrupted.body": "Vérifiez d’abord « Coffre d’authentification HTTP » dans Paramètres. Si le nouvel emplacement existe déjà, « Refuser » signale l’annulation et le conserve. Pour approuver à nouveau, vérifiez d’abord que cette demande l’a créé, puis « Supprimer ». Sinon, vérifiez et réessayez.",
   "js.http_auth.modal.interrupted.title": "Le dernier enregistrement a été interrompu.",
   "js.http_auth.modal.later": "Décider plus tard",
   "js.http_auth.modal.lead_locked_hint": "Le lead a fixé la cible, l’emplacement et l’injection. Vous fournissez seulement le secret et décidez de la visibilité.",

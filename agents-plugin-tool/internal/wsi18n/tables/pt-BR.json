@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "HTTP sem criptografia exige autorização expressa",
   "js.http_auth.modal.guard.plaintext_ok": "HTTP sem criptografia permitido (host privado)",
   "js.http_auth.modal.guard.query_mask": "valor da consulta mascarado nos logs",
-  "js.http_auth.modal.interrupted.body": "O resultado é desconhecido. Revise os valores atuais abaixo e salve novamente; uma nova confirmação é emitida a cada tentativa.",
+  "js.http_auth.modal.interrupted.body": "Primeiro confira “Armazenamento de autenticação HTTP” em Configurações. Se o novo slot já existir, “Rejeitar” informa o cancelamento e o mantém. Para aprovar de novo, confirme antes que esta solicitação o criou e então use “Excluir”. Se não existir, revise e tente de novo.",
   "js.http_auth.modal.interrupted.title": "O último salvamento foi interrompido.",
   "js.http_auth.modal.later": "Decidir depois",
   "js.http_auth.modal.lead_locked_hint": "O líder definiu o destino, o slot e a injeção. Você só fornece o segredo e decide a visibilidade.",

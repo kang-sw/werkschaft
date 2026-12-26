@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "plaintext HTTP needs opt-in",
   "js.http_auth.modal.guard.plaintext_ok": "plaintext HTTP allowed (private host)",
   "js.http_auth.modal.guard.query_mask": "query value masked in logs",
-  "js.http_auth.modal.interrupted.body": "Its outcome is unknown. Review the current values below and save again; a fresh confirmation is issued for every attempt.",
+  "js.http_auth.modal.interrupted.body": "First check HTTP Auth Store in Settings. If the new slot already exists, Reject reports cancellation and keeps the slot. To approve again, first verify this request created that slot, then Delete it. If the slot does not exist, review and retry.",
   "js.http_auth.modal.interrupted.title": "The last save was interrupted.",
   "js.http_auth.modal.later": "Decide later",
   "js.http_auth.modal.lead_locked_hint": "The lead fixed the target, slot and injection. You only supply the secret and decide visibility.",

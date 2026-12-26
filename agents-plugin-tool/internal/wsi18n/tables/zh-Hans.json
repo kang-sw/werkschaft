@@ -9294,7 +9294,7 @@
   "js.http_auth.modal.guard.plaintext": "明文 HTTP 需明确同意",
   "js.http_auth.modal.guard.plaintext_ok": "已允许明文 HTTP（私有主机）",
   "js.http_auth.modal.guard.query_mask": "日志中会遮蔽查询值",
-  "js.http_auth.modal.interrupted.body": "其结果未知。请检查下方的当前值后重新保存；每次尝试都会签发新的确认。",
+  "js.http_auth.modal.interrupted.body": "请先在设置中查看“HTTP 认证存储”。如果新槽位已存在，“拒绝”会报告取消并保留该槽位。要再次批准，请先确认该槽位由此请求创建，再将其“删除”。如果槽位不存在，请检查后重试。",
   "js.http_auth.modal.interrupted.title": "上次保存被中断。",
   "js.http_auth.modal.later": "稍后决定",
   "js.http_auth.modal.lead_locked_hint": "主控会话已固定目标、槽位和注入方式。您只需提供密钥并决定可见性。",
