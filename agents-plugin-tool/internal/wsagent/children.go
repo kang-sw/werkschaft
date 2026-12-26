@@ -533,6 +533,10 @@ type steeredReport struct {
 	// rejection or process exit requeues them verbatim into Record.Queued.
 	// Additive optional field (T0).
 	Queued []QueuedInput `json:"queued,omitempty"`
+	// Senders are the reply ids that sent this input, taken only from the
+	// mailbox or inbox delivery, never from its text. Empty when unknown.
+	// Additive optional field (T0).
+	Senders []string `json:"senders,omitempty"`
 	// AmbientID links an unconfirmed steer to its pending compactionAmbient
 	// delta (in-memory only).
 	AmbientID string `json:"-"`
@@ -605,7 +609,7 @@ func (c *conv) steerWorker() {
 	}
 	text := partsText(parts)
 	genuine := steeredGenuine(recs)
-	s := steeredReport{Text: text, Mark: covered, InboxClaims: names}
+	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names)}
 	if confirmed {
 		c.steerSeq++
 		s.Seq = c.steerSeq

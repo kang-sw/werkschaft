@@ -286,6 +286,7 @@ func cloneMigrationSteered(in []steeredReport) []steeredReport {
 		out[i] = steer
 		out[i].InboxClaims = slices.Clone(steer.InboxClaims)
 		out[i].Queued = cloneMigrationQueued(steer.Queued)
+		out[i].Senders = slices.Clone(steer.Senders)
 	}
 	return out
 }

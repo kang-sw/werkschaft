@@ -188,10 +188,11 @@ func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backl
 	st, _ := ctl.steerTransport(c.rec.Lead)
 	prior, seq := c.steered, c.steerSeq
 	batch := c.prepareMailSteers(mail)
-	for _, s := range batch {
+	for i, s := range batch {
 		c.steerSeq++
 		c.steered = append(c.steered, steeredReport{
 			Seq: c.steerSeq, Text: s.Text, Mail: s.Mail, Clean: s.Clean, AmbientID: s.ID,
+			Senders: replySenders(mail[i].Sender),
 		})
 	}
 	discard := func(from int) {
