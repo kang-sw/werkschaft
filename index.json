@@ -474,7 +474,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T02:54:26Z"
+        "touched_at": "2026-12-26T02:54:43Z",
+        "impl": {
+          "branch": "impl/develop/sauna-blade-dodge"
+        }
       }
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
