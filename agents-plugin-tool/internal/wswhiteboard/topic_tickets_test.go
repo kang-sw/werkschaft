@@ -367,8 +367,10 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 
 	legacy := &State{Topics: []TopicDoc{{Name: "l", Recap: "old recap", Changed: 1}}}
 	page = render(t, BuildView(legacy, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
-	if !strings.Contains(page, `</div></div><div class="trecap">`) {
-		t.Error("a legacy recap is not a card under the head")
+	// A stored recap with no log or panel summary is still the head's recap
+	// bar, inside the sticky .tophead (never a card scrolling under it).
+	if !strings.Contains(page, `<div class="tsub"><div class="trecap">`) || strings.Contains(page, `</div></div><div class="trecap">`) {
+		t.Error("a legacy recap is not the head's recap bar")
 	}
 }
 

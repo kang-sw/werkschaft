@@ -11,14 +11,16 @@
 .trecap .rtext > p:first-child { display: inline; }
 .trecap .rat { font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .trecap .rat .evi { display: inline-flex; vertical-align: -3px; margin-right: 5px; }
-/* An open topic's head summary line: the latest agent line as plain muted
-   text on the head's surface (no card), sharing the line with the check pill,
-   which wraps under it when narrow; a hairline under the head ends it. */
-.tsub { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; padding: 6px 12px; border-bottom: 1px solid var(--wb-line); overflow: hidden; }
-/* Content chooses the height, capped at four whole lines (4 x 1.45em).
+/* The topic recap bar (Option A): the stored topic recap, else the latest
+   log or panel recap, as plain text on the head's surface (no card, no
+   hairline), inside the sticky .tophead so rail.js --wb-topic-head-h covers
+   it and stuck panel headers stack below it. The check pill shares the
+   line and wraps under it when narrow. */
+.tsub { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; padding: 7px 14px 9px; overflow: hidden; }
+/* Content chooses the height, capped at two whole lines (2 x 1.45em).
    Use the same clamp in both sticky states: sticking itself must not reflow
    the recap. A changed recap may legitimately grow or shrink the header. */
-.tsub > .trecap { flex: 1 1 22em; min-width: 0; max-height: 5.8em; gap: 8px; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; font-size: 12.5px; line-height: 1.45; color: color-mix(in srgb, var(--wb-fg) 80%, transparent); }
+.tsub > .trecap { flex: 1 1 22em; min-width: 0; max-height: 2.9em; -webkit-line-clamp: 2; line-clamp: 2; gap: 8px; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; font-size: 12.5px; line-height: 1.45; color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
 .tsub > .trecap .rat { font-size: 10.5px; }
 /* Inline role/media boxes must fit the same line grid as the recap text. */
 .tsub > .trecap .rat .evi { width: 14px; height: 14px; vertical-align: text-bottom; }
@@ -171,12 +173,14 @@
 .system-run > summary:hover { background: var(--wb-wash); color: var(--wb-fg); }
 .system-run > summary > .rl { flex: none; width: 38px; border-top: 1px dotted color-mix(in srgb, var(--wb-fg) 30%, transparent); }
 .system-run > summary > .lbl { min-width: 0; }
-/* panel: a tinted cap header with metadata and native actions on the right,
-   joined seamlessly to its body via a 3px left spine; folded panels close to
-   a rounded pill. A recap-only panel (.msg) stays a plain accented message. */
+/* panel (Option A): one quiet tonal block, no spine or hairlines. The header
+   row (metadata and native actions on the right) sits on the block; an open
+   body is a half-step lighter inset. A recap-only panel (.msg) stays a plain
+   accented message. */
 .wb-entry.panel { position: relative; margin: 6px 0; }
 .wb-entry.panel:has(> .entry-panel[open]:not(.msg)) { margin: 6px 0 10px; }
 .entry-panel { container-type: inline-size; background: transparent; min-width: 0; }
+.entry-panel:not(.msg):not([data-max]) { border-radius: 10px; background: var(--wb-pnl-tone); }
 /* Native maximize reuses this shell; transparent renderer bodies need a sheet. */
 .entry-panel[data-max] { background: var(--wb-bg); }
 .entry-panel > summary { position: relative; list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto; column-gap: 4px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
@@ -186,12 +190,12 @@
 .entry-panel > summary > button { grid-column: 3; grid-row: 1; min-width: 24px; min-height: 22px; margin: 0; }
 .entry-panel > summary::-webkit-details-marker { display: none; }
 .entry-panel > summary:hover { background: var(--wb-wash); }
-/* Tinted cap header matching conversation panel summaries (.wbupdate-panel):
-   rounded pill while folded, top-rounded / bottom-square cap while open. */
-.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 3px solid var(--wb-primary); border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 8%, transparent); transition: background .14s ease, border-radius .14s ease; }
-.entry-panel:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
-.entry-panel[open]:not(.msg) > summary { border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); }
-.entry-panel[open]:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 17%, transparent); }
+/* Header row on the block: transparent at rest, a faint primary wash on
+   hover; rounded with the block while folded, top-rounded while open. */
+.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 0; border-radius: 10px; background: transparent; transition: background .14s ease, border-radius .14s ease; }
+.entry-panel:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-pnl-tone)); }
+.entry-panel[open]:not(.msg) > summary { border-radius: 10px 10px 0 0; background: transparent; }
+.entry-panel[open]:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-pnl-tone)); }
 /* An unread republish stays conspicuous until the owner opens it. */
 .wb-panel-updated { flex: none; padding: 2px 7px; border: 2px solid var(--wb-primary); border-radius: 5px; background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 10px; line-height: 16px; font-weight: 850; letter-spacing: .04em; box-shadow: 0 0 0 2px var(--wb-bg); }
 .wb-panel-updated[hidden] { display: none; }
@@ -227,9 +231,9 @@
 .pmeta a.mref { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; font: 600 11px var(--wb-mono); color: inherit; text-decoration: none; }
 .pmeta a.mref:hover { color: var(--wb-primary); }
 .entry-body.doc-body { font-size: 13.5px; }
-.entry-panel > .entry-body.doc-body { margin: 0; padding: 9px 0 4px 12px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line)); border-radius: 0 0 0 4px; }
+.entry-panel > .entry-body.doc-body { margin: 0 6px 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }
 .entry-panel[data-max]:not(.msg) > summary { border-left: 0; border-radius: 0; border-bottom: 1px solid var(--wb-line); }
-.entry-panel[data-max] > .entry-body.doc-body { margin: 6px 0 0 18px; padding: 0 0 1px 12px; border-left: 1px solid var(--wb-line); border-radius: 0; }
+.entry-panel[data-max] > .entry-body.doc-body { margin: 6px 0 0 18px; padding: 0 0 1px 12px; border-left: 1px solid var(--wb-line); border-radius: 0; background: transparent; }
 .historical .entry-recap { font-weight: 400; }
 .entry-panel > summary > .pfmention { display: inline-flex; align-items: center; justify-content: center; margin-right: -4px; grid-column: -3 / -2; grid-row: 1; }
 .entry-panel.msg > summary > .pfmention, .entry-panel[data-max] > summary > .pfmention { grid-column: -2 / -1; margin-right: 0; }
@@ -245,12 +249,13 @@
 .entry-panel > summary > .pfmention:hover, .entry-panel > summary > .pfmention:focus-visible { background: var(--wb-wash); color: var(--wb-primary); }
 .entry-panel > summary > .pfmention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 @media (hover: none) { .entry-panel > summary > .pfmention { opacity: 1; } }
-.historical > .entry-panel:not(.msg) > summary { border-left-color: var(--wb-muted-fg); background: var(--wb-wash); }
+/* An earlier version recedes: the block drops to a plain wash. */
+.historical > .entry-panel:not(.msg):not([data-max]) { background: var(--wb-wash); }
+.historical > .entry-panel:not(.msg) > summary { background: transparent; }
 .historical > .entry-panel:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
-.historical > .entry-panel[open]:not(.msg) > summary { border-bottom-color: var(--wb-line); }
 .historical > .entry-panel:not(.msg) > summary > .pmark { color: var(--wb-muted-fg); }
 .historical > .entry-panel > summary .entry-recap { color: var(--wb-muted-fg); }
-.historical > .entry-panel > .entry-body.doc-body { border-left: 2px dashed var(--wb-line); }
+.historical > .entry-panel > .entry-body.doc-body { background: transparent; }
 .pfoldnote { display: flex; align-items: center; gap: 6px; width: fit-content; margin: 6px 0 2px 15px; padding: 3px 8px; border-radius: 6px; background: var(--wb-muted); font-size: 11.5px; color: var(--wb-muted-fg); }
 .pfoldnote .i { width: 12px; height: 12px; flex: none; }
 .pfoldnote a, .pfprev a { color: var(--wb-primary); text-decoration: none; font-weight: 600; }
