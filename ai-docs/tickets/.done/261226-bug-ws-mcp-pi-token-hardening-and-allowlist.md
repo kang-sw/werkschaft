@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 0043ab6a033976ee
 sage-review-completeness-reviewed: 0043ab6a033976ee
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Harden the worker capability token (WS_MCP_PI_TOKEN): exec scrubbing, persistence, exact-value redaction
@@ -505,3 +506,52 @@ masked once at entry, so the stored text is masked too.
 - Benchmark `Redact` on a large ordinary body and on a hex-heavy body, with an
   empty snapshot and with many live tokens, and an `exec.tail` read. Report before
   and after per `performance.md`.
+
+### Result (267deffe44) - 2026-12-27
+
+The runner publishes immutable snapshots of live values, including MCP
+bearers waiting for startup recovery. It masks up to 1,024 recently revoked
+values for ten minutes. Audit preserves SeenBounds. Exec reads mask across
+a 63-byte margin and preserve offsets. At missing edges they mask fragments
+of at least 16 digits. Production wiring tests cover the listed surfaces.
+All three summary constructors supply the lookup. Every attempt checks
+the raw byte budget before masking, including retries and split folds (8508).
+Preview cuts conceal retained digits.
+
+The shared ws/do sanitizer masks errors, previews, traces and spill diagnostics.
+Explicit JavaScript return values and their spill files stay exact (9557).
+Exec output stays masked, including a ws/curl answer passed through exec.
+The existing ws/curl path also masks echoed injected credentials in headers
+and body and refuses a saved stream on a match (http_auth.go:472-488,
+curl_host.go:172-174 and 226-228, curl_response.go:45-60, 103-140 and 321-323).
+Lock reason, cwd, sync and fetch paths, previous lock history and the
+exec.tail pattern echo remain outside this change. T0 scenario 113 records
+the v0.56.2 downgrade exposure.
+
+Five alternating Linux runs compared e7ff68fdfb with 77b0632364. The table
+shows median ns/op and the ratio to the base.
+
+| Case | Base | Empty snapshot | 1,024 values |
+|---|---:|---:|---:|
+| Redact ordinary | 420230 | 489298 (1.16x) | 497510 (1.18x) |
+| Redact hex | 435078 | 486591 (1.12x) | 954231 (2.19x) |
+| Tail 32 MiB | 39554 | 38832 (0.98x) | 44031 (1.11x) |
+
+Before integration, build and vet passed. Seven short suites passed 1,435
+tests. Other targeted checks passed 309, with 178 more under the race
+detector. Ten skips covered platform, tool, live and opt-in checks. The
+harness-name guard flagged the existing literal in plan_usage_burn.go:154.
+Upstream fix 4a07bbe6a5 arrived with d4169fc8cf. The benchmark and Linux
+verification each emitted one SSH key-exchange warning and no Go warnings.
+
+The final Mac run at 267deffe44 passed vet on 12 packages and all 489
+tests, including wsredact, wsdo, MCP TestDo, token tests and the harness
+and static guards. No skips or warnings. A relative fixture path keeps the
+omission marker inside the 200-character live preview on long temp paths.
+The interleaved search test now requires a match at all 63 split positions.
+
+Four independent large reviewers cleared e7ff68fdfb..60bfab46d3.
+Correctness, fit and test reviewers cleared the integration through
+267deffe44. Two optional follow-ups remain. Reuse mcp.EnvFromMap in place
+of the test helper envList and combine a raw over-budget prompt with a live
+lookup in the fold test.
