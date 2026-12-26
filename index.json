@@ -288,7 +288,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T06:39:34Z"
+        "touched_at": "2026-12-26T06:39:54Z",
+        "impl": {
+          "branch": "impl/develop/jimmy-able-video"
+        }
       }
     },
     "261217-feat-isolated-web-research-reporting-channel": {
