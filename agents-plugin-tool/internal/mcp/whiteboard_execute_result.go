@@ -30,9 +30,11 @@ type boardExecuteResult struct {
 	// FailureReason classifies a dispatched public execution whose
 	// uncommitted keys were promoted from noop to failed
 	// (zeroCommitFailureLocked); retryable stays false.
-	FailureReason string              `json:"failure_reason,omitempty"`
-	Report        string              `json:"report,omitempty"`
-	BoardIndex    *boardIndexSnapshot `json:"board_index,omitempty"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	// Info holds the board notices raised by this execution's writes.
+	Info       []string            `json:"info,omitempty"`
+	Report     string              `json:"report,omitempty"`
+	BoardIndex *boardIndexSnapshot `json:"board_index,omitempty"`
 }
 
 type boardIntentResult struct {
@@ -168,6 +170,7 @@ func (p *boardExecution) result(status string) boardExecuteResult {
 func (p *boardExecution) interruptionLocked() string {
 	r := p.result("failed")
 	r.Error = "executor interrupted by restart"
+	r.Info = p.interruptionNudgesLocked()
 	r.Results = make(map[string]boardIntentResult, len(p.items))
 	limit := 1024 / len(p.items) // each of the three lists, within the runner's 96 KiB cap
 	truncated := false
@@ -303,6 +306,7 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	if promoted {
 		r.Error, r.FailureReason = guidance, reason
 	}
+	r.Info = slices.Clone(p.leadNudges)
 	touched := p.touchedTopicsLocked()
 	cleanse := []string{p.boardKey, p.childKey}
 	p.mu.Unlock()
@@ -407,6 +411,9 @@ func (r boardExecuteResult) format(asJSON bool) string {
 		if item.Error != "" && item.Error != r.Error {
 			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(item.Error), " "))
 		}
+	}
+	for _, line := range r.Info {
+		fmt.Fprintf(&b, "\ninfo: %s", line)
 	}
 	// The board_index section renders between the per-key lines and the
 	// final report section.

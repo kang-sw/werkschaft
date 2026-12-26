@@ -320,7 +320,19 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	}
 	out.MockupBundles = pendingBundles
 	out.StructuralWarnings, out.WaitingReady = work.structuralWarnings(env.Tickets)
-	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), strings.Join(out.StructuralWarnings, "\n"))
+	// The lead nudges are not computed at all for a write whose result cannot
+	// reach the lead: staleNudge stores a receipt, so computing one here would
+	// consume a notice nobody reads.
+	var stale, moved string
+	if !env.SkipLeadNudges && env.StatusAuthor == "" {
+		stale, moved = work.staleNudge(env.Now), work.transitionNudge(statesBefore)
+		for _, nudge := range []string{stale, moved} {
+			if nudge != "" {
+				out.LeadNudges = append(out.LeadNudges, strings.Split(nudge, "\n")...)
+			}
+		}
+	}
+	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), stale, moved, strings.Join(out.StructuralWarnings, "\n"))
 	return work, out, updates
 }
 
