@@ -549,7 +549,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 
 	installed = true
 	if !attach {
-		c.stampLaunchPosture(posture)
+		c.stampLaunchPosture(posture, !resumedInstructions || life.ResumeReappliesInstructions)
 	}
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.events = proc.Events()

@@ -880,6 +880,8 @@ func TestWorkflowSettingsPostureReachesTheNextTurn(t *testing.T) {
 	changeWorkflowSettingsOK(h, id, map[string]any{"workflow_prefer_subagent": "off"})
 	next("off")
 	next("off")
+	// The reset returns to the composed posture, which the lead is told once.
 	changeWorkflowSettingsOK(h, id, map[string]any{"workflow_prefer_subagent": ""})
+	next("on")
 	next("")
 }

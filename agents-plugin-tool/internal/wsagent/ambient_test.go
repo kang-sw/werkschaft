@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -342,7 +343,8 @@ func requireAmbientPosture(t *testing.T, input, want string) {
 }
 
 // TestAmbientPostureFollowsTheLeadProcess: a lead is told of a posture its
-// running instructions do not carry, on every turn; a rejoined process, whose
+// running instructions do not carry, on every turn, and once more when the
+// posture returns to the one they do carry; a rejoined process, whose
 // instructions are unknown, is told once; a new process composes the current
 // posture and is told nothing. It holds for an embedded manual and for one
 // the prompt leaves to the workflow_manual tool.
@@ -389,10 +391,14 @@ func TestAmbientPostureFollowsTheLeadProcess(t *testing.T) {
 
 			first := turn("match", "")
 			flip("off")
+			flip("on")
+			turn("reverted-unseen", "")
+			flip("off")
 			turn("flip", "off")
 			turn("flip-repeats", "off")
 			flip("on")
-			turn("flip-back", "")
+			turn("flip-back", "on")
+			turn("flip-back-silent", "")
 			flip("off")
 
 			h.restart()
@@ -400,7 +406,12 @@ func TestAmbientPostureFollowsTheLeadProcess(t *testing.T) {
 			turn("rejoin-silent", "")
 			flip("on")
 			turn("rejoin-flip", "on")
-			if holder := turn("rejoin-flip-repeats", "on"); holder != first {
+			turn("rejoin-flip-repeats", "on")
+			flip("off")
+			turn("rejoin-flip-back", "off")
+			turn("rejoin-flip-back-silent", "")
+			flip("on")
+			if holder := turn("rejoin-flip-again", "on"); holder != first {
 				t.Fatalf("the rejoin changed the process: %s, then %s", first, holder)
 			}
 
@@ -410,6 +421,7 @@ func TestAmbientPostureFollowsTheLeadProcess(t *testing.T) {
 			if holder := turn("relaunch", ""); holder == first {
 				t.Fatal("the stop kept the process")
 			}
+			turn("relaunch-silent", "")
 			if embedded != (renders.Load() > 0) {
 				t.Fatalf("manual renders = %d, embedded = %v", renders.Load(), embedded)
 			}
@@ -464,12 +476,173 @@ func TestAmbientPostureStampLifecycle(t *testing.T) {
 	turn("mismatch", "on", true)
 	c.cmpCount++
 	turn("mismatch across a compaction", "on", true)
-	c.stampLaunchPosture(delegationPostureOn)
+	c.stampLaunchPosture(delegationPostureOn, true)
 	turn("launched with it", "", true)
 	// A launch whose posture could not be read is unknown again.
-	c.stampLaunchPosture("")
+	c.stampLaunchPosture("", true)
 	turn("launched unknown", "on", true)
 	turn("known again", "", true)
+}
+
+// TestAmbientPostureFlipBack: a posture that returns to the one the harness
+// was composed with is restated only when an accepted turn stated the other,
+// and until one accepted turn states it.
+func TestAmbientPostureFlipBack(t *testing.T) {
+	t.Parallel()
+	c := &conv{rec: Record{Lead: true}, delegationPosture: delegationPostureOn, delegationPostureStamp: delegationPostureOn}
+	turn := func(when, want string, accepted bool) {
+		t.Helper()
+		input := c.turnInput(when)
+		requireAmbientPosture(t, input, want)
+		c.compactionAmbientSettled(accepted)
+	}
+	steer := func() {
+		t.Helper()
+		requireAmbientPosture(t, c.steerWithDirective("steer"), "")
+		c.compactionAmbientSettled(true)
+	}
+
+	c.delegationPosture = delegationPostureOff
+	turn("flip, refused", "off", false)
+	c.turnInput("flip, never settled")
+	steer()
+	c.delegationPosture = delegationPostureOn
+	turn("reverted before any accepted turn", "", true)
+
+	c.delegationPosture = delegationPostureOff
+	turn("flip, accepted", "off", true)
+	c.delegationPosture = delegationPostureOn
+	turn("flip back, refused", "on", false)
+	steer()
+	c.cmpCount++
+	turn("flip back, refused after a compaction", "on", false)
+	turn("flip back, accepted", "on", true)
+	turn("flip back, known", "", true)
+
+	// Newly installed instructions replace what an accepted turn stated.
+	c.delegationPosture = delegationPostureOff
+	turn("flip again", "off", true)
+	c.stampLaunchPosture(delegationPostureOn, true)
+	turn("installed", "", true)
+
+	// A resume that may have kept its instructions is told once.
+	c.stampLaunchPosture(delegationPostureOff, false)
+	turn("resumed, refused", "off", false)
+	turn("resumed, accepted", "off", true)
+	turn("resumed, known", "", true)
+}
+
+// TestAmbientPostureOnResume: a stopped lead resumes its native session. A
+// backend that re-applies the composed instructions is told nothing; one that
+// may keep the earlier ones is told the current posture on one turn, whether
+// or not it changed while the process was down.
+func TestAmbientPostureOnResume(t *testing.T) {
+	t.Parallel()
+	type fixture struct {
+		h      *leadHarness
+		start  func()
+		opened func(id string)
+		// inputs are the turns the process received; end completes the latest.
+		inputs  func(holder string) []string
+		end     func(id, holder string)
+		resumed func(holder string) bool
+	}
+	codex := func(t *testing.T) fixture {
+		h, f := newCodexLeadHarness(t)
+		turns := 0
+		return fixture{h: h,
+			start:  func() { h.startAt(codexSyntheticEndpoint) },
+			opened: func(id string) { f.replyID = id },
+			inputs: func(holder string) []string { return codexUserInputs(h, holder) },
+			end: func(id, holder string) {
+				turns++
+				codexApplied(t, h, id, holder)
+				h.holders.out(holder, codexSyntheticEnd(fmt.Sprintf("t%d", turns), "ok", "completed"))
+			},
+			resumed: func(holder string) bool { return len(h.holders.acpInputs(holder, "thread/resume")) == 1 },
+		}
+	}
+	agy := func(t *testing.T) fixture {
+		h, f := newAgyLeadHarness(t)
+		return fixture{h: h,
+			start:  func() { h.startAt("http://127.0.0.1:1") },
+			opened: func(id string) { f.replyID = id },
+			inputs: func(holder string) []string { return agyPromptTexts(h, holder) },
+			end: func(_, holder string) {
+				ids := agyPromptIDs(h, holder)
+				h.holders.out(holder, `{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":"`+ids[len(ids)-1]+`"}`)
+			},
+			resumed: func(holder string) bool { return len(h.holders.acpInputs(holder, "session/resume")) == 1 },
+		}
+	}
+	claude := func(t *testing.T) fixture {
+		h := newLeadHarness(t)
+		turns := 0
+		return fixture{h: h,
+			start:  func() { h.start() },
+			opened: func(string) {},
+			inputs: h.userInputs,
+			end: func(_, holder string) {
+				turns++
+				h.holders.out(holder, turnLines("sess-1", fmt.Sprintf("u%d", turns), "ok")...)
+			},
+			resumed: func(holder string) bool { return slices.Contains(h.holders.spawned(holder).Argv, "--resume") },
+		}
+	}
+	for _, tc := range []struct {
+		backend string
+		build   func(*testing.T) fixture
+		told    bool
+	}{{BackendCodex, codex, true}, {BackendAgy, agy, true}, {BackendClaude, claude, false}} {
+		t.Run(tc.backend, func(t *testing.T) {
+			t.Parallel()
+			fx := tc.build(t)
+			h := fx.h
+			fx.start()
+			id := h.lead(tc.backend, LeadOptions{}).ID
+			fx.opened(id)
+			turn := func(text string, nth int, want string) string {
+				t.Helper()
+				h.send(id, text)
+				holder := h.holder(id)
+				eventually(t, "turn "+text, func() bool { return len(fx.inputs(holder)) == nth })
+				input := fx.inputs(holder)[nth-1]
+				if !strings.Contains(input, text) {
+					t.Fatalf("turn %s delivered %q", text, input)
+				}
+				requireAmbientPosture(t, input, want)
+				fx.end(id, holder)
+				h.idle(id)
+				return holder
+			}
+			resume := func(name, posture string) {
+				t.Helper()
+				previous := h.record(id).HolderID
+				if _, err := h.runner.Stop(id); err != nil {
+					t.Fatal(err)
+				}
+				// Not announced: the launch itself reads the current posture.
+				setPreferSubagentGlobal(t, h, posture)
+				want, lines := "", 0
+				if tc.told {
+					want, lines = posture, 1
+				}
+				holder := turn(name+"-first", 1, want)
+				if holder == previous || !fx.resumed(holder) {
+					t.Fatalf("%s: %s did not resume the session of %s", name, holder, previous)
+				}
+				turn(name+"-second", 2, "")
+				turn(name+"-third", 3, "")
+				all := strings.Join(fx.inputs(holder), "\n")
+				if got := strings.Count(all, wsconfig.ItemWorkflowPreferSubagent+"="); got != lines {
+					t.Fatalf("%s: %d posture lines, want %d, in %q", name, got, lines, all)
+				}
+			}
+			turn("fresh", 1, "")
+			resume("unchanged", "on")
+			resume("changed", "off")
+		})
+	}
 }
 
 // TestAmbientPostureComposesWithOtherDirectives: the posture joins the one

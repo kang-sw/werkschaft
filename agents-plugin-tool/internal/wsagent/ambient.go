@@ -143,17 +143,21 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 }
 
 // delegationPostureAmbient is the posture line of the turn being composed. It
-// repeats on every turn while the current posture differs from the stamp, and
-// is silent while they match. When the stamp is unknown, the current posture
-// goes out until a turn carrying it is accepted, at which point
-// compactionAmbientSettled makes it the stamp. It reads memory alone.
+// repeats on every turn while the current posture differs from the stamp. While
+// they match it is silent, unless the last accepted line stated the other
+// posture: that line still overrides the manual in the model's context, so the
+// current posture goes out until one turn carrying it is accepted. When the
+// stamp is unknown, the current posture likewise goes out until accepted, and
+// compactionAmbientSettled then makes it the stamp. It reads memory alone.
 func (c *conv) delegationPostureAmbient() string {
-	if c.delegationPosture == "" || c.delegationPosture == c.delegationPostureStamp {
+	if c.delegationPosture == "" {
 		return ""
 	}
-	if c.delegationPostureStamp == "" {
-		c.compactionAmbient.pendingPosture = c.delegationPosture
+	if c.delegationPosture == c.delegationPostureStamp &&
+		(c.delegationPostureTold == "" || c.delegationPostureTold == c.delegationPosture) {
+		return ""
 	}
+	c.compactionAmbient.pendingPosture = c.delegationPosture
 	if c.delegationPosture == delegationPostureOn {
 		return delegationOnDirective
 	}
@@ -177,12 +181,18 @@ func (c *conv) manualDelegationPosture(rec Record) string {
 }
 
 // stampLaunchPosture records the posture a freshly launched process was
-// composed with, resumed or not, "" when it is unknown.
-func (c *conv) stampLaunchPosture(posture string) {
+// composed with, "" when it is unknown. installed reports whether the launch
+// put those instructions in effect; a resume that may have kept the earlier
+// ones leaves the stamp unknown, so the next accepted turn states the posture.
+func (c *conv) stampLaunchPosture(posture string, installed bool) {
 	if posture != "" {
 		c.delegationPosture = posture
 	}
-	c.delegationPostureStamp = posture
+	c.delegationPostureTold = ""
+	c.delegationPostureStamp = ""
+	if installed {
+		c.delegationPostureStamp = posture
+	}
 }
 
 // whiteboardFirstDirective is what a message sent with the composer's
