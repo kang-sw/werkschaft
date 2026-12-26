@@ -6,7 +6,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const meter = tag => `<span class="usage-meter"><span class="usage-wtag">${tag}</span><span class="qm"><i class="qm-track"></i></span></span>`;
+const meter = tag => `<span class="usage-meter"><span class="usage-wtag">${tag}</span><span class="qm"><i class="qm-track"></i></span><span class="usage-pct" aria-hidden="true">46%</span></span>`;
 const quota = '<span class="usage-harness"><span class="usage-mark">C</span>' + meter('5h') + meter('wk') + '</span>';
 const text = '<span class="usage-harness"><span class="usage-mark">R</span><span class="usage-column">' +
   '<span class="usage-current"><span class="usage-key">Bal</span><span class="usage-number">$4.12</span></span></span></span>';
@@ -22,7 +22,7 @@ const markup = ({ handle = quota + quota + text, pad = 120, count = '', update =
 
 // Page side: the oracle stage, the live state and its geometry faults.
 function helpers() {
-  const STAGES = ['bu-compact', 'bu-upicon', 'bu'];
+  const STAGES = ['bu-compact', 'bu-upicon', 'bu-percent', 'bu'];
   const bar = () => document.getElementById('shell-bottom');
   const stageOf = el => {
     const on = STAGES.map(c => el.classList.contains(c)), n = on.filter(Boolean).length;
@@ -53,10 +53,18 @@ function helpers() {
       const toggle = right.querySelector('.usage-toggle'), up = document.getElementById('upbtn'), count = document.getElementById('upcnt');
       const r = right.getBoundingClientRect(), t = toggle.getBoundingClientRect(), u = up.getBoundingClientRect();
       const hidden = el => getComputedStyle(el).visibility === 'hidden' && el.getBoundingClientRect().width > 0;
-      if (stage < 3 && (t.left < r.left - 0.5 || t.right > r.right + 0.5)) out.push('handle leaves the right cell');
+      if (stage < 4 && (t.left < r.left - 0.5 || t.right > r.right + 0.5)) out.push('handle leaves the right cell');
       // The mini trigger clips the whole handle, so there only the cells count.
-      for (const el of stage < 3 ? [right, left, toggle, up] : [right, left, up]) if (el.scrollWidth > el.clientWidth + 1) out.push((el.id || el.className) + ' scrolls');
-      for (const qm of toggle.querySelectorAll('.qm')) if (!near(qm.getBoundingClientRect().width, stage ? 36 : 56)) out.push('meter width');
+      for (const el of stage < 4 ? [right, left, toggle, up] : [right, left, up]) if (el.scrollWidth > el.clientWidth + 1) out.push((el.id || el.className) + ' scrolls');
+      for (const qm of toggle.querySelectorAll('.qm')) {
+        if (!near(qm.getBoundingClientRect().width, stage ? 36 : 56)) out.push('meter width');
+        if (hidden(qm) !== stage >= 3) out.push('meter');
+      }
+      for (const pct of toggle.querySelectorAll('.usage-pct')) {
+        const p = pct.getBoundingClientRect(), tag = pct.parentNode.querySelector('.usage-wtag').getBoundingClientRect();
+        if (!(p.width > 0) || hidden(pct) !== (stage !== 3)) out.push('percentage');
+        if (stage === 3 && (p.left < tag.right || p.right > t.right)) out.push('percentage place');
+      }
       for (const col of toggle.querySelectorAll('.usage-column')) if (hidden(col) !== stage >= 1) out.push('non-quota text');
       if (up.title !== 'Updates' || up.getAttribute('aria-label') !== 'Updates') out.push('button name');
       if (!up.hidden) {
@@ -87,15 +95,19 @@ function helpers() {
 
 const LONG_ALERT = 'Approval waiting for a tool call';
 const cases = [
-  { name: 'base', stages: [0, 1, 2, 3] },
-  { name: 'count', count: '12', stages: [0, 1, 2, 3] },
-  { name: 'hidden Updates button', update: false, stages: [0, 1, 3] },
-  { name: 'non-quota text only', handle: text, stages: [0, 1, 2, 3] },
+  { name: 'base', stages: [0, 1, 2, 3, 4] },
+  { name: 'count', count: '12', stages: [0, 1, 2, 3, 4] },
+  { name: 'used up', handle: (quota + quota + text).replaceAll('46%', '100%'), stages: [0, 1, 2, 3, 4] },
+  // Percentages no narrower than the compact meter give nothing back: passed over.
+  { name: 'percentages as wide as the meters', css: '.shell-bottom .usage-pct { width: 36px; }', stages: [0, 1, 2, 4] },
+  { name: 'percentages wider than the meters', css: '.shell-bottom .usage-pct { font-size: 24px; }', stages: [0, 1, 2, 4] },
+  { name: 'hidden Updates button', update: false, stages: [0, 1, 3, 4] },
+  { name: 'non-quota text only', handle: text, stages: [0, 1, 2, 4] },
   // Symmetric grid: the label helps the right cell only while the left one is the wider side.
-  { name: 'alert, wide left cell', alert: LONG_ALERT, pad: 420, stages: [0, 1, 2, 3] },
-  { name: 'alert, narrow left cell', alert: LONG_ALERT, pad: 20, stages: [0, 1, 3] },
+  { name: 'alert, wide left cell', alert: LONG_ALERT, pad: 420, stages: [0, 1, 2, 3, 4] },
+  { name: 'alert, narrow left cell', alert: LONG_ALERT, pad: 20, stages: [0, 1, 3, 4] },
   // CSS already folds the label at this viewport width.
-  { name: 'icon-only viewport', viewport: 560, pad: 20, handle: quota + text, stages: [0, 1, 3] },
+  { name: 'icon-only viewport', viewport: 560, pad: 20, handle: quota + text, stages: [0, 1, 3, 4] },
 ];
 
 async function run() {
@@ -110,6 +122,7 @@ async function run() {
       for (const file of ['dashboard-ide-shell.css', 'dashboard-ide-shell-handles.css', 'usage.css']) {
         await page.addStyleTag({ content: readAssetSource('wsdashboard', file) });
       }
+      if (opts.css) await page.addStyleTag({ content: opts.css });
       await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'layout-phase.js') });
       await page.addScriptTag({ content: readAssetSource('wsdashboard', 'rail.js') });
       await page.evaluate(helpers);
@@ -145,7 +158,7 @@ async function run() {
         await size(w + 1); await settle(`${c.name} ${w + 1}px again`, above);
       }
       // Straight from the narrowest bar back to the full handle.
-      await size(sweep.at(-1)[0]); await settle(`${c.name} narrowest`, 3);
+      await size(sweep.at(-1)[0]); await settle(`${c.name} narrowest`, 4);
       await size(widest); await settle(`${c.name} restored`, 0);
     }
 
@@ -167,6 +180,10 @@ async function run() {
     await settle('live: button hidden', 1);
     await page.evaluate(() => { document.getElementById('upbtn').hidden = false; });
     await settle('live: button shown', 2);
+    const value = text => page.evaluate(v => { document.querySelectorAll('.usage-pct').forEach(el => { el.textContent = v; }); }, text);
+    await size(last(3)); await settle('live: percentages', 3);
+    await value('100%'); await settle('live: wider percentages', 4);
+    await value('46%'); await settle('live: percentages restored', 3);
     await size(last(0)); await settle('live: full handle', 0);
     await page.evaluate(value => { const el = document.getElementById('talert'); el.textContent = value; el.hidden = false; }, LONG_ALERT);
     assert.ok(await settle('live: alert shown') > 0, 'live: the alert takes room from the handle');

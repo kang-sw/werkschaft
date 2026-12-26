@@ -461,13 +461,18 @@
   //   meter   the usage.css width tokens every .qm goes from and to;
   //   text    handle text the class takes out of the flow, with the 4px gap
   //           before it;
-  //   labels  left-cell buttons whose labels the class folds (botLabelRoom).
-  // The last stage is the fallback and gives nothing back. A new stage is one
+  //   labels  left-cell buttons whose labels the class folds (botLabelRoom);
+  //   swap    the usage.css width token every .qm has by then, and the text beside
+  //           each meter that takes its place. Wide text gives back nothing or less than nothing.
+  // The last stage is the fallback and gives nothing back. Every stage is tried
+  // against its own width, so one that does not narrow the bar is never the first
+  // to fit and is passed over the same way each time. A new stage is one
   // entry plus its CSS, which must keep hidden parts at their own width (out of
   // the flow and visibility: hidden, never display: none) so they stay measurable.
   var BOT_STAGES = [
     { cls: "bu-compact", meter: ["--qm-w", "--qm-w-compact"], text: ".usage-column" },
     { cls: "bu-upicon", labels: "#upbtn" },
+    { cls: "bu-percent", swap: ["--qm-w-compact", ".usage-pct"] },
     { cls: "bu" }
   ];
   // botLabelRoom is the width a left-cell .bot-btn gives back when it folds to
@@ -542,19 +547,22 @@
     room.className = "bot-usage-room";
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
-    // Per stage: the handle text and the left-cell buttons it acts on.
-    var widths = new Map(), meters = 0, texts = [], buttons = [], left, button, pending, stopped = false;
+    // Per stage: the handle text, the left-cell buttons and the swapped-in text it acts on.
+    var widths = new Map(), meters = 0, texts = [], buttons = [], swaps = [], left, button, pending, stopped = false;
     // What each stage gives back, in the handle (pill) and in the left cell.
     function stageGives() {
       var style = button && meters ? win.getComputedStyle(button) : null;
+      function token(name) { return parseFloat(style.getPropertyValue(name)); }
       return BOT_STAGES.map(function (s, i) {
         var give = { pill: 0, left: 0 };
         if (style && s.meter) {
-          var d = parseFloat(style.getPropertyValue(s.meter[0])) - parseFloat(style.getPropertyValue(s.meter[1]));
+          var d = token(s.meter[0]) - token(s.meter[1]);
           if (d > 0) give.pill += meters * d;
         }
         texts[i].forEach(function (el) { if (widths.has(el)) give.pill += widths.get(el) + 4; });
         buttons[i].forEach(function (el) { give.left += botLabelRoom(el, widths); });
+        // The token stays known while the class hides the meter. May be negative.
+        if (style && s.swap) swaps[i].forEach(function (el) { if (widths.has(el)) give.pill += (token(s.swap[0]) || 0) - widths.get(el); });
         return give;
       });
     }
@@ -626,6 +634,7 @@
       if (button) meters = button.querySelectorAll(".qm").length;
       texts = BOT_STAGES.map(function (s) { return pick(button, s.text); });
       buttons = BOT_STAGES.map(function (s) { return pick(left, s.labels); });
+      swaps = BOT_STAGES.map(function (s) { return pick(button, s.swap && s.swap[1]); });
       if (!right) return;
       observe(bar);
       observe(room);
@@ -633,7 +642,7 @@
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
       });
-      texts.forEach(function (els) { els.forEach(observe); });
+      texts.concat(swaps).forEach(function (els) { els.forEach(observe); });
       if (left) observe(left);
       buttons.forEach(function (els) {
         els.forEach(function (el) {
@@ -654,6 +663,7 @@
       meters = 0;
       texts = [];
       buttons = [];
+      swaps = [];
       ro.disconnect();
       changes.disconnect();
       room.remove();

@@ -277,6 +277,19 @@
       if (f.ucol !== null) qm.appendChild(qmTri("qm-up", f.ucol, c.ucol, TRI_UP));
       return qm;
     }
+    // The window's usage as a number, for the bottom bar stage that has no room for the
+    // meter. It takes the meter's level colour: the burn forecast, else the pace hatch.
+    // The meter's title already says all of it, so it stays out of the accessible name.
+    function percentNode(fw) {
+      var percent = fw.noReading ? null : Math.round(fw.w.percent), m = fw.models[0], tone = "";
+      if (percent === null) tone = " none";
+      else if (!fw.noRecent) {
+        tone = percent >= 100 || (!m.state && m.hatch) ? " over" : m.state ? " " + m.state : "";
+      }
+      var n = el("span", "usage-pct" + tone, percent === null ? "\u2013" : percent + "%");
+      n.setAttribute("aria-hidden", "true");
+      return n;
+    }
     // Compact key + value text for non-quota entries (OpenRouter balance, local token totals).
     // The bottom bar hides it first when it runs short, so the provider mark carries the same title.
     function textColumn(mark, keyText, value, title) {
@@ -363,6 +376,7 @@
             meter.setAttribute("data-kind", kind);
             meter.appendChild(el("span", "usage-wtag", kind === "five_hour" ? t("key5h") : t("keyWeekly")));
             meter.appendChild(meterNode(fw.models));
+            meter.appendChild(percentNode(fw));
             meter.title = footerWindowTitle(name, fw, now);
             meter.setAttribute("aria-label", meter.title);
             add(meter); hasStale = hasStale || fw.old;

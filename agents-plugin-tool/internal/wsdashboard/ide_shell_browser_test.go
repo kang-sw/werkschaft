@@ -66,16 +66,16 @@ var roundBar = makeBar(400, 401, { left: 1000, right: 1260, width: 260 }, { left
 check("botFit ignores 1px scroll/client rounding noise", [R.botFit(roundBar), roundBar.classList.contains("bu")], [0, false]);
 var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left: 860, right: 1260, width: 400 });
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
-var STAGES = ["bu-compact", "bu-upicon", "bu"];
+var STAGES = ["bu-compact", "bu-upicon", "bu-percent", "bu"];
 function stagesOf(bar) { return STAGES.filter(function (c) { return bar.classList.contains(c); }); }
 check("botFit collapse keeps the classes of every earlier stage", [stagesOf(tightBar), stagesOf(wideBar)], [STAGES, []]);
 
 // The stages in order: compact pill, folded Updates label (more room in the
-// right cell), then .bu. Only .bu returns 1.
-function makeStageBar(fullW, compactW, labelW) {
+// right cell), percentages instead of meters, then .bu. Only .bu returns 1.
+function makeStageBar(fullW, compactW, labelW, percentW) {
   var classes = new Set(), rightW = 0;
   var btn = { getBoundingClientRect: function () {
-    var w = classes.has("bu") ? 24 : classes.has("bu-compact") ? compactW : fullW;
+    var w = classes.has("bu") ? 24 : classes.has("bu-percent") ? percentW : classes.has("bu-compact") ? compactW : fullW;
     return { left: 1260 - w, right: 1260, width: w };
   } };
   function room() { return rightW + (classes.has("bu-upicon") ? labelW : 0); }
@@ -96,13 +96,16 @@ function makeStageBar(fullW, compactW, labelW) {
   };
 }
 function stageFit(bar) { return [R.botFit(bar), stagesOf(bar)]; }
-var stageBar = makeStageBar(300, 200, 40);
+var stageBar = makeStageBar(300, 200, 40, 150);
 check("botFit keeps the full pill when it fits", stageFit(stageBar.resize(300)), [0, []]);
 check("botFit compacts the pill first", stageFit(stageBar.resize(299)), [0, ["bu-compact"]]);
 check("botFit keeps the label while the compact pill fits", stageFit(stageBar.resize(200)), [0, ["bu-compact"]]);
 check("botFit folds the label next", stageFit(stageBar.resize(199)), [0, ["bu-compact", "bu-upicon"]]);
 check("botFit keeps the pill while the folded label makes room", stageFit(stageBar.resize(160)), [0, ["bu-compact", "bu-upicon"]]);
-check("botFit collapses to .bu last", stageFit(stageBar.resize(159)), [1, STAGES]);
+check("botFit swaps the meters for percentages next", stageFit(stageBar.resize(159)), [0, ["bu-compact", "bu-upicon", "bu-percent"]]);
+check("botFit keeps the percentages while they fit", stageFit(stageBar.resize(110)), [0, ["bu-compact", "bu-upicon", "bu-percent"]]);
+check("botFit collapses to .bu last", stageFit(stageBar.resize(109)), [1, STAGES]);
+check("botFit passes over percentages wider than the meters", stageFit(makeStageBar(300, 200, 40, 210).resize(159)), [1, STAGES]);
 check("botFit restores the full pill after widening", stageFit(stageBar.resize(400)), [0, []]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
@@ -223,7 +226,7 @@ const {readAssetSource} = require('./testdata/asset-source.cjs');
 // Static meters in the drawFooter DOM contract (geometry vars for both widths).
 const meter = (kind, tag, w, wc) => '<span class="usage-meter" data-kind="' + kind + '"><span class="usage-wtag">' + tag + '</span>' +
   '<span class="qm"><i class="qm-track"><i class="qm-fill" style="--w:' + w + 'px;--wc:' + wc + 'px"></i></i>' +
-  '<i class="qm-burn over" style="--x:40px;--w:16px;--xc:26px;--wc:10px"></i></span></span>';
+  '<i class="qm-burn over" style="--x:40px;--w:16px;--xc:26px;--wc:10px"></i></span><span class="usage-pct" aria-hidden="true">46%</span></span>';
 const group = () => '<span class="usage-harness"><span class="usage-mark">C</span>' +
   meter('five_hour', '5h', 11, 7) + meter('seven_day', 'wk', 22, 14) + '</span>';
 (async () => {
@@ -321,7 +324,7 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
     });
     await stage(true, false);
     await steady('stage 1 after redraw');
-    await roomTo(need.compact - 30);
+    await roomTo(need.compact - 120); // past the percentages too
     await stage(true, true);
     await steady('mini trigger');
     await roomTo(mid);

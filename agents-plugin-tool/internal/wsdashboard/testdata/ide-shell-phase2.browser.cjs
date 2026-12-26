@@ -79,6 +79,13 @@ function makeProvidersPayload() {
   };
 }
 
+// The same handle with every window at 100%, the widest percentages.
+function makeSpentPayload() {
+  const payload = makeProvidersPayload();
+  for (const entry of payload.entries) for (const w of entry.windows) w.percent = 100;
+  return payload;
+}
+
 // A page context on the fixture daemon with canned usage and lock readings.
 // api.usage() is the /rail/usage payload; api.select(body) answers an account switch.
 async function fixtureContext(browser, theme, options, api) {
@@ -129,7 +136,7 @@ async function settleBar(page, width) {
 // Settle, then measure the bar: the usage handle's budget is what the live left
 // cell and the handle's right-cell siblings leave of the bar, with the Updates
 // label (budget) and with that button folded to its icon (budgetIcon). Stages:
-// 0 full, 1 .bu-compact, 2 .bu-upicon, 3 .bu.
+// 0 full, 1 .bu-compact, 2 .bu-upicon, 3 .bu-percent, 4 .bu.
 async function measureBar(page, width) {
   await settleBar(page, width);
   return page.evaluate(() => {
@@ -143,7 +150,8 @@ async function measureBar(page, width) {
     const siblings = [...right.children].filter(el => el !== toggle && shown(el));
     const siblingW = siblings.reduce((sum, el) => sum + el.getBoundingClientRect().width + gap, 0);
     const available = b.right - parseFloat(cs.paddingRight) - l.right - 2 * parseFloat(cs.columnGap);
-    const compact = bar.classList.contains('bu-compact'), folded = bar.classList.contains('bu-upicon'), mini = bar.classList.contains('bu');
+    const compact = bar.classList.contains('bu-compact'), folded = bar.classList.contains('bu-upicon');
+    const swapped = bar.classList.contains('bu-percent'), mini = bar.classList.contains('bu');
     // The label and the hidden text keep their own widths, so what a stage gives back is measurable in every stage.
     const upbtn = document.getElementById('upbtn'), upW = upbtn.getBoundingClientRect().width;
     const upParts = [...upbtn.children].map(el => el.getBoundingClientRect().width).filter(w => w > 0);
@@ -154,13 +162,16 @@ async function measureBar(page, width) {
     const textW = texts.reduce((sum, el) => sum + el.getBoundingClientRect().width + 4, 0);
     const meters = toggle.querySelectorAll('.qm').length;
     const shrink = textW + meters * (parseFloat(ts.getPropertyValue('--qm-w')) - parseFloat(ts.getPropertyValue('--qm-w-compact')));
-    // Under .bu the label parts keep their compact widths, so the handle is still measurable.
+    const pcts = [...toggle.querySelectorAll('.usage-pct')];
+    const swapFree = pcts.reduce((sum, el) => sum + parseFloat(ts.getPropertyValue('--qm-w-compact')) - el.getBoundingClientRect().width, 0);
+    const visible = el => getComputedStyle(el).visibility === 'visible';
+    // Under .bu the label parts keep their last widths, so the handle is still measurable.
     const labels = [...toggle.children].filter(el => !el.classList.contains('usage-mini')).map(el => el.getBoundingClientRect().width);
     const pill = mini ? labels.reduce((sum, w) => sum + w, 0) + 4 * (labels.length - 1) + 14 : t.width;
-    const natural = pill + (compact ? shrink : 0);
+    const natural = pill + (compact ? shrink : 0) + (swapped ? swapFree : 0), compactW = natural - shrink, percentW = compactW - swapFree;
     const budget = available - siblingW - (folded ? labelFree : 0), budgetIcon = budget + labelFree;
     return {
-      stage: mini ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, natural, compactW: natural - shrink, labels, toggleW: t.width,
+      stage: mini ? 4 : swapped ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, swapFree, natural, compactW, percentW, labels, toggleW: t.width,
       leftW: l.width, leftIds: [...left.children].filter(shown).map(el => el.id || el.className), upbtnW: upW, labelFree,
       labelShown: labelW > 0 && getComputedStyle(upbtn.querySelector('.bot-lbl')).visibility === 'visible',
       upbtnName: [upbtn.title, upbtn.getAttribute('aria-label')], textShown: texts.some(el => getComputedStyle(el).visibility === 'visible'),
@@ -168,7 +179,8 @@ async function measureBar(page, width) {
       siblings: siblings.map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().width), siblingW,
       budget, budgetIcon,
       // The first stage these widths allow.
-      expected: [natural <= budget + 0.5, natural - shrink <= budget + 0.5, natural - shrink <= budgetIcon + 0.5, true].indexOf(true),
+      expected: [natural <= budget + 0.5, compactW <= budget + 0.5, compactW <= budgetIcon + 0.5, percentW <= budgetIcon + 0.5, true].indexOf(true),
+      barsShown: [...toggle.querySelectorAll('.qm')].filter(visible).length, pctsShown: pcts.filter(visible).length,
       meterW: [...toggle.querySelectorAll('.qm')].map(el => el.getBoundingClientRect().width),
       leftRight: l.right, centerRight: center.right, rightLeft: r.left, rightRight: r.right, toggleLeft: t.left, toggleRight: t.right,
       leftClipped: left.scrollWidth > left.clientWidth + 1,
@@ -190,18 +202,46 @@ function assertBarFits(label, m) {
 function assertStageOrder(label, m) {
   const detail = `${label}: ${JSON.stringify(m)}`;
   assert.equal(m.stage, m.expected, `first stage that fits; ${detail}`);
-  assert.equal(m.labelShown, m.stage < 2, `Updates label folds after the compact handle and before the mini trigger; ${detail}`);
+  assert.equal(m.labelShown, m.stage < 2, `Updates label folds after the compact handle and before the percentages; ${detail}`);
+  assert.equal(m.barsShown, m.stage < 3 ? m.meters : 0, `meters show until the percentages replace them; ${detail}`);
+  assert.equal(m.pctsShown, m.stage === 3 ? m.meters : 0, `percentages show only in their own stage; ${detail}`);
   assert.ok(m.upbtnName.every(Boolean), `#upbtn keeps its title and accessible name; ${detail}`);
   if (m.textW) assert.equal(m.textShown, m.stage < 1, `non-quota text hides with the compact handle; ${detail}`);
+}
+
+// Contrast of each level colour as percentage text on the handle as it is painted now.
+function levelContrast(page) {
+  return page.evaluate(() => {
+    const toggle = document.querySelector('#slot-bot-right .usage-toggle'), pct = toggle.querySelector('.usage-pct'), was = pct.className;
+    const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    const paint = colors => {
+      ctx.clearRect(0, 0, 1, 1);
+      for (const color of colors) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const lum = rgb => rgb.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const back = [];
+    for (let el = toggle; el; el = el.parentElement) back.unshift(getComputedStyle(el).backgroundColor);
+    const bg = lum(paint(back)), out = {};
+    for (const level of ['', 'under', 'over', 'none']) {
+      pct.className = 'usage-pct ' + level;
+      const fg = lum(paint([...back, getComputedStyle(pct).color]));
+      out[level || 'neutral'] = Math.round((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) * 100) / 100;
+    }
+    pct.className = was;
+    return out;
+  });
 }
 
 // The four-provider bar at 1100px per locale. Longer left labels may leave no room
 // for the meters even with the Updates label folded, so only the order is fixed.
 async function checkLocales(browser) {
   for (const theme of ['dark', 'light']) {
-    for (const [locale, counted] of [['en-US', false], ['ko-KR', false], ['de-DE', false], ['en-US', true]]) {
-      const lang = locale.slice(0, 2), label = `1100px ${lang}${counted ? ' with a count' : ''}`;
-      const context = await fixtureContext(browser, theme, { viewport: { width: 1100, height: 800 }, locale, deviceScaleFactor: 2 }, { usage: makeProvidersPayload });
+    for (const [locale, variant] of [['en-US', ''], ['ko-KR', ''], ['de-DE', ''], ['en-US', 'count'], ['en-US', 'spent'], ['ko-KR', 'spent'], ['de-DE', 'spent']]) {
+      const counted = variant === 'count', payload = variant === 'spent' ? makeSpentPayload : makeProvidersPayload;
+      const lang = locale.slice(0, 2), label = `1100px ${lang}${variant ? ' ' + variant : ''}`;
+      const context = await fixtureContext(browser, theme, { viewport: { width: 1100, height: 800 }, locale, deviceScaleFactor: 2 }, { usage: payload });
       if (counted) await updates.fakeUpdatesApi(context, () => updates.samplePayload(Date.now()));
       const page = await context.newPage();
       await page.goto(base + '/s/sess00');
@@ -225,7 +265,36 @@ async function checkLocales(browser) {
         });
         assert.deepEqual(dot, ['visible', '5px', 3, 3], `${label}: the count shows as the corner dot`);
       }
-      await shot(page, `7739-1100-${lang}-${theme}${counted ? '-count' : ''}`, { clip: { x: 0, y: 774, width: 1100, height: 26 } });
+      await shot(page, `footer-1100-${lang}-${theme}${variant ? '-' + variant : ''}`, { clip: { x: 0, y: 774, width: 1100, height: 26 } });
+      if (m.stage === 3) {
+        // Without meters and balance text, the titles and accessible names still say the level and the value.
+        const names = await page.evaluate(() => {
+          const read = el => ({ title: el.title, aria: el.getAttribute('aria-label'), shown: getComputedStyle(el).visibility === 'visible', pct: (el.querySelector('.usage-pct') || {}).textContent });
+          return {
+            meters: [...document.querySelectorAll('#slot-bot-right .usage-meter')].map(read),
+            mark: read(document.querySelector('#slot-bot-right .usage-mark[aria-label]')),
+            silent: [...document.querySelectorAll('#slot-bot-right .usage-pct')].every(el => el.getAttribute('aria-hidden') === 'true')
+          };
+        });
+        for (const meter of names.meters) {
+          assert.ok(meter.shown && meter.title === meter.aria && meter.title.includes(': ' + meter.pct + ';'), `${label}: meter name (${JSON.stringify(meter)})`);
+          assert.ok(/\d%\/[dh]/.test(meter.title), `${label}: burn against the sustainable rate in words (${JSON.stringify(meter)})`);
+        }
+        assert.ok(names.mark.shown && names.mark.title === names.mark.aria && names.mark.title.includes('$4.12'), `${label}: the mark carries the balance (${JSON.stringify(names.mark)})`);
+        assert.ok(names.silent, `${label}: percentages are not announced a second time`);
+      }
+      if (lang === 'de' && !variant) {
+        // The percentages carry the level colour as text, at rest and hovered.
+        const toggle = page.locator('#slot-bot-right .usage-toggle');
+        const rest = await levelContrast(page), plain = await toggle.evaluate(el => getComputedStyle(el).backgroundColor);
+        await toggle.hover();
+        await page.waitForFunction(was => getComputedStyle(document.querySelector('#slot-bot-right .usage-toggle')).backgroundColor !== was, plain);
+        const hover = await levelContrast(page);
+        console.log(`percentage contrast, ${theme}:`, JSON.stringify({ rest, hover }));
+        for (const [state, ratios] of Object.entries({ rest, hover })) for (const [level, ratio] of Object.entries(ratios)) {
+          assert.ok(ratio >= 4.5, `${theme}/${state}: ${level} percentage contrast ${ratio}`);
+        }
+      }
       await context.close();
     }
   }
@@ -497,8 +566,8 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
 
       // 2b. The usage handle steps down against the measured right-cell budget at
       //     1100px: full meters, then compact meters without the non-quota text
-      //     (.bu-compact), then the Updates label folds (.bu-upicon), then the mini
-      //     trigger (.bu). Every sibling stays visible and every budget is measured.
+      //     (.bu-compact), then the Updates label folds (.bu-upicon), then percentages
+      //     instead of meters (.bu-percent), then the mini trigger (.bu). Every sibling stays visible and every budget is measured.
       if (theme === 'dark') {
         const showUsage = async (payload, meters) => {
           usagePayload = payload;
@@ -545,8 +614,9 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(base1100.shrink, 60, '1100px: three meters give back 20px each');
         await setPill(0);
         const start = await measureBar(page, 1100);
-        const { budget, shrink, labelFree } = start;
+        const { budget, shrink, labelFree, swapFree } = start;
         assert.ok(labelFree > 8, `1100px: the Updates label has something to give back (${JSON.stringify(start)})`);
+        assert.ok(swapFree > 24, `1100px: percentages are narrower than the compact meters (${JSON.stringify(start)})`);
         const fill = target => target - start.natural;
         assert.ok(fill(budget - 1) > 0, `1100px: filler has room (${JSON.stringify(start)})`);
 
@@ -554,7 +624,9 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
           ['1px under the natural budget', budget - 1, 0],
           ['past the natural budget, within the compact budget', budget + shrink / 2, 1],
           ['past the compact budget, within what the Updates label gives back', budget + shrink + labelFree / 2, 2],
-          ['24px past the last budget', budget + shrink + labelFree + 24, 3],
+          ['past the folded budget, within what the percentages give back', budget + shrink + labelFree + swapFree / 2, 3],
+          ['24px past the last budget', budget + shrink + labelFree + swapFree + 24, 4],
+          ['within the percentages again', budget + shrink + labelFree + swapFree / 2, 3],
           ['within the folded budget again', budget + shrink + labelFree / 2, 2],
           ['within the compact budget again', budget + shrink / 2, 1],
           ['back under the natural budget', budget - 1, 0]
@@ -563,21 +635,21 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
           const m = await measureBar(page, 1100);
           assert.equal(m.stage, stage, `1100px, ${label}: stage ${stage} (${JSON.stringify(m)})`);
           assertStageOrder(`1100px, ${label}`, m);
-          if (stage < 3) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
-          if (stage < 3) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
+          if (stage < 4) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
+          if (stage < 4) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
           assertBarFits(`1100px, ${label}`, m);
         }
 
         await page.setViewportSize({ width: 520, height: 800 });
         const narrow = await measureBar(page, 520);
-        assert.equal(narrow.stage, 3, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
+        assert.equal(narrow.stage, 4, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
         assertBarFits('520px', narrow);
 
         // A visible wide #talert takes the middle at 1100px: the pill cannot keep its meters.
         await page.setViewportSize({ width: 1100, height: 800 });
         await setAlert('Approval waiting for a long-running tool call needing attention');
         const withAlert = await measureBar(page, 1100);
-        assert.equal(withAlert.stage, 3, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
+        assert.equal(withAlert.stage, 4, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
         assert.ok(withAlert.centerRight <= withAlert.toggleLeft + 0.5, `1100px + #talert: alert does not overlap the collapsed handle (${JSON.stringify(withAlert)})`);
         assert.ok(withAlert.overflow <= 0, `1100px + #talert: 0px overflow (${JSON.stringify(withAlert)})`);
 

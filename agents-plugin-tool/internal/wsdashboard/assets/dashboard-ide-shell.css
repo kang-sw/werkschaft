@@ -186,10 +186,11 @@
 }
 /* Step-down stages (rail.js BOT_STAGES, cumulative, in this order):
    .bu-compact narrows the quota meters through the usage.css width tokens and
-   hides the non-quota text; .bu-upicon folds the Updates label; .bu leaves the
-   mini trigger. Whatever a stage hides leaves the flow but keeps its own width
+   hides the non-quota text; .bu-upicon folds the Updates label; .bu-percent
+   swaps each meter for its percentage (usage.css); .bu leaves the mini
+   trigger. Whatever a stage hides leaves the flow but keeps its own width
    for ResizeObserver, clipped and right-aligned so it neither paints nor
-   widens a scroll area. Under .bu the label parts likewise keep their compact
+   widens a scroll area. Under .bu the label parts likewise keep their last
    widths while the mini trigger alone takes up space in the right track. */
 .shell-bottom.bu-compact .usage-toggle {
   position: relative;

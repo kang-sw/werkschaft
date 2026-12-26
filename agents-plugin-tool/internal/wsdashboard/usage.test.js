@@ -323,7 +323,7 @@ test('footer meters follow the DOM contract with dual-width integer geometry and
   for (const m of flat) assert.equal(m.attributes['aria-label'], m.title);
   // Claude 5h: 20% used at 1/3 elapsed, no burn reading: fill, ▼ and ▲ only.
   const five = flat[0], qm = five.querySelector('.qm');
-  assert.deepEqual(kinds(five), ['usage-wtag', 'qm']);
+  assert.deepEqual(kinds(five), ['usage-wtag', 'qm', 'usage-pct']);
   assert.deepEqual(kinds(qm), ['qm-track', 'qm-tri', 'qm-up']);
   assert.deepEqual(kinds(qm.querySelector('.qm-track')), ['qm-fill']);
   assert.deepEqual(geom(qm.querySelector('.qm-fill')), [undefined, '11px', undefined, '7px']);
@@ -367,6 +367,40 @@ test('footer meter widths mirror the usage.css tokens and the compact stage only
   assert.match(css, /\.qm-burn\.under, \.qm-cap\.under \{ background: var\(--wb-ok\); \}/);
   // Retired text-column rules leave nothing behind.
   for (const gone of ['.usage-burn', '.usage-percent', '.usage-columns', '.tcen .usage-number', '.tcen .usage-pace', 'bu-base']) assert.ok(!css.includes(gone), gone);
+});
+
+test('the percentage stands in for the meter with its level, once in the accessible name', async () => {
+  const at = Date.UTC(2026, 10, 15, 12, 0);
+  // Half the week left: 40% used needs a burn above 17.1%/d to run out before the reset.
+  const show = async (w, now = at) => {
+    const env = environment(now);
+    env.set({ entries: [{ harness: 'claude', windows: [{ kind: 'seven_day', percent: 40, asOf: at, resetsAt: at + 3.5 * 86400000, ...w }] }] });
+    env.window.WsUsage.mount(env.doc, env.top); await flush();
+    const meter = env.button.querySelector('.usage-meter'), pct = meter.querySelector('.usage-pct');
+    assert.equal(pct.attributes['aria-hidden'], 'true');
+    assert.equal(meter.attributes['aria-label'], meter.title);
+    return { text: pct.textContent, cls: pct.className, title: meter.title, stale: meter.className.includes('usage-stale') };
+  };
+  const burn = dailyBurnPct => ({ dailyBurnPct, dailyBurnWindowMs: 6 * 3600000 });
+  const calm = await show(burn(10)), hot = await show(burn(30)), plain = await show({}), ahead = await show({ percent: 64 }), spent = await show({ percent: 99.6 });
+  assert.deepEqual([calm.text, calm.cls], ['40%', 'usage-pct under']);
+  assert.deepEqual([hot.text, hot.cls], ['40%', 'usage-pct over']);
+  assert.deepEqual([plain.text, plain.cls], ['40%', 'usage-pct']);
+  assert.deepEqual([ahead.text, ahead.cls], ['64%', 'usage-pct over'], 'without a burn reading the pace decides');
+  assert.deepEqual([spent.text, spent.cls], ['100%', 'usage-pct over']);
+  // The level is in words too: the value, the burn against the sustainable rate, and the pace.
+  assert.match(hot.title, /: 40%; pace −10%; burn 30\.0%\/d over last 6h; sustainable 17\.1%\/d until reset; /);
+  assert.match(ahead.title, /: 64%; pace \+14%; /);
+  // A stale reading keeps its number without a level; no reading shows a dash.
+  const old = await show(burn(30), at + 31 * 60000), none = await show({ asOf: undefined });
+  assert.deepEqual([old.text, old.cls, old.stale], ['40%', 'usage-pct', true]);
+  assert.match(old.title, /40%/);
+  assert.deepEqual([none.text, none.cls, none.stale], ['\u2013', 'usage-pct none', true]);
+  // Hidden until its stage, and measurable while it or the meter is hidden.
+  const css = readAssetSource('wsdashboard', 'usage.css');
+  assert.match(css, /\n\.usage-pct \{ display: none; \}/);
+  assert.match(css, /\.shell-bottom \.usage-pct \{ display: block;[^}]*position: absolute;[^}]*visibility: hidden;/);
+  assert.match(css, /\.shell-bottom\.bu-percent \.usage-toggle \.qm \{ position: absolute; right: 0; visibility: hidden; \}/);
 });
 
 test('non-quota text rides on the provider mark, so the compact bar can hide it', async () => {
