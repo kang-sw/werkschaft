@@ -63,23 +63,17 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
   daemon restarts and held leads continue while holder and child survive. A held
   worker continues while holder and child survive when the holder's bounded
   buffer retains the open turn's records and replay can establish that fact.
-  When genuine mid-turn eviction or a replay gap prevents that proof, Pi
-  reconciles with the harness and Codex reconciles the open worker turn from
-  Codex's full saved history (`thread/read`), tied to the recorded holder, turn
-  boundary sequence, and turn id; Claude and agy workers log and report a
-  recovery failure honestly. On Codex recovery, steers shown as already taken
-  are retired once, steers proven untaken or refused are requeued once, and
-  steers whose history cannot show taken or not taken (including absent or
-  unusable history unless provably never written) fail once without marking
-  delivered or resending: their claims are cleared, no message text is logged or
-  included, and each known open sender receives a notice naming the worker and
-  its steer sequence(s) stating delivery is unconfirmed and to check with the
-  worker before sending again, while older entries and unknown, closed, or
-  remote senders fall back to the parent's turn failure report. Steer delivery
-  is at-least-once across the combined window of a failed claim acknowledgement
-  followed by a daemon crash before retry (failed claim names stay in memory
-  only, so a single repeat after both faults is accepted; loss, endless repeat,
-  or a stuck claim is a defect).
+  When mid-turn eviction or a gap prevents that proof, Pi reconciles with the
+  harness. Codex reconciles from trusted full `thread/read` history tied to the
+  recorded holder, boundary sequence, and turn id. Claude and agy report a
+  recovery failure. On Codex recovery, an already taken steer retires once. A
+  proven untaken or refused steer returns to the queue once. With unclear
+  evidence (including missing or unusable history unless provably unsent),
+  delivery is unconfirmed and fails once with no automated resend. Its claim
+  clears without message text in logs or notices. Known open senders (or the
+  parent for older, unknown, closed, or remote entries) receive the worker and
+  sequence(s) to check before resending. A claim move failure followed by a
+  daemon crash before retry can repeat that input once.
 - Exceptions and budget: [`performance.md`](performance.md) Rule 6,
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63;
   guards `TestSelfSpawnGuard` and `TestThreeProcessLiveGuard`
