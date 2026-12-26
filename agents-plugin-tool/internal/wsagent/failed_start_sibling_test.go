@@ -57,11 +57,13 @@ func TestQueuedInboxPrepareFailureMarksFailedStart(t *testing.T) {
 	t.Parallel()
 	c := sleepingChildFailingStart(t, errors.New("queued start failure"))
 	var prepared, skip bool
-	c.do(func() {
+	if !c.do(func() {
 		stampInput(c)
 		prepared = c.prepareDrainedInput(false, []QueuedInput{{Text: "follow-up"}}, nil)
 		skip = c.scanSkipsFailedStart()
-	})
+	}) {
+		t.Fatal("the conversation's loop is gone")
+	}
 	if prepared {
 		t.Fatal("prepareDrainedInput succeeded despite start error")
 	}
@@ -83,7 +85,7 @@ func TestPendingProcessStartFailureMarksFailedStart(t *testing.T) {
 	p := &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
 	var held, deferredSkip, failedSkip bool
 	var lastErr string
-	c.do(func() {
+	if !c.do(func() {
 		stampInput(c)
 		held = c.holdPendingProcessStart(p)
 		deferredSkip = c.scanSkipsFailedStart()
@@ -92,7 +94,9 @@ func TestPendingProcessStartFailureMarksFailedStart(t *testing.T) {
 		c.mu.Lock()
 		lastErr = c.lastErr
 		c.mu.Unlock()
-	})
+	}) {
+		t.Fatal("the conversation's loop is gone")
+	}
 	if !held {
 		t.Fatal("a pending rotation did not hold the start")
 	}

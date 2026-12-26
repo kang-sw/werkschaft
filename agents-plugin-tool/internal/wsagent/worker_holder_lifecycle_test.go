@@ -228,6 +228,11 @@ func TestHeldWorkerStartFailureBeforeShardPassStartsOnce(t *testing.T) {
 	if h.holders.opCount("spawn") != 1 {
 		t.Fatalf("the non-shard pass started the shard conversation: %v", h.holders.opList())
 	}
+	// The guard's log line counts the scan visits that honored failedStart,
+	// so the shard pass is shown to have reached this conversation rather
+	// than having skipped it by scope.
+	const skipped = "startup scan: not restarting a failed start"
+	before := strings.Count(h.log.String(), skipped)
 	h.runner.startupMu.Lock()
 	shardDone := h.runner.shardStartupDone
 	h.runner.startupMu.Unlock()
@@ -238,6 +243,9 @@ func TestHeldWorkerStartFailureBeforeShardPassStartsOnce(t *testing.T) {
 	h.quiesce(id)
 	if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 {
 		t.Fatalf("the shard pass started the failed spawn again: %v", h.holders.opList())
+	}
+	if n := strings.Count(h.log.String(), skipped) - before; n != 1 {
+		t.Fatalf("the shard pass honored failedStart %d times, want 1", n)
 	}
 	if n := len(got.list()); n != 1 {
 		t.Fatalf("parent got %d failure reports for one spawn: %+v", n, got.list())
