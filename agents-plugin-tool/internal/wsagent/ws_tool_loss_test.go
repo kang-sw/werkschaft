@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -293,19 +295,57 @@ func TestWSToolLossPrompt(t *testing.T) {
 	t.Parallel()
 	worker, lead := wsToolLossContinuePrompt(true), wsToolLossContinuePrompt(false)
 	for _, prompt := range []string{worker, lead} {
-		for _, part := range []string{"daemon reload", "reconnected", "erify", "finish"} {
-			if !strings.Contains(prompt, part) {
-				t.Errorf("prompt %q does not mention %q", prompt, part)
-			}
+		if !strings.HasPrefix(prompt, "<system-reminder>\n[ws daemon] ") || !strings.HasSuffix(prompt, "\n</system-reminder>") {
+			t.Errorf("prompt is not attributed to the daemon: %q", prompt)
 		}
 		// Downstream projects read this text: no path or ticket of this one.
-		if regexp.MustCompile(`ai-docs|agents-plugin|#?\d{3,}|/`).MatchString(prompt) {
+		body := strings.TrimSuffix(prompt, "</system-reminder>")
+		if regexp.MustCompile(`ai-docs|agents-plugin|#?\d{3,}|/`).MatchString(body) {
 			t.Errorf("prompt names this repository: %q", prompt)
 		}
 	}
-	if !strings.Contains(worker, "not delivered") || !strings.Contains(worker, "complete report") || strings.Contains(lead, "not delivered") {
-		t.Errorf("worker prompt %q, lead prompt %q", worker, lead)
+	if worker == lead {
+		t.Error("a worker is told the same as a lead")
 	}
+	raw := jsonLine(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": lead}})
+	_, evs := newClaudeAudit("s1").mapOwn([]byte(raw), time.Now())
+	if len(evs) != 1 || evs[0].Kind != wsaudit.KindSystemReminder {
+		t.Errorf("audit of the prompt = %+v, want one system reminder", evs)
+	}
+}
+
+// The daemon's own input shows as its entry, never as the user's, both while
+// it runs and after a restart reads the ring again.
+func TestWSToolLossLeadShowsContinuation(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "lead", false)
+	second := f.loseAndEnd()
+	requireEntry := func() {
+		t.Helper()
+		var wakes, users int
+		for _, rec := range readConvRing(t, f.h.dir, f.id) {
+			switch rec.Kind {
+			case wslive.RingUser:
+				users++
+			case wslive.RingWake:
+				wakes++
+				if rec.Cause != "message" || rec.Source != wsToolLossWakeSource || rec.Caption == "" || rec.Text != wsToolLossContinuePrompt(false) {
+					t.Fatalf("wake entry = %+v", rec.RingEntry)
+				}
+			}
+		}
+		if wakes != 1 || users != 1 {
+			t.Fatalf("wake entries = %d, user entries = %d, want 1 and the first input alone", wakes, users)
+		}
+	}
+	requireEntry()
+	f.h.holders.out(second, startLines("lead")...)
+	f.h.holders.out(second, jsonLine(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": wsToolLossContinuePrompt(false)}}))
+	f.end(second, endLines("u2", "done")...)
+	requireEntry()
+	f.reboot(nil)
+	f.settled()
+	requireEntry()
 }
 
 // One lost turn is restarted and continued once, whichever way the loss
@@ -380,9 +420,20 @@ func namedToolFailure(h *leadHarness, holder, tool string) {
 		fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"named","is_error":true,"content":"No such tool available: %s"}]}}`, tool))
 }
 
+const quotingReply = "No such tool available: mcp__ws__do. The ws tools are missing."
+
 func TestWSToolLossNotLost(t *testing.T) {
 	t.Parallel()
 	for name, turn := range map[string]func(f *lossFixture){
+		"error quoting a missing tool": func(f *lossFixture) {
+			wsToolResult(f.h, f.holder, "quoted", true, `Request failed: "No such tool available: mcp__ws__do"`)
+		},
+		"output quoting a missing tool": func(f *lossFixture) {
+			wsToolResult(f.h, f.holder, "output", false, "No such tool available: mcp__ws__do")
+		},
+		"reply mentioning missing tools": func(f *lossFixture) {
+			f.h.holders.out(f.holder, replyLine("u0", quotingReply))
+		},
 		"later success": func(f *lossFixture) {
 			f.lose(f.holder)
 			wsToolCall(f.h, f.holder, "restored", false)
@@ -414,9 +465,17 @@ func TestWSToolLossNotLost(t *testing.T) {
 				f := newLossFixture(t, role, false)
 				turn(f)
 				f.end(f.holder, endLines("u1", "own result")...)
-				f.requireMails("own result")
+				want := "own result"
+				if name == "reply mentioning missing tools" {
+					want = quotingReply + "\n\n" + want
+				}
+				f.requireMails(want)
 				f.requireNoContinuation()
 				f.requireDone()
+				// Another server's loss has its own restart.
+				if n := f.h.holders.opCount("launch"); n != 1 && !strings.HasPrefix(name, "another server") {
+					t.Fatalf("launches = %d, want no restart", n)
+				}
 			})
 		})
 	}
@@ -600,30 +659,39 @@ func TestWSToolLossMailContent(t *testing.T) {
 // Without a continuation the held report goes out with the warning.
 func TestWSToolLossFallback(t *testing.T) {
 	t.Parallel()
-	for name, bar := range map[string]func(f *lossFixture){
-		"restart barred": func(f *lossFixture) {
+	for _, tc := range []struct {
+		name, reason string
+		bar          func(f *lossFixture)
+	}{
+		{"restart barred", "the process that lost its ws MCP tools was not restarted", func(f *lossFixture) {
 			f.conv().do(func() { f.conv().mcpToolRestarted = map[string]bool{"ws": true} })
-		},
-		"failed start": func(f *lossFixture) {
+		}},
+		{"failed start", "the process that lost its ws MCP tools was not restarted", func(f *lossFixture) {
 			f.h.holders.set(func() { f.h.holders.spawnErr = errors.New("fixture: no process") })
-		},
-		"failed send": func(f *lossFixture) { f.h.holders.failInputs("user", 1) },
+		}},
+		{"failed send", "continuation send failed: ", func(f *lossFixture) { f.h.holders.failInputs("user", 1) }},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			forBothRoles(t, func(t *testing.T, role string) {
 				f := newLossFixture(t, role, false)
 				f.lose(f.holder)
-				bar(f)
+				tc.bar(f)
 				f.h.holders.out(f.holder, endLines("u1", "held result")...)
+				want := ": " + tc.reason
+				if role == "worker" {
+					want = ": deliver the held turn report: " + tc.reason
+				}
 				wstestutil.Wait(t, "the held turn given up", func() (bool, string) {
 					log := f.h.log.String()
-					gaveUp := strings.Contains(log, "was not restarted") || strings.Contains(log, "continuation send failed")
-					return gaveUp && f.h.record(f.id).WSToolLoss == nil, log
+					return strings.Contains(log, want) && f.h.record(f.id).WSToolLoss == nil, log
 				})
 				f.settled()
 				f.requireMails(warned{"held result"})
 				f.requireNoContinuation()
 				f.requireDone()
+				if role == "lead" && f.h.state(f.id).Error == "" {
+					t.Fatal("a lead that was not continued shows no error")
+				}
 				if last := f.h.record(f.id).LastTurn; role == "worker" && (last == nil || last.Result.Status != TurnDone) {
 					t.Fatalf("terminal stamp = %+v", last)
 				}
@@ -1024,5 +1092,138 @@ func TestRecordWSToolLossT0RoundTrip(t *testing.T) {
 	clone.Mail.Body, clone.ContinuationTurn.StartSeq = "changed", 9
 	if want.Mail.Body != "held\nresult" || want.ContinuationTurn.StartSeq != 1 {
 		t.Fatal("a clone shares its members with the entry it came from")
+	}
+}
+
+// An interrupt before the automatic continuation cancels it for good.
+func TestWSToolLossInterruptWhileHeld(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []string{wsToolLossStageHeld, wsToolLossStageAttempted} {
+		t.Run(stage, func(t *testing.T) {
+			forBothRoles(t, func(t *testing.T, role string) {
+				f := newLossFixture(t, role, false)
+				c := f.holdOpen()
+				if stage == wsToolLossStageAttempted {
+					c.do(func() {
+						_ = c.update(func(rec *Record) {
+							wl := cloneWSToolLoss(rec.WSToolLoss)
+							wl.Stage, wl.AttemptHolderID, wl.AttemptAfterSeq = stage, rec.HolderID, c.seq
+							rec.WSToolLoss = wl
+						})
+					})
+				}
+				if _, _, err := f.h.runner.Interrupt(f.id); err != nil {
+					t.Fatal(err)
+				}
+				c.do(func() { c.workflowModeStagedStamp = nil })
+				f.settled()
+				f.settled()
+				f.requireNoContinuation()
+				f.requireDone()
+				f.requireMails(warned{"held result"})
+				if msg := f.h.state(f.id).Error; role == "lead" && msg != "" {
+					t.Fatalf("the interrupt left an error: %q", msg)
+				}
+			})
+		})
+	}
+}
+
+func TestWSToolLossStopWhileHeld(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "worker", false)
+	c := f.holdOpen()
+	if _, err := f.h.runner.Stop(f.id); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() { c.workflowModeStagedStamp = nil })
+	f.settled()
+	eventually(t, "the held turn given up", func() bool { return f.h.record(f.id).WSToolLoss == nil })
+	f.settled()
+	f.requireMails(warned{"held result"})
+	f.requireNoContinuation()
+	f.requireDone()
+}
+
+// A result the parent was already sent is not held when a restart replays its
+// turn, whatever the replay shows about the tools.
+func TestWSToolLossAdmittedTurnNotHeld(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "worker", true)
+	workerMCPFailure(f.h, f.holder)
+	c := f.conv()
+	f.crashAt(false, func(rec Record) bool { return !rec.TurnOpen && rec.LastTurn != nil })
+	key := f.h.runner.childTurnKey(f.h.record(f.id))
+	f.h.holders.out(f.holder, endLines("u1", "own result")...)
+	f.waitCrash(c)
+	f.stop()
+	requireAdmission(t, *f.store, key, true)
+	f.requireMails("own result")
+	f.boot()
+	eventually(t, "the replayed turn settled", func() bool { return !f.h.record(f.id).TurnOpen })
+	f.settled()
+	f.requireMails("own result")
+	f.requireNoContinuation()
+	f.requireDone()
+}
+
+// An older daemon can settle the continuation and keep the entry: its own
+// report is out, so the held one is dropped.
+func TestWSToolLossSettledContinuationDropped(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "worker", true)
+	f.lose(f.holder)
+	c := f.conv()
+	f.crashAt(true, atStage(wsToolLossStageContinuing))
+	f.h.holders.out(f.holder, endLines("u1", "held result")...)
+	f.waitCrash(c)
+	f.reboot(func() {
+		mark := f.h.record(f.id).WSToolLoss.Mail.Mark
+		f.h.editRecord(f.id, func(rec map[string]any) {
+			delete(rec, "turn_open")
+			rec["last_turn"] = map[string]any{"mark": mark, "result": map[string]any{"status": TurnDone}}
+		})
+	})
+	eventually(t, "the settled entry cleared", func() bool { return f.h.record(f.id).WSToolLoss == nil })
+	f.settled()
+	f.requireMails()
+	if !strings.Contains(f.h.log.String(), "continuation already settled") {
+		t.Fatalf("no log line: %s", f.h.log)
+	}
+}
+
+func TestWSToolLossRefusedCloseKeepsRecovery(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "worker", true)
+	second := f.loseAndEnd()
+	c := f.conv()
+	var closed bool
+	c.do(func() { closed = c.closeIf(func() bool { return false }) })
+	if closed || !f.stage(wsToolLossStageContinuing)() {
+		t.Fatalf("closed=%v entry=%+v", closed, f.h.record(f.id).WSToolLoss)
+	}
+	f.requireMails()
+	f.h.holders.out(second, startLines("worker")...)
+	f.end(second, endLines("u2", "complete report")...)
+	f.requireMails("complete report")
+	f.requireDone()
+}
+
+func TestClaudeMCPMissingToolAnswer(t *testing.T) {
+	t.Parallel()
+	const name = "mcp__ws__do"
+	for text, want := range map[string]bool{
+		"No such tool available":              true,
+		"No such tool available: mcp__ws__do": true,
+		"<tool_use_error>Error: No such tool available: mcp__ws__do</tool_use_error>":                  true,
+		"<tool_use_error>Error: No such tool available: mcp__ws__do. It is disabled.</tool_use_error>": true,
+		"No such tool available: mcp__ws__done":                                                        false,
+		"No such tool available: mcp__ws__exec_shell":                                                  false,
+		`Request failed: "No such tool available: mcp__ws__do"`:                                        false,
+		"<tool_use_error>Error: Connection closed</tool_use_error>":                                    false,
+	} {
+		if got := isClaudeMissingToolError(text, name); got != want {
+			t.Errorf("isClaudeMissingToolError(%q) = %v, want %v", text, got, want)
+		}
 	}
 }

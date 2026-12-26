@@ -114,7 +114,7 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 				if server == ReservedMCPServer && !m.offeredWSTool(name) {
 					// The model named a tool this process never had.
 					server = ""
-				} else if strings.Contains(strings.ToLower(resText), "no such tool available") {
+				} else if isClaudeMissingToolError(resText, name) {
 					refresh = server
 				}
 				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh, MCPFailedServer: server})
@@ -132,6 +132,34 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 		}
 	}
 	return out
+}
+
+// isClaudeMissingToolError reports the harness's own missing-tool answer for
+// the call of name. A tool's own error that quotes the phrase is not one.
+// The harness wraps its answer in an error tag and may add a hint after the
+// name.
+func isClaudeMissingToolError(resText, name string) bool {
+	text := strings.TrimSpace(resText)
+	if inner, ok := strings.CutPrefix(text, "<tool_use_error>"); ok {
+		text = strings.TrimSpace(strings.TrimSuffix(inner, "</tool_use_error>"))
+	}
+	if inner, ok := strings.CutPrefix(text, "Error:"); ok {
+		text = strings.TrimSpace(inner)
+	}
+	const phrase = "no such tool available"
+	if len(text) < len(phrase) || !strings.EqualFold(text[:len(phrase)], phrase) {
+		return false
+	}
+	rest := text[len(phrase):]
+	if rest == "" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(rest, ":")
+	if !ok || name == "" {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	return rest == name || strings.HasPrefix(rest, name+". ")
 }
 
 // offeredWSTool reports whether this process was given ws tool name, as far

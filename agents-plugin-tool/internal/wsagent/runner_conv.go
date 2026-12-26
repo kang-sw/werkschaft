@@ -261,6 +261,8 @@ type conv struct {
 	// activeMode and bgTasks are what its harness last reported.
 	approvals []ApprovalRequest
 	// Process-local escalation state, guarded by mu, never persisted.
+	// procGen is also the process identity of ws-tool-loss recovery, so it
+	// advances for leads too.
 	procGen               uint64
 	foldedApprovals       map[string]ApprovalRequest
 	reattachPendingDeny   map[string]ApprovalRequest
@@ -1443,6 +1445,7 @@ func (c *conv) heartbeat() {
 	if c.pendingSettlement != nil {
 		return // checkReattach can itself have failed to settle a lost turn
 	}
+	c.wsToolLoss.deliverFailed = false
 	c.expireWSToolLossContinuation()
 	c.expireIfDue()
 	c.maybePark()

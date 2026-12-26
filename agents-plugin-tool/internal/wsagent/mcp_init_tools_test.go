@@ -177,10 +177,15 @@ func wsServerInit(role, status string, tools []string) string {
 }
 
 func wsToolCall(h *leadHarness, holder, call string, fail bool) {
-	result := toolResultLine(call)
 	if fail {
-		result = fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":%q,"is_error":true,"content":"No such tool available: mcp__ws__do"}]}}`, call)
+		wsToolResult(h, holder, call, true, "No such tool available: mcp__ws__do")
+		return
 	}
+	wsToolResult(h, holder, call, false, "hi")
+}
+
+func wsToolResult(h *leadHarness, holder, call string, isError bool, content string) {
+	result := jsonLine(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": call, "is_error": isError, "content": content}}}})
 	h.holders.out(holder, fmt.Sprintf(`{"type":"assistant","uuid":%q,"message":{"id":%q,"content":[{"type":"tool_use","id":%q,"name":"mcp__ws__do","input":{}}]}}`, call, call, call), result)
 }
 

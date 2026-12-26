@@ -17,6 +17,12 @@ const (
 	wsToolLossStageDeliver    = "deliver"
 )
 
+// The visible live entry of the automatic continuation: who sent it and why.
+const (
+	wsToolLossWakeSource  = "ws daemon"
+	wsToolLossWakeCaption = "Automatic continuation after ws MCP tools were lost during reload"
+)
+
 const (
 	wsToolLossWarningHeader = "[ws daemon warning]"
 
@@ -157,14 +163,15 @@ func quoteWSToolLossBody(body string) string {
 	return strings.Join(lines, "\n")
 }
 
+// wsToolLossContinuePrompt is framed as a system reminder, so neither the
+// model nor the audit reads it as user text.
 func wsToolLossContinuePrompt(isWorker bool) string {
-	if isWorker {
-		return "Your ws MCP tools dropped during a daemon reload and have been reconnected. " +
-			"Verify your state and finish any incomplete work. " +
-			"Your previous final message was not delivered, so your next final message must be the complete report."
-	}
-	return "Your ws MCP tools dropped during a daemon reload and have been reconnected. " +
+	text := "Your ws MCP tools dropped during a daemon reload and have been reconnected. " +
 		"Verify your state and finish any incomplete work."
+	if isWorker {
+		text += " Your previous final message was not delivered, so your next final message must be the complete report."
+	}
+	return "<system-reminder>\n[ws daemon] " + text + "\n</system-reminder>"
 }
 
 // wsToolLossState is the conversation's in-memory side of a recovery.
@@ -187,6 +194,9 @@ type wsToolLossState struct {
 	// survives a failed checkpoint, whose retry no longer has the reply.
 	staged *wsToolLossSettlement
 	end    wsToolLossReplayEnd
+	// deliverFailed stops a running turn's events from each retrying a
+	// failed held-mail delivery; the heartbeat clears it.
+	deliverFailed bool
 }
 
 // wsToolLossReplayEnd is a lead's last turn end seen during a replay.
@@ -242,7 +252,7 @@ func (c *conv) noteWSToolLoss(ev Event, beforeTask bool) {
 		if replayed && c.rec.Lead {
 			s.end = wsToolLossReplayEnd{
 				seen: true, seq: ev.Seq, flag: s.flag, err: ev.TurnError, reason: ev.TurnReason,
-				internal: c.compactInternalTurn || c.turnAlarmCheckOnly || c.compactCommand || c.compacting,
+				internal: c.isInternalTurn(),
 			}
 			s.flag = false
 		}
@@ -342,6 +352,41 @@ func (c *conv) deliverSupersededWSToolLoss() {
 	if wl := c.rec.WSToolLoss; wl != nil && wl.Stage == wsToolLossStageDeliver {
 		c.deliverHeldWSToolLossMail()
 	}
+}
+
+// isInternalTurn reports a turn the daemon runs for its own upkeep.
+func (c *conv) isInternalTurn() bool {
+	return c.compactInternalTurn || c.turnAlarmCheckOnly || c.compactCommand || c.compacting
+}
+
+// cancelPendingWSToolLoss drops a continuation an interrupt arrived before,
+// and reports whether one was pending. A worker's held report still goes out.
+func (c *conv) cancelPendingWSToolLoss() bool {
+	wl := c.rec.WSToolLoss
+	if wl == nil || wl.Stage != wsToolLossStageHeld && wl.Stage != wsToolLossStageAttempted {
+		return false
+	}
+	if wl.Mail != nil {
+		c.fallbackWSToolLoss("interrupted before the automatic continuation after lost ws MCP tools")
+		return true
+	}
+	// Not a failure: the interrupt was asked for.
+	fmt.Fprintf(c.r.opts.Log, "agent %s: cancelled pending recovery after lost ws MCP tools on interrupt\n", c.rec.ReplyID)
+	_ = c.update(func(rec *Record) { rec.WSToolLoss = nil })
+	return true
+}
+
+// wsToolLossContinuationSettled reports a continuing entry whose turn an
+// older daemon settled: it stamped the turn and kept the entry it did not
+// know.
+func (c *conv) wsToolLossContinuationSettled(wl *WSToolLossRecovery) bool {
+	return wl != nil && wl.Stage == wsToolLossStageContinuing && wl.Mail != nil &&
+		c.rec.LastTurn != nil && c.rec.LastTurn.Mark >= wl.Mail.Mark
+}
+
+func (c *conv) clearSettledWSToolLoss() {
+	fmt.Fprintf(c.r.opts.Log, "agent %s: clear lost ws tools recovery: continuation already settled\n", c.rec.ReplyID)
+	_ = c.update(func(rec *Record) { rec.WSToolLoss = nil })
 }
 
 // resetWSToolLossTurn starts a fresh turn's evidence.
@@ -533,6 +578,10 @@ func (c *conv) rejoinWSToolLoss() {
 	}
 	c.dropStaleWSToolLoss()
 	wl := c.rec.WSToolLoss
+	if !c.turn && c.wsToolLossContinuationSettled(wl) {
+		c.clearSettledWSToolLoss()
+		return
+	}
 	if wl == nil || c.proc == nil {
 		return
 	}
@@ -591,6 +640,9 @@ func (c *conv) resolveWSToolLoss() {
 		return
 	}
 	if wl.Stage == wsToolLossStageDeliver {
+		if c.wsToolLoss.deliverFailed && c.turn {
+			return
+		}
 		if !c.r.stopping.Load() {
 			c.deliverHeldWSToolLossMail()
 		}
@@ -599,20 +651,23 @@ func (c *conv) resolveWSToolLoss() {
 	if c.wsToolLossWaits() {
 		return
 	}
+	if !c.wsToolLossReplaced(wl) && c.proc != nil {
+		// A check that ended since may have reported the server connected.
+		c.markWSToolLossBroken()
+		// A restart that cannot run yet waits here, before the inbox is
+		// read. Input that starts a turn meanwhile supersedes the entry in
+		// that turn's own checkpoint.
+		if c.mcpRestartDue() && (!c.idleNow() || c.execNotBound(c.record()) != nil) {
+			return
+		}
+	}
 	if c.hasPendingRealInput() {
 		c.fallbackWSToolLoss("queued input supersedes the automatic continuation after lost ws MCP tools")
 		return
 	}
 	if !c.wsToolLossReplaced(wl) {
-		if c.proc != nil {
-			// A check that ended since may have reported the server connected.
-			c.markWSToolLossBroken()
-			if c.mcpRestartDue() {
-				if !c.idleNow() || c.execNotBound(c.record()) != nil {
-					return
-				}
-				c.restartIfDue()
-			}
+		if c.proc != nil && c.mcpRestartDue() {
+			c.restartIfDue()
 		}
 		wl = c.rec.WSToolLoss
 		if wl == nil || !wsToolLossHolds(wl) || c.wsToolLossWaits() {
@@ -655,6 +710,9 @@ func (c *conv) continueWSToolLoss() {
 	c.raiseWSToolLossMark(c.rec.WSToolLoss)
 	fmt.Fprintf(c.r.opts.Log, "agent %s: continued once after its ws MCP tools were lost\n", c.rec.ReplyID)
 	c.resetWSToolLossTurn()
+	// The daemon sent this turn's input: show it as its own entry.
+	c.apply(*wakeEvent("message", wsToolLossWakeSource, wsToolLossWakeCaption, prompt).Live)
+	c.turnDaemonInternal = true
 	c.beginTurn(false)
 }
 
@@ -681,17 +739,18 @@ func (c *conv) fallbackWSToolLoss(reason string) {
 // deliverHeldWSToolLossMail admits the held mail with the warning, then clears
 // the entry, then retires the admission witness. A crash between any two
 // steps repeats the admission under the same key, which sends nothing new.
-// A transient failure keeps the entry for the next resolver call.
-func (c *conv) deliverHeldWSToolLossMail() {
+// A transient failure keeps the entry for the next resolver call. It reports
+// whether no entry is left.
+func (c *conv) deliverHeldWSToolLossMail() bool {
 	c.dropStaleWSToolLoss()
 	rec := c.record()
 	wl := rec.WSToolLoss
 	if wl == nil {
-		return
+		return true
 	}
 	if wl.Mail == nil || rec.Parent == nil {
 		c.clearLeadWSToolLoss("")
-		return
+		return c.rec.WSToolLoss == nil
 	}
 	body, mark := formatWSToolLossFallback(wl.Mail.Body), wl.Mail.Mark
 	target := *rec.Parent
@@ -701,7 +760,8 @@ func (c *conv) deliverHeldWSToolLossMail() {
 	if c.r.opts.ChildMailStore != nil || c.r.opts.ChildMail != nil {
 		if err := c.r.admitTurnMail(rec, target, body, wl.Mail.Key); err != nil && !errors.Is(err, errClosed) {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: held turn report: %v\n", rec.ReplyID, err)
-			return
+			c.wsToolLoss.deliverFailed = true
+			return false
 		}
 	}
 	err := c.commitRecordPublishAfterPersist(func(rec *Record) {
@@ -712,8 +772,10 @@ func (c *conv) deliverHeldWSToolLossMail() {
 	})
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: clear held turn report: %v\n", rec.ReplyID, err)
-		return
+		c.wsToolLoss.deliverFailed = true
+		return false
 	}
+	c.wsToolLoss.deliverFailed = false
 	c.r.finalizeChildMail(wl.Mail.Key)
 	if !c.rec.TurnOpen {
 		c.mu.Lock()
@@ -732,19 +794,24 @@ func (c *conv) deliverHeldWSToolLossMail() {
 	}
 	c.refreshHolding()
 	c.watched()
+	return true
 }
 
 // expireWSToolLossContinuation ends a continuation entry that nothing will
 // settle any more: its turn is over and no work is left to start another.
 func (c *conv) expireWSToolLossContinuation() {
 	wl := c.rec.WSToolLoss
-	if wl == nil || wl.Stage != wsToolLossStageContinuing || c.rec.TurnOpen || c.wsToolLossWaits() || c.hasPendingRealInput() {
+	if c.wsToolLossContinuationSettled(wl) && !c.turn {
+		c.clearSettledWSToolLoss()
+		return
+	}
+	if wl == nil || wl.Stage != wsToolLossStageContinuing || c.rec.TurnOpen || c.wsToolLossWaits() {
 		return
 	}
 	if c.refreshHolding() {
 		c.watched()
 	}
-	if c.holding {
+	if c.holding || c.hasPendingRealInput() {
 		return
 	}
 	c.fallbackWSToolLoss("the automatic continuation after lost ws MCP tools ended without a result")

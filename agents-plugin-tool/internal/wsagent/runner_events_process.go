@@ -915,6 +915,7 @@ func (c *conv) cancelTurn() (bool, error) {
 	if c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
+	hadWSToolLoss := c.cancelPendingWSToolLoss()
 	// Cancel queued intent before interrupting an ordinary turn: its eventual
 	// settlement must not dispatch a self-queued compact or continuation.
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
@@ -1022,7 +1023,7 @@ func (c *conv) cancelTurn() (bool, error) {
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {
-		return hadCompactIntent, nil
+		return hadCompactIntent || hadWSToolLoss, nil
 	}
 	c.interruptAsked = true
 	if issued {

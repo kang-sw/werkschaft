@@ -455,8 +455,7 @@ func (c *conv) settleReplayedTurn() {
 	if c.replayTurnReason == wslive.TurnAborted || c.replayTurnError != "" && c.hasQueuedTaskResume() {
 		c.dropTaskContinuation()
 	}
-	c.wsToolLoss.qualified = c.wsToolLossQualifies(c.replayTurnError, c.replayTurnReason,
-		c.compactInternalTurn || c.turnAlarmCheckOnly || c.compactCommand || c.compacting)
+	c.wsToolLoss.qualified = c.wsToolLossQualifies(c.replayTurnError, c.replayTurnReason, c.isInternalTurn())
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
 	if errText != "" {
 		c.setStatus(func() { c.lastErr = errText })
