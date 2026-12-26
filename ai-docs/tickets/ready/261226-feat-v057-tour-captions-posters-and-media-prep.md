@@ -191,3 +191,33 @@ Landed ticket `261226-feat-v057-site-simplification-readme-and-motion-template` 
    - `node --test scripts/test-werkschaft-release-data.mjs` passes 100%.
    - Headless Playwright `scripts/verify-werkschaft-site.mjs` passes 100% with zero console errors, zero HTTP >= 400 responses, and zero horizontal overflow (including published-`src` fixture verification).
    - `shasum -a 256` confirms 11/11 byte-identical parity against `SITE_ASSETS_SHA256SUMS.txt` (7 unchanged `.vtt` + 4 `.jpg` posters), and `site/captions/werkschaft-tour-en-ko.vtt` passes cue monotonicity, max-2-line, and <=34 char/line checks with preserved Korean content.
+
+### Result (9df27af8fb) - 2026-12-26
+
+Commits: `d915a06cb9` (captions, posters, manifest, meta), `4a7e3e12ec` (en-ko captions), `4efd2f971c` (caption styling, in-band track suppression), `27de39ba2f` (unit tests), `9df27af8fb` (landing verifier).
+
+**What landed**
+- 8 WebVTT captions and 4 posters under `site/`, with `poster`, `durationSec` and `tracks` filled in `site/media-data.js`. Every `src` stays `null` until the release cut.
+- `werkschaft-tour-en-ko.vtt` wrapped at phrase boundaries and split from 62 to 98 cues, keeping the source wording and time spans.
+- `video.tour-video::cue` styling in `site/landing.css`, with a `:lang(zh-Hans)` font override.
+- `site/tour.js` disables text tracks that do not belong to a DOM `<track>`, on `loadedmetadata`, on `addtrack` and after each `fill()`.
+- Both meta descriptions in `site/index.html` name all five harnesses. Hero copy is unchanged.
+- `scripts/verify-werkschaft-site.mjs` holds each language's 204 until its player checks finish, and runs a published-`src` copy of the shipped manifest through the same loop.
+
+**Verification on `9df27af8fb`**
+- `node --check`, once per file: 4/4 pass.
+- `node --test scripts/test-werkschaft-release-data.mjs`: 24/24 pass.
+- Headless `scripts/verify-werkschaft-site.mjs`: 80/80 rendered states pass; 8 captions and 4 posters return HTTP 200.
+- SHA-256 against `SITE_ASSETS_SHA256SUMS.txt`: 11/11 match (7 captions, 4 posters).
+- en-ko captions: at most 30 code points per line and 2 lines per cue, monotonic without overlap, last cue ends at 276.747 s (limit 277.933 s).
+- `TestJSTestwaitRatchet` and `git diff --check`: pass.
+
+**Review:** full, one round, over `5fd138dc1b..9df27af8fb`. Correctness, fit, test and performance reviewers (large, read-only) were all clean with no escalation. Seven Minor reports covering six distinct points were left open, because fixing them would move the reviewed code head:
+- `site/landing.css:112`: Korean fonts precede Japanese ones in the cue font stack, so Japanese captions on Windows may mix fonts (inferred, not measured; reported twice).
+- `scripts/test-werkschaft-release-data.mjs:49`: the round trip fails if a later manifest uses `durationSec: null`, which `site/media-data.js` documents as valid. `pages.yml` runs this script before deploying.
+- `scripts/test-werkschaft-release-data.mjs:611`: the no-`addtrack` case does not assert that the in-band track ends up disabled.
+- `scripts/test-werkschaft-release-data.mjs:392`: loads the manifest inline instead of through `shippedTour()`.
+- `scripts/verify-werkschaft-site.mjs:452`: the comment states a cause for a `networkidle` timeout that was seen once and not reproduced. That wait is now `load`.
+- `scripts/verify-werkschaft-site.mjs:294`: stray blank line.
+
+**Not proven: Safari.** Headless Chromium cannot prove how real Safari WebKit handles the in-band `mov_text` track. The unit test covers the suppression logic with a fake DOM only. At the release cut, once `src` is live, check in Safari that only the WebVTT captions show, that the default track shows on load and after a language switch, and that no in-band track reappears.
