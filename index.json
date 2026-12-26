@@ -318,7 +318,14 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
-      "registered_at": "2026-12-23T18:42:09Z"
+      "registered_at": "2026-12-23T18:42:09Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T08:32:20Z"
+      }
     },
     "261224-feat-computer-use-remote-ssh-and-toggle-split": {
       "registered_at": "2026-12-24T14:42:50Z",
