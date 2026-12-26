@@ -78,10 +78,9 @@ func TestIdeShellPhase1Assets(t *testing.T) {
 func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
 	css := mustAsset(t, "dashboard-ide-shell.css") + mustAsset(t, "dashboard-ide-shell-handles.css")
 	for _, want := range []string{
-		// Side cells size to content while #talert is hidden so the usage pill can
-		// use the free middle space; a visible #talert restores symmetric 1fr columns.
+		// Only a visible alert on a wide bar restores symmetric side tracks.
 		"grid-template-columns: minmax(max-content, auto) minmax(0, 1fr) minmax(0, auto);",
-		"@media (max-width: 600px), (min-width: 1100px) {",
+		"@media (min-width: 1100px) {",
 		".shell-bottom:has(.talert:not([hidden])) {",
 		"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);",
 		"z-index: 46;",
