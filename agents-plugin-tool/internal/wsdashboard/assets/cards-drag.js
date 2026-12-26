@@ -663,9 +663,7 @@
     resizeResets.push(function () {
       detach();
       convoFreeze = 0;
-      edgeDragging = false;
       pendingSyncPrefs = false;
-      edge.classList.remove("drag");
     });
     edge.setAttribute("role", "separator");
     edge.setAttribute("aria-orientation", "vertical");
