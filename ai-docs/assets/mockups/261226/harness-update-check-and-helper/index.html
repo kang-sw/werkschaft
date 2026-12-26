@@ -2,60 +2,49 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>하네스 업데이트 확인 · 우하단 칩/팝오버 목업</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>업데이트 · 좌하단 통합 팝오버 (rev2)</title>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<div class="sw" id="sw">
-  <span class="grp"><span class="lbl">시나리오</span>
-    <button data-sc="detected" aria-pressed="true">1 업데이트 감지</button>
-    <button data-sc="none" aria-pressed="false">3 업데이트 없음</button>
-    <button data-sc="error" aria-pressed="false">4a 잠금 실패</button>
-    <button data-sc="coexist" aria-pressed="false">4b 도크·알림 공존(좁은 폭)</button>
-  </span>
-  <span class="grp"><span class="lbl">테마</span>
-    <button data-theme="dark" aria-pressed="true">다크</button><button data-theme="light" aria-pressed="false">라이트</button>
-  </span>
-  <span class="grp"><span class="lbl">칩 밀도(A/B)</span>
-    <button data-chip="lbl" aria-pressed="true">A 아이콘+라벨+수</button><button data-chip="num" aria-pressed="false">B 아이콘+수</button>
-  </span>
-  <span class="grp"><span class="lbl">최신 하네스(A/B)</span>
-    <button data-fold="line" aria-pressed="true">A 한 줄 표시</button><button data-fold="fold" aria-pressed="false">B 접기</button>
-  </span>
-</div>
-<div class="sw-note" id="note"></div>
-<div class="stagewrap">
-  <div class="vp" id="vp" data-chip="lbl">
-    <div class="top">
-      <span>Werkschaft</span><span class="sp"></span>
-      <div class="gwrap">
-        <button class="ibtn" id="gbtn" aria-haspopup="true" aria-expanded="false">메뉴 <span class="dotb" id="gdot" hidden></span></button>
-        <div class="gmenu" id="gmenu" hidden></div>
-      </div>
+<div class="frame" id="frame">
+  <aside class="rail" aria-label="세션">
+    <div class="rail-h">세션</div>
+    <div class="rail-row on"><span class="dot"></span>devenv · 통합 업데이트<small>2분</small></div>
+    <div class="rail-row"><span class="dot"></span>wsdashboard 리팩터<small>1시간</small></div>
+    <div class="rail-row"><span class="dot"></span>ws-mcp 번들 검증<small>어제</small></div>
+  </aside>
+  <main class="stage">
+    <div class="pv" id="pv" aria-label="미리보기 설정">
+      <span class="pv-g" data-k="os"><button data-v="win" class="on">Windows</button><button data-v="mac">macOS</button></span>
+      <span class="pv-g" data-k="env"><button data-v="desktop" class="on">Desktop</button><button data-v="web">Web</button></span>
+      <span class="pv-g" data-k="state"><button data-v="avail" class="on">가능</button><button data-v="latest">최신</button><button data-v="updating">진행</button><button data-v="error">오류</button></span>
+      <span class="pv-g" data-k="width"><button data-v="d" class="on">넓게</button><button data-v="m">≤600</button></span>
     </div>
-    <div class="well"><div class="ph" style="width:42%"></div><div class="ph" style="width:70%"></div><div class="ph" style="width:56%"></div></div>
-    <div class="dc-grant-fallback-dock" id="dock" hidden>
-      <button class="dc-grant-pill" id="dockbtn" aria-expanded="false">활성 권한 2건</button>
-      <div class="dc-grant-pop" id="dockpop" hidden>
-        <div class="dc-pop-title">활성 권한 범위</div>
-        <div class="dc-pop-item">fs.write · agents-plugin-tool/**</div>
-        <div class="dc-pop-item">exec.locked · go test</div>
-      </div>
+    <div class="empty">세션을 선택하세요</div>
+
+    <div class="rpop gmenu-pop" id="gmenu" role="dialog" aria-label="UI 설정" hidden>
+      <div class="sphd">UI 설정</div>
+      <div class="gi">테마<span>시스템</span></div>
+      <div class="gi">글꼴 크기<span>보통</span></div>
+      <div class="gi">알림<span>켜짐</span></div>
+      <div class="gnote">데스크톱 쉘 업데이트는 이제 <b>업데이트</b>에서 확인합니다.</div>
     </div>
-    <div class="shell-bottom" id="shell">
-      <div class="bot-left"><button class="bot-btn">홈</button><button class="bot-btn">Werkschaft 설정<span class="bot-lbl"></span></button></div>
-      <div class="talert" id="talert" hidden>권한 요청 대기 1건</div>
-      <div class="bot-right" id="slot-bot-right">
-        <button class="hu-chip" id="chip" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="하네스 업데이트">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12V3M4 7l4-4 4 4M3 14h10"/></svg>
-          <span class="lb">업데이트</span><span class="n" id="chipn">0</span>
-        </button>
-        <span class="bu"><i></i><span class="bu-t">사용량 38%</span></span>
-      </div>
+
+    <div class="rpop up-pop" id="upop" role="dialog" aria-label="업데이트" hidden></div>
+  </main>
+
+  <footer class="shell-bottom" id="shell-bottom">
+    <div class="bot-left" id="slot-bot-left">
+      <button type="button" class="bot-btn"><svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg><span class="bot-lbl">홈</span></button>
+      <button type="button" class="bot-btn"><svg class="i" viewBox="0 0 24 24"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg><span class="bot-lbl">메모</span><span class="cnt">3</span></button>
+      <button type="button" class="bot-btn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="bot-lbl">Werkschaft 설정</span></button>
+      <button type="button" class="bot-btn" id="gear" aria-haspopup="dialog" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h3M11 12h9M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="bot-lbl">UI 설정</span></button>
+      <button type="button" class="bot-btn" id="upbtn" aria-haspopup="dialog" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><span class="bot-lbl">업데이트</span><span class="cnt" id="upcnt" hidden></span></button>
     </div>
-    <div id="portal"></div>
-  </div>
+    <div class="bot-center"></div>
+    <div class="bot-right" id="slot-bot-right"><span class="tp">Usage <b>38%</b></span><span class="tp">Insights</span><span class="tp">Locks <b>0</b></span></div>
+  </footer>
 </div>
 <script src="./mock-api.js"></script>
 <script src="./app.js"></script>

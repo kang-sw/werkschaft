@@ -1,204 +1,144 @@
-/* UI layer. Talks only to window.HarnessApi (mock-api.js) via { ok, data, error } envelopes. */
+/* app.js — UI for the bottom-left 업데이트 popover. Talks only to window.UpdateApi. */
 (function () {
-  'use strict';
-  const api = window.HarnessApi;
-  const $ = (id) => document.getElementById(id);
-  const vp = $('vp');
-  let data = null;
-  let scenario = 'detected';
-  const ui = { pop: false, menu: false, dockPop: false, fold: 'line', foldOpen: false, checking: false, toast: '' };
-  const jobs = {}; // name -> { phase: idle|consent|running|manual|done|error, steps: [state], err, label }
-
-  const STEPS = {
-    auto: (h) => ['세션 트리 중단', '바이너리 잠금 해제 검증', h.installer + ' 업데이트 실행', '바이너리 재스캔'],
-    manual: () => ['세션 트리 중단', '바이너리 잠금 해제 검증', '직접 업데이트 (사용자)', '재스캔'],
-  };
+  const $ = (s, r) => (r || document).querySelector(s);
+  const frame = $('#frame'), pop = $('#upop'), gmenu = $('#gmenu'), upbtn = $('#upbtn'), gear = $('#gear'), cnt = $('#upcnt');
+  const opt = { os: 'win', env: 'desktop', state: 'avail', width: 'd' };
+  let st = null;
+  const ui = { checking: false, confirm: null, busy: {}, copied: null, fail: null, desk: null };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const needs = (h) => h.current !== h.latest;
-  const job = (n) => jobs[n] || (jobs[n] = { phase: 'idle', steps: [], err: null });
-  const pending = () => data ? data.harnesses.filter((h) => needs(h) || ['running', 'manual', 'error'].includes(job(h.name).phase)) : [];
-  const ago = (ms) => { const h = Math.floor(ms / 3600e3); return h < 1 ? Math.max(1, Math.floor(ms / 60e3)) + '분 전' : h + '시간 전'; };
-  const next = () => { const left = data.ttlMs - (Date.now() - data.checkedAt); return Math.max(1, Math.ceil(left / 3600e3)) + '시간 후'; };
+  const ICON_REFRESH = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';
 
-  function toast(msg) { ui.toast = msg; render(); setTimeout(() => { if (ui.toast === msg) { ui.toast = ''; render(); } }, 1600); }
-
-  /* ---------- flows ---------- */
-  async function runSteps(h, manual) {
-    const j = job(h.name);
-    const names = manual ? STEPS.manual(h) : STEPS.auto(h);
-    j.steps = names.map(() => 'pending'); j.err = null; j.phase = 'running'; j.manual = manual;
-    j.steps[0] = 'run'; render();
-    const stop = await api.stopHarness(h.name, { consent: true });
-    if (!stop.ok) { if (stop.error.code === 'binary_locked') { j.steps[0] = 'done'; j.steps[1] = 'fail'; } else j.steps[0] = 'fail'; j.phase = 'error'; j.err = stop.error; render(); return; }
-    j.steps[0] = 'done'; j.steps[1] = 'done';
-    if (manual) { j.steps[2] = 'wait'; j.phase = 'manual'; render(); return; }
-    j.steps[2] = 'run'; render();
-    const up = await api.runUpdate(h.name);
-    if (!up.ok) { j.steps[2] = 'fail'; j.phase = 'error'; j.err = up.error; render(); return; }
-    j.steps[2] = 'done'; j.steps[3] = 'run'; render();
-    const rs = await api.rescan(h.name);
-    j.steps[3] = rs.ok ? 'done' : 'fail'; j.phase = rs.ok ? 'done' : 'error'; if (!rs.ok) j.err = rs.error;
-    await refresh(); render();
+  function rel(ts) {
+    const m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return '방금 확인';
+    if (m < 60) return m + '분 전 확인';
+    return Math.round(m / 60) + '시간 전 확인';
   }
-  async function finishManual(h) {
-    const j = job(h.name); j.steps[2] = 'done'; j.steps[3] = 'run'; j.phase = 'running'; render();
-    const rs = await api.rescan(h.name);
-    j.steps[3] = 'done'; j.phase = rs.ok ? 'done' : 'error'; await refresh(); render();
+  const pending = (h) => h.current !== h.latest;
+  function count() {
+    if (!st) return 0;
+    let n = st.harnesses.filter(pending).length;
+    if (opt.env === 'desktop' && st.desktop.phase !== 'latest') n++;
+    if (st.daemon.pending) n++;
+    return n + st.packs.updatable;
   }
-  async function refresh() { const r = await api.getStatus(); if (r.ok) data = r.data; }
-
-  /* ---------- render ---------- */
-  function chipSvg() { return ''; }
-  function renderChip() {
-    const n = pending().length;
-    const anyErr = pending().some((h) => job(h.name).phase === 'error');
-    const chip = $('chip');
-    chip.hidden = n === 0 && !ui.pop;       // zero clutter when nothing to update
-    if (n === 0 && !ui.pop) chip.hidden = true;
-    $('chipn').textContent = String(n);
-    if (anyErr) chip.setAttribute('data-err', ''); else chip.removeAttribute('data-err');
-    chip.setAttribute('aria-expanded', String(ui.pop));
-    $('gdot').hidden = n === 0;
+  function badge() {
+    const n = count();
+    cnt.hidden = n === 0; cnt.textContent = n;
+    upbtn.setAttribute('aria-label', n ? '업데이트 ' + n + '개 가능' : '업데이트');
   }
 
-  function itemHtml(h) {
-    const j = job(h.name);
-    const upd = needs(h);
-    const inst = h.installer ? `<span class="tag">${esc(h.installer)}${h.oneClick ? ' · 원클릭' : ''}</span>` : '<span class="tag warn">직접 설치/미확인</span>';
-    const ver = upd ? `<span class="hu-ver">${esc(h.current)} → <b>${esc(h.latest)}</b></span>` : `<span class="hu-ver"><b>${esc(h.latest)}</b></span>`;
-    const head = `<div class="hu-row"><span class="hu-name">${esc(h.name)}</span>${ver}<span class="hu-sp"></span>${inst}</div>`;
-    const sess = h.sessions.length + h.subagents.length;
-    const sub = `<div class="hu-sub">활성 세션 ${h.sessions.length}개 · 서브에이전트 ${h.subagents.length}개 · <span style="font-family:var(--wb-mono)">${esc(h.binPath)}</span></div>`;
-    let body = '';
-    if (j.phase === 'idle' && upd) {
-      body = sub + `<div class="hu-btns">` + (h.oneClick
-        ? `<button class="btn pri" data-act="consent" data-n="${h.name}">중단 후 업데이트</button>`
-        : `<button class="btn warn" data-act="consent" data-n="${h.name}">세션 중단 (수동 업데이트)</button>`) +
-        `<button class="btn ghost" data-act="notes" data-n="${h.name}">릴리스 노트</button></div>` +
-        (h.oneClick ? '' : `<div class="note">설치 수단을 확인할 수 없어 자동 업데이트하지 않습니다. 중단 → 직접 업데이트 → 재스캔 순서로 진행합니다.</div>`);
-    } else if (j.phase === 'consent') {
-      const names = h.sessions.map((s) => `<li>${esc(s.title)}</li>`).join('') + (h.subagents.length ? `<li>서브에이전트: ${h.subagents.map(esc).join(', ')}</li>` : '');
-      body = `<div class="consent"><span class="em">${esc(h.name)} 프로세스 트리를 중단합니다 (${sess}개 영향)</span><ul>${names || '<li>영향받는 세션 없음</li>'}</ul>
-        <span>대화는 닫히지 않고 중단 후 다음 메시지 시 재개됩니다.</span></div>
-        <div class="hu-btns"><button class="btn pri" data-act="go" data-n="${h.name}">동의하고 ${h.oneClick ? '진행' : '중단'}</button><button class="btn ghost" data-act="cancel" data-n="${h.name}">취소</button></div>`;
-    } else {
-      const names = j.manual || !h.oneClick ? STEPS.manual(h) : STEPS.auto(h);
-      const ic = { pending: '', run: '', done: '✓', fail: '!', wait: '…' };
-      body = `<ol class="steps">${names.map((nm, i) => `<li data-s="${j.steps[i] || 'pending'}"><span class="ic">${ic[j.steps[i] || 'pending']}</span>${i + 1}. ${esc(nm)}</li>`).join('')}</ol>`;
-      if (j.phase === 'manual') {
-        const cmd = `# 예시 — 설치한 방식대로 ${h.name} ${h.latest} 로 교체\ncurl -L -o "${h.binPath}" <릴리스 URL>/${h.name}-${h.latest}-windows-x64.exe`;
-        body += `<div class="note">세션은 중단되었고 바이너리 잠금이 풀렸습니다. 아래 위치/명령으로 직접 업데이트한 뒤 재스캔하세요.</div>
-          <div class="cmd"><code>${esc(cmd).replace(/\n/g, '<br>')}</code><button class="btn mini" data-act="copy" data-n="${h.name}">복사</button></div>
-          <div class="hu-btns"><button class="btn pri" data-act="rescan" data-n="${h.name}">업데이트 완료 · 재스캔</button><button class="btn ghost" data-act="cancel" data-n="${h.name}">나중에</button></div>`;
-      } else if (j.phase === 'error') {
-        const e = j.err || {}; const d = e.detail;
-        body += `<div class="errbox"><span class="k">${esc(e.message || '실패')}</span>` +
-          (d ? `<span class="m">PID ${d.pid} · ${esc(d.process)}<br>${esc(d.path)}</span>` : '') + `</div>
-          <div class="hu-btns"><button class="btn pri" data-act="retry" data-n="${h.name}">잠금 해제 후 재시도</button><button class="btn" data-act="manualfb" data-n="${h.name}">수동 업데이트로 전환</button><button class="btn ghost" data-act="cancel" data-n="${h.name}">닫기</button></div>`;
-      } else if (j.phase === 'done') {
-        body += `<div class="hu-sub" style="color:var(--wb-ok);font-weight:700">${esc(h.name)} ${esc(h.latest)} 업데이트 완료 · 대화는 다음 메시지에서 재개됩니다.</div>`;
+  function desktopRow() {
+    const d = st.desktop, b = ui.busy.desktop;
+    let right;
+    if (d.phase === 'latest') right = '<span class="mut">최신</span>';
+    else if (d.phase === 'ready') right = '<button class="act" data-a="d-restart">' + (b ? '재시작 중…' : '재시작') + '</button>';
+    else right = '<button class="act" data-a="d-download"' + (b ? ' disabled' : '') + '>' + (b ? '받는 중…' : '다운로드') + '</button>';
+    const sh = (v) => v.replace('0.57.0-', '');
+    const vs = d.phase === 'latest' ? sh(d.current) : sh(d.current) + ' → ' + sh(d.latest);
+    return '<div class="sec"><div class="sec-t">데스크톱 쉘</div>' +
+      '<div class="row"><span class="nm">v0.57.0</span><span class="vs">' + esc(vs) + '</span><span class="sp">' + right + '</span></div>' +
+      '<div class="sub">' + (d.channel === 'canary' ? '카나리 채널 · <button class="lnk" data-a="d-stable">안정판 복귀</button>' : '안정판 채널 · <button class="lnk" data-a="d-canary">카나리</button>') + '</div></div>';
+  }
+
+  function harnessRow(h) {
+    if (!pending(h)) return '<div class="row dim"><span class="nm">' + h.name + '</span><span class="vs">' + h.current + '</span><span class="sp"><span class="mut">최신</span></span></div>';
+    const vs = h.current + ' → ' + h.latest;
+    const busy = ui.busy[h.name];
+    let right, extra = '';
+    if (busy) {
+      right = '<span class="mut">' + (busy === 'stop' ? '세션 일시 중단…' : '업데이트 중…') + '</span>';
+      extra = '<div class="plan"><div class="bar ind"><i></i></div>' + (busy === 'stop' ? '실행 중인 세션을 안전하게 멈추고 있습니다.' : '새 버전을 설치하고 있습니다.') + '</div>';
+    } else if (ui.fail === h.name) {
+      right = '<button class="act" data-a="h-retry" data-n="' + h.name + '">다시 시도</button>';
+      extra = '<div class="sub">실행 파일이 아직 사용 중이에요. 잠시 후 다시 시도하면 대부분 해결됩니다. 세션은 그대로 이어서 쓸 수 있습니다.</div>';
+    } else if (opt.os === 'win') {
+      right = '<button class="act" data-a="h-confirm" data-n="' + h.name + '">중단 후 업데이트</button>';
+      if (ui.confirm === h.name) {
+        const l = h.sessions.length ? h.sessions.map((s) => '<li>' + esc(s) + '</li>').join('') : '<li>실행 중인 세션 없음</li>';
+        extra = '<div class="plan">업데이트하는 동안 아래 세션이 잠시 멈추고, 끝나면 이어서 재개됩니다.<ul>' + l + '</ul>' +
+          '<div class="btns"><button class="lnk" data-a="h-cancel">취소</button><button class="act" data-a="h-go" data-n="' + h.name + '">진행</button></div></div>';
+        right = '';
       }
+    } else {
+      right = '<button class="act" data-a="h-copy" data-n="' + h.name + '">' + (ui.copied === h.name ? '복사됨' : '명령 복사') + '</button>';
+      extra = ui.copied === h.name ? '<div class="sub"><code>' + esc(h.cmd) + '</code></div>' : '';
     }
-    return `<div class="hu-item" data-h="${h.name}">${head}${body}</div>`;
-  }
-
-  function renderPop() {
-    const portal = $('portal');
-    if (!ui.pop) { portal.innerHTML = ''; return; }
-    const list = data.harnesses;
-    const act = list.filter((h) => needs(h) || job(h.name).phase !== 'idle');
-    const ok = list.filter((h) => !act.includes(h));
-    const okHtml = ok.length === 0 ? '' : (ui.fold === 'line'
-      ? ok.map((h) => `<div class="hu-item slim"><span class="hu-name">${esc(h.name)}</span><span class="hu-ver"><b>${esc(h.latest)}</b></span><span class="hu-sp"></span><span class="tag ok">최신</span></div>`).join('')
-      : `<button class="btn ghost mini fold" data-act="fold">${ui.foldOpen ? '▾' : '▸'} 최신 ${ok.length}개 (${ok.map((h) => esc(h.name) + ' ' + esc(h.latest)).join(', ')})</button>`);
-    portal.innerHTML = `<div class="hu-pop" role="dialog" aria-label="하네스 업데이트">
-      <div class="hu-hd"><span class="hu-title">하네스 업데이트</span><span class="hu-count">${pending().length}</span><button class="hu-x" data-act="close" aria-label="닫기">✕</button></div>
-      <div class="hu-cache"><span>${data.autoCheck ? '24시간 캐시 · ' + ago(Date.now() - data.checkedAt) + ' 확인 · 다음 ' + next() : '자동 확인 꺼짐 · 마지막 ' + ago(Date.now() - data.checkedAt)}</span><span class="sp"></span>
-        <button class="btn mini" data-act="check" ${ui.checking ? 'disabled' : ''}>${ui.checking ? '확인 중…' : '지금 다시 확인'}</button></div>
-      <div class="hu-list">${act.map(itemHtml).join('')}${ui.fold === 'fold' && ui.foldOpen ? ok.map((h) => `<div class="hu-item slim"><span class="hu-name">${esc(h.name)}</span><span class="hu-ver"><b>${esc(h.latest)}</b></span><span class="hu-sp"></span><span class="tag ok">최신</span></div>`).join('') : ''}${okHtml}</div>
-    </div>`;
-  }
-
-  function renderMenu() {
-    const m = $('gmenu');
-    m.hidden = !ui.menu; $('gbtn').setAttribute('aria-expanded', String(ui.menu));
-    if (!ui.menu) return;
-    const n = pending().length;
-    const sum = n ? `업데이트 ${n}건 있음 · ${ago(Date.now() - data.checkedAt)} 확인` : `모두 최신 · ${ago(Date.now() - data.checkedAt)} 확인`;
-    m.innerHTML = `<div class="gt">설정</div><button disabled style="opacity:.55"><span class="gmain">테마<span class="gs">다크</span></span></button>
-      <div class="gt gt2">하네스 버전</div>
-      <button data-act="menu-open"><span class="gmain">하네스 버전<span class="gs">${sum}</span></span><span class="gbadge ${n ? '' : 'ok'}">${n ? n + '건' : '최신'}</span></button>
-      <button data-act="check" ${ui.checking ? 'disabled' : ''}><span class="gmain">${ui.checking ? '확인 중…' : '지금 확인'}<span class="gs">다음 자동 확인 ${data.autoCheck ? next() : '—'}</span></span></button>
-      <button role="switch" aria-checked="${data.autoCheck}" data-act="auto"><span class="gmain">24시간마다 자동 확인<span class="gs">끄면 수동 확인만 · 원격 조회 없음</span></span><span class="tg"></span></button>`;
+    return '<div class="row"><span class="nm">' + h.name + '</span><span class="vs">' + vs + '</span><span class="sp">' + right + '</span></div>' + extra;
   }
 
   function render() {
-    $('dock').hidden = !(scenario === 'coexist' || vp.hasAttribute('data-dockforce'));
-    $('talert').hidden = scenario !== 'coexist';
-    vp.setAttribute('data-w', scenario === 'coexist' ? 'narrow' : 'wide');
-    if (scenario === 'coexist') vp.setAttribute('data-dock', ''); else vp.removeAttribute('data-dock');
-    $('dockpop').hidden = !ui.dockPop; $('dockbtn').setAttribute('aria-expanded', String(ui.dockPop));
-    renderChip(); renderPop(); renderMenu();
-    let t = vp.querySelector('.toast'); if (t) t.remove();
-    if (ui.toast) { t = document.createElement('div'); t.className = 'toast'; t.textContent = ui.toast; vp.appendChild(t); }
+    if (!st) return;
+    const wasHidden = pop.hidden;
+    let h = '<div class="uph"><h2>업데이트</h2><span class="when">' + (ui.checking ? '확인 중…' : rel(st.checkedAt)) + '</span>' +
+      '<button class="ib' + (ui.checking ? ' spin' : '') + '" data-a="recheck" title="다시 확인" aria-label="다시 확인">' + ICON_REFRESH + '</button></div>';
+    if (opt.env === 'desktop') h += desktopRow();
+    h += '<div class="sec"><div class="sec-t">하네스 · claude · agy · codex</div>' + st.harnesses.map(harnessRow).join('') + '</div>';
+    h += '<div class="sec"><div class="sec-t">데몬 · 런타임</div><div class="row"><span class="nm">ws-mcp</span><span class="vs">' + st.daemon.version + '</span><span class="sp">' +
+      (opt.env === 'web' || !st.daemon.pending ? '<span class="mut">최신</span>' : '<span class="mut">대기 중 · 재시작 필요</span><button class="act" data-a="daemon">' + (ui.busy.daemon ? '재시작 중…' : '재시작') + '</button>') + '</span></div></div>';
+    h += '<div class="sec"><div class="sec-t">컴패니언 · 애셋 팩</div><div class="row"><span class="mut">' +
+      (st.packs.updatable ? '공식 팩 ' + st.packs.updatable + '개 업데이트 가능' : '모두 최신') + '</span><span class="sp"><button class="lnk" data-a="packs">설정에서 보기 →</button></span></div></div>';
+    pop.innerHTML = h; pop.hidden = wasHidden; badge();
   }
 
-  /* ---------- events ---------- */
-  document.addEventListener('click', async (ev) => {
-    const el = ev.target.closest('[data-act]');
-    const inside = (id) => ev.target.closest('#' + id);
-    if (inside('chip')) { ui.pop = !ui.pop; ui.menu = false; ui.dockPop = false; return render(); }
-    if (inside('gbtn')) { ui.menu = !ui.menu; if (ui.menu) { ui.pop = false; ui.dockPop = false; } return render(); }
-    if (inside('dockbtn')) { ui.dockPop = !ui.dockPop; if (ui.dockPop) { ui.pop = false; ui.menu = false; } return render(); }
-    if (!el) {
-      if (!ev.target.closest('.hu-pop') && !ev.target.closest('.gmenu') && !ev.target.closest('.dc-grant-pop') && !ev.target.closest('.sw')) {
-        ui.pop = ui.menu = ui.dockPop = false; render();
-      }
-      return;
+  async function load(scn) {
+    ui.confirm = null; ui.fail = null; ui.copied = null; ui.busy = {};
+    const r = await UpdateApi.setScenario(scn === 'updating' ? 'avail' : scn);
+    st = r.data; render();
+    if (scn === 'updating') { ui.busy.claude = 'update'; render(); setTimeout(async () => { const r2 = await UpdateApi.runUpdate('claude'); ui.busy = {}; if (r2.ok) st = r2.data; render(); }, 100); }
+  }
+
+  const set = (el, on) => el.setAttribute('aria-expanded', on ? 'true' : 'false');
+  function toggle(which) {
+    const p = which === 'up' ? pop : gmenu, o = which === 'up' ? gmenu : pop;
+    o.hidden = true; set(upbtn, false); set(gear, false);
+    p.hidden = !p.hidden;
+    set(which === 'up' ? upbtn : gear, !p.hidden);
+    if (which === 'up' && !p.hidden) { p.style.left = (upbtn.getBoundingClientRect().left - frame.getBoundingClientRect().left - (frame.classList.contains('m') ? 0 : 280) - 4) + 'px'; place(); }
+    if (which === 'gear') place();
+  }
+  function place() {
+    const f = frame.getBoundingClientRect(), st0 = $('.stage').getBoundingClientRect();
+    [[pop, upbtn], [gmenu, gear]].forEach(([p, b]) => {
+      const bl = b.getBoundingClientRect().left - st0.left;
+      const max = st0.width - p.offsetWidth - 8;
+      p.style.left = Math.max(8, Math.min(bl - 4, max < 8 ? 8 : max)) + 'px';
+    });
+  }
+  upbtn.onclick = () => toggle('up');
+  gear.onclick = () => toggle('gear');
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { pop.hidden = gmenu.hidden = true; set(upbtn, false); set(gear, false); } });
+
+  pop.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    const a = b.dataset.a, n = b.dataset.n;
+    if (a === 'recheck') { ui.checking = true; render(); const r = await UpdateApi.checkNow(); ui.checking = false; st = r.data; render(); }
+    else if (a === 'd-download') { ui.busy.desktop = 1; render(); st = (await UpdateApi.desktopAction('download')).data; ui.busy.desktop = 0; render(); }
+    else if (a === 'd-restart') { ui.busy.desktop = 1; render(); st = (await UpdateApi.desktopAction('restart')).data; ui.busy.desktop = 0; render(); }
+    else if (a === 'd-stable' || a === 'd-canary') { st.desktop.channel = a === 'd-stable' ? 'stable' : 'canary'; render(); }
+    else if (a === 'h-confirm') { ui.confirm = n; ui.fail = null; render(); }
+    else if (a === 'h-cancel') { ui.confirm = null; render(); }
+    else if (a === 'h-go' || a === 'h-retry') {
+      ui.confirm = null; ui.fail = null; ui.busy[n] = 'stop'; render();
+      await UpdateApi.stopHarness(n); ui.busy[n] = 'update'; render();
+      const r = await UpdateApi.runUpdate(n); ui.busy = {};
+      if (r.ok) st = r.data; else ui.fail = n;
+      render();
     }
-    const n = el.dataset.n; const h = n && data.harnesses.find((x) => x.name === n);
-    switch (el.dataset.act) {
-      case 'close': ui.pop = false; break;
-      case 'fold': ui.foldOpen = !ui.foldOpen; break;
-      case 'menu-open': ui.menu = false; ui.pop = true; break;
-      case 'consent': job(n).phase = 'consent'; break;
-      case 'cancel': Object.assign(job(n), { phase: 'idle', steps: [], err: null }); break;
-      case 'go': render(); await runSteps(h, !h.oneClick); return;
-      case 'retry': render(); await runSteps(h, job(n).manual); return;
-      case 'manualfb': render(); await runSteps(h, true); return;
-      case 'rescan': await finishManual(h); return;
-      case 'copy': try { navigator.clipboard.writeText(el.closest('.cmd').innerText); } catch (e) { /* sandbox */ } return toast('명령을 복사했습니다');
-      case 'notes': return toast('릴리스 노트는 새 탭에서 열립니다 (목업)');
-      case 'auto': await api.setAutoCheck(!data.autoCheck); await refresh(); break;
-      case 'check': ui.checking = true; render(); await api.checkNow(); await refresh(); ui.checking = false; toast('확인 완료 · 방금 확인'); return;
-    }
-    render();
+    else if (a === 'h-copy') { const h = st.harnesses.find((x) => x.name === n); try { navigator.clipboard && navigator.clipboard.writeText(h.cmd).catch(() => {}); } catch (_) {} ui.copied = n; render(); setTimeout(() => { if (ui.copied === n) { ui.copied = null; render(); } }, 2500); }
+    else if (a === 'daemon') { ui.busy.daemon = 1; render(); st = (await UpdateApi.restartDaemon()).data; ui.busy = {}; render(); }
+    else if (a === 'packs') { pop.hidden = true; set(upbtn, false); }
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { ui.pop = ui.menu = ui.dockPop = false; render(); } });
 
-  async function setScenario(sc) {
-    scenario = sc;
-    Object.keys(jobs).forEach((k) => delete jobs[k]);
-    const r = await api.setScenario(sc === 'coexist' || sc === 'error' ? sc : sc);
-    data = r.data;
-    ui.menu = ui.dockPop = false; ui.pop = sc === 'detected' || sc === 'error' || sc === 'coexist'; ui.menu = sc === 'none';
-    document.querySelectorAll('[data-sc]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sc === sc)));
-    $('note').textContent = {
-      detected: '칩은 #slot-bot-right 안 사용량 필(.bu) 앞에 위치. 팝오버는 fixed 포털(우측 14px, 바 위 12px)이라 .bot-right overflow 에 잘리지 않음. “중단 후 업데이트”(claude) / “세션 중단 (수동 업데이트)”(codex) 를 눌러 흐름 확인.',
-      none: '업데이트 없음: 우하단 칩은 완전히 숨김(hidden). 글로벌 메뉴(.gmenu)에는 버전 요약·지금 확인·24시간 자동 확인 토글이 남음 (데스크톱/브라우저 공통).',
-      error: '잠금 실패: claude 의 “중단 후 업데이트”를 눌러보세요. 단계 2에서 외부 프로세스(PID)가 바이너리를 잡고 있어 실패 → “잠금 해제 후 재시도” 시 성공.',
-      coexist: '좁은 폭(520px) + 권한 폴백 도크 + .talert 동시 표시. 업데이트 팝오버는 도크 위로 쌓이고(겹침 없음) 도크 팝오버와는 상호 배타적으로 열림. 좁은 폭에서 칩은 아이콘+수로 압축.',
-    }[sc];
-    render();
-  }
-  document.getElementById('sw').addEventListener('click', (e) => {
+  $('#pv').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    const set = (attr, fn) => { document.querySelectorAll('[' + attr + ']').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); fn(b.getAttribute(attr)); };
-    if (b.dataset.sc) setScenario(b.dataset.sc);
-    else if (b.dataset.theme) set('data-theme', (v) => { document.documentElement.setAttribute('data-theme', v); });
-    else if (b.dataset.chip) set('data-chip', (v) => { vp.setAttribute('data-chip', v); });
-    else if (b.dataset.fold) set('data-fold', (v) => { ui.fold = v; ui.foldOpen = false; render(); });
+    const g = b.parentElement, k = g.dataset.k;
+    g.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    opt[k] = b.dataset.v;
+    if (k === 'width') { frame.classList.toggle('m', opt.width === 'm'); place(); }
+    if (k === 'state') load(opt.state); else render();
   });
 
-  setScenario('detected');
+  load('avail');
+  window.__mock = { opt, open: () => { if (pop.hidden) toggle('up'); } };
 })();
