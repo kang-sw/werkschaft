@@ -414,7 +414,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T10:57:03Z"
+        "touched_at": "2026-12-26T10:57:25Z",
+        "impl": {
+          "branch": "impl/develop/brush-pesky-tidy"
+        }
       }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
