@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e6e664d8ec553e81
 sage-review-completeness-reviewed: e6e664d8ec553e81
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # A window resize cancels an armed window capture
@@ -229,3 +230,18 @@ Verification:
   `npm run --prefix frontend verify`,
   `go test -run '^(TestShell|TestFrontendContract)' ./internal/wsdashboard ./internal/frontendcontract`,
   and targeted `go test -tags browser -run '^(TestShellFrame|TestWindowCameraBrowser)$' ./internal/wsdashboard`.
+
+### Result (352f1fb0bc) - 2026-12-27
+
+Landed (commits up to 352f1fb0bc; fix in 5a399123e1):
+
+- `wsShell` `ready` carries a per-document `docId` from `dashboard-shell-bridge.js` and `insights-page.ts`. The shell bumps the camera generation only for a missing or changed `docId`; a repeated one only runs `shCamSync`. `shLoadIn`, `shSwapLoad` and `shReload` clear it.
+- Develop 2f4942252811 (footer overlap fix) was merged on the lead's order, so this ticket landed second: the fit-test repeated-`ready` hold-back is removed and `TestWindowCameraBrowser/fit` passes without it.
+- Layout expectation updated to `#gear`, `#upbtn`, `#camera`: de36754531 put the Updates button between gear and camera.
+- Modal scenario was a test race, not lost focus: the default Account section has no search box. The test now opens `?section=workflow`. No product change.
+
+Verification (Home Mac): `TestWindowCameraBrowser` 21 scenarios pass at 75d2066a47; shell frame browser tests pass; shell and related node tests 415/415; `npm run verify` passed before the develop merge; `TestShell`/`TestFrontendContract` Go tests pass except `TestScriptLineStartMetadata` (accepted red by the lead: 501837 bytes here, 501665 on base, limit 500000); `TestBoardJSONGoldenParity` and `TestCSSClassesDoNotCollideAcrossModules` pass at 352f1fb0bc.
+
+Review: full (correctness, fit, test, performance) over 2f4942252811..75d2066a47, all at medium tier; no Critical or Important findings. 352f1fb0bc is a later comment-only move. A large-tier review of the capture-cancel rule is still requested before merge.
+
+Minor gaps left open: no test pins the insights frame's `docId`; the `resize` scenario's image-size assert only shows the supplied image is rendered.

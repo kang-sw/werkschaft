@@ -269,13 +269,13 @@ func TestRecordHolderNativeAutoIDT0RoundTrip(t *testing.T) {
 func TestRecordTurnStartBindingT0RoundTrip(t *testing.T) {
 	t.Parallel()
 	seed := Record{ReplyID: "r", Backend: BackendCodex, HolderID: "h1"}
-	if raw := string(mustJSON(t, seed)); strings.Contains(raw, "turn_start_holder_id") || strings.Contains(raw, "codex_prompt_seq") {
+	if raw := string(mustJSON(t, seed)); strings.Contains(raw, "turn_start_holder_id") || strings.Contains(raw, "turn_prompt_seq") {
 		t.Fatalf("empty members were written: %s", raw)
 	}
 	seed.setTurnStartSeq(7)
 	seed.markCodexPrompt()
 	if seed.TurnStartHolderID != "h1" || !seed.codexStartPending() {
-		t.Fatalf("stamped record: bound=%q marker=%d", seed.TurnStartHolderID, seed.CodexPromptSeq)
+		t.Fatalf("stamped record: bound=%q marker=%d", seed.TurnStartHolderID, seed.TurnPromptSeq)
 	}
 
 	olderWrite := func(edit func(*preSidecarRecord)) Record {
@@ -289,8 +289,8 @@ func TestRecordTurnStartBindingT0RoundTrip(t *testing.T) {
 		if err := json.Unmarshal(mustJSON(t, old), &next); err != nil {
 			t.Fatal(err)
 		}
-		if next.TurnStartHolderID != "h1" || next.CodexPromptSeq != 7 {
-			t.Fatalf("older rewrite dropped members: bound=%q marker=%d", next.TurnStartHolderID, next.CodexPromptSeq)
+		if next.TurnStartHolderID != "h1" || next.TurnPromptSeq != 7 {
+			t.Fatalf("older rewrite dropped members: bound=%q marker=%d", next.TurnStartHolderID, next.TurnPromptSeq)
 		}
 		return next
 	}
@@ -311,14 +311,14 @@ func TestRecordTurnStartBindingT0RoundTrip(t *testing.T) {
 	moved.resetHolder("h2", 2)
 	clearActiveTurn(&ended)
 	for name, rec := range map[string]Record{"new stamp": restamped, "new holder": moved, "turn end": ended} {
-		if rec.CodexPromptSeq != 0 || rec.codexStartPending() || rec.TurnStartSeq != 7 || rec.TurnStartHolderID != "h1" {
-			t.Errorf("%s: marker=%d boundary=%d bound=%q", name, rec.CodexPromptSeq, rec.TurnStartSeq, rec.TurnStartHolderID)
+		if rec.TurnPromptSeq != 0 || rec.codexStartPending() || rec.TurnStartSeq != 7 || rec.TurnStartHolderID != "h1" {
+			t.Errorf("%s: marker=%d boundary=%d bound=%q", name, rec.TurnPromptSeq, rec.TurnStartSeq, rec.TurnStartHolderID)
 		}
 	}
 	other := Record{Backend: BackendClaude, HolderID: "h1"}
 	other.setTurnStartSeq(7)
 	other.markCodexPrompt()
-	if other.CodexPromptSeq != 0 {
+	if other.TurnPromptSeq != 0 {
 		t.Fatal("another harness got a Codex marker")
 	}
 }

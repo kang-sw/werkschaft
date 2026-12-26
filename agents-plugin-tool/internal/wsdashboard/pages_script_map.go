@@ -64,7 +64,7 @@ type scriptFileRange struct {
 	StartLine  int    `json:"startLine"`
 	EndLine    int    `json:"endLine"`
 	LineStarts []int  `json:"-"`
-	LineDeltas string `json:"lineDeltas"`
+	LineCodes  string `json:"lineCodes"`
 }
 
 type scriptSourceMapData struct {
@@ -157,7 +157,7 @@ func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, in
 				StartLine:  startLine,
 				EndLine:    endLine,
 				LineStarts: lineStarts,
-				LineDeltas: lineStartDeltas(lineStarts),
+				LineCodes:  lineStartCodes(lineStarts),
 			})
 		}
 		source.WriteString(part.content)
@@ -225,15 +225,20 @@ func assembleDashboardScripts(read func(string) ([]byte, error)) ([]byte, script
 	}, nil
 }
 
-// Source line lengths are small; base36 deltas keep the served metadata
-// compact. The browser decodes once, lazily, only when exporting a location.
-func lineStartDeltas(starts []int) string {
+// lineStartCodes encodes the gaps between line starts as mixed-radix words with
+// no separators, [0-9a-z]*[A-Z]: the lowercase base-36 digits hold delta/26
+// (omitted when zero) and the terminating uppercase letter holds delta%26.
+// Source line lengths are small, so most lines take one or two bytes. The
+// browser decodes once, lazily, only when exporting a location.
+func lineStartCodes(starts []int) string {
 	var out strings.Builder
+	out.Grow(max(0, len(starts)-1) * 2)
 	for i := 1; i < len(starts); i++ {
-		if i > 1 {
-			out.WriteByte(',')
+		delta := starts[i] - starts[i-1]
+		if q := delta / 26; q != 0 {
+			out.WriteString(strconv.FormatInt(int64(q), 36))
 		}
-		out.WriteString(strconv.FormatInt(int64(starts[i]-starts[i-1]), 36))
+		out.WriteByte(byte('A' + delta%26))
 	}
 	return out.String()
 }

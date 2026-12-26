@@ -320,7 +320,7 @@ func TestCodexWorkerRecoveryFailures(t *testing.T) {
 	})
 	t.Run("no identity", func(t *testing.T) {
 		h := newCodexRecovery(t, pendingSteers("steer")...)
-		h.c.rec.CodexWorkerTurn = nil
+		h.c.rec.WorkerTurn = nil
 		h.mark(Event{ReplayGap: true})
 		h.mark(Event{ReplayDone: true})
 		h.failed(codexReadUnavailable, "1")

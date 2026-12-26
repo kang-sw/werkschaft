@@ -396,7 +396,7 @@ func TestCodexWorkerRejoinPromotedTurn(t *testing.T) {
 				text := w.steer(rejoinSteer{body: "promote"})
 				rec := w.record(w.id)
 				if !rec.TurnOpen || rec.TurnStartSeq < start || rec.TurnStartHolderID != w.holder ||
-					rec.CodexPromptSeq != 0 || rec.codexWorkerTurnID() != "turn-2" {
+					rec.TurnPromptSeq != 0 || rec.codexWorkerTurnID() != "turn-2" {
 					t.Fatalf("promoted turn: start=%d record=%+v", start, rec)
 				}
 

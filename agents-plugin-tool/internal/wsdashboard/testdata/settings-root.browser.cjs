@@ -6,6 +6,90 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, emptyBase, fixtureMode] = process.argv.slice(2);
 const pointerOnly = fixtureMode === 'pointer-only';
 
+// followFooter checks the painted mini, centre hits, and the left/alert/right
+// edges, including every visible right-hand control. Also require the expected
+// controls to be there and actually operate the button at its measured centre.
+async function checkNarrowAlerts(page, footer, lang, entries) {
+  const table = require(`../../wsi18n/tables/${lang}.json`);
+  const heading = table['js.usage.heading'], weekly = table['js.usage.weekly'];
+  const name = percent => table['js.usage.footer_summary'].replace('{0}', heading).replace('{1}',
+    `Claude ${table['js.usage.fivehour']} 20%, ${weekly} 53%; Codex / GPT ${weekly} ${percent}%`);
+  const bar = page.locator('#shell-bottom.bu');
+  const button = percent => bar.getByRole('button', { name: name(percent), exact: true });
+  const dialog = page.getByRole('dialog', { name: heading, exact: true });
+  const short = 'Approval waiting', long = 'Approval waiting for a tool call that has been running in another session';
+
+  async function check(width, text, optional = false) {
+    const tag = `${lang}@${width} ${text === long ? 'long' : 'short'}${optional ? ' +triggers' : ''}`;
+    await setAlert(page, text);
+    const m = await footer.to(width, tag);
+    assert.equal(m.seen.handle, 'mini', tag);
+    assert.equal(m.kids[0].w, 24, tag);
+    assert.deepEqual(m.kids.slice(1).map(k => k.id), optional
+      ? ['ephemeral-trigger', 'locks-trigger', 'holders-trigger'] : ['locks-trigger'], tag);
+    assert.equal(await bar.locator('.d-ins-entry').evaluate(el => getComputedStyle(el).display), 'none', tag);
+    const counts = await bar.locator('#locks-trigger .lk-n').evaluateAll(nodes => nodes.map(el => {
+      const r = el.getBoundingClientRect(), host = el.closest('button').getBoundingClientRect();
+      return /^\d+$/.test(el.textContent) && getComputedStyle(el).visibility === 'visible' &&
+        r.width > 0 && r.left >= host.left && r.right <= host.right && el.scrollWidth <= el.clientWidth;
+    }));
+    assert.deepEqual(counts, [true, true], `${tag}: local and remote lock counts stay readable`);
+
+    const alert = await bar.locator('#talert').evaluate(el => {
+      const css = getComputedStyle(el), rect = el.getBoundingClientRect(), parent = el.parentElement.getBoundingClientRect();
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = css.font;
+      return {
+        text: el.textContent, overflow: el.scrollWidth - el.clientWidth,
+        visible: css.visibility === 'visible' && rect.height > 0 && rect.left >= parent.left - .5 && rect.right <= parent.right + .5,
+        room: el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+        // The first character on the line remains even when it has to clip.
+        ellipsis: ctx.measureText(el.textContent[0] + '…').width,
+        style: [css.display, css.whiteSpace, css.overflowX, css.textOverflow]
+      };
+    });
+    const detail = `${tag}: ${JSON.stringify(alert)}`;
+    assert.equal(alert.text, text, detail);
+    assert.ok(alert.visible && alert.room >= alert.ellipsis, detail);
+    assert.deepEqual(alert.style, ['block', 'nowrap', 'hidden', 'ellipsis'], detail);
+    if (text === long) assert.ok(alert.overflow > 0, `long alert must overflow, ${detail}`);
+
+    const toggle = bar.locator('.usage-toggle');
+    assert.equal(await toggle.getAttribute('aria-label'), name(38), tag);
+    assert.ok(await button(38).isVisible(), `${tag}: mini exposes the localized levels`);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false', tag);
+    const edges = await toggle.evaluate(el => {
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = (px, py) => el.contains(document.elementFromPoint(px, py));
+      return { left: hit(r.left + 1, y), right: hit(r.right - 1, y), top: hit(x, r.top + 1), bottom: hit(x, r.bottom - 1) };
+    });
+    assert.deepEqual(edges, { left: true, right: true, top: true, bottom: true }, `${tag}: all four usage button edges accept pointer hits`);
+    const box = await toggle.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await dialog.waitFor({ state: 'visible' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true', tag);
+    await page.keyboard.press('Escape');
+    await page.locator('.usage-pop').waitFor({ state: 'hidden' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false', tag);
+    if (optional) await button(39).waitFor({ state: 'visible' });
+  }
+
+  for (const width of [600, 560, 390, 360]) {
+    await check(width, short);
+    await check(width, long);
+  }
+  if (lang === 'en') {
+    await addOptionalTriggers(page);
+    // Opening the popover requests a refresh. The mini must expose its new value too.
+    const refreshed = structuredClone(entries);
+    refreshed[1].windows[0].percent = 39;
+    await page.route(url => url.origin === base && url.pathname === '/rail/usage' && url.searchParams.has('refresh'),
+      route => route.fulfill({ json: { entries: refreshed, warnPercent: 80, critPercent: 95 } }), { times: 1 });
+    await check(600, long, true);
+    await removeOptionalTriggers(page);
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -326,6 +410,7 @@ const pointerOnly = fixtureMode === 'pointer-only';
       for (const w of [1700, 1100, 901, 1100, 700, 640, 601, 560]) {
         assert.ok((await footer.to(w, `${lang}+alert`)).alert > 0, `${lang}@${w}: the alert is on`);
       }
+      if (['en', 'pt-BR', 'de', 'ko'].includes(lang)) await checkNarrowAlerts(mp, footer, lang, entries);
       await setAlert(mp, '');
       // Wide counts: Memo keeps its number and Updates shows a dot, inside their buttons.
       await mp.evaluate(() => {

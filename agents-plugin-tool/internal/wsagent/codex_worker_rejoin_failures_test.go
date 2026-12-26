@@ -45,17 +45,17 @@ func TestCodexWorkerRejoinFailures(t *testing.T) {
 			answer: reply(func(w *codexRejoin) string {
 				return w.saved("idle", savedTurn("turn-2", "interrupted", prompt, partial))
 			})},
-		{name: "no identity", reason: codexReadUnavailable, edit: func(rec *Record) { rec.CodexWorkerTurn = nil }},
+		{name: "no identity", reason: codexReadUnavailable, edit: func(rec *Record) { rec.WorkerTurn = nil }},
 		{name: "identity of an earlier holder", reason: codexReadUnavailable, edit: func(rec *Record) {
-			turn := *rec.CodexWorkerTurn
+			turn := *rec.WorkerTurn
 			turn.HolderID = "earlier-holder"
-			rec.CodexWorkerTurn = &turn
+			rec.WorkerTurn = &turn
 		}},
 		{name: "identity of an earlier turn", reason: codexReadUnavailable, edit: func(rec *Record) {
 			// An older writer opens a turn without touching the field.
-			turn := *rec.CodexWorkerTurn
+			turn := *rec.WorkerTurn
 			turn.ID, turn.StartSeq = "turn-1", 0
-			rec.CodexWorkerTurn = &turn
+			rec.WorkerTurn = &turn
 		}},
 	} {
 		for _, transport := range codexTransports {

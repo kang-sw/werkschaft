@@ -31,8 +31,8 @@ func settleActivitySegment(rec *Record, now int64) {
 // clearActiveTurn ends the own-turn identity without settling: a legacy turn
 // start is promoted into the segment first, an open segment is kept.
 func clearActiveTurn(rec *Record) {
-	rec.CodexPromptSeq = 0
-	rec.CodexWorkerTurn = nil
+	rec.TurnPromptSeq = 0
+	rec.WorkerTurn = nil
 	if rec.Parent == nil || !rec.TurnOpen || rec.TurnStartedAt == 0 {
 		return
 	}
@@ -101,7 +101,7 @@ func (c *conv) waitsInactive() bool {
 		return false
 	}
 	if replyID != "" {
-		if real, _ := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID}); real {
+		if real, _, _ := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID}); real {
 			return false
 		}
 	}

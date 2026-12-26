@@ -7488,6 +7488,7 @@
   "js.usage.estimated": "No record (estimated)",
   "js.usage.estimatedtitle": "no record (estimated)",
   "js.usage.fivehour": "5-hour",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "Hover a row to focus on charts",
   "js.usage.group1_title": "External CLI harness plans & slots",
   "js.usage.group2_body": "Connect OpenRouter in Account settings to track 3h spend & balance, or Werk (OpenAI)",

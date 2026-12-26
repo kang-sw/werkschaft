@@ -18,23 +18,23 @@ func (rec *Record) clearHolderIdle() {
 
 func (rec *Record) setTurnStartSeq(seq uint64) {
 	rec.TurnStartSeq, rec.TurnStartHolderID = seq, rec.HolderID
-	rec.CodexPromptSeq = 0
-	rec.CodexWorkerTurn = nil
+	rec.TurnPromptSeq = 0
+	rec.WorkerTurn = nil
 }
 
 // markCodexPrompt records that the boundary just stamped is a Codex prompt
 // still awaiting its turn start. Only prompt dispatch may call it: a turn
 // already running at a stamp may have started before the boundary.
 func (rec *Record) markCodexPrompt() {
-	if rec.Backend == BackendCodex {
-		rec.CodexPromptSeq = rec.TurnStartSeq
+	if identifiesWorkerTurns(rec.Backend) {
+		rec.TurnPromptSeq = rec.TurnStartSeq
 	}
 }
 
 // codexStartPending compares holder and sequence, so a marker an older writer
 // left behind proves nothing.
 func (rec Record) codexStartPending() bool {
-	return rec.CodexPromptSeq != 0 && rec.CodexPromptSeq == rec.TurnStartSeq &&
+	return rec.TurnPromptSeq != 0 && rec.TurnPromptSeq == rec.TurnStartSeq &&
 		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID
 }
 
@@ -65,7 +65,7 @@ func (rec Record) bindCodexTurn(id string) *codexWorkerTurn {
 // ownsCodexTurn reports whether turn was bound to the worker turn open now.
 // Boundary 0 is valid: it is normal for a holder's first turn.
 func (rec Record) ownsCodexTurn(turn *codexWorkerTurn) bool {
-	return turn != nil && turn.ID != "" && rec.Backend == BackendCodex &&
+	return turn != nil && turn.ID != "" && identifiesWorkerTurns(rec.Backend) &&
 		!rec.Lead && rec.Parent != nil && rec.TurnOpen &&
 		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID &&
 		turn.HolderID == rec.HolderID && turn.StartSeq == rec.TurnStartSeq
@@ -74,17 +74,17 @@ func (rec Record) ownsCodexTurn(turn *codexWorkerTurn) bool {
 // codexWorkerTurnID is the Codex id of the open worker turn, "" when none is
 // proven.
 func (rec Record) codexWorkerTurnID() string {
-	if !rec.ownsCodexTurn(rec.CodexWorkerTurn) {
+	if !rec.ownsCodexTurn(rec.WorkerTurn) {
 		return ""
 	}
-	return rec.CodexWorkerTurn.ID
+	return rec.WorkerTurn.ID
 }
 
 func (rec *Record) resetHolder(id string, pid int) {
 	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 	rec.HolderNativeAutoID = ""
-	rec.CodexPromptSeq = 0
-	rec.CodexWorkerTurn = nil
+	rec.TurnPromptSeq = 0
+	rec.WorkerTurn = nil
 	rec.clearHolderIdle()
 }
 

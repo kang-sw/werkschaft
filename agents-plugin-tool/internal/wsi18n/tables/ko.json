@@ -7488,6 +7488,7 @@
   "js.usage.estimated": "기록 없음 (추정)",
   "js.usage.estimatedtitle": "기록 없음 (추정)",
   "js.usage.fivehour": "5시간",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "행에 마우스를 올리면 그래프에서 강조",
   "js.usage.group1_title": "외부 CLI 하네스 플랜 · 슬롯",
   "js.usage.group2_body": "계정 설정에서 OpenRouter를 연결하면 3시간 사용량과 잔액을 확인할 수 있습니다. Werk (OpenAI)도 지원합니다",

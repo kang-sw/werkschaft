@@ -7488,6 +7488,7 @@
   "js.usage.estimated": "Aucun relevé (estimation)",
   "js.usage.estimatedtitle": "aucun relevé (estimation)",
   "js.usage.fivehour": "5 heures",
+  "js.usage.footer_summary": "{0} : {1}",
   "js.usage.group1_hint": "Survolez une ligne pour la mettre en évidence",
   "js.usage.group1_title": "Forfaits et emplacements des harnais CLI",
   "js.usage.group2_body": "Connectez OpenRouter dans les paramètres du compte pour suivre dépenses et solde (3h), ou Werk (OpenAI)",

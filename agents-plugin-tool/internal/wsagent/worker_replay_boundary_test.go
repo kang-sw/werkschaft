@@ -315,7 +315,7 @@ func TestWorkerReplayCodexStartedTurn(t *testing.T) {
 					next = start + 1
 					// A marker the previous daemon left behind, as if the start
 					// was never seen, does not excuse a loss past its boundary.
-					rewriteRecord(t, h, id, func(rec *Record) { rec.CodexPromptSeq = rec.TurnStartSeq })
+					rewriteRecord(t, h, id, func(rec *Record) { rec.TurnPromptSeq = rec.TurnStartSeq })
 				}
 				loseReplayBefore(h, holder, mode, next)
 				rejoinReplayDaemon(t, h)
@@ -366,8 +366,8 @@ func TestWorkerReplayCodexPromptAwaitingStart(t *testing.T) {
 		ok   bool
 	}{
 		{name: "awaiting start", ok: true},
-		{name: "marker absent", edit: func(rec *Record) { rec.CodexPromptSeq = 0 }},
-		{name: "marker of another sequence", edit: func(rec *Record) { rec.CodexPromptSeq-- }},
+		{name: "marker absent", edit: func(rec *Record) { rec.TurnPromptSeq = 0 }},
+		{name: "marker of another sequence", edit: func(rec *Record) { rec.TurnPromptSeq-- }},
 		{name: "marker of another holder", edit: func(rec *Record) { rec.TurnStartHolderID = "earlier-holder" }},
 		{name: "loss past the marker", past: 1},
 	} {
@@ -376,8 +376,8 @@ func TestWorkerReplayCodexPromptAwaitingStart(t *testing.T) {
 				h, got := workerRecoveryHarness(t, BackendCodex, true)
 				withholdSecondCodexStart(h)
 				id, holder, boundary := openSecondWorkerTurn(t, h, BackendCodex)
-				if rec := h.record(id); rec.CodexPromptSeq != boundary {
-					t.Fatalf("prompt marker = %d, want boundary %d", rec.CodexPromptSeq, boundary)
+				if rec := h.record(id); rec.TurnPromptSeq != boundary {
+					t.Fatalf("prompt marker = %d, want boundary %d", rec.TurnPromptSeq, boundary)
 				}
 				stopReplayDaemon(h)
 				if tc.edit != nil {
@@ -396,7 +396,7 @@ func TestWorkerReplayCodexPromptAwaitingStart(t *testing.T) {
 				}
 				h.holders.out(holder, codexStarted("t2"), codexReplyItem("t2", "second result"), codexSyntheticEnd("t2", "", "completed"))
 				assertSecondTurnSettledOnce(t, h, got, id, TurnDone, "second result")
-				if marker := h.record(id).CodexPromptSeq; marker != 0 {
+				if marker := h.record(id).TurnPromptSeq; marker != 0 {
 					t.Fatalf("settled turn kept prompt marker %d", marker)
 				}
 			})
@@ -436,8 +436,8 @@ func TestWorkerReplayCodexPromotedTurn(t *testing.T) {
 				})
 				rec := h.record(id)
 				boundary := rec.TurnStartSeq
-				if boundary < start || rec.TurnStartHolderID != holder || rec.CodexPromptSeq != 0 {
-					t.Fatalf("promoted boundary=%d start=%d bound=%q marker=%d", boundary, start, rec.TurnStartHolderID, rec.CodexPromptSeq)
+				if boundary < start || rec.TurnStartHolderID != holder || rec.TurnPromptSeq != 0 {
+					t.Fatalf("promoted boundary=%d start=%d bound=%q marker=%d", boundary, start, rec.TurnStartHolderID, rec.TurnPromptSeq)
 				}
 				// Retire the steer, so only the missing start can make this a loss.
 				h.holders.out(holder, codexSyntheticNotification("item/started", map[string]any{"threadId": "codex-s1", "turnId": "t2",

@@ -7488,6 +7488,7 @@
   "js.usage.estimated": "Sin registro (estimado)",
   "js.usage.estimatedtitle": "sin registro (estimado)",
   "js.usage.fivehour": "5 horas",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "Pasa el cursor sobre una fila para resaltarla",
   "js.usage.group1_title": "Planes y ranuras de harness CLI externos",
   "js.usage.group2_body": "Conecta OpenRouter en Ajustes de cuenta para ver el gasto y saldo cada 3 h, o Werk (OpenAI)",

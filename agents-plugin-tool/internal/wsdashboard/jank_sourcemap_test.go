@@ -2,9 +2,13 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,13 +111,17 @@ func TestAssembleDashboardScriptsNonASCIIBoundary(t *testing.T) {
 	if sm.TotalChars != uA+uB+uC || sm.TotalLines != 2 {
 		t.Fatalf("totals = (%d chars, %d lines), want (%d, 2)", sm.TotalChars, sm.TotalLines, uA+uB+uC)
 	}
-	if !reflect.DeepEqual(sm.Files[0], scriptFileRange{File: "a.js", StartChar: 0, EndChar: uA, StartLine: 1, EndLine: 1, LineStarts: []int{0, uA}, LineDeltas: strconv.FormatInt(int64(uA), 36)}) {
+	// Literal codes keep the encoder from only being checked against itself.
+	if sm.Files[0].LineCodes != "N" || sm.Files[2].LineCodes != "J" {
+		t.Fatalf("line codes = %q, %q; want \"N\", \"J\"", sm.Files[0].LineCodes, sm.Files[2].LineCodes)
+	}
+	if !reflect.DeepEqual(sm.Files[0], scriptFileRange{File: "a.js", StartChar: 0, EndChar: uA, StartLine: 1, EndLine: 1, LineStarts: []int{0, uA}, LineCodes: lineStartCodes([]int{0, uA})}) {
 		t.Fatalf("file 0 = %+v", sm.Files[0])
 	}
 	if !reflect.DeepEqual(sm.Files[1], scriptFileRange{File: "b.js", StartChar: uA, EndChar: uA + uB, StartLine: 2, EndLine: 2, LineStarts: []int{0}}) {
 		t.Fatalf("file 1 = %+v", sm.Files[1])
 	}
-	if !reflect.DeepEqual(sm.Files[2], scriptFileRange{File: "c.js", StartChar: uA + uB, EndChar: uA + uB + uC, StartLine: 2, EndLine: 2, LineStarts: []int{0, uC}, LineDeltas: strconv.FormatInt(int64(uC), 36)}) {
+	if !reflect.DeepEqual(sm.Files[2], scriptFileRange{File: "c.js", StartChar: uA + uB, EndChar: uA + uB + uC, StartLine: 2, EndLine: 2, LineStarts: []int{0, uC}, LineCodes: lineStartCodes([]int{0, uC})}) {
 		t.Fatalf("file 2 = %+v", sm.Files[2])
 	}
 }
@@ -304,6 +312,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 // Check every emitted offset against the actual embedded fragments, not a
 // proportional estimate: long lines, astral runes and shared-line joins matter.
 func TestScriptLineStartMetadata(t *testing.T) {
+	wsdevassets.Revert()
 	a, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)
@@ -316,14 +325,23 @@ func TestScriptLineStartMetadata(t *testing.T) {
 	if len(inlineRanges) == 0 {
 		inlineRanges = sm.Files
 	}
-	for _, group := range []struct {
+	type rangeGroup struct {
 		source string
 		ranges []scriptFileRange
-	}{
+	}
+	groups := []rangeGroup{
 		{string(a.data.Script), sm.Files},
 		{a.files[a.data.FrameScriptFile].body, sm.FrameFiles},
 		{normalizeInlineScript(string(a.data.Script)), inlineRanges},
-	} {
+	}
+	for name, ranges := range sm.ResourceFiles {
+		file, ok := a.files[name]
+		if !ok {
+			t.Fatalf("resource %s is not served", name)
+		}
+		groups = append(groups, rangeGroup{file.body, ranges})
+	}
+	for _, group := range groups {
 		units := utf16.Encode([]rune(group.source))
 		for _, f := range group.ranges {
 			fragment := units[f.StartChar:f.EndChar]
@@ -333,9 +351,17 @@ func TestScriptLineStartMetadata(t *testing.T) {
 					want = append(want, i+1)
 				}
 			}
-			starts := testLineStarts(f)
+			starts := testLineStarts(t, f)
 			if !reflect.DeepEqual(starts, want) {
 				t.Fatalf("%s line index differs", f.File)
+			}
+			// Parity with the previous base36-comma wire format.
+			legacy, err := decodeLegacyLineDeltas(encodeLegacyLineDeltas(want))
+			if err != nil {
+				t.Fatalf("%s legacy round trip: %v", f.File, err)
+			}
+			if !reflect.DeepEqual(starts, legacy) {
+				t.Fatalf("%s line starts differ from the legacy encoding", f.File)
 			}
 			wantLine := 1
 			for pos := range fragment {
@@ -352,12 +378,6 @@ func TestScriptLineStartMetadata(t *testing.T) {
 	if scriptHash([]byte(a.data.InlineScript)) != sm.InlineHash {
 		t.Fatal("served inline bytes do not match their identity")
 	}
-	t.Logf("compact source map: %d bytes", len(a.data.ScriptSourceMap))
-	// 21f8288be8d9 added the model-picker module, bringing the compact map to
-	// approximately 450.3 KiB while retaining the metadata checks above.
-	if len(a.data.ScriptSourceMap) > 500000 {
-		t.Fatalf("compact source map grew to %d bytes after the 21f8288be8d9 model-picker addition (expected ~450.3 KiB)", len(a.data.ScriptSourceMap))
-	}
 	if sm.InlineHash == sm.BundleHash && len(sm.InlineFiles) != 0 {
 		t.Fatal("duplicate inline line metadata")
 	}
@@ -370,6 +390,113 @@ func TestScriptLineStartMetadata(t *testing.T) {
 	}
 	if string(a.data.withInlineOrigin("http://localhost:1234").InlineSourceURL) != "\n//# sourceURL=http://localhost:1234/s/"+sm.InlineScriptFile+"\n" {
 		t.Fatal("inline sourceURL must name the indexed bytes")
+	}
+
+	// The size ceiling is only meaningful with every generated module present.
+	// It runs last so an unbuilt skip never drops the assertions above.
+	missing, err := missingSourceMapGeneratedModules(func(name string) ([]byte, error) {
+		return generatedAssetFrom(nil, name)
+	})
+	if err != nil {
+		t.Fatalf("read generated modules: %v", err)
+	}
+	if len(missing) > 0 {
+		msg := fmt.Sprintf("frontend build has not run; node frontend/build.mjs emits %s", strings.Join(missing, ", "))
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal(msg)
+		}
+		t.Skip(msg)
+	}
+	t.Logf("compact source map: %d bytes", len(a.data.ScriptSourceMap))
+	if len(a.data.ScriptSourceMap) > 500000 {
+		t.Fatalf("compact source map grew to %d bytes (limit 500000)", len(a.data.ScriptSourceMap))
+	}
+}
+
+// sourceMapGeneratedModules derives the generated modules whose bytes feed the
+// source map from the script manifests themselves.
+func sourceMapGeneratedModules() []string {
+	var modules []string
+	for _, manifest := range [][]string{
+		dashboardScriptFiles,
+		dashboardMentionScriptFiles,
+		dashboardOverviewLeadScriptFiles,
+		dashboardCardsLeadScriptFiles,
+		dashboardShellScriptFiles,
+		generatedCommandScriptFiles,
+		filesScriptFiles,
+		{filesSortGroupModule},
+		trackerScriptFiles,
+		{commandShortcutModule},
+		{captureSerializationModule},
+		railScriptFiles,
+		usageScriptFiles,
+		cardsScriptFiles,
+		overviewScriptFiles,
+		previewScriptFiles,
+		dashboardWebScriptFiles,
+	} {
+		for _, name := range manifest {
+			if generatedModuleName.MatchString(name) {
+				modules = append(modules, name)
+			}
+		}
+	}
+	slices.Sort(modules)
+	return slices.Compact(modules)
+}
+
+// missingSourceMapGeneratedModules reports the modules that are absent or empty.
+// Any other read failure is returned.
+func missingSourceMapGeneratedModules(read func(string) ([]byte, error)) ([]string, error) {
+	var missing []string
+	for _, name := range sourceMapGeneratedModules() {
+		raw, err := read(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			missing = append(missing, name)
+		case err != nil:
+			return nil, fmt.Errorf("%s: %w", name, err)
+		case len(raw) == 0:
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
+}
+
+func TestScriptLineStartMetadataMissingModuleGuard(t *testing.T) {
+	modules := sourceMapGeneratedModules()
+	if len(modules) == 0 || !slices.IsSorted(modules) || len(slices.Compact(slices.Clone(modules))) != len(modules) {
+		t.Fatalf("modules must be non-empty, sorted and unique: %v", modules)
+	}
+	for _, want := range []string{"capture-serialization.mjs", "files-sort-group-classic.mjs", "model-picker-classic.mjs", "command-modal-classic.mjs"} {
+		if !slices.Contains(modules, want) {
+			t.Fatalf("modules lack %s: %v", want, modules)
+		}
+	}
+
+	missing, err := missingSourceMapGeneratedModules(func(string) ([]byte, error) { return []byte("x"), nil })
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("all present: missing=%v err=%v", missing, err)
+	}
+
+	absent, empty := modules[0], modules[len(modules)-1]
+	missing, err = missingSourceMapGeneratedModules(func(name string) ([]byte, error) {
+		switch name {
+		case absent:
+			return nil, fmt.Errorf("open %s: %w", name, fs.ErrNotExist)
+		case empty:
+			return nil, nil
+		}
+		return []byte("x"), nil
+	})
+	if err != nil || !reflect.DeepEqual(missing, []string{absent, empty}) {
+		t.Fatalf("absent and empty: missing=%v err=%v", missing, err)
+	}
+
+	_, err = missingSourceMapGeneratedModules(func(string) ([]byte, error) { return nil, fs.ErrPermission })
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("unexpected read error = %v, want fs.ErrPermission", err)
 	}
 }
 
@@ -416,7 +543,7 @@ func TestScriptResourceLineMetadata(t *testing.T) {
 					starts = append(starts, i+1)
 				}
 			}
-			if !reflect.DeepEqual(testLineStarts(r), starts) {
+			if !reflect.DeepEqual(testLineStarts(t, r), starts) {
 				t.Fatalf("%s offsets differ", r.File)
 			}
 		}
@@ -427,18 +554,95 @@ func TestScriptResourceLineMetadata(t *testing.T) {
 	}
 }
 
-func testLineStarts(f scriptFileRange) []int {
+func testLineStarts(t *testing.T, f scriptFileRange) []int {
+	t.Helper()
 	if f.LineStarts != nil {
 		return f.LineStarts
 	}
-	out := []int{0}
-	if f.LineDeltas != "" {
-		for _, delta := range strings.Split(f.LineDeltas, ",") {
-			n, _ := strconv.ParseInt(delta, 36, 32)
-			out = append(out, out[len(out)-1]+int(n))
+	starts, err := decodeLineStartCodes(f.LineCodes)
+	if err != nil {
+		t.Fatalf("%s line codes: %v", f.File, err)
+	}
+	return starts
+}
+
+func decodeLineStartCodes(codes string) ([]int, error) {
+	starts := []int{0}
+	q, hasDigits := 0, false
+	for i := 0; i < len(codes); i++ {
+		switch c := codes[i]; {
+		case c >= 'A' && c <= 'Z':
+			starts = append(starts, starts[len(starts)-1]+q*26+int(c-'A'))
+			q, hasDigits = 0, false
+		case c >= '0' && c <= '9':
+			q, hasDigits = q*36+int(c-'0'), true
+		case c >= 'a' && c <= 'z':
+			q, hasDigits = q*36+int(c-'a')+10, true
+		default:
+			return nil, fmt.Errorf("invalid byte %q at %d", c, i)
 		}
 	}
-	return out
+	if hasDigits {
+		return nil, errors.New("unterminated delta")
+	}
+	return starts, nil
+}
+
+func encodeLegacyLineDeltas(starts []int) string {
+	deltas := make([]string, 0, len(starts))
+	for i := 1; i < len(starts); i++ {
+		deltas = append(deltas, strconv.FormatInt(int64(starts[i]-starts[i-1]), 36))
+	}
+	return strings.Join(deltas, ",")
+}
+
+func decodeLegacyLineDeltas(encoded string) ([]int, error) {
+	starts := []int{0}
+	if encoded == "" {
+		return starts, nil
+	}
+	for _, delta := range strings.Split(encoded, ",") {
+		n, err := strconv.ParseInt(delta, 36, 32)
+		if err != nil {
+			return nil, err
+		}
+		starts = append(starts, starts[len(starts)-1]+int(n))
+	}
+	return starts, nil
+}
+
+func TestLineStartCodesRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		starts []int
+		codes  string
+	}{
+		{[]int{0}, ""},
+		{[]int{0, 0}, "A"},
+		{[]int{0, 1}, "B"},
+		{[]int{0, 25}, "Z"},
+		{[]int{0, 26}, "1A"},
+		{[]int{0, 91}, "3N"},
+		{[]int{0, 935}, "zZ"},
+		{[]int{0, 936}, "10A"},
+		{[]int{0, 100000}, "2yuE"},
+		{[]int{0, 1, 27, 27, 963, 100963}, "B1AA10A2yuE"},
+	} {
+		if got := lineStartCodes(tc.starts); got != tc.codes {
+			t.Fatalf("lineStartCodes(%v) = %q, want %q", tc.starts, got, tc.codes)
+		}
+		got, err := decodeLineStartCodes(tc.codes)
+		if err != nil || !reflect.DeepEqual(got, tc.starts) {
+			t.Fatalf("decodeLineStartCodes(%q) = %v, %v; want %v", tc.codes, got, err, tc.starts)
+		}
+	}
+}
+
+func TestLineStartCodesRejectsMalformed(t *testing.T) {
+	for _, codes := range []string{"0", "3", ",", "B,C", "A0"} {
+		if got, err := decodeLineStartCodes(codes); err == nil {
+			t.Fatalf("decodeLineStartCodes(%q) = %v, want an error", codes, got)
+		}
+	}
 }
 
 func TestAssembleInlineCRLFMetadata(t *testing.T) {
