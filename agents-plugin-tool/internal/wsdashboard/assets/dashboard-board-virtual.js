@@ -301,7 +301,9 @@
     var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
-      if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
+      // The client-only ask jump bar (.wb-pg-ui) stays beside the kept asks;
+      // serializing it would hydrate an orphan clone its pager never owns.
+      if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (n.classList && n.classList.contains("wb-pg-ui") || virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
       ch.push(n);
       if (discard) continue;
       var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
