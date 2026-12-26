@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -125,6 +126,21 @@ type AgentLiveHost interface {
 // AgentAuditHost receives the daemon's audit sink before Start.
 type AgentAuditHost interface {
 	SetAuditSink(wsaudit.Sink)
+}
+
+// AgentLiveTokenHost is an optional AgentHost that publishes its live bearer
+// values for exact-value redaction. It grants no other access to the host.
+// LiveTokens takes no lock; its method value is a wsredact.LiveLookup.
+type AgentLiveTokenHost interface {
+	LiveTokens() *wsredact.LiveTokens
+}
+
+// liveTokens is the agent host's live credential lookup, nil without one.
+func (d *Daemon) liveTokens() wsredact.LiveLookup {
+	if host, ok := d.agents.(AgentLiveTokenHost); ok {
+		return host.LiveTokens
+	}
+	return nil
 }
 
 // AgentMetaHost is an optional AgentHost that binds the daemon's shared SQLite

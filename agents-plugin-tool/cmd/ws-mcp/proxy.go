@@ -861,6 +861,9 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		opts.ExtChat = d
 	}
 	if h.agents != nil {
+		if source, ok := h.agents.(wsdashboard.AgentLiveTokenHost); ok {
+			opts.LiveTokens = source.LiveTokens
+		}
 		if source, ok := h.agents.(mcp.AgentBackendRegistry); ok {
 			opts.AgentBackends = source
 		}

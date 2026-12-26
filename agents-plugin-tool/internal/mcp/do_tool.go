@@ -663,6 +663,12 @@ func doPreview(text string, keys ...string) string {
 	return text
 }
 
+// doPreview masks the daemon's live credentials before the preview's own
+// redaction and cap.
+func (s *Server) doPreview(text string, keys ...string) string {
+	return doPreview(s.liveTokens.Mask(text), keys...)
+}
+
 func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, state *doCallState, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
@@ -676,7 +682,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	preview := "curl: HTTP request"
 	if canonical != curlTool {
 		input, _ := json.Marshal(args)
-		preview = doPreview(string(input), callerKey, innerKey)
+		preview = s.doPreview(string(input), callerKey, innerKey)
 	}
 	audit := func(kind wsaudit.Kind, out string, ok bool) {
 		// Curl emits metadata-only envelopes at the shared dispatch boundary.
@@ -706,7 +712,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		if kind == wsaudit.KindToolCall {
 			ev.In = preview
 		} else {
-			ev.Out = doPreview(out, callerKey, innerKey)
+			ev.Out = s.doPreview(out, callerKey, innerKey)
 			ev.Meta["ok"], ev.Meta["duration_ms"] = ok, time.Since(started).Milliseconds()
 		}
 		// Sink's contract is a prompt, memory-only append; store backpressure
@@ -758,7 +764,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 			}
 		}
 	}
-	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	result := wsdo.CallResult{Value: text, Summary: s.doPreview(text, callerKey, innerKey)}
 	if canonical == curlTool {
 		result.Summary = "curl: HTTP request completed"
 		if failed {
@@ -787,7 +793,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 		if warning != "" {
 			result.HasWarning = true
-			result.Summary = doPreview(warning, callerKey, innerKey)
+			result.Summary = s.doPreview(warning, callerKey, innerKey)
 		}
 	}
 	if failed {

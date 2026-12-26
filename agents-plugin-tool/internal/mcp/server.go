@@ -33,6 +33,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
@@ -94,6 +95,7 @@ type Server struct {
 	root                   string
 	version                string
 	sourceCommit           string
+	liveTokens             wsredact.LiveLookup // ServerOptions.LiveTokens
 	notes                  *wsnote.Cache
 	noteBindings           sync.Map // session keys already bound on this connection
 	rootMu                 sync.RWMutex

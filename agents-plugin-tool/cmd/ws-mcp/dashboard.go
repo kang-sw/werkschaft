@@ -66,6 +66,27 @@ func dashboardCommand(args []string) {
 	}
 }
 
+// The surfaces find the lookup by type assertion, which would fail silently.
+var _ wsdashboard.AgentLiveTokenHost = (*wsagent.Runner)(nil)
+
+// daemonEphemeralPoolOptions binds the daemon's ephemeral pool to its runner.
+func daemonEphemeralPoolOptions(agents *wsagent.Runner, accountSlots *wscred.AccountSlotRegistry, onTokenUsage func(wsagent.TokenUsageDelta), scratchRoot string) wsagent.EphemeralPoolOptions {
+	backends := make(map[string]wsagent.Backend)
+	for name, reg := range agents.BackendRegistrations() {
+		if reg.Backend != nil {
+			backends[name] = reg.Backend
+		}
+	}
+	return wsagent.EphemeralPoolOptions{
+		Backends:            backends,
+		OnTokenUsage:        onTokenUsage,
+		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
+		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
+		ScratchRoot:         scratchRoot,
+		LiveTokens:          agents.LiveTokens,
+	}
+}
+
 // hooks.admission runs at the same pre-lock boundary as detached desktop preflight.
 func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	totalPhase := wsstate.BeginStartupPhase()
@@ -356,19 +377,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
 	labels.agents.Store(agents)
-	poolBackends := make(map[string]wsagent.Backend)
-	for name, reg := range agents.BackendRegistrations() {
-		if reg.Backend != nil {
-			poolBackends[name] = reg.Backend
-		}
-	}
-	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:            poolBackends,
-		OnTokenUsage:        callHarnessTokenUsage,
-		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
-		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
-		ScratchRoot:         companionScratchRoot(dir, logw),
-	})
+	ephemeralPool := wsagent.NewEphemeralPool(daemonEphemeralPoolOptions(agents, accountSlots, callHarnessTokenUsage, companionScratchRoot(dir, logw)))
 	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
 		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
 	} else {

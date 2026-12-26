@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Transcript host: caller-scoped search and verbatim reads over one
@@ -187,6 +188,7 @@ func (d *Daemon) transcriptOwns(caller, callerKey, target string) (string, bool)
 type transcriptScope struct {
 	caller, id string
 	secrets    []string
+	live       wsredact.LiveLookup
 	ringDir    string      // retained ring dir (hot or archived), "" when none
 	audit      auditViewer // nil when the audit store is unavailable
 	ringExcl   []string    // ring kinds duplicating audit capture (C1 rule)
@@ -210,7 +212,7 @@ func (d *Daemon) transcriptScope(caller, callerKey, target string) (transcriptSc
 			return transcriptScope{}, ErrTranscriptNotOwned
 		}
 	}
-	sc := transcriptScope{caller: caller, id: target, fp: caller + "\x00" + target}
+	sc := transcriptScope{caller: caller, id: target, fp: caller + "\x00" + target, live: d.liveTokens()}
 	for _, k := range []string{callerKey, d.transcriptWSKey(caller), targetKey} {
 		if k = strings.TrimSpace(k); k != "" {
 			sc.secrets = append(sc.secrets, k)
@@ -261,7 +263,7 @@ func (sc transcriptScope) scrub(s string) string {
 	if s == "" {
 		return s
 	}
-	return wscompact.Scrub(s, sc.secrets...)
+	return wscompact.Scrub(sc.live.Mask(s), sc.secrets...)
 }
 
 // ringIndexed makes the target's ring index current enough to query and

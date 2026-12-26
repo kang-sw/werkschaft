@@ -110,6 +110,9 @@ func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 		opts.RemotePeers, opts.RemoteClaims = c.host.remote, c.host.remote
 	}
 	if c.host.agents != nil {
+		if source, ok := c.host.agents.(wsdashboard.AgentLiveTokenHost); ok {
+			opts.LiveTokens = source.LiveTokens
+		}
 		if source, ok := c.host.agents.(mcp.AgentBackendRegistry); ok {
 			opts.AgentBackends = source
 		}

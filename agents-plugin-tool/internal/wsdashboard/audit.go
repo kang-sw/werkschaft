@@ -52,12 +52,13 @@ func (d *Daemon) openAudit(logw io.Writer) {
 		}
 	}
 	store, err := wsauditstore.Open(wsauditstore.Options{
-		Root:      filepath.Join(d.dir, auditDirName),
-		Limits:    limits,
-		Log:       logw,
-		LastSeen:  d.auditRegistryLastSeen,
-		IsAlive:   d.auditRegistryAlive,
-		IsRunning: d.auditRunning(),
+		Root:       filepath.Join(d.dir, auditDirName),
+		Limits:     limits,
+		LiveTokens: d.liveTokens(),
+		Log:        logw,
+		LastSeen:   d.auditRegistryLastSeen,
+		IsAlive:    d.auditRegistryAlive,
+		IsRunning:  d.auditRunning(),
 		// The index is empty until its first refresh (poll); sweeping before
 		// it would ignore the heartbeats of quiet live sessions.
 		DeferFirstSweep: d.index != nil,
