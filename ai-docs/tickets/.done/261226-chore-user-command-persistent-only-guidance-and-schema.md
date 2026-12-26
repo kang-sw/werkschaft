@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 652bfa75fb8a7dde
 sage-review-completeness-reviewed: 652bfa75fb8a7dde
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # User Command 영구·재사용 전용 스키마·툴 설명 및 리드 매뉴얼 경계 강화
@@ -124,3 +125,32 @@ Acceptance:
 - Agentless (`WS_MCP_NO_AGENT=1`) and hosted/full manual renders both contain the boundary; vanilla, agentless, and full renders have no marker residue.
 - Regenerated fixtures (tools golden, return-shape baseline, harness-wording goldens) change only for the edited tools and the manual line.
 - `generate-package-assets.py --check` and the wsflow unit suite pass; no runtime handler or schema-shape change appears in the diff.
+
+### Result (75801b5a23) - 2026-12-26
+
+Landed (b47814f72d..75801b5a23):
+
+- `1c28d8a8f7`: `toolsot/13_session.d.ts` wording plus regenerated `tools_generated.go`.
+  - `session.register_user_command`: the description now says the tool is only for standing, reusable workflow commands and sends one-shot or situational commands to `session.call_user` `command`. The brief is now "Upsert a persistent command card; one-shots use call_user." The `id` parameter note now says "Long-lived".
+  - Trimmed from `register_user_command`: "Inspect with session.list_user_commands." and the "in the worktree or cwd" clause. The `"$WS_MCP_BIN" lock ... -- <cmd>` form and the `--` separator rule are unchanged.
+  - `session.call_user`: the description names `session.register_user_command` for standing, reusable commands, and the `command` note says "one-shot".
+  - `alerts-and-peers.md`: `### User commands` moved out of `ws:full-only` (the empty marker pair was removed). It now forbids one-shot/situational cards and routes them to `call_user.command`; `unregister_user_command` stays named.
+- `042c8f999f`: token-level tests and regenerated fixtures.
+  - New tests: `TestUserCommandRegisterDescriptionNamesOneShotRoute`; `TestSessionCallUserDescriptionNamesPersistentRoute`, which shares the shipped-text leak guard via `assertShippedToolDescription` and covers every `call_user` property description; and `TestPlaybookPrintAgentlessManualKeepsUserCommandBoundary` (agentless and hosted subtests, residue markers).
+  - Regenerated fixtures: `tools_golden.json`, `return-shapes/baseline.json`, the three harness-wording goldens, and `rsrc/manifest.json`.
+- `75801b5a23`: `TestLegacyWorkflowManualAssembledBytesPinned` repinned. Each harness assembly grows by +69 B.
+
+Byte evidence (vs base b47814f72d):
+
+- Schema bytes: `register_user_command` 1400 -> 1418, `call_user` 1304 -> 1430 (1450 cap unchanged), `unregister` 614 unchanged.
+- Brief catalog: standard lead 23743 -> 23743, full lead 31982 -> 31980. `register_user_command` brief 60 -> 58 B; the `call_user` brief is unchanged.
+
+Verification:
+
+- Focused `go test ./internal/mcp -run '^(TestUserCommand|TestSessionCallUser|TestToolCatalog|TestDoUserCommandList|TestWorkflowMode|TestWorkflowManual|TestToolsGoldenParity|TestDocReturnShape|TestHarnessWordingGolden|TestPlaybookPrintAgentless|TestVanilla|TestListedToolSchemasFitByteCap|TestAllToolSchemasFitByteCapRatchet)'`: PASS.
+- `go vet ./internal/mcp`: PASS.
+- `go test ./internal/wsrsrc`: PASS.
+- `generate-package-assets.py --check`: exit 0.
+- wsflow unittest: 271 tests with 1 failure, the pre-existing `test_go_string_literals_downstream_neutral` (grammarpack `runtime.go`, not touched); 5 skipped.
+
+Review: lite (lead-selected), clean. One Minor: the hosted subtest also passed before the move, which (9212) allows.

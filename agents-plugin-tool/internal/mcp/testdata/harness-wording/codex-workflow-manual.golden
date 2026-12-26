@@ -128,7 +128,7 @@ Call `ws/session.call_user` (`ws/doc`) when attention is needed (`urgency: "norm
 
 ### User commands
 
-On `<ws:ucmd-add>` or for repeatable shell commands, register or withdraw a dashboard command card via `ws/session.register_user_command` or `unregister_user_command` (`ws/doc`).
+Register a dashboard command card via `ws/session.register_user_command` only on `<ws:ucmd-add>` or for standing, reusable workflow commands, and withdraw it via `unregister_user_command` (`ws/doc`); never register one-shot or situational commands as cards: attach them to `call_user.command` instead.
 
 ### Git
 

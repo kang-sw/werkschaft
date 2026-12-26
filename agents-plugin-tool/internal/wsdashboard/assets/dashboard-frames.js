@@ -280,19 +280,22 @@
   // (frameGraft) and lays it out in full; the bandBoard after the graft
   // watches it again.
   var cvPending = [], cvFrame = 0;
+  // The open asks (.wb-asks) and their client-only jump bar (.wb-pg-bar,
+  // pill-pager.js, which sticks to the scroller) are never cv-managed.
+  function cvSkip(c) { return c.classList.contains("wb-asks") || c.classList.contains("wb-pg-bar"); }
   function cvFlush() {
     cvFrame = 0;
     var nodes = cvPending;
     cvPending = [];
     for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i] && nodes[i].isConnected && !nodes[i].classList.contains("wb-asks")) nodes[i].setAttribute("data-wbcv", "");
+      if (nodes[i] && nodes[i].isConnected && !cvSkip(nodes[i])) nodes[i].setAttribute("data-wbcv", "");
     }
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
       if (!e.contentRect.height || cvHeld(e.target)) return;
       cvRO.unobserve(e.target);
-      if (e.target.classList.contains("wb-asks")) return;
+      if (cvSkip(e.target)) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
       cvPending.push(e.target);
     });
@@ -303,7 +306,7 @@
   function cvWatch(t) {
     if (!cvRO) return;
     Array.prototype.forEach.call(t.children, function (c) {
-      if (c.classList.contains("wb-asks")) { c.removeAttribute("data-wbcv"); return; }
+      if (cvSkip(c)) { c.removeAttribute("data-wbcv"); return; }
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
   }

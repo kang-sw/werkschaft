@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: bf89d431d87a9b9e
 sage-review-completeness-reviewed: bf89d431d87a9b9e
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Whiteboard Open Questions Inline Expansion with a 36px Sticky Jump Bar
@@ -146,3 +147,31 @@ All 11 locales under `agents-plugin-tool/internal/wsi18n/tables/`: de, en, es, f
 Targeted Go tests for the touched packages plus the browser tests above under headless Playwright (see Constraints); dark and light visual inspection of the jump bar in docked, stuck, and maximized states.
 
 Done when: every test listed under Tests passes (rewritten, extended, and must-stay-green), no `data-wb-pg-flow` / `data-wb-pg-collapsed` / `.wb-pg-tog` / `.wb-pg-num` / `.wb-pg-prev` / `.wb-pg-next` / `js.pill.dock.{next,prev,page,toggle}` reference remains under `agents-plugin-tool/`, and the dark/light captures of the docked, stuck and maximized states have been inspected.
+
+### Result (24f5d88a32) - 2026-12-26
+
+Landed on `impl/develop/yard-dress-tasty`, range `83d149bac0..24f5d88a32` (8 commits):
+
+- `6e104fe143` cutover: `pill-pager.js` is rewritten under the same name (9191). A client-only `.wb-pg-bar.wb-pg-ui` sits as a direct sibling right before `.wb-asks` (9190). The bar holds a `button.wb-pg-jump` (title plus chevron), a flat `.wb-pg-strip` of `button.wb-pg-dot` (open/`.wb-pg-ans`/`.wb-pg-held`, each with a `js.pill.dock.dot` aria-label, 9197), `.wb-pg-prog` and `.wb-pg-sp`. Asks render inline in normal flow. All paging, collapse, ResizeObserver, edge-band IO and `data-wb-pg-flow` code is deleted. Registry: `wbAskPager.bars` / `dockReserve()`. `form.js` exports the shared `window.wbAskJump(topic, want, behavior)` (9195): header chips jump instantly, while the bar and its dots scroll smoothly (9193). `pill-ui.js` lifts the capsule above stuck bars. `page-sticky.css` adds the 36px sticky bar and re-keys the clip rule to `.topic:not([data-max]):not(.overview-preview-stage > .topic):has(> .wb-pg-bar)`. `dashboard-board.css` applies the `.wb-pg-bar` containment / content-visibility override (9196), and `dashboard-frames.js` cvSkip keeps the bar out of cv management. The 11 locales add `js.pill.dock.{jump,dot}` and drop `next/prev/page/toggle`; ko progress now reads "{0}/{1} 응답" (9194, T0).
+- `9e3994f803`: `dashboard-board-virtual.js` virtualCollapse keeps `.wb-pg-ui` children in place. Before this, a virtual hydrate re-inserted a serialized copy as an orphan second bar.
+- `5904b58756`: browser tests rewritten. `TestAskJumpBarBrowser` (renamed from `TestAskPagerDockBrowser`) runs dark and light at 1280x800 and 390x844. `board-json-anchor.browser.cjs` and `topic-recap-sticky` are migrated.
+- `feb16b0ed9` / `24f5d88a32`: reply clearance (`--wb-pg-bot`) applies only on the board scroller (document / `#bcol`), so a bar in a `[data-max]` sheet, gallery pane or preview stage sits on its own scroller's bottom edge. A bar whose stack moves to another scroller (maximize, gallery dock) re-measures.
+- `6afcc3a8ee`: the pill node fixture's stub document no longer returns pill items for `.wb-asks`. This is a harness fix: the deleted RO/IO early return now lets pill-pager run in that fixture.
+- `266c5def9e` / `596518d251` (review repair): `scan()` measures only scoped bars (no per-event O(N) rect sweep). Stuck is keyed on the stack's own IO crossing (`asksIn`) plus the bar sitting on the sticky line. IO re-observe is narrowed and `onCross` lookup is O(1). Fit cleanups. Added test pins for sheet `pgBot === 0`, free mode, the positive capsule lift, the empty-stack prune/reinsert, and instant header chips.
+
+Stuck detection uses one IntersectionObserver per scroller with rootMargin bottom = -clearance. Crossings only queue a `wsReadPhase`; geometry is read there and written in `wsWritePhase`. There is no scroll listener and no rAF loop. `dockReserve()` is the bar height while a bar is stuck on the board scroller, else 0; the 84679ced8a dedup reset and the generation re-send are kept.
+
+Verification (headless chrome-headless-shell, final head unless noted):
+- `go test -tags browser ./internal/wswhiteboard -run '^(TestAskJumpBarBrowser|TestTopicRecapStickyBrowser)$'`: PASS
+- `go test -tags browser ./internal/wsdashboard -run '^TestBoardJSONAnchorBrowser$'` and `'^TestBoardBulkHoldBrowser$'`: PASS
+- `-run '^(TestBoardStubContracts|TestBoardScalarResidencyContracts|TestBoardSnapDeck0512Contracts)$'`: PASS
+- `go test ./internal/wswhiteboard ./internal/wsi18n`: ok
+- `go test ./internal/frontendcontract/...`: ok
+- `node --test board-cv-asks.test.cjs`: 5/5
+- `go vet` (default and browser tags): clean, 0 warnings
+- git grep for the retired names under `agents-plugin-tool/`: empty
+- Captures: `{dark,light}-{stuck,docked,max}-{desktop,mobile}.png`, inspected and untracked, in the session scratch `captures/261226-jumpbar/`.
+
+`TestBoardHoldHeaderOverviewRailBrowser` fails at its :335 overview panel width assertion. This is pre-existing: the same assertion fails with every branch file reverted to base `83d149bac0`. Its new instant-chip assertion at :261 passes.
+
+Review: FULL, four `:large` lenses over `83d149bac0..6afcc3a8ee`. The one Important (performance: scan O(N)) was fixed. Round 2 (correctness and performance `:large` over `6afcc3a8ee..596518d251`) was clean. Its one Minor (gallery re-scroller) was fixed in `24f5d88a32`. No escalation signals.

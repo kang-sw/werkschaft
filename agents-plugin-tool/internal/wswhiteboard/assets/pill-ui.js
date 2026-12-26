@@ -295,16 +295,17 @@
     });
     // Read reply clearance before either capsule writes.
     var reply = host.querySelector(".reply"), replyHeight = reply ? reply.offsetHeight : 0;
-    // An open-question dock (pill-pager.js) stuck at the bottom edge lifts
-    // the pill above it. The pager's registry lists the live docks, so a
-    // scroll frame reads only their rects, not the host's tree.
+    // An open-question jump bar (pill-pager.js) stuck at the bottom edge
+    // lifts the pill above it. The pager's registry lists the live bars and
+    // their stuck state, so a scroll frame reads only stuck bars' rects, not
+    // the host's tree.
     var base = replyHeight ? replyHeight + 18 : 10, lift = base;
-    var docks = (window.wbAskPager && window.wbAskPager.docks) || [];
-    for (var di = 0; di < docks.length; di++) {
-      var dk = docks[di];
-      if (dk.stopped || !dk.dockH || !host.contains(dk.asks)) continue;
-      var dr = dk.asks.getBoundingClientRect();
-      if (dr.height && dr.top < rb && dr.bottom > rb - base - 28) lift = Math.max(lift, Math.round(rb - dr.top) + 8);
+    var bars = (window.wbAskPager && window.wbAskPager.bars) || [];
+    for (var bi = 0; bi < bars.length; bi++) {
+      var jb = bars[bi];
+      if (jb.stopped || !jb.stuck || !host.contains(jb.bar)) continue;
+      var br = jb.bar.getBoundingClientRect();
+      if (br.height && br.top < rb && br.bottom > rb - base - 28) lift = Math.max(lift, Math.round(rb - br.top) + 8);
     }
     var bottom = "calc(" + lift + "px + var(--wb-rail-bot, 0px))";
     var topWidth = pillWidth(pills.top), botWidth = pillWidth(pills.bot), home = atTop();

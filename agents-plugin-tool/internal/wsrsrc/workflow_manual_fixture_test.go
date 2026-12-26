@@ -26,7 +26,9 @@ import (
 // posture-neutral wsflow-on-invoke sentence, and the +560-byte ticket-section.md
 // ready/-first promotion ask, post-promotion disposition signal, and
 // reverse-dependent close-notice clause
-// (261225-feat-ready-promotion-signal-and-wb-state-rules).
+// (261225-feat-ready-promotion-signal-and-wb-state-rules), and the +69-byte
+// alerts-and-peers.md User commands boundary moved out of ws:full-only
+// (261226-chore-user-command-persistent-only-guidance-and-schema).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -34,9 +36,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 50391, "18ab398fb130603c129fd02f3751b2d383328a62c63f7564d191e6d2989d9d14"},
-		{"codex", 50718, "b7473995163b8c48ceb9872cd8d3918ae3f4b7bf43a38b86b669ba9a4e7b99fa"},
-		{"claude", 50584, "13abbc76abb9831cfa9a52099c6aea9e4625314eea0042b83a23e8a59d04994a"},
+		{"", 50460, "bfb5a5e9cba74d00312d1ed1abbb5f0f5e91d3d5ac2a629c4b7d7c90bdfe8e5a"},
+		{"codex", 50787, "2f4b63a0a620f160dba23be06160af9edd053ac2c60ee7f3f4a9e3047f84961f"},
+		{"claude", 50653, "e222ace51b19345c6a35b34d8548096f86ac5777650505ff064239371da6e813"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
