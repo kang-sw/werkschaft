@@ -407,19 +407,6 @@
         }
       }
     },
-    "261226-bug-by-token-endpoint-allowlist-enforcement": {
-      "registered_at": "2026-12-26T10:45:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T10:57:25Z",
-        "impl": {
-          "branch": "impl/develop/brush-pesky-tidy"
-        }
-      }
-    },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
     },
@@ -528,6 +515,9 @@
     },
     "261226-feat-session-controls-midsession-workflow-and-delegation": {
       "registered_at": "2026-12-26T04:45:35Z"
+    },
+    "261226-feat-session-token-carrier-codex-http-headers-and-claude-probe": {
+      "registered_at": "2026-12-26T12:24:34Z"
     },
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
