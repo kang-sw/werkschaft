@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: cd15cd040e3c3b24
 sage-review-design-reviewed: cd15cd040e3c3b24
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Split Tree-sitter Symbol Search into ws/code.symbols and Fix Benchmark-7683 Defects
