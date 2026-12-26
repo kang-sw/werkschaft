@@ -447,6 +447,10 @@ type Outcome struct {
 	// so a host can relay them without the lead-oriented nudges. Go-only:
 	// Outcome is never serialized.
 	StructuralWarnings []string
+	// LeadNudges holds the stale and transition nudge lines Info also carries,
+	// so an executor host can hand exactly those to the lead. Empty when
+	// Env.SkipLeadNudges is set. Go-only.
+	LeadNudges []string
 	// WaitingReady holds the waiting_ready_unstarted candidates, sorted by
 	// topic. Info never carries that warning: the host renders it with
 	// WaitingReadyUnstartedWarning after the board locks are released and

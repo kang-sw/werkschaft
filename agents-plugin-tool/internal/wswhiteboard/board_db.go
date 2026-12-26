@@ -204,6 +204,8 @@ var boardDBSchema = []string{
 		loaded_at TEXT NOT NULL,
 		item_changed INTEGER NOT NULL
 	)`,
+	hygieneReceiptsDDL,
+	topicHygieneDDL,
 	`CREATE TABLE IF NOT EXISTS mockup_bundles (
 		entry_id TEXT PRIMARY KEY REFERENCES entries(entry_id) ON DELETE CASCADE,
 		root_file TEXT NOT NULL,
