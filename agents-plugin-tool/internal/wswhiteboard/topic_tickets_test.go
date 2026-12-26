@@ -351,7 +351,7 @@ func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 	}
 
 	panel := &State{}
-	mustApply(t, panel, `<wb:topic name="panel-only"><wb:panel recap="only a panel">body</wb:panel></wb:topic>`)
+	mustApply(t, panel, `<wb:topic name="panel-only"><wb:panel title="only a panel">body</wb:panel></wb:topic>`)
 	for _, layout := range layouts() {
 		page := render(t, BuildView(panel, ViewInput{Layout: layout, ReplyID: "r"}))
 		wantAll(t, page, `<div class="tsub"><div class="trecap" data-entry="e1" data-kind="panel"`,

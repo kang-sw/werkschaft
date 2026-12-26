@@ -161,7 +161,7 @@ func TestTopicRecapMissingWarnings(t *testing.T) {
 	mustApply(t, st, `<wb:topic name="a" recap="a"><wb:log>a</wb:log></wb:topic><wb:topic name="b" recap="b"><wb:log>b</wb:log></wb:topic>`)
 
 	// Panel, state, and close each warn, once per topic per apply.
-	out := mustApply(t, st, `<wb:topic name="a"><wb:panel name="state" recap="r">p1</wb:panel><wb:panel name="state" recap="r2">p2</wb:panel><wb:state value="waiting"/></wb:topic><wb:topic name="b"><wb:close/></wb:topic>`)
+	out := mustApply(t, st, `<wb:topic name="a"><wb:panel name="state" title="r">p1</wb:panel><wb:panel name="state" title="r2">p2</wb:panel><wb:state value="waiting"/></wb:topic><wb:topic name="b"><wb:close/></wb:topic>`)
 	got := recapWarnings(out)
 	if len(got) != 2 || !strings.HasPrefix(got[0], "topic a: panel/state updated") || !strings.HasPrefix(got[1], "topic b: close updated") || !strings.Contains(got[0], `<wb:topic name="a" recap="..."></wb:topic>`) {
 		t.Fatalf("warnings = %q", got)
@@ -172,7 +172,7 @@ func TestTopicRecapMissingWarnings(t *testing.T) {
 
 	// A recap attribute on any of the topic's groups, even repeating the
 	// stored text, silences it.
-	out = mustApply(t, st, `<wb:topic name="a" recap="a"></wb:topic><wb:topic name="a"><wb:panel name="state" recap="r3">p3</wb:panel></wb:topic>`)
+	out = mustApply(t, st, `<wb:topic name="a" recap="a"></wb:topic><wb:topic name="a"><wb:panel name="state" title="r3">p3</wb:panel></wb:topic>`)
 	if got := recapWarnings(out); len(got) != 0 {
 		t.Fatalf("recap present still warned: %q", got)
 	}
@@ -187,7 +187,7 @@ func TestTopicRecapMissingWarningsCap(t *testing.T) {
 	st := &State{}
 	var batch strings.Builder
 	for i := range recapWarningCap + 4 {
-		fmt.Fprintf(&batch, `<wb:topic name="t%02d"><wb:panel name="state" recap="r">p</wb:panel></wb:topic>`, i)
+		fmt.Fprintf(&batch, `<wb:topic name="t%02d"><wb:panel name="state" title="r">p</wb:panel></wb:topic>`, i)
 	}
 	out := mustApply(t, st, batch.String())
 	got := recapWarnings(out)
@@ -288,7 +288,7 @@ func TestTopicRecapOlderBinaryWriteSafety(t *testing.T) {
 	// it has (log, panel, body, label, tickets, close) must keep the recap,
 	// and the round-tripped document keeps the key intact.
 	want := topicEntry(t, st, "t")
-	mustApply(t, st, `<wb:topic name="t"><wb:log>older log</wb:log><wb:panel name="state" recap="s">older panel</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>older log</wb:log><wb:panel name="state" title="s">older panel</wb:panel></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t" tickets="261231-feat-older-link"></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:close/></wb:topic>`)
 	got := topicEntry(t, st, "t")

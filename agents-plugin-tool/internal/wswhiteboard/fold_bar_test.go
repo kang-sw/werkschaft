@@ -123,7 +123,7 @@ func TestFoldBarProtectsOwnerFacingRows(t *testing.T) {
 		`<wb:add class="technical"><wb:title>Still open</wb:title></wb:add></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>l3</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:answer id="1" value="yes">owner words</wb:answer>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>l4</wb:log><wb:panel recap="ctx">body</wb:panel><wb:log>l5</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>l4</wb:log><wb:panel title="ctx">body</wb:panel><wb:log>l5</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:answer id="3" value="go" assumed="true">guess</wb:answer>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:reply about="Why?">Because.</wb:reply><wb:log>l6</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:patch id="4" status="withdrawn"/>`)

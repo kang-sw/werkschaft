@@ -18,7 +18,7 @@ import (
 func seedIndexBoard(t *testing.T, f *executeFixture) {
 	t.Helper()
 	seedLeadBoard(t, f.server, f.key, `<wb:topic name="other"><wb:log>OTHER-SECRET-BODY</wb:log><wb:add class="policy"><wb:title>Other ask</wb:title></wb:add></wb:topic>`+
-		`<wb:topic name="bare"><wb:panel name="barepanel" recap="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
+		`<wb:topic name="bare"><wb:panel name="barepanel" title="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
 }
 
 func indexTopicByStem(t *testing.T, topics []boardIndexTopic, stem string) boardIndexTopic {
@@ -168,7 +168,7 @@ func TestBoardExecutionTouchedTopicsFromCommittedEffects(t *testing.T) {
 func TestWhiteboardExecuteIndexRestore(t *testing.T) {
 	f := newExecuteFixture(t)
 	var xml strings.Builder
-	xml.WriteString(`<wb:topic name="bare"><wb:panel name="barepanel" recap="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
+	xml.WriteString(`<wb:topic name="bare"><wb:panel name="barepanel" title="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
 	for i := 0; i < 15; i++ {
 		fmt.Fprintf(&xml, `<wb:topic name="topic-%02d"><wb:log>summary-%d SECRET-BODY</wb:log></wb:topic>`, i, i)
 	}
@@ -259,7 +259,7 @@ func TestWhiteboardIndexRestoreColdWarmObserver(t *testing.T) {
 	f := newExecuteFixture(t)
 	var obs indexObserver
 	obs.options(f.boards)
-	seedLeadBoard(t, f.server, f.key, `<wb:topic name="bare"><wb:panel name="barepanel" recap="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
+	seedLeadBoard(t, f.server, f.key, `<wb:topic name="bare"><wb:panel name="barepanel" title="Bare recap">BARE-PANEL-BODY</wb:panel><wb:add class="check"><wb:title>Bare open</wb:title></wb:add></wb:topic>`)
 
 	state := func() string {
 		return mcpResearchText(t, executeRPC(context.Background(), f.server, "workflow_state", map[string]any{"session_key": f.key}), false)

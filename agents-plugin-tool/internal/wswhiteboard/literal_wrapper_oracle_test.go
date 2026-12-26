@@ -269,7 +269,7 @@ func literalWrapperPositiveBodies() []string {
 
 func TestLiteralWrapperInlineQuotedOpenerIsInert(t *testing.T) {
 	for _, body := range literalWrapperPositiveBodies() {
-		input := "<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">" + body + "</wb:panel></wb:topic>"
+		input := "<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">" + body + "</wb:panel></wb:topic>"
 		g0 := grammar
 		g0.LiteralCode = false
 		p := &problems{}

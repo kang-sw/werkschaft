@@ -28,7 +28,7 @@ func TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence(t *testing.T) {
 	badPatch := `<wb:patch id="999"><wb:why>  full rationale &amp; text  </wb:why></wb:patch>`
 	// recap="r" keeps the accepted-first result free of the missing-recap
 	// warning; the group counts as one more accepted command.
-	commands := `<wb:topic name="t" recap="r"><wb:body>` + large + `</wb:body><wb:panel recap="Keep panel">accepted panel</wb:panel>` + badEdit + `<wb:log>accepted log</wb:log><wb:add class="check"><wb:title>accepted ask</wb:title></wb:add></wb:topic><wb:answer id="1" value="">comment, not a choice</wb:answer>` + badPatch
+	commands := `<wb:topic name="t" recap="r"><wb:body>` + large + `</wb:body><wb:panel title="Keep panel">accepted panel</wb:panel>` + badEdit + `<wb:log>accepted log</wb:log><wb:add class="check"><wb:title>accepted ask</wb:title></wb:add></wb:topic><wb:answer id="1" value="">comment, not a choice</wb:answer>` + badPatch
 	resp := f.call(t, "whiteboard.update", map[string]any{"commands": commands})
 	text := toolText(t, resp)
 	var envelope struct {
@@ -72,9 +72,9 @@ func TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence(t *testing.T) {
 	// the numeric stamp, and conversation projection.
 	for _, bad := range []string{
 		`<wb:patch id="999"/>`,
-		`<wb:topic name="t"><wb:panel recap="never">prefix</wb:panel></wb:topic><wb:topic name="t"><wb:body>unterminated`,
-		`<wb:topic name="t"><wb:panel recap="never">prefix</wb:panel></wb:topic><wb:topic name="outer">junk<wb:topic name="inner"><wb:log>inside</wb:log></wb:topic><wb:floor id="999"/></wb:topic>`,
-		`<wb:topic name="t"><wb:panel recap="never">prefix</wb:panel></wb:topic><wb:topic name="outer"><!-- </wb:topic> --><wb:topic name="inner"><wb:log>inside</wb:log></wb:topic><wb:floor id="999"/></wb:topic>`,
+		`<wb:topic name="t"><wb:panel title="never">prefix</wb:panel></wb:topic><wb:topic name="t"><wb:body>unterminated`,
+		`<wb:topic name="t"><wb:panel title="never">prefix</wb:panel></wb:topic><wb:topic name="outer">junk<wb:topic name="inner"><wb:log>inside</wb:log></wb:topic><wb:floor id="999"/></wb:topic>`,
+		`<wb:topic name="t"><wb:panel title="never">prefix</wb:panel></wb:topic><wb:topic name="outer"><!-- </wb:topic> --><wb:topic name="inner"><wb:log>inside</wb:log></wb:topic><wb:floor id="999"/></wb:topic>`,
 	} {
 		files := whiteboardTreeForTest(t, f.dir())
 		records := len(effectsRecords(t, live, live.replyA))

@@ -69,7 +69,7 @@ func TestPanelHeaderCapAndResponsiveMetaFold(t *testing.T) {
 
 func TestRecapDisplayFullTextTitles(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="agent"><wb:log>agent "full" text</wb:log></wb:topic><wb:topic name="current"><wb:log>old log</wb:log><wb:panel recap="panel &quot;full&quot; &amp; text">body</wb:panel><wb:panel id="p1" recap="new &quot;panel&quot; &amp; text">new body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="agent"><wb:log>agent "full" text</wb:log></wb:topic><wb:topic name="current"><wb:log>old log</wb:log><wb:panel title="panel &quot;full&quot; &amp; text">body</wb:panel><wb:panel id="p1" title="new &quot;panel&quot; &amp; text">new body</wb:panel></wb:topic>`)
 	legacyRecap(st, "legacy", `legacy "full" & text`)
 	for _, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))

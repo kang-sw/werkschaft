@@ -42,7 +42,7 @@ func allTimelineRows(tv TopicView) []timelineRow {
 
 func TestTimelineAnchorsOutsidePagingAndGapRanges(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="question context">rich context</wb:panel><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:add class="technical"><wb:title>Confirm</wb:title></wb:add></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="question context">rich context</wb:panel><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:add class="technical"><wb:title>Confirm</wb:title></wb:add></wb:topic>`)
 	for i := 0; i < 120; i++ {
 		mustApply(t, st, `<wb:topic name="t"><wb:log>line `+fmt.Sprint(i)+`</wb:log></wb:topic>`)
 	}

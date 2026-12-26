@@ -144,7 +144,7 @@ func replyPairCrossTopicState(t *testing.T) (*State, replyPairCrossTopicIDs) {
 	// Destination topic c00 is closed and pushed past ClosedCap so BuildView
 	// renders it as a deferred <template data-history-topic="c00"> (data-lazy on
 	// lazy boards).
-	apply(`<wb:topic name="c00" label="Deferred Closed"><wb:panel name="archive" recap="Deferred archive">` + "### Archive\n\n- deferred-archive-marker\n" + `</wb:panel><wb:close result="done"/></wb:topic>`)
+	apply(`<wb:topic name="c00" label="Deferred Closed"><wb:panel name="archive" title="Deferred archive">` + "### Archive\n\n- deferred-archive-marker\n" + `</wb:panel><wb:close result="done"/></wb:topic>`)
 	var closedRest strings.Builder
 	for i := 1; i <= ClosedCap; i++ {
 		fmt.Fprintf(&closedRest, `<wb:topic name="c%02d"><wb:log>closed log %02d</wb:log><wb:close result="done"/></wb:topic>`, i, i)
@@ -152,11 +152,11 @@ func replyPairCrossTopicState(t *testing.T) (*State, replyPairCrossTopicIDs) {
 	apply(closedRest.String())
 	// Destination topic "design" has an early panel pushed behind 40 log batches
 	// into a history gap, plus a latest-batch loaded panel.
-	apply(`<wb:topic name="design" label="Design"><wb:panel name="arch" recap="Arch in gap">` + "### Arch\n\n- arch-gap-marker\n" + `</wb:panel></wb:topic>`)
+	apply(`<wb:topic name="design" label="Design"><wb:panel name="arch" title="Arch in gap">` + "### Arch\n\n- arch-gap-marker\n" + `</wb:panel></wb:topic>`)
 	for i := 1; i <= 40; i++ {
 		apply(logXML("design", fmt.Sprintf("design log %02d", i)))
 	}
-	apply(`<wb:topic name="design"><wb:panel name="spec" recap="Loaded spec">` + "### Spec\n\n- spec-loaded-marker\n" + `</wb:panel></wb:topic>`)
+	apply(`<wb:topic name="design"><wb:panel name="spec" title="Loaded spec">` + "### Spec\n\n- spec-loaded-marker\n" + `</wb:panel></wb:topic>`)
 
 	var ids replyPairCrossTopicIDs
 	var closedPID, gapPID, loadedPID string

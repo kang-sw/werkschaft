@@ -27,11 +27,11 @@ var grammar = wsxmlcmd.Grammar{
 	LiteralCode:         true,
 	// wb:topic once took the body itself; the hint shows the current form
 	// to a caller still writing the old one.
-	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label", "recap"}, HiddenExtras: []string{"tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`},
+	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label", "recap"}, HiddenExtras: []string{"tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" title="...">...</wb:panel></wb:topic>`},
 	Commands: map[string]wsxmlcmd.Spec{
 		"body":      {Kind: wsxmlcmd.Leaf, Scoped: true},
 		"edit":      {Kind: wsxmlcmd.Container, Attrs: []string{"replace_all"}, Fields: []string{"old", "new"}, Scoped: true},
-		"panel":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "name", "recap", "src"}, Wrapper: "change", Fields: []string{"old", "new"}, Scoped: true},
+		"panel":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"id", "name", "title", "src"}, HiddenAttrs: []string{"recap"}, Wrapper: "change", Fields: []string{"old", "new"}, Scoped: true},
 		"log":       {Kind: wsxmlcmd.Leaf, Scoped: true},
 		"reply":     {Kind: wsxmlcmd.Leaf, Attrs: []string{"about", "panel"}, Scoped: true},
 		"add":       {Kind: wsxmlcmd.Container, Attrs: []string{"id", "class"}, Fields: itemFieldNames, Scoped: true},

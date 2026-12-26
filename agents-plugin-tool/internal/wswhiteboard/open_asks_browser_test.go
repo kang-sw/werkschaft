@@ -41,7 +41,7 @@ func openAsksState(t *testing.T) *State {
 	// panel, which never folds, splits this range so a row still stays in the
 	// gap between the policy's ask line and the latest window.
 	logs(75)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="ctx">between the folds</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="ctx">between the folds</wb:panel></wb:topic>`)
 	logs(75)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>the earlier pick <ws:wref q="1"/> still holds</wb:log></wb:topic>`)
 	return st

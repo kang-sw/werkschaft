@@ -326,7 +326,7 @@ func TestServedBoardFramesEveryBodySeparately(t *testing.T) {
 
 func TestDashboardTopicBodyUsesWholeCardFold(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, topicXML("shared", "topic body")+`<wb:topic name="shared"><wb:panel recap="panel">panel body</wb:panel><wb:log>history line</wb:log></wb:topic>`)
+	mustApply(t, st, topicXML("shared", "topic body")+`<wb:topic name="shared"><wb:panel title="panel">panel body</wb:panel><wb:log>history line</wb:log></wb:topic>`)
 	view := BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})
 	regions, err := RenderRegions(view)
 	if err != nil {
@@ -349,7 +349,7 @@ func TestDashboardTopicBodyUsesWholeCardFold(t *testing.T) {
 // commit an about:blank document while the page parses.
 func TestServedBoardFramesArePlaceholders(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, topicXML("one", "first body")+`<wb:topic name="one"><wb:panel recap="a panel">panel body</wb:panel></wb:topic>`+
+	mustApply(t, st, topicXML("one", "first body")+`<wb:topic name="one"><wb:panel title="a panel">panel body</wb:panel></wb:topic>`+
 		topicXML("closed", "closed body")+`<wb:topic name="closed"><wb:close result="done"/></wb:topic>`)
 	regions, err := RenderRegions(BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	if err != nil {

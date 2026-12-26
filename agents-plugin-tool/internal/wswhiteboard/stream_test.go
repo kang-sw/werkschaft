@@ -176,12 +176,12 @@ func TestPanelVersionsKeepWriteOrderAndLinks(t *testing.T) {
 			t.Fatalf("Apply(%s) refused: %v", commands, problems)
 		}
 	}
-	at(0, `<wb:topic name="t"><wb:panel name="plan" recap="Plan draft">PLAN-V1</wb:panel>`+
+	at(0, `<wb:topic name="t"><wb:panel name="plan" title="Plan draft">PLAN-V1</wb:panel>`+
 		`<wb:add class="policy"><wb:title>Pick a plan</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	at(5, `<wb:topic name="t"><wb:log>between versions</wb:log></wb:topic>`)
-	at(10, panelCommandXML("t", `id="p1" recap="Plan revised"`, "PLAN-V2")) // id-only, as legacy reposts are
-	at(15, panelCommandXML("t", `recap="Other"`, "OTHER-V1"))
-	at(20, panelCommandXML("t", `name="plan" recap="Plan final"`, "PLAN-V3"))
+	at(10, panelCommandXML("t", `id="p1" title="Plan revised"`, "PLAN-V2")) // id-only, as legacy reposts are
+	at(15, panelCommandXML("t", `title="Other"`, "OTHER-V1"))
+	at(20, panelCommandXML("t", `name="plan" title="Plan final"`, "PLAN-V3"))
 	at(25, `<wb:topic name="t"><wb:log>latest agent line</wb:log></wb:topic>`)
 	var ids []string
 	events := 0
@@ -537,8 +537,8 @@ func TestBidirectionalHistoryGapTwoRowLayout(t *testing.T) {
 	// and a newer tail panel, producing a middle bidirectional gap (Above: true ->
 	// data-gap-dir="both").
 	mustApply(t, st, `<wb:topic name="t"><wb:log>current agent anchor</wb:log></wb:topic>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="older panel">older body</wb:panel></wb:topic>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="latest panel">latest body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="older panel">older body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="latest panel">latest body</wb:panel></wb:topic>`)
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r", Location: time.UTC})))
 	// Single-sided top gap stays data-gap-dir="up" with down hidden; middle gap
 	// renders data-gap-dir="both" with both buttons visible and .gap-info outside

@@ -137,7 +137,7 @@ func TestBoardDBHistoricalCompatibility(t *testing.T) {
 		return &s
 	}
 	source := filepath.Join(t.TempDir(), "source")
-	command := `<wb:topic name="work"><wb:body>body</wb:body><wb:panel recap="status">panel</wb:panel></wb:topic>`
+	command := `<wb:topic name="work"><wb:body>body</wb:body><wb:panel title="status">panel</wb:panel></wb:topic>`
 	original := readState(run(zipOld, source, "update", command))
 	oldZip := filepath.Join(t.TempDir(), "old.zip")
 	run(zipOld, source, "export", oldZip)

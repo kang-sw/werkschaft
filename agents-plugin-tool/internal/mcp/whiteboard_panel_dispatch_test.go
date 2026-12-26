@@ -30,7 +30,7 @@ func TestPanelSourceDispatchRetainsCallerAuthority(t *testing.T) {
 	}{
 		{a, sibling.Path, true}, {a, own.Path, false}, {a, descendant.Path, false}, {lead, sibling.Path, false},
 	} {
-		commands := fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="saved" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(tc.path, "panel.md")))
+		commands := fmt.Sprintf(`<wb:topic name="t"><wb:panel title="saved" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(tc.path, "panel.md")))
 		result := callToolOnce(t, s, 10+i, "whiteboard.update", map[string]any{"session_key": tc.caller, "commands": commands})
 		if toolIsError(t, result) != tc.denied {
 			t.Fatalf("case %d: %s", i, result)
@@ -78,10 +78,10 @@ exec '%s' "$@"
 	}
 	fence := strings.Repeat(string(rune(96)), 3)
 	for i, commands := range []string{
-		`<wb:topic name="t"><wb:panel recap="text">src and &lt;img src="image.png"&gt;</wb:panel></wb:topic>`,
-		`<wb:topic name="t"><wb:panel recap="code">` + "\n" + fence + "xml\n" + `<wb:panel src="/external/example.md"/>` + "\n" + fence + "\n" + `</wb:panel></wb:topic>`,
-		`<wb:topic name="t"><wb:panel recap="relative" src="panel.md"/></wb:topic>`,
-		fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="local" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(root, "panel.md"))),
+		`<wb:topic name="t"><wb:panel title="text">src and &lt;img src="image.png"&gt;</wb:panel></wb:topic>`,
+		`<wb:topic name="t"><wb:panel title="code">` + "\n" + fence + "xml\n" + `<wb:panel src="/external/example.md"/>` + "\n" + fence + "\n" + `</wb:panel></wb:topic>`,
+		`<wb:topic name="t"><wb:panel title="relative" src="panel.md"/></wb:topic>`,
+		fmt.Sprintf(`<wb:topic name="t"><wb:panel title="local" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(root, "panel.md"))),
 	} {
 		result := callToolOnce(t, s, 20+i, "whiteboard.update", map[string]any{"session_key": caller, "commands": commands})
 		if toolIsError(t, result) {

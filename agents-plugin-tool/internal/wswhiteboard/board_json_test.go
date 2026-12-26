@@ -101,7 +101,7 @@ func TestBoardJSONParityAndLegacyBytes(t *testing.T) {
 	pairs := replyPairingHistoryFixture()
 	states := map[string]*State{"sample": sampleState(), "stream": streamFixture(), "lazy": lazyFixture(t), "pairs": &pairs, "empty": {}}
 	rich := &State{}
-	mustApply(t, rich, `<wb:topic name="rich"><wb:add class="policy"><wb:title>Choice</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>Reason</wb:why></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Technical</wb:title></wb:add><wb:add class="announced"><wb:title>Announced</wb:title></wb:add><wb:panel name="design" recap="first">first body</wb:panel><wb:panel name="design" recap="second">second body &lt;ws:wref q="1"/&gt;</wb:panel><wb:reply>answer</wb:reply><wb:log>Latest &lt;ws:wref q="1"/&gt;</wb:log></wb:topic>`)
+	mustApply(t, rich, `<wb:topic name="rich"><wb:add class="policy"><wb:title>Choice</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>Reason</wb:why></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add><wb:add class="technical"><wb:title>Technical</wb:title></wb:add><wb:add class="announced"><wb:title>Announced</wb:title></wb:add><wb:panel name="design" title="first">first body</wb:panel><wb:panel name="design" title="second">second body &lt;ws:wref q="1"/&gt;</wb:panel><wb:reply>answer</wb:reply><wb:log>Latest &lt;ws:wref q="1"/&gt;</wb:log></wb:topic>`)
 	states["rich"] = rich
 	for name, st := range states {
 		for _, lazy := range []bool{false, true} {
@@ -279,7 +279,7 @@ func shellNodeKey(kind string) bool {
 
 func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="active"><wb:add class="policy"><wb:title>Question</wb:title><wb:option>one</wb:option><wb:option>two</wb:option></wb:add><wb:add class="technical"><wb:title>Reference target</wb:title></wb:add><wb:panel name="design" recap="Design">Panel references <ws:wref topic="active"/></wb:panel><wb:log>Log references <ws:wref topic="active"/></wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="active"><wb:add class="policy"><wb:title>Question</wb:title><wb:option>one</wb:option><wb:option>two</wb:option></wb:add><wb:add class="technical"><wb:title>Reference target</wb:title></wb:add><wb:panel name="design" title="Design">Panel references <ws:wref topic="active"/></wb:panel><wb:log>Log references <ws:wref topic="active"/></wb:log></wb:topic>`)
 	cache := map[string]NodeRender{}
 	counts := map[string]int{}
 	inside := false

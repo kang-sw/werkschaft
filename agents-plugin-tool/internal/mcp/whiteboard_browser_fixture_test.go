@@ -45,11 +45,11 @@ func TestWhiteboardBrowserFixture(t *testing.T) {
 	mustWrite(t, f.root, "shots/panel.png", encoded.String())
 	mustWrite(t, f.root, "docs/plan.md", "# Browser file action")
 	var commands strings.Builder
-	commands.WriteString(`<wb:topic name="Browser gate"><wb:body><h2>Current content</h2><p>Start with <a id="jump-old" href="#p1">the older panel</a>, the latest {{p2}}, <a id="jump-closed" href="#p7">the archived panel</a>, or item {{1}}.</p></wb:body><wb:add class="policy"><wb:title>Choose the rollout [plan](docs/plan.md)</wb:title><wb:option>Gradual</wb:option><wb:option>Immediate</wb:option></wb:add><wb:panel recap="Old target outside the first history page">old-target-payload</wb:panel><wb:panel recap="Original version of p2">original-version-payload</wb:panel>`)
+	commands.WriteString(`<wb:topic name="Browser gate"><wb:body><h2>Current content</h2><p>Start with <a id="jump-old" href="#p1">the older panel</a>, the latest {{p2}}, <a id="jump-closed" href="#p7">the archived panel</a>, or item {{1}}.</p></wb:body><wb:add class="policy"><wb:title>Choose the rollout [plan](docs/plan.md)</wb:title><wb:option>Gradual</wb:option><wb:option>Immediate</wb:option></wb:add><wb:panel title="Old target outside the first history page">old-target-payload</wb:panel><wb:panel title="Original version of p2">original-version-payload</wb:panel>`)
 	for i := 1; i <= 110; i++ {
 		fmt.Fprintf(&commands, "<wb:log>Agent line %03d: a compact **decision** about item {{1}}.</wb:log>", i)
 	}
-	commands.WriteString(`<wb:panel id="p2" recap="Latest version of p2">latest-version-payload</wb:panel><wb:panel recap="Keyboard disclosure">keyboard-panel-payload</wb:panel><wb:panel recap="Mockup card"><div style="padding:12px;border:2px solid #5982bd">A sandboxed mockup with an <a href="#p1">older panel link</a>.</div></wb:panel><wb:panel recap="Image card">![Local panel image](shots/panel.png)</wb:panel><wb:panel recap="Long panel and image">## Long panel gate
+	commands.WriteString(`<wb:panel id="p2" title="Latest version of p2">latest-version-payload</wb:panel><wb:panel title="Keyboard disclosure">keyboard-panel-payload</wb:panel><wb:panel title="Mockup card"><div style="padding:12px;border:2px solid #5982bd">A sandboxed mockup with an <a href="#p1">older panel link</a>.</div></wb:panel><wb:panel title="Image card">![Local panel image](shots/panel.png)</wb:panel><wb:panel title="Long panel and image">## Long panel gate
 
 `)
 	for i := 0; i < 55; i++ {
@@ -61,7 +61,7 @@ func TestWhiteboardBrowserFixture(t *testing.T) {
 	for i := 0; i < 33; i++ {
 		fmt.Fprintf(&commands, `<wb:topic name="Archived %02d"><wb:body>Archived content %02d</wb:body>`, i, i)
 		if i == 0 {
-			commands.WriteString(`<wb:panel recap="Beyond closed cap">closed-target-payload</wb:panel>`)
+			commands.WriteString(`<wb:panel title="Beyond closed cap">closed-target-payload</wb:panel>`)
 		}
 		commands.WriteString(`<wb:close result="Archived for the browser gate"/></wb:topic>`)
 	}
@@ -110,7 +110,7 @@ func TestWhiteboardBrowserFixture(t *testing.T) {
 	// Capture the actual SSE region for one later committed update. The
 	// browser gate injects this packet into the real page's transport handler
 	// to exercise disclosure, loaded-history, and viewport restoration.
-	f.update(t, "<wb:topic name=\"Browser gate\"><wb:log>SSE-agent-line-marker</wb:log><wb:panel recap=\"SSE-panel-marker\">SSE panel payload\n\n```mermaid\ngraph LR\nA-->B\n```\n</wb:panel></wb:topic>")
+	f.update(t, "<wb:topic name=\"Browser gate\"><wb:log>SSE-agent-line-marker</wb:log><wb:panel title=\"SSE-panel-marker\">SSE panel payload\n\n```mermaid\ngraph LR\nA-->B\n```\n</wb:panel></wb:topic>")
 	if !daemon.Index().Nudge(f.replyID(), f.root) {
 		t.Fatal("fixture update nudge refused")
 	}

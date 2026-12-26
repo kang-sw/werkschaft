@@ -137,8 +137,8 @@ func (s *Server) gatedAgendaSizeNote(key, note string) string {
 // active on a top-level lead, keeping exact wb:* attribute names at hand
 // without extra disk I/O.
 const whiteboardXMLQuickCard = "\n### Whiteboard XML Quick-Card\n" +
-	"- `<wb:topic name=\"<stem>\" label?=\"...\" tickets?=\"...\">` (uses `name=`, NOT `id=`)\n" +
-	"- `<wb:panel name=\"...\" recap=\"...\">` / `<wb:change><wb:old>...</wb:old><wb:new>...</wb:new></wb:change>`\n" +
+	"- `<wb:topic name=\"<stem>\" label?=\"...\" tickets?=\"...\" recap?=\"...\">` (uses `name=`, NOT `id=`)\n" +
+	"- `<wb:panel name=\"...\" title=\"...\">` / `<wb:change><wb:old>...</wb:old><wb:new>...</wb:new></wb:change>`\n" +
 	"- `<wb:log>` (single-line inline Markdown only)\n" +
 	"- `<wb:reply about?=\"...\" panel?=\"name|pN\">~1-paragraph answer</wb:reply>`\n" +
 	"- `<wb:add class=\"policy|technical|announced|check\">` (`<wb:title>`, `<wb:option>`, `<wb:recommend>`, `<wb:why>`)\n" +

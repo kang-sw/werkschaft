@@ -272,6 +272,9 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		out.Withdrawn = append(out.Withdrawn, withdrawn...)
 		effects := semanticEffects(previous, work)
 		out.recap.note(cmd, key, effects, topics)
+		if w := panelRecapAliasWarning(cmd); w != "" && len(out.Warnings) < recapWarningCap {
+			out.Warnings = append(out.Warnings, w)
+		}
 		updates.recordKinds(cmd, effects)
 		out.Effects = append(out.Effects, effects...)
 		previous = effectSnapshot(work)
