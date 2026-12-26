@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 64018b8e1e8fa821
 sage-review-completeness-reviewed: 64018b8e1e8fa821
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # 0.5s hold for compaction-triggering controls on existing sessions
