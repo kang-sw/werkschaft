@@ -744,8 +744,16 @@ func TestCodeModeCatalogReadOnlyWorkerDiscoveryAndRuntime(t *testing.T) {
 				}
 				assertDocVisibility(t, live, key, name, false)
 				resp := runDo(t, live, key, "return ws."+name+"({});")
-				if !responseIsError(resp) || !strings.Contains(doResponseText(resp), "read-only ws/do calls require ChildSafeWSTools") {
-					t.Fatalf("%s runtime enforcement: %s", name, doResponseText(resp))
+				// Without forwarding, the session key alone marks this server as a
+				// nested worker command, so agent.* is refused ahead of the
+				// read-only gate. Other tools still reach that gate.
+				want := name + ": permission denied: read-only ws/do calls require ChildSafeWSTools"
+				if !forwarding && strings.HasPrefix(name, "agent.") {
+					want = name + ": not available to a ws-mcp command started from a worker's shell or exec job"
+				}
+				// An empty trace shows the refusal preceded every call.
+				if text := doResponseText(resp); !responseIsError(resp) || !strings.Contains(text, want) || !strings.Contains(text, "trace (0 calls,") {
+					t.Fatalf("%s runtime enforcement: %s", name, text)
 				}
 			}
 			// Mailbox is child-safe; advertised canonical and flattened paths must
