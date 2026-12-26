@@ -100,10 +100,19 @@ func (w *latencyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // The collector is handed to the latencyWriter in w's chain because serveTimed
 // holds only the outer request. An untimed request is returned unchanged.
 func withReadCollector(w http.ResponseWriter, r *http.Request) *http.Request {
+	tw, ok := findWriter[*latencyWriter](w)
+	if !ok {
+		return r
+	}
+	tw.reads = new(wsauditstore.ReadCollector)
+	return r.WithContext(wsauditstore.WithReadCollector(r.Context(), tw.reads))
+}
+
+// findWriter returns the outermost T in w's Unwrap chain.
+func findWriter[T http.ResponseWriter](w http.ResponseWriter) (T, bool) {
 	for w != nil {
-		if tw, ok := w.(*latencyWriter); ok {
-			tw.reads = new(wsauditstore.ReadCollector)
-			return r.WithContext(wsauditstore.WithReadCollector(r.Context(), tw.reads))
+		if t, ok := w.(T); ok {
+			return t, true
 		}
 		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
@@ -111,7 +120,8 @@ func withReadCollector(w http.ResponseWriter, r *http.Request) *http.Request {
 		}
 		w = u.Unwrap()
 	}
-	return r
+	var none T
+	return none, false
 }
 
 // serveTimed serves an authenticated request through next, timing it when

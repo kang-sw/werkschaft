@@ -136,6 +136,59 @@ func TestPageFlightSharesIdenticalColdReads(t *testing.T) {
 	assertNoFlights(t, s)
 }
 
+// parkWriter holds the writer goroutine until the returned func runs.
+func parkWriter(t *testing.T, s *Store) (release func()) {
+	t.Helper()
+	entered, released := make(chan struct{}), make(chan struct{})
+	if err := s.control(job{kind: jobReadHistory, fn: func() { close(entered); <-released }}); err != nil {
+		t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	wstestutil.WaitSignal(t, "writer parked", entered)
+	return release
+}
+
+func waitQueuedBarrier(t *testing.T, s *Store) {
+	t.Helper()
+	wstestutil.Wait(t, "read barrier queued", func() (bool, string) {
+		s.qmu.Lock()
+		defer s.qmu.Unlock()
+		return len(s.queue) == 1 && s.queue[0].kind == jobFlushRead, fmt.Sprintf("queue=%d", len(s.queue))
+	})
+}
+
+func TestReadStatsQueueWaitBehindWriter(t *testing.T) {
+	s := scanStore(t, 1, nil)
+	release := parkWriter(t, s)
+	r := startRead(t, s, flightAll())
+	waitQueuedBarrier(t, s)
+	release()
+	r.wait(t)
+	if got := r.stats.Snapshot(); r.err != nil || got.Attempts != 1 || got.QueueWait <= 0 {
+		t.Fatalf("stats=%+v err=%v", got, r.err)
+	}
+}
+
+// A read that joins a scan reports its own wait and none of the scan's work.
+func TestReadStatsQueueWaitOfJoinedRead(t *testing.T) {
+	s := scanStore(t, 1, nil)
+	hold := holdGzip(t, s, nil)
+	starter := startRead(t, s, flightMiss())
+	wstestutil.WaitSignal(t, "scan holds the archive", hold.entered)
+	release := parkWriter(t, s)
+	joiner := startRead(t, s, flightMiss())
+	waitQueuedBarrier(t, s)
+	release()
+	waitFlight(t, s, 2)
+	hold.release()
+	starter.wait(t)
+	joiner.wait(t)
+	if got := joiner.stats.Snapshot(); starter.err != nil || joiner.err != nil || got.QueueWait <= 0 || joiner.counted() != (ReadStats{}) {
+		t.Fatalf("joiner stats=%+v errors=%v/%v", got, starter.err, joiner.err)
+	}
+}
+
 func TestPageFlightKeysDoNotShare(t *testing.T) {
 	s := scanStore(t, 2, nil)
 	hold := holdGzip(t, s, nil)

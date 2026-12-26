@@ -225,20 +225,24 @@ func TestReadPageCoverageWithLiveAppendBeforePublication(t *testing.T) {
 	}
 }
 
+// A route collects the kinds from a map, so any order may arrive.
 func TestReadPageKeyIgnoresKindsOrder(t *testing.T) {
 	s := scanStore(t, 1, nil)
-	kinds := []wsaudit.Kind{wsaudit.KindHook, wsaudit.KindCompaction}
+	a, b, c := wsaudit.KindHook, wsaudit.KindCompaction, wsaudit.KindUser
+	kinds := []wsaudit.Kind{a, b, c}
 	q := EventReadQuery{IncludeArchived: true, Kinds: kinds, MaxRecords: 10}
 	page, got := readCounted(t, s, q)
 	if got.Attempts != 1 || len(page.Events) == 0 {
 		t.Fatalf("first read stats=%+v events=%d", got, len(page.Events))
 	}
-	if !slices.Equal(kinds, []wsaudit.Kind{wsaudit.KindHook, wsaudit.KindCompaction}) {
+	if !slices.Equal(kinds, []wsaudit.Kind{a, b, c}) {
 		t.Fatalf("caller's kinds reordered: %v", kinds)
 	}
-	q.Kinds = []wsaudit.Kind{wsaudit.KindCompaction, wsaudit.KindHook}
-	if same, got := readCounted(t, s, q); got != (ReadStats{}) || !reflect.DeepEqual(same, page) {
-		t.Fatalf("other order stats=%+v want a cached page", got)
+	for _, order := range [][]wsaudit.Kind{{a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+		q.Kinds = order
+		if same, got := readCounted(t, s, q); got != (ReadStats{}) || !reflect.DeepEqual(same, page) {
+			t.Fatalf("order=%v stats=%+v want a cached page", order, got)
+		}
 	}
 	// A whole-history page may differ from a budgeted one.
 	q.Scan = ScanWholeHistory

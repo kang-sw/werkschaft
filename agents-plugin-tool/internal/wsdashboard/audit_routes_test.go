@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -899,34 +898,5 @@ func TestAuditSummaryEstimatedCompaction(t *testing.T) {
 	}
 	if _, ok := p.Events[2]["estimated"]; ok {
 		t.Errorf("explicit compaction summary should omit estimated: %v", p.Events[2])
-	}
-}
-
-type kindsAudit struct {
-	fixtureAudit
-	kinds [][]wsaudit.Kind
-}
-
-func (f *kindsAudit) ReadPage(ctx context.Context, session string, q wsauditstore.EventReadQuery) (wsauditstore.EventPage, error) {
-	f.kinds = append(f.kinds, q.Kinds)
-	return f.fixtureAudit.ReadPage(ctx, session, q)
-}
-
-// The parsed kinds are a map: the store must see one order for every request.
-func TestAuditEventsReadSortsKinds(t *testing.T) {
-	fx := &kindsAudit{}
-	d := auditDaemon(fx)
-	kinds := []wsaudit.Kind{wsaudit.KindUser, wsaudit.KindToolResult, wsaudit.KindHook, wsaudit.KindCompaction}
-	want := slices.Sorted(slices.Values(kinds))
-	for range 8 {
-		var raw []string
-		for _, k := range kinds {
-			raw = append(raw, string(k))
-		}
-		auditJSON[pageOut](t, d, "/s/sess/audit/events?kinds="+strings.Join(raw, ","), http.StatusOK)
-		if got := fx.kinds[len(fx.kinds)-1]; !slices.Equal(got, want) {
-			t.Fatalf("kinds=%v want %v", got, want)
-		}
-		kinds = append(kinds[1:], kinds[0])
 	}
 }
