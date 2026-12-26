@@ -31,8 +31,8 @@ func (*sessionControlsAgents) SessionMeta(replyID string) (AgentSessionMeta, boo
 
 // TestSessionControlsBrowser verifies the shared Layout B session controls
 // console in headless Chromium against an isolated page fixture. The browser
-// script answers the session control routes and joins all requests before it
-// closes, so no harness or provider runs.
+// script answers the session control routes, including the workflow rotation
+// and delegation changes, without running a harness or provider.
 // WS_SESSION_CONTROLS_SHOTS=<abs dir> saves Korean dark screenshots.
 func TestSessionControlsBrowser(t *testing.T) {
 	if testing.Short() {
@@ -102,6 +102,13 @@ func TestSessionControlsBrowser(t *testing.T) {
 			t.Log(string(out))
 			if err != nil {
 				t.Fatalf("session controls console in Chromium: %v", err)
+			}
+			if shots != "" {
+				shot := filepath.Join(shots, "workflow-"+pass+"-ko-dark.png")
+				if info, err := os.Stat(shot); err != nil || info.Size() == 0 {
+					t.Fatalf("missing or empty workflow screenshot %s (stat error %v)", shot, err)
+				}
+				t.Logf("workflow controls screenshot %s", shot)
 			}
 		})
 	}

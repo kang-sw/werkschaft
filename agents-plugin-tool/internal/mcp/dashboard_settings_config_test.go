@@ -133,6 +133,55 @@ func TestDashboardSettingsKeepsParentSessionResolutionSeparateFromItsOwnOverride
 	}
 }
 
+// TestDashboardSettingsOwnOverrideIgnoresTheParentSession: the own-only read
+// Session Controls restores from answers with the session's entry alone, where
+// GetOverride also answers with an ancestor's.
+func TestDashboardSettingsOwnOverrideIgnoresTheParentSession(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	keys := NewAgentKeyStore()
+	root := t.TempDir()
+	parent, err := keys.store.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := keys.store.mint(root, roleLead, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when, item, wantOwn, wantResolved string) {
+		t.Helper()
+		own, hasOwn := keys.OwnOverride(child, item)
+		resolved, hasResolved := keys.GetOverride(child, item)
+		if own != wantOwn || hasOwn != (wantOwn != "") || resolved != wantResolved || hasResolved != (wantResolved != "") {
+			t.Fatalf("%s %s: own = %q %v, resolved = %q %v, want own %q and resolved %q", when, item, own, hasOwn, resolved, hasResolved, wantOwn, wantResolved)
+		}
+	}
+	for _, tc := range []struct{ item, parent, child string }{
+		{wsconfig.ItemWorkflowMode, "vanilla", "wsflow"},
+		{wsconfig.ItemWorkflowPreferSubagent, "off", "on"},
+	} {
+		check("unset", tc.item, "", "")
+		if err := keys.SetOverride(parent, tc.item, tc.parent); err != nil {
+			t.Fatal(err)
+		}
+		check("inherited", tc.item, "", tc.parent)
+		if err := keys.SetOverride(child, tc.item, tc.child); err != nil {
+			t.Fatal(err)
+		}
+		check("own", tc.item, tc.child, tc.child)
+		if err := keys.DeleteOverride(child, tc.item); err != nil {
+			t.Fatal(err)
+		}
+		check("cleared", tc.item, "", tc.parent)
+		if own, ok := keys.OwnOverride(parent, tc.item); !ok || own != tc.parent {
+			t.Fatalf("the parent's own %s = %q %v, want %q", tc.item, own, ok, tc.parent)
+		}
+	}
+	if _, ok := keys.OwnOverride("no-such-key", wsconfig.ItemWorkflowMode); ok {
+		t.Fatal("an unknown session holds an own override")
+	}
+}
+
 // TestDashboardAdapterReadLimitsKeepHarnessKeyScopes pins the scope each
 // harness-bucketed config key reads under: the named keys the adapters read
 // without a worktree or a session, the Pi and Agy startup-only keys, and the

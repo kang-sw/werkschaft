@@ -268,7 +268,7 @@ func TestClaudeLeadCommandSplitsTheDrain(t *testing.T) {
 	}
 	h.holders.out(holder, turnLines("sess-1", "u3", "compacted")...)
 	eventually(t, "the text after the command", func() bool {
-		return slices.Equal(h.userInputs(holder)[4:], h.envelopes("after"))
+		return slices.Equal(h.userInputs(holder)[4:], []string{withRejoinPosture(h.envelope("after"))})
 	})
 	eventually(t, "the queue to empty", func() bool { return len(h.record(id).Queued) == 0 })
 	h.holders.out(holder, turnLines("sess-1", "u4", "done")...)

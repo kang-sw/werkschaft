@@ -1468,6 +1468,8 @@
   "js.controls.unsupported": "此工作階段無法使用。",
   "js.controls.whiteboard": "僅白板",
   "js.controls.whiteboard_hint": "請代理在白板上回覆。",
+  "js.controls.workflow_mode_hint": "變更模式會壓縮工作階段。",
+  "js.controls.workflow_override": "已覆寫",
   "js.conv.act.no_host": "此操作僅在嵌入宿主的檢視中可用。",
   "js.conv.entry.not_found": "找不到該項目",
   "js.conv.reveal.jump": "前往",

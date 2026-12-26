@@ -3,6 +3,7 @@ package wsagent
 import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // workflow_mode_state.go carries the hosted lead's launch-pin projection:
@@ -22,6 +23,17 @@ type workflowModeProjection struct {
 	override  bool
 	stale     bool
 	fallback  bool
+
+	// The Session Controls inputs. workspace and postureWorkspace are the
+	// values without the session layer; plainFolder holds even while a
+	// vanilla override hides the fallback; the own flags name entries of
+	// this session's record only, never an inherited one.
+	workspace        string
+	plainFolder      bool
+	ownMode          bool
+	posture          string
+	postureWorkspace string
+	ownPosture       bool
 }
 
 // workflowModeProjected reports whether rec carries the projection: a
@@ -44,10 +56,20 @@ func workflowModeProjected(rec Record) bool {
 func (r *Runner) resolveWorkflowModeProjection(rec Record) workflowModeProjection {
 	applied := appliedWorkflowMode(rec)
 	resolved := r.resolveWorkflowMode(rec)
+	cfg := r.workflowModeConfigOptions(rec)
 	workspaceDefault := resolved.EffectiveID
 	if resolved.SourceScope == string(wsconfig.ScopeSession) {
-		workspaceDefault = r.scopedWorkflowMode(r.workflowModeConfigOptions(rec), "").EffectiveID
+		workspaceDefault = r.scopedWorkflowMode(cfg, "").EffectiveID
 	}
+	// A failed read keeps the builtin floor, as the mode walk does.
+	posture, _ := r.effectiveDelegationPosture(cfg, rec.WSKey)
+	postureWorkspace, _ := r.effectiveDelegationPosture(cfg, "")
+	var ownMode, ownPosture bool
+	if store := r.sessionOverrides(); store != nil {
+		_, ownMode = store.OwnOverride(rec.WSKey, wsconfig.ItemWorkflowMode)
+		_, ownPosture = store.OwnOverride(rec.WSKey, wsconfig.ItemWorkflowPreferSubagent)
+	}
+	root := workflowModeWorkspaceRoot(cfg)
 	active := activeWorkflowMode(rec, workflowModeProjection{
 		applied:   string(applied),
 		effective: string(resolved.EffectiveID),
@@ -59,6 +81,13 @@ func (r *Runner) resolveWorkflowModeProjection(rec Record) workflowModeProjectio
 		override:  active != "" && workspaceDefault != "" && active != workspaceDefault,
 		stale:     applied != resolved.EffectiveID,
 		fallback:  resolved.Fallback,
+
+		workspace:        string(workspaceDefault),
+		plainFolder:      root != "" && wsstate.IsPlainFolder(cfg.Env, root),
+		ownMode:          ownMode,
+		posture:          posture,
+		postureWorkspace: postureWorkspace,
+		ownPosture:       ownPosture,
 	}
 }
 
@@ -233,10 +262,11 @@ func (c *conv) enqueueWorkflowModeRefreshIfGenerationChanged() {
 }
 
 // RefreshWorkflowModes re-settles every resident lead's launch-pin
-// projection after a workflow.mode write (config set, reset, or tune at
-// any scope). It never blocks on a conversation loop: each refresh is
-// enqueued coalesced and resolves on that loop when reached. Sessions
-// whose projection is unchanged are not woken. The generation bump comes
+// projection after a workflow.mode or workflow.prefer_subagent write
+// (config set, reset, or tune at any scope, or Session Controls). It never
+// blocks on a conversation loop: each refresh is enqueued coalesced and
+// resolves on that loop when reached. Sessions whose projection is
+// unchanged are not woken. The generation bump comes
 // BEFORE the convs snapshot: a conversation registering concurrently is
 // either in the snapshot (enqueued directly) or absent from it with a
 // generation past its captured settlement (re-driven after insertion by

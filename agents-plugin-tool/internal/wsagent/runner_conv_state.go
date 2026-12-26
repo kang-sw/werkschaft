@@ -227,6 +227,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	st.WorkflowModeEffective = c.workflowMode.effective
 	st.WorkflowModeStale = c.workflowMode.stale && !c.closed
 	st.WorkflowModeFallback = c.workflowMode.fallback
+	st.WorkflowModeWorkspace = c.workflowMode.workspace
+	st.WorkflowModePlainFolder = c.workflowMode.plainFolder
+	st.WorkflowModeSessionOverride = c.workflowMode.ownMode
+	st.WorkflowPreferSubagent = c.workflowMode.posture
+	st.WorkflowPreferSubagentWorkspace = c.workflowMode.postureWorkspace
+	st.WorkflowPreferSubagentSessionOverride = c.workflowMode.ownPosture
 	if c.observed != nil {
 		observed := *c.observed
 		st.Observed = &observed
