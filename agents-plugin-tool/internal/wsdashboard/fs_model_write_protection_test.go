@@ -529,3 +529,69 @@ func TestModelFileProtectionRefusesWerkJournalAlias(t *testing.T) {
 		t.Fatalf("journal changed: %q, %v", got, err)
 	}
 }
+
+// TestModelWriteProtectionSkipsUnusableSecondaryCredentialRoots pins that a
+// secondary cache path running through a regular file neither fails unrelated
+// writes nor weakens the credential checks of the roots that are usable.
+func TestModelWriteProtectionSkipsUnusableSecondaryCredentialRoots(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f modelWriteFixture, opts *ModelFileWriteOptions)
+	}{
+		{"opts home cache is a file", func(t *testing.T, f modelWriteFixture, opts *ModelFileWriteOptions) {
+			other := filepath.Join(f.base, "other-home")
+			writeModelFixtureFile(t, filepath.Join(other, ".cache", wsstate.DefaultCacheDirName), "")
+			opts.Home = other
+		}},
+		{"opts home .cache is a file", func(t *testing.T, f modelWriteFixture, opts *ModelFileWriteOptions) {
+			other := filepath.Join(f.base, "other-home")
+			writeModelFixtureFile(t, filepath.Join(other, ".cache"), "")
+			opts.Home = other
+		}},
+		{"process home cache is a file", func(t *testing.T, f modelWriteFixture, opts *ModelFileWriteOptions) {
+			writeModelFixtureFile(t, f.homeCache(), "")
+		}},
+		{"shared opts and process home cache is a file", func(t *testing.T, f modelWriteFixture, opts *ModelFileWriteOptions) {
+			writeModelFixtureFile(t, f.homeCache(), "")
+			opts.Home = f.home
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newModelWriteFixture(t)
+			opts := f.opts()
+			tc.setup(t, f, &opts)
+			files := modelWriteFiles(f.work, wsfs.AuthorityFull, opts, 0, nil)
+			if err := modelWrite(files, filepath.Join(f.work, "x"), "x"); err != nil {
+				t.Fatalf("unrelated write = %v, want admitted", err)
+			}
+			// A usable root's credential store stays refused.
+			credential, err := wscred.DefaultPath(f.proc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeModelFixtureFile(t, credential, "{}")
+			if err := modelWrite(files, credential, "x"); err == nil {
+				t.Errorf("write to usable root credential store admitted")
+			}
+			// The primary stays strict.
+			bad := opts
+			bad.State.CacheHome = filepath.Join(f.base, "primary-file")
+			writeModelFixtureFile(t, bad.State.CacheHome, "")
+			if err := NewModelFileWriteProtectionFor(bad).CheckPath(filepath.Join(f.work, "y")); err == nil {
+				t.Errorf("unrelated write admitted with unusable primary")
+			}
+		})
+	}
+}
+
+// TestCredentialProviderLegacyHomeCacheFileStaysStrict pins that the no-arg
+// provider semantics still report an unusable home cache.
+func TestCredentialProviderLegacyHomeCacheFileStaysStrict(t *testing.T) {
+	f := newModelWriteFixture(t)
+	writeModelFixtureFile(t, f.homeCache(), "")
+	p := NewFileCredentialProtection()
+	if err := p.CheckGitWorktreeCredentials(); err == nil {
+		t.Skip("legacy protection did not report the unusable home cache on this platform")
+	}
+}

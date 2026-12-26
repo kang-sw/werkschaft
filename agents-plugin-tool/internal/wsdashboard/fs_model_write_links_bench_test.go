@@ -14,8 +14,8 @@ import (
 
 // BenchmarkModelFileWriteProtectionLinkBudget times the worst case of the
 // multiply linked destination walk: a full write of an unrelated hard linked
-// file outside a protected cache that holds one more entry than the walk
-// budget, so every iteration spends the whole budget and then refuses. Each
+// file outside a protected cache that holds exactly one entry more than the
+// walk budget (the bulk directory is itself an entry), so every iteration spends the whole budget and then refuses. Each
 // iteration's wsfs.Files.Write builds fresh guards; fixture setup and cleanup
 // are excluded from the measurement. Run it opt-in, for example with
 // -run '^$' -bench '^BenchmarkModelFileWriteProtectionLinkBudget$' -benchtime=1x.
@@ -25,9 +25,9 @@ func BenchmarkModelFileWriteProtectionLinkBudget(b *testing.B) {
 	if err := os.MkdirAll(bulk, 0o700); err != nil {
 		b.Fatal(err)
 	}
-	// The cache root's only entry is bulk, so 65,537 files there exceed the
-	// 65,536-entry budget by exactly one.
-	for i := 0; i <= modelLinkWalkBudget; i++ {
+	// The cache root's only entry is bulk, which counts as one entry, so
+	// exactly modelLinkWalkBudget files inside it make budget+1 entries.
+	for i := 0; i < modelLinkWalkBudget; i++ {
 		if err := os.WriteFile(filepath.Join(bulk, strconv.Itoa(i)), nil, 0o600); err != nil {
 			b.Fatal(err)
 		}

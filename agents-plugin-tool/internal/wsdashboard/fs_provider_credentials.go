@@ -84,9 +84,22 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 // lookup is required: an extra root that does not resolve adds nothing. A
 // cache spelled like one already looked up is looked up once.
 func newCredentialProtectionFor(includeNative bool, primary string, extra ...string) *ProviderCredentialProtection {
+	return newCredentialProtectionLenient(includeNative, false, primary, extra...)
+}
+
+// newCredentialProtectionLenient is newCredentialProtectionFor; with
+// skipUnusable, a credential file of a secondary root (extra or the home
+// cache) whose path runs through a non-directory is treated as absent instead
+// of failing identity verification. The primary's files and every other
+// lookup error stay strict.
+func newCredentialProtectionLenient(includeNative, skipUnusable bool, primary string, extra ...string) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
 	bases, files, err := providerCredentialPaths(primary)
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
+	primaryFiles := map[string]bool{}
+	for _, name := range files {
+		primaryFiles[name] = true
+	}
 	cacheKey := func(cache string) string {
 		if cache == "" {
 			return ""
@@ -112,6 +125,12 @@ func newCredentialProtectionFor(includeNative bool, primary string, extra ...str
 			files = append(files, names...)
 		}
 	}
+	secondaryFiles := map[string]bool{}
+	for _, name := range files {
+		if !primaryFiles[name] {
+			secondaryFiles[name] = true
+		}
+	}
 	if homeCache != "" && homeCache != cacheKey(primary) {
 		homeDirs, homeFiles, homeErr := providerCredentialPaths(homeCache)
 		if homeErr != nil && p.identityErr == nil {
@@ -119,6 +138,11 @@ func newCredentialProtectionFor(includeNative bool, primary string, extra ...str
 		}
 		bases = append(bases, homeDirs...)
 		files = append(files, homeFiles...)
+		for _, name := range homeFiles {
+			if !primaryFiles[name] {
+				secondaryFiles[name] = true
+			}
+		}
 	}
 	fileSet := make(map[string]bool)
 	for _, path := range files {
@@ -139,6 +163,9 @@ func newCredentialProtectionFor(includeNative bool, primary string, extra ...str
 		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName || base == wshttpauth.FileName {
 			file, info, err := wscred.OpenCredentialFileForRead(path)
 			if err != nil {
+				if skipUnusable && secondaryFiles[path] && !primaryFiles[path] && errors.Is(err, syscall.ENOTDIR) {
+					return nil, os.ErrNotExist
+				}
 				if p.identityErr == nil {
 					p.identityErr = err
 				}
@@ -152,6 +179,9 @@ func newCredentialProtectionFor(includeNative bool, primary string, extra ...str
 		}
 		file, err := wscred.OpenCredentialFile(path)
 		if err != nil {
+			if skipUnusable && secondaryFiles[path] && !primaryFiles[path] && errors.Is(err, syscall.ENOTDIR) {
+				return nil, os.ErrNotExist
+			}
 			return nil, err
 		}
 		defer file.Close()

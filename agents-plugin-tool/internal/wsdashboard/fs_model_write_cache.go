@@ -114,7 +114,7 @@ func NewModelFileWriteProtectionFor(opts ModelFileWriteOptions) *modelFileWriteP
 			secondary(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
 		}
 	}
-	p.ProviderCredentialProtection = newCredentialProtectionFor(true, opts.State.CacheHome, extra...)
+	p.ProviderCredentialProtection = newCredentialProtectionLenient(true, true, opts.State.CacheHome, extra...)
 	p.stateDir = filepath.Join(primary, dirName)
 	p.stateRoot = &denySet{loaded: true, lower: []string{strings.ToLower(p.stateDir)}}
 	p.stateRoot.prepareComparisonPaths()
