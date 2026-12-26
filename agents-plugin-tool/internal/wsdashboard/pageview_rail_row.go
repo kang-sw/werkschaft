@@ -426,9 +426,18 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	snap := in.Snapshot
 	if snap != nil {
 		row.LastTool = lastToolAt(snap.Lead)
-		if row.Exit == nil && (compacting || lifecycle != SessionStopped) && adapterPresent(snap, now) {
+		leadActive := row.Exit == nil && (compacting || lifecycle != SessionStopped)
+		if leadActive && adapterPresent(snap, now) {
 			row.Working = leadWorking(snap.Lead.Phase)
 			row.permission = snap.Lead.Phase == wslive.PhasePermission
+			if live {
+				row.Approval = approvalWait(reg, snap)
+			}
+			if snap.Host != nil {
+				row.Failure = snap.Host.Failure
+			}
+		}
+		if (leadActive || (lifecycle == SessionStopped && !compacting)) && adapterPresent(snap, now) {
 			row.Subagents = levelOneRunning(snap.Agents)
 			for _, a := range snap.Agents {
 				if activeChild(a) {
@@ -440,12 +449,6 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 			}
 			bg, mon := taskBadgeCounts(snap)
 			row.BackgroundTasks = bg + mon
-			if live {
-				row.Approval = approvalWait(reg, snap)
-			}
-			if snap.Host != nil {
-				row.Failure = snap.Host.Failure
-			}
 		}
 	}
 	if compacting {
