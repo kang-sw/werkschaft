@@ -4,10 +4,10 @@ summary: Dashboard/whiteboard/mockup styling - borderless tonal surfaces, CSS to
 
 # Dashboard & Mockup Visual Style Guide
 
-This manual defines the visual language for the Werkschaft dashboard
-(`agents-plugin-tool/internal/wsdashboard/assets/`), the whiteboard
+Visual language for the Werkschaft dashboard
+(`agents-plugin-tool/internal/wsdashboard/assets/`), whiteboard
 (`agents-plugin-tool/internal/wswhiteboard/assets/`), and standalone HTML/SVG
-mockups (`ai-docs/assets/mockups/`). All token values below are sourced from
+mockups (`ai-docs/assets/mockups/`). Token values come from
 `page.css`, `dashboard.css`, `dashboard-shell.css`, `dashboard-rail.css`,
 `dashboard-conversation.css`, `dashboard-exec-hud.css`, `dashboard-board.css`,
 `dashboard-drawer.css`, and `tracker.css`.
@@ -32,7 +32,7 @@ Frontend authoring, build/delivery, and runtime requirements are owned by
 - **Restrained accent usage.** Reserve `--wb-primary` for active selection,
   focus rings, and primary actions. Keep semantic colors (`--wb-ok`,
   `--wb-warn`, `--wb-fail`, `--wb-hot`) muted and purposeful so status signals
-  stand out without visual noise.
+  stand out without noise.
 - **Scoped outer-chrome & stage-well hairline exception (`(1709)=a`).** The
   Variant D outer IDE shell (`dashboard-ide-shell.css`) renders a continuous
   chrome frame (`--d-shell-bg`: `#111216` dark / `#e7e7e2` light) unifying the
@@ -48,8 +48,8 @@ Frontend authoring, build/delivery, and runtime requirements are owned by
 
 - **Boxy borders on individual rows or buttons.** Never surround list items,
   menu rows, or inline action buttons with `1px solid` outlines.
-- **Stark `#fff` text on dark backgrounds.** Use `--wb-fg` (`#e7e7e4`), not
-  pure `#ffffff`, for body ink in dark mode.
+- **Stark `#fff` text on dark backgrounds.** Dark-mode body ink is `--wb-fg`
+  (`#e7e7e4`), not pure `#ffffff`.
 - **Garish neon or full-saturation outlines.** Avoid `100%`-opacity bright
   borders around cards, badges, or containers; use tonal fills or soft
   `color-mix()` hairlines.
@@ -61,10 +61,10 @@ Frontend authoring, build/delivery, and runtime requirements are owned by
 
 ## 2. Canonical Design Tokens (Light & Dark)
 
-Shared surface, ink, shadow, and typography tokens live in
-`wswhiteboard/assets/page.css` (`:root` for light; `:root:not([data-theme="light"])`
-for dark, the default). Dashboard-specific status, phase, and
-HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
+Shared surface, ink, shadow, and typography tokens: `wswhiteboard/assets/page.css`
+(`:root` light; `:root:not([data-theme="light"])` dark, the default).
+Dashboard-specific status, phase, and HUD extensions:
+`wsdashboard/assets/dashboard.css`.
 
 ### Core Tonal Surface Ladder
 
@@ -177,7 +177,7 @@ HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
 
 - Unrelated destructive or unsafe actions (such as unsafe process stops and
   hold-to-confirm menu rows) use `WsHoldConfirm` (`hold-confirm.js`,
-  `DEFAULT_DURATION = 1500ms`) instead of jarring confirmation modals:
+  `DEFAULT_DURATION = 1500ms`) instead of confirmation modals:
   - **Icon buttons (`.rail .drstop.d-stop-unsafe`):** inside-out radial red fill
     (`::before` circle scaling `0 -> 1` via `d-hold-radial`, solid `--wb-fail`
     when `.d-hold-ready`).
@@ -200,8 +200,8 @@ HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
 - Put `border-radius: var(--wb-radius)` and `overflow: hidden; overflow: clip;`
   on the outer card container (`.bc-in`, `.wb-rail .topic`, `.gal-pane > section.topic`).
   `overflow: clip` clips rounded corners without creating a scroll container, so
-  `position: sticky` continues to stick to the outer scroller (whereas
-  `overflow: hidden` alone breaks `position: sticky`).
+  `position: sticky` still sticks to the outer scroller (`overflow: hidden` alone
+  breaks it).
 - Do **not** add redundant top `border-radius` to a sticky header inside a
   clipped rounded container — it causes corner-horn bleed when scrolled. (Only
   unclipped headers that stick against the page background mask their corners
@@ -216,7 +216,7 @@ Before saving or posting any mockup panel (`wb:panel src="..."`):
    (recessed input well), with `#e7e7e4` primary ink and `#a2a6ad` muted ink.
    Never use `#fafafa` or `#fff` page/card backgrounds.
 2. **Borderless Material tonal rules.** Apply every surface, shadow, pill, row,
-   and anti-pattern rule from Sections 1–3 so mockups match the live Werkschaft
+   and anti-pattern rule from Sections 1–3 so mockups match the live
    dashboard without visual translation.
 3. **Self-contained fragment or mockup bundle contract.**
    - **Inline HTML fragment** (raw fragment in a panel or standalone snippet):
