@@ -452,7 +452,14 @@
       "registered_at": "2026-12-26T12:27:49Z"
     },
     "261226-bug-worker-final-result-lost-before-child-checkpoint": {
-      "registered_at": "2026-12-26T12:42:46Z"
+      "registered_at": "2026-12-26T12:42:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T12:53:25Z"
+      }
     },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z",
