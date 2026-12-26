@@ -78,17 +78,18 @@ func TestFSSymbolCredentialAliasSpellingsStayInvisible(t *testing.T) {
 		{"link outside the worktree to the base", direct},
 	} {
 		// Each case starts from a warm index that serves the base's rows, so
-		// the hidden verdict comes from this call's Include and openers.
+		// the hidden verdict comes from this call's Include and openers. The
+		// healthy index's text tier reads only the .txt files ((9123)).
 		t.Setenv("GH_CONFIG_DIR", unprotected)
 		fsSymbolProtectedCounts(t, fx, tc.name+" unprotected",
-			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 5)
+			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 2)
 
 		t.Setenv("GH_CONFIG_DIR", tc.base)
 		if text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello"}); failed ||
 			strings.Contains(text, "ghconf") || !strings.Contains(text, "pub.txt") {
 			t.Fatalf("%s: raw grep does not hide the fixture: %v %s", tc.name, failed, text)
 		}
-		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 2,
+		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 1,
 			"ghconf", "Secret", "Fresh", "token")
 	}
 }
@@ -165,6 +166,10 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 	fsSymbolUseGoGrammar(t, fx, blobDir)
 	mustWrite(t, fx.root, "a.go", "package a\n\nfunc f() {\n\tHelloPublic()\n}\n")
 	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc g() {\n\tHelloSecret()\n}\n")
+	// The healthy index's text tier reads only files it does not extract
+	// ((9123)), so .txt files carry the text tier's share of the check.
+	mustWrite(t, fx.root, "pub.txt", "HelloPublic\n")
+	mustWrite(t, fx.root, "ghconf/hosts.txt", "HelloSecret token\n")
 	fsSymbolCommit(t, fx.root)
 	mustWrite(t, fx.root, "ghconf/fresh.go", "package ghconf\n\nfunc h() {\n\tHelloFresh() // token\n}\n")
 
@@ -199,9 +204,9 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 		}
 	}
 	t.Setenv("GH_CONFIG_DIR", unprotected)
-	check("unprotected", []string{"t1 a.go", "t1 ghconf/fresh.go", "t1 ghconf/secret.go", "t3 a.go", "t3 ghconf/fresh.go", "t3 ghconf/secret.go"})
+	check("unprotected", []string{"t1 a.go", "t1 ghconf/fresh.go", "t1 ghconf/secret.go", "t3 ghconf/hosts.txt", "t3 pub.txt"})
 	for _, base := range []string{filepath.Join(fx.root, "ghconf"), filepath.Join(alias, "ghconf")} {
 		t.Setenv("GH_CONFIG_DIR", base)
-		check(base, []string{"t1 a.go", "t3 a.go"}, "ghconf", "Secret", "Fresh", "token")
+		check(base, []string{"t1 a.go", "t3 pub.txt"}, "ghconf", "Secret", "Fresh", "token")
 	}
 }

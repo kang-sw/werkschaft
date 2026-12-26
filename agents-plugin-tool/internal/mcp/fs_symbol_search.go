@@ -16,6 +16,14 @@ import (
 // from the code index and Tier 1 and 2 usage and zone rows from
 // wscodeindex.SearchUsage, then, when they do not fill the page, Tier 3
 // text hits from wscodeindex.SearchText in the same scope ((41)b).
+//
+// Tier 3 is gated per path ((9123)): while the index is healthy (status
+// "") it reads only in-scope files whose language the index does not
+// extract (SkipIndexed); a degraded index keeps the full text fallback; an
+// outline (empty pattern) never runs it. Whenever Tier 3 is narrowed or
+// skipped by that policy a note points to fs.grep for raw text. The static
+// text-mode tip also names fs.grep, but JSON replies carry no tip, so the
+// note is the pointer both formats share.
 
 const (
 	fsSymbolNoteNoManager   = "code index is not available in this server process"
@@ -26,6 +34,10 @@ const (
 	fsSymbolNoteTextFailed  = "text search failed; text matches were not counted"
 	fsSymbolNoteTextPartial = "text search incomplete: some files were skipped (unreadable, changed, or over the size bound) or the scan budget was reached; text counts and rows are lower bounds"
 	fsSymbolNoteNoIgnore    = "respect_gitignore=false widens the text tier only; definitions follow git's tracked and untracked-not-ignored files"
+	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
+	// fs.grep pointers of a skipped or narrowed text tier.
+	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips files the code index extracts; raw text in them: fs.grep"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
@@ -78,6 +90,12 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		Literal: a.literal, CaseInsensitive: a.insensitive,
 		Offset: a.offset, Limit: a.limit, Include: sc.include,
 	}
+	// Scope narrows what the index and git read (SQL path predicate,
+	// literal pathspec); Include stays the protection and glob authority.
+	// The root ("") is no scope.
+	if wscodeindex.LocalPath(sc.prefix) {
+		q.Scope, q.ScopeFile = sc.prefix, sc.file
+	}
 	usage := len(a.usageKinds) > 0
 	var res wscodeindex.Result
 	if usage {
@@ -99,7 +117,18 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	// tier3 holds the text tier's own completeness notices, which follow
 	// the index's lower-bound notes ahead of incidental ones.
 	var tier3 []string
-	if defs >= a.limit {
+	// (9123): a healthy index serves every indexed-language path, so the
+	// text tier reads only the rest; a degraded one keeps the full fallback.
+	// A stream cut short (a lower-bound note: the scoped row cap, or the
+	// usage candidate-file cap) did not serve every path either, so it keeps
+	// the full fallback rather than answer a silent zero.
+	narrowed := res.Status == "" && !slices.ContainsFunc(res.Notes, wscodeindex.LowerBoundNote)
+	switch {
+	case a.outline:
+		// The index pages an outline itself (NextOffset zero at its end);
+		// no text tier follows it.
+		tier3 = append(tier3, fsSymbolNoteOutline)
+	case defs >= a.limit:
 		// (41)b: definitions fill the page; the text tier is not searched.
 		if res.NextOffset == 0 {
 			res.NextOffset = a.offset + defs
@@ -109,13 +138,18 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		} else {
 			tier3 = append(tier3, fsSymbolNoteTextSkipped)
 		}
-	} else {
+		if narrowed {
+			// Later pages reach the narrowed text tier.
+			tier3 = append(tier3, fsSymbolNoteTextNarrowed)
+		}
+	default:
 		textOffset := max(0, a.offset-(res.Confirmed+res.Candidates))
 		rows, count, textErr := wscodeindex.SearchText(ctx,
 			wscodeindex.Options{Root: sc.root, Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openText},
 			wscodeindex.Query{
 				Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 				Offset: textOffset, Limit: a.limit - defs, Include: sc.include,
+				Scope: q.Scope, ScopeFile: q.ScopeFile, SkipIndexed: narrowed,
 			}, a.respectIgnore)
 		if err := sc.err(); err != nil {
 			return "", err
@@ -130,6 +164,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 			}
 			if textErr != nil {
 				tier3 = append(tier3, fsSymbolNoteTextPartial)
+			}
+			if narrowed {
+				tier3 = append(tier3, fsSymbolNoteTextNarrowed)
 			}
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)

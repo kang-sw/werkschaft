@@ -39,6 +39,14 @@ const (
 	// fsSymbolJSONFieldBytes cuts one direct JSON string field, as direct
 	// raw fs.grep JSON cuts a line.
 	fsSymbolJSONFieldBytes = 4096
+	// fsSymbolJSONBudget bounds a whole direct JSON reply (F2): rows are
+	// kept whole until the next would pass it. Four direct text budgets
+	// (16 KiB) hold a default 20-row page of long signatures, and typically a
+	// 100-row outline, while interned JSON stays far below the 100-700 KB
+	// replies an unbounded page produced. A reply always shows at least one
+	// row, so it exceeds the budget only when its first row alone does
+	// (string fields cut at fsSymbolJSONFieldBytes bound such a row).
+	fsSymbolJSONBudget = 4 * fsResultBudget
 	// Direct text frontmatter bounds. With fsLineBytes row and header cuts
 	// they leave room for at least one row in fsResultBudget.
 	fsSymbolQueryBytes  = 256
@@ -132,13 +140,60 @@ type fsSymbolJSONResult struct {
 	Notes       []string                  `json:"notes"`
 }
 
+// fsSymbolNoteJSONCut leads the note of a direct JSON reply cut at
+// fsSymbolJSONBudget; the note goes on with the budget, the rows shown and
+// the offset to continue at (also next_offset).
+const fsSymbolNoteJSONCut = "direct JSON reply cut at whole rows"
+
+// formatFSSymbolJSON renders page as interned JSON. Inside ws/do every row
+// is kept whole and lim.fit fails an oversized reply closed. A direct reply
+// keeps the longest row prefix (at least one row) that fits
+// fsSymbolJSONBudget, with next_offset at the first unshown row and a
+// fsSymbolNoteJSONCut note ((9121)); files and meta then reference only
+// the shown rows.
 func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
+	rows := len(page.Result.Rows)
+	data, err := fsSymbolJSONRender(page, lim, rows)
+	if err != nil {
+		return "", err
+	}
+	if lim.inDo || len(data) <= fsSymbolJSONBudget || rows <= 1 {
+		return lim.fit("code.symbols", string(data), fsSymbolNarrowing)
+	}
+	// The reply grows with each shown row, so the largest prefix that fits
+	// is found by bisection over [1, rows).
+	lo, hi := 1, rows-1
+	best := []byte(nil)
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand, err := fsSymbolJSONRender(page, lim, mid)
+		if err != nil {
+			return "", err
+		}
+		if len(cand) <= fsSymbolJSONBudget {
+			best, lo = cand, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == nil {
+		if best, err = fsSymbolJSONRender(page, lim, 1); err != nil {
+			return "", err
+		}
+	}
+	return string(best), nil
+}
+
+// fsSymbolJSONRender marshals the reply showing the page's first shown
+// rows; shown below the page's row count marks a budget cut.
+func fsSymbolJSONRender(page fsSymbolPage, lim fsLimits, shown int) ([]byte, error) {
 	res := page.Result
+	total := len(res.Rows)
 	out := fsSymbolJSONResult{
 		Counts:      fsSymbolJSONCounts{Confirmed: res.Confirmed, Exact: res.Exact, Candidates: res.Candidates},
 		Files:       []string{},
 		Cols:        fsSymbolCols,
-		Rows:        make([][]any, 0, len(res.Rows)),
+		Rows:        make([][]any, 0, shown),
 		NextOffset:  max(0, res.NextOffset),
 		TextCounted: page.TextCounted,
 		IndexStatus: res.Status,
@@ -157,7 +212,7 @@ func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
 		cut = true
 		return fsSymbolCut(s, fsSymbolJSONFieldBytes)
 	}
-	for i, r := range res.Rows {
+	for i, r := range res.Rows[:shown] {
 		fi, ok := fileIndex[r.Path]
 		if !ok {
 			fi = len(out.Files)
@@ -181,11 +236,12 @@ func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
 	if cut {
 		out.Notes = append(out.Notes, fmt.Sprintf("long fields cut at %d bytes on a UTF-8 rune boundary; use ws/do for full text", fsSymbolJSONFieldBytes))
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
-		return "", err
+	if shown < total {
+		out.NextOffset = fsSymbolOffset(page) + shown
+		out.Notes = append(out.Notes, fmt.Sprintf("%s within the %d-byte budget after %d of %d rows; continue with offset=%d, or use ws/do",
+			fsSymbolNoteJSONCut, fsSymbolJSONBudget, shown, total, out.NextOffset))
 	}
-	return lim.fit("code.symbols", string(data), fsSymbolNarrowing)
+	return json.Marshal(out)
 }
 
 // fsSymbolTextState carries the grouping context between rendered rows.

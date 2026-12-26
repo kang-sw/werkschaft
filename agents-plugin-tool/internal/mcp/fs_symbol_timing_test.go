@@ -218,40 +218,9 @@ func fsSymbolTimingIdent(s string) bool {
 // the most such definitions. A kinds list containing def selects every kind.
 func fsSymbolTimingDiscover(t *testing.T, fx *fsFixture, kinds []string) ([]fsSymbolTimingPrefix, string) {
 	t.Helper()
-	state := fx.s.stateOptions()
-	state.Env = fsSymbolGitEnv(fx.s.environ(), "")
-	layout, _, _, err := wsstate.NewManager(state).Resolve(fx.root)
-	if err != nil {
-		t.Fatalf("resolve layout of %s: %v", fx.root, err)
-	}
-	// The isolated cache holds only the store this binary wrote, whatever
-	// its versioned file name.
-	paths, err := filepath.Glob(filepath.Join(layout.SharedDir, "code-index*.sqlite"))
-	if err != nil || len(paths) != 1 {
-		t.Fatalf("code index store under %s: %v %v", layout.SharedDir, paths, err)
-	}
-	db, err := sql.Open("sqlite", wssqlite.FileURI(paths[0])+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
+	db, worktree := fsSymbolTimingOpenIndex(t, fx)
 	defer db.Close()
-
-	var ids []int64
-	rows, err := db.Query(`SELECT id FROM worktrees`)
-	if err != nil {
-		t.Fatalf("read worktrees: %v", err)
-	}
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Close(); err != nil || len(ids) != 1 {
-		t.Fatalf("isolated index worktrees: %v %v", ids, err)
-	}
-	filter, args := "", []any{ids[0]}
+	filter, args := "", []any{worktree}
 	if !slices.Contains(kinds, "def") {
 		filter = " AND s.kind IN (" + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + ")"
 		for _, k := range kinds {
@@ -263,7 +232,7 @@ JOIN symbols s ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_vers
 WHERE wf.worktree_id = ?`
 
 	var counts []fsSymbolTimingPrefix
-	rows, err = db.Query(fmt.Sprintf(`SELECT substr(s.name, 1, %d), COUNT(*)`, fsSymbolTimingPrefixRunes)+scoped+filter+
+	rows, err := db.Query(fmt.Sprintf(`SELECT substr(s.name, 1, %d), COUNT(*)`, fsSymbolTimingPrefixRunes)+scoped+filter+
 		` GROUP BY 1 HAVING COUNT(*) >= ?`, append(slices.Clone(args), fsSymbolDefaultLimit)...)
 	if err != nil {
 		t.Fatalf("read prefix counts: %v", err)
@@ -289,6 +258,48 @@ WHERE wf.worktree_id = ?`+filter+` GROUP BY b.lang ORDER BY COUNT(*) DESC, b.lan
 	return counts, lang
 }
 
+// fsSymbolTimingOpenIndex opens the fixture's isolated code index store
+// read-only and returns it with the id of its single worktree.
+func fsSymbolTimingOpenIndex(t *testing.T, fx *fsFixture) (*sql.DB, int64) {
+	t.Helper()
+	state := fx.s.stateOptions()
+	state.Env = fsSymbolGitEnv(fx.s.environ(), "")
+	layout, _, _, err := wsstate.NewManager(state).Resolve(fx.root)
+	if err != nil {
+		t.Fatalf("resolve layout of %s: %v", fx.root, err)
+	}
+	// The isolated cache holds only the store this binary wrote, whatever
+	// its versioned file name.
+	paths, err := filepath.Glob(filepath.Join(layout.SharedDir, "code-index*.sqlite"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("code index store under %s: %v %v", layout.SharedDir, paths, err)
+	}
+	db, err := sql.Open("sqlite", wssqlite.FileURI(paths[0])+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	rows, err := db.Query(`SELECT id FROM worktrees`)
+	if err != nil {
+		db.Close()
+		t.Fatalf("read worktrees: %v", err)
+	}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil || len(ids) != 1 {
+		db.Close()
+		t.Fatalf("isolated index worktrees: %v %v", ids, err)
+	}
+	return db, ids[0]
+}
+
 // fsSymbolTimingBench is a seeded, isolated code.symbols fixture over
 // one worktree with its timed query selection. Cohorts (warm today; later
 // post-edit and post-idle) measure against it.
@@ -312,6 +323,9 @@ type fsSymbolTimingBench struct {
 	dropped       []string // legacy queries considered but not filling a page
 	discovered    []fsSymbolTimingPrefix
 	queries       []string // timed, in rotation order
+	// outline makes queries root-relative file paths timed as outlines
+	// (no pattern, default kind and limit) instead of patterns.
+	outline bool
 }
 
 func fsSymbolTimingIsolate(t *testing.T) {
@@ -330,17 +344,7 @@ func newFSSymbolTimingBench(t *testing.T, root, grammars string, in fsSymbolTimi
 	b.files = strings.Count(fsSymbolTimingGit(t, root, "ls-files", "-z"), "\x00")
 	b.indexPath = fsSymbolTimingGit(t, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
 
-	useLeadProfile(t)
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
-	t.Cleanup(s.Close)
-	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, root, nil))
-	s.conversation, s.execCutover = "lead", "codex"
-	b.fx = &fsFixture{t: t, s: s, root: root, key: key}
-	fsSymbolInjectManager(t, b.fx, nil)
-	fsSymbolSetConfig(t, b.fx, wsconfig.ItemCodeIndexGrammarLocalDir, grammars)
-	s.codeIndexMu.Lock()
-	b.m = s.codeIndex
-	s.codeIndexMu.Unlock()
+	b.serve(root, grammars)
 
 	b.kinds = in.kinds
 	if b.kinds == nil {
@@ -399,7 +403,27 @@ func newFSSymbolTimingBench(t *testing.T, root, grammars string, in fsSymbolTimi
 	return b
 }
 
+// serve starts the bench's server for root with a no-fetch manager reading
+// grammars from the local directory.
+func (b *fsSymbolTimingBench) serve(root, grammars string) {
+	t := b.t
+	useLeadProfile(t)
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test"})
+	t.Cleanup(s.Close)
+	key, _ := parseLoginResponse(t, callLogin(t, s, 900003, root, nil))
+	s.conversation, s.execCutover = "lead", "codex"
+	b.fx = &fsFixture{t: t, s: s, root: root, key: key}
+	fsSymbolInjectManager(t, b.fx, nil)
+	fsSymbolSetConfig(t, b.fx, wsconfig.ItemCodeIndexGrammarLocalDir, grammars)
+	s.codeIndexMu.Lock()
+	b.m = s.codeIndex
+	s.codeIndexMu.Unlock()
+}
+
 func (b *fsSymbolTimingBench) args(pattern string) map[string]any {
+	if b.outline {
+		return map[string]any{"path": pattern}
+	}
 	kinds := make([]any, len(b.kinds))
 	for i, k := range b.kinds {
 		kinds[i] = k
@@ -535,6 +559,85 @@ func fsSymbolTimingSourceClone(t *testing.T) (in fsSymbolTimingInputs, src, head
 	fsSymbolTimingGit(t, filepath.Dir(clone), "clone", "-q", "--no-checkout", "--shared", common, clone)
 	fsSymbolTimingGit(t, clone, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", head)
 	return in, src, head, clone, grammars
+}
+
+// The outline gate: a warm single-file outline (no pattern; kind def and
+// limit 100 by default; no text tier) of a devenv-scale worktree answers end
+// to end within the warm definition gate (WS_CODE_INDEX_TIMING_P95, default
+// 50 ms at p95). The warm definition reference is p95 24.52 ms on the Home
+// Mac (261225-feat-code-index-warm-refresh-and-win-v3-verify Result, at
+// becdac93e9), so the default gate leaves about 2x headroom for an outline
+// that hydrates up to 100 rows instead of 20. Benchmark 7683 measured the
+// pre-split outline at 215 ms (limit 10) and 1,725 ms (limit 50).
+//
+// The timed files are the worktree's files with the most indexed
+// definitions, taken at fsSymbolTimingQuantiles of that order, so the
+// cohort spans a full 100-row page down to a median file.
+//
+// Run: go test -tags timing -run '^TestFSSymbolWarmOutlineLatency$' -count=1 -timeout 30m -v ./internal/mcp
+func TestFSSymbolWarmOutlineLatency(t *testing.T) {
+	in, src, head, clone, grammars := fsSymbolTimingSourceClone(t)
+	b := &fsSymbolTimingBench{t: t, outline: true}
+	b.files = strings.Count(fsSymbolTimingGit(t, clone, "ls-files", "-z"), "\x00")
+	b.indexPath = fsSymbolTimingGit(t, clone, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	b.serve(clone, grammars)
+
+	// The cold seed indexes the whole worktree through a root outline.
+	b.seed = "."
+	start := time.Now()
+	cold := fsSymbolCall(t, b.fx, map[string]any{"path": b.seed, "limit": 1})
+	b.seedTook = time.Since(start)
+	if cold.IndexStatus != "" || cold.TextCounted {
+		t.Fatalf("cold outline of %d files: status %q text_counted %v notes %q", b.files, cold.IndexStatus, cold.TextCounted, cold.Notes)
+	}
+
+	db, worktree := fsSymbolTimingOpenIndex(t, b.fx)
+	rows, err := db.Query(`SELECT wf.path, COUNT(*) FROM worktree_files wf
+JOIN symbols s ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version
+WHERE wf.worktree_id = ? GROUP BY wf.path ORDER BY COUNT(*) DESC, wf.path`, worktree)
+	if err != nil {
+		db.Close()
+		t.Fatalf("read per-file definition counts: %v", err)
+	}
+	var files []fsSymbolTimingPrefix
+	for rows.Next() {
+		var f fsSymbolTimingPrefix
+		if err := rows.Scan(&f.prefix, &f.hits); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	if err := errors.Join(rows.Close(), db.Close()); err != nil || len(files) == 0 {
+		t.Fatalf("per-file definition counts: %d files, %v", len(files), err)
+	}
+	var picks []string
+	for _, q := range fsSymbolTimingQuantiles {
+		if f := files[int(q*float64(len(files)))]; !slices.Contains(picks, f.prefix) {
+			picks = append(picks, f.prefix)
+			b.discovered = append(b.discovered, f)
+		}
+	}
+	b.queries = picks
+	for _, p := range picks {
+		out := fsSymbolCall(t, b.fx, b.args(p))
+		if out.IndexStatus != "" || out.TextCounted || len(out.Rows) == 0 || !slices.Equal(out.Files, []string{p}) {
+			t.Fatalf("outline %s: status %q text_counted %v rows %d files %q", p, out.IndexStatus, out.TextCounted, len(out.Rows), out.Files)
+		}
+	}
+
+	t.Logf("inputs: source=%s head=%s grammars=%s p95_gate=%v samples=%d", src, head, grammars, in.p95, fsSymbolTimingSamples)
+	disc := make([]string, len(b.discovered))
+	for i, f := range b.discovered {
+		disc[i] = fmt.Sprintf("%s(%d defs)", f.prefix, f.hits)
+	}
+	t.Logf("files=%d cold_seed=%v outline files=%v", b.files, b.seedTook, disc)
+	warm := b.measureWarm(fsSymbolTimingSamples)
+	warm.name = "warm outline"
+	warm.log(t, b.m)
+	if p95 := warm.p95(); p95 >= in.p95 {
+		t.Fatalf("warm single-file outline p95 %v, want < %v", p95, in.p95)
+	}
 }
 
 func TestFSSymbolWarmDefinitionLatency(t *testing.T) {

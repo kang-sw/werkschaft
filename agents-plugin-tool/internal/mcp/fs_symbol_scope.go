@@ -22,7 +22,10 @@ import (
 
 const (
 	fsSymbolDefaultLimit = 20
-	fsSymbolMaxLimit     = 1000
+	// fsSymbolOutlineDefaultLimit is an outline's (empty pattern) page:
+	// a typical file's definitions fit one page.
+	fsSymbolOutlineDefaultLimit = 100
+	fsSymbolMaxLimit            = 1000
 	// fsSymbolMaxOffset keeps offset+limit inside int on every platform.
 	fsSymbolMaxOffset = 1 << 30
 	// fsSymbolIncludeMemo bounds the per-call path verdict memo; paths past
@@ -48,6 +51,14 @@ var fsSymbolMatchInValues = map[string]bool{"name": true, "signature": true, "al
 // without any definition kind.
 var errFSSymbolMatchInDefsOnly = errors.New(`match_in "signature" and "all" apply to definition kinds (def, fn, method, type, const, var, macro, test) only; drop match_in or add a definition kind`)
 
+// errFSSymbolOutlineUsageKind refuses a usage or zone kind without a
+// pattern: they classify text matches, and an outline has none.
+var errFSSymbolOutlineUsageKind = errors.New("usage and zone kinds (possible_call, import, type_ref, ref, code, comment, string) need a pattern; omit kind for an outline of definitions, or add pattern")
+
+// errFSSymbolOutlineMatchIn refuses match_in signature or all without a
+// pattern: an outline matches no field, so they would silently do nothing.
+var errFSSymbolOutlineMatchIn = errors.New(`match_in "signature" and "all" select the fields pattern matches; an outline (no pattern) lists every definition, so drop match_in or add pattern`)
+
 // errFSGrepRetiredSymbolArgs refuses fs.grep's retired symbol arguments:
 // symbol search moved to code.symbols, and fs.grep is a raw text grep.
 var errFSGrepRetiredSymbolArgs = errors.New("kind and match_in moved to code.symbols (symbol outlines, definitions, AST-classified calls and references); fs.grep searches raw text only, so drop them or call code.symbols")
@@ -61,6 +72,9 @@ type fsSymbolArgs struct {
 	defKinds, usageKinds                            []string
 	literal, insensitive, respectIgnore, jsonFormat bool
 	offset, limit                                   int
+	// outline marks an empty pattern: Group A definitions under path in
+	// (path, start line) order, with no text tier.
+	outline bool
 }
 
 // fsGrepRetiredSymbolArgs refuses an fs.grep call carrying kind or match_in
@@ -127,12 +141,21 @@ func fsSymbolBool(args map[string]any, key string, fallback bool) (bool, error) 
 
 // parseFSSymbolArgs validates every code.symbols argument before any side
 // effect: the kinds (def when omitted), match_in, booleans, format, paging
-// bounds and the pattern itself. The raw-text-only fs.grep arguments (mode,
-// before, after, context_lines) are not in code.symbols' schema, so the
-// argument precheck refuses them as unknown.
+// bounds and the pattern itself. An empty or omitted pattern selects an
+// outline: definition kinds only, match_in name (a no-op) only, limit 100 by
+// default; literal and case_insensitive have nothing to apply to and are
+// ignored. The raw-text-only fs.grep arguments (mode, before, after,
+// context_lines) are not in code.symbols' schema, so the argument precheck
+// refuses them as unknown.
 func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 	var a fsSymbolArgs
 	var err error
+	v := args["pattern"]
+	pattern, isString := v.(string)
+	if v != nil && !isString {
+		return a, errors.New("pattern must be a string")
+	}
+	a.pattern, a.outline = pattern, pattern == ""
 	kind := args["kind"]
 	if kind == nil {
 		kind = "def"
@@ -147,6 +170,9 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 			a.usageKinds = append(a.usageKinds, k)
 		}
 	}
+	if a.outline && len(a.usageKinds) > 0 {
+		return a, errFSSymbolOutlineUsageKind
+	}
 	a.matchIn = "name"
 	if v, ok := args["match_in"]; ok && v != nil {
 		if a.matchIn, err = parseFSSymbolMatchIn(v); err != nil {
@@ -156,6 +182,9 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 		// but signature and all would silently do nothing.
 		if len(a.defKinds) == 0 && a.matchIn != "name" {
 			return a, errFSSymbolMatchInDefsOnly
+		}
+		if a.outline && a.matchIn != "name" {
+			return a, errFSSymbolOutlineMatchIn
 		}
 	}
 	if a.literal, err = fsSymbolBool(args, "literal", false); err != nil {
@@ -188,22 +217,20 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 	if a.offset > fsSymbolMaxOffset {
 		return a, fmt.Errorf("offset must be at most %d", fsSymbolMaxOffset)
 	}
-	if a.limit, err = exactIntegerArgument(args, "limit", fsSymbolDefaultLimit); err != nil {
+	defaultLimit := fsSymbolDefaultLimit
+	if a.outline {
+		defaultLimit = fsSymbolOutlineDefaultLimit
+	}
+	if a.limit, err = exactIntegerArgument(args, "limit", defaultLimit); err != nil {
 		return a, err
 	}
 	if a.limit <= 0 {
-		a.limit = fsSymbolDefaultLimit
+		a.limit = defaultLimit
 	}
 	a.limit = min(a.limit, fsSymbolMaxLimit)
-	v := args["pattern"]
-	pattern, isString := v.(string)
-	if v != nil && !isString {
-		return a, errors.New("pattern must be a string")
+	if a.outline {
+		return a, nil
 	}
-	if pattern == "" {
-		return a, errors.New("pattern is required")
-	}
-	a.pattern = pattern
 	// The same expression the index and the text tier compile.
 	expr := a.pattern
 	if a.literal {

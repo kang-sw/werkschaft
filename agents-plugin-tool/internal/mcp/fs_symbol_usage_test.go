@@ -179,9 +179,10 @@ func TestFSSymbolUsageGoCallTiersAndTags(t *testing.T) {
 	if out.Counts.Confirmed != 3 || out.Counts.Candidates != 3 || out.Counts.Exact != 0 || out.IndexStatus != "" {
 		t.Fatalf("counts: %+v", out)
 	}
-	// (41)b/(58): the short page is filled from the text tier, which is not
-	// deduplicated against the classified rows.
-	if !out.TextCounted || out.Counts.Text == nil || *out.Counts.Text < 10 || len(out.Rows) != 6+*out.Counts.Text {
+	// (41)b/(9123): the short page runs the text tier, which on a healthy
+	// index skips the indexed a.go and points to fs.grep instead.
+	if !out.TextCounted || out.Counts.Text == nil || *out.Counts.Text != 0 || len(out.Rows) != 6 ||
+		!fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
 		t.Fatalf("text fill: %+v", out)
 	}
 	if !fsSymbolHasNote(out, wscodeindex.UsageNotePossibleCall) {
@@ -306,9 +307,10 @@ func TestFSSymbolUsagePagesExactlyAcrossTiers(t *testing.T) {
 			}
 		}
 	}
-	// Past the classified rows the text tier starts at offset-classified.
+	// Past the classified rows the text tier (notes.txt only, (9123))
+	// starts at offset-classified.
 	out := fsSymbolCall(t, fx, fsSymbolQ(`Tg\w+`, "kind", "possible_call", "offset", classified+1, "limit", 2))
-	if len(out.Rows) != 2 || fsSymbolRowKey(out, out.Rows[0]) != wantKeys[classified+1] {
+	if len(out.Rows) != 1 || *out.Counts.Text != 2 || fsSymbolRowKey(out, out.Rows[0]) != wantKeys[classified+1] {
 		t.Fatalf("text page: %+v", out)
 	}
 	text, failed := fx.call("code.symbols", fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 2))
