@@ -436,7 +436,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T09:56:06Z"
+        "touched_at": "2026-12-26T09:56:42Z",
+        "impl": {
+          "branch": "impl/develop/claw-clerk-rigor"
+        }
       }
     },
     "261226-feat-scenery-auto-new-location-button": {
