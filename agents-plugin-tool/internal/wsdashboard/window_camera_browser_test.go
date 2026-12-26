@@ -41,12 +41,23 @@ func TestWindowCameraBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"layout", "fit", "order", "text", "owner", "nosession", "older", "picker",
 		"flow", "annotate", "escape", "reload", "receiver", "recovery", "full",
-		"modal", "secondary", "lostack", "lateack", "copy",
+		"modal", "secondary", "lostack", "lateack", "copy", "resize",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
 			f.d.snapshots.Invalidate(f.dir, "livesession")
+			if scenario == "resize" {
+				// A second live session: a warm swap needs two pages of one kind.
+				register(t, f.dir, "livepeer", f.project, time.Now())
+				f.src.setPage("livepeer", PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "peer board")})
+				writeSnapshot(t, f.dir, "livepeer", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
+				f.d.Index().Refresh()
+				wstestutil.Wait(t, "livepeer in the index", func() (bool, string) {
+					_, ok := f.d.Index().Session("livepeer")
+					return ok, "waiting for the peer session"
+				})
+			}
 			if scenario == "receiver" {
 				// An offline session with saved history (!live, !worktree -> data-mode="history").
 				register(t, f.dir, "histsession", f.project, time.Now().Add(-time.Hour))

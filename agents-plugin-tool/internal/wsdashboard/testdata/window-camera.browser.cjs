@@ -1796,6 +1796,126 @@ const scenarios = {
 
   // Receiver loss: a reload while armed, and while reviewing, cancels the
   // capture, releases the host and clears the overlay.
+  // A window resize makes the shell send `sync`, and the frame answers with a
+  // repeated `ready`: that must keep an armed capture, an open picker and an
+  // open review. A real document or session change still cancels.
+  async resize(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
+    await tab.goto(base + '/s/livesession');
+    let { frame } = await sessionFrame(tab);
+    await ready(tab);
+    // Added after the shell's listener, so a counted ready is already handled.
+    await tab.evaluate(() => {
+      window.__readys = 0;
+      addEventListener('message', event => {
+        if (event.data?.wsShell === 'ready' && event.source === document.querySelector('iframe.sframe.on')?.contentWindow) __readys++;
+      });
+    });
+    const resize = async (width, height) => {
+      const before = await tab.evaluate(() => __readys);
+      await tab.setViewportSize({ width, height });
+      await tab.waitForFunction(n => __readys > n, before);
+    };
+    const log = () => tab.evaluate(() => __camMock.log.slice());
+    const cancels = async () => (await log()).filter(e => e[0] === 'cancel');
+    const waitState = state => tab.waitForFunction(s => document.getElementById('camera').getAttribute('data-camera-state') === s, state);
+    const arm = async () => {
+      await cam(tab).click();
+      await tab.locator('#wcam-pop .wcam-opt[data-target="1"]').click();
+      await waitState('armed');
+    };
+
+    // Picker.
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+    await resize(1100, 760);
+    assert.equal(await camState(tab), 'picking', 'the picker survives a resize');
+    assert.equal(await tab.locator('#wcam-pop').count(), 1);
+    await tab.locator('#wcam-pop .wcam-opt[data-target="1"]').click();
+    await waitState('armed');
+
+    // Armed, resized once and repeatedly, then captured at the final size.
+    for (const [width, height] of [[1200, 800], [1000, 700], [1180, 740], [1240, 780]]) {
+      await resize(width, height);
+      assert.equal(await camState(tab), 'armed', 'armed capture survives ' + width + 'x' + height);
+    }
+    assert.deepEqual(await cancels(), []);
+    const armed = (await log()).filter(e => e[0] === 'arm');
+    assert.deepEqual(armed.map(e => e[2]), [1], 'one arm, of the chosen window');
+    await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
+    await tab.evaluate(() => window.__camCollect);
+    const png = (await tab.screenshot()).toString('base64');
+    await tab.evaluate(b64 => __camMock.freeze(b64), png);
+    await review(tab).waitFor();
+    await assertViewport(tab, frame);
+    assert.deepEqual(await review(tab).locator('.wcam-img').evaluate(img => [img.naturalWidth, img.naturalHeight]), [1240, 780]);
+
+    // Open review with an annotation.
+    await drag(tab, [200, 200], [520, 420]);
+    await tab.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await drag(tab, [260, 260], [420, 340]);
+    const annotation = () => tab.evaluate(() => {
+      const cv = document.querySelector('.wcam-layer .pv-rc-draw-canvas');
+      const inked = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data.some((v, i) => i % 4 === 3 && v > 0);
+      return { inked, undo: !document.querySelector('.wcam-layer [data-annotate-action="undo"]').disabled,
+        same: !!document.querySelector('.wcam-layer').__marked };
+    });
+    await tab.waitForFunction(() => !document.querySelector('.wcam-layer [data-annotate-action="undo"]').disabled);
+    await tab.evaluate(() => { document.querySelector('.wcam-layer').__marked = true; });
+    await resize(1100, 720);
+    await resize(1240, 780);
+    assert.equal(await camState(tab), 'review', 'the review survives a resize');
+    assert.deepEqual(await annotation(), { inked: true, undo: true, same: true });
+    assert.deepEqual(await cancels(), []);
+    assert(!/session changed/.test((await toasts(tab)).join('|')), 'no cancel toast');
+    await review(tab).locator('.wcam-x').click();
+    await waitState('idle');
+
+    // A frame's own reload is a new document: armed capture and review cancel.
+    const reloadSelf = async label => {
+      const before = (await cancels()).length;
+      await frame.evaluate(() => { setTimeout(() => location.reload()); });
+      await waitState('idle');
+      assert.equal((await cancels()).length, before + 1, label + ': the host is released');
+      assert.equal(await tab.locator('.wcam-layer').count(), 0, label);
+      ({ frame } = await sessionFrame(tab));
+      await ready(tab);
+    };
+    await arm();
+    await reloadSelf('self-reload while armed');
+    assert(/session changed/.test((await toasts(tab)).join('|')));
+    await armAndFreeze(tab);
+    await review(tab).waitFor();
+    await reloadSelf('self-reload while reviewing');
+
+    // A warm session swap keeps the document but still cancels, and leaves the
+    // button usable afterwards.
+    await frame.evaluate(() => { window.__sameDocument = true; });
+    const go = async (rid, status) => {
+      await tab.evaluate(r => WsShellHost.navigate('/s/' + r), rid);
+      await tab.waitForFunction(([r, s]) => {
+        const f = document.querySelector('iframe.sframe.on');
+        return f.contentDocument.documentElement.getAttribute('data-rid') === r && !f.inert &&
+          document.getElementById('camera').getAttribute('data-camera') === s;
+      }, [rid, status]);
+    };
+    await arm();
+    const before = (await cancels()).length;
+    await go('livepeer', 'ready');
+    await waitState('idle');
+    assert.equal((await cancels()).length, before + 1, 'warm swap cancels the armed capture');
+    await go('livesession', 'ready');
+    const live = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    assert.equal(await live.evaluate(() => window.__sameDocument), true,
+      'the swap was warm ' + await tab.evaluate(() => JSON.stringify(window.WsJank?.getCrumbs().filter(c => c.task === 'session-swap' || /swap/.test(JSON.stringify(c))).slice(-6))));
+    assert.equal(await cam(tab).getAttribute('aria-disabled'), 'false');
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+    await tab.keyboard.press('Escape');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
+
   async reload(browser) {
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
     await tab.goto(base + '/s/livesession');
