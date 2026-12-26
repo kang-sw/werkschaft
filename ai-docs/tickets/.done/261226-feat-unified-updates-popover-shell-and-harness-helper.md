@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 4ac0df80526c5307
 sage-review-completeness-reviewed: 4ac0df80526c5307
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # 통합 업데이트 팝오버 Phase 1 — 데스크톱 쉘 이전 및 하네스 업데이트 도우미
@@ -213,3 +214,13 @@ Work order: sections 2-4 (daemon pieces, each landing with its Go tests) before 
 - Frontend gates: `npm run verify` in `agents-plugin-tool/frontend`.
 - Visual verification: headless Chromium capture at 1100px & 420px (dark & light) compared side-by-side against `ai-docs/assets/mockups/261226/harness-update-check-and-helper/index.html` (Phase 2 `데몬` / `컴패니언 팩` cards excluded per `(8987)`) with 0 console errors.
 - Targeted `go test -race -run '^...'` only on newly added concurrent cache/singleflight/stop packages (per `policy.worker-race-test-scope`, no unfiltered mega-package `-race`).
+
+### Result (9c87ce062a) - 2026-12-26
+
+- Implemented the Phase 1 footer popover, Desktop Shell actions and three harness rows in all 11 locales. The Desktop bridge keeps one listener. Each command needs its own click. The daemon and companion pack cards remain in the separate Phase 2 ticket.
+- Added local, same-origin update routes and a global opt-out. A Windows plan lists the selected harness's resumable sessions and external process identities. Confirmation checks process birth and image identity, drains holders and rechecks locks before launching an allowlisted update. Other platforms provide manual guidance. Discovery reuses the runner's resolved binary. Classification separately checks resolved paths and package evidence because a generic search directory alone cannot establish who installed a binary.
+- Kept T0 against `v0.56.2` with existing manifest fields, unchanged Electron IPC and a bounded, regenerable JSONL cache. Per (8328), each completed remote attempt starts a 24-hour interval, even on cold failure. Failed lookups keep each known valid release through restart and surface a sanitized warning. Manual refresh has a two-second guard. A shorter automatic retry is deferred.
+- Verified generated package assets, Windows and browser-tagged vet, focused Go routes, settings, manifest, i18n and static guards. Targeted race tests ran five times with 315 dashboard and 290 runner, process and executor passes. `npm run verify` passed 8,024 tests with six unrelated skips. The standalone settings search suite passed all 15. No new frontend contract allowance was needed. The focused verification runs emitted zero warnings.
+- Headless Chromium passed the Desktop, Updates and composer scenarios. Compared the available and confirmation states at 1100px and 420px in light and dark against rev3 at `ai-docs/assets/mockups/261226/harness-update-check-and-helper/index.html`. All eight matched the Phase 1 layout with production badge styling and no unexpected console errors. Checks used simulated IPC, update children and process tables. No live updates or process termination ran.
+- The wide-pill assertion at `ide-shell-phase2.browser.cjs:365` also failed on an archived build of `a469e5f3d3` with the same 24px collapse. The downstream-neutral scan flagged only unchanged `scripts/grammarpack/runtime.go:417,475,476`. The two board browser test waits flagged by `TestTestwaitRatchet` were corrected on develop at `0e68ed8117`.
+- Four independent large reviewers covered `a469e5f3d3..e2634d6032`. Four fresh reviewers verified `e2634d6032..9c87ce062a` and closed both important findings, preserving the settings subgroup order and known versions after failed checks. No critical or important findings remain.

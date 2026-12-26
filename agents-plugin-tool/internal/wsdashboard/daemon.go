@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessupdate"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
@@ -810,6 +811,17 @@ type Daemon struct {
 	planUsage         *planUsageStore // daemon-private account usage, never credentials
 	// harnesses is DaemonOptions.Harnesses.
 	harnesses HarnessTraitSet
+	// updates is the harness remote update check cache (updates_cache.go);
+	// its zero value is ready and Close shuts it down.
+	updates updatesCache
+	// harnessOps serializes harness-scoped stop and update work per
+	// harness (updates_routes.go); its zero value is ready.
+	harnessOps harnessOpGate
+	// harnessUpdatePlatform and harnessUpdateRun are per-daemon test seams
+	// of the update routes: "" uses runtime.GOOS, nil uses
+	// wsharnessupdate.Run.
+	harnessUpdatePlatform string
+	harnessUpdateRun      func(ctx context.Context, name, binaryPath string, preflight func() error) wsharnessupdate.Result
 	// pprof serves the pprof routes (pprofHandler).
 	pprof bool
 	// buildTime is the build time /health reports; zero is unknown.

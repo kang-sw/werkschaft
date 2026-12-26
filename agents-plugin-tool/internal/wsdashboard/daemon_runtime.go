@@ -455,6 +455,9 @@ func (d *Daemon) Close() {
 		d.accountSignIn.stop()
 		d.slotSignIn.stop()
 		d.harnessAuth.stop()
+		// Cancels and joins a background remote update check, so a GET
+		// waiting on a cold check returns before the HTTP drain.
+		d.updates.shutdown()
 		d.piLogin.stop()
 		d.piNative.stop(d)
 		// The composer's runs and background loop end with the stop (a

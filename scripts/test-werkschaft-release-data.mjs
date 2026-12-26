@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -27,6 +27,27 @@ function readData(source) {
   const context = { window: {} };
   vm.runInNewContext(source, context);
   return JSON.parse(JSON.stringify(context.window.WS_RELEASE));
+}
+function tourNormalize() {
+  const context = { window: {}, URL };
+  vm.runInNewContext(readFileSync('site/tour.js', 'utf8'), context);
+  return context.window.WsTour.normalize;
+}
+function assertTourConsumerRoundTrip(tour) {
+  const normalized = JSON.parse(JSON.stringify(tourNormalize()({ tour })));
+  assert.equal(normalized.fallbackUrl, tour.fallbackUrl);
+  assert.equal(normalized.defaultLang, tour.defaultLang);
+  assert.deepEqual(normalized.languages.map((l) => l.key), ['en', 'ko', 'ja', 'zh-Hans']);
+  assert.equal(normalized.languages.length, tour.languages.length);
+  for (const [index, raw] of tour.languages.entries()) {
+    const actual = normalized.languages[index];
+    assert.equal(actual.key, raw.key, `${raw.key} key`);
+    assert.equal(actual.label, raw.label, `${raw.key} label`);
+    assert.equal(actual.src, raw.src ?? '', `${raw.key} src`);
+    assert.equal(actual.poster, raw.poster ?? '', `${raw.key} poster`);
+    assert.equal(actual.tracks.length, raw.tracks.length, `${raw.key} tracks`);
+  }
+  return normalized;
 }
 // Observed GitHub Latest API snapshot from 2026-12-01, independent of future
 // workflow regeneration of site/release-data.js.
@@ -245,25 +266,173 @@ test('draft/prerelease metadata is never promoted', async () => {
   }
 });
 
-test('static onboarding stays GUI-only and resolves availability at Latest', () => {
-  const html = readFileSync('site/index.html', 'utf8');
+// Legacy index.html storyboard/mockup and docs.html assets retired with the
+// landing/install split; no page may load them again.
+const REMOVED_ASSETS = ['stage-real.js', 'stage-real.css', 'stage-board.css', 'features.js', 'features.css',
+  'companion-wave.png', 'docs.js', 'docs.css', 'docs-i18n.js'];
+const STALE_VERSION = /\bv\d+\.\d+\.\d+\b/;
+const LATEST = 'https://github.com/kang-sw/werkschaft/releases/latest';
+function localRefs(html) {
+  return [...html.matchAll(/(?:src|href)="\.\/([^"#?]*)/g)].map((m) => m[1]).filter(Boolean);
+}
+// Every data-i18n* key and data-title-key a page uses must resolve in EN and KO.
+function pageKeys(html) {
+  return [...html.matchAll(/data-(?:i18n|i18n-aria|i18n-ph|title-key)="([^"]+)"/g)].map((m) => m[1]);
+}
+function loadDict(files) {
+  const context = { window: {}, document: {} };
+  for (const file of files) vm.runInNewContext(readFileSync(file, 'utf8'), context);
+  return context.window.WS_I18N.dict;
+}
+
+test('rendered download views never link the updater-only macOS archive', async () => {
+  const complete = (await resolveRelease(release())).data;
+  for (const data of [current, complete]) {
+    assert.ok(data.assets.macUpdater, 'fixture carries the updater asset');
+    for (const lang of ['en', 'ko']) {
+      const view = mount(data, 'mac', lang);
+      for (const os of ['mac', 'win', 'lin']) {
+        view.select(os);
+        assert.doesNotMatch(view.html(), /Werkschaft-darwin-arm64\.app\.tar\.gz|macUpdater/);
+        assert.ok(downloadLinks(view.html()).every((url) => !url.endsWith('.app.tar.gz')));
+      }
+    }
+  }
+});
+
+test('install page static fallback stays GUI-only and resolves availability at Latest', () => {
+  const html = readFileSync('site/install.html', 'utf8');
   assert.doesNotMatch(html, /v0\.53\.2|install\.sh|claude plugin|ws-mcp-linux|\.app\.tar\.gz/);
-  const links = downloadLinks(html);
-  assert.equal(links.length, 0);
+  assert.doesNotMatch(html, STALE_VERSION);
+  assert.equal(downloadLinks(html).length, 0);
+  assert.equal(html.includes('/releases/download/'), false);
   assert.match(html, /href="https:\/\/github.com\/kang-sw\/werkschaft\/releases\/latest">View available desktop downloads/);
   assert.match(html, /Windows x64 setup \(recommended\)/);
   assert.match(html, /Check GitHub Latest for the formats published/);
+  assert.match(html, /<section class="[^"]*" id="download"/);
+  for (const os of ['mac', 'win', 'lin']) assert.match(html, new RegExp(`class="dl-os-tab" id="dl-tab-${os}"`));
+  assert.match(html, /id="dl-stage"/);
+  assert.match(html, /id="security"/);
+  assert.match(html, /id="dl-pol-btn"/);
+  assert.match(html, /Code Signing Policy/);
+  assert.match(html, /class="dl-meta-ver"/);
+  for (const asset of ['release-data.js', 'i18n.js', 'download.js', 'app.js', 'styles.css', 'download.css']) {
+    assert.ok(localRefs(html).includes(asset), `install.html loads ${asset}`);
+  }
   for (const file of ['site/download.js', 'site/app.js', 'site/i18n.js', 'scripts/build-werkschaft-release-data.mjs']) {
     assert.doesNotMatch(readFileSync(file, 'utf8'), /v0\.53\.2/);
   }
 });
 
-test('docs and changelog static fallbacks use current download and signing copy', () => {
-  for (const file of ['site/docs.html', 'site/changelog.html']) {
-    const html = readFileSync(file, 'utf8');
-    assert.equal(html.includes('v0.53.2'), false);
-    assert.equal(html.includes('SignPath OSS (Windows)'), false);
-    assert.match(html, /Code Signing Policy/);
+test('landing page links the install CTA, keeps legacy anchors, and loads no removed asset', () => {
+  const html = readFileSync('site/index.html', 'utf8');
+  assert.doesNotMatch(html, STALE_VERSION);
+  assert.equal(html.includes('/releases/download/'), false);
+  assert.doesNotMatch(html, /install\.sh|claude plugin|ws-mcp-linux|\.app\.tar\.gz|docs\.html/);
+  // The Download CTA block owns id="download" so legacy #download links land on it.
+  const cta = html.slice(html.indexOf('id="download"'));
+  assert.ok(html.includes('id="download"'));
+  assert.match(cta.slice(0, cta.indexOf('</p>')), /id="hero-cta" href="\.\/install\.html"/);
+  assert.match(html, /<a id="security" href="\.\/install\.html#security">/);
+  assert.match(html, /location\.replace\('\.\/install\.html#security'\)/);
+  for (const href of ['./install.html', './changelog.html', 'https://github.com/kang-sw/werkschaft']) {
+    assert.ok(html.includes(`href="${href}"`), `links ${href}`);
   }
-  assert.match(readFileSync('site/docs.html', 'utf8'), /Download Latest/);
+  const refs = localRefs(html);
+  for (const asset of REMOVED_ASSETS) assert.equal(refs.includes(asset), false, `index.html loads ${asset}`);
+  for (const asset of ['media-data.js', 'tour.js', 'i18n.js', 'app.js']) assert.ok(refs.includes(asset), `index.html loads ${asset}`);
+  // No-JS: the tour section is a placeholder linking GitHub Latest, never an empty player.
+  const tour = html.slice(html.indexOf('id="tour-stage"'), html.indexOf('id="tour-meta"'));
+  assert.ok(tour.includes(`href="${LATEST}"`));
+  assert.equal(html.includes('<video'), false);
+});
+
+test('every page resolves its local assets and translation keys; no page loads a removed asset', () => {
+  const dicts = {
+    'site/index.html': loadDict(['site/i18n.js']),
+    'site/install.html': loadDict(['site/i18n.js']),
+    'site/changelog.html': loadDict(['site/i18n.js', 'site/changelog.js']),
+  };
+  for (const file of ['site/index.html', 'site/install.html', 'site/changelog.html', 'site/docs.html']) {
+    const html = readFileSync(file, 'utf8');
+    for (const ref of localRefs(html)) {
+      assert.ok(existsSync(join('site', ref)), `${file} references missing ./${ref}`);
+      assert.equal(REMOVED_ASSETS.includes(ref), false, `${file} loads removed ${ref}`);
+    }
+    if (!dicts[file]) continue;
+    for (const key of pageKeys(html)) {
+      for (const lang of ['en', 'ko']) assert.ok(key in dicts[file][lang], `${file}: ${lang} key ${key}`);
+    }
+  }
+  for (const asset of REMOVED_ASSETS) assert.equal(existsSync(join('site', asset)), false, `site/${asset} removed`);
+});
+
+test('docs page is a static redirect stub to the landing page', () => {
+  const html = readFileSync('site/docs.html', 'utf8');
+  assert.match(html, /<meta http-equiv="refresh" content="0; url=\.\/index\.html">/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/kang-sw\.github\.io\/werkschaft\/">/);
+  assert.match(html, /<a href="\.\/index\.html">/);
+  assert.equal(/<script/i.test(html), false);
+});
+
+test('changelog static fallback uses current download and signing copy', () => {
+  const html = readFileSync('site/changelog.html', 'utf8');
+  assert.equal(html.includes('v0.53.2'), false);
+  assert.equal(html.includes('SignPath OSS (Windows)'), false);
+  assert.match(html, /Code Signing Policy/);
+});
+
+test('tour media manifest keeps four languages with pending or https sources', () => {
+  const context = { window: {}, URL };
+  vm.runInNewContext(readFileSync('site/media-data.js', 'utf8'), context);
+  const tour = JSON.parse(JSON.stringify(context.window.WS_MEDIA)).tour;
+  assertTourConsumerRoundTrip(tour);
+
+  // A release-cut edit is validated in memory so this test remains green when
+  // media-data.js changes from pending placeholders to published URLs.
+  const publishedSource = readFileSync('site/media-data.js', 'utf8')
+    .replaceAll('src: null', "src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.0/werkschaft-tour.mp4'");
+  const publishedContext = { window: {} };
+  vm.runInNewContext(publishedSource, publishedContext);
+  publishedContext.window.WS_MEDIA.tour.languages[0].tracks = [
+    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', default: true },
+  ];
+  const published = assertTourConsumerRoundTrip(publishedContext.window.WS_MEDIA.tour);
+  assert.equal(published.languages.every((l) => l.src.startsWith('https://')), true);
+  assert.deepEqual(published.languages[0].tracks, [
+    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', isDefault: true },
+  ]);
+});
+
+test('tour controller validation turns missing or invalid media into placeholders', () => {
+  const normalize = (media) => JSON.parse(JSON.stringify(tourNormalize()(media)));
+  for (const media of [undefined, null, 42, {}, { tour: { languages: 'nope' } }]) {
+    assert.deepEqual(normalize(media), { fallbackUrl: LATEST, defaultLang: '', languages: [] });
+  }
+  const manifest = { window: {} };
+  vm.runInNewContext(readFileSync('site/media-data.js', 'utf8'), manifest);
+  const shipped = assertTourConsumerRoundTrip(manifest.window.WS_MEDIA.tour);
+  const mixed = normalize({ tour: { fallbackUrl: 'http://insecure.test/', defaultLang: 'fr', languages: [
+    { key: 'fr', label: 'Français', src: 'https://example.test/fr.mp4' },
+    { key: 'en', label: 'English', src: 'http://example.test/en.mp4', poster: '../escape.png' },
+    { key: 'ko', label: '한국어', src: 'javascript:alert(1)' },
+    { key: 'ja', label: '日本語', src: 'https://example.test/ja.mp4', type: 'text/html', durationSec: -3,
+      poster: './tour/ja.jpg', tracks: [
+        { src: './tour/ja.vtt', srclang: 'ja', label: '日本語', kind: 'captions', default: true },
+        { src: './tour/en.vtt', srclang: 'en', label: 'English', kind: 'bogus', default: true },
+        { src: 'http://example.test/x.vtt', srclang: 'en' },
+        { src: './tour/zz.vtt', srclang: '!!' },
+      ] },
+    { key: 'ja', label: 'duplicate', src: 'https://example.test/dup.mp4' },
+  ] } });
+  assert.equal(mixed.fallbackUrl, LATEST);
+  assert.equal(mixed.defaultLang, 'en');
+  assert.deepEqual(mixed.languages.map((l) => [l.key, l.src]), [['en', ''], ['ko', ''], ['ja', 'https://example.test/ja.mp4']]);
+  const ja = mixed.languages[2];
+  assert.equal(mixed.languages[0].poster, '');
+  assert.deepEqual([ja.type, ja.durationSec, ja.poster], ['video/mp4', 0, './tour/ja.jpg']);
+  assert.deepEqual(ja.tracks, [
+    { src: './tour/ja.vtt', srclang: 'ja', label: '日本語', kind: 'captions', isDefault: true },
+    { src: './tour/en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', isDefault: false },
+  ]);
 });

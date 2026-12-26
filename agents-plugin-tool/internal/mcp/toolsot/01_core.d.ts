@@ -217,7 +217,7 @@ declare namespace ws {
     /**
      * Remove one session agenda blob or clear every blob. A missing key is a no-op.
      * @tier 1
-     * @brief Clear one key, or all with all=true. Missing keys are no-ops.
+     * @brief Clear one key or all with all=true. Missing keys are no-ops.
      */
     function clear(args: {
       /**

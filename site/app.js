@@ -1,4 +1,4 @@
-/* Werkschaft landing v2 (Piece 1) — Top Nav, Hero CTA, i18n/theme toggle, and real-DOM stage bootstrap. */
+/* Werkschaft site — shared nav, i18n/theme toggles and page controllers (landing, install, changelog). */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -25,11 +25,15 @@
   };
 
   var t = function (k, v) { return I18N.t(S.lang, k, v); };
-  var stageCtrl = window.WsStageReal ? window.WsStageReal(function () { return t; }) : { render: function () {} };
-  var featCtrl = window.WsFeatures ? window.WsFeatures(function () { return t; }) : { render: function () {} };
-  var dlCtrl = window.WsDownload ? window.WsDownload(function () { return t; }, S.platform, VERSION) : { render: function () {} };
-  var docsCtrl = window.WsDocs ? window.WsDocs(function () { return t; }) : { render: function () {} };
-  var clCtrl = window.WsChangelog ? window.WsChangelog(function () { return t; }, function () { return S.lang; }) : { render: function () {} };
+  var getT = function () { return t; };
+  var getLang = function () { return S.lang; };
+  var noop = { render: function () {} };
+  // Each controller mounts only when its page loads the script and markup.
+  var controllers = [
+    window.WsDownload ? window.WsDownload(getT, S.platform, VERSION) : noop,
+    window.WsTour ? window.WsTour(getT, getLang) : noop,
+    window.WsChangelog ? window.WsChangelog(getT, getLang) : noop
+  ];
 
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', S.theme);
@@ -43,7 +47,7 @@
     }
   }
 
-  function renderHero() {
+  function renderRelease() {
     var ctaT = $('#hero-cta-t');
     var ver = $('#hero-ver');
     if (ctaT) ctaT.textContent = t('cta.dl', { os: t('os.' + S.platform) });
@@ -60,12 +64,8 @@
     $$('[data-i18n-ph]').forEach(function (n) { n.setAttribute('placeholder', t(n.getAttribute('data-i18n-ph'))); });
     $$('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.lang === S.lang)); });
     applyTheme();
-    renderHero();
-    stageCtrl.render();
-    featCtrl.render();
-    dlCtrl.render();
-    docsCtrl.render();
-    clCtrl.render();
+    renderRelease();
+    controllers.forEach(function (c) { c.render(); });
   }
 
   $$('[data-lang]').forEach(function (b) {
@@ -76,74 +76,20 @@
     });
   });
 
-  $('#theme-toggle').addEventListener('click', function () {
-    S.theme = S.theme === 'dark' ? 'light' : 'dark';
-    store.set('ws-v2-theme', S.theme);
-    applyTheme();
-  });
+  var themeBtn = $('#theme-toggle');
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      S.theme = S.theme === 'dark' ? 'light' : 'dark';
+      store.set('ws-v2-theme', S.theme);
+      applyTheme();
+    });
+  }
 
-  function initHeroChoreography() {
-    var root = document.documentElement;
+  // Sticky offsets (scroll-padding, changelog filter bar) follow the real nav height.
+  function syncNavH() {
     var nav = $('#site-nav');
-    var gate = $('#hero-gate');
-    var sticky = $('#hero-gate-sticky');
-    var copy = $('#hero-copy');
-    var cue = sticky ? $('.hero-scroll', sticky) : null;
-
-    function syncNavH() {
-      var h = nav ? Math.round(nav.getBoundingClientRect().height) : 56;
-      if (h > 0) root.style.setProperty('--nav-h', h + 'px');
-      return h || 56;
-    }
-
-    if (!gate || !sticky) {
-      root.style.setProperty('--hero-p', '1');
-      root.style.setProperty('--stage-p', '1');
-      syncNavH();
-      window.addEventListener('resize', syncNavH, { passive: true });
-      return;
-    }
-
-    var mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
-    var mqMobile = window.matchMedia('(max-width: 767px)');
-    var rafId = 0;
-
-    function update() {
-      rafId = 0;
-      var navH = syncNavH();
-      if (mqReduce.matches || mqMobile.matches) {
-        root.style.setProperty('--hero-p', '0');
-        root.style.setProperty('--stage-p', '1');
-        if (copy) copy.classList.remove('hero-faded');
-        if (cue) cue.classList.remove('is-gone');
-        return;
-      }
-      var rect = gate.getBoundingClientRect();
-      var stickyH = sticky.offsetHeight || Math.max(1, window.innerHeight - navH);
-      var maxScroll = Math.max(1, gate.offsetHeight - stickyH);
-      var raw = (navH - rect.top) / maxScroll;
-      var p = raw < 0 ? 0 : raw > 1 ? 1 : raw;
-
-      /* Stage glides in smoothly across p = 0.06..0.84 with gentle ease-out */
-      var sRaw = (p - 0.06) / 0.78;
-      var sClamped = sRaw < 0 ? 0 : sRaw > 1 ? 1 : sRaw;
-      var stageP = 1 - Math.pow(1 - sClamped, 2);
-
-      root.style.setProperty('--hero-p', p.toFixed(4));
-      root.style.setProperty('--stage-p', stageP.toFixed(4));
-      if (copy) copy.classList.toggle('hero-faded', p >= 0.78);
-      if (cue) cue.classList.toggle('is-gone', p >= 0.28);
-    }
-
-    function schedule() {
-      if (!rafId) rafId = window.requestAnimationFrame(update);
-    }
-
-    window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule, { passive: true });
-    if (mqReduce.addEventListener) mqReduce.addEventListener('change', schedule);
-    if (mqMobile.addEventListener) mqMobile.addEventListener('change', schedule);
-    update();
+    var h = nav ? Math.round(nav.getBoundingClientRect().height) : 0;
+    if (h > 0) document.documentElement.style.setProperty('--nav-h', h + 'px');
   }
 
   $$('a[href="#security"]').forEach(function (a) {
@@ -153,7 +99,7 @@
     });
   });
 
-  // Deep links to #security (including ./index.html#security from other
+  // Deep links to #security (including ./install.html#security from other
   // pages) open the signing policy panel, on load and on hash changes.
   function openSecurityIfHash() {
     if (window.location.hash !== '#security') return;
@@ -169,7 +115,8 @@
   }
 
   applyI18n();
-  initHeroChoreography();
+  syncNavH();
+  window.addEventListener('resize', syncNavH, { passive: true });
   openSecurityIfHash();
   window.addEventListener('hashchange', openSecurityIfHash);
 })();

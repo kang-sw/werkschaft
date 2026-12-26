@@ -126,6 +126,29 @@ func TestPlaybookPrintAgentlessManualKeepsNativeExploration(t *testing.T) {
 	assertLacks(t, "agentless manual", body, "/agent.spawn", "an external fixed tier in either spawn form", "ws:full-only")
 }
 
+func TestPlaybookPrintAgentlessManualKeepsUserCommandBoundary(t *testing.T) {
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
+	for _, tc := range []struct {
+		name    string
+		noAgent string
+	}{
+		{name: "agentless", noAgent: "1"},
+		{name: "hosted", noAgent: "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envNoAgent, tc.noAgent)
+			t.Setenv(envNamespace, "wsflow")
+			s := newTestServerWithHarness(t, "claude")
+			body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-workflow-manual", nil, isolatedPlaybookConfigOptions(t), "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertContains(t, tc.name+" manual", body, "session.register_user_command", "unregister_user_command", "call_user.command")
+			vanillaManualForbid(t, tc.name+" manual", body, vanillaManualResidueMarkers...)
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Loud failure paths
 // ---------------------------------------------------------------------------

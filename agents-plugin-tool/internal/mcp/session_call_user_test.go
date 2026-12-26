@@ -253,6 +253,31 @@ func TestSessionCallUserSchemaAndHostOptions(t *testing.T) {
 	}
 }
 
+func TestSessionCallUserDescriptionNamesPersistentRoute(t *testing.T) {
+	t.Parallel()
+
+	tool, ok := readOnlyTool(sessionCallUserTool)
+	if !ok {
+		t.Fatal("call_user tool definition missing")
+	}
+	description, _ := tool["description"].(string)
+	assertShippedToolDescription(t, sessionCallUserTool, description)
+
+	schema, _ := tool["inputSchema"].(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
+	command, _ := properties["command"].(map[string]any)
+	commandDescription, _ := command["description"].(string)
+	assertShippedToolDescription(t, sessionCallUserTool+".command", commandDescription)
+	for name, property := range properties {
+		propertySchema, _ := property.(map[string]any)
+		propertyDescription, _ := propertySchema["description"].(string)
+		assertShippedToolDescription(t, sessionCallUserTool+"."+name, propertyDescription)
+	}
+	if !strings.Contains(description, "session.register_user_command") && !strings.Contains(commandDescription, "session.register_user_command") {
+		t.Fatalf("call_user description does not name session.register_user_command: description=%q command=%q", description, commandDescription)
+	}
+}
+
 func TestSessionCallUserDoFormatAndReadOnly(t *testing.T) {
 	s, key := doTestServer(t)
 	h := &callUserHostStub{result: UserAlertResult{AlertID: "a", Status: "queued"}}
