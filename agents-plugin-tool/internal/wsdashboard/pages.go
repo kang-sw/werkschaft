@@ -952,6 +952,10 @@ const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 // filesSortGroupModule exposes pure sorting and date grouping to classic Files scripts.
 const filesSortGroupModule = "files-sort-group-classic.mjs"
 
+// cardOpenModule opens the cards agents ask for (window.WsCardOpen). Without it
+// the page does not opt in to card opens.
+const cardOpenModule = "card-open-classic.mjs"
+
 // companionLauncherModule exposes the draggable floating launcher geometry,
 // storage and drag controller (window.WsCompanionLauncher) ahead of the
 // classic messenger host fragment.
@@ -985,7 +989,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != cardOpenModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -1180,7 +1184,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	cardsParts = append(cardsParts, scriptPart{content: "\n;\n"})
 	cardsParts = append(cardsParts, cardsFragParts...)
 	cardsJoined := cardsLeadJoined + "\n;\n" + cardsFragJoined
-	filesParts, filesJoined, fErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{filesSortGroupModule}, filesScriptFiles...), "")
+	filesParts, filesJoined, fErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{filesSortGroupModule, cardOpenModule}, filesScriptFiles...), "")
 	if fErr != nil {
 		return nil, fErr
 	}

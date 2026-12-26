@@ -828,6 +828,15 @@
       var data = sessionPreviewData(path, o);
       if (o.answer) answers.set(data, o.answer);
       var card = findSessionPreview(data);
+      // quiet (an agent's open) leaves an edited preview's content alone and
+      // never asks; show: false leaves the board as it stands.
+      if (o.quiet && card) {
+        cards.finish(card);
+        if (isCardEditing(card) || (card._pvEdit && card._pvEdit.loadingSource)) {
+          if (o.show !== false) { card.fold(false); card.show(); }
+          return card;
+        }
+      }
       function finishOpen(target) {
         if (!target) return null;
         if (o.zoom > 0) {
@@ -838,6 +847,7 @@
         changed(target);
         cards.relayout();
         target.mediaError = o.mediaError || null;
+        if (o.show === false) return target;
         target.fold(false);
         target.show();
         return target;
