@@ -404,7 +404,14 @@
       "registered_at": "2026-12-26T05:04:13Z"
     },
     "261226-bug-wsdoc-ticketrefcache-per-root-budget-and-pruning": {
-      "registered_at": "2026-12-26T07:54:16Z"
+      "registered_at": "2026-12-26T07:54:16Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T08:04:24Z"
+      }
     },
     "261226-chore-self-metrics-full-runtime-memory-classes": {
       "registered_at": "2026-12-26T07:54:21Z"
