@@ -792,3 +792,204 @@ func TestScratchNoReadOnlyLeadWrites(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// modelFileCacheFixture is a bound Full-authority file-write connection whose
+// per-connection WS_CACHE_HOME differs from both the process WS_CACHE_HOME
+// (TestMain's temp cache) and the isolated HOME-derived cache.
+type modelFileCacheFixture struct {
+	s       *Server
+	key     string
+	root    string
+	conn    string // canonical per-connection cache root
+	scratch wsfs.ScratchBinding
+}
+
+func newModelFileCacheFixture(t *testing.T, level wsfs.Authority) *modelFileCacheFixture {
+	t.Helper()
+	home := wstestutil.CanonicalTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	conn := wstestutil.CanonicalTempDir(t)
+	// Isolate the process WS_CACHE_HOME from TestMain's shared cache and from
+	// the connection's.
+	process := wstestutil.CanonicalTempDir(t)
+	t.Setenv(wsstate.EnvCacheHome, process)
+	root := wstestutil.CanonicalTempDir(t)
+	initGit(t, root)
+	scratch := wsfs.ScratchBinding{CacheRoot: conn, RootReplyID: "modelfilecache", ReplyID: "own"}
+	t.Cleanup(func() { wsstate.ForgetScratchOccupancy("modelfilecache") })
+	s := NewServerWithOptions(ServerOptions{
+		Root: root, Version: "test", Conversation: "child", ExecCutover: wsagent.BackendWerk,
+		Env: parallelTestEnv(t, "WS_CACHE_HOME="+conn, "HOME="+home, "USERPROFILE="+home),
+		FileWrites: &FileWriteSession{Root: root, Cwd: root, Authority: level, Scratch: scratch,
+			LiveAuthority: true, CurrentAuthority: func() wsfs.Authority { return level },
+			Record: func(context.Context, FileWriteCall) error { return nil }},
+	})
+	t.Cleanup(s.Close)
+	if got, err := wsstate.CacheRoot(s.stateOptions()); err != nil || got != conn {
+		t.Fatalf("connection cache root = %q, %v; want %q", got, err, conn)
+	}
+	key, err := s.sessions.mint(root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &modelFileCacheFixture{s: s, key: key, root: root, conn: conn, scratch: scratch}
+}
+
+// modelFileProtected is the refusal every protected-cache denial must carry,
+// so an unrelated refusal (boundary, approval, setup) cannot satisfy a case.
+const modelFileProtected = "daemon state is read-only"
+
+// modelFileSeed creates path with prior content and returns it.
+func modelFileSeed(t *testing.T, path string) string {
+	t.Helper()
+	const prior = "prior daemon-owned bytes\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(prior), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return prior
+}
+
+// refuses drives fs.write and fs.edit against path and fails with the real
+// on-disk bytes when either tool is admitted.
+func (f *modelFileCacheFixture) refuses(t *testing.T, path string) {
+	t.Helper()
+	prior := modelFileSeed(t, path)
+	read := func() string {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+	text, failed := rawCorrelatedToolCall(t, f.s, "fs.write", "w", map[string]any{"path": path, "content": "MODEL OVERWRITE\n", "session_key": f.key})
+	if !failed || !strings.Contains(text, modelFileProtected) || read() != prior {
+		t.Errorf("fs.write %s: refused=%v, on-disk bytes=%q (prior %q), response=%s", path, failed, read(), prior, text)
+	}
+	// Reseed so an admitted fs.write cannot make fs.edit fail for a stale oldText.
+	modelFileSeed(t, path)
+	text, failed = rawCorrelatedToolCall(t, f.s, "fs.edit", "e", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "prior", "newText": "MODEL EDIT"}}, "session_key": f.key})
+	if !failed || !strings.Contains(text, modelFileProtected) || read() != prior {
+		t.Errorf("fs.edit %s: refused=%v, on-disk bytes=%q (prior %q), response=%s", path, failed, read(), prior, text)
+	}
+}
+
+// TestModelFileCacheRootWriteMatrix pins the model write boundary over the
+// per-connection cache root: the daemon state, every other cache subtree and
+// other sessions' scratch are refused for fs.write/fs.edit, while the caller's
+// own scratch and path.write keep working.
+func TestModelFileCacheRootWriteMatrix(t *testing.T) {
+	f := newModelFileCacheFixture(t, wsfs.AuthorityFull)
+	process, err := wsstate.CacheRoot(wsstate.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if process == f.conn {
+		t.Fatal("process and connection cache roots must differ")
+	}
+	connDash, err := wsdashboard.Dir(f.conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Control (green before and after): the process-default dashboard dir.
+	t.Run("control process dashboard", func(t *testing.T) {
+		dash, err := wsdashboard.Dir("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.refuses(t, filepath.Join(dash, "model-file-matrix.json"))
+	})
+	// Pre-fix gap 1: <connection cache>/dashboard writable.
+	t.Run("connection dashboard", func(t *testing.T) {
+		f.refuses(t, filepath.Join(connDash, "model-file-matrix.json"))
+		f.refuses(t, filepath.Join(connDash, "sessions", "x", "agent.json"))
+	})
+	// Pre-fix gap 2: non-dashboard cache subtrees.
+	t.Run("connection proj", func(t *testing.T) {
+		f.refuses(t, filepath.Join(f.conn, "proj", "key", "report-paths", "x.md"))
+		f.refuses(t, filepath.Join(f.conn, "proj", "key", "shared", "docs", "x.md"))
+	})
+	t.Run("connection other cache subtree", func(t *testing.T) {
+		f.refuses(t, filepath.Join(f.conn, "index", "meta.json"))
+	})
+	t.Run("process non-dashboard cache", func(t *testing.T) {
+		f.refuses(t, filepath.Join(process, "proj", "key", "x.md"))
+	})
+	t.Run("other session scratch", func(t *testing.T) {
+		f.refuses(t, filepath.Join(f.conn, "scratch", "othersession", "x.md"))
+	})
+	// A Full session owns its whole SessionDir (including agents/other), so the
+	// sibling denial is asserted for a read-only child, whose only scratch
+	// root is ChildDir.
+	t.Run("read-only child cannot write sibling scratch", func(t *testing.T) {
+		g := newModelFileCacheFixture(t, wsfs.AuthorityReadOnly)
+		g.refuses(t, filepath.Join(g.scratch.SessionDir(), "x.md"))
+		g.refuses(t, filepath.Join(g.scratch.SessionDir(), "agents", "other", "x.md"))
+		own := filepath.Join(g.scratch.ChildDir(), "own.md")
+		if text, failed := rawCorrelatedToolCall(t, g.s, "fs.write", "own", map[string]any{"path": own, "content": "ok\n", "session_key": g.key}); failed {
+			t.Fatalf("read-only child own scratch write: %s", text)
+		}
+	})
+	t.Run("symlink into protected cache", func(t *testing.T) {
+		target := filepath.Join(f.conn, "proj", "key", "linked.md")
+		modelFileSeed(t, target)
+		for name, link := range map[string]string{
+			"worktree": filepath.Join(f.root, "link-proj"),
+			"scratch":  filepath.Join(f.scratch.SessionDir(), "link-proj"),
+		} {
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Dir(target), link); err != nil {
+				t.Skip(err)
+			}
+			path := filepath.Join(link, "linked.md")
+			text, failed := rawCorrelatedToolCall(t, f.s, "fs.write", name, map[string]any{"path": path, "content": "MODEL OVERWRITE\n", "session_key": f.key})
+			if got, _ := os.ReadFile(target); !failed || !strings.Contains(text, modelFileProtected) || strings.Contains(string(got), "MODEL OVERWRITE") {
+				t.Errorf("%s symlink write: refused=%v, on-disk bytes=%q, response=%s", name, failed, got, text)
+			}
+		}
+	})
+	t.Run("own scratch is writable", func(t *testing.T) {
+		for _, level := range []wsfs.Authority{wsfs.AuthorityFull, wsfs.AuthorityWorkdirWrite} {
+			g := newModelFileCacheFixture(t, level)
+			path := filepath.Join(g.scratch.SessionDir(), "notes", "own.md")
+			if text, failed := rawCorrelatedToolCall(t, g.s, "fs.write", "own", map[string]any{"path": path, "content": "ok\n", "session_key": g.key}); failed {
+				t.Fatalf("%v own session scratch write: %s", level, text)
+			}
+			if text, failed := rawCorrelatedToolCall(t, g.s, "fs.edit", "own", map[string]any{"path": path, "edits": []map[string]string{{"oldText": "ok", "newText": "edited"}}, "session_key": g.key}); failed {
+				t.Fatalf("%v own session scratch edit: %s", level, text)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "edited\n" {
+				t.Fatalf("%v own scratch bytes = %q, %v", level, got, err)
+			}
+		}
+	})
+	t.Run("worktree stays writable", func(t *testing.T) {
+		path := filepath.Join(f.root, "ok.txt")
+		if text, failed := rawCorrelatedToolCall(t, f.s, "fs.write", "wt", map[string]any{"path": path, "content": "ok\n", "session_key": f.key}); failed {
+			t.Fatalf("worktree write: %s", text)
+		}
+	})
+	t.Run("path.write generated path stays writable", func(t *testing.T) {
+		resp := callToolOnce(t, f.s, 31, "path.generate", map[string]any{"session_key": f.key, "kind": "review", "stems": []any{"findings"}})
+		if toolIsError(t, resp) {
+			t.Fatalf("path.generate: %s", resp)
+		}
+		generated := strings.TrimSpace(toolText(t, resp))
+		if !strings.HasPrefix(generated, f.conn+string(os.PathSeparator)) {
+			t.Fatalf("generated path %q is not under the connection cache %q", generated, f.conn)
+		}
+		if resp := callToolOnce(t, f.s, 32, "path.write", map[string]any{"session_key": f.key, "path": generated, "content": "findings\n"}); toolIsError(t, resp) {
+			t.Fatalf("path.write: %s", resp)
+		}
+		if got, err := os.ReadFile(generated); err != nil || string(got) != "findings\n" {
+			t.Fatalf("generated bytes = %q, %v", got, err)
+		}
+		// The generated path is token-gated: fs.write into it stays refused.
+		f.refuses(t, generated)
+	})
+}
