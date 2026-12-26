@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f48a7bc46550afe5
 sage-review-completeness-reviewed: f48a7bc46550afe5
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Escape inside an article does not restore a maximized panel
