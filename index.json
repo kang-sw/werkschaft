@@ -474,7 +474,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T06:44:01Z"
+        "touched_at": "2026-12-26T06:44:38Z",
+        "impl": {
+          "branch": "impl/develop/hurt-pleat-doily"
+        }
       }
     },
     "261226-feat-wb-look-thread-rework": {
