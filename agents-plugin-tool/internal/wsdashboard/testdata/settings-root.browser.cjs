@@ -58,6 +58,12 @@ async function checkNarrowAlerts(page, footer, lang, entries) {
     assert.equal(await toggle.getAttribute('aria-label'), name(38), tag);
     assert.ok(await button(38).isVisible(), `${tag}: mini exposes the localized levels`);
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false', tag);
+    const edges = await toggle.evaluate(el => {
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const hit = (px, py) => el.contains(document.elementFromPoint(px, py));
+      return { left: hit(r.left + 1, y), right: hit(r.right - 1, y), top: hit(x, r.top + 1), bottom: hit(x, r.bottom - 1) };
+    });
+    assert.deepEqual(edges, { left: true, right: true, top: true, bottom: true }, `${tag}: all four usage button edges accept pointer hits`);
     const box = await toggle.boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await dialog.waitFor({ state: 'visible' });
