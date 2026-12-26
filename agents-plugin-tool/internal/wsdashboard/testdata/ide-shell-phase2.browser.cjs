@@ -55,6 +55,92 @@ function makeUsagePayload(activeCodex) {
   };
 }
 
+// Four providers with burn rates: the widest handle the footer shows in
+// ordinary use (Claude 7d, Codex 7d, Antigravity 5h + 7d, OpenRouter balance).
+function makeProvidersPayload() {
+  const at = Date.now(), H = 3600000, D = 86400000;
+  const week = (percent, restDays, dailyBurnPct) => ({
+    kind: 'seven_day', percent, asOf: at, resetsAt: at + restDays * D, dailyBurnPct, dailyBurnWindowMs: 6 * H
+  });
+  const entry = (harness, windows, extra) => Object.assign({ harness, source: 'fixture', asOf: at, windows }, extra);
+  return {
+    warnPercent: 80,
+    critPercent: 95,
+    entries: [
+      entry('claude', [week(46, 0.56, 56)]),
+      entry('codex', [week(30, 5, 20)]),
+      entry('agy', [
+        { kind: 'five_hour', percent: 63, asOf: at, resetsAt: at + 3 * H, hourlyBurnPct: 14, hourlyBurnWindowMs: H },
+        week(41, 3.4, 9)
+      ], { group: 'gemini', label: 'Gemini Models' }),
+      entry('openrouter', [], { openrouter: { balance: 4.12 } })
+    ]
+  };
+}
+
+// Wait until the bottom bar's stage classes and boxes hold still for several
+// animation frames: botWatch applies a stage one frame after its observer fires.
+async function settleBar(page, width) {
+  await page.evaluate(() => { window.__barSettle = { key: '', same: 0 }; });
+  await page.waitForFunction(w => {
+    if (window.innerWidth !== w) return false;
+    const bar = document.getElementById('shell-bottom');
+    const boxes = [bar, ...bar.querySelectorAll('#slot-bot-left, #slot-bot-center, #slot-bot-right, #slot-bot-right > *, .bot-usage-room')];
+    const key = bar.className + '|' + boxes.map(el => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.width].join(',');
+    }).join('|');
+    const s = window.__barSettle;
+    s.same = key === s.key ? s.same + 1 : 0;
+    s.key = key;
+    return s.same >= 5;
+  }, width);
+}
+
+// Settle, then measure the bar: the usage handle's budget is what the live left
+// cell and the handle's right-cell siblings leave of the bar.
+async function measureBar(page, width) {
+  await settleBar(page, width);
+  return page.evaluate(() => {
+    const bar = document.getElementById('shell-bottom'), cs = getComputedStyle(bar), b = bar.getBoundingClientRect();
+    const left = document.getElementById('slot-bot-left'), right = document.getElementById('slot-bot-right');
+    const center = document.getElementById('slot-bot-center').getBoundingClientRect();
+    const toggle = right.querySelector('.usage-toggle'), ts = getComputedStyle(toggle);
+    const shown = el => el.getBoundingClientRect().width > 0;
+    const l = left.getBoundingClientRect(), r = right.getBoundingClientRect(), t = toggle.getBoundingClientRect();
+    const gap = parseFloat(getComputedStyle(right).columnGap);
+    const siblings = [...right.children].filter(el => el !== toggle && shown(el));
+    const siblingW = siblings.reduce((sum, el) => sum + el.getBoundingClientRect().width + gap, 0);
+    const available = b.right - parseFloat(cs.paddingRight) - l.right - 2 * parseFloat(cs.columnGap);
+    const compact = bar.classList.contains('bu-compact'), mini = bar.classList.contains('bu');
+    const meters = toggle.querySelectorAll('.qm').length;
+    const shrink = meters * (parseFloat(ts.getPropertyValue('--qm-w')) - parseFloat(ts.getPropertyValue('--qm-w-compact')));
+    // Under .bu the label parts keep their compact widths, so the handle is still measurable.
+    const labels = [...toggle.children].filter(el => !el.classList.contains('usage-mini')).map(el => el.getBoundingClientRect().width);
+    const pill = mini ? labels.reduce((sum, w) => sum + w, 0) + 4 * (labels.length - 1) + 14 : t.width;
+    const natural = pill + (compact ? shrink : 0);
+    return {
+      stage: mini ? 2 : compact ? 1 : 0, meters, shrink, natural, compactW: natural - shrink, labels, toggleW: t.width,
+      leftW: l.width, leftIds: [...left.children].filter(shown).map(el => el.id || el.className), upbtnW: document.getElementById('upbtn').getBoundingClientRect().width,
+      available, roomW: bar.querySelector('.bot-usage-room').getBoundingClientRect().width,
+      siblings: siblings.map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().width), siblingW,
+      budget: available - siblingW,
+      meterW: [...toggle.querySelectorAll('.qm')].map(el => el.getBoundingClientRect().width),
+      leftRight: l.right, centerRight: center.right, rightLeft: r.left, rightRight: r.right, toggleLeft: t.left, toggleRight: t.right,
+      leftClipped: left.scrollWidth > left.clientWidth + 1,
+      overflow: document.documentElement.scrollWidth - window.innerWidth
+    };
+  });
+}
+
+function assertBarFits(label, m) {
+  const detail = `${label}: ${JSON.stringify(m)}`;
+  assert.ok(m.overflow <= 0, `0px horizontal overflow; ${detail}`);
+  assert.equal(m.leftClipped, false, `bot-left is not clipped; ${detail}`);
+  assert.ok(m.leftRight <= m.toggleLeft + 0.5, `bot-left does not collide with the usage handle; ${detail}`);
+  assert.ok(m.toggleLeft >= m.rightLeft - 0.5 && m.toggleRight <= m.rightRight + 0.5, `usage handle stays inside the right cell; ${detail}`);
+}
+
 function assertInViewportUpward(label, pop, anchor, vw, vh) {
   assert.ok(pop && anchor, `${label}: missing popover or anchor box`);
   assert.ok(pop.y >= 7, `${label}: popover top ${pop.y} clipped above viewport`);
@@ -88,6 +174,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
       let activeCodex = 'personal';
       let switchPosts = [];
       let usageFetches = 0;
+      let usagePayload = () => makeUsagePayload(activeCodex);
 
       const context = await browser.newContext({
         viewport: { width: 1920, height: 1080 },
@@ -106,7 +193,11 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         if (url.origin !== base) return route.abort();
         if (url.pathname === '/rail/usage') {
           usageFetches++;
-          return route.fulfill({ json: makeUsagePayload(activeCodex) });
+          return route.fulfill({ json: usagePayload() });
+        }
+        // The locks capsule prints live host load; pin it so its width does not follow the test machine.
+        if (url.pathname === '/api/locks/metrics') {
+          return route.fulfill({ json: { collected_at: new Date().toISOString(), scope: 'pill', local: { status: 'ok', cpu_pct: 42, mem_used_bytes: 18.2 * 1024 ** 3, mem_total_bytes: 32 * 1024 ** 3, mem_pct: 57, disk_read_bps: 0, disk_write_bps: 0 } } });
         }
         if (url.pathname === '/api/accounts/select' && route.request().method() === 'POST') {
           const body = route.request().postDataJSON();
@@ -123,7 +214,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
 
       await page.goto(base + '/s/sess00');
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
-      await page.locator('#shell-bottom .usage-number').first().waitFor();
+      await page.locator('#shell-bottom .usage-meter').first().waitFor();
       await page.waitForTimeout(240);
 
       // 1. Check 1200x800, 1440x900, 1920x1080:
@@ -335,82 +426,93 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, 'widening restores full usage toggle');
       }
 
-      // 2b. A wide multi-provider usage pill (~560px) is wider than half of a
-      //     1100px bar but fits in the free middle space: it must stay expanded.
-      //     It collapses to .bu only when the bar is genuinely too narrow or a
-      //     visible #talert takes the middle.
+      // 2b. The usage handle steps down against the measured right-cell budget at
+      //     1100px: full meters, then compact meters (.bu-compact), then the mini
+      //     trigger (.bu). Every sibling stays visible and every budget is measured.
       if (theme === 'dark') {
-        await page.setViewportSize({ width: 1100, height: 800 });
-        await page.waitForTimeout(160);
-        const pillW = await page.evaluate(target => {
+        const showUsage = async (payload, meters) => {
+          usagePayload = payload;
+          await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+          await page.waitForFunction(n => document.querySelectorAll('#slot-bot-right .usage-meter').length === n, meters);
+        };
+        const setPill = width => page.evaluate(target => {
           const t = document.querySelector('#slot-bot-right .usage-toggle');
-          const bar = document.getElementById('shell-bottom');
-          bar.classList.remove('bu');
-          const filler = document.createElement('span');
-          filler.id = 'wide-pill-filler';
-          filler.style.cssText = 'display:inline-block;height:1px;width:0';
-          t.insertBefore(filler, t.firstChild);
-          const natural = t.getBoundingClientRect().width;
-          filler.style.width = Math.max(0, target - natural) + 'px';
-          return t.getBoundingClientRect().width;
-        }, 560);
-        await page.waitForTimeout(200);
-        const wide = await page.evaluate(() => {
-          const bar = document.getElementById('shell-bottom');
-          const right = document.getElementById('slot-bot-right').getBoundingClientRect();
-          const left = document.getElementById('slot-bot-left').getBoundingClientRect();
-          const t = document.querySelector('#slot-bot-right .usage-toggle').getBoundingClientRect();
-          return { bu: bar.classList.contains('bu'), toggleW: t.width, rightW: right.width, barW: bar.getBoundingClientRect().width, leftRight: left.right, toggleLeft: t.left, overflow: document.documentElement.scrollWidth - window.innerWidth };
-        });
-        assert.ok(pillW >= 540 && wide.toggleW >= 540 && wide.toggleW > wide.barW / 2, `1100px: pill ~560px (${wide.toggleW}) is wider than half the bar (${wide.barW / 2})`);
-        assert.equal(wide.bu, false, `1100px: ~560px usage pill stays expanded in free middle space (${JSON.stringify(wide)})`);
-        assert.ok(wide.leftRight <= wide.toggleLeft + 0.5, `1100px: bot-left (${wide.leftRight}) does not collide with usage pill (${wide.toggleLeft})`);
-        assert.ok(wide.overflow <= 0, '1100px: 0px horizontal overflow with expanded wide pill');
+          let filler = document.getElementById('wide-pill-filler');
+          if (!filler) {
+            filler = document.createElement('span');
+            filler.id = 'wide-pill-filler';
+            filler.style.cssText = 'display:inline-block;flex:none;height:1px';
+            t.appendChild(filler);
+          }
+          filler.style.width = target + 'px';
+        }, width);
+        const setAlert = text => page.evaluate(value => {
+          const el = document.getElementById('talert');
+          el.textContent = value;
+          el.hidden = !value;
+        }, text);
+
+        // The real four-provider handle keeps its meters beside the locks capsule and insights entry.
+        await page.setViewportSize({ width: 1100, height: 800 });
+        await showUsage(makeProvidersPayload, 4);
+        await page.locator('#locks-trigger .lk-tele').waitFor({ state: 'visible' });
+        const real = await measureBar(page, 1100);
+        console.log('1100px four-provider handle:', JSON.stringify(real));
+        for (const sel of ['#locks-trigger', '.d-ins-entry']) {
+          assert.equal(await page.locator('#slot-bot-right ' + sel).isVisible(), true, `1100px: ${sel} is visible beside the usage handle`);
+        }
+        assert.ok(real.stage <= 1, `1100px: the four-provider handle keeps its meters (${JSON.stringify(real)})`);
+        assert.equal(real.meters, 4);
+        assertBarFits('1100px four-provider handle', real);
+        await shot(page, 'phase2-dark-1100-providers', { clip: { x: 0, y: 774, width: 1100, height: 26 } });
+
+        // Synthetic filler around the measured budget, on a handle that starts at stage 0.
+        await showUsage(() => makeUsagePayload(activeCodex), 3);
+        const base1100 = await measureBar(page, 1100);
+        assert.equal(base1100.stage, 0, `1100px: the three-meter handle fits in full (${JSON.stringify(base1100)})`);
+        assert.ok(Math.abs(base1100.available - base1100.roomW) <= 0.5, `1100px: measured room matches the bar's own allowance (${JSON.stringify(base1100)})`);
+        assert.equal(base1100.shrink, 60, '1100px: three meters give back 20px each');
+        await setPill(0);
+        const start = await measureBar(page, 1100);
+        const budget = start.budget, shrink = start.shrink;
+        const fill = target => target - start.natural;
+        assert.ok(fill(budget - 1) > 0, `1100px: filler has room (${JSON.stringify(start)})`);
+
+        for (const [label, target, stage] of [
+          ['1px under the natural budget', budget - 1, 0],
+          ['past the natural budget, within the compact budget', budget + shrink / 2, 1],
+          ['24px past the compact budget', budget + shrink + 24, 2],
+          ['back under the natural budget', budget - 1, 0]
+        ]) {
+          await setPill(fill(target));
+          const m = await measureBar(page, 1100);
+          assert.equal(m.stage, stage, `1100px, ${label}: stage ${stage} (${JSON.stringify(m)})`);
+          if (stage < 2) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
+          if (stage < 2) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
+          assertBarFits(`1100px, ${label}`, m);
+        }
 
         await page.setViewportSize({ width: 520, height: 800 });
-        await page.waitForTimeout(220);
-        const narrow = await page.evaluate(() => {
-          const bar = document.getElementById('shell-bottom');
-          const left = document.getElementById('slot-bot-left');
-          const right = document.getElementById('slot-bot-right').getBoundingClientRect();
-          const t = document.querySelector('#slot-bot-right .usage-toggle').getBoundingClientRect();
-          return { bu: bar.classList.contains('bu'), toggleLeft: t.left, toggleRight: t.right, rightLeft: right.left, rightRight: right.right, leftClipped: left.scrollWidth > left.clientWidth + 1, overflow: document.documentElement.scrollWidth - window.innerWidth };
-        });
-        assert.equal(narrow.bu, true, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
-        assert.ok(narrow.toggleLeft >= narrow.rightLeft - 0.5 && narrow.toggleRight <= narrow.rightRight + 0.5, '520px: collapsed handle stays inside the right cell');
-        assert.equal(narrow.leftClipped, false, '520px: bot-left is not clipped by collapsed usage');
-        assert.ok(narrow.overflow <= 0, '520px: 0px horizontal overflow');
+        const narrow = await measureBar(page, 520);
+        assert.equal(narrow.stage, 2, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
+        assertBarFits('520px', narrow);
 
-        // Visible wide #talert takes the middle at 1100px: pill cannot keep full width.
+        // A visible wide #talert takes the middle at 1100px: the pill cannot keep its meters.
         await page.setViewportSize({ width: 1100, height: 800 });
-        await page.evaluate(() => {
-          const el = document.getElementById('talert');
-          el.textContent = 'Approval waiting for a long-running tool call needing attention';
-          el.hidden = false;
-        });
-        await page.waitForTimeout(220);
-        const withAlert = await page.evaluate(() => {
-          const bar = document.getElementById('shell-bottom');
-          const center = document.getElementById('slot-bot-center').getBoundingClientRect();
-          const right = document.getElementById('slot-bot-right').getBoundingClientRect();
-          const t = document.querySelector('#slot-bot-right .usage-toggle').getBoundingClientRect();
-          return { bu: bar.classList.contains('bu'), centerRight: center.right, toggleLeft: t.left, rightLeft: right.left, overflow: document.documentElement.scrollWidth - window.innerWidth };
-        });
-        assert.equal(withAlert.bu, true, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
-        assert.ok(withAlert.centerRight <= withAlert.toggleLeft + 0.5, '1100px + #talert: alert does not overlap collapsed handle');
-        assert.ok(withAlert.overflow <= 0, '1100px + #talert: 0px overflow');
+        await setAlert('Approval waiting for a long-running tool call needing attention');
+        const withAlert = await measureBar(page, 1100);
+        assert.equal(withAlert.stage, 2, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
+        assert.ok(withAlert.centerRight <= withAlert.toggleLeft + 0.5, `1100px + #talert: alert does not overlap the collapsed handle (${JSON.stringify(withAlert)})`);
+        assert.ok(withAlert.overflow <= 0, `1100px + #talert: 0px overflow (${JSON.stringify(withAlert)})`);
 
         // Clearing the alert frees the middle again: the full pill returns.
-        await page.evaluate(() => {
-          const el = document.getElementById('talert');
-          el.textContent = '';
-          el.hidden = true;
-        });
-        await page.waitForTimeout(220);
-        assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, '1100px: pill expands again once #talert clears');
-        await page.evaluate(() => { const f = document.getElementById('wide-pill-filler'); if (f) f.remove(); });
+        await setAlert('');
+        const cleared = await measureBar(page, 1100);
+        assert.equal(cleared.stage, 0, `1100px: pill expands again once #talert clears (${JSON.stringify(cleared)})`);
+        assertBarFits('1100px, #talert cleared', cleared);
+        await page.evaluate(() => document.getElementById('wide-pill-filler').remove());
         await page.setViewportSize({ width: 1920, height: 1080 });
-        await page.waitForTimeout(200);
+        await settleBar(page, 1920);
       }
 
       // 3. data-fdim modal dimming & click-blocking per (1722).
