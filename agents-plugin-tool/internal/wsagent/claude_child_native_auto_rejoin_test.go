@@ -18,7 +18,7 @@ import (
 // its native-auto holder, which has written no output yet.
 func nativeAutoRejoinWorker(t *testing.T) (*leadHarness, string, string) {
 	t.Helper()
-	h := heldClaudeWorkerHarness(t)
+	h := heldClaudeWorkerHarness(t, true)
 	id, first := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	if rec := h.record(id); rec.HolderID != first || rec.HolderNativeAutoID != "" {
 		t.Fatalf("manual launch bound native auto: holder=%q native=%q", rec.HolderID, rec.HolderNativeAutoID)
@@ -42,13 +42,14 @@ func nativeAutoRejoinWorker(t *testing.T) (*leadHarness, string, string) {
 }
 
 // heldClaudeWorkerHarness is a started harness whose Claude workers run
-// under the fake holder with an HTTP worker MCP.
-func heldClaudeWorkerHarness(t *testing.T) *leadHarness {
+// under the fake holder with an HTTP worker MCP. workerAutoApprove false
+// keeps the builtin Claude registration's (claude.go) worker approval policy.
+func heldClaudeWorkerHarness(t *testing.T, workerAutoApprove bool) *leadHarness {
 	t.Helper()
 	h := nativeAutoLeadHarness(t)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	reg := h.opts.Backends[BackendClaude]
-	reg.WorkerCapable, reg.WorkerHTTPMCP, reg.WorkerAutoApprove = true, true, true
+	reg.WorkerCapable, reg.WorkerHTTPMCP, reg.WorkerAutoApprove = true, true, workerAutoApprove
 	reg.WorkerProfile = AgentWorkerProfile(BackendClaude)
 	h.opts.Backends[BackendClaude] = reg
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
@@ -338,11 +339,14 @@ func TestClaudeChildNativeAutoRealWorkerDenyWriteFailureStops(t *testing.T) {
 }
 
 // A Manual worker exposes the same answerer but launches with dontAsk and
-// no stdio prompt tool, so its harness asks nothing on its input: a turn
-// ends with no approval answer written and nothing published.
+// no stdio prompt tool. Under the builtin registration (no worker
+// auto-approval) even a stray can_use_tool line on its output is not mapped
+// to a prompt (claudeMapper keeps control requests for leads and native-auto
+// workers): nothing is answered on its input, nothing is published, and the
+// worker keeps running.
 func TestClaudeManualWorkerAnswererStaysUnused(t *testing.T) {
 	t.Parallel()
-	h := heldClaudeWorkerHarness(t)
+	h := heldClaudeWorkerHarness(t, false)
 	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	h.holders.mu.Lock()
 	args := slices.Clone(h.holders.holders[holder].spec.Argv)
@@ -356,12 +360,77 @@ func TestClaudeManualWorkerAnswererStaysUnused(t *testing.T) {
 			t.Errorf("manual worker controls: approval=%v mode=%v", ctl.approval != nil, ctl.mode != nil)
 		}
 	})
+	h.holders.out(holder, `{"type":"control_request","request_id":"manual-1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tool-manual","input":{"command":"echo manual"}}}`, childAutoControlFixture)
+	h.sync(id, holder)
+	if answers := claudeWireAnswers(h, holder); len(answers) != 0 {
+		t.Fatalf("manual worker answered a stray prompt: %+v", answers)
+	}
+	if st := h.state(id); len(st.Approvals) != 0 {
+		t.Fatalf("manual worker published a stray prompt: %+v", st.Approvals)
+	}
 	completeRecoveryWorker(t, h, BackendClaude, holder)
 	h.idle(id)
+	if n := h.holders.opCount("stop " + holder); n != 0 {
+		t.Fatalf("manual worker stopped: %v lastError %q", h.holders.opList(), c.lastError())
+	}
 	if answers := claudeWireAnswers(h, holder); len(answers) != 0 {
 		t.Fatalf("manual worker answered approvals: %+v", answers)
 	}
 	if st := h.state(id); len(st.Approvals) != 0 {
 		t.Fatalf("manual worker published approvals: %+v", st.Approvals)
 	}
+}
+
+// A replayed prompt can reach the worker after its replay ended (the holder
+// counts a record as seen before feeding it, so ReplayDone may overtake the
+// last replayed line). It skipped the live fold, so it is denied on the
+// worker's input like a prompt parked during the replay, never published
+// for a user answer on the worker.
+func TestClaudeChildNativeAutoLateReplayedApprovalDenied(t *testing.T) {
+	t.Parallel()
+	h, id, holder := nativeAutoRejoinWorker(t)
+	openNativeAutoTurn(t, h, id, holder, false)
+	c := rejoinNativeAutoWorker(t, h, id, nil)
+	a := ApprovalRequest{ID: "late-replayed", Tool: "Bash", ToolUseID: "tool-late", Input: []byte(`{"command":"echo late"}`), DecisionReasonType: "classifier"}
+	c.do(func() {
+		if c.replaying {
+			t.Error("fixture: replay still running")
+		}
+		c.handle(Event{Replay: true, Approval: &a})
+	})
+	answers := waitClaudeWireAnswers(t, h, holder, 1)
+	if got := answers[0]; got.id != a.ID || got.behavior != "deny" || got.message != "Approval denied automatically after daemon restart." {
+		t.Fatalf("late replayed answer: %+v", got)
+	}
+	if n := h.holders.opCount("stop " + holder); n != 0 || len(h.state(id).Approvals) != 0 {
+		t.Fatalf("late replayed prompt stopped or published: ops=%v approvals=%+v lastError=%q", h.holders.opList(), h.state(id).Approvals, c.lastError())
+	}
+	liveAutoTurn(t, h, c, id, holder)
+}
+
+// A prompt the worker raised while no daemon was attached is still pending
+// at the rejoin: it is parked during the replay and denied on the worker's
+// own input, and the worker goes on with its turn.
+func TestClaudeChildNativeAutoPendingAtReloadDenied(t *testing.T) {
+	t.Parallel()
+	h, id, holder := nativeAutoRejoinWorker(t)
+	openNativeAutoTurn(t, h, id, holder, true)
+	h.runner.Close()
+	h.holders.restart()
+	h.holders.out(holder, childAutoControlFixture)
+	h.start()
+	wait(t, "holder scan after restart", h.runner.rejoined)
+	waitRejoinedReplayFinished(t, h, id, "the rejoined worker's replay")
+	c := h.runner.conv(id)
+	answers := waitClaudeWireAnswers(t, h, holder, 1)
+	// The replay parks the prompt (the restart denial); should ReplayDone
+	// overtake its line, the live fold denies it for the cold root instead.
+	if a := answers[0]; a.id != "classifier-1" || a.behavior != "deny" ||
+		(a.message != "Approval denied automatically after daemon restart." && a.message != "The root session is unavailable.") {
+		t.Fatalf("pending-at-reload answer: %+v", a)
+	}
+	if n := h.holders.opCount("stop " + holder); n != 0 || len(h.state(id).Approvals) != 0 {
+		t.Fatalf("pending prompt stopped or published: ops=%v approvals=%+v lastError=%q", h.holders.opList(), h.state(id).Approvals, c.lastError())
+	}
+	liveAutoTurn(t, h, c, id, holder)
 }
