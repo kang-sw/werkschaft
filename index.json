@@ -592,7 +592,14 @@
       "registered_at": "2026-12-26T17:00:55Z"
     },
     "261227-bug-wsagent-fixture-races-full-package-run": {
-      "registered_at": "2026-12-26T17:49:02Z"
+      "registered_at": "2026-12-26T17:49:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T23:56:57Z"
+      }
     },
     "261227-chore-board-state-filter-test-rest-after-files-action": {
       "registered_at": "2026-12-26T23:35:24Z"
