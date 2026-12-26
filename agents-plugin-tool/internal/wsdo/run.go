@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -843,8 +844,9 @@ func rejectedError(vm *goja.Runtime, value goja.Value) (retErr error) {
 }
 
 // harden installs guards before freezing intrinsics. The closure keeps native
-// constructors and the Go UTF-8 byte counter private; no user-accessible
-// property retains an unguarded Array or helper reference.
+// constructors, the built-in split, and the Go UTF-8 byte counter and native
+// split helpers private; no user-accessible property retains an unguarded Array
+// or helper reference.
 func harden(vm *goja.Runtime, l Limits) error {
 	l = normalizeLimits(l)
 	maxArrayLen := max(0, l.MaxArrayLen)
@@ -861,6 +863,25 @@ func harden(vm *goja.Runtime, l Limits) error {
 		}
 		return vm.ToValue(n)
 	}
+	emptyStr := vm.ToValue("")
+	// nativeSplit is called only by the split wrapper in hardeningScript, as
+	// (receiver, separator, limit) with a non-empty primitive string separator
+	// and an undefined or primitive number limit.
+	nativeSplit := func(call goja.FunctionCall) goja.Value {
+		s, sok := call.Argument(0).(goja.String)
+		sep, sepok := call.Argument(1).(goja.String)
+		if !sok || !sepok || sep.Length() == 0 {
+			panic(vm.NewTypeError("invalid native split arguments"))
+		}
+		limit := uint32(math.MaxUint32)
+		if v := call.Argument(2); !goja.IsUndefined(v) {
+			limit = ecToUint32(v.ToFloat())
+		}
+		if limit == 0 {
+			return vm.NewArray()
+		}
+		return vm.NewArray(splitGojaString(s, sep, limit, emptyStr)...)
+	}
 	fnVal, err := vm.RunScript("ws-hardening.js", hardeningScript)
 	if err != nil {
 		return err
@@ -869,7 +890,7 @@ func harden(vm *goja.Runtime, l Limits) error {
 	if !ok {
 		return errors.New("hardening initializer is not callable")
 	}
-	_, err = fn(vm.GlobalObject(), vm.ToValue(maxArrayLen), vm.ToValue(maxStringBytes), vm.ToValue(utf8Bytes))
+	_, err = fn(vm.GlobalObject(), vm.ToValue(maxArrayLen), vm.ToValue(maxStringBytes), vm.ToValue(utf8Bytes), vm.ToValue(nativeSplit))
 	return err
 }
 
@@ -903,9 +924,100 @@ func utf8ByteCount(s goja.String, maxBytes int) (int, bool) {
 	return total, true
 }
 
-const hardeningScript = `(function(Amax,Smax,utf8Bytes){
+// ecToUint32 is the ECMAScript ToUint32 conversion of a Number.
+func ecToUint32(f float64) uint32 {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	m := math.Mod(math.Trunc(f), 4294967296.0)
+	if m < 0 {
+		m += 4294967296.0
+	}
+	return uint32(m)
+}
+
+// splitGojaString splits s on the non-empty separator sep into at most limit
+// (non-zero) pieces, matching UTF-16 code units. It never converts s or sep to
+// a Go string, which would cost several times their size for non-ASCII text and
+// replace lone surrogates.
+func splitGojaString(s, sep goja.String, limit uint32, emptyStr goja.Value) []any {
+	sLen, sepLen := s.Length(), sep.Length()
+	if sLen < sepLen {
+		return []any{s}
+	}
+	var parts []any
+	start := 0
+	// emit appends s[start:end] and reports whether limit is reached.
+	emit := func(end int) bool {
+		if start == end {
+			parts = append(parts, emptyStr)
+		} else {
+			parts = append(parts, s.Substring(start, end))
+		}
+		return uint64(len(parts)) == uint64(limit)
+	}
+	if sepLen == 1 {
+		c0 := sep.CharAt(0)
+		for i := 0; i < sLen; i++ {
+			if s.CharAt(i) != c0 {
+				continue
+			}
+			if emit(i) {
+				return parts
+			}
+			start = i + 1
+		}
+	} else {
+		// Knuth-Morris-Pratt keeps the worst case at O(sLen + sepLen).
+		var patBuf [16]uint16
+		var lpsBuf [16]int
+		pat, lps := patBuf[:], lpsBuf[:]
+		if sepLen > len(patBuf) {
+			pat, lps = make([]uint16, sepLen), make([]int, sepLen)
+		}
+		pat, lps = pat[:sepLen], lps[:sepLen]
+		for i := range pat {
+			pat[i] = sep.CharAt(i)
+		}
+		for i, k := 1, 0; i < sepLen; i++ {
+			for k > 0 && pat[i] != pat[k] {
+				k = lps[k-1]
+			}
+			if pat[i] == pat[k] {
+				k++
+			}
+			lps[i] = k
+		}
+		for i, j := 0, 0; i < sLen; i++ {
+			if j == 0 && i > sLen-sepLen {
+				break
+			}
+			c := s.CharAt(i)
+			for j > 0 && c != pat[j] {
+				j = lps[j-1]
+			}
+			if c == pat[j] {
+				j++
+			}
+			if j < sepLen {
+				continue
+			}
+			if emit(i + 1 - sepLen) {
+				return parts
+			}
+			start, j = i+1, 0
+		}
+	}
+	if parts == nil {
+		return []any{s}
+	}
+	emit(sLen)
+	return parts
+}
+
+const hardeningScript = `(function(Amax,Smax,utf8Bytes,nativeSplit){
 'use strict';
-const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype, origJoin=AP.join;
+const G=this, A=Array, O=Object, F=Function, SP=String.prototype, AP=A.prototype, origJoin=AP.join, origSplit=SP.split;
 const define=O.defineProperty, freeze=O.freeze, getProto=O.getPrototypeOf;
 function deny(){throw new TypeError('dynamic code construction is forbidden');}
 function range(){throw new RangeError('sandbox allocation limit exceeded');}
@@ -981,6 +1093,12 @@ function pad(left){return function(target,padding){
  const fill=p.repeat(copies)+tail;return left?fill+s:s+fill;
 };}
 install(SP,'padStart',pad(true));install(SP,'padEnd',pad(false));
+// Only the plain string-separator case is native; the built-in keeps RegExp,
+// Symbol.split, coercion and empty-separator behavior.
+install(SP,'split',{split(separator,limit){
+ if(typeof this==='string'&&typeof separator==='string'&&separator.length>0&&(limit===undefined||typeof limit==='number'))return nativeSplit(this,separator,limit);
+ return origSplit.apply(this,arguments);
+}}.split);
 define(G,'Array',{value:GuardedArray,writable:false,configurable:false});
 for(const p of [O.prototype,AP,SP,Number.prototype,Boolean.prototype,F.prototype,Promise.prototype,RegExp.prototype,Date.prototype,Map.prototype,Set.prototype,Error.prototype,TypeError.prototype,RangeError.prototype,SyntaxError.prototype,...fps])if(p)freeze(p);
 freeze(Math);freeze(JSON);freeze(GuardedArray);
