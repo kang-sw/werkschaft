@@ -535,19 +535,6 @@
     "261227-bug-audit-compaction-window-memory-unbounded": {
       "registered_at": "2026-12-26T17:52:56Z"
     },
-    "261227-bug-board-filter-arrow-key-focus-jumps-back": {
-      "registered_at": "2026-12-26T19:33:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T23:02:27Z",
-        "impl": {
-          "branch": "impl/develop/lilac-bush-bacon"
-        }
-      }
-    },
     "261227-bug-composer-text-lost-on-quick-reload": {
       "registered_at": "2026-12-26T23:25:10Z"
     },
@@ -556,6 +543,9 @@
     },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
+    },
+    "261227-bug-expired-exec-notice-keeps-view-output-button": {
+      "registered_at": "2026-12-26T23:37:54Z"
     },
     "261227-bug-held-capture-draft-cannot-be-kept-from-another-window": {
       "registered_at": "2026-12-26T23:25:04Z"
