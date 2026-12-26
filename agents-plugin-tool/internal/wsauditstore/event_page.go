@@ -220,6 +220,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	anyEvent := false
 	olderMatches := false
 	budget := s.newScanBudget(q)
+	lineBudget := s.lineCaptureBudget(q)
 	var oldest, newest eventIndex // of the scanned events, in source order
 	var visited []retainedSegment
 	for pass, passSources := range passes {
@@ -331,6 +332,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				}
 				callSelected = callSelected || (q.CallID != "" && e.CallID == q.CallID && IsCallEvent(e.CallID, e.Kind, e.Subkind))
 				local.add(ref)
+				local.keepLine(ref.scan, lineBudget-all.kept)
 				return true, nil
 			}
 			var err error

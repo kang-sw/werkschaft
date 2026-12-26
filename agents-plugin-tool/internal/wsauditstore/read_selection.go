@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,8 @@ type recordRef struct {
 	raw     *retainedSegment // cached cold metadata; opened only if selected
 	indexed bool             // a validated event index from the immutable metadata cache
 	origin  EventOrigin
+	scan    []byte // the archived line under an inspectArchive visit, reused after it returns
+	line    []byte // an owned copy of that line, kept for decoding
 }
 
 func recordPosition(seg retainedSegment, offset int64) string {
@@ -71,6 +74,8 @@ type recordSelection struct {
 	bytes     int64
 	truncated bool
 	limits    WindowReadLimits
+	kept      int64 // bytes of the refs' lines
+	bare      int   // no ref before this index has a line
 }
 
 func (q *recordSelection) clear() {
@@ -78,20 +83,42 @@ func (q *recordSelection) clear() {
 		r.release()
 	}
 	q.refs = nil
-	q.bytes = 0
+	q.bytes, q.kept, q.bare = 0, 0, 0
 }
 func (q *recordSelection) add(r recordRef) {
 	r.retain()
+	r.scan = nil
 	q.refs = append(q.refs, r)
 	q.bytes += int64(r.entry.size)
+	q.kept += int64(len(r.line))
 	for len(q.refs) > 0 && ((q.limits.MaxRecords > 0 && len(q.refs) > q.limits.MaxRecords) || (q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)) {
 		old := q.refs[0]
 		q.refs[0] = recordRef{}
 		q.refs = q.refs[1:]
 		q.bytes -= int64(old.entry.size)
+		q.kept -= int64(len(old.line))
+		q.bare = max(0, q.bare-1)
 		old.release()
 		q.truncated = true
 	}
+}
+
+// keepLine copies the archived line of the ref added last if it fits in room.
+// It makes room by dropping the oldest lines, whose refs a page limit evicts
+// first.
+func (q *recordSelection) keepLine(scan []byte, room int64) {
+	n := int64(len(scan))
+	if n == 0 || n > room || len(q.refs) == 0 {
+		return
+	}
+	for q.kept+n > room {
+		r := &q.refs[q.bare]
+		q.kept -= int64(len(r.line))
+		r.line = nil
+		q.bare++
+	}
+	q.refs[len(q.refs)-1].line = bytes.Clone(scan)
+	q.kept += n
 }
 
 func rawSegments(entries []retainedSegment) []retainedSegment {
@@ -167,8 +194,8 @@ func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment,
 	})
 }
 
-// inspectArchive makes no files and retains no decoded envelopes. Metadata
-// selection runs first; only chosen offsets are decoded on a second stream.
+// inspectArchive makes no files and retains no decoded envelopes. The visit may
+// copy the line it selects; decodeRefs opens a second stream for the others.
 func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *ReadStats, visit func(readMetadata, recordRef) (bool, error)) error {
 	f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 	if err != nil {
@@ -197,7 +224,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *
 				generation = m.State.History.Generation
 			}
 		}
-		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), archive: &seg, origin: EventOrigin{Archived: true, Generation: generation}})
+		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), archive: &seg, origin: EventOrigin{Archived: true, Generation: generation}, scan: raw})
 	})
 	if err == nil && first {
 		return ErrUnavailable
@@ -205,6 +232,10 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *
 	return err
 }
 
+// decodeRefs decodes the selected records. Archived lines the metadata pass kept
+// need no file; the rest cost one more open of their archive. That is the only
+// open when the metadata was cached, and the second one when the matches
+// outgrew the lines a page attempt may keep.
 func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, stats *ReadStats) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
@@ -213,6 +244,14 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, stats *ReadSta
 	for i, r := range refs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if r.line != nil {
+			ev, err := decodeRecord(r.line)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = ev
+			continue
 		}
 		if r.archive != nil {
 			archives[r.archive.id] = append(archives[r.archive.id], i)

@@ -20,6 +20,9 @@ const (
 	// opens for metadata past its cursor, and what it inflates from them.
 	scanBudgetArchives = 8
 	scanBudgetBytes    = 128 << 20
+	// lineCaptureBytes bounds the archived lines one page attempt keeps for
+	// decoding when the query sets no MaxBytes.
+	lineCaptureBytes = 8 << 20
 	// sinceSealMargin allows for clock differences between event times and seals.
 	sinceSealMargin = 5 * time.Minute
 )
@@ -43,6 +46,16 @@ func (s *Store) newScanBudget(q EventReadQuery) *scanBudget {
 		b.bytes = s.opts.scanInflatedBytes
 	}
 	return b
+}
+
+func (s *Store) lineCaptureBudget(q EventReadQuery) int64 {
+	if q.MaxBytes > 0 {
+		return q.MaxBytes
+	}
+	if s.opts.lineCaptureBytes > 0 {
+		return s.opts.lineCaptureBytes
+	}
+	return lineCaptureBytes
 }
 
 func (b *scanBudget) allows() bool {

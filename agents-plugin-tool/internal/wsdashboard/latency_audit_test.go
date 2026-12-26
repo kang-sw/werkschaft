@@ -46,16 +46,16 @@ func TestLatencyAuditRequestRecordsScanCounters(t *testing.T) {
 	if code != http.StatusOK || e.Route != "/s/{session}/audit/events" {
 		t.Fatalf("code=%d entry=%#v", code, e)
 	}
-	// One archive and the RAW tail; the cold archive is opened for metadata
-	// and again to decode.
-	if e.Attempts != 1 || e.SegmentsVisited != 2 || e.ArchivesOpened != 2 || e.BytesInflated <= 0 || e.Phases != nil {
+	// One archive and the RAW tail; the cold archive is opened once for both
+	// metadata and bodies.
+	if e.Attempts != 1 || e.SegmentsVisited != 2 || e.ArchivesOpened != 1 || e.BytesInflated <= 0 || e.Phases != nil {
 		t.Fatalf("counters=%#v", e)
 	}
 	raw, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"attempts":1`, `"segments_visited":2`, `"archives_opened":2`, `"bytes_inflated":`} {
+	for _, key := range []string{`"attempts":1`, `"segments_visited":2`, `"archives_opened":1`, `"bytes_inflated":`} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("entry JSON misses %s: %s", key, raw)
 		}

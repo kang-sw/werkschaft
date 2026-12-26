@@ -103,6 +103,7 @@ type Options struct {
 	// Scan budget seams; zero selects the production constants.
 	scanArchives      int
 	scanInflatedBytes int64
+	lineCaptureBytes  int64
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).

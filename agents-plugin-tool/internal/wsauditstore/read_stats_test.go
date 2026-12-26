@@ -89,7 +89,7 @@ func TestReadStatsColdAndWarmArchiveRead(t *testing.T) {
 	size := inflatedSize(t, path)
 
 	cold, got := readCounted(t, s, readStatsQuery(30))
-	if want := (ReadStats{Attempts: 1, SegmentsVisited: 2, ArchivesOpened: 2, BytesInflated: 2 * size}); got != want || len(cold.Events) != 20 {
+	if want := (ReadStats{Attempts: 1, SegmentsVisited: 2, ArchivesOpened: 1, BytesInflated: size}); got != want || len(cold.Events) != 20 {
 		t.Fatalf("cold stats=%+v want %+v events=%d", got, want, len(cold.Events))
 	}
 	// Warm metadata leaves only the decode open.
@@ -110,10 +110,10 @@ func TestReadStatsColdAndWarmArchiveRead(t *testing.T) {
 func TestReadStatsCountsContextPassReinspection(t *testing.T) {
 	s, path := readStatsArchive(t, func(o *Options) { o.pageSegmentBytes, o.pageSegmentAdmission = 2<<10, 1024 })
 	size := inflatedSize(t, path)
-	// Metadata too large to keep is inflated by the metadata, context and
-	// decode passes, with or without a collector.
+	// Metadata too large to keep is inflated by the metadata and context
+	// passes, with or without a collector.
 	counted, got := readCounted(t, s, readStatsQuery(30))
-	if want := (ReadStats{Attempts: 1, SegmentsVisited: 2, ArchivesOpened: 3, BytesInflated: 3 * size}); got != want {
+	if want := (ReadStats{Attempts: 1, SegmentsVisited: 2, ArchivesOpened: 2, BytesInflated: 2 * size}); got != want {
 		t.Fatalf("stats=%+v want %+v", got, want)
 	}
 	plain, err := s.ReadPage(context.Background(), "sess", readStatsQuery(31))

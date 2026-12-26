@@ -174,17 +174,18 @@ func TestReadPageCoverageWithLiveAppendBeforePublication(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := coverageResidentStore(t)
-			orig := openGzip
+			orig := decodeRecord
 			entered, release := make(chan struct{}), make(chan struct{})
-			var opens atomic.Int32
-			swapOpenGzip(t, s, func(r io.Reader) (*gzip.Reader, error) {
-				// The second open decodes the bodies: the selection scan is over.
-				if opens.Add(1) == 2 {
+			var decodes atomic.Int32
+			decodeRecord = func(raw []byte) (wsaudit.Envelope, error) {
+				// Bodies are decoded once the selection scan is over.
+				if decodes.Add(1) == 1 {
 					close(entered)
 					<-release
 				}
-				return orig(r)
-			})
+				return orig(raw)
+			}
+			t.Cleanup(func() { decodeRecord = orig })
 			joined := make(chan struct{})
 			var stats ReadCollector
 			var page EventPage

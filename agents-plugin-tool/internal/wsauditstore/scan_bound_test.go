@@ -297,11 +297,11 @@ func TestScanSinceSkipsOlderSeals(t *testing.T) {
 		opened     int
 		incomplete bool
 	}{
-		// Segments 6 and 5 for metadata, 5 again to decode "late". The budget
-		// is spent, yet the skipped archives leave the page complete.
-		{"past margin", EventReadQuery{Since: &past}, 3, false},
-		{"at margin", EventReadQuery{Since: &edge}, 3, true},
-		{"whole history", EventReadQuery{Since: &past, Scan: ScanWholeHistory}, 7, false},
+		// Segments 6 and 5. The budget is spent, yet the skipped archives leave
+		// the page complete.
+		{"past margin", EventReadQuery{Since: &past}, 2, false},
+		{"at margin", EventReadQuery{Since: &edge}, 2, true},
+		{"whole history", EventReadQuery{Since: &past, Scan: ScanWholeHistory}, 6, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scanCold(s)
@@ -348,16 +348,16 @@ func TestScanCallStopsAtItsCallEvent(t *testing.T) {
 		archives int
 		events   []scanEvent
 		ids      []string
-		opened   int // metadata opens, plus one per archive decoded
+		opened   int
 		end      bool
 	}{
-		{"newest archive", 2, []scanEvent{at(call, 2), at(result, 3)}, []string{"call", "result"}, 2, false},
-		{"newest of many", 7, []scanEvent{at(call, 7), at(result, 8)}, []string{"call", "result"}, 2, false},
-		{"subagent tool use", 7, []scanEvent{at(use, 7), at(result, 8)}, []string{"call", "result"}, 2, false},
+		{"newest archive", 2, []scanEvent{at(call, 2), at(result, 3)}, []string{"call", "result"}, 1, false},
+		{"newest of many", 7, []scanEvent{at(call, 7), at(result, 8)}, []string{"call", "result"}, 1, false},
+		{"subagent tool use", 7, []scanEvent{at(use, 7), at(result, 8)}, []string{"call", "result"}, 1, false},
 		{"raw", 7, []scanEvent{at(call, 8), at(result, 8)}, []string{"call", "result"}, 0, false},
 		// Neither the result nor a child call in RAW stops the scan.
-		{"result and child in raw", 7, []scanEvent{at(call, 5), at(child, 8), at(result, 8)}, []string{"call", "child", "result"}, 4, false},
-		{"oldest segment", 3, []scanEvent{at(call, 1), at(result, 4)}, []string{"call", "result"}, 4, true},
+		{"result and child in raw", 7, []scanEvent{at(call, 5), at(child, 8), at(result, 8)}, []string{"call", "child", "result"}, 3, false},
+		{"oldest segment", 3, []scanEvent{at(call, 1), at(result, 4)}, []string{"call", "result"}, 3, true},
 		{"never recorded", 3, []scanEvent{at(result, 4)}, []string{"result"}, 3, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

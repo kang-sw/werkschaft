@@ -110,7 +110,7 @@ func TestCallIndexOpensOnlyArchivesWithMatches(t *testing.T) {
 	}
 
 	p, got = readCounted(t, s, callQuery("deep"))
-	if !reflect.DeepEqual(windowIDs(p.Events), []string{"call", "result"}) || got.ArchivesOpened != 4 || got.SegmentsVisited != 6 {
+	if !reflect.DeepEqual(windowIDs(p.Events), []string{"call", "result"}) || got.ArchivesOpened != 2 || got.SegmentsVisited != 6 {
 		t.Fatalf("deep call page=%+v stats=%+v", p, got)
 	}
 	if want := readUnindexed(t, s, callQuery("deep")); !reflect.DeepEqual(p, want) {
@@ -124,7 +124,7 @@ func TestCallIndexMissingEntryIsScanned(t *testing.T) {
 	dropPages(s)
 	dropIndexed(s, 2)
 	p, got := readCounted(t, s, callQuery("deep"))
-	if !reflect.DeepEqual(windowIDs(p.Events), []string{"call"}) || got.ArchivesOpened != 2 {
+	if !reflect.DeepEqual(windowIDs(p.Events), []string{"call"}) || got.ArchivesOpened != 1 {
 		t.Fatalf("page=%+v stats=%+v", p, got)
 	}
 	if indexedSegments(s) != 4 {
@@ -258,7 +258,7 @@ func TestCallIndexContextOpensOnlyWhatItNeeds(t *testing.T) {
 	if !reflect.DeepEqual(windowIDs(p.Events), []string{"call"}) || !reflect.DeepEqual(windowIDs(p.Context), []string{"call", "next"}) {
 		t.Fatalf("events=%v context=%v", windowIDs(p.Events), windowIDs(p.Context))
 	}
-	if got.ArchivesOpened != 3 {
+	if got.ArchivesOpened != 2 {
 		t.Fatalf("stats=%+v", got)
 	}
 	if want := readUnindexed(t, s, callQuery("deep")); !reflect.DeepEqual(p, want) {
@@ -280,7 +280,7 @@ func TestCallIndexAttemptKeepsItsEntries(t *testing.T) {
 		return orig(r)
 	})
 	p, got := readCounted(t, s, callQuery("deep"))
-	if len(p.Events) != 1 || len(p.Context) != 1 || got.ArchivesOpened != 2 {
+	if len(p.Events) != 1 || len(p.Context) != 1 || got.ArchivesOpened != 1 {
 		t.Fatalf("page=%+v stats=%+v", p, got)
 	}
 }
@@ -599,7 +599,7 @@ func TestCallIndexOversizedSessionStillReads(t *testing.T) {
 	for range 2 {
 		dropPages(s)
 		p, got := readCounted(t, s, callQuery("deep"))
-		if !reflect.DeepEqual(windowIDs(p.Events), []string{"call"}) || got.ArchivesOpened != 4 || indexedSegments(s) != 0 {
+		if !reflect.DeepEqual(windowIDs(p.Events), []string{"call"}) || got.ArchivesOpened != 3 || indexedSegments(s) != 0 {
 			t.Fatalf("page=%+v stats=%+v indexed=%d", p, got, indexedSegments(s))
 		}
 	}
