@@ -452,22 +452,57 @@ func TestHarnessImageStaleBirthAndParentReuse(t *testing.T) {
 }
 
 func TestHarnessImageDescendantsConfirmedIndividually(t *testing.T) {
-	t.Run("root exited", func(t *testing.T) {
+	t.Run("root exited before first scan", func(t *testing.T) {
 		f := newHarnessFake(t)
 		orphan := hiProc(1101, 1100, hiBashExe, cutoverTestOwnUser) // root 1100 already exited
 		orphanKid := hiProc(1102, 1101, hiBashExe, cutoverTestOwnUser)
-		unconfirmedOrphan := hiProc(1103, 1100, hiBashExe, cutoverTestOwnUser)
 		liveParent := hiProc(1300, 1, `C:\Windows\explorer.exe`, cutoverTestOwnUser)
 		notOrphan := hiProc(1301, 1300, hiBashExe, cutoverTestOwnUser)
-		hiAddAll(f, orphan, orphanKid, unconfirmedOrphan, liveParent, notOrphan)
+		hiAddAll(f, orphan, orphanKid, liveParent, notOrphan)
 		scope := HarnessImageScope{ImagePaths: []string{hiClaudeExe}}
 
-		stop, err := StopConfirmedHarnessImages(context.Background(), scope, hiRefs(orphan, notOrphan), HarnessImageStopOptions{})
-		if !errors.Is(err, ErrSurvivorsRemain) {
-			t.Fatalf("err = %v, want ErrSurvivorsRemain for the unconfirmed descendant", err)
+		stop, err := StopConfirmedHarnessImages(context.Background(), scope, hiRefs(orphan, orphanKid, notOrphan), HarnessImageStopOptions{})
+		if err != nil {
+			t.Fatalf("err = %v, want nil: nothing is proven in scope", err)
 		}
-		hiAssertPIDs(t, "kills", f.killPIDs(), 1101)
-		hiAssertPIDs(t, "final", hiPIDs(stop.Final.Processes), 1102)
+		hiAssertPIDs(t, "kills", f.killPIDs())
+		hiAssertPIDs(t, "final", hiPIDs(stop.Final.Processes))
+	})
+	t.Run("unrelated confirmed orphan beside a live root", func(t *testing.T) {
+		f := newHarnessFake(t)
+		root := hiProc(1800, 1, hiClaudeExe, cutoverTestOwnUser)
+		stranger := hiProc(1801, 1799, hiBashExe, cutoverTestOwnUser) // dead parent, no harness descent
+		hiAddAll(f, root, stranger)
+		scope := HarnessImageScope{ImagePaths: []string{hiClaudeExe}}
+
+		stop, err := StopConfirmedHarnessImages(context.Background(), scope, hiRefs(stranger), HarnessImageStopOptions{})
+		if !errors.Is(err, ErrSurvivorsRemain) {
+			t.Fatalf("err = %v, want ErrSurvivorsRemain for the unconfirmed root", err)
+		}
+		hiAssertPIDs(t, "kills", f.killPIDs())
+		hiAssertPIDs(t, "final", hiPIDs(stop.Final.Processes), 1800)
+		if _, alive := f.get(1801); !alive {
+			t.Fatal("a confirmed process outside harness scope must never be signalled")
+		}
+	})
+	t.Run("known survivor retained after root exits", func(t *testing.T) {
+		f := newHarnessFake(t)
+		root := hiProc(1900, 1, hiClaudeExe, cutoverTestOwnUser)
+		kid := hiProc(1901, 1900, hiBashExe, cutoverTestOwnUser)
+		hiAddAll(f, root, kid)
+		f.survive[1901] = 1
+		scope := HarnessImageScope{ImagePaths: []string{hiClaudeExe}}
+
+		stop, err := StopConfirmedHarnessImages(context.Background(), scope, hiRefs(root, kid), HarnessImageStopOptions{SettleTimeout: time.Millisecond})
+		if err != nil {
+			t.Fatalf("err = %v, want nil once the retained survivor exits", err)
+		}
+		// Root is gone after round 0, yet the kid stays targeted by PID+birth.
+		hiAssertPIDs(t, "terminated", hiPIDs(stop.Terminated), 1900, 1901)
+		hiAssertPIDs(t, "final", hiPIDs(stop.Final.Processes))
+		if n := len(f.kills()); n < 3 {
+			t.Fatalf("kills = %d, want the survivor re-signalled in a later round", n)
+		}
 	})
 	t.Run("root confirmed alone", func(t *testing.T) {
 		f := newHarnessFake(t)

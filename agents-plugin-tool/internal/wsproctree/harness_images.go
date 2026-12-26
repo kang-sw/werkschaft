@@ -217,11 +217,12 @@ func StopConfirmedHarnessImages(ctx context.Context, scope HarnessImageScope, co
 		ctx = context.Background()
 	}
 	known := map[int]string{}
+	keptOwned := map[int]bool{}
 	var out HarnessImageStop
 	signalled := map[HarnessProcessRef]bool{}
 	var denials []error
 	for round := 0; round < harnessStopRounds; round++ {
-		res, err := harnessScan(ctx, backend, set, scope.OwnedPIDs, known, confirmedSet)
+		res, err := harnessScan(ctx, backend, set, scope.OwnedPIDs, known, keptOwned)
 		if err != nil {
 			out.Final = res.scan
 			return out, errors.Join(append([]error{err}, denials...)...)
@@ -257,7 +258,7 @@ func StopConfirmedHarnessImages(ctx context.Context, scope HarnessImageScope, co
 			waitHarnessIncarnations(ctx, backend, want, settle)
 		}
 	}
-	final, err := harnessScan(ctx, backend, set, scope.OwnedPIDs, known, confirmedSet)
+	final, err := harnessScan(ctx, backend, set, scope.OwnedPIDs, known, keptOwned)
 	out.Final = final.scan
 	sort.Slice(out.Terminated, func(i, j int) bool { return out.Terminated[i].PID < out.Terminated[j].PID })
 	errs := []error{}
@@ -547,9 +548,12 @@ func (r harnessScanResult) confirmedTargets(confirmed map[int]string) []ProcInfo
 
 // harnessScan enumerates once and proves scope. known (pid -> birth,
 // updated in place; nil for read-only scans) carries in-scope
-// incarnations from earlier scans of one stop call; confirmed admits
-// orphaned confirmed incarnations whose parent link is proven dead.
-func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSetT, ownedPIDs []int, known map[int]string, confirmed map[int]string) (harnessScanResult, error) {
+// incarnations from earlier scans of one stop call; keptOwned (pid
+// set, updated in place; nil for read-only scans) keeps incarnations
+// once proven owned owned, so a vanished owner never downgrades them
+// into targets. Confirmation never admits scope: it only filters
+// processes already proven by exact path or valid descent.
+func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSetT, ownedPIDs []int, known map[int]string, keptOwned map[int]bool) (harnessScanResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -722,7 +726,7 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 		res.fresh[pid] = f
 	}
 
-	admit := func(pid int, birth string, orphanOnly bool) {
+	admit := func(pid int, birth string) {
 		row, ok := byPID[pid]
 		if !ok || row.Zombie || ancestry[pid] || res.inScope[pid] {
 			return
@@ -732,9 +736,6 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 		}
 		if birth == "" || row.Birth != birth || foreign(row.UID) {
 			return
-		}
-		if orphanOnly && !harnessParentLinkDead(byPID, row) {
-			return // parent alive and not in scope: not a harness descendant
 		}
 		f, gone, reason := inspect(row)
 		if gone || foreign(f.UID) {
@@ -762,21 +763,7 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 	}
 	sort.Ints(knownPIDs)
 	for _, pid := range knownPIDs {
-		admit(pid, known[pid], false)
-	}
-
-	// Confirmed orphans: a confirmed incarnation whose harness root
-	// exited before this call (parent link proven dead); admitted
-	// before the closure so their own descendants stay in scope.
-	if len(confirmed) > 0 {
-		confirmedPIDs := make([]int, 0, len(confirmed))
-		for pid := range confirmed {
-			confirmedPIDs = append(confirmedPIDs, pid)
-		}
-		sort.Ints(confirmedPIDs)
-		for _, pid := range confirmedPIDs {
-			admit(pid, confirmed[pid], true)
-		}
+		admit(pid, known[pid])
 	}
 
 	// Descendant closure over birth-order-valid parent links.
@@ -846,6 +833,11 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 		ownedSeeds = append(ownedSeeds, pid)
 	}
 	ownedQueue := make([]int, 0, len(ownedSeeds))
+	for pid := range keptOwned {
+		if res.inScope[pid] {
+			ownedSeeds = append(ownedSeeds, pid)
+		}
+	}
 	for _, pid := range ownedSeeds {
 		if _, ok := byPID[pid]; ok && !res.owned[pid] {
 			res.owned[pid] = true
@@ -892,12 +884,16 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 		res.scan.Processes = append(res.scan.Processes, proc)
 		if known != nil && f.Birth != "" && !ancestry[pid] {
 			known[pid] = f.Birth
+			if keptOwned != nil && res.owned[pid] {
+				keptOwned[pid] = true
+			}
 		}
 	}
 	if known != nil {
 		for pid := range known {
 			if !res.inScope[pid] {
 				delete(known, pid)
+				delete(keptOwned, pid)
 			}
 		}
 	}
@@ -910,20 +906,6 @@ func harnessScan(ctx context.Context, backend CutoverBackend, set harnessImageSe
 		return res, errors.Join(append([]error{ErrIncompleteProof}, gaps...)...)
 	}
 	return res, nil
-}
-
-// harnessParentLinkDead reports whether row's parent link is proven
-// not to name a live creator: the parent PID is absent from a complete
-// snapshot, or the PID was recycled by a process born after row.
-func harnessParentLinkDead(byPID map[int]ProcInfo, row ProcInfo) bool {
-	if row.PPID <= 0 || row.PPID == row.PID {
-		return false
-	}
-	par, ok := byPID[row.PPID]
-	if !ok {
-		return true
-	}
-	return parentProvenAfterChild(par, row)
 }
 
 func harnessDisplayImage(f, row ProcInfo) string {
