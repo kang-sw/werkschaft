@@ -628,6 +628,9 @@
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
     },
+    "261227-bug-rationale-query-spikes-daemon-heap": {
+      "registered_at": "2026-12-26T22:31:27Z"
+    },
     "261227-bug-rig-studio-clip-save-rejected-derived-kind": {
       "registered_at": "2026-12-26T19:22:48Z"
     },
