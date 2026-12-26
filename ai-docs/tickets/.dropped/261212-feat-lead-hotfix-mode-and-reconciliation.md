@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f9b4cc7dc1752bc3
 sage-review-completeness-reviewed: f9b4cc7dc1752bc3
+dropped: 2026-12-26
 ---
 
 # Lead hotfix mode and reconciliation
@@ -248,3 +249,8 @@ Completion requires the source-cited T0 scenario sheet, entry/exit operation tra
 - Current delegation preference is global-only and the guard resolves without session context. The derived leader overlay needs memory-backed role and branch facts at guard time; its exact plumbing is an implementation choice recorded in the Phase 1 Result with T0 evidence.
 - No daemon-side observation of worktree checkout HEAD is verified in this checkout. Implementation must locate or add an event-driven source (no polling) and reuse whatever the prerequisite lands.
 - Current require-mode watermark guidance explicitly offers debt-reset (`checkpoint_status.go:183–185`). The related ready ticket retains explicit `require`, debt-reset recovery, and adds a one-in-flight serial/parallel sweep contract and stamp ordering guard (its Decisions A1–A3); these are planned, not landed here. Decision 5 (3743) settles the exit-sweep range and in-flight coordination; verify it against whichever form of that ticket has landed (pending 261212-feat-review-watermark-non-blocking-immediate-sweep).
+
+
+## Resolution (2026-12-26)
+
+Dropped at Owner's explicit request (2026-12-26 13:13 KST): /lead-hotfix workflow is unlikely to see practical use in day-to-day operations. Stale remote lease impl/develop/slam-oak-skirt (2026-12-12) overridden per Owner directive.
