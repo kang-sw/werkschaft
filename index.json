@@ -432,6 +432,9 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
+    "261226-bug-shared-host-worker-shard-pool-split": {
+      "registered_at": "2026-12-26T12:27:49Z"
+    },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z",
       "lease": {
