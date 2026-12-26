@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,24 @@ func auditReadError(err error) error {
 		return nil
 	}
 	return errors.Join(wsauditstore.ErrUnavailable, err)
+}
+
+// errAuditScanIncomplete is a scan budget running out under a reader that takes
+// an empty page as proof of absence.
+var errAuditScanIncomplete = errors.New("audit scan incomplete")
+
+// readWholeHistory is ReadPage for such readers: it reads every archive the
+// query needs and never hands back an incomplete page.
+func readWholeHistory(ctx context.Context, v auditViewer, session string, q wsauditstore.EventReadQuery) (wsauditstore.EventPage, error) {
+	q.Scan = wsauditstore.ScanWholeHistory
+	p, err := v.ReadPage(ctx, session, q)
+	if err != nil {
+		return p, err
+	}
+	if p.Incomplete {
+		return wsauditstore.EventPage{}, auditReadError(errAuditScanIncomplete)
+	}
+	return p, nil
 }
 
 func auditArchiveFlag(r *http.Request) (bool, error) {
@@ -121,7 +140,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 			return auditReadError(err)
 		}
 		summaries := pageSummaries(page)
-		ans := auditCallAnswer{Events: []auditSummary{}}
+		ans := auditCallAnswer{Events: []auditSummary{}, Incomplete: page.Incomplete}
 		for i, ev := range page.Events {
 			if ans.Call == nil && ev.CallID == call[0] && isAuditCall(&ev) {
 				s := summaries[i]
@@ -176,6 +195,16 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	if len(page.Events) > 0 {
 		ans.Before = page.Events[0].ID
 		ans.After = page.Events[len(page.Events)-1].ID
+	}
+	if page.Incomplete {
+		// The walk continues from where the scan stopped, which may lie past
+		// every returned event.
+		ans.Incomplete = true
+		if query.After != "" {
+			ans.After = page.Resume
+		} else {
+			ans.Before = page.Resume
+		}
 	}
 	writeAuditJSON(w, ans)
 	return nil
@@ -264,12 +293,12 @@ func (s *auditPageStream) next(r *http.Request) (auditSearchEvent, bool, error) 
 	if s.cursor != nil {
 		cursor := s.cursor
 		s.cursor = nil
-		p, err := s.reader.ReadPage(r.Context(), s.session, wsauditstore.EventReadQuery{IncludeArchived: true, EventID: cursor.ID, EventPosition: cursor.Position, MaxRecords: 1})
+		p, err := readWholeHistory(r.Context(), s.reader, s.session, wsauditstore.EventReadQuery{IncludeArchived: true, EventID: cursor.ID, EventPosition: cursor.Position, MaxRecords: 1})
 		if err != nil {
 			return auditSearchEvent{}, false, auditReadError(err)
 		}
 		if len(p.Events) == 0 {
-			p, err = s.reader.ReadPage(r.Context(), s.session, wsauditstore.EventReadQuery{IncludeArchived: true, MaxRecords: 1})
+			p, err = readWholeHistory(r.Context(), s.reader, s.session, wsauditstore.EventReadQuery{IncludeArchived: true, MaxRecords: 1})
 			if err != nil {
 				return auditSearchEvent{}, false, auditReadError(err)
 			}
@@ -292,7 +321,7 @@ func (s *auditPageStream) next(r *http.Request) (auditSearchEvent, bool, error) 
 		return auditSearchEvent{Envelope: ev, Origin: origin}, true, nil
 	}
 	if len(s.events) == 0 && !s.end {
-		p, err := s.reader.ReadPage(r.Context(), s.session, wsauditstore.EventReadQuery{IncludeArchived: true, Before: s.before, CursorPosition: s.beforePosition, MaxRecords: 64, MaxBytes: int64(auditSearchBudget)})
+		p, err := readWholeHistory(r.Context(), s.reader, s.session, wsauditstore.EventReadQuery{IncludeArchived: true, Before: s.before, CursorPosition: s.beforePosition, MaxRecords: 64, MaxBytes: int64(auditSearchBudget)})
 		if err != nil {
 			return auditSearchEvent{}, false, auditReadError(err)
 		}

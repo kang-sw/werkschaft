@@ -70,6 +70,8 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 	}
 	r = withReadCollector(w, r)
 	var err error
+	// incomplete marks a "not retained" answer the scan budget cannot vouch for.
+	incomplete := false
 	switch {
 	case rest == "events":
 		err = serveAuditEventsRead(w, r, reader, replyID)
@@ -95,6 +97,7 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 			page, err = reader.ReadPage(r.Context(), replyID, wsauditstore.EventReadQuery{IncludeArchived: true, EventID: id, MaxRecords: 1})
 			err = auditReadError(err)
 			if err == nil {
+				incomplete = page.Incomplete
 				err = serveAuditEvent(w, r, page.View, id)
 			}
 		}
@@ -113,6 +116,11 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 	case errors.Is(err, wsauditstore.ErrUnavailable), errors.Is(err, wsauditstore.ErrClosed):
 		auditError(w, http.StatusServiceUnavailable, "audit data temporarily unavailable")
 	case errors.Is(err, errAuditNotFound):
+		if incomplete {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error(), "incomplete": true})
+			break
+		}
 		auditError(w, http.StatusNotFound, err.Error())
 	default:
 		fmt.Fprintf(d.log, "dashboard: audit %s: %v\n", replyID, err)

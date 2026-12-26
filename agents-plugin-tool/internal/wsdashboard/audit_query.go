@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 )
 
 const (
@@ -110,13 +111,18 @@ type auditPage struct {
 	After          string         `json:"after"`
 	End            bool           `json:"end"`
 	Cut            bool           `json:"cut"`
+	// Incomplete is an archive scan stopped by its budget: Before, or After on
+	// a forward page, then holds the cursor that continues it.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null
-// when it is not retained) and its attached events, oldest first.
+// when it is not retained) and its attached events, oldest first. Incomplete
+// means the archive scan stopped early, so a missing call may still be retained.
 type auditCallAnswer struct {
-	Call   *auditSummary  `json:"call"`
-	Events []auditSummary `json:"events"`
+	Call       *auditSummary  `json:"call"`
+	Events     []auditSummary `json:"events"`
+	Incomplete bool           `json:"incomplete,omitempty"`
 }
 
 // auditFilter is an events request's selection: kinds (all when empty) and
@@ -233,19 +239,7 @@ func lookupCall(evs []wsaudit.Envelope, callID string) auditCallAnswer {
 // isAuditCall reports whether ev is a tool call others attach to: a
 // tool_call, or a native subagent's own tool use.
 func isAuditCall(ev *wsaudit.Envelope) bool {
-	if ev.CallID == "" {
-		return false
-	}
-	switch ev.Kind {
-	case wsaudit.KindToolCall:
-		return true
-	case wsaudit.KindSubagent:
-		switch ev.Subkind {
-		case "tool_use", "server_tool_use", "mcp_tool_use":
-			return true
-		}
-	}
-	return false
+	return wsauditstore.IsCallEvent(ev.CallID, ev.Kind, ev.Subkind)
 }
 
 // isAuditResult reports whether ev is a call's result.

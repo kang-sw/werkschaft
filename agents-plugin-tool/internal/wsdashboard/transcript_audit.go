@@ -60,13 +60,13 @@ func readAuditCursor(ctx context.Context, v auditViewer, session string, q wsaud
 		q.Before = id
 	}
 	q.CursorPosition = pos
-	p, err := v.ReadPage(ctx, session, q)
+	p, err := readWholeHistory(ctx, v, session, q)
 	if err != nil {
 		return p, false, err
 	}
 	if !p.CursorFound && pos != "" {
 		q.CursorPosition = ""
-		if p, err = v.ReadPage(ctx, session, q); err != nil {
+		if p, err = readWholeHistory(ctx, v, session, q); err != nil {
 			return p, false, err
 		}
 	}
@@ -84,7 +84,7 @@ func auditOldest(ctx context.Context, v auditViewer, session string, base wsaudi
 		q.Before, q.After, q.CursorPosition, q.EventID, q.EventPosition = "", "", "", "", ""
 		q.MaxRecords = n
 		q.Since, q.Until = since, until
-		return v.ReadPage(ctx, session, q)
+		return readWholeHistory(ctx, v, session, q)
 	}
 	p, err := probe(base.Since, base.Until, 1)
 	if err != nil || len(p.Events) == 0 {
@@ -135,7 +135,7 @@ func auditOldest(ctx context.Context, v auditViewer, session string, base wsaudi
 func auditFind(ctx context.Context, v auditViewer, session, id string) (auditRef, bool, error) {
 	q := transcriptAuditQuery(0)
 	q.EventID = id
-	p, err := v.ReadPage(ctx, session, q)
+	p, err := readWholeHistory(ctx, v, session, q)
 	if err != nil || len(p.Events) == 0 {
 		return auditRef{}, false, err
 	}
