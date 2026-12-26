@@ -378,6 +378,10 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 			if s, ok := v.(string); ok {
 				meta.TierParent = s
 			}
+		case "tier-hidden":
+			if s, ok := v.(string); ok {
+				meta.TierHidden = s == "true"
+			}
 		case "includes":
 			if list, ok := v.([]string); ok {
 				meta.Includes = list

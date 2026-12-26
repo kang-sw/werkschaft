@@ -20,6 +20,9 @@ type PlaybookTierRole struct {
 	// Modes is the playbook's effective workflow-mode visibility:
 	// its declared block-list modes, or ["wsflow"] when untagged.
 	Modes []string
+	// Hidden is the playbook's tier-hidden flag: the role stays a graph
+	// node, but tier discovery listings omit it.
+	Hidden bool
 }
 
 // TierRoles lists the tier-role declarations of every base playbook file
@@ -57,7 +60,7 @@ func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 			return nil, fmt.Errorf("tier-role %q is declared by both %s and %s", role, other, dir)
 		}
 		seen[role] = dir
-		out = append(out, PlaybookTierRole{Description: meta.Description, Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier), Modes: meta.EffectiveModes()})
+		out = append(out, PlaybookTierRole{Description: meta.Description, Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier), Modes: meta.EffectiveModes(), Hidden: meta.TierHidden})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
 	return out, nil
