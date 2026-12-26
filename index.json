@@ -440,7 +440,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-25T23:37:54Z",
         "impl": {
           "branch": "impl/develop/folk-relax-sedan"
@@ -449,9 +449,6 @@
     },
     "261226-bug-wsconfig-dir-watchers-outlive-released-worktrees": {
       "registered_at": "2026-12-25T23:30:44Z"
-    },
-    "261226-chore-capture-overlay-windows-harness-geometry": {
-      "registered_at": "2026-12-25T15:42:04Z"
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z",
