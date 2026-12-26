@@ -66,19 +66,20 @@ var roundBar = makeBar(400, 401, { left: 1000, right: 1260, width: 260 }, { left
 check("botFit ignores 1px scroll/client rounding noise", [R.botFit(roundBar), roundBar.classList.contains("bu")], [0, false]);
 var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left: 860, right: 1260, width: 400 });
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
-var STAGES = ["bu-compact", "bu-upicon", "bu-percent", "bu"];
+var STAGES = ["bu-compact", "bu-icons", "bu-percent", "bu", "bu-nokbd"];
 function stagesOf(bar) { return STAGES.filter(function (c) { return bar.classList.contains(c); }); }
 check("botFit collapse keeps the classes of every earlier stage", [stagesOf(tightBar), stagesOf(wideBar)], [STAGES, []]);
 
-// The stages in order: compact pill, folded Updates label (more room in the
-// right cell), percentages instead of meters, then .bu. Only .bu returns 1.
-function makeStageBar(fullW, compactW, labelW, percentW) {
+// The stages in order: compact pill, folded left labels (more room in the right
+// cell), percentages instead of meters, .bu, then the hidden camera shortcut (more
+// room again). It returns 1 once .bu is on.
+function makeStageBar(fullW, compactW, labelW, percentW, keysW) {
   var classes = new Set(), rightW = 0;
   var btn = { getBoundingClientRect: function () {
     var w = classes.has("bu") ? 24 : classes.has("bu-percent") ? percentW : classes.has("bu-compact") ? compactW : fullW;
     return { left: 1260 - w, right: 1260, width: w };
   } };
-  function room() { return rightW + (classes.has("bu-upicon") ? labelW : 0); }
+  function room() { return rightW + (classes.has("bu-icons") ? labelW : 0) + (classes.has("bu-nokbd") ? keysW : 0); }
   var right = {
     get clientWidth() { return room(); },
     get scrollWidth() { return room(); },
@@ -96,17 +97,143 @@ function makeStageBar(fullW, compactW, labelW, percentW) {
   };
 }
 function stageFit(bar) { return [R.botFit(bar), stagesOf(bar)]; }
-var stageBar = makeStageBar(300, 200, 40, 150);
+var stageBar = makeStageBar(300, 200, 40, 150, 30);
 check("botFit keeps the full pill when it fits", stageFit(stageBar.resize(300)), [0, []]);
-check("botFit compacts the pill first", stageFit(stageBar.resize(299)), [0, ["bu-compact"]]);
-check("botFit keeps the label while the compact pill fits", stageFit(stageBar.resize(200)), [0, ["bu-compact"]]);
-check("botFit folds the label next", stageFit(stageBar.resize(199)), [0, ["bu-compact", "bu-upicon"]]);
-check("botFit keeps the pill while the folded label makes room", stageFit(stageBar.resize(160)), [0, ["bu-compact", "bu-upicon"]]);
-check("botFit swaps the meters for percentages next", stageFit(stageBar.resize(159)), [0, ["bu-compact", "bu-upicon", "bu-percent"]]);
-check("botFit keeps the percentages while they fit", stageFit(stageBar.resize(110)), [0, ["bu-compact", "bu-upicon", "bu-percent"]]);
-check("botFit collapses to .bu last", stageFit(stageBar.resize(109)), [1, STAGES]);
-check("botFit passes over percentages wider than the meters", stageFit(makeStageBar(300, 200, 40, 210).resize(159)), [1, STAGES]);
+check("botFit compacts the pill first", stageFit(stageBar.resize(299)), [0, STAGES.slice(0, 1)]);
+check("botFit keeps the labels while the compact pill fits", stageFit(stageBar.resize(200)), [0, STAGES.slice(0, 1)]);
+check("botFit folds the labels next", stageFit(stageBar.resize(199)), [0, STAGES.slice(0, 2)]);
+check("botFit keeps the pill while the folded labels make room", stageFit(stageBar.resize(160)), [0, STAGES.slice(0, 2)]);
+check("botFit swaps the meters for percentages next", stageFit(stageBar.resize(159)), [0, STAGES.slice(0, 3)]);
+check("botFit keeps the percentages while they fit", stageFit(stageBar.resize(110)), [0, STAGES.slice(0, 3)]);
+check("botFit collapses to .bu next", stageFit(stageBar.resize(109)), [1, STAGES.slice(0, 4)]);
+check("botFit keeps the shortcut while the mini trigger fits", stageFit(makeStageBar(300, 200, 10, 150, 30).resize(14)), [1, STAGES.slice(0, 4)]);
+check("botFit hides the shortcut last", stageFit(makeStageBar(300, 200, 10, 150, 30).resize(13)), [1, STAGES]);
+check("botFit passes over percentages wider than the meters", stageFit(makeStageBar(300, 200, 40, 210, 30).resize(159)), [1, STAGES.slice(0, 4)]);
 check("botFit restores the full pill after widening", stageFit(stageBar.resize(400)), [0, []]);
+
+// 1b. botWatch on a fake bar whose box widths follow from its classes, driven by a
+// fake ResizeObserver. In px, with an 8px gap on each side of the middle track:
+//   right cell  handle 270 full, 186 compact, 154 as percentages, 24 mini; plus 6 + 30 locks
+//   left cell   Home 68 (icon 22), Memo 88 (icon and count 42), armed camera 101 (24 without
+//               its shortcut), 2 between them: 261, 169 as icons, 92 without the shortcut
+// States are the first letters of the stages: Compact, Icons, Percent, Mini, Keys.
+function makeWatch(camera) {
+  var state = { width: 1000, alert: 0, locks: 30, floor: false }, classes = new Set(), observer, room;
+  function on(c) { return classes.has(c); }
+  function el(cls, width, children) {
+    var node = { children: children || [], width: width };
+    node.classList = { contains: function (c) { return cls.split(" ").indexOf(c) >= 0; } };
+    // Enough of a selector engine: the last class of each comma part.
+    node.querySelectorAll = function (sel) {
+      var want = sel.split(",").map(function (part) { return (part.trim().match(/\.([\w-]+)$/) || [])[1]; }), out = [];
+      (function visit(n) {
+        n.children.forEach(function (c) {
+          if (want.some(function (w) { return w && c.classList.contains(w); })) out.push(c);
+          visit(c);
+        });
+      })(node);
+      return out;
+    };
+    node.querySelector = function (sel) { return node.querySelectorAll(sel)[0] || null; };
+    return node;
+  }
+  function fixed(w) { return function () { return w; }; }
+  function label(w) { return el("bot-lbl", function () { return state.floor ? 0 : w; }); }
+  function icons() { return state.floor || on("bu-icons"); }
+  var cells = [
+    el("bot-btn rail-home", function () { return icons() ? 22 : 68; }, [el("i", fixed(12)), label(40)]),
+    el("bot-btn memo-count", function () { return icons() ? 42 : 88; }, [el("i", fixed(12)), label(40), el("memo-badge", fixed(16))])
+  ];
+  if (camera) cells.push(el("bot-btn camera-toggle", function () { return on("bu-nokbd") ? 24 : 101; }, [el("i", fixed(12)), el("wcam-kbd", fixed(72))]));
+  function leftW() { return cells.reduce(function (sum, c) { return sum + c.width(); }, 2 * (cells.length - 1)); }
+  // The third track: what the left cell leaves, or beside a centred alert at most half of what the alert leaves.
+  function rightW() {
+    var inner = state.width - 16, left = leftW();
+    if (!state.alert) return Math.max(0, inner - left);
+    var sides = inner - Math.max(0, Math.min(state.alert, inner - left));
+    return Math.max(0, Math.min(sides / 2, sides - left));
+  }
+  var meters = [0, 1].map(function () { return el("usage-meter", null, [el("qm", null), el("usage-pct", fixed(20))]); });
+  var harness = el("usage-harness", function () {
+    return 100 + 2 * (on("bu-percent") ? 20 : on("bu-compact") ? 36 : 56) + (on("bu-compact") ? 0 : 44);
+  }, meters.concat(el("usage-column", fixed(40))));
+  var toggle = el("usage-toggle", null, [el("usage-mini", null), harness]);
+  var bar = el("shell-bottom", function () { return state.width; }, [
+    el("bot-left", leftW, cells), el("bot-right", rightW, [toggle, el("locks", function () { return state.locks; })])
+  ]);
+  bar.classList = {
+    contains: on,
+    toggle: function (c, want) { if (want) classes.add(c); else classes.delete(c); }
+  };
+  bar.appendChild = function (node) { room = node; };
+  bar.ownerDocument = { createElement: function () { return el("bot-usage-room", rightW); } };
+  function FakeMutations() {}
+  FakeMutations.prototype = { observe: function () {}, disconnect: function () {} };
+  function FakeResize(fn) { this.fn = fn; this.seen = new Map(); observer = this; }
+  FakeResize.prototype = {
+    observe: function (node) { this.seen.set(node, null); },
+    disconnect: function () { this.seen.clear(); },
+    // Reports the boxes that changed since the last report, like one frame. False when none did.
+    deliver: function () {
+      var seen = this.seen, entries = [];
+      seen.forEach(function (was, node) {
+        var w = node.width();
+        if (w === was) return;
+        seen.set(node, w);
+        // Only a removed label has no box at all; a squeezed track still has its height.
+        var size = [{ inlineSize: w, blockSize: state.floor && node.classList.contains("bot-lbl") ? 0 : 20 }];
+        entries.push(node === bar ? { target: node, contentBoxSize: size } : { target: node, borderBoxSize: size });
+      });
+      if (entries.length) this.fn(entries);
+      return entries.length > 0;
+    }
+  };
+  var tokens = { "--qm-w": "56px", "--qm-w-compact": "36px" };
+  R.botWatch(bar, {
+    ResizeObserver: FakeResize, MutationObserver: FakeMutations, addEventListener: function () {},
+    document: { body: {}, querySelector: function () { return null; } },
+    getComputedStyle: function (node) {
+      return node === room ? { gridColumnStart: state.alert ? "3" : "2" } : { getPropertyValue: function (name) { return tokens[name]; } };
+    }
+  });
+  return function (change) {
+    Object.assign(state, change);
+    for (var i = 0; i < 10; i++) {
+      if (!observer.deliver()) return STAGES.map(function (c, n) { return on(c) ? "CIPMK"[n] : ""; }).join("");
+    }
+    return "never settles";
+  };
+}
+function states(bar, widths) { return widths.map(function (w) { return bar({ width: w }); }); }
+var plain = makeWatch(true);
+check("botWatch steps down on each side of every limit",
+  states(plain, [583, 582, 499, 498, 407, 406, 375, 374, 245, 244, 100]),
+  ["", "C", "C", "CI", "CI", "CIP", "CIP", "CIPM", "CIPM", "CIPMK", "CIPMK"]);
+check("botWatch steps up at the same limits, the labels 16px later",
+  states(plain, [244, 245, 374, 375, 406, 407, 499, 514, 515, 582, 583]),
+  ["CIPMK", "CIPM", "CIPM", "CIP", "CIP", "CI", "CI", "CI", "C", "C", ""]);
+check("botWatch keeps shown labels inside the margin", states(plain, [514, 499]), ["C", "C"]);
+check("botWatch keeps shown labels while a neighbour moves inside the margin",
+  [plain({ width: 507 }), plain({ locks: 36 }), plain({ locks: 26 }), plain({ locks: 30 })], ["C", "C", "C", "C"]);
+check("botWatch keeps folded labels while a neighbour moves inside the margin",
+  [plain({ width: 498 }), plain({ width: 507 }), plain({ locks: 36 }), plain({ locks: 26 }), plain({ locks: 30 })], ["CI", "CI", "CI", "CI", "CI"]);
+check("botWatch jumps from the last state to the first and back", states(plain, [100, 1000, 100]), ["CIPMK", "", "CIPMK"]);
+check("botWatch keeps icons and the compact handle where CSS folds the labels",
+  [plain({ width: 1000, floor: true }), plain({ width: 400 }), plain({ width: 1000, floor: false })], ["CI", "CIP", ""]);
+
+// A centred 300px alert. The left cell of 158 is narrower than half of what the alert
+// leaves, so that half is the cap: the labels stay and the handle alone steps down.
+var capped = makeWatch(false);
+check("botWatch keeps the labels where the alert caps the right cell",
+  [capped({ width: 927, alert: 300 })].concat(states(capped, [926, 759, 758, 695, 694, 758, 759, 927])),
+  ["", "C", "C", "CP", "CP", "CPM", "CP", "C", ""]);
+// The left cell of 261 is the wider side: folding it does give the handle room.
+var wide = makeWatch(true);
+check("botWatch folds the labels where the left cell squeezes the handle beside an alert",
+  [wide({ width: 927, alert: 300 })].concat(states(wide, [926, 799, 798, 814, 815])),
+  ["", "C", "C", "CI", "CI", "C"]);
+check("botWatch folds the labels that leave the alert itself no room",
+  [wide({ width: 1000, alert: 0 }), wide({ width: 870, alert: 600 }), wide({ width: 1000, alert: 0 })], ["", "CIPM", ""]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
 var m = POP_JS.match(/function railPopPlace\(phased\) \{[\s\S]*?\n  \}/);

@@ -8,6 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { LOCALES, locksMetrics, footerReady, setAlert, addOptionalTriggers, removeOptionalTriggers, followFooter } = require('./footer-fit.cjs');
 
 const base = process.argv[2];
 const scenario = process.argv[3];
@@ -195,10 +196,11 @@ async function assertBeside(tab, label) {
     const gear = document.getElementById('gear'), c = document.getElementById('camera');
     const a = gear.getBoundingClientRect(), b = c.getBoundingClientRect();
     const bar = c.parentElement;
-    return { next: gear.nextElementSibling && gear.nextElementSibling.id, gr: a.right, gy: a.top + a.height / 2, cl: b.left, cr: b.right, cy: b.top + b.height / 2,
+    const up = gear.nextElementSibling;
+    return { next: [up && up.id, up && up.nextElementSibling && up.nextElementSibling.id], gr: a.right, gy: a.top + a.height / 2, cl: b.left, cr: b.right, cy: b.top + b.height / 2,
       cw: b.width, ch: b.height, vw: innerWidth, barOver: bar.scrollWidth - bar.clientWidth, shown: getComputedStyle(c).display !== 'none' };
   });
-  assert.equal(g.next, 'camera', label + ': #camera follows #gear');
+  assert.deepEqual(g.next, ['upbtn', 'camera'], label + ': #gear, #upbtn, #camera');
   assert(g.shown, label + ': camera shown');
   assert(g.cl >= g.gr - 0.5, label + ': camera right of gear ' + JSON.stringify(g));
   assert(Math.abs(g.cy - g.gy) <= 2, label + ': same row ' + JSON.stringify(g));
@@ -615,7 +617,8 @@ const scenarios = {
     await tab.waitForFunction(() => window.WsCommandModalOwner.isOpen());
     await tab.evaluate(() => window.WsCommandModalOwner.close());
 
-    await tab.evaluate(() => window.wsOpenSettings('/settings'));
+    // Account, the default section, shows no search box: open one that does.
+    await tab.evaluate(() => window.wsOpenSettings('/settings?section=workflow'));
     const settings = tab.locator('#workflow-settings:modal');
     const input = settings.frameLocator('#workflow-settings-card > iframe').locator('[data-settings-search]');
     await input.waitFor();
@@ -1096,37 +1099,51 @@ const scenarios = {
     }
   },
 
-  // Footer fit (ticket 261212): at 601-900px an idle or armed camera must not
-  // clip or overlap the real right-side telemetry in any shipped language, the
-  // left group goes icon-only with names kept in title/aria-label, and the dot
-  // and freeze shortcut stay when armed. Windows' longer shortcut is the worst
-  // case; macOS is covered for English.
+  // Footer fit (tickets 261212, 261226): in every shipped language an idle or armed
+  // camera leaves the left group and the real right-side telemetry apart, whole and
+  // reachable, on both sides of the measured width where the labels fold. Names stay
+  // in title/aria-label, the dot stays when armed, and the freeze shortcut stays above
+  // 600px except where even the icons lack room for it (9286). Windows' longer
+  // shortcut is the worst case; macOS is covered for English.
   async fit(browser) {
     const at = Date.now();
     const usage = [{ harness: 'claude', asOf: at, windows: [
       { kind: 'five_hour', percent: 20, asOf: at, resetsAt: at + 3 * 3600000 },
       { kind: 'seven_day', percent: 53, asOf: at, resetsAt: at + 4 * 86400000 }] },
     { harness: 'codex', asOf: at, windows: [{ kind: 'seven_day', percent: 38, asOf: at, resetsAt: at + 4 * 86400000 }] }];
-    const runs = [['en', 'Win32'], ['ko', 'Win32'], ['de', 'Win32'], ['fr', 'Win32'], ['es', 'Win32'], ['ja', 'Win32'], ['en', 'MacIntel']];
-    for (const [lang, platform] of runs) {
-      const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, platform });
+    const runs = [...LOCALES.map(lang => [lang, 'Win32']), ['en', 'MacIntel']];
+    const run = async ([lang, platform]) => {
+      const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, platform }, { width: 1700, height: 840 });
       await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       await ctx.route('**/*', route => {
         const u = new URL(route.request().url());
         if (u.origin !== new URL(base).origin) return route.abort();
         if (u.pathname === '/rail/usage') return route.fulfill({ json: { entries: usage, warnPercent: 80, critPercent: 95 } });
+        if (u.pathname === '/api/locks/metrics') return route.fulfill({ json: locksMetrics() });
         return route.continue();
       });
       await tab.goto(base + '/s/livesession');
       await sessionFrame(tab);
       await ready(tab);
       assert.equal(await tab.locator('html').getAttribute('data-lang'), lang, 'live dashboard language matches ' + lang);
-      await tab.locator('.usage-meter').first().waitFor({ state: 'attached' });
+      await footerReady(tab);
       const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
-      for (const width of [360, 601, 640, 760, 900, 901, 1280]) {
-        await tab.setViewportSize({ width, height: 840 });
-        await ready(tab);
-        await tab.evaluate(() => document.fonts.ready);
+      const footer = followFooter(tab, 1700);
+      assert.equal((await footer.check(lang)).seen.labels, true, lang + ': a bar with room folds no label');
+      // What an armed camera shows beside the geometry every check asserts.
+      const armed = async (tag, m, shortcut) => {
+        const c = await tab.evaluate(() => {
+          const c = document.getElementById('camera');
+          return { state: c.getAttribute('data-camera-state'), title: c.title, dot: getComputedStyle(c.querySelector('.wcam-dot')).display, kbd: c.querySelector('.wcam-kbd').textContent };
+        });
+        assert.equal(c.state, 'armed', tag);
+        assert.equal(c.dot, 'block', tag + ': armed dot');
+        assert.equal(c.kbd, keys, tag);
+        assert(c.title.includes(keys), tag + ': title names ' + keys + ' ' + c.title);
+        assert.equal(m.seen.keys, shortcut, tag + ': shortcut ' + (shortcut ? 'visible' : 'hidden') + ' ' + JSON.stringify(m));
+      };
+      for (const width of [901, 700, 640, 601, 360]) {
+        await footer.to(width, lang + '/' + platform, 840);
         for (const mode of ['idle', 'armed']) {
           const tag = lang + '/' + platform + '/' + width + '/' + mode;
           await cam(tab).click();
@@ -1164,47 +1181,38 @@ const scenarios = {
           } else {
             await tab.keyboard.press('Escape');
           }
-          const m = await tab.evaluate(async () => {
-            for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
-            const $ = id => document.getElementById(id), n = Math.round;
-            const bar = $('shell-bottom'), left = $('slot-bot-left'), right = $('slot-bot-right'), c = $('camera');
-            const lr = left.getBoundingClientRect(), rr = right.getBoundingClientRect(), cr = c.getBoundingClientRect(), br = bar.getBoundingClientRect();
-            const kids = Array.from(right.children).filter(e => getComputedStyle(e).display !== 'none');
-            const kr = kids.map(e => ({ cls: e.className, r: e.getBoundingClientRect() }));
-            const hit = kids.map(e => { const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!t && e.contains(t); });
-            const lefts = Array.from(left.querySelectorAll('.bot-btn,button')).filter(e => getComputedStyle(e).display !== 'none' && e.id !== 'camera')
-              .map(e => ({ id: e.id || e.className, w: n(e.getBoundingClientRect().width), name: e.getAttribute('aria-label') || e.getAttribute('title') || '', lbl: !!e.querySelector('.bot-lbl') && getComputedStyle(e.querySelector('.bot-lbl')).display !== 'none' }));
-            return { vw: innerWidth, bar: [br.left, br.right], left: [lr.left, lr.right], leftOver: left.scrollWidth - left.clientWidth,
-              right: [rr.left, rr.right], rightOver: right.scrollWidth - right.clientWidth, cam: [cr.left, cr.right, cr.width],
-              kids: kr.map(k => [k.cls, k.r.left, k.r.right]), hit, lefts,
-              state: c.getAttribute('data-camera-state'), title: c.title, label: c.getAttribute('aria-label'),
-              dot: getComputedStyle(c.querySelector('.wcam-dot')).display, kbd: c.querySelector('.wcam-kbd').textContent, kbdShown: c.querySelector('.wcam-kbd').getBoundingClientRect().width };
-          });
-          const J = JSON.stringify(m);
-          assert.equal(m.state, mode, tag);
-          assert(m.cam[0] >= m.left[0] - 0.5 && m.cam[1] <= m.left[1] + 0.5, tag + ': camera not clipped by the left cell ' + J);
-          assert(m.cam[1] <= m.vw, tag + ': camera inside viewport ' + J);
-          assert(m.leftOver <= 0 && m.rightOver <= 0, tag + ': neither cell scrolls/clips ' + J);
-          assert(m.kids.length > 0, tag + ': real right controls present');
-          for (const k of m.kids) {
-            assert(k[1] >= m.left[1] - 0.5, tag + ': right control ' + k[0] + ' does not overlap the left group ' + J);
-            assert(k[1] >= m.right[0] - 0.5 && k[2] <= m.right[1] + 0.5 && k[2] <= m.vw + 0.5, tag + ': right control ' + k[0] + ' not clipped ' + J);
-          }
-          assert(m.hit.every(Boolean), tag + ': right controls reachable ' + J);
-          for (const b of m.lefts) assert(b.name.length > 0, tag + ': left control keeps an accessible name ' + J);
-          if (width <= 900) assert(m.lefts.every(b => !b.lbl), tag + ': narrow bar with camera is icon-only ' + J);
-          else assert(m.lefts.some(b => b.lbl), tag + ': wide bar keeps labels ' + J);
+          const m = await footer.check(tag);
+          assert.equal(await camState(tab), mode, tag);
+          if (mode === 'armed') await armed(tag, m, width > 600);
+          await shot(tab.locator('.shell-bottom'), 'fit-' + lang + '-' + platform + '-' + width + '-' + mode);
           if (mode === 'armed') {
-            assert.equal(m.dot, 'block', tag + ': armed dot');
-            assert.equal(m.label && m.title.includes(keys), true, tag + ': title names ' + keys + ' ' + J);
-            if (width > 600) { assert.equal(m.kbd, keys, tag); assert(m.kbdShown > 0, tag + ': shortcut visible ' + J); }
-            else assert.equal(m.kbdShown, 0, tag + ': compact hides shortcut text, title keeps it');
+            await cam(tab).click();
+            await footer.check(tag + ' released'); // the labels may return here
           }
-          if ([360, 601, 760, 900, 901, 1280].includes(width)) await shot(tab.locator('.shell-bottom'), 'fit-' + lang + '-' + platform + '-' + width + '-' + mode);
-          if (mode === 'armed') await cam(tab).click();
           assert.equal(await camState(tab), 'idle', tag);
         }
       }
+      // Armed, the wider camera moves the trigger; a 1100px alert and both optional
+      // right-side triggers are the tightest accepted bars.
+      const tag = lang + '/' + platform;
+      await footer.to(1700, tag, 840);
+      await cam(tab).click();
+      await tab.locator('#wcam-pop .wcam-opt').first().click();
+      await tab.waitForFunction(() => document.getElementById('camera').getAttribute('data-camera-state') === 'armed');
+      const trigger = await footer.band(tag + '/armed');
+      await footer.to(1700, tag, 840);
+      await setAlert(tab, 'Quota nearly exhausted for the current plan window');
+      const alerted = await footer.to(1100, tag + '/armed+alert', 840);
+      assert(alerted.alert > 0, tag + ': the alert is on');
+      await armed(tag + '/armed+alert', alerted, true);
+      await setAlert(tab, '');
+      await addOptionalTriggers(tab);
+      const crowded = await footer.to(601, tag + '/armed+triggers', 840);
+      await armed(tag + '/armed+triggers', crowded, false);
+      await removeOptionalTriggers(tab);
+      await cam(tab).click();
+      assert.equal(await camState(tab), 'idle', tag);
+      console.log('footer trigger ' + tag + ' armed: ' + trigger + 'px');
       // A pinned label that grows after the popup opened still wraps inside it.
       await tab.setViewportSize({ width: 360, height: 840 });
       await ready(tab);
@@ -1223,7 +1231,10 @@ const scenarios = {
       await tab.keyboard.press('Escape');
       assert.deepEqual(errors, []);
       await ctx.close();
-    }
+    };
+    // Four at a time, to stay within the scenario's time budget.
+    const lane = async () => { while (runs.length) await run(runs.shift()); };
+    await Promise.all([lane(), lane(), lane(), lane()]);
   },
 
   // A Desktop host without a session shows the camera disabled.
@@ -1790,6 +1801,126 @@ const scenarios = {
     await cam(tab).click();
     await checkDraft('armed cancellation');
     assert.deepEqual((await tab.evaluate(() => __camMock.log)).filter(e => e[0] === 'cancel').map(e => e[1]), [id, id2, id3]);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
+
+  // A window resize makes the shell send `sync`, and the frame answers with a
+  // repeated `ready`: that must keep an armed capture, an open picker and an
+  // open review. A real document or session change still cancels.
+  async resize(browser) {
+    const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
+    await tab.goto(base + '/s/livesession');
+    let { frame } = await sessionFrame(tab);
+    await ready(tab);
+    // Added after the shell's listener, so a counted ready is already handled.
+    await tab.evaluate(() => {
+      window.__readys = 0;
+      addEventListener('message', event => {
+        if (event.data?.wsShell === 'ready' && event.source === document.querySelector('iframe.sframe.on')?.contentWindow) __readys++;
+      });
+    });
+    const resize = async (width, height) => {
+      const before = await tab.evaluate(() => __readys);
+      await tab.setViewportSize({ width, height });
+      await tab.waitForFunction(n => __readys > n, before);
+    };
+    const log = () => tab.evaluate(() => __camMock.log.slice());
+    const cancels = async () => (await log()).filter(e => e[0] === 'cancel');
+    const waitState = state => tab.waitForFunction(s => document.getElementById('camera').getAttribute('data-camera-state') === s, state);
+    const arm = async () => {
+      await cam(tab).click();
+      await tab.locator('#wcam-pop .wcam-opt[data-target="1"]').click();
+      await waitState('armed');
+    };
+
+    // Picker.
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+    await resize(1100, 760);
+    assert.equal(await camState(tab), 'picking', 'the picker survives a resize');
+    assert.equal(await tab.locator('#wcam-pop').count(), 1);
+    await tab.locator('#wcam-pop .wcam-opt[data-target="1"]').click();
+    await waitState('armed');
+
+    // Armed, resized once and repeatedly, then captured at the final size.
+    for (const [width, height] of [[1200, 800], [1000, 700], [1180, 740], [1240, 780]]) {
+      await resize(width, height);
+      assert.equal(await camState(tab), 'armed', 'armed capture survives ' + width + 'x' + height);
+    }
+    assert.deepEqual(await cancels(), []);
+    const armed = (await log()).filter(e => e[0] === 'arm');
+    assert.deepEqual(armed.map(e => e[2]), [1], 'one arm, of the chosen window');
+    await tab.evaluate(() => { window.__camCollect = __camMock.collect(); });
+    await tab.evaluate(() => window.__camCollect);
+    const png = (await tab.screenshot()).toString('base64');
+    await tab.evaluate(b64 => __camMock.freeze(b64), png);
+    await review(tab).waitFor();
+    await assertViewport(tab, frame);
+    assert.deepEqual(await review(tab).locator('.wcam-img').evaluate(img => [img.naturalWidth, img.naturalHeight]), [1240, 780]);
+
+    // Open review with an annotation.
+    await drag(tab, [200, 200], [520, 420]);
+    await tab.locator('.wcam-layer[data-annotate-mode="draw"]').waitFor();
+    await drag(tab, [260, 260], [420, 340]);
+    const annotation = () => tab.evaluate(() => {
+      const cv = document.querySelector('.wcam-layer .pv-rc-draw-canvas');
+      const inked = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data.some((v, i) => i % 4 === 3 && v > 0);
+      return { inked, undo: !document.querySelector('.wcam-layer [data-annotate-action="undo"]').disabled,
+        same: !!document.querySelector('.wcam-layer').__marked };
+    });
+    await tab.waitForFunction(() => !document.querySelector('.wcam-layer [data-annotate-action="undo"]').disabled);
+    await tab.evaluate(() => { document.querySelector('.wcam-layer').__marked = true; });
+    await resize(1100, 720);
+    await resize(1240, 780);
+    assert.equal(await camState(tab), 'review', 'the review survives a resize');
+    assert.deepEqual(await annotation(), { inked: true, undo: true, same: true });
+    assert.deepEqual(await cancels(), []);
+    assert(!/session changed/.test((await toasts(tab)).join('|')), 'no cancel toast');
+    await review(tab).locator('.wcam-x').click();
+    await waitState('idle');
+
+    // A frame's own reload is a new document: armed capture and review cancel.
+    const reloadSelf = async label => {
+      const before = (await cancels()).length;
+      await frame.evaluate(() => { setTimeout(() => location.reload()); });
+      await waitState('idle');
+      assert.equal((await cancels()).length, before + 1, label + ': the host is released');
+      assert.equal(await tab.locator('.wcam-layer').count(), 0, label);
+      ({ frame } = await sessionFrame(tab));
+      await ready(tab);
+    };
+    await arm();
+    await reloadSelf('self-reload while armed');
+    assert(/session changed/.test((await toasts(tab)).join('|')));
+    await armAndFreeze(tab);
+    await review(tab).waitFor();
+    await reloadSelf('self-reload while reviewing');
+
+    // A warm session swap keeps the document but still cancels, and leaves the
+    // button usable afterwards.
+    await frame.evaluate(() => { window.__sameDocument = true; });
+    const go = async (rid, status) => {
+      await tab.evaluate(r => WsShellHost.navigate('/s/' + r), rid);
+      await tab.waitForFunction(([r, s]) => {
+        const f = document.querySelector('iframe.sframe.on');
+        return f.contentDocument.documentElement.getAttribute('data-rid') === r && !f.inert &&
+          document.getElementById('camera').getAttribute('data-camera') === s;
+      }, [rid, status]);
+    };
+    await arm();
+    const before = (await cancels()).length;
+    await go('livepeer', 'ready');
+    await waitState('idle');
+    assert.equal((await cancels()).length, before + 1, 'warm swap cancels the armed capture');
+    await go('livesession', 'ready');
+    const live = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    assert.equal(await live.evaluate(() => window.__sameDocument), true,
+      'the swap was warm ' + await tab.evaluate(() => JSON.stringify(window.WsJank?.getCrumbs().filter(c => c.task === 'session-swap' || /swap/.test(JSON.stringify(c))).slice(-6))));
+    assert.equal(await cam(tab).getAttribute('aria-disabled'), 'false');
+    await cam(tab).click();
+    await tab.locator('#wcam-pop .wcam-opt').first().waitFor();
+    await tab.keyboard.press('Escape');
     assert.deepEqual(errors, []);
     await ctx.close();
   },

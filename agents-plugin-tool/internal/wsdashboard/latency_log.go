@@ -32,6 +32,8 @@ const (
 // string, header, cookie, token, or body. SessionLabel is a best-effort
 // display label resolved only on the slow path for /s/<validReplyID>/...
 // requests; it is empty when unresolvable and never falls back to the raw ID.
+// Phases holds Server-Timing names and milliseconds, never descriptions; the
+// audit counters are numeric totals over the request's audit reads.
 type serverLatencyEntry struct {
 	Route        string `json:"route"`
 	Method       string `json:"method"`
@@ -40,6 +42,14 @@ type serverLatencyEntry struct {
 	CompletedAt  string `json:"completed_at"` // RFC 3339 with milliseconds, UTC
 	CompletedMS  int64  `json:"completed_at_ms"`
 	SessionLabel string `json:"session_label,omitempty"`
+
+	QueueWaitMS     int64 `json:"queue_wait_ms,omitempty"`
+	Attempts        int   `json:"attempts,omitempty"`
+	SegmentsVisited int   `json:"segments_visited,omitempty"`
+	ArchivesOpened  int   `json:"archives_opened,omitempty"`
+	BytesInflated   int64 `json:"bytes_inflated,omitempty"`
+	// Phases is never written after the entry is recorded: snapshots share it.
+	Phases map[string]float64 `json:"phases,omitempty"`
 }
 
 // serverLatencySnapshot is the GET body of ServerLatencyLogPath. Entries are

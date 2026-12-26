@@ -61,7 +61,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		}
 		c.clearReplayTurn()
 		pending := !completed && (dead.promptOpen || (c.rec.Parent != nil && c.rec.TurnOpen && !c.replayBoundary))
-		c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
+		c.clearReplay()
 		c.finishAgyNativeReplay(false)
 		c.queryRecoveryUsage()
 		c.reconcileCompactionReplay()

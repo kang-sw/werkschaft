@@ -141,18 +141,23 @@ func TestHolderSpawnAdmissionDrainingBoundedAndFences(t *testing.T) {
 				t.Fatalf("start=%v, want typed draining for last reservation %q", err, ids[2])
 			}
 		})
-		t.Run(path.name+"_stop_stopping_join", func(t *testing.T) {
-			_, base, child, table, spawned := holderSpawnSetup(t, path.shard, holderSpawnAlwaysDraining)
-			base.stopErr = wsholder.ErrStopping
-			err := child.start(&streamProcess{}, exec.Command("agy-test"))
-			ids := holderSpawnAssertRefused(t, base, table, path.shard, *spawned, 1)
-			var drained *wsholdergo.ErrHolderDraining
-			if !errors.Is(err, wsholder.ErrStopping) || !errors.As(err, &drained) || drained.HolderID != ids[0] {
-				t.Fatalf("start=%v, want draining joined with ErrStopping", err)
-			}
-			base.stopErr = nil
-			_ = base.Stop(ids[0])
-		})
+		for _, stop := range []struct {
+			name string
+			err  error
+		}{{"stopping", wsholder.ErrStopping}, {"exit_ack_pending", wsholder.ErrExitAckPending}} {
+			t.Run(path.name+"_stop_"+stop.name+"_join", func(t *testing.T) {
+				_, base, child, table, spawned := holderSpawnSetup(t, path.shard, holderSpawnAlwaysDraining)
+				base.stopErr = stop.err
+				err := child.start(&streamProcess{}, exec.Command("agy-test"))
+				ids := holderSpawnAssertRefused(t, base, table, path.shard, *spawned, 1)
+				var drained *wsholdergo.ErrHolderDraining
+				if !errors.Is(err, stop.err) || !errors.As(err, &drained) || drained.HolderID != ids[0] {
+					t.Fatalf("start=%v, want draining joined with %v", err, stop.err)
+				}
+				base.stopErr = nil
+				_ = base.Stop(ids[0])
+			})
+		}
 		t.Run(path.name+"_canceled_between_attempts", func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -177,6 +182,10 @@ func TestHolderSpawnAdmissionNonShardTerminal(t *testing.T) {
 		refuse func(string) error
 	}{
 		{"plain_stopping", func(string) error { return wsholder.ErrStopping }},
+		{"plain_exit_ack_pending", func(string) error { return wsholder.ErrExitAckPending }},
+		{"joined_exit_ack_pending_draining", func(id string) error {
+			return errors.Join(holderSpawnTypedDraining(id), wsholder.ErrExitAckPending)
+		}},
 		{"plain_canceled", func(string) error { return context.Canceled }},
 		{"joined_unknown_draining", func(id string) error { return errors.Join(holderSpawnTypedDraining(id), wsholder.ErrUnknownHolder) }},
 		{"runner_stopping", func(string) error { return errRunnerStopping }},

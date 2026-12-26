@@ -504,6 +504,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.restoreSendCoverage()
+	c.restoreReported()
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
 		// whatever its last turn says (interrupted settles a turn left

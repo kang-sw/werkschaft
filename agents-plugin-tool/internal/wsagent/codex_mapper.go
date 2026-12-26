@@ -78,6 +78,8 @@ type codexTurn struct {
 	Status string      `json:"status"`
 	Items  []codexItem `json:"items"`
 	Error  *codexError `json:"error"`
+	// ItemsView is "full" when Items is the turn's whole history.
+	ItemsView string `json:"itemsView"`
 }
 
 type codexItem struct {
@@ -185,7 +187,9 @@ type codexMapper struct {
 	// runner is declined here instead of resting on Codex never sending one.
 	readOnlyWorker bool
 	worker         bool
-	rigStudio      bool // approval path correlation is private to Studio
+	// track follows a worker's open turn for its recovery.
+	track     codexTurnTracker
+	rigStudio bool // approval path correlation is private to Studio
 	// nativeSeen holds the subAgentActivity item ids already mapped (its
 	// item/started and item/completed envelopes are one transition), oldest
 	// first in nativeOrder and bounded by codexNativeSeenCap; nativeOpen maps
@@ -220,8 +224,10 @@ func (m *codexMapper) replayState(ev Event) []Event {
 	if ev.ReplayGap {
 		m.turnID = ""
 		m.endedTurn = ""
+		m.track.otherStarted = false
 	}
 	if ev.ReplayDone {
+		m.resumeWorkerTurn()
 		m.replayComplete = true
 		m.liveBoundarySinceReplay = false
 	}
@@ -337,19 +343,23 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		}
 		return nil
 	}
+	if p.TurnID != "" && p.TurnID == m.track.turn {
+		m.resumeWorkerTurn()
+	}
 	switch msg.Method {
 	case "turn/started":
-		if p.Turn.ID == "" || p.Turn.ID == m.turnID || p.Turn.ID == m.endedTurn {
+		if p.Turn.ID == "" || p.Turn.ID == m.turnID || p.Turn.ID == m.endedTurn || m.track.settled[p.Turn.ID] {
 			return nil
 		}
+		m.track.otherStarted = p.Turn.ID != m.track.turn
 		m.liveBoundarySinceReplay = true
 		m.turnID = p.Turn.ID
 		clear(m.texts)
 		clear(m.started)
 		clear(m.finished)
-		return []Event{{TurnStart: true}}
+		return []Event{{TurnStart: true, codexTurnID: p.Turn.ID}}
 	case "turn/completed":
-		if p.Turn.ID == "" || p.Turn.ID == m.endedTurn || (m.turnID != "" && p.Turn.ID != m.turnID) {
+		if p.Turn.ID == "" || p.Turn.ID == m.endedTurn || m.track.settled[p.Turn.ID] || (m.turnID != "" && p.Turn.ID != m.turnID) {
 			return nil
 		}
 		m.liveBoundarySinceReplay = true
@@ -534,16 +544,22 @@ func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []
 		case "models":
 			codexModelsForHome(m.codexHome, msg.Result)
 		case "recover":
-			out = m.recover(msg.Result, now)
+			switch id := rawString(msg.ID); {
+			case !m.worker || id == m.track.idleRead:
+				out = m.recover(msg.Result, now)
+			case id == m.track.read:
+				m.track.read = ""
+				out = m.recoverWorkerTurn(id, msg.Result, now)
+			}
 		case "control":
 			if m.worker {
-				out = append(out, Event{SteerAnswer: &SteerAnswer{}})
+				out = append(out, Event{SteerAnswer: &SteerAnswer{request: rawString(msg.ID)}})
 			}
 		case "compactSteer":
 			out = append(out, Event{compactSteerReply: &compactSteerReply{id: rawString(msg.ID)}})
 		}
 	} else if kind == "control" && m.worker {
-		out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: answer.err}})
+		out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: answer.err, request: rawString(msg.ID)}})
 	} else if kind == "compactSteer" {
 		out = append(out, Event{compactSteerReply: &compactSteerReply{id: rawString(msg.ID), refusal: answer.err}})
 	}
@@ -618,7 +634,7 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 		if text == "" {
 			return nil
 		}
-		ev := Event{UserTaken: text}
+		ev := Event{UserTaken: text, userItemID: item.ID, codexTurnID: turn}
 		if item.preMaskID != "" {
 			ev.userTakenID = codexSteerID(item.preMaskID)
 		}
@@ -631,6 +647,10 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 		source := "codex/" + m.sessionID + "/" + turn + "/" + item.ID
 		if strings.TrimSpace(item.Text) == "" || m.persisted[source] {
 			return nil
+		}
+		if m.track.turn == turn {
+			// Its history can repeat the item after another turn has started.
+			m.persisted[source] = true
 		}
 		return []Event{
 			{
@@ -785,6 +805,9 @@ func (m *codexMapper) endTurn(turn codexTurn, now int64) []Event {
 	}
 	out = append(out, m.codexAlert(turn.Error, now)...)
 	m.turnID, m.endedTurn, m.retry = "", turn.ID, 0
+	if turn.ID == m.track.turn {
+		m.track.ended = true
+	}
 	return append(out, Event{RetryEnd: true}, end)
 }
 

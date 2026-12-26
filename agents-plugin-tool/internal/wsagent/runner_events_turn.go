@@ -177,7 +177,7 @@ func (c *conv) beginTurn(quiet bool) {
 			nowMs := c.r.now().UnixMilli()
 			c.update(func(rec *Record) {
 				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
-					rec.TurnStartSeq = c.seq
+					rec.setTurnStartSeq(c.seq)
 				}
 				if !rec.TurnOpen {
 					if rec.TurnStartedAt > 0 {

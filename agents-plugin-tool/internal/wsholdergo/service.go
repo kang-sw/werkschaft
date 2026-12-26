@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 )
 
@@ -39,7 +40,11 @@ func BootstrapFromEnvironment() *Bootstrap {
 	}
 	return &Bootstrap{Control: os.Stdin, Ready: os.Stdout, ExpectedHash: os.Getenv(bootstrapExpectedHash), IdentityLine: os.Getenv(bootstrapIdentityLine) == "1"}
 }
+
+// ScrubServiceEnvironment drops daemon bindings and an ended job's GOTMPDIR
+// from this holder process.
 func ScrubServiceEnvironment() {
+	_, _ = childenv.UnsetInheritedGoTmp()
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		upper := strings.ToUpper(key)

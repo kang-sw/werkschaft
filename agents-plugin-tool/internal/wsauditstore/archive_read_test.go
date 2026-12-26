@@ -36,12 +36,10 @@ func TestArchivePageSelectsOnlyRequestedRecordsAndNeverWrites(t *testing.T) {
 		if err != nil || len(p.Events) != 1 || p.Events[0].ID != "ev-1" || len(p.Origins) != 1 || !p.Origins[0].Archived || p.Origins[0].Generation == "" {
 			t.Fatalf("page=%+v err=%v", p, err)
 		}
-		wantStreams := int64(2)
-		if cold {
-			wantStreams = 1
-		} // immutable metadata survives idle unload
-		if calls.Load() != wantStreams || decoded.Load() != 1 {
-			t.Fatalf("gzip=%d decoded=%d want %d streams, one decoded body", calls.Load(), decoded.Load(), wantStreams)
+		// The first read decodes the line its metadata scan kept. Immutable
+		// metadata survives idle unload, which leaves the second one to decode.
+		if calls.Load() != 1 || decoded.Load() != 1 {
+			t.Fatalf("gzip=%d decoded=%d want one stream, one decoded body", calls.Load(), decoded.Load())
 		}
 		after := wsstate.FileIOCounters()
 		for _, key := range []string{"file_io_write", "file_io_create_temp", "file_io_rename", "file_io_truncate", "file_io_mkdir", "file_io_remove"} {

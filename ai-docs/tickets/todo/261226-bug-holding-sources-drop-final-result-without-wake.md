@@ -32,6 +32,11 @@ Paths are under `agents-plugin-tool/internal/wsagent/`.
   unsettled send, even if the child was itself still holding.
 - **Stale mail signal or peek error.** `mailSignalHolds` (`spawn.go:796`) holds, then an
   empty drain clears it (`runner_conv_input.go:98`).
+- **Steered child that failed its checkpoint** (added 2026-12-27, from the review of the first
+  ticket). A durable child that has reported is excused even if it accepted mail as a steer
+  (`DurableSteers`, `spawn.go:862`). If its checkpoint write failed and the parent steered it
+  during the replayed turn, the parent's final can go out too early and a second one can
+  follow. This breaks the rule that queued input still holds.
 
 ## Decisions
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wspathenv"
 )
@@ -47,6 +48,7 @@ func launchctlRun(ctx context.Context, launchctl string, args ...string) (string
 	ctx, cancel := context.WithTimeout(ctx, launchctlTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, launchctl, args...)
+	cmd.Env = childenv.ScrubInheritedGoTmp(os.Environ(), false)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -58,7 +60,8 @@ func launchctlRun(ctx context.Context, launchctl string, args ...string) (string
 // relayPlist renders the relay job: the canonical image runs argv directly
 // (no shell), at ProcessType Interactive, once (RunAtLoad, no KeepAlive).
 // launchd keeps ownership of the job's process group, whose only member is
-// the relay: the daemon it starts is in its own session.
+// the relay: the daemon it starts is in its own session. env is the
+// starter's inherited environment.
 func relayPlist(label, program string, argv []string, dir string, env []string) []byte {
 	var w bytes.Buffer
 	str := func(s string) {
@@ -74,7 +77,7 @@ func relayPlist(label, program string, argv []string, dir string, env []string) 
 		str(a)
 	}
 	w.WriteString("</array><key>EnvironmentVariables</key><dict>")
-	for _, kv := range wspathenv.DarwinFallback(env) {
+	for _, kv := range wspathenv.DarwinFallback(childenv.ScrubInheritedGoTmp(env, false)) {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" || k == wsexecidentity.ExpectedEnvironment {
 			continue

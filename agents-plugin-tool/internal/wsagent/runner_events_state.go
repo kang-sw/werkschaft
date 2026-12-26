@@ -260,11 +260,12 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.ClosedAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 	// The completion fence (AdmitCompletion): a notice admitted under an
 	// earlier generation never reaches the conversation again, revived or not.
+	_, reported := c.reportedMarkLocked()
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
 	c.rec.UnansweredInputs = nil
-	c.closed = true
+	c.closed, c.reported.closed = true, reported
 	c.syncStateLocked()
 	rec := c.rec
 	c.mu.Unlock()

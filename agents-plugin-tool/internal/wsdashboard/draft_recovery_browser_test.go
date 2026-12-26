@@ -49,6 +49,10 @@ func TestDraftRecoveryMerge(t *testing.T) {
 	t.Log(string(out))
 }
 
+func TestDashboardDraftSwapReloadBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/draft-swap-reload.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+}
+
 func TestDashboardDraftRecoveryBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

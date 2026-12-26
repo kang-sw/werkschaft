@@ -59,8 +59,21 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
   count, with no hard numeric ceiling. Prolonged superseded-Core residency is
   surfaced through alert-only max-age / retirement-parking logs, not forced
   stop.
-- Daemon replacement is not gated by running turns: holders outlive daemon
-  restarts, so held leads/workers continue while holder and child survive.
+- Daemon replacement is not gated by running turns, because holders outlive
+  daemon restarts and held leads continue while holder and child survive. A held
+  worker continues while holder and child survive when the holder's bounded
+  buffer retains the open turn's records and replay can establish that fact.
+  When mid-turn eviction or a gap prevents that proof, Pi reconciles with the
+  harness. Codex reconciles from trusted full `thread/read` history tied to the
+  recorded holder, boundary sequence, and turn id. Claude and agy report a
+  recovery failure. On Codex recovery, an already taken steer retires once. A
+  proven untaken or refused steer returns to the queue once. With unclear
+  evidence (including missing or unusable history unless provably unsent),
+  delivery is unconfirmed and fails once with no automated resend. Its claim
+  clears without message text in logs or notices. Known open senders (or the
+  parent for older, unknown, closed, or remote entries) receive the worker and
+  sequence(s) to check before resending. A claim move failure followed by a
+  daemon crash before retry can repeat that input once.
 - Exceptions and budget: [`performance.md`](performance.md) Rule 6,
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63;
   guards `TestSelfSpawnGuard` and `TestThreeProcessLiveGuard`

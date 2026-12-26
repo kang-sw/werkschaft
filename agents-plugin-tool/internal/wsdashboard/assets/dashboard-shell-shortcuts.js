@@ -320,10 +320,13 @@
           if (on) window.WsRailFolderDrop?.onFrameDrag?.(m.active, m.native);
           break;
         case "ready":
-          // A ready is a new document in the frame: a new camera generation.
           ent.ready = true;
           if (on) { ent.el.inert = false; shRailFlush(); }
-          shCamBump(ent);
+          // Only a new document starts a new camera generation: a frame repeats
+          // ready on every sync. Without a docId each ready counts as new.
+          var docId = typeof m.docId === "string" && m.docId ? m.docId : null;
+          if (!docId || ent.docId !== docId) shCamBump(ent); else shCamSync();
+          ent.docId = docId;
           if (on) shCommandFallback();
           ent.settingsSent = false;
           ent.shownSent = false;

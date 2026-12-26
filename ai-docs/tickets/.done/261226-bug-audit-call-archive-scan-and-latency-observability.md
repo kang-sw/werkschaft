@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fb1f7db1393bd79a
 sage-review-completeness-reviewed: fb1f7db1393bd79a
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Bound `/audit` Call and Archive Scans and Make Their Latency Observable
@@ -151,6 +152,17 @@ Verification:
 - A slow `/fragment` request records its phases without `desc` text; a slow non-audit request has no audit counters.
 - Extend `wsdashboard/testdata/jank-recorder.test.cjs` for the new export fields, including entries from an older daemon that lack them. It pins the exact key set of an entry and drops unknown fields.
 
+### Result (3506eefcd0) - 2026-12-27
+
+Landed in `dca06cc751` (Go) and `3506eefcd0` (front end); cleanup in `9af275bcdf` and `e803e1aede`.
+
+- The slow ring has the four fixed audit labels and the optional fields of `(9241)`. Labels carry no call ID, event ID or search text.
+- The counters reach the ring through a request-local collector `(9242)`. Only the caller that starts a shared scan receives its scan counters.
+- The modal's JSON and Markdown exports carry the new fields. Its visible rows are unchanged, and entries from an older daemon keep their old key set.
+- `queue_wait_ms` covers the flush barrier and the coverage publication, both tested. It does not include the wait for an archive scan slot (Phase 3 Result), because `(9242)` fixes its meaning.
+
+Verification: see the Phase 3 Result, which covers the merged head.
+
 ### Phase 2: Bounded `call=` and archive-inclusive scans
 
 Depends on the Phase 1 counters.
@@ -173,6 +185,29 @@ Verification, by operation count and never by elapsed time:
 - On a cold session with more archives than the budget, transcript search and read return the same answers as before.
 - Extend `TestAuditEventsCallArchiveFlag` (`wsdashboard/audit_archive_routes_test.go`), `wsauditstore/page_raw_first_test.go` and the frontend audit tests. `frontend-audit-rows.test.js:539` and `:1030` pin the inline preview's exact request URLs and count, so they change. Other fixtures also match this URL: `testdata/conv-live-harness.cjs`, `conv-live-call-graft.test.cjs`, `conv-live-call-graft.browser.cjs` and `audit-view.browser.cjs`.
 
+### Result (c25e7d298c) - 2026-12-27
+
+Landed in `87caf4c71c`, `4d53c702af` and `c25e7d298c`; extended after review in `66a6431cdc`, `7897eecf3a`, `5714e16d1d`, `a7a83ad6cc` and `aa320f2633`. Compatibility row 111, tier T0, no on-disk change.
+
+**What changed**
+- A `call=` scan stops after the segment that holds the call. Archive-inclusive page reads stop at the budget and answer `incomplete: true`. A query with `Since` skips archives sealed before it. Archived search and the transcript readers keep whole-history results through an explicit bound.
+- The inspector and the inline preview ask RAW first and the archives only when RAW has no call.
+- Added after review: an incomplete page also returns `cursor_position`, so a walk keeps its place when generations reuse an event ID. A stale position falls back to the ID alone, except on a forward walk whose archive was deleted: that answers 410, because the fallback could silently skip archives.
+- Added by lead decision (2026-12-26T14:27Z): one `call=` answer holds at most 16 MiB of encoded records. The call is always kept, then a contiguous run of the newest other matches. A cut answer carries `incomplete: true` with `truncated: true`, which no retry changes. The inspector is the only place that shows the notice, because the inline preview body is never painted.
+
+**Budget constants (8 archives, 128 MiB)**
+- They are not confirmed by live counters: this branch has not run in the live daemon, so there is no Phase 1 ring data to support or change them. They stay the named starting values of `(9243)`.
+- The evidence so far is from tests and the benchmark only: opened archives stay constant as the history grows, and the largest call the budget reaches costs 203 MiB of heap growth with 4 readers (Phase 3 Result).
+- To do after rollout: read `archives_opened` and `bytes_inflated` of slow `/audit` entries and adjust the constants if real lookups end `incomplete`.
+
+**Accepted limits**
+- A call whose events are spread over more uncached archives than the budget can stay `incomplete`.
+- Each step of an incomplete walk seeks its cursor again, so a long walk repeats that work.
+- Complete pages still hand out bare event IDs; only incomplete pages carry a position.
+- A stale backward position costs one extra seek over the history.
+
+Verification: see the Phase 3 Result, which covers the merged head.
+
 ### Phase 3: Remove hidden amplification and add the RAM-only call index
 
 Depends on Phase 2's stop rule and budget.
@@ -192,3 +227,51 @@ Verification:
 - Two requests that list the same `kinds` share one cache key. A live append between the scan and the coverage publication leaves the page uncached.
 - Extend `wsauditstore/page_io_test.go` and `wsauditstore/read_page_barrier_test.go`; the barrier test must still show that `ReadPage` runs no retention pass.
 - Use `wstestutil` waits and causal barriers, with targeted `-race` runs on the touched concurrency tests.
+
+### Result (aa320f2633) - 2026-12-27
+
+Landed in `9707849b10`, `ce14a7f1f5`, `9bc9514602`, `c494a5ae07` and `6d42a45211`; extended in `7077866fca` and `40a8ae2356`; review repairs up to `aa320f2633`. Develop `c091fb0982` is merged in `4e592f3f68`.
+
+**What changed**
+- Both read caches evict by last use. The read that learns archive coverage completes in one attempt.
+- Identical concurrent page reads share one scan. A panic inside it becomes an error for every waiter, with the stack in the store log.
+- A RAM-only call index skips archives that cannot match. It proves absence only.
+- `(9252)`: a cold archive with matches is opened once, because the metadata pass keeps the matching lines and drops each one once it is decoded. Cached metadata and lines over the line limit still take a second open.
+- Added: four store-wide slots for page scans that open archives (`page_slots.go`). RAW, live-ring and cached reads never wait. **The limit covers `ReadPage` only**; compaction windows (`CurrentWindow`) and `Store.View` are not limited.
+
+**Added resident memory, worst case:** 16 MiB for the call index and 0.1-0.2 MiB of cache bookkeeping. While an index is being built, its scratch can briefly exceed the 16 MiB.
+
+**Peak heap growth, 4 concurrent cold readers.** Fixture `wsauditstore/page_peak_heap_bench_test.go`, branch `aa320f2633` against develop `aa8a2ef165`, alternating on the Mac under other load (load average 12-34). Each entry is median/max in MiB of one round of 5 samples:
+
+| Case | Branch | Develop |
+|---|---|---|
+| Largest call within the budget | 203/210 | 555/589 |
+| Large call | 172/179 | 242/244 |
+| Small-records filtered page | 172/180, 159/168 | 199/239, 170/171 |
+| Default page, mixed data | 25/26 | 21/31 |
+| Rare-kind page, mixed data | 45/48 | 70/100 |
+| Archived search, mixed data | 59/63 | 60/112 |
+| Default page, 1 MiB bodies | 688/762, 664/693 | 684/699, 668/679 |
+| Archived search, 1 MiB bodies | 487/515, 479/537 | 511/642, 471/506 |
+| 80 MiB compaction window | 385/420, 405/430, 385/414, 390/393 | 384/401, 381/408, 407/420, 401/412 |
+
+- No median is above develop beyond the spread between rounds. The mixed-data and call cases have one round on this host.
+- Earlier runs on `wsl-build` are a separate series and not comparable by value. Before the 16 MiB limit and the early line release, the branch was above develop there: largest call 616 against 566, archived search with 1 MiB bodies 824 against 467. After both changes the largest call was 174-188 against 550-573. An apparent window gap there (423 against 380) did not persist in the four rounds above.
+- In the 1 MiB archived search, memory held from the OS was higher on the branch (521 and 522 against 503 and 464 MiB) while heap growth was level. The reason was not looked into.
+- These numbers assume a small live heap (5 MiB, 23 MiB for the window case). The repository sets no GOGC or GOMEMLIMIT, so garbage grows with the live heap: in one test, 256 MiB of live data raised the growth from 268 to 468 MiB.
+
+**Above the 256 MiB goal, not changed here**
+- Default pages and archived search with 1 MiB bodies, as on develop.
+- Four 80 MiB compaction windows, about 380-430 MiB. Follow-up candidate: a limit for `CurrentWindow`, with the `window-80MiB` case of the fixture above as its measure.
+- Whole-history scans can take all four slots, so a page that needs an archive can wait behind them.
+
+**Verification on the merged head `4e592f3f68`**
+- Front-end build, `go build ./...`, `go vet` (also with the `browser` tag): pass, 0 warnings.
+- `wsauditstore` full: 633 pass. Targeted `-race` on flights, stats, call index, call selection, slots and line capture: 87 pass. `wsi18n` full: 61 pass. `wsdashboard` audit, transcript, latency, self-metrics, board JSON and CSS class tests: 247 pass.
+- Front end: typecheck and contract pass; `npm test` 5539 pass, 3 skipped; `test:node` 2688 pass, 3 skipped; audit, jank-recorder and session-swap suites 197 pass.
+- Headless Chromium: `TestAuditViewBrowser`, `TestAuditViewPhase2Browser` and `TestAuditViewPhase3Browser` pass.
+- Red, and red in the same way on plain develop `c091fb0982` (2 of 2 runs) and `aa8a2ef165`: `TestAuditRowsBoundBrowser` (224 of 225 rows visible) and `TestEphemeralAuditBrowser` (trigger not at the right end of the bottom bar).
+- Randomized walk test, 900 seeds: pass on `9af275bcdf`. It ran as an overlay and is not committed.
+- Not run: Linux checks of the final head, because `wsl-build` is closed; the unfiltered `wsdashboard` package.
+
+**Review:** four lenses at large on `aa8a2ef165..9af275bcdf`, all clean. Round 2 (correctness, performance, test) on `9af275bcdf..5714e16d1d` found one Important fault, older matches kept behind a cut; fixed in `aa320f2633`, re-check clean. Join review of `4e592f3f68`: clean.

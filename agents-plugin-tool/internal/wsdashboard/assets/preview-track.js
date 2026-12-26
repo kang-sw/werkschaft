@@ -189,7 +189,7 @@
     var tr = card._pvTrack, st = card._pvEdit, ratio = Math.max(0, Math.min(1, elapsed / HOLD_DURATION_MS));
     tr.arc.style.strokeDashoffset = (tr.perimeter * (1 - ratio)).toFixed(2);
     var rem = (Math.max(0, HOLD_DURATION_MS - elapsed) / 1000).toFixed(2), text;
-    if (tr.tracking || tr.starting) text = wsT("js.preview.track.hold.stop", rem);
+    if (tr.hold.stop) text = wsT("js.preview.track.hold.stop", rem);
     else if (st && !st.viewOnly) text = wsT("js.preview.track.hold.edit", rem);
     else text = wsT("js.preview.track.hold.start", rem);
     if (tr.tip.textContent !== text) tr.tip.textContent = text;
@@ -200,9 +200,11 @@
     clearTimeout(tr.suppressTimer);
     tr.suppress = false;
     trackRing(card);
-    var h = tr.hold = { source: source, t0: performance.now(), raf: 0 };
+    // The hold does what its tip said at the start: a watch that resumes or
+    // drops under it must not turn a start into a stop, or the reverse.
+    var h = tr.hold = { source: source, t0: performance.now(), raf: 0, stop: !!(tr.tracking || tr.starting) };
     tr.btn.classList.add("is-holding");
-    tr.tip.classList.toggle("is-stop", !!(tr.tracking || tr.starting));
+    tr.tip.classList.toggle("is-stop", h.stop);
     tr.tip.classList.add("is-open");
     holdPaint(card, 0);
     tr.onHoldVis = tr.onHoldVis || function () { if (doc.hidden) holdCancel(card); };
@@ -237,14 +239,101 @@
     if (holdEnd(card)) tr.suppress = true;
   }
   function holdDone(card) {
-    var tr = card._pvTrack;
+    var tr = card._pvTrack, stop = tr.hold.stop, on = tr.tracking || tr.starting;
     holdEnd(card);
     tr.suppress = true;
-    if (tr.tracking || tr.starting) {
+    if (stop) {
       stopTracking(card, "user");
-      trackAnim(card, "is-track-pop");
-    } else if (trackEligible(card)) startTracking(card);
+      if (on) trackAnim(card, "is-track-pop");
+    } else if (!on && trackEligible(card)) startTracking(card);
   }
+
+  // Live-watch intent, kept per browser tab so a session swap, a dropped frame
+  // or a reload resumes it: card id -> { path, root } per card owner, with the
+  // page identity answerKey uses (a worktree page counts as its own). Another
+  // frame of the tab may write the same key, so every edit reads it afresh.
+  // Storage failures only lose the resume.
+  var TRACK_STORE = "ws.dashboard.preview-track.";
+  function trackIntents(global, edit) {
+    var map = Object.create(null);
+    try {
+      var key = TRACK_STORE + (global ? "global" : root.hasAttribute("data-worktree") ? "wt:" + root.getAttribute("data-worktree") : rid());
+      var store = window.sessionStorage, raw = store.getItem(key), saved = null;
+      try { saved = JSON.parse(raw || "null"); } catch (e) { saved = null; }
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) Object.keys(saved).forEach(function (id) {
+        var v = saved[id];
+        if (v && typeof v.path === "string" && typeof v.root === "string") map[id] = { path: v.path, root: v.root };
+      });
+      if (!edit) return map;
+      edit(map);
+      var next = Object.keys(map).length ? JSON.stringify(map) : null;
+      if (next === raw) return map;
+      if (next === null) store.removeItem(key);
+      else store.setItem(key, next);
+    } catch (e) { /* live tracking works without the resume */ }
+    return map;
+  }
+  function trackRemember(card) {
+    if (card._isPane || !card.id) return;
+    trackIntents(card._global, function (map) { map[card.id] = { path: card.data.path, root: card.data.root || "" }; });
+  }
+  function trackForget(card) {
+    if (card._isPane || !card.id) return;
+    trackIntents(card._global, function (map) { delete map[card.id]; });
+  }
+  function pruneTracking(global, ids) {
+    trackIntents(global, function (map) {
+      Object.keys(map).forEach(function (id) { if (ids.indexOf(id) < 0) delete map[id]; });
+    });
+  }
+  // trackRearm resumes a remembered watch. It never prompts: an open editor or
+  // a pending Eye request (which starting would cancel) keeps the card as is.
+  function trackRearm(card) {
+    var tr = card._pvTrack, st = card._pvEdit;
+    if (card._isPane || !card.id || (tr && (tr.tracking || tr.starting))) return;
+    var want = trackIntents(card._global)[card.id], d = card.data || {};
+    if (!want) return;
+    if (want.path !== d.path || want.root !== (d.root || "")) { trackForget(card); return; }
+    if (isCardEditing(card) || (st && st.loadingSource) || !trackEligible(card)) return;
+    startTracking(card, true);
+  }
+
+  // Page-exit window: a browser may close sockets before pagehide, so a drop
+  // from beforeunload on is teardown, not a failure. A cancelled navigation or
+  // a download fires no pageshow; there the window closes at the end of the
+  // first gesture begun inside it. An older gesture (the keyup of a reload
+  // shortcut) does not count, and closing on the end rather than the start
+  // lets a hold on Refresh finish before the card is resumed.
+  var trackExiting = false, trackGestures = Object.create(null);
+  var TRACK_BEGIN = ["pointerdown", "keydown"], TRACK_FINISH = ["pointerup", "pointercancel", "keyup"];
+  function trackGesture(e) { return e.type.indexOf("key") === 0 ? "key:" + (e.code || e.key) : "pointer:" + e.pointerId; }
+  function trackBegin(e) { if (!e.repeat) trackGestures[trackGesture(e)] = true; }
+  function trackFinish(e) { if (trackGestures[trackGesture(e)]) trackExitClose(); }
+  function trackExitOpen() {
+    trackGestures = Object.create(null);
+    if (trackExiting) return;
+    trackExiting = true;
+    TRACK_BEGIN.forEach(function (k) { window.addEventListener(k, trackBegin, true); });
+    TRACK_FINISH.forEach(function (k) { window.addEventListener(k, trackFinish, true); });
+  }
+  function trackExitClose() {
+    if (!trackExiting) return;
+    trackExiting = false;
+    trackGestures = Object.create(null);
+    TRACK_BEGIN.forEach(function (k) { window.removeEventListener(k, trackBegin, true); });
+    TRACK_FINISH.forEach(function (k) { window.removeEventListener(k, trackFinish, true); });
+    cards.list(KIND).concat(globalPreviews).forEach(trackRearm);
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("beforeunload", trackExitOpen);
+    window.addEventListener("pagehide", trackExitOpen);
+    window.addEventListener("pageshow", trackExitClose);
+  }
+
+  // trackHidden also covers a frame its shell hides, which doc.hidden misses.
+  // The getter outlives WsPreview.unmount: global cards stay mounted then.
+  var trackIsHidden = null;
+  function trackHidden() { return !!(doc.hidden || (trackIsHidden && trackIsHidden())); }
 
   function trackLiveSet(card, on) {
     var i = trackLive.indexOf(card);
@@ -253,14 +342,16 @@
     var want = trackLive.length > 0;
     if (want === trackVisBound) return;
     trackVisBound = want;
-    if (want) doc.addEventListener("visibilitychange", trackOnVisibility);
-    else doc.removeEventListener("visibilitychange", trackOnVisibility);
+    ["visibilitychange", "ws-page-visibility"].forEach(function (k) {
+      if (want) doc.addEventListener(k, trackOnVisibility);
+      else doc.removeEventListener(k, trackOnVisibility);
+    });
   }
   function trackOnVisibility() {
     trackLive.slice().forEach(function (card) {
       trackTick(card);
       var tr = card._pvTrack;
-      if (tr && tr.pending && tr.tracking && !doc.hidden) trackPull(card, tr.token);
+      if (tr && tr.pending && tr.tracking && !trackHidden()) trackPull(card, tr.token);
     });
   }
   // trackPull runs at most one tracking reload per card; changes arriving
@@ -269,7 +360,7 @@
     var tr = card._pvTrack;
     if (!tr || tr.token !== token || !tr.tracking) return;
     if (isCardEditing(card)) { stopTracking(card, "edit"); return; }
-    if (doc.hidden || tr.flight) { tr.pending = true; return; }
+    if (trackHidden() || tr.flight) { tr.pending = true; return; }
     tr.pending = false;
     var p = load(card, true);
     if (!p || !p.then) return;
@@ -282,24 +373,29 @@
     p.then(settle, settle);
   }
   // trackTick renders the counter and schedules the next unit boundary;
-  // hidden pages keep no timer and snap on the next visibilitychange.
+  // hidden pages keep no timer and snap when shown again.
   function trackTick(card) {
     var tr = card && card._pvTrack;
     if (!tr) return;
     if (tr.timer) { clearTimeout(tr.timer); tr.timer = 0; }
     if (!tr.tracking) return;
     trackLabel(card);
-    if (doc.hidden) return;
+    if (trackHidden()) return;
     var age = Math.max(0, Date.now() - tr.lastSync), unit = age < 60000 ? 1000 : age < 3600000 ? 60000 : 3600000;
     tr.timer = setTimeout(function () { tr.timer = 0; trackTick(card); }, unit - (age % unit) + 5);
   }
-  function trackSeen(card, v, fresh) {
+  // trackSeen records the card's latest answer; gone marks a missing file.
+  function trackSeen(card, v, fresh, gone) {
     var tr = trackState(card);
+    // A live watch has its own delete grace, so an atomic replace seen mid-way
+    // must not end its intent; a waiting one ends here.
+    if (gone && !tr.tracking && !tr.starting) trackForget(card);
     tr.answer = v || null;
     tr.answerFor = v ? trackKey(card.data) : null;
     if (!v || !fresh) return;
     tr.lastSync = Date.now();
     if (tr.tracking) trackTick(card);
+    else trackRearm(card);
   }
   function trackReloading(card) { card._pvImgV = ++trackReloadSeq; }
   function trackImageSrc(card, src) {
@@ -347,7 +443,9 @@
       return true;
     });
   }
-  function startTracking(card) {
+  // auto marks a resumed watch: it skips the pop, whose forced layout would
+  // land in page boot.
+  function startTracking(card, auto) {
     var tr = trackState(card), token = ++tr.token;
     tr.starting = true;
     trackNotice(card, null);
@@ -368,16 +466,17 @@
             end: function (p) { if (tr.token === token) stopTracking(card, p && p.reason === "deleted" ? "deleted" : "failed"); }
           },
           open: function () { trackPull(card, token); },
-          drop: function () { if (tr.token === token) stopTracking(card, "failed"); }
+          drop: function () { if (tr.token === token) stopTracking(card, trackExiting ? "exit" : "failed"); }
         });
       } catch (e) { stream = null; }
       if (tr.token !== token) { if (stream) stream.close(); return; }
       if (!stream) { stopTracking(card, "failed"); return; }
       tr.stream = stream;
+      trackRemember(card);
       trackLiveSet(card, true);
       trackSync(card);
       trackTick(card);
-      trackAnim(card, "is-track-pop");
+      if (!auto) trackAnim(card, "is-track-pop");
       // The start reconciliation waits for the socket's open: the server arms
       // the watch before upgrading, so earlier writes would otherwise be lost.
     }, function () {
@@ -387,9 +486,13 @@
     });
   }
   // stopTracking is idempotent; reason: user | edit | deleted | failed |
-  // retarget | close. close (card teardown) leaves no notice or hold behind.
+  // retarget | close | exit. close (card teardown) leaves no notice or hold
+  // behind. close and exit (the page is leaving) keep the remembered intent;
+  // every other reason clears it first, even when no watch is running yet.
   function stopTracking(card, reason) {
-    var tr = card && card._pvTrack;
+    if (!card) return;
+    if (reason !== "close" && reason !== "exit") trackForget(card);
+    var tr = card._pvTrack;
     if (!tr) return;
     var was = tr.tracking;
     tr.token++;

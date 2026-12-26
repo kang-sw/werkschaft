@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -131,7 +132,7 @@ func TestLatencyThresholdBoundary(t *testing.T) {
 		end := time.Date(2026, 12, 14, 7, 0, 0, int(400*time.Millisecond), time.UTC)
 		want := serverLatencyEntry{Route: "/api/alerts/history", Method: "GET", Status: http.StatusAccepted,
 			DurationMS: 400, CompletedAt: "2026-12-14T07:00:00.400Z", CompletedMS: end.UnixMilli()}
-		if e != want {
+		if !reflect.DeepEqual(e, want) {
 			t.Fatalf("entry=%#v want %#v", e, want)
 		}
 	}
@@ -395,6 +396,13 @@ func TestLatencyRouteNormalization(t *testing.T) {
 		{"/s/", "/s/livesession/attachment/secret.png", "/s/{session}/attachment/*"},
 		{"/s/", "/s/livesession/mini-chat/send", "/s/{session}/mini-chat/send"},
 		{"/s/", "/s/livesession/mini-chat/secretop", "/s/{session}/mini-chat/*"},
+		{"/s/", "/s/livesession/audit/events", "/s/{session}/audit/events"},
+		{"/s/", "/s/livesession/audit/search", "/s/{session}/audit/search"},
+		{"/s/", "/s/livesession/audit/event/secretevent", "/s/{session}/audit/event/{id}"},
+		{"/s/", "/s/livesession/audit/event/secret/tail", "/s/{session}/audit/event/{id}"},
+		{"/s/", "/s/livesession/audit/event/", "/s/{session}/audit/*"},
+		{"/s/", "/s/livesession/audit/events/secrettail", "/s/{session}/audit/*"},
+		{"/s/", "/s/livesession/audit/secrettail", "/s/{session}/audit/*"},
 		{"/s/", "/s/livesession/secret/tail", "/s/{session}/*"},
 		{"/s/", "/s/livesession/secrettail", "/s/{session}/*"},
 		{"/w/", "/w/secretworktree", "/w/{worktree}"},
@@ -413,6 +421,21 @@ func TestLatencyRouteNormalization(t *testing.T) {
 		}
 		if got := latencyRoute(req); strings.Contains(got, "secret") {
 			t.Errorf("route %q leaks a raw segment", got)
+		}
+	}
+	// Only the presence of call splits the events label, and only there.
+	for _, tc := range []struct{ target, want string }{
+		{"/s/livesession/audit/events?call=secretcall", "/s/{session}/audit/events?call"},
+		{"/s/livesession/audit/events?include_archived=0&call=", "/s/{session}/audit/events?call"},
+		{"/s/livesession/audit/events?recall=secretcall&before=call", "/s/{session}/audit/events"},
+		{"/s/livesession/audit/search?call=secretcall", "/s/{session}/audit/search"},
+		{"/s/livesession/audit/event/secretevent?call=secretcall", "/s/{session}/audit/event/{id}"},
+		{"/s/livesession/audit/secrettail?call=secretcall", "/s/{session}/audit/*"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		req.Pattern = "/s/"
+		if got := latencyRoute(req); got != tc.want {
+			t.Errorf("target=%q route=%q want %q", tc.target, got, tc.want)
 		}
 	}
 }
@@ -503,6 +526,10 @@ func TestLatencyEntriesCarryNoSecrets(t *testing.T) {
 		"/s/livesession/unknownsecret/tail?token=querysecret",
 		"/w/secretworktree?x=querysecret",
 		"/api/alerts/secretalert/run",
+		"/s/livesession/audit/events?call=secretcall",
+		"/s/livesession/audit/events?before=secretevent",
+		"/s/livesession/audit/event/secretevent",
+		"/s/livesession/audit/search?q=secretsearchtext",
 	} {
 		latencyRequest(t, f.d, http.MethodGet, target, true, headers)
 	}
@@ -512,7 +539,7 @@ func TestLatencyEntriesCarryNoSecrets(t *testing.T) {
 	for _, e := range entries {
 		routes = append(routes, e.Route)
 	}
-	want := []string{"/api/alerts/{id}/run", "/w/{worktree}", "/s/{session}/*", "/s/{session}/fs/stat", "/s/{session}/file"}
+	want := []string{"/s/{session}/audit/search", "/s/{session}/audit/event/{id}", "/s/{session}/audit/events", "/s/{session}/audit/events?call", "/api/alerts/{id}/run", "/w/{worktree}", "/s/{session}/*", "/s/{session}/fs/stat", "/s/{session}/file"}
 	if strings.Join(routes, ",") != strings.Join(want, ",") {
 		t.Fatalf("routes=%v want %v", routes, want)
 	}
@@ -525,8 +552,10 @@ func TestLatencyEntriesCarryNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The constant call label is the one place a "?" may appear.
+	scanned := strings.ReplaceAll(string(raw), `"/s/{session}/audit/events?call"`, `""`)
 	for _, leak := range []string{"secret", "livesession", "?", "token", "Basic", "YXV0aHNlY3JldA", cookie, "file.txt", "extid"} {
-		if strings.Contains(string(raw), leak) {
+		if strings.Contains(scanned, leak) {
 			t.Fatalf("entry JSON leaks %q: %s", leak, raw)
 		}
 	}
