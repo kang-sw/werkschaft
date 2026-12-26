@@ -18,6 +18,8 @@
   if (!st.ios) st.ios = new Map();
   if (!st.scopes) st.scopes = new Set();
   if (!st.pending) st.pending = [];
+  // A crossing's target (a bar or its stack) resolves to its record in O(1).
+  if (!st.byEl) st.byEl = new WeakMap();
   var UI = "wb-pg-ui";
   var ITEM_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
   var GO = '<svg class="wb-pg-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -85,8 +87,11 @@
     var strip = bar.querySelector(".wb-pg-strip"), prog = bar.querySelector(".wb-pg-prog");
     var rec = {
       bar: bar, asks: asks, topic: topic, stuck: false, height: 0, stopped: false,
-      owner: {}, sig: null, dots: [], root: undefined, io: null, dirty: true
+      owner: {}, sig: null, dots: [], root: undefined, io: null, ioKey: undefined, ioLine: undefined,
+      asksIn: undefined, dirty: true
     };
+    st.byEl.set(bar, rec);
+    st.byEl.set(asks, rec);
     btn.setAttribute("aria-label", tr("js.pill.dock.jump"));
     btn.title = tr("js.pill.dock.jump");
 
@@ -180,6 +185,8 @@
       mo.disconnect();
       if (rec.io) { rec.io.unobserve(bar); rec.io.unobserve(asks); }
       rec.io = null;
+      if (st.byEl.get(bar) === rec) st.byEl.delete(bar);
+      if (st.byEl.get(asks) === rec) st.byEl.delete(asks);
       asks.removeEventListener("change", onInput);
       asks.removeEventListener("input", onInput);
       bar.removeEventListener("click", onClick);
@@ -199,13 +206,17 @@
   // clearance (the sticky line the bar's bottom offset sets): the stack's
   // top crossing that line (docking or undocking) and the bar reaching or
   // leaving it are the only moments its stuck state can change, so scrolling
-  // does no work here. A crossing only queues a read phase; the read phase
-  // decides from geometry, and the write phase commits.
+  // does no work here. A crossing only queues a read phase (the stack's
+  // crossing also records which side of the line it is on); the read phase
+  // decides, and the write phase commits.
   function onCross(es) {
     var any = false;
     for (var i = 0; i < es.length; i++) {
-      var rec = st.bars.find(function (r) { return r.bar === es[i].target || r.asks === es[i].target; });
-      if (rec && !rec.stopped) { rec.dirty = true; any = true; }
+      var rec = st.byEl.get(es[i].target);
+      if (!rec || rec.stopped) continue;
+      if (es[i].target === rec.asks) rec.asksIn = es[i].isIntersecting;
+      rec.dirty = true;
+      any = true;
     }
     if (any) requestMeasure();
   }
@@ -220,20 +231,39 @@
   }
 
   // Read phase: the reply clearance, then each bar that a crossing, a
-  // change or its stuck state marked. Stuck: the bar is shown, sits above
-  // its own slot (displaced from the stack's top) and its bottom is on the
-  // sticky line of its scroller.
+  // change or its stuck state marked (on a clearance change, also every bar
+  // on the board scroller, the only one whose sticky line moved). Stuck:
+  // the bar is shown, its bottom is on the sticky line of its scroller, and
+  // its own slot (the stack's top) lies below that line.
+  //
+  // The slot side comes from the stack's last crossing (asksIn), not from
+  // comparing the two rects: at the moment the stack undocks its top can
+  // sit a fraction of a pixel under the line, which a rect tolerance reads
+  // as docked, and as the stack scrolls further down no new crossing fires
+  // (the stack stays outside, the bar stays whole on the line), so that
+  // stuck bar would stay unflagged. The stack's intersection with the
+  // shortened root flips exactly when its top crosses the line, and each
+  // flip queues this read, so the flag always follows the last flip; the
+  // bar's own crossings (thresholds 0, 0.99, 1) cover it reaching or
+  // leaving the line. Rects decide only until the first crossing arrives
+  // (or with no IntersectionObserver).
   var mjob = { owner: st, key: "ask-jump-measure" };
   function measure() {
     var reply = d.querySelector(".r-board .reply"), rh = reply ? reply.offsetHeight : 0;
     var clear = rh ? rh + 16 : 0, all = clear !== st.replyClear;
     st.bars.forEach(function (r) {
       if (r.stopped || !(all || r.dirty || r.stuck)) return;
+      var root = scrollRoot(r.asks);
+      if (!r.dirty && !r.stuck && !boardRoot(root)) return;
       r.dirty = false;
-      var root = scrollRoot(r.asks), line = clearOf(root, clear), stuck = false, h = 0;
-      if (window.IntersectionObserver && (r.root !== root || !r.io || all)) {
+      var key = root || d, line = clearOf(root, clear), stuck = false, h = 0;
+      // Re-observe only when the bar's scroller or its sticky line moved.
+      if (window.IntersectionObserver && (!r.io || r.ioKey !== key || r.ioLine !== line)) {
         if (r.io) { r.io.unobserve(r.bar); r.io.unobserve(r.asks); }
         r.io = ioFor(root, line);
+        r.ioKey = key;
+        r.ioLine = line;
+        r.asksIn = undefined;
         r.io.observe(r.bar);
         r.io.observe(r.asks);
       }
@@ -246,7 +276,8 @@
             bottom = rr.top + root.clientTop + root.clientHeight;
           } else bottom = d.documentElement.clientHeight;
           h = b.height;
-          stuck = b.bottom < a.top - 0.5 && Math.abs(b.bottom - (bottom - line)) <= 1.5;
+          var below = r.asksIn === undefined ? b.bottom < a.top - 0.5 : !r.asksIn;
+          stuck = below && Math.abs(b.bottom - (bottom - line)) <= 1.5;
         }
       }
       st.pending.push({ rec: r, root: root, stuck: stuck, height: h });
@@ -262,9 +293,12 @@
     st.pending = [];
     if (clear !== st.replyClear) {
       st.replyClear = clear;
+      // Only bars on the board scroller stick above the reply bar.
       st.bars.forEach(function (r) {
         if (r.stopped) return;
-        setVar(r.bar, "--wb-pg-bot", clearOf(scrollRoot(r.asks), clear) + "px");
+        var root = scrollRoot(r.asks);
+        if (!boardRoot(root)) return;
+        setVar(r.bar, "--wb-pg-bot", clearOf(root, clear) + "px");
         r.dirty = true;
       });
       requestMeasure();
@@ -314,6 +348,9 @@
   // scan binds the stacks in, at, or around each scope (a node inserted
   // inside an unbound stack binds that stack) and refreshes the ones it
   // already holds there. Pruning walks the bar registry, never the document.
+  // Only the scoped bars are marked for measuring: a bar elsewhere changes
+  // its stuck state only by crossing its scroller's line, which its
+  // IntersectionObserver reports.
   function scan(roots) {
     roots = Array.isArray(roots) ? roots : [roots];
     st.bars.forEach(function (r) { if (!r.asks.isConnected || !r.topic || !r.topic.contains(r.asks)) r.off(); });
@@ -327,12 +364,12 @@
       if (around) found.unshift(around);
       found.forEach(function (asks) {
         if (!asks.closest("section.topic")) return;
-        var held = st.bars.find(function (r) { return r.asks === asks; });
-        if (held) { held.dirty = true; held.schedule(); return; }
+        var held = st.byEl.get(asks);
+        if (held && !held.stopped) { held.dirty = true; held.schedule(); return; }
         st.bars.push(bind(asks));
       });
     });
-    measureAll();
+    requestMeasure();
     // A reserve a dead viewport dropped (a session swap) or one sent to an
     // earlier viewport generation goes out again, even to a board with no
     // bars left to report it.

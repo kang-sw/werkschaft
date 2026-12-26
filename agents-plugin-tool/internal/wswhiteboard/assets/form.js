@@ -119,7 +119,6 @@
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
     var asks = topic.querySelector("div.tbody.wb-asks");
     if (!asks) return;
-    var state = want;
     var target = want && want.nodeType === 1 ? (topic.contains(want) ? want : asks) : q(".card.policy[data-id], .ckrow[data-id]:not([data-assumed]), .arow[data-id]", asks).find(function (el) {
       var ack = el.classList.contains("arow");
       var box = el.querySelector("label.ack > input, label.ck > input");
@@ -128,9 +127,9 @@
         el.hasAttribute("data-no") || note.trim() ||
         el.classList.contains("sent-sent") || el.classList.contains("sent-held"));
       var held = window.wbPill && window.wbPill.isHeld ? window.wbPill.isHeld(el) : el.classList.contains("wb-held");
-      if (state === "ack") return ack && !answered;
+      if (want === "ack") return ack && !answered;
       if (ack) return false;
-      return state === "ans" ? answered : state === "held" ? held && !answered : !answered && !held;
+      return want === "ans" ? answered : want === "held" ? held && !answered : !answered && !held;
     }) || asks;
     for (var p = target; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
     var how = behavior === "smooth" ? "smooth" : "instant";

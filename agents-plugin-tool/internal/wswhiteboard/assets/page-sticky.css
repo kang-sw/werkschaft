@@ -146,7 +146,7 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
   font: inherit; font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: pointer;
 }
 .wb-pg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wb-pg-bar:hover .wb-pg-jump { background: color-mix(in srgb, var(--wb-fg) 6%, transparent); }
+.wb-pg-bar:hover .wb-pg-jump { background: var(--wb-wash); }
 .wb-pg-go { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--wb-muted-fg); }
 .wb-pg-strip { flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; overflow: hidden; }
 .wb-pg-dot { flex: none; display: inline-grid; place-items: center; width: 14px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }

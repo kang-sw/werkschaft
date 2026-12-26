@@ -213,6 +213,11 @@
   function virtualHasAskItem(n) {
     return !!(n && n.nodeType === 1 && ((n.getAttribute && n.getAttribute("data-open-asks") === "true") || (n.matches && n.matches(VIRTUAL_ASK_SEL)) || (n.querySelector && n.querySelector(VIRTUAL_ASK_SEL))));
   }
+  // The client-only ask jump bar (.wb-pg-ui) stays beside the kept asks;
+  // serializing it would hydrate an orphan clone its pager never owns.
+  function virtualIsClientOnly(n) {
+    return !!(n && n.nodeType === 1 && n.classList && n.classList.contains("wb-pg-ui"));
+  }
   // Map insertion order is recency: collapse, stream stash and fetched stub install.
   // Protected and in-use bodies have a separate allowance from the idle LRU.
   var VIRTUAL_IDLE_BODIES = 20;
@@ -301,9 +306,7 @@
     var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
-      // The client-only ask jump bar (.wb-pg-ui) stays beside the kept asks;
-      // serializing it would hydrate an orphan clone its pager never owns.
-      if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (n.classList && n.classList.contains("wb-pg-ui") || virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
+      if (n === h || virtualHasAskItem(n) || virtualIsClientOnly(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
       ch.push(n);
       if (discard) continue;
       var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :
