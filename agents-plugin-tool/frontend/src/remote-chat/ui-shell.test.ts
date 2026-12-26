@@ -11,7 +11,7 @@ import { RemoteChatBroker } from "./broker.ts";
 import { deriveSharedKey, decodeBase64URL, generateX25519KeyPair, openWire, sealWire } from "./crypto.ts";
 import { FakeTimers, sockets } from "./recovery-fixtures.test.ts";
 import { createAccountEnrollment } from "./ui-account-enroll.ts";
-import { all, documentFixture, find, visible } from "./ui-fixture.test.ts";
+import { all, documentFixture, drain, find, visible } from "./ui-fixture.test.ts";
 import type { FixtureNode } from "./ui-fixture.test.ts";
 import { translator } from "./ui-strings.ts";
 import type { HostRecord, MountOptions } from "./types.ts";
@@ -199,11 +199,16 @@ test("reopening a kept-mounted Desktop drawer re-syncs accounts; hiding it does 
   const realNow = Date.now; let offset = 0;
   Date.now = () => realNow() + offset; t.after(() => { Date.now = realNow; });
   const s = await setup(t, { pinned: true });
+  const sync = t.mock.method(s.broker.accounts, "sync");
   const desktop = mount(t, s, "desktop");
   const grants = () => s.af.calls.filter((c) => c.url.pathname.endsWith("/grants")).length;
-  await waitUntil("mount sync reads grants", () => grants() > 0);
-  await s.broker.idle();
+  assert.equal(sync.mock.callCount(), 1, "mounting syncs once");
+  // Causal barrier: a refresh during an unfinished sync joins it, so let the mount sync settle (a sent grants request is not
+  // enough), then drain the microtasks that clear discovery's in-flight marker.
+  await sync.mock.calls[0]!.result;
+  await drain(s.broker);
   const before = grants();
+  assert.equal(before, 1, "mount sync reads grants");
   offset += DISCOVERY_REFRESH_MIN_MS;
   desktop.view.setVisible(false); desktop.view.setVisible(true);
   await waitUntil("drawer-open sync reads grants", () => grants() > before);
