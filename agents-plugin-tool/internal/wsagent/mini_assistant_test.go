@@ -246,6 +246,39 @@ func TestMiniConcurrentEnsureAndIndependentLeadState(t *testing.T) {
 	}
 }
 
+func TestSwitchMiniBackendRefusalKeepsFencedMini(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newMiniFixture(t)
+	a := f.lead(t, BackendClaude)
+	mini := f.ensure(t, a)
+	p := f.send(t, a, "start the process", f.claude)
+	settleMini(t, f.r, mini.MiniReplyID, p, "done")
+
+	// A retiring process that is not holder-backed cannot be stopped, so the
+	// fence holds until it is lifted.
+	c := f.r.conv(mini.MiniReplyID)
+	var held Process
+	c.do(func() {
+		held = c.proc
+		c.proc, c.workerRetiring = struct{ Process }{held}, true
+	})
+	before := miniRecord(t, f.r, mini.MiniReplyID)
+	spec := HarnessSwitchSpec{Backend: BackendCodex, Model: "codex-mini", Effort: "medium"}
+	_, err := f.r.SwitchMiniBackend(ctx, mini.MiniReplyID, spec)
+	after := miniRecord(t, f.r, mini.MiniReplyID)
+	c.do(func() { c.proc, c.workerRetiring = held, false })
+	if !errors.Is(err, errHolderNotEnded) {
+		t.Fatalf("SwitchMiniBackend = %v, want errHolderNotEnded", err)
+	}
+	if after.ReplyID != before.ReplyID || after.WSKey != before.WSKey || after.Backend != before.Backend || after.Model != before.Model || after.Effort != before.Effort || after.SessionID != before.SessionID {
+		t.Fatalf("refused switch changed the mini: before %+v, after %+v", before, after)
+	}
+	if _, err := f.r.SwitchMiniBackend(ctx, mini.MiniReplyID, spec); err != nil {
+		t.Fatalf("switch after the fence lifted: %v", err)
+	}
+}
+
 func TestMiniHarnessPrecedenceSwitchHistoryAndStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

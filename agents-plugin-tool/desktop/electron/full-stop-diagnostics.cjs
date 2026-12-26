@@ -137,7 +137,7 @@ const KNOWN_ERRORS = new Set([
   'unknown holder',
   'unknown holder, and the holder census is incomplete: it may still run',
   'every session holder is being stopped; no new one starts',
-  'the child exited and its exit acknowledgement is pending',
+  'the child exited and its exit acknowledgement is pending; wait for the automatic retry',
   'unknown durable session',
   'context deadline exceeded',
   'context canceled',
