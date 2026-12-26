@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/textreader"
@@ -189,4 +190,40 @@ func TestLiveTokenFileBackedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLive(t, "no lookup", plain.Text, body)
+}
+
+// TestLiveTokenFileBackedLaunchError: a file-backed launch that cannot start
+// its program answers with the path masked, with or without its output, and
+// records the raw error.
+func TestLiveTokenFileBackedLaunchError(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	root := gitRoot(t)
+	token, digest := liveValue("file launch"), liveValue("digest")
+	program := filepath.Join(t.TempDir(), token, digest)
+	st := Store{LiveTokens: liveLookup(token)}
+	res, err := st.Launch(LaunchOptions{Root: root, Cmd: program})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := st.Status(root, res.ExecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := st.Result(root, res.ExecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, r := range map[string]Response{"launch": res, "status": status, "result": result} {
+		if r.Status != stateFailed {
+			t.Errorf("%s status = %q", what, r.Status)
+		}
+		wantHidden(t, what, r.Error, token, "***", digest)
+	}
+	rec, err := st.Load(root, res.ExecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Error, token) {
+		t.Errorf("record error = %q", rec.Error)
+	}
 }

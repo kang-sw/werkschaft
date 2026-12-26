@@ -2,16 +2,21 @@ package execjob
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsredact"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // newLiveHostedFixture is newHostedFixture whose Hosted masks live's values.
@@ -353,4 +358,142 @@ func TestLiveTokenHostedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLive(t, "stored preview", string(tails[StreamCombined]), preview)
+}
+
+// TestLiveTokenHostedLaunchError: a launch error that quotes the program path
+// shows the value masked in the reply and in every view of the row, keeps the
+// error tree and the digest beside it, and stores the raw text.
+func TestLiveTokenHostedLaunchError(t *testing.T) {
+	token, digest := liveValue("launch"), liveValue("digest")
+	program := "/opt/" + token + "/" + digest
+	shownProgram := "/opt/***/" + digest
+	for _, stuck := range []bool{false, true} {
+		t.Run(fmt.Sprintf("holder stuck %v", stuck), func(t *testing.T) {
+			fx := newLiveHostedFixture(t, liveLookup(token))
+			cause := &os.PathError{Op: "fork/exec", Path: program, Err: syscall.ENOENT}
+			fx.holders.mu.Lock()
+			fx.holders.spawnErr = cause
+			if stuck {
+				fx.holders.stopErr = fmt.Errorf("holder of %s did not answer", program)
+			}
+			fx.holders.mu.Unlock()
+			// Let Close stop the holder that was kept.
+			t.Cleanup(func() {
+				fx.holders.mu.Lock()
+				fx.holders.stopErr = nil
+				fx.holders.mu.Unlock()
+			})
+
+			v, err := fx.launch(context.Background(), nil, HostedLaunch{Argv: []string{program}, Legacy: true})
+			if err == nil {
+				t.Fatal("launch did not fail")
+			}
+			wantHidden(t, "launch error", err.Error(), token, shownProgram)
+			var pathErr *os.PathError
+			if !errors.Is(err, cause) || !errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pathErr) || pathErr != cause {
+				t.Errorf("error tree lost: %#v", err)
+			}
+			if cause.Path != program {
+				t.Errorf("cause changed: %q", cause.Path)
+			}
+			wantState := HostedFailed
+			if stuck {
+				wantState = HostedRunning
+			}
+			if v.State != wantState {
+				t.Fatalf("state = %q, want %q", v.State, wantState)
+			}
+
+			list, _ := fx.h.List("lead")
+			got, getErr := fx.h.Get("lead", v.ID)
+			tailed, _, tailErr := fx.h.Tail("lead", v.ID, 0)
+			jobs := fx.h.Jobs("lead")
+			delta := hudChangesRead(t, fx.h, HUDScope{Root: "lead"}, "")
+			if getErr != nil || tailErr != nil || len(list) != 1 || len(jobs) != 1 || len(delta.Upserts) != 1 {
+				t.Fatalf("views = %d listed, %d jobs, %d upserts, %v, %v", len(list), len(jobs), len(delta.Upserts), getErr, tailErr)
+			}
+			recovered, err := fx.h.RecoverModelJob("lead", v.Gen, v.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts := map[string]string{
+				"launch view": v.Error, "list": list[0].Error, "get": got.Error, "tail": tailed.Error,
+				"hud job": jobs[0].Error, "hud upsert": delta.Upserts[0].Error, "recovery": recovered,
+				"legacy reply": fx.h.LegacyResponse(v, false).Error, "legacy reply with output": fx.h.LegacyResponse(v, true).Error,
+			}
+			status, ok := fx.h.LegacyStatus(v.Root, v.ID)
+			if !ok {
+				t.Fatal("no legacy status")
+			}
+			texts["legacy status"] = status.Error
+			for what, text := range texts {
+				wantHidden(t, what, text, token, shownProgram)
+			}
+
+			row, ok := fx.store.row(v.ID)
+			if !ok || !strings.Contains(row.Error, program) || !slices.Equal(row.Argv, []string{program}) {
+				t.Errorf("stored error = %q, argv %q", row.Error, row.Argv)
+			}
+		})
+	}
+}
+
+// TestLiveTokenHostedLaunchErrorIdentity: an error that shows no value is
+// returned as it is.
+func TestLiveTokenHostedLaunchErrorIdentity(t *testing.T) {
+	token := liveValue("identity")
+	quoting, plain := errors.New("start "+token), errors.New("start "+liveValue("digest"))
+	live := newLiveHostedFixture(t, liveLookup(token)).h
+	if got := live.shownError(plain); got != plain {
+		t.Errorf("unmatched error = %#v", got)
+	}
+	if got := live.shownError(nil); got != nil {
+		t.Errorf("nil error = %#v", got)
+	}
+	if got := newLiveHostedFixture(t, nil).h.shownError(quoting); got != quoting {
+		t.Errorf("error without a lookup = %#v", got)
+	}
+}
+
+// TestLiveTokenHostedLaunchRaceSummary: a failed sibling's start error is
+// masked in the summary a later notice quotes, and a holder's launch failure
+// detail is masked in the job's own views.
+func TestLiveTokenHostedLaunchRaceSummary(t *testing.T) {
+	token, digest := liveValue("detail"), liveValue("digest")
+	program, shown := "/opt/"+token+"/"+digest, "/opt/***/"+digest
+	fx, _ := newRaceFixture(t)
+	fx.h.opts.LiveTokens = liveLookup(token)
+	b := mustRaceLaunch(t, fx, "fail")
+	fx.holders.mu.Lock()
+	fx.holders.spawnErr = &os.PathError{Op: "fork/exec", Path: program, Err: syscall.ENOENT}
+	fx.holders.mu.Unlock()
+	a, err := raceLaunch(t, fx, true, LockSpec{Lane: "build", RaceGroup: "fail"})
+	if err == nil {
+		t.Fatal("launch did not fail")
+	}
+	wantHidden(t, "launch error", err.Error(), token, shown)
+
+	detail := "fork/exec " + program + ": no such file"
+	fx.holders.emit(b.HolderID, wsholder.Event{Event: "exit", Reason: "launch_failed", Detail: detail})
+	view := waitRaceTerminal(t, fx, b.ID)
+	wantHidden(t, "view", view.Error, token, shown)
+	recovered, err := fx.h.RecoverModelJob("lead", view.Gen, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHidden(t, "recovery", recovered, token, shown)
+	var notice execNotice
+	wstestutil.Wait(t, "all-fail notice", func() (bool, string) {
+		got := raceNoticeFor(fx, b.ID)
+		if len(got) == 0 {
+			return false, "no notice yet"
+		}
+		notice = got[0]
+		return true, ""
+	})
+	wantHidden(t, "notice", notice.text, token, "race_failed: ", a.ID+" (failed to start: ", shown)
+	row, ok := fx.store.row(b.ID)
+	if !ok || !strings.Contains(row.Error, detail) {
+		t.Errorf("stored error = %q", row.Error)
+	}
 }

@@ -47,7 +47,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		// owner liveness now, leaving lock lifecycle work to the exit path.
 		h.hudChanged()
 	}
-	return v, err
+	return v, h.shownError(err)
 }
 
 // launchForPlatform keeps platform command preparation on the production path

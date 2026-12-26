@@ -623,7 +623,15 @@ func (st Store) reconcile(root, key string) (Record, error) {
 	return rec, nil
 }
 
+// responseFor is rec's reply. Its error can quote the program that failed to
+// start or a payload path, so it is masked like the command.
 func (st Store) responseFor(root string, rec Record, include bool) Response {
+	r := st.rawResponseFor(root, rec, include)
+	r.Error = st.LiveTokens.Mask(r.Error)
+	return r
+}
+
+func (st Store) rawResponseFor(root string, rec Record, include bool) Response {
 	r := Response{ExecKey: rec.ExecKey, Status: rec.Status, PID: rec.PID, StartedAt: rec.StartedAt, UpdatedAt: rec.UpdatedAt, CompletedAt: rec.CompletedAt, ExitCode: rec.ExitCode, Error: rec.Error, ResultReady: terminal(rec.Status), StdoutBytes: rec.StdoutBytes, StderrBytes: rec.StderrBytes, CombinedBytes: rec.CombinedBytes}
 	if warning := st.payloadConsistencyWarning(root, rec.ExecKey); warning != "" {
 		r.Error = appendError(r.Error, warning)

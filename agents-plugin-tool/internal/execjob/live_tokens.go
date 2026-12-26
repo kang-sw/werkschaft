@@ -271,13 +271,43 @@ func (h *Hosted) shownCommand(row HostedJobRow) string {
 	return h.opts.LiveTokens.Mask(displayCommand(row))
 }
 
-// shownRow is row with its command masked for a view.
+// shownEnd is endText, which can quote the row's error, with the live values
+// masked. Any cut of the text comes after it.
+func (h *Hosted) shownEnd(row HostedJobRow) string {
+	return h.opts.LiveTokens.Mask(endText(row))
+}
+
+// maskedError is an error whose text holds a live value: it shows text and
+// keeps err's tree for errors.Is and errors.As.
+type maskedError struct {
+	text string
+	err  error
+}
+
+func (e *maskedError) Error() string { return e.text }
+func (e *maskedError) Unwrap() error { return e.err }
+
+// shownError is err as a caller may read it: err itself unless its text holds
+// a live value. A launch error can quote the program it failed to start.
+func (h *Hosted) shownError(err error) error {
+	if err == nil || !h.opts.LiveTokens.Enabled() {
+		return err
+	}
+	text := err.Error()
+	if masked := h.opts.LiveTokens.Mask(text); masked != text {
+		return &maskedError{text: masked, err: err}
+	}
+	return err
+}
+
+// shownRow is row with its command and error masked for a view.
 func (h *Hosted) shownRow(row HostedJobRow) HostedJobRow {
 	live := h.opts.LiveTokens
 	if !live.Enabled() {
 		return row
 	}
 	row.Command = live.Mask(row.Command)
+	row.Error = live.Mask(row.Error)
 	if row.Argv != nil {
 		argv := make([]string, len(row.Argv))
 		for i, arg := range row.Argv {

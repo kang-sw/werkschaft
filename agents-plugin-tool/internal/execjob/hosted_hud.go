@@ -88,6 +88,7 @@ func (s HostedSummary) Terminal() bool { return s.State != HostedRunning }
 func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 	s := h.hudSummaryLocked(j)
 	s.Command = h.shownCommand(j.row)
+	s.Error = h.opts.LiveTokens.Mask(s.Error)
 	return s
 }
 
@@ -422,7 +423,7 @@ func (h *Hosted) admitStopNoticeLocked(j *hostedJob, from string) {
 // a stopped-by-user line after the command carrying the working directory,
 // runtime and output size, then note.
 func (h *Hosted) stopNoticeText(row HostedJobRow, j *hostedJob, note string) string {
-	return h.noticeBody(fmt.Sprintf("[ws exec] %s %s", row.ID, endText(row)), row, j, note)
+	return h.noticeBody(fmt.Sprintf("[ws exec] %s %s", row.ID, h.shownEnd(row)), row, j, note)
 }
 
 // userStopReceipt is the receipt of the user's own `!` job that the user

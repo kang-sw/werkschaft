@@ -107,7 +107,7 @@ func (h *Hosted) raceAbandon(a *raceAdmission, cause error) {
 	if a == nil {
 		return
 	}
-	h.race.coord.End(a.id, "failed to start: "+cause.Error())
+	h.race.coord.End(a.id, h.opts.LiveTokens.Mask("failed to start: "+cause.Error()))
 	h.unreserveRaceID(a.id)
 }
 
@@ -267,7 +267,7 @@ func (h *Hosted) settleRaceLocked(j *hostedJob) {
 	}
 	if !j.raceEnded {
 		j.raceEnded = true
-		j.raceDisp = h.race.coord.End(row.ID, endText(*row))
+		j.raceDisp = h.race.coord.End(row.ID, h.shownEnd(*row))
 		if j.raceToken != "" {
 			delete(h.race.tokens, j.raceToken)
 			j.raceToken = ""
