@@ -1028,7 +1028,7 @@ test('stored pointer at a hidden packaged role keeps its raw label without dangl
   assert.equal(card.querySelector('[data-node="implementer"]'), null, 'hidden role gets no card');
   assert.equal(legacyCard.querySelector('.unavail-mark'), null, 'hidden target is not a dangling error');
   const targets = Array.from(card.querySelectorAll('.wire')).map(w => w.dataset.target);
-  assert.ok(!targets.includes('n:implementer') && !targets.includes('missing:implementer'), 'no wire into a hidden role');
+  assert.ok(!targets.some(t => t.endsWith(':implementer')), 'no wire into a hidden role');
   const node = win.WsTierModel.findNode(state.view, 'legacy');
   const edge = node.edges.find(e => e.selector === '*');
   assert.equal(win.WsTierModel.edgeTargetId(edge), 'hidden:implementer');

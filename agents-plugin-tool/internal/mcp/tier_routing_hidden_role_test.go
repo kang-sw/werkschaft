@@ -82,13 +82,26 @@ func TestHiddenImplementerOmittedFromDashboardAndConfigListings(t *testing.T) {
 		if got := view.Routing.Nodes["implementer"]["*"]; got != "codex.*" {
 			t.Fatalf("%s stored implementer overlay = %q, want it preserved verbatim", scope, got)
 		}
-		// Edges into listed nodes never carry the flag.
+		// Edges into listed nodes never carry the flag, and their JSON omits
+		// the key entirely (byte-identical to pre-change payloads).
+		listedEdges := 0
 		for _, node := range view.Nodes {
 			for _, edge := range node.Edges {
-				if edge.HiddenTarget && edge.To != "implementer" {
+				if edge.To == "implementer" {
+					continue
+				}
+				if edge.HiddenTarget {
 					t.Fatalf("%s edge %s -> %s wrongly marked hidden_target", scope, node.Name, edge.To)
 				}
+				encoded, err := json.Marshal(edge)
+				if err != nil || strings.Contains(string(encoded), "hidden_target") {
+					t.Fatalf("%s edge %s -> %s JSON = %s, %v, want no hidden_target key", scope, node.Name, edge.To, encoded, err)
+				}
+				listedEdges++
 			}
+		}
+		if listedEdges == 0 {
+			t.Fatalf("%s view has no edges into listed nodes to check", scope)
 		}
 	}
 
