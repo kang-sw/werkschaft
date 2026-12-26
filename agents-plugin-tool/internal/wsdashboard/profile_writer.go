@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,7 +134,14 @@ func (c *selfMetricsCapture) sidecar(req profileRequest, t profileTick, rt wsost
 }
 
 // writeHeapProfile uses debug level 0 only: any other level stops the world.
-func writeHeapProfile(w io.Writer) error { return pprof.Lookup("heap").WriteTo(w, 0) }
+// The buffer matters: the gzip writer inside emits a few hundred bytes at a time.
+func writeHeapProfile(w io.Writer) error {
+	b := bufio.NewWriterSize(w, 64<<10)
+	if err := pprof.Lookup("heap").WriteTo(b, 0); err != nil {
+		return err
+	}
+	return b.Flush()
+}
 
 // profileWriter owns the profiles directory. One goroutine does all file and
 // log work; offer and noteDrop never block.

@@ -196,7 +196,7 @@ the new version, not reconnecting the transport.
 
 Rows shipped by `v0.56.2` are archived verbatim in
 `ai-docs/.old/release-compatibility-history-pre-v0562.md`: 2, 8, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 57, 58, 59, 60, 61, 65, 67, 68, 69, 71, 72, 73, 74, 75, 76.
-Row numbers are permanent; never renumber or reuse them. Next new row number: 111 (108 and 109 are allocated to pending work).
+Row numbers are permanent; never renumber or reuse them. Next new row number: 111 (108 and 109 are allocated to pending work; 118 is taken).
 
 | # | Situation and direction | Reads/writes and reopen result | Grade and evidence |
 |---|---|---|---|
