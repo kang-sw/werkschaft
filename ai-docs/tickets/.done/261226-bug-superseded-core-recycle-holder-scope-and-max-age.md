@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ddf1acf7929dfcb1
 sage-review-completeness-reviewed: ddf1acf7929dfcb1
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Superseded Core Recycle: Holder-Scope Mismatches, Silent-Loss Fixes, and Alert-Only Max-Age Observability
