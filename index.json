@@ -628,7 +628,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:39:09Z"
+        "touched_at": "2026-12-26T17:39:51Z",
+        "impl": {
+          "branch": "impl/develop/wand-stick-say"
+        }
       }
     },
     "261226-feat-session-token-carrier-codex-http-headers-and-claude-probe": {
