@@ -231,6 +231,28 @@ The first entry is superseded for 6-hour hygiene repeats only, by `(7741)=a`; it
 - Rows with an old `loaded_at` are ignored after an archive load.
 - A board with only `discussing` or `researching` topics is evaluated without a full history load.
 
+### Result (7b08ebc85e) - 2026-12-26
+
+Phase 1 landed in `7405f9674a` (tables and contracts), `b710e566d4` (write-time notices), `90bfefced0` (records, activity, detector, dashboard stamping), `0a7ce92898` (`wb:snooze`) and `7b08ebc85e` (scheduler, compatibility row 114).
+
+**Verification**
+
+- The full `wswhiteboard` package ran on Linux after the detector and again after `wb:snooze`. The second run had three failures: one outdated command list in a test, since fixed, and two tests that need `node`, which that host lacks and which pass on macOS.
+- Targeted `-race` runs for the new tests pass in `wswhiteboard`, `mcp` and `wsdashboard`. The test-wait ratchet and the Windows static guards pass.
+- The integrated run over the final code follows Phase 2.
+
+**Decisions made while implementing**
+
+- The hygiene pass runs after the ordinary notice pass, with its own preflight and receipt, so a hygiene failure can only shorten the next deadline.
+- Until Phase 2 supplies the awake check, hosted leads get no hygiene mail and no hygiene deadline.
+- A mail whose receipt write failed is remembered in memory, and later passes write only the receipt. A daemon restart in between can still cause one repeat.
+- Setting a snooze or hold to the state it already has writes nothing.
+
+**Known limits**
+
+- A close request from the dashboard does not count as topic activity.
+- The failed-admission report of `whiteboard.execute` carries write-time notices but has no test of its own.
+
 ### Phase 2: Live delivery, wakeup ambient, and double-delivery guard
 
 Builds on the Phase 1 detector and receipt.
