@@ -3,7 +3,13 @@ package wsrationale
 import (
 	"context"
 	"errors"
+	"fmt"
 )
+
+// errBuildSlotDeadline reports a deadline that ended a wait for the build slot.
+// classifyScanError needs to tell it from other deadlines, because a narrower
+// query would wait for the same slot.
+var errBuildSlotDeadline = fmt.Errorf("waited for other history indexes: %w", context.DeadlineExceeded)
 
 // corpusInputs is what one caller acquired for itself. A shared or retained
 // corpus is used only if it matches these inputs exactly.
@@ -155,31 +161,46 @@ func (c *CorpusCache) endFlight(flight *corpusFlight, entry *corpusCacheEntry, r
 // withBuildSlot runs build while holding the cache's only build slot, so cold
 // corpora are built one at a time across all keys. It waits for the slot on
 // ctx, without holding mu, and returns ctx.Err without calling build if ctx
-// has ended by the time the slot is granted. The slot is released on every
-// exit, including a panic in build, which propagates. build runs on the
-// caller's goroutine and must not take the slot again or wait for a flight.
+// has ended by the time the slot is granted. If the slot was taken and the
+// deadline ended the wait, the error is errBuildSlotDeadline instead. The slot
+// is released on every exit, including a panic in build, which propagates.
+// build runs on the caller's goroutine and must not take the slot again or
+// wait for a flight.
 func (c *CorpusCache) withBuildSlot(ctx context.Context, build func() (*corpusCacheEntry, error)) (*corpusCacheEntry, error) {
 	c.mu.Lock()
 	c.ensureInitLocked()
 	slot := c.buildSlot
 	c.mu.Unlock()
 
+	queued := false
 	select {
 	case slot <- struct{}{}:
 	default:
+		queued = true
 		c.recordBuildWait()
 		select {
 		case slot <- struct{}{}:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, slotWaitError(ctx.Err())
 		}
 	}
 	defer func() { <-slot }()
 	// The grant may have raced the end of ctx.
 	if err := ctx.Err(); err != nil {
+		if queued {
+			err = slotWaitError(err)
+		}
 		return nil, err
 	}
 	return build()
+}
+
+// slotWaitError maps the context error that ended a wait for the build slot.
+func slotWaitError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errBuildSlotDeadline
+	}
+	return err
 }
 
 func isContextError(err error) bool {

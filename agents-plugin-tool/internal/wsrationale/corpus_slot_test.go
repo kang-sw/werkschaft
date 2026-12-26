@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -344,19 +346,29 @@ func TestCorpusCacheBuildSlotReleasedOnFailure(t *testing.T) {
 }
 
 // A context that has ended by the time of the grant gives the slot back
-// without building.
+// without building. Only a deadline that ended a wait for the slot is marked.
 func TestCorpusCacheBuildSlotGrantRacesContextEnd(t *testing.T) {
-	for _, queued := range []bool{false, true} {
-		t.Run(fmt.Sprintf("queued %v", queued), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		queued bool
+		end    error
+		want   error
+	}{
+		{"free slot deadline", false, context.DeadlineExceeded, context.DeadlineExceeded},
+		{"free slot cancel", false, context.Canceled, context.Canceled},
+		{"queued deadline", true, context.DeadlineExceeded, errBuildSlotDeadline},
+		{"queued cancel", true, context.Canceled, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			c := flightCache(t, CorpusCacheLimits{})
 			release := func() {}
 			var waits int64
-			if queued {
+			if tc.queued {
 				release, waits = slotTake(t, c), 1
 			}
 			// Done never fires, so the grant always wins the race and only Err
 			// reports the end.
-			ctx := &countdownContext{Context: context.Background(), err: context.DeadlineExceeded, cancel: func() {}}
+			ctx := &countdownContext{Context: context.Background(), err: tc.end, cancel: func() {}}
 			built := false
 			var err error
 			done := flightGo(t, "build", release, func() {
@@ -368,11 +380,146 @@ func TestCorpusCacheBuildSlotGrantRacesContextEnd(t *testing.T) {
 			slotWaitBuilds(t, c, waits)
 			release()
 			wstestutil.WaitSignal(t, "build to return", done)
-			if err != context.DeadlineExceeded || built {
-				t.Fatalf("err %v, built %v; want the context's error and no build", err, built)
+			if err != tc.want || !errors.Is(err, tc.end) || built {
+				t.Fatalf("err %v, built %v; want %v and no build", err, built, tc.want)
 			}
 			slotRequireFree(t, c)
 			flightRequireCounts(t, c, map[string]int64{"build_waits": waits})
 		})
 	}
+}
+
+// slotDeadlineContext reports the end of its parent as an expired deadline, so
+// canceling the parent is a deadline that fires on demand.
+type slotDeadlineContext struct{ context.Context }
+
+func (d slotDeadlineContext) Err() error {
+	if d.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// slotRequireAdvice checks which advice a deadline error gives: to retry after
+// a wait for the build slot, else to narrow the query.
+func slotRequireAdvice(t *testing.T, err error, retry bool) {
+	t.Helper()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v; want context.DeadlineExceeded", err)
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "retry") != retry || strings.Contains(msg, "indexes") != retry || strings.Contains(msg, "narrow") == retry {
+		t.Fatalf("wrong advice in %q; want retry %v", err, retry)
+	}
+}
+
+func (q *slotQuery) requireDeadline(t *testing.T, retry bool) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "expired query to return", q.done)
+	if !reflect.DeepEqual(q.res, Result{}) {
+		t.Fatalf("expired query returned %+v", q.res)
+	}
+	slotRequireAdvice(t, q.err, retry)
+}
+
+func TestCorpusCacheBuildSlotQueuedDeadline(t *testing.T) {
+	c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
+	want := query(t, roots[0], slotOptions(nil))
+	deadline := func(ctx context.Context) context.Context { return slotDeadlineContext{ctx} }
+	release := slotTake(t, c)
+	leader := slotStartQuery(t, c, roots[0], deadline)
+	slotWaitBuilds(t, c, 1)
+	waiter := slotStartQuery(t, c, roots[0], deadline)
+	flightWaitMisses(t, c, 2)
+
+	leader.cancel()
+	leader.requireDeadline(t, true) // while the slot is still taken
+	slotWaitBuilds(t, c, 2)         // the waiter leads a flight of its own
+	flightRequireInflight(t, c, 1)
+	waiter.cancel()
+	waiter.requireDeadline(t, true)
+	flightRequireInflight(t, c, 0)
+	flightRequireCounts(t, c, map[string]int64{"misses": 2, "build_waits": 2})
+
+	release()
+	slotStartQuery(t, c, roots[0], deadline).require(t, want)
+	slotRequireFree(t, c)
+	flightRequireCounts(t, c, map[string]int64{"misses": 3, "stores": 1, "entries": 1, "build_waits": 2})
+}
+
+// A deadline that ends the query's own build is a scan timeout, even if the
+// build had to wait for the slot.
+func TestCorpusCacheBuildSlotDeadlineInOwnBuild(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(fmt.Sprintf("queued %v", queued), func(t *testing.T) {
+			c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
+			release := func() {}
+			var waits int64
+			if queued {
+				release, waits = slotTake(t, c), 1
+			}
+			// The first checkpoint under the query's own slot follows the grant,
+			// so the second one is inside the build.
+			var own atomic.Bool
+			own.Store(!queued)
+			checkpoints := 0
+			q := slotStartQuery(t, c, roots[0], func(ctx context.Context) context.Context {
+				ctx, expire := context.WithCancel(ctx)
+				t.Cleanup(expire)
+				return slotErrHook{slotDeadlineContext{ctx}, func() {
+					if !own.Load() || len(c.buildSlot) == 0 {
+						return
+					}
+					if checkpoints++; checkpoints == 2 {
+						expire()
+					}
+				}}
+			})
+			slotWaitBuilds(t, c, waits)
+			// A queued query passes no checkpoint until it is granted the slot.
+			own.Store(true)
+			release()
+
+			q.requireDeadline(t, false)
+			if checkpoints < 2 {
+				t.Fatalf("query ended after %d checkpoints under the slot; want it inside the build", checkpoints)
+			}
+			slotRequireFree(t, c)
+			flightRequireCounts(t, c, map[string]int64{"misses": 1, "build_waits": waits})
+		})
+	}
+}
+
+// The advice depends on where the deadline ended the query, not on whose
+// deadline it was, and a canceled caller stays canceled.
+func TestCorpusCacheBuildSlotDeadlineClassified(t *testing.T) {
+	const budget = 20 * time.Second
+	live := context.Background()
+	expired := newCountdownContext(0, context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name         string
+		parent, scan context.Context
+		internal     bool
+	}{
+		{"internal timeout", live, expired, true},
+		{"caller deadline", expired, expired, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, in := range []error{errBuildSlotDeadline, context.DeadlineExceeded} {
+				err := classifyScanError(tc.parent, tc.scan, budget, in)
+				slotRequireAdvice(t, err, in == errBuildSlotDeadline)
+				if strings.Contains(err.Error(), budget.String()) != tc.internal {
+					t.Fatalf("%q; want the internal budget named: %v", err, tc.internal)
+				}
+			}
+		})
+	}
+
+	t.Run("caller canceled", func(t *testing.T) {
+		canceled := newCountdownContext(0, context.Canceled)
+		err := classifyScanError(canceled, expired, budget, errBuildSlotDeadline)
+		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("err %v; want context.Canceled and no timeout", err)
+		}
+	})
 }

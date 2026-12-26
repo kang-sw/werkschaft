@@ -239,7 +239,8 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 
 // classifyScanError distinguishes caller cancellation, caller deadline expiry,
 // and the internal scan timeout so cancellations are never misreported as
-// timeouts and timeouts advise narrowing the query.
+// timeouts. Timeouts advise narrowing the query, except that one spent waiting
+// for other corpus builds advises a retry.
 func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration, err error) error {
 	if errors.Is(parentCtx.Err(), context.Canceled) {
 		if !errors.Is(err, context.Canceled) {
@@ -247,7 +248,10 @@ func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration
 		}
 		return err
 	}
-	const advice = `narrow paths. The since filter reduces commit scanning only without a tokenized text query. For paths, also exclude ticket from kinds (use kinds: ["commit"])`
+	advice := `narrow paths. The since filter reduces commit scanning only without a tokenized text query. For paths, also exclude ticket from kinds (use kinds: ["commit"])`
+	if errors.Is(err, errBuildSlotDeadline) {
+		advice = "Other history indexes are being built. Retry shortly"
+	}
 	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("rationale scan exceeded deadline. %s: %w", advice, context.DeadlineExceeded)
 	}
