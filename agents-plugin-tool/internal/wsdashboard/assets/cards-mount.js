@@ -509,6 +509,7 @@
     scrollTrack: scrollTrack, scrollHide: scrollHide, scrollFill: scrollFill, scrollState: scrollState, scrollResume: scrollResume, scrollForget: scrollForget,
     frameBind: frameBind, frameUnbind: frameUnbind, frameRestore: frameRestore, frameState: frameState,
     viewLive: viewLive, viewRetarget: viewRetarget,
+    restoreMaxedFrame: restoreMaxedFrame,
     explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
     cursor: function () { return G.normCursor(galCursor); },

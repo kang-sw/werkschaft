@@ -260,9 +260,10 @@ test("zoom overlay initializes lazily and retains cloning, zoom limits, reset an
   assert.equal(state.scale, .5);
   overlay.emit("click", { target: overlay.querySelector('[data-zoom="reset"]') });
   assert.equal(state.scale, 1);
-  doc.emit("keydown", { key: "Escape" });
+  assert.equal(doc.emit("keydown", { key: "Escape" }).defaultPrevented, true);
   assert.equal(isZoomOverlayOpen(), false);
   assert.equal(scaler.children.length, 0);
+  assert.equal(doc.emit("keydown", { key: "Escape" }).defaultPrevented, false);
   openZoomPreview(world.dom, 300, 200);
   overlay.emit("click", { target: overlay.querySelector('[data-zoom="close"]') });
   assert.equal(isZoomOverlayOpen(), false);

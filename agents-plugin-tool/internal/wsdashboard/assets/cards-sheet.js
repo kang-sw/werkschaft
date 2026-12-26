@@ -362,6 +362,11 @@
     var s = e.target.closest && e.target.closest("summary");
     if (s && s.parentNode.matches("details.entry-panel[data-max]") && !e.target.closest("a, button")) e.preventDefault();
   }
+  function restoreMaxedFrame(f) {
+    if (!f || !maxed || !maxed.el || typeof maxed.el.contains !== "function" || !maxed.el.contains(f)) return false;
+    maximize(null);
+    return true;
+  }
   doc.addEventListener("keydown", function (e) {
     if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End| )$/.test(e.key) && !e.target.closest("input, textarea, select, [contenteditable]")) viewCancel(e.target);
     if (e.key !== "Escape" || !maxed || e.defaultPrevented) return;
