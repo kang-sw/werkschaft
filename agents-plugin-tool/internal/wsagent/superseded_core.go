@@ -3,6 +3,8 @@ package wsagent
 import (
 	"fmt"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // supersededHolderHost is optionally implemented by the session holder host
@@ -295,6 +297,67 @@ func (c *conv) supersededRecycleFired() {
 	// The persisted reason stays idle_timeout (T0): an unknown
 	// host_exit_reason would classify the lead stopped, not asleep.
 	_ = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
+}
+
+// recycleSupersededSharedWorker restarts an idle shared worker whose holder is
+// superseded before any waiting input reaches it, so the input runs on a fresh
+// shard. It reports whether it restarted: the restart's own kick delivers what
+// waits, so the caller must not dispatch then. Without waiting input it does
+// nothing, which leaves an idle turn end to the recycle timer and its grace. It
+// shares that recycle's loop guard. Runs in the loop.
+func (c *conv) recycleSupersededSharedWorker(released string) bool {
+	if released != "" || c.rec.Lead || c.r.durableProcess(c.rec.Backend) || c.r.stopping.Load() || !c.isShardHolder() {
+		return false
+	}
+	// Asked before the input check: seeing a holder that is not superseded
+	// clears the loop guard and the residency.
+	id, ok := c.supersededHolder()
+	if !ok || c.supersededLoopGuarded(id) {
+		return false
+	}
+	if !c.hasSupersededDispatchInput() {
+		return false
+	}
+	c.syncLoopBusy()
+	if c.supersededStopBlockerMode(true) != "" {
+		return false
+	}
+	// restartProcess sets no loop guard and kicks synchronously, so set it
+	// first.
+	c.superseded.stoppedFrom = id
+	c.superseded.clearResidency()
+	c.disarmSupersededRecycle()
+	fmt.Fprintf(c.r.opts.Log, "agent %s: %s: restarting shared worker before dispatch to leave superseded holder %s\n", c.rec.ReplyID, supersededStopLabel, id)
+	if err := c.restartProcess(); err != nil && rotationPending(err) == nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: %s: restart: %v\n", c.rec.ReplyID, supersededStopLabel, err)
+	}
+	return true
+}
+
+// hasSupersededDispatchInput reports whether kickInput would send something to
+// a non-lead, non-durable worker now. It only peeks: nothing is drained or
+// claimed, so the input survives a restart. Runs in the loop.
+func (c *conv) hasSupersededDispatchInput() bool {
+	if !c.quotaInjecting && c.compactionNudgeReady() {
+		return true
+	}
+	if len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 {
+		return true
+	}
+	if len(c.rec.Reports) > 0 && !c.reportsParked() && c.compactCapAborted == nil {
+		return true
+	}
+	c.mu.Lock()
+	held, err := wsinbox.Held(c.inbox)
+	c.mu.Unlock()
+	if err == nil && len(held) > 0 {
+		return true
+	}
+	if !c.checkedOrphanClaims {
+		orphan, err := wsinbox.PendingClaims(c.inbox, c.committedClaims())
+		return err == nil && len(orphan) > 0
+	}
+	return false
 }
 
 // supersededStopBlocker names the first guard that keeps the process of a
