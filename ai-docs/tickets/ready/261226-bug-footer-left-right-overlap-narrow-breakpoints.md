@@ -346,3 +346,51 @@ Paths are relative to `agents-plugin-tool/internal/wsdashboard/`.
   `go test ./internal/frontendcontract/...` pass.
 - Headless captures of the bar in dark and light, on both sides of the settled
   trigger.
+
+### Result (d883db026c) - 2026-12-27
+
+Paths are relative to `agents-plugin-tool/internal/wsdashboard/`. Commits: `35bc70f47d`, `16d3a834ce`, `361f166389`, `cb34542e8c`, `b76e385a17`, `d883db026c` on `impl/develop/roman-clay-radio`, base `86d74e5a4d`.
+
+**Landed**
+
+- `assets/rail.js`: the prerequisite's stage `bu-upicon` is now `bu-icons` and folds every left label together. New last stage `bu-nokbd` hides the armed camera shortcut `(9286)`. `botPick` holds the 16px return margin `(9281)` and the alert-cap exception `(9289)`; the exception applies only while the labels leave the right cell some room.
+- CSS: the 884px camera rule is retired. The update dot and the memo count follow the stage class `(9282)`. The 600px rule stays as the floor.
+- `frontend/src/updates-popover.ts`: the `#upbtn` title names the update count `(9282)`.
+- Tests: `testdata/bottom-bar-stages.browser.cjs` compares the watcher with trial layouts. The new `testdata/footer-fit.cjs` computes the expected state from measured widths. `settings-root` and `window-camera` `fit` cover all 11 locales `(9284)`, both optional triggers `(9285)` and alerts.
+
+**Measured triggers** (macOS, usage handle of the fixture; smallest viewport that shows labels: no counts / counts / counts and both optional triggers)
+
+| locale | px |
+|---|---|
+| en | 973 / 1014 / 1142 |
+| ko | 867 / 908 / 1036 |
+| de | 1070 / 1111 / 1238 |
+| fr | 1091 / 1132 / 1260 |
+| es | 1049 / 1090 / 1218 |
+| it | 1076 / 1117 / 1245 |
+| ja | 929 / 970 / 1098 |
+| pt-BR | 1111 / 1152 / 1280 |
+| ru | 1067 / 1108 / 1236 |
+| zh-Hans, zh-Hant | 885 / 926 / 1054 |
+
+**Verification** (macOS)
+
+- On `d883db026c`: `TestWindowCameraBrowser/fit` (16.7s, 12 runs in four lanes), `TestIdeShellPhase2BottomBarJS`, `TestIdeShellPhase2Browser`, `TestIdeShellPhase2AssetsAndUnframedFallback`, the CSS and collision tests, `TestJSTestwaitRatchet` and `go vet -tags browser` pass.
+- Before the review, with no change under `frontend/` since: `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `generate-package-assets.py`, `go test ./internal/frontendcontract/...`, `TestUpdatesPopoverBrowser` and `TestDesktopUpdateBrowser` pass.
+- Headless captures in dark and light on both sides of the trigger show no overlap. They were taken on Linux before `d883db026c`.
+
+**Deviation**
+
+- `TestSettingsAndEmptyRootBrowser` stays red at one assertion, `testdata/settings-root.browser.cjs:480` (line 474 before `d883db026c`): the composer stores a second newline in modifier-send mode. The same failure reproduces on base `86d74e5a4d` and is tracked in `261227-bug-composer-enter-double-newline-modifier-send`. The assertion stays strict. The footer matrix in that test passes in all 11 locales, including `en@601`. On `b76e385a17`, with that assertion temporarily replaced by a log, the rest of the test passed, including the denied-storage case.
+
+**Review**
+
+- Scope full. Round 1 on `86d74e5a4d..b76e385a17`: fit, test and performance clean; correctness found one Important, an endless fold and unfold beside an alert that leaves the right cell 0px. `d883db026c` fixes it, with a live case that fails without the fix.
+- Round 2 on `b76e385a17..d883db026c`: correctness and test clean.
+
+**Open**
+
+- An active `#trace-rec` at the narrow end `(9286)`: it fits at 601px with both optional triggers, but at 560px it clips 13.7px, and 23.7px with an armed camera as well (Linux fonts).
+- A wide alert at 1100px with both optional triggers `(9285)`: a 265px alert fits; 319px overlaps by 0.6px, 367px by 24.5px and 460px by 71.1px (Linux fonts).
+- At 600px and below a visible alert overlaps the right controls, with identical positions on base. The tests leave out only the right-side place checks there.
+- `261227-bug-window-resize-cancels-armed-capture`: the `fit` scenario holds back repeated `ready` messages (`testdata/window-camera.browser.cjs:1115-1121` and `:1135`) until that is fixed.
