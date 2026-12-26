@@ -632,7 +632,7 @@ func TestRenderGoldenShippedReviewLiteStructure(t *testing.T) {
 		t.Errorf("code-review-lite render has an unsubstituted variable placeholder:\n%s", body)
 	}
 	for _, heading := range []string{"## Checklist", "## Out of scope"} {
-		sections := markdownSections(body, heading)
+		sections := allMarkdownSections(body, heading)
 		if len(sections) != 1 {
 			t.Errorf("code-review-lite renders %d %q sections, want 1", len(sections), heading)
 			continue
@@ -654,10 +654,10 @@ func TestRenderGoldenShippedReviewLiteStructure(t *testing.T) {
 	}
 }
 
-// markdownSections returns the content of every top-level (outside code
+// allMarkdownSections returns the content of every top-level (outside code
 // fences) occurrence of the exact heading line, each running to the next
 // heading of the same or a higher level.
-func markdownSections(body, heading string) []string {
+func allMarkdownSections(body, heading string) []string {
 	level := len(heading) - len(strings.TrimLeft(heading, "#"))
 	var sections []string
 	var current *strings.Builder
@@ -743,7 +743,7 @@ func TestRenderGoldenShippedReviewEscalationIncludeScope(t *testing.T) {
 	t.Parallel()
 
 	rsrcRoot := shippedRsrcRootForTest()
-	const signal = "escalation: uncapped large review-handler required — <boundary; file:line evidence>"
+	signal := reviewEscalationSignalForTest(t)
 
 	eligible := []struct {
 		name string

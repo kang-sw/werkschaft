@@ -370,7 +370,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertEqual(calls.get("ops-runner"), ["workdir-write"])
         self.assertEqual(calls.get("<wrapper>"), ["read-only"])
 
-    def test_range_suite_proves_sha_without_checkout_mutation(self):
+    def test_range_suite_proves_sha_and_records_not_run(self):
         handler = playbook_source("review-handler")
         self.assertIn("`git rev-parse HEAD`", handler)
         self.assertIn("`not-run`", handler)

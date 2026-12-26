@@ -1,9 +1,43 @@
 package mcp
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// reviewEscalationSignalForTest returns the single escalation signal line the
+// shared reviewer include (the parity source of truth) tells reviewers to emit.
+func reviewEscalationSignalForTest(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(shippedRsrcRootForTest(), "code-review-escalation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "`escalation:") && strings.HasSuffix(line, "`") && len(line) > 2 {
+			lines = append(lines, line[1:len(line)-1])
+		}
+	}
+	if len(lines) != 1 {
+		t.Fatalf("code-review-escalation.md carries %d backticked escalation: lines, want exactly 1: %q", len(lines), lines)
+	}
+	return lines[0]
+}
+
+// requireNoRetiredReviewRoles asserts the retired dispatch role names never
+// reappear in a generated review instruction.
+func requireNoRetiredReviewRoles(t *testing.T, label, text string) {
+	t.Helper()
+	for _, role := range []string{"implementer-relay", "implementer-elevated", "review-adjudicator"} {
+		if strings.Contains(text, role) {
+			t.Errorf("%s carries retired dispatch role %q: %s", label, role, text)
+		}
+	}
+}
 
 func todoByKey(t *testing.T, list []todoItem, key string) todoItem {
 	t.Helper()
@@ -265,8 +299,17 @@ func TestDeriveImplementTodoInstructionsBranchStop(t *testing.T) {
 		ReviewAlloc: "partitioned: correctness, fit, test",
 		NeedReview:  true,
 	})
+	normal := deriveImplementTodosFromVerdict(implementTodoVerdict{
+		Delegation:  "delegated",
+		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "impl/demo/demo"},
+		ReviewAlloc: "partitioned: correctness, fit, test",
+		NeedReview:  true,
+	})
 	for _, key := range []string{"route", "edit", "review", "final-action-gate", "merge"} {
 		instruction := requireInstruction(t, todoByKey(t, got, key))
+		if instruction == requireInstruction(t, todoByKey(t, normal, key)) {
+			t.Fatalf("%s stop instruction equals the continue instruction: %q", key, instruction)
+		}
 		if !strings.Contains(instruction, "merge target required") {
 			t.Fatalf("%s stop instruction did not include blocker: %q", key, instruction)
 		}
@@ -323,9 +366,11 @@ func TestImplementFinalGateRecordsBeforeHandoff(t *testing.T) {
 func TestImplementReviewCarriesTierAndEscalationTokens(t *testing.T) {
 	t.Parallel()
 
+	signal := reviewEscalationSignalForTest(t)
 	for _, alloc := range []string{"lite", "single", "partitioned: correctness, fit, test", "partitioned"} {
 		text := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
-		for _, want := range []string{"Reviewer tier:", "omitted:", "escalation:", "escalated_lenses:", "Escalated lenses:"} {
+		requireNoRetiredReviewRoles(t, alloc, text)
+		for _, want := range []string{"Reviewer tier:", "omitted:", signal, "escalated_lenses:", "Escalated lenses:"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q: %s", alloc, want, text)
 			}
@@ -405,6 +450,7 @@ func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
 
 // Check each lead reply independently so full's protocol cannot satisfy lite.
 func TestImplementReviewScopeReplyOptions(t *testing.T) {
+	signal := reviewEscalationSignalForTest(t)
 	review := implementReviewInstruction(implementTodoVerdict{
 		ReviewPhase: "full", ReviewOverride: "auto",
 		ReviewAlloc: "partitioned: correctness, fit, test, performance",
@@ -424,15 +470,16 @@ func TestImplementReviewScopeReplyOptions(t *testing.T) {
 	if !ok {
 		t.Fatal(review)
 	}
+	requireNoRetiredReviewRoles(t, "review-scope", review)
 	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") || strings.Contains(skip, "escalation:") || strings.Contains(skip, "review-handler") {
 		t.Fatal(skip)
 	}
-	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "unresolved:", "escalation:", "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
+	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "unresolved:", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
 		if !strings.Contains(lite, token) {
 			t.Fatalf("lite missing %q: %s", token, lite)
 		}
 	}
-	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "Round 2", "escalation:", "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "Round 2", signal, "Reviewer tier:", "escalated_lenses:", "Escalated lenses:"} {
 		if !strings.Contains(full, token) {
 			t.Fatalf("full missing %q: %s", token, full)
 		}
