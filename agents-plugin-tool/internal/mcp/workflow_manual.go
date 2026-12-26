@@ -164,7 +164,8 @@ type sessionStateRender struct {
 
 // renderSessionState builds the ## Session State section from a session record.
 // It renders agenda blobs (keyed alphabetically), open whiteboard topics'
-// latest agent-line or panel-recap topic summaries, then the todo summary.
+// summaries (the stored topic recap, else the latest agent line or panel
+// recap), then the todo summary.
 // Only scaffolding strings are handler-owned here; no manual prose.
 func renderSessionState(rec sessionRecord) string {
 	return renderSessionStateWithAgenda(rec, sessionStateRender{agendaSizeNote: true})

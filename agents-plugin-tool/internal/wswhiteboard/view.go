@@ -164,8 +164,10 @@ type TopicView struct {
 	// the body's Changed; a recap change does not count). The marks stay,
 	// dimmed, until the next body edit.
 	DocStale bool
-	// Recap is the topic's recap, rendered by the item block-field rule;
-	// empty when it has none. It shows at the top of the topic, above the
+	// Recap is the topic's stored recap (<wb:topic recap="...">), rendered
+	// by the item block-field rule; empty when it has none. It wins over
+	// Head as the topic's summary line (Summary). Without a Head it shows at
+	// the top of the topic, above the
 	// body, while the topic is open (RecapOpen), and folds
 	// with the body once the topic is closed (RecapFolded). RecapAt,
 	// RecapMs, and RecapClock are its update time as UpdatedAt, UpdatedMs,
@@ -356,9 +358,25 @@ func ticketBadges(stems []string, resolve TicketResolver, seen map[string]string
 }
 
 // HeadSummary reports whether the topic's head carries its summary line: a
-// topic with a latest agent line or panel recap.
+// topic with a latest agent line or panel recap. The line's text is
+// Summary, which prefers the stored topic recap (TopicRecap).
 func (t TopicView) HeadSummary() bool {
 	return t.Head != nil
+}
+
+// TopicRecap reports whether the topic's summary text is its stored topic
+// recap (<wb:topic recap="...">) rather than the fallback of the latest log
+// line or panel recap (Head). A frontend rendering a topic recap bar reads
+// Summary for the text and this for its provenance.
+func (t TopicView) TopicRecap() bool { return t.Recap != "" }
+
+// SummaryHead is the entry Summary's text came from: Head while the topic
+// has no stored recap, nil when the stored recap wins (its time is RecapAt).
+func (t TopicView) SummaryHead() *Entry {
+	if t.Recap != "" {
+		return nil
+	}
+	return t.Head
 }
 
 // LegacyRecapOpen reports whether an open topic shows an unconverted legacy
@@ -374,12 +392,16 @@ func (t TopicView) DocOpen() bool {
 // one and is open.
 func (t TopicView) RecapOpen() bool { return t.Summary() != "" && !t.Closed }
 
-// Summary is the latest log or panel recap, or an unconverted legacy recap.
+// Summary is the topic's summary line: its stored topic recap when it has
+// one, else the latest log or panel recap (Head).
 func (t TopicView) Summary() string {
+	if t.Recap != "" {
+		return t.Recap
+	}
 	if t.Head != nil {
 		return t.Head.Summary()
 	}
-	return t.Recap
+	return ""
 }
 
 // RecapFolded reports whether the recap folds with the body: it has one and

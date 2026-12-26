@@ -17,7 +17,9 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // and selected even when hidden raw entries push it outside the tail.
 // Format 6 adds each topic's whole-history latest logs for Fold Bar B.
 // Format 7 adds whole-history reply/panel pairing facts.
-const summaryFormat = 7
+// Format 8 makes a stored topic recap (<wb:topic recap>) win over the latest
+// log/panel summary as the topic's head text.
+const summaryFormat = 8
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection

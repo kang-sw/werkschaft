@@ -327,7 +327,9 @@ func TestTopicTicketIcon(t *testing.T) {
 // has no summary line; and a legacy recap stays a card under the head.
 func TestTopicHeadHoldsTheSummaryLine(t *testing.T) {
 	st := checkBoard(t)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>agent line</wb:log></wb:topic>`)
+	// checkBoard stores a recap, which would win the summary line; clear it so
+	// the head shows the latest log (TestTopicRecapHeadPrecedence covers both).
+	mustApply(t, st, `<wb:topic name="t" recap=""><wb:log>agent line</wb:log></wb:topic>`)
 	page := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
 	section := page[strings.Index(page, `data-topic="t"`):]
 	head := section[:strings.Index(section, `<div class="tbody wb-asks">`)]

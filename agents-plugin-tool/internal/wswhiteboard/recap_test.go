@@ -179,7 +179,10 @@ func TestQueryReadsAgentLinesInsteadOfLegacyRecaps(t *testing.T) {
 	// The body command already published a content panel; its recap, not
 	// the unconverted legacy field, supplies the current summary.
 	head := st.Topics[0].LatestSummary()
-	wantText(t, "unconverted snapshot", queryText(t, st, `{"depth":"topics"}`), []string{`topic "t" [open]`, "current " + head.ID + " " + head.At + ": Current content"}, []string{"legacy READY", "closed recap"})
+	// The stored recap key is the topic recap again (<wb:topic recap>): an
+	// open topic's query header shows it above the current entry.
+	wantText(t, "unconverted snapshot", queryText(t, st, `{"depth":"topics"}`), []string{`topic "t" [open]`, "recap " + testNow.Format(time.RFC3339) + ": legacy READY", "current " + head.ID + " " + head.At + ": Current content"}, []string{"closed recap"})
+	mustApply(t, st, `<wb:topic name="t" recap=""></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>READY · current agent line</wb:log></wb:topic>`)
 	agent, _ := st.LatestAgent("t")
 	current := "current " + agent.ID + " " + agent.At + ": READY · current agent line"
@@ -187,5 +190,5 @@ func TestQueryReadsAgentLinesInsteadOfLegacyRecaps(t *testing.T) {
 	wantText(t, "discovery", queryText(t, st, `{}`), []string{current}, []string{"(01) [open]", "topic body:"})
 	wantText(t, "explicit items", queryText(t, st, `{"depth":"items"}`), []string{"(01) [open]"}, []string{"legacy READY"})
 	wantText(t, "explicit body", queryText(t, st, `{"topic":"t","body":true}`), []string{current, "topic body:\n<<<\nbody\n>>>\n"}, []string{"legacy READY"})
-	wantText(t, "closed", queryText(t, st, `{"closed":true,"depth":"topics"}`), []string{`topic "c" [closed]`}, []string{"closed recap", "legacy READY"})
+	wantText(t, "closed", queryText(t, st, `{"closed":true,"depth":"topics"}`), []string{`topic "c" [closed]`, "recap " + testNow.Format(time.RFC3339) + ": closed recap"}, []string{"legacy READY"})
 }

@@ -14,8 +14,10 @@ var itemFieldNames = []string{"title", "option", "recommend", "why", "link"}
 // commands (wb:body, wb:edit, wb:panel, wb:log, wb:reply, wb:add, wb:close) act on, so a topic's long
 // name is written once per batch; its optional label attribute makes the
 // name a stem and sets the topic's label (applyLabel), its optional tickets
-// attribute replaces the topic's linked ticket stems (applyGroup), and a
-// group carrying either may hold no commands. Every body decodes the same
+// attribute replaces the topic's linked ticket stems (applyGroup), its
+// optional recap attribute sets the topic's one-line recap (applyGroup;
+// recap="" clears it; this is a group attribute, not the retired wb:recap
+// command), and a group carrying any of them may hold no commands. Every body decodes the same
 // way (package wsxmlcmd): the decoded text is what is stored and what
 // wb:edit's and wb:change's old operand matches, and a <wb:raw> segment goes
 // in exactly as written.
@@ -25,7 +27,7 @@ var grammar = wsxmlcmd.Grammar{
 	LiteralCode:         true,
 	// wb:topic once took the body itself; the hint shows the current form
 	// to a caller still writing the old one.
-	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label"}, HiddenExtras: []string{"tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`},
+	Group: &wsxmlcmd.Group{Name: "topic", Attr: "name", Extras: []string{"label", "recap"}, HiddenExtras: []string{"tickets"}, Hint: `topic text goes in a named panel inside the group: <wb:topic name="..."><wb:panel name="state" recap="...">...</wb:panel></wb:topic>`},
 	Commands: map[string]wsxmlcmd.Spec{
 		"body":      {Kind: wsxmlcmd.Leaf, Scoped: true},
 		"edit":      {Kind: wsxmlcmd.Container, Attrs: []string{"replace_all"}, Fields: []string{"old", "new"}, Scoped: true},

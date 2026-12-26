@@ -59,7 +59,7 @@ func TestReplyPanelBatchResolutionAndEffects(t *testing.T) {
 				if replyFirst {
 					commands = reply + panel
 				}
-				out := mustApply(t, st, `<wb:topic name="a">`+commands+`<wb:log>status</wb:log></wb:topic>`)
+				out := mustApply(t, st, `<wb:topic name="a" recap="r">`+commands+`<wb:log>status</wb:log></wb:topic>`)
 				assertReplyPanel(t, st, out, "version one")
 				if len(out.Warnings) != 0 {
 					t.Fatal(out.Warnings)
@@ -128,7 +128,7 @@ func TestReplyPanelTopicLocalWarningsAndRollback(t *testing.T) {
 	}
 	// A prior dangling reply stays immutable when a later batch supplies its name.
 	original := e
-	out = mustApply(t, st, `<wb:topic name="a"><wb:panel name="analysis" recap="local">local payload</wb:panel><wb:reply panel="analysis">local answer</wb:reply></wb:topic>`)
+	out = mustApply(t, st, `<wb:topic name="a" recap="r"><wb:panel name="analysis" recap="local">local payload</wb:panel><wb:reply panel="analysis">local answer</wb:reply></wb:topic>`)
 	if !reflect.DeepEqual(lastReply(t, st), original) {
 		t.Fatal("old dangling reply rewritten")
 	}
