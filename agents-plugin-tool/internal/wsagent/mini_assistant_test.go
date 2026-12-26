@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -252,30 +253,52 @@ func TestSwitchMiniBackendRefusalKeepsFencedMini(t *testing.T) {
 	f := newMiniFixture(t)
 	a := f.lead(t, BackendClaude)
 	mini := f.ensure(t, a)
-	p := f.send(t, a, "start the process", f.claude)
-	settleMini(t, f.r, mini.MiniReplyID, p, "done")
+	old := f.send(t, a, "first turn", f.claude)
+	settleMini(t, f.r, mini.MiniReplyID, old, "done")
 
-	// A retiring process that is not holder-backed cannot be stopped, so the
-	// fence holds until it is lifted.
-	c := f.r.conv(mini.MiniReplyID)
-	var held Process
-	c.do(func() {
-		held = c.proc
-		c.proc, c.workerRetiring = struct{ Process }{held}, true
-	})
+	// The child exits but its acknowledgement is pending, so the record keeps
+	// naming the holder until the next start retires it.
+	old.setStopErr(wsholder.ErrExitAckPending)
 	before := miniRecord(t, f.r, mini.MiniReplyID)
-	spec := HarnessSwitchSpec{Backend: BackendCodex, Model: "codex-mini", Effort: "medium"}
-	_, err := f.r.SwitchMiniBackend(ctx, mini.MiniReplyID, spec)
+	if before.HolderID == "" {
+		t.Fatalf("mini has no holder: %+v", before)
+	}
+	if _, err := f.manager.SetHarness(ctx, a, BackendCodex, "", "codex-mini", "medium"); !errors.Is(err, errHolderNotEnded) {
+		t.Fatalf("SetHarness = %v, want errHolderNotEnded", err)
+	}
 	after := miniRecord(t, f.r, mini.MiniReplyID)
-	c.do(func() { c.proc, c.workerRetiring = held, false })
-	if !errors.Is(err, errHolderNotEnded) {
-		t.Fatalf("SwitchMiniBackend = %v, want errHolderNotEnded", err)
+	if after.HolderID != before.HolderID {
+		t.Fatalf("refused switch dropped the holder fence: %q -> %q", before.HolderID, after.HolderID)
 	}
 	if after.ReplyID != before.ReplyID || after.WSKey != before.WSKey || after.Backend != before.Backend || after.Model != before.Model || after.Effort != before.Effort || after.SessionID != before.SessionID {
 		t.Fatalf("refused switch changed the mini: before %+v, after %+v", before, after)
 	}
-	if _, err := f.r.SwitchMiniBackend(ctx, mini.MiniReplyID, spec); err != nil {
-		t.Fatalf("switch after the fence lifted: %v", err)
+
+	if _, err := f.manager.SetHarness(ctx, a, "", "", "", ""); err != nil {
+		t.Fatalf("restore previous settings: %v", err)
+	}
+	if _, err := f.manager.Send(ctx, a, "second turn"); err != nil {
+		t.Fatal(err)
+	}
+	var next *wsCompactProc
+	wstestutil.Wait(t, "second turn dispatched to a new process", func() (bool, string) {
+		next = f.claude.latest()
+		if next == old {
+			return false, "still the old process"
+		}
+		sends, _ := next.sent()
+		return strings.Contains(strings.Join(sends, "\n"), "second turn"), fmt.Sprint(sends)
+	})
+	settleMini(t, f.r, mini.MiniReplyID, next, "done again")
+	if got := miniRecord(t, f.r, mini.MiniReplyID).HolderID; got == before.HolderID {
+		t.Fatalf("old holder %q was not retired", got)
+	}
+	st, err := f.manager.SetHarness(ctx, a, BackendCodex, "", "codex-mini", "medium")
+	if err != nil {
+		t.Fatalf("switch after the old holder was retired: %v", err)
+	}
+	if rec := miniRecord(t, f.r, mini.MiniReplyID); st.MiniReplyID != mini.MiniReplyID || rec.Backend != BackendCodex || rec.HolderID != "" {
+		t.Fatalf("switched mini: %+v / %+v", st, rec)
 	}
 }
 
