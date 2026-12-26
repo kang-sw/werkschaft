@@ -278,19 +278,6 @@
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
     },
-    "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
-      "registered_at": "2026-12-15T13:15:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:43:16Z",
-        "impl": {
-          "branch": "impl/develop/botch-maybe-swoop"
-        }
-      }
-    },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
     },
@@ -304,7 +291,14 @@
       "registered_at": "2026-12-19T06:35:31Z"
     },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
-      "registered_at": "2026-12-21T04:53:47Z"
+      "registered_at": "2026-12-21T04:53:47Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T06:39:25Z"
+      }
     },
     "261221-epic-declarative-interactive-card-system": {
       "registered_at": "2026-12-21T11:02:31Z"
