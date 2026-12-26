@@ -436,7 +436,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T18:59:06Z"
+        "touched_at": "2026-12-26T18:59:33Z",
+        "impl": {
+          "branch": "impl/develop/proxy-edge-crib"
+        }
       }
     },
     "261226-bug-shared-host-worker-shard-pool-split": {
