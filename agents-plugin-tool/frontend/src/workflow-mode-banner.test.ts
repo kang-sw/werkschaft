@@ -355,6 +355,29 @@ class FakeDocument {
     this.windowEvents.emit("pointerup", fakeEvent(el));
   }
 
+  pointerCancel(el: FakeElement): void {
+    this.windowEvents.emit("pointercancel", fakeEvent(el));
+  }
+
+  /** hold-confirm.js watches element blur from the document's capture phase. */
+  blur(el: FakeElement): void {
+    for (const fn of [...(this.listeners.get("blur") ?? [])]) fn(fakeEvent(el) as unknown as Event);
+  }
+
+  /** Window capture, then the focused element, then document listeners. */
+  keyDownOn(el: FakeElement, key: string, repeat = false): { defaultPrevented: boolean } {
+    const event = fakeEvent(el, { key, repeat });
+    this.windowEvents.emit("keydown", event);
+    if (event.stopped) return event;
+    el.events.emit("keydown", event);
+    for (const fn of [...(this.listeners.get("keydown") ?? [])]) fn(event as unknown as Event);
+    return event;
+  }
+
+  keyUpOn(el: FakeElement, key: string): void {
+    this.windowEvents.emit("keyup", fakeEvent(el, { key }));
+  }
+
   /** Window capture first; a hold cancelled by Escape swallows the key. */
   pressEscape(el: FakeElement): void {
     const event = fakeEvent(el, { key: "Escape" });
@@ -897,6 +920,8 @@ const teardowns: Array<[string, (f: ReturnType<typeof createFixture>) => void]> 
   }],
   ["reset()", (f) => f.ctl.reset()],
   ["dispose()", (f) => f.ctl.dispose()],
+  ["pointercancel", (f) => f.doc.pointerCancel(f.button("apply")!)],
+  ["blur", (f) => f.doc.blur(f.button("apply")!)],
 ];
 
 for (const [name, teardown] of teardowns) {
@@ -971,6 +996,9 @@ test("Later and Escape still dismiss a card with an armed hold control", () => {
 test("without WsHoldConfirm apply is disabled and a click posts nothing", () => {
   const f = drawn({ hold: false });
   assert.equal(f.button("apply")?.disabled, true);
+  // A control that cannot be held must not advertise the hold.
+  assert.equal(f.button("apply")?.getAttribute("title"), null);
+  assert.equal(f.button("apply")?.getAttribute("aria-description"), null);
   f.clickAct("apply");
   f.doc.scheduler.drain();
   assert.equal(f.posts.length, 0);
@@ -992,6 +1020,7 @@ test("a target that changed before the next draw confirms the mode shown on the 
 for (const [name, next] of [
   ["null", null],
   ["compacting", staleState({ compacting: true })],
+  ["another lead", staleState({ id: "lead-2" })],
 ] as const) {
   test(`a state that turns ${name} before the next draw posts nothing`, () => {
     const f = drawn();
@@ -1004,3 +1033,55 @@ for (const [name, next] of [
     assert.equal(f.posts.length, 0);
   });
 }
+
+test("Later clicked before the next draw keeps a ready hold from posting", () => {
+  const f = drawn();
+  const apply = f.button("apply")!;
+  f.doc.pointerDown(apply);
+  f.doc.fireTimer(500);
+  f.clickAct("later");
+  assert.equal(apply.getAttribute("data-hold-state"), "ready", "the card is not redrawn yet");
+  f.doc.pointerUp(apply);
+  assert.equal(f.posts.length, 0);
+  f.doc.scheduler.drain();
+  assert.equal(f.card(), null);
+  assert.equal(f.posts.length, 0);
+});
+
+for (const [name, key] of [["Enter", "Enter"], ["Space", " "]] as const) {
+  test(`apply posts once after a 500ms ${name} hold`, () => {
+    const f = drawn();
+    const apply = f.button("apply")!;
+    assert.equal(f.doc.keyDownOn(apply, key).defaultPrevented, true, "no native click");
+    assert.equal(apply.getAttribute("data-hold-state"), "holding");
+    f.doc.fireTimer(500);
+    f.doc.keyDownOn(apply, key, true);
+    assert.equal(f.doc.armed(500), 0, "a repeat does not rearm");
+    assert.equal(f.posts.length, 0, "readiness alone does not post");
+    f.doc.keyUpOn(apply, key);
+    f.doc.keyUpOn(apply, key);
+    f.doc.scheduler.drain();
+    assert.deepEqual(f.posts.map((p) => p.body), [{ expected_mode: "vanilla" }]);
+  });
+}
+
+test("a key still down across a redraw does not arm the new apply button", () => {
+  const f = drawn();
+  const before = f.button("apply")!;
+  before.focus();
+  f.doc.keyDownOn(before, "Enter");
+  assert.equal(before.getAttribute("data-hold-state"), "holding");
+
+  f.ctl.draw(staleState({ workflow_mode_effective: "custom" }));
+  f.doc.scheduler.drain();
+  const after = f.button("apply")!;
+  assert.notEqual(after, before);
+  assert.equal(f.doc.activeElement, after);
+
+  assert.equal(f.doc.keyDownOn(after, "Enter", true).defaultPrevented, true, "no native click");
+  assert.equal(after.getAttribute("data-hold-state"), null);
+  assert.equal(f.doc.armed(500), 0);
+  f.doc.keyUpOn(after, "Enter");
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 0);
+});

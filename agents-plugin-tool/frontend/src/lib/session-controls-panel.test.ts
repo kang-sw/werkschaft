@@ -638,3 +638,40 @@ test('draft sidecar emits on a single click even with WsHoldConfirm installed', 
   row(h, 'whiteboardSidecar').click();
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 });
+
+const draftInterruptions: Array<[string, (h: Harness) => void]> = [
+  ['a busy update', h => { h.panel.update(liveOn({ busy: true })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of draftInterruptions) {
+  test('draft sidecar press interrupted by ' + name + ' emits nothing', () => {
+    const h = mountPanel(liveOn(), { surface: 'new' });
+    const sidecar = row(h, 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, false);
+    pointer(h.dom, sidecar, 'pointerdown');
+    interrupt(h);
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, []);
+  });
+}
+
+const disabledSidecars: Array<[string, Partial<PanelState>, boolean, string]> = [
+  ['unsupported', { sidecarSupported: false }, true, 'js.controls.unsupported'],
+  ['busy', { sidecarBusy: true }, true, 'js.controls.sidecar_busy'],
+  ['missing WsHoldConfirm', {}, false, 'js.controls.sidecar_hint'],
+];
+
+for (const [name, over, hold, description] of disabledSidecars) {
+  test('a live sidecar disabled by ' + name + ' does not advertise the hold', () => {
+    const enabled = row(mountPanel(liveOn()), 'whiteboardSidecar');
+    assert.equal(enabled.disabled, false);
+    const sidecar = row(mountPanel(liveOn(over), {}, { hold }), 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, true);
+    for (const attribute of ['title', 'aria-description']) {
+      assert.equal(enabled.getAttribute(attribute), 'js.controls.sidecar_hint · js.hold.hint');
+      assert.equal(sidecar.getAttribute(attribute), description);
+    }
+  });
+}
