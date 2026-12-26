@@ -81,7 +81,9 @@ func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []re
 	var origins []EventOrigin
 	collect := func(e eventIndex, origin EventOrigin) {
 		scope := originScope(origin) + "/"
-		if calls[scope+e.CallID] || calls[scope+e.ParentID] || requests[scope+e.RequestPrev] {
+		// A request's own events count too: its ctx may arrive on a later
+		// event of the same request (Codex usage after its tool calls).
+		if calls[scope+e.CallID] || calls[scope+e.ParentID] || requests[scope+e.RequestID] || requests[scope+e.RequestPrev] {
 			out = append(out, e.projection())
 			origins = append(origins, origin)
 		}

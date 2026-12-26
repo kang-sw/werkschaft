@@ -46,7 +46,7 @@ func contextSourceMatches(seg retainedSegment, c *pageSegment, calls, requests m
 	}
 	scope := segmentScope(seg, c) + "/"
 	for _, e := range c.events {
-		if calls[scope+e.CallID] || calls[scope+e.ParentID] || requests[scope+e.RequestPrev] {
+		if calls[scope+e.CallID] || calls[scope+e.ParentID] || requests[scope+e.RequestID] || requests[scope+e.RequestPrev] {
 			return true
 		}
 	}
