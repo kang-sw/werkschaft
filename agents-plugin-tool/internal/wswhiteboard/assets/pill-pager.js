@@ -349,9 +349,12 @@
     if (moved) report();
   }
   // The board's scroller, found structurally (no layout read): the
-  // dashboard's board column, else the page viewport (the whiteboard page).
+  // dashboard's board column where its layout makes it the scroller (the
+  // live, history and worktree grids; dashboard-board-controls.css keys the
+  // same selector), else the page viewport (the whiteboard page, and the
+  // dashboard's board-first page, whose #bcol does not scroll).
   function scrollRoot(el) {
-    return (el.closest && el.closest("#bcol")) || null;
+    return (el.closest && el.closest(".dgrid:is(.live, .history, .worktree) > #bcol")) || null;
   }
   function edgeOf(root) {
     var key = root || d, e = st.edges.get(key);
