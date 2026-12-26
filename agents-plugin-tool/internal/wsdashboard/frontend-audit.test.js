@@ -8,6 +8,12 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const winSrc = readAssetSource('wsdashboard', 'dashboard-audit-window.js');
 const ctrlSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
 
+const enTable = JSON.parse(fs.readFileSync(__dirname + '/../wsi18n/tables/en.json', 'utf8'));
+// The shipped English strings, for assertions on composed metric text.
+const enT = (key, ...args) => (enTable[key] || key).replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
+const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
+const jsonAnswer = (body) => ({ ok: true, status: 200, async json() { return JSON.parse(JSON.stringify(body)); } });
+
 function loadAuditWindowHelpers() {
   const ctx = {
     Math,
@@ -681,6 +687,7 @@ test('estimated compaction renders banner, localized meta row, and au-est window
 
 test('estimated context size formats (in+out)/4 uniformly across parallel calls and upgrades error icons', async () => {
   const h = loadAuditWindowHelpers();
+  h.wsT = enT;
   assert.equal(h.auEstContextTokens(0, 0), 0);
   assert.equal(h.auEstContextText(0, 0), '');
   assert.equal(h.auEstContextTokens(1, 0), 1);
@@ -692,11 +699,11 @@ test('estimated context size formats (in+out)/4 uniformly across parallel calls 
   assert.equal(h.auEstContextText(0, 4800000), '+1.2M');
   assert.equal(
     h.auEstContextTitle(2048, 5325, null),
-    '~1.8k tok (in 2.0 KB + out 5.2 KB)'
+    'Est. ~1.8k tok (in 2.0 KB + out 5.2 KB)'
   );
   assert.equal(
     h.auEstContextTitle(2048, 5325, { ctx_before: 12000, ctx_after: 14500 }),
-    '~1.8k tok (in 2.0 KB + out 5.2 KB) · 12000 → 14500'
+    'Request ctx +2.5k (12000 → 14500, shared across parallel calls) · Est. ~1.8k tok (in 2.0 KB + out 5.2 KB)'
   );
 
   // Hydration: parallel siblings sharing request_id BOTH get +(in+out)/4 (no "·"),
@@ -732,15 +739,16 @@ test('estimated context size formats (in+out)/4 uniformly across parallel calls 
   ctrl.convo.appendChild(r1);
   ctrl.convo.appendChild(r2);
 
+  ctrl.ctx.wsT = enT;
   await ctrl.ctx.WsAudit.hydrate();
-  assert.equal(r1.querySelector('.au-tok').textContent, '+1.8k');
+  assert.equal(r1.querySelector('.au-tok').textContent, '~+1.8k est.');
   assert.equal(r1.querySelector('.au-tok').classList.contains('au-sib'), false);
-  assert.equal(r1.querySelector('.au-tok').title, '~1.8k tok (in 2.0 KB + out 5.2 KB) · 10000 → 12500');
+  assert.equal(r1.querySelector('.au-tok').title, 'Request ctx +2.5k (10000 → 12500, shared across parallel calls) · Est. ~1.8k tok (in 2.0 KB + out 5.2 KB)');
   assert.equal(r1.querySelector('.au-mk use').getAttribute('href'), '#i-check');
 
-  assert.equal(r2.querySelector('.au-tok').textContent, '+300', 'parallel sibling shows own +(in+out)/4, not dot placeholder');
+  assert.equal(r2.querySelector('.au-tok').textContent, '~+300 est.', 'parallel sibling shows own +(in+out)/4, not dot placeholder');
   assert.equal(r2.querySelector('.au-tok').classList.contains('au-sib'), false);
-  assert.equal(r2.querySelector('.au-tok').title, '~300 tok (in 400 B + out 800 B) · 10000 → 12500');
+  assert.equal(r2.querySelector('.au-tok').title, 'Request ctx +2.5k (10000 → 12500, shared across parallel calls) · Est. ~300 tok (in 400 B + out 800 B)');
   assert.equal(r2.classList.contains('au-fail'), true);
   assert.equal(r2.classList.contains('au-done'), false);
   assert.equal(r2.querySelector('.au-mk use').getAttribute('href'), '#i-x', 'error hydration swaps check icon to x');
@@ -775,10 +783,11 @@ test('hydration keeps walking backward when tool_result precedes tool_call acros
   r.classList.add('au-done');
   ctrl.convo.appendChild(r);
 
+  ctrl.ctx.wsT = enT;
   await ctrl.ctx.WsAudit.hydrate();
   assert.equal(urls.length, 2, 'must walk backward to fetch matching tool_call');
-  assert.equal(r.querySelector('.au-tok').textContent, '+300');
-  assert.equal(r.querySelector('.au-tok').title, '~300 tok (in 400 B + out 800 B)');
+  assert.equal(r.querySelector('.au-tok').textContent, '~+300 est.');
+  assert.equal(r.querySelector('.au-tok').title, 'Est. ~300 tok (in 400 B + out 800 B)');
   assert.equal(r.querySelector('.au-dur').textContent, '1.5s');
   assert.equal(r.getAttribute('data-au-hydrated'), '1');
 });
@@ -988,7 +997,7 @@ test('audit display preserves independent .au-att badge and call inspector links
   assert.equal(r1.getAttribute('data-au-hydrated'), '1');
   assert.equal(r1.querySelector('.au-att').hidden, false);
   assert.equal(r1.querySelector('.au-att').textContent, '+3');
-  assert.equal(r1.querySelector('.au-tok').textContent, '+300');
+  assert.equal(r1.querySelector('.au-tok').textContent, '~+300 est.');
   assert.equal(r2.getAttribute('data-au-hydrated'), '1');
   assert.equal(r2.querySelector('.au-att').hidden, true);
   assert.equal(r2.querySelector('.au-att').textContent, '');
@@ -1371,4 +1380,168 @@ test('delegated window click toggles a chip', () => {
   assert.deepEqual([raw.hidden, btn.textContent, attrs['aria-expanded'], box['data-au-b64']], [false, 'hide it', 'true', 'expanded']);
   click();
   assert.deepEqual([raw.hidden, btn.textContent, attrs['aria-expanded'], box['data-au-b64']], [true, 'show it', 'false', 'collapsed']);
+});
+
+test('estimate label falls back without a translation and zero-byte rows still carry real ctx', async () => {
+  const ctrl = loadAuditControllerHarness(async () => jsonAnswer({
+    events: [
+      { id: 'e1', seq: 1, kind: 'tool_call', call_id: 'z', request_id: 'r', ctx_before: 100, ctx_after: 2100 },
+      { id: 'e2', seq: 2, kind: 'tool_call', call_id: 'k', ctx_before: 100, ctx_after: 200 }
+    ],
+    before: 'e1', after: 'e2', end: true
+  }));
+  assert.equal(ctrl.ctx.WsAudit.formatEstLabel('+1.8k'), '~+1.8k est.');
+  ctrl.ctx.wsT = enT;
+  const empty = makeCallRow(ctrl.makeEl, 'z');
+  const ssr = makeCallRow(ctrl.makeEl, 'k');
+  ssr.querySelector('.au-tok').textContent = '+7';
+  ctrl.convo.appendChild(empty);
+  ctrl.convo.appendChild(ssr);
+  await ctrl.ctx.WsAudit.hydrate();
+  assert.equal(empty.querySelector('.au-tok').textContent, '');
+  assert.equal(empty.querySelector('.au-tok').title, 'Request ctx +2.0k (100 → 2100, shared across parallel calls)');
+  assert.equal(empty.getAttribute('data-au-ctx-pending'), null);
+  assert.equal(ssr.querySelector('.au-tok').textContent, '+7', 'no byte estimate keeps the server text');
+  assert.equal(ssr.querySelector('.au-tok').title, 'Request ctx +100 (100 → 200, shared across parallel calls)');
+});
+
+test('meta grid separates real ctx, byte estimate, outer bytes, inner bytes and images', () => {
+  const h = loadAuditWindowHelpers();
+  h.wsT = enT;
+  const rowsOf = (html) => [...html.matchAll(/<span class="au-k">([^<]*)<\/span><span class="au-v">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
+  const values = (rows, key) => rows.filter((r) => r[0] === key).map((r) => r[1]);
+  const outer = {
+    callId: 'do-1',
+    activeEnvelope: { id: 'e1', kind: 'tool_call', call_id: 'do-1', in_bytes: 2048 },
+    resultEnvelope: { id: 'e2', kind: 'tool_result', call_id: 'do-1', out_bytes: 5325, meta: { image_count: 2, image_bytes: 1536 } },
+    callSummary: { ctx_before: 10000, ctx_after: 12500 },
+    linkedEvents: [
+      { id: 'i1', kind: 'tool_call', subkind: 'fs.read', call_id: 'in-1', parent_id: 'do-1', orig_in_bytes: 100 },
+      { id: 'i2', kind: 'tool_result', subkind: 'fs.read', call_id: 'in-1', parent_id: 'do-1', orig_out_bytes: 4096, image_count: 9 },
+      { id: 'i3', kind: 'tool_call', subkind: 'git.log', call_id: 'in-2', orig_in_bytes: 999 },
+      { id: 'i4', kind: 'tool_call', subkind: 'git.log', call_id: 'in-3', parent_id: 'other', orig_in_bytes: 999 }
+    ]
+  };
+  const rows = rowsOf(h.auRenderMetaGrid(outer));
+  assert.deepEqual(values(rows, 'Request context (shared)'), ['+2.5k (10000 → 12500 · shared across parallel calls)']);
+  assert.deepEqual(values(rows, 'Estimated tokens (bytes)'), ['~+1.8k est. (in 2.0 KB + out 5.2 KB)']);
+  assert.deepEqual(values(rows, 'Outer payload bytes'), ['in 2.0 KB · out 5.2 KB']);
+  assert.deepEqual(values(rows, 'Inner ws/do bytes'), ['fs.read: in 100 B · out 4.0 KB'], 'only parent_id matches, never summed into outer');
+  assert.deepEqual(values(rows, 'Images'), ['2 (1.5 KB)']);
+  assert.ok(!rows.some((r) => r[0].startsWith('meta.')), 'metric meta keys are not repeated');
+
+  const inner = rowsOf(h.auRenderMetaGrid({
+    inspectEventId: 'i2',
+    activeEnvelope: { id: 'i2', kind: 'tool_result', meta: { orig_out_bytes: 2048, image_count: 1 } },
+    activeSummary: { ctx_before: 5 }
+  }));
+  assert.deepEqual(values(inner, 'Inner ws/do bytes'), ['out 2.0 KB']);
+  assert.deepEqual(values(inner, 'Images'), ['1'], 'unknown image bytes show the count alone');
+  assert.deepEqual(values(inner, 'Request context (shared)'), ['5 → —']);
+  assert.deepEqual(values(inner, 'Outer payload bytes'), [], 'unknown sizes are omitted, never zero');
+  assert.deepEqual(values(inner, 'Estimated tokens (bytes)'), []);
+});
+
+test('linked events and do-group rows label inner bytes', () => {
+  const h = loadAuditWindowHelpers();
+  h.wsT = enT;
+  const html = h.auRenderLinkedEventsTab({ linkedEvents: [
+    { id: 'i1', kind: 'tool_call', orig_in_bytes: 100 },
+    { id: 'i2', kind: 'tool_result' }
+  ] });
+  assert.equal(html.split('inner ').length - 1, 1);
+  assert.ok(html.includes('<span class="au-evmeta">inner in 100 B</span>'));
+  assert.equal(h.auInnerBadge([{ orig_in_bytes: 100 }, { orig_out_bytes: 2048 }]),
+    '<span class="au-evmeta">inner in 100 B · out 2.0 KB</span>');
+
+  const ctrl = loadAuditControllerHarness(async () => jsonAnswer({}));
+  ctrl.ctx.wsT = enT;
+  ctrl.ctx.WsAudit.openEvent('x');
+  const win = ctrl.ctx.WsAudit.windows()[0];
+  const panel = addPanel(ctrl, win);
+  Object.assign(win, { loading: false, errorState: null, tab: 'events', groupCalls: [
+    { id: 'c1', events: [{ kind: 'tool_call', subkind: 'fs.read', orig_in_bytes: 100 }, { kind: 'tool_result', orig_out_bytes: 2048 }] },
+    { id: 'c2', events: [{ kind: 'tool_call', subkind: 'fs.list' }] }
+  ] });
+  ctrl.ctx.WsAudit.renderWindow(win);
+  assert.ok(panel.innerHTML.includes('<span class="au-evmeta">inner in 100 B · out 2.0 KB</span></button>'));
+  assert.equal(panel.innerHTML.split('au-evmeta').length - 1, 1);
+});
+
+function addPanel(ctrl, win) {
+  const panel = ctrl.makeEl('DIV');
+  panel.className = 'au-panel';
+  let html = '';
+  Object.defineProperty(panel, 'innerHTML', { get: () => html, set: (v) => { html = v; } });
+  win.el.appendChild(panel);
+  return panel;
+}
+
+test('live conversation events re-read unresolved request ctx without polling (9569)', async () => {
+  const urls = [];
+  let resolved = false;
+  const call = (id, extra) => Object.assign({ id: 'e-' + id, seq: 1, kind: 'tool_call', call_id: id, in_bytes: 400 }, extra);
+  const summaries = () => ({
+    c1: call('c1', { request_id: 'r1', ctx_before: resolved ? 10000 : null, ctx_after: resolved ? 12500 : null }),
+    c2: call('c2', { seq: 2, ctx_before: null, ctx_after: null }),
+    c3: call('c3', { seq: 3, ctx_before: null, ctx_after: null })
+  });
+  const ctrl = loadAuditControllerHarness(async (url) => {
+    urls.push(url);
+    const u = new URL('http://localhost' + url);
+    if (u.pathname.includes('/audit/event/')) return jsonAnswer({ id: 'e-c1', kind: 'tool_call', call_id: 'c1', in_bytes: 400 });
+    const id = u.searchParams.get('call');
+    if (id) return jsonAnswer({ call: summaries()[id], events: [] });
+    if (u.searchParams.get('after')) return jsonAnswer({ events: [summaries().c3], before: 'e-c3', after: 'e-c3', end: false });
+    return jsonAnswer({ events: [summaries().c1, summaries().c2], before: 'e-c1', after: 'e-c2', end: true });
+  });
+  ctrl.ctx.wsT = enT;
+  const lookups = () => urls.filter((u) => u.includes('?call=')).map((u) => new URL('http://localhost' + u).searchParams.get('call'));
+  const emit = (type, detail) => ctrl.doc.dispatchEvent({ type, detail });
+  const r1 = makeCallRow(ctrl.makeEl, 'c1');
+  const r2 = makeCallRow(ctrl.makeEl, 'c2');
+  ctrl.convo.appendChild(r1);
+  ctrl.convo.appendChild(r2);
+  await ctrl.ctx.WsAudit.hydrate();
+  assert.equal(r1.getAttribute('data-au-ctx-pending'), '1');
+  assert.equal(r1.getAttribute('data-au-req-id'), 'r1');
+  assert.equal(r2.getAttribute('data-au-ctx-pending'), null, 'no request_id means never re-read');
+
+  ctrl.ctx.WsAudit.openCall('c1', r1);
+  await settle();
+  const win = ctrl.ctx.WsAudit.windows()[0];
+  const panel = addPanel(ctrl, win);
+  win.tab = 'meta';
+  urls.length = 0;
+
+  // A new forward event triggers one more look at the unresolved call.
+  const r3 = makeCallRow(ctrl.makeEl, 'c3');
+  ctrl.convo.appendChild(r3);
+  await ctrl.ctx.WsAudit.hydrate();
+  await settle();
+  assert.deepEqual(lookups(), ['c1']);
+  assert.equal(r1.getAttribute('data-au-ctx-pending'), '1', 'still unresolved, and nothing retries by itself');
+
+  resolved = true;
+  urls.length = 0;
+  emit('ws-entries-merged', {});
+  emit('ws-entries-merged', {});
+  await settle();
+  assert.deepEqual(lookups(), ['c1'], 'in-flight reads coalesce');
+  assert.ok(r1.querySelector('.au-tok').title.startsWith('Request ctx +2.5k (10000 → 12500'), 'cached summary replaced by id');
+  assert.equal(r1.getAttribute('data-au-ctx-pending'), null);
+  assert.equal(win.callSummary.ctx_after, 12500);
+  assert.ok(panel.innerHTML.includes('+2.5k (10000 → 12500 · shared across parallel calls)'), 'open meta grid refreshes');
+
+  urls.length = 0;
+  emit('ws-entries-merged', {});
+  emit('ws-call-details-updated', { el: { querySelector: () => r2 }, completed: true, fromHydration: true });
+  await ctrl.ctx.WsAudit.hydrate();
+  await settle();
+  assert.deepEqual(urls, [], 'resolved rows, hydration echoes and hydrated rows cause no request');
+
+  emit('ws-call-summary-synced', { el: { querySelector: () => r2 }, completed: true });
+  await settle();
+  assert.deepEqual(lookups(), ['c2'], 'a completed call is re-read whatever its ctx state');
+  assert.equal(urls.length, 1);
 });

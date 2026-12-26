@@ -70,18 +70,51 @@
     return est > 0 ? auFmtCompactTok(est) : "";
   }
 
+  function auKnownNum(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+
+  function auHasCtx(s) {
+    return !!s && typeof s.ctx_before === "number" && typeof s.ctx_after === "number" &&
+      isFinite(s.ctx_before) && isFinite(s.ctx_after);
+  }
+
+  // "in X \u00b7 out Y" over the known sides only; "" when neither is known.
+  function auBytesSides(inB, outB) {
+    var parts = [];
+    if (auKnownNum(inB)) parts.push("in " + auFmtBytes(inB));
+    if (auKnownNum(outB)) parts.push("out " + auFmtBytes(outB));
+    return parts.join(" \u00b7 ");
+  }
+
+  // ws/do inner pre-preview sizes, from envelopes (meta) or summaries.
+  function auInnerSides(sources) {
+    var inB, outB;
+    sources.forEach(function (src) {
+      [src, src && src.meta].forEach(function (o) {
+        if (!o) return;
+        if (inB === undefined && auKnownNum(o.orig_in_bytes)) inB = o.orig_in_bytes;
+        if (outB === undefined && auKnownNum(o.orig_out_bytes)) outB = o.orig_out_bytes;
+      });
+    });
+    return auBytesSides(inB, outB);
+  }
+
+  function auInnerBadge(events) {
+    var sides = auInnerSides(events);
+    return sides ? '<span class="au-evmeta">' + auEsc(wsT("js.audit.bytes.inner", sides)) + "</span>" : "";
+  }
+
   function auEstContextTitle(inBytes, outBytes, summary) {
     var inB = typeof inBytes === "number" && isFinite(inBytes) && inBytes > 0 ? inBytes : 0;
     var outB = typeof outBytes === "number" && isFinite(outBytes) && outBytes > 0 ? outBytes : 0;
     var est = auEstContextTokens(inB, outB);
     var parts = [];
+    // Real usage is per request, so parallel calls share it.
+    if (auHasCtx(summary)) {
+      parts.push(wsT("js.audit.tok.ctx", auFmtCompactTok(summary.ctx_after - summary.ctx_before), summary.ctx_before, summary.ctx_after));
+    }
     if (est > 0) {
       var tok = auFmtCompactTok(est).replace(/^\+/, "");
-      parts.push("~" + tok + " tok (in " + auFmtBytes(inB) + " + out " + auFmtBytes(outB) + ")");
-    }
-    if (summary && typeof summary.ctx_before === "number" && typeof summary.ctx_after === "number" &&
-        isFinite(summary.ctx_before) && isFinite(summary.ctx_after)) {
-      parts.push(summary.ctx_before + " \u2192 " + summary.ctx_after);
+      parts.push(wsT("js.audit.tok.est.title", tok, auFmtBytes(inB), auFmtBytes(outB)));
     }
     return parts.join(" \u00b7 ");
   }
@@ -532,7 +565,11 @@
       if (summary.duration_ms != null) push(wsT("js.audit.meta.duration"), summary.duration_ms + " ms");
       if (summary.request_id) push(wsT("js.audit.meta.request"), summary.request_id);
       if (summary.ctx_before != null || summary.ctx_after != null) {
-        push(wsT("js.audit.meta.ctx"), (summary.ctx_before != null ? summary.ctx_before : "\u2014") + " \u2192 " + (summary.ctx_after != null ? summary.ctx_after : "\u2014"));
+        var cb = summary.ctx_before != null ? summary.ctx_before : "\u2014";
+        var ca = summary.ctx_after != null ? summary.ctx_after : "\u2014";
+        push(wsT("js.audit.meta.ctx_real"), auHasCtx(summary)
+          ? wsT("js.audit.meta.ctx_delta", auFmtCompactTok(ca - cb), cb, ca)
+          : cb + " \u2192 " + ca);
       }
     }
     var mergedMeta = Object.create(null);
@@ -551,15 +588,49 @@
     var keys = Object.keys(mergedMeta).sort();
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
-      if (k === "signature_only" || k === "estimated") continue;
+      if (/^(signature_only|estimated|orig_in_bytes|orig_out_bytes|image_count|image_bytes)$/.test(k)) continue;
       var val = mergedMeta[k];
       push("meta." + k, typeof val === "object" ? JSON.stringify(val) : String(val));
     }
     if (ev || resEv) {
-      var inBytes = ev ? (ev.in_bytes || 0) : 0;
-      var outBytes = resEv ? (resEv.out_bytes || 0) : (ev ? (ev.out_bytes || 0) : 0);
-      var rawBytes = ev ? (ev.raw_bytes || 0) : 0;
-      push(wsT("js.audit.meta.bytes"), "in " + inBytes + " \u00b7 out " + outBytes + " \u00b7 raw " + rawBytes);
+      var inBytes = ev ? ev.in_bytes : undefined;
+      var outBytes = resEv ? resEv.out_bytes : (ev ? ev.out_bytes : undefined);
+      var est = auEstContextTokens(inBytes, outBytes);
+      if (est > 0) {
+        var estSides = [];
+        if (auKnownNum(inBytes)) estSides.push("in " + auFmtBytes(inBytes));
+        if (auKnownNum(outBytes)) estSides.push("out " + auFmtBytes(outBytes));
+        push(wsT("js.audit.meta.tok_est"), wsT("js.audit.tok.est", auFmtCompactTok(est)) + " (" + estSides.join(" + ") + ")");
+      }
+      var outer = auBytesSides(inBytes, outBytes);
+      if (ev && auKnownNum(ev.raw_bytes)) outer += (outer ? " \u00b7 " : "") + "raw " + auFmtBytes(ev.raw_bytes);
+      push(wsT("js.audit.meta.outer_bytes"), outer);
+    }
+    // Inner sizes are never added to the outer payload. An outer call shows
+    // only those of events that name it as parent, one row per inner call.
+    var own = auInnerSides([ev, resEv, summary]);
+    var outerId = (ev && ev.call_id) || (summary && summary.call_id) || win.callId;
+    if (own) push(wsT("js.audit.meta.inner_bytes"), own);
+    else if (!win.inspectEventId && outerId) {
+      var inner = new Map();
+      (win.linkedEvents || []).forEach(function (x) {
+        if (!x || x.parent_id !== outerId) return;
+        var key = x.call_id || x.id;
+        if (!inner.has(key)) inner.set(key, []);
+        inner.get(key).push(x);
+      });
+      inner.forEach(function (list, key) {
+        var sides = auInnerSides(list);
+        if (sides) push(wsT("js.audit.meta.inner_bytes"), (list[0].subkind || key) + ": " + sides);
+      });
+    }
+    var img = [ev && ev.meta, resEv && resEv.meta, summary].find(function (o) {
+      return o && auKnownNum(o.image_count) && o.image_count > 0;
+    });
+    if (img) {
+      push(wsT("js.audit.meta.images"), auKnownNum(img.image_bytes)
+        ? wsT("js.audit.meta.images_bytes", img.image_count, auFmtBytes(img.image_bytes))
+        : img.image_count);
     }
     if (!rows.length) return '<div class="au-state">' + auEsc(wsT("js.audit.part.empty")) + "</div>";
     return '<div class="au-meta">' + rows.map(function (r) {
@@ -600,7 +671,7 @@
       return '<li><button type="button" class="au-evrow" data-au-ev="' + auEsc(ev.id) + '">' +
         '<span class="au-evkind">' + auEsc(ev.kind + (ev.subkind ? ":" + ev.subkind : "")) + "</span>" +
         '<span class="au-evtitle" title="' + auEsc(title) + '">' + auEsc(title) + "</span>" +
-        (meta ? '<span class="au-evmeta">' + auEsc(meta) + "</span>" : "") +
+        (meta ? '<span class="au-evmeta">' + auEsc(meta) + "</span>" : "") + auInnerBadge([ev]) +
         "</button></li>";
     }).join("") + "</ul>";
   }
