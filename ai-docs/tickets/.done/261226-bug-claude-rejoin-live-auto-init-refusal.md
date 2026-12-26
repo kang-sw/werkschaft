@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 284690c0bd67a242
 sage-review-completeness-reviewed: 284690c0bd67a242
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Post-Reload Live system/init Permission-Mode Refusal for Reattached Claude Native-Auto Workers (#560)
