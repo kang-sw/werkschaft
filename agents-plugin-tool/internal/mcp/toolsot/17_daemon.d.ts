@@ -145,7 +145,7 @@ declare namespace ws {
        * For open_settings: optional settings section.
        * @wireOmit
        */
-      section?: "workflow" | "appearance" | "scenery" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters" | "about";
+      section?: "workflow" | "appearance" | "scenery" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "http_auth" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters" | "about";
       /**
        * For open_settings: optional session reply ID context.
        * @wireOmit

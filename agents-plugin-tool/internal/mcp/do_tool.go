@@ -799,7 +799,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); canonical == curlTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); canonical == curlTool || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}
