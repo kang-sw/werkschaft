@@ -200,7 +200,7 @@ func TicketsClose(root string, runner GitRunner, opts TicketCloseOptions) (Ticke
 	// scan logic is not duplicated between tickets.close and tickets.verify's
 	// .done/.dropped branch.
 	if raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(newPath))); err == nil {
-		if warning := ticketUnresolvedPhaseWarning(string(raw)); warning != "" {
+		if warning := ticketUnresolvedPhaseWarning(string(raw), true); warning != "" {
 			result.Tip = AppendTip(result.Tip, warning)
 		}
 	}
