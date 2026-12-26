@@ -302,7 +302,14 @@
       }
     },
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
-      "registered_at": "2026-12-15T13:15:42Z"
+      "registered_at": "2026-12-15T13:15:42Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:42:57Z"
+      }
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
