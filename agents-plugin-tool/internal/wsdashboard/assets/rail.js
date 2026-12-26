@@ -484,6 +484,7 @@
     { cls: "bu", mini: 24 },
     { cls: "bu-nokbd", keys: ".camera-toggle .wcam-kbd" }
   ];
+  var BOT_MINI = BOT_STAGES.findIndex(function (s) { return s.mini; });
   // The one stage that folds labels, and the room to spare before they return.
   var BOT_LABELS = BOT_STAGES.findIndex(function (s) { return s.labels; }), BOT_LABEL_MARGIN = 16;
   // botLabelRoom is the width a left-cell .bot-btn gives back when its label
@@ -513,7 +514,7 @@
   // botRoom returns the right cell's room as a function of the px the left cell
   // gives back. inner is the bar's three tracks, left the left cell at its
   // natural width, folded what it gives back right now, and track the measured
-  // .bot-usage-room. Without an alert the right cell may take all the left one
+  // .bot-usage-room. In the base grid the right cell may take all the left one
   // leaves. The symmetric grid instead centres the alert between two equal side
   // tracks until the left cell needs more than its half, so there a narrower
   // left cell helps only while it is the wider side.
@@ -533,14 +534,16 @@
   //   - Folded labels return only with BOT_LABEL_MARGIN to spare, so a live
   //     right-side width does not toggle them. Nothing else depends on the state.
   //   - Where CSS folds the labels (<= 600px) their stage is always on, so the
-  //     handle stays compact beside icons.
-  //   - Beside an alert the right cell is capped at half of what the alert leaves.
+  //     handle stays compact beside icons. A visible alert sets the minimum
+  //     stage to mini there. Its truncated width depends on the stage itself.
+  //   - Beside a centred alert the right cell is capped at half of what the alert leaves.
   //     When that cap is too narrow for the compact handle, folding the left cell
   //     cannot help it: the left cell stays as it is and the handle steps down,
   //     unless the labels are what the narrower handle lacks room for, or leave
   //     the right cell no room at all.
-  function botPick(needs, freed, available, folded, off) {
-    var stage = 0, n = BOT_STAGES.length, spare = folded ? BOT_LABEL_MARGIN : 0;
+  function botPick(needs, freed, available, folded, off, alertShown) {
+    var stage = off && alertShown ? BOT_MINI + 1 : 0;
+    var n = BOT_STAGES.length, spare = folded ? BOT_LABEL_MARGIN : 0;
     var room = available(0) + 0.5, cap = available(Infinity) + 0.5;
     while (stage < n && needs[stage] > available(freed[stage]) + 0.5) stage++;
     if (stage <= BOT_LABELS && (off || needs[BOT_LABELS] + spare > room)) stage = BOT_LABELS + 1;
@@ -593,7 +596,7 @@
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
     // Per stage: the handle text, the left-cell buttons and text, and the swapped-in text it acts on.
-    var widths = new Map(), meters = 0, texts = [], buttons = [], keys = [], swaps = [], left, button, pending, stopped = false;
+    var widths = new Map(), meters = 0, texts = [], buttons = [], keys = [], swaps = [], left, button, alertSlot, pending, stopped = false;
     // What each stage gives back, in the handle (pill) and in the left cell.
     function stageGives() {
       var style = button && meters ? win.getComputedStyle(button) : null;
@@ -651,7 +654,7 @@
         freed.push(freed[i] + gives[i].left);
       });
       var off = buttons[BOT_LABELS].some(function (el) { return botLabelsOff(el, widths); });
-      var on = botPick(needs, freed, available, cl.contains(BOT_STAGES[BOT_LABELS].cls), off);
+      var on = botPick(needs, freed, available, cl.contains(BOT_STAGES[BOT_LABELS].cls), off, widths.has(alertSlot));
       if (BOT_STAGES.every(function (s, i) { return cl.contains(s.cls) === on[i]; })) return;
       function apply() {
         if (stopped) return;
@@ -665,7 +668,7 @@
     function observe(el) { ro.observe(el, { box: "border-box" }); }
     function pick(root, sel) { return root && sel ? Array.prototype.slice.call(root.querySelectorAll(sel)) : []; }
     // drawFooter replaces the button's children. Only rebind on structural
-    // changes to the flex rows, never on nested lock/count text edits.
+    // changes to the rows or alert slot, never on nested text edits.
     function bind() {
       if (stopped) return;
       if (pending) pending.cancel();
@@ -677,6 +680,8 @@
       changes.observe(bar, { childList: true });
       right = bar.querySelector("#slot-bot-right, .bot-right");
       left = bar.querySelector("#slot-bot-left, .bot-left");
+      var center = bar.querySelector("#slot-bot-center, .bot-center");
+      alertSlot = bar.querySelector("#talert");
       button = right && right.querySelector(".usage-toggle");
       // drawFooter rebuilds every meter with the button's children.
       if (button) meters = button.querySelectorAll(".qm").length;
@@ -687,6 +692,8 @@
       if (!right) return;
       observe(bar);
       observe(room);
+      // Showing or hiding the alert can leave every other observed box unchanged.
+      if (alertSlot) observe(alertSlot);
       Array.prototype.forEach.call(right.children, function (el) { if (el !== button) observe(el); });
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
@@ -701,6 +708,7 @@
       });
       changes.observe(right, { childList: true });
       if (left) changes.observe(left, { childList: true });
+      if (center) changes.observe(center, { childList: true });
       if (button) changes.observe(button, { childList: true });
     }
     var changes = new win.MutationObserver(bind);
@@ -714,6 +722,7 @@
       buttons = [];
       keys = [];
       swaps = [];
+      alertSlot = null;
       ro.disconnect();
       changes.disconnect();
       room.remove();

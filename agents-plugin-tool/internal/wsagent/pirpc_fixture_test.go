@@ -138,7 +138,8 @@ func (f *piFixtureHolders) Input(id string, data []byte, eof bool) error {
 	var open piFixtureOpen
 	if json.Unmarshal(data, &open) != nil || !open.valid(spawn.Env["PI_CODING_AGENT_DIR"]) || open.MCP == nil ||
 		!shared || key.Harness != BackendPiRPC || key.Profile == "" ||
-		!slices.Equal(spawn.Argv, []string{fakeHarness("pi"), "--mux"}) ||
+		!slices.Equal(spawn.Argv, []string{fakeHarness("pi"), "--mux", shardRoleLead}) &&
+			!slices.Equal(spawn.Argv, []string{fakeHarness("pi"), "--mux", shardRoleWorker}) ||
 		!filepath.IsAbs(spawn.Cwd) || spawn.Cwd == open.Cwd || len(spawn.Input) != 0 {
 		return errors.New("invalid Pi shard launch or private open")
 	}

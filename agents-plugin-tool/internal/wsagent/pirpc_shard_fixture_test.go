@@ -39,7 +39,9 @@ func init() {
 		if err := servePiTestHolder(); err != nil {
 			os.Exit(2)
 		}
-	case len(os.Args) == 3 && filepath.Base(os.Args[1]) == "pi-mux-host.mjs" && filepath.IsAbs(os.Args[1]):
+	case (len(os.Args) == 3 && os.Args[2] != "--mux" ||
+		len(os.Args) == 4 && os.Args[2] == "--mux" && (os.Args[3] == shardRoleLead || os.Args[3] == shardRoleWorker)) &&
+		filepath.Base(os.Args[1]) == "pi-mux-host.mjs" && filepath.IsAbs(os.Args[1]):
 		if !servePiTestHost(os.Args[2]) {
 			os.Exit(3)
 		}

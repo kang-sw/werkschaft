@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: cd56f4c3881eb59a
 sage-review-completeness-reviewed: cd56f4c3881eb59a
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # One Enter in the composer stores two newlines in modifier-send mode
@@ -116,3 +117,31 @@ Verification (run from `agents-plugin-tool/`):
 - Focused headless Chromium regression test (failing before the fix, passing after) on a real dashboard page fixture (extending `testdata/draft-recovery.browser.cjs` or a new real-page composer browser fixture — not `composer-inline.browser.cjs`, which omits `WsMdEditor` and `dashboard-composer-keyboard.js`) covering modifier-send Enter at end-of-text (1× and 2×), mid-text, empty composer, draft save/restore, send, and any reproduced sibling Enter paths (`Shift+Enter`, `bangMode()`, `WsInput` `mod-send`).
 - Pure-Node composer unit/DOM harnesses: `node --test internal/wsdashboard/testdata/capsules.test.cjs internal/wsdashboard/testdata/composer-multiline.test.cjs internal/wsdashboard/testdata/composer-md-render.test.cjs internal/wsdashboard/testdata/composer-md-ime-undo.test.cjs internal/wsdashboard/testdata/composer-indent-highlight.test.cjs internal/wsdashboard/testdata/ws-input.test.cjs` (including deterministic DOM/endpoint regressions in `capsules.test.cjs` and `md-editor` parity coverage for the reproduced root cause).
 - Targeted Go browser tests: `go test -tags browser -run '^(TestSettingsAndEmptyRootBrowser|TestDashboardDraftRecoveryBrowser|TestComposerInlineBrowser)$' ./internal/wsdashboard` (plus any new Go browser test added), and `go test -tags browser -run '^TestSelectionNoteBrowser$' ./internal/wsdashboard` (pre-existing red on `develop` per `5cc18185d4` / `261227-chore-browser-test-stale-expectations-and-fixtures` Phase 2 — only needs no new failure vs the `develop` baseline until that ticket lands).
+
+### Result (4b8575ab) - 2026-12-27
+
+- **Root cause & intermittency condition (reproduced in headless Chromium on base `b7c65926c4`):**
+  - Intermittency depends deterministically on whether `WsMdEditor`'s rAF `reconcile()` has already rewritten `.wsc-editor` into `<span class="wsmd-line">` wrappers when `document.execCommand("insertText", false, "\n")` runs.
+  - Before rAF (`waitRaf=false`): 5/5 `'abc\n'` (`#text("abc"), DIV > BR`).
+  - After rAF (`waitRaf=true`): 5/5 `'abc\n\n'` (`SPAN.wsmd-line > #text("abc"), DIV > SPAN.wsmd-line > BR`; styled lines clone deeper wrappers, e.g., `DIV > SPAN.wsmd-line > SPAN.wsmd-marker > BR`).
+  - Both canonical DOM readers (`capsules-render.js` `read()` and `md-editor.js` `readEditorDom()`) previously exempted a trailing `<br>` as native caret filler only when its direct parent was `root`, `DIV`, or `P`, so the cloned `SPAN` inside the new `DIV` caused a second `"\n"`.
+  - Capsule-end caveat: pressing Enter directly after a `contenteditable="false"` capsule at line end inserts a single `<br>` directly inside a root-level `SPAN.wsmd-line` with no `DIV`, so inline-ancestor unwrapping must stop at an enclosing `DIV`/`P` block and never cross a root-level `SPAN`.
+- **Changes landed (`b7c65926c4..4b8575abad`):**
+  - `c105c94e`: Added identical `isTrailingFillerBr(node, root)` helpers and updated the `BR` branch (including filler-`<br>` endpoint offset handling) in both `agents-plugin-tool/internal/wsdashboard/assets/capsules-render.js` (`22,158 B <= 30 KiB`) and `agents-plugin-tool/internal/wsdashboard/assets/md-editor.js`, keeping dual-reader parity, plus deterministic unit regressions in `testdata/capsules.test.cjs` and dual-reader text/caret parity tests in `testdata/composer-md-render.test.cjs`.
+  - `4b8575ab`: Added real-page headless Chromium regression test `TestComposerEnterNewlineBrowser` (`agents-plugin-tool/internal/wsdashboard/composer_enter_browser_test.go` and `testdata/composer-enter.browser.cjs`) forcing `span.wsmd-line` before Enter with condition-based waits across modifier-send 1×/2× Enter, rapid 2× Enter, styled lines, mid-text, empty composer, undo/redo, draft save/restore (trailing blank lines preserved), send normalization (`00d1c5321d`, `(8608)`), `!` shell mode raw send, `Shift+Enter` + plain Enter in enter-send mode, and standalone `WsInput` `mod-send`. `testdata/settings-root.browser.cjs:480` is untouched.
+- **Verification (Mac, headless Chromium, `env -u GOTMPDIR`):**
+  - `go test -v -count=1 -tags browser -run '^(TestSettingsAndEmptyRootBrowser|TestDashboardDraftRecoveryBrowser|TestComposerInlineBrowser|TestComposerEnterNewlineBrowser)$' ./internal/wsdashboard`: PASS (all 4 green, including `settings-root.browser.cjs:480` in both `Storage denied` and `Storage writes`).
+  - `node --test internal/wsdashboard/testdata/capsules.test.cjs internal/wsdashboard/testdata/composer-md-render.test.cjs internal/wsdashboard/testdata/composer-md-ime-undo.test.cjs internal/wsdashboard/testdata/ws-input.test.cjs`: PASS (38/38).
+  - `node --test internal/wsdashboard/testdata/composer-multiline.test.cjs internal/wsdashboard/testdata/composer-indent-highlight.test.cjs`: 31/33 pass; 2 pre-existing failures reproduced identically on base `b7c65926c4` before any edits (input for `261213-chore-wire-pure-node-dashboard-tests-into-verify`):
+    - `composer-multiline.test.cjs:552` (`template and CSS follow Variant B with footer attachment and sibling send buttons`): `dashboard.tmpl` markup regex mismatch.
+    - `composer-indent-highlight.test.cjs:276` (`inlineSend and sendMessage fallback preserve line-1 leading indent while stripping blank lines and blocking whitespace-only`): `ReferenceError: composerWindowSendError is not defined` at `sendMessageNow` (`:281`).
+  - `npm run --prefix frontend verify`: PASS (including `TestFrontendSourceContract|TestJSTestwaitRatchet`).
+  - `go test -count=1 ./internal/frontendcontract/...`: PASS.
+  - `go test -count=1 -run '^TestWindowsTestStaticGuards$' ./internal/wstestutil`: PASS.
+  - `TestSelectionNoteBrowser` omitted (pre-existing red on `develop` per `5cc18185d4`); `TestScriptLineStartMetadata` omitted (known red on `develop`, separate ticket).
+- **Review (`lite`, `b7c65926c4..4b8575abad`):**
+  - `code-review-lite` (tier `medium`): clean with 3 minor notes (no Critical/Important, no escalation signal, receipt recorded).
+  - `code-review-performance:medium` (tier `medium`): clean (no Critical/Important, no escalation signal, receipt recorded).
+- **Decisions / Compatibility:**
+  - T0 against `v0.56.2` (client-only embedded JS assets and tests; `(8605)`, `(8606)`, `(8608)` honored).
+  - Forward note for `261213-chore-wire-pure-node-dashboard-tests-into-verify`: `composer-multiline.test.cjs:552` (`dashboard.tmpl` Variant B regex) and `composer-indent-highlight.test.cjs:281` (`composerWindowSendError` missing from VM sandbox) are currently red on `develop` `b7c65926c4` and will need updating when wiring those Node suites into verify.

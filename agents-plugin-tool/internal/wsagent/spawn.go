@@ -718,7 +718,7 @@ func (c *conv) refreshHolding() bool {
 	if !c.turn {
 		shellGenuine = src.bgTasks || execReal
 		shellHold = shellHold || src.bgTasks || c.ownsLiveExec()
-		otherHold = otherHold || src.idleOther
+		otherHold = otherHold || src.idleOther()
 		otherGenuine = otherHold
 	}
 	c.mu.Unlock()
@@ -791,12 +791,19 @@ type holdingSources struct {
 	// steer is the steers, durable steers and cutover nudge, read even
 	// during a turn.
 	steer bool
-	// bgTasks and idleOther are sampled only outside a turn (idle): running
-	// background tasks, and compaction resume intent, reports (except a
-	// cap-abort fence's), held or queued exec input, held mail and an armed
-	// mail debounce (the last three gated on !wakeRefused).
-	bgTasks   bool
-	idleOther bool
+	// bgTasks, cmpResume, wsToolLoss and waitInput are sampled only outside a
+	// turn (idle): running background tasks, compaction resume intent, held
+	// ws-tool-loss recovery, and waiting input (reports except a cap-abort
+	// fence's, held or queued exec input, held mail and an armed mail debounce
+	// — the last three gated on !wakeRefused).
+	bgTasks    bool
+	cmpResume  bool
+	wsToolLoss bool
+	waitInput  bool
+}
+
+func (s holdingSources) idleOther() bool {
+	return s.cmpResume || s.wsToolLoss || s.waitInput
 }
 
 // cheapHoldingSourcesLocked samples holdingSources. Caller holds c.mu and
@@ -816,7 +823,9 @@ func (c *conv) cheapHoldingSourcesLocked(wakeRefused, idle, cmpWillResume bool) 
 	// A cap-abort fence retains reports solely for future recovery.
 	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
 	src.bgTasks = c.bgTasks > 0
-	src.idleOther = cmpWillResume || hasReports || wsToolLossHolds(c.rec.WSToolLoss) ||
+	src.cmpResume = cmpWillResume
+	src.wsToolLoss = wsToolLossHolds(c.rec.WSToolLoss)
+	src.waitInput = hasReports ||
 		(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
 	return src
 }
@@ -848,6 +857,14 @@ func (c *conv) mailSignalHolds(wakeRefused bool, root, key string) bool {
 // holdingShell, holdingGenuine and the active-time union stay
 // refreshHolding's. Runs in the loop with no lock held.
 func (c *conv) supersededHolding(execPin bool) bool {
+	return c.supersededHoldingMode(execPin, false)
+}
+
+// supersededHoldingMode is supersededHolding with an optional mode for
+// pre-dispatch shared-worker recycle (allowWaitingInput=true) that skips only
+// waiting held-input, mail and child-report sources while keeping grace,
+// steer, background tasks, live exec and compaction-resume guards active.
+func (c *conv) supersededHoldingMode(execPin, allowWaitingInput bool) bool {
 	c.mu.Lock()
 	if c.rec.Lead || c.closed || c.turn {
 		c.mu.Unlock()
@@ -859,7 +876,13 @@ func (c *conv) supersededHolding(execPin bool) bool {
 	// stores nothing, and the loop owns the compaction flags it reads.
 	src := c.cheapHoldingSourcesLocked(wakeRefused, true, c.compactionWillResume())
 	c.mu.Unlock()
-	if src.grace || src.steer || src.bgTasks || execPin || src.idleOther {
+	if src.grace || src.steer || src.bgTasks || execPin || src.cmpResume || src.wsToolLoss {
+		return true
+	}
+	if allowWaitingInput {
+		return false
+	}
+	if src.waitInput {
 		return true
 	}
 	return c.mailSignalHolds(wakeRefused, root, key)

@@ -265,7 +265,7 @@ function meterStacks(page) {
   });
 }
 
-// Each level's painted colour as percentage text, and its contrast on the handle as it is painted now.
+// Contrast of the window tags and percentage levels on the current button surface.
 function levelContrast(page) {
   return page.evaluate(() => {
     const toggle = document.querySelector('#slot-bot-right .usage-toggle'), pct = toggle.querySelector('.usage-pct'), was = pct.className;
@@ -279,12 +279,20 @@ function levelContrast(page) {
       .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
     const back = [];
     for (let el = toggle; el; el = el.parentElement) back.unshift(getComputedStyle(el).backgroundColor);
-    const bg = lum(paint(back)), out = { ratios: {}, colours: {} };
+    const bg = lum(paint(back));
+    const contrast = fg => (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    const tags = [...toggle.querySelectorAll('.usage-wtag')].map(tag => {
+      const css = getComputedStyle(tag);
+      return { text: tag.textContent, visible: css.visibility === 'visible' && tag.offsetWidth > 0,
+        ratio: contrast(lum(paint([...back, css.color]))) };
+    });
+    const out = { ratios: {}, colours: {}, tags, hovered: toggle.matches(':hover'),
+      theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark' };
     for (const level of ['', 'under', 'over', 'none']) {
       pct.className = 'usage-pct ' + level;
       const colour = paint([...back, getComputedStyle(pct).color]), fg = lum(colour);
       out.colours[level || 'neutral'] = colour.join();
-      out.ratios[level || 'neutral'] = Math.round((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) * 100) / 100;
+      out.ratios[level || 'neutral'] = contrast(fg);
     }
     pct.className = was;
     return out;
@@ -370,8 +378,13 @@ async function checkLocales(browser) {
         await toggle.hover();
         await page.waitForFunction(was => getComputedStyle(document.querySelector('#slot-bot-right .usage-toggle')).backgroundColor !== was, plain);
         const hover = await levelContrast(page);
-        console.log(`percentage contrast, ${theme}:`, JSON.stringify({ rest, hover }));
-        for (const [state, { ratios, colours }] of Object.entries({ rest, hover })) {
+        console.log(`footer contrast, ${theme}:`, JSON.stringify({ rest, hover }));
+        for (const [state, sample] of Object.entries({ rest, hover })) {
+          const { ratios, colours, tags } = sample;
+          assert.equal(sample.theme, theme);
+          assert.equal(sample.hovered, state === 'hover');
+          assert.equal(tags.length, m.meters, `${theme}/${state}: one tag per meter`);
+          for (const tag of tags) assert.ok(tag.visible && tag.ratio >= 4.5, `${theme}/${state}: window tag ${JSON.stringify(tag)}`);
           for (const [level, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${theme}/${state}: ${level} percentage contrast ${ratio}`);
           assert.equal(new Set([colours.over, colours.under, colours.neutral]).size, 3, `${theme}/${state}: each level has its own colour (${JSON.stringify(colours)})`);
         }
@@ -623,6 +636,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(narrowBar.bu, true, '360px bar compacts usage toggle (.bu)');
         assert.ok(narrowBar.overflow <= 0, `360px bar has 0px overflow (${narrowBar.overflow})`);
         assert.equal(narrowBar.gearVis, true, '#gear remains visible at 360px');
+        await shot(page, 'phase2-dark-360-talert', { clip: { x: 0, y: 734, width: 360, height: 26 } });
 
         // Narrow slide-over rail ends above the 26px bottom bar.
         await page.locator('#railbtn').click();
