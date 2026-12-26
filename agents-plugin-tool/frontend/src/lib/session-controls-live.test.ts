@@ -480,6 +480,9 @@ test('composer and rail share one owner; rail closes on pagehide/reset and destr
   assert.equal(liveOwner.on, true);
   control.destroy();
   assert.notEqual(ownerFor('live-c'), owner, 'last unsubscribe releases the owner');
+  const reborn = ownerFor('live-c');
+  assert.equal(reborn.on, true, 'released owner state is seeded into its successor');
+  assert.equal(reborn.info().rev, 2);
   assert.equal(dom.trigger.listenerCount(), 0);
   assert.equal(dom.document.listenerCount(), base.doc);
   assert.equal(dom.window.listenerCount(), base.win);
@@ -964,4 +967,85 @@ test('curlAccess requires strict SupportHarness.curl_access === true across disc
   await flush();
   assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
   c2.destroy();
+});
+
+function listen(env: any, id: string) {
+  return ownerFor(id).subscribe({ ...env.hooks, id, draw() {} } as any);
+}
+
+const eligible = (id: string) => ({
+  id, backend: 'claude', status: 'idle', lead: true, can_control: true,
+});
+
+test('a released owner keeps its confirmed versioned state for the next owner', () => {
+  const env = setupLive({ id: 'live-mem' });
+  const first = ownerFor('live-mem');
+  const off = listen(env, 'live-mem');
+  first.page({ on: true, rev: 7, preRouter: { on: true, rev: 4 } });
+  off();
+
+  const next = ownerFor('live-mem');
+  assert.notEqual(next, first, 'the owner object is released');
+  assert.deepEqual(next.info(), { on: true, rev: 7, preRouter: { on: true, rev: 4 } });
+  assert.equal(next.on, true);
+  assert.equal(next.preRouterOn, true);
+  const offNext = next.subscribe({ ...env.hooks, draw() {} } as any);
+
+  next.page({ on: false, rev: 0, preRouter: { on: false, rev: 0 } });
+  next.page({ on: false, rev: 6 });
+  next.accept({ ...eligible('live-mem'), whiteboard_only: false, whiteboard_only_rev: 5 } as any);
+  assert.deepEqual(next.info(), { on: true, rev: 7, preRouter: { on: true, rev: 4 } },
+    'rev-0 and lower-rev state cannot roll the restored state back');
+  next.page({ on: false, rev: 8 });
+  assert.deepEqual(next.info(), { on: false, rev: 8, preRouter: { on: true, rev: 4 } },
+    'a higher revision applies, the pre-router axis stays');
+  offNext();
+
+  const again = ownerFor('live-mem');
+  assert.equal(again.info().rev, 8, 'the seed is consumed and re-recorded on the next release');
+});
+
+test('axes without a positive revision are not remembered', () => {
+  const env = setupLive({ id: 'live-axis' });
+  const off = listen(env, 'live-axis');
+  ownerFor('live-axis').page({ on: true, rev: 3 });
+  off();
+  assert.deepEqual(ownerFor('live-axis').info(), { on: true, rev: 3, preRouter: { on: false, rev: 0 } });
+
+  const unversioned = setupLive({ id: 'live-none' });
+  const offNone = listen(unversioned, 'live-none');
+  ownerFor('live-none').page({ on: true, rev: 0 });
+  offNone();
+  assert.deepEqual(ownerFor('live-none').info(), { on: false, rev: 0, preRouter: { on: false, rev: 0 } });
+});
+
+test('an in-flight optimistic value is never remembered', () => {
+  const env = setupLive({ id: 'live-opt' });
+  setGlobal('fetch', () => new Promise(() => {}));
+  const first = ownerFor('live-opt');
+  const off = listen(env, 'live-opt');
+  first.accept(eligible('live-opt') as any);
+  first.page({ on: false, rev: 2 });
+  first.change('whiteboardOnly', true, tr);
+  assert.equal(first.on, true, 'optimistic value is shown');
+  assert.equal(first.info().on, false, 'info reports the confirmed value');
+  off();
+
+  const next = ownerFor('live-opt');
+  assert.equal(next.on, false);
+  assert.deepEqual(next.info(), { on: false, rev: 2, preRouter: { on: false, rev: 0 } });
+});
+
+test('released state is bounded and evicts the oldest session', () => {
+  const env = setupLive({ id: 'live-cap' });
+  for (let i = 0; i < 40; i++) {
+    const id = 'live-cap-' + i;
+    const off = listen(env, id);
+    ownerFor(id).page({ on: true, rev: 1 });
+    off();
+  }
+  assert.equal(ownerFor('live-cap-0').info().rev, 0, 'oldest entry was evicted');
+  assert.equal(ownerFor('live-cap-7').info().rev, 0);
+  assert.equal(ownerFor('live-cap-8').info().rev, 1, 'the most recent 32 survive');
+  assert.equal(ownerFor('live-cap-39').info().rev, 1);
 });

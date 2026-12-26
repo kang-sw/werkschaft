@@ -94,7 +94,6 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 			queued = queuedFromRecords(recs, c.drained, c.rec.Lead, true)
 		}
 		parts := recordParts(recs)
-		c.noteSteerWhiteboard(recs)
 		steer := c.directedSteer(partsText(parts), recs, covered)
 		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
 			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}

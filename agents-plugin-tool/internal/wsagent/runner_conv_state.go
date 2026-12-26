@@ -166,6 +166,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	if c.rec.Lead && c.rec.Parent == nil {
 		st.CurlAccess = c.rec.topLevelInteractiveLead() && c.rec.CurlAccess
+		st.CurlSlotGrants = slices.Clone(c.rec.CurlSlotGrants)
 		st.ComputerUseAccess = c.rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
 		if c.proc != nil && !c.closed {
@@ -296,6 +297,7 @@ func (c *conv) record() Record {
 	rec := c.rec
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 	return rec
 }
 

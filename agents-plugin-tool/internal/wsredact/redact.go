@@ -11,6 +11,7 @@ package wsredact
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -91,9 +92,183 @@ var rules = []rule{
 	{"authorization_header", regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+([^\s"',;]+)`)},
 	// key=value, key: value, "key": "value".
 	{"secret_assignment", regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])["']?` + secretKey + `["']?\s*[:=]\s*` + secretValue)},
+	// A GitLab PRIVATE-TOKEN header (or private_token assignment) value. The
+	// generic assignment rule above masks it first in Secrets; this named rule
+	// then takes over that mask, so Redact reports it, and it alone serves
+	// Credentials, which has no generic assignment rule.
+	{RulePrivateTokenHeader, regexp.MustCompile(`(?i)\bprivate[-_]token["']?\s*[:=]\s*` + secretValue)},
 	// --flag value, --flag=value; a bare value starting with "-" is the next
 	// flag, not a value.
 	{"secret_flag", regexp.MustCompile(`(?i)(?:^|\s)--` + secretKey + `(?:=|\s+)(?:"((?:[^"\\]|\\.)+)|'([^']+)|([^\s"'-][^\s"']*))`)},
+}
+
+// RulePrivateTokenHeader names the GitLab PRIVATE-TOKEN header rule.
+const RulePrivateTokenHeader = "private_token_header"
+
+// CredentialMask replaces each secret part in Credentials' output. It is the
+// sentinel the dashboard and its HTTP tools have always emitted.
+const CredentialMask = "[REDACTED]"
+
+// credentialOnlyRules are display rules Credentials adds to the shared token
+// shapes: one-time dashboard login and LAN tokens in a query, a bare Bearer
+// token outside an Authorization header, dashboard cookies, and sk- keys
+// shorter than the openai_key rule's minimum. Each capture group, where
+// there is one, ends its match, so a browser mirror can mask the match's
+// suffix.
+var credentialOnlyRules = []rule{
+	{"login_query_token", regexp.MustCompile(`[?&](?:token|login)=([^&#\s"'<>]+)`)},
+	{"bearer_token", regexp.MustCompile(`(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{8,})`)},
+	{"dashboard_cookie", regexp.MustCompile(`ws_dashboard_(?:localhost|token|screenshot_render)=([^;\s"'<>]+)`)},
+	{"short_api_key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`)},
+}
+
+// credentialRules apply in order in Credentials: the distinctive token
+// shapes shared with Secrets, then credentialOnlyRules. They leave URL query
+// values and generic key=value text alone, so an ordinary polling or
+// pagination link survives unchanged.
+var credentialRules = func() []rule {
+	var out []rule
+	for _, name := range []string{
+		"github_token", "github_fine_grained_token", "gitlab_token", "anthropic_key", "openai_key",
+		"google_api_key", "authorization_header", RulePrivateTokenHeader,
+	} {
+		for _, ru := range rules {
+			if ru.name == name {
+				out = append(out, ru)
+			}
+		}
+	}
+	return append(out, credentialOnlyRules...)
+}()
+
+// Credentials masks credential token shapes in s with CredentialMask: GitHub
+// (gh[pousr]_, github_pat_) and GitLab (glpat-) tokens, sk- and AIza keys,
+// Authorization and PRIVATE-TOKEN header values, bare Bearer tokens, login
+// and LAN query tokens, and dashboard cookies. Each non-empty active value
+// (a secret known to the current request) is masked verbatim first. A
+// CredentialMask already in s stays as it is, whatever active holds, so
+// repeated passes never nest masks. Callers keep active request-local; the
+// package holds no mutable state.
+func Credentials(s string, active ...string) string {
+	if s == "" {
+		return ""
+	}
+	s = maskActive(s, active)
+	r := redaction{mask: CredentialMask, pieces: []piece{{text: s, origLen: len(s)}}}
+	for _, ru := range credentialRules {
+		r.apply(ru.name, ru.spans)
+	}
+	out, _ := r.result()
+	return out
+}
+
+// maskActive replaces the union of every occurrence of each active value with
+// CredentialMask: occurrences that overlap (of one value, including itself,
+// or of several) merge into one mask, so no value's suffix survives, while
+// merely adjacent occurrences keep one mask each. A CredentialMask already in
+// s stays atomic: an occurrence that only partly overlaps one (it straddles
+// the mask's edge) is not a real occurrence and is ignored, and one wholly
+// covering masks absorbs them.
+func maskActive(s string, active []string) string {
+	var spans [][2]int
+	seen := map[string]bool{CredentialMask: true}
+	for _, value := range active {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		spans = appendOccurrences(spans, s, value)
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	// CredentialMask cannot overlap itself, so its occurrences are disjoint
+	// and sorted.
+	masks := appendOccurrences(nil, s, CredentialMask)
+	kept := spans[:0]
+	for _, span := range spans {
+		if !straddlesMask(span, masks) {
+			kept = append(kept, span)
+		}
+	}
+	if len(kept) == 0 {
+		return s
+	}
+	kept = append(kept, masks...)
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i][0] != kept[j][0] {
+			return kept[i][0] < kept[j][0]
+		}
+		return kept[i][1] > kept[j][1]
+	})
+	var out strings.Builder
+	out.Grow(len(s))
+	last := 0
+	start, end := kept[0][0], kept[0][1]
+	for _, span := range kept[1:] {
+		if span[0] < end {
+			if span[1] > end {
+				end = span[1]
+			}
+			continue
+		}
+		out.WriteString(s[last:start])
+		out.WriteString(CredentialMask)
+		last = end
+		start, end = span[0], span[1]
+	}
+	out.WriteString(s[last:start])
+	out.WriteString(CredentialMask)
+	out.WriteString(s[end:])
+	return out.String()
+}
+
+// appendOccurrences appends every occurrence of p in s, overlapping ones
+// included, as [start, end) byte spans in start order. It runs in linear time
+// (Knuth-Morris-Pratt), whatever p's self-overlap.
+func appendOccurrences(spans [][2]int, s, p string) [][2]int {
+	from := strings.Index(s, p)
+	if from < 0 {
+		return spans
+	}
+	fail := make([]int, len(p))
+	for i, k := 1, 0; i < len(p); i++ {
+		for k > 0 && p[i] != p[k] {
+			k = fail[k-1]
+		}
+		if p[i] == p[k] {
+			k++
+		}
+		fail[i] = k
+	}
+	state := 0
+	for i := from; i < len(s); i++ {
+		for state > 0 && s[i] != p[state] {
+			state = fail[state-1]
+		}
+		if s[i] == p[state] {
+			state++
+		}
+		if state == len(p) {
+			spans = append(spans, [2]int{i + 1 - len(p), i + 1})
+			state = fail[state-1]
+		}
+	}
+	return spans
+}
+
+// straddlesMask reports whether span partly overlaps one of the disjoint,
+// sorted masks: it starts or ends strictly inside a mask it does not cover.
+func straddlesMask(span [2]int, masks [][2]int) bool {
+	// The first mask ending after span's start, and the last starting before
+	// its end, are the only ones it can cut.
+	if k := sort.Search(len(masks), func(i int) bool { return masks[i][1] > span[0] }); k < len(masks) && masks[k][0] < span[0] {
+		return true
+	}
+	if k := sort.Search(len(masks), func(i int) bool { return masks[i][0] >= span[1] }) - 1; k >= 0 && masks[k][1] > span[1] {
+		return true
+	}
+	return false
 }
 
 // Secrets masks every credential the rules recognize in s: URL userinfo and
@@ -124,7 +299,7 @@ type Match struct {
 // output order, with the rule name and the original length. It never
 // returns the masked text itself.
 func Redact(s string) (string, []Match) {
-	r := redaction{pieces: []piece{{text: s, origLen: len(s)}}}
+	r := redaction{mask: Mask, pieces: []piece{{text: s, origLen: len(s)}}}
 	if s == "" {
 		r.pieces = nil
 	}
@@ -219,8 +394,20 @@ func (ru rule) spans(s string) [][2]int {
 		if !strings.Contains(s, "eyJ") {
 			return nil
 		}
-	case "authorization_header", "secret_assignment":
+	case "authorization_header", RulePrivateTokenHeader, "secret_assignment":
 		if !strings.ContainsAny(s, ":=") {
+			return nil
+		}
+	case "login_query_token":
+		if !strings.Contains(s, "token=") && !strings.Contains(s, "login=") {
+			return nil
+		}
+	case "dashboard_cookie":
+		if !strings.Contains(s, "ws_dashboard_") {
+			return nil
+		}
+	case "short_api_key":
+		if !strings.Contains(s, "sk-") {
 			return nil
 		}
 	case "secret_flag":
@@ -264,6 +451,8 @@ type piece struct {
 }
 
 type redaction struct {
+	// mask is the text each masked span becomes.
+	mask   string
 	pieces []piece
 }
 
@@ -295,7 +484,7 @@ func (r *redaction) apply(name string, find func(string) [][2]int) {
 	pos := 0
 	emitZeroAt := func(abs, origAt int) {
 		for cur == nil && si < len(spans) && spans[si][0] == abs && spans[si][1] == abs {
-			out = append(out, piece{text: Mask, orig: origAt, mask: true, rule: name})
+			out = append(out, piece{text: r.mask, orig: origAt, mask: true, rule: name})
 			si++
 		}
 	}
@@ -329,7 +518,7 @@ func (r *redaction) apply(name string, find func(string) [][2]int) {
 				continue
 			}
 			if si < len(spans) && spans[si][0] == abs {
-				cur = &piece{text: Mask, orig: p.origAt(k), mask: true, rule: name}
+				cur = &piece{text: r.mask, orig: p.origAt(k), mask: true, rule: name}
 				continue
 			}
 			next := end

@@ -19,6 +19,7 @@ type Store string
 const (
 	StoreCredentials Store = "credentials"
 	StoreBridge      Store = "remote-bridge"
+	StoreHTTPAuth    Store = "http-auth"
 )
 
 // sealedStore is one registry row: every on-disk generation of a store, and
@@ -51,6 +52,14 @@ var sealedStores = []sealedStore{
 		files:      []string{"remote-bridge.sqlite", "remote-bridge.sqlite-wal", "remote-bridge.sqlite-shm"},
 		sealedFrom: 2,
 		probe:      probeSQLiteUserVersion,
+	},
+	{
+		// wshttpauth.FileName and its staged generation. The store is sealed
+		// from its first version, so any schema_version counts.
+		store:      StoreHTTPAuth,
+		files:      []string{"auth/http-auth.json", "auth/http-auth.json.staged"},
+		sealedFrom: 1,
+		probe:      probeJSONSchemaVersion,
 	},
 }
 

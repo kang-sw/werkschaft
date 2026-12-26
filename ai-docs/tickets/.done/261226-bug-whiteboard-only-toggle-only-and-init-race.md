@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 4bfc53215326ee2a
 sage-review-completeness-reviewed: 4bfc53215326ee2a
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Remove Implicit Auto-Clear of Whiteboard-Only Mode and Fix Frontend Init/Rev Sync Race
@@ -107,3 +108,21 @@ Remove the implicit per-message `foldWhiteboardOnly` mutation on the server and 
 - Targeted Go tests (including targeted `-race` on touched `wsagent` / `wsdashboard` state tests): `go test -race -run '^Test.*Whiteboard(Only|First|Fold)|^TestSessionControls|^TestBoardSidecar' ./internal/wsagent ./internal/wsdashboard` plus any touched `internal/mcp` / `internal/wsinbox` tests.
   (`^TestSessionControls` also names `TestSessionControlsBrowser`, which is `//go:build browser` and does not run in this command.)
 - Frontend unit tests & build check covering `frontend/src/lib/session-controls-live.test.ts` and `wsdashboard` JS tests (`npm test` runs `node --test` over `src/**/*.test.ts`; `go test ./internal/wsdashboard -run '^TestWhiteboard|^TestRailScript'` runs `TestWhiteboardOnlyClientContracts` → `testdata/whiteboard-only.test.cjs`). The `frontend-authoring.md` gate is `npm run --prefix agents-plugin-tool/frontend verify` (typecheck, test, test:node, contract).
+
+### Result (a006007a6f) - 2026-12-26
+
+**Landed** (`a9e7f931dd..a006007a6f`, plus a ws-provenanced develop merge `533e04da2e` of `148380181f`):
+- `15deac9333` backend: removed `foldWhiteboardOnly`, `whiteboardOnlyAfter`, `whiteboardOnlyAfterRecs`, `noteSteerWhiteboard` and the loop-side `setWhiteboardOnly`. Turn and steer ambient (`turnInput(text)`, `steerWithDirective(text)`, `steerWithAmbientDirective(text, directive)`) now read only `c.rec.Lead && c.rec.WhiteboardOnly`. `Record.WhiteboardOnly` changes only via the explicit toggle (`setWhiteboardOnlyOp` / `commitWhiteboardOnly`; explicit OFF still clears the advisory) and lead creation. Kept `userOriginEntry`, `boardSteerIDs` / `boardUserInputs` (`WhiteboardFirst || User`), `stageWhiteboardNudge`, and POST /messages `whiteboard_first` decoding. The wsagent test harness now creates leads with the mode OFF; `whiteboardDefault` keeps the production default for prompt-shape tests.
+- `b4137e02fc` frontend: `dashboard-composer-send.js` no longer sends per-message `whiteboard_first`. `session-controls-live.ts` remembers the confirmed (never optimistic) `{on, rev}` for whiteboard and pre-router per released `LiveOwner`, in the shell realm, capped at 32 entries, and seeds a rebuilt owner from it; the composer handle gains `info()`. `dashboard-whiteboard-only.js` keeps a frame-local `wbLast`, tagged by `rid`, across `wbReset` / `wbInit` / `wbWaitParent`, merges each axis by revision, and makes `data-wb-only` follow the effective state. Reset hooks run with the old `rid`; `bindSession` sets the new `rid` before boot hooks run.
+- `a006007a6f` review repair: board-sidecar steer fixtures now mirror the composer (`User` / `Steer` without `WhiteboardFirst`) across both the inbox `c.steer()` and the durable steer / `boardSteerStamp` paths. A mutation check (narrowing `boardSteerIDs` to `WhiteboardFirst` only) failed both. Also fixed the review Minors: stale comments, the `ModeInfo` type, and helper reuse.
+- Compatibility: **T0** vs v0.56.2, no wire change. Older clients that still send per-message `whiteboard_first` keep working, but it no longer changes lead mode or adds a one-turn directive (recorded in the commit AI Context, per (8451)).
+
+**Verification:**
+- `go build ./...` ok.
+- `go vet ./internal/wsagent ./internal/wsdashboard ./internal/wsinbox`: 0 warnings.
+- `go test -race -count=1 -run '^(Test.*Whiteboard(Only|First|Fold).*|TestSessionControls.*|TestBoardSidecar.*|TestTurnInput.*|TestSteer.*|TestLANBrowser.*|TestSetWhiteboardOnly.*|TestRailScript.*)$' ./internal/wsagent ./internal/wsdashboard` ok on post-merge `533e04da2e`.
+- `go test -race -run '^TestBoardSidecar.*$' ./internal/wsagent` ok, plus focused wsagent / wsdashboard / wsinbox selectors on `a006007a6f`.
+- `npm run --prefix frontend build` and `npm run --prefix frontend verify` (typecheck, test, test:node, contract) passed with 0 failures on both `533e04da2e` and `a006007a6f`.
+- A full non-race `go test ./internal/wsagent` run had only `TestRouterExploreDegeneration*` failures ("holder scan is not complete") under load. These pass with `-count=5` in isolation, and the test file has no whiteboard or lead-harness references.
+
+**Review:** full scope (correctness, fit, test, performance; all `:large`) over `a9e7f931dd..533e04da2e`. Round 1: correctness, fit and performance clean; test had 1 Important (unflagged steer path untested), fixed in `a006007a6f`. Round 2 (test, locked to closing the Round 1 findings) was clean over `a9e7f931dd..a006007a6f`. No escalation signals.

@@ -165,14 +165,14 @@ func TestTurnInputPrependsBoardNotices(t *testing.T) {
 	c := &conv{rec: Record{Lead: true, OpenGen: 2}, compactNote: "RESTORE", ambient: "AMBIENT"}
 	c.passive.putAdvisory(2, "stale mode advisory", 0, false)
 	c.passive.putBoardNotice(2, "board", "topic", "USER-CLOSED", 5)
-	input := c.turnInput("TURN-BODY", false)
+	input := c.turnInput("TURN-BODY")
 	if !(strings.Index(input, "RESTORE") < strings.Index(input, "USER-CLOSED") && strings.Index(input, "USER-CLOSED") < strings.Index(input, "TURN-BODY")) || !strings.HasSuffix(input, "AMBIENT") {
 		t.Fatalf("unexpected ordering: %s", input)
 	}
 	if strings.Contains(input, "stale mode advisory") || strings.Contains(input, "<ws-advisory>") || strings.Contains(input, "<ws-user-exec>") || len(c.passiveTook) != 1 || !c.passiveTook[0].board {
 		t.Fatalf("board notice mixed with another channel: %s (%+v)", input, c.passiveTook)
 	}
-	if empty := c.turnInput("", false); !strings.Contains(empty, "USER-CLOSED") {
+	if empty := c.turnInput(""); !strings.Contains(empty, "USER-CLOSED") {
 		t.Fatalf("empty turn did not carry notice: %s", empty)
 	}
 }

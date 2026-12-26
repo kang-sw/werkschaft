@@ -80,7 +80,7 @@ func (c *conv) steerMailBatch(mail []ClaimedMail, backlog []string) int {
 	}
 	sent := 0
 	for _, in := range batch {
-		directed := c.steerWithDirective(in.Text, nil)
+		directed := c.steerWithDirective(in.Text)
 		if err := c.submitNativeSteer(st, directed); err != nil {
 			c.compactionAmbientSettled(false)
 			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
@@ -123,7 +123,7 @@ func (c *conv) prepareMailSteers(mail []ClaimedMail) []durableSteer {
 	}
 	for i, m := range mail {
 		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
-		s := durableSteer{Text: c.steerWithAmbientDirective(text, nil, c.compactionAmbientBlockWithAddress(resolveAddress))}
+		s := durableSteer{Text: c.steerWithAmbientDirective(text, c.compactionAmbientBlockWithAddress(resolveAddress))}
 		if s.Text != text {
 			s.Clean = text
 		}
