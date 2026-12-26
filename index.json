@@ -362,7 +362,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T07:06:30Z"
+        "touched_at": "2026-12-26T07:07:10Z",
+        "impl": {
+          "branch": "impl/develop/fall-manor-decay"
+        }
       }
     },
     "261225-epic-optimistic-layered-treesitter-symbol-grep": {
