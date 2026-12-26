@@ -30,7 +30,7 @@ func TestDaemonGuideBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	runGuideBrowserScript(t, "testdata/daemon-guide.browser.cjs")
+	runGuideBrowserScript(t, "testdata/daemon-guide.browser.cjs", false)
 }
 
 // TestDaemonGuideStepsBrowser drives the hybrid tutorial (steps[], reflex
@@ -40,7 +40,7 @@ func TestDaemonGuideStepsBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs")
+	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs", false)
 }
 
 // TestDaemonGuideIntroBrowser drives the ws/daemon.monitor start title card
@@ -51,10 +51,13 @@ func TestDaemonGuideIntroBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	runGuideBrowserScript(t, "testdata/daemon-guide-intro.browser.cjs")
+	runGuideBrowserScript(t, "testdata/daemon-guide-intro.browser.cjs", true)
 }
 
-func runGuideBrowserScript(t *testing.T, script string) {
+// shellServices backs every service the built shell reads on load (daemon
+// config, alert history, lock projection), for scripts that fail on any
+// console error.
+func runGuideBrowserScript(t *testing.T, script string, shellServices bool) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -86,7 +89,13 @@ func runGuideBrowserScript(t *testing.T, script string) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
+		if shellServices {
+			o.Config, _ = workflowModeTestBackend(t)
+		}
 	})
+	if shellServices {
+		bindGalleryShellServices(t, f.d)
+	}
 
 	// Fake delivery sink: the real registry with real timers and the real
 	// tab push, but deliveries recorded instead of mailed.

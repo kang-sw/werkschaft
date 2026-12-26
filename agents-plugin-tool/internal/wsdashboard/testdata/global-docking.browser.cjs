@@ -61,6 +61,7 @@ async function exercise(browser, theme) {
   await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
   const tab = await context.newPage();
   const errors = [], actions = [];
+  tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   const phase = (...args) => console.log(theme, ...args);
   function report(error) {
     console.error(theme, error);

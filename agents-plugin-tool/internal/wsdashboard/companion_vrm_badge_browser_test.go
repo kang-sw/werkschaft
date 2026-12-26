@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // TestCompanionVrmBadgeUnit runs the headless Node contracts for the lapel pin:
@@ -55,6 +57,19 @@ func TestCompanionVrmBadgeBrowser(t *testing.T) {
 		t.Fatal("WS_COMPANION_BADGE_QA_SHOTS must be absolute")
 	}
 	fx := startCompanionVrmBrowserFixture(t, "badge")
+	// The dashboard shell reads the lock projection on load; without a bound
+	// lock service /api/locks answers 503.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		fx.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fx.d.SetLockService(wakeLockService{projection})
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-vrm-badge.browser.cjs", fx.base, shots, fx.vrm0ID, fx.vrm1ID).CombinedOutput()
