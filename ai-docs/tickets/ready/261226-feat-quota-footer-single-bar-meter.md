@@ -158,6 +158,13 @@ not repair this check by itself. The 2b block must be rewritten (see `(9223)`).
   `261226-bug-footer-left-right-overlap-narrow-breakpoints` reuses this hook by
   widening that selector to the other left labels, so they all fold together at
   stage 3. It adds no second measurement and no width breakpoint.
+- **Limits of the hook as landed:** `botLabelRoom` assumes that a folded button
+  is the 22px icon. That holds for Home, both settings buttons and `#upbtn`.
+  Memo keeps its count badge when folded (about 41.5px), so the follow-up must
+  give `botLabelRoom` its folded width as well as widening the selector. The
+  follow-up also adds its own return margin (its `(9281)`) and its visible-alert
+  exception (its `(9289)`). Both make the choice depend on the stage in effect,
+  which the hook here never does.
 
 - Compatibility tier: **T0**. `hourlyBurnPct` (plus its window-span companion,
   per `(9220)`) is an additive, `omitempty`, response-only field on the
