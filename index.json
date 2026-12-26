@@ -257,7 +257,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T06:29:11Z"
+        "touched_at": "2026-12-26T06:29:29Z",
+        "impl": {
+          "branch": "impl/develop/jet-wind-swipe"
+        }
       }
     },
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
