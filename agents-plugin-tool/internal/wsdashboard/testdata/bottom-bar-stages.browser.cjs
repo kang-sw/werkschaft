@@ -81,8 +81,11 @@ function helpers() {
       trial('');
       // The 600px rule removes the labels outright: always icons, so always compact.
       const anyLabel = left.querySelector('.bot-lbl'), floor = !!anyLabel && css(anyLabel).display === 'none';
-      const centred = !alert.hidden && matchMedia('(min-width: 1100px)').matches;
-      const first = ORDER.find(key => tried(key).fits), step = first === undefined ? ORDER.at(-1) : first;
+      const alertShown = css(alert).display !== 'none';
+      const centred = alertShown && matchMedia('(min-width: 1100px)').matches;
+      // Narrow alerts always get the mini trigger, even when the meters fit.
+      const first = ORDER.find(key => (!floor || !alertShown || key.includes('M')) && tried(key).fits);
+      const step = first === undefined ? ORDER.at(-1) : first;
       const pick = folded => {
         const spare = folded ? MARGIN : 0;
         let key = step;
@@ -131,6 +134,7 @@ function helpers() {
         if (l.right > r.left + 0.5) out.push('the cells overlap');
         if (t.left < r.left - 0.5 || t.right > r.right + 0.5) out.push('handle leaves the right cell');
         if (c.width && (c.left < l.right - 0.5 || c.right > t.left + 0.5)) out.push('alert overlap');
+        if (r.right <= innerWidth && !readable(toggle, right)) out.push('handle unreachable');
       }
       // The mini trigger clips the whole handle, so there only the cells and buttons count.
       for (const el of [right, left, ...left.children, ...(on('M') ? [] : [toggle])]) if (el.scrollWidth > el.clientWidth + 1) out.push((el.id || el.className) + ' scrolls');
@@ -227,7 +231,7 @@ const cases = [
   { name: 'alert squeezed by the left cell', left: [...LABELLED, 'camera', 'trace'], armed: true, count: '12', alert: WIDE_ALERT, viewport: 1800, to: 900, down: ['', 'C', 'CI', 'CIP', 'CIPM'] },
   // CSS already folds the labels at this viewport width.
   { name: 'icon-only viewport', viewport: 560, left: [...LABELLED, 'camera', 'trace'], armed: true, count: '12', handle: quota + text, down: ['CI', 'CIP', 'CIPM', 'CIPMK'] },
-  { name: 'icon-only viewport, alert', viewport: 600, left: ['home', 'memo'], handle: quota, alert: 'Approval', to: 200, down: ['CI', 'CIP', 'CIPM', 'CIPMK'] },
+  { name: 'icon-only viewport, alert', viewport: 600, left: ['home', 'memo'], handle: quota, alert: 'Approval', to: 130, down: ['CIPM', 'CIPMK'] },
 ];
 
 // The states met along rows, and [row before, row after] where they change.
@@ -405,12 +409,34 @@ async function runLive(browser) {
   await page.close();
 }
 
+// With no Insights entry, only the alert's box changes when hidden toggles.
+async function runNarrowAlert(browser) {
+  const { page, settle } = await open(browser, { viewport: 600, handle: quota });
+  try {
+    await page.evaluate(text => { document.getElementById('talert').textContent = text; }, WIDE_ALERT);
+    await settle('narrow alert initially hidden', 'CI');
+    for (const [hidden, key] of [[false, 'CIPM'], [true, 'CI']]) {
+      await page.evaluate(value => { document.getElementById('talert').hidden = value; }, hidden);
+      // Let the watcher respond before the oracle tries any layouts.
+      await page.waitForFunction(want => window.T.key() === want, key);
+      await settle(hidden ? 'narrow alert hidden' : 'narrow alert shown', key);
+      if (!hidden) {
+        const alert = await page.locator('#talert').evaluate(el => {
+          const style = getComputedStyle(el);
+          return [el.textContent, style.display, style.whiteSpace, style.textOverflow, el.clientWidth > 0 && el.scrollWidth > el.clientWidth];
+        });
+        assert.deepEqual(alert, [WIDE_ALERT, 'block', 'nowrap', 'ellipsis', true], 'the long alert truncates on one line');
+      }
+    }
+  } finally { await page.close(); }
+}
+
 async function run() {
   const browser = await chromium.launch({ headless: true,
     ...(process.env.WS_CHROMIUM_EXECUTABLE ? { executablePath: process.env.WS_CHROMIUM_EXECUTABLE } : {}) });
   const failures = [];
   try {
-    const jobs = [() => runLive(browser), ...cases.map(c => () => runCase(browser, c))];
+    const jobs = [() => runLive(browser), () => runNarrowAlert(browser), ...cases.map(c => () => runCase(browser, c))];
     const worker = async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         try { await job(); } catch (error) { failures.push(error.stack + (error.cause ? '\n  cause: ' + error.cause.message : '')); }

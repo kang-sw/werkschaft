@@ -59,9 +59,9 @@ function measureFooter() {
     vw: innerWidth, inner: width(bar) - 32, siblings: sum(siblings, el => width(el) + gap),
     natural: sum(buttons, b => b.natural) + gaps, icons: sum(buttons, b => b.icon) + gaps, keys, floor: buttons.some(b => b.gone),
     full: fixed + meters.length * token('--qm-w') + sum(texts, textRoom), compact: fixed + meters.length * token('--qm-w-compact'), percent: fixed + sum(pcts, width),
-    // The alert's own width; 44vw is its cell's cap. Only these two bars centre it.
+    // Only the wide grid reserves the alert's intrinsic width, capped at 44vw.
     alert: alertShown ? Math.min(innerWidth * 0.44, width({ getBoundingClientRect: () => text.getBoundingClientRect() }) + 16) : 0,
-    centred: alertShown && (innerWidth <= 600 || innerWidth >= 1100),
+    alertShown, centred: alertShown && innerWidth >= 1100,
     // What the bar shows now.
     seen: {
       handle: painted(toggle.querySelector('.usage-mini') || toggle) && toggle.querySelector('.usage-mini') ? 'mini' : pcts.some(painted) ? 'percent' : meters.length && width(meters[0]) === token('--qm-w-compact') ? 'compact' : 'full',
@@ -88,6 +88,7 @@ function expectedFooter(m, folded) {
   let step = needs.findIndex(([need, has]) => need <= has);
   if (step < 0) step = 5;
   if (step < 2 && (m.floor || m.compact + spare > labels)) step = 2;
+  if (m.floor && m.alertShown) step = Math.max(step, 4);
   // An alert's cap too narrow for the compact handle: folding the left cell cannot help it.
   const handle = [m.full, m.compact, m.compact, m.percent, 24, 24][step];
   const kept = step > 1 && !m.floor && m.compact > cap - m.siblings + 0.5 + spare &&
@@ -104,10 +105,7 @@ function assertFooter(tag, m, want) {
   assert.deepEqual(m.seen, want, `the state the measured widths ask for; ${J}`);
   assert.ok(Math.abs(m.leftW - (want.labels ? m.natural : m.icons - (m.keys && !want.keys ? m.keys : 0))) <= 0.5, `the left cell is as wide as its parts; ${J}`);
   for (const [what, px] of Object.entries(m.over)) assert.ok(px <= 0, `${what} does not scroll or clip; ${J}`);
-  // Open bug: at <= 600px a visible alert keeps the symmetric grid, which gives the right
-  // cell less than its floor, and that grid query is pinned. So only there the right
-  // controls are checked for presence, not for their place in the cell or beside the alert.
-  const squeezed = m.alertBox && m.vw <= 600;
+  if (m.floor && m.alertShown) assert.ok(m.alertBox, `the alert has room beside the mini trigger; ${J}`);
   let edge = m.leftRight;
   if (m.alertBox) {
     assert.ok(m.alertBox[0] >= edge - 0.5, `the alert does not overlap the left group; ${J}`);
@@ -115,10 +113,10 @@ function assertFooter(tag, m, want) {
   }
   for (const kid of m.kids) {
     assert.ok(kid.w > 0, `right control ${kid.id} is present; ${J}`);
-    if (squeezed) continue;
     assert.ok(kid.left >= edge - 0.5, `right control ${kid.id} does not overlap; ${J}`);
     assert.ok(kid.left >= m.right[0] - 0.5 && kid.right <= m.right[1] + 0.5 && kid.right <= m.vw + 0.5, `right control ${kid.id} is not clipped; ${J}`);
     assert.ok(kid.hit, `right control ${kid.id} is reachable; ${J}`);
+    edge = kid.right;
   }
   let last = -Infinity;
   for (const b of m.buttons) {
