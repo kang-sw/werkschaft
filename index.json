@@ -465,7 +465,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:06:22Z"
+        "touched_at": "2026-12-26T17:07:17Z",
+        "impl": {
+          "branch": "impl/develop/syrup-swell-hardy"
+        }
       }
     },
     "261226-bug-worker-final-result-lost-before-child-checkpoint": {
