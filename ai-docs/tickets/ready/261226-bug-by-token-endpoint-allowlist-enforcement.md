@@ -126,3 +126,28 @@ Existing tests that rely on the missing check must change. Their holders' allowl
 - `recycleCapProbe` (`cmd/ws-mcp/agy_worker_recycle_live_test.go`) expects 200 from `list` for a live worker. Point it at `agent.list`.
 
 Verification: targeted `go test -run '^(<touched tests>)'` in `internal/wsagent`, adding the untouched tests that also pass through the check: `TestWorktreeReleaseServeTokenIdleClose`, `TestCheckoutReleaseTokenRouteCancelsOnlyForRootLead`, `TestCheckoutReleaseTokenRouteRefusesForgedNotice`, `TestWorktreeActiveChildrenAndSpawnReleaseReservation`, `TestCapabilityGrantTokenRoutesRefuseReadOnlyCaller`, `TestCollectionConversationReportsDeliveredTogether`, `TestAgentSpawnDepthCapThroughTheTokenRoute`, `TestCompactTokenRouteCarriesHint` and `TestCompactTokenRouteOversizeBodyRefusedWhole`; the existing forwarder tests in `internal/mcp` (`agent_tools_test.go`, `agent_playbook_test.go`, `agent_grant_test.go`, `worktree_release_guard_test.go`, `worktree_reuse_guard_test.go`, `compaction_test.go`) stay green; the tests that drive a real runner's token route from `cmd/ws-mcp` and `internal/mcp` stay green (`TestHostedCLIWorkerTokenRouting`, and those in `agent_batch_test.go`, `agent_cwd_test.go`, `strict_spawn_tier_test.go`); `go vet -tags timing ./cmd/ws-mcp` covers the edited live test, which carries the `timing` build tag. The check adds no shared mutable state, so `-race` is not required.
+
+### Result (071ac0764c) - 2026-12-26
+
+`serveToken` checks the holder's launch allowlist once, right after `tokenHolder` and before any body decode or handler (`7a29d21745`). `tokenOpTools` maps all 14 ops to the tools that send them, and `checkTokenTools` refuses with a 403. An op without a row gets the existing 404. `worktree.children` with `close_owned_idle` also requires `worktree.release`.
+
+- **Tests** (`6faf768a3f`, `8098ed3065`): every op has allowed and refused cases through the HTTP handler. Refusals of ops that change state are checked against that state. `TestTokenAllowlistSurvivesDaemonRestart` restarts the runner, rejoins held Claude, Codex and Agy workers, and gets the same answer for every op as before.
+- **Upgrade from `v0.56.2`:** its launch path saves the allowlist in `mcp_env` with the holder, so its restored workers keep the list their own ws-mcp filters by. This was checked by reading that tag, not by running a `v0.56.2` worker.
+- **Compatibility:** row 110 in `ai-docs/manuals/release-compatibility.md`, T0 (`2dcb621aad`).
+- **Extra file:** `internal/wsagent/harness_name_scan_test.go` pins literal counts per file, so the new table raised two of them (`071ac0764c`). The lead approved the edit.
+
+Verification:
+
+- `internal/wsagent`, whole package without `-race`, at `071ac0764c`: 4025 passed, 0 failed, 6 skipped (live probes and helper processes).
+- Forwarder and token-route test files, at `8098ed3065`: `internal/mcp` 97 passed, `cmd/ws-mcp` 15 passed, 0 failed, 0 skipped.
+- `go vet` on `internal/wsagent` and `internal/mcp`, and `go vet -tags timing ./cmd/ws-mcp`: clean.
+- With `checkTokenTools` disabled, every refusal test failed (run before the restart test was added).
+- Not run: `-race` (no concurrency change) and the timing-tagged live Agy probe (vet only).
+
+Review: full, four lenses at large over `a8b3d7ec9a..8098ed3065`. Correctness, test and performance were clean; fit had one Important finding, the pinned counts. Round 2 fit over `8098ed3065..071ac0764c` was clean.
+
+Known limits:
+
+- A holder whose record saved no allowlist stays unrestricted after a restore, per (9321), and nothing is logged. `v0.50.0` saved the token without an allowlist; `v0.51.0` and later tags checked save both.
+- Pi's restore path was checked by reading, not by a test.
+- No test links the `internal/mcp` forwarders to `tokenOpTools`. A new tool that forwards through an existing op needs its name added to that op's row, or its workers get a 403.
