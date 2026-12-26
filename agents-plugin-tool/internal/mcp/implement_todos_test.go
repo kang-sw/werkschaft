@@ -151,14 +151,6 @@ func implementReviewRoundWants() []string {
 	return []string{"unresolved:", "Round 2", "Accepted dispositions"}
 }
 
-// implementReviewRoundForbidden is retired: its superseded relay/elevation
-// vocabulary only pinned removed prose. It stays empty for the remaining caller
-// in route_resolve_implement_test.go, which a review-scope instruction (carrying
-// every option block) makes unsuitable for a lite-only absence token.
-func implementReviewRoundForbidden() []string {
-	return nil
-}
-
 func TestDeriveImplementTodoInstructionsBarePartitionedReviewFallback(t *testing.T) {
 	t.Parallel()
 
