@@ -20,6 +20,11 @@ type claudeMapper struct {
 	// observedAutoWorker permits control-channel recovery without proving that
 	// the held process launched with today's native-auto allowlist.
 	observedAutoWorker bool
+	// replayObservedAuto records that an earlier replayed (pre-restart)
+	// init of this held process passed under native auto. Unlike
+	// observedAutoWorker it is never set by the init under check, so a fresh
+	// Manual worker cannot admit its own live auto init.
+	replayObservedAuto bool
 	toolInputs         map[string]json.RawMessage
 	deniedToolUses     map[string]struct{}
 	deniedTuples       map[string]struct{}
