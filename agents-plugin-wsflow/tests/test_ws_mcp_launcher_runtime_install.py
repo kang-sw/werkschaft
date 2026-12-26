@@ -662,20 +662,30 @@ class LocalBuildFrontendStepTest(CapabilityTestCase):
     def build(self, *, node, node_error=None):
         def run(command, **kwargs):
             self.commands.append((list(command), kwargs.get("cwd")))
+            if str(self.frontend) in command:
+                self.assertIs(kwargs.get("check"), True)
+                self.assertEqual(kwargs.get("timeout"), self.launcher.RUNTIME_BUILD_TIMEOUT)
+                self.assertEqual(kwargs.get("cwd"), self.tool_dir)
+                self.assertEqual(kwargs["env"].get("PATH"), "fixture-path")
             if command[0] == node and node_error is not None:
                 raise node_error
             if command[0] == str(self.go):
                 Path(command[command.index("-o") + 1]).write_bytes(b"new runtime")
             return subprocess.CompletedProcess(command, 0)
 
-        with mock.patch.object(self.launcher, "host_os", return_value="linux"), \
+        with mock.patch.dict(os.environ, {"PATH": "fixture-path"}), \
+             mock.patch.object(self.launcher, "host_os", return_value="linux"), \
              mock.patch.object(self.launcher, "source_runtime_metadata", return_value=dict(self.IDENTITY)), \
-             mock.patch.object(self.launcher.shutil, "which", return_value=node), \
+             mock.patch.object(self.launcher.shutil, "which", return_value=node) as which, \
              mock.patch.object(self.launcher.subprocess, "run", side_effect=run):
-            return self.launcher.build_local_devenv_runtime(
-                self.runtime_dir, self.binary, self.CONTRACT,
-                {"tool_dir": self.tool_dir, "go": self.go}, "linux",
-            )
+            try:
+                return self.launcher.build_local_devenv_runtime(
+                    self.runtime_dir, self.binary, self.CONTRACT,
+                    {"tool_dir": self.tool_dir, "go": self.go}, "linux",
+                )
+            finally:
+                if self.frontend.is_file():
+                    which.assert_called_once_with("node", path="fixture-path")
 
     def assert_build_stopped(self, *, node, node_error=None):
         self.add_frontend()
@@ -689,11 +699,14 @@ class LocalBuildFrontendStepTest(CapabilityTestCase):
         self.assertTrue(self.commands[0][0][1].endswith("generate-package-assets.py"))
         self.assertEqual(len(self.commands), 1 if node is None else 2)
         message = str(raised.exception)
-        message.encode("ascii")
+        # A temp directory may itself be non-ASCII; only the launcher's text counts.
+        wording = message.replace(str(self.tool_dir), "<tool_dir>")
+        wording.encode("ascii")
         for token in ("no new runtime", "unchanged"):
             self.assertIn(token, message)
         # The launcher ships downstream: no authoring-repo tooling in advice.
-        self.assertNotIn("scripts/dev.py", message)
+        self.assertNotIn("scripts/dev.py", wording)
+        self.assertNotIn("rust", wording.lower())
         return message
 
     def assert_manual_recovery(self, message):
@@ -718,11 +731,13 @@ class LocalBuildFrontendStepTest(CapabilityTestCase):
     def test_frontend_unstartable_node_stops_the_build(self):
         message = self.assert_build_stopped(node=self.node, node_error=OSError("permission denied"))
         self.assertIn("permission denied", message)
+        self.assertIn("start again", message)
         self.assertNotIn("above", message)
 
     def test_frontend_missing_node_stops_the_build(self):
         message = self.assert_build_stopped(node=None)
         self.assertIn("not found on PATH", message)
+        self.assertIn("start again", message)
         self.assertNotIn("above", message)
 
     def assert_new_runtime_installed(self):
@@ -747,6 +762,7 @@ class LocalBuildFrontendStepTest(CapabilityTestCase):
         self.assertEqual(len(self.commands), 2)
         self.assertEqual(self.commands[1][0][:2], [str(self.go), "build"])
         self.assert_new_runtime_installed()
+
 
 if __name__ == "__main__":
     unittest.main()
