@@ -8,12 +8,12 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, ctl, shots, mockup] = process.argv.slice(2);
 
 const TEXT = {
-  en: { confTitle: 'Stop this job?', sent: 'Agent notified', none: 'No agent notice', stopped: 'Stopped', ended: 'ended', retry: 'Retry', stoppedUser: 'Stopped by you' },
-  ko: { confTitle: '이 작업을 중지할까요?', sent: '에이전트에 알림 전달됨', none: '에이전트 알림 없음', stopped: '중지됨', ended: '종료', retry: '다시 시도', stoppedUser: '사용자가 중지함' },
+  en: { confTitle: 'Stop this job?', none: 'No agent notice' },
+  ko: { confTitle: '이 작업을 중지할까요?', none: '에이전트 알림 없음' },
 };
 const post = (p, b) => fetch(ctl + p, { method: 'POST', body: JSON.stringify(b || {}) }).then(r => r.json());
 const get = p => fetch(ctl + p).then(r => r.json());
-const J = (id, command, o = {}) => Object.assign({ id, tool: 'exec.shell', command, cwd: 'web/', state: 'running', origin: 'agent', started_at: Date.now() - 90000, ended_at: 0 }, o);
+const J = (id, command, o = {}) => Object.assign({ id, tool: 'exec.shell', command, cwd: 'web/', state: 'running', origin: 'user', started_at: Date.now() - 90000, ended_at: 0 }, o);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const report = [];
 const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k + ' = ' + v); };
@@ -202,7 +202,7 @@ async function run(browser, { lang, scheme, full }) {
   const many = [
     J('exec_a', 'pnpm vitest --watch', { started_at: Date.now() - 612000 }), J('exec_b', 'go test ./internal/execjob/... -run TestHosted -count=1 -v', { started_at: Date.now() - 91000 }),
     J('exec_c', 'python3 -m http.server 8080 --directory ./ai-docs', { started_at: Date.now() - 305000 }), J('exec_d', 'cd engine && make -j8 all 2>&1 | tee /tmp/b.log', { started_at: Date.now() - 47000 }),
-    J('exec_e', 'git fetch --all --prune', { origin: 'user', started_at: Date.now() - 22000 }), J('exec_f', 'tail -f ~/.local/state/ws/daemon.log', { started_at: Date.now() - 1840000 }),
+    J('exec_e', 'git fetch --all --prune', { started_at: Date.now() - 22000 }), J('exec_f', 'tail -f ~/.local/state/ws/daemon.log', { started_at: Date.now() - 1840000 }),
     J('exec_g', 'for f in $(git ls-files); do wc -l "$f"; done', { started_at: Date.now() - 9000, cwd: 'docs/' }),
   ];
   await setJobs(view, many);
@@ -279,108 +279,81 @@ async function run(browser, { lang, scheme, full }) {
   await page.setViewportSize({ width: 1000, height: 900 });
   await sleep(300);
 
-  // 4. ended states, pinning and the fade timers.
+  // 4. ended states, ordering, dismissal, reload.
   const t0 = Date.now();
-  // exec_ok keeps 3 s of its 12 s window so a slow delta under load still
-  // renders it; its fade below is awaited, not slept for.
-  const okEndedAt = t0 - 9000;
   const ended = [
-    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: okEndedAt }),
+    J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 88000, ended_at: t0 - 1000 }),
     J('exec_exit', 'go test ./...', { state: 'exited', exit_code: 2, started_at: t0 - 130000, ended_at: t0 - 44000 }),
-    J('exec_stopped', 'python3 -m http.server', { state: 'stopped', async: true, stopped_by_user: true, stop_notice: 'sent', started_at: t0 - 410000, ended_at: t0 - 63000 }),
+    J('exec_stopped', 'python3 -m http.server', { state: 'stopped', async: true, stopped_by_user: true, started_at: t0 - 410000, ended_at: t0 - 2000 }),
     J('exec_lost', 'tail -f daemon.log', { state: 'lost', started_at: t0 - 3200000, ended_at: t0 - 1800000 }),
-    J('exec_nostart', 'git fetch', { state: 'failed', origin: 'user', started_at: t0 - 5000, ended_at: t0 - 5000 }),
+    J('exec_nostart', 'git fetch', { state: 'failed', started_at: t0 - 5000, ended_at: t0 - 5000 }),
     J('exec_run', 'pnpm vitest --watch', { started_at: t0 - 201000 }),
-    J('exec_just', 'cargo build', { state: 'exited', exit_code: 0, async: true, started_at: t0 - 20000, ended_at: t0 - 2000 }),
+    J('exec_agent', 'cargo build', { origin: 'agent', started_at: t0 - 500000 }),
   ];
   await setJobs(view, ended);
   // The previous set's chips already match a generic chip selector: wait for
   // a chip only this set has, so the assertions read the applied update.
   await view.waitForSelector('.xgroup:not([hidden]) .xchip[data-xid="exec_exit"]');
   await fakeBadges(view, { ib: false, sub: '', bg: '' });
-  await sleep(200);
-  let c2 = await chips(view);
-  let ids = c2.filter(x => x.id).map(x => x.id);
-  // rank 0 (failures, lost, never started, just ended) then running; the stopped job is past its fade window.
-  assert.ok(ids.indexOf('exec_exit') >= 0 && ids.indexOf('exec_lost') >= 0 && ids.indexOf('exec_nostart') >= 0, 'failures shown: ' + ids);
-  assert.ok(!ids.includes('exec_stopped'), 'a stopped job past 12s is hidden: ' + ids);
-  assert.ok(ids.indexOf('exec_run') > ids.indexOf('exec_exit'), 'pinned failures come before the running job: ' + ids);
-  assert.ok(ids.indexOf('exec_just') >= 0 && ids.indexOf('exec_just') < ids.indexOf('exec_run'), 'an ok job that just ended is pinned ahead of the running job: ' + ids);
-  const okVisible = ids.includes('exec_ok');
-  assert.ok(okVisible, 'an ok job inside its 12 s window is still shown at load: ' + ids);
-  await view.waitForFunction(() => ![...document.querySelectorAll('.xgroup .xchip:not(.xagg)')]
-    .some(n => n.getAttribute('data-xid') === 'exec_ok' && n.getClientRects().length));
-  assert.ok(Date.now() - okEndedAt >= 12000 - 250, 'an ok job does not fade before 12 s: ' + (Date.now() - okEndedAt) + ' ms');
-  ids = (await chips(view)).filter(x => x.id).map(x => x.id);
-  assert.ok(!ids.includes('exec_ok'), 'an ok job fades 12 s after it ended: ' + ids);
+  let ids = (await chips(view)).filter(x => x.id).map(x => x.id);
+  // running leads; ended attention follows, newest end first; normally ended and agent jobs are not drawn.
+  assert.deepEqual(ids, ['exec_run', 'exec_nostart', 'exec_exit', 'exec_lost'], 'strip order: ' + ids);
   const states = await view.evaluate(() => Object.fromEntries([...document.querySelectorAll('.xchip[data-xid]')].map(n => [n.getAttribute('data-xid'), n.textContent])));
   assert.match(states.exec_exit, /2/);
   assert.match(states.exec_lost, /lost|유실/);
   assert.match(states.exec_nostart, /no start|시작 안 됨/);
   await snap(page, view, tag + '-05-ended');
-  // dismiss a failure: it stays dismissed across a reload; the rest folds into "ended N".
+  // dismiss a failure: it stays dismissed across a reload.
   await view.hover('.xslot[data-xid="exec_exit"]');
   await view.click('.xslot[data-xid="exec_exit"] .xstop');
   assert.equal(await view.locator('.xchip[data-xid="exec_exit"]').count(), 0, 'dismissed');
-  // reload: a job that ended before the page loaded is past its windows.
-  await post('/set', { notice: 'sent' });
-  await setJobs(view, [J('exec_ok', 'make -j8', { state: 'exited', exit_code: 0, async: true, ended_at: Date.now() - 100000 }), J('exec_bad', 'go vet ./...', { state: 'exited', exit_code: 1, ended_at: Date.now() - 100000 }), J('exec_stopped2', 'sleep 1000', { state: 'stopped', async: true, ended_at: Date.now() - 100000 }), J('exec_stopfail', 'node server.js', { state: 'stopped', stopped_by_user: true, stop_notice: 'failed', ended_at: Date.now() - 90000 })]);
+  const normal = [ended[0], J('exec_stopped2', 'sleep 1000', { state: 'stopped', async: true, ended_at: Date.now() - 1000 })];
+  await setJobs(view, normal.concat([ended[1], ended[3]]));
   await page.reload();
   await view.waitForSelector('#composer[data-cexec="1"]', { state: 'attached' }).catch(() => {});
-  const view2 = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
-  await view2.waitForSelector('.xchip[data-xid="exec_bad"]', { timeout: 15000 });
-  ids = (await chips(view2)).filter(x => x.id).map(x => x.id);
-  assert.deepEqual(ids, ['exec_stopfail', 'exec_bad'], 'after reload only the failure and the stop whose notice failed show: ' + ids);
-  await view2.evaluate(() => { document.querySelector('.xslot[data-xid="exec_bad"] .xstop').click(); document.querySelector('.xslot[data-xid="exec_stopfail"] .xstop').click(); });
-  await sleep(200);
-  assert.equal(await hudShown(view2), true, 'the quiet "ended" chip remains');
-  assert.match(await view2.evaluate(() => document.querySelector('.xgroup .xagg.quiet').textContent), new RegExp('2'), 'ended N counts the faded jobs');
-  await snap(page, view2, tag + '-06-quiet-ended');
-  await page.reload();
-  const view3 = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
-  await view3.waitForSelector('.xgroup .xagg.quiet', { timeout: 15000 });
-  assert.equal(await view3.locator('.xchip[data-xid="exec_bad"]').count(), 0, 'a dismissed failure stays dismissed across a reload');
-  const v = view3;
+  const v = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
+  await v.waitForSelector('.xchip[data-xid="exec_lost"]', { timeout: 15000 });
+  ids = (await chips(v)).filter(x => x.id).map(x => x.id);
+  assert.deepEqual(ids, ['exec_lost'], 'a dismissed failure stays dismissed across a reload: ' + ids);
+  // only normally ended jobs remain: no HUD and no quiet "ended N" chip.
+  await setJobs(v, normal);
+  await v.waitForFunction(() => { const g = document.querySelector('.xgroup'); return !g || g.hidden || !g.getClientRects().length; });
+  assert.equal(await hudShown(v), false, 'only normally ended jobs: no HUD');
+  assert.equal(await v.locator('.xgroup .xagg.quiet').count(), 0, 'no quiet "ended" chip');
+  await snap(page, v, tag + '-06-only-normal-ended');
 
-  // 4b. foreground sync-agent filter: normally-completed sync agent jobs stay out of the strip, quiet "ended N" and peek;
-  // running or failed/attention sync agents, ended async agents and ended user `!` jobs stay visible/counted.
+  // 4b. owner-scope origin isolation: the strip and its peek hold the user's own jobs only.
   const tf = Date.now();
-  await setJobs(v, [
-    J('exec_sync_ok_only', 'echo ok', { state: 'exited', exit_code: 0, started_at: tf - 5000, ended_at: tf - 1000 }),
-    J('exec_sync_old_only', 'git status', { state: 'exited', exit_code: 0, started_at: tf - 120000, ended_at: tf - 100000 }),
-  ]);
-  await sleep(200);
-  assert.equal(await hudShown(v), false, 'only normally-completed sync agent jobs leave the strip hidden with no quiet ended pill');
-  await setJobs(v, [
-    J('exec_sync_ok', 'echo ok', { state: 'exited', exit_code: 0, started_at: tf - 5000, ended_at: tf - 1000 }),
-    J('exec_sync_run', 'sleep 30', { started_at: tf - 4000 }),
-    J('exec_sync_fail', 'go test ./...', { state: 'exited', exit_code: 1, started_at: tf - 9000, ended_at: tf - 3000 }),
-    J('exec_async_old', 'make build', { state: 'exited', exit_code: 0, async: true, started_at: tf - 120000, ended_at: tf - 100000 }),
-    J('exec_user_old', 'git diff', { state: 'exited', exit_code: 0, origin: 'user', started_at: tf - 120000, ended_at: tf - 100000 }),
-  ]);
-  await v.waitForSelector('.xchip[data-xid="exec_sync_run"]');
+  const agents = [
+    J('exec_ag_run', 'sleep 30', { origin: 'agent', started_at: tf - 4000 }),
+    J('exec_ag_fail', 'go test ./...', { origin: 'agent', state: 'exited', exit_code: 1, started_at: tf - 9000, ended_at: tf - 3000 }),
+    J('exec_ag_async', 'make build', { origin: 'agent', state: 'exited', exit_code: 0, async: true, started_at: tf - 120000, ended_at: tf - 100000 }),
+    J('exec_ag_sync', 'echo ok', { origin: 'agent', state: 'exited', exit_code: 0, started_at: tf - 5000, ended_at: tf - 1000 }),
+  ];
+  // a shown user job first, so the hidden strip below proves the agent-only list was applied.
+  await setJobs(v, [J('exec_mark', 'sleep 5', { started_at: tf - 2000 })]);
+  await v.waitForSelector('.xgroup:not([hidden]) .xchip[data-xid="exec_mark"]');
+  await setJobs(v, agents);
+  await v.waitForSelector('.xchip[data-xid="exec_mark"]', { state: 'detached' });
+  assert.equal(await hudShown(v), false, 'only agent jobs leave the strip hidden');
+  await setJobs(v, agents.concat([
+    J('exec_user_run', 'sleep 60', { started_at: tf - 6000 }),
+    J('exec_user_fail', 'go vet ./...', { state: 'exited', exit_code: 1, started_at: tf - 8000, ended_at: tf - 2000 }),
+    J('exec_user_ok', 'git diff', { state: 'exited', exit_code: 0, started_at: tf - 7000, ended_at: tf - 1000 }),
+  ]));
+  await v.waitForSelector('.xchip[data-xid="exec_user_run"]');
   const fIds = (await chips(v)).filter(x => x.id).map(x => x.id);
-  assert.ok(!fIds.includes('exec_sync_ok'), 'normally-completed sync agent job is hidden from the strip: ' + fIds);
-  assert.ok(fIds.includes('exec_sync_run'), 'running sync agent job stays visible: ' + fIds);
-  assert.ok(fIds.includes('exec_sync_fail'), 'failed sync agent job stays visible: ' + fIds);
-  await v.click('.xchip[data-xid="exec_sync_run"]');
+  assert.deepEqual(fIds, ['exec_user_run', 'exec_user_fail'], 'only running and failed user jobs are drawn: ' + fIds);
+  await v.click('.xchip[data-xid="exec_user_run"]');
   await v.waitForSelector('.xpeek:not([hidden])');
-  const peekTabs = await v.evaluate(() => [...document.querySelectorAll('.xp-tab[data-xtab]')].map(n => n.getAttribute('data-xtab')));
-  assert.ok(!peekTabs.includes('exec_sync_ok'), 'normally-completed sync agent job is excluded from peek tabs: ' + peekTabs);
-  assert.ok(peekTabs.includes('exec_sync_run') && peekTabs.includes('exec_sync_fail') && peekTabs.includes('exec_async_old') && peekTabs.includes('exec_user_old'), 'running, failed, async, and user jobs remain in peek: ' + peekTabs);
+  const peekTabs = await v.evaluate(() => [...document.querySelectorAll('.xp-tab[data-xtab]')].map(n => n.getAttribute('data-xtab')).sort());
+  assert.deepEqual(peekTabs, ['exec_user_fail', 'exec_user_ok', 'exec_user_run'], 'peek tabs hold the user jobs only: ' + peekTabs);
   await page.keyboard.press('Escape');
   await v.waitForSelector('.xpeek', { state: 'hidden' });
-  await setJobs(v, [
-    J('exec_sync_ok', 'echo ok', { state: 'exited', exit_code: 0, started_at: tf - 120000, ended_at: tf - 100000 }),
-    J('exec_async_old', 'make build', { state: 'exited', exit_code: 0, async: true, started_at: tf - 120000, ended_at: tf - 100000 }),
-    J('exec_user_old', 'git diff', { state: 'exited', exit_code: 0, origin: 'user', started_at: tf - 120000, ended_at: tf - 100000 }),
-  ]);
-  await v.waitForSelector('.xgroup .xagg.quiet');
-  assert.match(await v.evaluate(() => document.querySelector('.xgroup .xagg.quiet').textContent), /2/, 'ended N counts only faded async agent + user jobs, not sync agent jobs');
 
   // 5. tooltip, escaping, the 7-line clamp.
   const evil = '<img src=x onerror="window.__pwn=1">&amp; line\n' + Array.from({ length: 12 }, (_, i) => 'echo line ' + (i + 2)).join('\n');
-  await setJobs(v, [J('exec_evil', evil, { cwd: 'web/<b>', started_at: Date.now() - 5000 }), J('exec_u', 'npm run dev -- --port 5174', { origin: 'user', started_at: Date.now() - 9000 })]);
+  await setJobs(v, [J('exec_evil', evil, { cwd: 'web/<b>', started_at: Date.now() - 5000 }), J('exec_u', 'npm run dev -- --port 5174', { started_at: Date.now() - 9000 })]);
   await v.waitForSelector('.xchip[data-xid="exec_evil"]');
   await post('/out', { ID: 'exec_evil', Stream: 'stdout', Text: '<script>window.__pwn=2</script><b>bold</b>\n' });
   await v.hover('.xchip[data-xid="exec_evil"]');
@@ -427,7 +400,7 @@ async function run(browser, { lang, scheme, full }) {
   assert.equal(listBefore, 0, 'an idle page does not poll the list: ' + JSON.stringify(st.counts));
 
   // 7. follow the tail without jumping when scrolled up; "↓ N new".
-  await post('/jobs', [J('exec_log', 'tail -f app.log', { started_at: Date.now() - 20000 }), J('exec_u', 'npm run dev', { origin: 'user' })]);
+  await post('/jobs', [J('exec_log', 'tail -f app.log', { started_at: Date.now() - 20000 }), J('exec_u', 'npm run dev')]);
   for (let i = 0; i < 80; i++) await post('/out', { ID: 'exec_log', Stream: i % 17 === 0 ? 'stderr' : 'stdout', Text: 'line ' + i + ' of the log output that is long enough to look real\n' });
   await post('/bump');
   await v.waitForSelector('.xchip[data-xid="exec_log"]');
@@ -446,7 +419,7 @@ async function run(browser, { lang, scheme, full }) {
   assert.ok(await v.evaluate(() => { const o = document.querySelector('.xout'); return o.scrollHeight - o.scrollTop - o.clientHeight < 12; }), 'the jump goes to the tail');
 
   // 8. stop: confirm wording, focus, Esc, timeout, notice, toast.
-  await post('/jobs', [J('exec_s1', 'pnpm vitest --watch', { async: true }), J('exec_s2', 'python3 -m http.server', { async: true }), J('exec_s3', 'make watch', { async: true }), J('exec_u1', 'npm run dev', { origin: 'user' })]);
+  await post('/jobs', [J('exec_s1', 'pnpm vitest --watch', { async: true }), J('exec_s2', 'python3 -m http.server', { async: true }), J('exec_s3', 'make watch', { async: true })]);
   await post('/bump');
   await v.waitForSelector('.xchip[data-xid="exec_s1"]');
   await post('/set', { stopMs: 700, notice: 'sent' });
@@ -457,6 +430,7 @@ async function run(browser, { lang, scheme, full }) {
   assert.equal(await v.evaluate(() => document.activeElement.getAttribute('data-xact')), 'cancel', 'focus on Cancel');
   const conf = await v.evaluate(() => document.querySelector('.xconf').textContent);
   assert.ok(conf.includes(T.confTitle), conf);
+  assert.ok(conf.includes(lang === 'ko' ? '깨우지 않습니다' : 'not woken'), 'the confirm says the agent is not woken: ' + conf);
   assert.ok(/TERM/.test(conf) && /KILL/.test(conf), 'names TERM then KILL: ' + conf);
   assert.ok(!/SIGKILL|no cleanup|정리 과정 없음/.test(conf), 'does not promise an immediate kill with no cleanup');
   assert.equal(await v.locator('.xconf [data-xact="confirm"]').textContent(), lang === 'ko' ? '작업 중지' : 'Stop job', 'wording is "Stop job", distinct from Interrupt');
@@ -478,17 +452,14 @@ async function run(browser, { lang, scheme, full }) {
   await v.click('.xconf [data-xact="confirm"]');
   await v.waitForSelector('.xchip[data-xid="exec_s1"][data-st="stopping"]', { timeout: 3000 });
   assert.equal(await v.locator('.xpeek [data-xact="stop"]').isDisabled(), true, 'Stop is disabled while stopping');
-  await v.waitForSelector('.xnotice[data-ns="sent"]', { timeout: 6000 });
-  assert.ok((await v.locator('.xnotice').textContent()).includes(T.sent));
-  assert.equal(await v.locator('.xchip[data-xid="exec_s1"]').getAttribute('data-st'), 'stopped');
+  await v.waitForSelector('.xnotice[data-ns="none"]', { timeout: 6000 });
+  assert.ok((await v.locator('.xnotice').textContent()).includes(T.none));
+  await v.waitForSelector('.xp-tab[data-xtab="exec_s1"] .xp-dot[data-st="stopped"]', { state: 'attached' });
+  await v.waitForSelector('.xgroup .xchip[data-xid="exec_s1"]', { state: 'detached' });
   assert.equal((await get('/stats')).counts['stop:exec_s1'], 1);
   await snap(page, v, tag + '-11-notice');
-  // tooltip of the stopped job names who stopped it and that the agent was told.
   await page.keyboard.press('Escape');
-  await v.hover('.xchip[data-xid="exec_s1"]');
-  await v.waitForSelector('.xtip:not([hidden])');
-  assert.ok((await v.locator('.xtip .xtt-note').textContent()).includes(T.stoppedUser));
-  await page.mouse.move(5, 5);
+  await v.waitForSelector('.xpeek', { state: 'hidden' });
   // a stop that finishes while the peek shows another job toasts.
   await v.click('.xchip[data-xid="exec_s2"]');
   await v.waitForSelector('.xpeek [data-xact="stop"]');
@@ -499,25 +470,6 @@ async function run(browser, { lang, scheme, full }) {
   await v.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
   assert.match(await v.locator('.xtoast').textContent(), lang === 'ko' ? /중지됨/ : /Stopped/);
   await snap(page, v, tag + '-12-toast');
-  // the user's own `!` job: no agent notice.
-  await v.click('.xp-tab[data-xtab="exec_u1"]');
-  await v.click('.xpeek [data-xact="stop"]');
-  await v.waitForSelector('.xconf');
-  assert.ok((await v.locator('.xconf').textContent()).includes(lang === 'ko' ? '깨우지 않습니다' : 'not woken'), 'the ! confirm says the agent is not notified');
-  await v.click('.xconf [data-xact="confirm"]');
-  await v.waitForSelector('.xnotice[data-ns="none"]', { timeout: 6000 });
-  assert.ok((await v.locator('.xnotice').textContent()).includes(T.none));
-  // a failed notice offers Retry; Retry lands it.
-  await post('/set', { stopMs: 0, notice: 'failed-once' });
-  await v.click('.xp-tab[data-xtab="exec_s3"]');
-  await v.click('.xpeek [data-xact="stop"]');
-  await v.waitForSelector('.xconf');
-  await v.click('.xconf [data-xact="confirm"]');
-  await v.waitForSelector('.xnotice[data-ns="failed"] [data-xact="retry"]', { timeout: 6000 });
-  await snap(page, v, tag + '-13-notice-failed');
-  await v.click('.xnotice [data-xact="retry"]');
-  await v.waitForSelector('.xnotice[data-ns="sent"]', { timeout: 6000 });
-  assert.equal((await get('/stats')).counts['stop:exec_s3'], 2, 'retry asks the daemon once more');
 
   // 9. keyboard: one tab stop, arrows, Enter, Esc, focus returns.
   await post('/set', { stopMs: 0, notice: 'sent' });
@@ -558,7 +510,7 @@ async function run(browser, { lang, scheme, full }) {
   assert.equal(await v.evaluate(() => document.activeElement.classList.contains('xchip')), true, 'focus returns to a chip');
 
   // 10. user commands carry no jump-to-card button in the peek header.
-  await post('/jobs', [J('exec_hi', 'echo hi', { origin: 'user', state: 'exited', exit_code: 0, ended_at: Date.now() - 1000, started_at: Date.now() - 2000 })]);
+  await post('/jobs', [J('exec_hi', 'echo hi', { started_at: Date.now() - 2000 })]);
   await post('/bump');
   await v.waitForSelector('.xchip[data-xid="exec_hi"]');
   await v.click('.xchip[data-xid="exec_hi"]');
