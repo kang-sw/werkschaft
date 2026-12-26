@@ -1005,7 +1005,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     if (root && root.parentNode) root.parentNode.removeChild(root);
     const { scrim, modal } = scrimShell();
     append(modal, [
-      h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: T("js.http_auth.modal.title.error") }), h("span", { class: "sp" }), closeX()),
+      h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: T("js.http_auth.modal.title.error") }), h("span", { class: "d-ha-sp" }), closeX()),
       h("div", { class: "d-ha-m-body" }, h("div", { class: "d-ha-err", role: "alert", text: errText(code) })),
       h("div", { class: "d-ha-m-ft" }, h("span", { class: "why" }), h("button", { class: "d-ha-btn", type: "button", onclick: () => close(), text: T("js.http_auth.modal.close") })),
     ]);
@@ -1137,9 +1137,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     els = { scrim, modal };
     const lead = isLead(s);
     const src = lead && s.request
-      ? h("span", { class: "d-ha-src lead", text: T("js.http_auth.modal.src.lead", s.request.requester) })
+      ? h("span", { class: "d-ha-src d-ha-lead", text: T("js.http_auth.modal.src.lead", s.request.requester) })
       : h("span", { class: "d-ha-src", text: T(s.entry === "forge" ? "js.http_auth.modal.src.forge" : "js.http_auth.modal.src.settings") });
-    append(modal, [h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: title(s) }), src, h("span", { class: "sp" }), closeX())]);
+    append(modal, [h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: title(s) }), src, h("span", { class: "d-ha-sp" }), closeX())]);
     const body = h("div", { class: "d-ha-m-body" });
     els.err = h("div", { class: "d-ha-err", role: "alert", hidden: true });
     body.appendChild(els.err);
@@ -1299,7 +1299,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       h("span", { text: T(METHOD_SUB_KEYS[key] || "js.http_auth.modal.method.unknown") })));
     }
     return h("section", { class: "d-ha-sec" },
-      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.method.section") }), h("span", { class: "sp" }),
+      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.method.section") }), h("span", { class: "d-ha-sp" }),
         h("span", { class: "d-ha-hint", text: isLead(s) ? T("js.http_auth.modal.method.lead_hint") : s.forcedReplace ? T("js.http_auth.modal.method.forced_hint") : "" })),
       box);
   }
@@ -1396,7 +1396,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         }),
         text: T("js.http_auth.modal.forge.tab_pat"),
       }));
-    f.appendChild(h("div", { class: "d-ha-sec-hd" }, prov, h("span", { class: "sp" }), tabs));
+    f.appendChild(h("div", { class: "d-ha-sec-hd" }, prov, h("span", { class: "d-ha-sp" }), tabs));
     const shape = () => String(githubDeviceBlocked(s)) + "/" + String(o.provider === "github" && o.host.trim() === "github.com");
     const hostField = textField("js.http_auth.modal.forge.host", o.host, (v) => {
       const before = shape();
@@ -1454,8 +1454,8 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     if (fl && !TERMINAL_FLOW.has(fl.status)) {
       const left = Math.max(0, Math.round((Date.parse(fl.expires_at) - env.now()) / 60000));
-      const cancel = h("button", { class: "d-ha-btn sm ghost", type: "button", "data-ha": "flow-cancel", onclick: trusted(() => void cancelFlow()), text: T("js.http_auth.modal.flow.cancel") });
-      const status = h("div", { class: "st" }, h("b", { text: T(fl.status === "saving" ? "js.http_auth.modal.flow.saving" : "js.http_auth.modal.flow.waiting") }), h("span", { text: T("js.http_auth.modal.flow.expires", left) }),
+      const cancel = h("button", { class: "d-ha-btn sm d-ha-ghost", type: "button", "data-ha": "flow-cancel", onclick: trusted(() => void cancelFlow()), text: T("js.http_auth.modal.flow.cancel") });
+      const status = h("div", { class: "d-ha-st" }, h("b", { text: T(fl.status === "saving" ? "js.http_auth.modal.flow.saving" : "js.http_auth.modal.flow.waiting") }), h("span", { text: T("js.http_auth.modal.flow.expires", left) }),
         h("code", { "data-ha": "flow-endpoint", text: T("js.http_auth.modal.flow.endpoint", fl.target_url, fl.api_host) }));
       if (fl.user_code) {
         const uri = safeVerificationURI(fl.verification_uri);
@@ -1615,9 +1615,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         onclick: trusted(() => void reject()),
         text: T(s.mode === "lead-mutation" ? "js.http_auth.modal.reject_recommended" : "js.http_auth.modal.reject"),
       }));
-      ft.appendChild(h("button", { class: "d-ha-btn ghost", type: "button", "data-ha": "later", title: T("js.http_auth.modal.close_pending"), onclick: () => close(), text: T("js.http_auth.modal.later") }));
+      ft.appendChild(h("button", { class: "d-ha-btn d-ha-ghost", type: "button", "data-ha": "later", title: T("js.http_auth.modal.close_pending"), onclick: () => close(), text: T("js.http_auth.modal.later") }));
     } else {
-      ft.appendChild(h("button", { class: "d-ha-btn ghost", type: "button", "data-ha": "cancel", onclick: () => close(), text: T("js.http_auth.modal.cancel") }));
+      ft.appendChild(h("button", { class: "d-ha-btn d-ha-ghost", type: "button", "data-ha": "cancel", onclick: () => close(), text: T("js.http_auth.modal.cancel") }));
     }
     ft.appendChild(els.save);
     return ft;
@@ -1686,7 +1686,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     clear(lock);
     const ttl = s.mode === "lead-mutation" ? "js.http_auth.modal.lock.mutation" : isLead(s) ? "js.http_auth.modal.lock.locked" : "js.http_auth.modal.lock.preview";
     append(lock, [
-      h("div", { class: "d-ha-lock-hd" }, h("span", { class: "ttl", text: T(ttl) }), h("span", { class: "sp" }), h("span", { class: "d-ha-trust", text: T("js.http_auth.modal.lock.trust") })),
+      h("div", { class: "d-ha-lock-hd" }, h("span", { class: "ttl", text: T(ttl) }), h("span", { class: "d-ha-sp" }), h("span", { class: "d-ha-trust", text: T("js.http_auth.modal.lock.trust") })),
       h("div", { class: "d-ha-lock-url", "data-ha": "lock-url" },
         cls.scheme ? [h("span", { class: "sch" + (cls.code === "https" ? "" : cls.ok ? " http" : " bad"), text: cls.scheme + "://" }), h("span", { text: cls.authority || "" }), h("span", { class: "path", text: cls.path || "/" })]
           : h("span", { class: "ph", text: p.target_url || T("js.http_auth.modal.lock.no_target") })),
