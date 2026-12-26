@@ -69,13 +69,19 @@
       for (var i = 0; i < S.list.length; i++) if (S.list[i].id === id) return S.list[i];
       return null;
     }
-    function requesterName(rid) {
-      if (!rid) return tr("js.http_auth.requests.card.lead");
-      if (typeof env.railName === "function") {
-        var named = env.railName(rid);
-        if (named) return named;
+    // The rail label is free text, so the reply ID always follows it in its own
+    // element; an unnamed requester shows the ID alone.
+    function requesterLabel(rid) {
+      return rid && typeof env.railName === "function" ? M.requesterLabel(env.railName(rid), rid) : "";
+    }
+    function putRequester(parent, rid) {
+      if (!rid) { put(parent, doc.createTextNode(tr("js.http_auth.requests.card.lead"))); return; }
+      var label = requesterLabel(rid);
+      if (label) {
+        put(parent, mk("bdi", "d-hq-who-label", label));
+        put(parent, doc.createTextNode(" "));
       }
-      return rid.length > 12 ? rid.slice(0, 12) + "…" : rid;
+      put(parent, mk("code", "d-hq-who-id", rid));
     }
 
     // ageText is how long ago the lead asked; "" without a usable time.
@@ -188,7 +194,11 @@
       t.setAttribute("data-ws-dom-exclude", "1");
       t.setAttribute("data-hq-id", id);
       var hd = put(t, mk("div", "d-hire-toast-hd"));
-      put(hd, mk("b", "d-hire-toast-title", tr(M.isMutation(r) ? "js.http_auth.requests.toast.title_mutation" : "js.http_auth.requests.toast.title", requesterName(r.requester))));
+      var title = put(hd, mk("b", "d-hire-toast-title"));
+      tr(M.isMutation(r) ? "js.http_auth.requests.toast.title_mutation" : "js.http_auth.requests.toast.title", "\uE000").split("\uE000").forEach(function (part, i) {
+        if (i) putRequester(title, r.requester);
+        put(title, doc.createTextNode(part));
+      });
       if (ids.length > 1) put(hd, mk("span", "d-hire-toast-more", wsTn("js.http_auth.requests.toast.more", ids.length - 1)));
       var x1 = put(hd, btn("d-hire-x", "×", toastHide));
       x1.setAttribute("aria-label", tr("js.http_auth.requests.close"));
@@ -258,7 +268,8 @@
       if (P.note.textContent !== text) P.note.textContent = text;
       P.note.hidden = !text;
       P.note.setAttribute("role", S.failure ? "alert" : "status");
-      var sig = M.requestSig(S.list) + "\n" + JSON.stringify(S.rejecting) + JSON.stringify(S.errors);
+      var sig = M.requestSig(S.list) + "\n" + JSON.stringify(S.rejecting) + JSON.stringify(S.errors) +
+        JSON.stringify(S.list.map(function (r) { return requesterLabel(r.requester); }));
       if (sig === P.sig) {
         // Only the clock moved: update ages in place so focus and presses survive.
         S.list.forEach(function (r) {
@@ -296,7 +307,7 @@
         hb.setAttribute("data-h", harness);
         hb.setAttribute("aria-hidden", "true");
       }
-      put(who, mk("span", "d-hq-who-name", requesterName(r.requester)));
+      putRequester(put(who, mk("span", "d-hq-who-name")), r.requester);
       who.title = tr("js.http_auth.requests.card.lead");
       if (mut) put(hd, mk("span", "d-hq-pill d-hq-fail", tr("js.http_auth.requests.card.mutation_pill")));
       if (t && t.scheme === "http") put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.lan")));
@@ -439,7 +450,8 @@
     return hb && hb.getAttribute("data-h") || "";
   }
 
-  window.WsHTTPAuthRequests = {create: create};
+  // railName is shared with the registration modal.
+  window.WsHTTPAuthRequests = {create: create, railName: railName};
   if (typeof document === "undefined" || !window.WsHTTPAuthModel || typeof window.wsT !== "function" || !document.getElementById("d-hire-badge")) return;
   window.wsHTTPAuthRequests = create({
     model: window.WsHTTPAuthModel, win: window, doc: document,

@@ -36,6 +36,8 @@
 //     modal re-renders the new metadata and requires the owner to review and
 //     click again instead of sending.
 
+import { requesterLabel } from "./http-auth-requests-model.ts";
+
 export type HTTPAuthMode = "user-new" | "user-edit" | "lead-new" | "lead-mutation";
 export type HTTPAuthMethodKey = "bearer" | "header" | "basic" | "query" | "oauth2_client_credentials" | "forge";
 export type ForgeProvider = "github" | "gitlab";
@@ -629,6 +631,13 @@ export function buildProfile(st: HTTPAuthState): HTTPAuthSlot {
     if (rec.token_endpoint) out.token_endpoint = rec.token_endpoint;
     else delete out.token_endpoint;
   }
+  // A lead recipe cannot name a forge binding. An unchanged destination keeps
+  // the stored one; a different destination cannot carry it.
+  const bound = st.mode === "lead-mutation" ? st.existing : null;
+  if (bound && out.target_url === bound.target_url && (bound.git_host || bound.api_host)) {
+    out.git_host = bound.git_host;
+    out.api_host = bound.api_host;
+  }
   if (classifyTarget(out.target_url).code === "http_private" && st.httpOptin) out.allow_http_plaintext = true;
   if (st.mode === "user-edit" && st.existing && st.existing.id) out.id = st.existing.id;
   return out;
@@ -662,7 +671,7 @@ export function blockers(st: HTTPAuthState, p: HTTPAuthSlot, filled: Record<stri
   if (p.auth_method === "oauth2_client_credentials") {
     const tc = classifyTarget(p.token_endpoint || "");
     if (!p.token_endpoint) b.push(["js.http_auth.modal.block.token_endpoint"]);
-    else if (!(tc.code === "https" || (tc.code === "http_private" && st.httpOptin))) b.push(["js.http_auth.modal.block.token_endpoint_https"]);
+    else if (!(tc.code === "https" || (tc.code === "http_private" && cls.code === "http_private" && st.httpOptin))) b.push(["js.http_auth.modal.block.token_endpoint_https"]);
     if (!p.client_id) b.push(["js.http_auth.modal.block.client_id"]);
   }
   if (forgeBrowser(st) && !oauthSave(st) && (!interactiveEdit(st) || !!st.forge.flow)) b.push(["js.http_auth.modal.block.sign_in"]);
@@ -717,7 +726,8 @@ export function buildSaveBody(st: HTTPAuthState, p: HTTPAuthSlot, secrets: Recor
   return body;
 }
 
-export function diffRows(st: HTTPAuthState, p: HTTPAuthSlot): Array<{ label: string; old: string; now: string; changed: boolean }> {
+// A literal row label is a field name shown as is, not a translation key.
+export function diffRows(st: HTTPAuthState, p: HTTPAuthSlot): Array<{ label: string; old: string; now: string; changed: boolean; literal?: boolean }> {
   const ex = st.existing;
   if (!ex) return [];
   const rows: Array<[string, string, string]> = [
@@ -728,7 +738,15 @@ export function diffRows(st: HTTPAuthState, p: HTTPAuthSlot): Array<{ label: str
     ["js.http_auth.modal.diff.slot", ex.slot + (ex.alias ? " · " + ex.alias : ""), p.slot + (p.alias ? " · " + p.alias : "")],
     ["js.http_auth.modal.diff.visibility", ex.visibility || "", p.visibility || ""],
   ];
-  return rows.map(([label, a, b]) => ({ label, old: a, now: b, changed: a !== b }));
+  const out: ReturnType<typeof diffRows> = rows.map(([label, a, b]) => ({ label, old: a, now: b, changed: a !== b }));
+  if (ex.git_host || ex.api_host || p.git_host || p.api_host) {
+    for (const label of ["git_host", "api_host"] as const) {
+      const a = ex[label] || "—";
+      const b = p[label] || "—";
+      out.push({ label, old: a, now: b, changed: a !== b, literal: true });
+    }
+  }
+  return out;
 }
 
 export function safeAuthorizePath(path: string | undefined): string {
@@ -758,6 +776,8 @@ export interface HTTPAuthEnv {
   open?: (url: string, target: string, features: string) => unknown;
   clipboard?: { writeText(text: string): Promise<void> } | null;
   mount?: () => Element | null;
+  /** The rail label of a session by reply ID, "" when the page shows none. */
+  railName?: (replyID: string) => string;
 }
 
 export interface HTTPAuthController {
@@ -790,6 +810,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   let els: Record<string, HTMLElement> = {};
   let root: HTMLElement | null = null;
   let pendingRefocus = "";
+  // The requester's display label, resolved once per render so the badge,
+  // warning, consent and lock texts cannot disagree.
+  let requesterName = "";
 
   function h(tag: string, attrs?: Record<string, unknown> | null, ...kids: Child[]): HTMLElement {
     const n = doc.createElement(tag);
@@ -841,6 +864,22 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       return { ok: false, status: res.status, data: null, code };
     }
     return { ok: true, status: res.status, data: data as R, code: "" };
+  }
+
+  // requesterIdentity shows who is asking: the rail label when there is one,
+  // always followed by the reply ID in its own element, so a label cannot pass
+  // for another session. Both come from the registration's requester ID.
+  function requesterIdentity(): Child {
+    const id = st && st.request ? st.request.requester : "";
+    return h("span", { class: "d-ha-who" },
+      requesterName ? [h("bdi", { class: "d-ha-who-label", "data-ha": "requester-label", text: requesterName }), " "] : null,
+      h("code", { class: "d-ha-who-id", "data-ha": "requester-id", text: id }));
+  }
+
+  // withRequester renders a translated sentence whose {0} is the requester.
+  function withRequester(key: string, ...rest: unknown[]): Child[] {
+    const mark = "\uE000";
+    return T(key, mark, ...rest).split(mark).map((text, i) => (i ? [requesterIdentity(), text] : text));
   }
 
   function errText(code: string): string {
@@ -1136,8 +1175,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const { scrim, modal } = scrimShell();
     els = { scrim, modal };
     const lead = isLead(s);
+    requesterName = lead && s.request && env.railName ? requesterLabel(env.railName(s.request.requester), s.request.requester) : "";
     const src = lead && s.request
-      ? h("span", { class: "d-ha-src d-ha-lead", text: T("js.http_auth.modal.src.lead", s.request.requester) })
+      ? h("span", { class: "d-ha-src d-ha-lead" }, h("span", null, withRequester("js.http_auth.modal.src.lead")))
       : h("span", { class: "d-ha-src", text: T(s.entry === "forge" ? "js.http_auth.modal.src.forge" : "js.http_auth.modal.src.settings") });
     append(modal, [h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: title(s) }), src, h("span", { class: "d-ha-sp" }), closeX())]);
     const body = h("div", { class: "d-ha-m-body" });
@@ -1242,7 +1282,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     return h("section", { class: "d-ha-diff", "aria-label": T("js.http_auth.modal.mut.aria") },
       h("div", { class: "d-ha-diff-hd" }, h("div", null,
         h("b", { text: T("js.http_auth.modal.mut.title") }),
-        h("p", { text: T("js.http_auth.modal.mut.body", s.request ? s.request.requester : "?", ex ? ex.slot : "?") }))),
+        h("p", null, withRequester("js.http_auth.modal.mut.body", ex ? ex.slot : "?")))),
       els.diffTbl,
       h("div", { class: "d-ha-diff-confirm" },
         h("label", { class: "d-ha-chk" }, ack, h("span", { text: T("js.http_auth.modal.mut.ack") })),
@@ -1600,7 +1640,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       sec.appendChild(h("label", { class: "d-ha-chk" }, checkbox(s.grantSession, (v) => {
         s.grantSession = v;
         refresh();
-      }, "grant"), h("span", { text: T("js.http_auth.modal.vis.grant", s.request.requester) })));
+      }, "grant"), h("span", null, withRequester("js.http_auth.modal.vis.grant"))));
     }
     return sec;
   }
@@ -1651,8 +1691,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     renderLock(s, p);
     const cls = classifyTarget(p.target_url);
-    const tokenCls = p.token_endpoint ? classifyTarget(p.token_endpoint) : null;
-    if (els.optin) els.optin.hidden = !(cls.code === "http_private" || (tokenCls && tokenCls.code === "http_private"));
+    if (els.optin) els.optin.hidden = cls.code !== "http_private";
     if (els.url) els.url.classList.toggle("bad", !!s.url && !cls.ok);
     if (els.map) {
       clear(els.map);
@@ -1699,7 +1738,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     if (p.token_endpoint) append(kv, [h("span", { text: T("js.http_auth.modal.lock.token_endpoint") }), h("code", { text: p.token_endpoint })]);
     append(kv, [h("span", { text: T("js.http_auth.modal.lock.visibility") }), h("span", { text: T(p.visibility === "default-shared" ? "js.http_auth.modal.vis.shared" : "js.http_auth.modal.vis.explicit") })]);
     if (s.existing && s.existing.id) append(kv, [h("span", { text: T("js.http_auth.modal.lock.slot_id") }), h("code", { text: s.existing.id })]);
-    if (isLead(s) && s.request) append(kv, [h("span", { text: T("js.http_auth.modal.lock.requester") }), h("code", { text: s.request.requester })]);
+    if (isLead(s) && s.request) append(kv, [h("span", { text: T("js.http_auth.modal.lock.requester") }), h("span", null, requesterIdentity())]);
     lock.appendChild(kv);
     const guards = h("div", { class: "d-ha-guards" },
       h("span", { class: "d-ha-pill", text: T("js.http_auth.modal.guard.no_redirect") }),
@@ -1734,7 +1773,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       h("div", { class: "h", role: "columnheader", text: T("js.http_auth.modal.diff.proposed") }),
     ]);
     for (const r of diffRows(s, p)) {
-      append(tbl, [h("div", { class: "f", text: T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now))]);
+      append(tbl, [h("div", { class: "f", text: r.literal ? r.label : T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now))]);
     }
     const allowed = keepAllowed(s, p);
     if (els.keepLbl) {
@@ -1865,6 +1904,10 @@ function browserEnv(): HTTPAuthEnv {
     clearTimeout: (id) => w.clearTimeout(id as number),
     open: (url, target, features) => w.open(url, target, features),
     clipboard: w.navigator && w.navigator.clipboard ? w.navigator.clipboard : null,
+    railName: (replyID) => {
+      const cards = (w as unknown as { WsHTTPAuthRequests?: { railName?: (id: string) => string } }).WsHTTPAuthRequests;
+      return cards && cards.railName ? cards.railName(replyID) : "";
+    },
   };
 }
 

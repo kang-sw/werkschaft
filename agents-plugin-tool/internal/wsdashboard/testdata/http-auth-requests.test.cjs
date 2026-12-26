@@ -27,7 +27,7 @@ function req(id, extra, recipe) {
   }, extra || {});
 }
 
-function harness(routes) {
+function harness(routes, extra) {
   const doc = makeDoc();
   const win = makeWin();
   win.WsHTTPAuthModal = Modal;
@@ -68,6 +68,7 @@ function harness(routes) {
     setInterval: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms, kind: 'interval' }); return id; },
     clearInterval: (id) => timers.delete(id),
   };
+  Object.assign(env, extra || {});
   const sb = loadAsset('dashboard-http-auth-requests.js', { WsHTTPAuthModel: Model, document: doc });
   assert.equal(sb.wsHTTPAuthRequests, undefined, 'no auto-start without wsT');
   const ctrl = sb.WsHTTPAuthRequests.create(env);
@@ -114,7 +115,7 @@ test('a new arrival toasts; Review needs a trusted click and opens the queue', a
   assert.ok(toast, 'arrival toast');
   assert.equal(toast.getAttribute('data-ws-dom-exclude'), '1');
   assert.equal(toast.getAttribute('data-hq-id'), 'n');
-  assert.match(toast.textContent, /Secret request from payments-lead/);
+  assert.match(toast.textContent, /Secret request from payments-lead rid-named/);
   assert.equal(h.q('#d-hq-badge').textContent, '2 secret requests');
   assert.equal(h.timeouts()[0].ms, 8000);
 
@@ -130,6 +131,29 @@ test('a new arrival toasts; Review needs a trusted click and opens the queue', a
 
   await h.ctrl.load();
   assert.equal(h.q('.d-hq-toast'), null, 'seen requests never toast again');
+});
+
+test('equal labels stay distinguishable by ID, unnamed shows the ID, labels are safe text', async () => {
+  const reply = (id) => req(id, { requester: 'rid-' + id });
+  const h = harness({
+    'GET /requests': { data: { requests: [reply('one'), reply('two'), reply('bare')] } },
+    'POST /registrations': { data: { nonce: 'n-1' } },
+    'POST /reject': { data: { request_id: 'one', status: 'cancelled' } },
+  }, { railName: (rid) => (rid === 'rid-bare' ? '' : '<b>\u202Esame</b>') });
+  await h.ctrl.start();
+  h.ctrl.openQueue();
+  await waitUntil('cards drawn', () => cards(h).length === 3 && h.count('GET', '/requests') === 2);
+  const who = (id) => h.q('[data-hq-id="' + id + '"]').querySelector('.d-hq-who-name');
+  for (const id of ['one', 'two']) {
+    assert.equal(who(id).querySelector('.d-hq-who-label').textContent, '<b>same</b>');
+    assert.equal(who(id).querySelector('.d-hq-who-label').children[0].nodeType, 3);
+    assert.equal(who(id).querySelector('.d-hq-who-id').textContent, 'rid-' + id);
+  }
+  assert.equal(who('bare').querySelector('.d-hq-who-label'), null);
+  assert.equal(who('bare').textContent, 'rid-bare');
+  await h.ctrl.reject('one');
+  assert.ok(!JSON.stringify(h.calls).includes('same'), 'the label is never sent');
+  assert.deepEqual(h.calls.find((c) => c.path === '/registrations').body, { request_id: 'one' });
 });
 
 test('cards render untrusted reasons as text and flag mutations and interrupted saves', async () => {

@@ -41,7 +41,12 @@
 .d-ha-m-hd h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 14.5px; font-weight: 800; letter-spacing: -.01em; }
 .d-ha-m-hd .d-ha-sp { flex: 1; }
 .d-ha-src { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* A requester badge wraps: its reply ID is never cut off. */
 .d-ha-src.d-ha-lead { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
+.d-ha-src.d-ha-lead { height: auto; min-height: 20px; min-width: 0; padding: 1px 8px; border-radius: 10px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.d-ha-who { overflow-wrap: anywhere; }
+.d-ha-who-label { font-weight: 700; unicode-bidi: isolate; }
+.d-ha-scrim code.d-ha-who-id { padding: 0 4px; border-radius: 4px; background: var(--ha-well); font-size: .92em; font-weight: 600; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .d-ha-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 16px; line-height: 1; }
 .d-ha-x:hover, .d-ha-x:focus-visible { background: var(--wb-muted); color: var(--wb-fg); outline: none; }
 .d-ha-m-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 14px; display: grid; gap: 12px; align-content: start; scrollbar-width: thin; }

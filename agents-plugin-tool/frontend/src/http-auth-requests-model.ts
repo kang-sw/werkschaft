@@ -190,6 +190,25 @@ export function snippet(text: unknown, max: number): string {
   return flat.slice(0, Math.max(0, max - 1)).trimEnd() + "…";
 }
 
+/** The longest session label shown beside a requester's reply ID, in characters. */
+export const REQUESTER_LABEL_MAX = 48;
+
+/**
+ * requesterLabel makes a session's free-form rail label safe to show beside its
+ * reply ID: one line, without control, bidirectional or invisible characters,
+ * and capped. "" when nothing distinct from the ID remains. The ID is what
+ * identifies a requester; the label is only ever shown next to it.
+ */
+export function requesterLabel(name: unknown, id: string): string {
+  const flat = String(name == null ? "" : name)
+    .replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .replace(/\s+/g, " ").trim();
+  if (!flat || flat === id) return "";
+  const chars = Array.from(flat);
+  return chars.length > REQUESTER_LABEL_MAX ? chars.slice(0, REQUESTER_LABEL_MAX - 1).join("").trimEnd() + "…" : flat;
+}
+
 /** requestSig changes whenever anything a card shows changes. */
 export function requestSig(list: readonly Request[] | null | undefined): string {
   return (list || []).map((r) => {

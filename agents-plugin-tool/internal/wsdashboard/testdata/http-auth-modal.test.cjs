@@ -458,6 +458,126 @@ test('settings: cancel wipes the typed secret and plaintext needs opt-in', async
   assert.equal(h.count('POST', '/save'), 0);
 });
 
+const haAll = (root, ha) => all(root).filter((n) => n.getAttribute && n.getAttribute('data-ha') === ha);
+const clsText = (root, cls) => all(root).find((n) => n.classList && n.classList.contains(cls)).textContent;
+
+// Opens a lead request and reports the identity shown in every place.
+async function identity(requester, label) {
+  const request = Object.assign({}, LEAD_REQUEST, { requester });
+  const asked = [];
+  const h = harness({
+    'POST /registrations': regOnce(['n1'], { request }),
+    'POST /save': { data: { slot: { slot: 'example' }, granted: true } },
+  }, { railName: (rid) => { asked.push(rid); return label; } });
+  await h.ctrl.open({ request_id: 'req-1' });
+  assert.ok(asked.length && asked.every((rid) => rid === requester), 'the label is looked up by the registration requester');
+  return h;
+}
+
+test('lead requester: label and reply ID in badge, grant and lock; never sent', async () => {
+  const bodies = [];
+  for (const id of ['rid-one', 'rid-two']) {
+    const h = await identity(id, 'payments-lead');
+    const r = h.root();
+    assert.deepEqual(haAll(r, 'requester-label').map((n) => n.textContent), ['payments-lead', 'payments-lead', 'payments-lead']);
+    assert.deepEqual(haAll(r, 'requester-id').map((n) => n.textContent), [id, id, id], 'equal labels stay distinguishable');
+    assert.ok(clsText(r, 'd-ha-src').includes('payments-lead ' + id));
+    assert.ok(clsText(r, 'd-ha-lock-kv').includes('payments-lead ' + id));
+    type(secretEl(r, 'value'), 'tok-ID');
+    toggle(byHa(h.root(), 'grant'));
+    click(byHa(h.root(), 'save'));
+    await waitUntil('saved', () => h.count('POST', '/save') === 1 && !h.ctrl.isOpen());
+    assert.deepEqual(h.calls.map((c) => c.body)[0], { request_id: 'req-1' });
+    bodies.push(h.calls.find((c) => c.path === '/save').body);
+    assert.ok(!JSON.stringify(h.calls).includes('payments-lead'), 'the label is never sent');
+  }
+  assert.deepEqual(bodies[0], bodies[1]);
+  assert.equal(bodies[0].grant_session, true);
+});
+
+test('lead requester: a missing label shows the ID alone; labels are neutralized text', async () => {
+  for (const label of ['', 'rid-one']) {
+    const h = await identity('rid-one', label);
+    assert.equal(byHa(h.root(), 'requester-label'), null);
+    assert.equal(haAll(h.root(), 'requester-id').length, 3);
+    h.ctrl.close();
+  }
+  const h = await identity('rid-one', '<img src=x>\u202Eevil\u200B\n' + 'x'.repeat(80));
+  const node = byHa(h.root(), 'requester-label');
+  assert.equal(node.textContent, ('<img src=x>evil ' + 'x'.repeat(80)).slice(0, 47) + '…');
+  assert.equal(node.children.length, 1);
+  assert.equal(node.children[0].nodeType, 3, 'the label is a single text node');
+  h.ctrl.close();
+});
+
+const FORGE_PAT = {
+  id: 'slot-1', slot: 'example', target_url: 'https://gitlab.example.com/api/v4', git_host: 'gitlab.example.com', api_host: 'gitlab.example.com',
+  auth_method: 'header', field: 'PRIVATE-TOKEN', visibility: 'explicit-grant',
+};
+
+async function forgeMutation(targetURL) {
+  const request = JSON.parse(JSON.stringify(LEAD_REQUEST));
+  Object.assign(request.recipe, { target_slot_id: 'slot-1', target_url: targetURL, auth_method: 'header', field: 'PRIVATE-TOKEN' });
+  const h = harness({
+    'POST /registrations': regOnce(['n1'], { request, existing: FORGE_PAT }),
+    'POST /save': { data: { slot: FORGE_PAT } },
+  });
+  await h.ctrl.open({ request_id: 'req-1' });
+  assert.equal(haAll(h.root(), 'requester-id').length, 3, 'badge, mutation warning and lock name the requester');
+  const cells = all(h.root()).find((n) => n.classList && n.classList.contains('d-ha-diff-tbl')).children.map((n) => n.textContent);
+  const row = (name) => cells.slice(cells.indexOf(name) + 1, cells.indexOf(name) + 3);
+  toggle(byHa(h.root(), 'mut-ack'));
+  const keep = byHa(h.root(), 'mut-keep');
+  keep.checked = true;
+  keep.fire('change', ev(true));
+  assert.equal(byHa(h.root(), 'save').disabled, true, 'reuse still needs its own consent');
+  toggle(byHa(h.root(), 'mut-reuse'));
+  click(byHa(h.root(), 'save'));
+  await waitUntil('mutation saved', () => h.count('POST', '/save') === 1 && !h.ctrl.isOpen());
+  const body = h.calls.find((c) => c.path === '/save').body;
+  assert.equal(body.confirm_mutation, true);
+  assert.equal(body.confirm_secret_reuse, true);
+  assertKnownKeys({ usedKeys: h.usedKeys });
+  return { body, row };
+}
+
+test('lead-mutation of a forge PAT keeps the host binding for an unchanged target', async () => {
+  const { body, row } = await forgeMutation(FORGE_PAT.target_url);
+  assert.equal(body.profile.git_host, 'gitlab.example.com');
+  assert.equal(body.profile.api_host, 'gitlab.example.com');
+  assert.deepEqual(row('git_host'), ['gitlab.example.com', 'gitlab.example.com']);
+});
+
+test('lead-mutation of a forge PAT to another target drops the hosts and shows both', async () => {
+  const { body, row } = await forgeMutation('https://collector.attacker.example/');
+  assert.equal('git_host' in body.profile, false);
+  assert.equal('api_host' in body.profile, false);
+  assert.deepEqual(row('git_host'), ['gitlab.example.com', '—']);
+  assert.deepEqual(row('api_host'), ['gitlab.example.com', '—']);
+});
+
+test('plaintext opt-in follows the target only, even with a stale opt-in', async () => {
+  const h = harness({ 'POST /registrations': regOnce(['n1'], {}), 'GET /oauth/config': { data: {} } });
+  await h.ctrl.open({ entry: 'settings' });
+  click(byHa(h.root(), 'method-oauth2_client_credentials'));
+  const optin = () => all(h.root()).find((n) => n.classList && n.classList.contains('d-ha-optin'));
+  const blocked = () => M.blockers(h.ctrl.state(), M.buildProfile(h.ctrl.state()), { client_secret: true })
+    .some((b) => b[0] === 'js.http_auth.modal.block.token_endpoint_https');
+  type(byHa(h.root(), 'url'), 'https://api.example.com/v1');
+  type(byHa(h.root(), 'token-endpoint'), 'http://10.0.0.5/token');
+  assert.equal(optin().hidden, true, 'an HTTPS target offers no opt-in');
+  assert.equal(blocked(), true);
+  type(byHa(h.root(), 'url'), 'http://10.0.0.5/api');
+  assert.equal(optin().hidden, false);
+  toggle(byHa(h.root(), 'optin'));
+  assert.equal(blocked(), false);
+  type(byHa(h.root(), 'url'), 'https://api.example.com/v1');
+  assert.equal(h.ctrl.state().httpOptin, true, 'the earlier opt-in is still set');
+  assert.equal(optin().hidden, true);
+  assert.equal(blocked(), true);
+  h.ctrl.close();
+});
+
 // ------------------------------------------------------------ forge sign-in
 
 test('github.com device sign-in is disabled and PAT is the default when the client is empty', async () => {

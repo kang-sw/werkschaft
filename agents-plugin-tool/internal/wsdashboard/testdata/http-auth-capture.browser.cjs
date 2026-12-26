@@ -300,6 +300,12 @@ async function ctl(p, method = 'GET') {
     assert.equal(await page.locator('.d-hq-toast').count(), 0, 'requests known at load never toast');
     await openQueue(page);
     assert.equal(await cards(page).count(), 3);
+    // The requester reads as the rail's own label beside its reply ID.
+    const railLabel = (await page.locator('#rail .rs[data-rid="livesession"] .rid').first().textContent()).trim();
+    assert.ok(railLabel && railLabel !== 'livesession', 'the fixture rail names the requester');
+    const linearCard = page.locator(card(seed.requests.linear));
+    assert.equal(await linearCard.locator('.d-hq-who-label').textContent(), railLabel);
+    assert.equal(await linearCard.locator('.d-hq-who-id').textContent(), 'livesession');
     real.requests = await shot(page.locator('.d-hq-pop'), 'real-requests-ko');
     await measure(page.locator('.d-hq-pop'), 'requests ko');
     await fits(page.locator('.d-hq-pop'), 'requests ko', QUEUE);
@@ -311,6 +317,11 @@ async function ctl(p, method = 'GET') {
     assert.equal(count('/registrations'), 1, 'a scripted review click opens nothing');
     assert.equal(await page.locator(ha('grant')).isChecked(), false, 'the session grant is opt-in');
     assert.equal(await page.locator(ha('save')).isDisabled(), true);
+    for (const [key, text] of [['requester-label', railLabel], ['requester-id', 'livesession']]) {
+      const shown = await page.locator(ha(key)).allTextContents();
+      assert.ok(shown.length >= 2, 'badge and lock name the requester');
+      assert.deepEqual([...new Set(shown)], [text]);
+    }
     real.lead = await shot(page.locator('.d-ha-modal'), 'real-lead-new-ko');
     await measure(page.locator('.d-ha-modal'), 'lead-new ko');
     await fits(page.locator('.d-ha-modal'), 'lead-new ko', MODAL);
