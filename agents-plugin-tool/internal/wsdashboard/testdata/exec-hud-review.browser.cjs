@@ -741,6 +741,8 @@ async function run(browser, { lang, scheme }) {
     await post('/patch', { id: 'exec_o3', state: 'stopped', stopped_by_user: true });
     await view.waitForSelector(dot('exec_o3', 'stopped'), { state: 'attached' });
     await view.waitForSelector(chip('exec_o3'), { state: 'detached' });
+    // the daemon lets a held answer go by itself after a while: the newer list must have been shown before that
+    await waitStat(s => (s.held.stop || 0) >= 1, 3000, 'the stop answer still held');
     await post('/set', {});
     await view.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
     assert.match(await view.locator('.xtoast').textContent(), T.stopped, 'ORDER: the toast says the job was stopped');
