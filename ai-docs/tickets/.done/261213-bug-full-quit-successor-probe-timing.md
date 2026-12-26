@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e9a4b5f566b4b2d4
 sage-review-completeness-reviewed: e9a4b5f566b4b2d4
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Full-Quit Successor Daemon Report Timing vs Launcher Recovery
@@ -133,3 +134,8 @@ Verification:
 - Review: full, four `:large` lenses over `706230d1b5..efdb1d37e9`.
   - Round 1: correctness, test and performance were clean. Fit raised one Important (the stale next-row counter), which `318ddc06c6` fixes.
   - Round 2 (correctness `:large`, `efdb1d37e9..318ddc06c6`): clean.
+
+
+## Resolution (2026-12-26)
+
+Full Quit polls for a launcher-recovered successor within 25 s when /shutdown/all reports launcher proxy sessions; verified on ThinkPad real Electron.
