@@ -71,12 +71,30 @@ type Options struct {
 // Query applies Include to slash-separated paths relative to Root, before
 // counting or paging. An empty MatchIn means name. Kind def selects all
 // definitions, including those with a more specific kind.
+//
+// An empty Pattern on Manager.Search selects outline mode: every scoped
+// definition, ordered by (path, start_line) across both tiers rather than
+// tier first, read without a trigram prefilter. Tier counts stay exact.
+// SearchText and SearchUsage still require a non-empty Pattern.
 type Query struct {
 	Pattern, MatchIn         string
 	Kinds                    []string
 	Literal, CaseInsensitive bool
 	Offset, Limit            int
 	Include                  func(string) bool
+	// Scope, when non-empty, is a LocalPath-shaped root-relative slash path
+	// that narrows what is read: ScopeFile selects exactly that file,
+	// otherwise the directory and everything beneath it. Manager.Search
+	// applies it as a SQL path predicate; SearchText and SearchUsage pass it
+	// to git grep as a literal, top-anchored pathspec. It only narrows:
+	// Include stays the protection and glob authority, and an empty Scope
+	// searches the whole worktree.
+	Scope     string
+	ScopeFile bool
+	// SkipIndexed, honored by SearchText only, leaves out every path
+	// Indexable reports true, so the text tier answers only files the index
+	// does not extract definitions from. Other searches ignore it.
+	SkipIndexed bool
 }
 
 // Symbol holds a body-elided declaration with an inclusive, one-based span.
