@@ -98,7 +98,9 @@ func startSettingsGearScopeDaemon(t *testing.T) (*Daemon, string, string, string
 
 	// The real daemon always offers the Settings account section, which is the
 	// one Settings opens on; the slot registry is the cheapest service that
-	// enables it. HOME is isolated so account probes read no real sign-in.
+	// enables it. Resolve PLAYWRIGHT_BROWSERS_PATH before isolating HOME so
+	// Chromium still launches when the caller did not export it.
+	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("HOME", t.TempDir())
 	accountSlots := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(accountSlots.Close)
