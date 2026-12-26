@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Optional rendered acceptance; use an existing Playwright installation.
+// Optional rendered acceptance (headless only); use an existing Playwright installation.
 // PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/verify-werkschaft-site.mjs
+// Node ESM ignores NODE_PATH, so pass the module path explicitly when it is not resolvable.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -15,16 +16,35 @@ const { chromium } = await import(playwrightModule.startsWith('/') ? pathToFileU
 const evidenceDir = process.env.WS_SITE_EVIDENCE || join(tmpdir(), 'werkschaft-site-verification');
 await mkdir(evidenceDir, { recursive: true });
 const siteRoot = fileURLToPath(new URL('../site/', import.meta.url));
-const currentSource = await readFile(join(siteRoot, 'release-data.js'), 'utf8');
-const sandbox = { window: {} };
-vm.runInNewContext(currentSource, sandbox);
-const current = sandbox.window.WS_RELEASE;
+function runGlobal(source, name) {
+  const sandbox = { window: {} };
+  vm.runInNewContext(source, sandbox);
+  return sandbox.window[name];
+}
+const current = runGlobal(await readFile(join(siteRoot, 'release-data.js'), 'utf8'), 'WS_RELEASE');
+const media = runGlobal(await readFile(join(siteRoot, 'media-data.js'), 'utf8'), 'WS_MEDIA');
 const fixtureTag = 'v0.55.0';
 const fixture = (await resolveRelease({ tag_name: fixtureTag, published_at: '2099-01-01T00:00:00Z',
   assets: [...Object.values(CORE_ASSETS), 'Werkschaft-SHA256SUMS'].map((name, i) => ({
     name, state: 'uploaded', size: 12345678 + i, digest: 'sha256:' + String(i + 1).repeat(64),
     browser_download_url: `https://github.com/kang-sw/werkschaft/releases/download/${fixtureTag}/${name}`,
   })) })).data;
+const LATEST = 'https://github.com/kang-sw/werkschaft/releases/latest';
+const TOUR_KEYS = ['en', 'ko', 'ja', 'zh-Hans'];
+// Published-shape tour manifest: EN pending, KO/JA released (with captions,
+// poster and duration on KO), ZH-Hans carrying an invalid non-https URL.
+const mediaBase = 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.0-fixture/';
+const mediaFixture = { tour: { fallbackUrl: LATEST, defaultLang: 'en', languages: [
+  { key: 'en', label: 'English', htmlLang: 'en', src: null, type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
+  { key: 'ko', label: '한국어', htmlLang: 'ko', src: mediaBase + 'werkschaft-tour-ko.mp4', type: 'video/mp4',
+    poster: './tour-fixture/poster.svg', durationSec: 312, tracks: [
+      { src: './tour-fixture/ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: true },
+      { src: './tour-fixture/en.vtt', srclang: 'en', label: 'English', kind: 'captions', default: false }] },
+  { key: 'ja', label: '日本語', htmlLang: 'ja', src: mediaBase + 'werkschaft-tour-ja.mp4', type: 'video/mp4',
+    poster: null, durationSec: null, tracks: [{ src: './tour-fixture/ja.vtt', srclang: 'ja', label: '日本語', kind: 'subtitles', default: true }] },
+  { key: 'zh-Hans', label: '简体中文', htmlLang: 'zh-Hans', src: 'http://insecure.example/zh.mp4', type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
+] } };
+
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer(async (req, res) => {
   try {
@@ -37,146 +57,326 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
 const base = `http://127.0.0.1:${server.address().port}`;
+const SIZES = [['desktop', { width: 1440, height: 1000 }], ['mobile', { width: 390, height: 844 }]];
+const LANGS = ['en', 'ko'];
+const THEMES = ['light', 'dark'];
 let browser;
 const results = [];
+
+async function open({ viewport, lang = 'en', theme = 'dark', os, js = true }) {
+  const context = await browser.newContext({ viewport, locale: lang, reducedMotion: 'reduce', javaScriptEnabled: js });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.addInitScript(({ theme }) => { try { localStorage.setItem('ws-v2-theme', theme); } catch (e) {} }, { theme });
+  if (os) {
+    await page.addInitScript(({ platform }) => {
+      Object.defineProperty(navigator, 'platform', { get: () => platform });
+      Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform }) });
+    }, { platform: { mac: 'MacIntel', win: 'Win32', lin: 'Linux x86_64' }[os] });
+  }
+  return { context, page, errors };
+}
+
+async function assertClean(page, errors, name) {
+  const overflow = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth }));
+  assert.ok(overflow.page <= overflow.viewport + 1, name + ' page overflow ' + JSON.stringify(overflow));
+  assert.deepEqual(errors, [], name + ' browser errors');
+  return overflow;
+}
+
+async function assertChrome(page, name, lang, theme) {
+  assert.equal(await page.locator('html').getAttribute('lang'), lang, name + ' lang');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme, name + ' theme');
+  assert.equal(await page.locator(`[data-lang="${lang}"]`).getAttribute('aria-pressed'), 'true', name + ' lang toggle');
+  // Theme toggle flips and restores.
+  await page.locator('#theme-toggle').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme === 'dark' ? 'light' : 'dark', name + ' theme toggle');
+  await page.locator('#theme-toggle').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), theme, name + ' theme restore');
+}
+
+async function tourState(page) {
+  return page.evaluate(() => ({
+    pressed: [...document.querySelectorAll('#tour-langs [aria-pressed="true"]')].map((b) => b.getAttribute('data-tour-lang')),
+    videos: document.querySelectorAll('#tour-stage video').length,
+    placeholder: Boolean(document.querySelector('#tour-stage .tour-ph')),
+    chip: document.querySelector('#tour-stage .tour-ph-chip')?.textContent || '',
+    title: document.querySelector('#tour-stage .tour-ph-t')?.textContent || '',
+    link: document.querySelector('#tour-stage .tour-ph a')?.getAttribute('href') || '',
+  }));
+}
+
 try {
   browser = await chromium.launch({ headless: true });
-  // Check the real sticky release boundary, not just which tab remains active
-  // after its preview has already started leaving the viewport.
-  for (const viewport of [{ width: 1440, height: 1000 }, { width: 900, height: 700 }, { width: 390, height: 844 }]) {
-    for (const lang of ['en', 'ko']) {
-      for (const reducedMotion of ['reduce', 'no-preference']) {
-        const name = `storyboard-${viewport.width}-${lang}-${reducedMotion}`;
-        const context = await browser.newContext({ viewport, locale: lang, reducedMotion });
-        const page = await context.newPage();
+
+  // Landing page: nav, CTA contract, tour switcher placeholders for pending media.
+  for (const [size, viewport] of SIZES) {
+    for (const lang of LANGS) {
+      for (const theme of THEMES) {
+        const name = `landing-${size}-${lang}-${theme}`;
+        const { context, page, errors } = await open({ viewport, lang, theme });
         await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
-        await page.locator(`[data-lang="${lang}"]`).click();
-        if (viewport.width >= 900) {
-          const geometry = await page.evaluate(() => {
-            const chapters = [...document.querySelectorAll('.feat-chap')].map((c) => {
-              const r = c.getBoundingClientRect();
-              return r.top + scrollY + r.height / 2;
-            });
-            const deck = document.querySelector('.feat-deck').getBoundingClientRect();
-            const stage = document.querySelector('.feat-stage-wrap');
-            const top = parseFloat(getComputedStyle(stage).top);
-            return { chapters, top, release: deck.bottom + scrollY - stage.offsetHeight - top, focal: innerHeight * 0.44 };
-          });
-          const mids = geometry.chapters;
-          const start = (mids[3] + mids[4]) / 2 - geometry.focal;
-          const siblingDwell = (mids[4] - mids[2]) / 2;
-          const dwell = geometry.release - start;
-          assert.ok(dwell >= siblingDwell * 0.95, `${name}: final sticky dwell ${dwell} vs sibling ${siblingDwell}`);
-          // Sample both ends of the final reading interval using actual scroll
-          // events and animation frames, including normal-motion choreography.
-          for (const fraction of [0.05, 0.95]) {
-            await page.evaluate(async (y) => {
-              scrollTo({ top: y, behavior: 'instant' });
-              await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-            }, start + siblingDwell * fraction);
-            assert.equal(await page.locator('.feat-chap[aria-current="step"]').getAttribute('data-title-key'), 'feat.5.t', name);
-            const top = await page.locator('.feat-stage-wrap').evaluate((el) => el.getBoundingClientRect().top);
-            assert.ok(Math.abs(top - geometry.top) <= 1, `${name}: preview unstuck at ${fraction}`);
-          }
-        } else {
-          assert.equal(await page.locator('.feat-stage-wrap').evaluate((el) => getComputedStyle(el).position), 'static', name);
-          await page.locator('.feat-chap').nth(4).click();
-          assert.equal(await page.locator('.feat-chap').nth(4).getAttribute('aria-current'), 'step', name);
-          assert.equal(await page.locator('.feat-panel.is-active').count(), 1, name);
-          assert.equal(await page.locator('.feat-panel.is-active #fp-vrm-fig').count(), 1, name);
+        await assertChrome(page, name, lang, theme);
+        for (const href of ['./install.html', './changelog.html']) assert.equal(await page.locator(`.links a[href="${href}"]`).count(), 1, name + ' nav ' + href);
+        assert.equal(await page.locator('#download #hero-cta').getAttribute('href'), './install.html', name + ' CTA');
+        assert.equal(await page.locator('#download a#security').getAttribute('href'), './install.html#security', name + ' policy link');
+        assert.equal(await page.locator('#hero-ver').textContent(), current.version, name + ' version');
+        const labels = await page.locator('#tour-langs [data-tour-lang]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-tour-lang')));
+        assert.deepEqual(labels, TOUR_KEYS, name + ' tour switcher');
+        assert.deepEqual((await tourState(page)).pressed, [lang], name + ' tour follows site language');
+        for (const key of TOUR_KEYS) {
+          await page.locator(`#tour-langs [data-tour-lang="${key}"]`).click();
+          const state = await tourState(page);
+          const entry = media.tour.languages.find((l) => l.key === key);
+          assert.deepEqual(state.pressed, [key], name + ' pressed ' + key);
+          assert.equal(state.videos, 0, name + ' no empty player ' + key);
+          assert.ok(state.placeholder && state.chip === entry.label, name + ' placeholder ' + key);
+          assert.equal(state.link, media.tour.fallbackUrl, name + ' fallback ' + key);
         }
-        console.log(`PASS ${name}: balanced final sticky dwell / mobile selection`);
+        // Site language and tour language are independent once the viewer picks one.
+        const other = lang === 'en' ? 'ko' : 'en';
+        await page.locator(`[data-lang="${other}"]`).click();
+        assert.equal(await page.locator('html').getAttribute('lang'), other);
+        assert.deepEqual((await tourState(page)).pressed, ['zh-Hans'], name + ' tour pick survives site language');
+        await page.locator(`[data-lang="${lang}"]`).click();
+        const text = await page.locator('body').textContent();
+        assert.doesNotMatch(text, /\b(?:tour|hero|cta|nav|ft|dl)\.[a-z0-9.]+\b/, name + ' translated labels');
+        const overflow = await assertClean(page, errors, name);
+        const screenshot = join(evidenceDir, name + '.png');
+        await page.screenshot({ path: screenshot, fullPage: true });
+        results.push({ name, overflow, errors, screenshot });
+        console.log(`PASS ${name}: CTA -> install.html; 4 tour placeholders; no errors/overflow`);
         await context.close();
       }
     }
   }
+
+  // Landing page with a published-shape manifest: real <video> markup, clean swaps, load-failure fallback.
+  for (const [size, viewport] of SIZES) {
+    const name = `landing-media-fixture-${size}`;
+    const { context, page, errors } = await open({ viewport, lang: 'en', theme: 'dark' });
+    const mediaRequests = [];
+    await page.route('**/media-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body: 'window.WS_MEDIA = ' + JSON.stringify(mediaFixture) + ';' }));
+    await page.route(mediaBase + '**', (route) => { mediaRequests.push(route.request().url()); return route.fulfill({ status: 204 }); });
+    await page.route('**/tour-fixture/*.vtt', (route) => route.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00.000 --> 00:02.000\nWerkschaft\n' }));
+    await page.route('**/tour-fixture/poster.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="#222"/></svg>' }));
+    await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
+    assert.deepEqual((await tourState(page)).pressed, ['en'], name);
+    assert.equal((await tourState(page)).videos, 0, name + ' EN pending placeholder');
+    // Snapshot synchronously inside the click task: the media resource
+    // selection runs after it, so these reads are deterministic.
+    const swap = await page.evaluate(() => {
+      const read = () => {
+        const v = document.querySelector('#tour-stage video');
+        if (!v) return null;
+        return { node: v, controls: v.hasAttribute('controls'), playsinline: v.hasAttribute('playsinline'),
+          preload: v.getAttribute('preload'), poster: v.getAttribute('poster'), lang: v.getAttribute('lang'),
+          sources: [...v.querySelectorAll('source')].map((s) => [s.getAttribute('src'), s.getAttribute('type')]),
+          tracks: [...v.querySelectorAll('track')].map((t) => [t.getAttribute('src'), t.kind, t.srclang, t.label, t.default]),
+          meta: document.getElementById('tour-meta').textContent, metaHidden: document.getElementById('tour-meta').hidden };
+      };
+      document.querySelector('#tour-langs [data-tour-lang="ko"]').click();
+      const ko = read();
+      document.querySelector('#tour-langs [data-tour-lang="ja"]').click();
+      const ja = read();
+      const same = Boolean(ko && ja && ko.node === ja.node);
+      const strip = (s) => s && Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'node'));
+      return { ko: strip(ko), ja: strip(ja), same, canPlayMp4: document.createElement('video').canPlayType('video/mp4') };
+    });
+    assert.deepEqual(swap.ko, { controls: true, playsinline: true, preload: 'metadata', poster: './tour-fixture/poster.svg', lang: 'ko',
+      sources: [[mediaBase + 'werkschaft-tour-ko.mp4', 'video/mp4']],
+      tracks: [['./tour-fixture/ko.vtt', 'subtitles', 'ko', '한국어', true], ['./tour-fixture/en.vtt', 'captions', 'en', 'English', false]],
+      meta: '한국어 · 5:12', metaHidden: false }, name + ' KO video');
+    assert.deepEqual(swap.ja, { controls: true, playsinline: true, preload: 'metadata', poster: null, lang: 'ja',
+      sources: [[mediaBase + 'werkschaft-tour-ja.mp4', 'video/mp4']],
+      tracks: [['./tour-fixture/ja.vtt', 'subtitles', 'ja', '日本語', true]], meta: '日本語', metaHidden: false }, name + ' JA swap');
+    assert.ok(swap.same, name + ' swap reuses one player');
+    // The stubbed (empty 204) media cannot play: the player falls back to the error placeholder.
+    await page.locator('#tour-stage .tour-ph').waitFor();
+    const failed = await tourState(page);
+    assert.deepEqual([failed.videos, failed.chip, failed.title, failed.link], [0, '日本語', 'Tour video could not be loaded', LATEST], name + ' load failure');
+    assert.equal(await page.locator('#tour-meta').isHidden(), true);
+    await page.locator('#tour-langs [data-tour-lang="zh-Hans"]').click();
+    const zh = await tourState(page);
+    assert.deepEqual([zh.videos, zh.chip, zh.title], [0, '简体中文', 'Tour video coming soon'], name + ' invalid src');
+    const overflow = await assertClean(page, errors, name);
+    await page.locator('#tour').screenshot({ path: join(evidenceDir, name + '.png') });
+    results.push({ name, overflow, errors, mediaRequests, canPlayMp4: swap.canPlayMp4 });
+    console.log(`PASS ${name}: video markup + swap; ${mediaRequests.length} stubbed media requests (canPlayType mp4='${swap.canPlayMp4}'); failure -> placeholder`);
+    await context.close();
+  }
+
+  // Landing page with missing or malformed media data.
+  for (const [scenario, body] of [['missing', '/* unavailable */'], ['malformed', 'window.WS_MEDIA = { tour: { languages: "nope", fallbackUrl: "javascript:alert(1)" } };']]) {
+    const name = `landing-media-${scenario}`;
+    const { context, page, errors } = await open({ viewport: { width: 390, height: 844 } });
+    await page.route('**/media-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body }));
+    await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
+    const state = await tourState(page);
+    assert.deepEqual([state.videos, state.placeholder, state.link], [0, true, LATEST], name);
+    assert.equal(await page.locator('#tour-langs').isHidden(), true, name + ' no switcher');
+    await assertClean(page, errors, name);
+    await page.locator('#tour').screenshot({ path: join(evidenceDir, name + '.png') });
+    results.push({ name, errors });
+    console.log(`PASS ${name}: placeholder links GitHub Latest`);
+    await context.close();
+  }
+
+  // Install page: OS tabs, the 5 user-facing formats + SUMS, signing policy.
   for (const [scenario, data] of [['actual', current], ['complete-fixture', fixture]]) {
-    for (const [size, viewport] of [['desktop', { width: 1440, height: 1000 }], ['mobile', { width: 390, height: 844 }]]) {
-      for (const lang of ['en', 'ko']) {
-        for (const os of ['mac', 'win', 'lin']) {
-          const name = `${scenario}-${size}-${lang}-${os}`;
-          const context = await browser.newContext({ viewport, locale: lang, reducedMotion: 'reduce' });
-          const page = await context.newPage();
-          const errors = [];
-          page.on('pageerror', (error) => errors.push(error.message));
-          page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-          page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
-          await page.addInitScript(({ platform }) => {
-            Object.defineProperty(navigator, 'platform', { get: () => platform });
-            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform }) });
-          }, { platform: { mac: 'MacIntel', win: 'Win32', lin: 'Linux x86_64' }[os] });
-          if (scenario === 'complete-fixture') await page.route('**/release-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body: serialize(data) }));
-          await page.goto(base + '/index.html#download', { waitUntil: 'networkidle' });
-          assert.equal(await page.locator('.dl-os-tab[aria-selected="true"]').getAttribute('data-os'), os, name + ' OS detection');
-          assert.equal(await page.locator('html').getAttribute('lang'), lang);
-          assert.equal(await page.locator('#hero-ver').textContent(), data.version);
-          // Exercise every selection in-page as well as the initial detection.
-          for (const nextOS of ['mac', 'win', 'lin', os]) await page.locator(`.dl-os-tab[data-os="${nextOS}"]`).click();
-          // Language changes preserve the selected OS and its link states.
-          await page.locator(`[data-lang="${lang === 'en' ? 'ko' : 'en'}"]`).click();
-          await page.locator(`[data-lang="${lang}"]`).click();
-          assert.equal(await page.locator('html').getAttribute('lang'), lang);
-          assert.equal(await page.locator('.dl-os-tab[aria-selected="true"]').getAttribute('data-os'), os);
-          const primaryKey = { mac: 'macDmg', win: 'winSetup', lin: 'linuxAppImage' }[os];
-          const keys = os === 'win' ? [primaryKey, 'winPortable', 'winMsi'] : [primaryKey];
-          for (const key of keys) {
-            const button = page.locator(`[data-format="${key}"]`);
-            if (data.assets[key]) {
-              assert.equal(await button.getAttribute('href'), data.assets[key].url, name + ' ' + key);
-            } else {
-              assert.equal(await button.isDisabled(), true, name + ' disabled ' + key);
-              assert.equal(await button.getAttribute('href'), null);
-              assert.ok((await button.textContent()).includes(lang === 'en' ? 'Unavailable' : '미제공'));
+    for (const [size, viewport] of SIZES) {
+      for (const lang of LANGS) {
+        for (const theme of THEMES) {
+          for (const os of ['mac', 'win', 'lin']) {
+            const name = `install-${scenario}-${size}-${lang}-${theme}-${os}`;
+            const { context, page, errors } = await open({ viewport, lang, theme, os });
+            if (scenario === 'complete-fixture') await page.route('**/release-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body: serialize(data) }));
+            await page.goto(base + '/install.html', { waitUntil: 'networkidle' });
+            assert.equal(await page.locator('.dl-os-tab[aria-selected="true"]').getAttribute('data-os'), os, name + ' OS detection');
+            assert.equal(await page.locator('html').getAttribute('lang'), lang);
+            assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+            assert.equal(await page.locator('.dl-meta-ver').textContent(), data.version);
+            assert.equal(await page.locator('.links a[aria-current="page"]').getAttribute('href'), './install.html');
+            // Exercise every selection in-page as well as the initial detection.
+            for (const nextOS of ['mac', 'win', 'lin', os]) await page.locator(`.dl-os-tab[data-os="${nextOS}"]`).click();
+            // Language changes preserve the selected OS and its link states.
+            await page.locator(`[data-lang="${lang === 'en' ? 'ko' : 'en'}"]`).click();
+            await page.locator(`[data-lang="${lang}"]`).click();
+            assert.equal(await page.locator('html').getAttribute('lang'), lang);
+            assert.equal(await page.locator('.dl-os-tab[aria-selected="true"]').getAttribute('data-os'), os);
+            const primaryKey = { mac: 'macDmg', win: 'winSetup', lin: 'linuxAppImage' }[os];
+            const keys = os === 'win' ? [primaryKey, 'winPortable', 'winMsi'] : [primaryKey];
+            for (const key of keys) {
+              const button = page.locator(`[data-format="${key}"]`);
+              if (data.assets[key]) {
+                assert.equal(await button.getAttribute('href'), data.assets[key].url, name + ' ' + key);
+              } else {
+                assert.equal(await button.isDisabled(), true, name + ' disabled ' + key);
+                assert.equal(await button.getAttribute('href'), null);
+                assert.ok((await button.textContent()).includes(lang === 'en' ? 'Unavailable' : '미제공'));
+              }
             }
+            const links = await page.locator('#download a[href*="/releases/download/"]').evaluateAll((nodes) => nodes.map((n) => n.href));
+            assert.ok(links.every((link) => link.includes(`/download/${data.version}/`)), name + ' one release');
+            assert.ok(!links.some((link) => /ws-mcp|app\.tar\.gz|install\.sh/.test(link)), name + ' GUI only');
+            assert.equal(await page.locator('#download a[href$="Werkschaft-SHA256SUMS"]').count(), data.assets.sha256sums ? 1 : 0);
+            await page.locator('#dl-pol-btn').click();
+            assert.equal(await page.locator('#dl-pol-body').isVisible(), true);
+            for (const detail of await page.locator('#download details').all()) await detail.locator('summary').click();
+            const box = await page.evaluate(() => ({ download: document.getElementById('download').scrollWidth, box: document.getElementById('download').clientWidth }));
+            assert.ok(box.download <= box.box + 1, name + ' download overflow ' + JSON.stringify(box));
+            const text = await page.locator('body').textContent();
+            assert.doesNotMatch(text, /dl\.(?:unavailable|unknown|win|mac|lin|sums|not|pol|pre)|inst\.|\{(?:file|ver)\}/, name + ' translated labels');
+            const overflow = await assertClean(page, errors, name);
+            const screenshot = join(evidenceDir, name + '.png');
+            // Hide the sticky navigation in component captures so it cannot be
+            // composited over a different part of a tall download section.
+            await page.locator('#download').screenshot({ path: screenshot, style: '#site-nav { visibility: hidden !important; }' });
+            if (scenario === 'actual' && os === 'win') {
+              // Keep the sticky nav in flow at the document top so a scrolled full-page capture does not composite it mid-page.
+              await page.screenshot({ path: join(evidenceDir, `install-${size}-${lang}-${theme}-page.png`), fullPage: true, style: '#site-nav { position: relative !important; }' });
+            }
+            results.push({ name, links, overflow, errors, screenshot });
+            console.log(`PASS ${name}: ${links.length} asset links; disabled=${keys.filter((key) => !data.assets[key]).join(',') || 'none'}; no errors/overflow`);
+            await context.close();
           }
-          const links = await page.locator('#download a[href*="/releases/download/"]').evaluateAll((nodes) => nodes.map((n) => n.href));
-          assert.ok(links.every((link) => link.includes(`/download/${data.version}/`)), name + ' one release');
-          assert.ok(!links.some((link) => /ws-mcp|app\.tar\.gz|install\.sh/.test(link)), name + ' GUI only');
-          assert.equal(await page.locator('#download a[href$="Werkschaft-SHA256SUMS"]').count(), data.assets.sha256sums ? 1 : 0);
-          await page.locator('#dl-pol-btn').click();
-          assert.equal(await page.locator('#dl-pol-body').isVisible(), true);
-          for (const detail of await page.locator('#download details').all()) await detail.locator('summary').click();
-          const overflow = await page.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.scrollWidth,
-            download: document.getElementById('download').scrollWidth, box: document.getElementById('download').clientWidth }));
-          assert.ok(overflow.page <= overflow.viewport + 1, name + ' page overflow ' + JSON.stringify(overflow));
-          assert.ok(overflow.download <= overflow.box + 1, name + ' download overflow ' + JSON.stringify(overflow));
-          const text = await page.locator('#download').textContent();
-          assert.doesNotMatch(text, /dl\.(?:unavailable|unknown|win|mac|lin|sums|not)|\{(?:file|ver)\}/, name + ' translated labels');
-          assert.deepEqual(errors, [], name + ' browser errors');
-          const screenshot = join(evidenceDir, name + '.png');
-          // Hide the fixed navigation in component captures so it cannot be
-          // composited over a different part of a tall download section.
-          // Full-page captures below retain the real navigation.
-          await page.locator('#download').screenshot({ path: screenshot, style: '#site-nav { visibility: hidden !important; }' });
-          if (scenario === 'actual' && lang === 'en' && os === 'win') {
-            await page.goto(base, { waitUntil: 'networkidle' });
-            await page.screenshot({ path: join(evidenceDir, `actual-${size}-frontpage.png`), fullPage: true });
-          }
-          results.push({ name, links, overflow, errors, screenshot });
-          console.log(`PASS ${name}: ${links.length} asset links; disabled=${keys.filter((key) => !data.assets[key]).join(',') || 'none'}; no errors/overflow`);
-          await context.close();
         }
       }
     }
   }
+
+  // Signing-policy deep links: install.html#security and the legacy index.html#security.
+  for (const [size, viewport] of SIZES) {
+    for (const path of ['/install.html#security', '/index.html#security']) {
+      const name = `security-deeplink-${size}-${path.slice(1, path.indexOf('.'))}`;
+      const { context, page, errors } = await open({ viewport });
+      // The legacy landing link redirects while parsing, so only wait for the commit here.
+      await page.goto(base + path, { waitUntil: 'commit' });
+      await page.waitForURL(/\/install\.html#security$/, { waitUntil: 'networkidle' });
+      await page.locator('#dl-pol-body').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#dl-pol-btn').getAttribute('aria-expanded'), 'true', name);
+      await assertClean(page, errors, name);
+      results.push({ name, errors });
+      console.log(`PASS ${name}: lands on install.html with the policy open`);
+      await context.close();
+    }
+  }
+
+  // Install page fallbacks: missing release data and no JavaScript.
   for (const scenario of ['missing-data', 'no-javascript']) {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, javaScriptEnabled: scenario !== 'no-javascript' });
-    const page = await context.newPage();
+    const name = `install-${scenario}`;
+    const { context, page, errors } = await open({ viewport: { width: 390, height: 844 }, js: scenario !== 'no-javascript' });
     if (scenario === 'missing-data') await page.route('**/release-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '/* unavailable */' }));
-    await page.goto(base + '/index.html#download', { waitUntil: 'networkidle' });
+    await page.goto(base + '/install.html', { waitUntil: 'networkidle' });
     assert.equal(await page.locator('#download a[href*="/releases/download/"]').count(), 0);
     assert.equal(await page.locator('#download a[href$="/releases/latest"]').count(), 1);
-    // A full-page capture avoids Playwright's element stabilization/scrolling
-    // path when JavaScript (and the page's choreography initialization) is off.
-    if (scenario === 'no-javascript') {
-      await page.screenshot({ path: join(evidenceDir, scenario + '.png'), fullPage: true, timeout: 10000 });
-    } else {
-      await page.locator('#download').screenshot({ path: join(evidenceDir, scenario + '.png') });
-    }
-    results.push({ name: scenario, links: [], errors: [] });
-    console.log(`PASS ${scenario}: no guessed asset links; GitHub Latest available`);
+    assert.equal(await page.locator('#security').count(), 1);
+    await assertClean(page, errors, name);
+    await page.screenshot({ path: join(evidenceDir, name + '.png'), fullPage: true });
+    results.push({ name, links: [], errors });
+    console.log(`PASS ${name}: no guessed asset links; GitHub Latest available`);
     await context.close();
   }
+
+  // Landing page without JavaScript: static CTA and tour placeholder.
+  {
+    const name = 'landing-no-javascript';
+    const { context, page, errors } = await open({ viewport: { width: 390, height: 844 }, js: false });
+    await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('#download a[href="./install.html"]').count(), 1);
+    assert.equal(await page.locator('a#security[href="./install.html#security"]').count(), 1);
+    assert.equal(await page.locator('#tour-stage video').count(), 0);
+    assert.equal(await page.locator(`#tour-stage a[href="${LATEST}"]`).isVisible(), true);
+    await assertClean(page, errors, name);
+    await page.screenshot({ path: join(evidenceDir, name + '.png'), fullPage: true });
+    results.push({ name, errors });
+    console.log(`PASS ${name}: static CTA + tour placeholder`);
+    await context.close();
+  }
+
+  // Retired docs page redirects to the landing page.
+  {
+    const name = 'docs-redirect';
+    const { context, page, errors } = await open({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(base + '/docs.html', { waitUntil: 'commit' });
+    await page.waitForURL(/\/index\.html$/, { waitUntil: 'networkidle' });
+    await page.locator('#hero-cta').waitFor();
+    await assertClean(page, errors, name);
+    results.push({ name, errors });
+    console.log(`PASS ${name}: docs.html -> index.html`);
+    await context.close();
+  }
+
+  // Changelog shares styles/app/i18n: chrome, toggles and layout must keep working.
+  for (const [size, viewport] of SIZES) {
+    for (const lang of LANGS) {
+      for (const theme of THEMES) {
+        const name = `changelog-${size}-${lang}-${theme}`;
+        const { context, page, errors } = await open({ viewport, lang, theme });
+        await page.goto(base + '/changelog.html', { waitUntil: 'networkidle' });
+        await assertChrome(page, name, lang, theme);
+        assert.equal(await page.locator('.cl-h1').textContent(), lang === 'en' ? 'Changelog' : '변경사항', name + ' i18n');
+        const other = lang === 'en' ? 'ko' : 'en';
+        await page.locator(`[data-lang="${other}"]`).click();
+        assert.equal(await page.locator('.cl-h1').textContent(), other === 'en' ? 'Changelog' : '변경사항', name + ' lang switch');
+        await page.locator(`[data-lang="${lang}"]`).click();
+        assert.equal(await page.locator('.links a[aria-current="page"]').getAttribute('href'), './changelog.html');
+        assert.ok(await page.locator('#cl-timeline > *').count() > 0, name + ' timeline rendered');
+        const text = await page.locator('body').textContent();
+        assert.doesNotMatch(text, /\b(?:cl|nav|ft|theme)\.[a-z0-9.]+\b/, name + ' translated labels');
+        const overflow = await assertClean(page, errors, name);
+        const screenshot = join(evidenceDir, name + '.png');
+        await page.screenshot({ path: screenshot });
+        results.push({ name, overflow, errors, screenshot });
+        console.log(`PASS ${name}: nav/theme/lang work; no errors/overflow`);
+        await context.close();
+      }
+    }
+  }
+
   await writeFile(join(evidenceDir, 'results.json'), JSON.stringify(results, null, 2) + '\n');
   console.log(`PASS ${results.length} rendered states; evidence: ${evidenceDir}`);
 } finally {
