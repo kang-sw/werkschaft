@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d480bf5f53a4824b
 sage-review-completeness-reviewed: d480bf5f53a4824b
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Gallery Narrow Overlay Freeze After Session Swap
