@@ -116,6 +116,7 @@ function buildScripts() {
       function boardKeep() { return null; }
       function postTheme() {}
       function convoFrameHeights() {}
+      function routerFrameHeights() {}
       function onSessionBoot(fn) { window.addEventListener("load", fn); }
       function q(selector, box) { return Array.from((box || doc).querySelectorAll(selector)); }
       ${frameCapJs}

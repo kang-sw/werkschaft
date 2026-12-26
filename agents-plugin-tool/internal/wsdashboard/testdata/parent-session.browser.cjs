@@ -155,7 +155,7 @@ async function open(page, rid) {
         assert.equal(await page.evaluate(() => window.__noReload), 1, label + ': the shell switched in place, not by a reload');
         await page.waitForFunction(() => {
           const f = document.querySelector('.sframe.on');
-          return f?.contentWindow.WsJank?.getCrumbs().some(c => c.kind === 'session-swap' && c.op === 'postSwap' && c.ts >= window.__frameCrumbStart);
+          return f?.contentWindow.WsJank?.getCrumbs().some(c => c.kind === 'swap' && c.op === 'postSwap' && c.ts >= window.__frameCrumbStart);
         });
         const navigation = await page.evaluate(() => {
           const f = document.querySelector('.sframe.on');
@@ -163,7 +163,7 @@ async function open(page, rid) {
             identity: f.contentWindow.__navigationIdentity,
             geometry: f.contentWindow.__swapGeometry,
             shell: window.WsJank.getCrumbs().filter(c => c.kind === 'session-swap' && c.ts >= window.__navCrumbStart).map(c => c.op),
-            frame: f.contentWindow.WsJank.getCrumbs().filter(c => c.kind === 'session-swap' && c.ts >= window.__frameCrumbStart).map(c => c.op)
+            frame: f.contentWindow.WsJank.getCrumbs().filter(c => (c.kind === 'session-swap' || (c.kind === 'swap' && c.op === 'postSwap')) && c.ts >= window.__frameCrumbStart).map(c => c.op)
           };
         });
         assert.equal(navigation.identity, 'child-document', label + ': parent reuses the child document');
