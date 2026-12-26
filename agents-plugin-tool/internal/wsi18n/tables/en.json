@@ -1468,6 +1468,8 @@
   "js.controls.unsupported": "Unavailable for this session.",
   "js.controls.whiteboard": "Whiteboard only",
   "js.controls.whiteboard_hint": "Ask the agent to reply on the whiteboard.",
+  "js.controls.workflow_mode_hint": "Changing the mode compacts the session.",
+  "js.controls.workflow_override": "Override",
   "js.conv.act.no_host": "This action is only available in an embedded host view.",
   "js.conv.entry.not_found": "Entry not found in loaded history",
   "js.conv.reveal.jump": "Jump",

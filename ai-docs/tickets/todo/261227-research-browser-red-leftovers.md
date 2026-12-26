@@ -4,6 +4,7 @@ related:
   261226-feat-browser-playwright-sweep-lane-and-skip-visibility: the lane that showed these reds; its allow-list needs this stem while they are open
   261227-chore-browser-test-stale-expectations-and-fixtures: removes the fixture noise first
   261227-chore-browser-test-stale-expectations-batch-2: the same for shard 1
+  261227-chore-browser-test-stale-expectations-batch-3: the same for shard 2; also takes TestAuditRowsBoundBrowser, which is diagnosed now
   261227-bug-escape-in-article-does-not-restore-maximized-panel: probably settles the second half of TestOverlayBrokerPairedBrowser
 ---
 
@@ -12,8 +13,9 @@ related:
 ## Question
 
 For each red below: is the product wrong, and what does a user see? The evidence so far is in
-`ai-docs/ref/261227-browser-red-diagnosis-shard0.md` and
-`ai-docs/ref/261227-browser-red-diagnosis-shard1.md`. Each item names the one run that settles
+`ai-docs/ref/261227-browser-red-diagnosis-shard0.md`,
+`ai-docs/ref/261227-browser-red-diagnosis-shard1.md` and
+`ai-docs/ref/261227-browser-red-diagnosis-shard2.md`. Each item names the one run that settles
 it. A real product fault gets its own ticket.
 
 ## Open items
@@ -25,7 +27,6 @@ it. A real product fault gets its own ticket.
 | TestOverlayBrokerPairedBrowser, second half | Escape does not shrink the maximized panel | Log the focused element and the panel state just before Escape |
 | TestPreviewRegionBrowser/frame_embed_clip | The capture note never becomes visible after the frame's parent is clipped | Run it alone after the Config repair and dump the note's display and position |
 | TestBoardScrollP1FixesBrowser | One layout read where the test wants none | Log a stack trace on that read |
-| TestAuditRowsBoundBrowser | 224 of 225 rows visible; also red on develop `c091fb0982` | Not diagnosed yet |
 | TestEphemeralAuditBrowser | The trigger is more than 260 px from the right end of the bottom bar; also red on `c091fb0982`. Leans stale: the locks readout came between them later | Log the distance and the widths of `#locks-trigger`, `.lk-tele` and `#holders-trigger` |
 | TestUnifiedTitlebarBrowser | Red on `86d74e5a4d`; details not collected | Not diagnosed yet |
 
@@ -42,7 +43,17 @@ Added from shard 1. The first two may be product faults a user can meet; settle 
 | TestCompanionSourcesBrowser | Two POST requests where one is wanted; leans stale | Print the paths of the recorded requests |
 | TestQuotaContinuationUIBrowser | The page never becomes network-idle; leans stale | Log requests that are open or repeat after 5 s |
 
-Shards 2 and 3 of the lane may add items.
+Added from shard 2. The first two may be product faults a user can meet; settle them first.
+
+| Test | What is seen | Run that settles it |
+|---|---|---|
+| TestDashboardLatencyBrowser | After a hidden tab is shown again, the board never reports that it is complete (60 s) | Alone; on timeout print `latency.applied`, `WsSessionState().held`, and the first history's `_wbHistoryBound`, `_wbHistoryFilling`, `_wbHistoryPending.length` and `data-wb-virtual` |
+| TestSessionSwapLoafBrowser | After a session swap, topics that are not marked evicted stay without a body (60 s) | Alone; on timeout print the stub keys, the `virtualEvictedMeta` keys, `wsResidencyLedger.canAutoExpand("board")` and `stubState` |
+| TestCompanionBodyClickMessengerKnockBrowser | The companion does not fall asleep after 210 s without activity; leans stale (`50828df9c8`) | On timeout print the inputs of `canRest`, `idleMs` and the current clip |
+| TestAgyOutputRateHoverAndRowBrowser | The hover card shows no speed; leans fixture order | Write the rate file before the registration |
+| TestPhase1ProgressiveLookBrowser | Red once in two runs, in the step "shell rail burst" | 20 runs alone; on timeout print `#r-rail` data-h, whether `#look-rail` exists, and the open rail sockets |
+
+Shard 3 of the lane may add items.
 
 ## Outcome Ledger
 

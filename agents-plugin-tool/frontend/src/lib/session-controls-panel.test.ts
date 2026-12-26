@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 import { createRequire } from 'node:module';
 import { CURL_STORE_HREF, curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from './session-controls-panel.ts';
-import type { PanelOptions, PanelState } from './session-controls.ts';
+import type { PanelOptions, PanelState, WorkflowPatch } from './session-controls.ts';
 
 const require = createRequire(import.meta.url);
 const fixture = require('../../../internal/wsdashboard/testdata/session-controls-fixture.cjs');
@@ -705,6 +705,155 @@ for (const [name, over, hold, description] of disabledSidecars) {
     }
   });
 }
+
+const workflowState = (over: Partial<PanelState> = {}) => baseState({
+  workflowModeSupported: true, workflowModeEffective: 'vanilla', workflowModeWorkspace: 'wsflow',
+  workflowModeSessionOverride: true, workflowPreferSubagentSupported: true,
+  workflowPreferSubagent: 'off', workflowPreferSubagentWorkspace: 'on',
+  workflowPreferSubagentSessionOverride: true, ...over,
+});
+
+function workflowPanel(over: Partial<PanelState> = {}, surface: PanelOptions['surface'] = 'composer', hold = true) {
+  const patches: WorkflowPatch[] = [];
+  const h = mountPanel(workflowState(over), { surface, workflow: patch => patches.push(patch) }, { hold });
+  return {
+    ...h, patches,
+    mode: row(h, 'workflowMode'),
+    wsflow: h.root.querySelector('[data-workflow-mode="wsflow"]'),
+    vanilla: h.root.querySelector('[data-workflow-mode="vanilla"]'),
+    modeReset: h.root.querySelector('[data-workflow-reset="mode"]'),
+    posture: h.root.querySelector('.d-sc-workflow-posture'),
+    toggle: row(h, 'workflowPreferSubagent'),
+    postureReset: h.root.querySelector('[data-workflow-reset="posture"]'),
+  };
+}
+
+test('draft omits live workflow controls even with both capabilities', () => {
+  const h = workflowPanel({}, 'new');
+  assert.equal(h.mode, null);
+  assert.equal(h.posture, null);
+  assert.equal(h.root.querySelector('[data-workflow-reset]'), null);
+});
+
+for (const surface of ['composer', 'rail'] as const) {
+  test(surface + ' shows effective workflow values and labels resets with workspace values', () => {
+    const h = workflowPanel({}, surface);
+    assert.equal(h.mode.hidden, false);
+    assert.equal(h.mode.querySelectorAll('[data-workflow-mode]').length, 2);
+    assert.equal(h.wsflow.textContent, 'js.workflow.mode.wsflow.title');
+    assert.equal(h.wsflow.getAttribute('aria-pressed'), 'false');
+    assert.equal(h.vanilla.getAttribute('aria-pressed'), 'true');
+    assert.equal(h.vanilla.disabled, true);
+    assert.equal(h.modeReset.textContent, tr('js.lead.workflow_mode.default', 'js.workflow.mode.wsflow.title'));
+    assert.equal(h.posture.hidden, false);
+    assert.equal(h.toggle.getAttribute('role'), 'switch');
+    assert.equal(h.toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(h.postureReset.textContent, tr('js.lead.workflow_mode.default', 'js.dc.on'));
+    assert.equal(h.root.querySelector('.d-sc-reminder').hidden, true);
+  });
+}
+
+test('badges compare effective and workspace values while resets require an own override', () => {
+  const h = workflowPanel({ workflowModeSessionOverride: false, workflowPreferSubagentWorkspace: 'off' });
+  const modeBadge = h.mode.querySelector('.d-sc-workflow-override');
+  const postureBadge = h.posture.querySelector('.d-sc-workflow-override');
+  assert.equal(modeBadge.hidden, false, 'inherited difference');
+  assert.equal(h.modeReset.disabled, true);
+  assert.equal(postureBadge.hidden, true, 'own value matches workspace');
+  assert.equal(h.postureReset.disabled, false);
+
+  h.panel.update(workflowState({ workflowModeWorkspace: 'vanilla', workflowPreferSubagentSessionOverride: false }));
+  assert.equal(modeBadge.hidden, true);
+  assert.equal(h.modeReset.disabled, false);
+  assert.equal(postureBadge.hidden, false);
+  assert.equal(h.postureReset.disabled, true);
+  h.postureReset.click();
+  assert.deepEqual(h.patches, []);
+});
+
+test('plain folder blocks wsflow even when vanilla is an explicit override', () => {
+  const h = workflowPanel({ workflowModePlainFolder: true, workflowModeWorkspace: 'vanilla' });
+  assert.equal(h.wsflow.disabled, true);
+  assert.equal(h.wsflow.getAttribute('aria-description'), 'js.lead.workflow_mode.plain_hint');
+  assert.equal(h.modeReset.disabled, false);
+  assert.equal(h.toggle.disabled, false);
+});
+
+for (const action of ['wsflow', 'vanilla', 'modeReset'] as const) {
+  test(action + ' rejects a click and early release, then confirms once on release after 500ms', () => {
+    const state = workflowState(action === 'vanilla' ? { workflowModeEffective: 'wsflow' } : {});
+    const h = workflowPanel(state);
+    const button = h[action];
+    assert.equal(button.disabled, false);
+    for (const attr of ['title', 'aria-description']) assert.match(button.getAttribute(attr), /js\.hold\.hint/);
+    button.click();
+    pointer(h.dom, button, 'pointerdown');
+    release(h.dom);
+    button.click();
+    assert.deepEqual(h.patches, []);
+    assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.hold.hint');
+
+    pointer(h.dom, button, 'pointerdown');
+    h.panel.update({ ...state, notice: 'unrelated' });
+    fireTimer(h.dom, 500);
+    assert.equal(button.getAttribute('data-hold-state'), 'ready');
+    assert.deepEqual(h.patches, []);
+    release(h.dom);
+    button.click();
+    assert.deepEqual(h.patches, [{ workflow_mode: action === 'modeReset' ? '' : action }]);
+    assert.deepEqual(h.changes, []);
+  });
+}
+
+const workflowInterruptions: Array<[string, Partial<PanelState>]> = [
+  ['busy', { busy: true }],
+  ['hidden', { workflowModeSupported: false }],
+  ['active mode changed', { workflowModeEffective: 'wsflow' }],
+  ['workspace target changed', { workflowModeWorkspace: 'vanilla' }],
+  ['revision changed', { revision: 2 }],
+];
+
+for (const action of ['wsflow', 'modeReset'] as const) {
+  for (const [reason, update] of workflowInterruptions) {
+    test(action + ' cancels a pending or ready hold when ' + reason, () => {
+      for (const phase of ['holding', 'ready']) {
+        const h = workflowPanel();
+        const button = h[action];
+        pointer(h.dom, button, 'pointerdown');
+        if (phase === 'ready') fireTimer(h.dom, 500);
+        assert.equal(button.getAttribute('data-hold-state'), phase);
+        h.panel.update(workflowState(update));
+        assert.equal(button.getAttribute('data-hold-state'), null);
+        assert.equal(h.dom.timers.some((timer: any) => timer.ms === 500), false);
+        if (button.disabled) {
+          for (const attr of ['title', 'aria-description']) assert.doesNotMatch(button.getAttribute(attr), /js\.hold\.hint/);
+        }
+        h.panel.update(workflowState());
+        release(h.dom);
+        assert.deepEqual(h.patches, []);
+        h.panel.destroy();
+      }
+    });
+  }
+}
+
+test('without WsHoldConfirm mode controls fail closed and posture still toggles and resets by click', () => {
+  const h = workflowPanel({}, 'composer', false);
+  for (const button of [h.wsflow, h.vanilla, h.modeReset]) {
+    assert.equal(button.disabled, true);
+    assert.doesNotMatch(button.getAttribute('title'), /js\.hold\.hint/);
+    button.click();
+  }
+  h.toggle.click();
+  h.panel.update(workflowState({ workflowPreferSubagent: 'on' }));
+  assert.equal(h.toggle.getAttribute('aria-checked'), 'true');
+  h.toggle.click();
+  h.postureReset.click();
+  assert.deepEqual(h.patches, [
+    { workflow_prefer_subagent: 'on' }, { workflow_prefer_subagent: 'off' }, { workflow_prefer_subagent: '' },
+  ]);
+  assert.deepEqual(h.changes, []);
+});
 
 const curlSlotsFixture = [
   { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },

@@ -1468,6 +1468,8 @@
   "js.controls.unsupported": "Indisponível para esta sessão.",
   "js.controls.whiteboard": "Somente quadro",
   "js.controls.whiteboard_hint": "Peça ao agente para responder no quadro branco.",
+  "js.controls.workflow_mode_hint": "Mudar o modo compacta a sessão.",
+  "js.controls.workflow_override": "Substituído",
   "js.conv.act.no_host": "Esta ação só está disponível em uma visualização incorporada em um aplicativo host.",
   "js.conv.entry.not_found": "Entrada não encontrada",
   "js.conv.reveal.jump": "Ir",

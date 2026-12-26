@@ -1468,6 +1468,8 @@
   "js.controls.unsupported": "このセッションでは利用できません。",
   "js.controls.whiteboard": "ホワイトボード専用",
   "js.controls.whiteboard_hint": "エージェントにホワイトボードでの返信を依頼します。",
+  "js.controls.workflow_mode_hint": "モードを変更するとセッションが圧縮されます。",
+  "js.controls.workflow_override": "上書き",
   "js.conv.act.no_host": "この操作はホストに埋め込まれたビューでのみ利用できます。",
   "js.conv.entry.not_found": "項目が見つかりません",
   "js.conv.reveal.jump": "移動",
