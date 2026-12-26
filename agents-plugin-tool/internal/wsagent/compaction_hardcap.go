@@ -240,8 +240,15 @@ func (c *conv) noteGenuineSteer() {
 					rec.LastTurnStartedAt = rec.TurnStartedAt
 				}
 				rec.TurnOpen = true
+				// The turn already runs, so its start came before this
+				// boundary and will not be seen again.
+				if active := c.codexTurn; active.ID != "" && active.HolderID == rec.HolderID {
+					rec.CodexWorkerTurn = rec.bindCodexTurn(active.ID)
+				}
 				openActivitySegment(rec, startedAt)
 			})
+		} else if c.codexTurn.HolderID == c.rec.HolderID {
+			c.stampCodexTurn(c.codexTurn.ID)
 		}
 	}
 	if c.compactInterruptOwned() {

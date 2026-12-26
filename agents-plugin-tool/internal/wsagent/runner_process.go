@@ -755,6 +755,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	recordHolder := func(id string, pid int) {
 		recorded = true
 		c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
+		c.resetCodexTurn()
 		c.update(func(rec *Record) {
 			rec.resetHolder(id, pid)
 			rec.HolderNativeAutoID = cutoverHolder(strategy == ApprovalStrategyNativeAuto, id)
@@ -835,6 +836,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			if attach {
 				c.clearReplay()
 				c.replaying, c.seq = true, rec.HolderSeq
+				c.resetCodexTurn()
 				// Hold runner events until ownership and downgrade reconciliation
 				// finish; Scan may already be delivering buffered output.
 				c.events = nil

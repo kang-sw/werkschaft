@@ -347,7 +347,7 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		clear(m.texts)
 		clear(m.started)
 		clear(m.finished)
-		return []Event{{TurnStart: true}}
+		return []Event{{TurnStart: true, codexTurnID: p.Turn.ID}}
 	case "turn/completed":
 		if p.Turn.ID == "" || p.Turn.ID == m.endedTurn || (m.turnID != "" && p.Turn.ID != m.turnID) {
 			return nil

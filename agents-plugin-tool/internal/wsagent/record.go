@@ -429,9 +429,13 @@ type Record struct {
 	// CodexPromptSeq equals TurnStartSeq while an ordinary Codex prompt
 	// sent at that boundary has shown no turn start, so records lost
 	// through it cannot include one (codexStartPending).
-	CodexPromptSeq uint64          `json:"codex_prompt_seq,omitempty"`
-	Voided         uint64          `json:"voided,omitempty"`
-	Steered        []steeredReport `json:"steered_reports,omitempty"`
+	CodexPromptSeq uint64 `json:"codex_prompt_seq,omitempty"`
+	// CodexWorkerTurn names the open worker turn in Codex's own history.
+	// Read it through codexWorkerTurnID: an older writer keeps it unread, so
+	// it can outlive its holder or boundary. Replace it, never mutate it.
+	CodexWorkerTurn *codexWorkerTurn `json:"codex_worker_turn,omitempty"`
+	Voided          uint64           `json:"voided,omitempty"`
+	Steered         []steeredReport  `json:"steered_reports,omitempty"`
 	// UnansweredInputs and its referenced bodies are top-level members
 	// so older writers preserve both when rebuilding their steer queues.
 	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`

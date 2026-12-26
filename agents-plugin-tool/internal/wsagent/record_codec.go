@@ -19,6 +19,7 @@ func (rec *Record) clearHolderIdle() {
 func (rec *Record) setTurnStartSeq(seq uint64) {
 	rec.TurnStartSeq, rec.TurnStartHolderID = seq, rec.HolderID
 	rec.CodexPromptSeq = 0
+	rec.CodexWorkerTurn = nil
 }
 
 // markCodexPrompt records that the boundary just stamped is a Codex prompt
@@ -37,10 +38,48 @@ func (rec Record) codexStartPending() bool {
 		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID
 }
 
+// codexWorkerTurn is a Codex turn id with the holder and turn boundary it was
+// observed under. It is immutable once stored in a Record, since copies of the
+// Record share it.
+type codexWorkerTurn struct {
+	ID       string `json:"id"`
+	HolderID string `json:"holder_id"`
+	StartSeq uint64 `json:"start_seq"`
+}
+
+// bindCodexTurn binds id to the open worker turn, nil when the record has no
+// such turn whose boundary belongs to the current holder.
+func (rec Record) bindCodexTurn(id string) *codexWorkerTurn {
+	turn := &codexWorkerTurn{ID: id, HolderID: rec.HolderID, StartSeq: rec.TurnStartSeq}
+	if !rec.ownsCodexTurn(turn) {
+		return nil
+	}
+	return turn
+}
+
+// ownsCodexTurn reports whether turn was bound to the worker turn open now.
+// Boundary 0 is valid: it is normal for a holder's first turn.
+func (rec Record) ownsCodexTurn(turn *codexWorkerTurn) bool {
+	return turn != nil && turn.ID != "" && rec.Backend == BackendCodex &&
+		!rec.Lead && rec.Parent != nil && rec.TurnOpen &&
+		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID &&
+		turn.HolderID == rec.HolderID && turn.StartSeq == rec.TurnStartSeq
+}
+
+// codexWorkerTurnID is the Codex id of the open worker turn, "" when none is
+// proven.
+func (rec Record) codexWorkerTurnID() string {
+	if !rec.ownsCodexTurn(rec.CodexWorkerTurn) {
+		return ""
+	}
+	return rec.CodexWorkerTurn.ID
+}
+
 func (rec *Record) resetHolder(id string, pid int) {
 	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 	rec.HolderNativeAutoID = ""
 	rec.CodexPromptSeq = 0
+	rec.CodexWorkerTurn = nil
 	rec.clearHolderIdle()
 }
 

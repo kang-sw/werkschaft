@@ -595,6 +595,9 @@ type Event struct {
 	TurnStart bool
 	// TurnID correlates a durable boundary or reply to its admitted input.
 	TurnID string
+	// codexTurnID is the Codex turn a TurnStart began. It is separate from
+	// TurnID, which filters events against a durable turn.
+	codexTurnID string
 	// Approval is a tool permission prompt now waiting; ApprovalDone names
 	// one (by request id) that is settled: withdrawn by the harness, or its
 	// tool call returned.

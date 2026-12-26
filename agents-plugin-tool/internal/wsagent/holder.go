@@ -204,6 +204,9 @@ type holderChild struct {
 	turnSeq       uint64
 	turnBound     bool
 	steersPending bool
+	// codexWorkerTurnID is the open worker turn's Codex id at attach, "" when
+	// the record proved none. A turn start seen during replay never fills it.
+	codexWorkerTurnID string
 	// ringSkip is the launch's wsholder.LaunchSpec.RingSkip: output lines
 	// the backend's mapper drops, kept out of the ring.
 	ringSkip string
@@ -275,6 +278,7 @@ func (h *holderChild) resumeFrom(rec Record) {
 	h.turnBound = !rec.Lead && rec.Parent != nil && rec.TurnOpen &&
 		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID
 	h.steersPending = len(rec.Steered) != 0
+	h.codexWorkerTurnID = rec.codexWorkerTurnID()
 }
 
 // lossBeforeTurn reports whether a loss that ends just before record next

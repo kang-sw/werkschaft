@@ -26,6 +26,77 @@ func (c *conv) accumulateFinalReply(text string) {
 	c.reply += "\n\n" + text
 }
 
+func (c *conv) resetCodexTurn() {
+	c.codexTurn, c.codexReplayTurn, c.codexTurnLoss = codexWorkerTurn{}, nil, codexWorkerTurn{}
+}
+
+// noteCodexTurn tracks the running Codex turn and, during a replay, the start
+// that identifies the open worker turn. It must run before handle clears the
+// prompt marker and records the replay's first boundary.
+func (c *conv) noteCodexTurn(ev Event, beforeTask bool) {
+	if c.rec.Backend != BackendCodex {
+		return
+	}
+	lost := codexWorkerTurn{HolderID: c.rec.HolderID, StartSeq: c.rec.TurnStartSeq}
+	switch {
+	case ev.ReplayGap:
+		c.codexTurn = codexWorkerTurn{}
+		if !ev.lossBeforeTurn {
+			c.codexTurnLoss = lost
+		}
+	case ev.TurnEnd:
+		c.codexTurn = codexWorkerTurn{}
+	case ev.TurnStart && ev.codexTurnID != "":
+		c.codexTurn = codexWorkerTurn{ID: ev.codexTurnID, HolderID: c.rec.HolderID}
+		// Only a prompt still awaiting its start, or a holder's first turn,
+		// proves that no turn ran at the boundary. After any other boundary
+		// this start may belong to a later turn.
+		first := c.rec.TurnStartSeq == 0 && !c.replayStartKept && !c.replayStartLost
+		if c.replaying && !beforeTask && c.codexReplayTurn == nil && c.codexTurnLoss != lost {
+			if rec := c.record(); first || rec.codexStartPending() {
+				c.codexReplayTurn = rec.bindCodexTurn(ev.codexTurnID)
+			}
+		}
+	case ev.ReplayDone:
+		turn := c.codexReplayTurn
+		c.codexReplayTurn = nil
+		if ev.ReplayLost && !ev.lossBeforeTurn {
+			c.codexTurnLoss = lost
+			return
+		}
+		if turn == nil {
+			return
+		}
+		if rec := c.record(); rec.codexWorkerTurnID() == "" && rec.ownsCodexTurn(turn) {
+			c.update(func(rec *Record) { rec.CodexWorkerTurn = turn })
+		}
+	}
+}
+
+// adoptCodexTurn names the open worker turn after a live start. Compaction and
+// advisory turns run beside that turn and never name it; a steer that promotes
+// an advisory turn does (noteGenuineSteer).
+func (c *conv) adoptCodexTurn(ev Event) {
+	if ev.Replay || c.replaying || c.wrapHold || c.compactCommand || c.compacting || c.compactInternalTurn ||
+		c.codexTurnLoss == (codexWorkerTurn{HolderID: c.rec.HolderID, StartSeq: c.rec.TurnStartSeq}) {
+		return
+	}
+	c.stampCodexTurn(ev.codexTurnID)
+}
+
+// stampCodexTurn binds id to the open worker turn. The next cursor write
+// stores it, so the cursor never passes a start whose id was not saved.
+func (c *conv) stampCodexTurn(id string) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if turn := c.rec.bindCodexTurn(id); turn != nil && c.rec.codexWorkerTurnID() != id {
+		c.rec.CodexWorkerTurn = turn
+		c.recordDirty = true
+	}
+}
+
 func (c *conv) handle(ev Event) {
 	if ev.boundaryGate != nil {
 		defer close(ev.boundaryGate.done)
@@ -58,6 +129,7 @@ func (c *conv) handle(ev Event) {
 			}
 		}()
 	}
+	c.noteCodexTurn(ev, beforeTask)
 	// The first turn boundary replayed after a loss tells whether the open
 	// turn's start survived: a start, or anything from before the task, means
 	// it did. An end of this task with no start before it means it is gone,
@@ -331,6 +403,7 @@ func (c *conv) handle(ev Event) {
 			c.clearReplayTurn()
 		}
 		c.beginTurn(quiet)
+		c.adoptCodexTurn(ev)
 	case ev.TurnEnd:
 		if !c.replaying {
 			c.cancelFoldedTurn()
