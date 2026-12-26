@@ -506,7 +506,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:23:54Z"
+        "touched_at": "2026-12-26T13:24:13Z",
+        "impl": {
+          "branch": "impl/develop/gray-rogue-rival"
+        }
       }
     },
     "261226-feat-daemon-memory-step-attribution-and-pprof-dump": {
