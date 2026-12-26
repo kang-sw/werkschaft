@@ -5,7 +5,17 @@
 (function () {
   "use strict";
   var w = window;
-  if (!w || w.WsFrontendLog) return;
+  if (!w) return;
+  if (typeof w.wsIsLocalViewer !== "function") {
+    w.wsIsLocalViewer = function (doc) {
+      try {
+        var d = doc || w.document;
+        var r = d && d.documentElement;
+        return !!(r && typeof r.hasAttribute === "function" && r.hasAttribute("data-sysopen"));
+      } catch (e) { return false; }
+    };
+  }
+  if (w.WsFrontendLog) return;
   var CAP = 500, ARG_MAX = 400, ENTRY_MAX = 1500, STACK_MAX = 800;
   var ring = new Array(CAP), head = 0, count = 0, seq = 0, dropped = 0;
   var startedAt = Date.now(), listeners = new Set();

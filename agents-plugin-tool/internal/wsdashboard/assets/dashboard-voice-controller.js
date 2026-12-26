@@ -52,6 +52,12 @@
       if (isFn(opts.onCapabilities)) opts.onCapabilities(caps, resolvedBackend(), eligible);
     }
     function refreshCapabilities() {
+      var w = opts.window || (typeof window !== "undefined" ? window : null);
+      var d = opts.document || (w && w.document) || (typeof document !== "undefined" ? document : null);
+      if (!w || typeof w.wsIsLocalViewer !== "function" || !w.wsIsLocalViewer(d)) {
+        setCapabilities(null);
+        return Promise.resolve(null);
+      }
       return discoverCapabilities(opts).then(function (caps) { setCapabilities(caps); return caps; });
     }
     function discardLast() { if (lastBackend && lastBackend.discardLast) lastBackend.discardLast(owner); lastBackend = null; }

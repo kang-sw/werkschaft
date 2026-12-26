@@ -24,6 +24,10 @@
   var REASON_MAX = 600;
   var TOAST_LINE_MAX = 120;
 
+  function isLocalViewer(win, doc) {
+    return !!(win && typeof win.wsIsLocalViewer === "function" && win.wsIsLocalViewer(doc));
+  }
+
   function create(env) {
     var M = env.model, win = env.win, doc = env.doc;
     var S = {
@@ -119,7 +123,7 @@
     }
 
     function load() {
-      if (S.off) return Promise.resolve();
+      if (S.off || !isLocalViewer(win, doc)) return Promise.resolve();
       var gen = ++S.gen;
       return request("requests").then(function (body) {
         if (gen !== S.gen) return;
@@ -411,7 +415,7 @@
 
     return {
       start: function () {
-        if (S.started) return Promise.resolve();
+        if (S.started || !isLocalViewer(win, doc)) return Promise.resolve();
         S.started = true;
         win.addEventListener("ws:http-auth-changed", onChanged);
         doc.addEventListener("visibilitychange", onVisibility);
@@ -452,7 +456,7 @@
 
   // railName is shared with the registration modal.
   window.WsHTTPAuthRequests = {create: create, railName: railName};
-  if (typeof document === "undefined" || !window.WsHTTPAuthModel || typeof window.wsT !== "function" || !document.getElementById("d-hire-badge")) return;
+  if (typeof document === "undefined" || !isLocalViewer(window, document) || !window.WsHTTPAuthModel || typeof window.wsT !== "function" || !document.getElementById("d-hire-badge")) return;
   window.wsHTTPAuthRequests = create({
     model: window.WsHTTPAuthModel, win: window, doc: document,
     fetch: function (url, opts) { return window.fetch(url, opts); },
