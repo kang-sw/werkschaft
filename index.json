@@ -242,7 +242,14 @@
       "registered_at": "2026-12-11T11:28:44Z"
     },
     "261213-bug-full-quit-successor-probe-timing": {
-      "registered_at": "2026-12-12T15:12:56Z"
+      "registered_at": "2026-12-12T15:12:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T07:54:02Z"
+      }
     },
     "261213-chore-wire-pure-node-dashboard-tests-into-verify": {
       "registered_at": "2026-12-13T13:14:13Z"
@@ -451,19 +458,6 @@
         "touched_at": "2026-12-26T06:44:38Z",
         "impl": {
           "branch": "impl/develop/hurt-pleat-doily"
-        }
-      }
-    },
-    "261226-feat-wb-look-thread-rework": {
-      "registered_at": "2026-12-25T23:19:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T23:41:31Z",
-        "impl": {
-          "branch": "impl/develop/aqua-hefty-fox"
         }
       }
     },
