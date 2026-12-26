@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 5fee6084e4db14db
 sage-review-design-reviewed: 5fee6084e4db14db
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Expose Full Go Runtime Memory Classes on /api/self/metrics
@@ -90,3 +91,7 @@ Verification:
 
 - Run `go test -run '^TestSelf' ./internal/wsostelemetry/... ./internal/wsdashboard/...` and targeted `-race` on touched sampler tests.
 - Verify `AllocsPerRun == 0` and the arithmetic invariant exactly as defined in (9183) on a real `Read()`, plus the all-zero result under the unknown-metric fallback.
+
+### Result (52021d9e38) - 2026-12-26
+
+Landed 9 new runtime/metrics samples (17 total) and 10 additive `SelfRuntime` fields mapped to `/api/self/metrics` `current`; release-compat row 106 (T0). Tests: exact 13-leaf class sum on a real Read, zero-alloc preserved, unknown-fallback all-zero, JSON key set. Verification: gofmt, go vet, `go test -count=1 -run '^TestSelf'` on wsostelemetry and wsdashboard ok. `-race` skipped (no shared mutable state). Lite review clean over 954d09bc61..52021d9e38. Decision: positional SelfRuntime test literals replaced by a keyed `testRuntime(n)` helper.
