@@ -134,6 +134,40 @@ test('launchCandidate on Windows: independent lifetime, then the breakaway retry
   assert.match(logs[0], /WS_DAEMON_BREAKAWAY_DENIED=5/);
 });
 
+const HASH = '0123456789ab';
+
+test('scrubbedEnv drops only a job-owned GOTMPDIR', () => {
+  const dropped = [
+    `/tmp/ws-gotmp-${HASH}`, `/tmp/ws-gotmp-${HASH}/`, `/var/folders/x/T/ws-gotmp-${HASH}/exec_a`,
+    '/x/exec-exits/gotmp', '/x/exec-exits/gotmp/exec_a',
+    `/tmp//ws-gotmp-${HASH}/./exec_a`, `/tmp/ws-gotmp-${HASH}/a/../exec_a`, '/x/exec-exits/other/../gotmp/exec_a',
+  ];
+  const kept = [
+    '', '/tmp/custom-gotmp', `/tmp/ws-gotmp-${HASH}/exec_a/deeper`, `/tmp/ws-gotmp-${HASH}/..`,
+    '/tmp/ws-gotmp-0123456789a', '/tmp/ws-gotmp-0123456789abc', '/tmp/ws-gotmp-0123456789AB',
+    `/tmp/my-ws-gotmp-${HASH}`, '/x/exec-exits/gotmp/exec_a/deeper', '/x/my-exec-exits/gotmp',
+    '/x/exec-exits-old/gotmp/exec_a', '/x/Exec-Exits/GoTmp/exec_a',
+    // A backslash is an ordinary filename character outside Windows.
+    `C:\\Temp\\ws-gotmp-${HASH}\\exec_a`,
+  ];
+  for (const value of dropped) {
+    assert.deepEqual(launch.scrubbedEnv({ GOTMPDIR: value, KEEP: '1' }, 'darwin'), { KEEP: '1' }, value);
+  }
+  for (const value of kept) {
+    assert.deepEqual(launch.scrubbedEnv({ GOTMPDIR: value }, 'linux'), { GOTMPDIR: value }, value);
+  }
+  const lower = { gotmpdir: `/tmp/ws-gotmp-${HASH}` };
+  assert.deepEqual(launch.scrubbedEnv(lower, 'linux'), lower, 'keys fold only on Windows');
+});
+
+test('scrubbedEnv folds GOTMPDIR keys, case and separators on Windows', () => {
+  for (const value of [`C:\\Temp\\WS-GOTMP-0123456789AB\\exec_a`, `C:/Temp/ws-gotmp-${HASH}`, 'C:\\ws\\Exec-Exits\\GoTmp\\exec_b', `C:\\Temp\\.\\ws-gotmp-${HASH}\\`]) {
+    assert.deepEqual(launch.scrubbedEnv({ GoTmpDir: value }, 'win32'), {}, value);
+  }
+  const user = { GOTMPDIR: 'C:\\Users\\u\\gotmp' };
+  assert.deepEqual(launch.scrubbedEnv(user, 'win32'), user);
+});
+
 test('breakawayDenied matches only the exact line', () => {
   assert.equal(launch.breakawayDenied(Buffer.from('a\nWS_DAEMON_BREAKAWAY_DENIED=5\n')), true);
   assert.equal(launch.breakawayDenied(Buffer.from('WS_DAEMON_BREAKAWAY_DENIED=5\r\n')), true);

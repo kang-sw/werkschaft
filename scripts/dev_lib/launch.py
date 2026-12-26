@@ -1,5 +1,27 @@
 from __future__ import annotations
 
+import posixpath
+import re
+
+# The per-daemon root of an exec job's Go temp directories.
+_JOB_GOTMP_ROOT = re.compile(r"ws-gotmp-[0-9a-f]{12}")
+
+
+def _is_job_gotmp(dev, value: str) -> bool:
+    """Match a per-job root or its direct child, as the Go childenv rule does.
+
+    Layouts: <temp>/ws-gotmp-<12 hex>[/<job>] and <dir>/exec-exits/gotmp[/<job>].
+    Case folds only where normcase does (Windows); backslashes are read as
+    separators on every host so Windows-form paths always match.
+    """
+    clean = posixpath.normpath(dev.os.path.normcase(value).replace("\\", "/"))
+
+    def is_root(path: str) -> bool:
+        parent, name = posixpath.split(path)
+        return bool(_JOB_GOTMP_ROOT.fullmatch(name)) or (name == "gotmp" and posixpath.basename(parent) == "exec-exits")
+
+    return is_root(clean) or is_root(posixpath.dirname(clean))
+
 
 def _needs_windows_out_of_job_launch(dev) -> bool:
     """Detect a killing Job whose children cannot break away; API failures opt out."""
@@ -200,11 +222,9 @@ def run_daemon_start(dev, launcher, staged, build_time: int, plugin_dir,
         "WS_MCP_AGENT_SESSION_KEY",
     ):
         env.pop(name, None)
-    # A restart from inside a job can inherit that job's per-job GOTMPDIR
-    # (<exec-exits>/gotmp/<id>), which terminal cleanup deletes. Compare
-    # normalized, separator-agnostic segments so Windows paths match too.
-    tmp_segments = dev.os.path.normcase(env.get("GOTMPDIR", "")).replace("\\", "/").split("/")
-    if any(a == "exec-exits" and b == "gotmp" for a, b in zip(tmp_segments, tmp_segments[1:])):
+    # A restart from inside a job can inherit that job's per-job GOTMPDIR,
+    # which terminal cleanup deletes. A user-configured value is kept.
+    if _is_job_gotmp(dev, env.get("GOTMPDIR", "")):
         env.pop("GOTMPDIR", None)
     # restart_daemon retains the starter lock through start and rollback.
     env["WS_MCP_LAUNCHER_START_LOCK_HELD"] = "1"
