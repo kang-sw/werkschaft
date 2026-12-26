@@ -92,10 +92,10 @@ test('one context and mounted promise survive OFF/ON, swap, handover, hide and o
 });
 
 test('a ground change remounts once on a fresh canvas clone while the same ground keeps the context',async()=>{
-  const f=fixture(); f.publish('board-gallery',{},{groundId:'meadow'}); await f.manager.ensureMounted(); f.resolveReady();
-  assert.equal(f.options.groundId,'meadow');
+  const f=fixture(); f.publish('board-gallery',{},{groundId:'alps'}); await f.manager.ensureMounted(); f.resolveReady();
+  assert.equal(f.options.groundId,'alps');
   const bg=f.options.host, first=bg.querySelector('canvas');
-  f.publish('board-gallery',{},{groundId:'meadow'});
+  f.publish('board-gallery',{},{groundId:'alps'});
   assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0},'an unchanged ground never remounts');
   f.publish('board-gallery',{},{groundId:'pasture'});
   assert.equal(f.counts().disposed,1,'the old renderer is disposed');
@@ -123,7 +123,7 @@ test('portal forwards ground and city picker buttons and Escape as session actio
   fire('click',btn('gl-scenery-pill gl-scenery-place',{'data-scenery-menu':'city'}));
   fire('click',btn('gl-scenery-item',{'data-menu':'city','data-city':'reykjavik'}));
   fire('click',btn('gl-scenery-item',{'data-menu':'weather','data-weather':'snow'}));
-  fire('keydown',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'meadow'}),{key:'Escape'});
+  fire('keydown',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'alps'}),{key:'Escape'});
   assert.deepEqual(actions.map(({action,menu,ground,open})=>({action,menu,ground,open})),[
     {action:'ground-menu',menu:'ground',ground:undefined,open:undefined},{action:'ground',menu:'ground',ground:'pasture',open:undefined},
     {action:'ground-menu',menu:'city',ground:undefined,open:undefined},{action:'ground',menu:'city',ground:'reykjavik',open:undefined},

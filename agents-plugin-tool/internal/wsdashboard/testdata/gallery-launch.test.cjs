@@ -693,7 +693,9 @@ test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice va
   assert.equal(w.localize(feed,'tokyo','cloudy',dec).weather,'overcast');
   assert.equal(w.localize(feed,'tokyo','partly',dec).weather,'partly_cloudy'); assert.equal(w.localize(null,'sydney','partly',dec).weather,'partly_cloudy');
   assert.deepEqual(w.PRESET_IDS,['auto','clear','partly','cloudy','rain','snow','fog','storm'],'partly sits right after clear');
-  assert.equal(w.TEXT.ko['js.pins.launch.scenery.weather.partly'],'구름조금'); assert.equal(w.TEXT.en['js.pins.launch.scenery.weather.partly'],'Partly cloudy');
+  assert.equal(w.LABELS.weather.partly,'js.pins.launch.scenery.weather.partly');
+  for (const [kind, ids] of [['city',w.CITY_IDS],['weather',w.PRESET_IDS],['season',w.SEASON_IDS]])
+    assert.deepEqual(ids.map(id => w.LABELS[kind][id]), ids.map(id => 'js.pins.launch.scenery.'+kind+'.'+id), kind);
   const store = {}, writes = [];
   global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
   assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto');
@@ -876,22 +878,22 @@ test('framed ground picker follows shell actions, persists the choice and publis
   assert.equal(find('gl-scenery-ground').hidden,true,'the picker hides while scenery is off');
   find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
   const last=()=>sends.filter(s=>s[0]==='presentation').at(-1)[1];
-  assert.equal(find('gl-scenery-ground').hidden,false); assert.equal(last().groundId,'meadow');
+  assert.equal(find('gl-scenery-ground').hidden,false); assert.equal(last().groundId,'pasture');
   assert.equal(find('gl-scenery-ground').children[0],find('gl-scenery-pick'));
   assert.equal(find('gl-scenery-bar').children.indexOf(find('gl-scenery-ground')),find('gl-scenery-bar').children.indexOf(find('gl-scenery-toggle'))-1,'picker sits left of the toggle');
   action({action:'ground-menu'}); assert.equal(find('gl-scenery-pick').getAttribute('aria-expanded'),'true'); assert.equal(find('gl-scenery-menu').hidden,false);
   action({action:'ground-menu',open:false}); assert.equal(find('gl-scenery-menu').hidden,true);
   action({action:'ground-menu'}); action({action:'ground',ground:'nowhere'});
-  assert.equal(item('meadow').getAttribute('aria-checked'),'true','unknown ground ids are ignored');
-  action({action:'ground',ground:'pasture'}); global.window.wsLayoutScheduler.flush();
-  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','pasture']);
+  assert.equal(item('pasture').getAttribute('aria-checked'),'true','unknown ground ids are ignored');
+  action({action:'ground',ground:'thaw'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','thaw']);
   assert.equal(find('gl-scenery-menu').hidden,true,'choosing closes the menu');
-  assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
-  assert.equal(last().groundId,'pasture');
-  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['meadow','pasture','gyeonghoeru','alps','thaw','granada','namsan','alhambra','gwangalli'],'menu order follows the registry ids');
+  assert.equal(item('thaw').getAttribute('aria-checked'),'true'); assert.equal(item('pasture').getAttribute('aria-checked'),'false');
+  assert.equal(last().groundId,'thaw');
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['pasture','gyeonghoeru','alps','thaw','granada','namsan','alhambra','gwangalli'],'menu order follows the registry ids');
   action({action:'ground-menu'}); action({action:'ground',ground:'gyeonghoeru'}); global.window.wsLayoutScheduler.flush();
   assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gyeonghoeru']); assert.equal(last().groundId,'gyeonghoeru');
-  assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'true'); assert.equal(item('pasture').getAttribute('aria-checked'),'false');
+  assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'true'); assert.equal(item('thaw').getAttribute('aria-checked'),'false');
   action({action:'ground-menu'}); action({action:'ground',ground:'alps'}); global.window.wsLayoutScheduler.flush();
   assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','alps']); assert.equal(last().groundId,'alps');
   assert.equal(item('alps').getAttribute('aria-checked'),'true'); assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'false');
@@ -981,23 +983,21 @@ test('framed pickers keep one focus mark per document for the mirrored shell por
   global.document.querySelector=sel=>sel==='[data-scenery-focus]'?marks()[0] || null:null;
   const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
   find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
-  action({action:'ground-menu',menu:'ground'}); only(item('ground','meadow'),'opening marks the checked item');
+  action({action:'ground-menu',menu:'ground'}); only(item('ground','pasture'),'opening marks the checked item');
   action({action:'ground-menu',menu:'city'}); only(item('city','here'),'opening the other menu moves the only mark');
   action({action:'ground-menu',open:false}); only(find('gl-scenery-place'),'closing marks the trigger');
   ui.destroy(); delete global.localStorage;
 });
 
 test('local ground picker reads the saved ground, opens by keyboard and remounts the shared renderer on change', async () => {
-  const s = scenery(true, 'pasture'); s.toggle(); await s.flush();
+  const s = scenery(true, 'gyeonghoeru'); s.toggle(); await s.flush();
   const pick = s.find('gl-scenery-pick'), menu = s.find('gl-scenery-menu'), item = g => s.host.find(e => e.getAttribute('data-ground') === g)[0];
   assert.ok(s.reads.includes('ws.gallery.sceneryGround.v1'));
-  assert.equal(s.mounts.length, 1); assert.equal(s.mounts[0].groundId, 'pasture', 'a saved ground reaches the first mount');
-  assert.equal(item('pasture').getAttribute('aria-checked'), 'true');
+  assert.equal(s.mounts.length, 1); assert.equal(s.mounts[0].groundId, 'gyeonghoeru', 'a saved ground reaches the first mount');
+  assert.equal(item('gyeonghoeru').getAttribute('aria-checked'), 'true');
   assert.equal(pick.getAttribute('aria-haspopup'), 'menu'); assert.equal(menu.getAttribute('role'), 'menu');
   assert.equal(pick.getAttribute('aria-controls'), menu.getAttribute('id'));
-  pick.fire('click'); assert.equal(menu.hidden, false); assert.equal(El.focused, item('pasture'), 'opening focuses the checked item');
-  global.document.activeElement = El.focused;
-  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gyeonghoeru'));
+  pick.fire('click'); assert.equal(menu.hidden, false); assert.equal(El.focused, item('gyeonghoeru'), 'opening focuses the checked item');
   global.document.activeElement = El.focused;
   s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('alps'));
   global.document.activeElement = El.focused;
@@ -1011,24 +1011,41 @@ test('local ground picker reads the saved ground, opens by keyboard and remounts
   global.document.activeElement = El.focused;
   s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gwangalli'));
   global.document.activeElement = El.focused;
-  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'), 'ArrowDown wraps past the last ground');
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('pasture'), 'ArrowDown wraps past the last ground');
   delete global.document.activeElement;
   s.find('gl-scenery-ground').fire('keydown', {key:'Escape'}); assert.equal(menu.hidden, true); assert.equal(El.focused, pick);
   assert.equal(pick.getAttribute('aria-expanded'), 'false');
-  pick.fire('click'); item('meadow').fire('click'); await s.flush();
-  assert.deepEqual(s.writes.at(-1), ['ws.gallery.sceneryGround.v1', 'meadow']); assert.equal(menu.hidden, true);
-  assert.equal(s.mounts.length, 2); assert.equal(s.mounts[1].groundId, 'meadow'); assert.equal(s.counts()[1], 1, 'the old renderer is disposed once');
+  pick.fire('click'); item('pasture').fire('click'); await s.flush();
+  assert.deepEqual(s.writes.at(-1), ['ws.gallery.sceneryGround.v1', 'pasture']); assert.equal(menu.hidden, true);
+  assert.equal(s.mounts.length, 2); assert.equal(s.mounts[1].groundId, 'pasture'); assert.equal(s.counts()[1], 1, 'the old renderer is disposed once');
   assert.equal(s.mounts[1].host, s.mounts[0].host, 'the remount reuses the background host');
   s.ui.destroy();
 });
 
-test('ground fallback labels cover every picker ground in ko and en', () => {
-  const H = require('../assets/gal-launch-helpers.js'), doc = lang => ({documentElement: {getAttribute: a => a === 'lang' ? lang : null}});
-  assert.deepEqual(H.SCENERY_GROUNDS, ['meadow', 'pasture', 'gyeonghoeru', 'alps', 'thaw', 'granada', 'namsan', 'alhambra', 'gwangalli']);
-  const want = {ko: ['알프스 호수', '초원', '경회루', '알프스', '해빙', '그라나다', '남산', '알함브라', '광안리'], en: ['Alpine lake', 'Pasture', 'Gyeonghoeru', 'Alps', 'Thaw', 'Granada', 'Namsan', 'Alhambra', 'Gwangalli']};
-  for (const lang of ['ko', 'en'])
-    assert.deepEqual(H.SCENERY_GROUNDS.map(g => H.sceneryText(doc(lang), k => k, 'js.pins.launch.scenery.ground.' + g)), want[lang], lang);
-  assert.equal(H.sceneryText(doc('ko'), () => '경회루 (t)', 'js.pins.launch.scenery.ground.gyeonghoeru'), '경회루 (t)', 'a real translation wins');
+test('the picker offers only registered grounds, default first, with labels taken from the translator', () => {
+  const H = require('../assets/gal-launch-helpers.js');
+  const {DEFAULT_GROUND_ID, defaultGroundRegistry} = require('../../../frontend/src/scenery/ground-registry.ts');
+  assert.equal(H.SCENERY_GROUNDS[0], DEFAULT_GROUND_ID);
+  assert.deepEqual(H.SCENERY_GROUNDS.filter(id => !defaultGroundRegistry.has(id)), []);
+  load();
+  const asked = [], picker = H.groundPicker(global.document, key => { asked.push(key); return T(key); }, 'labels', () => {});
+  for (const id of H.SCENERY_GROUNDS) {
+    const item = picker.el.find(e => e.getAttribute('data-ground') === id)[0];
+    assert.equal(item.textContent, T('js.pins.launch.scenery.ground.' + id), id);
+  }
+  assert.ok(asked.includes('js.pins.launch.scenery.pick'));
+});
+
+test('a stored ground id that no longer exists reads as pasture without rewriting storage', t => {
+  const H = require('../assets/gal-launch-helpers.js'), writes = [];
+  const warn = t.mock.method(console, 'warn', () => {});
+  global.localStorage = {getItem: () => 'meadow', setItem: (...v) => writes.push(v)};
+  t.after(() => { delete global.localStorage; });
+  assert.equal(H.groundPreference(), 'pasture');
+  assert.deepEqual(writes, []);
+  assert.equal(warn.mock.callCount(), 1);
+  const message = warn.mock.calls[0].arguments.join(' ');
+  assert.ok(message.includes('meadow') && message.includes('pasture'));
 });
 
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {
