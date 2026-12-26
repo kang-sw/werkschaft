@@ -742,7 +742,7 @@ test('compact line deltas decode only on snapshot and reuse the cached index', (
  delete map.files[0].lineStarts;
  delete map.inlineFiles;
  let reads = 0;
- Object.defineProperty(map.files[0], 'lineDeltas', { get() { reads++; return '2j,6'; } });
+ Object.defineProperty(map.files[0], 'lineCodes', { get() { reads++; return '3NG'; } });
  const env = loadJankEnv({ sourceMap: map });
  env.WsJank.setRelay(() => {});
  env.emitObserver([loaf([{ windowAttribution: 'self', sourceURL: '/s/' + map.inlineScriptFile, sourceCharPosition: 91, duration: 450 }])]);
@@ -751,6 +751,8 @@ test('compact line deltas decode only on snapshot and reuse the cached index', (
  const after = reads;
  assert.ok(after > 0);
  assert.equal(env.WsJank.getStalls()[0].scripts[0].localLine, 2);
+ assert.equal(reads, after);
+ assert.equal(env.WsJank.mapLocation({ url: '/s/' + map.inlineScriptFile, charPos: 97 }).localLine, 3);
  assert.equal(reads, after);
 });
 
@@ -807,7 +809,7 @@ test('descendant resource-only changes use their own full map identity', () => {
  local.mapId = 'c'.repeat(24);
  child.mapId = 'd'.repeat(24);
  child.termFile = 'dashboard-' + 'e'.repeat(24) + '.js';
- child.resourceFiles = { [child.termFile]: [{ file: 'terminal.js', startChar: 0, endChar: 100, startLine: 1, endLine: 2, lineDeltas: '2j' }] };
+ child.resourceFiles = { [child.termFile]: [{ file: 'terminal.js', startChar: 0, endChar: 100, startLine: 1, endLine: 2, lineCodes: '3N' }] };
  const env = loadJankEnv({ sourceMap: local });
  env.emitObserver([loaf([{ window: { __wsJankMap: child }, windowAttribution: 'descendant', sourceURL: '/s/' + child.termFile, sourceCharPosition: 91, duration: 450 }])]);
  const script = env.WsJank.getStalls()[0].scripts[0];
@@ -1256,4 +1258,97 @@ test('scrim and dialog hidden stay synchronized and tabs expose tablist semantic
   m.close.dispatch('click');
   assert.equal(m.scrim.hidden, true);
   assert.equal(m.dialog.hidden, true);
+});
+
+// A one-file map whose line index comes only from the supplied compact fields.
+function codedMap(fields, endChar = 200000) {
+  const map = exactMap();
+  delete map.inlineFiles;
+  map.files = [{ file: 'precise.js', startChar: 0, endChar, startLine: 1, endLine: 3, ...fields }];
+  return map;
+}
+
+test('mixed-radix lineCodes decode exact line starts at digit boundaries', () => {
+  const env = loadJankEnv();
+  const cases = [[0, 'A'], [1, 'B'], [25, 'Z'], [26, '1A'], [91, '3N'], [935, 'zZ'], [936, '10A'], [100000, '2yuE']];
+  for (const [delta, code] of cases) {
+    const map = codedMap({ lineCodes: code });
+    const at = charPos => env.WsJank.mapLocation({ url: '/s/' + map.scriptFile, charPos }, map);
+    assert.equal(at(delta).localLine, 2, code);
+    assert.equal(at(delta).attribution, 'exact-bundle', code);
+    if (delta > 0) assert.equal(at(delta - 1).localLine, 1, code);
+  }
+  const single = codedMap({ lineCodes: '' });
+  const script = env.WsJank.mapLocation({ url: '/s/' + single.scriptFile, charPos: 91 }, single);
+  assert.equal(script.localLine, 1);
+  assert.equal(script.attribution, 'exact-bundle');
+});
+
+test('malformed lineCodes degrade to approx-fallback instead of a wrong exact line', () => {
+  const env = loadJankEnv();
+  for (const code of ['0', '3', '3N,G', '3N0']) {
+    const map = codedMap({ lineCodes: code }, 101);
+    const script = env.WsJank.mapLocation({ url: '/s/' + map.scriptFile, charPos: 91 }, map);
+    assert.equal(script.attribution, 'approx-fallback', code);
+    assert.equal(script.localLine, null, code);
+    assert.ok(script.loc.startsWith('precise.js:~'), code);
+  }
+});
+
+function assertApproxFallback(script) {
+  assert.equal(script.attribution, 'approx-fallback');
+  assert.equal(script.localLine, null);
+  assert.equal(typeof script.approxLine, 'number');
+  assert.ok(script.approxLine >= 1);
+  assert.match(script.loc, /^precise\.js:~\d+\+91$/);
+}
+
+function captureAt91(env, map) {
+  env.emitObserver([loaf([{ windowAttribution: 'self', sourceURL: '/s/' + map.scriptFile, sourceCharPosition: 91, duration: 450 }])]);
+  return env.WsJank.getStalls()[0].scripts[0];
+}
+
+test('mixed version: the current reader falls back on a v0.56.2 lineDeltas-only map', () => {
+  const map = codedMap({ lineDeltas: '2j,6' }, 101);
+  const env = loadJankEnv({ sourceMap: map });
+  assertApproxFallback(env.WsJank.mapLocation({ url: '/s/' + map.scriptFile, charPos: 91 }));
+  assertApproxFallback(captureAt91(env, map));
+  assertApproxFallback(JSON.parse(env.WsJank.formatJSON()).stalls[0].scripts[0]);
+});
+
+// Frozen verbatim from v0.56.2 dashboard-jank-core.js; do not update.
+const V0562_LINE_INDEX = `function lineIndex(entry) {
+    if (entry._lineStarts) return entry._lineStarts;
+    if (Array.isArray(entry.lineStarts)) return entry.lineStarts; // older metadata
+    if (typeof entry.lineDeltas !== "string") return null;
+    var index = [0], pos = 0;
+    if (entry.lineDeltas) entry.lineDeltas.split(",").forEach(function (delta) { pos += parseInt(delta, 36); index.push(pos); });
+    Object.defineProperty(entry, "_lineStarts", { value: index });
+    return index;
+  }`;
+
+test('mixed version: the frozen v0.56.2 reader falls back on a lineCodes-only map', () => {
+  const v0562LineIndex = vm.runInNewContext('(' + V0562_LINE_INDEX + ')');
+  assert.equal(v0562LineIndex(codedMap({ lineCodes: '3NG' }, 101).files[0]), null);
+
+  const pattern = /function lineIndex\(entry\) \{[\s\S]*?\n  \}/;
+  assert.match(jankSource, pattern);
+  const oldSource = jankSource.replace(pattern, () => V0562_LINE_INDEX);
+  assert.notEqual(oldSource, jankSource);
+  const loadOld = map => {
+    const env = loadJankEnv({ sourceMap: map });
+    vm.runInNewContext(oldSource, env.ctx, { filename: 'dashboard-jank-v0562.js' });
+    env.WsJank = env.ctx.WsJank;
+    return env;
+  };
+
+  const map = codedMap({ lineCodes: '3NG' }, 101);
+  const env = loadOld(map);
+  assertApproxFallback(env.WsJank.mapLocation({ url: '/s/' + map.scriptFile, charPos: 91 }));
+  assertApproxFallback(captureAt91(env, map));
+  assertApproxFallback(JSON.parse(env.WsJank.formatJSON()).stalls[0].scripts[0]);
+
+  // The same harness still decodes its own format, so the fallback is not a harness defect.
+  const oldMap = codedMap({ lineDeltas: '2j,6' }, 101);
+  assert.equal(loadOld(oldMap).WsJank.mapLocation({ url: '/s/' + oldMap.scriptFile, charPos: 91 }).localLine, 2);
 });
