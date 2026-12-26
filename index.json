@@ -636,7 +636,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T18:29:56Z"
+        "touched_at": "2026-12-26T18:30:25Z",
+        "impl": {
+          "branch": "impl/develop/amber-thumb-salon"
+        }
       }
     },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
