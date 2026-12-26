@@ -536,7 +536,14 @@
       }
     },
     "261226-feat-whiteboard-rotting-topic-hygiene-and-wakeup-ambient": {
-      "registered_at": "2026-12-26T11:40:06Z"
+      "registered_at": "2026-12-26T11:40:06Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T12:03:55Z"
+      }
     },
     "261226-research-windows-code-index-parent-dir-modified-events": {
       "registered_at": "2026-12-26T02:46:16Z"
