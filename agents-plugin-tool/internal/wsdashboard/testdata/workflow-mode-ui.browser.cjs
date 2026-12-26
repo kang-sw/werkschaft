@@ -16,9 +16,9 @@
 //     global & transitions to 7-chapter wsflow Hub (1..7) + Hub Ch. 4 defaults
 //     to wsflow; resetting global to builtin while onboarding_completed=true
 //     still lands on Hub (returning user).
-//  4. Plain-folder fallback badge in Home Hub mode-bar, shell rail, and
-//     Settings (non-Git folder falls back to Vanilla with 5 chapters while
-//     global stays builtin wsflow).
+//  4. Plain-folder fallback badge in Home Hub mode-bar and Settings, with a
+//     badge-free single-line shell rail header (non-Git folder falls back to
+//     Vanilla with 5 chapters while global stays builtin wsflow).
 //  5. Settings workflow.mode across all scopes: global (save/reset + persist),
 //     plain-folder project (fallback badge -> explicit vanilla clears fallback
 //     -> reset restores fallback + persist), Git project (save/reset without
@@ -137,109 +137,38 @@ async function captureThemes(page, baseName, frames, captureFn) {
   return paths;
 }
 
-async function verifyRailFallbackBadgeGeometry(page, section, label) {
-  const badge = section.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]');
-  await badge.waitFor({ state: 'visible' });
+async function verifyPlainRailHeaderCompact(section, label) {
+  assert.equal(await section.locator('.wsbar [data-workflow-mode-fallback]').count(), 0,
+    `${label}: rail header carries no fallback badge`);
   const metrics = await section.locator('.wsbar').evaluate(bar => {
-    const b = bar.querySelector('[data-workflow-mode-fallback="non_git_workspace"]');
     const rail = document.getElementById('rail');
     const rlist = document.getElementById('rlist');
-    const rect = el => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
-    };
-    const bcs = getComputedStyle(b);
-    const padLeft = parseFloat(bcs.paddingLeft) || 0;
-    const padRight = parseFloat(bcs.paddingRight) || 0;
-    const range = document.createRange();
-    const textRects = [];
-    const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      if ((node.nodeValue || '').trim()) {
-        range.selectNodeContents(node);
-        const rr = range.getBoundingClientRect();
-        textRects.push({ text: node.nodeValue, left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, width: rr.width });
-      }
-    }
-    const barR = rect(bar);
-    const badgeR = rect(b);
     const nm = bar.querySelector('.wstog .nm');
-    const controls = Array.from(bar.querySelectorAll('.wstog, .rfh, .rgit, .rnew, .radd, .rforget, .r-config-gear, .ct, .chip.perm'))
-      .filter(el => {
-        const cs = getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-      })
-      .map(el => ({ cls: el.className, rect: rect(el) }));
+    const nmR = nm ? nm.getBoundingClientRect() : null;
+    const barR = bar.getBoundingClientRect();
     return {
-      text: (b.textContent || '').trim(),
-      title: (b.getAttribute('title') || '').trim(),
-      ariaLabel: (b.getAttribute('aria-label') || '').trim(),
-      badgePos: bcs.position,
-      badgeScrollWidth: b.scrollWidth,
-      badgeClientWidth: b.clientWidth,
-      badgeRect: badgeR,
-      padLeft,
-      padRight,
-      textRects,
-      barRect: barR,
+      barRect: { width: barR.width, height: barR.height },
       barOverflowX: bar.scrollWidth > bar.clientWidth + 1,
       railOverflowX: rail ? rail.scrollWidth > rail.clientWidth + 1 : false,
       rlistOverflowX: rlist ? rlist.scrollWidth > rlist.clientWidth + 1 : false,
       docOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
       nmText: nm ? (nm.textContent || '').trim() : '',
-      nmScrollWidth: nm ? nm.scrollWidth : 0,
-      nmClientWidth: nm ? nm.clientWidth : 0,
-      nmRect: nm ? rect(nm) : null,
+      nmRect: nmR ? { width: nmR.width, height: nmR.height } : null,
       hasCount: !!bar.querySelector('.ct'),
-      hasGear: !!bar.querySelector('.r-config-gear'),
-      controls
+      hasGear: !!bar.querySelector('.r-config-gear')
     };
   });
 
-  assert.ok(metrics.text.length > 0 && !/\bjs\.[a-z0-9_.-]+/i.test(metrics.text),
-    `${label}: fallback badge renders localized text, got ${JSON.stringify(metrics.text)}`);
-  assert.ok(metrics.title.length > 0 && !/\bjs\.[a-z0-9_.-]+/i.test(metrics.title),
-    `${label}: fallback badge retains localized tooltip title, got ${JSON.stringify(metrics.title)}`);
-  assert.equal(metrics.ariaLabel, metrics.title, `${label}: fallback badge keeps aria-label aligned with tooltip`);
-  assert.equal(metrics.badgePos, 'absolute', `${label}: fallback badge occupies dedicated second line out of first-line flow`);
-  assert.ok(metrics.textRects.length > 0, `${label}: fallback badge has measurable text node`);
-  assert.ok(metrics.badgeScrollWidth <= metrics.badgeClientWidth + 1,
-    `${label}: fallback badge must not horizontally clip (${metrics.badgeScrollWidth} > ${metrics.badgeClientWidth})`);
-  for (const tr of metrics.textRects) {
-    assert.ok(
-      tr.width > 0 &&
-      tr.left >= metrics.badgeRect.left + metrics.padLeft - 1 &&
-      tr.right <= metrics.badgeRect.right - metrics.padRight + 1 &&
-      tr.top >= metrics.badgeRect.top - 1 &&
-      tr.bottom <= metrics.badgeRect.bottom + 1,
-      `${label}: full label ${JSON.stringify(tr.text)} must fit within visible badge: ${JSON.stringify({ tr, badge: metrics.badgeRect, padLeft: metrics.padLeft, padRight: metrics.padRight })}`
-    );
-  }
-  assert.ok(
-    metrics.badgeRect.left >= metrics.barRect.left - 1 &&
-    metrics.badgeRect.right <= metrics.barRect.right + 1 &&
-    metrics.badgeRect.top >= metrics.barRect.top - 1 &&
-    metrics.badgeRect.bottom <= metrics.barRect.bottom + 1,
-    `${label}: fallback badge must stay inside .wsbar bounds: ${JSON.stringify({ badge: metrics.badgeRect, bar: metrics.barRect })}`
-  );
+  assert.ok(metrics.barRect.height > 0 && metrics.barRect.height <= 36,
+    `${label}: .wsbar stays compact single-line height: ${JSON.stringify(metrics.barRect)}`);
   assert.equal(metrics.barOverflowX, false, `${label}: .wsbar must not overflow horizontally`);
   assert.equal(metrics.railOverflowX, false, `${label}: #rail must not overflow horizontally`);
   assert.equal(metrics.rlistOverflowX, false, `${label}: #rlist must not overflow horizontally`);
   assert.equal(metrics.docOverflowX, false, `${label}: document must not overflow horizontally`);
+  assert.ok(metrics.nmText.length > 0 && metrics.nmRect && metrics.nmRect.width > 20,
+    `${label}: workspace name remains readable: ${JSON.stringify({ nmText: metrics.nmText, nmRect: metrics.nmRect })}`);
   assert.equal(metrics.hasCount, true, `${label}: session count badge retained`);
   assert.equal(metrics.hasGear, true, `${label}: project settings gear retained`);
-  assert.ok(metrics.nmText.length > 0 && metrics.nmRect && metrics.nmRect.width > 20,
-    `${label}: workspace name remains readable on first line: ${JSON.stringify({ nmText: metrics.nmText, nmRect: metrics.nmRect })}`);
-  assert.ok(metrics.controls.length > 0, `${label}: first-line controls present`);
-  for (const c of metrics.controls) {
-    assert.ok(c.rect.bottom <= metrics.badgeRect.top + 1,
-      `${label}: first-line control ${c.cls} must sit strictly above second-line badge (${JSON.stringify({ ctrl: c.rect, badge: metrics.badgeRect })})`);
-  }
-  // Ensure badge aligns near the workspace bar's inline-start edge (below controls).
-  assert.ok(Math.abs(metrics.badgeRect.left - (metrics.barRect.left + 12)) <= 2,
-    `${label}: fallback badge aligns at inline-start below controls (${metrics.badgeRect.left} vs ${metrics.barRect.left + 12})`);
 }
 
 async function waitHomeFrame(page) {
@@ -641,8 +570,8 @@ async function runPrimarySuite(browser, captured) {
     await verifyTierFilterBar(hubTrWsflow, roleCounts, 'wsflow', 'custom-team', vanillaRole.name, 'ticket-selector');
 
     // =========================================================================
-    // 4. Settings workflow.mode across Global, Plain-Folder Project (Fallback +
-    //    Rail Badge), Git Project, Git Session, Git Repo Proposal, and Built-in
+    // 4. Settings workflow.mode across Global, Plain-Folder Project (Fallback),
+    //    Git Project, Git Session, Git Repo Proposal, and Built-in
     // =========================================================================
 
     // 4a. Global scope save & reset with real persistence.
@@ -679,26 +608,13 @@ async function runPrimarySuite(browser, captured) {
     assert.equal(await home.locator('[data-workflow-mode-page0="1"]').count(), 0,
       'returning user with onboarding_completed=true stays on Hub even when global workflow.mode is builtin');
 
-    // 4b. Plain-folder workspace: live session route shows rail fallback badge;
-    //     Settings project scope shows fallback badge + clears on explicit vanilla
-    //     save + restores on reset (all persisted!).
+    // 4b. Plain-folder workspace: live session route keeps a badge-free rail
+    //     header; Settings project scope shows fallback badge + clears on
+    //     explicit vanilla save + restores on reset (all persisted!).
     await page.goto(`${origin}/s/${encodeURIComponent(cfg.plainSessID)}`);
     await ensureRailVisible(page);
     const plainRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.plainWsID}"])`);
     const gitRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.gitWsID}"])`);
-    await plainRailSection.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]').waitFor({ state: 'visible' });
-    await verifyRailFallbackBadgeGeometry(page, plainRailSection, 'primary plain-folder rail');
-    assert.equal(await gitRailSection.locator('.wsbar [data-workflow-mode-fallback]').count(), 0,
-      'Git workspace rail bar never displays plain-folder fallback badge');
-    const barHeights = await page.evaluate(({ plainWs, gitWs }) => {
-      const p = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${plainWs}"]) .wsbar`);
-      const g = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${gitWs}"]) .wsbar`);
-      return { plain: p ? p.getBoundingClientRect().height : 0, git: g ? g.getBoundingClientRect().height : 0 };
-    }, { plainWs: cfg.plainWsID, gitWs: cfg.gitWsID });
-    assert.ok(barHeights.git > 0 && barHeights.git <= 36,
-      `Git workspace .wsbar stays compact single-line height: ${JSON.stringify(barHeights)}`);
-    assert.ok(barHeights.plain > barHeights.git + 12,
-      `plain-folder .wsbar reserves dedicated second line for fallback badge: ${JSON.stringify(barHeights)}`);
 
     // Open Settings on plain-folder project scope directly via rail project gear.
     await plainRailSection.locator('.wsbar [data-scope-entry="project"]').click();
@@ -708,6 +624,22 @@ async function runPrimarySuite(browser, captured) {
     await modeRow.waitFor({ state: 'visible' });
     await modeRow.locator('[data-workflow-mode-fallback="non_git_workspace"]').waitFor({ state: 'visible' });
     await modeRow.locator('[data-workflow-mode-fallback-note="1"]').waitFor({ state: 'visible' });
+    // The Settings fallback above proves workflow-mode metadata loaded with the
+    // non-git fallback active, so the rail header checks cannot pass early.
+    await verifyPlainRailHeaderCompact(plainRailSection, 'primary plain-folder rail');
+    assert.equal(await gitRailSection.locator('.wsbar [data-workflow-mode-fallback]').count(), 0,
+      'Git workspace rail bar never displays plain-folder fallback badge');
+    const barHeights = await page.evaluate(({ plainWs, gitWs }) => {
+      const p = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${plainWs}"]) .wsbar`);
+      const g = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${gitWs}"]) .wsbar`);
+      return { plain: p ? p.getBoundingClientRect().height : 0, git: g ? g.getBoundingClientRect().height : 0 };
+    }, { plainWs: cfg.plainWsID, gitWs: cfg.gitWsID });
+    assert.ok(barHeights.git > 0 && barHeights.git <= 36,
+      `Git workspace .wsbar stays compact single-line height: ${JSON.stringify(barHeights)}`);
+    assert.ok(barHeights.plain > 0 && barHeights.plain <= 36,
+      `plain-folder .wsbar stays compact single-line height: ${JSON.stringify(barHeights)}`);
+    assert.ok(Math.abs(barHeights.plain - barHeights.git) <= 2,
+      `plain-folder .wsbar matches Git single-line height: ${JSON.stringify(barHeights)}`);
     assert.equal(await modeRow.locator('[data-workflow-mode-effective]').getAttribute('data-workflow-mode-effective'), 'vanilla');
     assert.equal(await modeRow.locator('[data-workflow-mode-source]').getAttribute('data-workflow-mode-source'), 'builtin');
     const modeRowTexts = await modeRow.evaluate(el => ({
@@ -799,6 +731,18 @@ async function runPrimarySuite(browser, captured) {
     const plainProjAfterReset = await fetchJson(page, `${origin}/api/config/snapshot?scope=project&target=${encodeURIComponent(cfg.plainWsID)}`);
     assert.equal(plainProjAfterReset.workspace_workflow_mode.fallback, true);
     assert.equal(plainProjAfterReset.workspace_workflow_mode.fallback_reason, 'non_git_workspace');
+
+    // Direct /w/ load: the load-time rail marking selects the worktree heading.
+    const gitWtPath = await gitRailSection.locator('.rwt').first().getAttribute('data-g');
+    assert.ok(gitWtPath, 'Git workspace rail exposes a worktree path');
+    const wtRoute = '/w/' + gitWtPath.replace(/\\/g, '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:');
+    await page.goto(`${origin}${wtRoute}`);
+    await ensureRailVisible(page);
+    await gitRailSection.locator('.rwt .wthd.worktree-selected').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('.rail .wthd.worktree-selected').count(), 1,
+      'initial /w/ load marks exactly one .wthd.worktree-selected');
+    assert.equal(await plainRailSection.locator('.wsbar [data-workflow-mode-fallback]').count(), 0,
+      'plain-folder rail header stays badge-free on /w/ load');
 
     // 4c. Git workspace project, session, repo proposal, and builtin scopes.
     const gitSettingsBase = `${origin}/settings?scope=project&target=${encodeURIComponent(cfg.gitWsID)}&worktree=${encodeURIComponent(cfg.gitWtID)}&session=${encodeURIComponent(cfg.gitSessID)}&section=workflow`;
@@ -1017,7 +961,8 @@ async function runPlainHomeFallbackSuite(browser, captured) {
 
     // Plain-folder-only workspace with builtin global wsflow & completed onboarding:
     // Home Hub adapts to 5-chapter Vanilla Hub AND displays fallback badge in
-    // BOTH Home Hub mode-bar and shell rail while global stays builtin wsflow.
+    // the Home Hub mode-bar (not the shell rail header) while global stays
+    // builtin wsflow.
     await page.goto(cfg.plainLogin);
     const home = await waitHomeFrame(page);
 
@@ -1027,8 +972,7 @@ async function runPlainHomeFallbackSuite(browser, captured) {
 
     await ensureRailVisible(page);
     const plainRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.plainOnlyWsID}"])`);
-    await plainRailSection.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]').waitFor({ state: 'visible' });
-    await verifyRailFallbackBadgeGeometry(page, plainRailSection, 'plain-only home rail (dark)');
+    await verifyPlainRailHeaderCompact(plainRailSection, 'plain-only home rail (dark)');
 
     const chapters = await home.locator('.wob-toc-item').evaluateAll(els => els.map(el => el.dataset.chapter));
     assert.deepEqual(chapters, VANILLA_CHAPTERS, 'plain-folder fallback adapts Home Hub to 5 Vanilla chapters');
@@ -1038,7 +982,7 @@ async function runPlainHomeFallbackSuite(browser, captured) {
     assert.equal(globalSnap.global_workflow_mode.configured_mode, 'wsflow');
 
     captured.fallback = await captureThemes(page, 'fallback', [home], async (outPath, theme) => {
-      await verifyRailFallbackBadgeGeometry(page, plainRailSection, `plain-only home rail (${theme})`);
+      await verifyPlainRailHeaderCompact(plainRailSection, `plain-only home rail (${theme})`);
       await page.screenshot({ path: outPath });
     });
 
@@ -1087,11 +1031,11 @@ async function runPlainHomeFallbackSuite(browser, captured) {
         }
         if (ref && ref.vanillaHub && captured.fallback?.[theme]) {
           pairs.push({
-            title: `Non-Git Fallback Badge (Rail + Hub) — Approved Mockup vs Live (${themeTitle})`,
-            subtitle: 'Plain folder auto-fallback while global stays builtin wsflow',
-            leftLabel: 'Reference: Approved Mockup Rail Fallback (Dark)',
+            title: `Non-Git Fallback Badge (Hub; Rail Badge Removed) — Approved Mockup vs Live (${themeTitle})`,
+            subtitle: 'Plain folder auto-fallback on Home Hub; rail header stays single-line without badge',
+            leftLabel: 'Reference: Approved Mockup Vanilla Hub (Dark)',
             leftPath: ref.vanillaHub,
-            rightLabel: `Live: Plain-Folder Fallback (${themeTitle})`,
+            rightLabel: `Live: Hub Fallback, Badge-Free Rail (${themeTitle})`,
             rightPath: captured.fallback[theme],
             outFile: `pair-fallback-${theme}.png`
           });
