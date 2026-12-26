@@ -67,8 +67,9 @@ interface Hooks {
   hidden(): boolean;
 }
 
-type PreRouterInfo = { on: boolean; rev: number };
-type BoardInfo = { on: boolean; rev: number; preRouter?: PreRouterInfo };
+type ModeInfo = { on: boolean; rev: number };
+type PreRouterInfo = ModeInfo;
+type BoardInfo = ModeInfo & { preRouter?: PreRouterInfo };
 type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
@@ -124,7 +125,7 @@ interface Listener {
 // at revision 0 and accepts a stale rev-0 page echo.
 const owners = new Map<string, LiveOwner>();
 const MEMORY_CAP = 32;
-type Memory = { board?: PreRouterInfo; pre?: PreRouterInfo };
+type Memory = { board?: ModeInfo; pre?: PreRouterInfo };
 const memory = new Map<string, Memory>();
 
 function remember(id: string, mem: Memory) {

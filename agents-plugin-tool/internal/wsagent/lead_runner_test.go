@@ -328,10 +328,7 @@ func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 			h.whiteboardDefault = true
 			h.opts.LeadManual = manual.render
 			h.start()
-			id := h.lead(BackendClaude, LeadOptions{}).ID
-			h.send(id, "one")
-			holder := h.holder(id)
-			eventually(t, "the first message", func() bool { return len(h.userInputs(holder)) == 1 })
+			id, holder := h.runLead("one")
 			if text := appendedPrompt(t, h.holders.spawned(holder).Argv); text != withWhiteboardLeadSplit(leadKeySentence(h.record(id).WSKey)+leadManualOnly) {
 				t.Fatalf("expected key, manual fallback and split guidance:\n%s", text)
 			}

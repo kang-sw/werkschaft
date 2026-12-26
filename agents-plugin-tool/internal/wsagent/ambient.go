@@ -183,7 +183,8 @@ func (c *conv) steerWithAmbientDirective(text, directive string) string {
 }
 
 // directedSteer builds the durable steer for recs: Text carries the directive
-// when flagged and Clean the plain text a requeue falls back to.
+// when the lead is in whiteboard-only mode (or a compaction ambient applies),
+// and Clean is the plain text a requeue falls back to.
 func (c *conv) directedSteer(text string, recs []wsinbox.Record, mark uint64) durableSteer {
 	steer := durableSteer{Text: c.steerWithDirective(text), Mark: mark}
 	steer.Text, steer.passive = c.passiveSteer(steer.Text, recs)

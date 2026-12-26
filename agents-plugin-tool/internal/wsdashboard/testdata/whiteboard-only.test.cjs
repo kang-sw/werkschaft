@@ -653,8 +653,14 @@ test("session frame defers composer binding to the shell owner installed before 
   // SSE and delivery keep working through the fallback while the shell loads.
   frame.clive.setAttribute("data-wbonly", "1");
   frame.clive.setAttribute("data-wbonly-rev", "6");
+  frame.clive.setAttribute("data-pre-router", "1");
+  frame.clive.setAttribute("data-pre-router-rev", "7");
   frame.wbSyncFromServer();
   assert.equal(frame.wbOnlyOn(), true, "SSE updates the deferred fallback");
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), true);
+  assert.equal(frame.sandbox.wbFallback.preRouter.on, true);
+  assert.equal(frame.sandbox.wbFallback.preRouter.rev, 7,
+    "SSE merges pre-router state into the deferred fallback");
   frame.lead.st.whiteboard_only = true;
   frame.lead.st.whiteboard_only_rev = 6;
 

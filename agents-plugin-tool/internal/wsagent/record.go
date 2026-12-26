@@ -108,10 +108,9 @@ type Record struct {
 	// WhiteboardOnly is the lead's whiteboard-only mode: changed only by the
 	// explicit toggle (SetWhiteboardOnly) and lead creation; no message input
 	// or other wake (mail, child reports, exec notices, restores) changes it.
-	// While set, every turn carries the
-	// whiteboard-first directive. Additive top-level member (T0): an older
-	// daemon keeps it as an unknown member and its next whiteboard message
-	// sets it again.
+	// While set, every turn carries the whiteboard-first directive. Additive
+	// top-level member (T0): an older daemon keeps it as an unknown member and
+	// does not change its mode from this field.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
 	// UserMessagePreRouter opts this lead into classification independently of whiteboard mode.
 	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`

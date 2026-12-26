@@ -96,7 +96,7 @@
     if (wbControls) wbControls.destroy();
     wbControls = wbFallback = null;
     // Keep the mark while the same session is known ON; wbInit settles it.
-    if (!(wbLast && wbLast.id === rid && wbLast.on)) root.removeAttribute("data-wb-only");
+    if (!(wbLast && wbLast.id === rid && wbLast.on)) wbMarkOn(false);
   }
   function wbInit() {
     var deferred = wbDeferred;
@@ -121,7 +121,7 @@
       }
     }
     info = wbNewer(info, last);
-    pre = last && last.pre && (!pre || last.pre.rev > pre.rev) ? last.pre : pre;
+    pre = wbNewer(pre, last && last.pre);
     wbMarkOn(info.on);
     var parentDoc = wbParentLoading();
     if (parentDoc) {

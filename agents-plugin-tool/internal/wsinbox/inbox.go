@@ -224,10 +224,9 @@ type Entry struct {
 	// any optimistic held:<SteeredFrom> bubble in the same pass it inserts
 	// this steered replacement. T0: old readers ignore unknown JSON fields.
 	SteeredFrom string `json:"steeredFrom,omitempty"`
-	// WhiteboardFirst marks a message sent while the composer's whiteboard-only
-	// toggle was on: the runner appends a model-only <ws-ambient> directive to
-	// the turn or steer that delivers it. It never changes the stored or
-	// displayed text, and an older binary ignores it.
+	// WhiteboardFirst is decoded for T0 compatibility with older pages; it no
+	// longer changes lead mode. Older binaries ignore the field, and it does not
+	// alter stored or displayed text.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
 	// VoiceInput marks a message whose text originated from voice transcription.
 	// Text() emits VoiceInputTag as a leading child line inside <ws:user> so
