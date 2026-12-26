@@ -449,7 +449,17 @@
       "registered_at": "2026-12-26T07:10:42Z"
     },
     "261226-feat-gallery-scenery-finished-scenes-landing": {
-      "registered_at": "2026-12-26T10:47:59Z"
+      "registered_at": "2026-12-26T10:47:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T11:04:11Z",
+        "impl": {
+          "branch": "impl/develop/epic-crane-knelt"
+        }
+      }
     },
     "261226-feat-quota-footer-single-bar-meter": {
       "registered_at": "2026-12-26T09:42:24Z",
