@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9d19f54a004b49c5
 sage-review-completeness-reviewed: 9d19f54a004b49c5
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Whiteboard Look and Thread Rework: 1-Line Event Folding, Topic Recap, Preserved Panel Header, No Auto-Collapse, and Horizontal Pager Dock
