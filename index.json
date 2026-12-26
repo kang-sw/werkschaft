@@ -410,6 +410,9 @@
     "261226-bug-audit-call-archive-scan-and-latency-observability": {
       "registered_at": "2026-12-26T10:30:12Z"
     },
+    "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
+      "registered_at": "2026-12-26T10:41:50Z"
+    },
     "261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub": {
       "registered_at": "2026-12-26T10:40:18Z"
     },
