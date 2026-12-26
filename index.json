@@ -420,7 +420,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T09:41:39Z"
+        "touched_at": "2026-12-26T09:42:18Z",
+        "impl": {
+          "branch": "impl/develop/cameo-yam-lend"
+        }
       }
     },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
