@@ -3,6 +3,8 @@ package wsagent
 import (
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 )
 
 func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
@@ -12,6 +14,8 @@ func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
 		"WS_MAILBOX=parent@machine", "WS_MAILBOX_AUTO=1", "WS_MCP_ROOT=/parent/root",
 		"WS_RSRC=/parent/rsrc", "WS_RSRC_ROOT=/parent/rsrc-root", "WS_SKILLS_ROOT=/parent/skills",
 		"WS_HOSTED_SESSION=1", "WS_HOSTED_SESSION_KEY=parent-key",
+		EnvPiToken + "=parent-token", EnvPiEndpoint + "=parent-endpoint",
+		EnvAgentSessionKey + "=parent-worker-key", wsharnessenv.WorkerMarker + "=1",
 	}
 	tests := []struct {
 		name string
@@ -35,6 +39,11 @@ func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
 			name: "agy",
 			env:  agyEnv(StartSpec{Env: append(inherited, "CLAUDE_SESSION=parent", "AGY_HOME=/user/agy")}),
 			want: map[string]string{"AGY_HOME": "/user/agy"},
+		},
+		{
+			name: "pi",
+			env:  pirpcEnv(StartSpec{Env: append(inherited, "PI_SESSION_ID=parent"), AccountConfigDir: "/user/pi"}),
+			want: map[string]string{"PI_CODING_AGENT_DIR": "/user/pi"},
 		},
 	}
 	for _, test := range tests {

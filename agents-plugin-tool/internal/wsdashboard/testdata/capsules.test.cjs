@@ -280,6 +280,91 @@ chipField.wsc.editor.appendChild(trailingEmpty);
 chipField.wsc.editor.dispatchEvent(new Evt('input'));
 assert.equal(chipField.value, 'lead-review', '[chip, BR, Text("")] reads cleanly without phantom newline');
 
+// Chromium may clone the reconciled inline line span into a native block around
+// an Enter filler BR. Readers unwrap inline ancestors only when they reach that
+// block boundary, while a root-level line span after a capsule remains a real break.
+function readFixture(build) {
+  const field = make('');
+  const editor = field.wsc.editor;
+  build(editor);
+  editor.dispatchEvent(new Evt('input'));
+  return { field, editor };
+}
+function readAt(field, node, offset) {
+  const range = doc.createRange();
+  range.setStart(node, offset); range.setEnd(node, offset);
+  selection.removeAllRanges(); selection.addRange(range);
+  return field.selectionStart;
+}
+function lineSpan() { const span = new El('span'); span.setAttribute('class', 'wsmd-line'); return span; }
+function markerSpan() { const span = new El('span'); span.setAttribute('class', 'wsmd-marker'); return span; }
+function appendText(el, value) { el.appendChild(textNode(value)); return el; }
+function appendBlock(root, tag, child) { const block = root.appendChild(new El(tag)); block.appendChild(child); return block; }
+
+{
+  let nodes;
+  const fixture = readFixture(editor => {
+    appendText(editor.appendChild(new El('span')), 'abc');
+    const block = appendBlock(editor, 'div', lineSpan());
+    const br = block.firstChild.appendChild(new El('br'));
+    nodes = { block, line: block.firstChild, br };
+  });
+  assert.equal(fixture.field.value, 'abc\n', 'cloned line span filler BR adds only the DIV boundary');
+  for (const [node, offset] of [[nodes.block, 0], [nodes.line, 0], [nodes.br, 0], [nodes.line, 1], [nodes.block, 1]]) {
+    assert.equal(readAt(fixture.field, node, offset), 4, 'cloned line span endpoint stays at the boundary');
+  }
+}
+
+for (const tag of ['div', 'p']) {
+  const fixture = readFixture(editor => {
+    appendText(editor.appendChild(new El('span')), 'abc');
+    const outer = lineSpan();
+    const inner = tag === 'div' ? markerSpan() : outer;
+    if (tag === 'div') outer.appendChild(inner);
+    inner.appendChild(new El('br'));
+    appendBlock(editor, tag, outer);
+  });
+  assert.equal(fixture.field.value, 'abc\n', `nested inline filler BR in ${tag.toUpperCase()} has one boundary`);
+}
+
+{
+  const fixture = readFixture(editor => {
+    appendText(editor.appendChild(new El('span')), 'abc');
+    const line = lineSpan(); line.appendChild(new El('br')); line.appendChild(new El('br'));
+    appendBlock(editor, 'div', line);
+  });
+  assert.equal(fixture.field.value, 'abc\n\n', 'two BRs inside a wrapped span preserve the second newline');
+}
+
+{
+  const fixture = readFixture(editor => {
+    const block = editor.appendChild(new El('div'));
+    const line = block.appendChild(lineSpan()); appendText(line, 'hello'); line.appendChild(new El('br'));
+    appendText(block.appendChild(new El('span')), 'world');
+  });
+  assert.equal(fixture.field.value, 'hello\nworld', 'meaningful sibling prevents the trailing BR exemption');
+}
+
+{
+  const fixture = readFixture(editor => {
+    const block = editor.appendChild(new El('div'));
+    const line = block.appendChild(lineSpan()); appendText(line, 'hello'); line.appendChild(new El('br'));
+    const pin = block.appendChild(new El('span')); pin.setAttribute('data-wsc-pin', '1');
+    block.appendChild(textNode(''));
+  });
+  assert.equal(fixture.field.value, 'hello', 'ignored siblings leave a wrapped trailing BR as filler');
+}
+
+{
+  const fixture = readFixture(editor => {
+    const line = editor.appendChild(lineSpan()); appendText(line, 'see ');
+    const capsule = line.appendChild(new El('span'));
+    capsule.setAttribute('data-wsc-kind', 'topic'); capsule.setAttribute('data-wsc-id', 't1'); capsule.setAttribute('data-wsc-label', 't1');
+    line.appendChild(new El('br'));
+  });
+  assert.equal(fixture.field.value, 'see [t1]\n', 'root-level capsule line BR remains a real newline');
+}
+
 // beforeinput forwarding from editor to backing field preserves inputType/data/isComposing and preventDefault().
 const seenBeforeInput = [];
 emptyField.addEventListener('beforeinput', e => {

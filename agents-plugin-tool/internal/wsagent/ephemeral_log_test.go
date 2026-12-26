@@ -667,7 +667,7 @@ func TestEphemeralCallLogRedactionBeforeTruncationAndRuneBoundaries(t *testing.T
 	suffix := strings.Repeat("한", 12000) // 36000 bytes
 	raw := prefix + secret + suffix
 
-	body := prepareEphemeralBody(raw, DefaultEphemeralFieldCapBytes)
+	body := prepareEphemeralBody(raw, DefaultEphemeralFieldCapBytes, nil)
 	if strings.Contains(body.Text, secret) || strings.Contains(body.Text, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 		t.Fatalf("secret straddling 32 KiB boundary leaked into capped output")
 	}

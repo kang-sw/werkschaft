@@ -159,7 +159,6 @@
     "term-attach": { term: "record" },
     onboarding: { op: "string", params: "record" },
     "onboarding-state": { state: "string", id: "string" },
-    "workflow-mode-state": { target: "string", worktree: "string", session: "string", effectiveMode: "string", configuredMode: "string", sourceScope: "string", fallback: "boolean", fallbackReason: "string" },
     "settings-closed": {},
     swap: { rid: "string", path: "string", hash: "string", anchor: "string" },
     swapped: { ok: "boolean", rid: "string" },

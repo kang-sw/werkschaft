@@ -261,3 +261,56 @@ test("inspector spans: the server's refusal shows its text with zero matches, on
   await flushPromises();
   assert.equal(c2.api.spansFor(w2,ev).error,"offline");
 });
+
+// --- encoded-payload collapse against server coordinates ---
+const collapseVectors = JSON.parse(fs.readFileSync(path.join(__dirname, "testdata/audit-encoded-payload-vectors.json"), "utf8")).cases;
+const encodedRun = collapseVectors.find((c) => c.name === "bare run of 1024 chars").input;
+
+test("a search hit inside a collapsed run renders it expanded with exact hit indices", () => {
+  const body = "key " + encodedRun + " key\n" + encodedRun;
+  const spans = [{ line: 1, start: 0, end: 3 }, { line: 1, start: 14, end: 18 }, { line: 1, start: 4 + 1024 + 1, end: 4 + 1024 + 4 }];
+  const res = winHelpers.auRenderBodyContent({ in: body, model_seen: true }, "in", { search: "q", activeMatch: 1, matches: { in: { spans } } });
+  assert.equal(res.matchCount, 3);
+  assert.equal(res.plainText, body);
+  assert.equal((res.html.match(/data-au-b64="expanded"/g) || []).length, 1);
+  assert.equal((res.html.match(/data-au-b64="collapsed"/g) || []).length, 1);
+  assert.match(res.html, /aria-expanded="true"[^>]*>[^<]*hide<\/button><span class="au-b64-raw">/);
+  assert.ok(res.html.includes('<mark class="au-hit au-hit-cur" data-au-hit="1">' + encodedRun.slice(10, 14) + "</mark>"));
+  assert.ok(res.html.includes('data-au-hit="2">key</mark>'));
+});
+
+test("redaction chips, seen cut, stored seam and load more keep their places around collapsed runs", () => {
+  const line = "k=*** " + encodedRun;
+  const body = line + "\nnext";
+  const res = winHelpers.auRenderBodyContent({
+    in: body, model_seen: true, seen: { in: line.length + 1 },
+    redactions: [{ field: "in", offset: 2, rule: "secret", length: 9, count: 1 }],
+    truncated: true, range: { in: { offset: body.length, total: body.length + 10 } }
+  }, "in", {});
+  assert.match(res.html, /k=<span class="au-red" title=[^>]*>[^<]*<\/span> <span class="au-b64"/);
+  assert.ok(res.html.indexOf("au-b64-raw") < res.html.indexOf("au-seencut"));
+  assert.ok(res.html.indexOf("au-seencut") < res.html.indexOf('data-line="2"'));
+  assert.ok(res.html.includes('data-au-offset="' + body.length + '"'));
+  assert.equal(res.plainText, body);
+
+  const head = encodedRun.slice(0, 600), tail = encodedRun.slice(600) + "\nend";
+  const seam = winHelpers.auRenderBodyContent({ in: head + tail, stored_trunc: { in: { head_bytes: 600, tail_bytes: tail.length, original_bytes: 5000 } } }, "in", {});
+  assert.equal((seam.html.match(/data-au-b64="collapsed"/g) || []).length, 1);
+  assert.equal((seam.html.match(/au-trunc-row/g) || []).length, 1);
+  assert.ok(seam.html.indexOf("au-b64-raw") < seam.html.indexOf("au-trunc-row"));
+  assert.equal(seam.plainText, head + tail);
+});
+
+test("a run cut by a load more range is joined and collapsed once the rest arrives", () => {
+  for (const whole of ["x " + encodedRun + " y", "data:image/png;base64," + encodedRun + " y"]) {
+    const cut = whole.indexOf(encodedRun) + 100;
+    const first = winHelpers.auRenderBodyContent({ in: whole.slice(0, cut), model_seen: true, truncated: true, range: { in: { offset: cut, total: whole.length } } }, "in", {});
+    assert.ok(!first.html.includes("data-au-b64"));
+    assert.ok(first.html.includes('data-au-offset="' + cut + '"'));
+    assert.equal(first.plainText, whole.slice(0, cut));
+    const joined = winHelpers.auRenderBodyContent({ in: whole.slice(0, cut) + whole.slice(cut), model_seen: true }, "in", {});
+    assert.equal((joined.html.match(/data-au-b64="collapsed"/g) || []).length, 1);
+    assert.ok(joined.html.includes('<span class="au-b64-raw" hidden>' + encodedRun + "</span>"));
+    assert.equal(joined.plainText, whole);
+  }
+});

@@ -359,6 +359,10 @@ function serveModel(slots, req, res, { context, model }) {
   if (slot.serveDegeneration) return slot.serveDegeneration(req, res, context);
   const last = context.messages.at(-1);
   if (last.role === "toolResult") {
+    if (context.messages.some(m => m.role === "user" && m.content[0].text.startsWith("env-"))) {
+      slot.envDump = last.content[0].text;
+      return answer(res, "env-ok-" + tag);
+    }
     if (context.messages.some(m => m.role === "user" && m.content[0].text.startsWith("dedicated-"))) {
       assert.ok(body.includes("mcp-" + tag));
       assert.ok(body.includes("CUSTOM_LEAD=" + tag));
@@ -378,7 +382,9 @@ function serveModel(slots, req, res, { context, model }) {
   const prompt = last.content[0].text;
   if (body.includes("COMPACT_FIXTURE")) return answer(res, "compact-summary-" + tag);
   assert.ok(prompt.endsWith(tag), prompt);
-  if (prompt.startsWith("dedicated-")) {
+  if (prompt.startsWith("env-")) {
+    answer(res, [["bash", { command: "env" }]]);
+  } else if (prompt.startsWith("dedicated-")) {
     answer(res, [["bash", { command: "env" }], ["mcp__ws__echo", { tag }]]);
   } else if (prompt.startsWith("permissions-")) {
     const tools = context.messages[0].toolsAdded?.map(t => t.name) ?? [];
@@ -428,7 +434,7 @@ function environment(dir, electron, agentDir) {
   }
   for (const key of ["WS_HOSTED_SESSION", "WS_HOSTED_SESSION_KEY", "WS_MCP_SESSION_URL",
     "WS_MCP_SESSION_TOKEN", "WS_MAILBOX", "WS_RSRC_ROOT", "WS_SKILLS_ROOT", "WS_PI_LOGIN",
-    "PI_SESSION_ID", "PI_OFFLINE", "ws_mcp_secret"]) env[key] = "inherited-canary";
+    "PI_SESSION_ID", "PI_OFFLINE", "ws_mcp_secret", "WS_MCP_WORKER"]) env[key] = "inherited-canary";
   env.PI_CODING_AGENT_DIR = agentDir;
   return env;
 }
@@ -512,8 +518,18 @@ function checkTurn(slot, events) {
   // Git Bash prints /c/... for a Windows cwd.
   assert.equal(fs.realpathSync(pwd.replace(/^\/([a-z])\//i, "$1:/")), slot.cwd);
   assert.equal(input, "input-" + slot.tag);
-  assert.doesNotMatch(bash, /^(WS_(HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_)|PI_(SESSION_|PROVIDER|MODEL|REASONING_LEVEL|CODING_AGENT_DIR))/im);
-  assert.doesNotMatch(bash, /inherited-canary/);
+  // shared() starts --mux without a role, which counts as a worker.
+  checkShellEnv(bash, true);
+}
+
+// A worker shard carries exactly WS_MCP_WORKER=1; nothing else private may
+// reach the native shell on either role.
+function checkShellEnv(output, worker) {
+  const marker = /^WS_MCP_WORKER=1\r?$\n?/gm;
+  if (worker) assert.match(output, /^WS_MCP_WORKER=1\r?$/m);
+  const rest = worker ? output.replace(marker, "") : output;
+  assert.doesNotMatch(rest, /^(WS_(HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_)|PI_(SESSION_|PROVIDER|MODEL|REASONING_LEVEL|CODING_AGENT_DIR))/im);
+  assert.doesNotMatch(rest, /inherited-canary/);
 }
 
 const common = ["-ns", "-np", "--no-themes", "-na", "-nc"];
@@ -750,6 +766,21 @@ async function verify(binary, electron) {
     }
     await stop();
     console.log("PASS read-only, exec and filesystem cutovers");
+  }
+
+  // The missing-role case is covered by shared().
+  async function roles() {
+    for (const [role, worker] of [["lead", false], ["worker", true], ["unknown", true]]) {
+      const host = start("--mux", [role]);
+      await host.open(a);
+      a.envDump = undefined;
+      await host.turn(a, "env");
+      assert.ok(a.envDump.includes("PATH="), "Missing environment dump");
+      checkShellEnv(a.envDump, worker);
+      await host.close(a);
+      await host.stop();
+    }
+    console.log("PASS lead, worker and unknown role shell environments");
   }
 
   async function dedicated() {
@@ -1163,6 +1194,7 @@ async function verify(binary, electron) {
     await verifyModels({ dir, slots, listen, start, openLine, secrets });
     await verifyFallback({ dir, slots, listen, start, openLine, secrets });
     await shared();
+    await roles();
     await verifyDegeneration({ slots, start, answer });
     await dedicated();
     await proxies();

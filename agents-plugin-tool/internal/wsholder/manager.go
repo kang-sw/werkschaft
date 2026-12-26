@@ -96,6 +96,9 @@ var (
 	// ErrStartTimeMismatch refuses a guarded kill: the process under the
 	// holder's PID is not the one that wrote the descriptor.
 	ErrStartTimeMismatch = errors.New("the process under the holder's PID does not match its recorded start time; not killed")
+	// ErrExitAckPending means the child exited and its exit was delivered.
+	// The retiring Core shard still owes the acknowledgement.
+	ErrExitAckPending = errors.New("the child exited and its exit acknowledgement is pending; wait for the automatic retry")
 	// ErrStopping refuses a launch once StopAll has begun.
 	ErrStopping = errors.New("every session holder is being stopped; no new one starts")
 )

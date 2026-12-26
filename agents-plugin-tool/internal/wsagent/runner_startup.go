@@ -690,7 +690,7 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 			continue
 		}
 		fmt.Fprintf(r.opts.Log, "agent: ending conversation holder %s of %s: no open conversation runs under it\n", info.ID, meta.ReplyID)
-		if err := r.opts.Holders.Stop(info.ID); err != nil && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
+		if err := r.opts.Holders.Stop(info.ID); err != nil && !exitAckPending(err) && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			fmt.Fprintf(r.opts.Log, "agent: stop holder %s: %v\n", info.ID, err)
 		} else if meta.Kind == holderKindAgentWorker {
 			stopped[info.ID] = true

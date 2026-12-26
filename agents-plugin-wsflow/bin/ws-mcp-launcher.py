@@ -22,6 +22,8 @@ _DAEMON_STARTERS = []
 _BREADCRUMB_DIR: Path | None = None
 RUNTIME_DOWNLOAD_TIMEOUT = 10.0
 RUNTIME_BUILD_TIMEOUT = 120.0
+FRONTEND_RETRY_BACKOFF_INITIAL = 30.0
+FRONTEND_RETRY_BACKOFF_MAX = 300.0
 
 
 def set_breadcrumb_dir(runtime_dir: Path) -> None:
@@ -706,6 +708,35 @@ def codesign_darwin_binary(binary: Path, os_name: str, env: dict | None = None) 
     return True
 
 
+class FrontendBuildError(subprocess.SubprocessError):
+    """Raised when a local source build's frontend step cannot run or fails."""
+
+
+def run_local_frontend_build(tool_dir: Path, build_env: dict) -> None:
+    """Run the source checkout's frontend build, when it has one, or raise."""
+    frontend = tool_dir / "frontend/build.mjs"
+    if not frontend.is_file():
+        return
+    kept = "no new runtime was installed and any existing runtime files were left unchanged"
+    node = shutil.which("node", path=build_env.get("PATH"))
+    if not node:
+        raise FrontendBuildError(f"frontend build stopped: node was not found on PATH; {kept}; make node available on PATH and start again afterwards")
+    manual_recovery = f"run 'node frontend/build.mjs --install' in {tool_dir} and start again afterwards"
+    try:
+        subprocess.run([node, str(frontend), "--install"], cwd=tool_dir,
+                       env=build_env, timeout=RUNTIME_BUILD_TIMEOUT, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise FrontendBuildError(
+            f"frontend build failed (exit {exc.returncode}); see the build output above for the cause; {kept}; {manual_recovery}"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise FrontendBuildError(f"frontend build timed out after {exc.timeout:g}s; {kept}; {manual_recovery}") from exc
+    except OSError as exc:
+        raise FrontendBuildError(
+            f"frontend build could not start node: {exc}; {kept}; check that node is runnable and start again afterwards"
+        ) from exc
+
+
 def build_local_devenv_runtime(runtime_dir: Path, binary: Path, contract: dict, local_contract: dict, os_name: str) -> bool:
     tool_dir = local_contract["tool_dir"]
     go_binary = local_contract["go"]
@@ -715,14 +746,7 @@ def build_local_devenv_runtime(runtime_dir: Path, binary: Path, contract: dict, 
         generate_package_assets(tool_dir)
         identity = source_runtime_metadata(tool_dir)
         build_env = local_devenv_build_env(os_name)
-        frontend = tool_dir / "frontend/build.mjs"
-        node = shutil.which("node", path=build_env.get("PATH")) if frontend.is_file() else None
-        if node:
-            try:
-                subprocess.run([node, str(frontend), "--install"], cwd=tool_dir,
-                               env=build_env, timeout=RUNTIME_BUILD_TIMEOUT, check=True)
-            except (OSError, subprocess.SubprocessError) as exc:
-                note(f"Stage fallback: {exc}")
+        run_local_frontend_build(tool_dir, build_env)
         proc = subprocess.run(
             [str(go_binary), "build", "-o", str(tmp), "./cmd/ws-mcp"],
             cwd=str(tool_dir),
@@ -2622,9 +2646,27 @@ def main() -> int:
     else:
         need_install = True
 
+    # A failed frontend step is slow to repeat and rarely fixes itself at once,
+    # so reconnect attempts inside the backoff window only re-report it.
+    frontend_cooldown_until = 0.0
+    frontend_cooldown_delay = 0.0
+    frontend_last_error = ""
+
     def repair_runtime(force: bool = False) -> bool:
-        if not force and runtime_fully_compatible(binary, contract, runtime_dir, allow_same_minor=local_enabled):
+        nonlocal frontend_cooldown_until, frontend_cooldown_delay, frontend_last_error
+        # After a frontend failure, a compatible binary installed meanwhile wins
+        # even over the force captured at launch.
+        if (not force or frontend_last_error) and runtime_fully_compatible(binary, contract, runtime_dir, allow_same_minor=local_enabled):
+            frontend_cooldown_until, frontend_cooldown_delay, frontend_last_error = 0.0, 0.0, ""
+            clear_launch_breadcrumb()
             return True
+        if frontend_last_error and time.monotonic() < frontend_cooldown_until:
+            message = f"runtime repair failed: {frontend_last_error}"
+            print(f"ws-mcp-launcher: {message}", file=sys.stderr, flush=True)
+            if inspection or mode == "lifecycle":
+                fail(f"dashboard daemon not reachable: {message}")
+            write_launch_breadcrumb(message)
+            return False
         note("installing or repairing incompatible runtime")
         clear_compatibility_stamp(runtime_dir)
         try:
@@ -2634,11 +2676,24 @@ def main() -> int:
             # Canonical inputs may have changed while the build was running.
             built_fingerprint = local_devenv_source_fingerprint(plugin_dir, os_name) if local_enabled else source_fingerprint
             write_compatibility_stamp(binary, contract, contract_path, runtime_dir, built_fingerprint)
+            frontend_cooldown_until, frontend_cooldown_delay, frontend_last_error = 0.0, 0.0, ""
+            clear_launch_breadcrumb()
             return True
         except (SystemExit, OSError, ValueError, subprocess.SubprocessError) as exc:
+            if isinstance(exc, FrontendBuildError):
+                frontend_last_error = str(exc)
+                frontend_cooldown_delay = (
+                    FRONTEND_RETRY_BACKOFF_INITIAL
+                    if frontend_cooldown_delay <= 0
+                    else min(FRONTEND_RETRY_BACKOFF_MAX, frontend_cooldown_delay * 2.0)
+                )
+                frontend_cooldown_until = time.monotonic() + frontend_cooldown_delay
             print(f"ws-mcp-launcher: runtime repair failed: {exc}", file=sys.stderr, flush=True)
             if inspection or mode == "lifecycle":
                 fail(f"dashboard daemon not reachable: runtime repair failed: {exc}")
+            # fail() already recorded its own cause; its exit code says nothing.
+            if not isinstance(exc, SystemExit):
+                write_launch_breadcrumb(f"runtime repair failed: {exc}")
             return False
 
     # Explicit bootstrap inspection installs a child runtime without starting

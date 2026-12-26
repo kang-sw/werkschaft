@@ -127,6 +127,10 @@ type conv struct {
 	hiddenMirror          atomic.Bool
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
+	// leadWoken backs Runner.LeadWoken; leadWake, loop-owned, is the notice
+	// of the turn being sent (lead_wake_notice.go).
+	leadWoken atomic.Bool
+	leadWake  LeadWakeNotice
 	// procMirror mirrors c.proc != nil && !c.closed under mu for
 	// lock-free tree projections (hasLiveTree) that must not take c.mu
 	// under r.mu. Kept by syncStateLocked.
@@ -666,10 +670,37 @@ type conv struct {
 	// wrapTurnSeen marks a turn start seen since the ask.
 	replayGap      bool
 	replayBoundary bool
-	wrapHold       bool
-	wrapTurnSeen   bool
-	wrapGraceC     <-chan time.Time
-	wrapGraceStop  func()
+	// replayTurnGap narrows replayGap to losses that may include records of
+	// the open worker turn. replayStartKept and replayStartLost record what
+	// the first turn boundary after the last loss shows of that turn's start.
+	replayTurnGap   bool
+	replayStartKept bool
+	replayStartLost bool
+	// codexTurn is the last applied Codex turn start whose end has not been
+	// applied, with the holder it came from; StartSeq is unused. The mapper
+	// may already be on a later turn.
+	codexTurn codexWorkerTurn
+	// codexReplayTurn is the start a replay showed for the open worker turn,
+	// kept until ReplayDone tells whether records before it were lost.
+	codexReplayTurn *codexWorkerTurn
+	// codexTurnLoss is the holder and boundary of a worker turn that may have
+	// lost records: a later start cannot be told apart from that turn's own.
+	codexTurnLoss codexWorkerTurn
+	// codexRead is the recovery of the open worker turn from Codex's saved
+	// history, while wrapHold waits for it.
+	codexRead     codexReadState
+	wrapHold      bool
+	wrapTurnSeen  bool
+	wrapGraceC    <-chan time.Time
+	wrapGraceStop func()
+	// Codex worker steers (codex_worker_steers.go). codexReplaySeen: this
+	// replay delivered a record. codexSteerGap: the first one came after
+	// records that were never applied. codexSteersHeld: an answer or message
+	// was held while steers were pending.
+	codexReplaySeen bool
+	codexSteerGap   bool
+	codexSteersHeld bool
+	codexSteerFence codexSteerFence
 	// superseded is the superseded-Core turn-boundary recycle
 	// (superseded_core.go).
 	superseded supersededRecycle
@@ -796,6 +827,15 @@ type conv struct {
 	// parallelWorktree mirrors per-worktree parallel worktree mode from
 	// resolveAmbient for steerWithDirective without touching disk on turns.
 	parallelWorktree bool
+	// delegationPosture is the effective workflow.prefer_subagent as of the
+	// last ambient refresh or lead launch, "" for a session without a workflow
+	// manual. delegationPostureStamp is the posture of the running harness's
+	// instructions; "" when unknown (a rejoined process, or a resume that may
+	// have kept earlier instructions), until an accepted turn states one.
+	// delegationPostureTold is the posture the last accepted posture line
+	// stated since the launch or rejoin, "" for none. Loop-owned, in memory
+	// only (delegationPostureAmbient).
+	delegationPosture, delegationPostureStamp, delegationPostureTold string
 	// ambientLang is the workflow.lang value ambient was rendered from,
 	// published with it for readers off the loop; nil before the first
 	// resolution.
@@ -903,6 +943,7 @@ type conv struct {
 	steerDrainMark uint64
 
 	settling *settlementAttempt // under mu, nil between attempts
+	reported reportedTurn       // under mu, memory only (reported_turn.go)
 
 	pendingSettlement *settlementRetry // loop-owned, never persisted
 
@@ -1148,6 +1189,7 @@ func (c *conv) loop() {
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.
 	c.publishAwake(c.wantAwake() && !c.releasePending)
+	c.leadWakeRejoined()
 	c.restoreQuotaContinuation()
 	if c.refreshHolding() {
 		c.watched()
@@ -1364,6 +1406,9 @@ func (c *conv) loop() {
 			return
 		}
 		c.syncAwake()
+		if c.proc == nil {
+			c.leadWoken.Store(false)
+		}
 		if c.settle() {
 			return
 		}

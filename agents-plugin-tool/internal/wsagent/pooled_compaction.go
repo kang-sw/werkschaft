@@ -593,7 +593,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 		result := runSummaryFold(foldCtx, summaryFold{
 			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log, Sleep: w.foldSleep(),
-			Explicit: req.lead, Resolved: in.summary,
+			Explicit: req.lead, Resolved: in.summary, LiveTokens: r.LiveTokens,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
 				ResponseStartTimeout: responseBudget, InferenceTimeout: inferenceBudget,

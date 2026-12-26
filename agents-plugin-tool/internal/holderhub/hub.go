@@ -862,8 +862,10 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	if IsPTYID(id) {
 		kind = session.Kind
 	}
-	env := os.Environ()
-	if spec.Env != nil {
+	var env []string
+	if spec.Env == nil {
+		env = childenv.ScrubInheritedGoTmp(os.Environ(), runtime.GOOS == "windows")
+	} else {
 		env = make([]string, 0, len(spec.Env))
 		keys := make([]string, 0, len(spec.Env))
 		for key := range spec.Env {

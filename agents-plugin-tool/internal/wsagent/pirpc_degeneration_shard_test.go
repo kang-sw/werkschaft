@@ -50,7 +50,8 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 			timer := fakePiDegenerationTimer(t)
 			f := newPiTestRig(t, true)
 			original := f.begin("worker")
-			sibling := f.begin("healthy-sibling")
+			// Only another worker shares a worker host.
+			sibling := f.begin("worker")
 			if original.HostPID != sibling.HostPID || original.HolderID == sibling.HolderID {
 				t.Fatal("fixture did not share a real host")
 			}
@@ -73,7 +74,7 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 			if path == "admission failure" {
 				wstestutil.Wait(t, "admission refusal settles failed task", func() (bool, string) {
 					r := f.record(original.ReplyID)
-					return r.LastTurn != nil && !r.TurnOpen && len(f.got.list()) == 1, fmt.Sprintf("last=%+v mail=%d", r.LastTurn, len(f.got.list()))
+					return r.LastTurn != nil && !r.TurnOpen && len(f.reportsFrom(original.ReplyID)) == 1, fmt.Sprintf("last=%+v mail=%d", r.LastTurn, len(f.reportsFrom(original.ReplyID)))
 				})
 				if f.record(original.ReplyID).LastTurn.Result.Status != TurnFailed {
 					t.Fatal("admission refusal did not fail")
@@ -90,7 +91,7 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 				if fresh.HostPID != sibling.HostPID || next == old || next.sessionFile != old.sessionFile || inventoryHasHolder(f.hub.Snapshot(), original.HolderID) {
 					t.Fatal("L2 did not dispose exact child and reuse surviving shared host")
 				}
-				if fresh.TurnMark != original.TurnMark || len(f.got.list()) != 0 {
+				if fresh.TurnMark != original.TurnMark || len(f.reportsFrom(original.ReplyID)) != 0 {
 					t.Fatal("replacement reset or settled the logical turn")
 				}
 				f.hub.mu.Lock()
@@ -109,7 +110,7 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 					piDegenerationCommand(t, next, map[string]any{"type": "test_degeneration", "mode": "settle", "deltaKind": "text_delta"})
 					wstestutil.Wait(t, "replacement retains one retry budget", func() (bool, string) {
 						r := f.record(fresh.ReplyID)
-						return r.LastTurn != nil && !r.TurnOpen && len(f.got.list()) == 1, fmt.Sprintf("last=%+v", r.LastTurn)
+						return r.LastTurn != nil && !r.TurnOpen && len(f.reportsFrom(original.ReplyID)) == 1, fmt.Sprintf("last=%+v", r.LastTurn)
 					})
 					if f.record(fresh.ReplyID).LastTurn.Result.Status != TurnFailed {
 						t.Fatal("second trip did not fail")
@@ -117,8 +118,8 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 					assertPiDegenerationOutput(t, f.leadHarness, fresh.ReplyID, 2)
 				} else {
 					f.finish(fresh)
-					wstestutil.Wait(t, "successful retry parent report", func() (bool, string) { return len(f.got.list()) == 1, fmt.Sprintf("mail=%d", len(f.got.list())) })
-					if f.record(fresh.ReplyID).LastTurn.Result.Status != TurnDone || strings.Contains(f.got.list()[0].env.Content, "degeneration") {
+					wstestutil.Wait(t, "successful retry parent report", func() (bool, string) { return len(f.reportsFrom(original.ReplyID)) == 1, fmt.Sprintf("mail=%d", len(f.reportsFrom(original.ReplyID))) })
+					if f.record(fresh.ReplyID).LastTurn.Result.Status != TurnDone || strings.Contains(f.reportsFrom(original.ReplyID)[0].env.Content, "degeneration") {
 						t.Fatal("successful retry retained failed diagnostic")
 					}
 					assertPiDegenerationOutput(t, f.leadHarness, fresh.ReplyID, 1)
@@ -136,7 +137,7 @@ func TestPiRPCDegenerationShardFreshRetry(t *testing.T) {
 				t.Fatal("sibling holder was killed by L2")
 			}
 			if path != "success" {
-				mail := f.got.list()[0]
+				mail := f.reportsFrom(original.ReplyID)[0]
 				if len(mail.env.Content) > 1024 || !strings.Contains(mail.env.Content, "sample=") || mail.recipient != original.Parent.ReplyID {
 					t.Fatal("missing bounded parent diagnostic")
 				}

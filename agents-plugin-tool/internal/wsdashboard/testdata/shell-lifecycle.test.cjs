@@ -71,6 +71,12 @@ function fixture(cacheLimit = 0, deepHash = '', opts = {}) {
       reload: shReload,
       count: function () { return shFrames.length; },
       current: function () { return shOn && shOn.el; },
+      camGen: function () { return shOn.camGen || 0; },
+      countCamSync: function () {
+        var sync = shCamSync, calls = { n: 0 };
+        shCamSync = function () { calls.n++; sync(); };
+        return calls;
+      },
       pending: function () { return shWant && shWant.el; }
     };
   })();`, context);
@@ -549,6 +555,31 @@ function testInPlaceReloadResendsShown() {
   c.from(a.contentWindow, { wsShell: 'ready', hideAck: true });
   assert.deepEqual(plain(a.got), ['settings'], 'inactive cached frame ready does not receive shown:true');
 }
+// A frame repeats ready on every sync (a window resize sends one). Only a new
+// document, or a ready without a docId, starts a new camera generation.
+function testReadyBumpsCameraOnlyForNewDocument() {
+  const c = fixture(5), s = c.window.testShell, a = c.first;
+  const calls = s.countCamSync();
+  const ready = extra => {
+    const gen = s.camGen(), synced = calls.n;
+    a.got.length = 0;
+    c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, ...extra });
+    assert.ok(calls.n > synced, 'every ready re-derives the camera button');
+    assert.deepEqual(plain(a.got), ['settings', 'shown:true'], 'every ready re-sends settings and shown:true');
+    return s.camGen() - gen;
+  };
+  assert.equal(ready({ docId: 'd1' }), 1, 'first ready of a document');
+  assert.equal(ready({ docId: 'd1' }), 0, 'repeated ready of the same document');
+  assert.equal(ready({ docId: 'd1' }), 0);
+  assert.equal(ready({ docId: 'd2' }), 1, 'a reloaded document');
+  for (const extra of [{}, {}, { docId: '' }, { docId: '' }, { docId: 7 }, { docId: 7 }]) {
+    assert.equal(ready(extra), 1, 'no usable docId: ' + JSON.stringify(extra));
+  }
+  assert.equal(ready({ docId: 'd2' }), 1, 'a docId is forgotten after a ready without one');
+  s.reload();
+  a.got.length = 0;
+  assert.equal(ready({ docId: 'd2' }), 1, 'a shell reload forgets the docId');
+}
 function testShReloadResetsFlags() {
   // Case 1: reload followed by ready + load (deduplicated).
   const c1 = fixture(5), s1 = c1.window.testShell, a1 = c1.first;
@@ -636,6 +667,7 @@ const cases = {
   'async swap gate freezes input, ignores supersession and falls back to leave': testAsyncSwapGate,
   'shShellInit ignores uncommitted about:blank and activates on real ready': testInitialAboutBlankGuard,
   'in-place reload of active frame re-sends settings and shown:true': testInPlaceReloadResendsShown,
+  'only a new document ready bumps the camera generation': testReadyBumpsCameraOnlyForNewDocument,
   'shReload resets per-document flags for ready and load-only reload': testShReloadResetsFlags,
   'shHandoff gating on ready remains intact until hidden-ack': testHandoffGatingOnReady,
   'repick of an already loaded pending destination still shows it': testLoadedPendingRepick,

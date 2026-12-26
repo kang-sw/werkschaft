@@ -3,6 +3,8 @@ package wsagent
 import (
 	"fmt"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // supersededHolderHost is optionally implemented by the session holder host
@@ -297,6 +299,70 @@ func (c *conv) supersededRecycleFired() {
 	_ = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
 }
 
+// recycleSupersededSharedWorker stops an idle shared worker whose holder is
+// superseded (stopProcessLabelled) before any waiting input reaches it, and
+// delegates the fresh start to c.kick(), so the input runs on a fresh shard.
+// The processless start takes kick's ordinary path: it waits for publication,
+// and a failed start holds the input and settles TurnFailed. It reports whether
+// it stopped the worker: that kick owns what waits, so the caller must not
+// dispatch then. Without waiting input it does nothing, which leaves an idle
+// turn end to the recycle timer and its grace. It shares that recycle's loop
+// guard. Runs in the loop.
+func (c *conv) recycleSupersededSharedWorker(released string) bool {
+	if released != "" || c.rec.Lead || c.r.durableProcess(c.rec.Backend) || c.r.stopping.Load() || !c.isShardHolder() {
+		return false
+	}
+	// Asked before the input check: seeing a holder that is not superseded
+	// clears the loop guard and the residency.
+	id, ok := c.supersededHolder()
+	if !ok || c.supersededLoopGuarded(id) {
+		return false
+	}
+	// Blockers before the input check: a blocked worker must not read its
+	// inbox under c.mu on every kick.
+	c.syncLoopBusy()
+	if c.supersededStopBlockerMode(true) != "" {
+		return false
+	}
+	if !c.hasSupersededDispatchInput() {
+		return false
+	}
+	// kick below starts synchronously, so set the loop guard first.
+	c.superseded.stoppedFrom = id
+	c.superseded.clearResidency()
+	c.disarmSupersededRecycle()
+	fmt.Fprintf(c.r.opts.Log, "agent %s: %s: restarting shared worker before dispatch to leave superseded holder %s\n", c.rec.ReplyID, supersededStopLabel, id)
+	_ = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
+	c.kick()
+	return true
+}
+
+// hasSupersededDispatchInput reports whether kickInput would send something to
+// a non-lead, non-durable worker now. It only peeks: nothing is drained or
+// claimed, so the input survives a restart. Runs in the loop.
+func (c *conv) hasSupersededDispatchInput() bool {
+	if !c.quotaInjecting && c.compactionNudgeReady() {
+		return true
+	}
+	if len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 {
+		return true
+	}
+	if len(c.rec.Reports) > 0 && !c.reportsParked() && c.compactCapAborted == nil {
+		return true
+	}
+	c.mu.Lock()
+	held, err := wsinbox.Held(c.inbox)
+	c.mu.Unlock()
+	if err == nil && len(held) > 0 {
+		return true
+	}
+	if !c.checkedOrphanClaims {
+		orphan, err := wsinbox.PendingClaims(c.inbox, c.committedClaims())
+		return err == nil && len(orphan) > 0
+	}
+	return false
+}
+
 // supersededStopBlocker names the first guard that keeps the process of a
 // conversation on a superseded holder running, or "" when stopping it now
 // is safe: every own-work guard of idleNow except its direct-child loop
@@ -314,6 +380,15 @@ func (c *conv) supersededRecycleFired() {
 // lock held: the exec pin and the holding view's mail peek run before
 // c.mu is taken.
 func (c *conv) supersededStopBlocker() string {
+	return c.supersededStopBlockerMode(false)
+}
+
+// supersededStopBlockerMode evaluates supersededStopBlocker. When
+// allowWaitingInput is true (pre-dispatch recycle of an idle shared worker),
+// checks that only report input waiting to be dispatched are skipped inside
+// the evaluation so later blockers (such as native_subagent, pending_approval,
+// live_exec, or no_session_id) are never shadowed.
+func (c *conv) supersededStopBlockerMode(allowWaitingInput bool) string {
 	if c.quitting || c.closedMirror.Load() || c.hiddenMirror.Load() {
 		return "closing"
 	}
@@ -347,11 +422,11 @@ func (c *conv) supersededStopBlocker() string {
 		return "tree_barrier"
 	case len(c.steered) != 0 || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0:
 		return "pending_steer"
-	case c.mailDebounce.timerC != nil:
+	case !allowWaitingInput && c.mailDebounce.timerC != nil:
 		return "mail_debounce"
-	case len(c.inboxC) != 0 || len(c.mailC) != 0 || len(c.spawnC) != 0 || len(c.reqs) != 0:
+	case !allowWaitingInput && (len(c.inboxC) != 0 || len(c.mailC) != 0 || len(c.spawnC) != 0 || len(c.reqs) != 0):
 		return "queued_signal"
-	case c.hasPendingKick():
+	case !allowWaitingInput && c.hasPendingKick():
 		return "queued_input"
 	}
 	rec := c.record()
@@ -372,7 +447,7 @@ func (c *conv) supersededStopBlocker() string {
 	}
 	// The holder-scoped holding view takes c.mu itself and peeks mail
 	// outside it, so it runs before the lock below.
-	holding := c.supersededHolding(execPin)
+	holding := c.supersededHoldingMode(execPin, allowWaitingInput)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
@@ -386,7 +461,7 @@ func (c *conv) supersededStopBlocker() string {
 		return "loop_busy"
 	case c.live.hasRunningNativeAgents():
 		return "native_subagent"
-	case c.held != 0:
+	case !allowWaitingInput && c.held != 0:
 		return "held_input"
 	case c.spawnPending:
 		return "spawn_pending"

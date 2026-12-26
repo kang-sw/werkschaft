@@ -34,8 +34,9 @@ const listResponse = (page) => page.waitForResponse((r) => r.url().endsWith('/ex
 async function openSessionFrame(context, url, errors) {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   page.on('console', (m) => {
-    if (m.type() === 'error' && !/status of (404|503)/.test(m.text())) errors.push('console: ' + m.text());
+    if (m.type() === 'error' && !/status of (404|503)/.test(m.text())) errors.push('console: ' + m.text() + ' ' + m.location().url);
   });
   await page.goto(url);
   let view = null;

@@ -439,8 +439,9 @@ async function pressBtn(page, locator) {
       assert.deepEqual(JSON.parse(consumeReqs.at(-1).body), { slot_id: 'spare', credit_id: 'cred_1' });
       assert.equal(await spareTrigger.getAttribute('data-resets-count'), '1');
       assert.equal(await pop.locator('.up-rm-card[data-credit-id="cred_1"] .up-rm-redeem').count(), 0, 'redeemed card hides hold button');
-      const liveCodexPct = await page.locator('.usage-toggle .usage-harness .usage-number').first().textContent();
-      assert.equal(liveCodexPct.trim(), '5%', 'parent bottom bar Codex usage updated from res.usage');
+      const liveCodex = page.locator('.usage-toggle .usage-harness .usage-meter[data-kind="five_hour"]').first();
+      assert.match(await liveCodex.getAttribute('title'), /: 5%(;|$)/, 'parent bottom bar Codex usage updated from res.usage');
+      assert.equal(await liveCodex.locator('.qm-fill').evaluate(e => e.style.getPropertyValue('--w')), '3px', 'parent bottom bar Codex meter fill follows res.usage');
       assert.deepEqual(errors, []);
       await page.close();
     }

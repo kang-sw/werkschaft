@@ -140,8 +140,8 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
 	}
-	if shaped != 108 {
-		t.Fatalf("shaped tools=%d want 108", shaped)
+	if shaped != 109 {
+		t.Fatalf("shaped tools=%d want 109", shaped)
 	}
 }
 
@@ -208,8 +208,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		goTags += strings.Count(string(b), "@returnsGo ")
 		explicitTags += strings.Count(string(b), "@returnShape ")
 	}
-	if goTags != 67 || explicitTags != 41 {
-		t.Fatalf("bindings Go=%d explicit=%d want 67/41", goTags, explicitTags)
+	if goTags != 68 || explicitTags != 41 {
+		t.Fatalf("bindings Go=%d explicit=%d want 68/41", goTags, explicitTags)
 	}
 	for _, entry := range toolCatalog {
 		allowed, required := returnShapeCoveragePolicy(entry)

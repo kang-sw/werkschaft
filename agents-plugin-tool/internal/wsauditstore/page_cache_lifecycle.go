@@ -6,33 +6,33 @@ package wsauditstore
 func (s *Store) clearSessionReads(dir string) {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	for key, value := range s.reads.pages {
+	for key := range s.reads.pages {
 		if key.info.dir == dir {
-			delete(s.reads.pages, key)
-			s.reads.pageBytes -= value.bytes
+			s.reads.dropPage(key)
 		}
 	}
-	for key, value := range s.reads.segments {
+	for key := range s.reads.segments {
 		if key.id.dir == dir {
-			delete(s.reads.segments, key)
-			s.reads.segmentBytes -= value.bytes
+			s.reads.dropSegment(key)
 		}
 	}
+	s.reads.calls.dropSession(dir)
 }
 
 func (s *Store) dropSegmentReads(id segmentIdentity, rawOnly bool) {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	for key, value := range s.reads.pages {
+	for key := range s.reads.pages {
 		if key.info.dir == id.dir {
-			delete(s.reads.pages, key)
-			s.reads.pageBytes -= value.bytes
+			s.reads.dropPage(key)
 		}
 	}
-	for key, value := range s.reads.segments {
+	for key := range s.reads.segments {
 		if key.id == id && (!rawOnly || key.raw) {
-			delete(s.reads.segments, key)
-			s.reads.segmentBytes -= value.bytes
+			s.reads.dropSegment(key)
 		}
 	}
+	s.reads.calls.dropSegments(id.dir, func(key pageSegmentKey) bool {
+		return key.id == id && (!rawOnly || key.raw)
+	})
 }

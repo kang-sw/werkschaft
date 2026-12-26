@@ -60,7 +60,16 @@ const flat = o => KEYS.map(k => k + '=' + (o[k] || '')).join('&');
       await ensureRailOpen();
     };
     const session = async rid => visit('/s/' + rid, 'iframe.sframe.on');
-    const click = async (scope, target) => { await ensureRailOpen(); await gear(scope, target).click(); };
+    // A gear opens on the machine-wide account section, which hides the scope
+    // precedence controls and config rows; the workflow tab shows both.
+    const click = async (scope, target) => {
+      await ensureRailOpen();
+      // A session row lays its gear out only while the row is hovered.
+      if (scope === 'session') await page.locator('.rail .rs[data-rid=' + JSON.stringify(target) + ']:visible').first().hover();
+      await gear(scope, target).click();
+      await frame().locator('[data-settings-section=account][aria-current=true]').waitFor();
+      await frame().locator('[data-settings-section=workflow]').click();
+    };
 
     // 1. A live session: the global gear carries its worktree and session and
     // every scope tab is reachable.

@@ -592,7 +592,7 @@ async function capturePairedViews(width) {
     const entry = await openPage(fx.usagePayload(fx.fiveHourExclusionSlots(fx.NOW), fx.NOW));
     const { pop } = entry;
     assert.equal(await orPins(pop).count(), 2);
-    assert.deepEqual(await panel(pop, 'five_hour').locator('.up-pin text').allTextContents(), ['Cl', 'Cx']);
+    assert.deepEqual(await panel(pop, 'five_hour').locator('.up-pin text').allTextContents(), ['Cl', 'Co']);
     await assertFiveHourExcluded(pop, '5h-exclusion');
     await setMode(pop, 'timeline');
     assert.equal(await orLanes(pop).count(), 2);

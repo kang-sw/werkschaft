@@ -53,9 +53,12 @@ func TestPiRPCFallbackOpenFrameAndLaunchIsolation(t *testing.T) {
 				t.Fatal("fallback leaked to process metadata")
 			}
 		}
-		next := pirpcShardProfile(cmd, home)
+		next := pirpcShardProfile(shardRoleWorker, cmd, home)
 		if profile != "" && profile != next {
 			t.Fatal("fallback changed shard profile")
+		}
+		if pirpcShardProfile(shardRoleLead, cmd, home) == next {
+			t.Fatal("lead and worker shared a profile for equal argv and environment")
 		}
 		profile = next
 	}

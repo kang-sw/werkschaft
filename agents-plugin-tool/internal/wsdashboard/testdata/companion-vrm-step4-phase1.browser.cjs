@@ -80,7 +80,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     page.on('console', msg => {
       if (msg.type() === 'error') {
         const txt = msg.text();
-        if (!txt.includes('404 (Not Found)')) consoleErrors.push(txt);
+        if (!txt.includes('404 (Not Found)')) consoleErrors.push(txt + ' ' + (msg.location().url || ''));
       }
     });
 
@@ -187,7 +187,10 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         `${entry.tag}: a second body click must close the messenger`);
 
       // Beside the silhouette the slot passes through: the body never captures the pointer.
-      const bgX = stageBbox.x >= 20 ? charBox.x + stageBbox.x * 0.5 : charBox.x + stageBbox.x + stageBbox.width + 14;
+      // Probe right of the figure: the throttle knob sits in the slot's lower
+      // left and takes the pointer once it comes near.
+      const bgX = charBox.x + stageBbox.x + stageBbox.width + 14;
+      assert.ok(bgX + 1 < charBox.x + charBox.width, `${entry.tag}: the probe stays inside the slot ${JSON.stringify({ stageBbox, charBox })}`);
       const bgY = charBox.y + charBox.height * 0.5;
       await page.mouse.move(bgX, bgY);
       await page.mouse.move(bgX + 1, bgY);
@@ -255,41 +258,37 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await applyPack(vrm1ID);
     await keepActiveWait(520);
 
-    // Verify the dock corner unread badge sits beside .ws-companion-gear inside the slot.
+    // The docked body shows one unread count, on the pop beside the laptop; the
+    // Brain unread event owns it and the dock corner carries no badge.
     await page.evaluate(() => {
-      window.WsCompanion.phoneState({
-        seq: 10,
-        state: 'laptop_ambient',
-        posture: 'laptop',
-        unreadClient: 2,
-        unreadAgent: 0,
-        messages: [],
-        tier1Summary: []
-      });
+      document.dispatchEvent(new CustomEvent('ws-companion-brain-unread', {
+        detail: { epoch: 'step4-fixture', seq: 1, replyId: 'fixture-brain', unread: 2 }
+      }));
+    });
+    await page.waitForFunction(() => {
+      const pop = document.querySelector('.ws-companion-unread-pop');
+      return !!pop && !pop.hidden && pop.querySelector('.ws-companion-unread-pop-num')?.textContent === '2';
     });
     const btnCheck = await page.evaluate(() => {
-      const gear = document.querySelector('.ws-companion-gear');
-      const badge = document.querySelector('.ws-companion-dock .ws-companion-unread');
+      const gear = document.querySelector('.ws-companion-gear').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
+      const br = document.querySelector('.ws-companion-unread-pop').getBoundingClientRect();
       const popup = document.getElementById('companion-messenger');
-      const br = badge?.getBoundingClientRect();
       return {
         chatBtn: !!document.getElementById('companion-chat-btn'),
-        badgeRect: br?.toJSON() || null,
-        gearRect: gear?.getBoundingClientRect()?.toJSON() || null,
-        badgeText: badge?.textContent || '',
-        badgeHidden: badge?.hidden,
-        inSlotCorner: !!br && br.left >= slot.left - 1 && br.left <= slot.left + 40 && br.bottom <= slot.bottom + 1 && br.bottom >= slot.bottom - 40,
+        dockBadge: !!document.querySelector('.ws-companion-dock .ws-companion-unread'),
+        popRect: br.toJSON(),
+        gearRect: gear.toJSON(),
+        inSlot: br.width > 0 && br.left >= slot.left && br.right <= slot.right && br.bottom <= slot.bottom,
+        clearOfGear: br.bottom <= gear.top || br.left >= gear.right,
         popupParentTag: popup?.parentElement?.tagName || ''
       };
     });
     assert.equal(btnCheck.chatBtn, false, '#companion-chat-btn must be gone');
     assert.equal(btnCheck.popupParentTag, 'BODY', '#companion-messenger must be mounted directly under document.body');
-    assert.equal(btnCheck.badgeHidden, false, 'unread badge must be visible when unreadClient > 0');
-    assert.equal(btnCheck.badgeText, '2');
-    assert.equal(btnCheck.inSlotCorner, true, `the unread badge must ride the slot's bottom-left corner: ${JSON.stringify(btnCheck)}`);
-    assert.ok(btnCheck.badgeRect && btnCheck.gearRect && btnCheck.badgeRect.left >= btnCheck.gearRect.right - 1,
-      'the unread badge must sit cleanly to the right of the corner .ws-companion-gear without overlap');
+    assert.equal(btnCheck.dockBadge, false, 'the dock corner badge is gone');
+    assert.equal(btnCheck.inSlot, true, `the unread pop stays inside the slot: ${JSON.stringify(btnCheck)}`);
+    assert.equal(btnCheck.clearOfGear, true, `the unread pop clears the corner gear: ${JSON.stringify(btnCheck)}`);
 
     // A body click on the silhouette opens the messenger popup.
     const msgCharBox = await page.locator('.ws-companion-character').boundingBox();
@@ -298,13 +297,13 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await page.waitForTimeout(260);
     assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, 'a body click must open messenger');
 
-    // Verify popup anchoring & zero clipping beside #rail-companion-slot.
+    // Verify popup anchoring beside the docked laptop & zero clipping.
     const layoutMetrics = await page.evaluate(() => {
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const pop = document.getElementById('companion-messenger').getBoundingClientRect();
       const cs = getComputedStyle(document.getElementById('companion-messenger'));
       return {
-        slotRight: slot.right,
+        laptopRight: document.querySelector('.ws-companion-laptop-hit').getBoundingClientRect().right,
         popLeft: pop.left,
         popRight: pop.right,
         popTop: pop.top,
@@ -316,10 +315,11 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         borderWidth: cs.borderTopWidth
       };
     });
-    assert.ok(layoutMetrics.popLeft >= layoutMetrics.slotRight + 8, 'popup must anchor cleanly to the right of #rail-companion-slot');
+    assert.ok(Math.abs(layoutMetrics.popLeft - (layoutMetrics.laptopRight + 12)) <= 1,
+      `popup must sit 12px to the right of the docked laptop: ${JSON.stringify(layoutMetrics)}`);
     assert.ok(layoutMetrics.popRight <= layoutMetrics.vw - 8, 'popup must not overflow right edge');
     assert.ok(layoutMetrics.popTop >= 8 && layoutMetrics.popBottom <= layoutMetrics.vh - 8, 'popup must not overflow vertical viewport');
-    assert.equal(layoutMetrics.borderWidth, '0px', 'popup must use borderless Material tonal surface (zero 1px outer border)');
+    assert.equal(layoutMetrics.borderWidth, '1px', 'the floating popup keeps its crisp outline over the rail and scenery');
 
     if (shots) {
       // Dark Theme Messenger QA capture

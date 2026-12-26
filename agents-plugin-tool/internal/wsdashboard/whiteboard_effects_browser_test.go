@@ -541,6 +541,7 @@ func TestWhiteboardReplyBrowser(t *testing.T) {
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
 		o.noGitBadge = true
 		o.Tracker = &fakeTracker{}
+		o.Config, _ = workflowModeTestBackend(t)
 	})
 	f.base = endpointURL(f.d.Endpoint(), "")
 	waitFor(t, "reply session to be indexed", func() bool {

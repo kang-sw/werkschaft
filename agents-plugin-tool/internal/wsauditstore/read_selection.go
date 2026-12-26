@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,8 @@ type recordRef struct {
 	raw     *retainedSegment // cached cold metadata; opened only if selected
 	indexed bool             // a validated event index from the immutable metadata cache
 	origin  EventOrigin
+	scan    []byte // the archived line under an inspectArchive visit, reused after it returns
+	line    []byte // an owned copy of that line, kept for decoding
 }
 
 func recordPosition(seg retainedSegment, offset int64) string {
@@ -54,6 +57,10 @@ func recordPosition(seg retainedSegment, offset int64) string {
 	}
 	return fmt.Sprintf("a:%d:%d:%d", seg.id.seal, seg.id.seq, offset)
 }
+
+// ArchivedPosition reports whether an EventOrigin.Position names an archive. An
+// archive never changes, so such a position is stale only once it is deleted.
+func ArchivedPosition(position string) bool { return strings.HasPrefix(position, "a:") }
 
 func (r recordRef) retain() {
 	if r.reader != nil {
@@ -71,27 +78,93 @@ type recordSelection struct {
 	bytes     int64
 	truncated bool
 	limits    WindowReadLimits
+	kept      int64 // bytes of the refs' lines, call included
+	bare      int   // no ref before this index has a line
+
+	// callBytes, when set, bounds a lookup of callID by dropping its oldest
+	// matches. Unlike limits, it spares the first call event, which moves to
+	// call, and does not end the scan: that event may be in an older segment.
+	callID    string
+	callBytes int64
+	call      *recordRef // precedes refs
+	cut       bool       // callBytes dropped a match
 }
 
 func (q *recordSelection) clear() {
 	for _, r := range q.refs {
 		r.release()
 	}
-	q.refs = nil
-	q.bytes = 0
+	if q.call != nil {
+		q.call.release()
+	}
+	q.refs, q.call = nil, nil
+	q.bytes, q.kept, q.bare = 0, 0, 0
 }
+
+// list returns the selected refs, oldest first.
+func (q *recordSelection) list() []recordRef {
+	if q.call == nil {
+		return q.refs
+	}
+	return append([]recordRef{*q.call}, q.refs...)
+}
+
+// shift removes the oldest of refs, which the caller then owns.
+func (q *recordSelection) shift() recordRef {
+	old := q.refs[0]
+	q.refs[0] = recordRef{}
+	q.refs = q.refs[1:]
+	q.bare = max(0, q.bare-1)
+	return old
+}
+
+func (q *recordSelection) drop(r recordRef) {
+	q.bytes -= int64(r.entry.size)
+	q.kept -= int64(len(r.line))
+	r.release()
+}
+
 func (q *recordSelection) add(r recordRef) {
 	r.retain()
+	r.scan = nil
 	q.refs = append(q.refs, r)
 	q.bytes += int64(r.entry.size)
+	q.kept += int64(len(r.line))
 	for len(q.refs) > 0 && ((q.limits.MaxRecords > 0 && len(q.refs) > q.limits.MaxRecords) || (q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)) {
-		old := q.refs[0]
-		q.refs[0] = recordRef{}
-		q.refs = q.refs[1:]
-		q.bytes -= int64(old.entry.size)
-		old.release()
+		q.drop(q.shift())
 		q.truncated = true
 	}
+	for q.callBytes > 0 && q.bytes > q.callBytes && len(q.refs) > 0 {
+		old := q.shift()
+		if e := old.entry; q.call == nil && e.CallID == q.callID && IsCallEvent(e.CallID, e.Kind, e.Subkind) {
+			parked := old
+			q.call = &parked
+			continue
+		}
+		q.drop(old)
+		q.cut = true
+	}
+}
+
+// keepLine copies the archived line of the ref added last if it fits in room.
+// It makes room by dropping the oldest lines, whose refs a page limit evicts
+// first.
+func (q *recordSelection) keepLine(scan []byte, room int64) {
+	n := int64(len(scan))
+	if n == 0 || n > room || len(q.refs) == 0 {
+		return
+	}
+	for q.kept+n > room {
+		r := q.call
+		if q.bare < len(q.refs)-1 {
+			r = &q.refs[q.bare]
+			q.bare++
+		}
+		q.kept -= int64(len(r.line))
+		r.line = nil
+	}
+	q.refs[len(q.refs)-1].line = bytes.Clone(scan)
+	q.kept += n
 }
 
 func rawSegments(entries []retainedSegment) []retainedSegment {
@@ -167,14 +240,15 @@ func (s *Store) inspectRaw(ctx context.Context, dir string, seg retainedSegment,
 	})
 }
 
-// inspectArchive makes no files and retains no decoded envelopes. Metadata
-// selection runs first; only chosen offsets are decoded on a second stream.
-func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error)) error {
+// inspectArchive makes no files and retains no decoded envelopes. The visit may
+// copy the line it selects; decodeRefs opens a second stream for the others.
+func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *ReadStats, visit func(readMetadata, recordRef) (bool, error)) error {
 	f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 	if err != nil {
 		return err
 	}
 	defer closeFile(f)
+	stats.archiveOpened()
 	gz, err := openGzip(bufio.NewReaderSize(contextReader{ctx, pageInspectReader{f}}, archiveVerifyBufferBytes))
 	if err != nil {
 		return err
@@ -182,7 +256,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 	defer gz.Close()
 	generation := ""
 	first := true
-	err = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+	err = scanLines(ctx, stats.inflated(gz), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 		m, err := metadata(raw)
 		if err != nil {
 			return false, err
@@ -196,7 +270,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 				generation = m.State.History.Generation
 			}
 		}
-		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), archive: &seg, origin: EventOrigin{Archived: true, Generation: generation}})
+		return visit(m, recordRef{entry: metadataEntry(m, seg.id.seq, off, len(raw)), archive: &seg, origin: EventOrigin{Archived: true, Generation: generation}, scan: raw})
 	})
 	if err == nil && first {
 		return ErrUnavailable
@@ -204,7 +278,12 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, visit f
 	return err
 }
 
-func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Envelope, error) {
+// decodeRefs decodes the selected records. Archived lines the metadata pass kept
+// need no file; the rest cost one more open of their archive. That is the only
+// open when the metadata was cached, and the second one when the matches
+// outgrew the lines a page attempt may keep. A decoded line is dropped at once,
+// or refs would hold every body twice for the rest of the attempt.
+func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, slot *archiveSlot, stats *ReadStats) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
 	rawGroups := map[*segmentReader][]int{}
@@ -212,6 +291,15 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 	for i, r := range refs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if r.line != nil {
+			ev, err := decodeRecord(r.line)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = ev
+			refs[i].line = nil
+			continue
 		}
 		if r.archive != nil {
 			archives[r.archive.id] = append(archives[r.archive.id], i)
@@ -253,15 +341,19 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef) ([]wsaudit.Env
 		for _, i := range idx {
 			wanted[refs[i].entry.offset] = i
 		}
+		if err := slot.acquire(ctx); err != nil {
+			return nil, err
+		}
 		// Do not use inspectArchive here: decoding is measured separately from
 		// metadata inspection, and a selected line need not be parsed twice.
 		f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, seg.archiveName))
 		if err != nil {
 			return nil, err
 		}
+		stats.archiveOpened()
 		gz, e := openGzip(bufio.NewReaderSize(contextReader{ctx, pageDecodeReader{f}}, archiveVerifyBufferBytes))
 		if e == nil {
-			e = scanLines(ctx, gz, s.readLineBound(), func(raw []byte, off int64) (bool, error) {
+			e = scanLines(ctx, stats.inflated(gz), s.readLineBound(), func(raw []byte, off int64) (bool, error) {
 				i, ok := wanted[off]
 				if !ok {
 					return true, nil

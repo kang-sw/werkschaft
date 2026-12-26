@@ -222,8 +222,9 @@
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
       draftCancelReceipts = Array.from(new Set(cancelReceipts(legacy).concat(cancelReceipts(active && active.draft))));
-      if (ctext && !draftCaptureBase) draftCaptureBase = structuredClone(readDraft());
       if (ctext) {
+        var editor = draftCaptureBase ? null : readDraft();
+        if (editor) draftCaptureBase = structuredClone(editor);
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
         // Keep even ordinary cold-start entries available for a later
         // clear or send. Flush once the session's draft is fully loaded.
@@ -232,6 +233,15 @@
           if (!pending) pendingCancelRestores.set(row, pending = new Map());
           cancels.forEach(function (payload, id) { if (!pending.has(id)) pending.set(id, { payload: payload, saved: true }); });
           if (Array.from(cancels.values()).some(protectedCancelPayload)) return captureModule();
+        }
+        // With no stored or pending content, an untouched empty editor already
+        // matches storage. Seed before the boot save, never after a user clear.
+        if (!legacy && !active && !deliveries.length && !outbox.length && !draftCaptureRow &&
+            !(draftCaptureReadFailed && draftCaptureObserved) && !pendingCancelRestores.has(row) &&
+            !draftExitHeld && !draftActiveAmbiguity) {
+          var d = editor || readDraft();
+          if (WsRail.emptyDraft(d) && !d.selections.length && !d.capsules.length && !d.mentions.length && !imgs.length)
+            draftCommittedContent = draftInputSnapshot(d, row).contentKey;
         }
       }
     }).finally(function () {

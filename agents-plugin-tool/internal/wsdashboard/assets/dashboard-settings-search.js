@@ -29,6 +29,7 @@
     voice: "js.settings.search.panel.voice",
     extensions: "js.settings.search.panel.extensions",
     about: "js.settings.search.panel.about",
+    http_auth: "js.settings.search.panel.http_auth",
     companion_avatars: "js.settings.search.panel.companion_avatars",
     companion_soul: "js.settings.search.panel.companion_soul",
     scenery: "js.settings.search.panel.scenery"

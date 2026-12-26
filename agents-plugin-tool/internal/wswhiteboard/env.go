@@ -22,6 +22,10 @@ type Env struct {
 	// existing open topic are accepted, and each log line and panel recap
 	// is stored behind the attribution prefix naming StatusAuthor.
 	StatusAuthor string
+	// SkipLeadNudges marks a write whose result cannot reach the lead. The
+	// stale and transition nudges are then not evaluated at all, so no stale
+	// receipt is consumed and the next lead-visible write still carries them.
+	SkipLeadNudges bool
 	// Tickets, when non-nil, resolves the status of the ticket:<stem>
 	// targets of waiting topics into Outcome.WaitingReady candidates. It is
 	// status-only and runs under the board lock, so it must do bounded,

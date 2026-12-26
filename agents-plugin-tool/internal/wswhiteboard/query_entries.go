@@ -51,7 +51,13 @@ func QueryWithHolds(state *State, heldIDs []int, payload any) (QueryResult, []st
 // QueryWithHoldsOptions is QueryWithHolds admitting payload under opts.
 func QueryWithHoldsOptions(state *State, heldIDs []int, payload any, opts QueryOptions) (QueryResult, []string) {
 	result, problems := queryWithoutHolds(state, payload, opts)
-	if len(problems) > 0 || state == nil || result.Direct != nil || len(heldIDs) == 0 {
+	if len(problems) > 0 || state == nil || result.Direct != nil {
+		return result, problems
+	}
+	for i := range result.Topics {
+		result.Topics[i].Snooze = opts.Snoozes[result.Topics[i].Name]
+	}
+	if len(heldIDs) == 0 {
 		return result, problems
 	}
 	selected := make(map[int]bool, len(heldIDs))

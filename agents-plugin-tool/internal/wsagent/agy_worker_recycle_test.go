@@ -119,7 +119,7 @@ func recycleSpawnCompletedWorker(t *testing.T, h *leadHarness, shardHost *shardF
 	recycleCompleteTurn(t, h, shardHost, id, holder)
 	rec := h.record(id)
 	if rec.MCPToken == "" || rec.Capability == "" || rec.SessionID == "" {
-		t.Fatalf("completed worker record = token %q cap %q session %q, want all set", rec.MCPToken, rec.Capability, rec.SessionID)
+		t.Fatalf("completed worker record = token %v association %v session %q, want all set", rec.MCPToken != "", rec.Capability != "", rec.SessionID)
 	}
 	return id, holder
 }
@@ -155,9 +155,9 @@ func recycleRestart(t *testing.T, h *leadHarness, id string) string {
 func recycleParkViaIdleStop(t *testing.T, h *leadHarness, id string) (string, string, *mcpToken) {
 	t.Helper()
 	rec := h.record(id)
-	tok, capTok := rec.MCPToken, rec.Capability
+	tok, capTok := rec.MCPToken, boundCapability(h.runner, id)
 	if tok == "" || capTok == "" {
-		t.Fatalf("pre-park record token=%q capability=%q, want both set", tok, capTok)
+		t.Fatalf("pre-park token=%v capability=%v, want both set", tok != "", capTok != "")
 	}
 	entry := recycleEntryOf(h.runner, tok)
 	if entry == nil {
@@ -213,9 +213,13 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 	id, holder := recycleSpawnCompletedWorker(t, h, shardHost)
 	c := h.runner.conv(id)
 	rec1 := h.record(id)
-	tok1, cap1 := rec1.MCPToken, rec1.Capability
+	tok1, cap1 := rec1.MCPToken, boundCapability(h.runner, id)
 	if tok1 == "" || cap1 == "" {
-		t.Fatalf("worker record token=%q capability=%q, want both issued before the park", tok1, cap1)
+		t.Fatalf("worker token=%v capability=%v, want both issued before the park", tok1 != "", cap1 != "")
+	}
+	if rec1.Capability == "" || rec1.Capability == cap1 || rec1.MCPEnv[EnvPiToken] != rec1.Capability {
+		t.Fatalf("worker record association=%v live=%v same in mcp_env=%v, want one nonce in both fields",
+			rec1.Capability != "", rec1.Capability == cap1, rec1.MCPEnv[EnvPiToken] == rec1.Capability)
 	}
 	entry := recycleEntryOf(h.runner, tok1)
 	if entry == nil || entry.binding == nil || entry.binding.Admit == nil {
@@ -306,8 +310,8 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 	// Parked settlement: capability revoked, bearer and entry retained.
 	recParked := h.record(id)
 	if recParked.Capability != "" || recParked.MCPToken != tok1 || recParked.MCPURL == "" || len(recParked.MCPEnv) == 0 {
-		t.Fatalf("parked record = cap %q token %q url %q env %d entries, want capability revoked and MCP fields retained",
-			recParked.Capability, recParked.MCPToken, recParked.MCPURL, len(recParked.MCPEnv))
+		t.Fatalf("parked record = association %v same bearer %v url %q env %d entries, want the association cleared and MCP fields retained",
+			recParked.Capability != "", recParked.MCPToken == tok1, recParked.MCPURL, len(recParked.MCPEnv))
 	}
 	if _, _, err := h.runner.tokenHolder(cap1); err == nil {
 		t.Fatal("revoked capability resolves while parked")
@@ -345,13 +349,15 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 	}
 	rec2 := h.record(id)
 	if rec2.MCPToken != tok1 {
-		t.Fatalf("restarted record token = %q, want the retained bearer %q", rec2.MCPToken, tok1)
+		t.Fatalf("restarted record bearer set=%v, want the retained one", rec2.MCPToken != "")
 	}
-	if rec2.Capability == "" || rec2.Capability == cap1 {
-		t.Fatalf("restarted capability = %q, want a fresh one issued at launch", rec2.Capability)
+	cap2 := boundCapability(h.runner, id)
+	if cap2 == "" || cap2 == cap1 {
+		t.Fatalf("restarted capability set=%v reused=%v, want a fresh one issued at launch", cap2 != "", cap2 == cap1)
 	}
-	if rec2.MCPEnv[EnvPiToken] != rec2.Capability {
-		t.Fatalf("restarted MCPEnv[EnvPiToken] = %q, want the fresh capability %q", rec2.MCPEnv[EnvPiToken], rec2.Capability)
+	if rec2.Capability == "" || rec2.Capability == rec1.Capability || rec2.Capability == cap2 || rec2.MCPEnv[EnvPiToken] != rec2.Capability {
+		t.Fatalf("restarted association set=%v reused=%v live=%v same in mcp_env=%v, want one fresh nonce in both fields",
+			rec2.Capability != "", rec2.Capability == rec1.Capability, rec2.Capability == cap2, rec2.MCPEnv[EnvPiToken] == rec2.Capability)
 	}
 	if rec2.HostPID != rec1.HostPID {
 		t.Fatalf("restart HostPID = %d, want the same physical host %d", rec2.HostPID, rec1.HostPID)
@@ -366,14 +372,14 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 		t.Fatal("reuse replaced the Connected channel or closed void")
 	}
 	if got := recycleFakeTokens(acp); !slices.Equal(got, []string{tok1, tok1}) {
-		t.Fatalf("bearers sent to AGY = %v, want the identical token on both turns", got)
+		t.Fatalf("%d bearers sent to AGY, want the identical token on both turns", len(got))
 	}
 	captures := acp.sessionCaptures()
 	if len(captures) < 2 || captures[0].method != "session/new" || captures[1].method != "session/resume" {
 		t.Fatalf("session captures = %+v, want new then resume on the same host", captures)
 	}
-	if capGot, _, ok := entry.credentials(id); !ok || capGot != rec2.Capability {
-		t.Fatalf("forwarding credentials after reuse = (%q,%v), want the fresh capability", capGot, ok)
+	if capGot, _, ok := entry.credentials(id); !ok || capGot != cap2 {
+		t.Fatalf("forwarding credentials after reuse: fresh=%v ok=%v, want the fresh capability", capGot == cap2, ok)
 	}
 	if rel := entry.admit(id); rel == nil {
 		t.Fatal("admit refused after the verified restart")
@@ -413,7 +419,10 @@ func TestAgyWorkerMCPRecycleSupersededLabelVoidsInsteadOfParking(t *testing.T) {
 			if entry == nil {
 				t.Fatal("no entry before superseded-core stop")
 			}
-			capTok := rec.Capability
+			capTok := boundCapability(h.runner, id)
+			if capTok == "" {
+				t.Fatal("no live capability before superseded-core stop")
+			}
 			var release func()
 			if tc.inflight {
 				release = entry.admit(id)
@@ -638,13 +647,13 @@ func TestAgyWorkerMCPRecycleRestartMismatchAndOpenFailure(t *testing.T) {
 		holder2 := recycleRestart(t, h, id)
 		rec := h.record(id)
 		if rec.MCPToken == "" || rec.MCPToken == tok1 {
-			t.Fatalf("fresh restart token = %q, want a newly minted bearer (parked %q)", rec.MCPToken, tok1)
+			t.Fatalf("fresh restart bearer set=%v parked one=%v, want a newly minted bearer", rec.MCPToken != "", rec.MCPToken == tok1)
 		}
 		if !recycleClosed(entry1.void) || recycleEntryOf(h.runner, tok1) != nil {
 			t.Fatal("the parked candidate survived a mismatched restart")
 		}
 		if got := recycleFakeTokens(acp); len(got) != 2 || got[0] != tok1 || got[1] != rec.MCPToken {
-			t.Fatalf("bearers sent to AGY = %v, want [%q %q]", got, tok1, rec.MCPToken)
+			t.Fatalf("%d bearers sent to AGY, want the parked one and then the recorded fresh one", len(got))
 		}
 		recycleCompleteTurn(t, h, shardHost, id, holder2)
 		return holder2
@@ -692,7 +701,7 @@ func TestAgyWorkerMCPRecycleRestartMismatchAndOpenFailure(t *testing.T) {
 			t.Fatal("drained-host restart reused the parked bearer or left it unvoided")
 		}
 		if got := recycleFakeTokens(acp); len(got) != 2 || got[1] != rec.MCPToken {
-			t.Fatalf("bearers after drain = %v, want [%q fresh]", got, tok1)
+			t.Fatalf("%d bearers sent after the drain, want the parked one and then the recorded fresh one", len(got))
 		}
 		recycleCompleteTurn(t, h, shardHost, id, holder2)
 	})
@@ -727,10 +736,10 @@ func TestAgyWorkerMCPRecycleRestartMismatchAndOpenFailure(t *testing.T) {
 		holder2 := recycleRestart(t, h, id)
 		rec := h.record(id)
 		if rec.MCPToken == "" || rec.MCPToken == tok1 {
-			t.Fatalf("post-failure restart token = %q, want a fresh bearer", rec.MCPToken)
+			t.Fatalf("post-failure restart bearer set=%v parked one=%v, want a fresh bearer", rec.MCPToken != "", rec.MCPToken == tok1)
 		}
 		if got := recycleFakeTokens(acp); !slices.Equal(got, []string{tok1, rec.MCPToken}) {
-			t.Fatalf("bearers sent to AGY = %v, want the parked token once and the fresh token after recovery", got)
+			t.Fatalf("%d bearers sent to AGY, want the parked token once and the fresh token after recovery", len(got))
 		}
 		recycleCompleteTurn(t, h, shardHost, id, holder2)
 	}

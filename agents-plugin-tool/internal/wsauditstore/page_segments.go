@@ -20,7 +20,6 @@ type pageSegment struct {
 	header readMetadata
 	events []eventIndex
 	bytes  int
-	order  uint64
 }
 
 func segmentPageKey(info *sessionInfo, seg retainedSegment, generation ...uint64) pageSegmentKey {
@@ -40,7 +39,15 @@ func segmentPageKey(info *sessionInfo, seg retainedSegment, generation ...uint64
 func (s *Store) cachedSegment(key pageSegmentKey) *pageSegment {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	return s.reads.segments[key]
+	return s.reads.touchSegment(key)
+}
+
+// segmentPublishable reports whether metadata scanned at gen may still be
+// published. Immutable sealed archive segments (!key.raw) never change when
+// live RAW appends or flushes advance info.gen or info.busy; only RAW metadata
+// needs the live writer fence. The caller holds reads.mu.
+func (s *Store) segmentPublishable(key pageSegmentKey, gen uint64) bool {
+	return !s.isClosed() && (!key.raw || (key.info.gen.Load() == gen && key.info.busy.Load() == 0 && key.info.view.Load() == nil))
 }
 
 func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
@@ -52,45 +59,24 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 	c.events = append([]eventIndex(nil), c.events...)
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	// Immutable sealed archive segments (!key.raw) never change when live RAW
-	// appends or flushes advance info.gen or info.busy; only RAW metadata needs
-	// the live writer fence.
-	if s.isClosed() || (key.raw && (key.info.gen.Load() != gen || key.info.busy.Load() != 0 || key.info.view.Load() != nil)) {
+	if !s.segmentPublishable(key, gen) {
 		return
 	}
-	if s.reads.segments == nil {
-		s.reads.segments = make(map[pageSegmentKey]*pageSegment)
-	}
-	for k, v := range s.reads.segments {
-		if k == key || (k.info == key.info && k.raw == key.raw && k.id == key.id && k.name == key.name) {
-			delete(s.reads.segments, k)
-			s.reads.segmentBytes -= v.bytes
+	for k := range s.reads.segments {
+		if k.info == key.info && k.raw == key.raw && k.id == key.id && k.name == key.name {
+			s.reads.dropSegment(k)
 		}
 	}
-	for len(s.reads.segments) >= segmentCacheEntries || s.reads.segmentBytes+c.bytes > total {
-		var oldest pageSegmentKey
-		order := ^uint64(0)
-		for k, v := range s.reads.segments {
-			if v.order < order {
-				oldest, order = k, v.order
-			}
-		}
-		s.reads.segmentBytes -= s.reads.segments[oldest].bytes
-		delete(s.reads.segments, oldest)
-	}
-	s.reads.order++
-	c.order = s.reads.order
-	s.reads.segments[key] = c
-	s.reads.segmentBytes += c.bytes
+	s.reads.putSegment(key, c, total)
 }
 
 // inspectPageSegment scans immutable metadata once, then executes later cursor,
 // ID, time and context selection entirely in RAM. Bodies and RAW handles are
 // acquired only for the selected references, never retained by this cache.
 func (s *Store) inspectPageSegment(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), generation ...uint64) error {
-	return s.inspectPageSegmentReuse(ctx, info, seg, visit, nil, generation...)
+	return s.inspectPageSegmentReuse(ctx, info, seg, visit, nil, nil, generation...)
 }
-func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), reuse *pageSegmentReuse, generation ...uint64) error {
+func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, seg retainedSegment, visit func(readMetadata, recordRef) (bool, error), reuse *pageSegmentReuse, stats *ReadStats, generation ...uint64) error {
 	gen := info.gen.Load()
 	if len(generation) > 0 {
 		gen = generation[0]
@@ -106,7 +92,8 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 		budget = max(budget, reuse.limit-reuse.bytes)
 	}
 	c := &pageSegment{bytes: 1024 + len(key.name) + len(key.id.dir)}
-	stopped := false
+	calls := s.startCallIndex(key)
+	stopped, partial := false, false
 	overflow, multipleHeaders := false, false
 	headers := 0
 	var selectedErr error
@@ -120,6 +107,9 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 			}
 			encoded, _ := json.Marshal(c.header)
 			c.bytes += len(encoded) * 4
+		}
+		if m.T == lineEvent && m.Event != nil {
+			calls.add(ref.entry)
 		}
 		if !overflow && m.T == lineEvent && m.Event != nil {
 			e := ref.entry
@@ -135,6 +125,7 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 			stopped, selectedErr = !keep || err != nil, err
 		}
 		if selectedErr != nil || (stopped && overflow) {
+			partial = true
 			return false, selectedErr
 		}
 		return true, nil
@@ -142,8 +133,11 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 	var err error
 	if seg.raw {
 		err = s.inspectRaw(ctx, info.dir, seg, collect)
-	} else {
-		err = s.inspectArchive(ctx, seg, collect)
+	} else if err = reuse.acquireSlot(ctx); err == nil {
+		err = s.inspectArchive(ctx, seg, stats, collect)
+	}
+	if err == nil && !partial && !multipleHeaders {
+		s.publishCallIndex(key, calls, c.header, gen)
 	}
 	if err == nil && !overflow && !multipleHeaders && selectedErr == nil {
 		// Publish only complete, validated metadata at exact capacity.

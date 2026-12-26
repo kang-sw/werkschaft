@@ -89,7 +89,8 @@ func TestProxyAndHostedCLIShareDoStates(t *testing.T) {
 // TestProxyAndHostedCLIShareRationaleCorpusCache proves the one daemon-owned
 // corpus cache reaches both the proxy session server and a hosted-CLI
 // server through the same proxyHost, and that closing the CLI sibling does
-// not clear or drop it for the surviving proxy server.
+// not clear or drop it for the surviving proxy server. The cache's counters
+// show the reuse, the owner Clear and the store that follows it.
 func TestProxyAndHostedCLIShareRationaleCorpusCache(t *testing.T) {
 	hello := cliHello(t)
 	t.Setenv("WS_CACHE_HOME", hello.Env["WS_CACHE_HOME"])
@@ -115,6 +116,14 @@ func TestProxyAndHostedCLIShareRationaleCorpusCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	corpus := wsrationale.NewCorpusCache(wsrationale.CorpusCacheLimits{})
+	t.Cleanup(corpus.Clear)
+	counters := func(step string, entries, stores, misses, hits int64) {
+		t.Helper()
+		got := corpus.Counters()
+		if got["entries"] != entries || got["stores"] != stores || got["misses"] != misses || got["hits"] != hits || (got["bytes"] > 0) != (entries > 0) {
+			t.Fatalf("%s: counters=%v, want entries=%d stores=%d misses=%d hits=%d", step, got, entries, stores, misses, hits)
+		}
+	}
 	host := &proxyHost{logw: io.Discard, rationaleCorpusCache: corpus}
 	if got := host.mcpOptions(hello).RationaleCorpusCache; got != corpus {
 		t.Fatal("proxy mcpOptions did not carry the daemon corpus cache")
@@ -148,20 +157,26 @@ func TestProxyAndHostedCLIShareRationaleCorpusCache(t *testing.T) {
 	if text := call(server); !strings.Contains(text, "corpus widget") {
 		t.Fatalf("proxy rationale.query missing fixture: %s", text)
 	}
+	counters("proxy query", 1, 1, 1, 0)
 	cliServer := cli.server(hello.Cwd)
 	defer cliServer.Close()
 	if text := call(cliServer); !strings.Contains(text, "corpus widget") {
 		t.Fatalf("hosted CLI rationale.query missing fixture: %s", text)
 	}
+	counters("hosted CLI query", 1, 1, 1, 1)
 	cliServer.Close()
+	counters("CLI sibling Close", 1, 1, 1, 1)
 	if got := host.mcpOptions(hello).RationaleCorpusCache; got != corpus {
 		t.Fatal("hosted CLI sibling Close dropped the daemon corpus cache")
 	}
 	if text := call(server); !strings.Contains(text, "corpus widget") {
 		t.Fatalf("proxy rationale.query after CLI sibling Close missing fixture: %s", text)
 	}
+	counters("query after sibling Close", 1, 1, 1, 2)
 	corpus.Clear()
+	counters("owner Clear", 0, 1, 1, 2)
 	if text := call(server); !strings.Contains(text, "corpus widget") {
 		t.Fatalf("proxy rationale.query after owner Clear missing fixture: %s", text)
 	}
+	counters("query after owner Clear", 1, 2, 2, 2)
 }

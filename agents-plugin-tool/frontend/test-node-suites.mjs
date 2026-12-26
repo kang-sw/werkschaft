@@ -29,7 +29,8 @@ const dashboard = `
   files-dblclick-open frame-cap frame-inline frontend-dump gallery-convo
   gallery-convo-glue gallery-cursor gallery-frame-wheel gallery-launch gallery-nav
   gallery-state gallery-tree gallery-view-state gallery-wheel git-graph-worktree-row
-  global-shortcuts hold-confirm holders-popup html-preview-zoom http-redaction jank-recorder
+  global-shortcuts hold-confirm holders-popup html-preview-zoom http-auth-modal http-auth-requests
+  http-auth-settings http-redaction jank-recorder
   layout-phase lead-popover link-folder-preview loaf-hotfix loaf-phase4-assets
   loaf-phase4-attribution locks-helpers login-gate notifications onboarding
   onboarding-companion onboarding-release-notes onboarding-tour panel-freeze

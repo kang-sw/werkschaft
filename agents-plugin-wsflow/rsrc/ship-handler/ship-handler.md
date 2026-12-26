@@ -39,8 +39,8 @@ The lead's task block:
   prose) is a post-cut commit the lead reviews before approval.
 - `Cut point:` where the release branch starts, or `none`; with `none`, the
   release branch is your checkout's current branch.
-- `Resolves:` follow-up IDs, or `none`. Put them in `resolves` on the first
-  release commit, whoever makes it; a child making it gets them in its task.
+- `Follow-ups:` the review follow-up range to re-check (`<start>..<end>`, or
+  a bare `<end>` for all history up to it), or `none`.
 - `Lead steps:` config step names the lead runs itself, or `none`.
 - `Lead results:` results of Lead-owned config steps the lead settled before
   launch (such as a recorded user choice), or `none`.
@@ -117,6 +117,16 @@ order:
    `{{.McpNamespace}}/worktree.release` if you acquired it, and report `done`.
    On any earlier stop, keep the checkout.
 
+Whatever order the config states, re-check follow-ups unless `Follow-ups:`
+is `none`, after **Cut** and before the first release commit:
+`{{.McpNamespace}}/git.followups(category: "review", min_level: "minor",
+range: <Follow-ups range>)`. Re-check each `important` or `critical` item
+against the release head: still valid → it stays open; fixed or its target
+gone → put its id in `resolves` on the first release commit, whoever makes it
+(a child making it gets the ids in its task), or on a `chore(review)` commit
+when the release makes no other commit. `minor` items are listed only. Report
+the result under `result:`; it never stops the release.
+
 ## Delegation
 
 Give each child one bounded task (one outcome, no scope or policy change) in
@@ -158,7 +168,8 @@ Closed list; decide everything else yourself and note it under `result:`.
 
 Put under `result:` the step reached, version, tag, release branch and
 checkout (kept or released), pinned gate SHA, cut point and its ancestor
-check, `<release-head>`, post-cut commits, pushes made, children and their
+check, `<release-head>`, post-cut commits, the follow-up re-check (resolved,
+still-open, and minor ids), pushes made, children and their
 results, and each command with its exit status and a concise summary (failure
 excerpt or saved log path, never full passing logs). Put under `resume:` the
 `Resume:` line a relaunch would need. At the Final Gate, `ask:` lists version,

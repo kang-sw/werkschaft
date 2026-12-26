@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 const dialogBytes = wscompact.DialogBytes
@@ -120,7 +121,9 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 		return err
 	}
 	secrets := a.compactionSecrets()
-	archive := compactArchive{secrets: secrets}
+	live := a.cfg.LiveTokens
+	scrub := func(text string) string { return Scrub(live.Mask(text), secrets...) }
+	archive := compactArchive{secrets: secrets, live: live}
 	prior, reference, err := a.store.replayCompaction(&archive)
 	if err != nil {
 		return err
@@ -167,7 +170,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 		prose = make([]string, len(merged.Prose))
 		for i, text := range merged.Prose {
 			// Caller-supplied prose is carried whole, like model-generated prose.
-			prose[i] = Scrub(text, secrets...)
+			prose[i] = scrub(text)
 		}
 		rereadPaths = merged.Paths
 		rereads = a.compactRereads(rereadPaths)
@@ -179,7 +182,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 		if priorSummary != nil {
 			for i := range prose {
 				if i < len(priorSummary.Prose) {
-					prose[i] = Scrub(priorSummary.Prose[i], secrets...)
+					prose[i] = scrub(priorSummary.Prose[i])
 				}
 			}
 			rereadPaths = append([]string(nil), priorSummary.Paths...)
@@ -198,10 +201,10 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 		req := CompactionSummaryRequest{
 			Lead: a.cfg.Lead, Evidence: evidence, Dialog: postCutDialog, PreviousSummary: previousSummary,
 			PriorSummary: priorProseOnly, Transcript: archive.transcript(reference),
-			Ticket:   Scrub(archive.effectiveTicket(), secrets...),
-			Phase:    Scrub(archive.effectivePhase(), secrets...),
-			Playbook: Scrub(archive.effectivePlaybook(), secrets...),
-			Hint:     Scrub(hint, secrets...),
+			Ticket:   scrub(archive.effectiveTicket()),
+			Phase:    scrub(archive.effectivePhase()),
+			Playbook: scrub(archive.effectivePlaybook()),
+			Hint:     scrub(hint),
 		}
 		if a.cfg.SummarizeCompaction != nil {
 			res, hookErr := a.cfg.SummarizeCompaction(ctx, req)
@@ -213,7 +216,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 				// Authored continuity prose is carried whole; only scrubbing applies.
 				scrubbed := make([]string, len(candidate))
 				for i, text := range candidate {
-					scrubbed[i] = Scrub(strings.TrimSpace(text), secrets...)
+					scrubbed[i] = scrub(strings.TrimSpace(text))
 				}
 				// Accept valid handled results even when all fields are empty
 				// (for example an explicit clear-only reply clearing the last
@@ -243,7 +246,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 		state = a.cfg.CompactionState(since)
 	}
 	prose = wscompact.WithCarryoverUnavailableNote(prose, carryoverUnavailable)
-	effective := &wscompact.LeadSummary{Prose: prose, Paths: rereadPaths}
+	effective := &wscompact.LeadSummary{Prose: prose, Paths: wscompact.MaskAll(rereadPaths, live)}
 	var structured *wscompact.SummarySnapshot
 	if _, ok := wscompact.EncodeCompactionSummaryMeta(effective, secrets...); ok {
 		structured = wscompact.SnapshotFromSummary(effective, secrets...)
@@ -298,7 +301,7 @@ func (a *Agent) compactFallback(tr *wscompact.Transcript, prior *wscompact.LeadS
 	prose := make([]string, len(wscompact.ProseFields()))
 	for i := range prose {
 		if i < len(summary.Prose) {
-			prose[i] = Scrub(summary.Prose[i], secrets...)
+			prose[i] = Scrub(a.cfg.LiveTokens.Mask(summary.Prose[i]), secrets...)
 		}
 	}
 	if len(summary.Paths) == 0 || a.cfg.RereadLineCounts == nil {
@@ -370,6 +373,7 @@ func readCompactProse(response *Response, prior *wscompact.LeadSummary, secrets 
 
 type compactArchive struct {
 	secrets      []string
+	live         wsredact.LiveLookup // applied as items are observed, before any cut
 	items        []wscompact.DialogItem
 	tools        *wscompact.EvidenceCollector
 	order        uint64
@@ -457,6 +461,7 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 		return
 	}
 	if item.Type == "function_call" {
+		item.Arguments = a.live.Mask(item.Arguments)
 		a.observeCall(item.Name, item.Arguments)
 		if item.CallID == "" {
 			item.CallID = item.ID
@@ -482,7 +487,7 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 	if item.Type == "function_call_output" {
 		if !a.selfCalls[item.CallID] {
 			body, binary := compactOutput(item.Output)
-			a.observeTool(wscompact.ToolEvidenceResult, item.CallID, "", body, binary)
+			a.observeTool(wscompact.ToolEvidenceResult, item.CallID, "", a.live.Mask(body), binary)
 		}
 		return
 	}
@@ -499,6 +504,7 @@ func (a *compactArchive) observe(raw json.RawMessage) {
 		default:
 			continue
 		}
+		part.Text = a.live.Mask(part.Text)
 		if item.Role == "user" {
 			if skill := skillRE.FindStringSubmatch(part.Text); len(skill) > 0 {
 				a.notePlaybook(skill[1])
@@ -575,5 +581,6 @@ func (a *compactArchive) summary(state CompactionState, prose []string, dialog s
 		OmittedNotice: omittedNotice,
 		Hint:          hint,
 		Secrets:       a.secrets,
+		LiveTokens:    a.live,
 	})
 }

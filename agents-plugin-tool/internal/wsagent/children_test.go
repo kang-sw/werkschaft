@@ -114,6 +114,14 @@ func (h *harness) tokenWith(id, allowlist string) string {
 	return token
 }
 
+// boundCapability is the live capability token r holds for conversation id,
+// "" for none. A record never holds it: Record.Capability is an association.
+func boundCapability(r *Runner, id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tokenOf[id]
+}
+
 // parentWait exercises report delivery through the shared wait implementation.
 func (h *harness) parentWait(id string, timeout time.Duration) (int, string) {
 	h.t.Helper()
@@ -1627,8 +1635,9 @@ func tokenVerdicts(t *testing.T, r *Runner, token string) map[string]bool {
 	return admitted
 }
 
-// A worker keeps its token and its allowlist over a daemon restart: the next
-// daemon answers every op as the last one did. Only a record that never saved
+// A worker keeps its association and its allowlist over a daemon restart, and
+// gets a new token: the next daemon answers every op as the last one did, and
+// refuses the old token and the association. Only a record that never saved
 // an allowlist leaves its holder unrestricted.
 func TestTokenAllowlistSurvivesDaemonRestart(t *testing.T) {
 	t.Parallel()
@@ -1637,19 +1646,31 @@ func TestTokenAllowlistSurvivesDaemonRestart(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, backend)
 			id, holder := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
 			saved := h.record(id)
-			token, allowlist := saved.Capability, saved.MCPEnv[EnvAllowedTools]
-			if token == "" || allowlist == "" {
-				t.Fatalf("record saved token=%v allowlist=%q", token != "", allowlist)
+			association, allowlist := saved.Capability, saved.MCPEnv[EnvAllowedTools]
+			token := boundCapability(h.runner, id)
+			if token == "" || association == "" || association == token || saved.MCPEnv[EnvPiToken] != association || allowlist == "" {
+				t.Fatalf("start bound token=%v, record saved association=%v live=%v same in mcp_env=%v allowlist=%q",
+					token != "", association != "", association == token, saved.MCPEnv[EnvPiToken] == association, allowlist)
 			}
 			restart := func() string {
 				t.Helper()
+				last := token
 				h.runner.Close()
 				h.holders.restart()
 				h.startAt("http://127.0.0.1:1")
 				wait(t, "holder scan after restart", h.runner.rejoined)
 				waitRejoinedReplayFinished(t, h, id, "the rejoined worker's replay")
-				if rec := h.record(id); rec.HolderID != holder || rec.Capability != token {
-					t.Fatalf("rejoin kept holder=%v token=%v", rec.HolderID == holder, rec.Capability == token)
+				if rec := h.record(id); rec.HolderID != holder || rec.Capability != association {
+					t.Fatalf("rejoin kept holder=%v association=%v", rec.HolderID == holder, rec.Capability == association)
+				}
+				token = boundCapability(h.runner, id)
+				if token == last || token == association {
+					t.Fatalf("rejoin bound the old token=%v the association=%v, want a new token", token == last, token == association)
+				}
+				for name, stale := range map[string]string{"old token": last, "association": association} {
+					if _, _, err := h.runner.tokenHolder(stale); err == nil {
+						t.Fatalf("the rejoined runner accepts the %s", name)
+					}
 				}
 				_, bound, err := h.runner.tokenHolder(token)
 				if err != nil {
@@ -1684,9 +1705,9 @@ func TestTokenAllowlistSurvivesDaemonRestart(t *testing.T) {
 // A holder restored from a record keeps the allowlist its mcp_env persisted.
 func TestTokenAllowlistRestoredHolder(t *testing.T) {
 	h, w := allowlistHolder(t)
-	restore := func(t *testing.T, token string, mcpEnv map[string]string) {
+	restore := func(t *testing.T, association string, mcpEnv map[string]string) string {
 		t.Helper()
-		stored := map[string]any{"reply_id": w, "capability_secret": token}
+		stored := map[string]any{"reply_id": w, "capability_secret": association}
 		if mcpEnv != nil {
 			stored["mcp_env"] = mcpEnv
 		}
@@ -1698,16 +1719,22 @@ func TestTokenAllowlistRestoredHolder(t *testing.T) {
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			t.Fatal(err)
 		}
-		if rec.ReplyID != w || rec.Capability != token || len(rec.MCPEnv) != len(mcpEnv) {
+		if rec.ReplyID != w || rec.Capability != association || len(rec.MCPEnv) != len(mcpEnv) {
 			t.Fatal("the persisted field names no longer decode")
 		}
-		h.runner.restoreToken(rec)
+		token, endpoint := h.runner.restoreToken(rec)
+		if token == "" || token == association || endpoint != h.endpoint {
+			t.Fatalf("restore issued token=%v association=%v endpoint=%q", token != "", token == association, endpoint)
+		}
+		if code, _ := h.tokenCall(association, "agent.list", nil); code != http.StatusUnauthorized {
+			t.Fatalf("the recorded association authenticates: %d", code)
+		}
+		return token
 	}
 
 	t.Run("recorded allowlist", func(t *testing.T) {
 		h.t = t
-		const token = "dummy-restored-recorded"
-		restore(t, token, map[string]string{EnvAllowedTools: strings.Join(AgentWSTools, ",")})
+		token := restore(t, "dummy-restored-recorded", map[string]string{EnvAllowedTools: strings.Join(AgentWSTools, ",")})
 		for _, op := range []string{"agent.list", "agent.tiers"} {
 			if code, body := h.tokenCall(token, op, nil); code != http.StatusOK {
 				t.Fatalf("%s = %d %s", op, code, body)
@@ -1726,8 +1753,7 @@ func TestTokenAllowlistRestoredHolder(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h.t = t
-			token := "dummy-restored-" + strings.ReplaceAll(name, " ", "-")
-			restore(t, token, mcpEnv)
+			token := restore(t, "dummy-restored-"+strings.ReplaceAll(name, " ", "-"), mcpEnv)
 			for _, tc := range tokenOpCases {
 				requireAdmitted(t, h, token, tc.op, tc.noDecode)
 			}

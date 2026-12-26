@@ -3,7 +3,7 @@
 // Focused unit tests for Settings workflow.mode across all 4 scopes (global,
 // repo proposal, project, session) + builtin read-only, Home plain-folder
 // fallback context without worktree id, snapshot refresh on write/reset while
-// preserving unrelated drafts and user focus, and workflow-mode-state posting.
+// preserving unrelated drafts and user focus.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -293,7 +293,6 @@ async function flushMicrotasks() {
 }
 
 function mountSettings(opts) {
-  const posted = [];
   const requests = [];
   const pdoc = buildParentRail(opts.workspaces || []);
   const doc = {
@@ -376,7 +375,7 @@ function mountSettings(opts) {
   ctx.parent = {
     document: pdoc,
     location: { hash: '' },
-    postMessage(data) { posted.push(data); }
+    postMessage() {}
   };
   vm.createContext(ctx);
   vm.runInContext(wfUiSource, ctx);
@@ -389,7 +388,7 @@ function mountSettings(opts) {
     vm.runInContext(readAssetSource('wsdashboard', file), ctx, {filename: file});
   }
   vm.runInContext(jsSource, ctx);
-  return { ctx, doc, content, posted, requests };
+  return { ctx, doc, content, requests };
 }
 
 test('Settings opened from Home in global scope sees plain-folder fallback without worktree id and refreshes on mode write/reset while preserving unrelated drafts and focus', async () => {
@@ -461,12 +460,6 @@ test('Settings opened from Home in global scope sees plain-folder fallback witho
   assert.equal(modeRow.querySelector('[data-workflow-mode-fallback="non_git_workspace"]').textContent, 'Plain folder · vanilla');
   assert.match(modeRow.querySelector('[data-workflow-mode-fallback-note="1"]').textContent, /Git repositories still use wsflow/);
 
-  // Parent shell received verified workflow-mode-state with fallback=true.
-  const stateMsgs = () => env.posted.filter(m => m && m.wsShell === 'workflow-mode-state');
-  assert.equal(stateMsgs().length, 1);
-  assert.equal(stateMsgs()[0].target, 'ws-plain');
-  assert.equal(stateMsgs()[0].fallback, true);
-
   // 2. Unrelated draft in workflow.lang + user focus moving away during workflow.mode save are both preserved!
   const langRow = env.content.querySelector('[data-config-key="workflow.lang"]');
   const langInput = langRow.querySelector('input');
@@ -497,7 +490,6 @@ test('Settings opened from Home in global scope sees plain-folder fallback witho
   assert.equal(env.content.querySelector('[data-config-key="workflow.lang"] input'), langInput, 'unrelated row DOM preserved');
   assert.equal(langInput.value, 'Draft Korean', 'unrelated draft value preserved');
   assert.equal(env.doc.activeElement, langInput, 'user focus in unrelated row preserved');
-  assert.equal(stateMsgs().slice(-1)[0].fallback, false, 'shell notified fallback cleared');
 
   // 3. Resetting workflow.mode refreshes snapshot back to builtin wsflow + plain-folder fallback.
   const resetBtn = updatedModeRow.querySelector('.reset-btn');
@@ -509,7 +501,6 @@ test('Settings opened from Home in global scope sees plain-folder fallback witho
   assert.equal(resetRow.querySelector('[data-workflow-mode-source="builtin"]').textContent, 'Configured (Built-in) · wsflow');
   assert.ok(resetRow.querySelector('[data-workflow-mode-fallback="non_git_workspace"]'));
   assert.equal(env.doc.activeElement, resetRow, 'focus returns to replaced row when user stayed inside it');
-  assert.equal(stateMsgs().slice(-1)[0].fallback, true, 'shell notified fallback restored after reset');
 });
 
 test('Settings workflow.mode supports repo proposal, project, and session scopes accurately', async () => {
@@ -538,7 +529,7 @@ test('Settings workflow.mode supports repo proposal, project, and session scopes
   await flushMicrotasks();
   assert.deepEqual(JSON.parse(JSON.stringify(queuedOps)), [{ key: 'workflow.mode', selectors: {}, action: 'set', value: 'vanilla' }]);
 
-  // Session scope shows session source override and posts exact target+worktree+session context.
+  // Session scope shows session source override.
   const sessEnv = mountSettings({
     url: 'http://127.0.0.1:7777/settings?scope=session&target=r1&worktree=wt-1&session=r1&section=workflow&frame=1&modal=1',
     workspaces: [{ target: 'ws-1', name: 'Repo', worktree: 'wt-1', session: 'r1', active: true }],
@@ -555,9 +546,4 @@ test('Settings workflow.mode supports repo proposal, project, and session scopes
   const sessRow = sessEnv.content.querySelector('[data-config-key="workflow.mode"]');
   assert.equal(sessRow.querySelector('[data-workflow-mode-effective="vanilla"]').textContent, 'Effective · vanilla');
   assert.equal(sessRow.querySelector('[data-workflow-mode-source="session"]').textContent, 'Configured (Session) · vanilla');
-  const sessMsg = sessEnv.posted.find(m => m && m.wsShell === 'workflow-mode-state');
-  assert.ok(sessMsg);
-  assert.equal(sessMsg.target, 'ws-1');
-  assert.equal(sessMsg.worktree, 'wt-1');
-  assert.equal(sessMsg.session, 'r1');
 });

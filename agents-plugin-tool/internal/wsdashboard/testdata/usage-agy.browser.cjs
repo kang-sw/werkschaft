@@ -128,6 +128,8 @@ const pendingPayload = {
         window.WebSocket = undefined;
         window.__usagePayload = payload;
         window.fetch = url => {
+          // The dashboard also reads its settings snapshot at start; this fixture has none.
+          if (String(url).startsWith('/api/config/snapshot')) return Promise.resolve(new Response('{}', { status: 404 }));
           if (!String(url).startsWith('/rail/usage')) throw new Error('Unexpected fetch: ' + url);
           return Promise.resolve({ ok: true, json: () => Promise.resolve(window.__usagePayload) });
         };
@@ -137,11 +139,11 @@ const pendingPayload = {
 
       await page.locator('.usage-group-label').first().waitFor();
       // Header handle checks: single 36px row, 4 harness groups (Claude, Codex, Gemini, Claude/GPT),
-      // disabled 5h bucket omitted in footer (2 + 1 + 2 + 1 = 6 columns), compact group labels without age.
+      // disabled 5h bucket omitted in footer (2 + 1 + 2 + 1 = 6 meters), compact group labels without age.
       const handle = await page.locator('.usage-toggle').boundingBox();
       assert.equal(handle.height, 36, `${theme}: single 36px handle row`);
       assert.equal(await page.locator('.usage-harness').count(), 4);
-      assert.equal(await page.locator('.usage-column').count(), 6);
+      assert.equal(await page.locator('.usage-meter').count(), 6);
       assert.equal(await page.locator('.usage-group').count(), 0);
       assert.equal(await page.locator('.usage-group-age').count(), 0);
       assert.deepEqual(await page.locator('.usage-group-label').allTextContents(), ['Gemini', 'Claude/GPT']);

@@ -41,7 +41,15 @@ func (f *piTestRig) checkLaunch(r Record, mode string) {
 	f.hub.mu.Lock()
 	first := f.hub.first[r.HolderID]
 	f.hub.mu.Unlock()
-	if !slices.Equal(spawn.Argv, []string{f.runtime.BinaryPath, f.runtime.EntryPath, mode}) || len(spawn.Input) != 0 || spawn.InputEOF ||
+	argv := []string{f.runtime.BinaryPath, f.runtime.EntryPath, mode}
+	if mode == "--mux" {
+		role := shardRoleWorker
+		if r.Lead {
+			role = shardRoleLead
+		}
+		argv = append(argv, role)
+	}
+	if !slices.Equal(spawn.Argv, argv) || len(spawn.Input) != 0 || spawn.InputEOF ||
 		spawn.Env["PI_CODING_AGENT_DIR"] != filepath.Join(f.home, ".pi", "agent") ||
 		spawn.Env["PI_SKIP_VERSION_CHECK"] != "1" || spawn.Env["PI_TELEMETRY"] != "0" ||
 		!filepath.IsAbs(spawn.Cwd) || (mode == "--stdio") != (spawn.Cwd == r.workDir()) {
@@ -111,21 +119,27 @@ func TestPiRPCShardSharedAndDedicatedIsolation(t *testing.T) {
 	f := newPiTestRig(t)
 	a := f.begin("standard-a")
 	b := f.begin("custom-a")
-	w := f.begin("worker")
+	w1 := f.begin("worker")
 	c := f.begin("standard-b")
 	d := f.begin("custom-b")
-	if a.HostPID != w.HostPID || a.HostPID != c.HostPID || b.HostPID == a.HostPID || d.HostPID == a.HostPID || b.HostPID == d.HostPID {
-		t.Fatal("two standard leads and worker must share one PID alongside two dedicated PIDs")
+	w2 := f.begin("worker")
+	if a.HostPID != c.HostPID || w1.HostPID != w2.HostPID || a.HostPID == w1.HostPID {
+		t.Fatalf("leads must share one PID and workers another: leads %d/%d, workers %d/%d", a.HostPID, c.HostPID, w1.HostPID, w2.HostPID)
+	}
+	for _, shared := range []int{a.HostPID, w1.HostPID} {
+		if b.HostPID == shared || d.HostPID == shared || b.HostPID == d.HostPID {
+			t.Fatal("dedicated leads must keep distinct PIDs")
+		}
 	}
 	seenTokens, seenHolders := map[string]bool{}, map[string]bool{}
-	records := []Record{a, b, w, c, d}
+	records := []Record{a, b, w1, c, d, w2}
 	for _, r := range records {
 		if seenTokens[r.MCPToken] || seenHolders[r.HolderID] {
 			t.Fatal("Pi conversations shared a bearer or holder")
 		}
 		seenTokens[r.MCPToken], seenHolders[r.HolderID] = true, true
 		mode := "--mux"
-		if r.HostPID != a.HostPID {
+		if r.ReplyID == b.ReplyID || r.ReplyID == d.ReplyID {
 			mode = "--stdio"
 		}
 		f.checkLaunch(r, mode)
@@ -146,11 +160,11 @@ func TestPiRPCShardSharedAndDedicatedIsolation(t *testing.T) {
 	}
 	f.finish(a)
 	f.revoke(a)
-	for _, r := range []Record{w, b, c, d, fresh} {
+	for _, r := range []Record{w1, w2, b, c, d, fresh} {
 		f.checkRoute(r, http.StatusOK)
 		f.finish(r)
 	}
-	f.checkPrivacy(w, b, c, d, fresh)
+	f.checkPrivacy(w1, w2, b, c, d, fresh)
 }
 
 // isPiCoordinationLock identifies live holder coordination sentinel files
@@ -349,7 +363,15 @@ func TestPiRPCShardWorkerFailedResumePendingDisposal(t *testing.T) {
 func testPiRPCShardFailedResume(t *testing.T, role string) {
 	f := newPiTestRig(t)
 	original := f.begin(role)
-	sibling := f.begin("sibling")
+	// Only a same-role sibling shares the host.
+	siblingRole := "sibling"
+	if role == "worker" {
+		siblingRole = role
+	}
+	sibling := f.begin(siblingRole)
+	if sibling.HostPID != original.HostPID {
+		t.Fatal("same-role sibling did not share the Pi host")
+	}
 	id := original.ReplyID
 	f.finish(original)
 	if st, err := f.runner.Stop(id); err != nil || st.Process || f.record(id).HolderID != "" {
@@ -370,6 +392,7 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 	// recovery tuple only on success, so use the live token for both roles.
 	c := f.runner.conv(id)
 	var failed Record
+	var capability string
 	var revoked <-chan struct{}
 	f.hub.mu.Lock()
 	f.hub.afterStop = func(holder string, err error) {
@@ -388,8 +411,12 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 		}
 		revoked = void
 		if !original.Lead {
-			if owner, _, err := f.runner.tokenHolder(failed.Capability); err != nil || owner != c {
+			capability = boundCapability(f.runner, id)
+			if owner, _, err := f.runner.tokenHolder(capability); err != nil || owner != c {
 				t.Error("resuming worker lacked its own capability")
+			}
+			if failed.Capability == "" || failed.Capability == capability || failed.MCPEnv[EnvPiToken] != failed.Capability {
+				t.Error("resuming worker's record does not hold one association nonce in both fields")
 			}
 		}
 	}
@@ -410,7 +437,7 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 	wstestutil.WaitSignal(t, "failed resume MCP bearer revoked", revoked)
 	f.checkRoute(failed, http.StatusUnauthorized)
 	if !original.Lead {
-		if _, _, err := f.runner.tokenHolder(failed.Capability); !errors.Is(err, errBadToken) {
+		if _, _, err := f.runner.tokenHolder(capability); capability == "" || !errors.Is(err, errBadToken) {
 			t.Fatal("failed worker capability still accepted")
 		}
 	}
@@ -656,11 +683,16 @@ func TestPiRPCShardGenerationRetryWithoutAgy(t *testing.T) {
 	keys := slices.Clone(f.hub.keys)
 	f.hub.mu.Unlock()
 	want := []uint64{0, 0, 1, 1}
-	if len(keys) != len(want) || old.HostPID == lead.HostPID || lead.HostPID != worker.HostPID {
+	if len(keys) != len(want) || old.HostPID == lead.HostPID || lead.HostPID == worker.HostPID || old.HostPID == worker.HostPID {
 		t.Fatalf("unexpected Pi admission count (%d) or host reuse across credential generations", len(keys))
 	}
+	// Admissions 0 and 3 are workers, 1 and 2 are the retried lead.
+	if keys[0].Profile == keys[1].Profile {
+		t.Fatal("lead and worker shared a Pi profile")
+	}
+	sameRole := []int{0, 1, 1, 0}
 	for i, k := range keys {
-		if k.Harness != BackendPiRPC || k.Slot != wscred.DefaultAccountSlotID || k.Profile == "" || k.Profile != keys[0].Profile || k.CredGen != want[i] {
+		if k.Harness != BackendPiRPC || k.Slot != wscred.DefaultAccountSlotID || k.Profile == "" || k.Profile != keys[sameRole[i]].Profile || k.CredGen != want[i] {
 			t.Fatalf("Pi admission %d had an incorrect slot, profile or credential generation (%d)", i, k.CredGen)
 		}
 	}

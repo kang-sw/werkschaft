@@ -33,7 +33,7 @@ func (CodexBackend) configureShard(c *conv, spec StartSpec) {
 	h.shardVersions = &c.r.shardVersions
 	if !enabled {
 		if host, ok := h.host.(wsholder.ShardHost); ok {
-			h.shardProfiles.observe(host, spec.Root, BackendCodex, wscred.NormalizeAccountSlotID(spec.AccountSlotID), "")
+			h.shardProfiles.clearRoles(host, spec.Root, BackendCodex, wscred.NormalizeAccountSlotID(spec.AccountSlotID))
 		}
 	}
 }
@@ -130,11 +130,16 @@ func prepareCodexShard(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selec
 	supported, err := versions.supportsCodexShard(ctx, argv, env, dir, identity, valid, h.shardLog)
 	if err != nil || !supported {
 		if err == nil {
-			h.shardProfiles.observe(host, spec.Root, BackendCodex, slot, "")
+			h.shardProfiles.clearRoles(host, spec.Root, BackendCodex, slot)
 		}
 		release()
 		return nil, err
 	}
+
+	// Mark after the version probe, which serves both roles, and before the
+	// profile hashes the environment.
+	role := shardRole(spec)
+	env = shardRoleEnv(env, role)
 
 	// The app-server reads account config at startup. Sample metadata at
 	// admission only, so replacement creates a fresh generation even when
@@ -144,8 +149,8 @@ func prepareCodexShard(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selec
 	cmd.Args = append(cmd.Args, "-c", "thread_unload_delay_secs=0")
 	inputs := append([]string{cmd.Path}, cmd.Args[1:]...)
 	inputs = append(inputs, identity, fmt.Sprintf("%d:%d:%d:%d", config.ID.Volume, config.ID.Index, config.Size, config.ModTime.UnixNano()))
-	key := wsholder.ShardKey{Harness: BackendCodex, Slot: slot, Profile: shardProfile(inputs, home, env), CredGen: h.credGen}
-	h.shardProfiles.observe(host, spec.Root, key.Harness, key.Slot, key.Profile)
+	key := wsholder.ShardKey{Harness: BackendCodex, Slot: slot, Profile: shardProfile(role, inputs, home, env), CredGen: h.credGen}
+	h.shardProfiles.observe(host, spec.Root, key.Harness, key.Slot, role, key.Profile)
 	h.shardKey = &key
 	h.shardStartErr = ctx.Err
 	return release, nil

@@ -233,6 +233,18 @@ type State struct {
 	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
 	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
 	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
+	// The live Session Controls inputs, settled with the fields above on a
+	// resident hosted lead and absent elsewhere. WorkflowPreferSubagent is the
+	// session's effective on|off posture; the Workspace values skip the
+	// session layer; WorkflowModePlainFolder reports a non-Git workspace; each
+	// SessionOverride flag reports this session's own entry, never one
+	// inherited from a parent session.
+	WorkflowModeWorkspace                 string `json:"workflow_mode_workspace,omitempty"`
+	WorkflowModePlainFolder               bool   `json:"workflow_mode_plain_folder,omitempty"`
+	WorkflowModeSessionOverride           bool   `json:"workflow_mode_session_override,omitempty"`
+	WorkflowPreferSubagent                string `json:"workflow_prefer_subagent,omitempty"`
+	WorkflowPreferSubagentWorkspace       string `json:"workflow_prefer_subagent_workspace,omitempty"`
+	WorkflowPreferSubagentSessionOverride bool   `json:"workflow_prefer_subagent_session_override,omitempty"`
 	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
 	// LastTurnStartedAt persists the most recent genuine wakeup across settlement.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`

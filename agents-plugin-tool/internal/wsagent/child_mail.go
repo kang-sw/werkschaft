@@ -133,6 +133,11 @@ func (r *Runner) admitChildMail(rec Record, parent ParentRef, text, key string) 
 		}
 		return err
 	}
+	if key != "" {
+		// Before any wake: a parent that reads this mail may finish while the
+		// child's checkpoint is still being written.
+		r.resident(rec.ReplyID).markReported(key)
+	}
 	if !fresh {
 		return nil
 	}

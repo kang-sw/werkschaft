@@ -823,15 +823,18 @@ func TestPiRuntimeReadinessGatesWarmChoicesAndLaunch(t *testing.T) {
 	}
 
 	// Check the actual resolved entry and argv, without executing the host.
-	for _, mode := range []string{"--stdio", "--mux"} {
+	for _, want := range [][]string{{"--stdio"}, {"--mux", shardRoleWorker}, {"--mux", shardRoleLead}} {
 		launch := spec
-		if mode == "--mux" {
+		if want[0] == "--mux" {
 			launch.Ephemeral = false
 			launch.Holder = &holderChild{host: newShardFakeHolders(t)}
+			if want[1] == shardRoleLead {
+				launch.Lead = &LeadSpec{}
+			}
 		}
 		cmd, err := b.launchCommand(ctx, launch, launch.Root)
-		if err != nil || !slices.Equal(cmd.Args, []string{exe, st.EntryPath, mode}) {
-			t.Fatalf("wrong SDK entry for %s: %v", mode, err)
+		if err != nil || !slices.Equal(cmd.Args, append([]string{exe, st.EntryPath}, want...)) {
+			t.Fatalf("wrong SDK entry for %v: %v", want, err)
 		}
 	}
 	args := pirpcOneShotArgs("test/model", "low")

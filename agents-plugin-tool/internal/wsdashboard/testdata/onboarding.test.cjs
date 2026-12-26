@@ -662,7 +662,7 @@ test("Chapters 6 and 7 write project-scoped worktree and review controls with wo
   assert.equal(q(noProj, '[data-wob-config="worktree_pool"]').disabled, true);
 });
 
-test("shown and settings-closed during initial Page 0 gate loading never strand loading and post verified workspace mode", async () => {
+test("shown and settings-closed during initial Page 0 gate loading never strand loading and resolve to Page 0", async () => {
   const modes = [
     { id: "vanilla", display_order: 1, title_key: "js.workflow.mode.vanilla.title", summary_key: "js.workflow.mode.vanilla.summary", badge_key: "js.workflow.mode.vanilla.badge", hidden_tutorial_chapters: ["worktree", "review-gates"], non_sw_onboarding_copy: true },
     { id: "wsflow", display_order: 2, title_key: "js.workflow.mode.wsflow.title", summary_key: "js.workflow.mode.wsflow.summary", badge_key: "js.workflow.mode.wsflow.badge", hidden_tutorial_chapters: [], non_sw_onboarding_copy: false }
@@ -671,7 +671,6 @@ test("shown and settings-closed during initial Page 0 gate loading never strand 
   // Build deferred resolvers for /api/config/snapshot so shell events arrive deterministically mid-loading.
   const deferredGlobal = [];
   const deferredProject = [];
-  const posted = [];
   const { Doc } = require("./onboarding-fake-dom.cjs");
   const pdoc = new Doc();
   const title = h(pdoc, "span.nm");
@@ -681,7 +680,7 @@ test("shown and settings-closed during initial Page 0 gate loading never strand 
       h(pdoc, "div.wsbar", [title, h(pdoc, 'a[data-scope-entry="project"][data-settings-target="ws-plain"]')])
     ])
   ]));
-  const pwin = { location: { search: "" }, document: pdoc, postMessage(m) { posted.push(m); } };
+  const pwin = { location: { search: "" }, document: pdoc, postMessage() {} };
 
   const p = page({
     mode: "index",
@@ -728,17 +727,13 @@ test("shown and settings-closed during initial Page 0 gate loading never strand 
     modes
   };
   while (deferredGlobal.length) deferredGlobal.shift()(builtinSnap);
+  assert.ok(deferredProject.length >= 1, "Home loads the active workspace project snapshot");
   while (deferredProject.length) deferredProject.shift()(plainSnap);
   await flush();
 
-  // Must NOT remain stranded in "loading"; resolves cleanly to Page 0 and publishes verified fallback state to parent shell.
+  // Must NOT remain stranded in "loading"; resolves cleanly to Page 0.
   assert.equal(q(p, ".wob").getAttribute("data-view"), "page0");
   assert.ok(q(p, '[data-workflow-mode-page0="1"]'));
-  const stateMsgs = posted.filter((m) => m && m.wsShell === "workflow-mode-state");
-  assert.ok(stateMsgs.length >= 1, "Home publishes workflow-mode-state to parent shell");
-  assert.equal(stateMsgs[stateMsgs.length - 1].target, "ws-plain");
-  assert.equal(stateMsgs[stateMsgs.length - 1].fallback, true);
-  assert.equal(stateMsgs[stateMsgs.length - 1].fallbackReason, "non_git_workspace");
 });
 
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {

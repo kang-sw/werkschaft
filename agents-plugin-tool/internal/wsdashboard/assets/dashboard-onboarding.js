@@ -349,7 +349,6 @@
           if (token !== self.token || self.stopped || gen !== self.modeGen || self.projSnapPromise !== p) return null;
           var snap = r.ok && r.data && (Array.isArray(r.data.entries) || r.data.workspace_workflow_mode) ? r.data : null;
           self.state.projectSnapshot = snap;
-          if (snap && W && W.postWorkflowModeState) W.postWorkflowModeState(window, info, snap);
           return snap;
         });
         this.projSnapPromise = p;

@@ -274,10 +274,13 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 		Changed: func(key string) {
 			webResearchConfigGeneration.Add(1)
 			notifyCompactionTune(key)
-			if key == wsconfig.ItemWorkflowLang && ambient != nil {
+			// The delegation posture reaches running leads through both the
+			// ambient line and the re-settled projection.
+			posture := key == wsconfig.ItemWorkflowPreferSubagent
+			if (key == wsconfig.ItemWorkflowLang || posture) && ambient != nil {
 				ambient()
 			}
-			if key == wsconfig.ItemWorkflowMode && backend.WorkflowModeChanged != nil {
+			if (key == wsconfig.ItemWorkflowMode || posture) && backend.WorkflowModeChanged != nil {
 				backend.WorkflowModeChanged()
 			}
 		},

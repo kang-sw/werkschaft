@@ -835,7 +835,7 @@ func (r *Runner) stopExecHolders(id string) error {
 		if json.Unmarshal(info.Session, &s) != nil || s.Kind != "exec" || s.Owner != id {
 			continue
 		}
-		if err := r.opts.Holders.Stop(info.ID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+		if err := r.opts.Holders.Stop(info.ID); err != nil && !exitAckPending(err) && !errors.Is(err, wsholder.ErrUnknownHolder) {
 			errs = append(errs, fmt.Errorf("the hosted exec jobs did not open, and exec holder %s of %s did not stop: %w", info.ID, id, err))
 		}
 	}

@@ -39,7 +39,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["account", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions", "about"];
+  var sections = ["account", "http_auth", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions", "about"];
   var adapters = ["claude", "agy", "dashboard"];
   // Scenery rides the companion machinery: machine-global scope, no scope or
   // filter chrome, and WsSettingsCompanion.render owns its panel. Its keys are
@@ -48,21 +48,21 @@ var wsSettingsChoiceLabels = {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul" || name === "scenery";
   }
   function isMachineSection(name) {
-    return name === "account" || name === "voice" || name === "extensions" || name === "about" || isCompanionSection(name);
+    return name === "account" || name === "http_auth" || name === "voice" || name === "extensions" || name === "about" || isCompanionSection(name);
   }
   var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
   var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
     workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", scenery: "js.settings.section.scenery", tiers: "js.settings.section.tiers", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
-    adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", about: "js.settings.section.about", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
+    adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", about: "js.settings.section.about", http_auth: "js.settings.section.http_auth", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
     companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
     workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", scenery: "js.settings.section_note.scenery", tiers: "js.settings.section_note.tiers", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
-    adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", about: "js.settings.section_note.about", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
+    adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", about: "js.settings.section_note.about", http_auth: "js.settings.section_note.http_auth", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
     companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
@@ -75,7 +75,7 @@ var wsSettingsChoiceLabels = {
     requestedSection = "voice";
     requestedProvider = "";
   }
-  var snapshot = null, projectWorkflowSnapshot = null, projectWorkflowInfo = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
+  var snapshot = null, projectWorkflowSnapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
   var compactionRole = "lead";
@@ -115,7 +115,6 @@ var wsSettingsChoiceLabels = {
     get selection() { return selection; }, set selection(value) { selection = value; },
     get snapshot() { return snapshot; }, set snapshot(value) { snapshot = value; },
     get projectWorkflowSnapshot() { return projectWorkflowSnapshot; }, set projectWorkflowSnapshot(value) { projectWorkflowSnapshot = value; },
-    get projectWorkflowInfo() { return projectWorkflowInfo; }, set projectWorkflowInfo(value) { projectWorkflowInfo = value; },
     get failure() { return failure; }, set failure(value) { failure = value; },
     get activeSection() { return activeSection; }, set activeSection(value) { activeSection = value; },
     get adapterTouched() { return adapterTouched; }, set adapterTouched(value) { adapterTouched = value; },
@@ -129,6 +128,7 @@ var wsSettingsChoiceLabels = {
     get voicePanel() { return voicePanel; },
     get extensionsPanel() { return extensionsPanel; },
     get aboutPanel() { return aboutPanel; },
+    get httpAuthPanel() { return httpAuthPanel; },
     get appearancePanel() { return appearancePanel; }, set appearancePanel(value) { appearancePanel = value; },
     get adapterPolicy() { return adapterPolicy; },
   };
@@ -138,7 +138,7 @@ var wsSettingsChoiceLabels = {
     specs, families, extension, preferences, content, search, count, tr, el, button, append, send,
     navigate, workspaceName, globalContextWorktree, projectForWorktree, rememberedProject,
     transferProjectInfo, workflowContextInfo, effectiveWorkflowSnapshot, refreshWorkflowModeSnapshot,
-    loadProjectWorkflowSnapshot, publishWorkflowModeState, projectWorkflowRequestUrl,
+    loadProjectWorkflowSnapshot, projectWorkflowRequestUrl,
     isCompanionSection, isMachineSection, renderContent, openTransfer,
   };
   var sectionsUI = window.WsSettingsSections.create(shared);
@@ -195,6 +195,10 @@ var wsSettingsChoiceLabels = {
     ? window.WsSettingsAbout.create({el, button, append, tr})
     : null;
   if (!aboutPanel && activeSection === "about") activeSection = "account";
+  var httpAuthPanel = window.WsSettingsHTTPAuth && typeof window.WsSettingsHTTPAuth.create === "function"
+    ? window.WsSettingsHTTPAuth.create({el, button, tr, svgIcon, selectSection: function (name, provider) { selectSection(name, provider); }})
+    : null;
+  if (!httpAuthPanel && activeSection === "http_auth") activeSection = "account";
   if (!sectionVisible(activeSection)) activeSection = sections.find(sectionVisible);
   var appearancePanel = null;
   window.WsShell.settingsSelect(selection, activeSection, send);
@@ -517,11 +521,6 @@ var wsSettingsChoiceLabels = {
     }
     return snapshot;
   }
-  function publishWorkflowModeState() {
-    var W = window.WsWorkflowModeUI;
-    if (!W || typeof W.postWorkflowModeState !== "function") return;
-    W.postWorkflowModeState(window, projectWorkflowInfo || workflowContextInfo(), effectiveWorkflowSnapshot());
-  }
   function projectWorkflowRequestUrl(info) {
     if (hasPrimaryWorkspaceContext()) return "";
     var W = window.WsWorkflowModeUI;
@@ -547,7 +546,6 @@ var wsSettingsChoiceLabels = {
   }
   async function loadProjectWorkflowSnapshot(preflightInfo, preflightUrl, preloaded) {
     var info = preflightInfo || workflowContextInfo();
-    projectWorkflowInfo = info;
     var url = preflightUrl !== undefined ? preflightUrl : projectWorkflowRequestUrl(info);
     if (!url) {
       projectWorkflowSnapshot = null;
@@ -575,7 +573,6 @@ var wsSettingsChoiceLabels = {
       if ("workspace_workflow_mode" in loaded) snapshot.workspace_workflow_mode = loaded.workspace_workflow_mode;
       if ("modes" in loaded) snapshot.modes = loaded.modes;
     }
-    publishWorkflowModeState();
     return effectiveWorkflowSnapshot();
   }
 

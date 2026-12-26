@@ -20,11 +20,19 @@
       options.signal = ctl.signal;
     }
     return fetch(url, options).then(function (r) {
-      if (!r.ok) return r.text().then(function (msg) { throw { status: r.status, message: msg }; });
+      if (!r.ok) return r.text().then(function (msg) {
+        // A 404 marked incomplete means the scan budget ran out, not a miss.
+        var incomplete = false;
+        if (r.status === 404) { try { incomplete = JSON.parse(msg).incomplete === true; } catch (_) {} }
+        throw { status: r.status, message: msg, incomplete: incomplete };
+      });
       return r.json();
     }).finally(function () {
       if (ctl) { auRequests.delete(ctl); if (win) win.requests.delete(ctl); }
     });
+  }
+  function auErrorState(err) {
+    return { status: err && err.status || 0, message: err && err.message || String(err), incomplete: !!(err && err.incomplete) };
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     auControllerEpoch++;
@@ -440,6 +448,28 @@
     else if (typeof WsDoInspect !== "undefined" && WsDoInspect && typeof WsDoInspect.dispose === "function") WsDoInspect.dispose(win);
   }
 
+  // A re-read call summary reaches every open window on that call.
+  function auRefreshCallWindows(callId, answer) {
+    auWindows.forEach(function (win) {
+      if (win.callId !== callId || win.inspectEventId || win.groupCalls || win.loading || !answer.call) return;
+      var events = Array.isArray(answer.events) ? answer.events : [];
+      // A RAW-only answer may hold fewer events than the window already has.
+      if (events.length < (win.linkedEvents || []).length) events = win.linkedEvents;
+      var resSum = events.find(function (e) { return auIsResultSummary(e, callId); });
+      var newResult = !!(resSum && resSum.id && resSum.id !== win.resultEventId && resSum.id !== win.primaryEventId);
+      if (!newResult && JSON.stringify([win.callSummary, win.linkedEvents]) === JSON.stringify([answer.call, events])) return;
+      win.callSummary = answer.call;
+      win.linkedEvents = events;
+      if (newResult) {
+        win.resultEventId = resSum.id;
+        if (!win.resultEnvelope && !win.resultLoading) auFetchResultEnvelope(win, resSum.id, win.reqToken);
+      }
+      // Body tabs keep their scroll and selection.
+      if (win.tab === "meta" || win.tab === "events") auRenderWindowBody(win);
+      else auSyncWindowHeader(win);
+    });
+  }
+
   function auRenderWindowBody(win) {
     if (!auWindowCurrent(win)) return;
     auDisposeWsDoInspect(win, true);
@@ -454,6 +484,10 @@
     var outErr = win.tab === "out" && !win.inspectEventId && win.resultError;
     var outLoading = win.tab === "out" && !win.inspectEventId && win.resultLoading && !win.resultEnvelope;
     if (tbar) tbar.hidden = !codeTab || !!win.errorState || !!win.emptyState || !!outErr || !!outLoading;
+    var partialEl = win.el.querySelector(".au-partial");
+    if (partialEl) partialEl.hidden = !win.partialCall || !!win.loading || !!win.errorState;
+    var cutEl = win.el.querySelector(".au-cut");
+    if (cutEl) cutEl.hidden = !win.cutCall || !!win.loading || !!win.errorState;
     if (wrapBtn) wrapBtn.setAttribute("aria-pressed", win.wrap ? "true" : "false");
 
     if (win.loading) {
@@ -482,7 +516,7 @@
         var summary = call.events.find(function (ev) { return ev.kind === "tool_call"; }) || call.events[0];
         return '<li><button type="button" class="au-evrow" data-au-group-call="' + auEsc(call.id) + '">' +
           '<span class="au-evkind">' + auEsc(summary ? summary.subkind || summary.kind : call.id) + '</span>' +
-          '<span class="au-evtitle">' + auEsc(summary ? summary.title || call.id : call.id) + '</span></button></li>';
+          '<span class="au-evtitle">' + auEsc(summary ? summary.title || call.id : call.id) + '</span>' + auInnerBadge(call.events) + '</button></li>';
       }).join("") + '</ul>' : auRenderLinkedEventsTab(win);
       win.currentPlain = "";
       return;
@@ -551,6 +585,22 @@
     return ev.kind === "tool_result" || (ev.kind === "subagent" && ev.subkind === "tool_result");
   }
 
+  // One call lookup, RAW first: the archive is scanned only for a call RAW does
+  // not hold, and its answer replaces the RAW one. Resolves null once current()
+  // turns false. A failed archive request resolves with the RAW answer and the
+  // error, so each caller decides what a partial answer is worth.
+  function auLookupCall(url, fetchJSON, current) {
+    return fetchJSON(url + "&include_archived=0").then(function (raw) {
+      if (!current()) return null;
+      if (raw && raw.call) return { answer: raw };
+      return fetchJSON(url + "&include_archived=1").then(function (answer) {
+        return current() ? { answer: answer } : null;
+      }, function (error) {
+        return current() ? { answer: raw, error: error } : null;
+      });
+    });
+  }
+
   function auAutoEventTab(ev) {
     if (!ev) return "in";
     if (ev.kind === "other") return "raw";
@@ -600,7 +650,7 @@
     }).catch(function (err) {
       if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.loading = false;
-      win.errorState = { status: err && err.status || 0, message: err && err.message || String(err) };
+      win.errorState = auErrorState(err);
       auRenderWindowBody(win);
     });
   }
@@ -634,7 +684,7 @@
       if (reqToken !== win.reqToken || !auWindowCurrent(win)) return;
       win.resultLoading = false;
       win.resultEnvelope = null;
-      win.resultError = { status: err && err.status || 0, message: err && err.message || String(err) };
+      win.resultError = auErrorState(err);
       auRenderWindowBody(win);
     });
   }

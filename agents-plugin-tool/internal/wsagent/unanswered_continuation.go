@@ -146,7 +146,8 @@ func (c *conv) compactNativeContinue() bool {
 			return
 		}
 		if c.compactCutResume && rec.Parent != nil && rec.TurnOpen {
-			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.setTurnStartSeq(max(c.seq, c.lineOpen))
+			rec.markCodexPrompt()
 		} else if startedAt != 0 {
 			c.setPromptBoundary(rec, startedAt, true)
 		}

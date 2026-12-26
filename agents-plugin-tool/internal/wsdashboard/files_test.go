@@ -155,6 +155,27 @@ func TestExplorerSidebarTone(t *testing.T) {
 	}
 }
 
+// TestFilesExplorerGitMarkTracks pins the row-1 track of the git mark in the
+// two grid views, at every Details breakpoint.
+func TestFilesExplorerGitMarkTracks(t *testing.T) {
+	css := mustAsset(t, "dashboard.css")
+	for _, want := range []string{
+		`.fcolumn .fentry { grid-template-columns: 18px minmax(0, 1fr) 14px 14px; border: 0; }`,
+		`.fcolumn .fentry > .gmk { grid-column: 3; grid-row: 1; }`,
+		`.fcolumn-chevron { display: inline-flex; grid-column: 4; grid-row: 1;`,
+		`--dcols: 16px minmax(0, 1fr) 140px 76px 84px 14px; }`,
+		`--dcols: 16px minmax(0, 1fr) 138px 50px 68px 14px; }`,
+		`--dcols: 16px minmax(0, 1fr) 138px 68px 14px; }`,
+		`--dcols: 16px minmax(0, 1fr) 68px 14px; }`,
+		`.fdirectory[data-view="details"] .fentry > .gmk { grid-column: -2; grid-row: 1; }`,
+		`.fcolumn .fentry > .gmk, .fdirectory[data-view="details"] .fentry > .gmk { padding-left: 0; justify-self: end; }`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("stylesheet lacks %q", want)
+		}
+	}
+}
+
 func TestFilesExplorerColumnLayout(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{

@@ -1562,6 +1562,25 @@ func recycleBindingVoid(t *testing.T, fx *recycleFixture, tok string) (*wsdashbo
 	return hello.WorkerMCP, void
 }
 
+// recycleLiveCapability is the capability token bound to replyID's active
+// process, read from its live binding: the record holds only an association
+// nonce, which it must differ from. Read it after the turn settles and before
+// the idle park, which stops handing credentials out.
+func recycleLiveCapability(t *testing.T, fx *recycleFixture, replyID, tok, label string) string {
+	t.Helper()
+	bind, _ := recycleBindingVoid(t, fx, tok)
+	if bind.Credentials == nil {
+		t.Fatalf("%s: the worker binding forwards no credentials", label)
+	}
+	capability, _, ok := bind.Credentials(replyID)
+	association := recycleRecord(t, fx, replyID).Capability
+	if !ok || capability == "" || association == "" || capability == association {
+		t.Fatalf("%s: active=%t capability_present=%t association_present=%t same=%t, want a live capability apart from the recorded association",
+			label, ok, capability != "", association != "", capability == association)
+	}
+	return capability
+}
+
 func recycleRecord(t *testing.T, fx *recycleFixture, replyID string) wsagent.Record {
 	t.Helper()
 	rec, ok := fx.runner.RecordByReplyID(replyID)
@@ -1652,7 +1671,7 @@ func recycleSpawn(t *testing.T, fx *recycleFixture, prompt string) string {
 }
 
 // recycleWaitLaunched waits until replyID's process holds a token,
-// capability, host pid and gs- shard holder.
+// capability association, host pid and gs- shard holder.
 func recycleWaitLaunched(t *testing.T, fx *recycleFixture, replyID, what string) wsagent.Record {
 	t.Helper()
 	return recycleWaitRecord(t, fx, replyID, what, func(rec wsagent.Record) (bool, string) {
@@ -1660,7 +1679,7 @@ func recycleWaitLaunched(t *testing.T, fx *recycleFixture, replyID, what string)
 			return false, "mcp token not yet issued"
 		}
 		if rec.Capability == "" {
-			return false, "capability not yet issued"
+			return false, "capability association not yet recorded"
 		}
 		if rec.HostPID <= 0 {
 			return false, "host pid not yet recorded"
@@ -1685,13 +1704,13 @@ func recycleWaitTurn(t *testing.T, fx *recycleFixture, replyID, what string, aft
 	})
 }
 
-// recycleWaitParked waits for replyID's idle park: capability revoked,
+// recycleWaitParked waits for replyID's idle park: association cleared,
 // tok retained and holder released.
 func recycleWaitParked(t *testing.T, fx *recycleFixture, replyID, tok, what string) {
 	t.Helper()
 	recycleWaitRecord(t, fx, replyID, what, func(rec wsagent.Record) (bool, string) {
 		if rec.Capability != "" {
-			return false, "capability still present"
+			return false, "capability association still present"
 		}
 		if rec.MCPToken != tok {
 			return false, "mcp token not retained"
@@ -1778,9 +1797,10 @@ func recycleAssertStarts(t *testing.T, fx *recycleFixture, base []int, pid int, 
 // recycleDiscovery is the sanitized-ready evidence a settled cold
 // discovery worker leaves for exclusion from measured evidence.
 type recycleDiscovery struct {
-	replyID, sid, tok, capability string
-	servers                       int
-	initN, listN, callN           int
+	replyID, sid, tok       string
+	capability, association string
+	servers                 int
+	initN, listN, callN     int
 }
 
 // runRecycleDiscovery launches a real disposable discovery worker on the
@@ -1811,6 +1831,7 @@ func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 	fx.replyID = replyID
 	rec := recycleWaitLaunched(t, fx, replyID, "discovery worker launch record")
 	done := recycleWaitTurn(t, fx, replyID, "discovery worker turn completion", nil)
+	capability := recycleLiveCapability(t, fx, replyID, rec.MCPToken, "discovery")
 	if !recycleCutoverOn(rec) || !recycleCutoverOn(done) {
 		t.Fatalf("cold discovery worker exec cutover launch=%t settled=%t, want on from the verified pre-launch --version probe", recycleCutoverOn(rec), recycleCutoverOn(done))
 	}
@@ -1847,7 +1868,7 @@ func runRecycleDiscovery(t *testing.T, fx *recycleFixture) recycleDiscovery {
 	}
 	t.Logf("recycle discovery cold exec_cutover=true server_creations=%d initialize=%d tools_list=%d tools_call=%d parked=true session_close=true", servers, initN-initB, listN-listB, callN-callB)
 	return recycleDiscovery{
-		replyID: replyID, sid: done.SessionID, tok: rec.MCPToken, capability: rec.Capability,
+		replyID: replyID, sid: done.SessionID, tok: rec.MCPToken, capability: capability, association: rec.Capability,
 		servers: servers, initN: initN - initB, listN: listN - listB, callN: callN - callB,
 	}
 }
@@ -1881,7 +1902,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	fx.replyID, fx.aliasReply = replyID, replyID
 
 	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
-	tok1, cap1, holder1, pid1 := rec1.MCPToken, rec1.Capability, rec1.HolderID, rec1.HostPID
+	tok1, holder1, pid1 := rec1.MCPToken, rec1.HolderID, rec1.HostPID
 	wsKey := rec1.WSKey
 	if wsKey == "" {
 		t.Fatal("worker record has no session key")
@@ -1890,6 +1911,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	fx.stages.mark("turn1_launched")
 
 	rec1Done := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
+	cap1 := recycleLiveCapability(t, fx, replyID, tok1, "turn 1")
 	fx.stages.mark("turn1_done")
 	if rec1Done.LastTurn == nil {
 		t.Fatal("turn 1 finished without a settled turn")
@@ -2037,15 +2059,15 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	fx.stages.mark("turn2_text")
 
 	rec2 := recycleRecord(t, fx, replyID)
-	cap2 := rec2.Capability
 	if !recycleCutoverOn(rec2) {
 		t.Fatal("measured turn 2 exec cutover off for the bound holder; want on")
 	}
 	if rec2.MCPToken != tok1 {
 		t.Fatal("turn 2 MCP token rotated; want the retained token")
 	}
-	if cap2 == "" || cap2 == cap1 {
-		t.Fatal("turn 2 capability empty or unchanged; want a fresh capability")
+	cap2 := recycleLiveCapability(t, fx, replyID, tok1, "turn 2")
+	if cap2 == cap1 || rec2.Capability == rec1.Capability {
+		t.Fatalf("turn 2 fresh_capability=%t fresh_association=%t, want both", cap2 != cap1, rec2.Capability != rec1.Capability)
 	}
 	if rec2.HostPID != pid1 {
 		t.Fatalf("turn 2 host pid = %d, want retained physical pid %d", rec2.HostPID, pid1)
@@ -2143,7 +2165,7 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	// No credential material may appear in wire evidence or shard
 	// diagnostics. (Counts, alias, pid and latency only are logged.)
 	secretText := fmt.Sprintf("%+v %+v %+v", physOut, physIn, virtIn) + fx.diag.String()
-	for i, secret := range []string{tok1, cap1, cap2, wsKey, cold.tok, cold.capability} {
+	for i, secret := range []string{tok1, cap1, cap2, wsKey, cold.tok, cold.capability, rec1.Capability, rec2.Capability, cold.association} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}

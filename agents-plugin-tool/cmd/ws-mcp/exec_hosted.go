@@ -141,6 +141,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		Log:          logw,
 		OnRunning:    onRunning,
 		RaceScore:    raceScore,
+		LiveTokens:   runner.LiveTokens,
 	})
 	if err != nil {
 		if projector != nil {

@@ -22,6 +22,21 @@
     return String(v || "").replace(/`/g, "'");
   }
 
+  function serverEntryDetails(e) {
+    var details = [];
+    if (Object.prototype.hasOwnProperty.call(e, "queueWaitMs")) details.push("queueWaitMs=" + e.queueWaitMs + "ms");
+    if (Object.prototype.hasOwnProperty.call(e, "attempts")) details.push("attempts=" + e.attempts);
+    if (Object.prototype.hasOwnProperty.call(e, "segmentsVisited")) details.push("segmentsVisited=" + e.segmentsVisited);
+    if (Object.prototype.hasOwnProperty.call(e, "archivesOpened")) details.push("archivesOpened=" + e.archivesOpened);
+    if (Object.prototype.hasOwnProperty.call(e, "bytesInflated")) details.push("bytesInflated=" + e.bytesInflated);
+    if (e.phases && typeof e.phases === "object" && !Array.isArray(e.phases)) {
+      Object.keys(e.phases).forEach(function (name) {
+        details.push(name + "=" + e.phases[name] + "ms");
+      });
+    }
+    return details.length ? " · " + details.join(" · ") : "";
+  }
+
   function serverMarkdownLines() {
     var s = serverState;
     var lines = ["## Server HTTP Latency", ""];
@@ -50,7 +65,8 @@
     for (var i = 0; i < s.entries.length; i++) {
       var e = s.entries[i];
       lines.push((i + 1) + ". **" + e.durationMs + "ms** `" + (e.method ? e.method + " " : "") + mdCode(e.route) + "` -> " + e.status +
-        " @ " + (e.completedAt || formatWallTime(e.completedAtMs)) + (e.sessionLabel ? " · session `" + mdCode(e.sessionLabel) + "`" : ""));
+        " @ " + (e.completedAt || formatWallTime(e.completedAtMs)) + (e.sessionLabel ? " · session `" + mdCode(e.sessionLabel) + "`" : "") +
+        serverEntryDetails(e));
     }
     return lines;
   }

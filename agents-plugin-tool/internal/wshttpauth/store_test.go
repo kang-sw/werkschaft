@@ -771,3 +771,66 @@ func TestStoreRejectsInvalidUTF8Material(t *testing.T) {
 		t.Fatalf("store written: %v", statErr)
 	}
 }
+
+func TestStoreSaveAndDeleteIfGeneration(t *testing.T) {
+	authDir := fixture(t)
+	s := New(authDir, testSelfPort, noPurge)
+	if _, err := s.SaveIfGeneration(bearerSlot("api", "https://api.example.test/v1"), Material{Value: synth(t, "v")}, 1); !errors.Is(err, ErrStale) {
+		t.Fatalf("create with a nonzero generation = %v", err)
+	}
+	slot, err := s.SaveIfGeneration(bearerSlot("api", "https://api.example.test/v1"), Material{Value: synth(t, "v")}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, gen, err := s.Lookup(slot.ID)
+	if err != nil || gen != 1 {
+		t.Fatalf("generation after create = %d %v", gen, err)
+	}
+	edit := slot
+	edit.Visibility = DefaultShared
+	if _, err := s.SaveIfGeneration(edit, Material{}, gen+1); !errors.Is(err, ErrStale) {
+		t.Fatalf("edit at a future generation = %v", err)
+	}
+	if _, err := s.SaveIfGeneration(edit, Material{}, gen); err != nil {
+		t.Fatalf("edit at the current generation: %v", err)
+	}
+	// The edit bumped the generation: the old one is now stale for both.
+	if _, err := s.SaveIfGeneration(slot, Material{}, gen); !errors.Is(err, ErrStale) {
+		t.Fatalf("replayed edit = %v", err)
+	}
+	if err := s.DeleteIfGeneration(slot.ID, gen); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale delete = %v", err)
+	}
+	if got, _, _, err := s.Lookup(slot.ID); err != nil || got.Visibility != DefaultShared {
+		t.Fatalf("stale calls changed the slot: %+v %v", got, err)
+	}
+	missing := bearerSlot("api", "https://api.example.test/v1")
+	missing.ID = "slt_" + strings.Repeat("0", 32)
+	if _, err := s.SaveIfGeneration(missing, Material{Value: synth(t, "v")}, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("edit of a missing slot = %v", err)
+	}
+	if err := s.DeleteIfGeneration(slot.ID, gen+1); err != nil {
+		t.Fatalf("delete at the current generation: %v", err)
+	}
+	if _, _, _, err := s.Lookup(slot.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted slot still present: %v", err)
+	}
+}
+
+func TestStoreNewWithKeyringUsesGivenHandle(t *testing.T) {
+	authDir := fixture(t)
+	// No keyring exists yet: the handle is returned with an absent-keyring
+	// error, and the first save mints it through Ensure.
+	k, _ := wssecret.OpenWithProtector(authDir, testProtector)
+	if k == nil {
+		t.Fatal("no keyring handle")
+	}
+	s := NewWithKeyring(authDir, testSelfPort, noPurge, k)
+	slot := mustSave(t, s, bearerSlot("api", "https://api.example.test/v1"), Material{Value: synth(t, "v")})
+	if got, _, _, err := New(authDir, testSelfPort, noPurge).Lookup(slot.ID); err != nil || got.ID != slot.ID {
+		t.Fatalf("reopen: %+v %v", got, err)
+	}
+	if _, err := NewWithKeyring(authDir, testSelfPort, noPurge, nil).List(); err == nil {
+		t.Fatal("nil keyring opened the sealed file")
+	}
+}

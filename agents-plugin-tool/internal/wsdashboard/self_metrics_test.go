@@ -90,7 +90,7 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	if cold.Current.TS != 0 || cold.Series == nil || len(cold.Series) != 0 || cold.Current.TopFileIOSites == nil {
 		t.Fatalf("cold=%+v", cold)
 	}
-	if c := cold.Current; c.HeapInuseBytes != 0 || c.HeapIdleBytes != 0 || c.HeapReleasedBytes != 0 || c.HeapStacksBytes != 0 || c.GCHeapGoalBytes != 0 || c.GCCyclesTotal != 0 || c.RuntimeTotalBytes != 0 || c.HeapSysBytes != 0 || c.OtherSysBytes != 0 {
+	if c := cold.Current; c.HeapInuseBytes != 0 || c.HeapIdleBytes != 0 || c.HeapReleasedBytes != 0 || c.HeapStacksBytes != 0 || c.GCHeapGoalBytes != 0 || c.GCCyclesTotal != 0 || c.GCHeapLiveBytes != 0 || c.AllocBytesTotal != 0 || c.RuntimeTotalBytes != 0 || c.HeapSysBytes != 0 || c.OtherSysBytes != 0 {
 		t.Fatalf("cold runtime=%+v", c)
 	}
 	// Add a counted site before sampling; the response must use the live map.
@@ -108,9 +108,9 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	selfMetricsHeaders(t, w)
 	root := selfMetricsKeys(t, w.Body.Bytes(), "pid num_cpu started_at sample_interval_ms window capabilities current series")
 	selfMetricsKeys(t, root["capabilities"], "os_cpu os_io_ops os_io_other os_io_bytes io_bytes_kind rss audit")
-	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total goroutines runtime_total_bytes heap_sys_bytes mspan_inuse_bytes mspan_free_bytes mcache_inuse_bytes mcache_free_bytes metadata_other_bytes os_stacks_bytes profiling_buckets_bytes other_sys_bytes ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
+	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total gc_heap_live_bytes alloc_bytes_total goroutines runtime_total_bytes heap_sys_bytes mspan_inuse_bytes mspan_free_bytes mcache_inuse_bytes mcache_free_bytes metadata_other_bytes os_stacks_bytes profiling_buckets_bytes other_sys_bytes ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
 	selfMetricsKeys(t, current["totals"], "file_io_total audit_retention_passes audit_ring_reloads audit_scan_errors audit_dropped")
-	subs := selfMetricsKeys(t, current["subsystems"], "streams sessions tracker")
+	subs := selfMetricsKeys(t, current["subsystems"], "streams sessions tracker rationale_corpus")
 	for _, v := range subs {
 		if string(v) != "{}" {
 			t.Fatalf("absent subsystem=%s", v)
@@ -123,7 +123,7 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 		t.Fatalf("sites=%s series=%s", current["top_file_io_sites"], root["series"])
 	}
 	selfMetricsKeys(t, sites[0], "site count")
-	selfMetricsKeys(t, series[0], "ts_ms cpu_pct cpu_pct_max io_read_ops_s io_write_ops_s io_other_ops_s io_ops_s_max io_read_bytes_s io_write_bytes_s rss_bytes heap_alloc_bytes goroutines ws_file_io_ops_s ws_file_io_ops_s_max audit_retention_passes audit_ring_reloads")
+	selfMetricsKeys(t, series[0], "ts_ms cpu_pct cpu_pct_max io_read_ops_s io_write_ops_s io_other_ops_s io_ops_s_max io_read_bytes_s io_write_bytes_s rss_bytes heap_alloc_bytes rss_max_bytes gc_heap_goal_bytes gc_heap_live_bytes alloc_bytes_delta goroutines ws_file_io_ops_s ws_file_io_ops_s_max audit_retention_passes audit_ring_reloads")
 	out := selfMetricsAnswer(t, d, "")
 	if out.PID <= 0 || out.NumCPU <= 0 || out.StartedAt != d.selfMetrics.startedAt.UTC().Format(time.RFC3339) || out.SampleIntervalMS != 5000 || out.Window != "1h" || !out.Capabilities.Audit {
 		t.Fatalf("metadata=%+v", out)
@@ -415,6 +415,31 @@ func TestSelfMetricsStopWinsQueuedTick(t *testing.T) {
 	}
 }
 
+func TestSelfMetricsRationaleCorpusCounters(t *testing.T) {
+	d, _, _ := selfMetricsFixture(t, nil)
+	corpus := func() string {
+		t.Helper()
+		var body struct {
+			Current struct {
+				Subsystems map[string]json.RawMessage
+			}
+		}
+		w := selfMetricsRequest(d, "GET", "")
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("metrics: %d %s", w.Code, w.Body.String())
+		}
+		return string(body.Current.Subsystems["rationale_corpus"])
+	}
+	d.rationaleCorpusCache = selfMetricsRecordCacheSource{counts: map[string]int64{"entries": 1, "bytes": 2048}}
+	if got := corpus(); got != `{"bytes":2048,"entries":1}` {
+		t.Fatalf("rationale_corpus=%s", got)
+	}
+	d.rationaleCorpusCache = selfMetricsRecordCacheSource{}
+	if got := corpus(); got != "{}" {
+		t.Fatalf("nil counters rationale_corpus=%s", got)
+	}
+}
+
 type selfMetricsRecordCacheSource struct {
 	*fakeSource
 	counts map[string]int64
@@ -436,5 +461,31 @@ func TestSelfMetricsSessionRecordCacheCounters(t *testing.T) {
 	d.source = selfMetricsRecordCacheSource{fakeSource: newFakeSource(), counts: counts}
 	if got := selfMetricsAnswer(t, d, "").Current.Subsystems.Sessions; !reflect.DeepEqual(got, counts) {
 		t.Fatalf("sessions counters=%v, want %v", got, counts)
+	}
+}
+
+func TestSelfMetricsCurrentUsesNewestRuntime(t *testing.T) {
+	clock := newMetricsFakeClock()
+	var n uint64
+	d := &Daemon{selfMetrics: newSelfMetricsManager(&selfMetricsFakeCollector{}, nil, clock.clock())}
+	d.selfMetrics.sampler = wsostelemetry.NewSelfSampler(wsostelemetry.SelfSources{
+		Collector: &selfMetricsFakeCollector{},
+		Runtime: func() wsostelemetry.SelfRuntime {
+			n++
+			return wsostelemetry.SelfRuntime{GCHeapLiveBytes: n * 10, AllocBytesTotal: n * 1000}
+		},
+	}, wsostelemetry.RingBucket, wsostelemetry.RingCapacity)
+	t.Cleanup(d.selfMetrics.close)
+	for i := 0; i < 3; i++ {
+		d.selfMetrics.sampler.Sample(clock.now())
+		clock.advance(wsostelemetry.RingBucket)
+	}
+	// One point per bucket, so the two stored samples stay separate.
+	out := selfMetricsAnswer(t, d, "?window=15m&max_points=720")
+	if out.Current.GCHeapLiveBytes != 30 || out.Current.AllocBytesTotal != 3000 {
+		t.Fatalf("current=%+v", out.Current)
+	}
+	if len(out.Series) != 2 || out.Series[1].GCHeapLiveBytes != 30 || out.Series[1].AllocBytesDelta != 1000 {
+		t.Fatalf("series=%+v", out.Series)
 	}
 }

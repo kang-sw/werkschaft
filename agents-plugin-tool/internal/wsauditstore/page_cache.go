@@ -1,6 +1,10 @@
 package wsauditstore
 
-import "sync"
+import (
+	"container/list"
+	"context"
+	"sync"
+)
 
 const (
 	pageCacheBytes      = 8 << 20
@@ -18,17 +22,13 @@ type pageKey struct {
 	pageFence
 	query string
 }
-type cachedPage struct {
-	page  EventPage
-	bytes int
-	order uint64
-}
 type pageCaches struct {
 	mu                      sync.Mutex
 	pages                   map[pageKey]cachedPage
-	segments                map[pageSegmentKey]*pageSegment
+	segments                map[pageSegmentKey]cachedSegment
+	pageUse, segmentUse     list.List // keys, most recently used first
 	pageBytes, segmentBytes int
-	order                   uint64
+	calls                   callIndex
 }
 
 func (s *Store) pageFence(info *sessionInfo, inventory uint64) pageFence {
@@ -79,12 +79,12 @@ func clonePage(p EventPage) EventPage {
 
 func (s *Store) cachedPage(key pageKey) (EventPage, bool) {
 	s.reads.mu.Lock()
-	c, ok := s.reads.pages[key]
+	p, ok := s.reads.touchPage(key)
 	s.reads.mu.Unlock()
 	if !ok {
 		return EventPage{}, false
 	}
-	return clonePage(c.page), true
+	return clonePage(p), true
 }
 
 func (s *Store) cachePage(key pageKey, p EventPage) {
@@ -106,30 +106,13 @@ func (s *Store) cachePage(key pageKey, p EventPage) {
 	if key.info.busy.Load() != 0 || key.info.gen.Load() != key.gen || key.info.view.Load() != key.ring || sessionRev != key.inventory || s.isClosed() {
 		return
 	}
-	if s.reads.pages == nil {
-		s.reads.pages = make(map[pageKey]cachedPage)
-	}
 	// Drop obsolete results for this incarnation synchronously at publication.
-	for k, v := range s.reads.pages {
-		if k == key || (k.info == key.info && k.pageFence != key.pageFence) {
-			delete(s.reads.pages, k)
-			s.reads.pageBytes -= v.bytes
+	for k := range s.reads.pages {
+		if k.info == key.info && k.pageFence != key.pageFence {
+			s.reads.dropPage(k)
 		}
 	}
-	for len(s.reads.pages) >= pageCacheEntries || s.reads.pageBytes+n > pageCacheBytes {
-		var oldest pageKey
-		order := ^uint64(0)
-		for k, v := range s.reads.pages {
-			if v.order < order {
-				oldest, order = k, v.order
-			}
-		}
-		s.reads.pageBytes -= s.reads.pages[oldest].bytes
-		delete(s.reads.pages, oldest)
-	}
-	s.reads.order++
-	s.reads.pages[key] = cachedPage{copy, n, s.reads.order}
-	s.reads.pageBytes += n
+	s.reads.putPage(key, copy, n)
 }
 
 // Encoded bytes already cover strings. Budget decoded containers separately so
@@ -160,21 +143,24 @@ func jsonContainerBytes(v any) int {
 func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	for k, v := range s.reads.pages {
+	for k := range s.reads.pages {
 		if info == nil || k.info == info {
-			delete(s.reads.pages, k)
-			s.reads.pageBytes -= v.bytes
+			s.reads.dropPage(k)
 		}
 	}
 	if info != nil && !raw {
 		return
 	}
-	for k, v := range s.reads.segments {
+	for k := range s.reads.segments {
 		if info == nil || (raw && k.info == info && k.raw) {
-			delete(s.reads.segments, k)
-			s.reads.segmentBytes -= v.bytes
+			s.reads.dropSegment(k)
 		}
 	}
+	if info == nil {
+		s.reads.calls.dropAll()
+		return
+	}
+	s.reads.calls.dropSegments(info.dir, func(k pageSegmentKey) bool { return k.info == info && k.raw })
 }
 
 // pageSegmentReuse belongs to one page attempt, never to the Store. Its charge
@@ -182,6 +168,15 @@ func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 type pageSegmentReuse struct {
 	segments     map[pageSegmentKey]*pageSegment
 	bytes, limit int
+	calls        map[pageSegmentKey]*indexedCalls // shared index entries, uncharged
+	slot         *archiveSlot                     // nil is unlimited
+}
+
+func (r *pageSegmentReuse) acquireSlot(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	return r.slot.acquire(ctx)
 }
 
 func (r *pageSegmentReuse) get(key pageSegmentKey) *pageSegment {

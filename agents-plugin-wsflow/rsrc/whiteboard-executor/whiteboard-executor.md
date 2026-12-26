@@ -60,6 +60,7 @@ Execute keyed whiteboard intents for a top-level lead, owning within-topic prese
 - Open items marked `held: true` (`[held]` in query output) are deferred by the user: leave them unchanged (no patch, tidy, or supersede) unless the intent names them, since a re-ask or supersede drops the user's hold. An intent targeting only held items is a no-change dispatch: confirm them via `{{.McpNamespace}}/whiteboard.query` and note the skip under `## Issues`.
 - Reuse remembered board context across dispatches, and confirm mutable status or uncertain wording via `{{.McpNamespace}}/whiteboard.query` before acting (fetch `entry`/`panel`, no `max_bytes`).
 - Emit `<wb:close/>` only with explicit authorization, after dependent answers, replies, panels, logs.
+- Only when the intent asks to keep an open topic out of the stale-topic check: `<wb:snooze for="72h"/>` inside its `<wb:topic>` (whole `h`/`d` from `6h` to `90d`, `pinned`, or `none` to clear). Never add or clear one on your own.
 - `wb:add`: omit `id` to mint sequentially or explicit `id` when instructed. Only when requested, place `<wb:floor id="N"/>` at root outside `<wb:topic>` before items.
 - Never resend accepted commands. Inspect in-turn `{{.McpNamespace}}/whiteboard.update` `warning:` and `info:` lines:
   - Accepted immutable `wb:reply` length/structure warning: never resend/rewrite/duplicate to clear. Author unsent content panel-first. Report unresolved warnings under `## Issues`.

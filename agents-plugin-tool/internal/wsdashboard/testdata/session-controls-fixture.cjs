@@ -515,6 +515,8 @@ function createDom(opts = {}) {
     agent,
     hire: opts.hire === undefined ? { enabled: false } : opts.hire,
     plugins: opts.plugins === undefined ? [] : opts.plugins,
+    // Owner HTTP auth slot metadata; undefined answers 404 like a non-local viewer.
+    curlSlots: opts.curlSlots,
     support: opts.support === undefined ? [{
       harness: agent.backend, lead: true, available: true, dashboard_control: true,
       computer_use_access: true, curl_access: true, whiteboard_sidecar: true,
@@ -554,6 +556,10 @@ function createDom(opts = {}) {
     if (call.method === "GET" && pathname === "/api/ext/chat/plugins") {
       return makeResponse(200, { plugins: state.plugins });
     }
+    if (call.method === "GET" && pathname === "/api/http-auth/slots") {
+      if (state.curlSlots === undefined) return makeResponse(404, { error: "not_found" });
+      return makeResponse(200, { slots: state.curlSlots });
+    }
     if (call.method === "GET" && pathname === "/support/choices") {
       return makeResponse(200, { harnesses: state.support });
     }
@@ -564,7 +570,7 @@ function createDom(opts = {}) {
       return makeResponse(200, { ...agent });
     }
     if (call.method === "POST" && pathname === "/agents/" + encodeURIComponent(id) + "/settings") {
-      for (const key of ["whiteboard_sidecar", "conv_history_access", "ext_chat_access", "computer_use_access", "curl_access"]) {
+      for (const key of ["whiteboard_sidecar", "conv_history_access", "ext_chat_access", "computer_use_access", "curl_access", "curl_slot_grants"]) {
         if (call.body && key in call.body) {
           if (key === "curl_access" && !call.body[key]) delete agent.curl_access;
           else agent[key] = call.body[key];

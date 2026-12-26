@@ -23,6 +23,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Backend starts one harness's headless process. A backend owns the
@@ -171,6 +172,7 @@ type StartSpec struct {
 	summarizeCompaction     compactionSummaryFunc
 	priorSummary            func(context.Context) *wscompact.LeadSummary
 	sessionSecret           string
+	liveTokens              wsredact.LiveLookup
 	modelContextWindow      func(string) int64
 	normalizeWerkEffort     func(model, effort string) (string, bool)
 	onWerkEffortUnsupported func(model, requested string, supported []string)
@@ -348,9 +350,18 @@ type recoveryStreamSettlementOwner interface {
 	recoveryStreamOwnsSettlement() bool
 }
 
+// turnStartDependent marks a harness whose mapper drops a turn's items unless
+// it saw that turn start. A steer can promote a running internal turn after
+// its start, so losing records before the boundary can still lose the reply.
+type turnStartDependent interface {
+	replayNeedsTurnStart()
+}
+
 // workerRecoverer reconciles a worker's saved messages after a replay gap.
 // This is separate from turnProber: knowing a harness is idle alone cannot
-// recover a child's final reply or which steered messages it took.
+// recover a child's final reply or which steered messages it took. A Codex
+// worker has none: its saved turn arrives on the mapped stream, which alone
+// settles it (codexTurnRead).
 type workerRecoverer interface {
 	turnProber
 	recoveryReply(startedAt int64) (message, turnErr string, taken []string, err error)
@@ -577,6 +588,10 @@ type Event struct {
 	// ReplayGap (no other part): records left the holder's ring before
 	// they reached this daemon, at this point of the stream.
 	ReplayGap bool
+	// lossBeforeTurn accompanies ReplayLost or ReplayGap when every lost
+	// record precedes the open worker turn. False makes no such claim. The
+	// loss itself is still reported: mappers and summaries depend on it.
+	lossBeforeTurn bool
 	// TurnStart: the harness began a turn. A lead's backend sends it for
 	// every turn, since a turn may start with no send (a background task's
 	// completion, a compaction, a pushed batch); the runner starts one
@@ -584,6 +599,13 @@ type Event struct {
 	TurnStart bool
 	// TurnID correlates a durable boundary or reply to its admitted input.
 	TurnID string
+	// codexTurnID is the Codex turn a TurnStart began or a UserTaken belongs
+	// to. It is separate from TurnID, which filters events against a durable
+	// turn.
+	codexTurnID string
+	// codexRead is the answer to a worker's read of its open Codex turn. It
+	// comes alone first. A finished turn's TurnEnd then carries it again.
+	codexRead *codexTurnRead
 	// Approval is a tool permission prompt now waiting; ApprovalDone names
 	// one (by request id) that is settled: withdrawn by the harness, or its
 	// tool call returned.
@@ -727,6 +749,7 @@ type Event struct {
 	SteerAnswer    *SteerAnswer
 	UserTaken      string
 	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	userItemID     string        // the UserTaken message's Codex item id
 	durableSteerID string
 	// answeredSteers identifies durable receipts included in this model request.
 	answeredSteers    []string
@@ -816,6 +839,8 @@ func hasReportedCost(c wsmeta.ReportedCost) bool {
 type SteerAnswer struct {
 	Refusal string
 	Text    string
+	// request is the id of the Codex request this answers.
+	request string
 }
 
 // compactSteerReply acknowledges guidance without accounting for a report.

@@ -119,8 +119,14 @@ func agyShardNeutralDir() string {
 	return string(filepath.Separator)
 }
 
-func agyShardProfile(argv []string, slotHome string, env []string) string {
-	return shardProfile(argv, normalizeAgySlotHome(slotHome), agyScrubHostedSessionEnv(env))
+// agyShardEnv is the environment of a shared host of role: scrubbed of
+// per-session state and carrying the worker marker unless role is lead.
+func agyShardEnv(env []string, role string) []string {
+	return shardRoleEnv(agyScrubHostedSessionEnv(env), role)
+}
+
+func agyShardProfile(role string, argv []string, slotHome string, env []string) string {
+	return shardProfile(role, argv, normalizeAgySlotHome(slotHome), agyShardEnv(env, role))
 }
 
 func agyBuildShardKey(spec StartSpec, resolvedArgv []string, slotHome string, env []string) wsholder.ShardKey {
@@ -131,7 +137,7 @@ func agyBuildShardKey(spec StartSpec, resolvedArgv []string, slotHome string, en
 	return wsholder.ShardKey{
 		Harness: BackendAgy,
 		Slot:    wscred.NormalizeAccountSlotID(spec.AccountSlotID),
-		Profile: agyShardProfile(resolvedArgv, slotHome, env),
+		Profile: agyShardProfile(shardRole(spec), resolvedArgv, slotHome, env),
 		CredGen: credGen,
 	}
 }

@@ -416,7 +416,8 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
-	bindTestAlertHistory(t, f.d)
+	// The dashboard page's rail reads the lock view.
+	bindBrowserShellServices(t, f.d)
 
 	now := time.Now()
 	for i := 1; i <= 5; i++ {

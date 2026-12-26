@@ -184,6 +184,7 @@ func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err e
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer compaction guidance: %v\n", c.rec.ReplyID, err)
 		return id, err, false
 	}
+	c.noteCodexGuidance(text)
 	line, meta := fmt.Sprintf("agent %s: compaction guidance steer sent", c.rec.ReplyID), map[string]any{}
 	if id != "" {
 		line += " " + id

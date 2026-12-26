@@ -303,9 +303,10 @@ func (d *Daemon) lockBoardIncarnation(replyID string, token *string) (func(), bo
 }
 
 // DashboardAnswerSource records a durable board revision after a successful
-// dashboard answer send. Implementations must tolerate repeated inbox IDs.
+// dashboard answer send. items and topics are the board item IDs and topic
+// names the send answered. Implementations must tolerate repeated inbox IDs.
 type DashboardAnswerSource interface {
-	RecordDashboardAnswer(Registration, string, time.Time) error
+	RecordDashboardAnswer(reg Registration, id string, at time.Time, items, topics []string) error
 }
 
 // ErrDashboardAnswerIdentity marks a journal entry whose registered identity
@@ -351,7 +352,8 @@ func (d *Daemon) scheduleAnswerReplay(reg Registration) {
 				// Replay owns the journal scan/unlink lock, never a board lock.
 				d.inboxMu.Unlock()
 				defer d.inboxMu.Lock()
-				err := source.RecordDashboardAnswer(reg, id, time.UnixMilli(entry.SentAt))
+				items, topics := answeredTargets(entry)
+				err := source.RecordDashboardAnswer(reg, id, time.UnixMilli(entry.SentAt), items, topics)
 				if err != nil {
 					attempts[id]++
 					if retryDashboardAnswer(err, attempts[id]) {
@@ -387,6 +389,17 @@ func (d *Daemon) scheduleAnswerReplay(reg Registration) {
 			}
 		}
 	}()
+}
+
+// answeredTargets lists the board item IDs and topic names entry answers.
+func answeredTargets(entry wsinbox.Entry) (items, topics []string) {
+	for _, chip := range entry.Chips {
+		items = append(items, chip.ID)
+	}
+	for _, note := range entry.Topics {
+		topics = append(topics, note.Topic)
+	}
+	return items, topics
 }
 
 func hasBoardAnswer(req messageRequest) bool {

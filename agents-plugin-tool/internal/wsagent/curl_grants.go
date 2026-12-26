@@ -126,6 +126,37 @@ func (r *Runner) SetCurlSlotGrants(id string, ids []string) (State, error) {
 	return r.act(id, func(c *conv) error { return c.setCurlSlotGrants(ids) })
 }
 
+// GrantCurlSlot adds one slot to a running or parked top-level lead's grant
+// list, keeping every grant it already holds. It is the owner's explicit
+// grant-on-save choice for the session that requested the slot, so it never
+// wakes a closed, historical, or archived session: those fail with 409.
+// Merging under the grant writers' lock in the loop makes concurrent grant
+// edits and a purge serialize with it instead of overwriting each other.
+func (r *Runner) GrantCurlSlot(id, slot string) error {
+	if !curlSlotIDValid(slot) {
+		return badRequest("invalid curl_slot_grants slot ID")
+	}
+	release := r.lockCurlSlotGrants()
+	defer release()
+	r.mu.Lock()
+	resident := r.convs[id] != nil || r.parked[id]
+	r.mu.Unlock()
+	if !resident {
+		return &requestError{status: http.StatusConflict, msg: "the session is not running"}
+	}
+	_, err := r.act(id, func(c *conv) error {
+		current := c.record().CurlSlotGrants
+		if slices.Contains(current, slot) {
+			if !c.record().topLevelInteractiveLead() {
+				return curlSlotGrantsRefusal()
+			}
+			return nil
+		}
+		return c.commitCurlSlotGrants(append(slices.Clone(current), slot), false)
+	})
+	return err
+}
+
 // setCurlSlotGrants runs in the loop; the caller holds lockCurlSlotGrants.
 func (c *conv) setCurlSlotGrants(ids []string) error {
 	return c.commitCurlSlotGrants(ids, false)

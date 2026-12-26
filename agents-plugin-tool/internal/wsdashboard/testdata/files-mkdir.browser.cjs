@@ -20,12 +20,12 @@ const tables = path.resolve(__dirname, '../../wsi18n/tables');
         window.wsTn = window.wsT;
         window.WsCards = { icon: () => '<svg width="16" height="16"></svg>', register() {} };
         window.requests = []; window.entries = [{ name: 'src', dir: true }];
-        window.failStatus = 0; window.lastSelection = null;
+        window.failStatus = 0; window.failBody = ''; window.lastSelection = null;
         window.fetch = async (url, init = {}) => {
           const u = new URL(url, 'http://fixture');
           requests.push({ url: u.pathname, method: init.method || 'GET', body: init.body && JSON.parse(init.body) });
           if (u.pathname.endsWith('/mkdir')) {
-            if (window.failStatus) return { ok: false, status: window.failStatus, text: async () => JSON.stringify({ error: 'raw backend English', code: 'test' }) };
+            if (window.failStatus) return { ok: false, status: window.failStatus, text: async () => window.failBody };
             const body = JSON.parse(init.body);
             window.entries.push({ name: body.name, dir: true, ign: body.name === 'ignored' });
             return { ok: true };
@@ -104,17 +104,23 @@ const tables = path.resolve(__dirname, '../../wsi18n/tables');
     assert.equal(await page.locator('.picker-select').isDisabled(), false);
     assert.equal(await page.evaluate(() => requests.find(r => r.method === 'POST').url), '/s/host0/fs/mkdir');
     console.log('PASS: local folder picker without post hook updates footer selection');
+    // The daemon's error text wins; the localized text per status is the
+    // fallback for a response that carries none.
+    const serverError = JSON.stringify({ error: 'raw backend English', code: 'test' });
     for (const [status, key] of [[409, 'js.files.mkdir.exists'], [400, 'js.files.mkdir.invalid'], [403, 'js.files.mkdir.refused'], [500, 'js.files.failed']]) {
-      await mount(); await page.evaluate(status => { window.failStatus = status; }, status);
-      await create('keep input');
-      await page.waitForFunction(key => document.querySelector('.fmkdir .fmkdir-error').textContent === labels[key], key);
-      assert.equal(await page.locator('.fmkdir input').inputValue(), 'keep input');
-      assert(await page.locator('.fmkdir input').evaluate(n => n === document.activeElement));
-      await page.locator('.fmkdir input').press('Escape');
-      assert.equal(await page.locator('.fmkdir').isVisible(), false);
-      assert.equal(await page.evaluate(() => requests.filter(r => r.method === 'POST').length), 1);
+      for (const body of [serverError, '']) {
+        await mount(); await page.evaluate(([status, body]) => { window.failStatus = status; window.failBody = body; }, [status, body]);
+        await create('keep input');
+        const want = body ? 'raw backend English' : await page.evaluate(key => labels[key], key);
+        await page.waitForFunction(want => document.querySelector('.fmkdir .fmkdir-error').textContent === want, want);
+        assert.equal(await page.locator('.fmkdir input').inputValue(), 'keep input');
+        assert(await page.locator('.fmkdir input').evaluate(n => n === document.activeElement));
+        await page.locator('.fmkdir input').press('Escape');
+        assert.equal(await page.locator('.fmkdir').isVisible(), false);
+        assert.equal(await page.evaluate(() => requests.filter(r => r.method === 'POST').length), 1);
+      }
     }
-    console.log('PASS: localized 400/403/409/500 errors preserve input and focus; Escape cancels');
+    console.log('PASS: 400/403/409/500 show the server text or the localized fallback, preserving input and focus; Escape cancels');
     await mount();
     await create('../bad');
     assert.equal(await page.evaluate(() => requests.filter(r => r.method === 'POST').length), 0);

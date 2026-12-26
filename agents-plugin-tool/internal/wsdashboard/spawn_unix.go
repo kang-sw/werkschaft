@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/wspathenv"
 )
 
@@ -19,13 +20,13 @@ import (
 func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, _ detachMode, extraEnv ...string) (*exec.Cmd, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
+	// Environ carries PWD for dir.
+	env := childenv.ScrubInheritedGoTmp(cmd.Environ(), false)
 	if runtime.GOOS == "darwin" {
 		// Match the PATH a launchd relay job provides.
-		// Environ carries PWD for dir.
-		cmd.Env = append(wspathenv.DarwinFallback(cmd.Environ()), extraEnv...)
-	} else if len(extraEnv) > 0 {
-		cmd.Env = append(cmd.Environ(), extraEnv...)
+		env = wspathenv.DarwinFallback(env)
 	}
+	cmd.Env = append(env, extraEnv...)
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}

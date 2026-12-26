@@ -285,7 +285,7 @@ func (h *Hosted) syncLockJobs() {
 	for _, j := range h.hud.active {
 		r := j.row
 		if r.LockDomain != "" && !r.Terminal() {
-			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, CallReason: r.CallReason, Command: displayCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
+			next[r.LockDomain] = LockMeta{ExecID: r.ID, Owner: r.Owner, Lane: r.LockLane, Profile: r.LockProfile, ETA: r.LockETA, Notice: r.LockNotice, CallReason: r.CallReason, Command: h.shownCommand(r), Cwd: r.Cwd, StartedAt: r.StartedAt, TimeoutSec: r.LockTimeoutSec, Sync: append([]string(nil), r.LockSync...), Fetch: append([]string(nil), r.LockFetch...), Exclusive: r.LockExclusive, Priority: r.LockPriority, JobBreakaway: r.LockJobBreakaway}
 		}
 	}
 	h.mu.Unlock()

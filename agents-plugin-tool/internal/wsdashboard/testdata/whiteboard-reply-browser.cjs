@@ -63,6 +63,7 @@ const metrics = {};
       // during the longer resize phase are unrelated to replies.
       tab.on('console', m => { if (m.type() === 'error' && !/\/api\/(locks|alerts\/history)\b/.test(m.location().url || '')) consoleErrors.push(m.text() + ' ' + JSON.stringify(m.location())); });
       tab.on('pageerror', e => errors.push(e.message));
+      tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
       tab.on('request', () => { requests++; });
       await tab.route('**/favicon.ico', route => route.fulfill({ status: 204 }));
       await tab.goto(base + '/s/boardsession');

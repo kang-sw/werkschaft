@@ -25,7 +25,9 @@ function take(rid, route, dir) {
   r.taken = true; return r;
 }
 async function answer(r, body) { r.resolve({ ok: true, json: () => body }); await settle(); }
-async function refuse(r) { r.resolve({ ok: false, status: 404, text: () => Promise.resolve('refused') }); await settle(); }
+async function refuse(r, body = 'not found\n') { r.resolve({ ok: false, status: 404, text: () => Promise.resolve(body) }); await settle(); }
+// What a daemon without the route answers, as opposed to a refused folder.
+const NO_ROUTE = '404 page not found\n';
 function listing(root, entries, session) { return { root, name: root.split('/').pop(), abs: root, sep: '/', session: !!session, entries: entries || [{ name: 'src', dir: true }, { name: 'main.go' }, { name: '.env' }, { name: 'ignored', dir: true, ign: true }] }; }
 function event(n, type, extra) { var e = Object.assign({ target: n, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }, extra); n.fire(type, e); return e; }
 function key(n, key) { return event(n, 'keydown', { key }); }
@@ -518,10 +520,18 @@ async function gitMarksChecks() {
   await answer(req, pending([{ name: 'src', dir: true }, { name: 'kept' }]));
   var first = take('marks', 'git-marks');
   check('pending differs from clean', x.at('[data-entry="kept"]').getAttribute('data-marks'), 'pending');
+  check('pending draws one mark, after the tree row content', [x.at('[data-entry="kept"]').querySelector('.gmk').textContent, x.at('[data-path="src"]').children[0].className], ['…', 'ch']);
   event(x.at('[data-entry="kept"]'), 'click', { ctrlKey: true });
   x.at('.fdirectory').scrollTop = 47; event(x.at('.fdirectory'), 'scroll');
-  await answer(first, overlay('', { kept: { st: 'M' } }, [{ name: 'deleted', gone: true, st: 'D' }]));
+  await answer(first, overlay('', { kept: { st: 'M' }, deleted: { st: 'D' } }, [{ name: 'deleted', gone: true, st: 'D' }]));
   check('overlay merges deletes and preserves selection and scroll', [x.all('.fentry').map(n => n.getAttribute('data-entry')), x.instance.selection().path, x.at('.fdirectory').scrollTop, x.at('[data-entry="kept"]').getAttribute('data-marks')], [['src', 'deleted', 'kept'], 'kept', 47, 'ready']);
+  function markOf(path) { var row = x.at('[data-entry="' + path + '"]'), m = row.querySelector('.gmk'); return m && [m.textContent, m.title, row.getAttribute('aria-description'), row.classList.contains('gm'), row.querySelectorAll('.gmk').length]; }
+  var modified = ['M', 'js.files.st.m', 'js.files.st.m', true, 1];
+  check('marks survive the reconciling render', [markOf('kept'), markOf('deleted')], [modified, ['D', 'js.files.st.d', 'js.files.st.d', true, 1]]);
+  x.all('.fview-modes button')[1].click();
+  check('a mark survives a re-render in another view', markOf('kept'), modified);
+  x.all('.fview-modes button')[0].click();
+  check('a mark survives switching back', markOf('kept'), modified);
   x.instance.shown();
   await answer(take('marks', 'list'), pending([{ name: 'src', dir: true }, { name: 'kept' }]));
   var stale = take('marks', 'git-marks');
@@ -530,8 +540,9 @@ async function gitMarksChecks() {
   var fresh = take('marks', 'git-marks', 'src');
   await answer(stale, overlay('', {}, [{ name: 'stale', gone: true }]));
   check('navigation rejects stale overlay', !!x.at('[data-entry="stale"]'), false);
-  await refuse(fresh);
+  await refuse(fresh, NO_ROUTE);
   check('404 keeps filenames but marks unavailable', x.at('[data-entry="src/inside"]').getAttribute('data-marks'), 'unavailable');
+  check('unavailable marks draw nothing', !!x.at('[data-entry="src/inside"]').querySelector('.gmk'), false);
   var before = requests.filter(r => r.url.pathname.endsWith('/git-marks')).length;
   x.instance.shown(); await answer(take('marks', 'list'), pending([{ name: 'src', dir: true }]));
   await answer(take('marks', 'list', 'src'), pending([{ name: 'inside' }], 'src'));
@@ -565,6 +576,27 @@ async function gitMarksChecks() {
   check('expanded overlays render once', win.overlayRenders, renders + 1);
   delete win.requestAnimationFrame;
   batch.instance.destroy();
+
+  // A folder outside every session root answers gitAllowed: false.
+  var denied = explorer('denied-marks'); denied.instance.shown();
+  await answer(take('denied-marks', 'list'), pending([{name:'src', dir:true}, {name:'kept'}]));
+  await answer(take('denied-marks', 'git-marks'), Object.assign(overlay(''), { gitAllowed: false, repo: false }));
+  check('an unavailable listing holds no mark node', [denied.at('[data-entry="kept"]').getAttribute('data-marks'), denied.at('[data-path="src"]').getAttribute('data-marks'), denied.all('.gmk').length], ['unavailable', 'unavailable', 0]);
+  denied.instance.destroy();
+
+  // Three flights start; an unsupported answer must also clear the two queued
+  // listings, whose rows are already drawn as pending.
+  var queued = explorer('queued-marks'); queued.instance.shown();
+  await answer(take('queued-marks', 'list'), listing('/marks', [{name:'kept'}], true));
+  var folders = {'': pending(['a','b','c','d'].map(name => ({name, dir:true})))};
+  ['a','b','c','d'].forEach(folder => folders[folder] = pending([{name:'child', dir:true}], folder));
+  win.overlayHarness(folders);
+  var waiting = () => queued.at('[data-path="d/child"]');
+  check('queued listing is drawn pending', [waiting().getAttribute('data-marks'), waiting().querySelector('.gmk').textContent], ['pending', '…']);
+  await refuse(take('queued-marks', 'git-marks', ''), NO_ROUTE);
+  check('unsupported overlay leaves no pending mark on queued listings', ['c/child', 'd/child'].map(p => { var row = queued.at('[data-path="' + p + '"]'); return [row.getAttribute('data-marks'), !!row.querySelector('.gmk')]; }), [['unavailable', false], ['unavailable', false]]);
+  for (var held of ['a', 'b']) await answer(take('queued-marks', 'git-marks', held), overlay(held));
+  queued.instance.destroy();
 
   var filtered = explorer('filtered-marks'); filtered.instance.shown();
   await answer(take('filtered-marks', 'list'), pending([{name:'kept'}, {name:'secret'}]));

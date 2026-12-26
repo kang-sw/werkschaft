@@ -227,7 +227,6 @@
     }
     railSettingsMark();
     if (shOn) shSend(shOn, "settings-closed");
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
     });
@@ -328,6 +327,7 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    ent.docId = null;
     shCamBump(ent);
   }
   function shSwapped(ent, m) {
@@ -601,7 +601,6 @@
     rid = id;
     root.setAttribute("data-rid", id);
     railMarks();
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("route");
     doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: id, path: location.pathname } }));
   }
   function shShow(ent, from) {
@@ -711,6 +710,7 @@
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
     shCamBump(shOn);
+    shOn.docId = null;
     shOn.loaded = false;
     shOn.ready = false;
     shOn.settingsSent = false;

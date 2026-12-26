@@ -91,6 +91,8 @@
 @media (max-width: 600px) {
   .shell-bottom .bot-btn.memo-count { width: auto; padding: 0 5px; }
 }
+/* The measured label fold (rail.js botLabelRoom mirrors the padding) keeps the count too. */
+.shell-bottom.bu-icons .bot-btn.memo-count { width: auto; padding: 0 5px; }
 @media (hover: none) { .memo-note .memo-delete { opacity: 1; } }
 @media (min-width: 1600px) {
   .rail-open .rail { position: relative; transform: translateY(-3px); box-shadow: var(--wb-shadow-hi); transition: transform .18s ease; }

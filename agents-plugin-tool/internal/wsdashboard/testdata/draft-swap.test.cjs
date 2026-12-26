@@ -91,7 +91,8 @@ function renderer(db, legacy, rid) {
   });
   vm.createContext(ctx);
   vm.runInContext(block, ctx);
-  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: [], refs: [], open: {}, tab: '' });
+  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: [], refs: [],
+    selections: [], capsules: [], mentions: [], open: {}, tab: '' });
   return ctx;
 }
 // swap ends the session the page shows and binds the next, as resetSession
@@ -268,6 +269,115 @@ test('input deduplication belongs to its session even when a swap leaves its key
   assert.equal(JSON.parse(legacy.get(legacyKey('B'))).text, 'same text');
   assert.deepEqual(db.writes, []);
 });
+
+// Hold the boot save at its row lock, leaving the recovery read free to finish.
+async function recoverForUnload(setup = () => {}) {
+  const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A');
+  swap(page, 'B');
+  // The older swap helper deliberately leaves the input key behind.
+  page.draftCommittedContent = page.draftInputKey = page.draftWriteContent = null;
+  page.draftDatabase = async () => db;
+  const gate = Promise.withResolvers(), lock = page.captureLock;
+  page.captureLock = (row, action) => page.draftLoaded ? gate.promise.then(action) : lock(row, action);
+  let unload;
+  page.framed = false;
+  page.doc.addEventListener = () => {};
+  page.addEventListener = (name, fn) => { if (name === 'beforeunload') unload = fn; };
+  vm.runInContext(src.slice(end), page);
+  setup(page, db, legacy);
+  page.startDraftRecovery();
+  await page.draftReady;
+  return { page, legacy, gate, vetoes() {
+    let prevented = false;
+    unload({ preventDefault() { prevented = true; } });
+    return prevented;
+  } };
+}
+
+test('empty recovery allows unload during the boot save until the first edit', async () => {
+  const { page, gate, vetoes } = await recoverForUnload();
+  assert.ok(page.draftWrite && page.draftUnsaved);
+  assert.equal(vetoes(), false);
+  page.ctext.value = 'x';
+  assert.equal(vetoes(), true);
+  gate.resolve();
+  assert.ok(await page.saveDraft());
+  assert.equal(vetoes(), false);
+});
+
+test('input already present when recovery starts still vetoes', async () => {
+  const { page, gate, vetoes } = await recoverForUnload(page => { page.ctext.value = 'x'; });
+  assert.equal(vetoes(), true);
+  gate.resolve();
+  assert.ok(await page.draftWrite);
+});
+
+test('clearing restored text vetoes until the empty draft commits', async () => {
+  const { page, legacy, gate, vetoes } = await recoverForUnload((page, db, legacy) => {
+    legacy.set(legacyKey(page.rid), JSON.stringify({ ...page.readDraft(), text: 'saved' }));
+  });
+  assert.equal(page.ctext.value, 'saved');
+  page.ctext.value = '';
+  assert.equal(vetoes(), true);
+  assert.ok(legacy.has(legacyKey(page.rid)));
+  gate.resolve();
+  assert.ok(await page.saveDraft());
+  assert.equal(legacy.has(legacyKey(page.rid)), false);
+  assert.equal(vetoes(), false);
+});
+
+test('a failed empty boot save vetoes through the retry', async () => {
+  const { page, gate, vetoes } = await recoverForUnload();
+  gate.reject(new Error('lock failed'));
+  assert.equal(await page.draftWrite, false);
+  assert.equal(page.draftCommittedContent, null);
+  page.captureLock = (row, action) => Promise.resolve().then(action);
+  assert.equal(vetoes(), true);
+  assert.ok(await page.draftWrite);
+  assert.equal(vetoes(), false);
+});
+
+function withDraft(fields) {
+  return page => {
+    const read = page.readDraft;
+    page.readDraft = () => ({ ...read(), ...fields });
+  };
+}
+
+for (const [name, setup] of Object.entries({
+  'active row without matching legacy text': (page, db) => {
+    db.rows.set(page.rid, { active: { base: 'older', projection: 'other', draft: { text: 'other' }, images: [] } });
+  },
+  'recovered delivery': (page, db) => {
+    db.rows.set(page.rid, { deliveries: { id: delivery('id', 'unsent') } });
+    page.restoreDeliveries = () => {}; // Exercise the delivery check independently of outbox.
+  },
+  'outbox entry': page => { page.outbox.push({ acked: true }); },
+  'image without a marker': page => { page.imgs.push({ n: 1, blob: new Blob(['image']) }); },
+  'protected row': page => { page.draftCaptureRow = {}; },
+  'failed read after observing protection': page => {
+    page.draftCaptureReadFailed = page.draftCaptureObserved = true;
+  },
+  'pending cancel from a prior visit': page => {
+    page.pendingCancelRestores.set(page.rid, new Map([['id', { saved: true }]]));
+    page.flushCancelRestores = () => {};
+  },
+  'held exit': page => { page.draftExitHeld = true; },
+  'ambiguous recovery': page => { page.draftActiveAmbiguity = {}; },
+  selections: withDraft({ selections: [{}] }),
+  capsules: withDraft({ capsules: [{}] }),
+  mentions: withDraft({ mentions: [{}] }),
+  'open details': withDraft({ open: { details: true } }),
+  'board tab': withDraft({ tab: 'board' }),
+})) {
+  test('empty-looking recovery leaves the baseline unset for ' + name, async () => {
+    const { page, gate } = await recoverForUnload(setup);
+    assert.equal(page.ctext.value, '');
+    assert.equal(page.draftCommittedContent, null);
+    gate.resolve();
+    await page.draftWrite;
+  });
+}
 
 test('beforeunload vetoes a changed save synchronously and leaves clean input alone', async () => {
   const db = keyedDB(), legacy = new Map(), page = renderer(db, legacy, 'A'), listeners = new Map();

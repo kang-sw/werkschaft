@@ -308,3 +308,74 @@ func TestCoreShardExpiredExitRequiresDurabilityAndCurrentOwner(t *testing.T) {
 		})
 	}
 }
+
+// Stop on a retiring generation ends the child and delivers its exit, but the
+// acknowledgement waits until the generation takes requests again. That is
+// neither a daemon shutdown nor an unknown holder.
+func TestCoreShardRetiringStopReturnsExitAckPending(t *testing.T) {
+	f := newCoreShardFixture(t)
+	var persisted atomic.Int32
+	f.h.opts.OnExit = func(wsholder.Descriptor, wsholder.Exit) error { persisted.Add(1); return nil }
+	sink := newShardRecorderSink()
+	f.h.AddSink(sink)
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	p := coreShardSpawn(t, f, f.h, id)
+	e := entryOf(f.h, id)
+	setRetiring := func(retiring bool) {
+		f.h.mu.Lock()
+		f.g.retiring = retiring
+		f.h.mu.Unlock()
+	}
+	setRetiring(true)
+	// The second Stop is the runner's next start asking about the same holder.
+	for attempt := 1; attempt <= 2; attempt++ {
+		err := f.h.Stop(id)
+		if !errors.Is(err, wsholder.ErrExitAckPending) || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, wsholder.ErrUnknownHolder) {
+			t.Fatalf("stop %d on a retiring generation = %v, want only ErrExitAckPending", attempt, err)
+		}
+		wstestutil.WaitSignal(t, "stopped child ended", p.done)
+		e.persistMu.Lock()
+		f.h.mu.Lock()
+		fenced := f.h.entries[id] == e && e.exitSeen && !e.status.Acked && !e.shardDurable && e.coreShardRetry != nil
+		f.h.mu.Unlock()
+		e.persistMu.Unlock()
+		if !fenced || persisted.Load() != 0 || f.wire.count("ack") != 0 || coreShardExitCount(sink, id) != 1 {
+			t.Fatalf("stop %d: fenced=%v durable=%d ack=%d exits=%d", attempt, fenced, persisted.Load(), f.wire.count("ack"), coreShardExitCount(sink, id))
+		}
+	}
+	setRetiring(false)
+	wstestutil.Wait(t, "deferred acknowledgement completed", func() (bool, string) {
+		f.h.mu.Lock()
+		defer f.h.mu.Unlock()
+		return f.h.entries[id] == nil && e.status.Acked, fmt.Sprintf("acked=%v err=%v", e.status.Acked, e.persistErr)
+	})
+	if persisted.Load() != 1 || f.wire.count("ack") != 1 || coreShardExitCount(sink, id) != 1 {
+		t.Fatalf("durable=%d ack=%d exits=%d", persisted.Load(), f.wire.count("ack"), coreShardExitCount(sink, id))
+	}
+	if err := f.h.Stop(id); !errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrExitAckPending) {
+		t.Fatalf("stop after the acknowledgement = %v, want ErrUnknownHolder", err)
+	}
+}
+
+// A daemon shutdown and a failed exit write keep their own errors.
+func TestCoreShardExitAckPendingExcludesOtherFailures(t *testing.T) {
+	f := newCoreShardFixture(t)
+	injected := errors.New("injected durable callback failure")
+	f.h.opts.OnExit = func(wsholder.Descriptor, wsholder.Exit) error { return injected }
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	coreShardSpawn(t, f, f.h, id)
+	if err := f.h.Stop(id); !errors.Is(err, injected) || errors.Is(err, wsholder.ErrExitAckPending) {
+		t.Fatalf("stop with a failed exit write = %v, want the write failure", err)
+	}
+	setStopping := func(stopping bool) {
+		f.h.mu.Lock()
+		f.h.stopping = stopping
+		f.h.mu.Unlock()
+	}
+	setStopping(true)
+	defer setStopping(false)
+	_, err := f.h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"})
+	if !errors.Is(err, wsholder.ErrStopping) || errors.Is(err, wsholder.ErrExitAckPending) {
+		t.Fatalf("launch during shutdown = %v, want ErrStopping", err)
+	}
+}

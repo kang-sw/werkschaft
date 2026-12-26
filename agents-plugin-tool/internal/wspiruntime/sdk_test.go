@@ -13,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -71,6 +73,9 @@ func TestSDKColdExtraction(t *testing.T) {
 				t.Error("missing Pi attribution")
 			}
 		case "pi-mux-host.mjs":
+			if !bytes.Contains(data, []byte(strconv.Quote(wsharnessenv.WorkerMarker))) {
+				t.Errorf("SDK host missing worker marker %q", wsharnessenv.WorkerMarker)
+			}
 			for _, marker := range []string{"--mux", "--stdio", "--pty", "--print", "--login", "WSLOGIN ",
 				"ws-pi-login:", "WS_PI_LOGIN_ACTION", "prompt_cancel", "ws-pi-rpc-bridge", "builtin:ws-bridge",
 				"after_provider_response", "quickjs.wasm", "photon_rs_bg.wasm"} {
@@ -391,6 +396,11 @@ func TestSDKBridgeSourceContract(t *testing.T) {
 	}
 	if strings.Contains(bridge, "process.env") {
 		t.Error("MCP bridge must receive credentials exclusively through private open")
+	}
+	// The one JS copy of the marker must match the Go refusal check.
+	host := string(readFixture(t, "../../scripts/pi-sdk-poc/pi-mux-host.mjs"))
+	if want := fmt.Sprintf("const workerMarker = %q;", wsharnessenv.WorkerMarker); !strings.Contains(host, want) {
+		t.Errorf("pi-mux-host.mjs missing %q", want)
 	}
 	for _, path := range []string{"pi_login_bridge.mjs", "pirpc_bridge.mjs",
 		"../../scripts/pi-sdk-poc/pi-mux-host.mjs", "../../scripts/pi-sdk-poc/rpc-session.mjs"} {

@@ -287,7 +287,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	}
 	h.send(id, "two")
 	eventually(t, "the second message", func() bool { return len(h.userInputs(holder)) == 2 })
-	if got := h.userInputs(holder)[1]; got != h.envelope("two") {
+	if got := h.userInputs(holder)[1]; got != withRejoinPosture(h.envelope("two")) {
 		t.Fatalf("second input repeated startup state: %q", got)
 	}
 	if n := len(manual.list()); n != 1 {
@@ -697,7 +697,7 @@ func TestLeadMailWaitsForTheRejoin(t *testing.T) {
 	}
 	h.holders.out(holder, replyLine("u1", "first"), resultLine(), stateLine(HarnessIdle))
 	eventually(t, "the mail turn", func() bool {
-		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), "From a@x: ping\n\nFrom b@x: more"})
+		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), withRejoinPosture("From a@x: ping\n\nFrom b@x: more")})
 	})
 	if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 || h.holders.opCount("stop") != 0 {
 		t.Fatalf("the session keeps its one process: %v", h.holders.opList())

@@ -315,6 +315,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		mailWake:                   opts.MailWake,
 		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
+		rationaleCorpusCache:       opts.RationaleCorpusCache,
 		broker:                     newBroker(stats),
 		stats:                      stats,
 		refreshInterval:            opts.refreshInterval,
@@ -351,6 +352,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		clipboard:                  opts.clipboard,
 		hireWake:                   make(chan struct{}, 1),
 		hireDone:                   make(chan struct{}),
+		httpAuthProposals:          httpAuthProposalQueue{wake: make(chan struct{}, 1), done: make(chan struct{})},
 		meta:                       metaStore,
 		metaSnap:                   metaSnap,
 		screenshotPlaywrightModule: opts.ScreenshotPlaywrightModule,
@@ -782,6 +784,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		audit = s.Counters
 	}
 	d.selfMetrics = newSelfMetricsManager(wsostelemetry.NewSelfCollector(), audit, realLockMetricsClock())
+	if opts.Pprof {
+		d.selfMetrics.capture = newSelfMetricsCapture(d.selfMetrics, opts.Dir, opts.Version, opts.BuildTime, opts.ProfileCalls, logw)
+	}
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
@@ -789,6 +794,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 	}()
 	go d.hireLoop()
+	go d.httpAuthProposalLoop()
 	go d.lockMetrics.run(d.stop)
 	go d.selfMetrics.run(d.stop)
 	if d.index != nil {

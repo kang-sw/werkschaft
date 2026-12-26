@@ -153,6 +153,11 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			}
 			unknown = append(unknown, argument)
 		}
+		if len(unknown) > 0 && s.targetsHTTPAuthRequest(name, arguments) {
+			for i, argument := range unknown {
+				unknown[i] = httpAuthRequestArgumentName(argument)
+			}
+		}
 		sort.Strings(unknown)
 	}
 

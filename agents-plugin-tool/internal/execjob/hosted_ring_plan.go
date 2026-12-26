@@ -57,6 +57,7 @@ type windowChunk struct {
 	key     ChunkKey
 	gen     uint64
 	records []ChunkRecord
+	context bool // holds only context bytes, none of the window's own
 }
 
 // captureRecords copies only record headers intersecting the window. Projected
@@ -102,7 +103,9 @@ func captureRecords(records []ChunkRecord, s Stream, from, to int64) []ChunkReco
 	return out
 }
 
-func (j *JobOutput) windowPlan(s Stream, offset int64, tail bool, limit int64, resident, promote bool) readPlan {
+// windowPlan captures one run's bytes for a read of at most limit bytes, and up
+// to margin bytes of context on each side of them where the run still has any.
+func (j *JobOutput) windowPlan(s Stream, offset int64, tail bool, limit, margin int64, resident, promote bool) readPlan {
 	r := j.rings
 	if !resident {
 		j.hydrateRead()
@@ -114,13 +117,17 @@ func (j *JobOutput) windowPlan(s Stream, offset int64, tail bool, limit int64, r
 		r.mu.Lock()
 		r.sweepLocked()
 		p := selectRun(j.runsLocked(s, resident, unavailable), j.written[s], offset, tail)
-		from, to := planBounds(p, tail, limit)
+		first, last := planBounds(p, tail, limit)
+		from, to := first, last
+		if first < last {
+			from, to = max(p.run.start, first-margin), min(p.run.end, last+margin)
+		}
 		var chunks []windowChunk
 		j.eachChunkLocked(func(c *outChunk) {
 			if unavailable[c] || c.meta.First[s] >= to || c.meta.End[s] <= from {
 				return
 			}
-			w := windowChunk{c: c, key: c.meta.ChunkKey, gen: c.putGeneration}
+			w := windowChunk{c: c, key: c.meta.ChunkKey, gen: c.putGeneration, context: c.meta.First[s] >= last || c.meta.End[s] <= first}
 			w.records = captureRecords(c.records, s, from, to)
 			if len(w.records) > 0 || (!resident && c.cold == coldCommitted && r.opts.Cold != nil) {
 				chunks = append(chunks, w)
@@ -156,6 +163,9 @@ func (j *JobOutput) windowPlan(s Stream, offset int64, tail bool, limit int64, r
 				r.mu.Unlock()
 			}
 			if err != nil || !ok {
+				if w.context {
+					continue // The window itself is whole; only its context is short.
+				}
 				if unavailable == nil {
 					unavailable = make(map[*outChunk]bool)
 				}

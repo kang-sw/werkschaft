@@ -14,6 +14,20 @@
     function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
     function prevMeaningful(node) { for (var p = node.previousSibling; p; p = p.previousSibling) if (isMeaningful(p)) return p; return null; }
     function nextMeaningful(node) { for (var p = node.nextSibling; p; p = p.nextSibling) if (isMeaningful(p)) return p; return null; }
+    function isTrailingFillerBr(node, root) {
+      if (nextMeaningful(node)) return false;
+      var p = node.parentNode;
+      if (!p) return false;
+      if (p === root || /^(DIV|P)$/.test(p.nodeName)) return true;
+      for (var cur = p; cur && cur !== root; cur = cur.parentNode) {
+        if (cur.nodeType !== 1 || !isMeaningful(cur) || (cur.hasAttribute && cur.hasAttribute("data-wsc-kind"))) return false;
+        if (nextMeaningful(cur)) return false;
+        var parent = cur.parentNode;
+        if (!parent || parent === root) return false;
+        if (/^(DIV|P)$/.test(parent.nodeName)) return true;
+      }
+      return false;
+    }
     function read(root, endpoint) {
       var out = "", marks = [], units = [], position = 0;
       function walk(n) {
@@ -40,8 +54,10 @@
           units.push({ node: n, start: start, end: out.length, atomic: true }); return;
         }
         if (n.nodeName === "BR") {
-          // A trailing BR (with no meaningful following sibling) is the native caret filler, not another blank line.
-          if (!nextMeaningful(n) && (n.parentNode === root || /^(DIV|P)$/.test(n.parentNode.nodeName))) return;
+          if (isTrailingFillerBr(n, root)) {
+            if (endpoint && endpoint.node === n) position = start;
+            return;
+          }
           out += "\n"; units.push({ node: n, start: start, end: out.length, atomic: true }); return;
         }
         var block = n !== root && /^(DIV|P)$/.test(n.nodeName);

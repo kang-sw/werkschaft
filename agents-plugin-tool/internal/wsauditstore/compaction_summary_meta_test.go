@@ -83,7 +83,7 @@ func TestCompactionSummaryMetaThresholdFitsMetadataBound(t *testing.T) {
 		want[k] = v
 	}
 
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -78,7 +78,10 @@ export function mountUpdatesPopover(win: UpdatesWindow, fetchImpl: FetchLike): v
       cnt.hidden = n === 0;
       cnt.textContent = n ? String(n) : "";
     }
-    btn.setAttribute("aria-label", n ? t("js.updates.count", n) : t("js.updates.title"));
+    // The icon-only bar shows the count as a dot, so the tooltip names it too.
+    const name = n ? t("js.updates.count", n) : t("js.updates.title");
+    btn.setAttribute("aria-label", name);
+    btn.title = name;
   }
 
   function render(): void {

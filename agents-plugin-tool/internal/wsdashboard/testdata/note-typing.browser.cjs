@@ -37,7 +37,7 @@ function func(name) {
       function region(n){return $('r-'+n);}
       function boardQ(s){return q(s,region('board'));}
       function setCheckNo(){}
-      ` + composer.slice(0, composer.indexOf('  function renderSelectionChips()')) + func('topicNotes') + `
+      ` + composer.slice(0, composer.indexOf('  function renderSelectionChips()')) + func('topicNoteEntries') + func('topicNotes') + `
       function renderSelectionChips(){}
       const popup=BoardPopupComposer.shared({attachEditor:ta=>{
         WsCapsules.attach(ta);

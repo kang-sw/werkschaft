@@ -37,6 +37,14 @@ func assertUserEnvelopeText(t *testing.T, got, want string) {
 	}
 }
 
+// withRejoinPosture is text as the first accepted turn of a lead whose daemon
+// rejoined its running process: nothing was composed for that process, so the
+// posture its instructions hold is unknown and the turn states the current one
+// (builtin on) in its ambient block. Later turns and fresh launches carry none.
+func withRejoinPosture(text string) string {
+	return text + "\n\n" + ambientBlock(delegationOnDirective)
+}
+
 func (h *harness) envelope(text string) string {
 	return expectedUserEnvelope(h.config.Now(), text)
 }

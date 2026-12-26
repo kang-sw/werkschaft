@@ -48,7 +48,7 @@ const (
 	EnvMCPSessionToken = "WS_MCP_SESSION_TOKEN"
 	// EnvAgentSessionKey identifies a worker's connection for descriptor
 	// lookup only. It grants no hosted-lead authority or key substitution.
-	EnvAgentSessionKey = "WS_MCP_AGENT_SESSION_KEY"
+	EnvAgentSessionKey = wsharnessenv.WorkerSessionKey
 )
 
 // mcpStartWait bounds how long a token's first resolution waits for its
@@ -185,6 +185,9 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// One publication for the whole swap: a restored token moves from pending,
+	// or from its own previous entry, without passing through retirement.
+	defer r.publishLiveTokensLocked()
 	if r.endpoint == "" && !restore {
 		return nil
 	}
@@ -218,6 +221,7 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			t.candidate = candidate
 			candidate.staged = t
 			r.mcpTokens[token] = t
+			r.touchLiveTokenLocked(token)
 			session.Connected = t.connected
 			session.Started = r.startedFunc(t, token, knownPID, harness)
 			session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
@@ -226,9 +230,10 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			return session
 		}
 	}
-	r.voidMCPLocked(id)
+	r.dropMCPLocked(id)
 	t := newToken()
 	r.mcpTokens[token], r.mcpTokenOf[id] = t, token
+	r.touchLiveTokenLocked(token)
 	r.clearPendingMCPRecoveryLocked(id, token)
 	session.Connected = t.connected
 	session.Started = r.startedFunc(t, token, knownPID, harness)
@@ -574,6 +579,13 @@ func (r *Runner) markMCPDashboardControl(id string, enabled bool) {
 // staged provisional entry is voided with its candidate so no start
 // failure leaks an unselected entry.
 func (r *Runner) voidMCPLocked(id string) {
+	r.dropMCPLocked(id)
+	r.publishLiveTokensLocked()
+}
+
+// dropMCPLocked is voidMCPLocked for a caller that changes more tokens under
+// the same r.mu hold and publishes them together (publishLiveTokensLocked).
+func (r *Runner) dropMCPLocked(id string) {
 	token, ok := r.mcpTokenOf[id]
 	if !ok {
 		return
@@ -583,11 +595,13 @@ func (r *Runner) voidMCPLocked(id string) {
 		if t.staged != nil {
 			close(t.staged.void)
 			delete(r.mcpTokens, t.staged.token)
+			r.touchLiveTokenLocked(t.staged.token)
 			t.staged = nil
 		}
 	}
 	delete(r.mcpTokens, token)
 	delete(r.mcpTokenOf, id)
+	r.touchLiveTokenLocked(token)
 }
 
 // mcpTokenEligibleForRecovery reports whether rec carries a persisted HTTP
@@ -626,30 +640,52 @@ func (r *Runner) mcpTokenEligibleForRecovery(rec Record) bool {
 	return true
 }
 
+// pendingMCPToken is one persisted token to register for startup recovery.
+type pendingMCPToken struct {
+	token    string
+	recovery *mcpPendingRecovery
+}
+
+// newPendingMCPToken prepares token's registration for conversation replyID.
+// It draws the attempt ID, so call it without r.mu.
+func newPendingMCPToken(replyID, token string) pendingMCPToken {
+	return pendingMCPToken{token, &mcpPendingRecovery{
+		replyID:   replyID,
+		attemptID: newRecoveryAttemptID(),
+		done:      make(chan struct{}),
+	}}
+}
+
 // registerPendingMCPRecovery registers token as pending startup recovery for
-// conversation replyID. Call synchronously during startup before conversation
-// loops or HTTP proxy requests can observe the runner.
+// conversation replyID.
 func (r *Runner) registerPendingMCPRecovery(replyID, token string) {
-	if replyID == "" || token == "" {
+	r.registerPendingMCPRecoveries([]pendingMCPToken{newPendingMCPToken(replyID, token)})
+}
+
+// registerPendingMCPRecoveries registers tokens in order and publishes them
+// once for redaction. Call synchronously during startup before conversation
+// loops or HTTP proxy requests can observe the runner.
+func (r *Runner) registerPendingMCPRecoveries(tokens []pendingMCPToken) {
+	if len(tokens) == 0 {
 		return
 	}
-	attemptID := newRecoveryAttemptID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.mcpTokens[token] != nil {
-		return
+	defer r.publishLiveTokensLocked()
+	for _, t := range tokens {
+		replyID := t.recovery.replyID
+		if replyID == "" || t.token == "" || r.mcpTokens[t.token] != nil {
+			continue
+		}
+		r.clearPendingMCPRecoveryLocked(replyID, t.token)
+		if r.mcpPending == nil {
+			r.mcpPending = map[string]*mcpPendingRecovery{}
+			r.mcpPendingByID = map[string]string{}
+		}
+		r.mcpPending[t.token] = t.recovery
+		r.mcpPendingByID[replyID] = t.token
+		r.touchLiveTokenLocked(t.token)
 	}
-	r.clearPendingMCPRecoveryLocked(replyID, token)
-	if r.mcpPending == nil {
-		r.mcpPending = map[string]*mcpPendingRecovery{}
-		r.mcpPendingByID = map[string]string{}
-	}
-	r.mcpPending[token] = &mcpPendingRecovery{
-		replyID:   replyID,
-		attemptID: attemptID,
-		done:      make(chan struct{}),
-	}
-	r.mcpPendingByID[replyID] = token
 }
 
 // clearPendingMCPRecovery removes and signals any pending startup recovery
@@ -660,11 +696,15 @@ func (r *Runner) clearPendingMCPRecovery(replyID string) {
 	}
 	r.mu.Lock()
 	r.clearPendingMCPRecoveryByIDLocked(replyID)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
+// removePendingMCPRecoveryEntryLocked drops and signals one pending entry. The
+// caller publishes (publishLiveTokensLocked) before it releases r.mu.
 func (r *Runner) removePendingMCPRecoveryEntryLocked(token string, p *mcpPendingRecovery) {
 	delete(r.mcpPending, token)
+	r.touchLiveTokenLocked(token)
 	if r.mcpPendingByID[p.replyID] == token {
 		delete(r.mcpPendingByID, p.replyID)
 	}
@@ -714,6 +754,7 @@ func (r *Runner) clearAllPendingMCPRecoveryLocked() {
 	r.mcpPending = nil
 	r.mcpPendingByID = nil
 	r.mcpWaitMisses = nil
+	r.publishLiveTokensLocked()
 }
 
 // ResolveMCPToken resolves a live session token to its process's hello and
@@ -994,6 +1035,7 @@ func (r *Runner) finishMCPRejoinWithActive(keep map[string]bool) {
 		}
 		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
+	r.publishLiveTokensLocked()
 	if len(r.mcpPending) == 0 {
 		r.mcpPending = nil
 		r.mcpPendingByID = nil

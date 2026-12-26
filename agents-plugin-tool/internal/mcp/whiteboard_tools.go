@@ -274,6 +274,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			if sublead != nil && !sidecar {
 				env.StatusAuthor = sublead.author
 			}
+			// A private routed execution has no completion the lead reads.
+			env.SkipLeadNudges = sidecar && update.execution.route != nil
 			return env
 		},
 	}
@@ -330,7 +332,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		text := fmt.Sprintf("%s: %v\n", tool, err)
 		if observed.Committed {
-			text += whiteboardAcceptedResult(outcome)
+			text += whiteboardCommittedErrorResult(outcome, sublead == nil)
 		}
 		for _, problem := range problems {
 			text += "- " + problem + "\n"
@@ -474,6 +476,17 @@ func whiteboardAcceptedResult(out wswhiteboard.Outcome) string {
 	return text
 }
 
+// whiteboardCommittedErrorResult is the accepted part of an error result for a
+// batch that did commit. The direct lead also gets the info line, whose nudges
+// are not repeated later; a sub-lead or executor result never carries it.
+func whiteboardCommittedErrorResult(out wswhiteboard.Outcome, directLead bool) string {
+	text := whiteboardAcceptedResult(out)
+	if directLead && out.Info != "" {
+		text += "info: " + out.Info + "\n"
+	}
+	return text
+}
+
 // whiteboardAppliedInfo accompanies committed, successfully published updates.
 const whiteboardAppliedInfo = "info: applied to the whiteboard; the user sees this content there. In whiteboard mode, do not repeat or summarize it in the conversation; write there only what the board does not carry."
 
@@ -517,7 +530,7 @@ func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage
 			payload = flat
 		}
 	}
-	var opts wswhiteboard.QueryOptions
+	opts := wswhiteboard.QueryOptions{Snoozes: rec.boardSnoozes}
 	budget, inDo := wsdo.CallBudgetFrom(ctx)
 	if inDo {
 		opts.MaxBytesCeiling = budget.Max()

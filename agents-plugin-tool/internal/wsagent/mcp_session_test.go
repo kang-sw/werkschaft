@@ -742,7 +742,7 @@ func TestClaudeLeadRejoinBrokenMCPCurrentRouteWaitsForIdlePoint(t *testing.T) {
 	// Because the route is current, replayDone must not restart ahead of input:
 	// the held message goes to the rejoined holder first.
 	eventually(t, "rejoined holder takes held input", func() bool {
-		return slices.Equal(h.userInputs(holder), h.envelopes("one", "two"))
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
 	})
 	if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 || h.holder(id) != holder {
 		t.Fatalf("broken MCP on current route restarted at rejoin instead of waiting for idle: %v", h.holders.opList())

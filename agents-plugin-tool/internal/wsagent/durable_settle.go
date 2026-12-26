@@ -152,6 +152,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	}
 	c.mu.Lock()
 	c.rec.Drained = next.Drained
+	c.rec.TurnPromptSeq, c.rec.WorkerTurn = next.TurnPromptSeq, next.WorkerTurn
 	c.rec.UnansweredInputs, c.rec.PendingCompaction = next.UnansweredInputs, next.PendingCompaction
 	c.rec.ActiveMs, c.rec.ActivityStartedAt, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.ActivityStartedAt, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {

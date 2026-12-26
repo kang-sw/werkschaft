@@ -129,7 +129,9 @@ func TestHolderIdleEmptyRingDrainsQueuedInput(t *testing.T) {
 	}
 	h.start()
 	c = waitReplaySettled(t, h, id)
-	eventually(t, "prompt submitted on the same holder", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "prompt submitted on the same holder", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 	h.quiesce(id)
 	if rec = h.record(id); rec.HolderIdleSeq != 0 || rec.HolderIdleSends != 0 || rec.HolderID != holder {
 		t.Fatal("prompt retained idle proof or replaced the holder")

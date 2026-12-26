@@ -256,7 +256,10 @@
     var mark = mk("div", "pv-mark");
     mark.style.top = (line - 1) * LINE + "px";
     box.appendChild(mark);
-    card.body.scrollTop = Math.max(0, (line - 1) * LINE - Math.round(card.body.clientHeight / 3));
+    var top = Math.max(0, (line - 1) * LINE - Math.round(card.body.clientHeight / 3));
+    // A body that is not laid out (another tab is up) scrolls once it shows.
+    if (card.body.clientHeight === 0) card._previewScroll = { scrollTop: top, scrollLeft: 0 };
+    else card.body.scrollTop = top;
   }
   function codeText(v) {
     var pre = mk("pre", "pv-txt"), lines = v.highlighted_lines, text = v.text || "";
@@ -658,7 +661,7 @@
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       if (memo && key) memo.delete(key);
       if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) return;
-      trackSeen(card, null, false);
+      trackSeen(card, null, false, status === 404);
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });

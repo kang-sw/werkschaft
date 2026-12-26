@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -276,6 +277,8 @@ func (f *boardRouteFixture) settledCard(t *testing.T, w *routedWorker) wsdashboa
 		defer f.boards.mu.Unlock()
 		return card.Status != "running" && f.boards.executions[f.key] == nil, card.Status
 	})
+	// Dismissal follows the terminal status but precedes release; read again.
+	card = f.host.RouterHistory(f.lead).Cards[0]
 	if names := sidecarListed(t, w.Server); len(names) != 0 {
 		t.Fatalf("retired catalog: %v", names)
 	}
@@ -291,7 +294,7 @@ func (f *boardRouteFixture) entries(t *testing.T) []wswhiteboard.Entry {
 }
 
 func TestWhiteboardRouterPre(t *testing.T) {
-	for _, status := range []string{"completed", "partial", "failed", "interrupted"} {
+	for _, status := range []string{"completed", "noop", "partial", "refused", "failed", "interrupted"} {
 		t.Run(status, func(t *testing.T) {
 			f := newBoardRouteFixture(t, "sidecar-pre")
 			const question = "Record the design decision."
@@ -348,7 +351,11 @@ func TestWhiteboardRouterPre(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if status != "failed" {
+			if status == "refused" {
+				mcpResearchText(t, w.apply(`<wb:patch id="99" status="invalid"/>`), true)
+			}
+			committed := status == "completed" || status == "partial" || status == "interrupted"
+			if committed {
 				mcpResearchText(t, w.apply(`<wb:topic name="design"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`), false)
 				commands := `<wb:answer id="1" value="a">A</wb:answer>`
 				if status == "partial" {
@@ -385,6 +392,9 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			switch status {
 			case "failed":
 				w.proc.events <- wsagent.Event{TurnEnd: true, ModelFailure: "executor refused"}
+			case "refused":
+				wantStatus = "failed"
+				w.proc.reply("Could not record it.")
 			case "interrupted":
 				wantStatus = "partial"
 				w.interrupt()
@@ -397,9 +407,12 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			if !strings.Contains(card.Answer, "status: "+wantStatus+"\nrequest_id: "+original.ID()) ||
 				!strings.Contains(card.Answer, "board: "+wantStatus) || strings.Contains(card.Answer, w.request) ||
 				strings.Contains(card.Answer, "report:") || strings.Contains(card.Answer, "## Changes") ||
-				status != "failed" && !strings.Contains(card.Answer, "(01)") ||
+				committed && !strings.Contains(card.Answer, "(01)") ||
 				status == "interrupted" && !strings.Contains(card.Answer, "executor turn interrupted") {
 				t.Fatalf("T2: %+v", card)
+			}
+			if card.Dismissed != (status == "completed" || status == "noop") {
+				t.Fatalf("dismissal of %s card: %+v", status, card)
 			}
 			lead := f.process(t)
 			body := lead.proc.sent()[0]
@@ -646,4 +659,75 @@ func TestWhiteboardSidecarRouterTranscriptBinding(t *testing.T) {
 		t.Fatalf("restored transcript search = %s (%v)", raw, err)
 	}
 	f.finishPublic(t, w, call)
+}
+
+func TestBoardRouteExecutionFinishClean(t *testing.T) {
+	newRoute := func(t *testing.T, checkpoint func(string) error) *boardRouteExecution {
+		t.Helper()
+		p, _, _, err := parseBoardExecution("board-key", map[string]any{
+			"intents": map[string]any{routerIntent: "Record the answer."}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := &boardRouteExecution{stores: &WhiteboardStores{}, p: p, checkpoint: checkpoint}
+		p.route = route
+		return route
+	}
+	commit := func(p *boardExecution) {
+		p.items[routerIntent].observe(wswhiteboard.Outcome{IDs: []int{1}}, true, nil, nil)
+	}
+	refuse := func(p *boardExecution) {
+		p.items[routerIntent].observe(wswhiteboard.Outcome{}, false, []string{"refused"}, errWhiteboardRefused)
+	}
+	storageError := func(p *boardExecution) {
+		p.items[routerIntent].observe(wswhiteboard.Outcome{}, false, nil, errors.New("disk full"))
+	}
+	done := wsagent.TurnResult{Status: wsagent.TurnDone, Message: "Handled."}
+	cases := []struct {
+		name   string
+		setup  []func(*boardExecution)
+		turn   wsagent.TurnResult
+		status string
+		clean  bool
+	}{
+		{name: "completed", setup: []func(*boardExecution){commit}, turn: done, status: "completed", clean: true},
+		{name: "noop", setup: []func(*boardExecution){func(p *boardExecution) { p.boardReadCalls = 1 }}, turn: done, status: "noop", clean: true},
+		{name: "noop without board calls", turn: done, status: "noop", clean: true},
+		{name: "noop with failed board calls", setup: []func(*boardExecution){func(p *boardExecution) { p.boardUnattributedUpdates = 1 }},
+			turn: wsagent.TurnResult{Status: wsagent.TurnDone, Message: "Handled.", ToolFailures: 2}, status: "noop", clean: true},
+		{name: "partial", setup: []func(*boardExecution){commit, refuse}, turn: done, status: "partial"},
+		{name: "refused", setup: []func(*boardExecution){refuse}, turn: done, status: "failed"},
+		{name: "storage error", setup: []func(*boardExecution){storageError}, turn: done, status: "failed"},
+		{name: "turn failed", turn: wsagent.TurnResult{Status: wsagent.TurnFailed}, status: "failed"},
+		{name: "turn interrupted", turn: wsagent.TurnResult{Status: wsagent.TurnInterrupted}, status: "failed"},
+		{name: "turn failed after commit", setup: []func(*boardExecution){commit}, turn: wsagent.TurnResult{Status: wsagent.TurnFailed}, status: "partial"},
+		{name: "turn interrupted after commit", setup: []func(*boardExecution){commit}, turn: wsagent.TurnResult{Status: wsagent.TurnInterrupted}, status: "partial"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A checkpoint selects the sidecar-pre route.
+			route := newRoute(t, func(string) error { return nil })
+			for _, setup := range tc.setup {
+				setup(route.p)
+			}
+			report, clean := route.Finish(tc.turn)
+			if !strings.Contains(report, "status: "+tc.status) || clean != tc.clean {
+				t.Fatalf("Finish = (%q, %v), want status %s, clean %v", report, clean, tc.status, tc.clean)
+			}
+		})
+	}
+
+	t.Run("repeat returns first result", func(t *testing.T) {
+		for _, turns := range [][2]wsagent.TurnResult{
+			{done, {Status: wsagent.TurnFailed}},
+			{{Status: wsagent.TurnFailed}, done},
+		} {
+			route := newRoute(t, func(string) error { return nil })
+			report, clean := route.Finish(turns[0])
+			again, againClean := route.Finish(turns[1])
+			if again != report || againClean != clean || clean != (turns[0].Status == wsagent.TurnDone) {
+				t.Fatalf("repeat Finish = (%q, %v), first = (%q, %v)", again, againClean, report, clean)
+			}
+		}
+	})
 }

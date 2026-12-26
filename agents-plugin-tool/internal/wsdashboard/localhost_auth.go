@@ -101,6 +101,10 @@ func accessExempt(r *http.Request) bool {
 		return read && loopbackExemptCaller(r)
 	case "/health":
 		return read && loopbackExemptCaller(r)
+	case httpAuthOAuthCallbackPath:
+		// The forge's cross-site redirect never carries the SameSite=Strict
+		// cookie; the handler only matches a single-use PKCE state.
+		return r.Method == http.MethodGet && loopbackExemptCaller(r)
 	case ProxyPath, "/session-hire/roster", SessionPeersPath:
 		return r.Method == http.MethodGet && loopbackExemptCaller(r)
 	case ProxyHTTPPath:

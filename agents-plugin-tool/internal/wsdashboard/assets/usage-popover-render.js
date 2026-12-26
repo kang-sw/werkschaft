@@ -85,9 +85,9 @@
       if (s.delta !== null) {
         top.appendChild(el("span", "up-nc-p " + (s.delta > 0 ? "over" : s.delta < 0 ? "under" : ""), signedDelta(s.delta)));
       }
-      if (kind === "seven_day" && !s.isPreview && !s.noRecent && burnValue(s.w) !== null) {
-        var bState = burnState(s.w, s.at), bSpan = el("span", "up-nc-b" + (bState ? " " + bState : ""), burnText(burnValue(s.w)));
-        bSpan.title = burnTitle(s.w, s.at);
+      if (!s.isPreview && !s.noRecent && burnValue(s.w) !== null) {
+        var bState = burnState(s.w, now), bSpan = el("span", "up-nc-b" + (bState ? " " + bState : ""), burnText(burnValue(s.w), kind));
+        bSpan.title = burnTitle(s.w, now);
         top.appendChild(bSpan);
       }
       if (s.disabled) top.appendChild(el("span", "up-pill sm", t("disabled")));

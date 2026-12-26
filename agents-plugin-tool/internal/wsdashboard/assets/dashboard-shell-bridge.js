@@ -3,11 +3,12 @@
   // messages come down.
   function shFrameInit() {
     function postReady() {
-      shPost("ready", window.wsCanSwapSession ? { hideAck: true, swap: 1 } : { hideAck: true });
+      shPost("ready", { hideAck: true, swap: +!!window.wsCanSwapSession, docId: docId });
     }
     // Once per page: a session swapped in (dashboard-session-swap.js) keeps it.
     if (shFrameInit.done) return;
     shFrameInit.done = true;
+    var docId = "" + Math.random();
     var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "", toastRoot = null, toastObserver = null;
     // Cached overlay owners: seeded per session, updated via body + SH_HOST_SEL
     // child lists; narrow per-owner attr observers keep board churn off layout.

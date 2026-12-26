@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -42,6 +43,8 @@ type companionRunnerHooks struct {
 	onFilesWritten        func(role, replyID, wsKey string)
 	studioContext         func(replyID string) string
 	onClose               func(role, replyID, wsKey, reason string)
+	leadWakeNotice        func(replyID string, now time.Time) (wsagent.LeadWakeNotice, error)
+	onLeadWoken           func(replyID string)
 	// transcript late-binds the daemon's transcript host for hosted renders;
 	// nil (or a nil result before the daemon is bound) lists no transcript.*.
 	transcript func() mcp.TranscriptHost
@@ -239,6 +242,8 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionActivity:     companion.onActivity,
 		OnCompanionFilesWritten: companion.onFilesWritten,
 		CompanionStudioContext:  companion.studioContext,
+		LeadWakeNotice:          companion.leadWakeNotice,
+		OnLeadWoken:             companion.onLeadWoken,
 		SessionAddressContext:   companion.sessionAddressContext,
 		CachedSessionLabel:      companion.cachedSessionLabel,
 		SquadContext:            companion.squadContext,
@@ -247,7 +252,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnLeadBusy:              alarms.onLeadBusy,
 		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
 		OnLeadIdle:              composeMeetingIdle(alarms.onLeadIdle, meetings.onLeadIdle),
-		OnLeadClosed:            composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed),
+		OnLeadClosed:            composeMeetingClosed(composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed), meetings.onCardOpenLeadClosed),
 		ChildMail:               mcp.PostChildMail,
 		ChildMailStore:          (wsmailbox.Paths{}).Store,
 		// Share admission with all of the daemon's hosted MCP connections.

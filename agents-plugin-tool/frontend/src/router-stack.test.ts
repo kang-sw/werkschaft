@@ -1402,3 +1402,92 @@ test("dashboard-stream routerOpenSettings and routerWarn bridge framed, top-leve
   assert.equal(shown.opts.actions[0]!.label, "Tier routing");
   assert.equal(shown.opts.actions[0]!.run, run);
 });
+
+function setupDensity() {
+  let next = { generation: "g1", revision: 0, cards: [] as Array<ReturnType<typeof card>> };
+  const writes: unknown[] = [];
+  const h = setupRouterHarness(async (_url, init) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(init.body as string) as { id: string; dismissed: boolean };
+      writes.push(body);
+      next = {
+        ...next, revision: next.revision + 1,
+        cards: next.cards.map(c => c.id === body.id ? { ...c, dismissed: body.dismissed } : c),
+      };
+    }
+    return Response.json(next);
+  });
+  const publish = async (...cards: Array<ReturnType<typeof card>>) => {
+    next = { generation: "g1", revision: next.revision + 1, cards };
+    h.ctl.wake("rev-" + next.revision);
+    await h.flush();
+  };
+  const click = async (id: string, action: string) => {
+    const node = h.scroll.children.find(n => n.dataset.id === id)!;
+    h.scroll.dispatch("click", { target: node.querySelectorAll("button").find(b => b.dataset.act === action)! });
+    await h.flush();
+  };
+  const ids = () => h.scroll.children.map(n => n.dataset.id);
+  const expanded = () => h.scroll.children.filter(n => !n.classList.contains("is-collapsed")).map(n => n.dataset.id);
+  return { h, writes, publish, click, ids, expanded };
+}
+
+const pre = (status: "running" | "done", extra: Record<string, unknown> = {}) =>
+  card("pre", status, { route: "sidecar-pre", agent: "whiteboard-executor", ...extra });
+
+test("router-stack keeps an older collapsed card collapsed when a server push dismisses the top card", async () => {
+  const d = setupDensity();
+  try {
+    await d.publish(card("old", "done"));
+    await d.publish(card("old", "done"), pre("running"));
+    assert.deepEqual(d.expanded(), ["pre"]);
+    await d.publish(card("old", "done"), pre("done", { dismissed: true }));
+    assert.deepEqual(d.ids(), ["old"]);
+    assert.deepEqual(d.expanded(), []);
+    assert.deepEqual(d.writes, []);
+  } finally {
+    d.h.cleanup();
+  }
+});
+
+test("router-stack auto-expands a genuinely new card delivered by a server push", async () => {
+  const d = setupDensity();
+  try {
+    await d.publish(card("old", "done"), pre("running"));
+    await d.publish(card("old", "done"), pre("done", { dismissed: true }), card("new", "running"));
+    assert.deepEqual(d.ids(), ["new", "old"]);
+    assert.deepEqual(d.expanded(), ["new"]);
+  } finally {
+    d.h.cleanup();
+  }
+});
+
+test("router-stack auto-expands the older card when the user dismisses the top card", async () => {
+  const d = setupDensity();
+  try {
+    await d.publish(card("old", "done"));
+    await d.publish(card("old", "done"), card("top", "done"));
+    assert.deepEqual(d.expanded(), ["top"]);
+    await d.click("top", "dismiss");
+    assert.equal(d.writes.length, 1);
+    assert.deepEqual(d.ids(), ["old"]);
+    assert.deepEqual(d.expanded(), ["old"]);
+  } finally {
+    d.h.cleanup();
+  }
+});
+
+test("router-stack keeps an already expanded older card expanded when the top card auto-dismisses", async () => {
+  const d = setupDensity();
+  try {
+    await d.publish(card("old", "done"));
+    await d.publish(card("old", "done"), pre("running"));
+    await d.click("old", "toggle");
+    assert.deepEqual(d.expanded(), ["pre", "old"]);
+    await d.publish(card("old", "done"), pre("done", { dismissed: true }));
+    assert.deepEqual(d.ids(), ["old"]);
+    assert.deepEqual(d.expanded(), ["old"]);
+  } finally {
+    d.h.cleanup();
+  }
+});

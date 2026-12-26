@@ -96,7 +96,6 @@ var harnessNameAllowlist = func() []nameSite {
 		profileRows = "TestBuiltinBackendRegistrationDefaults"
 		leadRows    = "TestBuiltinLeadProfilesResolve"
 		piTools     = "TestRetiredPiProfileRemainsReadable"
-		piChild     = "TestCapabilityTokenGoesToSpawnedWorkersOnly"
 		compactKeys = "TestCompactionConfigGetTuneAndLegacy"
 		detect      = "TestDetectHarnessFromRawKeepsExternalMarkers"
 		history     = "TestPlanUsageHistoryValidatorsKeepPersistedNames"
@@ -172,8 +171,6 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsagent/builtin.go", "lead-codex", 1, classDeclarative, "built-in profile row name", leadRows),
 		site("internal/wsagent/builtin.go", "agent-worker-agy", 1, classDeclarative, "built-in profile row name", "TestBuiltinAgentWorkerProfiles"),
 		site("internal/wsagent/builtin.go", "agent-worker-codex", 1, classDeclarative, "built-in profile row name", "TestBuiltinAgentWorkerProfiles"),
-		site("internal/wsagent/children.go", "WS_MCP_PI_TOKEN", 1, classExternal, "environment variable the bundled Pi extension reads", piChild),
-		site("internal/wsagent/children.go", "WS_MCP_PI_ENDPOINT", 1, classExternal, "environment variable the bundled Pi extension reads", piChild),
 		site("internal/wsagent/record.go", "AgentKindPi", 1, classPersisted, "a Pi child row's agent kind, the persisted marker of a row the daemon's runner owns", "TestLiveWriterEndAgentsLeavesPiChildRows"),
 		site("internal/wsagent/spawn_live.go", "AgentKindPi", 1, classPersisted, "the agent kind stamped on a Pi child row in snapshots", "TestAgentSpawnHostedWorkerRows"),
 		site("internal/wsagent/holder.go", "pi-worker", 1, classPersisted, "holder kind an older daemon wrote into a still-running holder's descriptor", "TestWorkerHolderOwnership"),

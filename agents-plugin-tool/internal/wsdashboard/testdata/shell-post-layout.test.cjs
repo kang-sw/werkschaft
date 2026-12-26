@@ -696,6 +696,8 @@ for (const mode of ['absent', false, true]) {
       `compact=${String(mode)} posts initial ready/head/layout`);
     // A frame's original ready can precede the shell's listener. Its sync
     // handshake must recover capabilities, including the in-place swap flag.
+    const bootDocId = ctx.posts.find(p => p[0] === 'ready')[1].docId;
+    assert.ok(typeof bootDocId === 'string' && bootDocId, 'ready names its document');
     vm.runInContext(`
       window.wsCanSwapSession = function () { return true; };
       posts = [];
@@ -703,6 +705,7 @@ for (const mode of ['absent', false, true]) {
     `, ctx);
     const ready = ctx.posts.find(p => p[0] === 'ready');
     assert.ok(ready, 'sync recovers an early ready announcement');
+    assert.equal(ready[1].docId, bootDocId, 'a repeated ready keeps the document identity');
     assert.equal(ready[1].swap, 1, 'sync recovers in-place swap capability');
     assert.equal(ready[1].hideAck, true, 'sync recovers hide acknowledgement capability');
     assert.ok(ctx.observers.length > 0, `compact=${String(mode)} attaches observers`);

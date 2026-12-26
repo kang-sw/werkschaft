@@ -282,7 +282,7 @@ func TestOffsetDecodeMatchesEnvelopeRecovery(t *testing.T) {
 	s, _ := openTest(t, root, nil)
 	ev := sourced("sess", 1, wsaudit.KindToolCall)
 	ev.Meta = map[string]any{"large": int64(9007199254740993), "nested": map[string]any{"negative": int64(-9007199254740993)}}
-	prepared, err := prepare(ev.Envelope, s.limits)
+	prepared, err := prepare(ev.Envelope, s.limits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

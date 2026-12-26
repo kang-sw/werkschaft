@@ -266,7 +266,7 @@ func TestGalleryGlobalPanelsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t, lanMode)
+	f, _ := startGalleryFixture(t, lanMode, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
 	addLivePeer(t, f)
 

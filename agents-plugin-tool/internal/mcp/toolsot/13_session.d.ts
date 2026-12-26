@@ -75,6 +75,37 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
+     * Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.
+     * @returnsGo mcp.openCardResult
+     * @tier 2
+     * @brief Show the user a file or folder card.
+     */
+    function open_card(args: {
+      /** preview shows one file (path). explorer shows one directory (dir). */
+      kind: "preview" | "explorer";
+      /** File to preview. Required for preview. */
+      path?: string;
+      /** Directory to explore. Omit for the session root. */
+      dir?: string;
+      /**
+       * 1-based line to scroll to. Preview only.
+       * @minimum 1
+       */
+      line?: int;
+      /**
+       * Bring the card to the front.
+       * @default true
+       */
+      focus?: boolean;
+      /** Your ws session key. It never selects another session. */
+      session_key?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace session {
+    /**
      * Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running subagents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.
      * @returnsGo wsdashboard.SessionRosterRow[]
      * @tier 2

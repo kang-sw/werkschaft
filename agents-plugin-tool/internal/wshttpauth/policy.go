@@ -523,9 +523,58 @@ func printable(s string, max int) bool {
 	return len(s) <= max && !hasControl(s) && validUTF8(s)
 }
 
+// ValidateProposal checks the agent-proposable metadata of a slot and returns
+// it canonicalized: name, alias, target, method, injection, visibility, the
+// client-credentials token endpoint, and ID as the optional existing slot the
+// proposal names for mutation. The owner alone supplies the client ID,
+// scopes, forge mapping, expiry, and plaintext consent, so a proposal
+// carrying any of them is refused. An http target is accepted only where the
+// owner could opt in. Interactive OAuth methods are refused. It consults no
+// stored slot, so its verdict never reveals whether a slot exists.
+func ValidateProposal(slot Slot, selfPort int) (Slot, error) {
+	c := slot.clone()
+	if c.ID != "" && !validSlotID(c.ID) {
+		return Slot{}, invalid("target_slot_id", "must be a stored slot ID (slt_ followed by 32 lowercase hex digits)")
+	}
+	if c.ClientID != "" || len(c.Scopes) > 0 || !c.ExpiresAt.IsZero() || c.AllowHTTPPlaintext || c.GitHost != "" || c.APIHost != "" {
+		return Slot{}, invalid("proposal", "must not set client_id, scopes, expires_at, allow_http_plaintext, git_host, or api_host; the owner supplies them")
+	}
+	if c.Method == Device || c.Method == PKCE {
+		return Slot{}, invalid("auth_method", "interactive sign-in starts from Settings and cannot be proposed")
+	}
+	target, err := parseScope("target_url", c.TargetURL)
+	if err != nil {
+		return Slot{}, err
+	}
+	// Judge an http target as though the owner opted in; only the owner can.
+	c.AllowHTTPPlaintext = target.scheme == "http"
+	if err := validateSlotMeta(&c, selfPort, false); err != nil {
+		return Slot{}, err
+	}
+	c.AllowHTTPPlaintext = false
+	return c, nil
+}
+
+// validSlotID reports whether id has the shape newID assigns.
+func validSlotID(id string) bool {
+	if len(id) != len(idPrefix)+32 || !strings.HasPrefix(id, idPrefix) {
+		return false
+	}
+	for i := len(idPrefix); i < len(id); i++ {
+		if c := id[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // validateSlot checks a writable slot's metadata, canonicalizing its target
 // and injection fields in place. Material is checked by validateMaterial.
-func validateSlot(slot *Slot, selfPort int) error {
+func validateSlot(slot *Slot, selfPort int) error { return validateSlotMeta(slot, selfPort, true) }
+
+// validateSlotMeta is validateSlot; ownerFields requires the fields only
+// the owner supplies (an OAuth client ID).
+func validateSlotMeta(slot *Slot, selfPort int, ownerFields bool) error {
 	if slot.ProviderRef != "" {
 		return invalid("provider_ref", "is reserved for linked provider slots")
 	}
@@ -559,7 +608,7 @@ func validateSlot(slot *Slot, selfPort int) error {
 	if err := validateInjection(slot); err != nil {
 		return err
 	}
-	return validateOAuthFields(slot, selfPort)
+	return validateOAuthFields(slot, selfPort, ownerFields)
 }
 
 func validateInjection(slot *Slot) error {
@@ -595,7 +644,7 @@ func validateInjection(slot *Slot) error {
 
 func oauthMethod(m string) bool { return m == ClientCredentials || m == Device || m == PKCE }
 
-func validateOAuthFields(slot *Slot, selfPort int) error {
+func validateOAuthFields(slot *Slot, selfPort int, ownerFields bool) error {
 	if !oauthMethod(slot.Method) {
 		if slot.TokenEndpoint != "" || slot.ClientID != "" || len(slot.Scopes) > 0 || !slot.ExpiresAt.IsZero() {
 			return invalid("oauth fields", "(token_endpoint, client_id, scopes, expires_at) apply only to OAuth methods")
@@ -614,7 +663,7 @@ func validateOAuthFields(slot *Slot, selfPort int) error {
 	} else if slot.Method != Device {
 		return invalid("token_endpoint", "is required for this method")
 	}
-	if slot.ClientID == "" && slot.Method != Device {
+	if ownerFields && slot.ClientID == "" && slot.Method != Device {
 		return invalid("client_id", "is required for this method")
 	}
 	if !printable(slot.ClientID, maxIDBytes) || strings.ContainsAny(slot.ClientID, " :") {

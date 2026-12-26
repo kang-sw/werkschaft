@@ -44,6 +44,13 @@ func (a *AgentKeyStore) GetOverride(key, item string) (string, bool) {
 	return (sessionConfigAdapter{s: a.store}).GetOverride(key, item)
 }
 
+// OwnOverride reads only key's own session override, never an inherited one.
+// Callers that write and later restore an override use it so an ancestor's
+// value is not copied into this session.
+func (a *AgentKeyStore) OwnOverride(key, item string) (string, bool) {
+	return (sessionConfigAdapter{s: a.store}).OwnOverride(key, item)
+}
+
 // SetOverride writes a session-scoped config override, satisfying
 // wsconfig.SessionWriter alongside wsconfig.SessionReader.
 func (a *AgentKeyStore) SetOverride(key, item, value string) error {

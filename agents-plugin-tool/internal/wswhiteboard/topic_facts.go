@@ -10,14 +10,18 @@ import (
 // builder can be a selection; none of these folds run against that selection.
 // Exported fields make the disposable facts JSON serializable.
 type topicFacts struct {
-	Stream        streamFacts
-	Timeline      timelineFacts
-	State         TopicStateView
-	Waiting       waitingDeclaration
-	Agents        map[string]string
-	Relations     []TopicRelation
-	Head          *Entry
-	UpdatedAt     string
+	Stream    streamFacts
+	Timeline  timelineFacts
+	State     TopicStateView
+	Waiting   waitingDeclaration
+	Agents    map[string]string
+	Relations []TopicRelation
+	Head      *Entry
+	UpdatedAt string
+	// ActivityAt is the time of the newest entry that records lead or user
+	// work on the topic (topicActivityEntry); "" when none has a valid time.
+	// Item, body and recap change times live in the board metadata instead.
+	ActivityAt    string
 	LegacyContent bool
 	Inputs        map[int][]inputHeader
 	ImagePaths    []string
@@ -214,6 +218,14 @@ func renderableEntry(e Entry) bool {
 	return !panelEvent(e) && !staleReceipt(e) && !internalRevisionMarker(e)
 }
 
+// topicActivityEntry reports whether e records lead or user work on its topic:
+// every authored entry, a declared state or wait, and a reopen. Receipts,
+// answer markers and other bookkeeping are not activity; edits they accompany
+// carry their own change time in the board metadata.
+func topicActivityEntry(e Entry) bool {
+	return e.Kind != EntrySystem || len(e.TopicState) > 0 || len(e.WaitingOn) > 0 || e.Text == topicReopenedText
+}
+
 func collectStreamFacts(doc TopicDoc) streamFacts {
 	f := streamFacts{Panels: map[string]panelFact{}, Versions: map[string]panelVersionFact{}, Transitions: map[int]string{}}
 	if e, ok := doc.LatestAgent(); ok {
@@ -367,12 +379,18 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 		}
 		hidden := pairedReplies(f.Stream)
 		var all []EntryView
-		var latest time.Time
+		var latest, active time.Time
 		for _, e := range doc.Entries {
 			if !staleReceipt(e) && !internalRevisionMarker(e) {
 				if at, err := time.Parse(time.RFC3339, e.At); err == nil && at.After(latest) {
 					latest = at
 					f.UpdatedAt = e.At
+				}
+			}
+			if topicActivityEntry(e) {
+				if at, err := time.Parse(time.RFC3339, e.At); err == nil && at.After(active) {
+					active = at
+					f.ActivityAt = e.At
 				}
 			}
 			if !renderableEntry(e) || hidden[e.ID] {

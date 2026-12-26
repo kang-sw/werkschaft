@@ -430,6 +430,13 @@ type Outcome struct {
 	// non-question edit) and whether the item is still open. Only
 	// BoardDB.Apply fills it.
 	HeldPatches []HeldPatch
+	// Snoozes holds every topic exception the commit changed, in command
+	// order; Summaries carries a line for each. Only the board store fills it.
+	Snoozes []TopicSnooze
+	// snoozes is the batch's planned exceptions, and snoozeOnly reports that
+	// no other command was accepted, so there is no board change to commit.
+	snoozes    snoozePlan
+	snoozeOnly bool
 	// patched holds accepted wb:patch target IDs in command order.
 	patched []int
 	// recap tracks, for its warnings, the topics this batch moved
@@ -447,6 +454,10 @@ type Outcome struct {
 	// so a host can relay them without the lead-oriented nudges. Go-only:
 	// Outcome is never serialized.
 	StructuralWarnings []string
+	// LeadNudges holds the stale and transition nudge lines Info also carries,
+	// so an executor host can hand exactly those to the lead. Empty when
+	// Env.SkipLeadNudges is set. Go-only.
+	LeadNudges []string
 	// WaitingReady holds the waiting_ready_unstarted candidates, sorted by
 	// topic. Info never carries that warning: the host renders it with
 	// WaitingReadyUnstartedWarning after the board locks are released and

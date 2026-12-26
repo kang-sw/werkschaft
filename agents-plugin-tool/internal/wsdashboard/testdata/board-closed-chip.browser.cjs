@@ -82,6 +82,17 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       }, ids.entry)));
       throw err;
     });
+    // A visible panel can precede the jump's end: wait for paging to settle and
+    // the destination to be the mounted selection, then let viewport frames run.
+    await page.waitForFunction(() => {
+      const more = document.querySelector('button.closed-more[data-closed-next]');
+      const topic = document.querySelector('section.topic[data-topic="destination"]');
+      return (!more || (!more.disabled && !more.wbClosedLoad)) &&
+        window.WsBoardAnchor?.key() === 't:destination' && !!topic &&
+        !['data-wb-virtual', 'data-state-filtered', 'data-wb-offwindow'].some(a => topic.hasAttribute(a));
+    });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => window.WsBoardAnchor.key()), 't:destination', 'selection survives the settled viewport');
     const landed = await panel.evaluate(p => {
       const r = p.getBoundingClientRect();
       return { folded: !p.open && !p.hasAttribute('data-open'),

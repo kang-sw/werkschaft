@@ -27,7 +27,7 @@ func TestPreviewEditBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	addLivePeer(t, f)
 	bindTestAlertHistory(t, f.d)
 	projection, err := wslockview.New(t.TempDir())
@@ -672,6 +672,7 @@ const tests = {
     ]);
     tab = await ctx.newPage();
     tab.on('pageerror', e => errors.push(e.message));
+    tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     tab.on('console', m => {
       if (m.type() !== 'error') return;
       const location = m.location().url || '';

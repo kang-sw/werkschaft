@@ -14,7 +14,7 @@ func TestSessionAddress(t *testing.T) {
 		{"", "/plain", "", "", "  ", `<ws:session-address dir="plain"/>`},
 		{"/r&<x>", "", "", "abc", `old" & <name>`, `<ws:session-address repo="r&amp;&lt;x&gt;" mailbox="id:abc" label="old &amp; &lt;name&gt;"/>`},
 	} {
-		if got := SessionAddress(tc.repo, tc.dir, tc.branch, tc.id, tc.label); got != tc.want {
+		if got := SessionAddress(tc.repo, tc.dir, tc.branch, tc.id, "", tc.label); got != tc.want {
 			t.Errorf("got %s; want %s", got, tc.want)
 		}
 	}
@@ -71,7 +71,7 @@ func TestSessionAddressAmbientDelivery(t *testing.T) {
 // These are the retained file/SQLite label values covered by the dashboard
 // reload regression; serialization must keep their display-only legacy input safe.
 func TestSessionAddressLegacyQuotedLabel(t *testing.T) {
-	got := SessionAddress("", "/plain", "", "legacy", `Lead "A" & <B>`)
+	got := SessionAddress("", "/plain", "", "legacy", "", `Lead "A" & <B>`)
 	want := `<ws:session-address dir="plain" mailbox="id:legacy" label="Lead A &amp; &lt;B&gt;"/>`
 	if got != want {
 		t.Fatalf("unsafe legacy address: %s", got)
@@ -99,4 +99,56 @@ func TestSessionAddressWorkerMailSteerLiveChange(t *testing.T) {
 		got, _ := p.steered()
 		return len(got) == 1 && strings.Contains(got[0], `branch="renamed-branch"`)
 	})
+}
+
+// Only a child that may send mail is told its parent's address, beside its own
+// and again after a compaction; every other session's element is unchanged.
+func TestSessionAddressParent(t *testing.T) {
+	const own = `<ws:session-address repo="repo" mailbox="id:own" label="s"/>`
+	const child = `<ws:session-address repo="repo" mailbox="id:own" parent="id:up" note="mailbox is your own address; parent is your parent, send reports there" label="s"/>`
+	parent := &ParentRef{Kind: ParentConversation, ReplyID: "up"}
+	send := []string{"mailbox.send"}
+	for _, tc := range []struct {
+		name  string
+		rec   Record
+		tools []string
+		want  string
+	}{
+		{"child", Record{Parent: parent}, send, child},
+		{"top-level lead", Record{Lead: true}, send, own},
+		{"child without send right", Record{Parent: parent}, []string{"mailbox.recv"}, own},
+		{"child without parent address", Record{Parent: &ParentRef{}}, send, own},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := tc.rec
+			rec.Root, rec.ReplyID = "/repo", "own"
+			c := &conv{rec: rec, workerAllowedTools: tc.tools, r: &Runner{opts: Options{SessionAddressContext: func(string, string, string) (string, string, string) { return "/repo", "", "s" }}}}
+			check := func(when, want string) {
+				t.Helper()
+				if got := c.compactionAmbientBlock(); got != want {
+					t.Fatalf("%s: got %q; want %q", when, got, want)
+				}
+				c.compactionAmbientSettled(true)
+			}
+			check("first turn", tc.want)
+			check("unchanged", "")
+			c.cmpCount++
+			check("after compaction", tc.want)
+		})
+	}
+}
+
+// A spawned child's launch feeds the gate: its first turn names both addresses.
+func TestSessionAddressSpawnedChildNamesParent(t *testing.T) {
+	t.Parallel()
+	h, _ := agentHarness(t, func(o *Options) {
+		o.SessionAddressContext = func(string, string, string) (string, string, string) { return "/repo", "", "worker" }
+	})
+	n := h.backend.startCount()
+	id := h.agentSpawn(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
+	got := h.backend.waitProc(h.t, n).nextSent(t)
+	want := `mailbox="id:` + id + `" parent="id:` + leadParent.ReplyID + `"`
+	if !strings.Contains(got, want) {
+		t.Fatalf("first turn lacks %s: %s", want, got)
+	}
 }

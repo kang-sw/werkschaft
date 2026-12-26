@@ -205,3 +205,50 @@ test('nested mini Escape transport requires current visible frame identity and u
   frame.getClientRects = () => []; handler(msg);
   assert.equal(calls, 1, 'hidden, pending, stale, foreign and unactivated relays are rejected');
 });
+
+test('doc Escape restores the holding maximized panel before the mini chat relay', () => {
+  let handler, restored = false, escapes = 0;
+  const restores = [];
+  const child = {};
+  const frame = {getAttribute: () => 'key', getClientRects: () => [{}]};
+  const ctx = vm.createContext({
+    window: {addEventListener: (_, fn) => handler = fn, WsMiniFrameEmitter: {escape: () => escapes++},
+      WsCards: {restoreMaxedFrame: f => { restores.push(f); return restored; }}},
+    navigator: {userActivation: {}},
+    docFrame: source => source === child ? frame : null, convoFrame: () => false, routerFrame: () => false, shHidden:false
+  });
+  const receiver = readAssetSource('wsdashboard', 'dashboard-frames.js');
+  vm.runInContext(block(receiver, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
+  const msg = {source:child, data:{docKey:'key', wbDoc:'escape'}};
+  const fire = (hasBeenActive, isActive, result, m = msg) => {
+    ctx.navigator.userActivation = {hasBeenActive, isActive};
+    restored = result; restores.length = 0; escapes = 0;
+    handler(m);
+    return [restores.length, escapes];
+  };
+  assert.deepEqual(fire(true, false, true), [1, 0]);
+  assert.equal(restores[0], frame);
+  assert.deepEqual(fire(true, true, true), [1, 0]);
+  assert.deepEqual(fire(false, false, true), [0, 0], 'untouched page');
+  assert.deepEqual(fire(true, true, false), [1, 1]);
+  assert.deepEqual(fire(true, false, false), [1, 0]);
+  const rejected = () => assert.deepEqual(fire(true, true, true), [0, 0]);
+  ctx.shHidden = true; rejected(); ctx.shHidden = false;
+  frame.wbNext = true; rejected(); frame.wbNext = false;
+  frame.hidden = true; rejected(); frame.hidden = false;
+  frame.getClientRects = () => []; rejected(); frame.getClientRects = () => [{}];
+  assert.deepEqual(fire(true, true, true, {...msg, source:{}}), [0, 0]);
+  assert.deepEqual(fire(true, true, true, {...msg, data:{...msg.data, docKey:'stale'}}), [0, 0]);
+});
+test('sheet restores only the maximized node that holds the frame', () => {
+  const frame = {}, calls = [];
+  const holder = {el:{contains: f => f === frame}};
+  const ctx = vm.createContext({maxed:holder, maximize: c => calls.push(c)});
+  vm.runInContext(block(read('cards-sheet.js'), '  function restoreMaxedFrame(f)', '  doc.addEventListener("keydown"'), ctx);
+  assert.equal(ctx.restoreMaxedFrame(null), false);
+  assert.equal(ctx.restoreMaxedFrame({}), false);
+  ctx.maxed = null; assert.equal(ctx.restoreMaxedFrame(frame), false);
+  assert.deepEqual(calls, []);
+  ctx.maxed = holder; assert.equal(ctx.restoreMaxedFrame(frame), true);
+  assert.deepEqual(calls, [null]);
+});

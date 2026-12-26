@@ -48,6 +48,10 @@ func (c *conv) kickInput() {
 	if c.recycleStaleChild(released) {
 		return
 	}
+	// Nor on a shared host of a superseded Core.
+	if c.recycleSupersededSharedWorker(released) {
+		return
+	}
 	if released == "" && !c.quotaInjecting && c.sendCompactionNudge() {
 		return
 	}
@@ -501,6 +505,7 @@ func (c *conv) kickInput() {
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
 	previousInputs, previousWarning := c.wbInputs, c.wbWarning
+	c.prepareLeadWake(cmd)
 	refusedBy := c.admitInput(func() {
 		if c.rec.Lead && c.rec.BoardSidecarEnabled {
 			c.noteBoardSidecarInputs(inputs)
@@ -554,6 +559,7 @@ func (c *conv) kickInput() {
 		c.mu.Unlock()
 	}
 	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
+	c.leadWakeSettled(ordinary && refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a
 		// refused start keeps it, and the idle process may sleep again.
@@ -721,7 +727,10 @@ func (c *conv) kickInput() {
 			if startedAt > 0 {
 				rec.LastTurnStartedAt = startedAt
 			}
-			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.setTurnStartSeq(max(c.seq, c.lineOpen))
+			if ordinary {
+				rec.markCodexPrompt()
+			}
 			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {
 				rec.Mail = nil

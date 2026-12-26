@@ -30,13 +30,13 @@ const (
 // each read the snapshot of every session they name. File validation is shared
 // across those readers at most once per fileCacheValidationInterval (5 s), even
 // for recent files, with explicit store-change signals invalidating immediately. A hosted
-// session's in-memory copy (SetLive) is served in place of its file, with no
-// stat, until ClearLive. The zero value is
+// session's in-memory copy (publishLive, or SetLiveParsed from another cache's
+// publish) is served in place of its file, with no stat, until ClearLive. The zero value is
 // ready; a nil cache reads every time.
 //
 // Retained model evidence (observed) overlays every snapshot Snapshot reads,
 // except a hosted copy whose writer folded the evidence store into its
-// own state (setLive with folded): that copy already holds the fold the
+// own state (publishLive with folded): that copy already holds the fold the
 // overlay would build, so its reads touch no evidence file. Another writer
 // adding evidence beside the copy's (shareObserved) returns the session to
 // the overlay until ClearLive.
@@ -66,7 +66,7 @@ type SnapshotCache struct {
 	// protected names snapshot paths retained across closed TTL/LRU sweeps
 	// (e.g., active index sessions and viewed broker streams); under liveMu.
 	protected map[string]bool
-	// usageSeq tracks SetLive/ClearLive/Invalidate transitions per snapshot path
+	// usageSeq tracks storeLive/ClearLive/Invalidate transitions per snapshot path
 	// (under liveMu, deleted by Forget) so closed-usage callers never reuse a
 	// stale skip across direct cache updates.
 	usageSeq map[string]uint64
@@ -89,11 +89,59 @@ type parsedSnapshot struct {
 	// evidence store before its slot opened (ObservedFoldSlot); never set
 	// on a file read.
 	folded bool
-	// beat is a hosted copy's document with updatedAt 0 (setLive): a publish
+	// beat is a hosted copy's document with updatedAt 0 (newLiveSnapshot): a publish
 	// with the same one is a heartbeat and reuses this parse. Nil on a file
 	// read.
 	beat []byte
 }
+
+// LiveSnapshot is one publish of a hosted session's snapshot, parsed once and
+// handed to every cache that serves it (SetLiveParsed). parsed is immutable and
+// shared between caches and their readers; each cache copies it into a wrapper
+// of its own before stamping the per-publish fields below or its fold marker.
+// The zero value holds no copy.
+type LiveSnapshot struct {
+	parsed        *parsedSnapshot
+	updatedAt     int64
+	inProcessLive bool
+}
+
+// NewLiveSnapshot parses snap for SetLiveParsed. It keeps no reference to
+// snap's data: the caller may reuse snap.
+func NewLiveSnapshot(snap wslive.Snapshot) (LiveSnapshot, error) {
+	return newLiveSnapshot(snap, nil, nil)
+}
+
+// newLiveSnapshot is NewLiveSnapshot; it reuses held when snap differs from it
+// in updatedAt or InProcessLive alone. A nil parse is parseSnapshot.
+func newLiveSnapshot(snap wslive.Snapshot, held *parsedSnapshot, parse func([]byte) (parsedSnapshot, error)) (LiveSnapshot, error) {
+	// The document is marshaled with updatedAt 0, the one field a heartbeat
+	// moves, and each wrapper takes snap's back: the same parse as of snap's
+	// own document, since no other field reads updatedAt and the canonical
+	// document drops it. An unchanged document reuses the held parse (only
+	// read by its readers) instead of parsing again.
+	live := LiveSnapshot{parsed: held, updatedAt: snap.UpdatedAt, inProcessLive: snap.InProcessLive}
+	snap.UpdatedAt = 0
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return LiveSnapshot{}, err
+	}
+	if held != nil && bytes.Equal(held.beat, raw) {
+		return live, nil
+	}
+	if parse == nil {
+		parse = parseSnapshot
+	}
+	p, err := parse(raw)
+	if err != nil {
+		return LiveSnapshot{}, err
+	}
+	p.beat = raw
+	live.parsed = &p
+	return live, nil
+}
+
+func (l LiveSnapshot) valid() bool { return l.parsed != nil }
 
 // loadSnapshot reads and parses a snapshot file; an error when it does not
 // read or its snapshot does not parse.
@@ -212,7 +260,8 @@ func snapshotStaleAt(snap *wslive.Snapshot) time.Time {
 // SetLive serves snap as session replyID's snapshot under stateDir in place
 // of its file, until ClearLive, and reports whether it differs from the
 // copy it replaces beyond updatedAt (a first copy always does). The cache
-// keeps a copy of its own: the caller may reuse snap.
+// keeps a copy of its own: the caller may reuse snap. Tests seed a cache with
+// it; the daemon publishes through publishLive and SetLiveParsed.
 func (c *SnapshotCache) SetLive(stateDir, replyID string, snap wslive.Snapshot) bool {
 	return c.setLive(stateDir, replyID, snap, false)
 }
@@ -220,45 +269,55 @@ func (c *SnapshotCache) SetLive(stateDir, replyID string, snap wslive.Snapshot) 
 // setLive is SetLive; folded reports that snap's writer folded the session's
 // evidence store into its state, so reads take the fold from snap.
 func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, folded bool) bool {
+	_, changed := c.publishLive(stateDir, replyID, snap, folded)
+	return changed
+}
+
+// publishLive is setLive that also returns the parsed copy, for a second cache
+// to store without parsing again (SetLiveParsed). A snapshot that does not
+// marshal or parse returns the zero LiveSnapshot and keeps the held copy. A nil
+// cache stores nothing, reports a change, and still parses.
+func (c *SnapshotCache) publishLive(stateDir, replyID string, snap wslive.Snapshot, folded bool) (LiveSnapshot, bool) {
+	if c == nil {
+		live, _ := NewLiveSnapshot(snap)
+		return live, true
+	}
+	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
+	held := c.live[path]
+	c.liveMu.Unlock()
+	live, err := newLiveSnapshot(snap, held, c.parse)
+	if err != nil {
+		return LiveSnapshot{}, false
+	}
+	return live, c.storeLive(stateDir, replyID, live, folded)
+}
+
+// SetLiveParsed is SetLive of a snapshot another cache's publish already
+// parsed. The cache shares live's parse and never writes to it. The zero
+// LiveSnapshot changes nothing.
+func (c *SnapshotCache) SetLiveParsed(stateDir, replyID string, live LiveSnapshot) bool {
 	if c == nil {
 		return true
 	}
-	// The document is marshaled with updatedAt 0, the one field a heartbeat
-	// moves, and the parse takes snap's back: the same parse as of snap's
-	// own document, since no other field reads updatedAt and the canonical
-	// document drops it. An unchanged document reuses the held parse (only
-	// read by its readers) instead of parsing again.
-	updatedAt := snap.UpdatedAt
-	snap.UpdatedAt = 0
-	raw, err := json.Marshal(snap)
-	if err != nil {
+	if !live.valid() {
 		return false
 	}
+	return c.storeLive(stateDir, replyID, live, false)
+}
+
+// storeLive publishes a wrapper of live's parse as the session's copy and
+// reports whether it differs from the one it replaces (SetLive).
+func (c *SnapshotCache) storeLive(stateDir, replyID string, live LiveSnapshot, folded bool) bool {
 	dir := SessionDir(stateDir, replyID)
 	path := wslive.SnapshotPath(dir)
-	c.liveMu.Lock()
-	p, reuse := c.live[path]
-	c.liveMu.Unlock()
-	if reuse && bytes.Equal(p.beat, raw) {
-		// Readers may retain the old timestamp/fold marker across publication.
-		// Nested data is immutable, so a shallow wrapper copy is sufficient.
-		next := *p
-		p = &next
-	} else {
-		parse := c.parse
-		if parse == nil {
-			parse = parseSnapshot
-		}
-		next, err := parse(raw)
-		if err != nil {
-			return false
-		}
-		p = &next
-		p.beat = raw
-	}
-	p.snap.UpdatedAt = updatedAt
+	// Readers of any cache may retain live.parsed across publication, so the
+	// stamps go on a copy. Nested data is immutable: a shallow copy is enough.
+	next := *live.parsed
+	p := &next
+	p.snap.UpdatedAt = live.updatedAt
+	p.snap.InProcessLive = live.inProcessLive
 	p.folded = folded
-	p.snap.InProcessLive = snap.InProcessLive
 	c.outputRates.Remember(dir, p.snap.Lead.OutputRate)
 	c.liveMu.Lock()
 	defer c.liveMu.Unlock()

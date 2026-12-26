@@ -1,7 +1,7 @@
 import type { ToggleView } from "../session-hire-model.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
-import { mount, permissionCount } from "./session-controls-panel.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey } from "./session-controls.ts";
+import { curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from "./session-controls-panel.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, RestartKey, WorkflowMode, WorkflowPatch, WorkflowPosture } from "./session-controls.ts";
 
 interface Agent {
   id: string;
@@ -29,6 +29,13 @@ interface Agent {
   user_message_pre_router_rev?: number;
   whiteboard_sidecar?: boolean;
   whiteboard_sidecar_busy?: boolean;
+  workflow_mode_effective?: WorkflowMode;
+  workflow_mode_workspace?: WorkflowMode;
+  workflow_mode_plain_folder?: boolean;
+  workflow_mode_session_override?: boolean;
+  workflow_prefer_subagent?: WorkflowPosture;
+  workflow_prefer_subagent_workspace?: WorkflowPosture;
+  workflow_prefer_subagent_session_override?: boolean;
   dashboard_control_access?: boolean;
   dashboard_control_access_effective?: boolean;
   conv_history_access?: boolean;
@@ -36,18 +43,36 @@ interface Agent {
   computer_use_access?: boolean;
   computer_use_access_effective?: boolean;
   curl_access?: boolean;
+  curl_slot_grants?: string[];
   ext_chat_access?: string[];
   ext_chat_access_effective?: string[];
 }
 
 interface Support {
   harness: string;
+  available?: boolean;
+  workflow_mode?: boolean;
+  workflow_prefer_subagent?: boolean;
   lead?: boolean;
   dashboard_control?: boolean;
   computer_use_access?: boolean;
   curl_access?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
+}
+
+interface WorkflowResult {
+  ok: boolean;
+  workflow_mode?: { status: "queued"; to_mode: WorkflowMode } | { status: "already_applied"; mode: WorkflowMode };
+  workflow_prefer_subagent?: WorkflowPosture;
+}
+
+function isMode(value: unknown): value is WorkflowMode {
+  return value === "wsflow" || value === "vanilla";
+}
+
+function isPosture(value: unknown): value is WorkflowPosture {
+  return value === "on" || value === "off";
 }
 
 interface LiveWindow extends Window {
@@ -74,10 +99,18 @@ type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
   extChat: "ext_chat_access", computerUse: "computer_use_access", curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
+  curlSlotGrants: "curl_slot_grants",
 } as const;
 
 function ids(values?: string[]) {
-  return [...new Set((Array.isArray(values) ? values : []).map(id => id.trim()).filter(Boolean))].sort();
+  return [...new Set((Array.isArray(values) ? values : []).filter(id => typeof id === "string").map(id => id.trim()).filter(Boolean))].sort();
+}
+
+// Only an owner-controlled top-level lead may read the HTTP auth slot list
+// and change its grants; the backend refuses grants anywhere else.
+function slotEligible(st?: Agent) {
+  return !!st?.lead && !st.is_child && !st.parent && !st.parent_id && !!st.can_control && !st.companion_role
+    && st.status !== "closed" && st.status !== "handed_off";
 }
 
 function pending(st: Agent): RestartKey[] {
@@ -167,6 +200,10 @@ class LiveOwner {
   private legacyComputer = false;
   private probedComputer = false;
   private plugins: ControlPlugin[] = [];
+  private curlSlots?: CurlSlot[];
+  private curlSlotsStatus: CurlSlotsStatus = "idle";
+  private slotRead?: AbortController;
+  private slotSeq = 0;
   private hire?: ToggleView;
   private hireRead = 0;
   private hiringPending = false;
@@ -199,6 +236,7 @@ class LiveOwner {
         this.lifetime.abort();
         this.discovery?.abort();
         this.catalog?.abort();
+        this.slotRead?.abort();
         owners.delete(this.id);
         remember(this.id, {
           board: this.revision > 0 ? { on: this.confirmed, rev: this.revision } : undefined,
@@ -358,8 +396,36 @@ class LiveOwner {
     // The board-work bit is only projected by the individual GET.
     this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
     if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
+    if (!slotEligible(this.agent)) this.dropSlots();
+    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
     this.probeComputer();
     this.draw();
+  }
+
+  // A lost permission forgets the slot list at once; held grants stay server
+  // state and are never rewritten from here.
+  private dropSlots() {
+    this.slotRead?.abort();
+    this.slotRead = undefined;
+    ++this.slotSeq;
+    this.curlSlots = undefined;
+    this.curlSlotsStatus = "idle";
+  }
+
+  // The latest read wins; the previous list stays visible while it reloads.
+  private loadSlots() {
+    if (!slotEligible(this.agent)) return this.dropSlots();
+    this.slotRead?.abort();
+    const read = this.slotRead = new AbortController();
+    const seq = ++this.slotSeq;
+    if (!this.curlSlots) this.curlSlotsStatus = "loading";
+    void request<unknown>("/api/http-auth/slots", read.signal).then(({ data }) => {
+      if (read.signal.aborted || seq !== this.slotSeq || this.lifetime.signal.aborted) return;
+      this.slotRead = undefined;
+      this.curlSlots = curlSlotsFrom(data);
+      this.curlSlotsStatus = this.curlSlots ? "ready" : "error";
+      this.draw();
+    });
   }
 
   private async hiring() {
@@ -379,7 +445,8 @@ class LiveOwner {
   support(list?: Support[]) {
     this.catalog?.abort();
     this.choices = list?.filter(h => h?.lead === true).map(h => ({
-      harness: h.harness, whiteboard_sidecar: h.whiteboard_sidecar,
+      harness: h.harness, available: h.available, whiteboard_sidecar: h.whiteboard_sidecar,
+      workflow_mode: h.workflow_mode, workflow_prefer_subagent: h.workflow_prefer_subagent,
       user_message_pre_router: h.user_message_pre_router,
       dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
       curl_access: h.curl_access,
@@ -417,6 +484,7 @@ class LiveOwner {
       if (Array.isArray(data?.plugins)) this.plugins = data.plugins.filter(p => typeof p?.plugin_id === "string");
       this.draw();
     });
+    this.loadSlots();
     if (rail) return;
     const catalog = this.catalog = new AbortController();
     void request<{ harnesses: Support[] }>("/support/choices", catalog.signal).then(({ data }) => {
@@ -434,11 +502,24 @@ class LiveOwner {
     const listeners = [...this.listeners];
     const boardBusy = !eligible || !!this.setting || listeners.some(l => l.blocked());
     const busy = boardBusy || !st?.can_control;
+    // Older daemons advertise creation support but lack the live projection.
+    const workflow = eligible && !st.companion_role && h?.available === true;
     return {
       capable: !st || (eligible && !st.companion_role),
       whiteboardOnly: this.on, revision: this.revision,
       userMessagePreRouter: this.preRouterOn,
       preRouterRevision: this.preRouterRevision,
+      workflowModeSupported: workflow && h.workflow_mode === true
+        && isMode(st.workflow_mode_effective) && isMode(st.workflow_mode_workspace),
+      workflowModeEffective: st?.workflow_mode_effective,
+      workflowModeWorkspace: st?.workflow_mode_workspace,
+      workflowModePlainFolder: st?.workflow_mode_plain_folder === true,
+      workflowModeSessionOverride: st?.workflow_mode_session_override === true,
+      workflowPreferSubagentSupported: workflow && h.workflow_prefer_subagent === true
+        && isPosture(st.workflow_prefer_subagent) && isPosture(st.workflow_prefer_subagent_workspace),
+      workflowPreferSubagent: st?.workflow_prefer_subagent,
+      workflowPreferSubagentWorkspace: st?.workflow_prefer_subagent_workspace,
+      workflowPreferSubagentSessionOverride: st?.workflow_prefer_subagent_session_override === true,
       preRouterSupported: !!h?.user_message_pre_router && !this.preRouterUnsupported && eligible,
       whiteboardSidecar: !!st?.whiteboard_sidecar, sidecarSupported: !!h?.whiteboard_sidecar,
       sidecarBusy: !!this.inFlight || !st || st.status !== "idle" || !!st.compacting || !!st.holding
@@ -448,7 +529,8 @@ class LiveOwner {
       computerSupported: h?.computer_use_access ?? (!!h && computerEvidence),
       computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
       curlSupported: h?.curl_access === true,
-      curlAccess: !!st?.curl_access,
+      curlAccess: !!st?.curl_access, curlSlotGrants: ids(st?.curl_slot_grants),
+      curlSlots: this.curlSlots ?? [], curlSlotsStatus: this.curlSlotsStatus,
       convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
       hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
       hiringReason: this.hire?.reasonKey ? tr(this.hire.reasonKey) : "",
@@ -476,8 +558,50 @@ class LiveOwner {
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
       || (key === "curlAccess" && !s.curlSupported)
+      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSupported || !s.curlAccess
+        || !slotEligible(this.agent) || !curlGrantAllowed(s, value)))
       || (key === "hiring" && s.hiringDisabled)) return;
     void this.write(key, typeof value === "boolean" ? value : [...value]);
+  }
+
+  async workflow(patch: WorkflowPatch, tr: Hooks["tr"]) {
+    const s = this.view(tr);
+    if (s.busy || !s.capable || this.lifetime.signal.aborted) return;
+    const { workflow_mode: mode, workflow_prefer_subagent: posture } = patch;
+    if (mode !== undefined) {
+      if (!s.workflowModeSupported || posture !== undefined || mode === s.workflowModeEffective
+          || (mode === "wsflow" && s.workflowModePlainFolder)
+          || (mode === "" ? !s.workflowModeSessionOverride : !isMode(mode))) return;
+    } else if (!s.workflowPreferSubagentSupported || posture === s.workflowPreferSubagent
+        || (posture === "" ? !s.workflowPreferSubagentSessionOverride : !isPosture(posture))) return;
+
+    // A reset can reveal an inherited override, so wait for the effective value.
+    this.setting = {};
+    this.notice = "";
+    this.draw();
+    const path = "/agents/" + encodeURIComponent(this.id) + "/workflow-settings";
+    const { status, data, error } = await request<WorkflowResult>(path, this.lifetime.signal, patch);
+    if (this.lifetime.signal.aborted) return;
+    this.setting = undefined;
+    const result = data?.workflow_mode;
+    const effective = result?.status === "queued" ? result.to_mode : result?.mode;
+    const prefer = data?.workflow_prefer_subagent;
+    if (data?.ok && (mode !== undefined ? isMode(effective) : isPosture(prefer))) {
+      // Keep unrelated changes from intervening polls. accept() also retires
+      // outstanding reads so they cannot revert the acknowledged change.
+      if (this.agent) {
+        const updated = mode !== undefined
+          ? { ...this.agent, workflow_mode_effective: effective, workflow_mode_session_override: mode !== "" }
+          : { ...this.agent, workflow_prefer_subagent: prefer, workflow_prefer_subagent_session_override: posture !== "" };
+        this.accept(updated);
+        for (const listener of this.listeners) listener.saved(updated);
+      }
+    } else {
+      this.error(status === 409 && error === "conversation_busy" ? this.tr("js.workflow_mode.banner.conflict_busy")
+        : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
+      this.draw();
+    }
+    this.listeners.values().next().value?.refresh();
   }
 
   stop(key: RestartKey, held: boolean, tr: Hooks["tr"]) {
@@ -517,6 +641,8 @@ class LiveOwner {
         : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
       if (refused) this.discover();
       if (key === "hiring") void this.hiring();
+      // A refused grant usually means the slot list changed underneath.
+      if (key === "curlSlotGrants") this.loadSlots();
     }
     this.draw();
     if (key !== "hiring") this.listeners.values().next().value?.refresh();
@@ -570,6 +696,7 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
       panel = mount(host, {
         surface, tr, close, resize,
         change: (key, value) => owner.change(key, value, tr),
+        workflow: patch => { void owner.workflow(patch, tr); },
         stop: (key, held) => owner.stop(key, held, tr),
       });
       owner.discover(true, surface === "rail");

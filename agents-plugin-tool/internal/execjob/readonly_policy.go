@@ -10,6 +10,7 @@ import (
 	goruntime "runtime"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 )
 
 // readonly_policy.go is the command policy of a read-only worker's exec
@@ -728,7 +729,9 @@ type segment struct {
 var assignmentWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // readOnlyEnvironment is environ cut to the allowlisted names plus the
-// settings that keep a read from writing or paging.
+// settings that keep a read from writing or paging. The cut drops a worker's
+// identity too, so its credential-free form is added back: a nested ws-mcp
+// without one would pass for a lead's.
 func readOnlyEnvironment(environ []string) []string {
 	win := goruntime.GOOS == "windows"
 	allowed := map[string]bool{"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "TERM": true, "TMPDIR": true, "TZ": true}
@@ -771,6 +774,9 @@ func readOnlyEnvironment(environ []string) []string {
 		// MSYS/Cygwin programs also expand wildcards in their own command
 		// line at startup; noglob keeps the argv as checked.
 		out = append(out, "MSYS_NO_PATHCONV=1", "MSYS2_ARG_CONV_EXCL=*", "MSYS=noglob", "CYGWIN=noglob")
+	}
+	if wsharnessenv.IsWorker(environ) {
+		return wsharnessenv.WorkerExec(out)
 	}
 	return out
 }

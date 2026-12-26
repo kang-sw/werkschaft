@@ -6,7 +6,9 @@
     var auCoveredSince = "";
     var auOpenBelowDone = false;
     var auUnboundedDone = false;
-    var auLatestAfter = "";
+    // auLatestPosition is the cursor_position an incomplete page returned with
+    // auLatestAfter; every other source of that cursor clears it.
+    var auLatestAfter = "", auLatestPosition = "";
     var auReset410Done = false;
     var auFetchQueue = Promise.resolve();
     var auEpoch = 0;
@@ -362,28 +364,32 @@
       if (opts.until) qs.push("until=" + encodeURIComponent(opts.until));
       if (opts.before) qs.push("before=" + encodeURIComponent(opts.before));
       if (opts.after) qs.push("after=" + encodeURIComponent(opts.after));
+      if (opts.position) qs.push("cursor_position=" + encodeURIComponent(opts.position));
       return "/s/" + encodeURIComponent(auRowsRid) + "/audit/events?" + qs.join("&");
     }
 
     // since <= at < until, newest page first, bounded: a capped result is ok
     // with capped=true and floor = the oldest fetched event's time, so the
-    // caller claims coverage only down to there.
+    // caller claims coverage only down to there, and none without a floor. An
+    // incomplete page (the server's scan budget ran out) continues from its
+    // cursor however few events it holds; its cursor may lie below them, so
+    // the floor stays at or above what was scanned. unknown=true says the walk
+    // stopped short of the events it was asked for, so it is not done.
     function auFetchInterval(since, until, updateLatestAfter) {
       if (!auRowsRid || !window.fetch) return Promise.resolve({ ok: false });
-      var before = "";
+      var before = "", position = "";
       var restarted = false;
       var anyAdded = false;
-      var maxPages = since ? AU_MAX_INTERVAL_PAGES : 1;
-      var pages = 0, floor = "";
+      var pages = 0, floor = "", got = 0;
       var epoch = auEpoch, candidateAfter = "";
       function step() {
         if (epoch !== auEpoch) return Promise.resolve({ ok: false });
-        var url = auBuildEventsURL({ since: since, until: until, before: before });
+        var url = auBuildEventsURL({ since: since, until: until, before: before, position: position });
         return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
           if (epoch !== auEpoch) return null;
           if (r.status === 410 && before && !restarted) {
             restarted = true;
-            before = "";
+            before = position = "";
             return { restart: true };
           }
           if (!r.ok) {
@@ -394,20 +400,30 @@
           return r.json();
         }).then(function (page) {
           if (epoch !== auEpoch) return { ok: false };
-          if (page && page.restart) { pages = 0; return step(); }
+          if (page && page.restart) { pages = 0; got = 0; floor = ""; candidateAfter = ""; return step(); }
           pages++;
           if (page && Array.isArray(page.events) && page.events.length) {
             if (auStoreEvents(page.events)) anyAdded = true;
             floor = page.events[0].at || floor;
+            got += page.events.length;
           }
-          if (updateLatestAfter && !before && page && page.after) candidateAfter = page.after;
-          var more = page && !page.end && page.before;
-          if (!more || pages >= maxPages) {
-            if (candidateAfter) auLatestAfter = candidateAfter;
+          // The first page holding events is the newest one.
+          if (updateLatestAfter && !candidateAfter && page && page.after) candidateAfter = page.after;
+          var incomplete = !!(page && page.incomplete);
+          // Generations can reuse an ID, so only the same position too is a repeat.
+          var nextPosition = (incomplete && page.cursor_position) || "";
+          var stuck = incomplete && (!page.before || (page.before === before && nextPosition === position));
+          var more = !stuck && page && !page.end && page.before;
+          // With no lower bound the walk reads one page's worth of events.
+          var short = incomplete && got < AU_EVENT_PAGE_LIMIT;
+          if (!more || pages >= (since || short ? AU_MAX_INTERVAL_PAGES : 1)) {
+            if (candidateAfter) { auLatestAfter = candidateAfter; auLatestPosition = ""; }
             if (anyAdded) auScheduleReconcile();
-            return { ok: true, page: page, epoch: epoch, capped: !!more, floor: more ? floor : "" };
+            var capped = !!more || stuck;
+            return { ok: true, page: page, epoch: epoch, capped: capped, unknown: stuck || short, floor: capped ? floor : "" };
           }
           before = page.before;
+          position = nextPosition;
           // One page per frame: parsing and storing the next page never piles
           // up behind this one, or behind the conversation's own catch-up.
           return auYield().then(step);
@@ -416,9 +432,11 @@
       return step();
     }
 
-    // The lower bound a fetch of `wanted` actually covers.
+    // The lower bound a fetch of `wanted` actually covers; "" claims nothing.
     function auCoveredFrom(res, wanted) {
-      return res && res.capped && res.floor && auCmpStrNs(res.floor, wanted) > 0 ? res.floor : wanted;
+      if (!res || !res.capped) return wanted;
+      if (!res.floor) return "";
+      return auCmpStrNs(res.floor, wanted) > 0 ? res.floor : wanted;
     }
 
     function auRefreshLatestAfter() {
@@ -426,12 +444,12 @@
       var epoch = auEpoch;
       function step() {
         if (epoch !== auEpoch) return Promise.resolve({ ok: false });
-        var cursor = auLatestAfter;
-        var url = auBuildEventsURL({ after: cursor }) + "&include_archived=0";
+        var cursor = auLatestAfter, position = auLatestPosition;
+        var url = auBuildEventsURL({ after: cursor, position: position }) + "&include_archived=0";
         return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
           if (epoch !== auEpoch) return { ok: false };
           if (r.status === 410) {
-            auLatestAfter = "";
+            auLatestAfter = auLatestPosition = "";
             if (auReset410Done) return { ok: false, status: 410 };
             auReset410Done = true;
             return auFetchInterval(auCoveredSince || "", "", true).then(function (res) {
@@ -444,12 +462,15 @@
             if (epoch !== auEpoch) return { ok: false };
             auReset410Done = false;
             var nextAfter = page && page.after;
-            if (nextAfter) auLatestAfter = nextAfter;
+            if (nextAfter) {
+              auLatestAfter = nextAfter;
+              auLatestPosition = (page.incomplete && page.cursor_position) || "";
+            }
             if (page && Array.isArray(page.events) && auStoreEvents(page.events)) {
               page.events.forEach(function (ev) { if (ev && ev.kind === "subagent") auNewAgents.add(ev); });
               auScheduleReconcile();
             }
-            if (page && page.events && page.events.length && nextAfter && nextAfter !== cursor) return auYield().then(step);
+            if (page && (page.incomplete || (page.events && page.events.length)) && nextAfter && (nextAfter !== cursor || auLatestPosition !== position)) return auYield().then(step);
             return { ok: true };
           });
         }).catch(function () { return { ok: false }; });

@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -45,7 +46,9 @@ func (r *Runner) SwitchMiniBackend(ctx context.Context, id string, spec HarnessS
 		}
 		c.stopProcess("")
 		if c.proc != nil || c.record().HolderID != "" {
-			return errHolderNotEnded
+			// A retry alone cannot clear the fence: the mini manager has
+			// already saved the new settings, so ensuring the mini switches again.
+			return categorized(errHolderNotEnded, errors.New("the mini-assistant's previous process is still being retired; restore the previous mini-assistant settings, start the mini-assistant once to clear the old process, then retry the switch"))
 		}
 		r.revokeToken(rec.ReplyID)
 		if err := ctx.Err(); err != nil {

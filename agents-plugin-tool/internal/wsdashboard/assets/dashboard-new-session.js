@@ -567,7 +567,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, curlSlotGrants: [], extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -915,6 +915,8 @@
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
         curlAccess: controls.curlAccess,
+        // Per-session explicit slot grants; the snapshot keeps none without curl access.
+        curlSlotGrants: controls.curlAccess && controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };
@@ -1004,7 +1006,7 @@
           post(gen, snap);
         }, lifetime.signal);
       }
-      if (grants.extChat.length) draft.discover().then(verify);
+      if (grants.extChat.length || (grants.curlSlotGrants && grants.curlSlotGrants.length)) draft.discover().then(verify);
       else verify(true);
     }
     function post(gen, snap) {

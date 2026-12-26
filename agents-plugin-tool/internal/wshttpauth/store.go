@@ -104,6 +104,19 @@ func New(authDir string, selfPort int, purge func(id string) error) *Store {
 	return &Store{authDir: authDir, path: filepath.Join(authDir, FileName), selfPort: selfPort, purge: purge}
 }
 
+// NewWithKeyring is New with an already opened keyring handle instead of
+// the shared wssecret.Open handle for authDir; a nil k fails every sealed
+// read and write. Callers outside this package use it to run the store
+// under a test protector (wssecret.OpenWithProtector).
+func NewWithKeyring(authDir string, selfPort int, purge func(id string) error, k *wssecret.Keyring) *Store {
+	s := New(authDir, selfPort, purge)
+	s.keyringResolved, s.keyring = true, k
+	if k == nil {
+		s.keyringErr = errors.New("wshttpauth: no keyring handle")
+	}
+	return s
+}
+
 // Path returns the store file path.
 func (s *Store) Path() string { return s.path }
 
@@ -162,6 +175,19 @@ func (s *Store) Lookup(id string) (Slot, Material, uint64, error) {
 // it fails with ErrSecretRequired. An edit that changes nothing writes
 // nothing. It returns the saved, canonicalized slot.
 func (s *Store) Save(slot Slot, m Material) (Slot, error) {
+	return s.save(slot, m, nil)
+}
+
+// SaveIfGeneration is Save bound to the generation a caller read: an edit
+// proceeds only while the slot's generation still equals generation
+// (otherwise ErrStale, or ErrNotFound once it is gone), and a create (empty
+// ID) requires generation 0. The check and the write happen under one
+// mutation lock, so no Save, Rotate, or Delete can slip between them.
+func (s *Store) SaveIfGeneration(slot Slot, m Material, generation uint64) (Slot, error) {
+	return s.save(slot, m, &generation)
+}
+
+func (s *Store) save(slot Slot, m Material, expect *uint64) (Slot, error) {
 	if slot.ID == LinkedOpenRouterID || slot.ProviderRef != "" {
 		return Slot{}, ErrReadOnly
 	}
@@ -170,6 +196,18 @@ func (s *Store) Save(slot Slot, m Material) (Slot, error) {
 	cur, err := s.current()
 	if err != nil {
 		return Slot{}, err
+	}
+	if expect != nil {
+		switch old := cur[slot.ID]; {
+		case slot.ID == "":
+			if *expect != 0 {
+				return Slot{}, ErrStale
+			}
+		case old == nil:
+			return Slot{}, ErrNotFound
+		case old.generation != *expect:
+			return Slot{}, ErrStale
+		}
 	}
 	cand := slot.clone()
 	if err := validateSlot(&cand, s.selfPort); err != nil {
@@ -226,6 +264,17 @@ func (s *Store) Save(slot Slot, m Material) (Slot, error) {
 // A failed purge leaves the slot in place. The data lock is not held while
 // purge runs.
 func (s *Store) Delete(id string) error {
+	return s.deleteSlot(id, nil)
+}
+
+// DeleteIfGeneration is Delete bound to the generation a caller read: it
+// fails with ErrStale, purging nothing, unless the slot's generation still
+// equals generation when the mutation lock is taken.
+func (s *Store) DeleteIfGeneration(id string, generation uint64) error {
+	return s.deleteSlot(id, &generation)
+}
+
+func (s *Store) deleteSlot(id string, expect *uint64) error {
 	if id == LinkedOpenRouterID {
 		return ErrReadOnly
 	}
@@ -240,6 +289,9 @@ func (s *Store) Delete(id string) error {
 	}
 	if cur[id] == nil {
 		return ErrNotFound
+	}
+	if expect != nil && cur[id].generation != *expect {
+		return ErrStale
 	}
 	// Publish the pending deletion before purge takes the grant writers'
 	// lock, so no grant validated after this point can name id.

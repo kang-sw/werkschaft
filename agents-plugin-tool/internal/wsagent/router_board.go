@@ -232,7 +232,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 			return
 		}
 		if b.execution != nil {
-			b.execution.Finish(TurnResult{Status: TurnInterrupted, Error: "admission declined"})
+			_, _ = b.execution.Finish(TurnResult{Status: TurnInterrupted, Error: "admission declined"})
 			b.execution.Release()
 		}
 		c.cancelRouter(b.gen, id)
@@ -383,18 +383,19 @@ func (b *boardRoute) settle(result TurnResult) {
 	if direct && result.Status == TurnDone && strings.TrimSpace(result.Message) == "" {
 		result.Status, result.Error = TurnFailed, "whiteboard executor returned no answer"
 	}
-	report := b.execution.Finish(result)
+	report, clean := b.execution.Finish(result)
 	answer := report
+	var checkpointErr error
 	if !direct {
-		if err := wsinbox.CheckpointRouterForward(c.inbox, id, report); err != nil {
-			c.r.logf("agent %s: checkpoint board forward %s: %v", c.id, id, err)
+		if checkpointErr = wsinbox.CheckpointRouterForward(c.inbox, id, report); checkpointErr != nil {
+			c.r.logf("agent %s: checkpoint board forward %s: %v", c.id, id, checkpointErr)
 		}
 	} else if result.Status == TurnDone {
 		answer = result.Message
 	}
 	refs := routerCitations(answer)
 	answer, html := c.renderRouterAnswer(id, answer)
-	c.settleRouter(b.gen, id, result.Status, answer, html, refs)
+	settled := c.settleRouter(b.gen, id, result.Status, answer, html, refs)
 	if direct {
 		return
 	}
@@ -407,6 +408,11 @@ func (b *boardRoute) settle(result TurnResult) {
 		return
 	}
 	if published {
+		// A clean pre card has nothing left to act on once the Lead owns the
+		// report. Dismiss before the caller notifies streams.
+		if settled && b.card.Route == boardPre && result.Status == TurnDone && clean && checkpointErr == nil {
+			c.dismissRouter(b.gen, id)
+		}
 		c.signalInbox()
 	}
 }

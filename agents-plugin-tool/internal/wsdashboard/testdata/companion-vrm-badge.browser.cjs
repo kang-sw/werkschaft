@@ -110,7 +110,8 @@ async function renderCloseups(page, runtimeUrl, modelUrl, theme) {
     const errors = [];
     const page = await context.newPage();
     page.on('pageerror', e => errors.push('dash pageerror: ' + e.message));
-    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('404 (Not Found)')) errors.push('dash console: ' + m.text()); });
+    page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
+    page.on('console', m => { if (m.type() === 'error' && !m.text().includes('404 (Not Found)')) errors.push('dash console: ' + m.location().url + ' ' + m.text()); });
     let runtimeUrl = '';
     const modelUrls = {};
     page.on('request', req => {
@@ -193,6 +194,7 @@ async function renderCloseups(page, runtimeUrl, modelUrl, theme) {
     const studio = await context.newPage();
     await studio.setViewportSize({ width: 1440, height: 900 });
     studio.on('pageerror', e => errors.push('studio pageerror: ' + e.message));
+    studio.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     // The fixture has no remote bridge or Studio agent-session backend.
     studio.on('console', m => { if (m.type() === 'error' && !m.text().includes('404 (Not Found)') && !(['/api/remote/sessions', '/api/companion/studio/session'].includes(new URL(m.location().url || base).pathname) && m.text().includes('503'))) errors.push('studio console: ' + m.location().url + ' ' + m.text()); });
     await studio.goto(base + '/companion/studio?pack=' + encodeURIComponent(vrm0ID));

@@ -341,8 +341,39 @@ func TestHeldChildOpenTurnReattachWithoutBoundaryStaysInFlight(t *testing.T) {
 func TestHeldChildOpenTurnLostReplayAndDeadHolderSettle(t *testing.T) {
 	t.Parallel()
 
-	t.Run("replay_lost_enters_probe_worker_recovery", func(t *testing.T) {
-		for _, mode := range []string{"trim", "gap"} {
+	// Records evicted from before the open turn are not part of it.
+	t.Run("pre_turn_eviction_continues", func(t *testing.T) {
+		for _, mode := range replayLossModes {
+			t.Run(mode, func(t *testing.T) {
+				h, got := workerRecoveryHarness(t, BackendClaude)
+				id, holder, boundary := openSecondWorkerTurn(t, h, BackendClaude)
+				stopReplayDaemon(h)
+				loseReplayBefore(h, holder, mode, boundary+1)
+				rejoinReplayDaemon(t, h)
+				assertOpenTurnContinues(t, h, got, id, holder, 1)
+				h.holders.out(holder, replyLine("u3", "final"), resultLine(), stateLine(HarnessIdle))
+				assertSecondTurnSettledOnce(t, h, got, id, TurnDone, "partial\n\nfinal")
+			})
+		}
+	})
+
+	// One record of the open turn is enough to make the loss real.
+	t.Run("mid_turn_loss_enters_probe_worker_recovery", func(t *testing.T) {
+		for _, mode := range replayLossModes {
+			t.Run(mode, func(t *testing.T) {
+				h, got := workerRecoveryHarness(t, BackendClaude)
+				id, holder, boundary := openSecondWorkerTurn(t, h, BackendClaude)
+				stopReplayDaemon(h)
+				loseReplayBefore(h, holder, mode, boundary+2)
+				rejoinReplayDaemon(t, h)
+				assertSecondTurnRecoveryFailed(t, h, got, BackendClaude, id, holder, mode, boundary+2, boundary)
+			})
+		}
+	})
+
+	// A holder's first turn starts at sequence 0, so any loss may be its own.
+	t.Run("first_turn_loss_enters_probe_worker_recovery", func(t *testing.T) {
+		for _, mode := range replayLossModes {
 			t.Run(mode, func(t *testing.T) {
 				h, got := workerRecoveryHarness(t, BackendClaude)
 				id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")

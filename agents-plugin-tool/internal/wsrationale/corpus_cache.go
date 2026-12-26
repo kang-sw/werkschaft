@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsprovenance"
@@ -19,16 +20,20 @@ import (
 const (
 	defaultCorpusCacheMaxEntries = 4
 	defaultCorpusCacheMaxBytes   = 256 << 20
+	defaultCorpusCacheIdleTTL    = 5 * time.Minute
 )
 
 // CorpusCacheLimits bounds a CorpusCache. A zero (or negative) field selects
 // the documented default: MaxEntries defaults to 4 and MaxBytes to 256 MiB
 // (256<<20). MaxBytes bounds the total accounted retained bytes across all
 // entries (validation snapshots, records, and BM25 statistics); an entry
-// whose accounted size alone exceeds MaxBytes is never retained.
+// whose accounted size alone exceeds MaxBytes is never retained. IdleTTL
+// (default 5 minutes) is how long an entry is retained without being looked
+// up or stored again.
 type CorpusCacheLimits struct {
 	MaxEntries int
 	MaxBytes   int64
+	IdleTTL    time.Duration
 }
 
 // CorpusCache is a bounded process-local LRU over queryScan corpora: built
@@ -45,18 +50,42 @@ type CorpusCacheLimits struct {
 // Retained snapshots are immutable after store (the optional stats pointer
 // is guarded by mu), so hit validation and assembly run lock-free on them.
 //
-// Observable state for in-package tests: hits, misses, stores, bypasses and
-// evictions count cumulative events (Clear drops entries and accounted
-// bytes but preserves the counters); entries/accountedBytes report the
-// current working set; entry.size is the accounted byte cost of one entry.
+// Concurrent misses on one key share a single build (see acquire in
+// corpus_flight.go), and at most one build runs at a time across all keys
+// (see withBuildSlot).
+//
+// Counters reports current entries and accounted bytes. Clear preserves
+// the cumulative counters. Evictions count capacity removals only and
+// idle_evictions count idle expiry only. Each caller reaching a build
+// counts one miss, including waiters even if they build again. Only a
+// waiter that validates and reuses a shared result counts toward
+// singleflight_shared. A successful entry recheck before joining counts
+// as a hit. Cancellation during warm validation counts neither. Bypasses
+// count once per refused shared build, not per waiter that then builds
+// for itself.
 type CorpusCache struct {
 	mu sync.Mutex
 
 	maxEntries int
 	maxBytes   int64
+	idleTTL    time.Duration
+
+	// afterFunc arms idle timers; tests replace it with a fake clock. It is
+	// called with mu held, so it must not run the callback synchronously.
+	afterFunc func(time.Duration, func()) interface{ Stop() bool }
+	// generation identifies each timer arming across the whole cache and is
+	// never reset, so a late callback cannot expire a newer entry.
+	generation uint64
 
 	entries map[corpusCacheKey]*list.Element // every element Value is *corpusCacheEntry
 	order   *list.List                       // front = most recently used, back = LRU
+
+	inflight map[corpusCacheKey]*corpusFlight // builds a miss may still join
+
+	// buildSlot holds one token while a corpus build runs. It is created once
+	// and never replaced, not even by Clear: a build that outlives Clear still
+	// holds the slot.
+	buildSlot chan struct{}
 
 	accountedBytes int64
 	hits           uint64
@@ -64,12 +93,40 @@ type CorpusCache struct {
 	stores         uint64
 	bypasses       uint64 // entries never retained because they alone exceed MaxBytes
 	evictions      uint64
+	idleEvictions  uint64
+	shared         uint64
+	// buildWaits counts builds that found buildSlot taken: once per build, when
+	// it starts to wait, and also if its context ends before it gets the slot.
+	// Hits and callers that only join a flight never count. Clear keeps it.
+	buildWaits uint64
+}
+
+// Counters returns an independent snapshot for the daemon's self metrics.
+// A nil cache has no counters.
+func (c *CorpusCache) Counters() map[string]int64 {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]int64{
+		"entries":             int64(len(c.entries)),
+		"bytes":               c.accountedBytes,
+		"stores":              int64(c.stores),
+		"evictions":           int64(c.evictions),
+		"idle_evictions":      int64(c.idleEvictions),
+		"hits":                int64(c.hits),
+		"misses":              int64(c.misses),
+		"bypasses":            int64(c.bypasses),
+		"singleflight_shared": int64(c.shared),
+		"build_waits":         int64(c.buildWaits),
+	}
 }
 
 // NewCorpusCache returns a cache honoring limits; zero limits select the
 // defaults documented on CorpusCacheLimits.
 func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
-	c := &CorpusCache{maxEntries: limits.MaxEntries, maxBytes: limits.MaxBytes}
+	c := &CorpusCache{maxEntries: limits.MaxEntries, maxBytes: limits.MaxBytes, idleTTL: limits.IdleTTL}
 	c.mu.Lock()
 	c.ensureInitLocked()
 	c.mu.Unlock()
@@ -77,14 +134,17 @@ func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
 }
 
 // Clear drops every retained entry and resets accounted bytes. Cumulative
-// counters (hits, misses, stores, bypasses, evictions) are preserved.
+// counters are preserved. Builds already in flight still serve their own
+// callers but are detached: they retain nothing, and later misses start a
+// new build.
 func (c *CorpusCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitLocked()
-	c.entries = map[corpusCacheKey]*list.Element{}
-	c.order.Init()
-	c.accountedBytes = 0
+	for c.order.Len() > 0 {
+		c.removeLocked(c.order.Front())
+	}
+	clear(c.inflight)
 }
 
 func (c *CorpusCache) ensureInitLocked() {
@@ -94,11 +154,25 @@ func (c *CorpusCache) ensureInitLocked() {
 	if c.maxBytes <= 0 {
 		c.maxBytes = defaultCorpusCacheMaxBytes
 	}
+	if c.idleTTL <= 0 {
+		c.idleTTL = defaultCorpusCacheIdleTTL
+	}
+	if c.afterFunc == nil {
+		c.afterFunc = func(d time.Duration, f func()) interface{ Stop() bool } {
+			return time.AfterFunc(d, f)
+		}
+	}
 	if c.entries == nil {
 		c.entries = map[corpusCacheKey]*list.Element{}
 	}
 	if c.order == nil {
 		c.order = list.New()
+	}
+	if c.inflight == nil {
+		c.inflight = map[corpusCacheKey]*corpusFlight{}
+	}
+	if c.buildSlot == nil {
+		c.buildSlot = make(chan struct{}, 1)
 	}
 }
 
@@ -136,7 +210,7 @@ func encodeScanPathspecs(specs []string) string {
 // after store and never carry Provenance (the caller attaches it after
 // Query returns), so provenance is neither cloned nor charged beyond its
 // nil size. stats is guarded by CorpusCache.mu and, once set, its map is
-// read-only.
+// read-only. timer and generation are also guarded by CorpusCache.mu.
 type corpusCacheEntry struct {
 	key         corpusCacheKey
 	commits     []rawCommit
@@ -145,9 +219,13 @@ type corpusCacheEntry struct {
 	records     []Record
 	stats       *bm25
 	size        int64 // accounted bytes, including stats once present
+
+	timer      interface{ Stop() bool } // armed idle timer while retained
+	generation uint64                   // arming that timer belongs to
 }
 
-// lookup returns the candidate entry for key (promoted to MRU), or nil.
+// lookup returns the candidate entry for key (promoted to MRU with a fresh
+// idle deadline), or nil.
 func (c *CorpusCache) lookup(key corpusCacheKey) *corpusCacheEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -156,8 +234,55 @@ func (c *CorpusCache) lookup(key corpusCacheKey) *corpusCacheEntry {
 	if !ok {
 		return nil
 	}
+	return c.touchLocked(el)
+}
+
+// touchLocked promotes a retained element to MRU, restarts its idle deadline
+// and returns its entry. The caller holds mu.
+func (c *CorpusCache) touchLocked(el *list.Element) *corpusCacheEntry {
+	entry := el.Value.(*corpusCacheEntry)
 	c.order.MoveToFront(el)
-	return el.Value.(*corpusCacheEntry)
+	c.armIdleLocked(entry)
+	return entry
+}
+
+// armIdleLocked replaces entry's idle timer. The callback captures only the
+// key and generation, so a pending timer never pins a removed corpus.
+func (c *CorpusCache) armIdleLocked(entry *corpusCacheEntry) {
+	entry.stopIdleLocked()
+	c.generation++
+	key, generation := entry.key, c.generation
+	entry.generation = generation
+	entry.timer = c.afterFunc(c.idleTTL, func() { c.expireIdle(key, generation) })
+}
+
+func (e *corpusCacheEntry) stopIdleLocked() {
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+}
+
+func (c *CorpusCache) expireIdle(key corpusCacheKey, generation uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[key]
+	if !ok || el.Value.(*corpusCacheEntry).generation != generation {
+		return
+	}
+	c.removeLocked(el)
+	c.idleEvictions++
+}
+
+// removeLocked is the only way an entry leaves the cache: it disarms the idle
+// timer and releases the accounted bytes. The caller holds mu and counts the
+// removal.
+func (c *CorpusCache) removeLocked(el *list.Element) {
+	entry := el.Value.(*corpusCacheEntry)
+	entry.stopIdleLocked()
+	c.order.Remove(el)
+	delete(c.entries, entry.key)
+	c.accountedBytes -= entry.size
 }
 
 func (c *CorpusCache) recordHit() {
@@ -166,15 +291,21 @@ func (c *CorpusCache) recordHit() {
 	c.mu.Unlock()
 }
 
-func (c *CorpusCache) recordMiss() {
+func (c *CorpusCache) recordShared() {
 	c.mu.Lock()
-	c.misses++
+	c.shared++
 	c.mu.Unlock()
 }
 
 func (c *CorpusCache) recordBypass() {
 	c.mu.Lock()
 	c.bypasses++
+	c.mu.Unlock()
+}
+
+func (c *CorpusCache) recordBuildWait() {
+	c.mu.Lock()
+	c.buildWaits++
 	c.mu.Unlock()
 }
 
@@ -234,21 +365,26 @@ func (c *CorpusCache) preflight(ctx context.Context, key corpusCacheKey, commits
 func (c *CorpusCache) put(entry *corpusCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.putLocked(entry)
+}
+
+// putLocked is put for a caller already holding mu. It reports whether the
+// entry was admitted.
+func (c *CorpusCache) putLocked(entry *corpusCacheEntry) bool {
 	c.ensureInitLocked()
 	if entry.size > c.maxBytes {
 		c.bypasses++
-		return
+		return false
 	}
 	if el, ok := c.entries[entry.key]; ok {
-		old := el.Value.(*corpusCacheEntry)
-		c.accountedBytes -= old.size
-		c.order.Remove(el)
-		delete(c.entries, entry.key)
+		c.removeLocked(el)
 	}
 	c.entries[entry.key] = c.order.PushFront(entry)
 	c.accountedBytes += entry.size
 	c.stores++
+	c.armIdleLocked(entry)
 	c.evictLocked()
+	return true
 }
 
 // statsSnapshot returns a copy of the entry stats struct (the idf map is
@@ -287,10 +423,7 @@ func (c *CorpusCache) evictLocked() {
 		if back == nil {
 			return
 		}
-		entry := back.Value.(*corpusCacheEntry)
-		c.order.Remove(back)
-		delete(c.entries, entry.key)
-		c.accountedBytes -= entry.size
+		c.removeLocked(back)
 		c.evictions++
 	}
 }

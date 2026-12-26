@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Companion handoff chat-history carry bounds: at most this many of the
@@ -40,20 +41,21 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
 	records, tools := r.companionHandoffEvidence(id)
-	dialog := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
+	live := wsredact.LiveLookup(r.LiveTokens)
+	dialog := wscompact.BuildRingDialog(wscompact.MaskRing(records, live), "ring", rec.WSKey)
 	fields := wscompact.ProseFields()
 	prose := make([]string, len(fields))
 	prior := r.loadPriorCompactionSummary(context.Background(), id)
 	if prior != nil {
 		for i := range prose {
 			if i < len(prior.Prose) {
-				prose[i] = wscompact.Scrub(prior.Prose[i])
+				prose[i] = wscompact.Scrub(live.Mask(prior.Prose[i]))
 			}
 		}
 	}
 	if strings.TrimSpace(residual) != "" {
 		// The Messenger digest is authored continuity prose: carried whole.
-		prose[len(prose)-1] = wscompact.Scrub(residual)
+		prose[len(prose)-1] = wscompact.Scrub(live.Mask(residual))
 	}
 	return wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:         true,
@@ -62,6 +64,7 @@ func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.Ri
 		Dialog:       dialog.Dialog,
 		FailedTools:  tools.Records,
 		Secrets:      []string{rec.WSKey},
+		LiveTokens:   live,
 	}), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
 }
 

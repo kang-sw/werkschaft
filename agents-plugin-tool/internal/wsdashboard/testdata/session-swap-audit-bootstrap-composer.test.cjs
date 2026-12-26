@@ -185,6 +185,8 @@ test('audit spans and range paging discard stale success and error completions',
 function rowsHarness() {
   const h = harness();
   h.ctx.WsAudit = { syncSelection() {} };
+  const audit = source('dashboard-audit');
+  h.run(audit.slice(audit.indexOf('  function auLookupCall('), audit.indexOf('  function auAutoEventTab(')));
   h.run(source('dashboard-audit-plan') + '\n' + source('dashboard-audit-rows'));
   h.flushFrames(); h.flushFrames(); h.flushTimers();
   const boot = h.boot;
@@ -240,6 +242,7 @@ test('inline preview callbacks cannot clear or populate the new session pending 
   assert.equal(detail.hasAttribute('data-au-out-inflight'), true);
   assert.equal(c.auPreviewCache.size, 0);
   next.resolve(response({ call: null, events: [] })); await tick();
+  h.requests.at(-1).resolve(response({ call: null, events: [] })); await tick();
   assert.equal(c.auInlinePending.has(detail), false);
 });
 

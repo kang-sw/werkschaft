@@ -271,6 +271,15 @@ type Options struct {
 	OnCompanionFilesWritten func(role, replyID, wsKey string)
 	// CompanionStudioContext reads current model-only context from RAM.
 	CompanionStudioContext func(replyID string) string
+	// LeadWakeNotice, when not nil, returns the notice the turn that wakes a
+	// hosted lead carries (lead_wake_notice.go). It runs off the conversation
+	// loop, holding none of its locks, and an answer after leadWakeLimit is
+	// dropped, so a call that may answer late must not record anything.
+	LeadWakeNotice func(replyID string, now time.Time) (LeadWakeNotice, error)
+	// OnLeadWoken, when not nil, is called when Runner.LeadWoken turns true for
+	// a lead. It runs on the conversation loop, holding none of its locks, and
+	// must not block.
+	OnLeadWoken func(replyID string)
 	// OnCompanionClose, when not nil, is called when a companion-role
 	// conversation closes or its backend process exits unexpectedly
 	// (reason: "close" or "crash"). Must not block on the runner.

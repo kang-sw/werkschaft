@@ -6,6 +6,9 @@ export interface HoldOptions {
   rejectText?: string | ((el: HTMLElement) => string);
 }
 
+/** Hold for controls that compact a running session. */
+export const COMPACTION_HOLD_MS = 500;
+
 export interface HoldController {
   sync(): void;
   cancel(): void;

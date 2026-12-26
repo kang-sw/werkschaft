@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // agent.go is the model loop: request, tool calls, tool results, repeat,
@@ -116,10 +117,13 @@ type Config struct {
 	// SummarySecrets adds session-specific credentials to the usual summary
 	// redaction.
 	SummarySecrets []string
-	ContextWindow  func(model string) int64
-	Lead           bool
-	RigStudio      bool
-	Out            io.Writer
+	// LiveTokens masks the host's live credentials by exact value in every
+	// checkpoint. Nil masks nothing.
+	LiveTokens    wsredact.LiveLookup
+	ContextWindow func(model string) int64
+	Lead          bool
+	RigStudio     bool
+	Out           io.Writer
 	// Emit receives typed events for a daemon host. When provided it replaces
 	// the legacy writer; calls are serialized even during parallel tool reads.
 	Emit func(Line)

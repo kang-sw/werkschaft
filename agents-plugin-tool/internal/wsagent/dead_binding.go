@@ -242,7 +242,7 @@ func (c *conv) persistHolderlessClosure(rec Record) error {
 // as written and whether the write succeeded.
 func (c *conv) stopDeadHolder(proc Process, hp holderProcess, rec Record) (Record, bool) {
 	_ = proc.Close()
-	if err := hp.StopError(); err != nil {
+	if err := hp.StopError(); err != nil && !exitAckPending(err) {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: end released holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 	} else {
 		rec = c.forgetDeadHolder(rec)
@@ -267,7 +267,7 @@ func (c *conv) stopUnattachedDeadHolder(rec Record) Record {
 	}
 	err := hosts.Stop(rec.HolderID)
 	gone := errors.Is(err, wsholder.ErrUnknownHolder) && !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) && c.r.scanDone()
-	if err != nil && !gone {
+	if err != nil && !gone && !exitAckPending(err) {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: end released holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 		return rec
 	}
@@ -488,6 +488,7 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 		r: r, id: rec.ReplyID, rec: rec, sends: rec.Sends, voided: rec.Voided,
 		settled: TurnResult{mark: lastTurnMark(rec)},
 	}
+	snapshot.restoreReported()
 	notify := snapshot.prepareDeadBindingNotice(refusal)
 	now := r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)
@@ -594,7 +595,7 @@ func (r *Runner) finalizeDeadHolders(records []Record, listed []wsholder.Info) {
 	}
 	for _, rec := range records {
 		if present[rec.HolderID] {
-			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
+			if err := r.opts.Holders.Stop(rec.HolderID); err != nil && !exitAckPending(err) && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 				fmt.Fprintf(r.opts.Log, "agent %s: end closed conversation's holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 				continue
 			}

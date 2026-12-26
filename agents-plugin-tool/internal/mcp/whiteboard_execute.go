@@ -58,6 +58,9 @@ type boardExecution struct {
 	inputs      *boardInputSnapshot
 	answerTimes map[int]int64
 	items       map[string]*boardIntentEvidence
+	// leadNudges holds the notice lines of this execution's committed
+	// writes, for whichever report the lead receives.
+	leadNudges []string
 	// Executor board-tool evidence for this request, charged under mu only
 	// while the same executor owns the unsealed execution
 	// (noteBoardExecutorCall). Reads count whiteboard.query and
@@ -315,6 +318,10 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		result := p.result("failed")
 		result.Error = p.clean(err.Error())
 		result.Retryable = isBoardReplaceDrainFailure(err)
+		// An executor that failed admission may already have committed.
+		p.mu.Lock()
+		result.Info = slices.Clone(p.leadNudges)
+		p.mu.Unlock()
 		return toolErrorTextResponse(id, result.format(p.json))
 	}
 	if err := wait.Err(); err != nil {

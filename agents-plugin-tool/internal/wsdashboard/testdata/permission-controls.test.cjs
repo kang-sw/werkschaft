@@ -873,6 +873,9 @@ console.log('permission control cases passed');
     assert.equal(bandOf('computerUse').hidden, false);
     rowOf('curlAccess').click();
     await flush();
+    assert.equal(w.fetchPosts('/agents/s1/settings').length, 1, 'a synthetic click never changes the curl grant');
+    rowOf('curlAccess').fire('click', { isTrusted: true });
+    await flush();
     const curlCalls = w.fetchPosts('/agents/s1/settings');
     assert.equal(curlCalls.length, 2, 'curl access uses the generic settings route');
     assert.deepEqual(curlCalls[1].body, { curl_access: true });
@@ -936,6 +939,13 @@ console.log('permission control cases passed');
       harness: 'claude', whiteboardSidecar: true, whiteboardFirst: false
     });
     assert.equal('whiteboard_sidecar' in sidecarWithoutBoard, false, 'sidecar requires whiteboard_first');
+    const grants = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: true, curlSlotGrants: ['gh:ci', 'gl:deploy'] });
+    assert.deepEqual(JSON.parse(JSON.stringify(grants.curl_slot_grants)), ['gh:ci', 'gl:deploy'], 'slot grants ride with curl access');
+    const inert = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: false, curlSlotGrants: ['gh:ci'] });
+    assert.equal('curl_slot_grants' in inert, false, 'slot grants never ride without curl access');
+    const empty = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: true, curlSlotGrants: [] });
+    assert.equal('curl_slot_grants' in empty, false, 'an empty grant list stays off the create request');
+    assert.equal('curl_slot_grants' in plain, false);
   }
 })();
 

@@ -1,7 +1,7 @@
 // Drive the production framework through repeated warm mounts over one DOM.
 boot({}, function () { return [topic("A", 10)]; }, { wide: true, split: true });
 var W = page.W, store = page.store, toolbar = W.toolbar(), gallery = W.gallery();
-var disposed = 0, removed = 0, oldDone = null;
+var disposed = 0, removed = 0, oldDone = null, shapes = [], places = 0;
 W.register("resource", {
   open: function (c) { c.title({ name: c.data.name }); },
   dispose: function () { disposed++; },
@@ -14,10 +14,12 @@ function mount(key) {
     save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
     mode: function () { return { width: page.width, tabs: page.tabs }; }, split: page.split,
     layout: function (s) {
+      shapes.push(s.narrow ? "narrow" : "col");
       page.doc.documentElement.setAttribute("data-gal", s.column ? "col" : "narrow");
       if (s.column) page.doc.documentElement.setAttribute("data-pincol", "");
       else page.doc.documentElement.removeAttribute("data-pincol");
     },
+    placeNarrow: function () { places++; },
     closed: function (from, done) { oldDone = done; }
   });
 }
@@ -35,8 +37,12 @@ function pointer(x) { return { button: 0, clientX: x, pointerId: 7, preventDefau
 splitEdge.setPointerCapture = function () {};
 splitEdge.releasePointerCapture = function (id) { released.push(id); };
 page.gridCols = "840px 1036px";
+function blurs() { return (page.win.listeners.blur || []).length; }
+var idleBlurs = blurs(), idleStore = JSON.stringify(store);
 splitEdge.fire("pointerdown", pointer(1000));
+splitEdge.fire("pointermove", pointer(1100));
 check("splitter is held before swap", splitEdge.classList.contains("drag"), true);
+check("a held splitter adds one window blur listener", blurs(), idleBlurs + 1);
 var root = page.doc.documentElement;
 var slot = [gallery.hidden, root.getAttribute("data-gal"), root.hasAttribute("data-pincol"), root.style.getPropertyValue("--bgal-eff-w")];
 W.unmount();
@@ -45,6 +51,8 @@ check("retained shell conceals chrome and is inert", [gallery.hasAttribute("data
 W.unmount();
 check("repeated unmount keeps the hold", gallery.hasAttribute("data-session-hold"), true);
 check("unmount cancels capture and active splitter", [released, splitEdge.classList.contains("drag")], [[7], false]);
+check("a swap while an edge is held leaves no window blur listener", blurs(), idleBlurs);
+check("a swap while an edge is held saves nothing", JSON.stringify(store), idleStore);
 splitEdge.fire("pointerdown", pointer(1000));
 check("unbound splitter cannot start", splitEdge.classList.contains("drag"), false);
 check("unmount preserves exact old record", store.A, aRecord);
@@ -104,6 +112,24 @@ filesButton.fire("click", {});
 check("reopening Files has one fresh width control", page.W.toolbar().querySelectorAll(".sheet-width").length, 1);
 page.W.unmount();
 check("repeated Files teardown leaves no width control", page.W.toolbar().querySelectorAll(".sheet-width").length, 0);
+// The layout cache outlives a swap: a same-shape remount skips layout() and its
+// gallery paint, but still asks the page to place the narrow gallery. A shape
+// that changed between the sessions is handed over, with one paint more.
+boot({}, function () { return []; }, {});
+W = page.W; store = page.store;
+check("first mount is narrow with no pages", [page.states.map(function (s) { return !!s.narrow; }), W.docked().length], [[true], 0]);
+var plusDot = W.gallery().querySelector(".gal-dot.empty"), setDot = plusDot.setAttribute, paints = 0;
+plusDot.setAttribute = function (k, v) { if (k === "data-pos") paints++; return setDot.call(this, k, v); };
+function remount(width) {
+  W.unmount(); page.board.innerHTML = ""; page.width = width; shapes = []; places = paints = 0; mount("narrow-remount");
+  return { shapes: shapes, placed: places > 0, paints: paints };
+}
+var same = remount(page.width), wide = remount(2560), sameWide = remount(2560), narrow = remount(1000);
+check("same-shape narrow remount places without layout", [same.shapes, same.placed], [[], true]);
+check("narrow to wide between sessions hands over the column only", [wide.shapes, wide.placed], [["col"], false]);
+check("same-shape wide remount neither lays out nor places", [sameWide.shapes, sameWide.placed], [[], false]);
+check("wide to narrow between sessions hands over and places", [narrow.shapes, narrow.placed], [["narrow"], true]);
+check("only a changed shape adds a gallery paint", [wide.paints - same.paints, narrow.paints - sameWide.paints], [1, 1]);
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
 
 // The global preference crosses session/worktree keys, including empty records.

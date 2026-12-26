@@ -75,6 +75,41 @@ func doValue(t *testing.T, resp response) any {
 	return value
 }
 
+func TestDoDocDescriptionAndWireDesc(t *testing.T) {
+	meta, ok := ToolCatalogMetadata("do")
+	if !ok || meta.WireDesc == "" || meta.DocDescription == "" {
+		t.Fatalf("do catalog descriptions: %+v", meta)
+	}
+	if meta.DocDescription == meta.WireDesc || len(meta.DocDescription) <= len(meta.WireDesc) {
+		t.Fatalf("do DocDescription must enrich WireDesc: wire=%q doc=%q", meta.WireDesc, meta.DocDescription)
+	}
+
+	var listed map[string]any
+	for _, tool := range tools() {
+		if tool["name"] == "do" {
+			listed = tool
+			break
+		}
+	}
+	if listed == nil {
+		t.Fatal("do missing from tools()")
+	}
+	if got, _ := listed["description"].(string); got != meta.WireDesc {
+		t.Fatalf("tools() do description = %q, want WireDesc %q", got, meta.WireDesc)
+	}
+
+	s, key := doTestServer(t)
+	var detail map[string]any
+	docJSON(t, s, key, map[string]any{"tool": "do"}, &detail)
+	if got, _ := detail["description"].(string); got != meta.DocDescription {
+		t.Fatalf("ws/doc JSON do description = %q, want DocDescription %q", got, meta.DocDescription)
+	}
+	compact := toolText(t, callToolOnce(t, s, 2, "doc", map[string]any{"tool": "do", "session_key": key}))
+	if !strings.Contains(compact, meta.DocDescription) {
+		t.Fatalf("compact ws/doc do response does not contain DocDescription: %q", compact)
+	}
+}
+
 func TestDoMailboxRecvEmptyArray(t *testing.T) {
 	s, key := doTestServer(t)
 	got := doValue(t, runDo(t, s, key, "const res = ws.mailbox_recv(); return Array.isArray(res) && res.length === 0;"))
@@ -842,7 +877,7 @@ func TestDoObservabilityInMemory(t *testing.T) {
 		}
 	}
 	secret := "sk-abcdefghijklmnopqrstuvwx"
-	preview := doPreview("Bearer abcdefghijklmnop "+secret+" "+key, key)
+	preview := s.doPreview("Bearer abcdefghijklmnop "+secret+" "+key, key)
 	if strings.Contains(preview, secret) || strings.Contains(preview, key) || strings.Contains(preview, "abcdefghijklmnop") {
 		t.Fatal(preview)
 	}

@@ -232,10 +232,10 @@ func (d *Daemon) transcriptAuditPage(ctx context.Context, sc transcriptScope, cu
 	case cur != nil:
 		q := transcriptAuditQuery(0)
 		q.EventID, q.EventPosition = cur.ID, cur.P
-		p, err := sc.audit.ReadPage(ctx, sc.id, q)
+		p, err := readWholeHistory(ctx, sc.audit, sc.id, q)
 		if err == nil && len(p.Events) == 0 && cur.P != "" {
 			q.EventPosition = ""
-			p, err = sc.audit.ReadPage(ctx, sc.id, q)
+			p, err = readWholeHistory(ctx, sc.audit, sc.id, q)
 		}
 		if err != nil {
 			return readPage{}, transcriptAuditErr(err)

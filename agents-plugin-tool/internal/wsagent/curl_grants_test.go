@@ -762,3 +762,85 @@ func TestCurlSlotPurgeDetachDuringResidentPass(t *testing.T) {
 		t.Fatalf("re-adopted: %v %v", st.CurlSlotGrants, err)
 	}
 }
+
+func TestGrantCurlSlotMergesAndGates(t *testing.T) {
+	t.Parallel()
+	x, y, z := curlSlotTestID(1), curlSlotTestID(2), curlSlotTestID(3)
+	h, r, fake := curlSlotTestRunner(t, x, y, z)
+	live := curlSlotCreate(t, h, r, x)
+
+	if err := r.GrantCurlSlot(live, y); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.conv(live).record().CurlSlotGrants; !slices.Equal(got, []string{x, y}) {
+		t.Fatalf("merge dropped a grant: %v", got)
+	}
+	if got, _ := persistedCurlSlotGrants(t, r, live); !slices.Equal(got, []string{x, y}) {
+		t.Fatalf("persisted: %v", got)
+	}
+	if err := r.GrantCurlSlot(live, y); err != nil {
+		t.Fatalf("idempotent grant: %v", err)
+	}
+	if err := r.GrantCurlSlot(live, curlSlotTestID(9)); requestStatus(err) != http.StatusBadRequest {
+		t.Fatalf("unknown slot: %v", err)
+	}
+	if err := r.GrantCurlSlot(live, "../x"); requestStatus(err) != http.StatusBadRequest {
+		t.Fatalf("malformed slot: %v", err)
+	}
+	fake.mu.Lock()
+	fake.deleting = z
+	fake.mu.Unlock()
+	if err := r.GrantCurlSlot(live, z); requestStatus(err) != http.StatusBadRequest {
+		t.Fatalf("pending deletion granted: %v", err)
+	}
+	fake.mu.Lock()
+	fake.deleting = ""
+	fake.mu.Unlock()
+	r.SetCurlSlotValidator(nil)
+	if err := r.GrantCurlSlot(live, z); requestStatus(err) != http.StatusServiceUnavailable {
+		t.Fatalf("no validator: %v", err)
+	}
+	r.SetCurlSlotValidator(fake.Grantable)
+	if got := r.conv(live).record().CurlSlotGrants; !slices.Equal(got, []string{x, y}) {
+		t.Fatalf("refusals mutated grants: %v", got)
+	}
+
+	closed := curlSlotCreate(t, h, r)
+	if _, err := r.CloseConversation(closed); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.GrantCurlSlot(closed, x); requestStatus(err) != http.StatusConflict {
+		t.Fatalf("closed session: %v", err)
+	}
+	if err := r.GrantCurlSlot("missing-session", x); requestStatus(err) != http.StatusConflict {
+		t.Fatalf("unknown session: %v", err)
+	}
+	if got, _ := persistedCurlSlotGrants(t, r, closed); got != nil {
+		t.Fatalf("closed session granted: %v", got)
+	}
+	r.mu.Lock()
+	_, reopened := r.convs[closed]
+	r.mu.Unlock()
+	if reopened {
+		t.Fatal("grant woke a closed session")
+	}
+}
+
+func TestGrantCurlSlotRefusesChild(t *testing.T) {
+	t.Parallel()
+	a := curlSlotTestID(1)
+	ch, _ := agentLeadHarness(t)
+	ch.runner.SetCurlSlotValidator(newFakeCurlSlots(a).Grantable)
+	parent := ch.lead(BackendClaude, LeadOptions{PermissionMode: "auto", CurlAccess: true})
+	spawned, err := ch.runner.AgentSpawn(ch.caller(parent), AgentSpawnRequest{Prompt: "child", Tier: "claude.small", Authority: "read-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := agentID(spawned.Address)
+	if err := ch.runner.GrantCurlSlot(child, a); requestStatus(err) != http.StatusForbidden {
+		t.Fatalf("child granted: %v", err)
+	}
+	if err := ch.runner.GrantCurlSlot(parent.ID, a); err != nil {
+		t.Fatalf("parent grant: %v", err)
+	}
+}

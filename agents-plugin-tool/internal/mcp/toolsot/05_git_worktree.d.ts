@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo mcp.gitStatusResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Read branch status, staged, unstaged and untracked changes.
+     * @brief Read branch, staged, unstaged and untracked status.
      */
     function status(args: {
       /**
@@ -28,7 +28,7 @@ declare namespace ws {
      * @returnsGo wsgit.DiffResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Inspect changes by range or path. Use HEAD to include staged changes.
+     * @brief Inspect changes by range or path. HEAD includes staged.
      */
     function diff(args: {
       /**
@@ -253,7 +253,7 @@ declare namespace ws {
      * @returnsGo mcp.mergePlanResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Preview branch integration and conflicts without changing branches.
+     * @brief Preview branch integration and conflicts read-only.
      */
     function merge_plan(args: {
       /**
@@ -448,7 +448,7 @@ declare namespace ws {
      * @returnsGo mcp.worktreeAcquireResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Lease a pool checkout by profile. Returns its path and bound key.
+     * @brief Lease a pool checkout by profile.
      */
     function acquire(args: {
       /**

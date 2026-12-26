@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -173,7 +174,11 @@ func runLocalHold(ctx context.Context, opts lockControllerOptions, profile wsloc
 		overlay[k] = v
 	}
 	overlay[wslockremote.HoldContextEnv] = raw
+	worker := wsharnessenv.IsWorker(env)
 	env = remoteEnvOverlay(env, overlay)
+	if worker || wsharnessenv.IsWorker(env) {
+		env = wsharnessenv.WorkerExec(env)
+	}
 	payload := opts.Payload
 	if opts.Remote.Shell {
 		payload, err = execjob.ShellArgv(payload[0], env)

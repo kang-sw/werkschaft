@@ -668,6 +668,7 @@ export function mount(bridge: Bridge) {
     if (snapshot && next.revision < snapshot.revision) return false;
     if (snapshot?.revision !== next.revision) {
       const previous = newestFirst().find(c => !c.dismissed);
+      const previousIDs = new Set((snapshot?.cards ?? []).map((card) => card.id));
       const ids = new Set(next.cards.map(c => c.id));
       const active = next.cards.filter(c => !c.dismissed);
       const activeIDs = new Set(active.map(c => c.id));
@@ -690,7 +691,9 @@ export function mount(bridge: Bridge) {
       for (const id of history.keys()) if (!ids.has(id)) history.delete(id);
       for (const id of previews) if (!ids.has(id)) previews.delete(id);
       const newest = active.at(-1);
-      if (newest && newest.id !== previous?.id) {
+      // A server push that only uncovers an older card (auto-dismiss above it,
+      // or another tab) leaves it as it was; a user action or a new card opens it.
+      if (newest && newest.id !== previous?.id && (update || !previousIDs.has(newest.id))) {
         expanded.clear();
         expanded.add(newest.id);
         scroll.scrollTop = 0;

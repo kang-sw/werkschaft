@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,38 @@ func TestHolderStartScrubsDaemonLifetime(t *testing.T) {
 	}
 	if os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") != "1" {
 		t.Fatal("changed daemon environment")
+	}
+}
+
+func TestSpawnEnvironmentScrubsInheritedGoTmp(t *testing.T) {
+	const job = "/tmp/ws-gotmp-0123456789ab/exec_a"
+	const user = "/tmp/user-gotmp"
+	for _, tc := range []struct {
+		name  string
+		base  []string
+		env   map[string]string
+		value string // "" means absent
+	}{
+		{"nil env drops job value", []string{"GOTMPDIR=" + job}, nil, ""},
+		{"nil env keeps user value", []string{"GOTMPDIR=" + user}, nil, user},
+		{"explicit env keeps job value", []string{"GOTMPDIR=" + user}, map[string]string{"GOTMPDIR": job}, job},
+	} {
+		if got := spawnEnvironment(tc.base, tc.env, false)["GOTMPDIR"]; got != tc.value {
+			t.Errorf("%s: GOTMPDIR = %q, want %q", tc.name, got, tc.value)
+		}
+	}
+
+	// The holder process itself starts from the daemon's environment.
+	missing := filepath.Join(t.TempDir(), "missing-holder")
+	for value, kept := range map[string]bool{job: false, user: true} {
+		t.Setenv("GOTMPDIR", value)
+		cmd, err := startDetached(missing, nil, "", false)
+		if err == nil {
+			t.Fatal("missing executable started")
+		}
+		// A nil Env would make os/exec inherit the unscrubbed environment.
+		if cmd.Env == nil || slices.Contains(cmd.Env, "GOTMPDIR="+value) != kept {
+			t.Errorf("holder start with %q: kept, want %t", value, kept)
+		}
 	}
 }

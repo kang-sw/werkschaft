@@ -27,6 +27,35 @@ const tipSettle = page => page.waitForTimeout(650);
       return { opacity: cs.opacity, events: cs.pointerEvents, inBubble: bub.contains(acts), acts: [...acts.querySelectorAll('.d-act')].map(x => x.getAttribute('data-act')),
         bubRight: b.right, bubBottom: b.bottom, right: a.right, top: a.top, bottom: a.bottom };
     }, sel);
+    // clearance measures the row, bubble, message text lines and pill, and
+    // asserts that the pill stays inside the row's sides and top and covers no
+    // message text. Its foot hangs below the row by design: it straddles the
+    // bubble's bottom edge, which is the row's.
+    const clearance = async (sel, label) => {
+      const m = await page.evaluate(sel => {
+        const msg = document.querySelector(sel), bub = msg.querySelector(':scope > .bub');
+        const box = r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        const text = [];
+        const walker = document.createTreeWalker(bub, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          if (!node.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const r of range.getClientRects()) if (r.width && r.height) text.push(box(r));
+        }
+        return { row: box(msg.getBoundingClientRect()), bubble: box(bub.getBoundingClientRect()),
+          pill: box(msg.querySelector(':scope > .d-acts').getBoundingClientRect()), text };
+      }, sel);
+      const lastBottom = Math.max(...m.text.map(r => r.bottom));
+      const lastLines = m.text.filter(r => lastBottom - r.bottom < 1);
+      console.log(label + ' rects ' + JSON.stringify({ row: m.row, bubble: m.bubble, pill: m.pill, textLines: m.text.length, lastLines }));
+      assert.ok(m.text.length > 0, label + ': the message has text to measure');
+      const { row, pill: a } = m;
+      assert.ok(a.left >= row.left && a.right <= row.right && a.top >= row.top,
+        label + ': the pill leaves its row ' + JSON.stringify({ row, pill: a }));
+      const covered = m.text.filter(r => r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top);
+      assert.deepEqual(covered, [], label + ': the pill covers message text ' + JSON.stringify(a));
+    };
     const shot = async name => { if (shots) await page.locator('#frame').screenshot({ path: path.join(shots, name + '.png') }); };
     const lead = '#frame .msg.fromlead:nth-child(4)', user = '#frame .msg.user:nth-child(6)';
     // The fixture's order: user, reply, tools, reply (the long one), turn, user, reply, turn.
@@ -48,9 +77,10 @@ const tipSettle = page => page.waitForTimeout(650);
     let p = await pill(lead);
     assert.equal(p.opacity, '1');
     assert.deepEqual(p.acts, ['copy']);
-    assert.ok(Math.abs(p.right - (p.bubRight + 8)) <= 1.5, `lead pill right ${p.right} vs bubble ${p.bubRight}`);
+    assert.ok(Math.abs(p.right - (p.bubRight - 4)) <= 1.5, `lead pill right ${p.right} vs bubble ${p.bubRight}`);
     assert.ok(p.top < p.bubBottom && p.bottom > p.bubBottom, 'the pill straddles the bubble bottom edge');
     assert.deepEqual(await geometry(), rest, 'hover must not reflow');
+    await clearance(lead, 'lead');
     await shot('hover-agent');
 
     // Hover an owner prompt: rewind, edit, copy; a disabled action's tooltip stays legible.
@@ -122,6 +152,7 @@ const tipSettle = page => page.waitForTimeout(650);
     const frameRight = await page.evaluate(() => document.getElementById('frame').getBoundingClientRect().right);
     assert.equal(p.opacity, '1');
     assert.ok(p.right <= frameRight, `pill ${p.right} overflows the 420px column ${frameRight}`);
+    await clearance(lead, 'narrow lead');
     await shot('narrow');
 
     assert.deepEqual(errors, []);

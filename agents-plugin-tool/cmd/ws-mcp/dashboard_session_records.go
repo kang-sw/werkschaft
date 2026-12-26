@@ -2,8 +2,10 @@ package main
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -20,12 +22,14 @@ func newDaemonSessionRecords(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCa
 }
 
 type daemonReaders struct {
-	live atomic.Pointer[wsdashboard.Daemon]
+	live   atomic.Pointer[wsdashboard.Daemon]
+	nudges atomic.Pointer[mcp.WhiteboardNudges]
+	boards *mcp.WhiteboardStores
 }
 
 func newDaemonReaders(boards *mcp.WhiteboardStores) (*mcp.SessionRecordCaches, *mcp.DashboardSessionSource, *daemonReaders) {
 	records, src := newDaemonSessionRecords(boards)
-	return records, src, &daemonReaders{}
+	return records, src, &daemonReaders{boards: boards}
 }
 
 func (r *daemonReaders) registration(dir, id string) (wsdashboard.Registration, bool) {
@@ -55,11 +59,34 @@ func (r *daemonReaders) bind(h *proxyHost, d *wsdashboard.Daemon) {
 	h.live.Store(d)
 }
 
+// bindNudges completes the scheduler's daemon wiring before it starts. The
+// scheduler needs the runner, whose hooks therefore reach it only from here on.
 func (r *daemonReaders) bindNudges(n *mcp.WhiteboardNudges, records *mcp.SessionRecordCaches, dir string) {
 	n.ShareSessionRecords(records)
 	n.SetRegistrationReader(func(id string) (wsdashboard.Registration, error) {
 		return r.readRegistration(dir, id)
 	})
+	if r.boards != nil {
+		r.boards.SetHygieneChanged(n.PokeHygiene)
+	}
+	r.nudges.Store(n)
+}
+
+// leadWakeNotice is the scheduler's notice for a waking lead, or none while no
+// scheduler is bound.
+func (r *daemonReaders) leadWakeNotice(replyID string, now time.Time) (wsagent.LeadWakeNotice, error) {
+	if n := r.nudges.Load(); n != nil {
+		return n.LeadWakeNotice(replyID, now)
+	}
+	return wsagent.LeadWakeNotice{}, nil
+}
+
+// leadWoken re-arms the woken lead's board. A lead rejoined before a scheduler
+// is bound needs no poke: the first scan evaluates every board.
+func (r *daemonReaders) leadWoken(replyID string) {
+	if n := r.nudges.Load(); n != nil {
+		n.PokeHygiene(replyID)
+	}
 }
 
 func daemonEndpoint(d *wsdashboard.Daemon) (wsdashboard.Endpoint, bool) {
@@ -91,6 +118,8 @@ func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks comp
 	hooks.registrationLookup = r.registration
 	hooks.endpoint = r.endpoint
 	hooks.transcript = r.transcript
+	hooks.leadWakeNotice = r.leadWakeNotice
+	hooks.onLeadWoken = r.leadWoken
 	return hooks
 }
 

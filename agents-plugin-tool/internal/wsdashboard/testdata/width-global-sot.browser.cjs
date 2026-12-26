@@ -129,6 +129,26 @@ async function toggleRail(shellPage, wantCollapsed) {
   return frame;
 }
 
+// galFollows waits until #bcol's box differs from `was` and the narrow view's
+// fixed #bgal sits on it again (left and width), then returns that box.
+async function galFollows(frame, was, msg) {
+  const boxes = () => frame.evaluate(() => Object.fromEntries(['bcol', 'bgal'].map(id => {
+    const b = document.getElementById(id).getBoundingClientRect();
+    return [id, { left: b.left, width: b.width }];
+  })));
+  try {
+    await frame.waitForFunction(old => {
+      const col = document.getElementById('bcol').getBoundingClientRect();
+      const gal = document.getElementById('bgal').getBoundingClientRect();
+      const changed = Math.abs(col.left - old.left) > 1.5 || Math.abs(col.width - old.width) > 1.5;
+      return changed && Math.abs(gal.left - col.left) <= 1.5 && Math.abs(gal.width - col.width) <= 1.5;
+    }, was);
+  } catch (e) {
+    assert.fail(`${msg}: #bcol was ${JSON.stringify(was)}, now ${JSON.stringify(await boxes())} (${e.message.split('\n')[0]})`);
+  }
+  return (await boxes()).bcol;
+}
+
 function assertClose(a, b, msg, tol = 1.5) {
   assert(typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol, `${msg}: got ${a} vs ${b}`);
 }
@@ -166,7 +186,9 @@ function assertClose(a, b, msg, tol = 1.5) {
       const m1 = await measure(f, SESS_1);
       assert.equal(m1.storedConvow, '460');
       assert.equal(m1.convowProp, '460px');
-      assert.equal(m1.storedCardCw, undefined);
+      // A mount only reads the card record (writes wait for a user edit), so
+      // the migrated legacy cw stays in it, unused.
+      assert.equal(m1.storedCardCw, 460);
       assertClose(m1.convoRect.width, 460, 'Scenario 1 S1 convo width');
       assert.equal(m1.galMode, 'col');
 
@@ -174,7 +196,7 @@ function assertClose(a, b, msg, tol = 1.5) {
       const m2 = await measure(f, SESS_2);
       assert.equal(m2.storedConvow, '460');
       assert.equal(m2.convowProp, '460px');
-      assert.equal(m2.storedCardCw, undefined);
+      assert.equal(m2.storedCardCw, 720);
       assertClose(m2.convoRect.width, m1.convoRect.width, 'Scenario 1 S2 convo matches S1');
       assertClose(m2.bgalRect.width, m1.bgalRect.width, 'Scenario 1 S2 bgal matches S1');
 
@@ -199,9 +221,10 @@ function assertClose(a, b, msg, tol = 1.5) {
       let f = await waitForRid(p, SESS_1);
 
       // Pin one topic in SESS_1 so SESS_1 has 1 pinned page while SESS_2 has 0.
-      const pinBtn = f.locator('section.topic .tpin').first();
-      await pinBtn.waitFor({ state: 'visible' });
-      await pinBtn.click();
+      // Header actions have no width until the header is hovered.
+      const head = f.locator('section.topic > .tophead').first();
+      await head.hover();
+      await head.locator('.tpin').click();
       await f.waitForFunction(() => document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not(.gal-sys-page):not(.gal-global-page)').length >= 1, null, { timeout: 5000 });
 
       const beforeDrag = await measure(f, SESS_1);
@@ -467,11 +490,26 @@ function assertClose(a, b, msg, tol = 1.5) {
       assert.equal(mOpenDragged1.convowProp, '590px');
       assertClose(mOpenDragged1.bgalRect.width, mOpenDragged1.bcolRect.width, 'Scenario 4 3-col #bgal tracks resized #bcol');
 
+      await f.evaluate(() => { document.wsInPlaceMarker = true; });
       f = await switchViaRail(p, SESS_2);
+      assert.equal(await f.evaluate(() => document.wsInPlaceMarker === true), true, 'Scenario 4 rail switch swaps the session in the same iframe document');
       const mOpenDragged2 = await measure(f, SESS_2);
       assertClose(mOpenDragged2.convoRect.width, mOpenDragged1.convoRect.width, 'Scenario 4 3-col S2 convo matches S1');
       assertClose(mOpenDragged2.bgalRect.width, mOpenDragged1.bgalRect.width, 'Scenario 4 3-col S2 #bgal matches S1');
       assert.equal(mOpenDragged2.storedCardCw, undefined);
+
+      // The swapped-in session still moves the fixed #bgal with #bcol: under a
+      // .dcv-edge drag, then under a resize that stays narrow.
+      await dragEdge(p, f, '.dcv-edge', -40);
+      const draggedCol = await galFollows(f, mOpenDragged2.bcolRect, 'Scenario 4 after swap #bgal follows a .dcv-edge drag');
+      await dragEdge(p, f, '.dcv-edge', 40);
+      const restoredCol = await galFollows(f, draggedCol, 'Scenario 4 after swap #bgal follows the drag back');
+      assert.equal((await measure(f, SESS_2)).convowProp, '590px');
+      await p.setViewportSize({ width: 2100, height: 1000 });
+      const resizedCol = await galFollows(f, restoredCol, 'Scenario 4 after swap #bgal follows a narrow viewport resize');
+      assert.equal((await measure(f, SESS_2)).galMode, 'narrow');
+      await p.setViewportSize({ width: 2200, height: 1000 });
+      await galFollows(f, resizedCol, 'Scenario 4 after swap #bgal follows the viewport back');
 
       // Collapse rail -> at 2200px this flips cleanly to 4-col (data-pincol, data-gal="col")
       f = await toggleRail(p, true);

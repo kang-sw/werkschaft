@@ -471,3 +471,53 @@ func TestPolicyAliasDoesNotShadowManagedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPolicyValidateProposal(t *testing.T) {
+	id := "slt_" + strings.Repeat("0a", 16)
+	got, err := ValidateProposal(Slot{ID: id, Name: "ci", TargetURL: "HTTPS://Api.Example.com:443/v1/", Method: Bearer, Field: "authorization", Prefix: "Bearer "}, testSelfPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != id || got.TargetURL != "https://api.example.com/v1" || got.Visibility != ExplicitGrant || got.Field != "" || got.Prefix != "" || got.AllowHTTPPlaintext {
+		t.Fatalf("canonical proposal = %+v", got)
+	}
+	// The owner supplies the client ID later; the token endpoint stays mandatory.
+	cc, err := ValidateProposal(Slot{Name: "m2m", TargetURL: "https://api.example.com/", Method: ClientCredentials, TokenEndpoint: "https://auth.example.com/token/"}, testSelfPort)
+	if err != nil || cc.TokenEndpoint != "https://auth.example.com/token/" || cc.ClientID != "" {
+		t.Fatalf("client credentials proposal = %+v, %v", cc, err)
+	}
+	// An http target is judged as though the owner opted in, but the opt-in
+	// itself is never carried by the proposal.
+	local, err := ValidateProposal(Slot{Name: "dev", TargetURL: "http://127.0.0.1:3000/api", Method: Header, Field: "X-Api-Key"}, testSelfPort)
+	if err != nil || local.AllowHTTPPlaintext || local.TargetURL != "http://127.0.0.1:3000/api" {
+		t.Fatalf("local http proposal = %+v, %v", local, err)
+	}
+	self := strconv.Itoa(testSelfPort)
+	for name, slot := range map[string]Slot{
+		"device":           {Name: "gh", TargetURL: "https://api.github.com/", Method: Device},
+		"pkce":             {Name: "gl", TargetURL: "https://gitlab.example/api/v4", Method: PKCE, TokenEndpoint: "https://gitlab.example/oauth/token"},
+		"no endpoint":      {Name: "m2m", TargetURL: "https://api.example.com/", Method: ClientCredentials},
+		"client id":        {Name: "m2m", TargetURL: "https://api.example.com/", Method: ClientCredentials, TokenEndpoint: "https://auth.example.com/token", ClientID: "abc"},
+		"scopes":           {Name: "m2m", TargetURL: "https://api.example.com/", Method: ClientCredentials, TokenEndpoint: "https://auth.example.com/token", Scopes: []string{"read"}},
+		"plaintext opt-in": {Name: "dev", TargetURL: "http://127.0.0.1:3000/", Method: Bearer, AllowHTTPPlaintext: true},
+		"forge mapping":    {Name: "gh", TargetURL: "https://api.github.com/", Method: Bearer, GitHost: "github.com", APIHost: "api.github.com"},
+		"expiry":           {Name: "a", TargetURL: "https://api.example.com/", Method: Bearer, ExpiresAt: time.Unix(1, 0)},
+		"provider ref":     {Name: "a", TargetURL: "https://api.example.com/", Method: Bearer, ProviderRef: ProviderOpenRouter},
+		"linked id":        {ID: LinkedOpenRouterID, Name: "default", TargetURL: "https://openrouter.ai/", Method: Bearer},
+		"malformed id":     {ID: "slt_XYZ", Name: "a", TargetURL: "https://api.example.com/", Method: Bearer},
+		"public http":      {Name: "a", TargetURL: "http://api.example.com/", Method: Bearer},
+		"hostname http":    {Name: "a", TargetURL: "http://build.corp.local/", Method: Bearer},
+		"self port":        {Name: "a", TargetURL: "http://127.0.0.1:" + self + "/", Method: Bearer},
+		"endpoint self":    {Name: "a", TargetURL: "https://api.example.com/", Method: ClientCredentials, TokenEndpoint: "https://localhost:" + self + "/token"},
+		"query in target":  {Name: "a", TargetURL: "https://api.example.com/?k=v", Method: Bearer},
+		"userinfo":         {Name: "a", TargetURL: "https://u:p@api.example.com/", Method: Bearer},
+		"bad name":         {Name: "Bad Name", TargetURL: "https://api.example.com/", Method: Bearer},
+		"unknown method":   {Name: "a", TargetURL: "https://api.example.com/", Method: "cookie"},
+		"bad visibility":   {Name: "a", TargetURL: "https://api.example.com/", Method: Bearer, Visibility: "everyone"},
+		"framing header":   {Name: "a", TargetURL: "https://api.example.com/", Method: Header, Field: "Host"},
+	} {
+		if got, err := ValidateProposal(slot, testSelfPort); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: ValidateProposal = %+v, %v; want ErrInvalid", name, got, err)
+		}
+	}
+}

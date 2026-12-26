@@ -12,7 +12,7 @@ import (
 )
 
 // TestIdeShellPhase2BottomBarJS verifies botFit, live botWatch resizing
-// (including the two-stage burn-span hiding before the .bu collapse) and
+// (every BOT_STAGES step from the full handle down to the .bu mini trigger) and
 // upward viewport-clamped popover placement for #shell-bottom anchors.
 func TestIdeShellPhase2BottomBarJS(t *testing.T) {
 	if testing.Short() {
@@ -66,38 +66,174 @@ var roundBar = makeBar(400, 401, { left: 1000, right: 1260, width: 260 }, { left
 check("botFit ignores 1px scroll/client rounding noise", [R.botFit(roundBar), roundBar.classList.contains("bu")], [0, false]);
 var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left: 860, right: 1260, width: 400 });
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
-check("botFit collapse without burn spans applies .bu-base with .bu", [tightBar.classList.contains("bu-base"), wideBar.classList.contains("bu-base")], [true, false]);
+var STAGES = ["bu-compact", "bu-icons", "bu-percent", "bu", "bu-nokbd"];
+function stagesOf(bar) { return STAGES.filter(function (c) { return bar.classList.contains(c); }); }
+check("botFit collapse keeps the classes of every earlier stage", [stagesOf(tightBar), stagesOf(wideBar)], [STAGES, []]);
 
-// Weekly burn spans: .bu-base alone (return 0) when only the base pill fits, then .bu (return 1).
-function makeBurnBar(fullW, baseW) {
+// The stages in order: compact pill, folded left labels (more room in the right
+// cell), percentages instead of meters, .bu, then the hidden camera shortcut (more
+// room again). It returns 1 once .bu is on.
+function makeStageBar(fullW, compactW, labelW, percentW, keysW) {
   var classes = new Set(), rightW = 0;
   var btn = { getBoundingClientRect: function () {
-    var w = classes.has("bu") ? 24 : classes.has("bu-base") ? baseW : fullW;
+    var w = classes.has("bu") ? 24 : classes.has("bu-percent") ? percentW : classes.has("bu-compact") ? compactW : fullW;
     return { left: 1260 - w, right: 1260, width: w };
   } };
+  function room() { return rightW + (classes.has("bu-icons") ? labelW : 0) + (classes.has("bu-nokbd") ? keysW : 0); }
   var right = {
-    getBoundingClientRect: function () { return { left: 1260 - rightW, right: 1260, width: rightW }; },
+    get clientWidth() { return room(); },
+    get scrollWidth() { return room(); },
+    getBoundingClientRect: function () { return { left: 1260 - room(), right: 1260, width: room() }; },
     querySelector: function (sel) { return sel === ".usage-toggle" ? btn : null; }
   };
   return {
-    resize: function (w) { rightW = right.clientWidth = right.scrollWidth = w; return this; },
+    resize: function (w) { rightW = w; return this; },
     classList: {
       add: function (c) { classes.add(c); },
       remove: function (c) { classes.delete(c); },
       contains: function (c) { return classes.has(c); }
     },
-    querySelector: function (sel) {
-      if (sel.indexOf("bot-right") >= 0) return right;
-      return sel === ".usage-burn" ? {} : null;
-    }
+    querySelector: function (sel) { return sel.indexOf("bot-right") >= 0 ? right : null; }
   };
 }
-function burnFit(bar) { return [R.botFit(bar), bar.classList.contains("bu-base"), bar.classList.contains("bu")]; }
-var burnBar = makeBurnBar(300, 200);
-check("botFit keeps burn spans when the full pill fits", burnFit(burnBar.resize(400)), [0, false, false]);
-check("botFit hides burn spans only when the base pill fits", burnFit(burnBar.resize(250)), [0, true, false]);
-check("botFit collapses to .bu with .bu-base when the base pill overflows", burnFit(burnBar.resize(150)), [1, true, true]);
-check("botFit restores the full pill after widening", burnFit(burnBar.resize(400)), [0, false, false]);
+function stageFit(bar) { return [R.botFit(bar), stagesOf(bar)]; }
+var stageBar = makeStageBar(300, 200, 40, 150, 30);
+check("botFit keeps the full pill when it fits", stageFit(stageBar.resize(300)), [0, []]);
+check("botFit compacts the pill first", stageFit(stageBar.resize(299)), [0, STAGES.slice(0, 1)]);
+check("botFit keeps the labels while the compact pill fits", stageFit(stageBar.resize(200)), [0, STAGES.slice(0, 1)]);
+check("botFit folds the labels next", stageFit(stageBar.resize(199)), [0, STAGES.slice(0, 2)]);
+check("botFit keeps the pill while the folded labels make room", stageFit(stageBar.resize(160)), [0, STAGES.slice(0, 2)]);
+check("botFit swaps the meters for percentages next", stageFit(stageBar.resize(159)), [0, STAGES.slice(0, 3)]);
+check("botFit keeps the percentages while they fit", stageFit(stageBar.resize(110)), [0, STAGES.slice(0, 3)]);
+check("botFit collapses to .bu next", stageFit(stageBar.resize(109)), [1, STAGES.slice(0, 4)]);
+check("botFit keeps the shortcut while the mini trigger fits", stageFit(makeStageBar(300, 200, 10, 150, 30).resize(14)), [1, STAGES.slice(0, 4)]);
+check("botFit hides the shortcut last", stageFit(makeStageBar(300, 200, 10, 150, 30).resize(13)), [1, STAGES]);
+check("botFit passes over percentages wider than the meters", stageFit(makeStageBar(300, 200, 40, 210, 30).resize(159)), [1, STAGES.slice(0, 4)]);
+check("botFit restores the full pill after widening", stageFit(stageBar.resize(400)), [0, []]);
+
+// 1b. botWatch on a fake bar whose box widths follow from its classes, driven by a
+// fake ResizeObserver. In px, with an 8px gap on each side of the middle track:
+//   right cell  handle 270 full, 186 compact, 154 as percentages, 24 mini; plus 6 + 30 locks
+//   left cell   Home 68 (icon 22), Memo 88 (icon and count 42), armed camera 101 (24 without
+//               its shortcut), 2 between them: 261, 169 as icons, 92 without the shortcut
+// States are the first letters of the stages: Compact, Icons, Percent, Mini, Keys.
+function makeWatch(camera) {
+  var state = { width: 1000, alert: 0, locks: 30, floor: false }, classes = new Set(), observer, room;
+  function on(c) { return classes.has(c); }
+  function el(cls, width, children) {
+    var node = { children: children || [], width: width };
+    node.classList = { contains: function (c) { return cls.split(" ").indexOf(c) >= 0; } };
+    // Enough of a selector engine: the last class of each comma part.
+    node.querySelectorAll = function (sel) {
+      var want = sel.split(",").map(function (part) { return (part.trim().match(/\.([\w-]+)$/) || [])[1]; }), out = [];
+      (function visit(n) {
+        n.children.forEach(function (c) {
+          if (want.some(function (w) { return w && c.classList.contains(w); })) out.push(c);
+          visit(c);
+        });
+      })(node);
+      return out;
+    };
+    node.querySelector = function (sel) { return node.querySelectorAll(sel)[0] || null; };
+    return node;
+  }
+  function fixed(w) { return function () { return w; }; }
+  function label(w) { return el("bot-lbl", function () { return state.floor ? 0 : w; }); }
+  function icons() { return state.floor || on("bu-icons"); }
+  var cells = [
+    el("bot-btn rail-home", function () { return icons() ? 22 : 68; }, [el("i", fixed(12)), label(40)]),
+    el("bot-btn memo-count", function () { return icons() ? 42 : 88; }, [el("i", fixed(12)), label(40), el("memo-badge", fixed(16))])
+  ];
+  if (camera) cells.push(el("bot-btn camera-toggle", function () { return on("bu-nokbd") ? 24 : 101; }, [el("i", fixed(12)), el("wcam-kbd", fixed(72))]));
+  function leftW() { return cells.reduce(function (sum, c) { return sum + c.width(); }, 2 * (cells.length - 1)); }
+  // The third track: what the left cell leaves, or beside a centred alert at most half of what the alert leaves.
+  function rightW() {
+    var inner = state.width - 16, left = leftW();
+    if (!state.alert) return Math.max(0, inner - left);
+    var sides = inner - Math.max(0, Math.min(state.alert, inner - left));
+    return Math.max(0, Math.min(sides / 2, sides - left));
+  }
+  var meters = [0, 1].map(function () { return el("usage-meter", null, [el("qm", null), el("usage-pct", fixed(20))]); });
+  var harness = el("usage-harness", function () {
+    return 100 + 2 * (on("bu-percent") ? 20 : on("bu-compact") ? 36 : 56) + (on("bu-compact") ? 0 : 44);
+  }, meters.concat(el("usage-column", fixed(40))));
+  var toggle = el("usage-toggle", null, [el("usage-mini", null), harness]);
+  var bar = el("shell-bottom", function () { return state.width; }, [
+    el("bot-left", leftW, cells), el("bot-right", rightW, [toggle, el("locks", function () { return state.locks; })])
+  ]);
+  bar.classList = {
+    contains: on,
+    toggle: function (c, want) { if (want) classes.add(c); else classes.delete(c); }
+  };
+  bar.appendChild = function (node) { room = node; };
+  bar.ownerDocument = { createElement: function () { return el("bot-usage-room", rightW); } };
+  function FakeMutations() {}
+  FakeMutations.prototype = { observe: function () {}, disconnect: function () {} };
+  function FakeResize(fn) { this.fn = fn; this.seen = new Map(); observer = this; }
+  FakeResize.prototype = {
+    observe: function (node) { this.seen.set(node, null); },
+    disconnect: function () { this.seen.clear(); },
+    // Reports the boxes that changed since the last report, like one frame. False when none did.
+    deliver: function () {
+      var seen = this.seen, entries = [];
+      seen.forEach(function (was, node) {
+        var w = node.width();
+        if (w === was) return;
+        seen.set(node, w);
+        // Only a removed label has no box at all; a squeezed track still has its height.
+        var size = [{ inlineSize: w, blockSize: state.floor && node.classList.contains("bot-lbl") ? 0 : 20 }];
+        entries.push(node === bar ? { target: node, contentBoxSize: size } : { target: node, borderBoxSize: size });
+      });
+      if (entries.length) this.fn(entries);
+      return entries.length > 0;
+    }
+  };
+  var tokens = { "--qm-w": "56px", "--qm-w-compact": "36px" };
+  R.botWatch(bar, {
+    ResizeObserver: FakeResize, MutationObserver: FakeMutations, addEventListener: function () {},
+    document: { body: {}, querySelector: function () { return null; } },
+    getComputedStyle: function (node) {
+      return node === room ? { gridColumnStart: state.alert ? "3" : "2" } : { getPropertyValue: function (name) { return tokens[name]; } };
+    }
+  });
+  return function (change) {
+    Object.assign(state, change);
+    for (var i = 0; i < 10; i++) {
+      if (!observer.deliver()) return STAGES.map(function (c, n) { return on(c) ? "CIPMK"[n] : ""; }).join("");
+    }
+    return "never settles";
+  };
+}
+function states(bar, widths) { return widths.map(function (w) { return bar({ width: w }); }); }
+var plain = makeWatch(true);
+check("botWatch steps down on each side of every limit",
+  states(plain, [583, 582, 499, 498, 407, 406, 375, 374, 245, 244, 100]),
+  ["", "C", "C", "CI", "CI", "CIP", "CIP", "CIPM", "CIPM", "CIPMK", "CIPMK"]);
+check("botWatch steps up at the same limits, the labels 16px later",
+  states(plain, [244, 245, 374, 375, 406, 407, 499, 514, 515, 582, 583]),
+  ["CIPMK", "CIPM", "CIPM", "CIP", "CIP", "CI", "CI", "CI", "C", "C", ""]);
+check("botWatch keeps shown labels inside the margin", states(plain, [514, 499]), ["C", "C"]);
+check("botWatch keeps shown labels while a neighbour moves inside the margin",
+  [plain({ width: 507 }), plain({ locks: 36 }), plain({ locks: 26 }), plain({ locks: 30 })], ["C", "C", "C", "C"]);
+check("botWatch keeps folded labels while a neighbour moves inside the margin",
+  [plain({ width: 498 }), plain({ width: 507 }), plain({ locks: 36 }), plain({ locks: 26 }), plain({ locks: 30 })], ["CI", "CI", "CI", "CI", "CI"]);
+check("botWatch jumps from the last state to the first and back", states(plain, [100, 1000, 100]), ["CIPMK", "", "CIPMK"]);
+check("botWatch keeps icons and the compact handle where CSS folds the labels",
+  [plain({ width: 1000, floor: true }), plain({ width: 400 }), plain({ width: 1000, floor: false })], ["CI", "CIP", ""]);
+
+// A centred 300px alert. The left cell of 158 is narrower than half of what the alert
+// leaves, so that half is the cap: the labels stay and the handle alone steps down.
+var capped = makeWatch(false);
+check("botWatch keeps the labels where the alert caps the right cell",
+  [capped({ width: 927, alert: 300 })].concat(states(capped, [926, 759, 758, 695, 694, 758, 759, 927])),
+  ["", "C", "C", "CP", "CP", "CPM", "CP", "C", ""]);
+// The left cell of 261 is the wider side: folding it does give the handle room.
+var wide = makeWatch(true);
+check("botWatch folds the labels where the left cell squeezes the handle beside an alert",
+  [wide({ width: 927, alert: 300 })].concat(states(wide, [926, 799, 798, 814, 815])),
+  ["", "C", "C", "CI", "CI", "C"]);
+check("botWatch folds the labels that leave the alert itself no room",
+  [wide({ width: 1000, alert: 0 }), wide({ width: 870, alert: 600 }), wide({ width: 1000, alert: 0 })], ["", "CIPM", ""]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
 var m = POP_JS.match(/function railPopPlace\(phased\) \{[\s\S]*?\n  \}/);
@@ -201,17 +337,25 @@ const {readAssetSource} = require('./testdata/asset-source.cjs');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `)
 	})
-	t.Run("botWatchBurn", func(t *testing.T) {
+	t.Run("botWatchStages", func(t *testing.T) {
 		wstestutil.RequirePlaywright(t)
-		runNode(t, "bottom bar burn-span stage 1 before .bu", `
+		runNode(t, "bottom bar stage order and boundaries", `
+require('./testdata/bottom-bar-stages.browser.cjs').run()
+  .catch(error => { console.error(error); process.exitCode = 1; });
+`)
+	})
+	t.Run("botWatchCompact", func(t *testing.T) {
+		wstestutil.RequirePlaywright(t)
+		runNode(t, "bottom bar compact meters across redraws and resizes", `
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts} = require('../wstestutil/js/testwait.cjs');
 const {readAssetSource} = require('./testdata/asset-source.cjs');
-const col = (key, num, pace, burn) => '<span class="usage-column"><span class="usage-current"><span class="usage-key">' + key +
-  '</span><span class="usage-number">' + num + '</span></span><span class="usage-pace">' + pace + '</span>' +
-  (burn ? '<span class="usage-burn over"><span class="usage-burn-v">' + burn + '</span></span>' : '') + '</span>';
-const group = burn => '<span class="usage-harness"><span class="usage-mark">C</span><span class="usage-columns">' +
-  col('5h', '20%', '+3%') + col('wk', '40%', '-2%', burn) + '</span></span>';
+// Static meters in the drawFooter DOM contract (geometry vars for both widths).
+const meter = (kind, tag, w, wc) => '<span class="usage-meter" data-kind="' + kind + '"><span class="usage-wtag">' + tag + '</span>' +
+  '<span class="qm"><i class="qm-track"><i class="qm-fill" style="--w:' + w + 'px;--wc:' + wc + 'px"></i></i>' +
+  '<i class="qm-burn over" style="--x:40px;--w:16px;--xc:26px;--wc:10px"></i></span><span class="usage-pct" aria-hidden="true">46%</span></span>';
+const group = () => '<span class="usage-harness"><span class="usage-mark">C</span>' +
+  meter('five_hour', '5h', 11, 7) + meter('seven_day', 'wk', 22, 14) + '</span>';
 (async () => {
   const browser = await chromium.launch({headless: true,
     ...(process.env.WS_CHROMIUM_EXECUTABLE ? {executablePath: process.env.WS_CHROMIUM_EXECUTABLE} : {})});
@@ -221,34 +365,30 @@ const group = burn => '<span class="usage-harness"><span class="usage-mark">C</s
     await page.setContent('<!doctype html><div class="shell-bottom">' +
       '<div class="bot-left"><span>Settings</span></div><div class="bot-center"></div>' +
       '<div id="slot-bot-right" class="bot-right"><span>Locks</span><button class="usage-toggle">' +
-      '<span class="usage-mini">%</span>' + group('12.3%/d') + group('104.5%/d') + '</button></div></div>');
+      '<span class="usage-mini">%</span>' + group() + group() + '</button></div></div>');
     for (const file of ['dashboard-ide-shell.css', 'usage.css']) {
       await page.addStyleTag({content: readAssetSource('wsdashboard', file)});
     }
     await page.addScriptTag({content: readAssetSource('wswhiteboard', 'layout-phase.js')});
     await page.addScriptTag({content: readAssetSource('wsdashboard', 'rail.js')});
     await page.evaluate(() => window.WsRail.botWatch(document.querySelector('.shell-bottom'), window));
-    // Stage (hidden burn spans, .bu) with the base pill unclipped on one line.
-    const stage = (hide, compact) => page.waitForFunction(([hide, compact]) => {
+    // Stage (.bu-compact, .bu): meters at the token width, unclipped on one line until .bu.
+    const stage = (narrow, mini) => page.waitForFunction(([narrow, mini]) => {
       const bar = document.querySelector('.shell-bottom');
       const button = bar.querySelector('.usage-toggle');
       const right = button.parentElement;
       const rbox = right.getBoundingClientRect(), pill = button.getBoundingClientRect();
-      const burns = [...button.querySelectorAll('.usage-burn')];
-      const values = [...button.querySelectorAll('.usage-burn-v')];
-      const paces = [...button.querySelectorAll('.usage-pace')];
-      const shown = el => getComputedStyle(el).visibility === 'visible';
+      const boxes = [...button.querySelectorAll('.qm')];
+      const want = parseFloat(getComputedStyle(button).getPropertyValue(narrow ? '--qm-w-compact' : '--qm-w'));
       const inside = el => { const b = el.getBoundingClientRect(); return b.width > 0 && b.left >= pill.left - 0.5 && b.right <= pill.right + 0.5; };
-      const burnOk = hide ?
-        burns.every(el => !shown(el) && el.getBoundingClientRect().width === 0) :
-        burns.every(el => shown(el) && inside(el));
-      const baseOk = compact || (paces.every(el => shown(el) && inside(el)) &&
-        new Set(paces.map(el => Math.round(el.getBoundingClientRect().top))).size === 1);
-      return bar.classList.contains('bu-base') === hide && bar.classList.contains('bu') === compact &&
-        burnOk && baseOk && values.every(el => el.getBoundingClientRect().width > 0) &&
+      const fills = [...button.querySelectorAll('.qm-fill')].map(el => el.getBoundingClientRect().width);
+      const lineOk = mini || (boxes.every(inside) && new Set(boxes.map(el => Math.round(el.getBoundingClientRect().top))).size === 1);
+      return bar.classList.contains('bu-compact') === narrow && bar.classList.contains('bu') === mini &&
+        boxes.length === 4 && boxes.every(el => Math.abs(el.getBoundingClientRect().width - want) < 0.5) &&
+        fills.join() === (narrow ? '7,14,7,14' : '11,22,11,22') && lineOk &&
         pill.height <= 20.5 && right.scrollWidth <= right.clientWidth + 1 &&
         pill.left >= rbox.left - 0.5 && pill.right <= rbox.right + 0.5;
-    }, [hide, compact]);
+    }, [narrow, mini]);
     // The room box grows 1:1 with the viewport while the left cell keeps its
     // max-content width; re-measure in case a media query moved it.
     const roomTo = async target => {
@@ -261,37 +401,60 @@ const group = burn => '<span class="usage-harness"><span class="usage-mark">C</s
         await page.setViewportSize({width: Math.round(vw + target - room), height: 400});
       }
     };
+    // The compact stage must not oscillate: count class flips across rendered frames
+    // (a causal frame barrier, not a sleep). redraw replaces a label node as
+    // drawFooter does, once the observer is watching.
+    const steady = async (label, redraw = false) => {
+      const flips = await page.evaluate(redraw => new Promise(resolve => {
+        const bar = document.querySelector('.shell-bottom');
+        const seen = [];
+        const mo = new MutationObserver(recs => recs.forEach(rec => seen.push(rec.oldValue + ' -> ' + bar.className)));
+        mo.observe(bar, {attributes: true, attributeFilter: ['class'], attributeOldValue: true});
+        if (redraw) {
+          const label = bar.querySelector('.usage-harness');
+          label.replaceWith(label.cloneNode(true));
+        }
+        let frames = 0;
+        const tick = () => {
+          if (++frames < 12) { requestAnimationFrame(tick); return; }
+          mo.disconnect();
+          resolve(seen);
+        };
+        requestAnimationFrame(tick);
+      }), redraw);
+      if (flips.length) throw new Error(label + ' oscillated: ' + JSON.stringify(flips));
+    };
     await stage(false, false);
     const need = await page.evaluate(() => {
       const button = document.querySelector('.usage-toggle');
+      const style = getComputedStyle(button);
       const locks = button.parentElement.firstElementChild.getBoundingClientRect().width;
-      const burn = [...button.querySelectorAll('.usage-burn-v')].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+      const n = button.querySelectorAll('.qm').length;
+      const shrink = n * (parseFloat(style.getPropertyValue('--qm-w')) - parseFloat(style.getPropertyValue('--qm-w-compact')));
       const full = button.getBoundingClientRect().width + 6 + locks;
-      return {full, base: full - burn, burn};
+      return {full, compact: full - shrink, shrink};
     });
-    if (!(need.burn > 40)) throw new Error('burn spans too narrow for a stage-1 band: ' + JSON.stringify(need));
-    const mid = (need.full + need.base) / 2;
+    if (need.shrink !== 80) throw new Error('four meters must shrink by 4 x 20px: ' + JSON.stringify(need));
+    const mid = (need.full + need.compact) / 2;
     await roomTo(mid);
     await stage(true, false);
-    // Stage 1 must not oscillate: count class flips across rendered frames
-    // (a causal frame barrier, not a sleep).
-    const flips = await page.evaluate(() => new Promise(resolve => {
-      const bar = document.querySelector('.shell-bottom');
-      const seen = [];
-      const mo = new MutationObserver(recs => recs.forEach(rec => seen.push(rec.oldValue + ' -> ' + bar.className)));
-      mo.observe(bar, {attributes: true, attributeFilter: ['class'], attributeOldValue: true});
-      let frames = 0;
-      const tick = () => {
-        if (++frames < 12) { requestAnimationFrame(tick); return; }
-        mo.disconnect();
-        resolve(seen);
-      };
-      requestAnimationFrame(tick);
-    }));
-    if (flips.length) throw new Error('stage 1 oscillated: ' + JSON.stringify(flips));
+    await steady('stage 1');
+    // While .bu-compact is on, the natural width is rebuilt from the compact
+    // measurement: just under the full pill stays compact, just over restores it.
+    await roomTo(need.full - 4);
     await stage(true, false);
-    await roomTo(need.base - 30);
+    await steady('stage 1 near the full width');
+    await roomTo(need.full + 4);
+    await stage(false, false);
+    await roomTo(mid);
+    await stage(true, false);
+    // drawFooter rebuilds the label nodes in stage 1: the rebind measures compact
+    // meters and keeps stage 1 without a detour through stage 0.
+    await steady('stage 1 across a redraw', true);
+    await stage(true, false);
+    await roomTo(need.compact - 120); // past the percentages too
     await stage(true, true);
+    await steady('mini trigger');
     await roomTo(mid);
     await stage(true, false);
     await page.setViewportSize({width: 1400, height: 400});
