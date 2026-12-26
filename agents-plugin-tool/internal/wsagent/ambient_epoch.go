@@ -23,9 +23,9 @@ type compactionAmbientState struct {
 	pending                map[string]bool
 	steers                 map[string]map[string]bool
 
-	// posture is the delegation posture delivered while the launch stamp is
-	// unknown (delegationPostureAmbient).
-	posture, pendingPosture string
+	// pendingPosture is the delegation posture a composed turn carries while
+	// the conversation's stamp is unknown (delegationPostureAmbient).
+	pendingPosture string
 }
 
 func (c *conv) compactionAmbientSteerQueued(id string) {
@@ -216,8 +216,9 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 		if s.pendingAddress != "" {
 			s.address = s.pendingAddress
 		}
-		if s.pendingPosture != "" {
-			s.posture = s.pendingPosture
+		// The stamp is the conversation's, so compaction does not reset it.
+		if s.pendingPosture != "" && c.delegationPostureStamp == "" {
+			c.delegationPostureStamp = s.pendingPosture
 		}
 		if s.values == nil {
 			s.values = make(map[string]bool)

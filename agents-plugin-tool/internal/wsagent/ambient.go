@@ -143,22 +143,16 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 }
 
 // delegationPostureAmbient is the posture line of the turn being composed. It
-// repeats on every turn while the current posture differs from the one the
-// harness's instructions were composed with, and is silent while they match.
-// When that is unknown, the current posture is delivered once per context and
-// then stands in for the stamp; compactionAmbientSettled commits it only with
-// an accepted turn. It reads memory alone.
+// repeats on every turn while the current posture differs from the stamp, and
+// is silent while they match. When the stamp is unknown, the current posture
+// goes out until a turn carrying it is accepted, at which point
+// compactionAmbientSettled makes it the stamp. It reads memory alone.
 func (c *conv) delegationPostureAmbient() string {
-	s := &c.compactionAmbient
-	held := c.delegationPostureStamp
-	if held == "" {
-		held = s.posture
-	}
-	if c.delegationPosture == "" || c.delegationPosture == held {
+	if c.delegationPosture == "" || c.delegationPosture == c.delegationPostureStamp {
 		return ""
 	}
-	if held == "" {
-		s.pendingPosture = c.delegationPosture
+	if c.delegationPostureStamp == "" {
+		c.compactionAmbient.pendingPosture = c.delegationPosture
 	}
 	if c.delegationPosture == delegationPostureOn {
 		return delegationOnDirective
@@ -182,16 +176,13 @@ func (c *conv) manualDelegationPosture(rec Record) string {
 	return posture
 }
 
-// stampLaunchPosture records the posture a started process was composed with,
-// "" when it is unknown. keepsPrior marks a resume whose backend may keep the
-// earlier instructions: only the current value moves then, not the stamp.
-func (c *conv) stampLaunchPosture(posture string, keepsPrior bool) {
+// stampLaunchPosture records the posture a freshly launched process was
+// composed with, resumed or not, "" when it is unknown.
+func (c *conv) stampLaunchPosture(posture string) {
 	if posture != "" {
 		c.delegationPosture = posture
 	}
-	if !keepsPrior {
-		c.delegationPostureStamp = posture
-	}
+	c.delegationPostureStamp = posture
 }
 
 // whiteboardFirstDirective is what a message sent with the composer's
