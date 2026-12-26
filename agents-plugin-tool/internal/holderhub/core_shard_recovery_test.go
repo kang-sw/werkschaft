@@ -183,7 +183,7 @@ func TestCoreShardPagedInventoryCorrelation(t *testing.T) {
 				if err != nil || len(inv.Children) != 2 || len(members) != 2 || page.Load() != 2 {
 					t.Fatalf("correlation children=%d members=%d pages=%d err=%v", len(inv.Children), len(members), page.Load(), err)
 				}
-				if err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errInventoryReserved) {
+				if _, err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errInventoryReserved) {
 					t.Fatalf("reserved final inventory=%v", err)
 				}
 				return
@@ -191,7 +191,7 @@ func TestCoreShardPagedInventoryCorrelation(t *testing.T) {
 			if err == nil || members != nil {
 				t.Fatalf("partial membership published: %v %v", members, err)
 			}
-			if err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errCoreShardInventory) {
+			if _, err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errCoreShardInventory) {
 				t.Fatalf("uncertain final inventory=%v", err)
 			}
 			f.h.censusRole(ctx, f.g, f.g.clients[harnessRole], nil)
@@ -310,7 +310,7 @@ func TestCoreShardPagedCoreInventoryCannotProveAbsenceOnFailure(t *testing.T) {
 			if err == nil || members != nil {
 				t.Fatalf("partial Core inventory published membership: %v %v", members, err)
 			}
-			if err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errCoreShardInventory) {
+			if _, err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errCoreShardInventory) {
 				t.Fatalf("partial Core retirement=%v", err)
 			}
 			f.h.censusRole(ctx, f.g, f.g.clients[harnessRole], nil)
