@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"regexp"
@@ -172,7 +173,7 @@ func TestAgyAuditRequestChain(t *testing.T) {
 }
 
 // codexFixtureRequests maps recordings through one adapter and returns the
-// usage report events keyed by file and 1-based line.
+// usage report events keyed by 1-based line.
 func codexFixtureRequests(t *testing.T, a *codexAudit, name string) map[int]map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/" + name)
@@ -240,8 +241,91 @@ func TestCodexAuditRequestChainPerThread(t *testing.T) {
 	if text := usage("a", "2"); text["prev_id"] != first["id"] || text["ctx"] != int64(10) {
 		t.Fatalf("text-only turn = %+v", text)
 	}
-	_, b := (&codexMapper{}).newAudit("s1")
-	if b.(*codexAudit).reqNonce == a.reqNonce {
-		t.Fatal("two adapters share a request nonce")
+}
+
+func TestCodexAuditFirstRequestIDsDifferAcrossAdapters(t *testing.T) {
+	t.Parallel()
+	first := func() any {
+		_, a := (&codexMapper{}).newAudit("s1")
+		evs := mappedAudit(a, `{"method":"item/started","params":{"threadId":"t","item":{"id":"1","type":"commandExecution"}}}`)
+		return auditRequest(resultOf(t, evs, wsaudit.KindToolCall))["id"]
 	}
+	if id1, id2 := first(), first(); id1 == nil || id1 == id2 {
+		t.Fatalf("first request ids %v %v", id1, id2)
+	}
+}
+
+func TestAgyAuditFirstRequestIDsDifferAcrossAdapters(t *testing.T) {
+	t.Parallel()
+	first := func() any {
+		_, a := newAgyMapper("acp-id").newAudit("s1")
+		return auditRequest(mappedAudit(a, agyAuditLine(`{"sessionUpdate":"usage_update","used":100,"size":1000}`))[0])["id"]
+	}
+	if id1, id2 := first(), first(); id1 == nil || id1 == id2 {
+		t.Fatalf("first request ids %v %v", id1, id2)
+	}
+}
+
+// A resumed thread replays its last usage report into an adapter that has
+// seen no total, so the replay closes a request of its own.
+func TestCodexAuditRequestChainFreshResumeReplay(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/codex-0.160.0-resume.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const thread = "01a1e9b5-2c24-7f90-b6f3-4b7d0c71a317"
+	a := newCodexAudit("s1")
+	replay := auditRequest(mappedAudit(a, strings.Split(string(raw), "\n")[14])[0])
+	if replay["id"] == nil || replay["prev_id"] != nil || replay["ctx"] != int64(16806) {
+		t.Fatalf("replay = %+v", replay)
+	}
+	call := auditRequest(resultOf(t, mappedAudit(a, `{"method":"item/started","params":{"threadId":"`+thread+`","item":{"id":"c","type":"commandExecution"}}}`), wsaudit.KindToolCall))
+	if call["id"] == replay["id"] || call["prev_id"] != replay["id"] || call["ctx"] != nil {
+		t.Fatalf("call = %+v after replay %+v", call, replay)
+	}
+	closed := auditRequest(mappedAudit(a, `{"method":"thread/tokenUsage/updated","params":{"threadId":"`+thread+`","tokenUsage":{"last":{"inputTokens":20},"total":{"totalTokens":164106}}}}`)[0])
+	if closed["id"] != call["id"] || closed["prev_id"] != replay["id"] || closed["ctx"] != int64(20) {
+		t.Fatalf("closed = %+v", closed)
+	}
+}
+
+// A turn that ends without reporting usage drops its request: the next turn
+// gets a new ID that chains to the last closed one.
+func TestCodexAuditRequestChainAbortedTurn(t *testing.T) {
+	t.Parallel()
+	a := newCodexAudit("s1")
+	call := func(id string) map[string]any {
+		return auditRequest(resultOf(t, mappedAudit(a, `{"method":"item/started","params":{"threadId":"t","item":{"id":"`+id+`","type":"commandExecution"}}}`), wsaudit.KindToolCall))
+	}
+	usage := func(total string) map[string]any {
+		return auditRequest(mappedAudit(a, `{"method":"thread/tokenUsage/updated","params":{"threadId":"t","tokenUsage":{"last":{"inputTokens":`+total+`},"total":{"totalTokens":`+total+`}}}}`)[0])
+	}
+	end := func() {
+		mappedAudit(a, `{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u"}}}`)
+	}
+	id := func(n int) string { return fmt.Sprintf("codex-%s-t-%d", a.reqNonce, n) }
+	check := func(step string, got map[string]any, n, prev int, ctx any) {
+		t.Helper()
+		var wantPrev any
+		if prev > 0 {
+			wantPrev = id(prev)
+		}
+		if got["id"] != id(n) || got["prev_id"] != wantPrev || got["ctx"] != ctx {
+			t.Errorf("%s = %+v, want id %s prev %v ctx %v", step, got, id(n), wantPrev, ctx)
+		}
+	}
+
+	// A first turn aborted before any closed request leaves no predecessor.
+	check("first-turn abort", call("0"), 1, 0, nil)
+	end()
+	check("turn 1 call", call("1"), 2, 0, nil)
+	check("turn 1 usage", usage("10"), 2, 0, int64(10))
+	end()
+	check("turn 2 call", call("2"), 3, 2, nil)
+	end()
+	check("turn 3 call", call("3"), 4, 2, nil)
+	check("turn 3 usage", usage("30"), 4, 2, int64(30))
+	end()
+	check("turn 4 call", call("4"), 5, 4, nil)
 }

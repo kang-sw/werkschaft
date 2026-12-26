@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,10 @@ type auditImageStats struct {
 // "contentItems".
 func countAuditImages(raw json.RawMessage) auditImageStats {
 	stats := auditImageStats{AllInline: true}
+	// Every counted block type contains "image"; skip decoding other bodies.
+	if !bytes.Contains(raw, []byte("image")) {
+		return stats
+	}
 	stats.walk(raw, 0)
 	return stats
 }
@@ -38,16 +43,26 @@ func (s *auditImageStats) walk(raw json.RawMessage, depth int) {
 	if depth > auditImageMaxDepth {
 		return
 	}
-	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) == nil {
-		for _, item := range list {
-			s.walk(item, depth+1)
-		}
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 {
 		return
 	}
 	// A map keeps one ill-typed field from hiding the others.
 	var obj map[string]json.RawMessage
-	if json.Unmarshal(raw, &obj) != nil {
+	switch trimmed[0] {
+	case '[':
+		var list []json.RawMessage
+		if json.Unmarshal(trimmed, &list) == nil {
+			for _, item := range list {
+				s.walk(item, depth+1)
+			}
+		}
+		return
+	case '{':
+		if json.Unmarshal(trimmed, &obj) != nil {
+			return
+		}
+	default:
 		return
 	}
 	switch auditJSONString(obj["type"]) {

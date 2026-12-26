@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,6 +91,35 @@ func TestDoInnerAuditImageMetaUncapped(t *testing.T) {
 	setDoImageMeta(meta, []contentBlock{{Type: "text"}})
 	if len(meta) != 0 {
 		t.Fatalf("meta without images = %+v", meta)
+	}
+}
+
+// An input longer than the preview cap records its full length.
+func TestDoInnerAuditOrigInBytesExceedsPreview(t *testing.T) {
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
+	var mu sync.Mutex
+	var evs []wsaudit.Envelope
+	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+		mu.Lock()
+		defer mu.Unlock()
+		evs = append(evs, ev)
+		return nil
+	})
+	query := strings.Repeat("q ", 600)
+	runDo(t, s, key, `ws.doc({query:"`+query+`"});`)
+	input, err := json.Marshal(doArguments("doc", map[string]any{"query": query}, key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(evs) != 2 || len(input) <= 512 {
+		t.Fatalf("input %d bytes, events = %+v", len(input), evs)
+	}
+	call := evs[0]
+	if n, _ := call.Meta[wsaudit.MetaOrigInBytes].(int); n != len(input) || n <= len(call.In) || len(call.In) > 512 {
+		t.Fatalf("orig_in_bytes = %v, want %d; preview %d bytes", call.Meta[wsaudit.MetaOrigInBytes], len(input), len(call.In))
 	}
 }
 

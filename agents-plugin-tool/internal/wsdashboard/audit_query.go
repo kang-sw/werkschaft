@@ -409,8 +409,9 @@ func headUTF8(body string, n int) string {
 }
 
 // auditEnvelopeExtra is what the full-envelope route adds to the stored
-// envelope: the stored body lengths, and for each body longer than one
-// response its range follow-up start.
+// envelope: the pre-truncation body lengths (range.total stays the stored
+// length), and for each body longer than one response its range follow-up
+// start.
 type auditEnvelopeExtra struct {
 	InBytes   int                         `json:"in_bytes"`
 	OutBytes  int                         `json:"out_bytes"`

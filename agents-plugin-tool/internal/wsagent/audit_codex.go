@@ -36,7 +36,10 @@ type codexAudit struct {
 // request: one opens at its first tool call (or at its usage report when it
 // made none) and closes at the thread/tokenUsage/updated that reports it.
 type codexThreadRequest struct {
-	chain        wsaudit.RequestChain
+	chain wsaudit.RequestChain
+	// closedChain is chain as of the last closed request, restored when a
+	// turn ends with a request still open.
+	closedChain  wsaudit.RequestChain
 	ordinal      uint64
 	curID        string
 	open         bool
@@ -103,8 +106,20 @@ func (a *codexAudit) closeRequest(ev *wsaudit.Envelope, threadID string, usage c
 	}
 	a.openRequest(threadID)
 	tr.chain.See(tr.curID, usage.Last.InputTokens, true)
+	tr.closedChain = tr.chain
 	withRequest(ev, tr.chain.Meta())
 	tr.open = false
+}
+
+// abortOpenRequest drops a request the thread's turn ended without reporting
+// usage for. The chain returns to the last closed request and the ordinal
+// stays, so the abandoned ID is never reused.
+func (a *codexAudit) abortOpenRequest(threadID string) {
+	if tr := a.threads[codexThreadKey(threadID)]; tr != nil && tr.open {
+		tr.chain = tr.closedChain
+		tr.open = false
+		tr.curID = ""
+	}
 }
 
 func newCodexAudit(session string) *codexAudit {
@@ -227,8 +242,11 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 	ev := a.env(wsaudit.KindSystem, at)
 	ev.Subkind = msg.Method
 	ev.Out = compactJSON(line)
-	if msg.Method == "thread/tokenUsage/updated" {
+	switch msg.Method {
+	case "thread/tokenUsage/updated":
 		a.closeRequest(&ev, p.ThreadID, p.TokenUsage)
+	case "turn/completed":
+		a.abortOpenRequest(p.ThreadID)
 	}
 	return true, slotted([]wsaudit.Envelope{ev})
 }
