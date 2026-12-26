@@ -31,6 +31,8 @@ type claudeMapper struct {
 	spec               StartSpec
 	now                func() time.Time
 	batches            batchTracker
+	// initWSToolsSeen are the ws tools any init listed (offeredWSTool).
+	initWSToolsSeen map[string]bool
 	// tasks are the subagent task ids started and not yet ended.
 	tasks map[string]bool
 	// wakeTasks retains task identity past task_updated's terminal state:

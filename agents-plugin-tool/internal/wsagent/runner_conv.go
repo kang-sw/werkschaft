@@ -261,6 +261,8 @@ type conv struct {
 	// activeMode and bgTasks are what its harness last reported.
 	approvals []ApprovalRequest
 	// Process-local escalation state, guarded by mu, never persisted.
+	// procGen is also the process identity of ws-tool-loss recovery, so it
+	// advances for leads too.
 	procGen               uint64
 	foldedApprovals       map[string]ApprovalRequest
 	reattachPendingDeny   map[string]ApprovalRequest
@@ -785,6 +787,8 @@ type conv struct {
 	mcpChecking                   bool
 	mcpAgain                      bool
 	mcpAgainNames                 []string
+	// wsToolLoss is the memory side of Record.WSToolLoss (ws_tool_loss.go).
+	wsToolLoss wsToolLossState
 	// retry is the API request retry under way; alerted that the running
 	// turn brought a typed failure, so its end clears none.
 	retry   *wslive.Retry
@@ -1194,6 +1198,8 @@ func (c *conv) loop() {
 	if c.refreshHolding() {
 		c.watched()
 	}
+	// With no process to rejoin, no event would lead back to a held turn.
+	c.resolveWSToolLoss()
 	// Arm the first scan once. It can complete between a deferred release
 	// and this loop's select, so even an already closed channel must wake us.
 	releaseScan := c.r.scanned
@@ -1357,7 +1363,9 @@ func (c *conv) loop() {
 			c.idleCompactionNudgeTimedOut()
 		case <-idleC:
 			c.idle = nil
-			if c.idleNow() {
+			if wsToolLossHolds(c.rec.WSToolLoss) {
+				c.armIdle()
+			} else if c.idleNow() {
 				c.stopProcess("idle_timeout")
 			}
 		case <-actionC:
@@ -1405,6 +1413,9 @@ func (c *conv) loop() {
 			c.letGo()
 			return
 		}
+		// Every idle point is reached inside a loop step, so the end of the
+		// step is the one place that decides a held turn.
+		c.resolveWSToolLoss()
 		c.syncAwake()
 		if c.proc == nil {
 			c.leadWoken.Store(false)
@@ -1443,6 +1454,8 @@ func (c *conv) heartbeat() {
 	if c.pendingSettlement != nil {
 		return // checkReattach can itself have failed to settle a lost turn
 	}
+	c.wsToolLoss.deliverFailed = false
+	c.expireWSToolLossContinuation()
 	c.expireIfDue()
 	c.maybePark()
 }

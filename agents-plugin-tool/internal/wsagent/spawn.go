@@ -454,6 +454,13 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	if recovered {
 		res.Message = boardSidecarInterruption(c.record())
 	}
+	if rec := c.record(); rec.Parent != nil && rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageDeliver {
+		// The older report goes first.
+		c.deliverHeldWSToolLossMail()
+		if wsToolLossHolds(c.rec.WSToolLoss) {
+			return errors.New("the report held for lost ws tools is not delivered yet")
+		}
+	}
 	c.refreshHolding()
 	c.mu.Lock()
 	if c.rec.Parent != nil {
@@ -486,6 +493,19 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 			}
 			interim = !admitted
 		}
+	}
+	var lossBody string
+	if rec.Parent != nil && !interim {
+		mayHold := decision == settlementUndecided && !admitted
+		if store := c.r.opts.ChildMailStore; mayHold && c.wsToolLoss.flag && c.wsToolLoss.qualified && store != nil {
+			// As above: an admitted result is not held again.
+			var err error
+			if admitted, err = store().HasAdmission(key); err != nil {
+				return err
+			}
+			mayHold = !admitted
+		}
+		interim, lossBody = c.stageWSToolLossSettlement(rec, &res, key, mayHold)
 	}
 
 	terminal := rec.Parent != nil && !interim
@@ -548,6 +568,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		note := c.noteExhaustion(res)
 		c.usageLimitSettled = limited // consume only with a successful checkpoint
 		mail = c.routeExhaustion(rec, note)
+		mail.body = lossBody
 		if err := mail.admit(c.r, rec, res, key); err != nil {
 			return &terminalSettlementError{err}
 		}
@@ -585,6 +606,9 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 	c.usageLimitSettled = false
 	if mail.admitted {
 		c.r.finalizeChildMail(key)
+	}
+	if rec.Parent != nil {
+		c.wsToolLossSettled()
 	}
 	member := c.collectionTarget()
 	member.terminalTurn()
@@ -767,17 +791,19 @@ type holdingSources struct {
 	// steer is the steers, durable steers and cutover nudge, read even
 	// during a turn.
 	steer bool
-	// bgTasks, cmpResume and waitInput are sampled only outside a turn (idle):
-	// running background tasks, compaction resume intent, and waiting input
-	// (reports except a cap-abort fence's, held or queued exec input, held mail
-	// and an armed mail debounce — the last three gated on !wakeRefused).
-	bgTasks   bool
-	cmpResume bool
-	waitInput bool
+	// bgTasks, cmpResume, wsToolLoss and waitInput are sampled only outside a
+	// turn (idle): running background tasks, compaction resume intent, held
+	// ws-tool-loss recovery, and waiting input (reports except a cap-abort
+	// fence's, held or queued exec input, held mail and an armed mail debounce
+	// — the last three gated on !wakeRefused).
+	bgTasks    bool
+	cmpResume  bool
+	wsToolLoss bool
+	waitInput  bool
 }
 
 func (s holdingSources) idleOther() bool {
-	return s.cmpResume || s.waitInput
+	return s.cmpResume || s.wsToolLoss || s.waitInput
 }
 
 // cheapHoldingSourcesLocked samples holdingSources. Caller holds c.mu and
@@ -798,6 +824,7 @@ func (c *conv) cheapHoldingSourcesLocked(wakeRefused, idle, cmpWillResume bool) 
 	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
 	src.bgTasks = c.bgTasks > 0
 	src.cmpResume = cmpWillResume
+	src.wsToolLoss = wsToolLossHolds(c.rec.WSToolLoss)
 	src.waitInput = hasReports ||
 		(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
 	return src
@@ -849,7 +876,7 @@ func (c *conv) supersededHoldingMode(execPin, allowWaitingInput bool) bool {
 	// stores nothing, and the loop owns the compaction flags it reads.
 	src := c.cheapHoldingSourcesLocked(wakeRefused, true, c.compactionWillResume())
 	c.mu.Unlock()
-	if src.grace || src.steer || src.bgTasks || execPin || src.cmpResume {
+	if src.grace || src.steer || src.bgTasks || execPin || src.cmpResume || src.wsToolLoss {
 		return true
 	}
 	if allowWaitingInput {
@@ -879,7 +906,7 @@ func (c *conv) residentWorkLocked() bool {
 // for the parent: only its checkpoint is pending, and that sends no mail.
 func (c *conv) residentWorkCachedLocked(cached bool) bool {
 	reportedMark, reported := c.reportedMarkLocked()
-	if c.rec.TurnOpen && !reported || cached || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending {
+	if c.rec.TurnOpen && !reported || cached || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending || wsToolLossHolds(c.rec.WSToolLoss) {
 		return true
 	}
 	if c.wakeRefused {
@@ -1126,6 +1153,8 @@ type childTurnMail struct {
 	note           *wslive.Notice
 	route          *exhaustRoute
 	park, admitted bool
+	// body replaces the result's text (stageWSToolLossSettlement).
+	body string
 }
 
 func (c *conv) routeExhaustion(rec Record, note *wslive.Notice) childTurnMail {
@@ -1144,7 +1173,14 @@ func (c *conv) routeExhaustion(rec Record, note *wslive.Notice) childTurnMail {
 
 func (m *childTurnMail) text(r *Runner, rec Record, res TurnResult) string {
 	if m.note != nil {
-		return r.exhaustionText(rec, res, *m.note, *m.route) + r.worktreeNudge(rec)
+		text := r.exhaustionText(rec, res, *m.note, *m.route) + r.worktreeNudge(rec)
+		if m.body != "" {
+			text += "\n\n" + m.body
+		}
+		return text
+	}
+	if m.body != "" {
+		return m.body
 	}
 	return childMailBody(res) + r.worktreeNudge(rec)
 }

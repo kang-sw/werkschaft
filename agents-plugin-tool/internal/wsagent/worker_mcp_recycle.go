@@ -497,7 +497,7 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	proc := c.proc
 	c.mu.Unlock()
 	if closed || quitting || turn || lastErr != "" || rec.Lead || rec.Parent == nil || rec.WebResearchOnly ||
-		rec.CloseAfterReport || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
+		rec.CloseAfterReport || rec.WSToolLoss != nil || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
 		(rec.LastTurn != nil && rec.LastTurn.Result.Status != TurnDone) ||
 		!c.r.lifecycle(rec.Backend).RetainIdleShardMCP || c.r.stopping.Load() {
 		return nil, false

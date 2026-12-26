@@ -117,6 +117,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		}
 	}
 	stageTurnSettlement(&next, answer, now, answerInterim)
+	c.applyWSToolLossSettlement(&next)
 	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsInactive)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	protectedRetained := false
@@ -166,6 +167,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		c.rec.Queued = next.Queued
 	}
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
+	c.rec.WSToolLoss = next.WSToolLoss
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
 		c.rec.Queued, c.rec.Reports = next.Queued, next.Reports
