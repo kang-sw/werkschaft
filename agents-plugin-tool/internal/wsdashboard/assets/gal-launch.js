@@ -75,17 +75,18 @@
     }
     var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t, place:function () { return currentPlace(weather); }});
     // City badge above the dock's left edge; one menu holds the city, weather and season sections.
-    var st = k => helpers.sceneryText(doc, t, "js.pins.launch.scenery." + k, weather.TEXT), place = weatherBridge ? placePicker() : null;
+    var place = weatherBridge ? placePicker() : null;
     function placeLabel() {
       var c = currentPlace(weather);
-      return st("city." + c.city) + (c.weather === "auto" ? "" : " · " + st("weather." + c.weather)) + (c.season === "auto" ? "" : " · " + st("season." + c.season));
+      var names = weather.LABELS;
+      return t(names.city[c.city]) + (c.weather === "auto" ? "" : " · " + t(names.weather[c.weather])) + (c.season === "auto" ? "" : " · " + t(names.season[c.season]));
     }
     function placePicker() {
       var c = currentPlace(weather), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), box = dock || bar;
-      var p = helpers.groundPicker(doc, t, slotId, pickPlace, {name:"city", label:st("city.pick"), wrap:C+"city", trig:C+"place", menu:C+"citymenu", sections:[
-        {name:"city", title:st("city.heading"), ids:weather.CITY_IDS, text:id => st("city." + id)},
-        {name:"weather", title:st("weather.heading"), ids:weather.PRESET_IDS, text:id => st("weather." + id)},
-        {name:"season", title:st("season.heading"), ids:weather.SEASON_IDS, text:id => st("season." + id)}]});
+      var p = helpers.groundPicker(doc, t, slotId, pickPlace, {name:"city", label:t("js.pins.launch.scenery.city.pick"), wrap:C+"city", trig:C+"place", menu:C+"citymenu", sections:[
+        {name:"city", title:t("js.pins.launch.scenery.city.heading"), ids:weather.CITY_IDS, text:id => t(weather.LABELS.city[id])},
+        {name:"weather", title:t("js.pins.launch.scenery.weather.heading"), ids:weather.PRESET_IDS, text:id => t(weather.LABELS.weather[id])},
+        {name:"season", title:t("js.pins.launch.scenery.season.heading"), ids:weather.SEASON_IDS, text:id => t(weather.LABELS.season[id])}]});
       box.insertBefore(p.el, box.firstChild); p.setValue(c.city, "city"); p.setValue(c.weather, "weather"); p.setValue(c.season, "season"); p.setLabel(placeLabel());
       return p;
     }

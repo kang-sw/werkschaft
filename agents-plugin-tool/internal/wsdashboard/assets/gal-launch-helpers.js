@@ -422,20 +422,17 @@
 
   // Scenery ground picker. The first ground is the default; ids match the
   // gallery ground registry (frontend/src/scenery/ground-registry.ts).
-  var SCENERY_GROUNDS = ["pasture", "gyeonghoeru", "alps", "thaw", "granada", "namsan", "alhambra", "gwangalli"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
-  // Temporary JS-local labels until these keys move to the wsi18n tables;
-  // a real translation from t() always wins over this dictionary.
-  var SCENERY_TEXT = {
-    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙", "js.pins.launch.scenery.ground.granada": "그라나다", "js.pins.launch.scenery.ground.namsan": "남산", "js.pins.launch.scenery.ground.alhambra": "알함브라", "js.pins.launch.scenery.ground.gwangalli": "광안리"},
-    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw", "js.pins.launch.scenery.ground.granada": "Granada", "js.pins.launch.scenery.ground.namsan": "Namsan", "js.pins.launch.scenery.ground.alhambra": "Alhambra", "js.pins.launch.scenery.ground.gwangalli": "Gwangalli"}
+  var GROUND_LABELS = {
+    pasture: "js.pins.launch.scenery.ground.pasture",
+    gyeonghoeru: "js.pins.launch.scenery.ground.gyeonghoeru",
+    alps: "js.pins.launch.scenery.ground.alps",
+    thaw: "js.pins.launch.scenery.ground.thaw",
+    granada: "js.pins.launch.scenery.ground.granada",
+    namsan: "js.pins.launch.scenery.ground.namsan",
+    alhambra: "js.pins.launch.scenery.ground.alhambra",
+    gwangalli: "js.pins.launch.scenery.ground.gwangalli"
   };
-  function sceneryText(doc, t, key, extra) {
-    var v = t ? t(key) : "";
-    if (v && v !== key) return v;
-    var r = doc && doc.documentElement, lang = String((r && r.getAttribute && (r.getAttribute("data-lang") || r.getAttribute("lang"))) || "").toLowerCase().slice(0, 2);
-    var dict = extra || SCENERY_TEXT;
-    return (dict[lang] || dict.en)[key] || key;
-  }
+  var SCENERY_GROUNDS = Object.keys(GROUND_LABELS), GROUND_KEY = "ws.gallery.sceneryGround.v1";
   // Reads (value == null) or stores the chosen ground id; unknown ids read as the default.
   function groundPreference(value) {
     try {
@@ -454,8 +451,8 @@
   // without spec this is the ground menu.
   function groundPicker(doc, t, idp, onPick, spec) {
     var C = "gl-scenery-";
-    spec = spec || {name: "ground", label: sceneryText(doc, t, "js.pins.launch.scenery.pick"), wrap: C + "ground", trig: C + "pick", menu: C + "menu", suffix: "menu",
-      sections: [{name: "ground", ids: SCENERY_GROUNDS, text: function (g) { return sceneryText(doc, t, "js.pins.launch.scenery.ground." + g); }}]};
+    spec = spec || {name: "ground", label: t("js.pins.launch.scenery.pick"), wrap: C + "ground", trig: C + "pick", menu: C + "menu", suffix: "menu",
+      sections: [{name: "ground", ids: SCENERY_GROUNDS, text: function (g) { return t(GROUND_LABELS[g]); }}]};
     var id = (idp || "gal") + "-scenery-" + (spec.suffix || spec.name + "-menu"), values = {}, open = false, items = [], first = spec.sections[0].name;
     var el = mk(doc, "div", spec.wrap);
     var trig = mkBtn(doc, C + "pill " + spec.trig, spec.label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id, "data-scenery-menu": spec.name, title: spec.label});
@@ -512,7 +509,7 @@
     mk: mk, mkBtn: mkBtn, mkInput: mkInput,
     isAbsPath: isAbsPath, parseGlobalUrl: parseGlobalUrl, errText: errText,
     attachLauncher: attachLauncher,
-    SCENERY_GROUNDS: SCENERY_GROUNDS, sceneryText: sceneryText, groundPreference: groundPreference, groundPicker: groundPicker
+    SCENERY_GROUNDS: SCENERY_GROUNDS, groundPreference: groundPreference, groundPicker: groundPicker
   };
   if (typeof module !== "undefined" && module.exports) module.exports = helpers;
   if (typeof window !== "undefined") window.__WsGalLaunchHelpers = helpers;
