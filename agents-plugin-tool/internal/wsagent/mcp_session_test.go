@@ -347,6 +347,7 @@ func TestClaudeWorkerRunsOverHTTP(t *testing.T) {
 // start does (the endpoint is set before Start).
 func (h *leadHarness) startAt(endpoint string) {
 	h.runner = NewRunner(h.opts)
+	h.runner.onScanned = h.onScanned
 	h.runner.SetEndpoint(endpoint)
 	h.runner.Start(func(string, string) { h.notes.Add(1) })
 	if h.execJobs != nil {

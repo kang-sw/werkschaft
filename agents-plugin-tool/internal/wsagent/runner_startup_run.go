@@ -353,6 +353,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
+		if hook := r.onScanned; hook != nil {
+			hook()
+		}
 		var stillRecovering map[string]bool
 		if shardsDone == nil {
 			stillRecovering = r.holdersScanned(retiredPiHolders)

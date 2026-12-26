@@ -15,9 +15,9 @@ func TestHeldWorkerLaunchFailureHasNoDirectFallback(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, _ := workerRecoveryHarness(t, backend)
-			// After the startup scan's own kicks (holdersScanned): a start
-			// that fails between markScanned and that kick keeps its prompt
-			// for retry, and the scan's kick launches it once more.
+			// Steady state, after the startup scan's own kicks
+			// (holdersScanned). A start failing between markScanned and
+			// those kicks is TestHeldWorkerStartFailureInScanWindowStartsOnce.
 			wait(t, "initial scan", h.runner.rejoined)
 			h.holders.set(func() { h.holders.spawnErr = errors.New("fixture holder launch refused") })
 			caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
@@ -33,6 +33,119 @@ func TestHeldWorkerLaunchFailureHasNoDirectFallback(t *testing.T) {
 			eventually(t, "holder refusal settles", func() bool { return strings.Contains(h.state(id).Error, "fixture holder launch refused") })
 			if h.state(id).Process || h.record(id).HolderID != "" || h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 {
 				t.Fatalf("failed launch left a process: %v", h.holders.opList())
+			}
+		})
+	}
+}
+
+// spawnScanWindowWorker spawns a held worker of backend from the harness
+// lead, with the caller each backend admits.
+func spawnScanWindowWorker(t *testing.T, h *leadHarness, backend string) string {
+	t.Helper()
+	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+	if backend == BackendAgy {
+		// agy admits workers from an agy session alone.
+		caller = verifiedLeadCaller(leadParent.ReplyID, h.root, BackendAgy, h.opts.Config)
+	}
+	child, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "work", Tier: backend + ".small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agentID(child.Address)
+}
+
+// failStartInScanWindow holds the startup goroutine between markScanned and
+// the startup scan's processless kicks, spawns a worker whose holder launch
+// fails inside that window, waits for that one failure to settle and be
+// reported, then lets the scan run to its end.
+func failStartInScanWindow(t *testing.T, backend string) (*leadHarness, *reports, string) {
+	t.Helper()
+	h, got := newWorkerRecoveryHarness(t, backend)
+	entered, release := h.gateScanned()
+	t.Cleanup(release)
+	h.holders.set(func() { h.holders.spawnErr = errors.New("fixture holder launch refused") })
+	h.startAt("http://127.0.0.1:1")
+	wait(t, "the window after markScanned", entered)
+	id := spawnScanWindowWorker(t, h, backend)
+	wstestutil.Wait(t, "the failed start's report", func() (bool, string) {
+		st := h.state(id)
+		return strings.Contains(st.Error, "fixture holder launch refused") && len(got.list()) == 1,
+			fmt.Sprintf("error=%q reports=%d ops=%v", st.Error, len(got.list()), h.holders.opList())
+	})
+	h.quiesce(id)
+	release()
+	wait(t, "the startup scan", h.runner.rejoined)
+	h.quiesce(id)
+	return h, got, id
+}
+
+// TestHeldWorkerStartFailureInScanWindowStartsOnce: a start that fails
+// between markScanned and the startup scan's kick settles one failure, and
+// the scan's processless kick does not start it again; its input stays held
+// for a later retry.
+func TestHeldWorkerStartFailureInScanWindowStartsOnce(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, got, id := failStartInScanWindow(t, backend)
+			if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 {
+				t.Fatalf("the scan started the failed spawn again: %v", h.holders.opList())
+			}
+			if n := len(got.list()); n != 1 {
+				t.Fatalf("parent got %d failure reports for one spawn: %+v", n, got.list())
+			}
+			if st := h.state(id); st.Process || st.Held == 0 || !strings.Contains(st.Error, "fixture holder launch refused") {
+				t.Fatalf("failed start must hold its input visibly: %+v", st)
+			}
+		})
+	}
+}
+
+// TestHeldWorkerInputAfterScanWindowFailureStartsOnce: new input after a
+// start failure the scan skipped retries the start, once.
+func TestHeldWorkerInputAfterScanWindowFailureStartsOnce(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, _, id := failStartInScanWindow(t, backend)
+			h.holders.set(func() { h.holders.spawnErr = nil })
+			if _, err := h.runner.Deliver(id, Delivery{From: "senderreplyid", Text: "retry"}); err != nil {
+				t.Fatal(err)
+			}
+			h.holder(id)
+			h.quiesce(id)
+			if h.holders.opCount("launch") != 2 || h.holders.opCount("spawn") != 2 {
+				t.Fatalf("new input must retry the start once: %v", h.holders.opList())
+			}
+		})
+	}
+}
+
+// TestHeldWorkerStartDeferredToScanLaunchesOnce: a start the scan gate put
+// off (no failure) is launched by the startup scan's kick, once.
+func TestHeldWorkerStartDeferredToScanLaunchesOnce(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, got := newWorkerRecoveryHarness(t, backend)
+			entered, release := h.gateScan()
+			defer release()
+			h.startAt("http://127.0.0.1:1")
+			wait(t, "blocked holder scan", entered)
+			id := spawnScanWindowWorker(t, h, backend)
+			h.quiesce(id)
+			if h.holders.opCount("spawn") != 0 {
+				t.Fatalf("started before the scan: %v", h.holders.opList())
+			}
+			release()
+			wait(t, "the startup scan", h.runner.rejoined)
+			h.holder(id)
+			h.quiesce(id)
+			if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 {
+				t.Fatalf("the scan must launch the deferred start once: %v", h.holders.opList())
+			}
+			if n := len(got.list()); n != 0 {
+				t.Fatalf("deferred start reported %d results: %+v", n, got.list())
 			}
 		})
 	}
