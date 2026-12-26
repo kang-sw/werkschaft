@@ -730,7 +730,14 @@
       }
     },
     "261227-bug-script-line-start-map-over-size-ceiling": {
-      "registered_at": "2026-12-26T17:35:12Z"
+      "registered_at": "2026-12-26T17:35:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T17:58:25Z"
+      }
     },
     "261227-bug-small-visual-faults-from-browser-lane": {
       "registered_at": "2026-12-26T17:42:37Z"
