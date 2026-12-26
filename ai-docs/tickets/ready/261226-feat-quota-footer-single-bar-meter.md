@@ -163,8 +163,9 @@ not repair this check by itself. The 2b block must be rewritten (see `(9223)`).
   Memo keeps its count badge when folded (about 41.5px), so the follow-up must
   give `botLabelRoom` its folded width as well as widening the selector. The
   follow-up also adds its own return margin (its `(9281)`) and its visible-alert
-  exception (its `(9289)`). Both make the choice depend on the stage in effect,
-  which the hook here never does.
+  exception (its `(9289)`). The hook here does neither: the margin makes the
+  choice depend on the stage in effect, and the exception needs `bu-percent`
+  without `bu-upicon`, while the stage classes are cumulative.
 
 - Compatibility tier: **T0**. `hourlyBurnPct` (plus its window-span companion,
   per `(9220)`) is an additive, `omitempty`, response-only field on the
