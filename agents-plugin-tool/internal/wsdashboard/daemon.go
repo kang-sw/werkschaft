@@ -650,7 +650,11 @@ type Daemon struct {
 	cron cronState
 	// credentials is DaemonOptions.Credentials (or a test's
 	// credentialSource), nil without one.
-	credentials               credentialStore
+	credentials credentialStore
+	// httpAuth is the one HTTP auth service (http_auth.go) over the auth
+	// directory, bound at startup to the listening port; nil without a
+	// state directory.
+	httpAuth                  *HTTPAuth
 	accountSlots              *wscred.AccountSlotRegistry
 	accountSignIn             accountSignIn
 	slotSignIn                accountSlotSignIn

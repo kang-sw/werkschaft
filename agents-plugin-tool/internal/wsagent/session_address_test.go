@@ -26,7 +26,7 @@ func TestSessionAddressAmbientDelivery(t *testing.T) {
 			c := &conv{rec: Record{Lead: lead, Root: "/repo", ReplyID: "abc"}, r: &Runner{opts: Options{SessionAddressContext: func(string, string, string) (string, string, string) { return "/repo", branch, label }}}}
 			render := func() string {
 				if steer {
-					return c.steerWithDirective("mail", nil)
+					return c.steerWithDirective("mail")
 				}
 				return c.appendAmbient("turn", false)
 			}

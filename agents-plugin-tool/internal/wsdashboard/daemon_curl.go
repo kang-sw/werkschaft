@@ -8,13 +8,13 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // daemonCurlKey distinguishes the agent's in-process request from an owner
@@ -252,42 +252,30 @@ func validateDaemonCurlHeaders(headers map[string]string) (http.Header, error) {
 	return out, nil
 }
 
-var (
-	redactQuerySecretRe  = regexp.MustCompile(`([?&](?:token|login)=)[^&#\s"'<>]+`)
-	redactBearerRe       = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}`)
-	redactCookieSecretRe = regexp.MustCompile(`(ws_dashboard_(?:localhost|token|screenshot_render)=)[^;\s"'<>]+`)
-	redactAPIKeyRe       = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})\b`)
-)
-
 // RedactCredentials scrubs LAN/login query tokens, bearer-shaped tokens,
-// dashboard cookies, and common API key prefixes from text returned to models
-// (shared by ws/daemon.curl and Phase 2 ws/daemon.dom).
-func RedactCredentials(text string) string {
-	if text == "" {
-		return ""
-	}
-	text = redactQuerySecretRe.ReplaceAllString(text, "${1}[REDACTED]")
-	text = redactBearerRe.ReplaceAllString(text, "Bearer [REDACTED]")
-	text = redactCookieSecretRe.ReplaceAllString(text, "${1}[REDACTED]")
-	text = redactAPIKeyRe.ReplaceAllString(text, "[REDACTED]")
-	return text
+// Authorization and PRIVATE-TOKEN header values, dashboard cookies, and
+// common API key and GitHub/GitLab token shapes from text returned to models
+// (shared by ws/daemon.curl, ws/curl, and ws/daemon.dom), writing "[REDACTED]".
+// active are secrets known to the calling request; each is masked verbatim.
+// It delegates to wsredact.Credentials, whose rules the dashboard's browser
+// copies mirror through a shared fixture.
+func RedactCredentials(text string, active ...string) string {
+	return wsredact.Credentials(text, active...)
 }
 
 func (d *Daemon) redactDaemonSecrets(text string) string {
 	if text == "" {
 		return ""
 	}
-	if d.endpoint.Token != "" {
-		text = strings.ReplaceAll(text, d.endpoint.Token, "[REDACTED]")
-	}
-	if cookieVal, err := d.localhostCookieValue(); err == nil && cookieVal != "" {
-		text = strings.ReplaceAll(text, cookieVal, "[REDACTED]")
+	active := []string{d.endpoint.Token}
+	if cookieVal, err := d.localhostCookieValue(); err == nil {
+		active = append(active, cookieVal)
 	}
 	// Read LAN token passively (never mint one on read).
-	if lanTok, err := d.readSecret(LANTokenFileName); err == nil && lanTok != "" {
-		text = strings.ReplaceAll(text, lanTok, "[REDACTED]")
+	if lanTok, err := d.readSecret(LANTokenFileName); err == nil {
+		active = append(active, lanTok)
 	}
-	return RedactCredentials(text)
+	return RedactCredentials(text, active...)
 }
 
 func (d *Daemon) curlTimeout() time.Duration {

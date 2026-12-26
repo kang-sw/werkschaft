@@ -227,7 +227,13 @@ func TestUnansweredNativeReceiptWriteFailure(t *testing.T) {
 			}
 			c.steer()
 			candidate := unansweredEntries(t, queuedMailSnapshot(t, c), 0, 1)[0]
-			if !slices.Equal(candidate.InboxIDs, []string{id}) || !candidate.Queued[0].WhiteboardFirst || strings.Contains(candidate.Queued[0].Text, block) {
+			// queueBoardSteer mirrors the composer: User without the retired
+			// per-message WhiteboardFirst. Board attribution rides User (the
+			// boardUserInputs / boardSidecarQueue predicate), and the flag must
+			// not be invented on the way through the queue.
+			boardIDs, boardUser := boardUserInputs(candidate.Queued)
+			if !slices.Equal(candidate.InboxIDs, []string{id}) || !candidate.Queued[0].User || candidate.Queued[0].WhiteboardFirst ||
+				!boardUser || !slices.Equal(boardIDs, []string{id}) || strings.Contains(candidate.Queued[0].Text, block) {
 				t.Fatalf("incorrect board payload %+v", candidate)
 			}
 			countUsers := func() int {

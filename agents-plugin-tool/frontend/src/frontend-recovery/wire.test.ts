@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { sanitize, validBatch } from "./wire.ts";
 
@@ -64,4 +66,33 @@ test("automatic reports mask manual dump credential families before clipping", (
     assert.doesNotMatch(sanitize(message, 2048), /privateUser|privateValue|privateFragment|0123456789abcdef|ajph/, message);
   }
   assert.equal(sanitize("bundle failed at /app.js", 2048), "bundle failed at /app.js");
+});
+
+interface RedactionFixture {
+  charset: string;
+  generators: Record<string, { prefix: string; length: number }>;
+  cases: { name: string; input: string; want: string; active?: string[] }[];
+}
+
+test("automatic reports mask every shared credential fixture token without echoing generated values", async () => {
+  const fixture = JSON.parse(await readFile(
+    new URL("../../../internal/wsredact/testdata/http_redaction.json", import.meta.url), "utf8",
+  )) as RedactionFixture;
+  let checked = 0;
+  for (const c of fixture.cases) {
+    if (c.active?.length) continue;
+    const values: Record<string, string> = {};
+    const input = c.input.replace(/\{\{([a-z_]+)\}\}/g, (_, name: string) => {
+      const gen = fixture.generators[name];
+      assert.ok(gen && gen.length > 0, c.name + ": unknown generator " + name);
+      values[name] ??= gen.prefix + Array.from(randomBytes(gen.length),
+        b => fixture.charset[b % fixture.charset.length]).join("");
+      return values[name];
+    });
+    const got = sanitize(input, 2048);
+    const leaked = Object.entries(values).filter(([, v]) => got.includes(v)).map(([name]) => name);
+    assert.deepEqual(leaked, [], c.name);
+    checked++;
+  }
+  assert.ok(checked > 20, "fixture cases checked: " + checked);
 });

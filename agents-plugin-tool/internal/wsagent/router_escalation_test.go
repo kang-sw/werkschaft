@@ -208,7 +208,7 @@ func leadTurnInput(t *testing.T, c *conv, text string) (string, int) {
 	var input string
 	var took int
 	if !c.doLoop(func() {
-		input = c.turnInput(text, false)
+		input = c.turnInput(text)
 		took = len(c.passiveTook)
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil

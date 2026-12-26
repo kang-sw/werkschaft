@@ -4,10 +4,23 @@
   // postMessage (KINDS: daemon-bridge-req / daemon-bridge-res). Zero arbitrary
   // JS eval and zero new SSE/WS connections.
   var DC_SENSITIVE_RE = /(?:password|passwd|secret|token|api[-_\s]?key|credential|cookie|bearer|private[-_\s]?key|auth[-_\s]?key)/i;
-  var DC_REDACT_QUERY_RE = /([?&](?:token|login)=)[^&#\s"'<>]+/g;
-  var DC_REDACT_BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-  var DC_REDACT_COOKIE_RE = /(ws_dashboard_(?:localhost|token|screenshot_render)=)[^;\s"'<>]+/g;
-  var DC_REDACT_APIKEY_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})\b/g;
+  // Mirrors wsredact.Credentials rule for rule, in order (pinned by the shared
+  // wsredact/testdata/http_redaction.json parity fixture): a grouped rule masks only its
+  // trailing capture group, an ungrouped rule its whole match.
+  var DC_REDACT_RULES = [
+    /\bgh[pousr]_[A-Za-z0-9]{8,}/g,
+    /\bgithub_pat_[A-Za-z0-9_]{8,}/g,
+    /\bglpat-[A-Za-z0-9_-]{8,}/g,
+    /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+    /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g,
+    /\bAIza[0-9A-Za-z_-]{16,}/g,
+    /\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+([^\s"',;]+)/gi,
+    /\bprivate[-_]token["']?\s*[:=]\s*(?:"((?:[^"\\]|\\.)+)|'([^']+)|([^\s"',;&]+))/gi,
+    /[?&](?:token|login)=([^&#\s"'<>]+)/g,
+    /\bBearer\s+([A-Za-z0-9._~+/=-]{8,})/gi,
+    /ws_dashboard_(?:localhost|token|screenshot_render)=([^;\s"'<>]+)/g,
+    /\bsk-[A-Za-z0-9_-]{16,}/g
+  ];
   var DC_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, IFRAME: 1, LINK: 1, META: 1 };
   var DC_INTERACTIVE_ROLES = {
     button: 1, link: 1, tab: 1, "switch": 1, checkbox: 1, radio: 1,
@@ -16,12 +29,17 @@
   var DC_LANDMARK_TAGS = { NAV: 1, MAIN: 1, HEADER: 1, ASIDE: 1, DIALOG: 1, FORM: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1 };
 
   function dcRedactText(s) {
-    if (!s) return "";
-    return String(s)
-      .replace(DC_REDACT_QUERY_RE, "$1[REDACTED]")
-      .replace(DC_REDACT_BEARER_RE, "Bearer [REDACTED]")
-      .replace(DC_REDACT_COOKIE_RE, "$1[REDACTED]")
-      .replace(DC_REDACT_APIKEY_RE, "[REDACTED]");
+    var out = String(s || "");
+    for (var i = 0; i < DC_REDACT_RULES.length; i++) {
+      out = out.replace(DC_REDACT_RULES[i], function (m) {
+        var groups = Array.prototype.slice.call(arguments, 1, -2);
+        for (var j = 0; j < groups.length; j++) {
+          if (groups[j]) return m.slice(0, m.length - groups[j].length) + "[REDACTED]";
+        }
+        return groups.length ? m : "[REDACTED]";
+      });
+    }
+    return out;
   }
 
   function dcCompactText(s, maxLen) {

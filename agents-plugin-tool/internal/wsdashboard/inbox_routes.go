@@ -110,9 +110,9 @@ type messageRequest struct {
 	// else.
 	Command string `json:"command"`
 	Args    string `json:"args"`
-	// WhiteboardFirst is the composer's whiteboard-only toggle: the runner
-	// appends a model-only <ws-ambient> directive when it delivers this
-	// message. T0: an older daemon ignores it, an older page omits it.
+	// WhiteboardFirst is decoded for T0 compatibility with older pages; it no
+	// longer changes lead mode. Older daemons ignore the field, and the runner
+	// does not use it to append a directive.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
 	VoiceInput      bool `json:"voiceInput,omitempty"`
 	// Steer sends the message immediately as a steering entry in a single round

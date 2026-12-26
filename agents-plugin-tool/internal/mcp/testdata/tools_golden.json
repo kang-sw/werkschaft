@@ -6929,6 +6929,10 @@
           "description": "Caller role key.",
           "type": "string"
         },
+        "slot": {
+          "description": "Auth slot when ambiguous.",
+          "type": "string"
+        },
         "timeout_sec": {
           "description": "Seconds; 0/default 30.",
           "maximum": 300,

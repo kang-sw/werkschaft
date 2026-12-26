@@ -129,6 +129,8 @@ type State struct {
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
 	// CurlAccess is the live top-level lead HTTP access opt-in.
 	CurlAccess bool `json:"curl_access,omitempty"`
+	// CurlSlotGrants are the lead's explicit-grant HTTP auth slot IDs.
+	CurlSlotGrants []string `json:"curl_slot_grants,omitempty"`
 	// ComputerUseAccessEffective is the immutable process-start discovery snapshot.
 	ComputerUseAccessEffective bool `json:"computer_use_access_effective,omitempty"`
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
@@ -251,6 +253,7 @@ func (r *Runner) memoryClosedState(rec Record) State {
 		st.IsChild = isChild
 		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
+		st.CurlSlotGrants = slices.Clone(st.CurlSlotGrants)
 		return st
 	}
 	if summary, ok := r.closedIndex[rec.ReplyID]; ok {
@@ -358,6 +361,8 @@ func closedState(rec Record) State {
 	st.PluginWarning = rec.PluginWarning
 	if rec.Lead && rec.Parent == nil {
 		st.CurlAccess = rec.topLevelInteractiveLead() && rec.CurlAccess
+		// Project the durable list as-is: purge scans closed summaries.
+		st.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 		st.ComputerUseAccess = rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)

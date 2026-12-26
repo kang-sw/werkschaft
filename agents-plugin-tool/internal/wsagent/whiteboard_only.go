@@ -1,10 +1,10 @@
-// whiteboard_only.go keeps a hosted lead's sticky whiteboard-only state and the
+// whiteboard_only.go keeps a hosted lead's whiteboard-only mode and the
 // one-shot corrective advisory for a turn that ignored it.
 //
-// The composer's whiteboard toggle rides each user message as
-// Entry.WhiteboardFirst. A turn woken by anything else (a child's report, peer
-// mail, an exec notice, a restore) carries no such message, so the state is
-// kept on the Record: a user message sets or clears it, nothing else does.
+// The mode (Record.WhiteboardOnly) changes only through the explicit toggle
+// (SetWhiteboardOnly / POST /s/<id>/whiteboard-only) and lead creation. A
+// per-message Entry.WhiteboardFirst is still decoded for T0 wire compatibility
+// but never changes the mode; turns and steers read the Record alone.
 package wsagent
 
 import (
@@ -54,37 +54,6 @@ func userOriginEntry(e wsinbox.Entry) bool {
 		return false
 	}
 	return true
-}
-
-// foldWhiteboardOnly applies one input to the sticky state: a message sent
-// with the toggle sets it, a user message sent without clears it, anything
-// else leaves it. Only the composer produces WhiteboardFirst, so it counts as
-// user input whatever route it took (a LAN browser's message is not an
-// operator entry).
-func foldWhiteboardOnly(on, whiteboardFirst, user bool) bool {
-	switch {
-	case whiteboardFirst:
-		return true
-	case user:
-		return false
-	}
-	return on
-}
-
-// whiteboardOnlyAfter folds a turn's inputs, in order, into the sticky state.
-func whiteboardOnlyAfter(on bool, inputs []QueuedInput) bool {
-	for _, in := range inputs {
-		on = foldWhiteboardOnly(on, in.WhiteboardFirst, in.User)
-	}
-	return on
-}
-
-// whiteboardOnlyAfterRecs is whiteboardOnlyAfter for inbox records (a steer).
-func whiteboardOnlyAfterRecs(on bool, recs []wsinbox.Record) bool {
-	for _, rec := range recs {
-		on = foldWhiteboardOnly(on, rec.Entry.WhiteboardFirst, userOriginEntry(rec.Entry))
-	}
-	return on
 }
 
 // bumpLiveModeRevLocked advances a monotonic in-memory mode revision from
@@ -143,25 +112,6 @@ func (c *conv) commitWhiteboardOnly(next bool) (int64, error) {
 	return rev, nil
 }
 
-// setWhiteboardOnly makes next the lead's sticky state, persisting a change.
-// Leaving the mode drops a pending advisory, which no longer applies. It runs
-// on the conversation's loop.
-func (c *conv) setWhiteboardOnly(next bool) bool {
-	if !c.rec.Lead || c.rec.CompanionRole != "" {
-		return false
-	}
-	if next != c.rec.WhiteboardOnly {
-		c.update(func(rec *Record) {
-			rec.WhiteboardOnly = next
-			c.bumpWhiteboardOnlyRevLocked()
-		})
-	}
-	if !next {
-		c.passive.clearAdvisory()
-	}
-	return next
-}
-
 // setWhiteboardOnlyOp handles an explicit dashboard toggle of whiteboard-only
 // mode for a non-child, non-companion hosted lead session, returning the
 // session's current monotonic whiteboard-only revision.
@@ -189,13 +139,6 @@ func (c *conv) setWhiteboardOnlyOp(next bool) (int64, error) {
 		c.changed(false)
 	}
 	return rev, nil
-}
-
-// noteSteerWhiteboard persists the sticky state the steered records leave,
-// before their directive is composed. The current interaction still owns
-// its IDs and warning until the backend takes the steer.
-func (c *conv) noteSteerWhiteboard(recs []wsinbox.Record) {
-	c.setWhiteboardOnly(whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs))
 }
 
 func (c *conv) boardSteerIDs(recs []wsinbox.Record) []string {

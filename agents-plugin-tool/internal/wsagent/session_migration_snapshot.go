@@ -190,6 +190,7 @@ func cloneMigrationRecord(rec Record) Record {
 	}
 	out.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	out.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	out.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 	out.QuotaContinuation = cloneQuotaContinuation(rec.QuotaContinuation)
 	out.PendingCompaction = clonePendingCompaction(rec.PendingCompaction)
 	out.AccountSlotStamp = cloneAccountSlotStamp(rec.AccountSlotStamp)

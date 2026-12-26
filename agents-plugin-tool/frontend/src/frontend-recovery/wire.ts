@@ -35,13 +35,19 @@ const secret = /(?:ws_dashboard_(?:localhost|screenshot_render)|token|secret|pas
 const shortSecret = /(?:^|[^a-z0-9])(?:session|login|key|link|sig|code|(?:state|otp|private)(?:[-_. ][\w.-]*)?)\\*["']?\s*[:=]/i;
 const credential = /\b(?:bearer|basic|digest)\s+\S|\/\/[^\s/]*@|(?:^|[\s"'<(=,;])[^\s:@/]+:[^\s@/]+@|<(?:input|script|style)\b|…\(\+/i;
 
+// The token prefixes wsredact.Credentials masks (gh[pousr]_, github_pat_,
+// glpat-, sk-, AIza), pinned by the shared wsredact/testdata/http_redaction.json
+// fixture, plus JWTs. Bearer, Authorization and PRIVATE-TOKEN values already
+// redact the whole text above.
+const tokenShapes = /\b(?:sk-[\w-]{16,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_\w{8,}|glpat-[\w-]{8,}|AIza[\w-]{16,}|eyJ[\w-]+\.[\w-]+\.[\w-]*)/g;
+
 export function sanitize(text: string, max: number): string {
   if (typeof text !== "string" || !text) return "";
   if (text.length > 8192) return "[redacted]";
   const normalized = text.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, " ");
   if (credential.test(normalized) || secret.test(normalized) || shortSecret.test(normalized)) return "[redacted]";
   const safe = normalized.replace(/(?:data|blob):[^\s<>]+|[?#][^\s<>]+/gi, "[url]")
-    .replace(/\b(?:sk-[\w-]{16,}|ghp_\w{20,}|AIza[\w-]{20,}|eyJ[\w-]+\.[\w-]+\.[\w-]*)/g, "[redacted]")
+    .replace(tokenShapes, "[redacted]")
     .replace(/[a-f0-9]{32,}/gi, "[hex]");
   if (safe.length * 3 <= max) return safe;
   let size = 0, end = 0;
