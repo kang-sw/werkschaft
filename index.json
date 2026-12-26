@@ -598,6 +598,9 @@
     "261226-refactor-live-snapshot-publish-single-parse-sharing": {
       "registered_at": "2026-12-26T12:59:43Z"
     },
+    "261226-refactor-rationale-corpus-cache-idle-expiry-and-singleflight": {
+      "registered_at": "2026-12-26T13:02:17Z"
+    },
     "261226-research-scenery-living-world": {
       "registered_at": "2026-12-26T12:35:51Z"
     },
