@@ -414,7 +414,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T10:43:18Z"
+        "touched_at": "2026-12-26T10:43:38Z",
+        "impl": {
+          "branch": "impl/develop/cramp-bolt-truce"
+        }
       }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
