@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ccba170cab09e83b
 sage-review-completeness-reviewed: ccba170cab09e83b
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Missing Approval Answerer on Hosted Claude Workers
@@ -82,3 +83,34 @@ promoted: 2026-12-26
 - Confirm `Backends[BackendClaude]` has no `WorkerAutoApprove`/`CutoverSupport`/`SilentRouterAllow` hooks and document how `answerApproval:259` behaves for folded vs non-folded worker prompts.
 - Verification: targeted `go test -race -run '^<touched-tests>' ./internal/wsagent` && `go vet ./internal/wsagent`.
 
+### Result (2fc07dd055) - 2026-12-26
+
+- Landed (63db33044e, 2fc07dd055):
+  - `claudeProcess.processControls` sets `c.approval` for non-ephemeral, non-WebResearchOnly processes (the `supportsMCPRecovery` predicate). `c.mode` stays lead-only. The stale dontAsk comment is replaced.
+  - `addApproval` denies a `quiet && !replaying` native-auto/auto/classifier worker prompt on the worker's input ("Approval denied automatically after daemon restart."), so it is never published.
+  - The `catalog.go` ItemApproval Source text now matches. This is text only; grades are unchanged (T0).
+- (9007) resolution: yes, it can happen. `holderChild.event` calls `h.seen(ev.Seq)` (`holder.go:579`) before `feed` takes `feedMu` (`holder.go:592`). `replayUntil` → `checkReplayed` runs on the Status goroutine (`runner_reattach.go:404-411`). So `ReplayDone` can overtake the record at seq == target ≤ skipTo. Per (9007), the fix routes such a prompt to `denyChildApproval` at the consumer. The holder ordering, which every backend shares, is left unchanged.
+- Builtin `Backends[BackendClaude]` was confirmed to have no `WorkerAutoApprove`, no ExecCutover `AutoApprove`/`SilentRouterAllow`/`RejectTools`/`LaunchMode`, and no agy bypass. `TestClaudeRegistrationDeclaresNoWorkerAutoAnswer` now pins this.
+- `answerApproval:259` behaviour:
+  - Folded worker prompts (live native-auto) and parked or late-replayed ones never reach `c.approvals`, so the page never shows them.
+  - Manual dontAsk workers map no `control_request` (`claude_events.go:46-48`).
+  - Any other worker prompt in `c.approvals` gets the same user-answer path ACP and Codex workers already have.
+- Tests:
+  - Real-process tests assert `control_response` lines on fake-holder stdin, with no `rootFoldProc` wrapper (`rootFoldProc` stays for the fold state-machine unit tests):
+    - fold-settle allow, root-unavailable deny, and write failure that stops the worker (`TestRootEscalationRunnerRealWorkerAnswersOnChildInput`)
+    - live deny, then reattached replay deny, then a live turn (`TestClaudeChildNativeAutoRealWorkerDeniesOnItsInput`)
+    - pending-at-reload deny (`TestClaudeChildNativeAutoPendingAtReloadDenied`)
+    - late replayed prompt after `ReplayDone` (`TestClaudeChildNativeAutoLateReplayedApprovalDenied`)
+    - deny write failure stops the worker (`TestClaudeChildNativeAutoRealWorkerDenyWriteFailureStops`)
+    - Manual worker under the production registration with stray prompts (`TestClaudeManualWorkerAnswererStaysUnused`)
+  - Unmasked: `TestApprovalStrategyHeldBindingIneligibleDeniesApprovals`.
+  - Updated: the `controls_test.go` claude worker row is now `[approval mcp steer]`.
+- Verification:
+  - `go vet ./internal/wsagent` OK.
+  - Targeted `go test -run '^(TestProcessControls.*|TestClaudeRegistrationDeclaresNoWorkerAutoAnswer|TestClaudeEphemeralMCPUnsupported|TestRootEscalation.*|TestClaudeChildNativeAuto.*|TestApprovalStrategy.*|TestClaudeManualWorkerAnswererStaysUnused|Test.*Catalog.*|Test.*Shipped.*|TestFileEditor.*)$'` OK.
+  - Targeted `-race` on the touched fold, controls and rejoin tests OK.
+  - Red checks: the 7 tests from round 1 fail with the pre-fix `claude_process.go`, and the late-replay test fails without the `addApproval` guard.
+- Review: full, `d5caa3e3b2..2fc07dd055`.
+  - Round 1: correctness, fit, test and performance at large. Fixed the test Important plus the correctness and fit Minors.
+  - Round 2: correctness and test, both clean. One test Minor was declined: the pending-at-reload prompt is written after the runner closed, so seq > skipTo = rec.HolderSeq (`holder.go:259`). It arrives as `Replay=false`, so the live-fold deny is a real outcome if `ReplayDone` overtakes it.
+- Follow-up: `holderChild.event` could advance `h.last` only after `feed`, so `ReplayDone` never overtakes a replayed record for any backend. Fixed here at the approval consumer only.
