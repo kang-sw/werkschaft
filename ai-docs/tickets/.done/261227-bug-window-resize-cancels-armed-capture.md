@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e6e664d8ec553e81
 sage-review-completeness-reviewed: e6e664d8ec553e81
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # A window resize cancels an armed window capture
