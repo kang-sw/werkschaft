@@ -225,6 +225,15 @@ test('lead-new: locked target, trusted-only input and save, unchecked grant, sec
   assert.equal(grant.checked, false, 'grant is unchecked by default');
   assert.equal(byHa(r, 'save').disabled, true);
 
+  // Reveal follows the owner's click only and reports its state.
+  const eye = secret.parentNode.children[1];
+  click(eye, false);
+  assert.equal(secret.type, 'password', 'a synthetic click reveals nothing');
+  click(eye);
+  assert.deepEqual([secret.type, eye.getAttribute('aria-pressed')], ['text', 'true']);
+  click(eye);
+  assert.deepEqual([secret.type, eye.getAttribute('aria-pressed')], ['password', 'false']);
+
   // A script-written secret is discarded.
   type(secret, 'injected', false);
   assert.equal(secret.value, '');
@@ -375,6 +384,11 @@ test('lead-mutation with a changed method forbids secret reuse', async () => {
   req.recipe.target_slot_id = 'slot-1';
   const h = harness({ 'POST /registrations': regOnce(['n1'], { request: req, existing }) });
   await h.ctrl.open({ request_id: 'req-1' });
+  const cells = all(h.root()).find((n) => n.classList && n.classList.contains('d-ha-diff-tbl')).children.map((n) => n.textContent);
+  const at = cells.indexOf('js.http_auth.modal.diff.method');
+  assert.deepEqual(cells.slice(at + 1, at + 3), [M.methodLabelKey('header'), M.methodLabelKey('bearer')], 'methods read as labels');
+  const vis = cells.indexOf('js.http_auth.modal.diff.visibility');
+  assert.deepEqual(cells.slice(vis + 1, vis + 3), ['js.http_auth.modal.vis.explicit', 'js.http_auth.modal.vis.explicit']);
   toggle(byHa(h.root(), 'mut-ack'));
   assert.equal(byHa(h.root(), 'mut-keep').disabled, true);
   h.ctrl.close();

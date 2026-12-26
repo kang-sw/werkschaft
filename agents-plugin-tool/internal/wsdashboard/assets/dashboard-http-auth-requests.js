@@ -78,6 +78,19 @@
       return rid.length > 12 ? rid.slice(0, 12) + "…" : rid;
     }
 
+    // ageText is how long ago the lead asked; "" without a usable time.
+    function ageText(r) {
+      var at = M.timeMs(r.created_at);
+      if (!at) return "";
+      var s = Math.max(0, Math.floor(((env.now ? env.now() : Date.now()) - at) / 1000));
+      if (s < 60) return tr("js.relago.now");
+      if (s < 3600) return tr("js.relago.m", Math.floor(s / 60));
+      if (s < 86400) return tr("js.relago.h", Math.floor(s / 3600));
+      var d = Math.floor(s / 86400);
+      if (d < 30) return tr("js.relago.d", d);
+      return d < 365 ? tr("js.relago.mo", Math.floor(d / 30)) : tr("js.relago.y", Math.floor(d / 365));
+    }
+
     // --- network ---------------------------------------------------------------
     function request(path, body) {
       var opts = body === undefined
@@ -220,7 +233,7 @@
         if (e.key === "Escape") { e.preventDefault(); closePop(true); }
       });
       doc.body.appendChild(p);
-      S.pop = {el: p, note: note, list: list, anchor: anchor || null, focusId: focusId || "", sig: null};
+      S.pop = {el: p, note: note, list: list, anchor: anchor || null, focusId: focusId || "", sig: null, ages: {}};
       badge();
       // Focus the dialog first so drawPop can move focus onto the card the
       // toast asked for.
@@ -246,10 +259,18 @@
       P.note.hidden = !text;
       P.note.setAttribute("role", S.failure ? "alert" : "status");
       var sig = M.requestSig(S.list) + "\n" + JSON.stringify(S.rejecting) + JSON.stringify(S.errors);
-      if (sig === P.sig) return;
+      if (sig === P.sig) {
+        // Only the clock moved: update ages in place so focus and presses survive.
+        S.list.forEach(function (r) {
+          var at = P.ages[r.id], age = ageText(r);
+          if (at && at.textContent !== age) at.textContent = age;
+        });
+        return;
+      }
       P.sig = sig;
       var focusedAct = doc.activeElement && P.list.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-hq-key") : "";
       P.list.textContent = "";
+      P.ages = {};
       S.list.forEach(function (r) { P.list.appendChild(card(r)); });
       var target = focusedAct ? P.list.querySelector('[data-hq-key="' + sel(focusedAct) + '"]') : null;
       if (!target && P.focusId) {
@@ -268,11 +289,20 @@
       c.setAttribute("aria-label", tr("js.http_auth.requests.card.aria", x.slot || ""));
       var hd = put(c, mk("div", "d-hq-hd"));
       put(hd, mk("strong", "d-hq-title", tr(mut ? "js.http_auth.requests.card.mutation" : "js.http_auth.requests.card.new")));
-      var who = put(hd, mk("span", "d-hq-who", requesterName(r.requester)));
+      var who = put(hd, mk("span", "d-hq-who"));
+      var harness = r.requester && typeof env.railHarness === "function" ? env.railHarness(r.requester) : "";
+      if (harness) {
+        var hb = put(who, mk("span", "hb sm"));
+        hb.setAttribute("data-h", harness);
+        hb.setAttribute("aria-hidden", "true");
+      }
+      put(who, mk("span", "d-hq-who-name", requesterName(r.requester)));
       who.title = tr("js.http_auth.requests.card.lead");
       if (mut) put(hd, mk("span", "d-hq-pill d-hq-fail", tr("js.http_auth.requests.card.mutation_pill")));
       if (t && t.scheme === "http") put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.lan")));
-      put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.pending")));
+      put(hd, mk("span", "d-hq-pill d-hq-warn d-hq-dot", tr("js.http_auth.requests.card.pending")));
+      var age = ageText(r);
+      if (age) S.pop.ages[r.id] = put(hd, mk("span", "d-hq-age", age));
 
       var row = put(c, mk("div", "d-hq-target"));
       var code = put(row, mk("code", "d-hq-url"));
@@ -393,14 +423,20 @@
     };
   }
 
-  function railName(rid) {
+  function railRow(rid) {
     var rail = document.getElementById("rail");
-    if (!rail) return "";
+    if (!rail) return null;
     var key = window.CSS && window.CSS.escape ? window.CSS.escape(rid) : String(rid).replace(/["\\]/g, "\\$&");
-    var row = rail.querySelector('.rs[data-rid="' + key + '"]');
-    if (!row) return "";
-    var nm = row.querySelector(".rid");
+    return rail.querySelector('.rs[data-rid="' + key + '"]');
+  }
+  function railName(rid) {
+    var row = railRow(rid), nm = row && row.querySelector(".rid");
     return (nm && nm.textContent || "").trim();
+  }
+  // The row's own badge comes before any nested child rows.
+  function railHarness(rid) {
+    var row = railRow(rid), hb = row && row.querySelector(".hb[data-h]");
+    return hb && hb.getAttribute("data-h") || "";
   }
 
   window.WsHTTPAuthRequests = {create: create};
@@ -411,7 +447,7 @@
     tr: function () { return window.wsT.apply(null, arguments); },
     trn: typeof window.wsTn === "function" ? function (k, n) { return window.wsTn(k, n); } : null,
     open: function () { return typeof window.openHTTPAuthRegistration === "function" ? window.openHTTPAuthRegistration : null; },
-    railName: railName,
+    railName: railName, railHarness: railHarness,
     setTimeout: function (fn, ms) { return window.setTimeout(fn, ms); },
     clearTimeout: function (id) { window.clearTimeout(id); },
     setInterval: function (fn, ms) { return window.setInterval(fn, ms); },

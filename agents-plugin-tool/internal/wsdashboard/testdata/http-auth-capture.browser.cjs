@@ -124,6 +124,84 @@ async function ctl(p, method = 'GET') {
         return { name, width: Math.round(r.width), overflow: root.scrollWidth - root.clientWidth, odd: [...new Set(odd)].slice(0, 8) };
       }, name));
     }
+    // Layout contract at every width: the surface and its controls stay inside
+    // the viewport sideways, nothing inside spills or is cut off, and the named
+    // controls keep a usable size.
+    async function fits(target, name, controls = []) {
+      const bad = await target.evaluate((root, controls) => {
+        const out = [], r = root.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+        const label = el => el.tagName.toLowerCase() + '.' + String(el.getAttribute('class') || '').trim().replace(/\s+/g, '.');
+        if (r.left < -1 || r.right > vw + 1) out.push(`surface ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`);
+        if (root.scrollWidth > root.clientWidth + 1) out.push(`scrolls sideways by ${root.scrollWidth - root.clientWidth}`);
+        for (const el of root.querySelectorAll('*')) {
+          const b = el.getBoundingClientRect(), s = getComputedStyle(el);
+          if (!b.width || !b.height || s.visibility === 'hidden') continue;
+          if (b.left < r.left - 1 || b.right > r.right + 1) out.push('outside ' + label(el));
+          else if (el.tagName !== 'INPUT' && s.overflowX !== 'visible' && el.clientWidth && el.scrollWidth > el.clientWidth + 1) {
+            const edge = b.left + el.clientLeft + el.clientWidth;
+            const wide = [...el.querySelectorAll('*')].filter(c => c.getBoundingClientRect().right > edge + 1).slice(-1).map(label);
+            out.push(`cut off ${label(el)} by ${el.scrollWidth - el.clientWidth} ${wide}`.trim());
+          }
+        }
+        for (const selector of controls) {
+          const found = [...root.querySelectorAll(selector)];
+          if (!found.length) out.push('missing ' + selector);
+          for (const el of found) {
+            const b = el.getBoundingClientRect();
+            if (b.width < 14 || b.height < 14) out.push(`${selector} is ${Math.round(b.width)}x${Math.round(b.height)}`);
+            if (b.left < 0 || b.right > vw) out.push(selector + ' leaves the viewport');
+          }
+        }
+        return [...new Set(out)];
+      }, controls);
+      assert.deepEqual(bad, [], name + ' layout');
+    }
+    const STORE = ['[data-hs-sign-in]', '[data-hs-add]', '[data-hs-filter]', '[data-hs-search]', '.hs-slot', '.hs-ibtn'];
+    const MODAL = ['[data-ha="close"]', '[data-ha="save"]', '.d-ha-method', '.d-ha-vis button'];
+    const QUEUE = ['.d-hire-x', '.d-hq-slot', '.d-hq-btn', '.d-hq-age'];
+    // Slot names and targets stay readable beside their checkbox.
+    async function slotsClear(panel, name) {
+      await fits(panel.locator('.d-sc-curl'), name, ['.d-sc-curl-slot', '.d-sc-check', '.d-sc-curl-chip']);
+      assert.deepEqual(await panel.locator('.d-sc-curl').evaluate(root => {
+        const out = [];
+        const hits = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5;
+        for (const row of root.querySelectorAll('[data-curl-slot]')) {
+          const check = row.querySelector('.d-sc-check').getBoundingClientRect();
+          for (const el of row.querySelectorAll('.d-sc-curl-target, .d-sc-curl-slot, .d-sc-hint')) {
+            if ([...el.getClientRects()].some(b => hits(b, check))) out.push(el.textContent + ' under its checkbox');
+          }
+        }
+        for (const chip of root.querySelectorAll('.d-sc-curl-chip')) {
+          const range = document.createRange(), c = chip.getBoundingClientRect();
+          range.selectNodeContents(chip);
+          const t = range.getBoundingClientRect();
+          if (t.top < c.top - 1 || t.bottom > c.bottom + 1) out.push(chip.textContent + ' spills out of its chip');
+        }
+        // A count may be a single digit, so it is held to one whole line, not a size.
+        const counts = [...root.querySelectorAll('.d-sc-curl-n')];
+        if (!counts.length) out.push('no slot counts');
+        for (const n of counts) {
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const lines = new Set([...range.getClientRects()].map(b => Math.round(b.top)));
+          if (lines.size !== 1 || n.scrollWidth > n.clientWidth + 1) out.push('count ' + JSON.stringify(n.textContent) + ' is broken up or cut off');
+        }
+        return out;
+      }), [], name + ' overlaps');
+    }
+    // However the title wraps, close stays in the top right corner, clear of it.
+    async function closeInCorner(modal, name) {
+      assert.deepEqual(await modal.evaluate(root => {
+        const m = root.getBoundingClientRect(), x = root.querySelector('[data-ha="close"]').getBoundingClientRect();
+        const out = [];
+        if (m.right - x.right > 20 || x.top - m.top > 20) out.push(`close is ${Math.round(m.right - x.right)} from the right, ${Math.round(x.top - m.top)} from the top`);
+        for (const el of root.querySelectorAll('.d-ha-m-hd h3, .d-ha-m-hd .d-ha-src')) {
+          const b = el.getBoundingClientRect();
+          if (b.left < x.right && x.left < b.right && b.top < x.bottom && x.top < b.bottom) out.push(el.textContent + ' under close');
+        }
+        return out;
+      }), [], name + ' close button');
+    }
     async function clickToOpenModal(page, selector) {
       await page.locator(selector).click();
       await page.locator('.d-ha-modal .d-ha-m-ft').waitFor();
@@ -170,6 +248,7 @@ async function ctl(p, method = 'GET') {
     assert.equal(await store.locator('.hs-row').count(), 8, 'seven stored slots and the linked OpenRouter slot');
     real.settings = await shot(store.locator('.hs-store'), 'real-settings-ko');
     await measure(store.locator('.hs-store'), 'settings ko 1440');
+    await fits(store.locator('.hs-store'), 'settings ko 1440', STORE);
     for (const [filter, rows] of [['shared', 1], ['explicit', 7], ['oauth', 3], ['all', 8]]) {
       await store.locator(`[data-hs-filter="${filter}"]`).click();
       await store.waitForFunction(n => document.querySelectorAll('.hs-row').length === n, rows);
@@ -200,6 +279,7 @@ async function ctl(p, method = 'GET') {
     await toggle('release-bot', true);
     real.session = await shot(panel, 'real-session-ko');
     await measure(panel, 'session ko');
+    await slotsClear(panel, 'session ko');
     await toggle('webhook-q', true);
     await toggle('release-bot', false);
     assert.deepEqual(await grants(), [seed.slots.github, seed.slots['webhook-q']].sort());
@@ -222,6 +302,7 @@ async function ctl(p, method = 'GET') {
     assert.equal(await cards(page).count(), 3);
     real.requests = await shot(page.locator('.d-hq-pop'), 'real-requests-ko');
     await measure(page.locator('.d-hq-pop'), 'requests ko');
+    await fits(page.locator('.d-hq-pop'), 'requests ko', QUEUE);
 
     // New slot: consent starts off, Later keeps it pending, save + grant.
     const R = seed.requests;
@@ -232,6 +313,7 @@ async function ctl(p, method = 'GET') {
     assert.equal(await page.locator(ha('save')).isDisabled(), true);
     real.lead = await shot(page.locator('.d-ha-modal'), 'real-lead-new-ko');
     await measure(page.locator('.d-ha-modal'), 'lead-new ko');
+    await fits(page.locator('.d-ha-modal'), 'lead-new ko', MODAL);
     await page.locator(ha('later')).click();
     await page.locator('.d-ha-scrim').waitFor({ state: 'detached' });
     assert.equal((await ctl('/state')).pending.length, 3, 'Later leaves the request pending');
@@ -254,6 +336,7 @@ async function ctl(p, method = 'GET') {
     assert.equal(await page.locator(ha('mut-keep')).isDisabled(), true, 'no secret reuse before the ack');
     real.mutation = await shot(page.locator('.d-ha-modal'), 'real-lead-mutation-ko');
     await measure(page.locator('.d-ha-modal'), 'lead-mutation ko');
+    await fits(page.locator('.d-ha-modal'), 'lead-mutation ko', MODAL);
     await page.locator(ha('reject')).click();
     await page.locator(card(R.mutation)).waitFor({ state: 'detached' });
 
@@ -294,6 +377,11 @@ async function ctl(p, method = 'GET') {
     await clickToOpenModal(store, '[data-hs-add]');
     real.modal = await shot(store.locator('.d-ha-modal'), 'real-modal-new-ko');
     await measure(store.locator('.d-ha-modal'), 'modal-new ko');
+    await fits(store.locator('.d-ha-modal'), 'modal-new ko', MODAL);
+    assert.ok(await store.locator('.d-ha-field:has([data-ha="alias"]) > label').evaluate(el => {
+      const line = parseFloat(getComputedStyle(el).fontSize) * 1.5;
+      return el.getBoundingClientRect().height <= line * 2 + 4;
+    }), 'the alias label takes ordinary lines');
     await store.locator(ha('url')).fill('https://api.direct.example/v1');
     await store.locator(ha('slot')).fill('direct-api');
     await store.locator(ha('alias')).fill('direct');
@@ -401,22 +489,29 @@ async function ctl(p, method = 'GET') {
       await dp.setViewportSize({ width, height: width === 390 ? 844 : VIEW.height });
       store = await openSettings(dp);
       await measure(store.locator('.hs-store'), `settings de ${width}`);
+      await fits(store.locator('.hs-store'), `settings de ${width}`, STORE);
       smoke.push([`settings de ${width}`, await shot(store.locator('.hs-store'), `real-settings-de-${width}`)]);
       await clickToOpenModal(store, '[data-hs-sign-in]');
       assert.equal((await store.locator('.d-ha-fields .d-ha-note.warn').textContent()).trim(), HINT.de);
       await store.locator('.d-ha-fields .d-ha-note.warn').scrollIntoViewIfNeeded();
       await measure(store.locator('.d-ha-modal'), `github-disabled de ${width}`);
+      await fits(store.locator('.d-ha-modal'), `github-disabled de ${width}`, MODAL);
+      await closeInCorner(store.locator('.d-ha-modal'), `github-disabled de ${width}`);
       smoke.push([`github.com disabled de ${width}`, await shot(store.locator('.d-ha-modal'), `real-github-disabled-de-${width}`)]);
       await dp.goto(base + '/s/livesession');
       await openQueue(dp);
       await measure(dp.locator('.d-hq-pop'), `requests de ${width}`);
+      await fits(dp.locator('.d-hq-pop'), `requests de ${width}`, QUEUE);
       smoke.push([`request card de ${width}`, await shot(dp.locator('.d-hq-pop'), `real-requests-de-${width}`)]);
       await clickToOpenModal(dp, '.d-hq-pop [data-hq-key^="review:"]');
       await measure(dp.locator('.d-ha-modal'), `lead-mutation de ${width}`);
+      await fits(dp.locator('.d-ha-modal'), `lead-mutation de ${width}`, MODAL);
+      await closeInCorner(dp.locator('.d-ha-modal'), `lead-mutation de ${width}`);
       smoke.push([`mutation de ${width}`, await shot(dp.locator('.d-ha-modal'), `real-lead-mutation-de-${width}`)]);
       const s = await openSession(dp);
       await s.panel.locator('.d-sc-curl [data-curl-slot]').first().waitFor();
       await measure(s.panel, `session de ${width}`);
+      await slotsClear(s.panel, `session de ${width}`);
       smoke.push([`session de ${width}`, await shot(s.panel, `real-session-de-${width}`)]);
     }
 

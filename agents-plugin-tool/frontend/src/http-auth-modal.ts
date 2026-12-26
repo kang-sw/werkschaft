@@ -1042,7 +1042,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const s = st as HTTPAuthState;
     if (!needsNewSecret(s) && (s.mode === "user-edit" || s.mode === "lead-mutation")) {
       return h("div", { class: "d-ha-field" },
-        h("span", { class: "flbl" }, T(labelKey), h("span", { class: "opt", text: T(s.mode === "lead-mutation" ? "js.http_auth.modal.secret.reused" : "js.http_auth.modal.secret.stored") })),
+        h("span", { class: "flbl" }, T(labelKey), h("span", { class: "d-ha-opt", text: T(s.mode === "lead-mutation" ? "js.http_auth.modal.secret.reused" : "js.http_auth.modal.secret.stored") })),
         h("div", { class: "d-ha-masked" }, h("code", null, "••••••••"),
           s.mode === "user-edit" && !s.forcedReplace ? h("button", {
             class: "d-ha-btn sm", type: "button", "data-ha": "replace",
@@ -1074,7 +1074,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     inp.setAttribute("aria-label", T(labelKey));
     inp.setAttribute("placeholder", placeholder);
-    const field = h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), kind === "password" ? h("span", { class: "opt", text: T("js.http_auth.modal.optional") }) : null));
+    const field = h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), kind === "password" ? h("span", { class: "d-ha-opt", text: T("js.http_auth.modal.optional") }) : null));
     if (kind === "username") {
       field.appendChild(inp);
       return field;
@@ -1087,7 +1087,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         el.type = show ? "text" : "password";
         eye.setAttribute("aria-pressed", String(show));
       }),
-    }, "👁");
+    }, h("span", { class: "d-ha-eye", "aria-hidden": "true" }));
     field.appendChild(h("div", { class: "d-ha-secret" }, el, eye));
     return field;
   }
@@ -1104,7 +1104,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       set(inp.value);
       refresh();
     });
-    return h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), o.optKey ? h("span", { class: "opt", text: T(o.optKey) }) : null), inp);
+    return h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), o.optKey ? h("span", { class: "d-ha-opt", text: T(o.optKey) }) : null), inp);
   }
 
   function checkbox(checked: boolean, set: (v: boolean) => void, ha: string, disabled?: boolean): HTMLInputElement {
@@ -1710,6 +1710,16 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     lock.appendChild(guards);
   }
 
+  // diffCell shows method and visibility by their labels; diffRows compares
+  // the raw values, so two labels that read alike still show as changed.
+  function diffCell(label: string, v: string): HTMLElement {
+    if (label === "js.http_auth.modal.diff.method" && v) return h("span", { text: T(methodLabelKey(v)) });
+    if (v === "default-shared" || v === "explicit-grant") {
+      if (label === "js.http_auth.modal.diff.visibility") return h("span", { text: T(v === "default-shared" ? "js.http_auth.modal.vis.shared" : "js.http_auth.modal.vis.explicit") });
+    }
+    return h("code", { text: v });
+  }
+
   function renderDiff(s: HTTPAuthState, p: HTTPAuthSlot) {
     const tbl = els.diffTbl;
     if (!tbl) return;
@@ -1724,7 +1734,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       h("div", { class: "h", role: "columnheader", text: T("js.http_auth.modal.diff.proposed") }),
     ]);
     for (const r of diffRows(s, p)) {
-      append(tbl, [h("div", { class: "f", text: T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, h("code", { text: r.old })), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, h("code", { text: r.now }))]);
+      append(tbl, [h("div", { class: "f", text: T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now))]);
     }
     const allowed = keepAllowed(s, p);
     if (els.keepLbl) {

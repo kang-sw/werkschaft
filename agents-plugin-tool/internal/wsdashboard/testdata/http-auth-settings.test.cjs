@@ -126,6 +126,23 @@ test('lists slots with filter counts, search, and row metadata', async () => {
   assert.equal(h.q('.hs-empty').textContent, EN['js.http_auth.store.no_match']);
 });
 
+test('rows show the full target, the API host, and slots that share a scope', async () => {
+  const list = [
+    { id: 'a', slot: 'default', target_url: 'https://api.github.com/', git_host: 'github.com', api_host: 'api.github.com', visibility: 'explicit-grant', auth_method: 'bearer' },
+    { id: 'b', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'bearer' },
+    { id: 'c', slot: 'x', target_url: 'https://corp.example/one', visibility: 'explicit-grant', auth_method: 'bearer' },
+    { id: 'd', slot: 'y', target_url: 'https://corp.example/one-two', visibility: 'explicit-grant', auth_method: 'bearer' },
+  ];
+  const h = harness({ 'GET /slots': { data: { slots: list } } });
+  h.panel.open();
+  await waitUntil('slots rendered', () => rows(h).length === 4);
+  const row = (id) => h.q('[data-slot-id="' + id + '"]');
+  assert.equal(row('a').querySelector('.hs-host').textContent, 'https://api.github.com/');
+  assert.match(row('a').textContent, /git host github\.com → api\.github\.com/);
+  for (const id of ['a', 'b']) assert.match(row(id).querySelector('[data-hs-same="2"]').textContent, /default, bot/);
+  for (const id of ['c', 'd']) assert.equal(row(id).querySelector('[data-hs-same]'), null, 'sibling paths do not share a scope');
+});
+
 test('linked OpenRouter row is read-only and links to Account', async () => {
   const h = harness({ 'GET /slots': { data: { slots: slots() } } });
   h.panel.open();

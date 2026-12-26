@@ -35,7 +35,12 @@
     signIn.setAttribute("data-hs-sign-in", "");
     var add = put(acts, ctx.button("hs-btn pri", tr("js.http_auth.store.add"), function (e) { openModal(e, {entry: "settings"}); }));
     add.setAttribute("data-hs-add", "");
-    var envelope = put(head, el("p", "hs-envelope", tr("js.http_auth.store.envelope")));
+    var envelope = put(head, el("p", "hs-envelope"));
+    var envText = put(envelope, el("span", "hs-env-text"));
+    // The first " · " segment names the encryption; the rest is supporting text.
+    tr("js.http_auth.store.envelope").split(" · ").forEach(function (part, i) {
+      put(envText, el(i ? "span" : "b", "", (i ? " · " : "") + part));
+    });
     if (ctx.svgIcon) envelope.prepend(ctx.svgIcon("i-lock"));
     var tools = put(head, el("div", "hs-tools"));
     var seg = put(tools, el("div", "hs-seg"));
@@ -152,6 +157,19 @@
       return win.CSS && win.CSS.escape ? win.CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&");
     }
 
+    // sameScope lists the slots whose origin matches and whose path prefix
+    // overlaps s, itself included: one request could match any of them.
+    function sameScope(s) {
+      var a = M.targetParts(s.target_url);
+      if (!a) return [s];
+      return state.slots.filter(function (o) {
+        var b = M.targetParts(o.target_url);
+        if (!b || b.scheme !== a.scheme || b.host !== a.host) return false;
+        var p = a.path + "/", q = b.path + "/";
+        return p.indexOf(q) === 0 || q.indexOf(p) === 0;
+      });
+    }
+
     function pill(cls, text) { return el("span", "hs-pill " + cls, text); }
 
     function iconButton(cls, icon, label, key, disabled, onClick) {
@@ -177,9 +195,9 @@
       var l1 = put(main, el("div", "hs-l1"));
       var host = put(l1, el("span", "hs-host"));
       if (t) {
-        if (t.scheme === "http") put(host, el("span", "hs-scheme", "http://"));
+        put(host, el("span", "hs-scheme" + (t.scheme === "http" ? " hs-http" : ""), t.scheme + "://"));
         put(host, el("span", "hs-hostname", t.host));
-        if (t.path) put(host, el("span", "hs-path", t.path));
+        put(host, el("span", "hs-path", t.path || "/"));
       } else host.textContent = s.target_url || "";
       put(l1, el("span", "hs-slot", tr("js.http_auth.store.slot", s.slot)));
       if (s.alias) put(l1, el("span", "hs-alias", tr("js.http_auth.store.alias", s.alias)));
@@ -187,7 +205,7 @@
       put(l2, el("span", "hs-meth", methodLabel(s.auth_method)));
       var inj = injection(s);
       if (inj && !M.isOAuth(s.auth_method)) put(l2, el("code", "", inj));
-      if (s.git_host) put(l2, el("span", "", tr("js.http_auth.store.git_host", s.git_host)));
+      if (s.git_host) put(l2, el("span", "", tr("js.http_auth.store.git_host", s.git_host) + (s.api_host ? " → " + s.api_host : "")));
       if (s.client_id) put(l2, el("span", "", tr("js.http_auth.store.client", s.client_id)));
       var l3 = put(main, el("div", "hs-l3"));
       put(l3, M.isShared(s) ? pill("ok", tr("js.http_auth.store.badge.shared")) : pill("tech", tr("js.http_auth.store.badge.explicit")));
@@ -197,6 +215,11 @@
       if (mins !== null) put(l3, pill(mins < 0 ? "warn" : "ghost num", mins < 0 ? tr("js.http_auth.store.badge.expired") : tr("js.http_auth.store.badge.expires_in", mins)));
       if (s.auth_method === "query") put(l3, pill("pri", tr("js.http_auth.store.badge.query_masked")));
       if (s.allow_http_plaintext) put(l3, pill("warn", tr("js.http_auth.store.badge.http_plaintext")));
+      var same = sameScope(s);
+      if (same.length > 1) {
+        var clash = put(l3, pill("warn", tr("js.controls.curl_collision", t.host, same.length, same.map(function (o) { return o.slot; }).join(", "))));
+        clash.setAttribute("data-hs-same", String(same.length));
+      }
 
       var rot = tr(ROTATE_KEYS[M.rotateKind(s)]);
       var actions = put(row, el("div", "hs-row-acts"));

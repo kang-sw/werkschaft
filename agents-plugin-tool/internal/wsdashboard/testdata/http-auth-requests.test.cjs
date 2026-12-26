@@ -55,11 +55,14 @@ function harness(routes) {
   const opened = [];
   const timers = new Map();
   let nextTimer = 1;
+  const clock = { now: Date.parse('2026-12-26T02:00:00Z') };
   const env = {
     model: Model, win, doc, fetch, tr,
     trn: (key, n) => tr(key + (n === 1 ? '.one' : '.other'), n),
     open: () => (opts) => { opened.push(JSON.parse(JSON.stringify(opts))); return Promise.resolve(true); },
     railName: (rid) => (rid === 'rid-named' ? 'payments-lead' : ''),
+    railHarness: (rid) => (rid === 'rid-named' ? 'codex' : ''),
+    now: () => clock.now,
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms, kind: 'timeout' }); return id; },
     clearTimeout: (id) => timers.delete(id),
     setInterval: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms, kind: 'interval' }); return id; },
@@ -72,7 +75,7 @@ function harness(routes) {
   const count = (method, p) => calls.filter((c) => c.method === method && c.path === p).length;
   const intervals = () => [...timers.values()].filter((t) => t.kind === 'interval');
   const timeouts = () => [...timers.values()].filter((t) => t.kind === 'timeout');
-  return { doc, win, ctrl, calls, gates, opened, timers, q, count, intervals, timeouts };
+  return { clock, doc, win, ctrl, calls, gates, opened, timers, q, count, intervals, timeouts };
 }
 
 const click = (node, trusted = true) => {
@@ -155,6 +158,26 @@ test('cards render untrusted reasons as text and flag mutations and interrupted 
   const e = h.q('[data-hq-id="e"]');
   assert.equal(e.querySelector('.d-hq-why').textContent, 'No reason given.');
   assert.equal(e.querySelector('[data-hq-key="review:e"]').textContent, 'Review and enter secret…');
+});
+
+test('cards show the request age and the known harness, and age in place', async () => {
+  const h = harness({ 'GET /requests': { data: { requests: [
+    req('n', { requester: 'rid-named', created_at: '2026-12-26T01:57:00Z' }),
+    req('u', { created_at: undefined }),
+  ] } } });
+  await h.ctrl.start();
+  h.ctrl.openQueue();
+  await waitUntil('cards drawn', () => cards(h).length === 2 && h.count('GET', '/requests') === 2);
+  const n = h.q('[data-hq-id="n"]');
+  assert.equal(n.querySelector('.d-hq-age').textContent, '3m ago');
+  assert.equal(n.querySelector('.hb').getAttribute('data-h'), 'codex');
+  const u = h.q('[data-hq-id="u"]');
+  assert.equal(u.querySelector('.d-hq-age'), null, 'no age without a request time');
+  assert.equal(u.querySelector('.hb'), null, 'no harness is guessed');
+  h.clock.now += 60 * 60 * 1000;
+  await h.ctrl.load();
+  assert.equal(h.q('[data-hq-id="n"]'), n, 'the card is not rebuilt for the clock');
+  assert.equal(n.querySelector('.d-hq-age').textContent, '1h ago');
 });
 
 test('Review opens the shared modal for the request only on trusted clicks; Later closes', async () => {

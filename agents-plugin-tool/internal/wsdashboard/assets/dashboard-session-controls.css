@@ -200,8 +200,9 @@
 .d-session-controls .d-sc-curl { display: grid; gap: 2px; padding: 6px; }
 .d-session-controls .d-sc-curl-label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   padding: 4px 6px 2px;
   font-size: 10px;
   font-weight: 800;
@@ -209,29 +210,34 @@
   color: var(--wb-muted-fg);
 }
 .d-session-controls .d-sc-curl-code {
+  flex: none;
+  white-space: nowrap;
   padding: 0 5px;
   border-radius: 4px;
   font: 600 9.5px/1.5 var(--wb-mono);
   letter-spacing: 0;
   background: var(--wb-muted);
 }
-.d-session-controls .d-sc-curl-n { margin-left: auto; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.d-session-controls .d-sc-curl-n { flex: none; margin-left: auto; white-space: nowrap; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .d-session-controls .d-sc-curl-shared { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 4px; }
 .d-session-controls .d-sc-curl-chip {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  font: 600 10.5px/1 var(--wb-mono);
-  color: var(--wb-fg);
+  max-width: 100%;
+  min-height: 20px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  font: 600 10.5px/1.35 var(--wb-mono);
+  overflow-wrap: anywhere;
+  color: var(--wb-ok);
   background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card));
 }
 .d-session-controls .d-sc-curl-empty { padding: 2px 6px 4px; font-size: 10.5px; color: var(--wb-muted-fg); }
-.d-session-controls .d-sc-curl .d-sc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.d-session-controls .d-sc-curl-target { font: inherit; font-family: var(--wb-mono); font-size: 11px; }
+/* Long targets wrap; a slot name moves to the next line whole before it breaks. */
+.d-session-controls .d-sc-curl .d-sc-name { display: block; min-width: 0; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
+.d-session-controls .d-sc-curl-target { padding: 0; background: none; font: inherit; font-family: var(--wb-mono); font-size: 11px; }
 .d-session-controls .d-sc-curl-sep { color: var(--wb-muted-fg); }
-.d-session-controls .d-sc-curl-slot { font-family: var(--wb-mono); font-size: 10.5px; color: var(--wb-primary); }
+.d-session-controls .d-sc-curl-slot { display: inline-block; max-width: 100%; font-family: var(--wb-mono); font-size: 10.5px; color: var(--wb-primary); }
 .d-session-controls .d-sc-check {
   flex: none;
   display: grid;
