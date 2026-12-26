@@ -515,8 +515,10 @@ func (r *Runner) markScanned() {
 	r.scanOnce.Do(func() { close(r.scanned) })
 }
 
-// inputStamp counts the input a conversation has been handed so far:
-// Runner.Send's count and the record's mail, report and queued entries.
+// inputStamp counts input from these sources only: Runner.Send's count and
+// the record's mail, report and queued entries. Input it does not count
+// (page input, a drain and an append of equal size) wakes the loop itself
+// once the scan is done, so the scan's kick is never its only waker.
 type inputStamp struct {
 	sends                  uint64
 	mail, reports, queued int

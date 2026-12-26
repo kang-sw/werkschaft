@@ -813,7 +813,8 @@ type conv struct {
 	// the startup scan's processless kick skips the conversation
 	// (scanSkipsFailedStart): the held input waits for new input instead of
 	// a second start of the attempt that already failed and was reported.
-	// An installed process clears it. In-memory only. Under mu.
+	// An installed process (worker or lead) clears it. In-memory only.
+	// Under mu.
 	failedStart *inputStamp
 	// releasedCheckout is the checkout whose completed release ended this
 	// spawned conversation's binding, once the runner knows it (from the
