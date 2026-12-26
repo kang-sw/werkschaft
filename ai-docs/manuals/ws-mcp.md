@@ -50,9 +50,15 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
 
 #### Session holders
 
-- Max 3 resident `ws-mcp` per owner/cache root: the daemon, one Core holder
-  (`kind=core`), one PTY holder (`kind=pty`); records under
-  `<dashboard dir>/live/holders-go[/pty]/`.
+- Steady-state budget is 3 resident `ws-mcp` processes per owner/cache root: the
+  daemon, one Core holder (`kind=core`), and one PTY holder (`kind=pty`); records
+  under `<dashboard dir>/live/holders-go[/pty]/`.
+- A draining superseded Core process retained transiently across a graceful
+  reload under `(7420)=a`—waiting on its bound live execs/turns without forced
+  termination—is an expected lifecycle exception outside the steady-state
+  count, with no hard numeric ceiling. Prolonged superseded-Core residency is
+  surfaced through alert-only max-age / retirement-parking logs, not forced
+  stop.
 - Daemon replacement is not gated by running turns: holders outlive daemon
   restarts, so held leads/workers continue while holder and child survive.
 - Exceptions and budget: [`performance.md`](performance.md) Rule 6,
