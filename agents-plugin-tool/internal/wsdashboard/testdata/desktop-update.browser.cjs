@@ -147,7 +147,7 @@ async function assertInside(page, label) {
       await emit(page, { state: 'phase', phase: NONE });
       await desk.locator('[data-a="d-check"]').waitFor({ state: 'detached' });
       assert.equal(await desk.locator('.upd-mut svg').count(), 1, 'the none phase reads up to date');
-      assert.equal(await page.locator('#upcnt').isVisible(), false, 'nothing to update: no count');
+      assert.equal(await page.locator('#upcnt').evaluate(e => e.hidden), true, 'nothing to update: no count');
       await shot(`updates-state-none-${scheme}.png`);
       await emit(page, { state: 'phase', phase: { phase: 'available', version: '0.51.0', skipped: false } });
       await desk.locator('[data-a="d-download"]').waitFor({ state: 'visible' });
@@ -347,7 +347,7 @@ async function assertInside(page, label) {
       assert.equal(await offer.locator('.upd-q').textContent(), await T(page, 'js.update.canary.state', CV));
       assert.equal(await offer.locator('[data-a="d-download"]').textContent(), await T(page, 'js.updates.canary.get'));
       assert.equal(await desk.locator('[data-a="d-download"]').count(), 1, 'the stable row keeps tracking stable');
-      assert.equal(await page.locator('#upcnt').isVisible(), false, 'a manual canary selection does not count');
+      assert.equal(await page.locator('#upcnt').evaluate(e => e.hidden), true, 'a manual canary selection does not count');
       await canaryShot(page, `after-canary-available-${scheme}.png`);
       await offer.locator('[data-a="d-download"]').click();
       assert.equal((await calls(page)).at(-1), 'download');
