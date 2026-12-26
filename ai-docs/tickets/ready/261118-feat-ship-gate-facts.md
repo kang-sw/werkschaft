@@ -250,3 +250,25 @@ No escalation signal. Deferred minors: no lead-ship recovery route for a
 diverged or non-ancestor frontier (Go fails closed: no cut); no extra
 handler-level fail-path tests; `commitsAheadFromBase`/`CountCommitsLocal`
 consolidation.
+
+#### Edition (8802aaff18) - 2026-12-27
+
+Integrated develop `86d74e5a4d` (ws-curl Phase 2, code.symbols) as merge
+`9a641bd7d1`; generated files were regenerated, not hand-merged.
+
+- Release-compatibility: the `review.marker` row is 109, not 107 as stated
+  above (develop's 107, 108 and 110 are unchanged). Next new row number is 111.
+- Budget, open above, is closed: `TestToolCatalogTiersAndBudget` passes with no
+  brief changed (standard lead 23710/24000, full lead 31840/32000).
+- `8802aaff18`: the full `internal/mcp` run found the `review.marker` schema at
+  1467 B against the 1450 B per-tool cap, a miss in the earlier targeted runs.
+  The `candidate` sentence in the description is shorter; its meaning is
+  unchanged.
+- Verification: full `internal/mcp` and `internal/wsreview` on Linux at
+  `9a641bd7d1`; at `8802aaff18`, the schema-cap, catalog, golden, return-shape
+  and review.marker tests, `internal/wsrsrc` and the package-assets check pass.
+  One `internal/mcp` failure remains,
+  `TestCompactDescriptorHasNoAgendaPreSave`: the `compact` brief lacks
+  "compaction"; brief and test are both unchanged from develop `86d74e5a4d`.
+- Review: correctness:large and fit:large over the merge delta, and
+  correctness:large over `9a641bd7d1..8802aaff18`, all clean.
