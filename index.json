@@ -767,6 +767,9 @@
     },
     "261227-feat-sidecar-pre-auto-dismiss-router-card": {
       "registered_at": "2026-12-26T15:04:46Z"
+    },
+    "261227-refactor-scenery-world-direct-rustc-build": {
+      "registered_at": "2026-12-26T15:15:32Z"
     }
   }
 }
