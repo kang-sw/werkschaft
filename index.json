@@ -576,7 +576,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T23:38:27Z"
+        "touched_at": "2026-12-26T23:39:08Z",
+        "impl": {
+          "branch": "impl/develop/dust-sway-even"
+        }
       }
     },
     "261227-bug-settings-gear-loses-workspace-for-folded-archived-session": {
