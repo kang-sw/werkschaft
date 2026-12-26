@@ -2,6 +2,7 @@
 title: "비리드 부모 워커의 자식 메일 대기 중 유휴 프로세스 종료 및 재개"
 related:
   261216-bug-worktree-release-settlement-barrier: verify sleeping non-lead parent with running children and pendingSettlement preserves worktree release occupancy safety
+dropped: 2026-12-26
 ---
 
 # Allow Idle Non-Lead Parent Workers to Stop Their OS Process While Awaiting Child Mail
@@ -59,3 +60,8 @@ Last ID: (5352)
   - `go test -race -count=1 ./internal/wsagent`
   - `go test -race -count=1 ./internal/mcp -run 'TestWorktreeRelease'`
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+
+
+## Resolution (2026-12-26)
+
+Owner (7677)=a (2026-12-26): ticket targets stopping non-lead parent OS processes while waiting on live child conversations; dropped per Owner condition to avoid risk and shrink backlog.
