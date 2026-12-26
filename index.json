@@ -675,6 +675,9 @@
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
     },
+    "261227-bug-audit-compaction-window-memory-unbounded": {
+      "registered_at": "2026-12-26T17:52:56Z"
+    },
     "261227-bug-board-closed-topic-chip-snaps-back": {
       "registered_at": "2026-12-26T17:42:27Z"
     },
