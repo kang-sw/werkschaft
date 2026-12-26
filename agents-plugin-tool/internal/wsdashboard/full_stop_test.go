@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -227,6 +228,112 @@ func TestFullStopOfAStoppingDaemonStopsNothing(t *testing.T) {
 	if order := holders.callOrder(); !slices.Equal(order, []string{"close"}) {
 		t.Fatalf("calls = %v, want no StopAll", order)
 	}
+}
+
+// idleProxySession is a hosted session with nothing in flight: it drains at
+// once, so a daemon Close never waits on it.
+type idleProxySession struct{}
+
+func (idleProxySession) Serve(context.Context, io.ReadWriteCloser) {}
+func (idleProxySession) Drain(context.Context) bool                { return true }
+
+// openProxyConn registers one hosted session directly (launcher marks a
+// raw-stream launcher session, otherwise a token session). The returned
+// close ends it, as its serving goroutine would; it also runs at cleanup,
+// before the daemon's own Close cleanup, and only once.
+func openProxyConn(t *testing.T, d *Daemon, launcher bool) func() {
+	t.Helper()
+	local, remote := net.Pipe()
+	pc := &proxyConn{stream: local, session: idleProxySession{}, launcher: launcher}
+	if !d.addProxyConn(pc) {
+		t.Fatal("the daemon refused a hosted session before the full stop")
+	}
+	var once sync.Once
+	end := func() {
+		once.Do(func() {
+			_ = local.Close()
+			_ = remote.Close()
+			d.removeProxyConn(pc)
+		})
+	}
+	t.Cleanup(end)
+	return end
+}
+
+// fullStopProxySessions reads the wire field itself, so the test pins its
+// JSON name and integer type rather than the Go struct alone.
+func fullStopProxySessions(t *testing.T, body string) any {
+	t.Helper()
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("full stop body: %v\n%s", err, body)
+	}
+	return raw["proxy_sessions"]
+}
+
+// TestFullStopAnswerCountsOpenLauncherSessions pins the 202 answer's
+// external-client signal: proxy_sessions counts the launcher sessions open
+// on the raw-stream route when the answer is written (before Close drains
+// them), and never a daemon-hosted token session, which has no launcher to
+// start a successor daemon.
+func TestFullStopAnswerCountsOpenLauncherSessions(t *testing.T) {
+	h := &echoHandler{}
+	d := startProxyTestDaemon(t, h)
+	conn, reader, status := proxyUpgrade(t, d, d.Endpoint().Token)
+	if !strings.Contains(status, "101") {
+		t.Fatalf("upgrade = %q, want 101", status)
+	}
+	// The accept line is written after the session is registered, so the
+	// count includes it by the time sendHello returns.
+	if accept := sendHello(t, conn, reader, testHello(nil)); !accept.OK {
+		t.Fatalf("hello refused: %s", accept.Reason)
+	}
+	endToken := openProxyConn(t, d, false)
+	code, body := postFullStop(t, d, "Bearer "+d.Endpoint().Token)
+	// The token session ends as its harness would, so Close's drain does
+	// not wait out its tail on it.
+	endToken()
+	if code != http.StatusAccepted {
+		t.Fatalf("full stop = %d %q, want 202", code, strings.TrimSpace(body))
+	}
+	if got := fullStopProxySessions(t, body); got != float64(1) {
+		t.Fatalf("proxy_sessions = %#v in %s, want 1 (the launcher session only)", got, body)
+	}
+	if got := decodeFullStop(t, body); !got.ShuttingDown || got.ProxySessions != 1 {
+		t.Fatalf("full stop answer = %+v, want shutting_down with one launcher session", got)
+	}
+	waitDone(t, d)
+}
+
+// TestFullStopConflictAndQuietAnswersCarryProxySessions pins the field on
+// the 409 answer (the daemon keeps serving) and its explicit zero on a 202
+// with no hosted session.
+func TestFullStopConflictAndQuietAnswersCarryProxySessions(t *testing.T) {
+	holders := newFakeHolders()
+	holders.listing = holderFixtureListing()
+	holders.stopErr["hjob"] = wsholder.ErrStartTimeMismatch
+	f := startPageFixture(t, withHolders(holders))
+	openProxyConn(t, f.d, true)
+	openProxyConn(t, f.d, true)
+	openProxyConn(t, f.d, false)
+	code, body := postFullStop(t, f.d, "Bearer "+f.d.Endpoint().Token)
+	if code != http.StatusConflict {
+		t.Fatalf("full stop with a holder left = %d %q, want 409", code, strings.TrimSpace(body))
+	}
+	if got := fullStopProxySessions(t, body); got != float64(2) {
+		t.Fatalf("409 proxy_sessions = %#v in %s, want 2", got, body)
+	}
+	assertRunning(t, f.d, "with a holder remaining")
+
+	quiet := startTestDaemon(t, t.TempDir(), "1.0.0")
+	code, body = postFullStop(t, quiet, "Bearer "+quiet.Endpoint().Token)
+	if code != http.StatusAccepted {
+		t.Fatalf("full stop = %d %q, want 202", code, strings.TrimSpace(body))
+	}
+	if got := fullStopProxySessions(t, body); got != float64(0) {
+		t.Fatalf("202 proxy_sessions = %#v in %s, want an explicit 0", got, body)
+	}
+	waitDone(t, quiet)
 }
 
 // TestUnexemptMachinePostIsLoginRequired pins the refusal an older daemon
