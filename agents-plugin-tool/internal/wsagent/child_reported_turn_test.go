@@ -630,6 +630,29 @@ func TestReportedChildClosedBeforeCheckpoint(t *testing.T) {
 	}
 }
 
+// The reported turn is settled for W, but a newer send it never answered is
+// lost with the close and still needs its notice.
+func TestReportedChildClosedWithNewSendNotifiesWorker(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []reportedKind{reportedKeyed, reportedDurable} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			p := newReportedPair(t, kind)
+			p.reportUnsaved("child done")
+			if _, err := p.h.runner.Send(p.c, "second request"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.h.runner.CloseConversation(p.c); err != nil {
+				t.Fatal(err)
+			}
+			notices := p.got.forRecipient(p.w)
+			if len(notices) != 1 || !strings.Contains(notices[0].env.Content, "exited before normal settlement (closed)") {
+				t.Fatalf("notices for an unanswered send = %+v, want one", notices)
+			}
+		})
+	}
+}
+
 func TestReportedChildNextTurnHoldsWorker(t *testing.T) {
 	t.Parallel()
 	p := newReportedPair(t, reportedKeyed)
