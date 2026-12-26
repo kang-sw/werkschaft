@@ -137,6 +137,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		src.setPage(id, PageContent{HasBoard: true})
 	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"

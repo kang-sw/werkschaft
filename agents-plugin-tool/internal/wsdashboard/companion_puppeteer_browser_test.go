@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -106,6 +107,18 @@ func TestCompanionPuppeteerCompactMessengerBrowser(t *testing.T) {
 		o.Config = backend
 	})
 	bindTestAlertHistory(t, f.d)
+	// The dashboard shell also reads the lock projection on load.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f.d.SetLockService(wakeLockService{projection})
 
 	const brainRid = "brain123"
 	now := time.Now()
