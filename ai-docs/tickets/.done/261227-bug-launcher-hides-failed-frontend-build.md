@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 70be76828a1dbb8a
 sage-review-completeness-reviewed: 70be76828a1dbb8a
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 # Launcher stops when the local frontend build fails or node is missing
 
@@ -110,3 +111,21 @@ Verification:
 - Update `agents-plugin-tool/scripts/test_generate_package_assets.py:415-426` to expect the stop before `go build`, preserving the `host_os` patch for Windows portability.
 - Existing suites pass: `python3 -m unittest discover agents-plugin-wsflow/tests` and `python3 -m unittest agents-plugin-tool/scripts/test_generate_package_assets.py`.
 - Live check on a machine with an already-running daemon and an incompatible or missing installed runtime binary (so `repair_runtime` actually runs the source build): triggering a failing frontend build stops before `go build`, prints the cause without `WS_MCP_LAUNCHER_DEBUG=1`, and leaves the running daemon usable and existing runtime files unchanged.
+
+### Result (b896ecd2a6) - 2026-12-27
+
+Landed in `02ffcffd3b`, `e192a3032b`, and `b896ecd2a6` on `impl/develop/plow-cameo-dandy` (base `8d5da42d6b6b3c3821fb0c7b5bc93a28a20b9c41`):
+
+- **Launcher fail-closed frontend build (`agents-plugin-wsflow/bin/ws-mcp-launcher.py`):** Replaced `Stage fallback` and the silent missing-`node` skip with `FrontendBuildError(subprocess.SubprocessError)` and `run_local_frontend_build(tool_dir, build_env)`. When `tool_dir / "frontend/build.mjs"` exists, non-zero exit (`CalledProcessError`), timeout (`TimeoutExpired`), unstartable `node` (`OSError`), and missing `node` on `PATH` all stop before `go build` with ASCII-only, downstream-neutral messages naming the cause, recovery step (`node frontend/build.mjs --install` in `{tool_dir}` and restart for failed/timed-out builds; making `node` available/runnable on `PATH` and restarting for missing/unstartable `node`), and confirming no new runtime was installed while existing runtime files stayed unchanged. Checkouts without `frontend/build.mjs` continue building without requiring `node`.
+- **Error propagation, breadcrumbs, and MCP retry backoff (`agents-plugin-wsflow/bin/ws-mcp-launcher.py`):** `repair_runtime` catches `FrontendBuildError`, prints the real cause unconditionally to stderr (without `WS_MCP_LAUNCHER_DEBUG=1`), records `last-launch-error` in both lifecycle and MCP modes (without clobbering `fail()` breadcrumbs on `SystemExit`), and clears `last-launch-error` on both successful repair paths. Round 1 performance review identified rapid MCP reconnect retries (`~3s`) competing with manual `npm ci` recovery; `repair_runtime` now backs off repeating frontend rebuilds exponentially (`30s -> 60s -> 120s -> 240s -> 300s`) while still immediately accepting a compatible binary installed externally during cooldown even when `force` was captured at launch.
+- **Docs (`ai-docs/manuals/frontend-authoring.md`, `ai-docs/manuals/windows-dogfood.md`):** Updated `frontend-authoring.md` to document the fail-closed launcher behavior and added `node` on `PATH` to `windows-dogfood.md` prerequisites.
+- **Automated tests (`agents-plugin-tool/scripts/test_generate_package_assets.py`, `agents-plugin-wsflow/tests/test_ws_mcp_launcher_runtime_install.py`, `agents-plugin-wsflow/tests/test_ws_mcp_launcher_proxy_main.py`):** Updated the generator build-order test to assert stop before `go build` (preserving `host_os` patch) and added unit + end-to-end `main()`/`repair_runtime` tests covering all four failure modes, positive/no-frontend cases, lifecycle and MCP stderr + `last-launch-error` write/clear, exponential backoff and externally installed compatible binary acceptance, concurrent two-session failure without hangs, `check=True`/`timeout`/`PATH` call contracts, and Python 3.9 compatibility.
+
+Verification:
+
+- `python3 -m unittest agents-plugin-tool/scripts/test_generate_package_assets.py`: 18 OK (0 warnings).
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py && python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+- `python3 -m unittest agents-plugin-wsflow/tests/test_ws_mcp_launcher_runtime_install.py agents-plugin-wsflow/tests/test_ws_mcp_launcher_proxy_main.py agents-plugin-wsflow/tests/test_ws_mcp_launcher_py39.py`: 63 OK; `/usr/bin/python3` (3.9.6): 61 OK.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 285 run, 279 pass, 5 skipped, 1 known pre-existing FAIL (`test_go_string_literals_downstream_neutral` on untouched `agents-plugin-tool/scripts/grammarpack/runtime.go:417,475,476`, last touched in `779827b483`).
+- Isolated live daemon rehearsal on final HEAD `b896ecd2a6` (canonicalized temp root, isolated `HOME`/`XDG_*`/`WS_CACHE_HOME`/`WS_CONFIG_HOME`, ephemeral port `51484` — live daemon `29417` untouched, `WS_MCP_LAUNCHER_DEBUG` unset): failing `frontend/build.mjs` (exit 42) and missing `node` on `PATH` both exited 1 before `go build`, wrote the downstream-neutral cause to stderr and `last-launch-error`, kept seeded incompatible runtime binary and `.metadata.json` sha256 identical, and left the already-running isolated daemon (pid `99164`) healthy and serving `version` (`0.57.0-dev`) and `tools` (rc=0); stopped pid `99164` cleanly (rc=0) and deleted all temp directories.
+- Full review completed across Round 1 (`correctness`, `fit`, `test` clean; `performance` 1 Important) and Round 2 on `e192a3032b..b896ecd2a6` (`performance`, `correctness`, `test` all clean at `:large`, receipts recorded on `b896ecd2a6`, no escalation signals).
