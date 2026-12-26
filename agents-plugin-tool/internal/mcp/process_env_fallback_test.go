@@ -15,7 +15,7 @@ func TestProcessEnvironmentFallback(t *testing.T) {
 		s := &Server{env: newProcEnv(env)}
 		want := wspathenv.DarwinFallback(env)
 		if got := s.Environ(); !reflect.DeepEqual(got, want) {
-			t.Fatalf("got %q, want %q", got, want)
+			t.Fatal("a lead's subprocess environment is not its own with the PATH fallback")
 		}
 		got := s.environ()
 		got[0] = "mutated"
@@ -25,6 +25,6 @@ func TestProcessEnvironmentFallback(t *testing.T) {
 	}
 	s := &Server{}
 	if got, want := s.environ(), wspathenv.DarwinFallback(os.Environ()); !reflect.DeepEqual(got, want) {
-		t.Fatalf("ambient got %q, want %q", got, want)
+		t.Fatal("the ambient environment is not the process's own with the PATH fallback")
 	}
 }
