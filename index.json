@@ -611,7 +611,14 @@
       "registered_at": "2026-12-26T12:59:43Z"
     },
     "261226-refactor-rationale-corpus-cache-idle-expiry-and-singleflight": {
-      "registered_at": "2026-12-26T13:02:17Z"
+      "registered_at": "2026-12-26T13:02:17Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T13:11:14Z"
+      }
     },
     "261226-research-scenery-living-world": {
       "registered_at": "2026-12-26T12:35:51Z"
