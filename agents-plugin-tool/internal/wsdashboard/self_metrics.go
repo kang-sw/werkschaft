@@ -26,6 +26,9 @@ type selfMetricsManager struct {
 	startedAt   time.Time
 	done        chan struct{}
 	closed      bool
+	// capture saves heap profiles; nil (profiling off) does nothing. It is set
+	// before run and never changed.
+	capture *selfMetricsCapture
 }
 
 func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditstore.Counters, clock lockMetricsClock) *selfMetricsManager {
@@ -44,6 +47,9 @@ func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditst
 func (m *selfMetricsManager) run(stop <-chan struct{}) {
 	defer close(m.done)
 	defer m.close()
+	if m.capture != nil {
+		defer m.capture.start()()
+	}
 	select {
 	case <-stop:
 		return
@@ -63,7 +69,9 @@ func (m *selfMetricsManager) run(stop <-chan struct{}) {
 				return
 			default:
 			}
-			m.sampler.Sample(m.clock.now())
+			if s, ok := m.sampler.Sample(m.clock.now()); ok && m.capture != nil {
+				m.capture.tick(m.sampler, s)
+			}
 			timer.Reset(wsostelemetry.RingBucket)
 		}
 	}
@@ -122,6 +130,8 @@ type selfMetricsCurrent struct {
 	HeapStacksBytes      uint64                `json:"heap_stacks_bytes"`
 	GCHeapGoalBytes      uint64                `json:"gc_heap_goal_bytes"`
 	GCCyclesTotal        uint64                `json:"gc_cycles_total"`
+	GCHeapLiveBytes      uint64                `json:"gc_heap_live_bytes"`
+	AllocBytesTotal      uint64                `json:"alloc_bytes_total"`
 	Goroutines           uint64                `json:"goroutines"`
 	RuntimeTotalBytes    uint64                `json:"runtime_total_bytes"`
 	HeapSysBytes         uint64                `json:"heap_sys_bytes"`
@@ -232,6 +242,7 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		RuntimeTotalBytes: rt.RuntimeTotalBytes, HeapSysBytes: rt.HeapSysBytes, MSpanInuseBytes: rt.MSpanInuseBytes, MSpanFreeBytes: rt.MSpanFreeBytes,
 		MCacheInuseBytes: rt.MCacheInuseBytes, MCacheFreeBytes: rt.MCacheFreeBytes, MetadataOtherBytes: rt.MetadataOtherBytes,
 		OSStacksBytes: rt.OSStacksBytes, ProfilingBucketBytes: rt.ProfilingBucketBytes, OtherSysBytes: rt.OtherSysBytes,
+		GCHeapLiveBytes: rt.GCHeapLiveBytes, AllocBytesTotal: rt.AllocBytesTotal,
 		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),
