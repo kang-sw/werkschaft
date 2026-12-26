@@ -388,7 +388,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:48:21Z"
+        "touched_at": "2026-12-26T17:48:51Z",
+        "impl": {
+          "branch": "impl/develop/clad-buddy-keg"
+        }
       }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
