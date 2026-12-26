@@ -203,13 +203,6 @@ type mapEdge struct {
 	rel, note, frag string
 }
 
-// ticketRefCache holds parsed closed refs keyed by absolute file path,
-// revalidated by the size and mtime of the targeted lstat.
-var ticketRefCache = struct {
-	sync.Mutex
-	files map[string]ticketCacheEntry
-}{files: map[string]ticketCacheEntry{}}
-
 // ticketMapState serializes builds and holds each root's memo. Concurrent
 // requests during a build wait on mu and then reuse the memo.
 var ticketMapState = struct {
@@ -344,13 +337,7 @@ func evictTicketMapRoots() {
 			ticketCache.stripEpoch++
 		}
 		ticketCache.Unlock()
-		ticketRefCache.Lock()
-		for path := range ticketRefCache.files {
-			if strings.HasPrefix(path, prefix) {
-				delete(ticketRefCache.files, path)
-			}
-		}
-		ticketRefCache.Unlock()
+		ticketRefCache.dropPrefix(prefix)
 	}
 }
 
@@ -465,6 +452,10 @@ func ticketMapRefStems(info TicketInfo) []string {
 // regular file (or symlink) for it: the stem is dangling. A file that vanishes
 // between its lstat and its read is treated as absent and makes the result
 // unstable, so a racy move is never memoized as dangling.
+//
+// A probed path whose cached entry can no longer be served (gone, a directory
+// or other non-regular file, a symlink, or changed and not recached) drops
+// that entry. Only the cache is touched; ticket files never are.
 func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, bool, bool, error) {
 	vanished := false
 	for _, dir := range ticketMapClosedDirs {
@@ -472,23 +463,28 @@ func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, b
 		stat, err := lstatTicketFile(path)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
+				ticketRefCache.forget(path)
 				continue
 			}
 			return mapNode{}, ticketMapFile{}, false, false, err
 		}
 		if stat.IsDir() {
+			ticketRefCache.forget(path)
 			continue
 		}
 		symlink := stat.Mode()&fs.ModeSymlink != 0
-		ticketRefCache.Lock()
-		hit, ok := ticketRefCache.files[path]
-		ticketRefCache.Unlock()
-		if ok && !symlink && hit.size == stat.Size() && hit.modTime.Equal(stat.ModTime()) {
+		regular := stat.Mode().IsRegular()
+		if !regular {
+			// A symlink or other non-regular file is reread on every build
+			// and never cached.
+			ticketRefCache.forget(path)
+		} else if hit, ok := ticketRefCache.lookup(path); ok && hit.size == stat.Size() && hit.modTime.Equal(stat.ModTime()) {
 			file := ticketMapFile{rel: hit.info.Path, size: hit.size, modTime: hit.modTime}
 			return mapNode{info: cloneTicketInfo(hit.info), doc: hit.doc}, file, !vanished, true, nil
 		}
 		raw, err := readTicketFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
+			ticketRefCache.forget(path)
 			vanished = true
 			continue
 		}
@@ -505,11 +501,13 @@ func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, b
 		stable := false
 		if !symlink {
 			file.size, file.modTime = stat.Size(), stat.ModTime()
-			if time.Since(stat.ModTime()) > ticketCacheRacyWindow {
+			if regular && time.Since(stat.ModTime()) > ticketCacheRacyWindow {
 				stable = true
-				ticketRefCache.Lock()
-				ticketRefCache.files[path] = ticketCacheEntry{size: stat.Size(), modTime: stat.ModTime(), info: cloneTicketInfo(info), doc: doc}
-				ticketRefCache.Unlock()
+				ticketRefCache.store(path, ticketCacheEntry{size: stat.Size(), modTime: stat.ModTime(), info: cloneTicketInfo(info), doc: doc})
+			} else {
+				// A racy rewrite (or a non-regular file) is not cached; an older
+				// entry for the path is stale.
+				ticketRefCache.forget(path)
 			}
 		}
 		return mapNode{info: info, doc: doc}, file, stable && !vanished, true, nil
