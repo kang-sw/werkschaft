@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:20:00Z"
+        "touched_at": "2026-12-26T13:21:29Z",
+        "impl": {
+          "branch": "impl/develop/scone-watch-ipad"
+        }
       }
     },
     "261226-feat-gallery-scenery-finished-scenes-landing": {
