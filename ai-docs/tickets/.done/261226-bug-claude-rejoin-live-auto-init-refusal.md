@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 284690c0bd67a242
 sage-review-completeness-reviewed: 284690c0bd67a242
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Post-Reload Live system/init Permission-Mode Refusal for Reattached Claude Native-Auto Workers (#560)
@@ -123,3 +124,37 @@ Preserve native-auto launch identity across daemon reloads without weakening Man
 **Verification:**
 - `go test -race -run '^Test(ClaudeChildNativeAuto|ClaudeInit|ApprovalStrategy|NativeAuto|Record|WorkerRejoin)' ./internal/wsagent` (run from `agents-plugin-tool/`; today matches 11 `TestClaudeChildNativeAuto*`, 5 `TestClaudeInit*`, 17 `TestApprovalStrategy*`, 7 `TestNativeAuto*`, 11 `TestRecord*`, 2 `TestWorkerRejoin*` top-level tests plus the new ones).
 - Non-race package check: `go test ./internal/wsagent` (local `exec.locked` or `wsl-build` if needed).
+
+### Result (744306b3f9) - 2026-12-26
+
+Landed on `impl/develop/wing-antsy-brink` (`796178e93f..744306b3f9`): spine `898569cf86`, wiring `ea4df27e51`, tests `39c80c1c9a`, review repairs `f54775914a` and `744306b3f9`.
+
+- **Persistence (T0, per (8540)):** `Record.HolderNativeAutoID` (`holder_native_auto_id`, `omitempty`) is written by `recordHolder` with `cutoverHolder(strategy == NativeAuto, id)` on non-attach launches and cleared by `resetHolder`. `Record.heldNativeAuto()` requires `!Lead`, a non-empty value, and equality with `HolderID`. An older binary keeps the member as an unknown and rebinds `HolderID`, so the stored value stops matching and is ignored.
+- **Reattach:**
+  - `startWorkerOnSlot` sets `StartSpec.HeldNativeAuto` only when `attach && conv.heldNativeAutoBinding(rec)`, which is `heldNativeAuto()` plus `supportsNativeClassification`. `ApprovalStrategy` stays Manual.
+  - The `!workerRejoined` block after the ownership match re-evaluates the same helper against `c.record()`. It then calls `conv.markReattachedNativeAuto()`, which sets both flags and `SetChildGeneration`, before `allowHolderReplay`. The replay-observation site in `runner_events.go` now shares that helper.
+  - A stale binding writes one log line only: `held native-auto binding ... does not match holder ...; binding ignored`.
+- **Mapper:**
+  - The worker init mode check uses `NativeAuto` iff `(replayInit && observedAutoWorker) || spec.HeldNativeAuto || replayObservedAuto`, per (8547).
+  - `replayObservedAuto` is read before it can be set, and is set only after a replayed `auto` init passes `checkClaudeInit`.
+  - Non-mode checks and the replay-only retired-ws-tool filter are unchanged.
+  - Review repair: the worker `control_request` / `control_cancel_request` gates also admit `spec.HeldNativeAuto`, matching `observedAutoWorker`. Without this, a classifier request from a ring-evicted held worker was dropped silently. Downstream approval handling is unchanged.
+- **Untouched, as required:** `approval_strategy.go` (`heldNativeAutoNeedsRelaunch`, `effectiveApprovalStrategy`), `denyReattachedApprovals`, live approval denial, `checkClaudeInit` and its shipped error text, and the direct `HolderID` clear sites listed in (8546).
+- **Why the failed wake's retry succeeded:** the first post-reload wake ran on the reattached holder. Its spec was Manual, so the first live `system/init` reporting `auto` raised `Fatal` and `stream.go` killed the child. The next wake found no live holder and launched fresh (non-attach) with `--resume`. `derivedChildApprovalStrategy` returned `NativeAuto` again, so that init was checked against `auto` and passed. With this fix, the first live turn after reattach is admitted: workers launched after the fix use `HeldNativeAuto`, even with zero replayed inits. Pre-fix workers use `replayObservedAuto` while their `auto` init is still in the 32 MiB ring. The remaining pre-fix case, with no binding and an evicted ring, still fails closed per (8543).
+- **Tests:** 14 new top-level tests:
+  - Mapper: `TestClaudeChildNativeAuto{ReplayedAutoAdmitsLiveAuto,HeldBindingAdmitsLiveAuto,FreshManualRefusesLiveAuto,ReplayedDontAskKeepsLiveAutoRefused,LiveInitNonModeChecksStrict,FailedReplayInitGrantsNothing,HeldBindingSurfacesControlRequest}`.
+  - Stream: `TestClaudeInitLiveAutoAfterReplayedAuto`.
+  - Record: `TestRecordHolderNativeAutoIDT0RoundTrip`.
+  - Integration: `TestClaudeChildNativeAuto{RejoinReplayedAutoAdmitsLiveInit,RejoinHeldBindingWithoutReplayedInit,RejoinStaleBindingRefusesLiveInit,LaunchBindsHolder}` and `TestApprovalStrategyHeldBindingIneligibleDeniesApprovals`.
+  - Mutation check: reverting the `claude_events.go` fix, or the runner wiring, makes the positive tests fail.
+- **Decisions:**
+  - The `attach &&` conjunct in `startWorkerOnSlot` stays as a defensive guard. No fixture reaches it, because a non-attach launch has already cleared the previous holder binding; the mutation check passed with the conjunct removed.
+  - No ReplayLost integration variant was added. Claude's `probeWorkerRecovery` has no `workerRecoverer`, so `recoveryFailed` stops the holder (`TestHeldChildOpenTurnLostReplayAndDeadHolderSettle`). The empty-ring test covers the zero-replayed-init state.
+- **Verification:**
+  - `gofmt` and `go vet ./internal/wsagent` are clean.
+  - `go test -count=1 -run '^Test(ClaudeChildNativeAuto|ClaudeInit|ApprovalStrategy|NativeAuto|Record|WorkerRejoin|ApprovalFold|ConvRec)' ./internal/wsagent`: ok.
+  - `go test -race -count=1 -run '^Test(ClaudeChildNativeAuto|ClaudeInit|ApprovalStrategy|NativeAuto|Record|WorkerRejoin)' ./internal/wsagent`: ok.
+  - Full non-race `go test ./internal/wsagent` at `39c80c1c9a`: ok (478.8s).
+  - The same run at `f54775914a`: one failure, `TestEphemeralPoolFIFOSerializationSameKey` (FIFO order under load). It passes `-count=20` in isolation, and the diff touches no ephemeral-pool code (ephemeral specs never set `HeldNativeAuto`). An earlier full run also hit `TestAgyShardStallLogDisabledNormalTimeoutsActive`, a pre-existing load flake already in the backlog, which passes `-count=3` in isolation.
+- **Review:** full, with correctness, fit, test and performance at `:large`, over `796178e93f..39c80c1c9a`. All four were clean, with no Critical or Important findings. Valid minors were repaired in `f54775914a` and `744306b3f9`. The Round 2 correctness review at `:large` over `39c80c1c9a..f54775914a` was clean, apart from a comment nit fixed in `744306b3f9`.
+- **Follow-up (out of scope):** `claudeProcess.processControls` (`claude_process.go:41-43`) gives hosted workers no approval answerer. As a result, `denyChildApproval` and fold settle (`runner_approval_fold.go:68-71`, `:123-128`) hit `errNoApprovalAnswer` and stop the worker.

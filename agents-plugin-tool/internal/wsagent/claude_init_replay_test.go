@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
@@ -86,6 +87,56 @@ type claudeInitRefusalChild struct {
 }
 
 func (c *claudeInitRefusalChild) kill() { c.killed = true }
+
+// After a holder replay showed the held worker's auto init, the first live
+// init past the replay target (the next turn after a daemon reload) still
+// reports auto and must not kill the worker. Without that replayed auto init
+// (none, or a dontAsk one), a Manual worker's live auto init is refused and
+// kills the child.
+func TestClaudeInitLiveAutoAfterReplayedAuto(t *testing.T) {
+	t.Parallel()
+	for _, replayed := range []string{"auto", "dontAsk", "none"} {
+		t.Run(replayed, func(t *testing.T) {
+			p, h := claudeReplayInitFixture(t, true)
+			c := &claudeInitRefusalChild{}
+			p.child = c
+			drain := func() error {
+				var fatal error
+				for len(p.events) > 0 {
+					if ev := <-p.events; ev.Fatal != nil && fatal == nil {
+						fatal = ev.Fatal
+					}
+				}
+				return fatal
+			}
+			target := uint64(0)
+			if replayed != "none" {
+				// Seq 2 is past skipTo but before the replay target: the runner
+				// applies it, and the mapper sees it as a replayed init.
+				h.event(wsholder.Event{Event: "output", Seq: 2, Stream: "stdout", Data: childInitLine(replayed, "Read")})
+				target = 2
+			}
+			h.replayUntil(1, target)
+			if err := drain(); err != nil || c.killed {
+				t.Fatalf("replay: %v, killed=%v", err, c.killed)
+			}
+			if h.buffered(3) {
+				t.Fatal("fixture: live record still counts as buffered")
+			}
+			h.event(wsholder.Event{Event: "output", Seq: 3, Stream: "stdout", Data: childInitLine("auto", "Read")})
+			err := drain()
+			if replayed == "auto" {
+				if err != nil || c.killed {
+					t.Fatalf("live auto init after replayed auto: %v, killed=%v", err, c.killed)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "permission mode") || !c.killed {
+				t.Fatalf("live auto init after %s replay: %v, killed=%v", replayed, err, c.killed)
+			}
+		})
+	}
+}
 
 func TestClaudeInitLiveRetiredWSToolStrict(t *testing.T) {
 	t.Parallel()

@@ -178,6 +178,90 @@ func TestRecordUnknownMembersRoundTrip(t *testing.T) {
 	}
 }
 
+// holder_native_auto_id is a T0 additive member bound to holder_id: it
+// round-trips, is omitted when empty, is cleared by every holder rebinding,
+// and authorizes nothing once holder_id moves on (an older writer preserves
+// it as an unknown member while relaunching under a new holder).
+func TestRecordHolderNativeAutoIDT0RoundTrip(t *testing.T) {
+	t.Parallel()
+	const base = `"schema_version":1,"reply_id":"heldauto","profile":"p","backend":"claude","root":"/tmp","ws_session_key":"k","created_at":"2026-12-26T00:00:00Z"`
+	decode := func(t *testing.T, raw string) Record {
+		t.Helper()
+		var rec Record
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	members := func(t *testing.T, rec Record) map[string]json.RawMessage {
+		t.Helper()
+		out, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(out, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	bound := decode(t, `{`+base+`,"holder_id":"holder-1","host_pid":42,"holder_native_auto_id":"holder-1"}`)
+	if bound.HolderNativeAutoID != "holder-1" || !bound.heldNativeAuto() {
+		t.Fatalf("bound record: id=%q held=%v", bound.HolderNativeAutoID, bound.heldNativeAuto())
+	}
+	if got := string(members(t, bound)["holder_native_auto_id"]); got != `"holder-1"` {
+		t.Fatalf("holder_native_auto_id re-encoded as %s", got)
+	}
+	// The file store keeps it too.
+	dir := filepath.Join(t.TempDir(), "heldauto")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(dir, bound); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := readRecord(dir); err != nil || back.HolderNativeAutoID != "holder-1" || !back.heldNativeAuto() {
+		t.Fatalf("file round-trip: %+v, %v", back, err)
+	}
+
+	legacy := decode(t, `{`+base+`,"holder_id":"holder-1"}`)
+	if legacy.HolderNativeAutoID != "" || legacy.heldNativeAuto() {
+		t.Fatal("legacy record claims native auto")
+	}
+	if _, ok := members(t, legacy)["holder_native_auto_id"]; ok {
+		t.Fatal("empty holder_native_auto_id was written")
+	}
+
+	reset := bound
+	reset.resetHolder("holder-2", 7)
+	if reset.HolderID != "holder-2" || reset.HolderNativeAutoID != "" || reset.heldNativeAuto() {
+		t.Fatalf("resetHolder kept the binding: %+v", reset)
+	}
+	if _, ok := members(t, reset)["holder_native_auto_id"]; ok {
+		t.Fatal("cleared holder_native_auto_id was written")
+	}
+	reset.resetHolder("", 0)
+	if reset.heldNativeAuto() {
+		t.Fatal("unbound record claims native auto")
+	}
+
+	// An older daemon rebinds holder_id and preserves the member unchanged.
+	stale := decode(t, `{`+base+`,"holder_id":"holder-3","holder_native_auto_id":"holder-1"}`)
+	if stale.heldNativeAuto() {
+		t.Fatal("stale binding authorized native auto")
+	}
+	if got := string(members(t, stale)["holder_native_auto_id"]); got != `"holder-1"` {
+		t.Fatalf("stale member not preserved: %s", got)
+	}
+	if cleared := decode(t, `{`+base+`,"holder_native_auto_id":"holder-1"}`); cleared.heldNativeAuto() {
+		t.Fatal("binding without a holder authorized native auto")
+	}
+	if lead := decode(t, `{`+base+`,"lead":true,"holder_id":"holder-1","holder_native_auto_id":"holder-1"}`); !lead.Lead || lead.heldNativeAuto() {
+		t.Fatalf("lead record: lead=%v held=%v", lead.Lead, lead.heldNativeAuto())
+	}
+}
+
 // TestRegistrationCarriesTheSpawnerForTheDashboardHead pins the runner's row:
 // a spawned conversation's registration names its parent's reply-id (the
 // dashboard head reads it from the row it already holds), and any other

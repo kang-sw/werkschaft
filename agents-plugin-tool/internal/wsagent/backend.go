@@ -55,6 +55,12 @@ type StartSpec struct {
 	lookPath           func(string) (string, error)
 	binaryResolver     *wsexec.HarnessResolver
 	ApprovalStrategy   ApprovalStrategy
+	// HeldNativeAuto marks a holder reattach (ApprovalStrategy stays Manual)
+	// whose record proves the held worker launched under native auto
+	// (Record.heldNativeAuto). The Claude mapper then checks that process's
+	// replayed and live init permission mode against native auto; every
+	// other init check stays as for the spec.
+	HeldNativeAuto bool
 	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
 	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
