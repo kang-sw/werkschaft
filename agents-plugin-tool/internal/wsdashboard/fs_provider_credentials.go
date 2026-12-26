@@ -70,9 +70,22 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 }
 
 func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
+	return newCredentialProtectionFor(includeNative, "")
+}
+
+// newCredentialProtectionFor protects the store of the primary cache home
+// ("" is the process default) and of each extra cache root. Only the primary
+// lookup is required: an extra root that does not resolve adds nothing.
+func newCredentialProtectionFor(includeNative bool, primary string, extra ...string) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
-	bases, files, err := providerCredentialPaths("")
+	bases, files, err := providerCredentialPaths(primary)
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
+	for _, cache := range extra {
+		if dirs, names, err := providerCredentialPaths(cache); err == nil {
+			bases = append(bases, dirs...)
+			files = append(files, names...)
+		}
+	}
 	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
 		homeDirs, homeFiles, homeErr := providerCredentialPaths(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
 		if homeErr != nil && p.identityErr == nil {

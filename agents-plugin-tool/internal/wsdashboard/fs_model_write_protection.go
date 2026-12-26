@@ -51,6 +51,9 @@ func NewModelFileWriteProtection() *modelFileWriteProtection {
 
 type modelFileWriteProtection struct {
 	*ProviderCredentialProtection
+	// cache, set by NewModelFileWriteProtectionFor, protects every cache
+	// root and state directory; nil keeps the dashboard-only protection.
+	cache       *modelCacheGuard
 	stateDir    string
 	stateRoot   *denySet
 	rootLoaded  bool
@@ -69,8 +72,23 @@ func (p *modelFileWriteProtection) CheckPath(path string) error {
 	if p.stateRoot.containsBasePath(strings.ToLower(filepath.Clean(path))) {
 		return errModelDaemonState
 	}
+	exempt := false
+	if p.cache != nil {
+		var err error
+		if exempt, err = p.cache.checkName(path); err != nil {
+			return err
+		}
+	}
 	if err := p.ProviderCredentialProtection.CheckPath(path); err != nil {
 		return err
+	}
+	if p.cache != nil {
+		// The guard's roots include this state directory's identity.
+		if err := p.cache.checkIdentity(path, exempt); err != nil {
+			return err
+		}
+		p.cache.scratchUsed = p.cache.scratchUsed || exempt
+		return nil
 	}
 	if err := p.loadRootIdentity(); err != nil {
 		return err
@@ -88,7 +106,11 @@ func (p *modelFileWriteProtection) CheckOpened(file *os.File, info os.FileInfo) 
 	if err := p.ProviderCredentialProtection.CheckOpened(file, info); err != nil {
 		return err
 	}
-	if info.IsDir() {
+	if info.IsDir() && p.cache != nil {
+		if err := p.cache.checkOpenedDir(info); err != nil {
+			return err
+		}
+	} else if info.IsDir() {
 		if err := p.loadRootIdentity(); err != nil {
 			return err
 		}
@@ -107,6 +129,9 @@ func (p *modelFileWriteProtection) CheckOpened(file *os.File, info os.FileInfo) 
 	}
 	if !linked {
 		return nil
+	}
+	if p.cache != nil {
+		return p.cache.checkLinked(info)
 	}
 	if !p.filesLoaded {
 		p.filesLoaded = true
