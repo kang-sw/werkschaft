@@ -69,6 +69,9 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 	if depth+1 > MaxSpawnDepth {
 		return AgentSpawnResult{}, depthRefusal(tool, depth)
 	}
+	if err := r.checkExploreDelegation(caller, tool, playbook, member); err != nil {
+		return AgentSpawnResult{}, err
+	}
 	var harness, bare string
 	var webResearchAccountSlotID string
 	var tierBundle bundleOrigin
@@ -93,6 +96,9 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 			return "", fmt.Errorf("tier %q: %w", tier, err)
 		}
 		if err := checkSpawnTier(caller, tool, bare); err != nil {
+			return "", err
+		}
+		if err := checkExploreDelegateSize(caller, tool, bare); err != nil {
 			return "", err
 		}
 		return harness, nil
