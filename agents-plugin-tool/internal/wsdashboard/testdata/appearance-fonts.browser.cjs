@@ -64,6 +64,8 @@ const stack = name => shared.match(new RegExp(name + ':\\s*([^;]+);'))[1].trim()
     await page.locator('a.settings-page-link').first().evaluate(a => a.click());
     await page.locator('#workflow-settings-card > iframe').waitFor();
     const settings = await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame();
+    // Settings opens on the row-less account section by default.
+    await settings.locator('[data-settings-section=workflow]').click();
     await settings.locator('.krow').first().waitFor();
     const writer = await context.newPage();
     await writer.goto(base + '/appearance-writer');

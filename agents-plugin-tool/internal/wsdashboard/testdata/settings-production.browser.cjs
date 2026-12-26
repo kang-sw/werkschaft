@@ -22,14 +22,17 @@ const [login, selectedSession, siblingSession] = process.argv.slice(2);
       return (await response.json()).entries;
     };
     const global = await get('global');
-    for (const [adapter, count] of Object.entries({claude:13, agy:6, pi:0, dashboard:31})) {
-      assert.equal(global.filter(entry => entry.key.startsWith(adapter + '.')).length, count);
+    for (const [adapter, count] of Object.entries({claude:13, agy:7, pi:0, dashboard:58})) {
+      const keys = global.filter(entry => entry.key.startsWith(adapter + '.')).map(entry => entry.key);
+      assert.equal(keys.length, count, adapter + ': ' + keys.join(' '));
     }
     assert.equal(global.find(e => e.key === 'dashboard.port').type, 'integer');
     const invalid = await page.request.post(api + 'set', {headers:{Origin:origin},
       data:{scope:'global', key:'dashboard.port', value:9000000}});
     assert.equal(invalid.status(), 400);
 
+    // Settings opens on the account section by default.
+    await frame.locator('[data-settings-section=workflow]').click();
     const profile = row('workflow.profile');
     await profile.locator('[data-settings-option=orchestrate]').click();
     let mutation = page.waitForResponse(r => r.url() === api + 'set');
