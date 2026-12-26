@@ -92,3 +92,66 @@ During dogfooding of `agents-plugin-tool/internal/frontendcontract/` after `2612
   - Named positive/negative cases exist: `Set` `.add` in `wsReadPhase` not flagged; fixture `mutation 4` (`classList.add`) still flagged; extracted helper under an allowlisted symbol passes `Validate` without stale-row errors; an out-of-scope new site fails, including a helper shared between an allowlisted caller and a new unlisted caller (`(8824)`); a `(top)` row does not exempt helpers (`(8823)`).
   - Full-tree `TestFrontendSourceContract` passes with `DebtCeiling` equal to the debt row count and not above `240`.
   - `### Result` records the chosen mechanisms with the rejected alternatives and reasons (`(7674)=a`), the decision on sibling `.toggle`/`.replace` receivers (covered with cases or explicitly left receiver-conservative, with reason), plus any allowlist row renames/retirements. Do not pre-create `### Result` before implementation (its presence freezes the phase).
+
+### Result (7c90fb8744) - 2026-12-26
+
+**Landed** (`c9d1c6239e..7c90fb8744`; code `4146df48c8`, `fc17528d67`, `7c90fb8744`; manual `9bb71017ee`; gofmt `5a609991f3`):
+
+- **Goal 1 (receiver disambiguation):** a new `receiver.go` holds a slot-based, fail-closed receiver-kind proof. `read-phase-write` is skipped only for a direct `recv.add(...)` whose receiver provably holds a `Set`/`WeakSet`, or a direct `recv.replace(...)` whose receiver provably holds a string.
+  - A name proves a kind only when every write to its slot proves it. A write is either a declaration initializer or a plain `=`.
+  - These all taint the slot:
+    - params, including mentions in default values;
+    - destructuring;
+    - for-in/of, and `for (let ...)`;
+    - catch;
+    - compound and update writes;
+    - function and class names;
+    - nil initializers;
+    - block-nested `let`/`const`;
+    - `var` inside class static blocks;
+    - class heritage and computed method keys;
+    - `window`/`globalThis`/`self` dot or bracket writes. A dynamic key disables every global proof.
+  - Root-scope and undeclared names share one global slot across all analyzed units.
+  - `call`/`apply`/`bind`/alias redirects stay flagged. The `Set`/`String` constructors must be unshadowed globals.
+  - Policy tables were added to `classification.go`.
+- **Sibling receivers:**
+  - `.replace` is covered for proven strings: literals, untagged templates, `String(...)`, `+` with a string operand, and string-method chains on proven strings.
+  - `.toggle` stays receiver-conservative, because no ECMAScript builtin defines `toggle`.
+  - Unknown receivers, including string params, stay `read-phase-write`.
+- **Goal 2 (helper extraction):**
+  - `scroll-listener-read` violations carry `Callers`: the named synchronous scroll-path frames from the same traversal. Consecutive anonymous frames collapse.
+  - `Validate` tries the exact row first, then the **nearest** caller frame that has the same rule and file, a named symbol, and is not `(top)` (8823).
+  - `emit` de-duplicates per node + rule + caller chain (8824).
+  - Violation attribution stays lexical, so no allowlist rows were renamed or retired.
+  - **DebtCeiling stays 234**, equal to the 234 debt rows.
+  - A redundant outer row on the same chain reports stale, because only the nearest row is marked used.
+- **Manual (8821):** the `frontend-authoring.md` Static source contract paragraph now states the helper coverage, the exact-site-only rule for `(top)` rows, and the provable-receiver exemption.
+
+**Mechanisms vs rejected alternatives ((7674)=a):**
+
+- Goal 1 chose receiver-kind proof. **Rejected:** DOM-receiver disambiguation, which flags only `classList`-like receivers. It fails open on params, `this.x` and aliases, which violates the receiver-conservative policy in `classification.go`.
+- Goal 2 chose caller-chain fallback matching in `Validate`. **Rejected:**
+  - Re-attributing violations to the listener symbol: this rebinds or renames rows and loses site precision.
+  - Validate-time lexical-prefix matching: this misses sibling top-level helper extraction and exempts nested functions that are not on the allowlisted scroll path.
+
+**Verification:**
+
+- `go test -count=1 ./internal/frontendcontract/...` ok. Full-tree `TestFrontendSourceContract` PASS: 393 sites, 259 allowances, DebtCeiling 234.
+- `go vet` and `GOOS=windows go vet ./internal/frontendcontract/...` ok.
+- `go test -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil` ok.
+- 10 `go test -overlay` mutants, one per fail-closed guard, were each killed by a named case.
+- Analyze time, A/B with 3 runs each: base ~3.71s, head ~4.11s (+~10%, linear). Performance review accepted this; the gate has no declared budget.
+- Named cases:
+  - `fixtures.json` `receiver *` (35 cases), including `mutation 4` still flagged.
+  - `caller_scope_test.go` `TestFrontendSourceContractScrollReadCallerScope`, which covers sibling, nested, iterator and outer-ancestor extraction passes, plus these fail-closed cases:
+    - new unlisted listener;
+    - shared helper with an unlisted caller (8824);
+    - a `(top)` row that never covers helpers (8823);
+    - a cross-file helper.
+
+**Review:**
+
+- Full, 4 lenses at large.
+- R1: correctness found 1 Important (block-scoped shadow false negative), fixed in `fc17528d67`. Fit, test and performance were clean with Minors; those were addressed.
+- R2 correctness was clean. Its static-block `var` Minor was fixed in `7c90fb8744`.
+- Declined (intentional): an unbaselined site reached through N distinct chains prints N error lines, one per (8824) path.
