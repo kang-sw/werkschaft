@@ -75,6 +75,16 @@ func hygieneListed(plan HygienePlan) []string {
 	return names
 }
 
+// hygieneTopicLine returns the notice line that lists name, or "".
+func hygieneTopicLine(plan HygienePlan, name string) string {
+	for _, line := range strings.Split(plan.Message, "\n") {
+		if strings.HasPrefix(line, "- "+name+" (") {
+			return line
+		}
+	}
+	return ""
+}
+
 func hygieneSnooze(t *testing.T, b *BoardDB, topic, snooze string) {
 	t.Helper()
 	b.mu.Lock()
@@ -122,21 +132,22 @@ func TestHygieneTargets(t *testing.T) {
 	const mixed = ` tickets="261101-feat-one 261103-feat-open"`
 	idleAt := hygieneBase.Add(hygieneInterval)
 	late := idleAt.Add(2 * time.Hour)
+	const whyEmpty, whyHeld, whyTickets = "no open", "held", "261101-feat-one"
 	for _, tc := range []struct {
 		name     string
 		commands string
 		setup    func(*testing.T, *BoardDB)
 		now      time.Time
-		listed   bool
+		why      []string // reason tokens of a listed topic; no other may appear
 		tickets  bool
 		next     time.Time
 	}{
-		{name: "waiting", commands: hygieneTopic("T", "", StateWaiting, ""), now: idleAt, listed: true},
-		{name: "discussing", commands: hygieneTopic("T", "", StateDiscussing, ""), now: idleAt, listed: true},
-		{name: "researching", commands: hygieneTopic("T", "", StateResearching, ""), now: idleAt, listed: true},
+		{name: "waiting", commands: hygieneTopic("T", "", StateWaiting, ""), now: idleAt, why: []string{whyEmpty}},
+		{name: "discussing", commands: hygieneTopic("T", "", StateDiscussing, ""), now: idleAt, why: []string{whyEmpty}},
+		{name: "researching", commands: hygieneTopic("T", "", StateResearching, ""), now: idleAt, why: []string{whyEmpty}},
 		{name: "under six hours", commands: hygieneTopic("T", "", StateWaiting, ""), now: idleAt.Add(-time.Second), next: idleAt},
 		{name: "open unheld item", commands: hygieneTopic("T", "", StateWaiting, ask), now: late},
-		{name: "held only", commands: hygieneTopic("T", "", StateWaiting, ask), now: late, listed: true, setup: func(t *testing.T, b *BoardDB) {
+		{name: "held only", commands: hygieneTopic("T", "", StateWaiting, ask), now: late, why: []string{whyHeld}, setup: func(t *testing.T, b *BoardDB) {
 			if _, err := b.SetHold(1, true); err != nil {
 				t.Fatal(err)
 			}
@@ -149,26 +160,36 @@ func TestHygieneTargets(t *testing.T) {
 		{name: "active snooze", commands: hygieneTopic("T", "", StateWaiting, ""), now: late, next: late.Add(time.Hour), setup: func(t *testing.T, b *BoardDB) {
 			hygieneSnooze(t, b, "T", late.Add(time.Hour).Format(time.RFC3339Nano))
 		}},
-		{name: "expired snooze", commands: hygieneTopic("T", "", StateWaiting, ""), now: late, listed: true, setup: func(t *testing.T, b *BoardDB) {
+		{name: "expired snooze", commands: hygieneTopic("T", "", StateWaiting, ""), now: late, why: []string{whyEmpty}, setup: func(t *testing.T, b *BoardDB) {
 			hygieneSnooze(t, b, "T", late.Format(time.RFC3339Nano))
 		}},
-		{name: "unreadable snooze", commands: hygieneTopic("T", "", StateWaiting, ""), now: late, listed: true, setup: func(t *testing.T, b *BoardDB) {
+		{name: "unreadable snooze", commands: hygieneTopic("T", "", StateWaiting, ""), now: late, why: []string{whyEmpty}, setup: func(t *testing.T, b *BoardDB) {
 			hygieneSnooze(t, b, "T", "later")
 		}},
 		{name: "pinned", commands: hygieneTopic("T", closed, StateWaiting, ""), now: late, setup: func(t *testing.T, b *BoardDB) {
 			hygieneSnooze(t, b, "T", hygienePinned)
 		}},
 		{name: "implementing", commands: fmt.Sprintf(run, ""), now: late},
-		{name: "implementing with closed tickets", commands: fmt.Sprintf(run, closed), now: late, listed: true},
+		{name: "implementing with closed tickets", commands: fmt.Sprintf(run, closed), now: late, why: []string{whyTickets}},
 		{name: "implementing with closed tickets under six hours", commands: fmt.Sprintf(run, closed), now: idleAt.Add(-time.Second), next: idleAt},
 		{name: "implementing with an open ticket", commands: fmt.Sprintf(run, mixed), now: late, tickets: true},
-		{name: "awaiting-confirmation", commands: hygieneTopic("T", "", StateAwaitingConfirmation, ask), now: late},
-		{name: "awaiting-confirmation with closed tickets", commands: hygieneTopic("T", closed, StateAwaitingConfirmation, ask), now: late, listed: true},
+		{name: "awaiting-confirmation", commands: hygieneTopic("T", "", StateAwaitingConfirmation, ""), now: late},
+		{name: "awaiting-confirmation held only", commands: hygieneTopic("T", "", StateAwaitingConfirmation, ask), now: late, setup: func(t *testing.T, b *BoardDB) {
+			if _, err := b.SetHold(1, true); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "awaiting-confirmation with closed tickets", commands: hygieneTopic("T", closed, StateAwaitingConfirmation, ask), now: late, why: []string{whyTickets}},
 		{name: "no declared state", commands: hygieneTopic("T", "", "", ""), now: late},
-		{name: "no declared state with closed tickets", commands: hygieneTopic("T", closed, "", ""), now: late, listed: true},
+		{name: "no declared state with closed tickets", commands: hygieneTopic("T", closed, "", ""), now: late, why: []string{whyTickets}},
 		{name: "unresolved ticket", commands: hygieneTopic("T", ` tickets="261101-feat-one 261109-feat-gone"`, "", ""), now: late, tickets: true},
-		{name: "both rules", commands: hygieneTopic("T", closed, StateWaiting, ""), now: late, listed: true},
-		{name: "idle rule despite an open ticket", commands: hygieneTopic("T", mixed, StateWaiting, ""), now: late, listed: true},
+		{name: "both rules", commands: hygieneTopic("T", closed, StateWaiting, ""), now: late, why: []string{whyEmpty, whyTickets}},
+		{name: "both rules held", commands: hygieneTopic("T", closed, StateWaiting, ask), now: late, why: []string{whyHeld, whyTickets}, setup: func(t *testing.T, b *BoardDB) {
+			if _, err := b.SetHold(1, true); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "idle rule despite an open ticket", commands: hygieneTopic("T", mixed, StateWaiting, ""), now: late, why: []string{whyEmpty}},
 		{name: "closed", commands: hygieneTopic("T", closed, StateWaiting, "") + `<wb:topic name="T"><wb:close result="done"/></wb:topic>`, now: late},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,11 +203,17 @@ func TestHygieneTargets(t *testing.T) {
 			}
 			plan := hygienePeek(t, b, "lead", tc.now, hygieneClosed)
 			want := []string(nil)
-			if tc.listed {
+			if len(tc.why) > 0 {
 				want = []string{"T"}
 			}
-			if got := hygieneListed(plan); !slices.Equal(got, want) || plan.Due() != tc.listed {
+			if got := hygieneListed(plan); !slices.Equal(got, want) || plan.Due() != (len(tc.why) > 0) {
 				t.Fatalf("listed %v, want %v\n%s", got, want, plan.Message)
+			}
+			line := hygieneTopicLine(plan, "T")
+			for _, token := range []string{whyEmpty, whyHeld, whyTickets} {
+				if strings.Contains(line, token) != slices.Contains(tc.why, token) {
+					t.Fatalf("reason %q, want only %q", line, tc.why)
+				}
 			}
 			if plan.Tickets != tc.tickets || !plan.Next.Equal(tc.next) {
 				t.Fatalf("tickets %v next %v, want %v %v", plan.Tickets, plan.Next, tc.tickets, tc.next)
@@ -238,6 +265,7 @@ func TestHygieneActivity(t *testing.T) {
 		{"state", apply(`<wb:topic name="T"><wb:state value="discussing"/></wb:topic>`), true},
 		{"wait target", apply(`<wb:topic name="T"><wb:state value="waiting" on="ticket:261103-feat-open"/></wb:topic>`), true},
 		{"item answer", apply(`<wb:answer id="1" value="a">1=a</wb:answer>`), true},
+		{"recap", apply(`<wb:topic name="T" recap="Now settled"/>`), true},
 		{"ticket link", apply(`<wb:topic name="T" tickets="261102-bug-two"/>`), false},
 		{"answer marker", func(t *testing.T, b *BoardDB, at time.Time) {
 			if err := b.RecordDashboardAnswer("inbox", at, nil, nil); err != nil {
@@ -258,6 +286,34 @@ func TestHygieneActivity(t *testing.T) {
 				t.Fatalf("hourly notice sent %d: %v", sent, err)
 			}
 		}, false},
+		{"unblocked receipt", func(t *testing.T, b *BoardDB, at time.Time) {
+			// An open question would keep T blocked.
+			apply(`<wb:answer id="1" value="a">1=a</wb:answer>`)(t, b, hygieneBase)
+			apply(`<wb:topic name="T"><wb:state value="waiting" on="ticket:261101-feat-one"/></wb:topic>`)(t, b, hygieneBase)
+			var sent []string
+			if _, err := b.Notify("lead", at, hygieneAccept, func(message string) error { sent = append(sent, message); return nil }, func() {}, hygieneClosed); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(b.State().Topics[0].Entries, func(e Entry) bool { return len(e.UnblockedReceipt) > 0 }) {
+				t.Fatalf("no unblocked receipt was written, notices %q", sent)
+			}
+		}, false},
+		{"stale receipt", func(t *testing.T, b *BoardDB, at time.Time) {
+			// The nudge needs a crowded board; closing the others afterwards
+			// leaves T the only candidate.
+			others, closes := "", ""
+			for _, name := range []string{"A", "B", "C", "D"} {
+				others += hygieneTopic(name, "", StateWaiting, "")
+				closes += `<wb:topic name="` + name + `"><wb:close result="done"/></wb:topic>`
+			}
+			apply(others)(t, b, hygieneBase)
+			apply(`<wb:answer id="1" value="a">1=a</wb:answer>`)(t, b, hygieneBase)
+			apply(`<wb:topic name="A"><wb:log>more</wb:log></wb:topic>`)(t, b, at)
+			if b.State().StaleNudgeRevision == "" {
+				t.Fatal("no stale receipt was written")
+			}
+			apply(closes)(t, b, at)
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := hygieneBoard(t, hygieneState(t, setup), BoardDBOptions{})
@@ -275,6 +331,22 @@ func TestHygieneActivity(t *testing.T) {
 			}
 		})
 	}
+	// The answer that clears a hold is activity of its item, not of the user's
+	// hold: only the hold itself stamps the topic.
+	t.Run("automatic hold clear", func(t *testing.T) {
+		b := hygieneBoard(t, hygieneState(t, setup), BoardDBOptions{Now: func() time.Time { return hygieneBase }})
+		if held, err := b.SetHold(1, true); err != nil || len(held) != 1 {
+			t.Fatalf("held %v: %v", held, err)
+		}
+		before := hygieneRow(b, "T")
+		apply(`<wb:answer id="1" value="a">1=a</wb:answer>`)(t, b, hygieneBase.Add(3*time.Hour))
+		if held := b.HeldIDs(); len(held) != 0 {
+			t.Fatalf("the answer left holds %v", held)
+		}
+		if after := hygieneRow(b, "T"); before.UserAt == "" || after != before {
+			t.Fatalf("clearing the hold changed the row: %+v, had %+v", after, before)
+		}
+	})
 	t.Run("reopen", func(t *testing.T) {
 		s := hygieneState(t, hygieneTopic("T", ` tickets="261101-feat-one"`, StateWaiting, "")+`<wb:topic name="T"><wb:close result="done"/></wb:topic>`)
 		at := hygieneBase.Add(3 * time.Hour)

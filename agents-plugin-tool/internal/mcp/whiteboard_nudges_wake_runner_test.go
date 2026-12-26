@@ -26,45 +26,59 @@ type wakeRunnerFixture struct {
 
 	mu         sync.Mutex
 	mails      int
-	limit      bool         // the runner's limit on a notice call has passed
-	check      func() error // before the due check
-	delivered  func()       // before the receipt
-	beforeSend func()       // in the pass, after its first gate
+	calls      int            // notice calls running, also those the runner gave up on
+	closed     bool           // no further notice call may start
+	limit      chan time.Time // passes the runner's limit on a notice call once closed
+	check      func() error   // before the due check
+	delivered  func()         // before the receipt
+	beforeSend func()         // in the pass, after its first gate
 }
 
 func newWakeRunnerFixture(t *testing.T) *wakeRunnerFixture {
 	t.Helper()
 	f := &wakeRunnerFixture{executeInputLead: newExecuteInputLead(t)}
 	f.id = wsmailbox.ReplyID(f.key)
-	f.opts.LeadWakeNotice = func(id string, now time.Time) (wsagent.LeadWakeNotice, error) {
+	f.opts.LeadWakeNotice = func(id string, now time.Time) (notice wsagent.LeadWakeNotice, err error) {
 		f.mu.Lock()
 		check, delivered := f.check, f.delivered
 		f.mu.Unlock()
-		if check != nil {
-			if err := check(); err != nil {
-				return wsagent.LeadWakeNotice{}, err
+		err = f.call(func() error {
+			if check != nil {
+				if err := check(); err != nil {
+					return err
+				}
 			}
-		}
-		notice, err := f.n.LeadWakeNotice(id, now)
-		if record := notice.Delivered; record != nil && delivered != nil {
-			notice.Delivered = func(at time.Time) error { delivered(); return record(at) }
+			var err error
+			notice, err = f.n.LeadWakeNotice(id, now)
+			return err
+		})
+		if record := notice.Delivered; record != nil {
+			notice.Delivered = func(at time.Time) error {
+				return f.call(func() error {
+					if delivered != nil {
+						delivered()
+					}
+					return record(at)
+				})
+			}
 		}
 		return notice, err
 	}
 	f.opts.OnLeadWoken = func(id string) { f.n.PokeHygiene(id) }
 	f.opts.Timer = func(time.Duration) (<-chan time.Time, func()) {
-		ch := make(chan time.Time, 1)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.limit {
-			ch <- time.Time{}
-		}
-		return ch, func() {}
+		return f.limit, func() {} // nil never passes
 	}
 	f.quota.setNow(nudgeNow)
 	f.restart(t)
 	f.n = NewWhiteboardNudges(f.dir, f.host.Runner, io.Discard, f.boards)
 	t.Cleanup(f.n.Close)
+	// Runs before the stores close and after the test released its hooks.
+	t.Cleanup(func() {
+		f.set(func() { f.closed = true })
+		f.waitCalls(t)
+	})
 	f.n.alive = func(int) bool { return true } // the fixture's holder PID is made up
 	f.n.mailer = func() func(string, string, time.Time) error {
 		f.mu.Lock()
@@ -93,6 +107,47 @@ func (f *wakeRunnerFixture) set(change func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	change()
+}
+
+// call runs one notice call the runner may stop waiting for.
+func (f *wakeRunnerFixture) call(run func() error) error {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return errors.New("fixture closed")
+	}
+	f.calls++
+	f.mu.Unlock()
+	defer f.set(func() { f.calls-- })
+	return run()
+}
+
+// waitCalls joins every notice call that has started.
+func (f *wakeRunnerFixture) waitCalls(t *testing.T) {
+	t.Helper()
+	wstestutil.Wait(t, "notice calls returned", func() (bool, string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.calls == 0, fmt.Sprintf("calls=%d", f.calls)
+	})
+}
+
+// startPass runs a scheduler pass at now up to its send, after its first gate.
+// finish lets it go on and joins it, at the latest when the test ends.
+func (f *wakeRunnerFixture) startPass(t *testing.T, now time.Time) (finish func()) {
+	t.Helper()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	finish = func() {
+		t.Helper()
+		free()
+		wstestutil.WaitSignal(t, "pass finished", done)
+	}
+	t.Cleanup(finish)
+	f.set(func() { f.beforeSend = sync.OnceFunc(func() { close(entered); <-release }) })
+	go func() { defer close(done); f.n.processBoard(f.target, now) }()
+	wstestutil.WaitSignal(t, "pass is about to send", entered)
+	return finish
 }
 
 // turn sends one ordinary message and reports whether its model input carried
@@ -217,14 +272,14 @@ func TestWhiteboardHygieneWakeRunnerFailedCheckLeavesMail(t *testing.T) {
 			f := newWakeRunnerFixture(t)
 			due := f.awake(t)
 			f.stop(t)
-			release, returned := make(chan struct{}), make(chan struct{})
+			release, limit := make(chan struct{}), make(chan time.Time)
 			free := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(free)
 			f.set(func() {
-				f.limit = slow
+				f.limit = limit
 				f.check = func() error {
-					defer close(returned)
 					if slow {
+						close(limit) // the runner gives up on a running call
 						<-release
 						return nil
 					}
@@ -236,7 +291,7 @@ func TestWhiteboardHygieneWakeRunnerFailedCheckLeavesMail(t *testing.T) {
 			}
 			f.waitWoken(t)
 			free()
-			wstestutil.WaitSignal(t, "the check returned", returned)
+			f.waitCalls(t)
 			f.pass(t, "after the wakeup", due, due.Add(hygieneWindow))
 			f.want(t, "after the wakeup", 1)
 			f.pass(t, "inside the window", due.Add(time.Hour), due.Add(hygieneWindow))
@@ -253,16 +308,10 @@ func TestWhiteboardHygieneWakeRunnerPassFromBeforeStop(t *testing.T) {
 		t.Run(fmt.Sprintf("wakeupBeforeSend=%v", wakeFirst), func(t *testing.T) {
 			f := newWakeRunnerFixture(t)
 			due := f.awake(t)
-			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			free := sync.OnceFunc(func() { close(release) })
-			t.Cleanup(free)
-			f.set(func() { f.beforeSend = sync.OnceFunc(func() { close(entered); <-release }) })
-			go func() { defer close(done); f.n.processBoard(f.target, due) }()
-			wstestutil.WaitSignal(t, "pass is about to send", entered)
+			finish := f.startPass(t, due)
 			f.stop(t)
 			finishPass := func() {
-				free()
-				wstestutil.WaitSignal(t, "pass finished", done)
+				finish()
 				f.want(t, "pass from before the stop", 0)
 			}
 			if !wakeFirst {
@@ -280,6 +329,35 @@ func TestWhiteboardHygieneWakeRunnerPassFromBeforeStop(t *testing.T) {
 			f.finish(t, "Resumed.")
 		})
 	}
+}
+
+// The pass found the notice due while the lead was awake and goes on after the
+// next wakeup's turn was accepted but before its receipt. The new process has
+// the same host PID and the notice is still due, so only the woken flag, read
+// again under the board lock, keeps the pass from mailing it too.
+func TestWhiteboardHygieneWakeRunnerPassResumesBeforeReceipt(t *testing.T) {
+	f := newWakeRunnerFixture(t)
+	due := f.awake(t)
+	finish := f.startPass(t, due)
+	f.stop(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	f.set(func() { f.delivered = func() { close(entered); <-release } })
+	if !f.turn(t, "Resume.") {
+		t.Fatal("the wakeup lost the notice")
+	}
+	wstestutil.WaitSignal(t, "turn accepted", entered)
+	wstestutil.Wait(t, "every other gate admits the lead", func() (bool, string) {
+		return f.n.deliveryGate(f.target)(), "refused"
+	})
+	finish()
+	f.want(t, "pass before the receipt", 0)
+	free()
+	f.waitWoken(t)
+	f.pass(t, "after the receipt", due, due.Add(hygieneWindow))
+	f.want(t, "after the receipt", 0)
+	f.finish(t, "Resumed.")
 }
 
 // The turn is accepted and carries the notice, but its receipt is not written

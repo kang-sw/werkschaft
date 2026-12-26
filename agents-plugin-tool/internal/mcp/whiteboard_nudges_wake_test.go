@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,12 +89,26 @@ func TestWhiteboardHygieneWakeUnwokenLeadHasNoDeadline(t *testing.T) {
 			t.Fatalf("hygiene looked up tickets %d times, re-check=%v", r.calls, f.n.checks[f.target].tickets)
 		}
 	})
-	t.Run("ordinary notices unchanged", func(t *testing.T) {
-		t.Parallel()
-		f, _ := newWakeNudgeFixture(t, hygieneIdleTopic+`<wb:topic name="Run"><wb:log>run</wb:log><wb:state value="implementing" owner="executor" eta_minutes="1"/></wb:topic>`)
-		f.pass(t, "overdue", overdue, time.Time{})
-		f.wantMails(t, "overdue", 1, 0)
-	})
+	for _, tc := range []struct {
+		kind, commands string
+		at             time.Time
+		next           time.Time // the hourly clock, once per board revision
+	}{
+		{"overdue", `<wb:topic name="Run"><wb:log>run</wb:log><wb:state value="implementing" owner="executor" eta_minutes="1"/></wb:topic>`, overdue, time.Time{}},
+		{"hourly", `<wb:topic name="Wait"><wb:log>wait</wb:log><wb:state value="waiting"/></wb:topic>`, overdue, time.Time{}},
+		{"unblocked", `<wb:topic name="Wait"><wb:log>wait</wb:log><wb:state value="waiting" on="ticket:` + hygieneStem + `"/></wb:topic>`, nudgeNow, nudgeNow.Add(time.Hour)},
+	} {
+		t.Run(tc.kind+" notice unchanged", func(t *testing.T) {
+			t.Parallel()
+			f, _ := newWakeNudgeFixture(t, hygieneIdleTopic+tc.commands)
+			f.n.tickets = func(string) wswhiteboard.TicketResolver { return &waitingNudgeTickets{status: "done"} }
+			f.pass(t, tc.kind, tc.at, tc.next)
+			f.wantMails(t, tc.kind, 1, 0)
+			if mails, _ := f.mails(t); !strings.Contains(mails[0], tc.kind) {
+				t.Fatalf("mail is not the %s notice:\n%s", tc.kind, mails[0])
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(hygieneNudgeFixture, *wakingAgents)
