@@ -130,16 +130,16 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		}
 		var err error
 		if !hit {
-			page, err = s.pageAttempt(ctx, session, info, entries, &key.pageFence, q, stats)
+			page, err = s.scanPage(ctx, key, keyErr == nil, &fence, stats, func(ctx context.Context, fence *pageFence, stats *ReadStats) (EventPage, error) {
+				return s.pageAttempt(ctx, session, info, entries, fence, q, stats)
+			})
+			if errors.Is(err, ErrClosed) || errors.Is(err, errPageScanPanic) {
+				return EventPage{}, unavailable(err)
+			}
 		}
-		exact, consistent := s.pageConsistency(key.pageFence)
+		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
 			page.InventoryRevision = globalRev
-			// A repeated incomplete read must scan again, further over the
-			// metadata this one warmed.
-			if exact && err == nil && !hit && keyErr == nil && !page.Incomplete {
-				s.cachePage(key, page)
-			}
 			return page, unavailable(err)
 		}
 		if err := s.waitViewRetry(ctx, session, attempt, wait); err != nil {

@@ -236,6 +236,7 @@ func (info *sessionInfo) changing() func() {
 // Store is the audit segment ring store. It implements wsaudit.SourcedSink.
 type Store struct {
 	reads          pageCaches
+	scans          pageFlights
 	viewCacheSlots atomic.Int32
 	opts           Options
 	limits         Limits
@@ -384,6 +385,7 @@ func Open(opts Options) (*Store, error) {
 		s.sessions[info.dir] = info
 		targets = append(targets, scanTarget{dir: info.dir, info: info, gen: info.gen.Load()})
 	}
+	s.scans.open()
 	s.sweepDeferred = !opts.DeferFirstSweep
 	scanCtx, cancel := context.WithCancel(context.Background())
 	s.scanCancel, s.scanDone = cancel, make(chan struct{})
@@ -746,6 +748,8 @@ func (s *Store) replyOrClosed(reply <-chan jobResult) (jobResult, error) {
 // Close drains the queue, writes any pending control lines, and closes every
 // held handle.
 func (s *Store) Close() error {
+	// First: a scan may be waiting on the writer, which still runs here.
+	s.scans.close()
 	s.qmu.Lock()
 	s.closed = true
 	s.qmu.Unlock()
