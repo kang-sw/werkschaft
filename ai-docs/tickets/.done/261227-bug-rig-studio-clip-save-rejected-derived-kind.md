@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9a8bdde3732bcc29
 sage-review-completeness-reviewed: 9a8bdde3732bcc29
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Rig Studio cannot save a catalog clip because the payload carries a derived `kind`
@@ -149,3 +150,37 @@ only.
   - If the browser lane's allow-list (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`)
     has landed before close, remove `TestCompanionRigStudio4PaneBrowser`'s entry
     (otherwise note that in the Result).
+
+### Result (4cc93e0748) - 2026-12-27
+
+Landed: `buildPayload` (`workspace-pack.ts`) deletes `kind` and `file` from the
+v2 PUT `entry`; unknown `rawEntry` fields are kept. One Node test added in
+`workspace.test.ts`. The server check and pack format are unchanged.
+
+Introducing commit: `55d676124a` (2026-12-02, v2 Studio workspace checkpoint). It
+added the `...item.rawEntry` spread into the PUT entry together with
+`rawEntry` on catalog-built items; the server refusal (`688dc48996`) and the
+derived catalog fields (`7ae5be46d2`) were already in place.
+
+Callers checked:
+- Affected, covered by the fix: saving a catalog-loaded clip, a clip reconciled
+  by `pack-sync.ts` (including string sentinel entries, which carry `file`),
+  and the v1-to-v2 upgrade that keeps the older `rawEntry`.
+- Not affected: the SSE-created item and `createNewV2Clip` (literal entries
+  without either field), convert-v1 (no entry sent), undo/redo (clone only),
+  legacy v1 `buildPutPayload`.
+- The Studio has no clip-level duplicate, rename or save-as; "duplicate" is a
+  keyframe operation.
+
+Verification:
+- Before the fix, `TestCompanionRigStudio4PaneBrowser` failed on the unchanged
+  code with a 400 from `PUT .../clips-v2/legacy_wave`; after it, `--- PASS`.
+- Frontend build and `npm run verify` exit 0 (node 5583 pass; test:node 2645
+  pass, 3 skipped; 57 pass; contract ok).
+- `go test ./internal/frontendcontract` ok; `TestBoardJSONGoldenParity`,
+  `TestCSSClassesDoNotCollideAcrossModules`, `TestScriptLineStartMetadata` PASS.
+- Review: full (correctness, fit, test, performance) over
+  `d4cb6bd25f..4cc93e0748`, all clean, at tier medium (capped by the worker).
+
+No browser-lane allow-list entry for this test exists in the tree, so none was
+removed.
