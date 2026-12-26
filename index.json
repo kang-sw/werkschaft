@@ -549,7 +549,14 @@
       "registered_at": "2026-12-26T17:52:56Z"
     },
     "261227-bug-board-filter-arrow-key-focus-jumps-back": {
-      "registered_at": "2026-12-26T19:33:18Z"
+      "registered_at": "2026-12-26T19:33:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T23:01:36Z"
+      }
     },
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
       "registered_at": "2026-12-26T19:33:23Z"
