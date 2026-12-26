@@ -554,7 +554,9 @@ type reviewClaimJSON struct {
 // particular) consumes without string-scraping the text-mode response.
 // Base/Head/Verdict/Ref/Found describe the folded effective frontier; the
 // omitempty 2-cursor fields appear only when claims or fix witnesses exist, so
-// a claim-free ledger keeps the legacy shape byte-for-byte.
+// a claim-free ledger keeps the legacy shape byte-for-byte. The gate-fact
+// fields (Candidate, UnreviewedCount, EligibleCut) appear only when the call
+// passes candidate, so a candidate-free call also keeps the legacy shape.
 type reviewMarkerJSON struct {
 	Base            string            `json:"base"`
 	Head            string            `json:"head"`
@@ -564,6 +566,16 @@ type reviewMarkerJSON struct {
 	ClaimedHead     string            `json:"claimed_head,omitempty"`
 	OpenClaims      []reviewClaimJSON `json:"open_claims,omitempty"`
 	PendingFixHeads []string          `json:"pending_fix_heads,omitempty"`
+	// Candidate is the resolved full SHA of the candidate argument.
+	Candidate string `json:"candidate,omitempty"`
+	// UnreviewedCount counts commits reachable from Candidate but not from the
+	// frontier head (all of Candidate's history when Found is false). Non-nil
+	// whenever Candidate is set, including a zero count.
+	UnreviewedCount *int `json:"unreviewed_count,omitempty"`
+	// EligibleCut is the frontier head when it is a clearing pass/concern
+	// frontier (never a bootstrap seed) with no pending fix witnesses and is an
+	// ancestor of or equal to Candidate; empty (omitted) otherwise.
+	EligibleCut string `json:"eligible_cut,omitempty"`
 }
 
 func reviewMarkerJSONValue(state wsreview.LedgerState) reviewMarkerJSON {

@@ -153,7 +153,7 @@ declare namespace ws {
 declare namespace ws {
   namespace review {
     /**
-     * Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:<sha> counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.
+     * Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:<sha> counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. With candidate, JSON adds candidate, unreviewed_count (commits reachable from candidate but not the frontier head, or all history without a frontier) and eligible_cut (the frontier head only when it is a pass or concern frontier with no pending fixes and an ancestor of candidate; absent otherwise); text adds a gate facts line. Direct MCP defaults to compact text.
      * @returnsGo mcp.reviewMarkerJSON
      * @catalogReturn auto
      * @tier 1
@@ -168,6 +168,10 @@ declare namespace ws {
        * Opt in to creating a baseline at HEAD only for an empty ledger. Otherwise read only.
        */
       bootstrap?: boolean;
+      /**
+       * Release candidate revision for gate facts; resolved to a full SHA. Unresolvable fails.
+       */
+      candidate?: string;
       /**
        * "json" for structured output.
        */
