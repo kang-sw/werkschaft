@@ -65,6 +65,111 @@ func TestLiveTokenDoPreviewMasksBeforeTheCap(t *testing.T) {
 	}
 }
 
+func TestLiveTokenDoSanitizeDiagnosticsAndRawReturns(t *testing.T) {
+	t.Parallel()
+	token, digest := liveExecValue("do-sanitize"), liveExecValue("digest")
+	raw := "answer " + token + " digest " + digest
+	masked := strings.ReplaceAll(raw, token, wsredact.Mask)
+	checkMasked := func(t *testing.T, text string) {
+		t.Helper()
+		if liveSurfaceLeak(text, token) {
+			t.Error("the diagnostic surface holds a piece of the live value")
+		}
+		if !strings.Contains(text, masked) {
+			t.Error("the diagnostic surface lost the answer, mask or unrelated digest")
+		}
+	}
+	t.Run("diagnostic", func(t *testing.T) {
+		t.Parallel()
+		s, key := newParallelDoTestServer(t)
+		s.liveTokens = liveExecLookup(token)
+		resp := runDoArgs(t, s, key, map[string]any{
+			"code":  `throw new Error(ws.blob("R"));`,
+			"blobs": map[string]any{"R": raw},
+		})
+		if !responseIsError(resp) {
+			t.Fatal("the thrown error did not produce a diagnostic")
+		}
+		checkMasked(t, doResponseText(resp))
+	})
+	t.Run("preview_and_trace", func(t *testing.T) {
+		t.Parallel()
+		s, key := newParallelDoTestServer(t)
+		s.liveTokens = liveExecLookup(token)
+		s.conversation, s.execCutover = "bound", wsagent.BackendWerk
+		s.fileWrites = &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
+		var previews []string
+		s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+			if ev.Subkind == "fs.read" && ev.Kind == wsaudit.KindToolResult {
+				previews = append(previews, ev.Out)
+			}
+			return nil
+		})
+		writeDoFixture(t, s, "live.txt", raw)
+		resp := runDoArgs(t, s, key, map[string]any{
+			"code":  `ws.fs.read({path: "live.txt", format: "json"}); return 1;`,
+			"trace": true,
+		})
+		if responseIsError(resp) {
+			t.Fatal("the preview and trace invocation failed")
+		}
+		if len(previews) != 1 {
+			t.Fatalf("got %d result previews, want 1", len(previews))
+		}
+		checkMasked(t, previews[0])
+		_, trace, ok := strings.Cut(doResponseText(resp), "\n\n--- trace (1 calls, ")
+		if !ok || !strings.Contains(trace, "fs.read ok") {
+			t.Fatal("the successful call trace is missing")
+		}
+		checkMasked(t, trace)
+	})
+	t.Run("return", func(t *testing.T) {
+		t.Parallel()
+		s, key := newParallelDoTestServer(t)
+		s.liveTokens = liveExecLookup(token)
+		resp := runDoArgs(t, s, key, map[string]any{
+			"code":  `return ws.blob("R");`,
+			"blobs": map[string]any{"R": raw},
+		})
+		// Guard doValue's verbose failure paths so even a regression cannot print the token.
+		if responseIsError(resp) || !json.Valid([]byte(doResponseText(resp))) {
+			t.Fatal("the raw return is not a successful JSON value")
+		}
+		if doValue(t, resp) != raw {
+			t.Error("the script's successful return changed")
+		}
+	})
+	t.Run("spill", func(t *testing.T) {
+		t.Parallel()
+		s, key, dir := doSpillServer(t, "livetokendospill")
+		s.liveTokens = liveExecLookup(token)
+		writeDoFixture(t, s, "live.txt", raw)
+		value := strings.Repeat(raw+"\n", 200)
+		resp := runDoArgs(t, s, key, map[string]any{
+			"code":  `ws.fs.read({path: "live.txt", format: "json"}); return ws.blob("R");`,
+			"trace": true,
+			"blobs": map[string]any{"R": value},
+		})
+		text := doResponseText(resp)
+		nudge, trace, ok := strings.Cut(text, "\n\n--- trace (1 calls, ")
+		m := doSpillNudge.FindStringSubmatch(nudge)
+		if responseIsError(resp) || !ok || m == nil || filepath.Dir(m[3]) != dir {
+			t.Fatal("the spill response or trace is missing")
+		}
+		if liveSurfaceLeak(text, token) || !strings.Contains(trace, "fs.read ok") {
+			t.Error("the spill response leaks the live value or lost its call trace")
+		}
+		checkMasked(t, trace)
+		data, err := os.ReadFile(m[3])
+		if err != nil {
+			t.Fatal("could not read the fixture spill file")
+		}
+		if string(data) != value {
+			t.Error("the spill file is not byte-exact, including the live value")
+		}
+	})
+}
+
 // liveMailFiles is every byte the mailbox and state roots hold.
 func liveMailFiles(t *testing.T) string {
 	t.Helper()
