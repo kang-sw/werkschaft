@@ -270,16 +270,19 @@ gap-free `lite` shards, step 6 = the `wsdev` lane):
 node frontend/build.mjs --install
 npm run --prefix frontend verify
 python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_REQUIRE_FRONTEND_BUILD=1 bash scripts/ci-test-shard.sh verify
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_REQUIRE_FRONTEND_BUILD=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_REQUIRE_FRONTEND_BUILD=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_REQUIRE_FRONTEND_BUILD=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
 env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 ./internal/execjob
 env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuardedFS$' ./internal/mcp
 ```
 
 - `CI_TEST_SHARD_PREPARED_ASSETS=1`: shards only confirm the assets step 3
   generated. Omit it when running a shard standalone.
+- `WS_REQUIRE_FRONTEND_BUILD=1`: a missing frontend build fails the tests that
+  need it instead of skipping them, as in CI. Set it on standalone shard calls
+  too, after `node frontend/build.mjs --install`.
 - Unset `WS_RSRC_DEV_CHECKOUT` keeps live dev-daemon overrides out of
   golden/playbook tests. `WS_SHARD_DEADLINE_SEC=2400` extends past the 840s CI
   shard default. `WS_ALLOW_PLAYWRIGHT_SKIP=1` lets local runs skip missing
@@ -330,6 +333,16 @@ env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./int
   and correctness companion.
 - The timing lane has no automatic CI compile check; these manual commands are
   its verification. Timing failures stay visible, including on CI hosts.
+- Two timing tests also need the `browser` tag, so neither the commands above
+  nor the browser lane selects them. Run them with a frontend build and the
+  Playwright variables of the browser lane below:
+
+  ```bash
+  env -u WS_MCP_NAMESPACE -u GOTMPDIR WS_REQUIRE_FRONTEND_BUILD=1 go test -tags 'heavy,browser,timing' -count=1 -timeout 15m -run '^(TestLocksTimelineDOMMeasureBrowser|TestPiDesktopProbeAllowsLegacyPublication)$' ./internal/wsdashboard ./cmd/ws-mcp
+  ```
+
+  `TestPiMixedReload` (`cmd/ws-mcp`) is opt-in and skips without
+  `WS_PI_MIXED_RELOAD=1`; `pi_mixed_reload_test.go` lists its other variables.
 - Local repeated/race runs are correctness evidence; they do not reproduce
   loaded Windows/Ubuntu CI.
 
@@ -340,11 +353,30 @@ not block a clearing stamp). From `agents-plugin-tool/`, one `ws/exec.locked`
 per shard, headless only:
 
 ```bash
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE=<playwright module dir> PLAYWRIGHT_BROWSERS_PATH=<browser cache> WS_TEST_MAX_RETRIES=1 WS_SHARD_DEADLINE_SEC=2400 WS_SHARD_LOG_DIR=<fresh dir> bash scripts/ci-test-shard.sh browser wsdashboard 0 4 -timeout 30m
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE=<playwright module dir> PLAYWRIGHT_BROWSERS_PATH=<browser cache> WS_SHARD_LOG_DIR=<fresh dir> bash scripts/ci-test-shard.sh browser wsdashboard 0 4
 ```
 
 - **Shards:** `wsdashboard` `0 4`..`3 4`, plus `wswhiteboard`, `ws-mcp`, `mcp`,
-  `wsagent` once each (initial estimate; a measured baseline recalibrates).
+  `wsagent` once each.
+- **Budgets:** one retry, `-timeout 30m` and a 2400 s shard deadline
+  (`WS_TEST_MAX_RETRIES`, `-timeout` and `WS_SHARD_DEADLINE_SEC` override them)
+  for tests outside the allow-list. The slowest `wsdashboard` shard has about
+  1980 s of single test runs on the Home Mac, reds included.
+- **Allow-list:** `scripts/browser-allow-list.txt` excuses known reds, one
+  `<selector> <TestName> <ticket-stem>` per line. The ticket must be in
+  `ai-docs/tickets/` `idea`, `todo` or `ready`; a closed, dropped or missing
+  ticket, or a test name the package's lane does not have, fails the lane before
+  any test. When you close a ticket named there, remove its entries in the same
+  change.
+- **Listed tests** run after the others, each alone and once, with
+  `-timeout 10m` and an 11-minute watchdog. A failure, panic or timeout is
+  printed as `listed excused red` and does not change the exit code; a
+  `listed passed` entry can be dropped. A build failure or a listed test that
+  never started still fails the lane. Their time is outside the 2400 s deadline:
+  allow up to 11 more minutes per listed test in the `ws/exec.locked`
+  `timeout_sec`.
+- **Tests outside the list** fail the lane on a failure, panic, timeout, or
+  missing result; `no verdict: <TestName>` names each one without a result.
 - **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. Excludes
   `internal/wspiruntime`, `timing`-tagged files, and (named in output)
   `TestCompositeAccumulationBudgetBrowser`. Rejects `-run`, `-skip`, `-short`,
@@ -356,14 +388,13 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
 - **Files on another host:** a partial checkout or `sync_dirs` upload needs
   `agents-plugin-tool`, `agents-plugin-wsflow`, `scripts`, `ai-docs/manuals`,
-  `ai-docs/assets` and `ai-docs/tickets/assets` (tests compare against approved
-  mockups there). Two `wsdashboard` tests also need `esbuild` in
+  `ai-docs/assets` and `ai-docs/tickets` (tests compare against approved mockups
+  in both `assets` directories; the allow-list check reads the ticket files). Two `wsdashboard` tests also need `esbuild` in
   `frontend/node_modules`: `remote_chat_group_sender_browser_test.go` and
   `companion_scroll_producer_browser_test.go`. A red from a missing file is a
   host condition, not a result.
-- **Retries & inventory:** `WS_TEST_MAX_RETRIES=1` separates flakes from reds.
-  `selected-tests.log` in `WS_SHARD_LOG_DIR` only lists the selected names;
-  compare it with the test logs to find tests without a result.
+- **Inventory:** `selected-tests.log` in `WS_SHARD_LOG_DIR` lists the selected
+  names, listed tests included.
 - **Skip summary (all test-running lanes):** stderr prints
   `[ci-test-shard] browser skips: total=N short=N playwright=N other=N`
   (optional ` partial=true`) or `unknown (<reason>)`. Top-level browser-tagged
