@@ -89,6 +89,12 @@ Record the `'no verbatim prose-pin tests'` policy and its explicit allowlist of 
 2. **Skill-authoring pointer:** Add a concise cross-reference next to the delegate-prompt exemption in `ai-docs/manuals/skill-authoring.md:41-43` pointing authors and reviewers to the canonical test-authoring rule so prompt-change tests verify structural, mode, or tool contracts rather than prose wording.
 3. **Verification:** Confirm manual cross-references match `AGENTS.md` `### Implementation Conventions` (`AGENTS.md:113-126`) and run `go -C agents-plugin-tool test -count=1 ./internal/wstestutil/` (`testing_manual_test.go` reads `testing.md` and the `AGENTS.md` row, per `(8723)`). No Go/Python test behavior changes yet.
 
+### Result (37ce17cf1d) - 2026-12-26
+
+- `ai-docs/manuals/testing.md`: new `## No verbatim prose-pin tests` section (before `## Commands and lanes`) with the `(4786)=a` five-category allowlist, the mixed-pin/keep-only-the-token rule, delete-over-weaken, no heading re-pins, and reuse of existing parity tests; scope explicitly covers Python tests under `agents-plugin-wsflow/tests/`; frontmatter summary widened to Go/Python and "no prose pins".
+- `ai-docs/manuals/skill-authoring.md`: one-line pointer after the delegate-prompt exemption to the canonical `testing.md` rule (no duplicated rule text, per `(4794)=ok`).
+- Verification: `AGENTS.md` `### Implementation Conventions` rows for both manuals unchanged and consistent; `env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -count=1 ./internal/wstestutil/` ok.
+
 ### Phase 2: Audit and migrate existing (100+ candidate) Go and Python verbatim prose locks to structural and behavioral contracts
 
 Builds on Phase 1's codified manual rule to audit and retire or migrate existing verbatim prose locks across Go and Python test suites while leaving every preserved contract category intact (audit scope per `(8721)`). Audit rules:
