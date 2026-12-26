@@ -21,6 +21,7 @@ const repo = path.resolve(desktop, '../..');
 const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   console.log('SKIP real Electron acceptance: set WS_ELECTRON_ACCEPTANCE=1');
@@ -91,11 +92,9 @@ async function runElectron() {
   console.log('VERSIONS', JSON.stringify(process.versions), process.platform, process.arch);
   const results = [];
   const pass = (name, detail = {}) => { results.push({ name, ...detail }); console.log('PASS', name, JSON.stringify(detail)); };
-  // Assertions hardcoded to macOS window metrics are reported as not run on
-  // Windows (fractional display scale rounds content sizes), never passed.
+  // Any assertion gated off on a platform must be reported as not run here,
+  // never passed (checks.json notRun; a non-empty list ends ACCEPTANCE INCOMPLETE).
   const notRun = [];
-  const MAC_GEOMETRY = 'mac-geometry: Windows harness port follow-up';
-  const macGeometry = process.platform !== 'win32';
   const skipped = (name, reason, detail = {}) => { notRun.push({ name, reason, ...detail }); console.log('NOT-RUN', name, reason, JSON.stringify(detail)); };
   async function deadline(label, work, budget = waitBudgetMs()) {
     let timer;
@@ -158,6 +157,7 @@ async function runElectron() {
   ipcMain.handle(DASHBOARD.TITLEBAR_REPORT, () => null);
   session.defaultSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'window-camera-probe.cjs') });
   const windows = [];
+  const requestedSize = new Map(); // window -> requested content size (DIP)
   // The PRODUCT leave guard (electron/leave-guard.cjs) is attached to every
   // dashboard window this harness builds, as main.cjs wireContents does. Real
   // native message boxes cannot be clicked headlessly, so the dialog stub sits
@@ -184,6 +184,7 @@ async function runElectron() {
     win.webContents.on('will-prevent-unload', () => console.log('WILL-PREVENT-UNLOAD window', win.id));
     leaveGuard.attach(win.webContents, { view: 'acceptance window ' + win.id });
     windows.push(win);
+    requestedSize.set(win, { width, height: 720 });
     return win;
   }
   let main = make();
@@ -573,8 +574,19 @@ async function runElectron() {
     await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
     assert.equal(await js(wc, 'heldRequest.captureId'), capture.id);
     await js(wc, `WsShellHost.navigate('/s/boardsession');true`);
-    await waitFor('retired receiver', `document.querySelector('#camera').dataset.camera==='nosession' &&
-      document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement.dataset.rid==='boardsession'`);
+    // Main-shell navigation can briefly drop #camera or reject the evaluation
+    // outright ("Script failed to execute") under Windows display scaling;
+    // both read as "not yet" so this stays a condition wait bounded by the
+    // shared waitUntil deadline. Both conditions remain required.
+    await until('retired receiver', async () => {
+      try {
+        return await js(wc, `document.querySelector('#camera')?.dataset.camera==='nosession' &&
+          document.querySelector('iframe.sframe.on')?.contentDocument?.documentElement.dataset.rid==='boardsession'`);
+      } catch (error) {
+        if (!error.message.includes('Script failed to execute')) throw error;
+        return false;
+      }
+    });
     await cleanCamera();
     assert.equal(await state(), 'idle');
     await js(wc, `WsShellHost.navigate('/s/livesession');true`);
@@ -594,22 +606,29 @@ async function runElectron() {
     pass('4.stale-apply-after-receiver-retirement');
   }
   async function applySecondary() {
-    // 720 DIP square contained in 1100x720 at 125% zoom. The preview
-    // starts 152 CSS px from the left, with a 576x576 CSS target.
     wc.setZoomFactor(1.25);
     secondary.webContents.setZoomFactor(1.25);
     await paint(wc);
+    // Expected viewport, drag, crop rect and image size are derived from native
+    // metrics (content bounds, display scale factor, work area, requested size)
+    // and the applied zoom, never from renderer-measured values; a work-area
+    // clamp or fractional Windows scale is followed by the derivation.
+    const metrics = win => {
+      const contentBounds = win.getContentBounds();
+      const display = screen.getDisplayMatching(win.getBounds());
+      return { contentBounds: { width: contentBounds.width, height: contentBounds.height }, scaleFactor: display.scaleFactor,
+        workArea: display.workArea, requested: requestedSize.get(win) };
+    };
+    const zoom = wc.getZoomFactor();
+    assert.equal(secondary.webContents.getZoomFactor(), zoom);
+    const derived = deriveSecondaryCrop({ main: metrics(main), secondary: metrics(secondary), zoom });
     await hover(secondary.webContents);
     const start = (await events()).length;
     key(secondary.webContents);
     const capture = await frozen(start);
     await assertShortcut(start, secondary);
     const mainViewport = await js(wc, '[innerWidth,innerHeight]');
-    if (macGeometry) {
-      assert.deepEqual(capture.viewport, { width: 576, height: 576 });
-      assert.deepEqual(mainViewport, [880, 576]);
-    }
-    drag(192, 96, 320, 160);
+    drag(...derived.drag);
     await drawing();
     // Drop the first real reply after insertion. The shell must keep the
     // review open until the pinned composer acknowledges the retry. The drop
@@ -661,10 +680,10 @@ async function runElectron() {
     assert.equal(request.source, 'secondary');
     assert.equal(request.note, '');
     const density = await js(secondary.webContents, 'devicePixelRatio');
-    if (macGeometry) {
-      assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
-      assert.deepEqual([request.width, request.height], [128*density, 64*density]);
-    }
+    const measured = { secondaryViewport: capture.viewport, mainViewport, rect: request.rect, size: [request.width, request.height] };
+    const problems = compareSecondaryCrop(derived, measured);
+    assert.deepEqual(problems, [], JSON.stringify({ problems, derived, measured }));
+    assert(Math.abs(density - derived.density) <= 0.01, `secondary devicePixelRatio ${density} != derived ${derived.density}`);
     assert.deepEqual(request.corner, [0,255,0,255]);
     assert.deepEqual(request.center, [0,0,255,255]);
     await waitFor('bounded lost-ack retry', `!document.querySelector('.wcam-layer[aria-busy]') && !!document.querySelector('dialog.wcam-layer:modal .wcam-feedback[role="alert"]')?.textContent`);
@@ -679,9 +698,13 @@ async function runElectron() {
     assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
     assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['']);
     assert.equal(await js(wc, `(${receiver}.activeElement === ${receiver}.querySelector('#ctext + .wsc-editor'))`), true);
-    if (macGeometry) pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
-    else skipped('4.secondary-zoom-crop-geometry', MAC_GEOMETRY, { viewport:capture.viewport, mainViewport, rect:request.rect,
-      size:[request.width, request.height], density, rest:'pinned ack/retry assertions ran' });
+    pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density, zoom, exact:derived.exact, tolerance:derived.tolerance,
+      main:{ contentBounds:derived.main.contentBounds, scaleFactor:derived.main.scaleFactor, workArea:derived.main.workArea,
+        requested:derived.main.requested, clamped:derived.main.clamped },
+      secondary:{ contentBounds:derived.secondary.contentBounds, scaleFactor:derived.secondary.scaleFactor, workArea:derived.secondary.workArea,
+        requested:derived.secondary.requested, clamped:derived.secondary.clamped },
+      derived:{ drag:derived.drag, rect:derived.rect, size:derived.size, density:derived.density,
+        secondaryViewport:derived.secondaryViewport, mainViewport:derived.mainViewport }, measured });
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);
   }
@@ -1223,7 +1246,12 @@ async function runElectron() {
       try {
         await win.loadURL(peerBase); target.setZoomFactor(1.25); await paint(target);
         const declared = await js(target, `({rect:WsDesktopCaps.has('capture.rect.v1'),host:WsDesktopCaps.has('capture.window.v1'),
-          api:typeof window.wsWindowCamera?.arm==='function',density:devicePixelRatio,width:innerWidth,height:innerHeight})`);
+          api:typeof window.wsWindowCamera?.arm==='function',density:devicePixelRatio,width:innerWidth,height:innerHeight,
+          exact:[visualViewport.width,visualViewport.height]})`);
+        // innerWidth/innerHeight round a fractional CSS viewport (e.g. a work-area
+        // clamped window at Windows 150%: 603 px / 1.875 = 321.6); the native
+        // capture size follows the exact viewport. No scrollbar: exact ~ inner.
+        assert(declared.exact.every((v, i) => Math.abs(v - [declared.width, declared.height][i]) < 1), JSON.stringify(declared));
         assert(declared.rect); assert.equal(declared.host, host === 'current');
         assert.equal(declared.api, host === 'current' && preload === 'current');
         const availability = await js(target, `(async()=>{const m=await import(${JSON.stringify(peerBase + 'camera.mjs')});return m.cameraAvailability(WsDesktopCaps,window.wsWindowCamera,true)})()`);
@@ -1233,7 +1261,7 @@ async function runElectron() {
           assert.equal(answer.ok, true, answer.error);
           assert.deepEqual(Object.keys(answer).sort(), ['ok', 'png_base64']);
           const png = Buffer.from(answer.png_base64, 'base64');
-          const expected = (name === 'rect' ? [32, 40] : [declared.width, declared.height]).map(n => Math.round(n * declared.density));
+          const expected = (name === 'rect' ? [32, 40] : declared.exact).map(n => Math.round(n * declared.density));
           assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected);
           pixel(png, 1, 1, name === 'rect' ? [255, 0, 0, 255] : [0, 255, 0, 255]);
           if (name !== 'rect') pixel(png, 25 * declared.density, 25 * declared.density, [255, 0, 0, 255]);
