@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 4711db78caf0a499
 sage-review-design-reviewed: 4711db78caf0a499
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # File explorer: drop the non-git '—' mark and keep .gmk on one row
