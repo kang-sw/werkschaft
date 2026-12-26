@@ -22,6 +22,13 @@ import (
 const snapshotLimit = 256
 const configRevalidate = 2 * time.Second
 
+// watchedDirLimit bounds live directory watchers. It is a package variable so
+// tests can lower it. It sits clearly above the hot working set (global config,
+// clone proj/<rootID> dirs and currently leased worktrees per ticket decision
+// (8501)) while bounding watcher chains, FDs and goroutines well below
+// snapshotLimit.
+var watchedDirLimit = 64
+
 var snapshots struct {
 	sync.Mutex
 	files  map[string]*fileSnapshot
@@ -180,6 +187,8 @@ func configSnapshotWithIDLocked(path string, probedID *wsstate.FileID) (*fileSna
 	dir := filepath.Dir(path)
 	d := snapshots.dirs[dir]
 	if d == nil {
+		for len(snapshots.dirs) >= watchedDirLimit && evictLRUConfigDirLocked() {
+		}
 		d = &configDirectory{}
 		snapshots.dirs[dir] = d
 		d.start(dir, now, probedID)
@@ -220,6 +229,116 @@ func configSnapshotWithIDLocked(path string, probedID *wsstate.FileID) (*fileSna
 	snap.err = err
 	snapshots.files[path] = snap
 	return snap, err
+}
+
+// dropConfigDirectoryLocked removes every cached file of dir, stops its
+// watcher (under the snapshots lock, like CloseWatchers) and forgets the dir.
+func dropConfigDirectoryLocked(dir string) {
+	for path := range snapshots.files {
+		if filepath.Dir(path) == dir {
+			delete(snapshots.files, path)
+		}
+	}
+	clear(snapshots.merged)
+	stopConfigDirectoryLocked(dir)
+}
+
+func stopConfigDirectoryLocked(dir string) {
+	if d := snapshots.dirs[dir]; d != nil {
+		if d.stop != nil {
+			d.stop()
+			d.stop = nil
+		}
+		delete(snapshots.dirs, dir)
+	}
+}
+
+// evictLRUConfigDirLocked drops the least recently used watched directory.
+// Recency is the newest used stamp among its cached files; a directory with no
+// files counts as 0. The directory being created is not yet in the map.
+func evictLRUConfigDirLocked() bool {
+	recency := make(map[string]uint64, len(snapshots.dirs))
+	for dir := range snapshots.dirs {
+		recency[dir] = 0
+	}
+	for path, snap := range snapshots.files {
+		dir := filepath.Dir(path)
+		if cur, ok := recency[dir]; ok && snap.used > cur {
+			recency[dir] = snap.used
+		}
+	}
+	victim, oldest, found := "", ^uint64(0), false
+	for dir, used := range recency {
+		if used < oldest || (used == oldest && dir < victim) {
+			victim, oldest, found = dir, used, true
+		}
+	}
+	if !found {
+		return false
+	}
+	dropConfigDirectoryLocked(victim)
+	return true
+}
+
+// ForgetRoot is a best-effort, idempotent cache trim for a worktree root that
+// is being released or removed. It drops every cached config file entry and
+// directory watcher at or beneath root, joining watcher goroutines and closing
+// their OS handles; a later read transparently re-arms. It is safe to call
+// while the caller holds unrelated (non-wsconfig) locks, and must never be
+// called from a wsdirwatch callback.
+func ForgetRoot(root string) {
+	if strings.TrimSpace(root) == "" {
+		return
+	}
+	// Spelling variants touch the filesystem; compute them outside the lock.
+	raw := notifyRawPath(root)
+	variants := []string{raw}
+	if canonical := resolveCanonicalNotifyKey(raw); canonical != "" && canonical != raw {
+		variants = append(variants, canonical)
+	}
+	p := nativeConfigPathProbe()
+	beneath := func(path string) bool {
+		for _, v := range variants {
+			if p.withinRoot(path, v) {
+				return true
+			}
+		}
+		return false
+	}
+	snapshots.Lock()
+	defer snapshots.Unlock()
+	removed := false
+	for path := range snapshots.files {
+		if beneath(path) {
+			delete(snapshots.files, path)
+			removed = true
+		}
+	}
+	for dir := range snapshots.dirs {
+		if beneath(dir) {
+			stopConfigDirectoryLocked(dir)
+			removed = true
+		}
+	}
+	if removed {
+		clear(snapshots.merged)
+	}
+}
+
+// withinRoot reports whether path equals root or lies beneath it. It walks
+// ancestors, so /x/wt never matches /x/wt2.
+func (p configPathProbe) withinRoot(path, root string) bool {
+	path, root = filepath.Clean(path), filepath.Clean(root)
+	for {
+		if p.watchNameEqual(path, root) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 func evictConfigSnapshotLocked() {
