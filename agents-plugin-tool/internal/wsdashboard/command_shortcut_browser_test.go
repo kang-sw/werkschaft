@@ -18,8 +18,10 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsalarm"
+	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
@@ -88,6 +90,15 @@ func (h *commandBrowserAgentHost) AgentRecord(id string) (AgentRecordSnapshot, b
 	defer h.mu.Unlock()
 	rec, ok := h.records[id]
 	return rec, ok
+}
+
+// commandBrowserExec adds the changes delta to the job fake, over an empty set.
+type commandBrowserExec struct{ *execTreeFake }
+
+func (s *commandBrowserExec) OpenTreeGeneration(id string) (uint64, error) { return s.Open(id) }
+
+func (s *commandBrowserExec) HUDChanges(_ execjob.HUDScope, cursor string) (execjob.HUDDelta, error) {
+	return execjob.HUDDelta{Cursor: "current", Reset: cursor != "current"}, nil
 }
 
 type commandBrowserMiniManager struct {
@@ -329,10 +340,30 @@ func TestCommandShortcutAndMiniFrameBrowser(t *testing.T) {
 	// Wire standard hosted command/job services using existing package test fakes
 	// so hosted session pages do not hit 503/404 on /composer-exec, /user-commands, or /exec/jobs.
 	f.d.SetComposerExec(&composerFake{jobs: map[string]ComposerJob{}})
-	f.d.SetExecJobs(&execJobsFake{
+	// The shell, the schedule strip and the exec model read locks, cron and
+	// the exec changes delta.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f.d.SetLockService(wakeLockService{projection})
+	sched := openCronScheduler(t, filepath.Join(t.TempDir(), wscron.StoreName), &cronTestClock{now: cronTestStart})
+	t.Cleanup(func() {
+		sched.SetOnChange(nil)
+		_ = sched.Close()
+	})
+	sched.SetOnChange(f.d.CronChanged)
+	f.d.SetCron(cronTestService{s: sched})
+	f.d.SetExecJobs(&commandBrowserExec{&execTreeFake{execJobsFake: &execJobsFake{
 		jobs: map[string][]execjob.HostedSummary{},
 		out:  map[string]execjob.HostedOutput{},
-	})
+	}}})
 	ucReg, err := wsusercmd.Open(filepath.Join(t.TempDir(), wsusercmd.StoreName), f.d.UserCommandsChanged)
 	if err != nil {
 		t.Fatal(err)
