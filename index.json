@@ -630,7 +630,14 @@
       }
     },
     "261227-bug-exec-chips-missing-in-badge-strip": {
-      "registered_at": "2026-12-26T17:42:32Z"
+      "registered_at": "2026-12-26T17:42:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T18:29:56Z"
+      }
     },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
