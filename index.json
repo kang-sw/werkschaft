@@ -424,7 +424,14 @@
       "registered_at": "2026-12-26T10:41:50Z"
     },
     "261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub": {
-      "registered_at": "2026-12-26T10:40:18Z"
+      "registered_at": "2026-12-26T10:40:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T11:44:31Z"
+      }
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
