@@ -78,7 +78,7 @@ declare namespace ws {
      * Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.
      * @returnsGo mcp.openCardResult
      * @tier 2
-     * @brief Open a file or folder card in this session's dashboard page.
+     * @brief Show the user a file or folder card.
      */
     function open_card(args: {
       /** preview shows one file (path). explorer shows one directory (dir). */

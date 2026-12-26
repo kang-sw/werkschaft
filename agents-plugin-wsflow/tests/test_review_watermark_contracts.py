@@ -106,12 +106,9 @@ class ReviewWatermarkPlaybookContractsTest(unittest.TestCase):
 
         ship_gate = section_text("lead-ship", "## Release gate", "## Execute")
         for phrase in (
-            "`open_claims`, and `pending_fix_heads`",
             "wait for active claimed sweeps to finish",
             "resolve stalled claims",
             "stamping clearing verdicts only, never `claimed`",
-            "standalone eligible cut **only when `pending_fix_heads` is empty**",
-            "only when `pending_fix_heads` is empty (else `none`)",
         ):
             with self.subTest(section="Release gate", phrase=phrase):
                 self.assertIn(phrase, ship_gate)

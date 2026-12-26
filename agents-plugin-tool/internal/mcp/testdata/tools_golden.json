@@ -3848,12 +3848,16 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.",
+    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. With candidate, JSON adds candidate, unreviewed_count (commits reachable from candidate but not the frontier, or all history without one) and eligible_cut (the frontier head when it is a pass or concern with no pending fixes and an ancestor of candidate, else absent); text adds a gate facts line. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "bootstrap": {
           "description": "Opt in to creating a baseline at HEAD only for an empty ledger. Otherwise read only.",
           "type": "boolean"
+        },
+        "candidate": {
+          "description": "Release candidate revision for gate facts; resolved to a full SHA. Unresolvable fails.",
+          "type": "string"
         },
         "format": {
           "description": "\"json\" for structured output.",
