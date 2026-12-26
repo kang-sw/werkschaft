@@ -670,6 +670,9 @@
         }
       }
     },
+    "261227-bug-script-line-start-map-over-size-ceiling": {
+      "registered_at": "2026-12-26T17:35:12Z"
+    },
     "261227-bug-window-resize-cancels-armed-capture": {
       "registered_at": "2026-12-26T16:13:34Z",
       "lease": {
