@@ -130,3 +130,24 @@ Verification:
 - **Tracker:** the nil path allocates nothing (`testing.AllocsPerRun`); a panicking handler leaves no in-flight entry; an unregistered tool name is stored as `unknown`; a `ws/call` keeps its outer name; a sidecar built from calls with secret-looking names and arguments contains none of that text.
 - **Race:** targeted `-race` runs over the detector, writer and tracker tests.
 - **Live check** with `WS_MCP_DASHBOARD_PPROF=1`: the baseline appears with the expected permissions, `/api/self/metrics` shows the new fields, and `go tool pprof` reads the file.
+
+### Result (98fe649c89) - 2026-12-26
+
+Landed in `145ad1a1fa`, `7fc72899eb`, `315688d44a`, `c47e37b54d`, `6965bd340c`, `7166fa76eb`, `74c608dbc4` and `355ce96140`; `98fe649c89` integrates develop `9b330261a4`.
+
+- **Metrics:** `/api/self/metrics` keeps GC count, allocation delta and bucket RSS peak in history, next to the rationale cache counters from develop.
+- **Capture:** with `WS_MCP_DASHBOARD_PPROF=1` the daemon writes a baseline, a step and a follow-up heap profile, each with a JSON sidecar, through one writer goroutine. With profiling off it creates no goroutine, directory or file.
+- **Attribution:** the sidecar lists in-flight and recent MCP calls by registered tool name, times and sizes only.
+- **Documentation:** scenario row 118 and the Automatic Heap Profiles section in `ws-mcp.md`.
+
+Decision: the follow-up runs at the second GC after the trigger (8505). A 100 MiB burst showed 0, 0 and 100 MiB in the heap profile at trigger +0, +1 and +2 GCs on go1.23.12 and go1.26.2.
+
+Verification:
+- Targeted `-race` on `98fe649c89` over `wsostelemetry`, `wsdashboard`, `mcp` and `cmd/ws-mcp`: pass, no skips. Compat tests in `internal/mcp` and the test guards in `wstestutil`: pass. `go vet` for the host and for Windows: clean.
+- Live check on an isolated daemon before the merge: a 2 s `do` script raised RSS by 230 MiB, the step was saved within one sample and its sidecar listed the `do` call. At `7166fa76eb` the step was at GC 22 and the follow-up at GC 24; the profile attributed 86% of allocated bytes to `goja.allocByteSlice`. Directory `0700`, files `0600`.
+- Review: four lenses on `7166fa76eb`, a second round on the repairs and a check of the merge, all clean.
+
+Known limits:
+- Only RSS growth triggers a step, so a burst that reuses resident memory is visible in `alloc_bytes_delta` but saves no profile.
+- After a large backward wall-clock change, the follow-up can be late, a new capture can be pruned early and baselines pause until the old due time.
+- The on/off wiring in `cmd/ws-mcp/dashboard.go` is covered by the live check only.
