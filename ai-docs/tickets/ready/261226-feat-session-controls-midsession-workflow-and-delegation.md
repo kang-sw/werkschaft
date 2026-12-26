@@ -6,6 +6,7 @@ related:
   261218-feat-session-launch-mode-pin-and-forced-rotation-banner: prerequisite (landed launch pin, apply-workflow-mode forced rotation, stale banner)
   261224-feat-computer-use-remote-ssh-and-toggle-split: soft overlap (ready/; also edits session-controls-panel.ts rights column, permission meter, session-controls-live.ts wire map); no hard ordering, whichever lands second re-anchors
   261224-feat-ws-curl-domain-auth-store-and-secret-modal: soft overlap (ready/; adds .d-sc-sub slot selector under curlAccess in session-controls-panel.ts and session-controls-live.ts); no hard ordering, whichever lands second re-anchors
+  261226-feat-session-controls-compaction-hold-toggle: soft overlap (adds the 500ms hold for live controls that compact the session, through the bindCompacting helper in session-controls-panel.ts); the mode selector and mode reset here hold for 500ms, the posture switch and its reset stay a single click
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c0adb7854708b56f
@@ -71,6 +72,7 @@ Verified code anchors (Go paths under `agents-plugin-tool/internal/`, frontend p
 - Skip `/lead-mockup` unless the Owner requests A/B (existing dashboard surface; see `live-ui-workflow.md`).
 - The new rows are disabled for viewers without `can_control` and the route is local+own gated server-side ((8922)).
 - wsflow option disabled on plain (non-Git) folders; prefer_subagent stays 2-state on|off (landed (7491)).
+- The mode selector and the mode "Follow workspace default" reset queue a rotation, so on a live session both need a 500ms hold: bind them with `bindCompacting` in `session-controls-panel.ts` (`COMPACTION_HOLD_MS` in `lib/hold-confirm.ts`), which takes the button and its confirm action. `draw()` cancels a pending hold when a row is disabled or its value changes; a control drawn any other way must cancel its own. The posture switch and its reset do not compact and stay a single click (Owner (7759)=a; `261226-feat-session-controls-compaction-hold-toggle` (9542)).
 - Baseline `v0.56.2` verified (see Background): `workflow.mode` session overrides resolved and wrote there; `workflow.prefer_subagent` was global-only, so old resolvers ignore the session posture override (already covered by Row 84). Amend Row 70/84 prose rather than hardcoding row numbers.
 - Out of scope: non-lead/child sessions, any third posture state, changes to `/api/config/set|reset` and `apply-workflow-mode`.
 - Policy (7569)=a: only targeted `go test -race -run '^...'` on touched concurrent Go code; no unfiltered mega-package `-race`.

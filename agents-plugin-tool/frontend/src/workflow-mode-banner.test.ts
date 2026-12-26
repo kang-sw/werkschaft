@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRequire } from "node:module";
 import {
   createWorkflowModeBanner,
   workflowModeApplyBody,
@@ -11,6 +12,45 @@ import {
   type WorkflowModeBannerState,
 } from "./workflow-mode-banner.ts";
 import type { LayoutJob, LayoutPhase, LayoutScheduler, LayoutTicket } from "./lib/layout-scheduler.ts";
+
+const require = createRequire(import.meta.url);
+const fixture = require("../../internal/wsdashboard/testdata/session-controls-fixture.cjs");
+
+/** Listener list plus dispatch, enough for the real hold-confirm.js. */
+class FakeTarget {
+  private readonly handlers = new Map<string, Array<(e: any) => void>>();
+  addEventListener(type: string, fn: (e: any) => void): void {
+    this.handlers.set(type, [...(this.handlers.get(type) ?? []), fn]);
+  }
+  removeEventListener(type: string, fn: (e: any) => void): void {
+    this.handlers.set(type, (this.handlers.get(type) ?? []).filter((item) => item !== fn));
+  }
+  emit(type: string, event: any): void {
+    for (const fn of [...(this.handlers.get(type) ?? [])]) fn(event);
+  }
+}
+
+function fakeEvent(target: unknown, props: Record<string, unknown> = {}) {
+  const event = {
+    target,
+    button: 0,
+    isPrimary: true,
+    pointerId: 1,
+    defaultPrevented: false,
+    stopped: false,
+    ...props,
+    preventDefault() {
+      event.defaultPrevented = true;
+    },
+    stopPropagation() {
+      event.stopped = true;
+    },
+    stopImmediatePropagation() {
+      event.stopped = true;
+    },
+  };
+  return event;
+}
 
 class FakeScheduler implements LayoutScheduler {
   readonly reads: Array<{ fn: () => void; job: LayoutJob }> = [];
@@ -101,6 +141,21 @@ class FakeElement {
   readonly children: FakeElement[] = [];
   readonly attrs = new Map<string, string>();
   focusCount = 0;
+  readonly nodeType = 1;
+  hidden = false;
+  readonly events = new FakeTarget();
+  readonly style = { setProperty() {}, removeProperty() {} };
+  readonly classList = {
+    contains: (name: string) => this.className.split(/\s+/).includes(name),
+    add: (...names: string[]) => names.forEach((name) => this.classList.toggle(name, true)),
+    remove: (...names: string[]) => names.forEach((name) => this.classList.toggle(name, false)),
+    toggle: (name: string, on: boolean) => {
+      const set = new Set(this.className.split(/\s+/).filter(Boolean));
+      if (on) set.add(name);
+      else set.delete(name);
+      this.className = [...set].join(" ");
+    },
+  };
 
   constructor(tagName: string, doc: FakeDocument) {
     this.tagName = tagName.toUpperCase();
@@ -114,6 +169,18 @@ class FakeElement {
       cur = cur.parentNode;
     }
     return false;
+  }
+
+  addEventListener(type: string, fn: (e: any) => void): void {
+    this.events.addEventListener(type, fn);
+  }
+
+  removeEventListener(type: string, fn: (e: any) => void): void {
+    this.events.removeEventListener(type, fn);
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
   }
 
   setAttribute(name: string, value: string): void {
@@ -234,7 +301,15 @@ class FakeElement {
 
 class FakeDocument {
   readonly scheduler = new FakeScheduler();
-  readonly defaultView = { wsLayoutScheduler: this.scheduler };
+  readonly windowEvents = new FakeTarget();
+  readonly defaultView: Record<string, unknown> = {
+    wsLayoutScheduler: this.scheduler,
+    addEventListener: (type: string, fn: (e: any) => void) => this.windowEvents.addEventListener(type, fn),
+    removeEventListener: (type: string, fn: (e: any) => void) => this.windowEvents.removeEventListener(type, fn),
+  };
+  readonly timers: Array<{ id: number; ms: number; fn: () => void }> = [];
+  private nextTimer = 1;
+  hidden = false;
   readonly root: FakeElement;
   readonly listeners = new Map<string, Set<(e: Event) => void>>();
   activeElement: FakeElement | null = null;
@@ -242,6 +317,74 @@ class FakeDocument {
 
   constructor() {
     this.root = new FakeElement("div", this);
+  }
+
+  get body(): FakeElement {
+    return this.root;
+  }
+
+  setTimeout = (fn: () => void, ms: number): number => {
+    const id = this.nextTimer++;
+    this.timers.push({ id, ms, fn });
+    return id;
+  };
+
+  clearTimeout = (id: number): void => {
+    const index = this.timers.findIndex((timer) => timer.id === id);
+    if (index >= 0) this.timers.splice(index, 1);
+  };
+
+  armed(ms: number): number {
+    return this.timers.filter((timer) => timer.ms === ms).length;
+  }
+
+  fireTimer(ms: number): void {
+    const timer = this.timers.find((entry) => entry.ms === ms);
+    assert.ok(timer, ms + "ms hold timer must be armed");
+    this.clearTimeout(timer.id);
+    timer.fn();
+  }
+
+  pointerDown(el: FakeElement): void {
+    const event = fakeEvent(el);
+    this.windowEvents.emit("pointerdown", event);
+    el.events.emit("pointerdown", event);
+  }
+
+  pointerUp(el: FakeElement): void {
+    this.windowEvents.emit("pointerup", fakeEvent(el));
+  }
+
+  pointerCancel(el: FakeElement): void {
+    this.windowEvents.emit("pointercancel", fakeEvent(el));
+  }
+
+  /** hold-confirm.js watches element blur from the document's capture phase. */
+  blur(el: FakeElement): void {
+    for (const fn of [...(this.listeners.get("blur") ?? [])]) fn(fakeEvent(el) as unknown as Event);
+  }
+
+  /** Window capture, then the focused element, then document listeners. */
+  keyDownOn(el: FakeElement, key: string, repeat = false): { defaultPrevented: boolean } {
+    const event = fakeEvent(el, { key, repeat });
+    this.windowEvents.emit("keydown", event);
+    if (event.stopped) return event;
+    el.events.emit("keydown", event);
+    for (const fn of [...(this.listeners.get("keydown") ?? [])]) fn(event as unknown as Event);
+    return event;
+  }
+
+  keyUpOn(el: FakeElement, key: string): void {
+    this.windowEvents.emit("keyup", fakeEvent(el, { key }));
+  }
+
+  /** Window capture first; a hold cancelled by Escape swallows the key. */
+  pressEscape(el: FakeElement): void {
+    const event = fakeEvent(el, { key: "Escape" });
+    this.windowEvents.emit("keydown", event);
+    if (event.stopped) return;
+    el.events.emit("keydown", event);
+    for (const fn of [...(this.listeners.get("keydown") ?? [])]) fn(event as unknown as Event);
   }
 
   createElement(tag: string): FakeElement {
@@ -267,9 +410,11 @@ class FakeDocument {
   }
 
   click(target: FakeElement): void {
-    const event = { target } as unknown as Event;
+    const event = fakeEvent(target);
+    target.events.emit("click", event);
+    if (event.stopped) return;
     for (const fn of [...(this.listeners.get("click") ?? [])]) {
-      fn(event);
+      fn(event as unknown as Event);
     }
   }
 
@@ -293,8 +438,30 @@ class FakeDocument {
   }
 }
 
-function createFixture(opts: { pinned?: boolean; live?: boolean; attachAnchor?: boolean } = {}) {
+function createFixture(opts: { pinned?: boolean; live?: boolean; attachAnchor?: boolean; hold?: boolean } = {}) {
   const doc = new FakeDocument();
+  const attached: Array<{ el: FakeElement; duration: unknown; rejectText: unknown }> = [];
+  let destroyed = 0;
+  if (opts.hold !== false) {
+    const api = fixture.installHoldConfirm({
+      window: doc.defaultView,
+      document: doc,
+      setTimeout: doc.setTimeout,
+      clearTimeout: doc.clearTimeout,
+    });
+    const attach = api.attach;
+    api.attach = (el: FakeElement, options: any) => {
+      attached.push({ el, duration: options.duration, rejectText: options.rejectText });
+      const controller = attach(el, options);
+      return {
+        ...controller,
+        destroy() {
+          destroyed++;
+          controller.destroy();
+        },
+      };
+    };
+  }
   const convo = doc.createElement("div");
   doc.root.appendChild(convo);
   const qcbox = doc.createElement("div");
@@ -357,6 +524,17 @@ function createFixture(opts: { pinned?: boolean; live?: boolean; attachAnchor?: 
     ctl,
     posts,
     errors,
+    attached,
+    /** Controllers created and not yet destroyed. */
+    liveControllers: () => attached.length - destroyed,
+    holdAct(act: string): void {
+      const btn = this.button(act);
+      assert.ok(btn, `expected button[data-wm-act="${act}"]`);
+      doc.pointerDown(btn);
+      doc.fireTimer(500);
+      doc.pointerUp(btn);
+      doc.click(btn);
+    },
     readPhasesSeen,
     get refreshCount() {
       return refreshCount;
@@ -584,16 +762,18 @@ test("Compact & Apply handles loading/queued, already_applied immediate clear, 4
   f.ctl.draw(staleState());
   f.doc.scheduler.drain();
 
-  // Click apply: sends { expected_mode: "vanilla" }, enters loading state, disables apply button.
+  // Hold apply: sends { expected_mode: "vanilla" }, enters loading state, disables apply button.
   f.button("apply")!.focus();
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   assert.equal(f.posts.length, 1);
   assert.deepEqual(f.posts[0]!.body, { expected_mode: "vanilla" });
   assert.equal(f.button("apply")?.disabled, true);
   assert.equal(f.button("apply")?.getAttribute("aria-busy"), "true");
   assert.equal(f.button("apply")?.textContent, "js.workflow_mode.banner.applying");
-  // Duplicate click while pending is ignored.
+  // A duplicate hold while pending is ignored.
+  f.doc.pointerDown(f.button("apply")!);
+  assert.equal(f.doc.armed(500), 0);
   f.clickAct("apply");
   assert.equal(f.posts.length, 1);
 
@@ -612,7 +792,7 @@ test("Compact & Apply handles loading/queued, already_applied immediate clear, 4
 
   // 409 expected_mode_mismatch renders mismatch alert, keeps focus accessible, and refreshes.
   f.button("apply")!.focus();
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   assert.equal(f.posts.length, 2);
   f.posts[1]!.done(409, null, "expected_mode_mismatch");
@@ -624,7 +804,7 @@ test("Compact & Apply handles loading/queued, already_applied immediate clear, 4
   assert.equal(f.doc.activeElement, f.button("apply"));
 
   // 409 conversation_busy renders busy alert and refreshes.
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   f.posts[2]!.done(409, null, "conversation_busy");
   f.doc.scheduler.drain();
@@ -633,7 +813,7 @@ test("Compact & Apply handles loading/queued, already_applied immediate clear, 4
   assert.equal(f.card()!.querySelector(".wm-err")?.textContent, "js.workflow_mode.banner.conflict_busy");
 
   // 500 surfaces error inline and calls host.error without triggering refresh.
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   f.posts[3]!.done(500, null, "disk full");
   f.doc.scheduler.drain();
@@ -643,7 +823,7 @@ test("Compact & Apply handles loading/queued, already_applied immediate clear, 4
   assert.equal(f.card()!.querySelector(".wm-err")?.textContent, "disk full");
 
   // 200 already_applied clears banner immediately and refreshes.
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   f.posts[4]!.done(200, { ok: true, status: "already_applied", mode: "vanilla" }, "");
   f.doc.scheduler.drain();
@@ -658,7 +838,7 @@ test("session reset, stale current() guard, and dispose drop pending work and ig
   assert.ok(f.card());
 
   // Start POST, then reset() before completion -> cancels owner, removes card, ignores late callback.
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   assert.equal(f.posts.length, 1);
   f.ctl.reset();
@@ -674,7 +854,7 @@ test("session reset, stale current() guard, and dispose drop pending work and ig
   // Stale current() guard drops late response after session swap.
   f.ctl.draw(staleState({ id: "lead-2" }));
   f.doc.scheduler.drain();
-  f.clickAct("apply");
+  f.holdAct("apply");
   f.doc.scheduler.drain();
   f.setLive(false);
   f.posts[1]!.done(500, null, "late error");
@@ -696,4 +876,212 @@ test("session reset, stale current() guard, and dispose drop pending work and ig
   f.ctl.draw(staleState({ id: "lead-4" }));
   f.doc.scheduler.drain();
   assert.equal(f.card(), null);
+});
+
+function drawn(opts: Parameters<typeof createFixture>[0] = {}) {
+  const f = createFixture(opts);
+  f.ctl.draw(staleState());
+  f.doc.scheduler.drain();
+  return f;
+}
+
+test("apply ignores a click and an early release, then posts once after a 500ms hold", () => {
+  const f = drawn();
+  const apply = f.button("apply")!;
+  assert.deepEqual(f.attached.map((a) => [a.el, a.duration, a.rejectText]), [[apply, 500, "js.hold.hint"]]);
+  assert.equal(apply.getAttribute("title"), "js.hold.hint");
+  assert.equal(apply.getAttribute("aria-description"), "js.hold.hint");
+
+  f.clickAct("apply");
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 0);
+
+  f.doc.pointerDown(apply);
+  assert.equal(apply.getAttribute("data-hold-state"), "holding");
+  f.doc.pointerUp(apply);
+  f.doc.click(apply);
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 0);
+  assert.equal(f.doc.root.querySelector(".d-hold-reject-badge")?.textContent, "js.hold.hint");
+
+  f.doc.pointerDown(apply);
+  f.doc.fireTimer(500);
+  assert.equal(f.posts.length, 0, "readiness alone does not post");
+  f.doc.pointerUp(apply);
+  f.doc.click(apply);
+  f.doc.scheduler.drain();
+  assert.deepEqual(f.posts.map((p) => p.body), [{ expected_mode: "vanilla" }]);
+});
+
+const teardowns: Array<[string, (f: ReturnType<typeof createFixture>) => void]> = [
+  ["a re-render", (f) => {
+    f.ctl.draw(staleState({ workflow_mode_effective: "custom" }));
+    f.doc.scheduler.drain();
+  }],
+  ["reset()", (f) => f.ctl.reset()],
+  ["dispose()", (f) => f.ctl.dispose()],
+  ["pointercancel", (f) => f.doc.pointerCancel(f.button("apply")!)],
+  ["blur", (f) => f.doc.blur(f.button("apply")!)],
+];
+
+for (const [name, teardown] of teardowns) {
+  for (const phase of ["holding", "ready"]) {
+    test(`apply ${phase} hold is dropped by ${name}`, () => {
+      const f = drawn();
+      const apply = f.button("apply")!;
+      f.doc.pointerDown(apply);
+      if (phase === "ready") f.doc.fireTimer(500);
+      assert.equal(apply.getAttribute("data-hold-state"), phase);
+      teardown(f);
+      assert.equal(apply.getAttribute("data-hold-state"), null);
+      assert.equal(f.doc.armed(500), 0);
+      f.doc.pointerUp(apply);
+      f.doc.click(apply);
+      f.doc.scheduler.drain();
+      assert.equal(f.posts.length, 0);
+      // Only a re-rendered card keeps a controller.
+      assert.equal(f.liveControllers(), f.card() ? 1 : 0);
+    });
+  }
+}
+
+test("apply ignores a duplicate hold while pending or queued", () => {
+  const f = drawn();
+  f.holdAct("apply");
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 1);
+  for (const phase of ["pending", "queued"]) {
+    if (phase === "queued") {
+      f.posts[0]!.done(200, { ok: true, status: "queued", from_mode: "wsflow", to_mode: "vanilla" }, "");
+      f.doc.scheduler.drain();
+    }
+    const apply = f.button("apply")!;
+    assert.equal(apply.disabled, true, phase);
+    f.doc.pointerDown(apply);
+    assert.equal(f.doc.armed(500), 0, phase);
+    f.doc.pointerUp(apply);
+    f.doc.click(apply);
+    f.doc.scheduler.drain();
+    assert.equal(f.posts.length, 1, phase);
+  }
+});
+
+test("Later and Escape still dismiss a card with an armed hold control", () => {
+  const later = drawn();
+  later.clickAct("later");
+  later.doc.scheduler.drain();
+  assert.equal(later.card(), null);
+  assert.equal(later.liveControllers(), 0);
+
+  const esc = drawn();
+  esc.doc.pressEscape(esc.button("apply")!);
+  esc.doc.scheduler.drain();
+  assert.equal(esc.card(), null);
+  assert.equal(esc.liveControllers(), 0);
+
+  // During a hold the first Escape cancels the gesture, the second dismisses.
+  const held = drawn();
+  const apply = held.button("apply")!;
+  held.doc.pointerDown(apply);
+  held.doc.pressEscape(apply);
+  held.doc.scheduler.drain();
+  assert.equal(apply.getAttribute("data-hold-state"), null);
+  assert.ok(held.card());
+  held.doc.pressEscape(apply);
+  held.doc.scheduler.drain();
+  assert.equal(held.card(), null);
+  assert.equal(held.posts.length, 0);
+});
+
+test("without WsHoldConfirm apply is disabled and a click posts nothing", () => {
+  const f = drawn({ hold: false });
+  assert.equal(f.button("apply")?.disabled, true);
+  // A control that cannot be held must not advertise the hold.
+  assert.equal(f.button("apply")?.getAttribute("title"), null);
+  assert.equal(f.button("apply")?.getAttribute("aria-description"), null);
+  f.clickAct("apply");
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 0);
+  f.clickAct("later");
+  f.doc.scheduler.drain();
+  assert.equal(f.card(), null);
+});
+
+test("a target that changed before the next draw confirms the mode shown on the held card", () => {
+  const f = drawn();
+  const apply = f.button("apply")!;
+  f.doc.pointerDown(apply);
+  f.doc.fireTimer(500);
+  f.ctl.draw(staleState({ workflow_mode_effective: "custom" }));
+  f.doc.pointerUp(apply);
+  assert.deepEqual(f.posts.map((p) => p.body), [{ expected_mode: "vanilla" }]);
+});
+
+for (const [name, next] of [
+  ["null", null],
+  ["compacting", staleState({ compacting: true })],
+  ["another lead", staleState({ id: "lead-2" })],
+] as const) {
+  test(`a state that turns ${name} before the next draw posts nothing`, () => {
+    const f = drawn();
+    const apply = f.button("apply")!;
+    f.doc.pointerDown(apply);
+    f.doc.fireTimer(500);
+    f.ctl.draw(next);
+    f.doc.pointerUp(apply);
+    f.doc.scheduler.drain();
+    assert.equal(f.posts.length, 0);
+  });
+}
+
+test("Later clicked before the next draw keeps a ready hold from posting", () => {
+  const f = drawn();
+  const apply = f.button("apply")!;
+  f.doc.pointerDown(apply);
+  f.doc.fireTimer(500);
+  f.clickAct("later");
+  assert.equal(apply.getAttribute("data-hold-state"), "ready", "the card is not redrawn yet");
+  f.doc.pointerUp(apply);
+  assert.equal(f.posts.length, 0);
+  f.doc.scheduler.drain();
+  assert.equal(f.card(), null);
+  assert.equal(f.posts.length, 0);
+});
+
+for (const [name, key] of [["Enter", "Enter"], ["Space", " "]] as const) {
+  test(`apply posts once after a 500ms ${name} hold`, () => {
+    const f = drawn();
+    const apply = f.button("apply")!;
+    assert.equal(f.doc.keyDownOn(apply, key).defaultPrevented, true, "no native click");
+    assert.equal(apply.getAttribute("data-hold-state"), "holding");
+    f.doc.fireTimer(500);
+    f.doc.keyDownOn(apply, key, true);
+    assert.equal(f.doc.armed(500), 0, "a repeat does not rearm");
+    assert.equal(f.posts.length, 0, "readiness alone does not post");
+    f.doc.keyUpOn(apply, key);
+    f.doc.keyUpOn(apply, key);
+    f.doc.scheduler.drain();
+    assert.deepEqual(f.posts.map((p) => p.body), [{ expected_mode: "vanilla" }]);
+  });
+}
+
+test("a key still down across a redraw does not arm the new apply button", () => {
+  const f = drawn();
+  const before = f.button("apply")!;
+  before.focus();
+  f.doc.keyDownOn(before, "Enter");
+  assert.equal(before.getAttribute("data-hold-state"), "holding");
+
+  f.ctl.draw(staleState({ workflow_mode_effective: "custom" }));
+  f.doc.scheduler.drain();
+  const after = f.button("apply")!;
+  assert.notEqual(after, before);
+  assert.equal(f.doc.activeElement, after);
+
+  assert.equal(f.doc.keyDownOn(after, "Enter", true).defaultPrevented, true, "no native click");
+  assert.equal(after.getAttribute("data-hold-state"), null);
+  assert.equal(f.doc.armed(500), 0);
+  f.doc.keyUpOn(after, "Enter");
+  f.doc.scheduler.drain();
+  assert.equal(f.posts.length, 0);
 });

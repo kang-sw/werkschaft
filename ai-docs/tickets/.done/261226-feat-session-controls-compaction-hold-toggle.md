@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 64018b8e1e8fa821
 sage-review-completeness-reviewed: 64018b8e1e8fa821
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # 0.5s hold for compaction-triggering controls on existing sessions
@@ -105,3 +106,22 @@ Verification (from `agents-plugin-tool/`):
 - Live-source check of composer popover, rail menu and banner per `live-ui-workflow.md`.
 
 Done when: the scope above is landed and every verification item passes.
+
+### Result (432fa9508d) - 2026-12-27
+
+On an existing session, the Whiteboard Sidecar switch (composer popover and rail menu) and the workflow-mode Apply button each need a 500ms hold and post once on release. The New Session draft stays single-click and Whiteboard-only is unchanged.
+
+- `COMPACTION_HOLD_MS` in `lib/hold-confirm.ts` is the shared duration. `bindCompacting(el, confirm)` in `session-controls-panel.ts` is the helper for later compacting rows. It covers live surfaces only; the draft binds its own click.
+- The hold is cancelled or destroyed on a disabling update, a flipped value, a changed revision, Whiteboard-only turning off, card replacement, session swap and dispose. Without `WsHoldConfirm` both controls are disabled.
+- Beyond the plan: the `js.hold.hint` text shows only while a control can be held; the Apply label keeps at least 4.5:1 contrast while filling, and the fill is clipped to the button; `TestSessionControlsBrowser` gained a phone-size touch pass (`testdata/session-controls-touch.cjs`).
+- `261226-feat-session-controls-midsession-workflow-and-delegation` carries the related entry and the hold constraint.
+- Develop `c351addab6` (ws-curl) is merged in `6fb8a723b6`. Curl slot controls stay click: granting a slot does not compact.
+
+Verification:
+- At `6fb8a723b6`: frontend build and `npm run verify` pass (5543, 2632 with 3 skipped, and 57 tests); `TestSessionControlsBrowser` (desktop and phone), `TestWorkflowModeBanner*`, `TestBoardJSONGoldenParity` and `TestCSSClassesDoNotCollideAcrossModules` pass; the package asset check passes.
+- After the test-only repair `432fa9508d`: `TestSessionControlsBrowser` passed twice, the panel unit file passes 51/51, and typecheck and `TestJSTestwaitRatchet` pass.
+- Review: correctness, fit, test and performance on the branch, a second round on the repairs, correctness and fit on the merge, and a closure check on `432fa9508d`. No Critical or Important finding.
+
+Not verified:
+- The live-source check was waived by the lead; isolated-server screenshots stand in for it.
+- Native long-press on a real phone and iOS Safari are untested. Headless Chromium has no native long-press.
