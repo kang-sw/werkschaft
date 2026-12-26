@@ -38,7 +38,7 @@ declare namespace ws {
      * Copy a std template to clips-v2/<key>.clip2.json and register the template in the pack catalog. The open Rig Studio tab refreshes. Existing keys require overwrite.
      * @returnsGo wsdashboard.CompanionStudioUnpackResult
      * @tier 2
-     * @brief Copy and register a std clip in this pack; refresh Rig Studio.
+     * @brief Copy and register a std clip in this pack, refreshing Rig Studio.
      */
     function unpack(args: {
       /**
@@ -113,7 +113,7 @@ declare namespace ws {
      * Drive the open Rig Studio preview for this pack. Select by clip_key or std_ref and seek by time_sec. Wait briefly for acknowledgement. With no tab, return connected:false immediately.
      * @returnsGo wsdashboard.CompanionStudioPreviewResult
      * @tier 2
-     * @brief Control live Rig Studio preview: select, play, pause, seek, reload.
+     * @brief Control the live Rig Studio preview. Select, play, pause, seek or reload.
      */
     function preview(args: {
       /**
@@ -155,7 +155,7 @@ declare namespace ws {
     /**
      * Rename one regular file inside the bound pack. Source and destination parent directories must already exist. Refuses directories and symlinks. Requires user approval.
      * @tier 2
-     * @brief Rename a regular pack file with user approval; parents must exist.
+     * @brief Rename a regular pack file with user approval. Both parents must exist.
      */
     function file_rename(args: {
       /** Pack-relative source file path. */
@@ -176,7 +176,7 @@ declare namespace ws {
      * @returnsGo wsdashboard.CompanionStudioCaptureResult
      * @wireDesc Read-only Rig Studio PNG or Contact Sheet. See ws/doc for skeletal_trace and layered replay.
      * @tier 2
-     * @brief Capture Rig Studio PNG or Contact Sheet, with skeletal trace/layered replay.
+     * @brief Capture Rig Studio PNG or Contact Sheet, with skeletal trace or layered replay.
      */
     function capture(args: {
       /**
@@ -269,7 +269,7 @@ declare namespace ws {
      * Read-only. Return the image directly with attachment metadata. Reject paths outside the bound session's inbox/attachments.
      * @returnShape { attachment_path: string; mime_type: string; size_bytes: number }
      * @tier 2
-     * @brief View an attachment image in this Rig Studio session.
+     * @brief View an image in this Rig Studio session's attachments.
      */
     function view_attachment(args: {
       /** Attachment filename or absolute path inside this session's inbox/attachments. */

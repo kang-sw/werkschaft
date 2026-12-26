@@ -3,7 +3,7 @@ declare namespace ws {
   /**
    * Restore the workflow primitives manual and session state for a lead session_key. Lead-only. An unresolvable key returns a notice and never mints a replacement.
    * @tier 1
-   * @brief Lead manual and state. Invalid keys fail. ws/workflow_state: no prose.
+   * @brief Lead manual and state. Invalid keys fail. ws/workflow_state skips prose.
    */
   function workflow_manual(args: {
     /**
@@ -56,7 +56,7 @@ declare namespace ws {
     /**
      * Write a new prompt file to the worktree cache and return its path, recommended tier when specified and config-resolved model and effort. Lead renders embed a new child session key. For a top-level lead rendering delegate-implementer, nonblank context.plan_stem reserves an empty file under ai-docs/.plans/ and adds a final plan-path: line.
      * @tier 1
-     * @brief Cache a prompt; get path, tier, model, effort. Leads mint child key.
+     * @brief Cache a prompt. Get path, tier, model, effort. Leads mint a child key.
      */
     function render(args: {
       /**

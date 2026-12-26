@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo wsnote.Record[]
      * @catalogReturn auto
      * @tier 1
-     * @brief Save notes by layer. Clone/machine need a reason. Sessions: use agenda.
+     * @brief Save notes by layer. Clone and machine need a reason. Sessions use agenda.
      */
     function write(args: {
       /**
@@ -63,7 +63,7 @@ declare namespace ws {
     /**
      * Mute notes by key as a top-level lead. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
-     * @brief Hide notes from the ambient manual; note.query reads them.
+     * @brief Hide notes from the ambient manual, not from note.query.
      */
     function mute(args: {
       /**
@@ -115,7 +115,7 @@ declare namespace ws {
      * @returnShape ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; })[] | ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; layer?: string; })[]
      * @catalogReturn { key: string; value: string; visible: boolean }[] | { key: string; value: string; visible: boolean; layer?: string }[]
      * @tier 1
-     * @brief Read notes, including muted. Multi-layer rows are tagged.
+     * @brief Read notes, including muted ones.
      */
     function query(args: {
       /**

@@ -100,7 +100,7 @@ declare namespace ws {
      * @returnsGo wsrationale.FollowupResult
      * @catalogReturn auto
      * @tier 1
-     * @brief List unresolved review follow-ups by category, min severity.
+     * @brief List unresolved review follow-ups by category and minimum severity.
      */
     function followups(args: {
       /**
@@ -253,7 +253,7 @@ declare namespace ws {
      * @returnsGo mcp.mergePlanResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Preview branch integration/conflicts; changes nothing.
+     * @brief Preview branch integration and conflicts read-only.
      */
     function merge_plan(args: {
       /**
@@ -379,7 +379,7 @@ declare namespace ws {
      * @returnsGo wsgit.CommitResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Commit explicit paths with AI Context on expected branch.
+     * @brief Commit explicit paths with AI Context on the expected branch.
      */
     function commit(args: {
       /**
@@ -448,7 +448,7 @@ declare namespace ws {
      * @returnsGo mcp.worktreeAcquireResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Lease a pool checkout by profile; returns path, bound key.
+     * @brief Lease a pool checkout by profile.
      */
     function acquire(args: {
       /**
@@ -482,7 +482,7 @@ declare namespace ws {
      * @returnsGo mcp.worktreeReleaseResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Return a checkout to the pool. Active children need force.
+     * @brief Return a checkout to the pool. Active children require force.
      */
     function release(args: {
       /**
@@ -516,7 +516,7 @@ declare namespace ws {
      * @returnsGo mcp.worktreeRemoveResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Lead only. Remove an unoccupied pool checkout; branch is kept.
+     * @brief Lead only. Remove an unoccupied pool checkout and keep its branch.
      */
     function remove(args: {
       /**
@@ -546,7 +546,7 @@ declare namespace ws {
      * @returnsGo mcp.worktreeListResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Lead only. Read pool checkout, branch, lease status.
+     * @brief Lead only. Read pool checkout, branch and lease status.
      */
     function list(args: {
       /**
