@@ -539,6 +539,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.curlAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.openCardAccessRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.computerUseAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -656,6 +659,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleHTTPAuthRequestSecret(req.ID, params.Arguments)
 	case sessionCallUserTool:
 		return s.handleSessionCallUser(ctx, req.ID, params.Arguments)
+	case sessionOpenCardTool:
+		return s.handleSessionOpenCard(ctx, req.ID, params.Arguments)
 	case "agenda.set":
 		return s.handleAgendaSet(req.ID, params.Arguments)
 	case "agenda.clear":

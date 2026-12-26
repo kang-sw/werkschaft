@@ -252,7 +252,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnLeadBusy:              alarms.onLeadBusy,
 		OnLeadTurnSettled:       alarms.onLeadTurnSettled,
 		OnLeadIdle:              composeMeetingIdle(alarms.onLeadIdle, meetings.onLeadIdle),
-		OnLeadClosed:            composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed),
+		OnLeadClosed:            composeMeetingClosed(composeMeetingClosed(alarms.onLeadClosed, meetings.onLeadClosed), meetings.onCardOpenLeadClosed),
 		ChildMail:               mcp.PostChildMail,
 		ChildMailStore:          (wsmailbox.Paths{}).Store,
 		// Share admission with all of the daemon's hosted MCP connections.

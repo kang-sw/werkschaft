@@ -425,7 +425,7 @@ func sourceMapGeneratedModules() []string {
 		dashboardShellScriptFiles,
 		generatedCommandScriptFiles,
 		filesScriptFiles,
-		{filesSortGroupModule},
+		{filesSortGroupModule, cardOpenModule},
 		trackerScriptFiles,
 		{commandShortcutModule},
 		{captureSerializationModule},

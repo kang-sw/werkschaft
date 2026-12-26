@@ -158,6 +158,7 @@ type Server struct {
 	companionBurstMu          sync.Mutex
 	companionBurstCounts      map[string]int
 	daemonControl             DaemonControlHost
+	cardOpen                  CardOpenHost
 	dashboardControlEffective bool
 	// dashboardGuideEffective grants a daemon-side manual render for a
 	// companion-body the guide subset of ws/daemon.* only.

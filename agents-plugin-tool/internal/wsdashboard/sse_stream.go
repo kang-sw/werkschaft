@@ -167,7 +167,9 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// daemon's markup reaches a page that may run an old script.
 		assetSnapshot := wsdevassets.Current()
 		assetWake := assetSnapshot.Changed()
+		assetID := ""
 		if a, err := loadDashboardAssetsFor(assetSnapshot); err == nil {
+			assetID = a.data.ID
 			payload, _ := json.Marshal(d.assetsEvent(a.data.ID))
 			if sink.event("assets", payload) != nil || sink.flush() != nil {
 				return
@@ -548,6 +550,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if bridgeStream != nil {
 			bridgePush = bridgeStream.pushCh
 		}
+		// Agent card opens reach only a page that runs these assets, so it
+		// subscribes after its assets event.
+		cards := d.newCardOpenStream(r, src.key.replyID, only)
+		defer cards.close()
+		if !cards.assets(sink, assetSnapshot, assetID) {
+			return
+		}
 		refresh := time.NewTicker(d.refreshInterval)
 		defer refresh.Stop()
 		keepAlive := time.NewTicker(d.keepAlive)
@@ -566,6 +575,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				assetWake = assetSnapshot.Changed()
 				payload, _ := json.Marshal(d.assetsEvent(record.id))
 				if sink.event("assets", payload) != nil || sink.flush() != nil {
+					return
+				}
+				if !cards.assets(sink, assetSnapshot, record.id) {
+					return
+				}
+				continue
+			case <-cards.wake():
+				if !cards.send(sink) {
 					return
 				}
 				continue

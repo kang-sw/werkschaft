@@ -49,6 +49,7 @@ func returnShapeStructFixtures() map[string]any {
 		"review.marker":              reviewMarkerJSON{},
 		"review.receipt":             reviewReceiptJSON{},
 		"tickets.verify":             wsdoc.VerifyResult{},
+		"session.open_card":          openCardResult{},
 		"session.roster":             []wsdashboard.SessionRosterRow{{}},
 		"companion.phone_pickup":     companionDeprecatedAliasResult{},
 		"companion.phone_read":       companionDeprecatedAliasResult{},
@@ -88,8 +89,8 @@ func TestReturnShapeStructContracts(t *testing.T) {
 	t.Parallel()
 
 	fixtures := returnShapeStructFixtures()
-	if len(fixtures) != 63 {
-		t.Fatalf("struct fixtures=%d, want 63", len(fixtures))
+	if len(fixtures) != 64 {
+		t.Fatalf("struct fixtures=%d, want 64", len(fixtures))
 	}
 	for name, sample := range fixtures {
 		t.Run(name, func(t *testing.T) {
