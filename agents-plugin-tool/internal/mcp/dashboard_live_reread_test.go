@@ -9,6 +9,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// parsedLive is snap as the daemon hands it to a LiveSnapshotHolder.
+func parsedLive(tb testing.TB, snap wslive.Snapshot) wsdashboard.LiveSnapshot {
+	tb.Helper()
+	live, err := wsdashboard.NewLiveSnapshot(snap)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return live
+}
+
 func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>question</wb:title></wb:add></wb:topic>`)
@@ -25,7 +35,7 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 	}
 	counts := map[string]int{}
 	src.nonLiveRead = func(part string) { counts[part]++ }
-	src.SetLiveSnapshot(dir, reg.ReplyID, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
+	src.SetLiveSnapshot(dir, reg.ReplyID, parsedLive(t, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000}))
 	idx := wsdashboard.NewIndex(wsdashboard.IndexOptions{Dir: dir, Source: src})
 	idx.Refresh()
 	before, ok := idx.Session(reg.ReplyID)
@@ -54,8 +64,8 @@ func TestDashboardRunnerReadSkipsNonLiveStoresButNudgeRefreshesThem(t *testing.T
 	if _, err := appendMailboxHistory("", f.key, []mailboxHistoryEntry{{Direction: mailboxHistorySent, Counterparty: "id:peer", Body: "new mail"}}); err != nil {
 		t.Fatal(err)
 	}
-	src.SetLiveSnapshot(dir, reg.ReplyID, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
-		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "runner output"}}})
+	src.SetLiveSnapshot(dir, reg.ReplyID, parsedLive(t, wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
+		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "runner output"}}}))
 	beforeLive := map[string]int64{}
 	caches.identityCounters(beforeLive)
 	beforeIO := wsstate.FileIOCounters()
