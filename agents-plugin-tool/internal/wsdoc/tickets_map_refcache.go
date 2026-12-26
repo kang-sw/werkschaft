@@ -40,12 +40,14 @@ const (
 	ticketRefEvictCauses
 )
 
-// ticketRefCacheStats is the cache's only diagnostic surface: residency and
-// eviction counts by cause, for tests and before/after measurement.
+// ticketRefCacheStats is the cache's only diagnostic surface: residency,
+// eviction counts by cause, and entries declined admission, for tests and
+// before/after measurement.
 type ticketRefCacheStats struct {
 	Entries   int
 	Bytes     int64
 	Evictions [ticketRefEvictCauses]uint64
+	Declined  uint64
 }
 
 type ticketRefItem struct {
@@ -53,6 +55,8 @@ type ticketRefItem struct {
 	entry ticketCacheEntry
 	bytes int64
 	used  time.Time
+	// build is the map build that last stored or looked the item up.
+	build uint64
 }
 
 // ticketRefCacheState holds parsed closed refs keyed by absolute file path,
@@ -62,11 +66,19 @@ type ticketRefItem struct {
 // lru orders items by last use (front newest), so with a non-decreasing clock
 // the back is the idlest item: cap and idle checks read counters and pop from
 // the back, never scanning files.
+//
+// A map build probes its refs in the same sorted order every time, a cyclic
+// scan that plain LRU turns into zero hits once the scan outgrows the caps.
+// So a store never evicts an item the current build already used: when the
+// idlest item belongs to this build, every item does, and the new entry is
+// declined instead. An oversized board then keeps a stable cached subset.
 type ticketRefCacheState struct {
 	sync.Mutex
 	files     map[string]*list.Element // Value is *ticketRefItem
 	lru       *list.List
 	bytes     int64
+	build     uint64
+	declined  uint64
 	evictions [ticketRefEvictCauses]uint64
 	// sweepGen identifies the one armed idle sweep; a sweep whose generation
 	// no longer matches (re-armed or reset since) does nothing.
@@ -75,6 +87,15 @@ type ticketRefCacheState struct {
 }
 
 var ticketRefCache = ticketRefCacheState{files: map[string]*list.Element{}, lru: list.New()}
+
+// beginBuild starts a map build's ref pass: items it looks up or stores from
+// now on are protected from cap eviction until the next pass begins. Map
+// builds are serialized by ticketMapState.mu.
+func (c *ticketRefCacheState) beginBuild() {
+	c.Lock()
+	c.build++
+	c.Unlock()
+}
 
 // lookup returns path's entry and marks it used.
 func (c *ticketRefCacheState) lookup(path string) (ticketCacheEntry, bool) {
@@ -87,14 +108,15 @@ func (c *ticketRefCacheState) lookup(path string) (ticketCacheEntry, bool) {
 		return ticketCacheEntry{}, false
 	}
 	item := el.Value.(*ticketRefItem)
-	item.used = now
+	item.used, item.build = now, c.build
 	c.lru.MoveToFront(el)
 	return item.entry, true
 }
 
 // store caches entry under path as the most recently used item, replacing an
-// older entry, then evicts from the idle end until both caps hold. An entry
-// estimated above the whole byte cap is not cached at all.
+// older entry, after evicting from the idle end until it fits both caps. An
+// entry that fits only by evicting an item of the current build, or that is
+// estimated above the whole byte cap, is not cached.
 func (c *ticketRefCacheState) store(path string, entry ticketCacheEntry) {
 	size := estimateTicketRefBytes(path, entry)
 	c.Lock()
@@ -108,14 +130,20 @@ func (c *ticketRefCacheState) store(path string, entry ticketCacheEntry) {
 		c.evictions[ticketRefEvictBytes]++
 		return
 	}
-	c.files[path] = c.lru.PushFront(&ticketRefItem{path: path, entry: entry, bytes: size, used: now})
+	for c.lru.Len() > 0 && (c.lru.Len() >= ticketRefCacheMaxEntries || c.bytes+size > ticketRefCacheMaxBytes) {
+		back := c.lru.Back()
+		if back.Value.(*ticketRefItem).build == c.build {
+			c.declined++
+			return
+		}
+		cause := ticketRefEvictBytes
+		if c.lru.Len() >= ticketRefCacheMaxEntries {
+			cause = ticketRefEvictEntries
+		}
+		c.evictLocked(back, cause)
+	}
+	c.files[path] = c.lru.PushFront(&ticketRefItem{path: path, entry: entry, bytes: size, used: now, build: c.build})
 	c.bytes += size
-	for c.lru.Len() > ticketRefCacheMaxEntries {
-		c.evictLocked(c.lru.Back(), ticketRefEvictEntries)
-	}
-	for c.bytes > ticketRefCacheMaxBytes {
-		c.evictLocked(c.lru.Back(), ticketRefEvictBytes)
-	}
 	c.armSweepLocked(now)
 }
 
@@ -144,7 +172,7 @@ func (c *ticketRefCacheState) dropPrefix(prefix string) {
 func (c *ticketRefCacheState) stats() ticketRefCacheStats {
 	c.Lock()
 	defer c.Unlock()
-	return ticketRefCacheStats{Entries: c.lru.Len(), Bytes: c.bytes, Evictions: c.evictions}
+	return ticketRefCacheStats{Entries: c.lru.Len(), Bytes: c.bytes, Evictions: c.evictions, Declined: c.declined}
 }
 
 // reset empties the cache and its counters and disarms any pending sweep.
@@ -155,6 +183,7 @@ func (c *ticketRefCacheState) reset() {
 	c.lru = list.New()
 	c.bytes = 0
 	c.evictions = [ticketRefEvictCauses]uint64{}
+	c.declined = 0
 	c.sweepArmed = false
 	c.sweepGen++
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,9 @@ type refCacheClock struct {
 func useRefCacheClock(t *testing.T) *refCacheClock {
 	t.Helper()
 	c := &refCacheClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	// The seams are swapped under the cache lock: an idle sweep armed by an
+	// earlier real-clock test reads them under that lock.
+	ticketRefCache.Lock()
 	origNow, origAfter := ticketRefCacheNow, ticketRefCacheAfterFunc
 	ticketRefCacheNow = func() time.Time {
 		c.mu.Lock()
@@ -40,10 +44,13 @@ func useRefCacheClock(t *testing.T) *refCacheClock {
 		c.sweeps = append(c.sweeps, f)
 		c.waits = append(c.waits, d)
 	}
+	ticketRefCache.Unlock()
 	resetTicketMapState(t)
 	t.Cleanup(func() {
 		resetTicketMapState(t)
+		ticketRefCache.Lock()
 		ticketRefCacheNow, ticketRefCacheAfterFunc = origNow, origAfter
+		ticketRefCache.Unlock()
 	})
 	return c
 }
@@ -100,16 +107,23 @@ func refTestEntry(title string) ticketCacheEntry {
 	return ticketCacheEntry{size: 1, info: TicketInfo{Stem: "260101-feat-ref", Title: title}, doc: &ticketDoc{Terms: map[string]*termStat{}}}
 }
 
+// storeInNewBuild stores one entry as its own map build, so the caps may
+// evict any older item.
+func storeInNewBuild(path string, entry ticketCacheEntry) {
+	ticketRefCache.beginBuild()
+	ticketRefCache.store(path, entry)
+}
+
 func TestTicketRefCacheEntryCapEvictsLeastRecentlyUsed(t *testing.T) {
 	useRefCacheClock(t)
 	for i := 0; i < ticketRefCacheMaxEntries; i++ {
-		ticketRefCache.store(refTestPath(i), refTestEntry("ref"))
+		storeInNewBuild(refTestPath(i), refTestEntry("ref"))
 	}
 	if _, ok := ticketRefCache.lookup(refTestPath(0)); !ok {
 		t.Fatal("entry 0 missing before the cap is reached")
 	}
 	for i := ticketRefCacheMaxEntries; i < 1000; i++ {
-		ticketRefCache.store(refTestPath(i), refTestEntry("ref"))
+		storeInNewBuild(refTestPath(i), refTestEntry("ref"))
 		if stats := checkRefCacheAccounting(t); stats.Entries != ticketRefCacheMaxEntries {
 			t.Fatalf("after store %d: %d entries, want %d", i, stats.Entries, ticketRefCacheMaxEntries)
 		}
@@ -135,7 +149,7 @@ func TestTicketRefCacheByteCapEvictsByEstimatedBytes(t *testing.T) {
 	useRefCacheClock(t)
 	big := strings.Repeat("x", 1<<20)
 	for i := 0; i < 20; i++ {
-		ticketRefCache.store(refTestPath(i), refTestEntry(big))
+		storeInNewBuild(refTestPath(i), refTestEntry(big))
 		checkRefCacheAccounting(t)
 	}
 	stats := ticketRefCache.stats()
@@ -148,13 +162,45 @@ func TestTicketRefCacheByteCapEvictsByEstimatedBytes(t *testing.T) {
 
 	// An entry larger than the whole cap is not cached and evicts nothing.
 	before := ticketRefCache.stats()
-	ticketRefCache.store(refTestPath(100), refTestEntry(strings.Repeat("y", ticketRefCacheMaxBytes)))
+	storeInNewBuild(refTestPath(100), refTestEntry(strings.Repeat("y", ticketRefCacheMaxBytes)))
 	after := checkRefCacheAccounting(t)
 	if _, ok := ticketRefCache.lookup(refTestPath(100)); ok || after.Entries != before.Entries {
 		t.Errorf("oversized entry cached=%v, entries %d -> %d", ok, before.Entries, after.Entries)
 	}
 	if after.Evictions[ticketRefEvictBytes] != before.Evictions[ticketRefEvictBytes]+1 {
 		t.Errorf("oversized entry not counted as a byte eviction")
+	}
+}
+
+// TestTicketRefCacheCyclicScanKeepsStableSubset replays map builds that probe
+// more refs than the entry cap in the same order each time: plain LRU would
+// evict every entry before its next probe, so the cap must instead keep the
+// first cap-many entries cached and decline the rest.
+func TestTicketRefCacheCyclicScanKeepsStableSubset(t *testing.T) {
+	useRefCacheClock(t)
+	const refs = ticketRefCacheMaxEntries + 88
+	for build := 0; build < 3; build++ {
+		ticketRefCache.beginBuild()
+		hits := 0
+		for i := 0; i < refs; i++ {
+			if _, ok := ticketRefCache.lookup(refTestPath(i)); ok {
+				hits++
+				continue
+			}
+			ticketRefCache.store(refTestPath(i), refTestEntry("ref"))
+		}
+		if want := min(build, 1) * ticketRefCacheMaxEntries; hits != want {
+			t.Errorf("build %d: %d hits, want %d", build, hits, want)
+		}
+	}
+	stats := checkRefCacheAccounting(t)
+	if stats.Entries != ticketRefCacheMaxEntries || stats.Declined != 3*88 || stats.Evictions[ticketRefEvictEntries] != 0 {
+		t.Errorf("after 3 builds: %d entries, %d declined, %d entry evictions; want %d, %d, 0", stats.Entries, stats.Declined, stats.Evictions[ticketRefEvictEntries], ticketRefCacheMaxEntries, 3*88)
+	}
+	// A later build that no longer probes the old refs evicts them.
+	storeInNewBuild(refTestPath(5000), refTestEntry("ref"))
+	if got := ticketRefCache.stats().Evictions[ticketRefEvictEntries]; got != 1 {
+		t.Errorf("a new build's store evicted %d entries, want 1", got)
 	}
 }
 
@@ -325,6 +371,26 @@ func TestTicketMapRefCacheDropsVanishedAndMovedRefs(t *testing.T) {
 	}
 }
 
+func TestTicketMapRefCacheDropsEntryWhenPathBecomesDirectory(t *testing.T) {
+	useRefCacheClock(t)
+	root := t.TempDir()
+	writeEvictBoard(t, root)
+	done := filepath.Join(root, filepath.FromSlash(TicketsDir), ".done", "260101-feat-closed-sample.md")
+	buildTicketMap(t, root)
+	if err := os.Remove(done); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(done, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := buildTicketMap(t, root); r.Meta.Dangling != 1 {
+		t.Fatalf("directory in place of the ref: dangling=%d, want 1", r.Meta.Dangling)
+	}
+	if stats := checkRefCacheAccounting(t); stats.Entries != 0 || stats.Evictions[ticketRefEvictStale] != 1 {
+		t.Fatalf("directory in place of the ref: %d entries, %d stale evictions; want 0 and 1", stats.Entries, stats.Evictions[ticketRefEvictStale])
+	}
+}
+
 func TestTicketMapRefCacheRacyRewriteAndSymlinkAreNotCached(t *testing.T) {
 	useRefCacheClock(t)
 	root := t.TempDir()
@@ -360,22 +426,13 @@ func TestTicketMapRefCacheRacyRewriteAndSymlinkAreNotCached(t *testing.T) {
 	for build := 0; build < 2; build++ {
 		buildTicketMap(t, root)
 		reads, _, _ := touches.take()
-		if !containsPath(reads, done) {
+		if !slices.Contains(reads, done) {
 			t.Errorf("symlink build %d did not reread %s (reads %v)", build, done, reads)
 		}
 		if stats := checkRefCacheAccounting(t); stats.Entries != 0 || stats.Evictions[ticketRefEvictStale] != 2 {
 			t.Errorf("symlink build %d: %d entries, %d stale evictions; want 0 and 2", build, stats.Entries, stats.Evictions[ticketRefEvictStale])
 		}
 	}
-}
-
-func containsPath(paths []string, want string) bool {
-	for _, p := range paths {
-		if p == want {
-			return true
-		}
-	}
-	return false
 }
 
 // TestTicketMapRefCacheEvictionFailsOpen evicts every closed ref by idle time
@@ -438,8 +495,8 @@ func TestTicketMapRefCacheEvictionFailsOpen(t *testing.T) {
 	touches.take()
 	restored := buildTicketMapJSON(t, root)
 	reads, _, _ = touches.take()
-	if !bytes.Equal(restored, cold) || !containsPath(reads, ref) {
-		t.Errorf("restored ref: same payload %v, reread %v", bytes.Equal(restored, cold), containsPath(reads, ref))
+	if !bytes.Equal(restored, cold) || !slices.Contains(reads, ref) {
+		t.Errorf("restored ref: same payload %v, reread %v", bytes.Equal(restored, cold), slices.Contains(reads, ref))
 	}
 }
 

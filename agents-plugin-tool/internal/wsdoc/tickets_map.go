@@ -391,6 +391,7 @@ func loadTicketMap(root string) (ticketMapLoad, error) {
 		}
 	}
 	dangling := map[string]bool{}
+	ticketRefCache.beginBuild()
 	for _, stem := range slices.Sorted(maps.Keys(refs)) {
 		node, file, stable, found, err := loadTicketMapRef(root, ticketsRoot, stem)
 		if err != nil {
@@ -453,9 +454,9 @@ func ticketMapRefStems(info TicketInfo) []string {
 // between its lstat and its read is treated as absent and makes the result
 // unstable, so a racy move is never memoized as dangling.
 //
-// A probed path whose cached entry can no longer be served (gone, a directory
-// or other non-regular file, a symlink, or changed and not recached) drops
-// that entry. Only the cache is touched; ticket files never are.
+// A probed path whose cached entry can no longer be served (gone, a directory,
+// a symlink, or changed and not recached) drops that entry. Only the cache is
+// touched; ticket files never are.
 func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, bool, bool, error) {
 	vanished := false
 	for _, dir := range ticketMapClosedDirs {
@@ -473,10 +474,8 @@ func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, b
 			continue
 		}
 		symlink := stat.Mode()&fs.ModeSymlink != 0
-		regular := stat.Mode().IsRegular()
-		if !regular {
-			// A symlink or other non-regular file is reread on every build
-			// and never cached.
+		if symlink {
+			// A symlink is reread on every build and never cached.
 			ticketRefCache.forget(path)
 		} else if hit, ok := ticketRefCache.lookup(path); ok && hit.size == stat.Size() && hit.modTime.Equal(stat.ModTime()) {
 			file := ticketMapFile{rel: hit.info.Path, size: hit.size, modTime: hit.modTime}
@@ -501,12 +500,11 @@ func loadTicketMapRef(root, ticketsRoot, stem string) (mapNode, ticketMapFile, b
 		stable := false
 		if !symlink {
 			file.size, file.modTime = stat.Size(), stat.ModTime()
-			if regular && time.Since(stat.ModTime()) > ticketCacheRacyWindow {
+			if time.Since(stat.ModTime()) > ticketCacheRacyWindow {
 				stable = true
 				ticketRefCache.store(path, ticketCacheEntry{size: stat.Size(), modTime: stat.ModTime(), info: cloneTicketInfo(info), doc: doc})
 			} else {
-				// A racy rewrite (or a non-regular file) is not cached; an older
-				// entry for the path is stale.
+				// A racy rewrite is not cached; an older entry for it is stale.
 				ticketRefCache.forget(path)
 			}
 		}
