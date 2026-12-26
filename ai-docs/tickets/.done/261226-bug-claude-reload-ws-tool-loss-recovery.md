@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d8fdedf2f2919219
 sage-review-completeness-reviewed: d8fdedf2f2919219
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Recover Claude Turns That Settle Done After Daemon-Reload WS Tool Loss (#593)
@@ -146,3 +147,64 @@ Why Claude Code `2.1.358` reported `mcp_servers: connected` with `tools: []` aft
 - **Delays:** no prompt goes out while a workflow-mode stamp is staged; it goes out once after publication.
 - **Mail content:** a clean continuation mail has no warning; a clean but empty one carries the held body; a failed start delivers the held mail with the warning.
 - Existing holding, child-mail admission, cleanup and record round-trip tests stay green.
+
+### Result (c04f036bb0) - 2026-12-27
+
+#### Landed
+- Implemented Claude `ws` MCP tool-loss detection, durable hold (`Record.WSToolLoss`), once-per-outage automatic continuation across `restartProcess`, and `[ws daemon warning]` fallback delivery on branch `impl/develop/clad-buddy-keg` (implementation commits `f9e00a1f4e..c04f036bb0`, merged cleanly with `develop` through `fcbe5ecaed` / `76f2473518`).
+- Core files: `agents-plugin-tool/internal/wsagent/ws_tool_loss.go`, `ws_tool_loss_test.go`, `backend.go`, `backend_policy.go`, `claude.go`, `claude_events.go`, `claude_protocol.go`, `claude_results.go`, `record.go`, `spawn.go`, `child_mail_cleanup.go`, `compaction_hardcap.go`, `durable_settle.go`, `runner_conv.go`, `runner_conv_kick_input.go`, `runner_core_expiry.go`, `runner_events.go`, `runner_events_process.go`, `runner_events_state.go`, `runner_events_turn.go`, `runner_lead_start.go`, `runner_park.go`, `runner_process.go`, `runner_reattach.go`, `runner_recovery.go`, `runner_startup.go`, `unanswered_continuation.go`, `worker_mcp_recycle.go`, `ai-docs/manuals/release-compatibility.md`.
+- All harness differences are routed through `backend_policy.go` (`WSToolLossRecovery`, `claude.go:61`); `TestCommonCodeHasNoHarnessNameBranch` passes.
+
+#### Production Writer Audit (`rec.TurnStartSeq` / `rec.TurnStartHolderID` / `rec.LastTurnStartedAt`)
+Zero production writers exist outside `agents-plugin-tool/internal/wsagent/`. Final `code-review-correctness:large` closure review (`df55aa91-01-findings.md`) independently confirmed this 13-site table is **COMPLETE**:
+1. `record_codec.go:19` (`setTurnStartSeq`) — helper only; all callers audited in this table.
+2. `runner_process.go:41` (`setPromptBoundary`) — helper only; all callers audited in this table.
+3. `ws_tool_loss.go:298` (`recordWSToolLossContinuation`) — sets `wl.Stage=continuing` and `wl.ContinuationTurn` directly in the same checkpoint.
+4. `runner_conv_kick_input.go:610-619` (`kickInput` `heldAgy`) — `noteWSToolLossInternalTurnStart` if `cmd != nil && cmd.Name == "compact"`, else `noteWSToolLossTurnStart`.
+5. `runner_conv_kick_input.go:732-760` (`kickInput` standard) — `noteWSToolLossInternalTurnStart` if `cmd != nil && cmd.Name == "compact"`, else `noteWSToolLossTurnStart` + `deliverSupersededWSToolLoss()`.
+6. `runner_events_turn.go:187-207` (`beginTurnWith` `opensTask`) — `noteWSToolLossInternalTurnStart` if `internalStart || c.isInternalTurn()`, else `noteWSToolLossTurnStart` + `deliverSupersededWSToolLoss()`.
+7. `compaction_hardcap.go:229-251` (`noteGenuineSteer`) — fixed in `9a3a717f62`: calls `noteWSToolLossTurnStart(rec)` + `deliverSupersededWSToolLoss()` when genuine steer promotes an internal worker turn to `TurnOpen`.
+8. `unanswered_continuation.go:146-163` (`compactNativeContinue`) — calls `adoptWSToolLossContinuation` (lead) / `noteWSToolLossTurnStart` (worker) + `deliverSupersededWSToolLoss()`.
+9. `runner_process.go:97-100` (`sendStandalonePrompt`) — not needed: gated by `heldInternalWorker` (Agy-only, `WSToolLossRecovery=false`); callers that open real/continuation turns update `WSToolLoss` in their own checkpoints.
+10. `durable_turn.go:124-129` (`admitDurableInput`) — not needed: `durableProcess` (Werk-only, `WSToolLossRecovery=false`).
+11. `account_slots.go:569-585` (`recoverSlot2aTurn`) — not needed: restores exact pre-rotation boundary snapshot (`c.turn` remains true; never advances turn identity).
+12. `native_session_recovery.go:160-166` (`handleMissingNativeSession`) — not needed: restores exact pre-recovery `boundary.LastTurnStartedAt` only (never advances turn identity).
+13. `runner_acp_recovery.go:122-128` (ACP dead-session recovery) — not needed: ACP-only (`WSToolLossRecovery=false`) and restores exact pre-recovery `boundary.LastTurnStartedAt` only.
+
+#### Interaction Checks
+- **vs `9d8bfef6bb` (shared-host pool split `#7752`):** Claude runs per-conversation (not shard holder), so `recycleSupersededSharedWorker` does not touch it; superseded recycles persist `host_exit_reason: idle_timeout` (not `cancelled`); `holdingSources.wsToolLoss` blocks superseded recycles while held; `Stage=attempted` + `AttemptAfterSeq` + `promoteReplayedContinuation` prevent duplicate input.
+- **vs `fcbe5ecaed` (mid-session controls + Row 121):** `startLeadOnSlot` calls `stampLaunchPosture` after `ResumeReappliesInstructions`; `continueWSToolLoss` sends via `sendStandalonePrompt` and does not touch `delegationPostureTold`; `wsToolLossWaits` gates on `workflowModeStagedStamp` so continuation waits until workflow-mode rotation publishes; Row 121 is preserved alongside Row 115.
+
+#### Compatibility & Ruling `(9381)`
+- `ai-docs/manuals/release-compatibility.md`: **Row 115 (`T0 (9381)`)** added between Rows 114 and 116 (including the clause that `continuation_turn` tracks an intervening internal compaction turn or the recorded continuation); **Row 121** from `fcbe5ecaed` retained; `develop` allocator line (`Next new row number: 120 (111-117 and 119 are allocated to pending work)`) kept verbatim as `develop` has it (known develop-side follow-up since rows 120 and 121 exist).
+- Verbatim `(9381)` policy:
+  > An older daemon does not deliver a held mail; that needs an explicit downgrade inside the hold window, and the mail is delivered when a newer daemon reopens the record. An entry is stale only when an older daemon ran a newer turn: the record's latest turn is neither the interrupted turn nor the recorded continuation. Drop a stale entry with a log line and never send it.
+
+#### Round-2 & Final Proofs
+- `Interrupt`/`cancelTurn` (and `Stop` / retired-summary stop) in `held` and `attempted`: `TestWSToolLossInterruptWhileHeld`, `TestWSToolLossStopWhileHeld`, `TestWSToolLossInterruptRetiredSummaryCancelsRecovery`, `TestWSToolLossStopRetiredSummaryCancelsRecovery`.
+- Visible daemon-originated system entry live and once after replay: `TestWSToolLossLeadShowsContinuation` (`wsToolLossWakeSource` / `wsToolLossWakeCaption`).
+- Missing-tool negative cases: `TestClaudeMCPMissingToolAnswer`, `TestWSToolLossNotLost`.
+- Internal compaction across reload & `continuing` `LastTurn.Mark >= Mail.Mark` guard: `TestWSToolLossNativeCompactReloadPreservesRecovery`, `TestWSToolLossContinuingInternalCompactionClearsOnce`, `TestWSToolLossGenuineSteerPromotesInternalTurn`.
+
+#### Review & Verification
+- **Review scope:** `full` (`correctness`, `fit`, `test`, `performance` at `:large` through Rounds 1 & 2, followed by final `code-review-correctness:large` closure check `df55aa91-01-findings.md`, verdict `clean`, `ws/review.receipt` pinned to `c04f036bb01dd6dff57bafb4b86bbc1e9f9fc2b6`).
+- **Covered range:** `fcbe5ecaed2833928b7d486bfd83c84efb2b92ca..c04f036bb01dd6dff57bafb4b86bbc1e9f9fc2b6` (full implementation chain `f9e00a1f4e..c04f036bb0` over merged `9d8bfef6bb` and `fcbe5ecaed`).
+- **Passed on `c04f036bb0` (Mac local `exec.locked` / `exec.shell`, `env -u GOTMPDIR`):**
+  - `go vet ./internal/wsagent`: PASS
+  - `go test -race -count=1 -timeout 1200s -run '^(TestWSToolLoss|TestClaudeMCP|TestWorkerMCP|TestSupersededCore|TestReconcileChildAdmissions|TestChildMail|TestRecord|TestBuiltinBackendPolicyTable|TestCommonCodeHasNoHarnessNameBranch)' ./internal/wsagent`: PASS (26.846s)
+  - `go test -v -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: PASS (5064 files, 977 exact legacy exceptions)
+  - Earlier on `76f2473518` (mid-session controls merge): `go test -count=1 -run '^(TestWorkflowSettings|TestAmbient|TestDelegationPosture)' ./internal/wsagent`: PASS (2.81s)
+- **Not run:** unfiltered full-package `go test -race ./internal/wsagent` (disallowed by ticket constraint and `policy.worker-race-test-scope`), full-repo Go/frontend/browser test suites, Linux `wsl-build` lane (closed during quiet hours), and live daemon / live-source checks.
+
+#### Known Limits & Follow-ups
+- `mcpChecked` async window (R1 Minor, open).
+- `wsToolLossContinuationSettled` matches `LastTurn.Mark >= Mail.Mark`, which could also hold without an older daemon if a harness-started turn kept the previous mark (R2 correctness Minor; follow-up: compare against a mark captured at hold time).
+- `closeIf` with `done == nil` still closes after a failed held-mail delivery (R1 Minor, open).
+- A crash after the continuation prompt is accepted but before the wake entry is written leaves that lead turn without a visible wake entry.
+- Not directly unit-tested: retry stop after failed held-mail delivery + heartbeat reset of `deliverFailed`; refused close on delivery failure; harness-started lead turn dropping a pending entry; `attempted` combined with native compaction (traced in closure review).
+- `requireMails` cannot fail for a lead (no parent store wired).
+- `isClaudeMissingToolError` accepts the bare `"No such tool available"` phrase without a tool name (theoretical false positive if emitted without a tool name).
+- A worker whose tool-lost turn ends while background tasks remain settles as an ordinary interim hold (`stageWSToolLossSettlement` skipped; preserved existing behavior pending design decision).
+- Non-blocking observations from final closure code reading (`df55aa91-01-findings.md`): (a) a failed harness compaction turn while a worker is `held` is not interim (requires `TurnDone`), so the parent could receive that failure report before the recovered report (different reports, no loss); (b) after a crash in `attempted` before the prompt was sent, a harness compaction on the same process could be promoted by `promoteReplayedContinuation` (empty result then delivers held text without warning, no loss); (c) a held Claude lead switched to Werk could carry the entry into `admitDurableInput` (no parent mail; at most one unneeded continuation prompt).
+- Pre-existing unrelated test noise observed during runs: `TestPermissionSelectionLoweringRecovery` (`permission_runner_test.go:187`, fails on base); one-off Darwin fork-before-exec SIGSEGV in `git rev-parse` under `TestWSToolLossMailContent/empty_reply` (passed on rerun); one-off parallel `-race` `queued_signal` flake in untouched `TestSupersededCoreGuardsBlockStop` (passed 5/5 isolated `-race` and in final suite); `gofmt` flags unrelated untouched `wsagent` test files.
+- `ai-docs/manuals/release-compatibility.md` allocator header line (`Next new row number: 120`) is stale on `develop` (rows 120 and 121 already exist); left untouched per lead instruction as a `develop`-side follow-up.
