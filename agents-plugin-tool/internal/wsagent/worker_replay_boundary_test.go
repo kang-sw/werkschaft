@@ -468,6 +468,17 @@ func TestWorkerReplayCodexPromotedTurn(t *testing.T) {
 	}
 }
 
+// assertUnconfirmedSteer: text names the steer and its worker, says that its
+// delivery is unconfirmed, and asks for a check before it is sent again.
+func assertUnconfirmedSteer(t *testing.T, text, id string, seq int) {
+	t.Helper()
+	for _, want := range []string{fmt.Sprintf("sequence %d", seq), AgentAddress(id), "unconfirmed", "check", "before sending"} {
+		if !strings.Contains(strings.ToLower(text), strings.ToLower(want)) {
+			t.Fatalf("unconfirmed steer notice %q does not contain %q", text, want)
+		}
+	}
+}
+
 // A steer written before the turn has no turn identity. When its answer may
 // be among the lost records, the open turn is not proven whole.
 func TestWorkerReplayPreTurnSteer(t *testing.T) {
@@ -504,9 +515,13 @@ func TestWorkerReplayPreTurnSteer(t *testing.T) {
 				}
 				// No usable history shows whether the turn took the steer, so it
 				// fails with the turn and is not sent again.
-				reason := replayUnreconcilable + "; delivery of steer sequence 1 to worker " + AgentAddress(id) +
-					" is unconfirmed, so check with the worker before sending that input again"
-				assertSecondTurnSettledOnce(t, h, got, id, TurnFailed, reason)
+				assertSecondTurnSettledOnce(t, h, got, id, TurnFailed, replayUnreconcilable)
+				reason := recoveryFailureLog(t, h).reason
+				if !strings.HasPrefix(reason, replayUnreconcilable) {
+					t.Fatalf("reason = %q, want it to start with %q", reason, replayUnreconcilable)
+				}
+				assertUnconfirmedSteer(t, reason, id, 1)
+				assertUnconfirmedSteer(t, got.lead()[1].env.Content, id, 1)
 				assertReplayRecoveryFailure(t, h, BackendCodex, id, holder, mode, next, boundary, reason)
 				rec := h.record(id)
 				if len(rec.Steered)+len(rec.Reports)+len(rec.Mail)+len(rec.Queued) != 0 {
