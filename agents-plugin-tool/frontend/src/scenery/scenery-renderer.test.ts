@@ -7,7 +7,7 @@ import { fakeGL } from './testing/sky-fixture.ts';
 
 const clock = () => new Date(2024, 6, 15, 12);
 
-function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean; overlayYield?: { current(): boolean; subscribe(listener: (yielded: boolean) => void): () => void } } = {}) {
+function fixture(options: { groundId?: string; external?: boolean; reduced?: boolean; gl?: boolean; overlayYield?: { current(): boolean; subscribe(listener: (yielded: boolean) => void): () => void } } = {}) {
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 });
   const base = fakeGL();
   let losses = 0;
@@ -20,8 +20,8 @@ function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean;
   let serial = 0, frames = 0, disposed = 0, attached = 0;
   const loops: boolean[] = [], attributes: { seed: string; archetype: string }[] = [], reasons: string[] = [];
   const env = { hidden: false, dpr: 1 };
-  const registry = createGroundRegistry({ meadow: () => ({
-    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+  const registry = createGroundRegistry({ pasture: () => ({
+    id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0, dispose() {},
     render() { return { drawCalls: 0, grassInstances: 0 }; },
   }) });
@@ -41,7 +41,7 @@ function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean;
     onLoopChange(looping) { loops.push(looping); },
     onFrame() { frames++; },
   };
-  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, now: clock, onFallback: reason => reasons.push(reason), overlayYield: options.overlayYield });
+  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, groundId: options.groundId, now: clock, onFallback: reason => reasons.push(reason), overlayYield: options.overlayYield });
   return { handle, canvas, env, rafs, timers, loops, attributes, reasons, glCalls: base.calls,
     get frames() { return frames; }, get disposed() { return disposed; }, get attached() { return attached; }, get losses() { return losses; },
     frame(time: number) { const entries = [...rafs.values()]; rafs.clear(); for (const fn of entries) fn(time); },
@@ -160,4 +160,20 @@ test('overlay yield gates direct renderer init, GL, loop and input work until re
   f.handle.dispose();
   assert.equal(listeners.size, 0, 'dispose releases the overlay subscription');
   set(true);
+});
+
+test('an unknown ground id shows the default ground and reports both ids', () => {
+  const f = fixture({ groundId: 'retired-ground' });
+  assert.equal(f.handle.isReady(), true); assert.deepEqual(f.reasons, []);
+  assert.deepEqual(f.handle.getInitStats().groundFallback, { requested: 'retired-ground', resolved: 'pasture' });
+  f.handle.dispose();
+});
+
+test('a known or absent ground id reports no fallback', () => {
+  for (const groundId of ['pasture', undefined]) {
+    const f = fixture({ groundId });
+    assert.equal(f.handle.isReady(), true);
+    assert.equal(f.handle.getInitStats().groundFallback, undefined);
+    f.handle.dispose();
+  }
 });

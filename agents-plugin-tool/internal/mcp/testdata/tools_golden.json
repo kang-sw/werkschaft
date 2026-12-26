@@ -5327,6 +5327,7 @@
             "extensions",
             "profiles",
             "account",
+            "http_auth",
             "voice",
             "companion",
             "companion_avatars",
@@ -7021,5 +7022,77 @@
       "type": "object"
     },
     "name": "code.symbols"
+  },
+  {
+    "description": "Top-level leads only. Propose non-secret auth recipe; owner enters secret. Returns pending; outcome by mail. See ws/doc.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "description": "Optional one-label host alias.",
+          "type": "string"
+        },
+        "auth_method": {
+          "description": "Suggested method; the owner may override it.",
+          "enum": [
+            "bearer",
+            "header",
+            "basic",
+            "query",
+            "oauth2_client_credentials"
+          ],
+          "type": "string"
+        },
+        "field": {
+          "description": "Header or query parameter name for header/query.",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Header value prefix for header.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Owner-facing reason (required).",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller's top-level lead session key.",
+          "type": "string"
+        },
+        "slot": {
+          "description": "Slot name: 1-64 lowercase letters, digits, '.', '_' or '-'.",
+          "type": "string"
+        },
+        "target_slot_id": {
+          "description": "Stored slot ID (slt_...) to change.",
+          "type": "string"
+        },
+        "target_url": {
+          "description": "HTTP(S) URL scope: host and optional path prefix the credential applies to.",
+          "type": "string"
+        },
+        "token_endpoint": {
+          "description": "Token URL; required for oauth2_client_credentials.",
+          "type": "string"
+        },
+        "visibility": {
+          "description": "Suggested visibility; defaults to explicit-grant.",
+          "enum": [
+            "default-shared",
+            "explicit-grant"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "target_url",
+        "slot",
+        "auth_method",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "name": "http_auth.request_secret"
   }
 ]

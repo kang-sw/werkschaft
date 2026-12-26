@@ -262,10 +262,14 @@ func containsCommitPath(paths []string, path string) bool {
 	return false
 }
 
+// commitFileDirectoryRelationship reports whether any tree entry lies beneath
+// path as a directory, or path beneath an entry. It compares in place because it
+// runs over every entry for each staged path outside the grant.
 func commitFileDirectoryRelationship(path string, trees ...map[string]commitTreeEntry) bool {
 	for _, tree := range trees {
 		for other := range tree {
-			if strings.HasPrefix(other, path+"/") || strings.HasPrefix(path, other+"/") {
+			if (len(other) > len(path) && other[len(path)] == '/' && other[:len(path)] == path) ||
+				(len(path) > len(other) && path[len(other)] == '/' && path[:len(other)] == other) {
 				return true
 			}
 		}

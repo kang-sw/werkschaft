@@ -614,6 +614,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     MutationObserver: class { observe() {} disconnect() {} },
     fetch: (url) => {
       if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+      if (String(url) === '/api/http-auth/slots') return Promise.resolve(makeResponse(404, { error: 'not_found' }));
       fetchCalls.push(url);
       return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
     },
@@ -636,6 +637,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     tkFetch: (route, options, cb) => { assert.equal(route, '/support/choices'); cb(200, { harnesses: defaultHarnesses, tiers }); },
     fetch: (url) => {
       if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+      if (String(url) === '/api/http-auth/slots') return Promise.resolve(makeResponse(404, { error: 'not_found' }));
       fetchCalls.push(url);
       return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
     },
@@ -1348,4 +1350,68 @@ test('New Session named tiers hide disabled harnesses live while direct Pi stays
   assert.deepEqual(values(), ['', 'claude-high', 'pi-direct'], 'disabled werk and retired bare pi tiers hide; direct Pi tier stays');
   f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: [] } });
   assert.deepEqual(values(), ['', 'claude-high', 'pi-direct', 'werk-tier', 'retired-pi-tier'], 're-enable restores tiers');
+});
+
+test('New Session curl slot grants serialize end to end only with curl access and fresh explicit slots', async () => {
+  const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const curlLead = { harness: 'claude', lead: true, available: true, curl_access: true, approval_capabilities: {}, models: [{ id: 'opus' }], efforts: ['high'] };
+  const slots = [
+    { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
+    { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' }
+  ];
+  const slotReads = [];
+  function launch() {
+    const f = fixture('claude', [curlLead]);
+    f.ctx.fetch = (url) => {
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+      if (String(url) === '/api/http-auth/slots') { slotReads.push(url); return Promise.resolve(makeResponse(200, { slots })); }
+      return Promise.resolve(makeResponse(404, {}));
+    };
+    f.reopen();
+    f.choicesReady();
+    return f;
+  }
+  const trusted = el => el.dispatchEvent({ type: 'click', isTrusted: true });
+
+  const f = launch();
+  await flush();
+  assert.ok(slotReads.length >= 1, 'the draft reads the owner slot list');
+  const curl = f.panelRow('curlAccess');
+  assert.equal(curl.attrs['data-ws-dom-exclude'], '1');
+  curl.click();
+  assert.equal(f.panelRow('curlAccess').attrs['aria-checked'], 'false', 'a synthetic click never grants curl access');
+  trusted(f.panelRow('curlAccess'));
+  assert.equal(f.panelRow('curlAccess').attrs['aria-checked'], 'true');
+  const sub = f.panelHost.querySelector('.d-sc-curl');
+  assert.equal(sub.hidden, false);
+  assert.equal(sub.attrs['data-ws-dom-exclude'], '1');
+  assert.equal(sub.querySelector('[data-curl-slot="or"]'), null, 'default-shared slots are read-only chips');
+  const row = () => f.panelHost.querySelector('[data-curl-slot="gh:ci"]');
+  row().click();
+  assert.equal(row().attrs['aria-checked'], 'false', 'a synthetic click never grants a slot');
+  trusted(row());
+  assert.equal(row().attrs['aria-checked'], 'true');
+  f.start.listeners.click();
+  await flush();
+  f.choicesReady();
+  await flush();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].route, '/agents/leads');
+  assert.equal(f.requests[0].body.curl_access, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body.curl_slot_grants)), ['gh:ci']);
+
+  // Turning curl access off keeps no slot grant in the launch.
+  const g = launch();
+  await flush();
+  trusted(g.panelRow('curlAccess'));
+  trusted(g.panelHost.querySelector('[data-curl-slot="gh:ci"]'));
+  trusted(g.panelRow('curlAccess'));
+  assert.equal(g.panelRow('curlAccess').attrs['aria-checked'], 'false');
+  g.start.listeners.click();
+  await flush();
+  g.choicesReady();
+  await flush();
+  assert.equal(g.requests.length, 1);
+  assert.equal('curl_access' in g.requests[0].body, false);
+  assert.equal('curl_slot_grants' in g.requests[0].body, false, 'grants never ride without curl access');
 });

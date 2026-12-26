@@ -704,4 +704,21 @@ var schema = []string{
   updated_at INTEGER NOT NULL
 )`,
 	`CREATE INDEX IF NOT EXISTS session_archive_expiry_order ON session_archive_expiry(state, updated_at, reply_id)`,
+	// Type 2 daemon-private HTTP auth secret requests (non-secret recipes and
+	// their outcome checkpoints). T0 additive table: SchemaVersion stays 1 so
+	// older schema-1 binaries ignore and preserve it. Never add it to
+	// keyedTables: a request outlives its requester's session metadata until
+	// its outcome is delivered.
+	`CREATE TABLE IF NOT EXISTS http_auth_proposals (
+		id TEXT PRIMARY KEY,
+		requester TEXT NOT NULL,
+		recipe_json BLOB NOT NULL,
+		status TEXT NOT NULL,
+		saved_method TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		decided_at INTEGER NOT NULL DEFAULT 0,
+		save_attempted INTEGER NOT NULL DEFAULT 0,
+		notified INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE INDEX IF NOT EXISTS http_auth_proposals_delivered ON http_auth_proposals(decided_at DESC, id) WHERE notified = 1`,
 }

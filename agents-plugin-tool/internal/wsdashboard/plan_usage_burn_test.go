@@ -89,14 +89,14 @@ func TestDailyBurnRateDropBreaksSegment(t *testing.T) {
 	}
 }
 
-func TestDailyBurnRateRoundingClampsNegative(t *testing.T) {
+func TestBurnRateRoundingClampsNegative(t *testing.T) {
 	for _, in := range []float64{-3, -0.01, math.Copysign(0, -1), math.NaN()} {
-		if got := roundDailyBurn(in); got != 0 || math.Signbit(got) {
-			t.Fatalf("roundDailyBurn(%v) = %v, want +0", in, got)
+		if got := roundBurnRate(in); got != 0 || math.Signbit(got) {
+			t.Fatalf("roundBurnRate(%v) = %v, want +0", in, got)
 		}
 	}
-	if got := roundDailyBurn(21.333); got != 21.3 {
-		t.Fatalf("roundDailyBurn(21.333) = %v", got)
+	if got := roundBurnRate(21.333); got != 21.3 {
+		t.Fatalf("roundBurnRate(21.333) = %v", got)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestDailyBurnFiltersInterleavedSlots(t *testing.T) {
 		agyWin  int64
 	}{{"default", 48, 4 * burnHourMs}, {"work", 576, 2 * burnHourMs}} {
 		s.agySlotID = c.agySlot
-		out := s.withDailyBurn(entries)
+		out := s.withBurnRates(entries)
 		if pct, win, ok := burnOf(t, out, 0); !ok || pct != 24 || win != 5*burnHourMs {
 			t.Fatalf("claude slot a burn = (%v, %d, %v), want (24, 5h, true)", pct, win, ok)
 		}
@@ -196,7 +196,7 @@ func TestDailyBurnFiltersInterleavedSlots(t *testing.T) {
 	}
 }
 
-func TestDailyBurnStoreCopiesOnlySevenDayWindows(t *testing.T) {
+func TestDailyBurnStoreCopiesEnabledWindowsOnly(t *testing.T) {
 	five := burnSample(2*time.Hour, 3)
 	five.Kind = "five_hour"
 	s := burnStore(t, []planUsageSample{burnSample(2*time.Hour, 14), five}, nil)
@@ -207,18 +207,18 @@ func TestDailyBurnStoreCopiesOnlySevenDayWindows(t *testing.T) {
 	}}}
 	s.claude = clonePlanUsageEntry(in[0])
 	before := clonePlanUsageEntries(in)
-	out := s.withDailyBurn(in)
+	out := s.withBurnRates(in)
 	if !reflect.DeepEqual(in, before) || !reflect.DeepEqual(s.claude, before[0]) {
-		t.Fatalf("withDailyBurn mutated its input or the store: %+v / %+v", in, s.claude)
+		t.Fatalf("withBurnRates mutated its input or the store: %+v / %+v", in, s.claude)
 	}
 	ws := out[0].Windows
-	if ws[0].DailyBurnPct != nil || ws[2].DailyBurnPct != nil || ws[1].DailyBurnPct == nil || *ws[1].DailyBurnPct != 72 || ws[1].DailyBurnWindowMs != 2*burnHourMs {
+	if ws[0].DailyBurnPct != nil || ws[0].HourlyBurnPct == nil || *ws[0].HourlyBurnPct != 1 || ws[0].HourlyBurnWindowMs != burnHourMs || ws[1].HourlyBurnPct != nil || ws[2].DailyBurnPct != nil || ws[2].HourlyBurnPct != nil || ws[1].DailyBurnPct == nil || *ws[1].DailyBurnPct != 72 || ws[1].DailyBurnWindowMs != 2*burnHourMs {
 		t.Fatalf("burn fields = %+v", ws)
 	}
 	// No rate anywhere: the input slice itself comes back.
 	none := []planUsageEntry{{Harness: "codex", Source: "via Pi", AsOf: burnNow, Windows: []planUsageWindow{{Kind: "seven_day", Percent: 1, AsOf: burnNow}}}}
-	if got := s.withDailyBurn(none); &got[0] != &none[0] {
-		t.Fatal("withDailyBurn copied entries without any rate")
+	if got := s.withBurnRates(none); &got[0] != &none[0] {
+		t.Fatal("withBurnRates copied entries without any rate")
 	}
 }
 
@@ -231,15 +231,15 @@ func TestDailyBurnLegacyJSONStoreReadsNoFile(t *testing.T) {
 	s.statFile = func(path string) (os.FileInfo, error) { stats++; return os.Stat(path) }
 	s.readFile = func(path string) ([]byte, error) { reads++; return os.ReadFile(path) }
 	entries := []planUsageEntry{{Harness: "claude", Source: "Claude push", AsOf: burnNow, Windows: []planUsageWindow{{Kind: "seven_day", Percent: 20, ResetsAt: burnResetAt, AsOf: burnNow}}}}
-	if _, _, ok := burnOf(t, s.withDailyBurn(entries), 0); !ok {
+	if _, _, ok := burnOf(t, s.withBurnRates(entries), 0); !ok {
 		t.Fatal("loaded memo produced no rate")
 	}
 	s.hist = planUsageHistoryMemo{} // not loaded: no rate, still no I/O
-	if _, _, ok := burnOf(t, s.withDailyBurn(entries), 0); ok {
+	if _, _, ok := burnOf(t, s.withBurnRates(entries), 0); ok {
 		t.Fatal("unloaded memo produced a rate")
 	}
 	if stats != 0 || reads != 0 {
-		t.Fatalf("withDailyBurn touched disk: stats=%d reads=%d", stats, reads)
+		t.Fatalf("withBurnRates touched disk: stats=%d reads=%d", stats, reads)
 	}
 }
 
@@ -287,5 +287,194 @@ func TestPlanUsageDailyBurnT0CompatResponseOnly(t *testing.T) {
 	}
 	if again, _ := json.Marshal(w); string(again) != old {
 		t.Fatalf("older window re-encoded as %s", again)
+	}
+}
+
+func hourSample(ago time.Duration, pct float64) planUsageSample {
+	v := burnSample(ago, pct)
+	v.Kind = "five_hour"
+	return v
+}
+
+func wantHourly(t *testing.T, samples []planUsageSample, cur planUsageSample, pct float64, windowMs int64) {
+	t.Helper()
+	got, gotWindow, ok := hourlyBurnRate(samples, cur)
+	if !ok || got != pct || gotWindow != windowMs {
+		t.Fatalf("hourlyBurnRate = (%v, %d, %v), want (%v, %d, true)", got, gotWindow, ok, pct, windowMs)
+	}
+}
+
+func TestHourlyBurnRateOneHourInterpolation(t *testing.T) {
+	// Bracket (-90m 10) and (-30m 18): 14 at -60m, so (20-14) per 1h.
+	samples := []planUsageSample{hourSample(30*time.Minute, 18), hourSample(90*time.Minute, 10)}
+	wantHourly(t, samples, hourSample(0, 20), 6, burnHourMs)
+}
+
+func TestHourlyBurnRateTenMinuteFloor(t *testing.T) {
+	wantHourly(t, []planUsageSample{hourSample(5*time.Minute, 19)}, hourSample(0, 20), 6, burnHourMs/6)
+}
+
+func TestHourlyBurnRateCompressesToObservedSpan(t *testing.T) {
+	wantHourly(t, []planUsageSample{hourSample(30*time.Minute, 18)}, hourSample(0, 20), 4, burnHourMs/2)
+}
+
+func TestHourlyBurnRateResetsAtChangeBreaksSegment(t *testing.T) {
+	old := hourSample(30*time.Minute, 90)
+	old.ResetsAt = burnNow - burnHourMs
+	wantHourly(t, []planUsageSample{old, hourSample(20*time.Minute, 17)}, hourSample(0, 20), 9, burnHourMs/3)
+	if _, _, ok := hourlyBurnRate([]planUsageSample{old}, hourSample(0, 20)); ok {
+		t.Fatal("rate reported across a ResetsAt change")
+	}
+}
+
+func burnStore3(t *testing.T, hist, codex, agy []planUsageSample) *planUsageStore {
+	t.Helper()
+	s := burnStore(t, hist, agy)
+	s.codexHist.ok = true
+	for _, v := range codex {
+		s.codexHist.file.Records = append(s.codexHist.file.Records, historyRecord(v))
+	}
+	return s
+}
+
+func burnWindows(t *testing.T, entries []planUsageEntry, i int) (five, seven planUsageWindow) {
+	t.Helper()
+	for _, w := range entries[i].Windows {
+		if w.Kind == "five_hour" {
+			five = w
+		} else {
+			seven = w
+		}
+	}
+	return
+}
+
+func wantWindowBurn(t *testing.T, label string, pct *float64, windowMs int64, wantPct float64, wantMs int64) {
+	t.Helper()
+	if pct == nil || *pct != wantPct || windowMs != wantMs {
+		got := "nil"
+		if pct != nil {
+			got = strconvF(*pct)
+		}
+		t.Fatalf("%s burn = (%s, %d), want (%v, %d)", label, got, windowMs, wantPct, wantMs)
+	}
+}
+
+func strconvF(f float64) string { b, _ := json.Marshal(f); return string(b) }
+
+func burnWindowPair(five, seven float64) []planUsageWindow {
+	return []planUsageWindow{{Kind: "five_hour", Percent: five, ResetsAt: burnResetAt, AsOf: burnNow}, {Kind: "seven_day", Percent: seven, ResetsAt: burnResetAt, AsOf: burnNow}}
+}
+
+func TestHourlyBurnClaudeFromHist(t *testing.T) {
+	s := burnStore3(t, []planUsageSample{hourSample(30*time.Minute, 14), burnSample(2*time.Hour, 14)}, nil, nil)
+	out := s.withBurnRates([]planUsageEntry{{Harness: "claude", Source: "Claude push", AsOf: burnNow, Windows: burnWindowPair(20, 20)}})
+	five, seven := burnWindows(t, out, 0)
+	wantWindowBurn(t, "claude 5h", five.HourlyBurnPct, five.HourlyBurnWindowMs, 12, burnHourMs/2)
+	wantWindowBurn(t, "claude 7d", seven.DailyBurnPct, seven.DailyBurnWindowMs, 72, 2*burnHourMs)
+	if five.DailyBurnPct != nil || seven.HourlyBurnPct != nil {
+		t.Fatalf("burn fields crossed kinds: %+v", out[0].Windows)
+	}
+}
+
+func TestHourlyBurnCodexSeriesIsolation(t *testing.T) {
+	codex := func(v planUsageSample) planUsageSample { v.Harness, v.Source = "codex", "via Codex CLI"; return v }
+	hist := []planUsageSample{
+		codex(burnSample(2*time.Hour, 14)),    // Codex 7d
+		codex(hourSample(10*time.Minute, 19)), // 5h row in the wrong memo: ignored
+	}
+	codexHist := []planUsageSample{
+		codex(hourSample(30*time.Minute, 14)), // Codex 5h
+		codex(burnSample(time.Hour, 19)),      // 7d row in the wrong memo: ignored
+	}
+	s := burnStore3(t, hist, codexHist, nil)
+	out := s.withBurnRates([]planUsageEntry{
+		{Harness: "codex", Source: "via Codex CLI", AsOf: burnNow, Windows: burnWindowPair(20, 20)},
+		{Harness: codexOpenAIUnifiedHarness, Source: "via Codex CLI", AsOf: burnNow, Windows: burnWindowPair(20, 20)},
+	})
+	for i := range out {
+		five, seven := burnWindows(t, out, i)
+		wantWindowBurn(t, "codex 5h", five.HourlyBurnPct, five.HourlyBurnWindowMs, 12, burnHourMs/2)
+		wantWindowBurn(t, "codex 7d", seven.DailyBurnPct, seven.DailyBurnWindowMs, 72, 2*burnHourMs)
+	}
+}
+
+func TestHourlyBurnAgySeriesIsolation(t *testing.T) {
+	agy := func(v planUsageSample) planUsageSample {
+		v.Harness, v.Group, v.Source = "agy", "gemini", "agy"
+		return v
+	}
+	rows := []planUsageSample{agy(hourSample(30*time.Minute, 14)), agy(burnSample(2*time.Hour, 14))}
+	s := burnStore3(t, nil, nil, rows)
+	out := s.withBurnRates([]planUsageEntry{{Harness: "agy", Group: "gemini", Source: "agy", AsOf: burnNow, Windows: burnWindowPair(20, 20)}})
+	five, seven := burnWindows(t, out, 0)
+	wantWindowBurn(t, "agy 5h", five.HourlyBurnPct, five.HourlyBurnWindowMs, 12, burnHourMs/2)
+	wantWindowBurn(t, "agy 7d", seven.DailyBurnPct, seven.DailyBurnWindowMs, 72, 2*burnHourMs)
+}
+
+func TestHourlyBurnStoreCopyOnly(t *testing.T) {
+	s := burnStore3(t, []planUsageSample{hourSample(30*time.Minute, 14)}, nil, nil)
+	in := []planUsageEntry{{Harness: "claude", Source: "Claude push", AsOf: burnNow, Windows: []planUsageWindow{{Kind: "five_hour", Percent: 20, ResetsAt: burnResetAt, AsOf: burnNow}}}}
+	s.claude = clonePlanUsageEntry(in[0])
+	before := clonePlanUsageEntries(in)
+	out := s.withBurnRates(in)
+	if !reflect.DeepEqual(in, before) || !reflect.DeepEqual(s.claude, before[0]) || out[0].Windows[0].HourlyBurnPct == nil {
+		t.Fatalf("copy-only violated: in=%+v out=%+v", in, out)
+	}
+}
+
+func TestHourlyBurnLegacyJSONStoreReadsNoFile(t *testing.T) {
+	s := burnStore3(t, nil, []planUsageSample{{Harness: "codex", Kind: "five_hour", Source: "via Codex CLI", ResetsAt: burnResetAt, AsOf: burnNow - burnHourMs/2, Percent: 14}}, nil)
+	var stats, reads int
+	s.statFile = func(path string) (os.FileInfo, error) { stats++; return os.Stat(path) }
+	s.readFile = func(path string) ([]byte, error) { reads++; return os.ReadFile(path) }
+	entries := []planUsageEntry{{Harness: "codex", Source: "via Codex CLI", AsOf: burnNow, Windows: []planUsageWindow{{Kind: "five_hour", Percent: 20, ResetsAt: burnResetAt, AsOf: burnNow}}}}
+	if out := s.withBurnRates(entries); out[0].Windows[0].HourlyBurnPct == nil {
+		t.Fatal("loaded memo produced no rate")
+	}
+	s.codexHist = planUsageHistoryMemo{}
+	if out := s.withBurnRates(entries); out[0].Windows[0].HourlyBurnPct != nil {
+		t.Fatal("unloaded memo produced a rate")
+	}
+	if stats != 0 || reads != 0 {
+		t.Fatalf("withBurnRates touched disk: stats=%d reads=%d", stats, reads)
+	}
+}
+
+func TestPlanUsageHourlyBurnT0CompatResponseOnly(t *testing.T) {
+	s := usageTestStore(t)
+	now := time.Now().UnixMilli()
+	reset := now + 3*burnHourMs
+	for _, p := range []struct {
+		at  int64
+		pct float64
+	}{{now - 3*burnHourMs, 10}, {now - burnHourMs, 12}, {now, 14}} {
+		s.pushClaude(&wslive.Snapshot{Adapter: "claude", UpdatedAt: p.at, Usage: &wslive.Usage{LimitsAsOf: p.at, Limits: []wslive.UsageLimit{{Kind: "five_hour", Percent: p.pct, ResetsAt: reset}}}})
+	}
+	d := &Daemon{dir: s.dir, planUsage: s}
+	for _, history := range []bool{false, true} {
+		body := d.buildPlanUsagePayloadWithRefresh(history, false)
+		raw, err := json.Marshal(body["entries"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"hourlyBurnPct":2,"hourlyBurnWindowMs":3600000`) {
+			t.Fatalf("history=%v response lacks the hourly burn rate: %s", history, raw)
+		}
+		if history && strings.Contains(string(body["history"].(json.RawMessage)), "ourlyBurn") {
+			t.Fatal("history view carries burn fields")
+		}
+	}
+	for _, name := range []string{planUsageCache, planUsageHistoryCache} {
+		disk, err := os.ReadFile(filepath.Join(s.dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(disk), "ourlyBurn") {
+			t.Fatalf("%s persisted hourly burn fields: %s", name, disk)
+		}
+	}
+	if w := s.claude.Windows; len(w) != 1 || w[0].HourlyBurnPct != nil || w[0].HourlyBurnWindowMs != 0 {
+		t.Fatalf("stored window gained hourly burn fields: %+v", w)
 	}
 }
