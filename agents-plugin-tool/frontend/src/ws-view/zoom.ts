@@ -61,7 +61,7 @@ export function ensureZoomOverlay(doc: Document = document): ZoomState {
     else if (act === "out") { state.scale = Math.max(0.5, +(state.scale - 0.2).toFixed(2)); state.applyScale(); }
     else if (act === "reset") { state.scale = 1; state.applyScale(); }
   });
-  doc.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !overlay.hidden) closeZoomOverlay(); });
+  doc.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !overlay.hidden) { ev.preventDefault(); closeZoomOverlay(); } });
   return state;
 }
 
