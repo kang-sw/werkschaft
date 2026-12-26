@@ -235,7 +235,8 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *
 // decodeRefs decodes the selected records. Archived lines the metadata pass kept
 // need no file; the rest cost one more open of their archive. That is the only
 // open when the metadata was cached, and the second one when the matches
-// outgrew the lines a page attempt may keep.
+// outgrew the lines a page attempt may keep. A decoded line is dropped at once,
+// or refs would hold every body twice for the rest of the attempt.
 func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, slot *archiveSlot, stats *ReadStats) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
@@ -251,6 +252,7 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, slot *archiveS
 				return nil, err
 			}
 			out[i] = ev
+			refs[i].line = nil
 			continue
 		}
 		if r.archive != nil {

@@ -133,6 +133,44 @@ func TestLineCaptureAccounting(t *testing.T) {
 	}
 }
 
+// The page is decoded while its lines are still referenced, so each line must
+// go as soon as its own copy exists.
+func TestLineCaptureReleasesDecodedLines(t *testing.T) {
+	s := captureStore(t)
+	info := s.sessions["sess"]
+	entries, _ := s.segments.snapshot("sess")
+	var q recordSelection
+	defer q.clear()
+	for _, seg := range entries {
+		if seg.archiveName == "" {
+			continue
+		}
+		if err := s.inspectPageSegment(context.Background(), info, seg, func(m readMetadata, ref recordRef) (bool, error) {
+			if m.T == lineEvent {
+				q.add(ref)
+				q.keepLine(ref.scan, lineCaptureBytes)
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, r := range q.refs {
+		if r.line == nil {
+			t.Fatalf("ref %d kept no line", i)
+		}
+	}
+	evs, err := s.decodeRefs(context.Background(), q.refs, nil, nil)
+	if err != nil || len(evs) == 0 {
+		t.Fatalf("events=%d err=%v", len(evs), err)
+	}
+	for i, r := range q.refs {
+		if r.line != nil || evs[i].ID != r.entry.ID {
+			t.Fatalf("ref %d event=%q want %q, line held=%t", i, evs[i].ID, r.entry.ID, r.line != nil)
+		}
+	}
+}
+
 // A malformed line after the call fails a scan that reaches it, and is ignored
 // by a page that was full before it, whether or not the body was kept.
 func TestLineCaptureMalformedSuffix(t *testing.T) {
