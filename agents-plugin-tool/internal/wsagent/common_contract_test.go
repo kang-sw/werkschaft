@@ -95,7 +95,7 @@ func TestCommonContractLifecycle(t *testing.T) {
 			}
 			h.holders.out(holder, tc.finish("second")...)
 			held := envelope("held-a") + "\n\n" + envelope("held-b") + "\n\n" + envelope("held-c")
-			wantInputs := []string{envelope("one"), envelope("two"), held + "\n\nFrom a@x: mail-a"}
+			wantInputs := []string{envelope("one"), envelope("two"), withRejoinPosture(held + "\n\nFrom a@x: mail-a")}
 			eventually(t, "one ordered merged delivery", func() bool { return slices.Equal(tc.inputs(h, holder), wantInputs) })
 			h.holders.out(holder, tc.start...)
 			tc.end(h, id, holder, "third")

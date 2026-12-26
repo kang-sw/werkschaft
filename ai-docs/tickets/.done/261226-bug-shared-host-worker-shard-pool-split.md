@@ -15,6 +15,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e396c1c35cf645b0
 sage-review-completeness-reviewed: e396c1c35cf645b0
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Split shared-host shard pools (Codex, AGY, Pi) by lead and worker so worker shards carry WS_MCP_WORKER=1 ((7752))
@@ -221,3 +222,29 @@ native shells.
   ("role split the profile"), `TestPiRPCShardSharedAndDedicatedIsolation` (lead and
   worker share a PID), and the blocker's check that a shared host's environment and
   key are unchanged.
+
+### Result (6cffbbe906) - 2026-12-27
+
+Landed on `impl/develop/syrup-swell-hardy` (integrated with `develop` `91b266b30d` in `09155dde3e`):
+
+- **Role-partitioned shard keys & markers** (`45db5794d8`, `4cd07a369e`, `e5b10b00ab`):
+  - Added role (`lead` when `StartSpec.Lead != nil`, else `worker`) explicitly into the profile digest in `shardProfile` / `prepareCodexShard`, `agyBuildShardKey`, and `pirpcShardProfile` without changing `wsholdergo.ShardKey` (T0).
+  - Marked Codex and AGY worker shard environments with `wsharnessenv.WorkerMarker=1` after scrub and before hashing; lead shards never carry the marker. Scrubbing of `WS_MCP_SESSION_TOKEN`, `WS_MCP_PI_TOKEN`, `WS_HOSTED_*`, `PWD`, and `OLDPWD` is unchanged; `agy.acp_multiplexer` default stays `false`.
+  - Passed Pi's role as an argument after `--mux` (`lead` | `worker`) and set `WS_MCP_WORKER=1` inside `scripts/pi-sdk-poc/pi-mux-host.mjs` after its scrub for any role other than `lead` (missing/unknown defaults to worker), keeping `v0.56.2` Core adapter compatibility; rebuilt `internal/wspiruntime/sdk/pi-mux-host.mjs.gz` and updated `scripts/pi-sdk-poc/manifest.json` + `verify.mjs`.
+  - Keyed Codex `shardProfiles` by role (`shard_admission.go`) so alternating lead/worker launches do not drain each other, while disabling sharing or encountering an unsupported Codex version drains both roles.
+- **Pre-dispatch superseded shared-worker recycle & compatibility** (`fb676b4962`, `6cffbbe906`):
+  - Added `recycleSupersededSharedWorker`, `hasSupersededDispatchInput`, `supersededStopBlockerMode` (`superseded_core.go`), and `supersededHoldingMode` (`spawn.go`), invoked from `kickInput` (`runner_conv_kick_input.go`) beside `recycleStaleChild`.
+  - Evaluates `supersededStopBlockerMode(true)` before `hasSupersededDispatchInput`, shares the `stoppedFrom` loop guard, stops via `stopProcessLabelled("idle_timeout", supersededStopLabel)`, and delegates the fresh start to `c.kick()` so publication deferral (`StartForPublication`), admission refusal, pending slot rotation, and `TurnFailed` settlement on failed replacement starts follow the standard processless-kick contract.
+  - Added T0 compatibility row 116 in `ai-docs/manuals/release-compatibility.md`, preserving `develop`'s `Next new row number: 120`.
+- **Verification & merge interaction tests** (`fb676b4962`, `8095aa4cfb`, `6cffbbe906`):
+  - Added/updated per-host role split, native-shell environment, nested CLI refusal (`TestHostedCLISharedHostWorkerAndLeadNativeShellEnv`), Pi bundled host/v0.56.2 filter (`internal/pishard/host_test.go`, `internal/wspiruntime/sdk_test.go`), Codex observer (`TestCodexShardRoleObserver`), AGY (`TestAgyShardRoleSplitPools`, `TestAgyShardEnvRoleMarker`, `TestAgyShardDefaultAndOptInCallThrough`), and superseded-Core upgrade tests including `#589` open-turn recovery/requeue, `ErrExitAckPending`/joined stop failures, pending final result (`pendingSettlement`/`awaitExec`) and reported child checkpoints, failed replacement start settlement, publication deferral, and dedicated-worker/shared-lead skip checks (`superseded_core_test.go`).
+  - Verified on `8095aa4cfb` and post-repair `6cffbbe906` (local Mac, `env -u GOTMPDIR`; `wsl-build` closed for quiet hours):
+    - Darwin & `GOOS=windows` `go vet` across touched packages: PASS.
+    - `go test -count=1 ./internal/wstestutil`: PASS (8.8s).
+    - `go test -race -count=1 ./internal/wsharnessenv ./internal/codexshard ./internal/acpshard ./internal/pishard ./internal/wspiruntime` (unchanged since `8095aa4cfb`): PASS.
+    - `go test -count=1 -run '^TestHostedCLI.*$' ./cmd/ws-mcp` (unchanged since `8095aa4cfb`): PASS (20.6s).
+    - `go test -count=1 -run '^(TestCommonCodeHasNoHarnessNameBranch|TestCodexShard.*|TestAgyShard.*|TestPiRPC.*|TestWorkerExec.*|TestSupersededCore.*)$' ./internal/wsagent` (`8095aa4cfb`: PASS 101.1s; `TestCommonCodeHasNoHarnessNameBranch|TestSupersededCore.*` re-run on `6cffbbe906`: PASS 8.8s).
+    - `go test -race -count=1 -run '^(TestCommonCodeHasNoHarnessNameBranch|TestReportedChild.*|TestCodexWorker.*|TestHeldChildOpenTurn.*|TestExitAckPending.*|TestLeadExitAckPending.*|TestShardWorkerExitAckPending.*|TestStopProcessExitAckPending.*|TestRetireHolderExitAckPending.*|TestDowngradeRetirementExitAckPending|TestCrossHarnessRetirementExitAckPending|TestSupersededCoreSharedWorker.*|TestSupersededCoreStopBlockerModeSkipsOnlyWaitingInput)$' ./internal/wsagent` (`6cffbbe906`): PASS (93.4s).
+    - Pi bundle build (`node scripts/pi-sdk-poc/build.mjs --refresh`) & `verify.mjs` passed on `e5b10b00ab`; real bundled `pi-mux-host.mjs.gz` exercised by `wspiruntime`/`pishard` `-race` tests.
+- **Review:** Full 4-lens `:large` review over `baac5711fa..6cffbbe906` (Round 1 Performance/Fit/Test clean; Correctness 1 Important + 1 Minor fixed in `6cffbbe906`, along with Performance Minor, Fit Minor doc typo, and Test Minor #2/#4a; Round 2 Correctness & Test clean on `6cffbbe906`, 0 Critical, 0 Important, 0 escalations). Remaining non-blocking Minors noted in review artifacts (dead `supersededHolding` wrapper, dead `observe` empty-profile branch, cross-package test-helper duplication, direct Codex/AGY `shardProfile` role-only check, AGY/Pi upgrade fixtures, four `hasSupersededDispatchInput` edge branches).
+- **Omitted:** Linux (`wsl-build` closed by Owner quiet-hours order) and native Windows runtime runs; unfiltered full-package `wsagent` `-race` (per worker policy).
