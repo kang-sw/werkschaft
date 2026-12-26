@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 70f7221952819195
 sage-review-design-reviewed: 70f7221952819195
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Add Lead-Only MCP Tool to Open Session-Scoped File Preview and Explorer Cards
@@ -126,3 +127,8 @@ An open top-level hosted lead can open a file preview or an explorer card on its
 - A session handed off and taken back within 30 minutes, with no page connecting in between, can still open its queued card.
 - With the board scrolled to the top, a new unfocused card joins at the head and pushes the others down. This is the existing board policy.
 - Not run: native Windows and Linux.
+
+
+## Resolution (2026-12-27)
+
+completed
