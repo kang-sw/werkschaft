@@ -7472,6 +7472,7 @@
   "js.usage.estimated": "Nessuna registrazione (stimato)",
   "js.usage.estimatedtitle": "nessuna registrazione (stimato)",
   "js.usage.fivehour": "5 ore",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "Passa su una riga per evidenziarla sui grafici",
   "js.usage.group1_title": "Piani e slot degli harness CLI esterni",
   "js.usage.group2_body": "Collega OpenRouter nelle impostazioni account per monitorare spesa e saldo (3h), o Werk (OpenAI)",

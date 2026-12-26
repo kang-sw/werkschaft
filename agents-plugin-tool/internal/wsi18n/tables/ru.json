@@ -7472,6 +7472,7 @@
   "js.usage.estimated": "Нет записи (оценка)",
   "js.usage.estimatedtitle": "нет записи (оценка)",
   "js.usage.fivehour": "5 часов",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "Наведите на строку, чтобы выделить её на графиках",
   "js.usage.group1_title": "Тарифы и слоты внешних CLI-харнесов",
   "js.usage.group2_body": "Подключите OpenRouter в настройках аккаунта для отслеживания расходов и баланса (3ч), или Werk (OpenAI)",

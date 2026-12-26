@@ -7472,6 +7472,7 @@
   "js.usage.estimated": "无记录（估计）",
   "js.usage.estimatedtitle": "无记录（估计）",
   "js.usage.fivehour": "5小时",
+  "js.usage.footer_summary": "{0}：{1}",
   "js.usage.group1_hint": "悬停行可在图表中高亮对应曲线",
   "js.usage.group1_title": "外部 CLI 代理套餐与槽位",
   "js.usage.group2_body": "在账户设置中连接 OpenRouter，即可查看 3 小时消耗与余额；也支持 Werk (OpenAI)",

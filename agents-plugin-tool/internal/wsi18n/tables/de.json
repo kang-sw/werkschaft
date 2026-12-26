@@ -7472,6 +7472,7 @@
   "js.usage.estimated": "Keine Aufzeichnung (geschätzt)",
   "js.usage.estimatedtitle": "keine Aufzeichnung (geschätzt)",
   "js.usage.fivehour": "5 Stunden",
+  "js.usage.footer_summary": "{0}: {1}",
   "js.usage.group1_hint": "Zeile zeigen hebt die Kurve hervor",
   "js.usage.group1_title": "Externe CLI-Harness-Tarife & Slots",
   "js.usage.group2_body": "Verbinde OpenRouter in den Kontoeinstellungen für 3h-Verbrauch & Guthaben, oder Werk (OpenAI)",

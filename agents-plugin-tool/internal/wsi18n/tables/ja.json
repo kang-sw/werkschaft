@@ -7472,6 +7472,7 @@
   "js.usage.estimated": "記録なし（推定）",
   "js.usage.estimatedtitle": "記録なし（推定）",
   "js.usage.fivehour": "5時間",
+  "js.usage.footer_summary": "{0}：{1}",
   "js.usage.group1_hint": "行にホバーするとグラフで強調",
   "js.usage.group1_title": "外部 CLI ハーネスプラン・スロット",
   "js.usage.group2_body": "アカウント設定で OpenRouter を接続すると3時間ごとの消費と残高を確認できます。Werk (OpenAI) にも対応",
