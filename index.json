@@ -582,6 +582,9 @@
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
       "registered_at": "2026-12-26T12:59:28Z"
     },
+    "261226-refactor-live-snapshot-publish-single-parse-sharing": {
+      "registered_at": "2026-12-26T12:59:43Z"
+    },
     "261226-research-scenery-living-world": {
       "registered_at": "2026-12-26T12:35:51Z"
     },
