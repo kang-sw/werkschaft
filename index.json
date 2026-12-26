@@ -772,7 +772,14 @@
       "registered_at": "2026-12-26T15:13:57Z"
     },
     "261227-feat-sidecar-pre-auto-dismiss-router-card": {
-      "registered_at": "2026-12-26T15:04:46Z"
+      "registered_at": "2026-12-26T15:04:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T15:32:29Z"
+      }
     },
     "261227-refactor-scenery-world-direct-rustc-build": {
       "registered_at": "2026-12-26T15:15:32Z"
