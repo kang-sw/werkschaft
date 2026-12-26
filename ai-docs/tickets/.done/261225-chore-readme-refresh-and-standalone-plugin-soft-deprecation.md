@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 13f335762d05d0a3
 sage-review-completeness-reviewed: 13f335762d05d0a3
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Refresh README.md and Place Standalone Claude/Codex Harness Plugins on Soft Deprecation Path
@@ -106,3 +107,33 @@ Owner directed refreshing `README.md` when timing permits and explicitly placing
   - Run `agents-plugin-wsflow/tests/test_shipped_surfaces_downstream_neutral.py` (scans `scripts/install-claude-plugin.sh`, `:83`) to keep notice text downstream-neutral.
   - Verify `README.md` links, version strings, backend list, and `codex-integration.md` `$wsflow:` references against live repository manifests.
   - Verify existing marketplace manifests and `ai-docs/ship/ws.md:143-146` checks remain intact.
+
+### Result (1336551bc8) - 2026-12-26
+
+- **Landed:** `821f1d1d29` (launcher and installer notices plus tests), `08438d8269` (README, `codex-integration.md`, CHANGELOG), `1336551bc8` (lite-review test repair).
+- **Launcher:** `emit_standalone_deprecation_notice` writes `STANDALONE_DEPRECATION_NOTICE` to stderr only and swallows any write failure. `main()` calls it only when `not hosted and mode == "mcp"`, just before `proxy_serve`, per `(8740)`/`(8741)`.
+- **`(8742)` verified by code; no predicate change needed:**
+  - The staged hosted root only locates the launcher for the hosted stdio command (`agent_mcp.go:28`, which sets `WS_MCP_HOSTED_PACKAGE=1`).
+  - Claude `--plugin-dir` comes only from `Profile.PluginPaths` (`claude.go:506`).
+  - Hosted leads disable installed ws/wsflow plugins (`claude_lead_plugins.go`).
+  - Workers run `--strict-mcp-config` and refuse launch when an MCP server outside the profile appears.
+- **Installers:** `install-claude-plugin.sh` (`warn`) and `.ps1` (`Write-Warning`) print an identical two-line notice before any work. Wording parity is pinned by `NOTICE_LINES` in `scripts/test_install_claude_plugin.py`.
+- **Docs:**
+  - `README.md`: Latest `v0.56.2` with all desktop formats and `Werkschaft-SHA256SUMS`, checked via `gh release view`. It also covers the Electron shell and all five hosted backends, including Werk.
+  - `README.md` features: sidecar, tracker/wiki, Remote Chat and computer use. All exist in `git ls-tree v0.56.2`.
+  - `README.md` structure: a hosted-vs-agentless boundary section, and a Deprecated / Legacy section that replaces the Advanced block.
+  - `codex-integration.md` gains a soft-deprecation posture and `$wsflow:` naming; the `#plugin-operations` anchor is kept.
+  - `CHANGELOG.md` Unreleased gains a `### Deprecated` entry.
+- **Verification:**
+  - `python3 -m unittest discover -s agents-plugin-wsflow/tests`: 277 run, 1 failure, 5 skipped. The failure is `test_go_string_literals_downstream_neutral` on `agents-plugin-tool/scripts/grammarpack/runtime.go` from base `779827b483`. The diff has no `.go` files and that test scans only Go literals.
+  - After the repair, the launcher main/hosted/proxy/capabilities suites pass (77 tests).
+  - `python3 -m unittest scripts/test_install_claude_plugin.py` passes. The `.ps1` real entrypoint is skipped because `pwsh` is absent on every available host (disclosed gap).
+  - `generate-package-assets.py --check` passes after a local regen.
+  - The marketplace JSONs, `wsflow-cli` and `ai-docs/ship` are untouched.
+- **Review:** lite review (Main-approved) over `d5caa3e3b2..08438d8269`. `code-review-lite` and `code-review-performance:medium` were both clean with receipts recorded. The lite minor (the `None` stderr subTest) was fixed in `1336551bc8`.
+- **Follow-ups:** `site/release-data.js` and `SECURITY.md:127` still cite `v0.54.2`, and the grammarpack downstream-neutral failure pre-dates this change.
+
+
+## Resolution (2026-12-26)
+
+README refreshed for v0.56.2; standalone Claude/Codex plugins soft-deprecated with stderr-only launcher and installer notices.
