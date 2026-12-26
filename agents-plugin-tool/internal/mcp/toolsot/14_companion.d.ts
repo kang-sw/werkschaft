@@ -4,7 +4,7 @@ declare namespace ws {
     /**
      * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Displays a floating speech bubble on the Werkschaft companion stage.
      * @tier 2
-     * @brief Show a short floating quip on the Werkschaft companion stage.
+     * @brief Show a short quip on the companion stage.
      */
     function speak(args: {
       /**
@@ -28,7 +28,7 @@ declare namespace ws {
     /**
      * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Choose idle, idle_doze, focused, half_lid, cry, happy, wink, merong or annoyed.
      * @tier 2
-     * @brief Set the companion facial expression. See ws/doc for expression IDs.
+     * @brief Set the companion expression. See ws/doc for IDs.
      */
     function face(args: {
       /**
@@ -52,7 +52,7 @@ declare namespace ws {
     /**
      * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Gestures include wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown and phone_merong_facedown.
      * @tier 2
-     * @brief Trigger a rig-specific gesture with an optional prop and duration.
+     * @brief Trigger a rig gesture with optional prop and duration.
      */
     function motion(args: {
       /**

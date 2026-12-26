@@ -305,7 +305,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -636,6 +636,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleUserCommandTool(ctx, req.ID, params.Name, params.Arguments)
 	case "session.request_hire", "session.roster":
 		return s.handleSessionHire(req.ID, params.Name, params.Arguments)
+	case httpAuthRequestSecretTool:
+		return s.handleHTTPAuthRequestSecret(req.ID, params.Arguments)
 	case sessionCallUserTool:
 		return s.handleSessionCallUser(ctx, req.ID, params.Arguments)
 	case "agenda.set":

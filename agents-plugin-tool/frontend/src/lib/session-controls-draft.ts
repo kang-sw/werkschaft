@@ -1,4 +1,5 @@
-import type { ControlKey, ControlPlugin, PanelState, Selections } from "./session-controls.ts";
+import { curlGrantAllowed, curlSlotsFrom } from "./session-controls-panel.ts";
+import type { ControlKey, ControlPlugin, CurlSlot, PanelState, Selections } from "./session-controls.ts";
 
 export interface Harness {
   lead?: boolean;
@@ -60,7 +61,10 @@ export function support(h?: Harness | null) {
 }
 
 function frozenSnapshot(s: DraftSelections & { needsCheck: boolean }) {
-  return Object.freeze({ ...s, extChat: Object.freeze([...s.extChat]) });
+  return Object.freeze({
+    ...s, extChat: Object.freeze([...s.extChat]),
+    curlSlotGrants: Object.freeze(s.curlAccess ? [...(s.curlSlotGrants ?? [])].sort() : []),
+  });
 }
 
 export type DraftSnapshot = ReturnType<typeof frozenSnapshot>;
@@ -118,10 +122,13 @@ export function createDraft(saved: SavedDraft) {
     whiteboardOnly, whiteboardSidecar: false,
     userMessagePreRouter: saved.userMessagePreRouter === true,
     dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [], hiring: false,
+    // Slot grants start empty for every draft and are never saved as defaults.
+    curlSlotGrants: [], curlSlots: [], curlSlotsStatus: "idle",
     capable: true, sidecarBusy: false, hiringDisabled: true, busy: true, plugins: [], ...support(),
     workflowPreferSubagent: preferDefault,
   };
   let discovery: AbortController | undefined;
+  let slotRead: AbortController | undefined;
 
   function sidecarEligible() {
     return state.whiteboardOnly && state.sidecarSupported;
@@ -134,6 +141,12 @@ export function createDraft(saved: SavedDraft) {
     if (state.busy || key === "hiring") return;
     if (key === "extChat") {
       if (typeof value !== "boolean") state.extChat = [...value];
+      return;
+    }
+    if (key === "curlSlotGrants") {
+      if (typeof value !== "boolean" && state.curlSupported && state.curlAccess && curlGrantAllowed(state, value)) {
+        state.curlSlotGrants = [...new Set(value)].sort();
+      }
       return;
     }
     if (typeof value !== "boolean") return;
@@ -183,6 +196,7 @@ export function createDraft(saved: SavedDraft) {
     state.dashboardControl &&= state.dashboardSupported;
     state.computerUse &&= state.computerSupported;
     state.curlAccess &&= state.curlSupported;
+    if (!state.curlAccess) state.curlSlotGrants = [];
     if (!state.workflowPreferSubagentSupported) {
       preferTouched = false;
       state.workflowPreferSubagent = preferDefault;
@@ -204,11 +218,19 @@ export function createDraft(saved: SavedDraft) {
       userMessagePreRouter: state.userMessagePreRouter,
       dashboardControl: state.dashboardControl, convHistory: state.convHistory,
       computerUse: state.computerUse, curlAccess: state.curlAccess, extChat: state.extChat, hiring: false,
+      curlSlotGrants: state.curlSlotGrants,
       workflowPreferSubagent: preferTouched ? state.workflowPreferSubagent : undefined,
     });
   }
 
+  // Plugins and HTTP auth slots are rediscovered together so a launch
+  // verifies every grant against one fresh answer.
   async function discover() {
+    const [plugins, slots] = await Promise.all([discoverPlugins(), discoverSlots()]);
+    return plugins && slots;
+  }
+
+  async function discoverPlugins() {
     discovery?.abort();
     discovery = new AbortController();
     const { signal } = discovery;
@@ -225,6 +247,24 @@ export function createDraft(saved: SavedDraft) {
     return true;
   }
 
+  // The owner slot list the draft offers. A failed read keeps no list, so no
+  // grant can be added or launched until a later read succeeds.
+  async function discoverSlots() {
+    slotRead?.abort();
+    slotRead = new AbortController();
+    const { signal } = slotRead;
+    if (state.curlSlotsStatus !== "ready") state.curlSlotsStatus = "loading";
+    let slots: CurlSlot[] | undefined;
+    try {
+      const response = await fetch("/api/http-auth/slots", { credentials: "same-origin", cache: "no-store", signal });
+      slots = response.ok ? curlSlotsFrom(await response.json()) : undefined;
+    } catch { /* Missing discovery cannot authorize any slot. */ }
+    if (signal.aborted) return false;
+    state.curlSlots = slots ?? [];
+    state.curlSlotsStatus = slots ? "ready" : "error";
+    return true;
+  }
+
   // A default-derived sidecar the answer no longer supports is not a refusal;
   // settle() drops it before the launch is posted.
   function validate(s: DraftSelections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier, workflowMode?: string) {
@@ -237,7 +277,9 @@ export function createDraft(saved: SavedDraft) {
         || (s.dashboardControl && !caps.dashboardSupported)
         || (!!workflowMode && !caps.workflowModeSupported)
         || (prefer !== undefined && ((prefer !== "on" && prefer !== "off") || !caps.workflowPreferSubagentSupported))
-        || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
+        || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))
+        || ((s.curlSlotGrants?.length ?? 0) > 0 && (!s.curlAccess || state.curlSlotsStatus !== "ready"
+          || s.curlSlotGrants!.some(id => !state.curlSlots?.some(x => x.id === id && x.visibility === "explicit-grant"))))) {
       return "js.controls.changed";
     }
     return metadataError(h, tiers, label, tier);
@@ -246,7 +288,10 @@ export function createDraft(saved: SavedDraft) {
   return {
     state, change, update, snapshot, discover, importBlocked, validate,
     toggleWorkflowPreferSubagent, setWorkflowPreferSubagentDefault, settle, sidecarSettings,
-    destroy: () => discovery?.abort(),
+    destroy: () => {
+      discovery?.abort();
+      slotRead?.abort();
+    },
   };
 }
 
