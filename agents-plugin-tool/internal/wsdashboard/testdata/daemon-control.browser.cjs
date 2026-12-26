@@ -116,6 +116,9 @@ const CHOICES_WITH_DC = {
           errors.push(e.stack || e.message);
         }
       });
+      p.on('response', r => {
+        if (r.status() >= 400) console.log(`HTTP ${r.status()} ${r.url()}`);
+      });
       p.on('console', m => {
         if (m.type() === 'error') console.error(`[page${idx} console.error]`, m.text());
       });
@@ -483,7 +486,7 @@ const CHOICES_WITH_DC = {
     await waitFor('settings iframe loaded', async () => {
       return page2.evaluate(() => {
         const f = document.querySelector('#workflow-settings iframe');
-        return !!(f && f.contentDocument && f.contentDocument.querySelector('[data-settings-view]'));
+        return !!(f && f.contentDocument && f.contentDocument.querySelector('[data-settings-view] .krow'));
       });
     });
     const domWithSet = await ctrlJSON('/ctrl/dom', { scope: 'all' });
