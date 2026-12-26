@@ -102,8 +102,9 @@ type UsageResult struct {
 // SearchUsage answers the Group B/C kinds in q.Kinds (Group A kinds there
 // are ignored; q.MatchIn is ignored) over the live files of the worktree at
 // opts.Root, reading files exactly as SearchText does (git grep --untracked
-// prefilter, respectIgnore, q.Include, opts.OpenDirty, symlink and .git
-// guards, NUL sniff, 8 MiB file bound, 256 MiB scan budget). Candidate files
+// prefilter narrowed by q.Scope, respectIgnore, q.Include, opts.OpenDirty,
+// symlink and .git guards, NUL sniff, 8 MiB file bound, 256 MiB scan
+// budget; q.SkipIndexed is ignored). Candidate files
 // are processed in path order up to UsageFileCap; each candidate whose
 // grammar is available and whose size is within the extraction bound is
 // parsed on demand, holding one of the manager's shared parse slots, and
@@ -302,7 +303,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	if u.ts.open == nil {
 		u.ts.open = os.Open
 	}
-	if err := runTextGrep(ctx, u.ts.root, opts.Env, tp, respectIgnore, u.list, func() bool { return len(u.paths) > 0 }); err != nil {
+	if err := runTextGrep(ctx, u.ts.root, opts.Env, tp, respectIgnore, q.Scope, u.list, func() bool { return len(u.paths) > 0 }); err != nil {
 		return UsageResult{}, err
 	}
 	sort.Strings(u.paths)

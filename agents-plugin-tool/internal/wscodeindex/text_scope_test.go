@@ -1,0 +1,186 @@
+package wscodeindex
+
+import (
+	"context"
+	"runtime"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// scopeIncludeLog is an Include that admits every path and records each one it
+// was asked about, so a test can prove git never listed a path.
+type scopeIncludeLog struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (l *scopeIncludeLog) include(rel string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = append(l.seen, rel)
+	return true
+}
+
+func (l *scopeIncludeLog) paths() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := slices.Clone(l.seen)
+	sort.Strings(out)
+	return out
+}
+
+// scopeFixture holds one matching line per file. globName carries * ? and
+// [ where the platform allows them in file names; g/ab.txt is a file its
+// glob spelling would also match.
+func scopeFixture() (files map[string]string, globName string) {
+	globName = "g/[a]*?.txt"
+	if runtime.GOOS == "windows" {
+		globName = "g/[a]b.txt" // * and ? are not file name runes there
+	}
+	files = map[string]string{}
+	for _, p := range []string{"dir.txt", "dir/a.txt", "dir/sub/b.txt", "dir-x/c.txt", "dir2/d.txt", globName, "g/ab.txt", "g/xa.txt"} {
+		files[p] = "hello " + p + "\n"
+	}
+	return files, globName
+}
+
+func TestTextGrepArgsPathspec(t *testing.T) {
+	tp := textPattern{prefilter: "hello"}
+	bare := textGrepArgs(tp, true, "")
+	if bare[len(bare)-1] != "--" || slices.ContainsFunc(bare, func(a string) bool { return strings.HasPrefix(a, ":(") }) {
+		t.Fatalf("unscoped argv does not end with a bare --: %q", bare)
+	}
+	scoped := textGrepArgs(tp, true, "g/[a]*?.txt")
+	n := len(scoped)
+	if n < 2 || scoped[n-2] != "--" || scoped[n-1] != "g/[a]*?.txt" {
+		t.Fatalf("scoped argv does not end with the scope pathspec: %q", scoped)
+	}
+	// The pathspec is literal only because every code-index git run sets
+	// GIT_LITERAL_PATHSPECS.
+	if !slices.Contains(gitSafeEnv, "GIT_LITERAL_PATHSPECS=1") {
+		t.Fatalf("git runs no longer force literal pathspecs: %q", gitSafeEnv)
+	}
+	if !slices.Equal(scoped[:n-1], bare) {
+		t.Fatalf("scope changed other arguments: %q vs %q", scoped, bare)
+	}
+}
+
+func TestSearchTextScopePathspec(t *testing.T) {
+	files, globName := scopeFixture()
+	repo := newGitRepo(t, files)
+	repo.write("dir/untracked.txt", "hello untracked\n")
+
+	cases := []struct {
+		scope string
+		file  bool
+		want  []string
+	}{
+		{"dir", false, []string{"dir/a.txt", "dir/sub/b.txt", "dir/untracked.txt"}},
+		{"dir/sub", false, []string{"dir/sub/b.txt"}},
+		{"dir/a.txt", true, []string{"dir/a.txt"}},
+		{globName, true, []string{globName}},
+	}
+	if runtime.GOOS != "windows" { // ':' is not a file name rune there
+		// A leading ':' is a plain rune, never pathspec magic.
+		repo.write(":magic.txt", "hello magic\n")
+		cases = append(cases, struct {
+			scope string
+			file  bool
+			want  []string
+		}{":magic.txt", true, []string{":magic.txt"}})
+	}
+	for _, tc := range cases {
+		log := &scopeIncludeLog{}
+		rows, n := searchTextT(t, textOpts(repo), Query{Pattern: "hello", Limit: 100, Scope: tc.scope, ScopeFile: tc.file, Include: log.include}, true)
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.Path)
+		}
+		sort.Strings(got)
+		assertStrings(t, tc.scope+" rows", got, tc.want...)
+		// git never listed anything outside the scope: Include saw exactly it.
+		assertStrings(t, tc.scope+" listed", log.paths(), tc.want...)
+		if n != len(tc.want) {
+			t.Fatalf("%s: count %d, want %d", tc.scope, n, len(tc.want))
+		}
+	}
+	if _, _, err := SearchText(context.Background(), textOpts(repo), Query{Pattern: "hello", Scope: "../repo"}, true); err == nil {
+		t.Fatal("SearchText accepted a non-local scope")
+	}
+}
+
+func TestSearchTextSkipIndexed(t *testing.T) {
+	files := map[string]string{
+		"a.go":        "package a // hello\n",
+		"web/b.ts":    "// hello\n",
+		"doc.md":      "hello doc\n",
+		"cfg.yaml":    "k: hello\n",
+		"vendor/v.go": "package v // hello\n",
+		"app.min.js":  "hello()\n",
+	}
+	repo := newGitRepo(t, files)
+	var want []string
+	for p := range files {
+		if !Indexable(p) {
+			want = append(want, p)
+		}
+	}
+	sort.Strings(want)
+	for _, p := range []string{"doc.md", "cfg.yaml"} {
+		if !slices.Contains(want, p) {
+			t.Fatalf("%s is indexable; fixture assumption broken", p)
+		}
+	}
+	for _, p := range []string{"a.go", "web/b.ts"} {
+		if slices.Contains(want, p) {
+			t.Fatalf("%s is not indexable; fixture assumption broken", p)
+		}
+	}
+	log := &scopeIncludeLog{}
+	rows, n := searchTextT(t, textOpts(repo), Query{Pattern: "hello", Limit: 100, SkipIndexed: true, Include: log.include}, true)
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.Path)
+	}
+	sort.Strings(got)
+	assertStrings(t, "rows", got, want...)
+	assertStrings(t, "include calls", log.paths(), want...)
+	if n != len(want) {
+		t.Fatalf("count %d, want %d", n, len(want))
+	}
+	// Without SkipIndexed every file answers.
+	if _, all := searchTextT(t, textOpts(repo), Query{Pattern: "hello", Limit: 100}, true); all != len(files) {
+		t.Fatalf("unfiltered count %d, want %d", all, len(files))
+	}
+}
+
+func TestSearchUsageScopePathspec(t *testing.T) {
+	h := newUsageHarness(t, "go")
+	src := "package p\n\nfunc f() { TgCall() }\n"
+	repo := newGitRepo(t, map[string]string{"in/a.go": src, "in2/b.go": src, "in.go": src, "in/sub/c.go": src})
+	cases := []struct {
+		scope string
+		file  bool
+		want  []string
+	}{
+		{"in", false, []string{"in/a.go:3 possible_call t1 TgCall syntactic-call", "in/sub/c.go:3 possible_call t1 TgCall syntactic-call"}},
+		{"in/a.go", true, []string{"in/a.go:3 possible_call t1 TgCall syntactic-call"}},
+	}
+	for _, tc := range cases {
+		log := &scopeIncludeLog{}
+		res := h.usage(h.usageOpts(repo), Query{Pattern: "TgCall", Kinds: []string{KindPossibleCall}, Limit: 100,
+			Scope: tc.scope, ScopeFile: tc.file, Include: log.include})
+		assertStrings(t, tc.scope+" rows", usageLines(res), tc.want...)
+		for _, p := range log.paths() {
+			if p != tc.scope && !strings.HasPrefix(p, tc.scope+"/") {
+				t.Fatalf("%s: git listed %s outside the scope", tc.scope, p)
+			}
+		}
+	}
+	if _, err := h.m.SearchUsage(context.Background(), h.usageOpts(repo), Query{Pattern: "TgCall", Kinds: []string{KindRef}, Scope: "/in"}, true); err == nil {
+		t.Fatal("SearchUsage accepted a non-local scope")
+	}
+}

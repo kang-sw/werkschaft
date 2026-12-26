@@ -154,7 +154,7 @@ func (pg *pager) run(ctx context.Context, conn *sql.Conn, worktreeID int64) erro
 }
 
 // queryPlan is a validated query: its RE2 matcher, the trigram prefilter
-// when one is safe, and the paging window.
+// when one is safe, the path scope, and the paging window.
 type queryPlan struct {
 	re        *regexp.Regexp
 	matchIn   string
@@ -162,12 +162,31 @@ type queryPlan struct {
 	ftsMatch  string   // empty selects the worktree-scoped scan
 	exact     string   // literal for counts.exact; empty when the pattern is not one
 	exactFold bool
+	// outline is an empty Query.Pattern: one scan over both tiers in
+	// (path, start_line, id) order rather than tier first.
+	outline bool
+	// scope is Query.Scope ("" for the whole worktree); scopeFile selects
+	// exactly that path rather than the directory beneath it.
+	scope     string
+	scopeFile bool
 	offset    int
 	limit     int
 }
 
+// validScope rejects a Query.Scope that is not a LocalPath; "" is no scope.
+func validScope(scope string) error {
+	if scope != "" && !LocalPath(scope) {
+		return fmt.Errorf("wscodeindex: scope %q is not a clean root-relative path", scope)
+	}
+	return nil
+}
+
 func compileQuery(q Query) (*queryPlan, error) {
-	p := &queryPlan{matchIn: q.MatchIn, offset: q.Offset, limit: q.Limit}
+	if err := validScope(q.Scope); err != nil {
+		return nil, err
+	}
+	p := &queryPlan{matchIn: q.MatchIn, offset: q.Offset, limit: q.Limit,
+		outline: q.Pattern == "", scope: q.Scope, scopeFile: q.Scope != "" && q.ScopeFile}
 	switch p.matchIn {
 	case "":
 		p.matchIn = matchInName
@@ -458,6 +477,20 @@ func globLiteral(s string, fold bool) (string, bool) {
 	return b.String(), true
 }
 
+// scopeFilter returns the wf.path predicate of the plan's scope: equality
+// for a file, otherwise the half-open range ['dir/', 'dir0'), which holds
+// exactly the paths beneath dir under BINARY order ('0' follows '/'), so
+// the worktree_files primary key (worktree_id, path) serves it as a range.
+func (p *queryPlan) scopeFilter() (string, []any) {
+	switch {
+	case p.scope == "":
+		return "", nil
+	case p.scopeFile:
+		return " AND wf.path = ?", []any{p.scope}
+	}
+	return " AND wf.path >= ? AND wf.path < ?", []any{p.scope + "/", p.scope + "0"}
+}
+
 func (p *queryPlan) kindFilter() (string, []any) {
 	if len(p.kinds) == 0 {
 		return "", nil
@@ -479,6 +512,7 @@ func (p *queryPlan) kindFilter() (string, []any) {
 // never uses OFFSET; the keyset predicate resumes the order instead.
 func (p *queryPlan) ftsStatement(worktreeID int64, window int, after *ftsKey) queryStatement {
 	kindSQL, kindArgs := p.kindFilter()
+	scopeSQL, scopeArgs := p.scopeFilter()
 	exact, prefix, ordered := p.orderKeys()
 	selectKeys := "1 AS exact_key, 1 AS prefix_key"
 	orderKeys := "s.tier, name_len, wf.path, s.start_line, s.id"
@@ -489,7 +523,7 @@ func (p *queryPlan) ftsStatement(worktreeID int64, window int, after *ftsKey) qu
 		args = append(append(args, exact.args...), prefix.args...)
 	}
 	args = append(args, worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix)
-	args = append(args, kindArgs...)
+	args = append(append(args, scopeArgs...), kindArgs...)
 	afterSQL := ""
 	if after != nil {
 		if ordered {
@@ -510,26 +544,37 @@ CROSS JOIN symbols s ON s.id = symbols_fts.rowid
 CROSS JOIN worktree_files wf
   ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
 WHERE symbols_fts MATCH ?
-  AND substr(s.parser_version, 1, ?) = ?` + kindSQL + afterSQL + `
+  AND substr(s.parser_version, 1, ?) = ?` + scopeSQL + kindSQL + afterSQL + `
 ORDER BY ` + orderKeys + `
 LIMIT ?`}
 }
 
 // scanStatements returns the worktree-scoped scan used without a safe
 // literal: once per tier, each streaming in (path, start_line, id) order
-// without a sort, so the pager's cap stops it without OFFSET or LIMIT.
+// without a sort, so the pager's cap stops it without OFFSET or LIMIT. An
+// outline plan reads both tiers in one statement in that same order; its
+// only sort is per path (each file's symbols interleave the tiers), so it
+// still streams file by file.
 func (p *queryPlan) scanStatements(worktreeID int64) []queryStatement {
 	kindSQL, kindArgs := p.kindFilter()
-	out := make([]queryStatement, 0, 2)
-	for _, tier := range []int{tierConfirmed, tierCandidate} {
-		args := append([]any{tier, worktreeID, len(parserVersionPrefix), parserVersionPrefix}, kindArgs...)
-		out = append(out, queryStatement{sql: `SELECT ` + queryColumns + `
+	scopeSQL, scopeArgs := p.scopeFilter()
+	stmt := func(tierSQL string, head ...any) queryStatement {
+		args := append(head, worktreeID, len(parserVersionPrefix), parserVersionPrefix)
+		args = append(append(args, scopeArgs...), kindArgs...)
+		return queryStatement{sql: `SELECT ` + queryColumns + `
 FROM worktree_files wf
 CROSS JOIN symbols s
-  ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version AND s.tier = ?
+  ON s.blob_oid = wf.blob_oid AND s.parser_version = wf.parser_version` + tierSQL + `
 WHERE wf.worktree_id = ?
-  AND substr(wf.parser_version, 1, ?) = ?` + kindSQL + `
-ORDER BY wf.path, s.start_line, s.id`, args: args})
+  AND substr(wf.parser_version, 1, ?) = ?` + scopeSQL + kindSQL + `
+ORDER BY wf.path, s.start_line, s.id`, args: args}
+	}
+	if p.outline {
+		return []queryStatement{stmt("")}
+	}
+	out := make([]queryStatement, 0, 2)
+	for _, tier := range []int{tierConfirmed, tierCandidate} {
+		out = append(out, stmt(" AND s.tier = ?", tier))
 	}
 	return out
 }
@@ -650,22 +695,23 @@ func (p *queryPlan) probeEligible(rowCap int) bool {
 }
 
 // probeStatement selects every FTS candidate of the worktree with the same
-// FTS, join, parser-version, and kind predicates as ftsStatement, but only
+// FTS, join, parser-version, scope, and kind predicates as ftsStatement, but only
 // the order inputs (tier, name, qname, start_line, path, id), with no order
 // keys and no ORDER BY, so SQLite streams matches without a temp b-tree or
 // sorter. LIMIT reads at most probeMaxRows+1 rows: the extra one proves an
 // overflow.
 func (p *queryPlan) probeStatement(worktreeID int64) queryStatement {
 	kindSQL, kindArgs := p.kindFilter()
+	scopeSQL, scopeArgs := p.scopeFilter()
 	args := []any{worktreeID, p.ftsMatch, len(parserVersionPrefix), parserVersionPrefix}
-	args = append(append(args, kindArgs...), probeMaxRows+1)
+	args = append(append(append(args, scopeArgs...), kindArgs...), probeMaxRows+1)
 	return queryStatement{args: args, sql: `SELECT s.tier, s.name, s.qname, s.start_line, wf.path, s.id
 FROM symbols_fts
 CROSS JOIN symbols s ON s.id = symbols_fts.rowid
 CROSS JOIN worktree_files wf
   ON wf.blob_oid = s.blob_oid AND wf.parser_version = s.parser_version AND wf.worktree_id = ?
 WHERE symbols_fts MATCH ?
-  AND substr(s.parser_version, 1, ?) = ?` + kindSQL + `
+  AND substr(s.parser_version, 1, ?) = ?` + scopeSQL + kindSQL + `
 LIMIT ?`}
 }
 
