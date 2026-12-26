@@ -4,8 +4,8 @@
 // popover and rail right-click menu with synchronized live state, hold-to-
 // confirm whiteboard-only gestures (500ms ON / 1500ms OFF and cancellation),
 // sidecar gating and busy state, hiring, restart badges, Stop now, and cleanup.
-// Controls that compact a running session (the live Sidecar row and the
-// workflow-mode Apply button) need a 500ms hold; the New Session draft does not.
+// Live Sidecar, workflow mode, mode reset and banner Apply need a 500ms hold.
+// Delegation, its reset and New Session draft changes take one click.
 // The same holds then run by touch at phone size (session-controls-touch.cjs).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,7 +21,7 @@ const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true,
     whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true,
-    user_message_pre_router: true,
+    user_message_pre_router: true, workflow_mode: true, workflow_prefer_subagent: true,
     models: [{ id: 'claude-opus-4-7' }], efforts: ['low', 'high'],
     permission_modes: ['auto', 'plan'], permission_levels: LEVELS
   }],
@@ -43,8 +43,82 @@ const SIDECAR_SEL = '[data-surface="composer"] [data-control="whiteboardSidecar"
 const RAIL_SIDECAR_SEL = '[data-surface="rail"] [data-control="whiteboardSidecar"]';
 const APPLY_SEL = '[data-workflow-mode-banner] button[data-wm-act="apply"]';
 const APPLY_PATH = '/agents/livesession/apply-workflow-mode';
+const WORKFLOW_PATH = '/agents/livesession/workflow-settings';
+const WORKFLOW_WRITES = [
+  { workflow_mode: 'vanilla' }, { workflow_prefer_subagent: 'off' },
+  { workflow_mode: '' }, { workflow_prefer_subagent: '' }
+];
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
+
+// Both passes drive the same live composer, with real mouse or touch input.
+// The banner takes its state from a fresh agent read after each write.
+async function workflowCase(frame, S, tap, holdMode) {
+  const panel = '[data-surface="composer"] ';
+  const mode = panel + '[data-control="workflowMode"]';
+  const vanilla = mode + ' [data-workflow-mode="vanilla"]';
+  const wsflow = mode + ' [data-workflow-mode="wsflow"]';
+  const resetMode = panel + '[data-workflow-reset="mode"]';
+  const posture = panel + '[data-control="workflowPreferSubagent"]';
+  const resetPosture = panel + '[data-workflow-reset="posture"]';
+  const banner = frame.locator('[data-workflow-mode-banner]');
+  const hint = frame.locator('.d-hold-reject-badge');
+  const otherWrites = () => [...S.posts, ...S.boardPosts, ...S.preRouterPosts];
+  const before = otherWrites();
+
+  async function checkControls(overridden) {
+    await frame.locator(wsflow + '[aria-pressed="' + !overridden + '"]').waitFor();
+    await frame.locator(vanilla + '[aria-pressed="' + overridden + '"]').waitFor();
+    await frame.locator(posture + '[aria-checked="' + !overridden + '"]:enabled').waitFor();
+    for (const selector of [resetMode, resetPosture]) {
+      const reset = frame.locator(selector + (overridden ? ':enabled' : ':disabled'));
+      await reset.waitFor();
+      assert.doesNotMatch(await reset.textContent(), /\bjs\.|\{0\}/, 'workspace default must be localized');
+    }
+    for (const group of [mode, panel + '.d-sc-workflow-posture']) {
+      assert.equal(await frame.locator(group + ' .d-sc-workflow-override').isVisible(), overridden, group);
+    }
+  }
+
+  await checkControls(false);
+  assert.equal(await banner.count(), 0);
+  for (const reset of [false, true]) {
+    const target = reset ? 'wsflow' : 'vanilla';
+    const selector = reset ? resetMode : vanilla;
+    const prior = WORKFLOW_WRITES.slice(0, reset ? 2 : 0);
+    await tap(selector);
+    await hint.waitFor();
+    assert.equal(await hint.textContent(), HOLD_HINT);
+    await frame.locator(selector).blur();
+    await hint.waitFor({ state: 'detached' });
+    assert.deepEqual(S.workflowPosts, prior, 'short press cannot change mode');
+    if (reset && shots) {
+      await frame.locator(panel + '.d-sc-workflow').scrollIntoViewIfNeeded();
+      await frame.page().screenshot({ path: out('workflow-' + pass + '-ko-dark.png') });
+    }
+    await holdMode(selector, prior);
+    await frame.locator(APPLY_SEL + ':disabled').waitFor();
+    assert.equal(await banner.getAttribute('data-workflow-mode-effective'), target);
+    assert.equal(await frame.locator(reset ? wsflow : vanilla).getAttribute('aria-pressed'), 'true');
+    assert.equal(await frame.locator(posture).getAttribute('aria-checked'), String(!reset), 'changing mode preserves posture');
+    assert.equal(await banner.getAttribute('data-workflow-mode-applied'), reset ? 'vanilla' : 'wsflow');
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES.slice(0, prior.length + 1));
+    assert.deepEqual(S.applyPosts, [], 'the panel already queued rotation');
+
+    // Finish rotation in the fixture. The posture write triggers another
+    // authoritative read, which must retire the stale banner without Apply.
+    S.state.workflow_mode_applied = target;
+    delete S.state.workflow_mode_stale;
+    delete S.state.compacting;
+    await tap(reset ? resetPosture : posture);
+    await checkControls(!reset);
+    await banner.waitFor({ state: 'detached' });
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES.slice(0, prior.length + 2));
+  }
+  assert.deepEqual(otherWrites(), before, 'workflow writes bypass ordinary settings');
+  assert.deepEqual(S.applyPosts, [], 'no automatic Apply requests');
+  console.log(pass + ' workflow-settings ' + JSON.stringify(S.workflowPosts));
+}
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -60,6 +134,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         model: 'claude-opus-4-7', effort: 'high', permission_mode: 'auto', active_mode: 'auto',
         permission_level: 'workdir-write', permission_source: 'explicit', permission_enforcement: 'partial',
         can_control: true, status: 'idle', process: true, safe_stop: true,
+        workflow_mode_applied: 'wsflow', workflow_mode_effective: 'wsflow', workflow_mode_workspace: 'wsflow',
+        workflow_prefer_subagent: 'on', workflow_prefer_subagent_workspace: 'on',
         whiteboard_only: false, whiteboard_only_rev: 1,
         user_message_pre_router: false, user_message_pre_router_rev: 1,
         whiteboard_sidecar: false, whiteboard_sidecar_busy: false,
@@ -75,7 +151,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       hiring: { enabled: false, hired: false, locked: '' },
       preRouterStatus: 0,
       posts: [], boardPosts: [], preRouterPosts: [],
-      applyPosts: [], applyGate: null
+      workflowPosts: [], applyPosts: [], applyGate: null
     };
     const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
     const sidecarPosts = () => posts.filter(item => 'whiteboard_sidecar' in item.body).map(item => item.body);
@@ -118,6 +194,26 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         }
         return route.fulfill({ json: S.state });
       }
+      if (p === WORKFLOW_PATH && m === 'POST') {
+        const body = req.postDataJSON();
+        S.workflowPosts.push(body);
+        const st = S.state;
+        if ('workflow_mode' in body) {
+          const target = body.workflow_mode || st.workflow_mode_workspace;
+          st.workflow_mode_effective = target;
+          st.workflow_mode_session_override = !!body.workflow_mode;
+          st.workflow_mode_stale = st.compacting = true;
+          return route.fulfill({ json: { ok: true, workflow_mode: {
+            status: 'queued', from_mode: st.workflow_mode_applied, to_mode: target
+          } } });
+        }
+        st.workflow_prefer_subagent = body.workflow_prefer_subagent || st.workflow_prefer_subagent_workspace;
+        st.workflow_prefer_subagent_session_override = !!body.workflow_prefer_subagent;
+        return route.fulfill({ json: { ok: true, workflow_prefer_subagent: st.workflow_prefer_subagent } });
+      }
+      if (m === 'POST' && (p === '/api/config/set' || p === '/api/config/reset')) {
+        throw new Error('unexpected workflow config write: ' + p);
+      }
       if (p === APPLY_PATH && m === 'POST') {
         S.applyPosts.push(req.postDataJSON());
         await S.applyGate;
@@ -149,7 +245,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     };
     if (pass === 'phone') {
       await context.close();
-      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH });
+      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase });
+      assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late phone workflow writes');
       console.log('session controls phone touch QA passed');
       return;
     }
@@ -438,6 +535,16 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       return !!r && r.width <= 600 && r.right <= innerWidth + 1;
     });
     await waitFrames(frame, 2);
+    await workflowCase(frame, S, selector => frame.locator(selector).click(), async (selector, prior) => {
+      const button = frame.locator(selector);
+      await button.hover();
+      await page.mouse.down();
+      await waitAttr(frame, selector, 'data-hold-state', 'ready');
+      assert.equal(await button.evaluate(el => el.style.getPropertyValue('--d-hold-dur')), '500ms');
+      assert.deepEqual(S.workflowPosts, prior, 'no mode change before release');
+      await page.mouse.up();
+    });
+
     // Pre-router toggles independently while whiteboard-only stays OFF.
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]');
@@ -479,6 +586,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     let railPop = await openRail();
     let rail = railPop.locator('[data-surface="rail"]');
     await waitRow(page, 'rail', 'dashboardControl');
+    await rail.locator('[data-workflow-mode="wsflow"][aria-pressed="true"]').waitFor();
+    await waitChecked(page, 'rail', 'workflowPreferSubagent', true);
     const railPre = rail.locator('[data-control="userMessagePreRouter"]');
     await railPre.waitFor({ state: 'visible' });
     await waitChecked(page, 'rail', 'userMessagePreRouter', true);
@@ -1054,6 +1163,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     });
     const draftBoard = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
     await draftBoard.waitFor();
+    assert.equal(await modal.locator('[data-surface="new"] [data-workflow-reset]').count(), 0);
     if ((await draftBoard.getAttribute('aria-checked')) !== 'true') await draftBoard.click();
     const draftSidecar = modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]');
     await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"][aria-checked="true"]:not([disabled])').waitFor();
@@ -1069,6 +1179,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     }, sentinel);
     assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
 
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late desktop workflow writes');
     assert.deepEqual(errors, [], 'page errors');
     console.log('session controls console browser QA passed');
   } finally {
