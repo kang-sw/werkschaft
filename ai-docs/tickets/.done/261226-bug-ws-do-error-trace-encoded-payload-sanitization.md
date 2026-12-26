@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 27a67d9350674456
 sage-review-design-reviewed: 27a67d9350674456
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Encoded payloads leak into model-facing ws/do error text and trace previews
