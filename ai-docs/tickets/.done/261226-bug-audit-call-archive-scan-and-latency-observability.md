@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fb1f7db1393bd79a
 sage-review-completeness-reviewed: fb1f7db1393bd79a
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Bound `/audit` Call and Archive Scans and Make Their Latency Observable
