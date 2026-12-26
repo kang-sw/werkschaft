@@ -264,3 +264,47 @@ Commands, from `agents-plugin-tool/` (pure string logic, so no `-race` run):
 - `go test -count=1 ./internal/wsredact/ ./internal/wsdo/`
 - `go test -count=1 -run '^TestDo' ./internal/mcp`
 - `go vet ./internal/wsredact ./internal/wsdo ./internal/mcp`
+
+### Result (6134976c0d) - 2026-12-27
+
+Landed Phase 1 across `internal/wsredact`, `internal/wsdo`, and `internal/mcp` (compatibility tier T0; `develop` `76aefd3609ea` integrated into the branch before review):
+
+- **`internal/wsredact` (`elide.go`, `redact.go`, `elide_test.go`):**
+  - Added linear single-pass `ElideEncodedPayloads` implementing `(9551)`, `(9553)`, and `(9556)` (0-allocation no-match path, data URI headers up to 128 bytes, raw blocks ≥128 chars with ≥50% class transitions or 64 consecutive `A`/`/`, 60-byte wrap continuation across real and nested-JSON escaped `\n`/`\r\n`, lowercase-hex non-join + per-run qualification, PEM `-----` boundaries, exact `data:` scheme boundary).
+  - Added `DoCredentials` reusing `credentialRules`, `private_key_block`, and dotted `{1,2}` JWT (`jwt_dotted`) via shared lazy-alloc `maskCredentials` and tightened linear prefilters; left `Credentials` and `Secrets` behavior and shared browser mirror fixtures unchanged.
+- **`internal/wsdo` (`types.go`, `format.go`, `run.go`, `format_sanitize_test.go`):**
+  - Added `RunOptions.Sanitize` and unexported `Result.sanitize` (preserving `FormatError` and `FormatResult` signatures per `(9557)`).
+  - Wired `sanitizeDisplayText` (secrets -> elision -> single-pass `formatOneLine` -> truncation) across `formatError` (primary error, cleanup error, diagnostics), `boundedResponse` (all trace summaries), and `FormatResult` spill re-formatting while keeping JS `catch` values, successful return values/spill files, schema appendices, and split-base refusals unaltered.
+- **`internal/mcp` (`do_tool.go`, `do_tool_test.go`, `do_sanitize_test.go`):**
+  - Unified secret masking into `(*Server).maskDoSecrets` called by both `(*Server).doPreview` (secrets -> `ElideEncodedPayloads` -> 512-byte cut) and `wsdo.RunOptions.Sanitize` per `(9557)`, so Phase 3 live-token masking from `impl/develop/guy-dares-fog` needs only one hook inside `(*Server).maskDoSecrets`.
+  - Tracked registered hyphenated inner `session_key` values (`strings.Contains(innerKey, "-")` + `s.lookupSession`) alongside `callerKey` (capped at 64), preventing exponential multi-pass handle expansion or word garbling from untrusted short keys.
+  - Added `formatStrictDoProblem` so `*session_key` argument refusals use parentheses (`relogin_session_key (adapter-only ...)`, `session_key (expected string)`) instead of `: `, avoiding `wslive.ScrubSessionKeys` rewriting diagnostic words into `id:<reply-id>`.
+
+#### 4 MiB Hot-Path Benchmarks (Apple M3 Max, `-benchtime=500ms`)
+
+- **Before (pre-change):**
+  - `wsredact.Credentials` `base64_4MiB`: `301.80 ms/op`, `4,368 B/op`, `11 allocs/op`
+  - `wsredact.Credentials` `plain_4MiB`: `259.49 ms/op`, `834 B/op`, `1 allocs/op`
+  - `wsdo.FormatError` `base64_4MiB`: `18.58 ms/op`, `13,917,528 B/op` (13.27 MiB), `41 allocs/op`
+  - `wsdo.FormatError` `plain_4MiB`: `23.86 ms/op`, `41,901,753 B/op` (39.96 MiB), `51 allocs/op`
+- **After (post-change, `wsredact`/`wsdo` unchanged through `6134976c0d`):**
+  - `wsredact.DoCredentials` `base64_4MiB`: `19.5 ms/op`, `0 B/op`, `0 allocs/op` (~15× faster vs old prefilters)
+  - `wsredact.DoCredentials` `plain_4MiB`: `19.4 ms/op`, `0 B/op`, `0 allocs/op` (~13× faster vs old prefilters)
+  - `wsredact.ElideEncodedPayloads` `base64_4MiB`: `17.4 ms/op`, `48 B/op`, `2 allocs/op`
+  - `wsredact.ElideEncodedPayloads` `plain_4MiB`: `14.2 ms/op`, `0 B/op`, `0 allocs/op`
+  - `wsdo.FormatError` `base64_4MiB`: `37.44 ms/op`, `1,091 B/op`, `10 allocs/op` (allocation down from 13.27 MiB to 1.1 KiB)
+  - `wsdo.FormatError` `plain_4MiB`: `40.97 ms/op`, `8,571,412 B/op` (8.17 MiB), `19 allocs/op` (allocation down from 39.96 MiB to 8.17 MiB)
+
+#### Verification (`6134976c0d`)
+
+- `env -u GOTMPDIR go test -count=1 ./internal/wsredact/ ./internal/wsdo/`: pass (`wsredact` 0.164s, `wsdo` 2.767s on `wsl-build`; also passed locally)
+- `env -u GOTMPDIR go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: pass (9.106s on `wsl-build`; also passed locally)
+- `env -u GOTMPDIR go test -count=1 -run '^TestDo' ./internal/mcp`: pass (38.319s on `wsl-build`)
+- `env -u GOTMPDIR go vet ./internal/wsredact ./internal/wsdo ./internal/mcp` and `GOOS=windows go vet`: clean
+- `gofmt -l` on all changed files: clean
+- Full partitioned review (4 `:large` lenses, `76aefd3609ea..6134976c0db3`): Round 1 Correctness & Test clean at `fd91aea854`; Round 1 Fit & Performance Important findings fixed in `6134976c0db3` and verified clean in Round 2 with clean `review.receipt` records at `6134976c0db3`.
+
+#### Decisions & Merge Notes
+
+- Kept `internal/wsredact/redact.go` package doc and `Redact` lines untouched and placed `(*Server).maskDoSecrets` above `(*Server).doPreview` to keep merges with `impl/develop/guy-dares-fog` clean; when integrating `guy-dares-fog`, keep this branch's `(*Server).doPreview` and move `s.liveTokens.Mask` into `(*Server).maskDoSecrets`.
+- Accepted edge limits aligned with `(9551)`/`(9556)`: other JSON escapes (e.g. `\t`) are not line breaks; a wrapped block diluted below 50% transitions by a long adjacent low-transition line stays visible; `data:;base64,` with empty MIME counts as a data URI.
