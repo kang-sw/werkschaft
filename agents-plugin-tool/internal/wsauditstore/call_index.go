@@ -20,7 +20,7 @@ const (
 
 // callIndex lets a call lookup pass over segments whose metadata is not cached.
 // For each segment scanned to its end it holds seeded hashes of the call,
-// parent and previous-request IDs found there. It only ever proves absence: a
+// parent, request and previous-request IDs found there. It only ever proves absence: a
 // hash collision costs an open, and a segment without an entry must be read.
 //
 // Whole sessions are evicted by last use. Every method runs under pageCaches.mu,
@@ -235,7 +235,7 @@ func (b *callIndexBuild) add(e eventIndex) {
 	if b.over {
 		return
 	}
-	for _, id := range [...]string{e.CallID, e.ParentID, e.RequestPrev} {
+	for _, id := range [...]string{e.CallID, e.ParentID, e.RequestID, e.RequestPrev} {
 		if id != "" {
 			b.hashes = append(b.hashes, b.hash(id))
 		}
