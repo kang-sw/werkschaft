@@ -470,6 +470,11 @@ type Record struct {
 	// once a turn carrying it is accepted (compactionAmbientSettled(true)),
 	// so it survives a daemon restart before that first turn. Additive (T0).
 	MigrationNotice *MigrationNotice `json:"migration_notice,omitempty"`
+	// WSToolLoss tracks an active ws-tool-loss recovery outage (held worker
+	// mail, continuation attempt, or pending fallback delivery). Additive
+	// optional top-level member: an older writer preserves it as unknown (T0).
+	// Never mutate the pointed struct in place; always replace with a copy.
+	WSToolLoss *WSToolLossRecovery `json:"ws_tool_loss,omitempty"`
 
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.

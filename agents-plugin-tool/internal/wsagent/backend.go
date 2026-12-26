@@ -668,6 +668,11 @@ type Event struct {
 	// MCPRefresh targets a server whose tool table must be refreshed even
 	// when the transport still reports connected. Internal stream intent only.
 	MCPRefresh string
+	// MCPFailedServer names the MCP server whose tool invocation returned an
+	// error result (riding on an MCPCheck event). Used to detect ws tool loss
+	// during turns that span a daemon rejoin without widening ordinary
+	// non-rejoin tool errors. Internal stream intent only.
+	MCPFailedServer string
 	// MCPToolsAvailable reports a successful tool invocation, independently
 	// of transport status, to release the tool-table restart bound.
 	MCPToolsAvailable string
