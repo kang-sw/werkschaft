@@ -59,13 +59,13 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
   count, with no hard numeric ceiling. Prolonged superseded-Core residency is
   surfaced through alert-only max-age / retirement-parking logs, not forced
   stop.
-- Daemon replacement is not gated by running turns: holders outlive daemon
-  restarts, so held leads/workers continue while holder and child survive,
-  provided the holder's bounded buffer still retains the open turn's records.
-  If records from an open worker turn are evicted (or its replay binding or
-  evidence is missing), only Pi reconciles saved RPC messages; Codex, Claude,
-  and agy workers fail honestly with a logged recovery failure (Phase 2 Codex
-  reconciliation has not yet landed).
+- Daemon replacement is not gated by running turns, because holders outlive
+  daemon restarts and held leads continue while holder and child survive. A held
+  worker continues while holder and child survive when the holder's bounded
+  buffer retains the open turn's records and replay can establish that fact.
+  When eviction or a replay gap prevents that proof, Pi reconciles with the
+  harness, while Codex, Claude, and agy workers log and report a recovery
+  failure.
 - Exceptions and budget: [`performance.md`](performance.md) Rule 6,
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63;
   guards `TestSelfSpawnGuard` and `TestThreeProcessLiveGuard`
