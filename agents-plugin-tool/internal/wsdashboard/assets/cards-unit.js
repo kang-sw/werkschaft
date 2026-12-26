@@ -671,6 +671,9 @@
     this._deferredOpen = false;
     this.disposed = true;
     viewClose(this);
+    // removed (optional) runs for a user close only, opened or still deferred;
+    // unmount teardown calls the kind's close without it.
+    if (this.k.removed) this.k.removed(this);
     if (!unopened && this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.convo) { cv = G.cvRemove(cv, refOf(this)); cvSync(); sync(); arrange(null); cvNotify(); }

@@ -102,6 +102,17 @@ type Options struct {
 	// Per-store metadata budget seams; zero selects the production constants.
 	pageSegmentBytes, pageSegmentAdmission int
 	pageReuseObserved                      func(bytes int)
+	// Call index seams; zero selects the production budget and a seeded hash.
+	callIndexBytes int
+	callIndexHash  func(string) uint64
+	// Scan budget seams; zero selects the production constants.
+	scanArchives       int
+	scanInflatedBytes  int64
+	lineCaptureBytes   int64
+	callSelectionBytes int64
+	// Archive scan slot seams; zero selects the production constant.
+	archiveScanSlots   int
+	archiveSlotWaiting func()
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).
@@ -213,6 +224,7 @@ type sessionInfo struct {
 	// failure. Pressure writes preserve it; only a sweep permits another try.
 	evictFailed       bool
 	retentionMetadata *retentionMetadata // writer-owned validated recovery metadata
+	callIndexOff      bool               // under Store.reads.mu: alone outgrew the call index
 
 	// gen and busy publish the writer's changes to the ring's files while a
 	// cold reader could be reading them — loading, eviction, trimming and
@@ -238,6 +250,8 @@ func (info *sessionInfo) changing() func() {
 // Store is the audit segment ring store. It implements wsaudit.SourcedSink.
 type Store struct {
 	reads          pageCaches
+	scans          pageFlights
+	archiveSlots   chan struct{} // see archiveSlot
 	viewCacheSlots atomic.Int32
 	opts           Options
 	limits         Limits
@@ -385,6 +399,15 @@ func Open(opts Options) (*Store, error) {
 		}
 		s.sessions[info.dir] = info
 		targets = append(targets, scanTarget{dir: info.dir, info: info, gen: info.gen.Load()})
+	}
+	s.scans.open()
+	slots := archiveScanSlots
+	if opts.archiveScanSlots > 0 {
+		slots = opts.archiveScanSlots
+	}
+	s.archiveSlots = make(chan struct{}, slots)
+	if s.reads.calls.hash = opts.callIndexHash; s.reads.calls.hash == nil {
+		s.reads.calls.hash = newCallHash()
 	}
 	s.sweepDeferred = !opts.DeferFirstSweep
 	scanCtx, cancel := context.WithCancel(context.Background())
@@ -748,6 +771,8 @@ func (s *Store) replyOrClosed(reply <-chan jobResult) (jobResult, error) {
 // Close drains the queue, writes any pending control lines, and closes every
 // held handle.
 func (s *Store) Close() error {
+	// First: a scan may be waiting on the writer, which still runs here.
+	s.scans.close()
 	s.qmu.Lock()
 	s.closed = true
 	s.qmu.Unlock()

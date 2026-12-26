@@ -34,7 +34,7 @@ func (c *conv) resetCodexTurn() {
 // that identifies the open worker turn. It must run before handle clears the
 // prompt marker and records the replay's first boundary.
 func (c *conv) noteCodexTurn(ev Event, beforeTask bool) {
-	if c.rec.Backend != BackendCodex {
+	if !identifiesWorkerTurns(c.rec.Backend) {
 		return
 	}
 	lost := codexWorkerTurn{HolderID: c.rec.HolderID, StartSeq: c.rec.TurnStartSeq}
@@ -78,7 +78,7 @@ func (c *conv) noteCodexTurn(ev Event, beforeTask bool) {
 				e.Settled = rec.settledSteers()
 				turn = turn.withEchoes(e)
 			}
-			c.update(func(rec *Record) { rec.CodexWorkerTurn = turn })
+			c.update(func(rec *Record) { rec.WorkerTurn = turn })
 		}
 	}
 }
@@ -102,7 +102,7 @@ func (c *conv) stampCodexTurn(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if turn := c.rec.bindCodexTurn(id); turn != nil && c.rec.codexWorkerTurnID() != id {
-		c.rec.CodexWorkerTurn = turn
+		c.rec.WorkerTurn = turn
 		c.recordDirty = true
 	}
 }
@@ -150,10 +150,10 @@ func (c *conv) handle(ev Event) {
 	}
 	// Mark the record dirty so the next cursor write stores the whole record;
 	// a cursor-only write would leave the marker stored.
-	if (ev.TurnStart || ev.TurnEnd) && !beforeTask && c.rec.CodexPromptSeq != 0 {
+	if (ev.TurnStart || ev.TurnEnd) && !beforeTask && c.rec.TurnPromptSeq != 0 {
 		c.wmu.Lock()
 		c.mu.Lock()
-		c.rec.CodexPromptSeq = 0
+		c.rec.TurnPromptSeq = 0
 		c.mu.Unlock()
 		c.recordDirty = true
 		c.wmu.Unlock()

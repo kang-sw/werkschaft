@@ -941,6 +941,7 @@ type conv struct {
 	steerDrainMark uint64
 
 	settling *settlementAttempt // under mu, nil between attempts
+	reported reportedTurn       // under mu, memory only (reported_turn.go)
 
 	pendingSettlement *settlementRetry // loop-owned, never persisted
 

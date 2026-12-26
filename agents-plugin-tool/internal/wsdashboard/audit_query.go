@@ -1,5 +1,5 @@
-// audit_query.go holds the audit query API's selection, paging, summary,
-// search, and byte-range logic over one session's retained audit events
+// audit_query.go holds the audit query API's answer types, and its summary,
+// search and byte-range logic over one session's retained audit events
 // (wsauditstore.View). It is pure: the routes in audit_routes.go parse the
 // request and write the answer.
 
@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 )
 
 const (
@@ -110,39 +111,31 @@ type auditPage struct {
 	After          string         `json:"after"`
 	End            bool           `json:"end"`
 	Cut            bool           `json:"cut"`
+	// Incomplete is an archive scan stopped by its budget: Before, or After on
+	// a forward page, then holds the cursor that continues it.
+	Incomplete bool `json:"incomplete,omitempty"`
+	// CursorPosition is set with Incomplete only. Sent back as cursor_position
+	// beside that cursor, it keeps the walk in place where another generation
+	// reuses the event ID.
+	CursorPosition string `json:"cursor_position,omitempty"`
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null
-// when it is not retained) and its attached events, oldest first.
+// when it is not retained) and its attached events, oldest first. Two fields say
+// that something may be missing from it, and both are absent otherwise:
+//
+//   - incomplete alone: the archive scan stopped early. The same request reads
+//     further each time, so the call and older events may still turn up.
+//   - incomplete and truncated: the scan is done, but the oldest events were left
+//     out for size. The call, if retained, is there. Asking again never helps.
+//
+// An answer that is both stopped early and cut reports only the first until a
+// later request finishes the scan.
 type auditCallAnswer struct {
-	Call   *auditSummary  `json:"call"`
-	Events []auditSummary `json:"events"`
-}
-
-// auditFilter is an events request's selection: kinds (all when empty) and
-// the UTC interval since <= at < until (each bound optional).
-type auditFilter struct {
-	kinds map[wsaudit.Kind]bool
-	since *time.Time
-	until *time.Time
-}
-
-func (f auditFilter) match(ev *wsaudit.Envelope) bool {
-	if len(f.kinds) > 0 && !f.kinds[ev.Kind] {
-		return false
-	}
-	if f.since != nil && ev.At.Before(*f.since) {
-		return false
-	}
-	if f.until != nil && !ev.At.Before(*f.until) {
-		return false
-	}
-	return true
-}
-
-// auditCursor is an events request's event-ID cursor.
-type auditCursor struct {
-	before, after string
+	Call       *auditSummary  `json:"call"`
+	Events     []auditSummary `json:"events"`
+	Incomplete bool           `json:"incomplete,omitempty"`
+	Truncated  bool           `json:"truncated,omitempty"`
 }
 
 // indexOfID is the position of the retained event whose ID is id, or -1.
@@ -155,97 +148,10 @@ func indexOfID(evs []wsaudit.Envelope, id string) int {
 	return -1
 }
 
-// pageEvents selects the events page: the filter first, then the cursor and
-// n, as /s/<id>/history pages its entries. A cursor naming an event no
-// longer retained is stale while the session still has events; with none,
-// the page is empty.
-func pageEvents(evs []wsaudit.Envelope, cut bool, f auditFilter, c auditCursor, n int) (auditPage, error) {
-	page := auditPage{Events: []auditSummary{}}
-	var pos int
-	switch {
-	case c.before != "":
-		pos = indexOfID(evs, c.before)
-	case c.after != "":
-		pos = indexOfID(evs, c.after)
-	}
-	if pos < 0 {
-		if len(evs) > 0 {
-			return page, errStaleCursor
-		}
-		page.End, page.Cut = true, cut
-		return page, nil
-	}
-	var sel []int
-	for i := range evs {
-		if f.match(&evs[i]) {
-			sel = append(sel, i)
-		}
-	}
-	var start, stop int
-	switch {
-	case c.before != "":
-		stop = sort.SearchInts(sel, pos) // first selected at or after the cursor
-		start = max(stop-n, 0)
-	case c.after != "":
-		start = sort.SearchInts(sel, pos+1) // first selected after the cursor
-		stop = min(start+n, len(sel))
-	default:
-		stop = len(sel)
-		start = max(stop-n, 0)
-	}
-	idx := sel[start:stop]
-	page.Events = summarize(evs, idx)
-	if len(idx) > 0 {
-		page.Before = evs[idx[0]].ID
-		page.After = evs[idx[len(idx)-1]].ID
-	}
-	page.End = start == 0
-	page.Cut = page.End && cut
-	return page, nil
-}
-
-// lookupCall answers ?call=<call id>: the oldest retained call event with
-// that call ID, and every other event tied to it (its call ID or its parent
-// ID), oldest first.
-func lookupCall(evs []wsaudit.Envelope, callID string) auditCallAnswer {
-	ans := auditCallAnswer{Events: []auditSummary{}}
-	call := -1
-	var tied []int
-	for i := range evs {
-		ev := &evs[i]
-		if ev.CallID != callID && ev.ParentID != callID {
-			continue
-		}
-		if call < 0 && ev.CallID == callID && isAuditCall(ev) {
-			call = i
-			continue
-		}
-		tied = append(tied, i)
-	}
-	if call >= 0 {
-		s := summarize(evs, []int{call})[0]
-		ans.Call = &s
-	}
-	ans.Events = summarize(evs, tied)
-	return ans
-}
-
 // isAuditCall reports whether ev is a tool call others attach to: a
 // tool_call, or a native subagent's own tool use.
 func isAuditCall(ev *wsaudit.Envelope) bool {
-	if ev.CallID == "" {
-		return false
-	}
-	switch ev.Kind {
-	case wsaudit.KindToolCall:
-		return true
-	case wsaudit.KindSubagent:
-		switch ev.Subkind {
-		case "tool_use", "server_tool_use", "mcp_tool_use":
-			return true
-		}
-	}
-	return false
+	return wsauditstore.IsCallEvent(ev.CallID, ev.Kind, ev.Subkind)
 }
 
 // isAuditResult reports whether ev is a call's result.

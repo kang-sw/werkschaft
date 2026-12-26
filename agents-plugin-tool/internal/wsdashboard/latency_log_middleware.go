@@ -7,10 +7,14 @@ package wsdashboard
 import (
 	"bufio"
 	"io"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 )
 
 // latencyWriter is the pooled status-capturing ResponseWriter. It forwards
@@ -21,6 +25,9 @@ type latencyWriter struct {
 	http.ResponseWriter
 	status   int  // first final (>= 200) status written, 0 before any
 	hijacked bool // a Hijack succeeded; never pooled again
+	// reads is the audit read collector a handler handed over for this
+	// request. It never survives into the writer's next request.
+	reads *wsauditstore.ReadCollector
 }
 
 var latencyWriterPool = sync.Pool{New: func() any { return new(latencyWriter) }}
@@ -89,6 +96,34 @@ func (w *latencyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *latencyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// withReadCollector returns r counting audit reads into the slow request ring.
+// The collector is handed to the latencyWriter in w's chain because serveTimed
+// holds only the outer request. An untimed request is returned unchanged.
+func withReadCollector(w http.ResponseWriter, r *http.Request) *http.Request {
+	tw, ok := findWriter[*latencyWriter](w)
+	if !ok {
+		return r
+	}
+	tw.reads = new(wsauditstore.ReadCollector)
+	return r.WithContext(wsauditstore.WithReadCollector(r.Context(), tw.reads))
+}
+
+// findWriter returns the outermost T in w's Unwrap chain.
+func findWriter[T http.ResponseWriter](w http.ResponseWriter) (T, bool) {
+	for w != nil {
+		if t, ok := w.(T); ok {
+			return t, true
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = u.Unwrap()
+	}
+	var none T
+	return none, false
+}
+
 // serveTimed serves an authenticated request through next, timing it when
 // latencyEligible admits it. A request under the threshold costs a pool
 // round trip and two clock reads: no allocation, no ring lock, no session
@@ -100,11 +135,12 @@ func (d *Daemon) serveTimed(next http.Handler, w http.ResponseWriter, r *http.Re
 	}
 	ring := &d.latencyLog
 	tw := latencyWriterPool.Get().(*latencyWriter)
-	tw.ResponseWriter, tw.status, tw.hijacked = w, 0, false
+	tw.ResponseWriter, tw.status, tw.hijacked, tw.reads = w, 0, false, nil
 	start := ring.clock()
 	next.ServeHTTP(tw, r)
 	end := ring.clock()
-	status, hijacked := tw.status, tw.hijacked
+	status, hijacked, reads := tw.status, tw.hijacked, tw.reads
+	tw.reads = nil
 	if !hijacked {
 		tw.ResponseWriter = nil
 		latencyWriterPool.Put(tw)
@@ -116,7 +152,7 @@ func (d *Daemon) serveTimed(next http.Handler, w http.ResponseWriter, r *http.Re
 	if status == 0 {
 		status = http.StatusOK // net/http answers 200 when the handler wrote nothing
 	}
-	ring.record(serverLatencyEntry{
+	entry := serverLatencyEntry{
 		Route:        latencyRoute(r),
 		Method:       latencyMethod(r.Method),
 		Status:       status,
@@ -124,7 +160,88 @@ func (d *Daemon) serveTimed(next http.Handler, w http.ResponseWriter, r *http.Re
 		CompletedAt:  end.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		CompletedMS:  end.UnixMilli(),
 		SessionLabel: d.latencySessionLabel(r.URL.Path),
-	})
+		Phases:       serverTimingPhases(w.Header().Values("Server-Timing")),
+	}
+	if reads != nil {
+		s := reads.Snapshot()
+		entry.QueueWaitMS = s.QueueWait.Milliseconds()
+		entry.Attempts = s.Attempts
+		entry.SegmentsVisited = s.SegmentsVisited
+		entry.ArchivesOpened = s.ArchivesOpened
+		entry.BytesInflated = s.BytesInflated
+	}
+	ring.record(entry)
+}
+
+// Bounds of one entry's phase map; a declared Server-Timing list fits.
+const (
+	latencyPhaseMax     = 32
+	latencyPhaseNameMax = 32
+)
+
+// serverTimingPhases reads metric names and durations (milliseconds) out of
+// Server-Timing field values. Descriptions and every other parameter are
+// dropped, as are metrics without a valid name and a finite non-negative
+// duration. It returns nil when nothing qualifies.
+func serverTimingPhases(values []string) map[string]float64 {
+	var out map[string]float64
+	for _, value := range values {
+		for _, metric := range splitUnquoted(value, ',') {
+			params := splitUnquoted(metric, ';')
+			name := strings.Trim(params[0], " \t")
+			if !timingToken(name) || len(name) > latencyPhaseNameMax {
+				continue
+			}
+			if _, seen := out[name]; seen || len(out) >= latencyPhaseMax {
+				continue
+			}
+			for _, param := range params[1:] {
+				key, raw, ok := strings.Cut(param, "=")
+				if !ok || !strings.EqualFold(strings.Trim(key, " \t"), "dur") {
+					continue
+				}
+				dur, err := strconv.ParseFloat(strings.Trim(raw, " \t\""), 64)
+				if err == nil && dur >= 0 && !math.IsInf(dur, 1) {
+					if out == nil {
+						out = map[string]float64{}
+					}
+					out[name] = dur
+				}
+				break // the first dur parameter decides
+			}
+		}
+	}
+	return out
+}
+
+// splitUnquoted splits s at each sep outside a quoted string, honoring
+// backslash escapes inside one.
+func splitUnquoted(s string, sep byte) []string {
+	var parts []string
+	start, quoted := 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case c == sep && !quoted:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// timingToken reports whether s is a non-empty HTTP token.
+func timingToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func eventStreamType(ctype string) bool {
@@ -231,7 +348,13 @@ func latencyRoute(r *http.Request) string {
 		}
 		return "/*"
 	case "/s/":
-		return latencySessionRoute(strings.TrimPrefix(p, "/s/"))
+		route := latencySessionRoute(strings.TrimPrefix(p, "/s/"))
+		// The call join is timed apart from paging. Only the parameter's
+		// presence is read.
+		if route == latencyAuditEventsRoute && r.URL.Query().Has("call") {
+			return latencyAuditCallRoute
+		}
+		return route
 	case "/w/":
 		rest := strings.TrimPrefix(p, "/w/")
 		if rest == "" {
@@ -314,6 +437,11 @@ var latencyMiniChatOps = map[string]bool{
 	"history": true, "digest": true,
 }
 
+const (
+	latencyAuditEventsRoute = "/s/{session}/audit/events"
+	latencyAuditCallRoute   = "/s/{session}/audit/events?call"
+)
+
 // latencySessionRoute maps rest (the path after "/s/") to a template. Every
 // returned suffix is either a constant or a raw string proven equal to an
 // allowlist key.
@@ -352,6 +480,16 @@ func latencySessionRoute(rest string) string {
 	if fam, tail, ok := strings.Cut(sub, "/"); ok && latencySessionFamilies[fam] {
 		if fam == "mini-chat" && latencyMiniChatOps[tail] {
 			return "/s/{session}/mini-chat/" + tail
+		}
+		if fam == "audit" {
+			switch id, ok := strings.CutPrefix(tail, "event/"); {
+			case tail == "events":
+				return latencyAuditEventsRoute
+			case tail == "search":
+				return "/s/{session}/audit/search"
+			case ok && id != "": // handleAudit takes the whole remainder as one ID
+				return "/s/{session}/audit/event/{id}"
+			}
 		}
 		return "/s/{session}/" + fam + "/*"
 	}

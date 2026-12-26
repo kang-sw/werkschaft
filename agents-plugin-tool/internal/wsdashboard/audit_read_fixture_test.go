@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
@@ -43,25 +44,35 @@ func (f *fixtureAudit) ReadPage(ctx context.Context, session string, q wsauditst
 		}
 		return out, nil
 	}
-	kinds := map[wsaudit.Kind]bool{}
-	for _, k := range q.Kinds {
-		kinds[k] = true
+	// The cursor is any retained event; the filter selects around it.
+	pos := -1
+	if cursor := q.Before + q.After; cursor != "" {
+		if pos = indexOfID(v.Events, cursor); pos < 0 {
+			out.CursorFound = len(v.Events) == 0
+			return out, nil
+		}
 	}
-	n := q.MaxRecords
-	if n <= 0 {
-		n = len(v.Events) + 1
+	older := false
+	for i, ev := range v.Events {
+		if (len(q.Kinds) > 0 && !slices.Contains(q.Kinds, ev.Kind)) ||
+			(q.Since != nil && ev.At.Before(*q.Since)) || (q.Until != nil && !ev.At.Before(*q.Until)) {
+			continue
+		}
+		switch {
+		case q.After != "" && i <= pos:
+			older = true
+		case q.Before == "" || i < pos:
+			out.Events = append(out.Events, ev)
+		}
 	}
-	page, err := pageEvents(v.Events, v.Cut, auditFilter{kinds: kinds, since: q.Since, until: q.Until}, auditCursor{before: q.Before, after: q.After}, n)
-	if err == errStaleCursor {
-		out.CursorFound = false
-		return out, nil
+	if n := q.MaxRecords; n > 0 && len(out.Events) > n {
+		if q.After != "" {
+			out.Events = out.Events[:n]
+		} else {
+			older = true
+			out.Events = out.Events[len(out.Events)-n:]
+		}
 	}
-	if err != nil {
-		return out, err
-	}
-	out.End = page.End
-	for _, summary := range page.Events {
-		out.Events = append(out.Events, v.Events[indexOfID(v.Events, summary.ID)])
-	}
+	out.End = !older
 	return out, nil
 }

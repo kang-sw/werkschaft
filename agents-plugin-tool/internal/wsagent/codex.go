@@ -60,6 +60,7 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 			LeadHTTPMCP:                 true,
 			ExecReadTools:               true,
 			PerTurnWriteGrants:          codexWritableRootsSupported,
+			WorkerTurnIdentity:          true,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c

@@ -175,7 +175,7 @@ func (c *conv) commitMailSteers(backlog []string, batch []unansweredInput, confi
 		c.rec.Mail = next.Mail
 		c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
 		c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
-		c.rec.CodexWorkerTurn = next.CodexWorkerTurn
+		c.rec.WorkerTurn = next.WorkerTurn
 	}
 	c.recordDirty = false
 	c.syncStateLocked()

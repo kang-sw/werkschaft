@@ -276,7 +276,7 @@
       }
     }
     function mountBoardCards() {
-      if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast });
+      if (window.WsPreview) window.WsPreview.setup({ renderDiff: gwRender, post: worktree ? browsePost : post, toast: toast, isHidden: function () { return !!shHidden; } });
       if (window.WsPanelCard) window.WsPanelCard.setup({ mountFrames: mountFrames, boardBoxes: boardBoxes });
       if (window.WsTerm) window.WsTerm.setup({ post: worktree ? browsePost : post, toast: toast, stage: shStage });
       // The composer's chips come later in this script: the hooks are hoisted
@@ -420,6 +420,12 @@
           if (h) swap("board", h.hash, h.html, true);
         }
       });
+      // A page without the conversation gallery cannot see that gallery's
+      // cards, so it must not drop their remembered watches. Worktree pages
+      // never have any.
+      if (window.WsPreview && window.WsPreview.pruneTracking && (worktree || $("conv-gal"))) {
+        window.WsPreview.pruneTracking(false, window.WsCards.list("preview").map(function (c) { return c.id; }));
+      }
       if (window.WsPanelCard && window.WsPanelCard.sync) window.WsPanelCard.sync();
       if (worktree) {
         var tools = window.WsCards.toolbar().querySelector(".board-tools"), explorer = doc.createElement("button");

@@ -121,8 +121,8 @@
   pointer-events: none;
   z-index: 1;
 }
-/* The full pill can claim the middle track less one grid gap, except
-   when the alert reserves that track. This empty box never sizes the grid. */
+/* The full pill can claim the middle track less one grid gap, except on
+   the symmetric grid. This empty box never sizes the grid. */
 .shell-bottom .bot-usage-room {
   position: absolute;
   grid-column: 2 / 4;
@@ -131,13 +131,11 @@
   visibility: hidden;
 }
 /* Symmetric centring needs room for the left cell, the alert and a right cell
-   as wide as the left one. While the labels show, the auto middle track would
-   claim up to 44vw first and squeeze #slot-bot-right to nothing, so at
-   601-1099px a visible #talert keeps the default grid (the alert sits in the
-   1fr middle). At <= 600px the left cell is icon-only, and rail.js botWatch
-   steps the pill down when the symmetric right cell is tight. botWatch tells
-   the two grids apart by the column .bot-usage-room starts in. */
-@media (max-width: 600px), (min-width: 1100px) {
+   as wide as the left one. Below 1100px the alert takes what the side cells
+   leave in the 1fr middle track. At <= 600px botWatch also reduces the usage
+   pill to its mini trigger while the alert shows. The starting column of
+   .bot-usage-room tells botWatch which grid is active. */
+@media (min-width: 1100px) {
   .shell-bottom:has(.talert:not([hidden])) {
     grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
   }
@@ -188,8 +186,8 @@
    hides the non-quota text with its OpenRouter key label (the Antigravity
    group labels stay); .bu-icons folds the left button labels; .bu-percent
    swaps each meter for its percentage (usage.css); .bu leaves the mini
-   trigger; .bu-nokbd hides the armed camera's shortcut text. Beside an alert
-   that caps the right cell, .bu-icons and .bu-nokbd are left out. Whatever a
+   trigger; .bu-nokbd hides the armed camera's shortcut text. Beside a centred
+   alert, .bu-icons and .bu-nokbd may be left out if folding cannot help. Whatever a
    stage hides leaves the flow but keeps its own width for ResizeObserver,
    clipped and right-aligned so it neither paints nor widens a scroll area.
    Under .bu the label parts likewise keep their last widths while the mini
@@ -295,6 +293,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  /* A single line box lets text-overflow ellipsize the bare alert text. */
+  .shell-bottom .talert {
+    display: block;
+    min-width: 0;
+    line-height: 20px;
+  }
 }
 .shell-bottom .talert[hidden],
 .shell-bottom .talert:empty {

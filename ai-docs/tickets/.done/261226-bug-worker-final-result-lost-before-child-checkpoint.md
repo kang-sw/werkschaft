@@ -9,6 +9,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: afe30c5f700d342a
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Worker final result is lost when its last turn ends before a child's turn is checkpointed
@@ -212,3 +213,72 @@ result and could publish it later.
 - `TestNonCollectionWorkerSupersedesInterimOnSingleChildReport`,
   `TestWorkerWithSiblingsHoldsInterimOnFirstChildReport` and their durable variants stay
   as they are and pass under repetition.
+
+### Result (1a67e66020) - 2026-12-27
+
+A child whose terminal mail is already admitted no longer holds its parent for that
+turn, so the parent's final result goes out even when the child's checkpoint is late
+or fails. Commits: `d096d8cb5f` (tests first), `1a67e66020` (fix).
+
+**What landed** (`agents-plugin-tool/internal/wsagent/`)
+
+- `reported_turn.go` (new) holds the in-memory state: the settlement key, the send mark
+  and a closed flag. It is set after admission and before the wake, also when the
+  admission was not fresh, restored from the admission witness when a record is loaded,
+  and cleared when the turn is published. An unmailed collection member never gets it.
+- `spawn.go`: the child scan ignores `TurnOpen` and sends up to the mark while the state
+  matches the current turn. When it excused a child and nothing else holds,
+  `refreshHolding` peeks the parent's mailbox.
+- `runner_finish_close.go`: a reported turn counts as settled for the abnormal-exit
+  notice. A newer unanswered send still causes the notice.
+- No record, mail, MCP or manifest change (T0).
+
+**Decisions during the work**
+
+- `closeIf` and `closeDurableIf` changed too, beyond the files this ticket names.
+  Closing increments `OpenGen`, which is part of the settlement key, before
+  `finishClose` asks for the notice. Both now sample the match in the same `c.mu` hold
+  that marks the conversation closed.
+- `closeDeadAtStart` (`dead_binding.go`) builds its own conversation and needs the same
+  restore as a normal record load.
+
+**Verification**
+
+- On the base code four tests fail: checkpoint held, checkpoint fails once, restart
+  before the checkpoint, closed before the checkpoint. They pass with the fix. The other
+  `TestReportedChild*` tests are guards that pass on both.
+- `-race -count=5` on `TestReportedChild*` and the two existing interim tests: pass
+  (Linux). `go vet` for darwin and windows, the test-wait ratchet, the Windows static
+  guards and `TestCommonCodeHasNoHarnessNameBranch`: pass.
+- Full package on Linux: no run was fully green. The first run stopped at the fixture
+  panic below after 935 passes and one failure. Two later runs had 4047 passes and one
+  failed test each. The base had 4044 passes and only the four expected failures.
+- FULL review (correctness, fit, test, performance, all large) over
+  `a835cf8e7b..1a67e66020`: clean in one round, 16 Minor items, none fixed.
+
+**Failures that also exist on the base**
+
+| Failure under load | Fix | Base |
+|---|---|---|
+| `TestRouterExplore*`: "holder scan is not complete" | 27/2160 | 31/2160 |
+| `TestPiRPCEffortRunnerSilent*`: setup wait ends with `prompts=0` | 28/3200 | 38/3200 |
+
+- Panic "no holder gs-shard1-1": once with the fix in the first full run, twice on the
+  base under load. The base stack is test code only: `piEffortFixture.onInput`
+  (`pirpc_effort_fixture_test.go:355`, `:398`) calls `fakeHolders.out`
+  (`lead_fake_test.go:632`) for a holder that is already gone.
+- Seven other `TestPiRPC*` tests failed only with the fix in one overloaded run whose
+  processes hit a 4 minute limit on both sides. With equal counts and alternating order
+  they passed 64 of 64 runs each on both sides.
+
+**Open follow-ups**
+
+- An excused durable child does not count mail it accepted as a steer
+  (`Record.DurableSteers`). If its checkpoint write failed and the parent steers it
+  during the replayed turn, the parent's turn can go out as final too early, and a second
+  final follows if the steer was not taken. Possible fix: count `DurableSteers` as
+  resident work for a reported turn.
+- Without a test: the restore in `closeDeadAtStart`, a durable child whose checkpoint
+  fails in a running daemon, the peek-error rule of (8338), and a live exec job as the
+  other active reason.
+- The three test-fixture races above are not fixed here.

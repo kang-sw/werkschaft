@@ -304,7 +304,7 @@ func (d *Daemon) transcriptExpired(ctx context.Context, sc transcriptScope) bool
 		}
 	}
 	if sc.audit != nil {
-		p, err := sc.audit.ReadPage(ctx, sc.id, transcriptAuditQuery(1))
+		p, err := readWholeHistory(ctx, sc.audit, sc.id, transcriptAuditQuery(1))
 		if err != nil || len(p.Events) > 0 {
 			return false
 		}

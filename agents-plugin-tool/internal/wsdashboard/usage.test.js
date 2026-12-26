@@ -283,6 +283,82 @@ test('footer and popover show detected harnesses, safe text, and retain last val
   pop.close();
 });
 
+test('footer button name follows the visible providers and rounded windows in every locale', async () => {
+  const at = Date.UTC(2026, 10, 15, 12), resetsAt = at + 3600000;
+  for (const file of fs.readdirSync(__dirname + '/../wsi18n/tables')) {
+    const env = environment(at, file.replace('.json', ''));
+    const t = (key, ...args) => env.window.wsT('js.usage.' + key, ...args);
+    const check = details => assert.equal(env.button.getAttribute('aria-label'),
+      details ? t('footer_summary', t('heading'), details) : t('heading'), file);
+    const five = { kind: 'five_hour', percent: 19.6, asOf: at, resetsAt };
+    const week = { kind: 'seven_day', percent: 53, asOf: at, resetsAt };
+    const claude = { harness: 'claude', windows: [week, five] };
+    env.set({ entries: [claude] });
+    const mounted = env.window.WsUsage.mount(env.doc, env.top);
+    await flush();
+    check(`Claude ${t('fivehour')} 20%, ${t('weekly')} 53%`);
+
+    // Refresh the same button with just its mini icon visible in the bottom bar.
+    env.top.className = 'shell-bottom bu';
+    const redraw = async entries => { env.set({ entries }); env.ticks[0].fn(); await flush(); };
+    await redraw([
+      { harness: 'codex', windows: [{ ...week, percent: 38 }, { ...five, disabled: true }] },
+      { harness: 'openrouter', pending: true },
+      { harness: 'agy', windows: [{ ...week, disabled: true }] },
+      { harness: 'claude', windows: [{ ...five, percent: 0 }, { ...week, resetsAt: at }] }
+    ]);
+    assert.ok(env.button.querySelector('.usage-mini'));
+    check(`Claude ${t('fivehour')} 0%; Codex / GPT ${t('weekly')} 38%`);
+
+    env.now(at + 31 * 60000);
+    mounted.sync();
+    check(`Claude ${t('fivehour')} 0% ${t('stale')}; Codex / GPT ${t('weekly')} 38% ${t('stale')}`);
+    await redraw([{ harness: 'claude', windows: [{ ...five, asOf: undefined }] }, { harness: 'codex' }]);
+    check(`Claude ${t('fivehour')} ${t('unavailable')}; Codex / GPT ${t('unavailable')}`);
+    await redraw([{ harness: 'claude', status: 'sign-in required' }]);
+    check(`Claude ${t('signinrequired')}`);
+    await redraw([]);
+    check();
+    assert.equal(env.button.textContent, t('heading'), file);
+  }
+});
+
+test('footer button name and non-slot balance refresh when only creditsRestricted changes', async () => {
+  const env = environment(undefined, 'ko');
+  const t = (key, ...args) => env.window.wsT('js.usage.' + key, ...args);
+  const werk = { harness: 'werk_openai', werk: { totalInputTokens: 1200, totalOutputTokens: 300, planPaused: true } };
+  const payload = creditsRestricted => ({ entries: [werk, {
+    harness: 'openrouter', openrouter: { balance: 5, usageDaily: 1.25, limitRemaining: 2, creditsRestricted }
+  }] });
+  const check = (number, description) => {
+    assert.equal(groups(env.button)[1].querySelector('.usage-number').textContent, number);
+    const details = `${t('werk_openai')} ${t('col_tokens')} 1.5k, ${t('plan_paused')}; ${t('openrouter')} ${description}`;
+    assert.equal(env.button.getAttribute('aria-label'), t('footer_summary', t('heading'), details));
+  };
+  const balance = `${t('balance')} $5.00, ${t('spend_daily')} $1.25`;
+  env.set(payload(false));
+  env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  check('$5.00', balance);
+  env.set(payload(true)); env.ticks[0].fn(); await flush();
+  check('$2.00', `${t('key_limit')} $2.00`);
+  env.set(payload(false)); env.ticks[0].fn(); await flush();
+  check('$5.00', balance);
+});
+
+test('footer button name distinguishes OpenRouter sources and omits inactive slots', async () => {
+  const env = environment(undefined, 'de');
+  const t = (key, ...args) => env.window.wsT('js.usage.' + key, ...args);
+  env.set({ entries: [], openRouterSlots: [
+    { id: 'shared', shared: true, entry: { harness: 'openrouter', openrouter: { balance: 24 } } },
+    { id: 'other', piSlots: ['home'], entry: { harness: 'openrouter', openrouter: { balance: 99 } } },
+    { id: 'active', piSlots: ['work'], activePiSlot: 'work', entry: { harness: 'openrouter', status: 'key rejected' } }
+  ] });
+  env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const details = `${t('openrouter')} · Werk ${t('balance')} $24.00; ${t('openrouter')} · ${t('openrouter_pi', 'work')} ${t('key_rejected')}`;
+  assert.equal(env.button.getAttribute('aria-label'), t('footer_summary', t('heading'), details));
+});
+
 test('fractional percentages round like the server and pace, in footer and popover', async () => {
   const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at), resetsAt = at + 3600000;
   const cases = [[59.6, '60'], [59.000000001, '59'], [28.999999999999996, '29'], [59.4, '59']];
