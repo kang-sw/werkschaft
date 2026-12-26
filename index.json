@@ -408,7 +408,14 @@
       }
     },
     "261226-bug-audit-call-archive-scan-and-latency-observability": {
-      "registered_at": "2026-12-26T10:30:12Z"
+      "registered_at": "2026-12-26T10:30:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T10:43:18Z"
+      }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
