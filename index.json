@@ -769,7 +769,14 @@
       "registered_at": "2026-12-26T15:16:20Z"
     },
     "261227-feat-remove-session-rail-vanilla-header-badge": {
-      "registered_at": "2026-12-26T15:13:57Z"
+      "registered_at": "2026-12-26T15:13:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T15:35:59Z"
+      }
     },
     "261227-feat-sidecar-pre-auto-dismiss-router-card": {
       "registered_at": "2026-12-26T15:04:46Z",
