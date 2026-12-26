@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 import { createRequire } from 'node:module';
-import { curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from './session-controls-panel.ts';
+import { CURL_STORE_HREF, curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from './session-controls-panel.ts';
 import type { PanelOptions, PanelState } from './session-controls.ts';
 
 const require = createRequire(import.meta.url);
@@ -615,4 +615,34 @@ test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unl
   assert.equal(curlGrantAllowed(s, ['or']), false, 'default-shared slots are never granted');
   assert.equal(curlGrantAllowed(s, ['unknown']), false);
   assert.equal(curlGrantAllowed(s, []), true);
+});
+
+test('curl footer Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
+  const opened: string[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  h.dom.window.wsOpenSettings = (href: string) => { opened.push(href); };
+  const store = h.root.querySelector('[data-curl-store]');
+  assert.ok(store, 'Manage store link renders in the curl footer');
+  assert.equal(store.textContent, 'js.controls.curl_manage_store');
+  assert.equal(store.getAttribute('data-ws-dom-exclude'), '1');
+  assert.ok(h.root.querySelector('.d-sc-curl-foot').contains(store));
+  store.click();
+  assert.deepEqual(opened, [], 'synthetic clicks are ignored');
+  trustedClick(store);
+  assert.deepEqual(opened, [CURL_STORE_HREF]);
+  assert.equal(CURL_STORE_HREF, '/settings?section=http_auth');
+
+  delete h.dom.window.wsOpenSettings;
+  const tabs: unknown[][] = [];
+  h.dom.window.open = (...args: unknown[]) => { tabs.push(args); return null; };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(tabs, [[CURL_STORE_HREF, '_blank', 'noopener']], 'outside the shell a new tab keeps any draft');
+});
+
+test('curl footer Manage store prefers the openStore callback', () => {
+  const calls: number[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
+  h.dom.window.wsOpenSettings = () => { throw new Error('callback must win'); };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(calls, [1]);
 });

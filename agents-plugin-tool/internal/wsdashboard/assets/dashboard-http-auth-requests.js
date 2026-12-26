@@ -1,0 +1,421 @@
+// --- lead secret request cards ------------------------------------------------
+// A top-level lead's http_auth.request_secret returns pending at once; the
+// owner answers here. Like session hire requests: a topbar badge (inserted
+// beside #d-hire-badge) counts pending requests, a request first seen after
+// the page loaded shows an arrival toast (never focused, never opening
+// anything by itself), and the badge or the toast opens the queue popover of
+// cards. Each card shows the requester, target, slot/alias, method, injection
+// and visibility, a mutation warning when the recipe targets an existing
+// slot, and the lead's reason as untrusted text (textContent only), with
+// Review (the shared modal, window.openHTTPAuthRegistration), Later and
+// Reject. Review and Reject act on trusted clicks only; Reject mints a
+// single-use nonce (POST registrations {request_id}) and posts reject.
+//
+// The list comes from GET /api/http-auth/requests (pending only, metadata
+// only; never a secret). It reloads on page load (restart recovery: the
+// first load never toasts), on "ws:http-auth-changed", when the page becomes
+// visible, and on a slow poll that runs only while the page is visible.
+// Rules come from window.WsHTTPAuthModel; without it the UI stays off.
+(function () {
+  "use strict";
+  var API = "/api/http-auth";
+  var POLL_MS = 20000;
+  var TOAST_MS = 8000;
+  var REASON_MAX = 600;
+  var TOAST_LINE_MAX = 120;
+
+  function create(env) {
+    var M = env.model, win = env.win, doc = env.doc;
+    var S = {
+      list: [], seen: new Set(), loaded: false, failure: "", off: false, gen: 0, sig: null,
+      rejecting: {}, errors: {}, toast: null, toastTimer: 0, pop: null, poll: 0, started: false, badge: null
+    };
+
+    function tr(key) { return env.tr.apply(null, arguments); }
+    // Named wsTn so the i18n key scanner expands the plural literals below.
+    function wsTn(key, n) {
+      return typeof env.trn === "function" ? env.trn(key, n) : env.tr(key + (n === 1 ? ".one" : ".other"), n);
+    }
+    function mk(tag, cls, text) {
+      var n = doc.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    }
+    function put(parent, child) { parent.appendChild(child); return child; }
+    function btn(cls, text, onClick) {
+      var b = mk("button", cls, text);
+      b.type = "button";
+      if (onClick) b.addEventListener("click", onClick);
+      return b;
+    }
+    function modal() { return win.WsHTTPAuthModal || null; }
+    function methodLabel(m) {
+      var H = modal();
+      return H && typeof H.methodLabelKey === "function" ? tr(H.methodLabelKey(m || "")) : (m || "");
+    }
+    function injection(x) {
+      var H = modal();
+      return H && typeof H.injectionText === "function" ? H.injectionText({auth_method: x.auth_method || "", field: x.field, prefix: x.prefix}) : "";
+    }
+    function errText(code) {
+      var H = modal();
+      return H && typeof H.errorKey === "function" ? tr(H.errorKey(code)) : code;
+    }
+    function sel(v) {
+      return win.CSS && win.CSS.escape ? win.CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&");
+    }
+    function find(id) {
+      for (var i = 0; i < S.list.length; i++) if (S.list[i].id === id) return S.list[i];
+      return null;
+    }
+    function requesterName(rid) {
+      if (!rid) return tr("js.http_auth.requests.card.lead");
+      if (typeof env.railName === "function") {
+        var named = env.railName(rid);
+        if (named) return named;
+      }
+      return rid.length > 12 ? rid.slice(0, 12) + "…" : rid;
+    }
+
+    // --- network ---------------------------------------------------------------
+    function request(path, body) {
+      var opts = body === undefined
+        ? {headers: {"Accept": "application/json"}, credentials: "same-origin"}
+        : {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json", "Accept": "application/json"}, body: JSON.stringify(body)};
+      return env.fetch(API + "/" + path, opts).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (res.ok && data) return data;
+          var err = new Error("http_auth");
+          err.status = res.status;
+          err.code = M.errorCode(res.status, data);
+          throw err;
+        });
+      }, function () {
+        var err = new Error("http_auth");
+        err.status = 0;
+        err.code = "network";
+        throw err;
+      });
+    }
+
+    function load() {
+      if (S.off) return Promise.resolve();
+      var gen = ++S.gen;
+      return request("requests").then(function (body) {
+        if (gen !== S.gen) return;
+        apply(Array.isArray(body && body.requests) ? body.requests : []);
+      }, function (err) {
+        if (gen !== S.gen) return;
+        // An older daemon (no route) or a viewer that is not the owner:
+        // turn the whole UI off instead of polling a missing endpoint.
+        if (err.status === 404 || err.status === 403) {
+          S.off = true;
+          stopPoll();
+          S.list = [];
+          badge();
+          closePop(false);
+          return;
+        }
+        S.failure = err.code || "unknown";
+        drawPop();
+      });
+    }
+
+    function apply(raw) {
+      S.failure = "";
+      S.list = M.orderRequests(raw);
+      var ids = S.list.map(function (r) { return r.id; });
+      var fresh = M.newArrivals(S.seen, ids, !S.loaded);
+      S.loaded = true;
+      ids.forEach(function (id) { S.seen.add(id); });
+      Object.keys(S.rejecting).forEach(function (id) { if (!find(id)) delete S.rejecting[id]; });
+      Object.keys(S.errors).forEach(function (id) { if (!find(id)) delete S.errors[id]; });
+      badge();
+      if (fresh.length) toastShow(fresh);
+      else if (S.toast && !find(S.toast.id)) toastHide();
+      drawPop();
+    }
+
+    // --- badge -----------------------------------------------------------------
+    function ensureBadge() {
+      if (S.badge && S.badge.isConnected !== false) return S.badge;
+      var b = doc.getElementById("d-hq-badge");
+      if (!b) {
+        b = btn("d-hire-badge d-hq-badge", "", function () { if (S.pop) closePop(true); else openPop(b); });
+        b.id = "d-hq-badge";
+        b.hidden = true;
+        b.setAttribute("aria-haspopup", "dialog");
+        var anchor = doc.getElementById("d-hire-badge");
+        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(b, anchor.nextSibling);
+        else return null;
+      }
+      S.badge = b;
+      return b;
+    }
+    function badge() {
+      var b = ensureBadge();
+      if (!b) return;
+      var n = S.list.length;
+      var text = n ? wsTn("js.http_auth.requests.badge", n) : "";
+      if (b.textContent !== text) b.textContent = text;
+      if (b.hidden !== !n) b.hidden = !n;
+      b.setAttribute("aria-expanded", String(!!S.pop));
+    }
+
+    // --- arrival toast ------------------------------------------------------------
+    function toastShow(ids) {
+      toastHide();
+      var id = ids[ids.length - 1], r = find(id);
+      if (!r) return;
+      var x = r.recipe || {};
+      var t = mk("div", "d-hire-toast d-hq-toast");
+      t.setAttribute("role", "status");
+      t.setAttribute("aria-live", "polite");
+      t.setAttribute("data-ws-dom-exclude", "1");
+      t.setAttribute("data-hq-id", id);
+      var hd = put(t, mk("div", "d-hire-toast-hd"));
+      put(hd, mk("b", "d-hire-toast-title", tr(M.isMutation(r) ? "js.http_auth.requests.toast.title_mutation" : "js.http_auth.requests.toast.title", requesterName(r.requester))));
+      if (ids.length > 1) put(hd, mk("span", "d-hire-toast-more", wsTn("js.http_auth.requests.toast.more", ids.length - 1)));
+      var x1 = put(hd, btn("d-hire-x", "×", toastHide));
+      x1.setAttribute("aria-label", tr("js.http_auth.requests.close"));
+      put(t, mk("div", "d-hire-toast-line", M.snippet((r.domain || x.target_url || "") + " · " + (x.slot || ""), TOAST_LINE_MAX)));
+      var acts = put(t, mk("div", "d-hq-toast-acts"));
+      var rv = put(acts, btn("d-hire-toast-review", tr("js.http_auth.requests.toast.review"), function (e) {
+        if (!e || !e.isTrusted) return;
+        toastHide();
+        openPop(S.badge, id);
+      }));
+      rv.setAttribute("data-hq-act", "toast-review");
+      var later = put(acts, btn("d-hire-toast-review d-hq-later", tr("js.http_auth.requests.card.later"), toastHide));
+      later.setAttribute("data-hq-act", "toast-later");
+      doc.body.appendChild(t);
+      S.toast = {el: t, id: id};
+      S.toastTimer = env.setTimeout(toastHide, TOAST_MS);
+    }
+    function toastHide() {
+      if (S.toastTimer) env.clearTimeout(S.toastTimer);
+      S.toastTimer = 0;
+      if (S.toast && S.toast.el.parentNode) S.toast.el.parentNode.removeChild(S.toast.el);
+      S.toast = null;
+    }
+
+    // --- queue popover --------------------------------------------------------------
+    function openPop(anchor, focusId) {
+      closePop(false);
+      var p = mk("div", "d-hq-pop");
+      p.setAttribute("role", "dialog");
+      p.setAttribute("aria-label", tr("js.http_auth.requests.title"));
+      p.setAttribute("data-ws-dom-exclude", "1");
+      p.tabIndex = -1;
+      var hd = put(p, mk("div", "d-hq-pop-hd"));
+      put(hd, mk("b", "d-hq-pop-title", tr("js.http_auth.requests.title")));
+      put(hd, mk("span", "d-hq-pop-sub", tr("js.http_auth.requests.sub")));
+      var x = put(hd, btn("d-hire-x", "×", function () { closePop(true); }));
+      x.setAttribute("aria-label", tr("js.http_auth.requests.close"));
+      var note = put(p, mk("p", "d-hq-note"));
+      var list = put(p, mk("div", "d-hq-list"));
+      list.setAttribute("role", "list");
+      p.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); closePop(true); }
+      });
+      doc.body.appendChild(p);
+      S.pop = {el: p, note: note, list: list, anchor: anchor || null, focusId: focusId || "", sig: null};
+      badge();
+      // Focus the dialog first so drawPop can move focus onto the card the
+      // toast asked for.
+      if (p.focus) p.focus();
+      drawPop();
+      load();
+    }
+    function closePop(refocus) {
+      var P = S.pop;
+      if (!P) return;
+      S.pop = null;
+      if (P.el.parentNode) P.el.parentNode.removeChild(P.el);
+      badge();
+      if (refocus && P.anchor && P.anchor.isConnected && !P.anchor.hidden && P.anchor.focus) P.anchor.focus();
+    }
+    function drawPop() {
+      var P = S.pop;
+      if (!P) return;
+      var text = S.failure ? tr("js.http_auth.requests.load_failed", errText(S.failure))
+        : !S.loaded ? tr("js.http_auth.requests.loading")
+        : !S.list.length ? tr("js.http_auth.requests.empty") : "";
+      if (P.note.textContent !== text) P.note.textContent = text;
+      P.note.hidden = !text;
+      P.note.setAttribute("role", S.failure ? "alert" : "status");
+      var sig = M.requestSig(S.list) + "\n" + JSON.stringify(S.rejecting) + JSON.stringify(S.errors);
+      if (sig === P.sig) return;
+      P.sig = sig;
+      var focusedAct = doc.activeElement && P.list.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-hq-key") : "";
+      P.list.textContent = "";
+      S.list.forEach(function (r) { P.list.appendChild(card(r)); });
+      var target = focusedAct ? P.list.querySelector('[data-hq-key="' + sel(focusedAct) + '"]') : null;
+      if (!target && P.focusId) {
+        target = P.list.querySelector('[data-hq-key="' + sel("review:" + P.focusId) + '"]');
+        if (target) P.focusId = "";
+      }
+      if (target && target.focus) target.focus();
+    }
+
+    function card(r) {
+      var x = r.recipe || {}, mut = M.isMutation(r), t = M.targetParts(x.target_url);
+      var c = mk("article", "d-hq-card" + (mut ? " is-mut" : ""));
+      c.setAttribute("role", "listitem");
+      c.setAttribute("data-hq-id", r.id);
+      c.setAttribute("data-ws-dom-exclude", "1");
+      c.setAttribute("aria-label", tr("js.http_auth.requests.card.aria", x.slot || ""));
+      var hd = put(c, mk("div", "d-hq-hd"));
+      put(hd, mk("strong", "d-hq-title", tr(mut ? "js.http_auth.requests.card.mutation" : "js.http_auth.requests.card.new")));
+      var who = put(hd, mk("span", "d-hq-who", requesterName(r.requester)));
+      who.title = tr("js.http_auth.requests.card.lead");
+      if (mut) put(hd, mk("span", "d-hq-pill d-hq-fail", tr("js.http_auth.requests.card.mutation_pill")));
+      if (t && t.scheme === "http") put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.lan")));
+      put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.pending")));
+
+      var row = put(c, mk("div", "d-hq-target"));
+      var code = put(row, mk("code", "d-hq-url"));
+      code.title = x.target_url || "";
+      if (t) {
+        put(code, mk("span", t.scheme === "http" ? "d-hq-scheme d-hq-http" : "d-hq-scheme", t.scheme + "://"));
+        put(code, mk("span", "", t.host + t.path));
+      } else code.textContent = x.target_url || "";
+      put(row, mk("span", "d-hq-slot", tr("js.http_auth.store.slot", x.slot || "")));
+      if (x.alias) put(row, mk("span", "d-hq-alias", tr("js.http_auth.store.alias", x.alias)));
+
+      var meta = put(c, mk("div", "d-hq-meta"));
+      put(meta, mk("span", "d-hq-pill", methodLabel(x.auth_method)));
+      var inj = injection(x);
+      if (inj && !M.isOAuth(x.auth_method)) put(meta, mk("code", "d-hq-chip", inj));
+      put(meta, mk("span", "d-hq-pill d-hq-tech", tr(x.visibility === "default-shared" ? "js.http_auth.requests.card.shared" : "js.http_auth.requests.card.explicit")));
+      if (mut) put(c, mk("p", "d-hq-mut", tr("js.http_auth.requests.card.mutation_target", x.target_slot_id)));
+
+      var why = put(c, mk("p", "d-hq-reason"));
+      put(why, mk("span", "d-hq-q", tr("js.http_auth.requests.card.reason_label")));
+      put(why, mk("span", "d-hq-why", M.snippet(x.reason, REASON_MAX) || tr("js.http_auth.requests.card.no_reason")));
+      if (r.save_interrupted) {
+        var warn = put(c, mk("p", "d-hq-interrupted", tr("js.http_auth.requests.card.interrupted")));
+        warn.setAttribute("role", "status");
+      }
+      if (S.errors[r.id]) {
+        var err = put(c, mk("p", "d-hq-err", tr("js.http_auth.requests.card.failed", errText(S.errors[r.id]))));
+        err.setAttribute("role", "alert");
+      }
+      var acts = put(c, mk("div", "d-hq-acts"));
+      var busy = !!S.rejecting[r.id];
+      var review = put(acts, btn("d-hq-btn " + (mut ? "d-hq-danger" : "d-hq-pri"), tr(mut ? "js.http_auth.requests.card.review_mutation" : "js.http_auth.requests.card.review"), function (e) {
+        if (!e || !e.isTrusted) return;
+        var open = env.open();
+        if (!open) { S.errors[r.id] = "unavailable"; drawPop(); return; }
+        open({request_id: r.id, entry: "lead"});
+      }));
+      review.setAttribute("data-hq-key", "review:" + r.id);
+      review.disabled = busy;
+      var later = put(acts, btn("d-hq-btn d-hq-ghost", tr("js.http_auth.requests.card.later"), function () { closePop(true); }));
+      later.setAttribute("data-hq-key", "later:" + r.id);
+      var rej = put(acts, btn("d-hq-btn d-hq-ghost", tr(busy ? "js.http_auth.requests.card.rejecting" : "js.http_auth.requests.card.reject"), function (e) {
+        if (!e || !e.isTrusted) return;
+        reject(r.id);
+      }));
+      rej.setAttribute("data-hq-key", "reject:" + r.id);
+      rej.disabled = busy;
+      put(acts, mk("span", "d-hq-hint", tr("js.http_auth.requests.card.hint")));
+      return c;
+    }
+
+    function reject(id) {
+      if (S.rejecting[id]) return Promise.resolve(false);
+      S.rejecting[id] = true;
+      delete S.errors[id];
+      drawPop();
+      return request("registrations", {request_id: id}).then(function (reg) {
+        return request("reject", {request_id: id, nonce: reg && reg.nonce});
+      }).then(function () {
+        delete S.rejecting[id];
+        S.list = S.list.filter(function (r) { return r.id !== id; });
+        badge();
+        if (S.toast && S.toast.id === id) toastHide();
+        drawPop();
+        load();
+        return true;
+      }, function (err) {
+        delete S.rejecting[id];
+        S.errors[id] = err && err.code || "unknown";
+        drawPop();
+        return false;
+      });
+    }
+
+    // --- lifecycle --------------------------------------------------------------------
+    function visible() { return doc.visibilityState !== "hidden"; }
+    function startPoll() {
+      if (S.poll || S.off || !visible()) return;
+      S.poll = env.setInterval(load, POLL_MS);
+    }
+    function stopPoll() {
+      if (S.poll) env.clearInterval(S.poll);
+      S.poll = 0;
+    }
+    function onVisibility() {
+      if (!visible()) { stopPoll(); return; }
+      load();
+      startPoll();
+    }
+    function onChanged(e) {
+      var d = e && e.detail || {};
+      if (d.request_id) { delete S.rejecting[d.request_id]; delete S.errors[d.request_id]; }
+      load();
+    }
+
+    return {
+      start: function () {
+        if (S.started) return Promise.resolve();
+        S.started = true;
+        win.addEventListener("ws:http-auth-changed", onChanged);
+        doc.addEventListener("visibilitychange", onVisibility);
+        startPoll();
+        return load();
+      },
+      stop: function () {
+        S.started = false;
+        stopPoll();
+        toastHide();
+        closePop(false);
+        win.removeEventListener("ws:http-auth-changed", onChanged);
+        doc.removeEventListener("visibilitychange", onVisibility);
+      },
+      load: load,
+      reject: reject,
+      openQueue: function (focusId) { openPop(ensureBadge(), focusId); },
+      closeQueue: function () { closePop(false); },
+      state: S
+    };
+  }
+
+  function railName(rid) {
+    var rail = document.getElementById("rail");
+    if (!rail) return "";
+    var key = window.CSS && window.CSS.escape ? window.CSS.escape(rid) : String(rid).replace(/["\\]/g, "\\$&");
+    var row = rail.querySelector('.rs[data-rid="' + key + '"]');
+    if (!row) return "";
+    var nm = row.querySelector(".rid");
+    return (nm && nm.textContent || "").trim();
+  }
+
+  window.WsHTTPAuthRequests = {create: create};
+  if (typeof document === "undefined" || !window.WsHTTPAuthModel || typeof window.wsT !== "function" || !document.getElementById("d-hire-badge")) return;
+  window.wsHTTPAuthRequests = create({
+    model: window.WsHTTPAuthModel, win: window, doc: document,
+    fetch: function (url, opts) { return window.fetch(url, opts); },
+    tr: function () { return window.wsT.apply(null, arguments); },
+    trn: typeof window.wsTn === "function" ? function (k, n) { return window.wsTn(k, n); } : null,
+    open: function () { return typeof window.openHTTPAuthRegistration === "function" ? window.openHTTPAuthRegistration : null; },
+    railName: railName,
+    setTimeout: function (fn, ms) { return window.setTimeout(fn, ms); },
+    clearTimeout: function (id) { window.clearTimeout(id); },
+    setInterval: function (fn, ms) { return window.setInterval(fn, ms); },
+    clearInterval: function (id) { window.clearInterval(id); }
+  });
+  window.wsHTTPAuthRequests.start();
+})();

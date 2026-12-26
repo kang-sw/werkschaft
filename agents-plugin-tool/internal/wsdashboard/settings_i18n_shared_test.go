@@ -154,7 +154,7 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 			_, isSharedUsageKey := sharedUsageKeys[k]
 			_, isSharedWorkflowModeOnboardingKey := sharedWorkflowModeOnboardingKeys[k]
 			isSharedWorkflowModeOnboardingPrefix := strings.HasPrefix(k, "js.onboarding.page0.") || strings.HasPrefix(k, "js.onboarding.mode_bar.")
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

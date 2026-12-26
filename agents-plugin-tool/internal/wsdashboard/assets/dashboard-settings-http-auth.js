@@ -1,0 +1,339 @@
+/* Settings → HTTP Auth Store: the owner's daemon-private ws/curl and Forge
+ * credential slots. Lists GET /api/http-auth/slots (metadata only; secrets are
+ * never returned), filters by visibility/OAuth with counts and a search box,
+ * and opens the shared registration modal (window.openHTTPAuthRegistration,
+ * http-auth-modal-classic.mjs) to add, sign in with GitHub/GitLab, edit, or
+ * rotate. Deletion is an inline strip with a 1.5s hold-confirm bar that only
+ * fires from a trusted pointer or key gesture; it mints a single-use nonce
+ * (POST registrations {slot_id}) and posts delete. The linked OpenRouter slot
+ * is read-only and links to Account. Rules come from window.WsHTTPAuthModel
+ * (frontend/src/http-auth-requests-model.ts); without it the section stays
+ * hidden. Loaded before dashboard-settings.js. */
+(function () {
+  "use strict";
+  var API = "/api/http-auth";
+  var FILTER_KEYS = {all: "js.http_auth.store.filter.all", shared: "js.http_auth.store.filter.shared", explicit: "js.http_auth.store.filter.explicit", oauth: "js.http_auth.store.filter.oauth"};
+  var ROTATE_KEYS = {reauth: "js.http_auth.store.rotate.reauth", client_secret: "js.http_auth.store.rotate.client_secret", secret: "js.http_auth.store.rotate.secret"};
+
+  // ctx: {el, button, tr, svgIcon?, selectSection?(name, provider), fetch?, hold?, opener?, win?, now?}
+  function create(ctx) {
+    var M = window.WsHTTPAuthModel;
+    if (!M) return null;
+    var el = ctx.el, tr = ctx.tr;
+    // put appends and returns the child (ctx.append returns the parent).
+    function put(parent, child) { parent.appendChild(child); return child; }
+    var win = ctx.win || window;
+    var fetchFn = ctx.fetch || function (url, opts) { return win.fetch(url, opts); };
+    var now = ctx.now || function () { return Date.now(); };
+    var state = {filter: "all", query: "", slots: null, failure: "", notice: "", deleting: "", busy: "", delError: "", gen: 0, open: false, flash: ""};
+
+    var root = el("div", "hs-store");
+    root.setAttribute("data-http-auth-store", "");
+    var head = put(root, el("div", "hs-hd"));
+    var acts = put(head, el("div", "hs-acts"));
+    var signIn = put(acts, ctx.button("hs-btn", tr("js.http_auth.store.sign_in"), function (e) { openModal(e, {forge: "github", entry: "settings"}); }));
+    signIn.setAttribute("data-hs-sign-in", "");
+    var add = put(acts, ctx.button("hs-btn pri", tr("js.http_auth.store.add"), function (e) { openModal(e, {entry: "settings"}); }));
+    add.setAttribute("data-hs-add", "");
+    var envelope = put(head, el("p", "hs-envelope", tr("js.http_auth.store.envelope")));
+    if (ctx.svgIcon) envelope.prepend(ctx.svgIcon("i-lock"));
+    var tools = put(head, el("div", "hs-tools"));
+    var seg = put(tools, el("div", "hs-seg"));
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", tr("js.http_auth.store.filter_label"));
+    var search = el("input", "hs-search");
+    search.type = "search";
+    search.placeholder = tr("js.http_auth.store.search");
+    search.setAttribute("aria-label", tr("js.http_auth.store.search"));
+    search.setAttribute("data-hs-search", "");
+    search.addEventListener("input", function () { state.query = search.value; renderList(); });
+    put(tools, search);
+    var status = put(root, el("p", "hs-status"));
+    status.setAttribute("role", "status");
+    status.hidden = true;
+    var list = put(root, el("div", "hs-list"));
+    list.setAttribute("role", "list");
+
+    function methodLabel(method) {
+      var H = win.WsHTTPAuthModal;
+      return H && typeof H.methodLabelKey === "function" ? tr(H.methodLabelKey(method)) : method;
+    }
+    function injection(s) {
+      var H = win.WsHTTPAuthModal;
+      return H && typeof H.injectionText === "function" ? H.injectionText(s) : "";
+    }
+    function errText(code) {
+      var H = win.WsHTTPAuthModal;
+      return H && typeof H.errorKey === "function" ? tr(H.errorKey(code)) : code;
+    }
+    function opener() {
+      return ctx.opener || (typeof win.openHTTPAuthRegistration === "function" ? win.openHTTPAuthRegistration : null);
+    }
+
+    // Opening the modal mints a nonce for an owner write, so it only follows
+    // a trusted click; scripted clicks (agent DOM control) are ignored.
+    function openModal(e, opts) {
+      if (!e || !e.isTrusted) return;
+      var open = opener();
+      if (!open) { showStatus(tr("js.http_auth.store.unavailable"), true); return; }
+      open(opts);
+    }
+
+    function showStatus(text, alert) {
+      status.textContent = text || "";
+      status.hidden = !text;
+      status.setAttribute("role", alert ? "alert" : "status");
+    }
+
+    function load() {
+      var gen = ++state.gen;
+      return fetchFn(API + "/slots", {headers: {"Accept": "application/json"}, credentials: "same-origin"}).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) {
+          if (gen !== state.gen) return;
+          if (res.ok && body && Array.isArray(body.slots)) {
+            state.slots = body.slots;
+            state.failure = "";
+          } else {
+            state.failure = M.errorCode(res.status, body);
+          }
+          render();
+        });
+      }, function () {
+        if (gen !== state.gen) return;
+        state.failure = "network";
+        render();
+      });
+    }
+
+    function render() {
+      renderSeg();
+      renderList();
+    }
+
+    function renderSeg() {
+      var c = M.counts(state.slots || []);
+      seg.replaceChildren();
+      M.FILTERS.forEach(function (f) {
+        var b = ctx.button("hs-seg-btn", tr(FILTER_KEYS[f]), function () {
+          state.filter = f;
+          render();
+          var cur = seg.querySelector('[data-hs-filter="' + f + '"]');
+          if (cur) cur.focus();
+        });
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(state.filter === f));
+        b.setAttribute("data-hs-filter", f);
+        put(b, el("span", "hs-n", String(c[f])));
+        put(seg, b);
+      });
+    }
+
+    function renderList() {
+      var active = root.ownerDocument && root.ownerDocument.activeElement;
+      var focusedKey = active && list.contains(active) ? active.getAttribute("data-hs-key") : "";
+      list.replaceChildren();
+      if (!state.slots) {
+        showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : tr("js.http_auth.store.loading"), !!state.failure);
+        return;
+      }
+      showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : state.notice, !!state.failure);
+      var rows = M.visibleSlots(state.slots, state.filter, state.query, methodLabel);
+      if (!rows.length) {
+        put(list, el("div", "hs-empty", tr(state.slots.length ? "js.http_auth.store.no_match" : "js.http_auth.store.empty")));
+      }
+      rows.forEach(function (s) { list.append(slotRow(s)); });
+      if (focusedKey) {
+        var again = list.querySelector('[data-hs-key="' + cssEscape(focusedKey) + '"]');
+        if (again) again.focus();
+      }
+    }
+
+    function cssEscape(v) {
+      return win.CSS && win.CSS.escape ? win.CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&");
+    }
+
+    function pill(cls, text) { return el("span", "hs-pill " + cls, text); }
+
+    function iconButton(cls, icon, label, key, disabled, onClick) {
+      var b = ctx.button("hs-ibtn " + cls, "", onClick);
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.setAttribute("data-hs-key", key);
+      b.disabled = !!disabled;
+      if (ctx.svgIcon) b.append(ctx.svgIcon(icon));
+      return b;
+    }
+
+    function slotRow(s) {
+      var linked = M.isLinked(s), mk = M.monoKind(s), t = M.targetParts(s.target_url);
+      var row = el("div", "hs-row" + (state.flash === s.id ? " is-new" : ""));
+      row.setAttribute("role", "listitem");
+      row.setAttribute("data-slot-id", s.id);
+      if (linked) row.setAttribute("data-linked", "");
+      var mono = put(row, el("span", "hs-mono", mk.letter));
+      mono.setAttribute("data-k", mk.kind);
+      mono.setAttribute("aria-hidden", "true");
+      var main = put(row, el("div", "hs-main"));
+      var l1 = put(main, el("div", "hs-l1"));
+      var host = put(l1, el("span", "hs-host"));
+      if (t) {
+        if (t.scheme === "http") put(host, el("span", "hs-scheme", "http://"));
+        put(host, el("span", "hs-hostname", t.host));
+        if (t.path) put(host, el("span", "hs-path", t.path));
+      } else host.textContent = s.target_url || "";
+      put(l1, el("span", "hs-slot", tr("js.http_auth.store.slot", s.slot)));
+      if (s.alias) put(l1, el("span", "hs-alias", tr("js.http_auth.store.alias", s.alias)));
+      var l2 = put(main, el("div", "hs-l2"));
+      put(l2, el("span", "hs-meth", methodLabel(s.auth_method)));
+      var inj = injection(s);
+      if (inj && !M.isOAuth(s.auth_method)) put(l2, el("code", "", inj));
+      if (s.git_host) put(l2, el("span", "", tr("js.http_auth.store.git_host", s.git_host)));
+      if (s.client_id) put(l2, el("span", "", tr("js.http_auth.store.client", s.client_id)));
+      var l3 = put(main, el("div", "hs-l3"));
+      put(l3, M.isShared(s) ? pill("ok", tr("js.http_auth.store.badge.shared")) : pill("tech", tr("js.http_auth.store.badge.explicit")));
+      if (linked) put(l3, pill("pri", tr("js.http_auth.store.badge.linked")));
+      if (M.isOAuth(s.auth_method) && s.scopes && s.scopes.length) put(l3, pill("ghost", tr("js.http_auth.store.badge.scopes", s.scopes.join(", "))));
+      var mins = M.expiresIn(s.expires_at, now());
+      if (mins !== null) put(l3, pill(mins < 0 ? "warn" : "ghost num", mins < 0 ? tr("js.http_auth.store.badge.expired") : tr("js.http_auth.store.badge.expires_in", mins)));
+      if (s.auth_method === "query") put(l3, pill("pri", tr("js.http_auth.store.badge.query_masked")));
+      if (s.allow_http_plaintext) put(l3, pill("warn", tr("js.http_auth.store.badge.http_plaintext")));
+
+      var rot = tr(ROTATE_KEYS[M.rotateKind(s)]);
+      var actions = put(row, el("div", "hs-row-acts"));
+      put(actions, iconButton("", "i-pencil", linked ? tr("js.http_auth.store.linked_edit") : tr("js.http_auth.store.edit"), "edit:" + s.id, linked,
+        function (e) { openModal(e, {slot_id: s.id, entry: "settings"}); }));
+      put(actions, iconButton("", "i-refresh", linked ? tr("js.http_auth.store.linked_edit") : rot, "rotate:" + s.id, linked,
+        function (e) { openModal(e, {slot_id: s.id, entry: "settings", rotate: true}); }));
+      put(actions, iconButton("danger", "i-trash", linked ? tr("js.http_auth.store.linked_delete") : tr("js.http_auth.store.delete"), "delete:" + s.id, linked,
+        function () {
+          state.deleting = state.deleting === s.id ? "" : s.id;
+          state.delError = "";
+          renderList();
+        }));
+      if (linked) {
+        var note = put(row, el("div", "hs-readonly-note", tr("js.http_auth.store.linked_note") + " "));
+        var link = put(note, ctx.button("hs-link", tr("js.http_auth.store.linked_manage"), function () {
+          if (typeof ctx.selectSection === "function") ctx.selectSection("account", "pi");
+        }));
+        link.setAttribute("data-hs-key", "linked:" + s.id);
+        link.setAttribute("data-hs-account", "");
+      }
+      if (state.deleting === s.id && !linked) row.append(deleteStrip(s, t));
+      return row;
+    }
+
+    function deleteStrip(s, t) {
+      var strip = el("div", "hs-del");
+      strip.setAttribute("role", "group");
+      strip.setAttribute("aria-label", tr("js.http_auth.store.del.label"));
+      strip.setAttribute("data-ws-dom-exclude", "1");
+      var name = (t ? t.host : s.target_url) + " · " + s.slot;
+      put(strip, el("p", "", tr("js.http_auth.store.del.text", name)));
+      if (state.delError) {
+        var err = put(strip, el("p", "hs-del-err", tr("js.http_auth.store.del.failed", errText(state.delError))));
+        err.setAttribute("role", "alert");
+      }
+      var cancel = put(strip, ctx.button("hs-btn hs-ghost", tr("js.http_auth.store.del.cancel"), function () {
+        state.deleting = "";
+        state.delError = "";
+        renderList();
+      }));
+      cancel.setAttribute("data-hs-key", "cancel:" + s.id);
+      var busy = state.busy === s.id;
+      var hold = put(strip, ctx.button("hs-btn danger hs-hold", tr(busy ? "js.http_auth.store.del.busy" : "js.http_auth.store.del.hold"), null));
+      hold.title = tr("js.http_auth.store.del.hold_title");
+      hold.setAttribute("data-hs-key", "hold:" + s.id);
+      hold.disabled = busy;
+      // hold-confirm.js does not look at isTrusted; the gesture that starts
+      // a hold must be a real pointer or key press, and any synthetic event
+      // on the button revokes it until the next trusted press.
+      var trusted = false;
+      ["pointerdown", "keydown"].forEach(function (type) {
+        hold.addEventListener(type, function (e) { trusted = !!e.isTrusted; }, true);
+      });
+      ["pointerup", "keyup", "click"].forEach(function (type) {
+        hold.addEventListener(type, function (e) { if (!e.isTrusted) trusted = false; }, true);
+      });
+      var H = ctx.hold || win.WsHoldConfirm;
+      if (H && typeof H.attach === "function") {
+        H.attach(hold, {mode: "bar", duration: 1500, onConfirm: function () {
+          if (!trusted) return;
+          trusted = false;
+          remove(s);
+        }});
+      }
+      return strip;
+    }
+
+    function post(path, body) {
+      return fetchFn(API + "/" + path, {
+        method: "POST", credentials: "same-origin",
+        headers: {"Content-Type": "application/json", "Accept": "application/json"},
+        body: JSON.stringify(body)
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (res.ok && data) return data;
+          var err = new Error("http_auth");
+          err.code = M.errorCode(res.status, data);
+          throw err;
+        });
+      }, function () {
+        var err = new Error("http_auth");
+        err.code = "network";
+        throw err;
+      });
+    }
+
+    function remove(s) {
+      if (state.busy) return;
+      state.busy = s.id;
+      state.delError = "";
+      renderList();
+      post("registrations", {slot_id: s.id}).then(function (reg) {
+        return post("delete", {slot_id: s.id, nonce: reg.nonce});
+      }).then(function () {
+        state.busy = "";
+        state.deleting = "";
+        state.notice = tr("js.http_auth.store.deleted", s.slot);
+        return load();
+      }, function (err) {
+        state.busy = "";
+        state.delError = err && err.code || "unknown";
+        renderList();
+      });
+    }
+
+    function onChanged(e) {
+      var d = e && e.detail || {};
+      state.flash = d.slot && d.slot.id ? d.slot.id : "";
+      state.notice = "";
+      if (state.open) load();
+    }
+
+    return {
+      element: root,
+      open: function () {
+        if (!state.open) {
+          state.open = true;
+          state.notice = "";
+          state.flash = "";
+          win.addEventListener("ws:http-auth-changed", onChanged);
+        }
+        render();
+        return load();
+      },
+      refresh: function () { return load(); },
+      teardown: function () {
+        if (!state.open) return;
+        state.open = false;
+        state.deleting = "";
+        state.busy = "";
+        state.gen++;
+        win.removeEventListener("ws:http-auth-changed", onChanged);
+      },
+      destroy: function () { this.teardown(); }
+    };
+  }
+
+  window.WsSettingsHTTPAuth = {create: create};
+})();

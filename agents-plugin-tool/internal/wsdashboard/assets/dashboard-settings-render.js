@@ -19,6 +19,7 @@
         state.extensionsPanel.teardownPanels();
       }
       if ((state.activeSection !== "about" || state.searchUI.query()) && state.aboutPanel) state.aboutPanel.teardown();
+      if ((state.activeSection !== "http_auth" || state.searchUI.query()) && state.httpAuthPanel) state.httpAuthPanel.teardown();
       if (state.activeSection !== "appearance" && state.appearancePanel && typeof state.appearancePanel.closeDropdowns === "function") {
         state.appearancePanel.closeDropdowns();
       }
@@ -67,6 +68,16 @@
           content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("extensions")),
             el("p", "", tr(sectionNotes.extensions))), state.extensionsPanel.element);
           state.extensionsPanel.refresh();
+        }
+        return;
+      }
+      if (state.activeSection === "http_auth" && state.httpAuthPanel) {
+        if (!state.httpAuthPanel.element.isConnected) {
+          state.preferenceEditor = null;
+          teardownHarnessInstructions();
+          content.replaceChildren(append(el("header", "sec-head"), el("h2", "", sectionName("http_auth")),
+            el("p", "", tr(sectionNotes.http_auth))), state.httpAuthPanel.element);
+          state.httpAuthPanel.open();
         }
         return;
       }
@@ -398,6 +409,11 @@
       if (state.extensionsPanel && typeof state.extensionsPanel.destroy === "function") {
         window.addEventListener("pagehide", function () {
           state.extensionsPanel.destroy();
+        });
+      }
+      if (state.httpAuthPanel) {
+        window.addEventListener("pagehide", function () {
+          state.httpAuthPanel.destroy();
         });
       }
       if (state.aboutPanel) {

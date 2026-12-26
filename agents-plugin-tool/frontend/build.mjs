@@ -107,6 +107,7 @@ function pruneStale(entries) {
   keep.add("model-picker-classic.mjs");
   keep.add("session-hire-model-classic.mjs");
   keep.add("http-auth-modal-classic.mjs");
+  keep.add("http-auth-requests-model-classic.mjs");
   keep.add("cron-capsule-model-classic.mjs");
   keep.add("router-stack-classic.mjs");
   keep.add("hud-card-classic.mjs");
@@ -240,7 +241,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -437,6 +438,15 @@ const httpAuthModalOptions = {
   globalName: "window.WsHTTPAuthModal",
 };
 
+// HTTP auth store list and lead request queue rules (filters, ordering,
+// arrivals) for the Settings store panel and dashboard request cards.
+const httpAuthRequestsModelOptions = {
+  ...options,
+  entryPoints: { "http-auth-requests-model-classic": path.join(srcDir, "http-auth-requests-model.ts") },
+  format: "iife",
+  globalName: "window.WsHTTPAuthModel",
+};
+
 // Composer cron capsule job text, ordering and fetch/delete state for
 // dashboard-cron.js, as a classic global riding the mention bundle.
 const cronCapsuleModelOptions = {
@@ -596,6 +606,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(modelPickerOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
     await (await esbuild.context(httpAuthModalOptions)).watch();
+    await (await esbuild.context(httpAuthRequestsModelOptions)).watch();
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(routerStackOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
@@ -639,6 +650,7 @@ if (args.has("--watch")) {
     companionLauncherOptions,
     sessionHireModelOptions,
     httpAuthModalOptions,
+    httpAuthRequestsModelOptions,
     cronCapsuleModelOptions,
     routerStackOptions,
     authRefreshOptions,

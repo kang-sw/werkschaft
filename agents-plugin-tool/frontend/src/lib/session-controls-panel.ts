@@ -22,6 +22,16 @@ function button(parent: HTMLElement, cls: string, text?: string) {
   return el;
 }
 
+// The curl footer's "Manage store" link opens Settings → HTTP Auth Store.
+// Inside the dashboard shell wsOpenSettings shows Settings over the page, so a
+// composer or new-session draft survives; elsewhere a new tab keeps it.
+export const CURL_STORE_HREF = "/settings?section=http_auth";
+function openCurlStore(win: (Window & { wsOpenSettings?: (href: string) => unknown }) | null) {
+  if (!win) return;
+  if (typeof win.wsOpenSettings === "function") win.wsOpenSettings(CURL_STORE_HREF);
+  else win.open(CURL_STORE_HREF, "_blank", "noopener");
+}
+
 function attr(el: HTMLElement, name: string, value: string) {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
@@ -239,6 +249,13 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const ids = [...next].sort();
     if (curlGrantAllowed(state, ids)) options.change("curlSlotGrants", ids);
   }, { signal });
+  curlSub.addEventListener("click", event => {
+    if (event.isTrusted !== true || curlSub.hidden) return;
+    const el = event.target instanceof Element ? event.target.closest("[data-curl-store]") : null;
+    if (!el) return;
+    if (options.openStore) options.openStore();
+    else openCurlStore(curlSub.ownerDocument.defaultView);
+  }, { signal });
 
   chat.el.addEventListener("click", () => {
     if (!state || chat.el.disabled) return;
@@ -433,7 +450,11 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
         group.map(x => x.slot).join(", ")));
       add(box, "span", "curl-collide-fix", tr("js.controls.curl_collision_fix", last.slot));
     }
-    add(curlSub, "div", "curl-foot", tr("js.controls.curl_new_slots"));
+    const foot = add(curlSub, "div", "curl-foot");
+    add(foot, "span", "curl-foot-note", tr("js.controls.curl_new_slots"));
+    const store = button(foot, "curl-store", tr("js.controls.curl_manage_store"));
+    store.dataset.curlStore = "";
+    store.setAttribute("data-ws-dom-exclude", "1");
   }
 
   function restart(key: RestartKey, target: Row) {

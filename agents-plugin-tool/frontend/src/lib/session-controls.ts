@@ -74,6 +74,8 @@ export interface PanelOptions {
   stop?: (key: RestartKey, held: boolean) => void;
   close: () => void;
   resize?: () => void;
+  /** Open Settings → HTTP Auth Store; the panel falls back to wsOpenSettings or a new tab. */
+  openStore?: () => void;
 }
 
 export interface ControlsPanel {
