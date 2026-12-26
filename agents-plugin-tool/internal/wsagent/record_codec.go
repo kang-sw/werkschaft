@@ -16,6 +16,10 @@ func (rec *Record) clearHolderIdle() {
 	rec.HolderIdleSeq, rec.HolderIdleSends = 0, 0
 }
 
+func (rec *Record) setTurnStartSeq(seq uint64) {
+	rec.TurnStartSeq, rec.TurnStartHolderID = seq, rec.HolderID
+}
+
 func (rec *Record) resetHolder(id string, pid int) {
 	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 	rec.HolderNativeAutoID = ""

@@ -420,9 +420,12 @@ type Record struct {
 	// ActiveMs counts settled child activity once, including overlapping waits.
 	// ActivityStartedAt is the open segment's epoch millisecond start. Only
 	// TurnStartedAt identifies the child's own turn.
-	ActivityStartedAt int64           `json:"activity_started_at,omitempty"`
-	ActiveMs          int64           `json:"active_ms,omitempty"`
-	TurnStartSeq      uint64          `json:"turn_start_seq,omitempty"`
+	ActivityStartedAt int64  `json:"activity_started_at,omitempty"`
+	ActiveMs          int64  `json:"active_ms,omitempty"`
+	TurnStartSeq      uint64 `json:"turn_start_seq,omitempty"`
+	// TurnStartSeq also identifies the task across holder changes. Only
+	// its original holder can use that sequence as a replay boundary.
+	TurnStartHolderID string          `json:"turn_start_holder_id,omitempty"`
 	Voided            uint64          `json:"voided,omitempty"`
 	Steered           []steeredReport `json:"steered_reports,omitempty"`
 	// UnansweredInputs and its referenced bodies are top-level members
