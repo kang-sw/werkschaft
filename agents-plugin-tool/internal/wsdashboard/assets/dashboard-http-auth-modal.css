@@ -37,7 +37,8 @@
 /* --- frame --- */
 .d-ha-modal { display: flex; flex-direction: column; width: 720px; min-width: 0; max-width: 100%; max-height: calc(100dvh - 32px); border-radius: var(--wb-radius, 12px); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--ha-line-soft); overflow: hidden; font-size: 13px; line-height: 1.5; animation: d-ha-in .16s ease-out; }
 .d-ha-modal:focus { outline: none; }
-.d-ha-m-hd { flex: none; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 13px 16px 11px; box-shadow: 0 1px 0 var(--ha-line-soft); }
+/* The close button is absolute in the reserved right padding, so a wrapping header never moves it. */
+.d-ha-m-hd { position: relative; flex: none; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 13px 48px 11px 16px; box-shadow: 0 1px 0 var(--ha-line-soft); }
 .d-ha-m-hd h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 14.5px; font-weight: 800; letter-spacing: -.01em; }
 .d-ha-m-hd .d-ha-sp { flex: 1; }
 .d-ha-src { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -47,7 +48,7 @@
 .d-ha-who { overflow-wrap: anywhere; }
 .d-ha-who-label { font-weight: 700; unicode-bidi: isolate; }
 .d-ha-scrim code.d-ha-who-id { padding: 0 4px; border-radius: 4px; background: var(--ha-well); font-size: .92em; font-weight: 600; overflow-wrap: anywhere; unicode-bidi: isolate; }
-.d-ha-x { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 16px; line-height: 1; }
+.d-ha-x { position: absolute; top: 12px; right: 16px; display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 16px; line-height: 1; }
 .d-ha-x:hover, .d-ha-x:focus-visible { background: var(--wb-muted); color: var(--wb-fg); outline: none; }
 .d-ha-m-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 14px; display: grid; gap: 12px; align-content: start; scrollbar-width: thin; }
 /* One wide child must not stretch its whole column past the modal. */
