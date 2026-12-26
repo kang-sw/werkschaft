@@ -269,33 +269,13 @@
 :root[data-camera-chrome="hidden"] .shell-bottom .camera-toggle,
 :root[data-camera-chrome="hidden"] .shell-bottom .camera-toggle *,
 :root[data-camera-chrome="hidden"] .wcam-pop { visibility: hidden; }
-/* A visible camera adds up to 50px (more with the Windows shortcut) to the
-   left cell. Up to a 900px viewport (the container's content box is the bar
-   minus its 16px padding, hence 884px) the full labels (de/fr measured 518/509px armed) no
-   longer leave the right-side telemetry its ~276px, so only a bar that shows
-   the camera takes the existing <=600px icon-only left layout (names stay in
-   title/aria-label). Without a camera the bar is unchanged; the dot and the
-   shortcut stay, and the camera keeps its own sizing above. */
-@container shb (max-width: 884px) {
-  .shell-bottom:has(.camera-toggle:not([hidden])) #slot-bot-left .bot-btn:not(.camera-toggle) {
-    width: 22px;
-    padding: 0;
-  }
-  .shell-bottom:has(.camera-toggle:not([hidden])) #slot-bot-left .bot-btn:not(.camera-toggle) .bot-lbl {
-    display: none;
-  }
-  /* The Updates count does not fit a 22px button: the <= 600px corner dot. */
-  .shell-bottom:has(.camera-toggle:not([hidden])) .up-cnt {
-    position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 5px;
-    height: 5px;
-    padding: 0;
-    font-size: 0;
-    background: var(--wb-primary);
-    opacity: .8;
-  }
+/* The last step-down stage (rail.js BOT_STAGES): the icon-only bar still does
+   not fit, so the armed shortcut leaves the flow at its own width. The dot and
+   the title keep the state and the keys. */
+.shell-bottom.bu-nokbd .camera-toggle .wcam-kbd {
+  position: absolute;
+  right: 0;
+  visibility: hidden;
 }
 @media (max-width: 600px) {
   .shell-bottom .bot-btn.camera-toggle { width: 22px; }
