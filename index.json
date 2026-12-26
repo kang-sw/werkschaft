@@ -560,7 +560,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T23:57:56Z"
+        "touched_at": "2026-12-26T23:58:56Z",
+        "impl": {
+          "branch": "impl/develop/gonad-hedge-tried"
+        }
       }
     },
     "261227-bug-rig-studio-clip-save-rejected-derived-kind": {
