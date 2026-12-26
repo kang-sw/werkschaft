@@ -31,60 +31,41 @@ publishes and runs post-ship once you relay approval.
 ## Release gate
 
 Runs when the project's `AGENTS.md` `### Review Policy` declares
-`release-boundary: present`; otherwise go to **Execute**. Resolve the
-review-track tip to the candidate SHA before starting a review.
+`release-boundary: present`; otherwise go to **Execute** with
+`Follow-ups: none`. Resolve the review-track tip to the candidate SHA before
+starting a review.
 
-1. Follow-ups, before any review:
-   `{{.McpNamespace}}/git.followups(category: "review", min_level: "minor",
-   range: <start>..HEAD)`.
-   - `<start>`: no later than just before the previous release's own gate,
-     so the follow-ups that gate accepted are inside. No identifiable
-     previous release → omit `range`.
-   - Show the result to the user; it never blocks.
-   - Each `important` or `critical` item, re-checked against HEAD: still
-     valid → stays open; fixed or its target gone → resolve it by its id in
-     `resolves`: on the commit this ship makes before publishing (hand the
-     ids to the handler), or, when the ship makes none, on a `chore(review)`
-     commit made now so the review below covers it.
-   - `minor` items → listed only.
-2. `{{.McpNamespace}}/review.marker(format: json)` → read `found`,
-   `open_claims`, and `pending_fix_heads` first.
-   Never infer emptiness from a rev-list count: an empty head in
-   `git rev-list --count <head>..HEAD` resolves to `HEAD` and reports `0`.
-   If `open_claims` is non-empty, wait for active claimed sweeps to finish
-   (or resolve stalled claims per `{{.SkillNamespace}}:lead-review`
-   `### Immediate sweep`) and re-read `review.marker(format: json)` before
-   proceeding.
-3. `found: false` → all history is unreviewed; stop for the user's choice:
-   - bootstrap → `review.marker(bootstrap: true)` accepts it as unreviewed;
-     proceed.
+1. `{{.McpNamespace}}/review.marker(format: json, candidate: <candidate SHA>)`
+   → read `found` and `open_claims` first; take the unreviewed count and the
+   cut only from its `unreviewed_count` and `eligible_cut`, never from a
+   rev-list of your own. If `open_claims` is non-empty, wait for active
+   claimed sweeps to finish (or resolve stalled claims per
+   `{{.SkillNamespace}}:lead-review` `### Immediate sweep`) and re-read.
+2. `found: false` → all `unreviewed_count` commits are unreviewed; stop for
+   the user's choice:
+   - bootstrap → `review.marker(bootstrap: true)` accepts them as
+     unreviewed; proceed.
    - review → ask for an explicit base, then
      `{{.SkillNamespace}}:lead-review` in release-gate mode over
      `<base>..<candidate SHA>` (stamping clearing verdicts only, never
      `claimed`).
    - neither → stop.
-4. Before relying on an existing `concern` in the proposed release, including
+3. Before relying on an existing `concern` in the proposed release, including
    one preceding a later clearing stamp, check its recorded dispositions and
    known findings and ask once about any unclear release disposition; commits
-   with unresolved findings stay ineligible even past the ledger frontier.
-   With a usable frontier and `open_claims` empty, review any remaining range
-   from the frontier head to the candidate SHA in release-gate mode (stamping
-   clearing verdicts only, never `claimed`).
-   The folded frontier head is a standalone eligible cut **only when
-   `pending_fix_heads` is empty** (any listed repair commit `M` sits ahead of
-   the frontier, so the gate must clear through every `M` before cutting).
-   When the remaining range is empty and `pending_fix_heads` is empty, the
-   frontier is the eligible cut; if review finds no later cut, the frontier
-   stays an earlier option only when `pending_fix_heads` is empty (else
-   `none`).
-5. Pin the eligible cut SHA from the terminal review result; a full cut clears
-   the candidate. A cut-point release's cut must advance the release target; an
-   earlier eligible cut requires the configured cut-point flow. At a blocked
-   stop, present the eligible earlier cut if any, a revised repair scope for
-   explicit approval, or a hold. An explicit gate override, including a step-3
-   bootstrap, stays separate from the verdict and pins the review-track tip at
-   override time.
-6. The gate calls no `review.stamp`. The marker moves only through the step-3
+   with unresolved findings stay ineligible, so narrow the cut below them.
+   With `found: true` and `unreviewed_count` above 0, review
+   `<frontier head>..<candidate SHA>` in release-gate mode (stamping clearing
+   verdicts only, never `claimed`).
+4. After any review, re-read the marker with the same `candidate` and pin its
+   `eligible_cut`, narrowed per step 3; absent → `Cut point: none`. A full
+   cut clears the candidate. A cut-point release's cut must advance the
+   release target; an earlier eligible cut requires the configured cut-point
+   flow. At a blocked stop, present the eligible earlier cut if any, a
+   revised repair scope for explicit approval, or a hold. An explicit gate
+   override, including a step-2 bootstrap, stays separate from the verdict
+   and pins the review-track tip at override time.
+5. The gate calls no `review.stamp`. The marker moves only through the step-2
    bootstrap and lead-review; any other override leaves it where it was.
 
 ## Execute
@@ -104,9 +85,15 @@ review-track tip to the candidate SHA before starting a review.
 
    ```text
    Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
-   Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
+   Follow-ups: <start>..<end> | <end> | none. Lead steps: <step names> | none.
    Lead results: <step>: <result> | none.
    ```
+
+   `Follow-ups:` is `none` when the gate did not run. Otherwise `<end>` is
+   the pinned `Cut point:`, else the candidate SHA (the pinned review-track
+   tip on an override), so follow-ups this gate's review accepted wait for
+   the next gate; `<start>` is no later than just before the previous
+   release's own gate, and with none identifiable pass the bare `<end>`.
 
    `Lead steps:` names config steps needing a capability or authority only
    you hold that the config does not already mark `**Lead:**`. Settle any
@@ -123,7 +110,7 @@ review-track tip to the candidate SHA before starting a review.
      behavior delta, including integration conflict resolutions, before
      declaring the publish SHA. For every release, confirm version, tag,
      publish targets and SHA with the user, plus the cut and release branch
-     for a cut-point release. Wait for explicit approval, then send
+     for a cut-point release, and show the handler's follow-up result. Wait for explicit approval, then send
      `Approved: <release-head SHA>; scope: <publish sequence>`, using the
      sequence the handler listed.
    - Other `ask-user` → ask the user and relay the answer.
