@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +168,12 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			apply("<wb:topic name=\"alpha\"><wb:reply>Mixed arrival.</wb:reply></wb:topic>")
 		case "anchor-burst":
 			apply("<wb:topic name=\"alpha\"><wb:reply>First arrival.</wb:reply><wb:reply>Second arrival.</wb:reply></wb:topic>")
+		case "anchor-runway":
+			// An ask-free topic taller than the board leads it, so beta's
+			// docked asks sit wholly below the fold at the top.
+			for i := 1; i <= 24; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"runway\"><wb:reply>Runway row %02d. %s</wb:reply></wb:topic>", i, strings.Repeat("Context that keeps the questions below the fold. ", 8)))
+			}
 		case "selection":
 			// Keep e1 (reply or panel) keyed while changing its body and a
 			// sibling in the same publication. Panel versioning is tested separately.
@@ -259,8 +266,18 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		if op == "metadata" {
 			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
 		}
-		if anchor && len(view.Topics) == 2 && (view.Topics[0].Name == "alpha") != alphaFirst {
-			view.Topics[0], view.Topics[1] = view.Topics[1], view.Topics[0]
+		if anchor {
+			// alpha/beta follow alphaFirst; the runway topic, once published, leads.
+			rank := func(name string) int {
+				switch {
+				case name == "runway":
+					return 0
+				case (name == "alpha") == alphaFirst:
+					return 1
+				}
+				return 2
+			}
+			sort.SliceStable(view.Topics, func(i, j int) bool { return rank(view.Topics[i].Name) < rank(view.Topics[j].Name) })
 		}
 		if op == "ordered" || op == "reverse" || op == "both-headers" {
 			// Move the framed topic itself through the existing card placement path.

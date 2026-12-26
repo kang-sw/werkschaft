@@ -364,7 +364,8 @@ var viewport = {
     if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
-  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
+  // false: a dead viewport dropped the sizes (the caller reports again later).
+  recordViewportSizes(sizes) { if (isDead(false)) return false; viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); return true; },
   releaseNode(n, opts) {
     if (!n) return;
     BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);

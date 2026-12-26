@@ -171,17 +171,21 @@ async function exercise(browser, legacy) {
       assert.equal(await page.locator('section.topic[data-topic="beta"] .wb-entry').filter({ hasText: 'Revised other topic.' }).count(), 1);
       if (shots) await tab.screenshot({ path: path.join(shots, 'board-history-unread.png') });
     }
-    // Bottom capsule over the open-question dock: the tall first topic's
-    // trailing questions dock at the board's bottom edge (pill-pager.js), so
-    // they are on screen and the capsule carries only the new-arrival
-    // segment, lifted above the dock.
+    // Unified bottom capsule: the new-arrival segment shares the single 28px
+    // row with the below-fold question segments, separated by a divider. An
+    // ask-free runway topic leads the board, so at the top beta's asks (its
+    // open-question dock, pill-pager.js) sit wholly below the fold and the
+    // dock reserves nothing at the board's bottom edge.
+    await publish('anchor-runway');
+    await page.waitForFunction(() => document.querySelector('#r-board > section.topic')?.getAttribute('data-topic') === 'runway');
+    await settled();
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
     await settled();
     await page.waitForFunction(() => {
       const p = document.querySelector('.wb-oq-bot .oq-pill');
       return !!p && p.getAnimations({ subtree: true }).every(a => a.playState !== 'running');
     });
-    const capsule = await page.evaluate(() => {
+    const probeCapsule = () => page.evaluate(() => {
       const wrap = document.querySelector('.wb-oq-bot');
       const pill = wrap?.querySelector('.oq-pill');
       const unread = pill?.querySelector('.oq-unread');
@@ -189,6 +193,7 @@ async function exercise(browser, legacy) {
       const arrow = pill?.querySelector('.oq-arr');
       const unreadArr = pill?.querySelector('.oq-unread-arr');
       const unreadLbl = pill?.querySelector('.oq-unread-label');
+      const col = document.querySelector('#bcol');
       const rect = el => {
         if (!el || el.hidden) return null;
         const r = el.getBoundingClientRect();
@@ -211,13 +216,18 @@ async function exercise(browser, legacy) {
         arrowVisible: visible(arrow),
         segments: [...(pill?.querySelectorAll('.oq-seg') || [])].filter(visible).map(seg => ({ k: seg.dataset.k, text: seg.textContent, rect: rect(seg) })),
         directSibling: !!document.querySelector('.wb-oq-bot > .oq-unread'),
-        dock: rect(document.querySelector('.wb-asks[data-wb-pg="on"]')),
-        col: rect(document.querySelector('#bcol')),
+        dock: rect(document.querySelector('section.topic[data-topic="beta"] > .wb-asks[data-wb-pg="on"]')),
+        col: rect(col),
+        reserve: wbAskPager.dockReserve(),
+        boundDockH: Math.max(0, ...wbAskPager.docks.filter(p => !p.stopped).map(p => p.dockH)),
+        usable: parseFloat(col.style.getPropertyValue('--board-usable')),
       };
     });
+    const capsule = await probeCapsule();
+    console.log('capsule dock', JSON.stringify({ dock: capsule.dock, boundDockH: capsule.boundDockH, reserve: capsule.reserve }));
     const unreadNow = await page.evaluate(() => wbPill.unread);
     assert(unreadNow > 0, 'unread arrivals present before capsule geometry probe');
-    assert.equal(capsule.pillVisible, true, 'bottom capsule visible with unread arrivals over the dock');
+    assert.equal(capsule.pillVisible, true, 'bottom capsule visible with unread arrivals and below-fold questions');
     assert.equal(capsule.pill.h, 28, 'bottom capsule retains one 28px row');
     assert.equal(capsule.directSibling, false, 'unread control is integrated, not a floating sibling');
     assert.equal(capsule.unread.h, 22, 'unread segment fills the 28px capsule content row');
@@ -225,15 +235,22 @@ async function exercise(browser, legacy) {
     assert.equal(capsule.unreadArrowVisible, true, 'unread arrow renders as its own span');
     assert.equal(capsule.unreadLabelVisible, true, 'unread label renders as its own span');
     assert(capsule.unreadLabel.x - capsule.unreadArrow.right >= 3, 'unread arrow and label separated by the 4px gap');
-    assert(capsule.dock, 'open questions dock at the bottom');
-    assert(Math.abs(capsule.dock.bottom - capsule.col.bottom) <= 1, 'the dock sticks to the board bottom edge');
-    assert(capsule.pill.bottom <= capsule.dock.y + 0.5, 'the capsule sits above the dock');
-    assert.equal(capsule.dividerVisible, false, 'no divider without question segments');
-    assert.deepEqual(capsule.segments, [], 'docked questions are on screen: no below-fold question segment');
-    for (const part of [capsule.unread]) {
+    assert.equal(capsule.dividerVisible, true, 'subtle divider separates unread and question segments');
+    assert.equal(capsule.divider.w, 1);
+    assert.equal(capsule.divider.h, 14);
+    assert.equal(capsule.arrowVisible, false, 'question arrow yields to the unread segment arrow');
+    assert(capsule.segments.map(s => s.k).includes('open'), 'below-fold open question segment visible');
+    assert(capsule.segments.map(s => s.k).includes('held'), 'below-fold held question segment visible');
+    assert(capsule.divider.x >= capsule.unread.right - 0.5 && capsule.divider.right <= capsule.segments[0].rect.x + 0.5, 'divider sits between unread and question segments');
+    for (const part of [capsule.unread, ...capsule.segments.map(s => s.rect)]) {
       assert(Math.abs(part.mid - capsule.pill.mid) <= 0.6, 'capsule parts share one row');
       assert(part.y >= capsule.pill.y - 0.5 && part.bottom <= capsule.pill.bottom + 0.5, 'capsule part stays inside 28px row');
     }
+    // Beta's dock is bound but off screen: below the fold, or zero-size while
+    // its topic sits outside the rendered window.
+    assert(capsule.dock && (capsule.dock.h === 0 || capsule.dock.y >= capsule.col.bottom), 'beta\'s dock is off screen: ' + JSON.stringify(capsule.dock));
+    assert.equal(capsule.reserve, 0, 'a dock off screen reserves nothing at the bottom edge (bound dock height ' + capsule.boundDockH + ')');
+    assert(capsule.usable > 0, 'bounded board publishes its usable height');
     if (shots) {
       await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-merged.png') });
       await page.locator('.wb-oq-bot .oq-pill').screenshot({ path: path.join(shots, 'board-bottom-capsule-pill.png') });
@@ -253,27 +270,72 @@ async function exercise(browser, legacy) {
     await settled();
     const reduced = await page.evaluate(() => {
       const pill = document.querySelector('.wb-oq-bot .oq-pill');
+      const seg = pill?.querySelector('.oq-seg[data-k="open"]');
       const unread = pill?.querySelector('.oq-unread');
       return {
         visible: !!pill && !pill.hidden && pill.getClientRects().length > 0,
         running: pill ? pill.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length : -1,
         pillTransition: getComputedStyle(pill).transitionDuration,
         unreadTransition: getComputedStyle(unread).transitionDuration,
+        segText: seg && !seg.hidden ? seg.textContent : '',
         unreadText: unread && !unread.hidden ? unread.textContent : '',
+        segRect: seg ? { w: seg.getBoundingClientRect().width, h: seg.getBoundingClientRect().height } : null,
       };
     });
     assert.equal(reduced.visible, true, 'reduced-motion capsule remains visible');
     assert.equal(reduced.running, 0, 'reduced-motion capsule has no running animations');
     assert.equal(reduced.pillTransition, '0s');
     assert.equal(reduced.unreadTransition, '0s');
+    assert(reduced.segText.includes('open') && reduced.segRect.w > 0 && reduced.segRect.h === 22, 'reduced-motion question segment is readable');
     assert(reduced.unreadText.includes('new items ' + unreadNow), 'reduced-motion unread segment is readable');
+    async function waitLanded(selector) {
+      await page.waitForFunction(sel => {
+        const el = document.querySelector(sel), col = document.querySelector('#bcol');
+        if (!el || !col) return false;
+        const r = el.getBoundingClientRect(), cr = col.getBoundingClientRect();
+        return r.height > 0 && r.bottom > cr.top && r.top < cr.bottom;
+      }, selector);
+    }
+    await page.locator('.wb-oq-bot .oq-seg[data-k="open"]').click();
+    await waitLanded('#item-1');
+    await settled();
+    assert.equal(await page.evaluate(() => wbPill.unread), unreadNow, 'question segment click preserves unread count');
     await tab.emulateMedia({ reducedMotion: 'no-preference' });
     await page.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
     await settled();
-    // Land on the held question the way its segment jump did before the dock
-    // kept it on screen, then jump to the tail.
-    await page.evaluate(() => wbHistory.navigate(document.getElementById('item-2'), { behavior: 'instant' }));
+
+    // Beta's head at the top: its asks dock at the board's bottom edge, the
+    // capsule rides above the dock with no below-fold question segment, and
+    // the dock's height is the anchor's bottom reserve.
+    await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
+      col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
+    });
     await settled();
+    await page.waitForFunction(() => {
+      const a = document.querySelector('section.topic[data-topic="beta"] > .wb-asks[data-wb-pg="on"]');
+      if (!a) return false;
+      const r = a.getBoundingClientRect(), c = document.querySelector('#bcol').getBoundingClientRect();
+      return Math.abs(r.bottom - c.bottom) <= 1 && wbAskPager.dockReserve() > 0;
+    });
+    await settled();
+    const docked = await probeCapsule();
+    assert(docked.dock, 'open questions dock at the bottom');
+    assert(Math.abs(docked.dock.bottom - docked.col.bottom) <= 1, 'the dock sticks to the board bottom edge');
+    assert(docked.pill.bottom <= docked.dock.y + 0.5, 'the capsule sits above the dock');
+    assert.equal(docked.dividerVisible, false, 'no divider without question segments');
+    assert.deepEqual(docked.segments, [], 'docked questions are on screen: no below-fold question segment');
+    assert(Math.abs(docked.reserve - docked.dock.h) <= 1, 'the stuck dock reserves its height: ' + JSON.stringify([docked.reserve, docked.dock.h]));
+    assert(Math.abs((capsule.usable - docked.usable) - docked.dock.h) <= 1, 'the anchor band clears the stuck dock: ' + JSON.stringify([capsule.usable, docked.usable, docked.dock.h]));
+    if (shots) await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-dock.png') });
+
+    // Return to the top so the held question is below the fold again.
+    await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
+    await settled();
+    await page.locator('.wb-oq-bot .oq-seg[data-k="held"]').click();
+    await waitLanded('#item-2');
+    await settled();
+    assert.equal(await page.evaluate(() => wbPill.unread), unreadNow, 'held question segment click preserves unread count');
 
     await page.locator('.wb-oq-bot button.oq-unread').click();
     await settled();

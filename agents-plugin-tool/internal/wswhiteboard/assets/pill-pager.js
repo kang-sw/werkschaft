@@ -18,6 +18,8 @@
   var st = window.wbAskPager || (window.wbAskPager = {});
   if (!st.docks) st.docks = [];
   if (!st.collapsed) st.collapsed = {};
+  if (!st.edges) st.edges = new Map();
+  if (!st.scopes) st.scopes = new Set();
   var UI = "wb-pg-ui", GAP = 8, PAD = 4 + 12, BAR = 36;
   var ITEM_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
   var CHEV = '<svg class="wb-pg-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
@@ -315,7 +317,10 @@
         ["data-wb-pg", "data-wb-pg-flow", "data-wb-pg-collapsed"].forEach(function (k) { asks.removeAttribute(k); });
       }
       asks.wbPager = null;
+      if (p.edge) p.edge.io.unobserve(asks);
+      p.edge = null;
       p.dockH = 0;
+      p.atEdge = false;
       report();
     }
     p.off = off;
@@ -326,24 +331,65 @@
     return p;
   }
 
-  // The tallest stuck dock is the board's bottom reserve: the open-question
-  // pill floats above it and the anchor keeps cards clear of it.
+  // The tallest dock at the board's bottom edge is the bottom reserve: the
+  // anchor keeps cards clear of it. A dock counts only while it overlaps
+  // the bottom band of its scroller (stuck there, or in flow at the edge);
+  // a dock whose topic is above or below the view reserves nothing. One
+  // observer per scroll root reports those crossings, so scrolling itself
+  // does no work here.
+  var EDGE = "-80% 0px 0px 0px";
+  function onEdge(es) {
+    var moved = false;
+    for (var i = 0; i < es.length; i++) {
+      var p = es[i].target.wbPager;
+      if (!p || p.stopped || p.atEdge === es[i].isIntersecting) continue;
+      p.atEdge = es[i].isIntersecting;
+      moved = true;
+    }
+    if (moved) report();
+  }
+  // Read phase only: the nearest ancestor that scrolls vertically.
+  function scrollRoot(el) {
+    for (var n = el.parentElement; n && n !== d.body && n !== d.documentElement; n = n.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+    }
+    return null;
+  }
+  function edgeOf(root) {
+    var key = root || d, e = st.edges.get(key);
+    if (!e) {
+      e = { io: new IntersectionObserver(onEdge, { root: root, rootMargin: EDGE }) };
+      st.edges.set(key, e);
+    }
+    return e;
+  }
   function report() {
     var max = 0;
     st.docks = st.docks.filter(function (p) { return !p.stopped; });
-    st.docks.forEach(function (p) { if (p.dockH > max) max = p.dockH; });
-    if (max === st.reported) return;
-    st.reported = max;
+    st.docks.forEach(function (p) { if (p.atEdge && p.dockH > max) max = p.dockH; });
+    st.reserve = max;
     var vp = window.WsBoardViewport;
-    if (vp && vp.recordViewportSizes) vp.recordViewportSizes({ dock: max });
+    if (!vp || !vp.recordViewportSizes) return;
+    var gen = vp.generation ? vp.generation() : 0;
+    if (max === st.reported && gen === st.reportedGen) return;
+    // A dead viewport drops the write: keep it unreported so the next
+    // report delivers it.
+    if (vp.recordViewportSizes({ dock: max }) === false) { st.reported = undefined; return; }
+    st.reported = max;
+    st.reportedGen = gen;
   }
-  st.dockReserve = function () { return st.reported || 0; };
+  st.dockReserve = function () { return st.reserve || 0; };
 
   // Viewport height (the page budget) and the sticky reply bar the dock
   // clears are read in a read phase; a change refreshes every dock.
   var vjob = { owner: st, key: "ask-pager-viewport" };
   function measureViewport() {
     window.wsReadPhase(function () {
+      st.docks.forEach(function (p) {
+        if (p.edge || p.stopped || !p.asks.isConnected) return;
+        p.edge = edgeOf(scrollRoot(p.asks));
+        p.edge.io.observe(p.asks);
+      });
       var vh = window.innerHeight || 0, reply = d.querySelector(".r-board .reply");
       var rh = reply ? reply.offsetHeight : 0;
       var clear = rh ? rh + 16 : 0;
@@ -354,19 +400,40 @@
     }, vjob);
   }
 
-  function scan(root) {
-    var scope = root && root.querySelectorAll ? root : d;
-    var found = Array.prototype.slice.call(scope.querySelectorAll(".wb-asks"));
-    if (scope.matches && scope.matches(".wb-asks")) found.unshift(scope);
+  // scan binds the stacks in, at, or around each scope (a node inserted
+  // inside an unbound stack binds that stack) and refreshes the ones it
+  // already holds there. Pruning walks the dock registry, never the
+  // document.
+  function scan(roots) {
+    roots = Array.isArray(roots) ? roots : [roots];
     st.docks.forEach(function (p) { if (!p.asks.isConnected) p.off(); });
     st.docks = st.docks.filter(function (p) { return !p.stopped; });
-    found.forEach(function (asks) {
-      if (asks.wbPager && !asks.wbPager.stopped) { asks.wbPager.relist(); return; }
-      st.docks.push(bind(asks));
+    st.edges.forEach(function (e, key) { if (key !== d && !key.isConnected) { e.io.disconnect(); st.edges.delete(key); } });
+    roots.forEach(function (root) {
+      var scope = root && root.querySelectorAll ? root : d;
+      if (scope !== d && !scope.isConnected) return;
+      var found = Array.prototype.slice.call(scope.querySelectorAll(".wb-asks"));
+      var around = scope !== d && scope.closest ? scope.closest(".wb-asks") : null;
+      if (around) found.unshift(around);
+      found.forEach(function (asks) {
+        if (asks.wbPager && !asks.wbPager.stopped) { asks.wbPager.relist(); return; }
+        st.docks.push(bind(asks));
+      });
     });
     measureViewport();
   }
   st.scan = scan;
+  // A bind of a node scans that node, not the board: the scopes a frame
+  // collects scan together in one write phase.
+  function drainScans() {
+    var scopes = st.scopes;
+    st.scopes = new Set();
+    if (scopes.size) scan(scopes.has(d) ? [d] : Array.from(scopes));
+  }
+  st.queue = function (node) {
+    st.scopes.add(node && node.querySelectorAll ? node : d);
+    window.wsWritePhase(drainScans, { owner: st, key: "ask-pager-scan" });
+  };
 
   if (!st.onResize) {
     st.onResize = function () { if (st.measure) st.measure(); };
@@ -378,9 +445,9 @@
     window.wbBindBoard = function (node) {
       bindBoard(node);
       var pager = window.wbAskPager;
-      if (pager && pager.scan) window.wsWritePhase(function () { pager.scan(d); }, { owner: pager, key: "ask-pager-scan" });
+      if (pager && pager.queue) pager.queue(node);
     };
     window.wbBindBoard.wbAskPagerBound = true;
   })(window.wbBindBoard);
-  window.wsWritePhase(function () { scan(d); }, { owner: st, key: "ask-pager-scan" });
+  st.queue(d);
 })();
