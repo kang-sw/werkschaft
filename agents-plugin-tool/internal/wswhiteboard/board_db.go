@@ -428,14 +428,22 @@ func CreateBoardDB(dir string, initial *State, opts BoardDBOptions) (*BoardDB, e
 // CreateBoardDBWithBundles installs initial state and any accompanying mockup
 // bundles in one transaction, refusing existing authority.
 func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle, opts BoardDBOptions) (*BoardDB, error) {
+	return CreateBoardDBFromBatch(dir, initial, &Outcome{MockupBundles: bundles}, opts)
+}
+
+// CreateBoardDBFromBatch installs the state a first command batch built,
+// with that batch's mockup bundles and topic snoozes, in one transaction,
+// refusing existing authority. It completes out as BoardDB.Apply would.
+func CreateBoardDBFromBatch(dir string, initial *State, out *Outcome, opts BoardDBOptions) (*BoardDB, error) {
 	if dir == "" || initial == nil {
 		return nil, fmt.Errorf("whiteboard board DB: directory and initial state are required")
 	}
 	// The cached selection shares payloads only with this owned generation.
 	initial = initial.clone()
-	bundleMap := mockupBundleMap(bundles)
+	bundleMap := mockupBundleMap(out.MockupBundles)
 	f := FolderStore{Dir: dir}
 	var b *BoardDB
+	var snoozed []TopicSnooze
 	err := f.withGuard(true, func() error {
 		present, err := boardAuthorityPresent(dir)
 		if err != nil {
@@ -474,6 +482,14 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 			b.display = buildBoardDisplay(initial, nil, nil)
 			err = writeBoardDisplay(tx, b.display, nil, rows.Dirs, 1)
 		}
+		var publishSnoozes func()
+		if err == nil {
+			b.state = initial // snooze rows carry the new board's load token
+			var snoozeRows map[string]topicHygieneRow
+			if snoozeRows, snoozed, err = b.snoozeRowsLocked(out.snoozes, initial, rows.Dirs); err == nil {
+				publishSnoozes, err = b.putTopicHygieneLocked(tx, snoozeRows)
+			}
+		}
 		if err == nil {
 			err = b.hit("transaction-before-commit")
 		}
@@ -489,6 +505,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 		b.state, b.generation, b.nextTopic, b.topicDirs = initial, 1, rows.NextTopic, rows.Dirs
 		b.topicDirsRev++
 		b.full = true
+		publishSnoozes()
 		b.resetDisplayCachesLocked()
 		b.setMockupIndexLocked(rows, bundleMap)
 		if err := b.writeSentinel(f); err != nil {
@@ -501,6 +518,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 	}
 	f.rememberIncarnation(b.state.LoadedAt)
 	b.armCheckpointLocked()
+	out.recordSnoozes(snoozed)
 	return b, nil
 }
 

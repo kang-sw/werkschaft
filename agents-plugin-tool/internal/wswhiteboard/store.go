@@ -430,6 +430,13 @@ type Outcome struct {
 	// non-question edit) and whether the item is still open. Only
 	// BoardDB.Apply fills it.
 	HeldPatches []HeldPatch
+	// Snoozes holds every topic exception the commit changed, in command
+	// order; Summaries carries a line for each. Only the board store fills it.
+	Snoozes []TopicSnooze
+	// snoozes is the batch's planned exceptions, and snoozeOnly reports that
+	// no other command was accepted, so there is no board change to commit.
+	snoozes    snoozePlan
+	snoozeOnly bool
 	// patched holds accepted wb:patch target IDs in command order.
 	patched []int
 	// recap tracks, for its warnings, the topics this batch moved

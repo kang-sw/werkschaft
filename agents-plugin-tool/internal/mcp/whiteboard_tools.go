@@ -530,7 +530,7 @@ func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage
 			payload = flat
 		}
 	}
-	var opts wswhiteboard.QueryOptions
+	opts := wswhiteboard.QueryOptions{Snoozes: rec.boardSnoozes}
 	budget, inDo := wsdo.CallBudgetFrom(ctx)
 	if inDo {
 		opts.MaxBytesCeiling = budget.Max()
