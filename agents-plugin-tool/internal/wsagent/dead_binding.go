@@ -488,6 +488,7 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 		r: r, id: rec.ReplyID, rec: rec, sends: rec.Sends, voided: rec.Voided,
 		settled: TurnResult{mark: lastTurnMark(rec)},
 	}
+	snapshot.restoreReported()
 	notify := snapshot.prepareDeadBindingNotice(refusal)
 	now := r.opts.Now()
 	closeDeadRecord(&rec, now, refusal)

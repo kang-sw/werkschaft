@@ -552,6 +552,9 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 			return &terminalSettlementError{err}
 		}
 	}
+	if mail.admitted {
+		c.markReported(key)
+	}
 	if owner.isPersistent() {
 		owner.persistent.admitted = mail.admitted
 	}
@@ -703,8 +706,10 @@ func (c *conv) refreshHolding() bool {
 	// already decided and a cheap union source is already active. It runs
 	// outside c.mu, as the scan always has (r.mu, then each child's lock).
 	unionActive := turnOpen || bgTasks > 0 || execReal
+	var childReported bool
 	if (!otherHold || !unionActive) && c.r != nil && replyID != "" {
-		childReal, childBroad := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID})
+		childReal, childBroad, excused := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID})
+		childReported = excused
 		unionActive = unionActive || childReal
 		otherHold = otherHold || childBroad
 		otherGenuine = otherGenuine || childReal
@@ -712,6 +717,9 @@ func (c *conv) refreshHolding() bool {
 	// A child can enqueue mail and wake this loop while we scan. Check the
 	// signal last, outside both locks.
 	if !otherHold && c.mailSignalHolds(wakeRefused, root, key) {
+		otherHold, otherGenuine = true, true
+	}
+	if childReported && !shellHold && !otherHold && !wakeRefused && c.unreadMail(root, key) {
 		otherHold, otherGenuine = true, true
 	}
 
@@ -847,9 +855,11 @@ func (c *conv) residentWorkLocked() bool {
 // gated on a surviving holding/pending flag, so sentinel-only or
 // grace-only cached holding never opens an ancestor segment while an
 // actual source published by refreshHolding does. Caller holds c.mu and
-// must not read loop-owned fields itself.
+// must not read loop-owned fields itself. A reported turn is no longer work
+// for the parent: only its checkpoint is pending, and that sends no mail.
 func (c *conv) residentWorkCachedLocked(cached bool) bool {
-	if c.rec.TurnOpen || cached || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending {
+	reportedMark, reported := c.reportedMarkLocked()
+	if c.rec.TurnOpen && !reported || cached || c.cmpWillResume || c.bgTasks > 0 || c.spawnPending {
 		return true
 	}
 	if c.wakeRefused {
@@ -858,14 +868,14 @@ func (c *conv) residentWorkCachedLocked(cached bool) bool {
 	// A cap-fenced child retains reports only for future recovery.
 	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
 	return c.heldExec > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load() ||
-		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
+		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided, reportedMark)
 }
 
 // activeForParent never waits for the child's loop. A watch signal can
 // precede its next refresh, or already have been taken from mailC. Only
 // peek while the mailbox still owns the delivery.
 func (c *conv) activeForParent(ref ParentRef) bool {
-	_, broad := c.activeForParentBoth(ref)
+	_, broad, _ := c.activeForParentBoth(ref)
 	return broad
 }
 
@@ -886,17 +896,20 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 // loop-owned replay state. The child's settlement refresh reports
 // the union change, so watched() wakes the parent to rescan. The
 // mail peek runs as before, and only a scan with both results
-// already true skips it.
-func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
+// already true skips it. excused reports a child that is not broad-active
+// while its reported turn (reported_turn.go) still awaits its checkpoint.
+func (c *conv) activeForParentBoth(ref ParentRef) (real, broad, excused bool) {
 	var peeked uint64
 	var empty bool
 	for {
 		c.mu.Lock()
 		if c.closed || c.parkedOut || c.rec.Parent == nil || *c.rec.Parent != ref {
 			c.mu.Unlock()
-			return false, false
+			return false, false, false
 		}
 		broad = c.residentWorkLocked() || c.ownsLiveExec()
+		_, reported := c.reportedMarkLocked()
+		excused = reported && !broad
 		real = c.residentWorkCachedLocked(c.holdingGenuine && (c.holding || c.pendingDuringTurn)) ||
 			c.rec.ActivityStartedAt != 0
 		if c.realOwnedExec() {
@@ -904,25 +917,25 @@ func (c *conv) activeForParentBoth(ref ParentRef) (real, broad bool) {
 		}
 		if real && broad {
 			c.mu.Unlock()
-			return true, true
+			return true, true, false
 		}
 		signal := c.mailSignal.Load()
 		if c.wakeRefused || signal == c.mailChecked {
 			c.mu.Unlock()
-			return real, broad
+			return real, broad, excused
 		}
 		// Drain may itself have emptied the mailbox. Otherwise the peek
 		// proves only the generation captured before it began was stale.
 		if !c.mailDraining && empty && peeked == signal {
 			c.mailChecked = signal
 			c.mu.Unlock()
-			return real, broad
+			return real, broad, excused
 		}
 		peeker, ok := c.r.opts.Mail.(MailPeeker)
 		if c.mailDraining || !ok || peeked != 0 {
 			c.mailObserved = true
 			c.mu.Unlock()
-			return true, true
+			return true, true, false
 		}
 		root, key := c.rec.Root, c.rec.WSKey
 		c.mu.Unlock()
@@ -973,17 +986,19 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 // child does not imply broad, and a sentinel-only broad child does not
 // imply real), so the scan stops only once both are already true. A
 // child's stored open segment counts for real until the child's own
-// reconciliation clears it; it never counts for broad.
-func (c *conv) childActivity(ref ParentRef) (real, broad bool) {
+// reconciliation clears it; it never counts for broad. excused is set when
+// any scanned child was excused by its reported turn.
+func (c *conv) childActivity(ref ParentRef) (real, broad, excused bool) {
 	for _, k := range c.residentKids(ref) {
-		kidReal, kidBroad := k.activeForParentBoth(ref)
+		kidReal, kidBroad, kidExcused := k.activeForParentBoth(ref)
 		real = real || kidReal
 		broad = broad || kidBroad
+		excused = excused || kidExcused
 		if real && broad {
-			return true, true
+			return true, true, excused
 		}
 	}
-	return real, broad
+	return real, broad, excused
 }
 
 // commitTurn records res as the conversation's live settled turn for Wait and
@@ -1058,6 +1073,7 @@ func (c *conv) publishTurn(res TurnResult, interim bool) {
 	}
 	res.n = c.settled.n + 1
 	c.settled = res
+	c.reported = reportedTurn{}
 	c.steerDrainMark = 0
 	c.finishSettlementAttemptLocked(nil)
 }

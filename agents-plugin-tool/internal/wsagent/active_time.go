@@ -101,7 +101,7 @@ func (c *conv) waitsInactive() bool {
 		return false
 	}
 	if replyID != "" {
-		if real, _ := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID}); real {
+		if real, _, _ := c.childActivity(ParentRef{Kind: ParentConversation, ReplyID: replyID}); real {
 			return false
 		}
 	}
