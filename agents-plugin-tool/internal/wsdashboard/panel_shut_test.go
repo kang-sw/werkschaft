@@ -9,6 +9,8 @@ import (
 
 // Exercise the actual panel helpers and capture toggle listener, including the
 // storage round trip with fresh page state. frameDOM queues browser-like toggles.
+// Only a toggle carrying the reader's _wbPanelIntent mark (the whiteboard fold
+// controls set it) reaches storage; programmatic folds never do (8291).
 func TestPanelShutPersistence(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -19,17 +21,19 @@ func TestPanelShutPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	constants := regexp.MustCompile(`var SHUT_KEY = [^\n]+;`).FindString(string(raw))
+	migrate := regexp.MustCompile(`if \(load\(SHUT_OLD\) !== null\)[^\n]+`).FindString(string(raw))
 	listener := regexp.MustCompile(`doc\.addEventListener\("toggle", function \(e\) \{\n[\s\S]*?\n  \}, true\);`).FindString(string(raw))
-	if constants == "" || listener == "" {
+	if constants == "" || migrate == "" || listener == "" {
 		t.Fatal("dashboard.js holds no panel shut constants or toggle listener")
 	}
 	src := dashboardFuncs(t, "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "shutId", "shutList", "shutHas", "shutPut", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "draftOpenKeep", "draftOpenIn", "boardDraft", "restoreDraft")
 	runNode(t, "panel shut persistence", selectionCodecSource(t)+`var bselections = [], boardIncarnation = ""; function marker(n) { return "[Image #" + n + "]"; }`+frameDOM+constants+src+`
 function inlineEditor() { return null; }
+function draftSeedRestored() {}
 function recomputeVoiceInput() {}
 function renderChips() {}
 var rid = "session-a", openState = {}, PEER_KEY = "p.", railSets = null;
-var storage = {};
+var storage = { "ws.dashboard.panelshut": JSON.stringify(["session-a/entry:e1"]) };
 function load(k) { return Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null; }
 function save(k, v) { if (v === null) delete storage[k]; else storage[k] = v; }
 function panel(key, open, id) {
@@ -38,14 +42,21 @@ function panel(key, open, id) {
   if (open) attrs.open = "";
   return new El("details", attrs);
 }
+`+migrate+`
 `+listener+`
 check("the production cap is 200", SHUT_CAP === 200);
+check("the v2 key drops the old auto-captured list once", SHUT_KEY !== SHUT_OLD && load(SHUT_OLD) === null && !shutHas("session-a/entry:e1"));
+function hand(d, open) { d._wbPanelIntent = { open: open, user: true }; d.open = open; tick(); }
 var p = panel("entry:e1", true);
 doc.appendChild(p);
 check("data-key entry panel is recognized", isPanel(p));
 check("a panel without data-key is not persisted", !isPanel(new El("details", { "class": "entry-panel" })));
 check("a non-panel keyed fold is not persisted", !isPanel(new El("details", { "data-key": "entry:e1" })));
 p.open = false; tick();
+check("a programmatic (server or morph) fold is not persisted", load(SHUT_KEY) === null && !shutHas(shutId(p)));
+p.open = true; tick();
+hand(p, false);
+check("the reader mark is consumed", !p._wbPanelIntent);
 check("a hand fold reaches storage through the toggle listener", load(SHUT_KEY) === JSON.stringify(["session-a/entry:e1"]));
 check("the entry id is scoped by session", shutId(p) === "session-a/entry:e1");
 
@@ -66,6 +77,9 @@ check("another session does not inherit the collapse", other.open && !shutHas(sh
 rid = "session-a";
 
 p.open = true; tick();
+check("a programmatic reopen keeps the reader's stored collapse", shutHas(shutId(p)));
+p.open = false; tick();
+hand(p, true);
 check("a hand reopen removes the stored collapse", load(SHUT_KEY) === null && !shutHas(shutId(p)));
 openState = {}; shutSet = null;
 var reopened = panel("entry:e1", true);
@@ -111,7 +125,7 @@ doc.appendChild(latest);restoreOpenOne(latest);
 check("host restore delegates current panel identity to shared policy", restored === 1 && !latest.open);
 latest.open = true;tick();
 check("transient host toggle cannot overwrite shared fold state", !openState["k:panel:p754"]);
-accepted = true;latest.open = false;tick();
+accepted = true;latest._wbPanelIntent = { open: false, user: true };latest.open = false;tick();
 check("accepted reader fold uses stable panel storage", shutHas("session-a/panel:p754") && openState["k:panel:p754"] === false);
 window.wbHistory = null;
 

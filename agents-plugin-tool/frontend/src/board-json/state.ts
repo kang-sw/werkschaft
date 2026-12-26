@@ -33,6 +33,12 @@ export function boardUpdateFacts(
     const entry = next.entries?.[id];
     if (entry && entry.kind !== "system" && !entry.historical && !previous?.entries?.[id]) added.add(id);
   }
+  // Every log and system event folds into a 1-line run whose entries_order
+  // slot is the run's system: key, so a new run member (a new agent log) is
+  // still an arrival for the unread count and live follow.
+  for (const [id, entry] of Object.entries(next.entries ?? {})) {
+    if (entry.fold && entry.kind !== "system" && !entry.historical && !previous?.entries?.[id]) added.add(id);
+  }
   for (const id of Object.keys(next.pairings ?? {})) {
     const reply = next.entries?.[id];
     if (reply?.parent && !previous?.entries?.[id]) added.add(id);

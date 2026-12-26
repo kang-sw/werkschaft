@@ -8,20 +8,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [file, meta, shots] = process.argv.slice(2);
-const labels = JSON.parse(fs.readFileSync(meta, 'utf8'));
+const { labels, members } = JSON.parse(fs.readFileSync(meta, 'utf8'));
 const WINDOW = 1000;
 
 // The live history as a list of gaps and rows (key, label, height). A closed
 // log fold counts at its expanded height, as the window accounting does.
-const parts = (p) => p.evaluate((labels) => {
+// members: the server classes of a 1-line run row's members; shut: the row
+// holds a closed run fold (its members are one summary line).
+const parts = (p) => p.evaluate(([labels, members]) => {
   const shut = [...document.querySelectorAll('.history-live details.wb-lfold:not([open])')];
   shut.forEach(f => { f.open = true; });
   const out = [...document.querySelector('.history-live').children].map(n => n.matches('.history-gap')
     ? { gap: true, count: +n.getAttribute('data-count') }
-    : { key: n.getAttribute('data-row'), label: labels[n.getAttribute('data-row')] || '?', h: n.getBoundingClientRect().height });
+    : { key: n.getAttribute('data-row'), label: labels[n.getAttribute('data-row')] || '?', members: members[n.getAttribute('data-row')] || [], shut: shut.some(f => n.contains(f)), h: n.getBoundingClientRect().height });
   shut.forEach(f => { f.open = false; });
   return out;
-}, labels);
+}, [labels, members]);
 const sum = (rows) => rows.reduce((s, r) => s + r.h, 0);
 
 // Whole rows up to >= WINDOW, the crossing row included and nothing more
@@ -59,7 +61,7 @@ async function expand(p, index, what) {
   for (let i = at - 1; i >= 0 && !after[i].gap && !seen.has(after[i].key); i--) added.unshift(after[i]);
   assert.equal(after.filter(r => !r.gap).length - rows0.length, added.length, `${what}: loaded rows sit directly above the anchor`);
   const exhausted = at - added.length - 1 < 0 || !after[at - added.length - 1].gap;
-  return { anchor: before.key, d0, d1, added: added.length, px: cut(added, exhausted, what + ' cut'), labels: [...new Set(added.map(r => r.label))] };
+  return { anchor: before.key, d0, d1, added: added.length, px: cut(added, exhausted, what + ' cut'), labels: [...new Set(added.flatMap(r => [r.label, ...r.members]))] };
 }
 
 (async () => {
@@ -79,10 +81,12 @@ async function expand(p, index, what) {
       assert(last >= 0, scheme + ': the history folds');
       const bottom = all.slice(last + 1), above = all.slice(0, last);
       const px = cut(bottom, false, scheme + ' initial cut');
-      // Closed questions, answers, the older owner input and the open
-      // question's ask line all fold like logs, in one fold above the cut.
+      // Closed questions, answers and the open question's ask line fold like
+      // logs: never a row of their own, only members of a closed 1-line run.
+      // Owner-input headers stay outside the run they head.
       const shown = all.filter(r => !r.gap);
-      ['closed-ask', 'answer', 'input', 'open-ask'].forEach(l => assert(!shown.some(r => r.label === l), `${scheme}: a ${l} row is shown: ${JSON.stringify(shown.filter(r => r.label === l))}`));
+      ['closed-ask', 'answer', 'open-ask'].forEach(l => assert(!shown.some(r => r.label === l || (r.members.includes(l) && !r.shut)), `${scheme}: a ${l} row is shown: ${JSON.stringify(shown.filter(r => r.label === l || r.members.includes(l)).map(r => ({ key: r.key, shut: r.shut })))}`));
+      assert(shown.some(r => r.members.includes('open-ask')), scheme + ': the open ask line folds into a run of the initial window');
       assert(bottom.some(r => r.label === 'latest-input'), scheme + ': the latest owner input stays in the bottom window');
       const lifted = above.filter(r => !r.gap);
       assert.equal(lifted.length, 0, scheme + ': nothing is lifted out above the cut');
@@ -93,8 +97,8 @@ async function expand(p, index, what) {
         return !!card && !!(history.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) && !history.contains(card);
       }), scheme + ': the open card stacks after the history');
       if (shots) await p.screenshot({ path: `${shots}/initial-${scheme}.png`, fullPage: true });
-      // Expand the fold twice: same cut, anchor in place, folded Q/A rows
-      // come back as logs.
+      // Expand the fold twice: same cut, anchor in place, the older run with
+      // the folded closed Q/A comes back as one 1-line run.
       const gaps = all.filter(r => r.gap).length;
       const first = await expand(p, 0, scheme + ' expand the fold');
       const second = await expand(p, 0, scheme + ' expand the fold again');

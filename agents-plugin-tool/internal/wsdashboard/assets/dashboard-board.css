@@ -143,6 +143,11 @@ details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > 
 details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .sheet-width { grid-column: 4; grid-row: 1; height: 22px; }
 details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .d-min { grid-column: 5; grid-row: 1; }
 .mockup-wrap[data-zoom] > iframe.doc-frame { width: 100%; height: 100%; zoom: var(--wb-zoom, 1); }
+/* A document frame never measured yet (no kept height) reserves a band in a
+   shown panel, so the per-frame near gate (dashboard-frames.js frameOwnNear)
+   sees a tall topic's open panels apart rather than all at one 0px line. */
+section.topic { --wb-frame-reserve: 240px; }
+section.topic div.doc-frame[data-srcdoc]:not([style*="height"]) { min-height: var(--wb-frame-reserve); }
 @media (max-width: 640px) { .bcard[data-max] .bc-in { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 /* Maximized board topics and panels. */
 .tbar :is(.d-max, .d-min) { color: inherit; opacity: .45; }
