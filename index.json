@@ -268,7 +268,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-12T21:57:27Z",
         "impl": {
           "branch": "impl/develop/slam-oak-skirt"
@@ -444,19 +444,6 @@
         "touched_at": "2026-12-26T02:55:07Z",
         "impl": {
           "branch": "impl/develop/clip-sadly-imply"
-        }
-      }
-    },
-    "261226-bug-wsconfig-dir-watchers-outlive-released-worktrees": {
-      "registered_at": "2026-12-25T23:30:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T02:54:43Z",
-        "impl": {
-          "branch": "impl/develop/sauna-blade-dodge"
         }
       }
     },
