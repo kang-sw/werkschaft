@@ -474,16 +474,6 @@
         }
       }
     },
-    "261226-bug-ws-do-error-trace-encoded-payload-sanitization": {
-      "registered_at": "2026-12-26T14:22:42Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T14:43:47Z"
-      }
-    },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z",
       "lease": {
