@@ -158,7 +158,8 @@ function boardReadingRestore() {
 const aCls = (e, k) => !!e?.classList?.contains(k);
 function anchorToolbarFace() { var b = window.WsCards?.toolbar?.(); return (b && (b.firstElementChild || b)) || null; }
 function anchorRailInset() { return anchorSized.bar ? anchorSized.bar + 6 : anchorSized.inset; }
-// The stuck open-question dock (pill-pager.js) sits above the reply bar.
+// The open-question jump bar (pill-pager.js), while stuck at the board's
+// bottom edge, sits above the reply bar: dock is its height then, else 0.
 function anchorBotReserve() { return ANCHOR_BOT + (anchorSized.reply ? anchorSized.reply + 14 : 0) + (anchorSized.dock || 0); }
 function anchorSetVar(s, k, v) { if (s && s.getPropertyValue?.(k) !== v) s.setProperty(k, v); }
 function anchorApplySizes(col) {

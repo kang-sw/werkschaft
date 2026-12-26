@@ -108,12 +108,19 @@
   // Status badges are navigation only; draft controls stay untouched.
   function jumpToAsks(chip) {
     var topic = chip.closest(".topic");
+    if (topic) askJump(topic, chip.getAttribute("data-tbar-ask"), "instant");
+  }
+  // askJump lands on a topic's ask: want is an ask card itself, or the
+  // state of the first ask to reach ("open", "ans", "held" or "ack"),
+  // falling back to the stack when none is in that state. Header chips jump
+  // instantly; the open-question bar (pill-pager.js) scrolls smoothly.
+  function askJump(topic, want, behavior) {
     if (!topic) return;
     if (window.WsCards && window.WsCards.unfoldTopic) window.WsCards.unfoldTopic(topic);
     var asks = topic.querySelector("div.tbody.wb-asks");
     if (!asks) return;
-    var state = chip.getAttribute("data-tbar-ask");
-    var target = q(".card.policy[data-id], .ckrow[data-id]:not([data-assumed]), .arow[data-id]", asks).find(function (el) {
+    var state = want;
+    var target = want && want.nodeType === 1 ? (topic.contains(want) ? want : asks) : q(".card.policy[data-id], .ckrow[data-id]:not([data-assumed]), .arow[data-id]", asks).find(function (el) {
       var ack = el.classList.contains("arow");
       var box = el.querySelector("label.ack > input, label.ck > input");
       var note = itemNote(el);
@@ -126,7 +133,9 @@
       return state === "ans" ? answered : state === "held" ? held && !answered : !answered && !held;
     }) || asks;
     for (var p = target; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
-    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "instant" });
+    var how = behavior === "smooth" ? "smooth" : "instant";
+    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: how });
+    else if (target.scrollIntoView) target.scrollIntoView({ behavior: how, block: "start" });
     target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
@@ -210,6 +219,7 @@
   }
   window.wbOpenBoardNote = openBoardNote;
   window.wbBuildReply = build;
+  window.wbAskJump = askJump;
   // Keep one listener across board script reloads; it resolves current reply
   // controls and DOM owners rather than retaining a removed topic.
   if (!doc.wbNoteChangeBound) {

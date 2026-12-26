@@ -9,8 +9,14 @@ import (
 	"testing"
 )
 
+// The open-question jump bar's labels: its title, the jump target's name,
+// each status dot's name and the answered counter. The retired pager's
+// page, prev/next and collapse labels are gone.
+var pillPagerDockKeys = []string{"js.pill.dock.dot", "js.pill.dock.jump", "js.pill.dock.progress", "js.pill.dock.title"}
+
 // pill-pager.js carries an English fallback for pages without window.wsT.
-// It must say exactly what the English table says for every js.pill.dock key.
+// It must say exactly what the English table says for every js.pill.dock key,
+// and both hold exactly the jump bar's key set.
 func TestPillPagerEnglishFallbackMatchesTable(t *testing.T) {
 	src, err := whiteboardTestAsset("pill-pager.js")
 	if err != nil {
@@ -40,6 +46,14 @@ func TestPillPagerEnglishFallbackMatchesTable(t *testing.T) {
 	}
 	if len(want) == 0 {
 		t.Fatal("en.json: no js.pill.dock.* keys")
+	}
+	if len(want) != len(pillPagerDockKeys) {
+		t.Errorf("en.json js.pill.dock.* holds %d keys, want %d (%v)", len(want), len(pillPagerDockKeys), pillPagerDockKeys)
+	}
+	for _, k := range pillPagerDockKeys {
+		if _, ok := want[k]; !ok {
+			t.Errorf("en.json lacks %s", k)
+		}
 	}
 	for k, v := range want {
 		got, ok := fallback[k]

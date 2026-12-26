@@ -1,37 +1,32 @@
 ;(function () {
-  // Open-question pager dock. Each topic's live ask stack (.wb-asks) becomes
-  // a dock stuck to the bottom of the board that pages its asks sideways
-  // with snap scrolling. Every ask stays mounted as a direct child of
-  // .wb-asks (the board-json patcher indexes those children, and the reply
-  // form reads them); the pager only places each one on a page through
-  // inline CSS variables, and its own bar and page marks carry the
-  // client-only wb-pg-ui class the patcher skips. Pages pack greedily in
-  // creation order within a viewport-height budget, at least one ask (or ask
-  // group) per page at its natural height. Grouping is recomputed only when
-  // a stack is bound, when its ask list changes, or when the viewport
-  // crosses a height bucket; a size change only re-stacks asks within their
-  // page, and answering never regroups or turns the page. The dashboard
-  // re-runs this after every board swap, so a re-run refreshes the docks it
-  // already holds and drops the ones whose stack left the document.
+  // Open-question jump bar. Each topic's live ask stack (.wb-asks) stays in
+  // normal flow, every ask expanded; a slim client-only bar (.wb-pg-bar,
+  // carrying the wb-pg-ui class the board-json patcher skips) sits directly
+  // before the stack as its sibling, so no server node, node key or
+  // .wb-asks selector changes. The bar is position: sticky at the bottom of
+  // its scroller: while the topic body above the stack is read it sticks
+  // there (above the reply bar), and once the stack scrolls up into view it
+  // docks as the stack's inline header. It names the open questions, shows
+  // one status dot per ask and a live answered counter; a click jumps to
+  // the first open ask, a dot to its own ask. The dashboard re-runs this
+  // after every board swap, so a re-run refreshes the bars it already holds
+  // and drops the ones whose stack left its topic.
   var d = document;
-  if (!window.wsReadPhase || !window.wsWritePhase || !window.ResizeObserver || !window.IntersectionObserver) return;
+  if (!window.wsReadPhase || !window.wsWritePhase) return;
   var st = window.wbAskPager || (window.wbAskPager = {});
-  if (!st.docks) st.docks = [];
-  if (!st.collapsed) st.collapsed = {};
-  if (!st.edges) st.edges = new Map();
+  if (!st.bars) st.bars = [];
+  if (!st.ios) st.ios = new Map();
   if (!st.scopes) st.scopes = new Set();
-  var UI = "wb-pg-ui", GAP = 8, PAD = 4 + 12, BAR = 36;
+  if (!st.pending) st.pending = [];
+  var UI = "wb-pg-ui";
   var ITEM_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
-  var CHEV = '<svg class="wb-pg-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-  var PREV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
-  var NEXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  var GO = '<svg class="wb-pg-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 
   // Shared whiteboard assets also run on pages that ship no i18n script
   // (window.wsT), so labels fall back to English there.
   var EN = {
-    "js.pill.dock.next": "Next page", "js.pill.dock.page": "Page {0}", "js.pill.dock.prev": "Previous page",
-    "js.pill.dock.progress": "{0}/{1} answered", "js.pill.dock.title": "Open questions {0}",
-    "js.pill.dock.toggle": "Collapse or expand open questions"
+    "js.pill.dock.dot": "Question {0} of {1}", "js.pill.dock.jump": "Jump to open questions",
+    "js.pill.dock.progress": "{0}/{1} answered", "js.pill.dock.title": "Open questions {0}"
   };
   function tr(key) {
     if (typeof window.wsT === "function") return window.wsT.apply(null, arguments);
@@ -39,26 +34,8 @@
     return (EN[key] || key).replace(/\{(\d+)\}/g, function (m, i) { return Number(i) + 1 < a.length ? String(a[Number(i) + 1]) : m; });
   }
 
-  // A short pane gets a short page: the budget steps with the viewport
-  // height, so only a real breakpoint change regroups.
-  function budget(vh) { return vh < 560 ? 160 : vh < 760 ? 220 : vh < 1000 ? 300 : 380; }
-
   function isUI(el) { return !!(el && el.classList && el.classList.contains(UI)); }
-  function unitsOf(asks) {
-    var out = [];
-    for (var el = asks.firstElementChild; el; el = el.nextElementSibling) if (!isUI(el)) out.push(el);
-    return out;
-  }
-  function itemsOf(unit) {
-    var out = unit.matches && unit.matches(ITEM_SEL) ? [unit] : [];
-    return out.concat(Array.prototype.slice.call(unit.querySelectorAll(ITEM_SEL)));
-  }
-  // The ask list the grouping depends on: each unit and the asks it holds.
-  function signature(units) {
-    return units.map(function (u) {
-      return (u.id || u.className) + ":" + itemsOf(u).map(function (el) { return el.getAttribute("data-id") || el.id; }).join(",");
-    }).join("|");
-  }
+  function askKey(el) { return el.getAttribute("data-id") || el.id; }
   // Mirrors pill.js answered()/held: a pick, a ticked box, a no, a note, or
   // a reply the dashboard already sent or holds.
   function state(el) {
@@ -70,304 +47,245 @@
     if (pill && pill.isHeld && pill.isHeld(el)) return "held";
     return "open";
   }
-  function topicKey(asks) {
-    var t = asks.closest && asks.closest("section.topic");
-    return t ? (t.getAttribute("data-topic") || t.id || "") : "";
-  }
   function setVar(el, k, v) { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); }
 
+  // The bar's scroller, found structurally (no layout read): a docked
+  // gallery pane's body, a maximized topic sheet, the overview preview
+  // stage's topic, the dashboard's board column where its layout makes it
+  // the scroller (the live, history and worktree grids), else the document
+  // (the whiteboard page, and the dashboard's board-first page, whose #bcol
+  // does not scroll).
+  var SCROLLERS = ".gal-pbody, section.topic[data-max], .overview-preview-stage > section.topic, .dgrid:is(.live, .history, .worktree) > #bcol";
+  function scrollRoot(el) { return (el.closest && el.closest(SCROLLERS)) || null; }
+  // Only a bar stuck to the board's own scroller reserves the board's
+  // bottom edge; one stuck in a pane, sheet or preview does not.
+  function boardRoot(root) { return !root || root.id === "bcol"; }
+
+  // A jump uses the form's shared ask selection (form.js wbAskJump); a page
+  // without it lands on the wanted card, or on the stack itself.
+  function jump(rec, want) {
+    var topic = rec.asks.closest("section.topic");
+    if (topic && typeof window.wbAskJump === "function") { window.wbAskJump(topic, want, "smooth"); return; }
+    var target = want && want.nodeType === 1 ? want : rec.asks;
+    if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: "smooth" });
+    else target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function bind(asks) {
-    var p = {
-      asks: asks, owner: {}, units: [], sig: null, bucket: 0, pages: [], pageOf: new Map(), heights: new Map(),
-      width: 0, page: 0, want: null, dockH: 0, stopped: false, segs: null, dirtyList: true, seen: new WeakSet()
-    };
-    var key = topicKey(asks);
+    var topic = asks.closest("section.topic");
     var bar = d.createElement("div");
     bar.className = "wb-pg-bar " + UI;
-    bar.innerHTML = '<button type="button" class="wb-pg-tog" aria-expanded="true"><span class="wb-pg-t"></span>' + CHEV + '</button>' +
-      '<span class="wb-pg-strip"></span><span class="wb-pg-prog"></span><span class="wb-pg-sp"></span><span class="wb-pg-num"></span>' +
-      '<button type="button" class="wb-pg-nav wb-pg-prev">' + PREV + '</button><button type="button" class="wb-pg-nav wb-pg-next">' + NEXT + '</button>';
-    var tog = bar.querySelector(".wb-pg-tog"), title = bar.querySelector(".wb-pg-t"), strip = bar.querySelector(".wb-pg-strip");
-    var prog = bar.querySelector(".wb-pg-prog"), num = bar.querySelector(".wb-pg-num");
-    var prev = bar.querySelector(".wb-pg-prev"), next = bar.querySelector(".wb-pg-next");
-    tog.title = tr("js.pill.dock.toggle");
-    prev.title = tr("js.pill.dock.prev");
-    next.title = tr("js.pill.dock.next");
-    prev.setAttribute("aria-label", prev.title);
-    next.setAttribute("aria-label", next.title);
-    var marks = [];
+    bar.innerHTML = '<button type="button" class="wb-pg-jump">' + GO + '<span class="wb-pg-t"></span></button>' +
+      '<span class="wb-pg-strip"></span><span class="wb-pg-prog"></span><span class="wb-pg-sp"></span>';
+    var btn = bar.querySelector(".wb-pg-jump"), title = bar.querySelector(".wb-pg-t");
+    var strip = bar.querySelector(".wb-pg-strip"), prog = bar.querySelector(".wb-pg-prog");
+    var rec = {
+      bar: bar, asks: asks, topic: topic, stuck: false, height: 0, stopped: false,
+      owner: {}, sig: null, dots: [], root: undefined, io: null, dirty: true
+    };
+    btn.setAttribute("aria-label", tr("js.pill.dock.jump"));
+    btn.title = tr("js.pill.dock.jump");
 
-    function schedule() { if (!p.stopped) window.wsWritePhase(apply, { owner: p.owner, key: "ask-pager" }); }
-    function relist() { p.dirtyList = true; schedule(); }
-    p.schedule = schedule;
-    p.relist = relist;
-    function go(page, smooth) { p.want = { page: page, smooth: smooth }; schedule(); }
-
-    var ro = new ResizeObserver(function (es) {
-      for (var i = 0; i < es.length; i++) {
-        var e = es[i], b = e.borderBoxSize && e.borderBoxSize[0];
-        if (e.target === asks) p.width = b ? b.inlineSize : e.contentRect.width;
-        else p.heights.set(e.target, b ? b.blockSize : e.contentRect.height);
-      }
-      schedule();
-    });
-    ro.observe(asks);
-    var io = new IntersectionObserver(function (es) {
-      for (var i = 0; i < es.length; i++) {
-        var at = marks.indexOf(es[i].target);
-        if (at >= 0 && es[i].isIntersecting && at !== p.page) { p.page = at; schedule(); }
-      }
-    }, { root: asks, threshold: 1 });
-    // Ask list and answer state; the pager's own bar, marks and variables
-    // are not watched (style and data-wb-pg* are outside the filter).
+    function schedule() { if (!rec.stopped) window.wsWritePhase(apply, { owner: rec.owner, key: "ask-jump" }); }
+    rec.schedule = schedule;
+    // The ask list and answer state, and the stack leaving (or a node landing
+    // between bar and stack in) its parent; the bar's own nodes are not
+    // watched. A maximize moves the bar to another scroller.
     var mo = new MutationObserver(function (ms) {
       for (var i = 0; i < ms.length; i++) {
-        var m = ms[i], t = m.target;
-        if (t.closest && t.closest("." + UI)) continue;
-        if (m.type === "childList") {
+        var m = ms[i];
+        if (m.attributeName === "data-max") { rec.dirty = true; requestMeasure(); continue; }
+        if (m.type === "childList" && m.target !== asks && !asks.contains(m.target)) {
           var own = true, lists = [m.addedNodes, m.removedNodes];
           for (var l = 0; l < 2 && own; l++) for (var j = 0; j < lists[l].length; j++) if (!isUI(lists[l][j])) { own = false; break; }
           if (own) continue;
-          relist();
-          return;
         }
-        if (m.attributeName === "data-id") { relist(); return; }
         schedule();
+        return;
       }
     });
     mo.observe(asks, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed", "data-no", "data-id"] });
+    if (asks.parentNode && asks.parentNode !== topic) mo.observe(asks.parentNode, { childList: true });
+    if (topic) mo.observe(topic, { childList: true, attributes: true, attributeFilter: ["data-max"] });
     function onInput() { schedule(); }
     asks.addEventListener("change", onInput);
     asks.addEventListener("input", onInput);
-    // A ask focused off-page (a jump focuses without scrolling) turns to its page.
-    function onFocus(e) {
-      var u = e.target;
-      while (u && u.parentElement !== asks) u = u.parentElement;
-      if (!u || isUI(u) || !p.pageOf.has(u)) return;
-      var pg = p.pageOf.get(u);
-      if (pg !== p.page) go(pg, false);
-    }
-    asks.addEventListener("focusin", onFocus);
     function onClick(e) {
-      var b = e.target.closest ? e.target.closest("button") : null;
-      if (!b || !bar.contains(b)) { schedule(); return; }
-      if (b === tog) {
-        st.collapsed[key] = !st.collapsed[key];
-        schedule();
-      } else if (b === prev) go(Math.max(0, p.page - 1), true);
-      else if (b === next) go(Math.min(p.pages.length - 1, p.page + 1), true);
-      else if (b.hasAttribute("data-pg")) go(Number(b.getAttribute("data-pg")) || 0, true);
+      var dot = e.target && e.target.closest ? e.target.closest(".wb-pg-dot") : null;
+      if (dot && bar.contains(dot)) {
+        var id = dot.getAttribute("data-ask"), card = null;
+        Array.prototype.some.call(asks.querySelectorAll(ITEM_SEL), function (el) { if (askKey(el) === id) { card = el; return true; } return false; });
+        if (card) { jump(rec, card); return; }
+      }
+      jump(rec, "open");
     }
-    asks.addEventListener("click", onClick);
+    bar.addEventListener("click", onClick);
     var offNotes = window.WsBoardNotes && window.WsBoardNotes.subscribe ? window.WsBoardNotes.subscribe(schedule) : null;
 
-    function regroup(units) {
-      var cap = p.bucket, anchor = p.pages[p.page] ? p.pages[p.page][0] : null;
-      var pages = [], cur = [], h = 0;
-      units.forEach(function (u) {
-        var uh = p.heights.get(u) || 0;
-        if (cur.length && h + GAP + uh > cap) { pages.push(cur); cur = []; h = 0; }
-        h += (cur.length ? GAP : 0) + uh;
-        cur.push(u);
-      });
-      if (cur.length) pages.push(cur);
-      p.pages = pages;
-      p.pageOf = new Map();
-      pages.forEach(function (pg, i) { pg.forEach(function (u) { p.pageOf.set(u, i); }); });
-      var keep = anchor && p.pageOf.has(anchor) ? p.pageOf.get(anchor) : Math.min(p.page, pages.length - 1);
-      if (keep !== p.page || !p.want) p.want = { page: Math.max(0, keep), smooth: false };
-      while (marks.length > pages.length) io.unobserve(marks.pop().wbRemove());
-      while (marks.length < pages.length) {
-        var mk = d.createElement("span");
-        mk.className = "wb-pg-mark " + UI;
-        mk.setAttribute("aria-hidden", "true");
-        mk.wbRemove = function () { if (this.parentNode) this.parentNode.removeChild(this); return this; };
-        setVar(mk, "--wb-pg-i", String(marks.length));
-        asks.appendChild(mk);
-        marks.push(mk);
-        io.observe(mk);
-      }
-      p.segs = null;
-    }
-
-    function renderBar(units, collapsed) {
-      var items = [], counts = { ans: 0 };
-      if (!p.segs) {
+    function renderBar(items) {
+      var sig = items.map(askKey).join(",");
+      if (sig !== rec.sig) {
+        rec.sig = sig;
         strip.textContent = "";
-        p.segs = p.pages.map(function (pg, i) {
-          var b = d.createElement("button");
-          b.type = "button";
-          b.className = "wb-pg-pg";
-          b.setAttribute("data-pg", String(i));
-          b.title = tr("js.pill.dock.page", i + 1);
-          b.setAttribute("aria-label", b.title);
-          var dots = [];
-          pg.forEach(function (u) {
-            itemsOf(u).forEach(function (el) {
-              var dot = d.createElement("i");
-              dot.className = "wb-pg-dot";
-              b.appendChild(dot);
-              dots.push({ el: el, dot: dot });
-            });
-          });
-          strip.appendChild(b);
-          return { btn: b, dots: dots };
+        rec.dots = items.map(function (el, i) {
+          var dot = d.createElement("button");
+          dot.type = "button";
+          dot.className = "wb-pg-dot";
+          dot.setAttribute("data-ask", askKey(el));
+          dot.setAttribute("aria-label", tr("js.pill.dock.dot", i + 1, items.length));
+          strip.appendChild(dot);
+          return dot;
         });
       }
-      p.segs.forEach(function (s, i) {
-        s.btn.toggleAttribute("data-on", i === p.page);
-        s.dots.forEach(function (x) {
-          var k = state(x.el);
-          if (k === "ans") counts.ans++;
-          items.push(x.el);
-          var cls = "wb-pg-dot" + (k === "open" ? "" : " wb-pg-" + k);
-          if (x.dot.className !== cls) x.dot.className = cls;
-        });
+      var ans = 0;
+      items.forEach(function (el, i) {
+        var k = state(el);
+        if (k === "ans") ans++;
+        var cls = "wb-pg-dot" + (k === "open" ? "" : " wb-pg-" + k);
+        if (rec.dots[i].className !== cls) rec.dots[i].className = cls;
       });
       var t = tr("js.pill.dock.title", items.length);
       if (title.textContent !== t) title.textContent = t;
-      var pr = tr("js.pill.dock.progress", counts.ans, items.length);
+      var pr = tr("js.pill.dock.progress", ans, items.length);
       if (prog.textContent !== pr) prog.textContent = pr;
-      var many = p.pages.length > 1;
-      var n = many ? (p.page + 1) + "/" + p.pages.length : "";
-      if (num.textContent !== n) num.textContent = n;
-      num.hidden = prev.hidden = next.hidden = !many;
-      strip.hidden = !many && items.length < 2;
-      prev.disabled = p.page <= 0;
-      next.disabled = p.page >= p.pages.length - 1;
-      tog.setAttribute("aria-expanded", String(!collapsed));
     }
 
     function apply() {
-      if (p.stopped) return;
-      if (!asks.isConnected) { off(); return; }
-      var units = unitsOf(asks);
-      if (bar.parentNode !== asks || asks.firstElementChild !== bar) asks.insertBefore(bar, asks.firstChild);
-      units.forEach(function (u) { if (!p.seen.has(u)) { p.seen.add(u); ro.observe(u); } });
-      p.units.forEach(function (u) { if (units.indexOf(u) < 0) { ro.unobserve(u); p.seen.delete(u); p.heights.delete(u); } });
-      p.units = units;
-      var cap = budget(st.vh || 0), sig = p.dirtyList || cap !== p.bucket ? signature(units) : p.sig;
-      if (sig !== p.sig || cap !== p.bucket) {
-        var measured = units.every(function (u) { return p.heights.has(u); });
-        if (!measured || !st.vh) { if (!asks.hasAttribute("data-wb-pg")) asks.setAttribute("data-wb-pg", "measure"); return; }
-        p.dirtyList = false;
-        p.sig = sig;
-        p.bucket = cap;
-        regroup(units);
+      if (rec.stopped) return;
+      var parent = asks.parentNode;
+      if (!asks.isConnected || !parent || !topic || !topic.contains(asks)) { off(); return; }
+      var items = Array.prototype.slice.call(asks.querySelectorAll(ITEM_SEL));
+      if (!items.length) {
+        // An empty stack shows no bar.
+        if (bar.parentNode) { bar.parentNode.removeChild(bar); rec.dirty = true; requestMeasure(); }
+        return;
       }
-      p.dirtyList = false;
-      if (!p.pages.length) return;
-      if (p.want) {
-        p.page = Math.max(0, Math.min(p.pages.length - 1, p.want.page));
-      } else if (p.page >= p.pages.length) p.page = p.pages.length - 1;
-      // Stack each page's asks; a page is as tall as its asks.
-      var heights = p.pages.map(function (pg, i) {
-        var y = 0;
-        pg.forEach(function (u, j) {
-          if (j) y += GAP;
-          setVar(u, "--wb-pg-i", String(i));
-          setVar(u, "--wb-pg-y", y + "px");
-          y += p.heights.get(u) || 0;
-        });
-        return y;
-      });
-      var collapsed = !!st.collapsed[key];
-      var dockH = BAR + (collapsed ? 0 : PAD + heights[p.page]);
-      setVar(asks, "--wb-pg-n", String(p.pages.length));
-      setVar(asks, "--wb-pg-h", dockH + "px");
-      setVar(asks, "--wb-pg-bot", st.replyClear ? st.replyClear + "px" : "0px");
-      // A dock taller than most of the pane would hide its own top while
-      // stuck, so it stays in the flow instead.
-      var tall = dockH > (st.vh || 0) * 0.6;
-      asks.toggleAttribute("data-wb-pg-flow", tall);
-      asks.toggleAttribute("data-wb-pg-collapsed", collapsed);
-      if (asks.getAttribute("data-wb-pg") !== "on") asks.setAttribute("data-wb-pg", "on");
-      renderBar(units, collapsed);
-      if (p.want && p.width) {
-        var w = p.want;
-        p.want = null;
-        if (typeof asks.scrollTo === "function") asks.scrollTo({ left: w.page * p.width, behavior: w.smooth ? "smooth" : "auto" });
-        else asks.scrollLeft = w.page * p.width;
+      if (bar.parentNode !== parent || bar.nextElementSibling !== asks) {
+        parent.insertBefore(bar, asks);
+        rec.dirty = true;
+        requestMeasure();
       }
-      var h = tall ? 0 : dockH;
-      if (h !== p.dockH) {
-        p.dockH = h;
-        report();
-        if (window.wbPill && window.wbPill.update) window.wbPill.update();
-      }
+      setVar(bar, "--wb-pg-bot", (st.replyClear || 0) + "px");
+      renderBar(items);
     }
 
     function off() {
-      if (p.stopped) return;
-      p.stopped = true;
-      if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(p.owner);
-      ro.disconnect();
-      io.disconnect();
+      if (rec.stopped) return;
+      rec.stopped = true;
+      if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(rec.owner);
       mo.disconnect();
+      if (rec.io) { rec.io.unobserve(bar); rec.io.unobserve(asks); }
+      rec.io = null;
       asks.removeEventListener("change", onInput);
       asks.removeEventListener("input", onInput);
-      asks.removeEventListener("focusin", onFocus);
-      asks.removeEventListener("click", onClick);
+      bar.removeEventListener("click", onClick);
       if (typeof offNotes === "function") offNotes();
-      if (asks.isConnected) {
-        if (bar.parentNode) bar.parentNode.removeChild(bar);
-        marks.forEach(function (mk) { mk.wbRemove(); });
-        p.units.forEach(function (u) { u.style.removeProperty("--wb-pg-i"); u.style.removeProperty("--wb-pg-y"); });
-        ["--wb-pg-n", "--wb-pg-h", "--wb-pg-bot"].forEach(function (k) { asks.style.removeProperty(k); });
-        ["data-wb-pg", "data-wb-pg-flow", "data-wb-pg-collapsed"].forEach(function (k) { asks.removeAttribute(k); });
-      }
-      asks.wbPager = null;
-      if (p.edge) p.edge.io.unobserve(asks);
-      p.edge = null;
-      p.dockH = 0;
-      p.atEdge = false;
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+      rec.stuck = false;
+      rec.height = 0;
       report();
     }
-    p.off = off;
-    asks.wbPager = p;
-    asks.insertBefore(bar, asks.firstChild);
-    asks.setAttribute("data-wb-pg", "measure");
+    rec.off = off;
     schedule();
-    return p;
+    return rec;
   }
 
-  // The tallest dock at the board's bottom edge is the bottom reserve: the
-  // anchor keeps cards clear of it. A dock counts only while it overlaps
-  // the bottom band of its scroller (stuck there, or in flow at the edge);
-  // a dock whose topic is above or below the view reserves nothing. One
-  // observer per scroll root reports those crossings, so scrolling itself
-  // does no work here.
-  var EDGE = "-80% 0px 0px 0px";
-  function onEdge(es) {
-    var moved = false;
+  // Stuck detection. One IntersectionObserver per scroller watches each
+  // bar and its stack against the scroller's box shortened by the reply
+  // clearance (the sticky line the bar's bottom offset sets): the stack's
+  // top crossing that line (docking or undocking) and the bar reaching or
+  // leaving it are the only moments its stuck state can change, so scrolling
+  // does no work here. A crossing only queues a read phase; the read phase
+  // decides from geometry, and the write phase commits.
+  function onCross(es) {
+    var any = false;
     for (var i = 0; i < es.length; i++) {
-      var p = es[i].target.wbPager;
-      if (!p || p.stopped || p.atEdge === es[i].isIntersecting) continue;
-      p.atEdge = es[i].isIntersecting;
-      moved = true;
+      var rec = st.bars.find(function (r) { return r.bar === es[i].target || r.asks === es[i].target; });
+      if (rec && !rec.stopped) { rec.dirty = true; any = true; }
     }
-    if (moved) report();
+    if (any) requestMeasure();
   }
-  // The board's scroller, found structurally (no layout read): the
-  // dashboard's board column where its layout makes it the scroller (the
-  // live, history and worktree grids; dashboard-board-controls.css keys the
-  // same selector), else the page viewport (the whiteboard page, and the
-  // dashboard's board-first page, whose #bcol does not scroll).
-  function scrollRoot(el) {
-    return (el.closest && el.closest(".dgrid:is(.live, .history, .worktree) > #bcol")) || null;
-  }
-  function edgeOf(root) {
-    var key = root || d, e = st.edges.get(key);
+  function ioFor(root, clear) {
+    var key = root || d, e = st.ios.get(key);
+    if (e && e.clear !== clear) { e.io.disconnect(); e = null; }
     if (!e) {
-      e = { io: new IntersectionObserver(onEdge, { root: root, rootMargin: EDGE }) };
-      st.edges.set(key, e);
+      e = { clear: clear, io: new window.IntersectionObserver(onCross, { root: key, rootMargin: "0px 0px " + (-clear) + "px 0px", threshold: [0, 0.99, 1] }) };
+      st.ios.set(key, e);
     }
-    return e;
+    return e.io;
   }
+
+  // Read phase: the reply clearance, then each bar that a crossing, a
+  // change or its stuck state marked. Stuck: the bar is shown, sits above
+  // its own slot (displaced from the stack's top) and its bottom is on the
+  // sticky line of its scroller.
+  var mjob = { owner: st, key: "ask-jump-measure" };
+  function measure() {
+    var reply = d.querySelector(".r-board .reply"), rh = reply ? reply.offsetHeight : 0;
+    var clear = rh ? rh + 16 : 0, all = clear !== st.replyClear;
+    st.bars.forEach(function (r) {
+      if (r.stopped || !(all || r.dirty || r.stuck)) return;
+      r.dirty = false;
+      var root = scrollRoot(r.asks), stuck = false, h = 0;
+      if (window.IntersectionObserver && (r.root !== root || !r.io || all)) {
+        if (r.io) { r.io.unobserve(r.bar); r.io.unobserve(r.asks); }
+        r.io = ioFor(root, clear);
+        r.io.observe(r.bar);
+        r.io.observe(r.asks);
+      }
+      if (r.bar.isConnected) {
+        var b = r.bar.getBoundingClientRect();
+        if (b.width && b.height) {
+          var a = r.asks.getBoundingClientRect(), bottom;
+          if (root) {
+            var rr = root.getBoundingClientRect();
+            bottom = rr.top + root.clientTop + root.clientHeight;
+          } else bottom = d.documentElement.clientHeight;
+          h = b.height;
+          stuck = b.bottom < a.top - 0.5 && Math.abs(b.bottom - (bottom - clear)) <= 1.5;
+        }
+      }
+      st.pending.push({ rec: r, root: root, stuck: stuck, height: h });
+    });
+    st.measuredClear = clear;
+    window.wsWritePhase(commit, { owner: st, key: "ask-jump-commit" });
+  }
+  function requestMeasure() { window.wsReadPhase(measure, mjob); }
+  // Write phase: the clearance each bar sticks above, and the stuck state
+  // (an attribute tests and styles key on) the capsule and reserve read.
+  function commit() {
+    var list = st.pending, clear = st.measuredClear || 0, moved = false;
+    st.pending = [];
+    if (clear !== st.replyClear) {
+      st.replyClear = clear;
+      st.bars.forEach(function (r) {
+        if (r.stopped) return;
+        setVar(r.bar, "--wb-pg-bot", clear + "px");
+        r.dirty = true;
+      });
+      requestMeasure();
+    }
+    list.forEach(function (x) {
+      var r = x.rec;
+      if (r.stopped) return;
+      r.root = x.root;
+      r.height = x.height;
+      if (r.stuck === x.stuck) return;
+      r.stuck = x.stuck;
+      r.bar.toggleAttribute("data-wb-pg-stuck", x.stuck);
+      moved = true;
+    });
+    report();
+    if (moved && window.wbPill && window.wbPill.update) window.wbPill.update();
+  }
+
+  // The stuck bar's height is the board's bottom reserve: the anchor keeps
+  // cards clear of it and the bottom capsule rides above it. A bar docked
+  // in the flow, or one in a pane, sheet or preview, reserves nothing.
   function report() {
     var max = 0;
-    st.docks = st.docks.filter(function (p) { return !p.stopped; });
-    st.docks.forEach(function (p) { if (p.atEdge && p.dockH > max) max = p.dockH; });
+    st.bars = st.bars.filter(function (r) { return !r.stopped; });
+    st.bars.forEach(function (r) { if (r.stuck && boardRoot(r.root) && r.height > max) max = r.height; });
     st.reserve = max;
     var vp = window.WsBoardViewport;
     if (!vp || !vp.recordViewportSizes) return;
@@ -381,35 +299,14 @@
   }
   st.dockReserve = function () { return st.reserve || 0; };
 
-  // Viewport height (the page budget) and the sticky reply bar the dock
-  // clears are read in a read phase; a change refreshes every dock.
-  var vjob = { owner: st, key: "ask-pager-viewport" };
-  function measureViewport() {
-    window.wsReadPhase(function () {
-      st.docks.forEach(function (p) {
-        if (p.edge || p.stopped || !p.asks.isConnected) return;
-        p.edge = edgeOf(scrollRoot(p.asks));
-        p.edge.io.observe(p.asks);
-      });
-      var vh = window.innerHeight || 0, reply = d.querySelector(".r-board .reply");
-      var rh = reply ? reply.offsetHeight : 0;
-      var clear = rh ? rh + 16 : 0;
-      if (vh === st.vh && clear === st.replyClear) return;
-      st.vh = vh;
-      st.replyClear = clear;
-      st.docks.forEach(function (p) { p.schedule(); });
-    }, vjob);
-  }
-
   // scan binds the stacks in, at, or around each scope (a node inserted
   // inside an unbound stack binds that stack) and refreshes the ones it
-  // already holds there. Pruning walks the dock registry, never the
-  // document.
+  // already holds there. Pruning walks the bar registry, never the document.
   function scan(roots) {
     roots = Array.isArray(roots) ? roots : [roots];
-    st.docks.forEach(function (p) { if (!p.asks.isConnected) p.off(); });
-    st.docks = st.docks.filter(function (p) { return !p.stopped; });
-    st.edges.forEach(function (e, key) { if (key !== d && !key.isConnected) { e.io.disconnect(); st.edges.delete(key); } });
+    st.bars.forEach(function (r) { if (!r.asks.isConnected || !r.topic || !r.topic.contains(r.asks)) r.off(); });
+    st.bars = st.bars.filter(function (r) { return !r.stopped; });
+    st.ios.forEach(function (e, key) { if (key !== d && !key.isConnected) { e.io.disconnect(); st.ios.delete(key); } });
     roots.forEach(function (root) {
       var scope = root && root.querySelectorAll ? root : d;
       if (scope !== d && !scope.isConnected) return;
@@ -417,17 +314,23 @@
       var around = scope !== d && scope.closest ? scope.closest(".wb-asks") : null;
       if (around) found.unshift(around);
       found.forEach(function (asks) {
-        if (asks.wbPager && !asks.wbPager.stopped) { asks.wbPager.relist(); return; }
-        st.docks.push(bind(asks));
+        if (!asks.closest("section.topic")) return;
+        var held = st.bars.find(function (r) { return r.asks === asks; });
+        if (held) { held.dirty = true; held.schedule(); return; }
+        st.bars.push(bind(asks));
       });
     });
-    measureViewport();
+    measureAll();
     // A reserve a dead viewport dropped (a session swap) or one sent to an
     // earlier viewport generation goes out again, even to a board with no
-    // docks left to report it.
+    // bars left to report it.
     report();
   }
   st.scan = scan;
+  function measureAll() {
+    st.bars.forEach(function (r) { r.dirty = true; });
+    requestMeasure();
+  }
   // A bind of a node scans that node, not the board: the scopes a frame
   // collects scan together in one write phase.
   function drainScans() {
@@ -452,7 +355,7 @@
     st.onResize = function () { if (st.measure) st.measure(); };
     window.addEventListener("resize", st.onResize);
   }
-  st.measure = measureViewport;
+  st.measure = measureAll;
   ;(function (bindBoard) {
     if (!bindBoard || bindBoard.wbAskPagerBound) return;
     window.wbBindBoard = function (node) {
