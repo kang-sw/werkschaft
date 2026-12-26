@@ -102,6 +102,8 @@ type selfMetricsSubsystems struct {
 	Streams  map[string]int64 `json:"streams"`
 	Sessions map[string]int64 `json:"sessions"`
 	Tracker  map[string]int64 `json:"tracker"`
+
+	RationaleCorpus map[string]int64 `json:"rationale_corpus"`
 }
 type selfMetricsCurrent struct {
 	TS                   int64                 `json:"ts_ms"`
@@ -270,7 +272,7 @@ func selfMetricsTopSites(counters map[string]int64) []selfMetricsSite {
 }
 
 func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
-	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}}
+	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}, RationaleCorpus: map[string]int64{}}
 	if d.stats != nil {
 		out.Streams = d.stats.snapshot()
 		out.Streams["snapshot_cache_hits"], out.Streams["snapshot_cache_misses"] = d.snapshots.Counts()
@@ -283,6 +285,11 @@ func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
 	if c, ok := d.tracker.(CounterSource); ok {
 		if v := c.Counters(); v != nil {
 			out.Tracker = v
+		}
+	}
+	if c := d.rationaleCorpusCache; c != nil {
+		if v := c.Counters(); v != nil {
+			out.RationaleCorpus = v
 		}
 	}
 	return out

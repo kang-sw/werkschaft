@@ -493,8 +493,10 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Config:               settings,
 		// Warmed after a post-boot delay, then closed by the daemon.
 		RationaleCache: rationaleCache,
-		Worktrees:      sessions,
-		MailWake:       wswake.Mailbox,
+		// Cleared by this function, not by the daemon.
+		RationaleCorpusCache: rationaleCorpusCache,
+		Worktrees:            sessions,
+		MailWake:             wswake.Mailbox,
 		// Best-effort badge data: reads an existing do-state.db only and
 		// never creates one.
 		CommitProvenance: func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance {
