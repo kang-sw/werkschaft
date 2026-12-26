@@ -2318,24 +2318,10 @@ test('live refresh resumes by position and drops it after a complete page', asyn
   assert.deepEqual(sentCursors(urls, 'after'), [['start', null], ['x', 'p1'], ['x', 'p2'], ['y', null]]);
 });
 
-test('inline preview shows a cut answer with a notice, also from its cache', async () => {
-  const p = inlinePreview(() => auditPage({ ...heldCall, incomplete: true, truncated: true }));
-  await p.toggle(true);
-  assert.equal(p.f.call.querySelector('.au-call-input')?.textContent, 'input');
-  assert.equal(p.f.call.querySelector('.au-call-cut')?.textContent, 'js.audit.call.truncated');
-  p.f.call.removeChild(p.f.call.querySelector('.au-call-cut'));
-  p.f.call.removeAttribute('data-au-preview');
-  await p.toggle(false);
-  await p.toggle(true);
-  assert.deepEqual(p.lookups(), [rawLookup]);
-  assert.ok(p.f.call.querySelector('.au-call-cut'), 'cached preview keeps the notice');
-});
-
 test('inline preview takes a cut archive answer without the call as final', async () => {
   const p = inlinePreview(url => auditPage(url === rawLookup ? { call: null, events: [] }
     : { call: null, events: heldCall.events, incomplete: true, truncated: true }));
   await p.toggle(true);
-  assert.ok(p.f.call.querySelector('.au-call-cut'));
   assert.equal(p.f.call.hasAttribute('data-au-preview'), true);
   await p.toggle(false);
   await p.toggle(true);

@@ -187,14 +187,6 @@
         }
         if (output.textContent !== text) { output.textContent = text; changed = true; }
       }
-      // parts.cut: the server left the call's oldest events out for size.
-      if (parts.cut && !detail.querySelector(".au-call-cut")) {
-        var note = doc.createElement("div");
-        note.className = "au-call-cut";
-        note.textContent = wsT("js.audit.call.truncated");
-        detail.insertBefore(note, summary.nextSibling);
-        changed = true;
-      }
       detail.setAttribute("data-au-preview", "");
       if (changed && detail.open && typeof queuePinConvo === "function") queuePinConvo();
       return changed;
@@ -219,7 +211,7 @@
       var tokEl = detail.querySelector(".au-tok");
       detail.setAttribute("data-au-tok-snap", tokEl ? tokEl.textContent.trim() : "");
       detail.setAttribute("data-au-out-inflight", "");
-      var base = "/s/" + encodeURIComponent(auRowsRid) + "/audit", settled = false, failed = false, applied = false, cut = false;
+      var base = "/s/" + encodeURIComponent(auRowsRid) + "/audit", settled = false, failed = false, applied = false;
       function current() { return epoch === (typeof auEpoch === "number" ? auEpoch : 0) && detail.isConnected; }
       auLookupCall(base + "/events?call=" + encodeURIComponent(call), auInlineJSON, current).then(function (found) {
         var bundle = found && found.answer;
@@ -227,13 +219,11 @@
         // Applying a partial answer would set data-au-preview and block the
         // retry on the next open. A cut answer is final, so it is applied.
         if (found.error || (bundle.incomplete && !bundle.truncated && !bundle.call)) throw found.error || new Error("Audit preview incomplete");
-        cut = !!bundle.truncated;
         var result = (bundle.events || []).find(function (ev) { return auIsResultSummary(ev, call); });
         settled = !!result;
         return Promise.all([auInlineCallBody(base, bundle.call, "in"), auInlineCallBody(base, result, "out")]);
       }).then(function (parts) {
         if (!parts || epoch !== (typeof auEpoch === "number" ? auEpoch : 0) || !detail.isConnected) return;
-        parts.cut = cut;
         auApplyPreview(detail, summary, parts);
         applied = true;
         // A call without a result is still running: remember to read its

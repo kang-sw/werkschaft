@@ -1197,7 +1197,10 @@ for (const [label, call, lookups] of [['holding the call', callEvent, 1], ['with
   test('a cut call answer ' + label + ' shows its events and offers no retry', async () => {
     const s = inspector(() => okAnswer({ call, events: [resultEvent], incomplete: true, truncated: true }));
     s.h.ctx.WsAudit.openCall('c1');
+    // The harness has no template parser, so check that the real one holds them.
+    const template = winSrc.slice(winSrc.indexOf('function auBuildWindowDOM('));
     for (const name of ['au-panel', 'au-partial', 'au-cut']) {
+      assert.ok(template.includes(`<div class="${name}"`), name);
       const el = s.h.makeEl('DIV');
       el.className = name;
       s.win().el.appendChild(el);
