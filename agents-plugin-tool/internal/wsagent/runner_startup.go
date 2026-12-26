@@ -520,7 +520,7 @@ func (r *Runner) markScanned() {
 // (page input, a drain and an append of equal size) wakes the loop itself
 // once the scan is done, so the scan's kick is never its only waker.
 type inputStamp struct {
-	sends                  uint64
+	sends                 uint64
 	mail, reports, queued int
 }
 
@@ -529,8 +529,12 @@ func (c *conv) inputStampLocked() inputStamp {
 	return inputStamp{sends: c.sends, mail: len(c.rec.Mail), reports: len(c.rec.Reports), queued: len(c.rec.Queued)}
 }
 
-// markFailedStart records that the start kickInput just tried failed and
-// settled (failedStart). It runs in the loop.
+// markFailedStart records that the start just tried failed and settled
+// TurnFailed (failedStart): kickInput's, prepareDrainedInput's, or the one
+// a slot rotation held (holdPendingProcessStart). Every start that reaches
+// it was admitted past canKick's holder scan gate, and a rotation's
+// callback runs after that start, so it is never set before scanDone. It
+// runs in the loop.
 func (c *conv) markFailedStart() {
 	c.mu.Lock()
 	stamp := c.inputStampLocked()
