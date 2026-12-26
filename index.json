@@ -417,7 +417,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:34:25Z"
+        "touched_at": "2026-12-26T13:35:39Z",
+        "impl": {
+          "branch": "impl/develop/spoof-shaft-why"
+        }
       }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
