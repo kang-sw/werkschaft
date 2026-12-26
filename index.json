@@ -622,7 +622,14 @@
       "registered_at": "2026-12-26T13:59:42Z"
     },
     "261226-feat-session-controls-midsession-workflow-and-delegation": {
-      "registered_at": "2026-12-26T04:45:35Z"
+      "registered_at": "2026-12-26T04:45:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T17:39:09Z"
+      }
     },
     "261226-feat-session-token-carrier-codex-http-headers-and-claude-probe": {
       "registered_at": "2026-12-26T12:24:34Z"
