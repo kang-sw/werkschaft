@@ -8,6 +8,13 @@ Probed 2026-04-27 against `codex exec` (WSL2/Linux). Sources: https://developers
 
 ## Plugin Operations
 
+Standalone posture (2026-12-26): the standalone Codex and Claude Code `wsflow`
+plugins are soft-deprecated. Existing installs keep working; the launcher writes
+one stderr notice per standalone `serve --stdio` start (never on stdout, never in
+hosted sessions, which set `WS_MCP_HOSTED_PACKAGE=1`). Werkschaft Desktop and its
+dashboard, with hosted Codex over `codex app-server`, are the recommended path.
+Marketplace entries and installers stay until a separate sunset decision.
+
 Probed 2026-05-02, repo-local marketplace for `/Users/kang-sw/devenv`.
 
 ```bash
@@ -22,7 +29,7 @@ source = "/Users/kang-sw/devenv"
 - Marketplace registration does NOT install the plugin; user must install it once from the Codex Plugins UI.
 - No CLI plugin install/uninstall/update for local workflow. `codex plugin marketplace upgrade <name>` is Git-backed only; fails for `source_type = "local"`.
 - Iterating on local plugin: UI uninstall/install, or fresh Codex session after editing the registered source.
-- Skill invocation: `$<plugin-name>:<skill-name>` (here `$ws:<skill-name>`). Verified after reinstall: `$ws:lead-write-ticket`, `$ws:lead-discuss` (renamed `$ws:lead-ticket` in the 2026-09-09 lead-surface collapse). `$ws:lead-skill-authoring` was probed until 2026-07-28, then moved to `ai-docs/manuals/skill-authoring.md`.
+- Skill invocation: `$<plugin-name>:<skill-name>`, here `$wsflow:<skill-name>` (e.g. `$wsflow:lead-ticket`, `$wsflow:lead-run`); the plugin name comes from `agents-plugin-wsflow/.codex-plugin/plugin.json`. History: the retired `ws` plugin used `$ws:` (verified after reinstall: `$ws:lead-write-ticket`, `$ws:lead-discuss`, renamed `$ws:lead-ticket` in the 2026-09-09 lead-surface collapse). `$ws:lead-skill-authoring` was probed until 2026-07-28, then moved to `ai-docs/manuals/skill-authoring.md`.
 
 ## Plugin-Managed MCP
 
