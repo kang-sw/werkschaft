@@ -145,13 +145,15 @@ type burnSeriesKey struct {
 	harness, group string
 }
 
-// burnMemoFor selects the memo for a window kind of an entry harness
-// (historyHarnessFor-normalized harness is codex for codex and codex_openai).
-func burnMemoFor(entryHarness, kind string) burnMemo {
+// burnMemoFor selects the memo for a window kind of an entry harness. Five-hour
+// rows come from s.codexHist when the harness registers its own five-hour
+// history (looked up after historyHarnessFor, so codex_openai follows codex),
+// matching where they are written.
+func burnMemoFor(set HarnessTraitSet, entryHarness, kind string) burnMemo {
 	switch {
 	case isAgySlotHarness(entryHarness):
 		return burnMemoAgyHist
-	case kind == "five_hour" && historyHarnessFor(entryHarness) == "codex":
+	case kind == "five_hour" && set.separateFiveHour(historyHarnessFor(entryHarness)):
 		return burnMemoCodexHist
 	}
 	return burnMemoHist
@@ -212,7 +214,7 @@ func (s *planUsageStore) withBurnRates(entries []planUsageEntry) []planUsageEntr
 				continue
 			}
 			harness := historyHarnessFor(e.Harness)
-			key := burnSeriesKey{memo: burnMemoFor(e.Harness, w.Kind), kind: w.Kind, harness: harness, group: e.Group}
+			key := burnSeriesKey{memo: burnMemoFor(s.harnesses, e.Harness, w.Kind), kind: w.Kind, harness: harness, group: e.Group}
 			wants = append(wants, want{entry: i, window: j, key: key, spec: spec, cur: planUsageSample{Harness: harness, Group: e.Group, Kind: w.Kind, Source: e.Source, ResetsAt: w.ResetsAt, AsOf: at, Percent: w.Percent}})
 			lo := at - spec.lookbackMs
 			if b := series[key]; b != nil {
