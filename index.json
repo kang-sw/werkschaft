@@ -442,19 +442,6 @@
         }
       }
     },
-    "261226-bug-shared-host-worker-shard-pool-split": {
-      "registered_at": "2026-12-26T12:27:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:07:17Z",
-        "impl": {
-          "branch": "impl/develop/syrup-swell-hardy"
-        }
-      }
-    },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
@@ -480,7 +467,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T17:42:01Z",
         "impl": {
           "branch": "impl/develop/proxy-cross-deity"
