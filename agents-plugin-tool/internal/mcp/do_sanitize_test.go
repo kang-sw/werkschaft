@@ -66,15 +66,6 @@ func assertNoSecrets(t *testing.T, text, key string) {
 	}
 }
 
-func assertContainsAll(t *testing.T, text string, wants ...string) {
-	t.Helper()
-	for _, want := range wants {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q in %q", want, text)
-		}
-	}
-}
-
 func runDoArgs(t *testing.T, s *Server, key string, args map[string]any) response {
 	t.Helper()
 	args["session_key"] = key
@@ -107,7 +98,7 @@ func TestDoSanitizeAllocationLimitKeepsTraceWithoutContinuationChunk(t *testing.
 	if !responseIsError(resp) {
 		t.Fatalf("no error: %q", text)
 	}
-	assertContainsAll(t, text, "RangeError: sandbox allocation limit exceeded", "--- trace (1 calls, ", "fs.read ok", "[omitted: ")
+	assertContains(t, "allocation error", text, "RangeError: sandbox allocation limit exceeded", "--- trace (1 calls, ", "fs.read ok", "[omitted: ")
 	assertNoPayload(t, text, payload)
 }
 
@@ -124,7 +115,7 @@ func TestDoSanitizeThrownChunk(t *testing.T) {
 	if !responseIsError(resp) {
 		t.Fatalf("no error: %q", text)
 	}
-	assertContainsAll(t, text, "real: [omitted: 400 chars]", "escaped: [omitted: 404 chars]", "--- trace (1 calls, ", "doc ok")
+	assertContains(t, "thrown chunk", text, "real: [omitted: 400 chars]", "escaped: [omitted: 404 chars]", "--- trace (1 calls, ", "doc ok")
 	assertNoPayload(t, text, real, escaped)
 }
 
@@ -141,7 +132,7 @@ func TestDoSanitizeCleanupError(t *testing.T) {
 	if !responseIsError(resp) {
 		t.Fatalf("no error: %q", text)
 	}
-	assertContainsAll(t, text, "primary failure", "cleanup id:", "Bearer [REDACTED]", "jwt [REDACTED]", "[omitted: 408 chars]")
+	assertContains(t, "cleanup error", text, "primary failure", "cleanup id:", "Bearer [REDACTED]", "jwt [REDACTED]", "[omitted: 408 chars]")
 	assertNoSecrets(t, text, key)
 	assertNoPayload(t, text, payload)
 }
@@ -160,7 +151,7 @@ func TestDoSanitizePrimaryErrorPrecedence(t *testing.T) {
 	if !responseIsError(resp) {
 		t.Fatalf("no error: %q", text)
 	}
-	assertContainsAll(t, text, "own id:", "Bearer [REDACTED]", "jwt [REDACTED]",
+	assertContains(t, "primary precedence", text, "own id:", "Bearer [REDACTED]", "jwt [REDACTED]",
 		"-----BEGIN PRIVATE KEY-----[REDACTED]-----END PRIVATE KEY-----",
 		"dotless [omitted: 204 chars]", "uri data:application/json;base64,[omitted: 48 chars]")
 	assertNoSecrets(t, text, key)
@@ -169,13 +160,13 @@ func TestDoSanitizePrimaryErrorPrecedence(t *testing.T) {
 
 func TestDoSanitizePreviewMasksAndElidesBeforeCut(t *testing.T) {
 	t.Parallel()
-	_, key := newParallelDoTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	payload := doSanBase64("preview", 2000)
 	uri := doSanBase64("previewuri", 64)
 	// The secrets sit after the payload: they are within 512 bytes only when
 	// elision runs before the cut.
-	got := doPreview(payload+" "+key+" Bearer "+doSanBearer+" "+doSanJWT+" "+doSanPEM+" data:image/png;base64,"+uri+" tail", key)
-	assertContainsAll(t, got, "[omitted: 2000 chars]", "id:", "Bearer [REDACTED]", "data:image/png;base64,[omitted: 64 chars] tail")
+	got := s.doPreview(payload+" "+key+" Bearer "+doSanBearer+" "+doSanJWT+" "+doSanPEM+" data:image/png;base64,"+uri+" tail", key)
+	assertContains(t, "preview", got, "[omitted: 2000 chars]", "id:", "Bearer [REDACTED]", "data:image/png;base64,[omitted: 64 chars] tail")
 	assertNoSecrets(t, got, key)
 	assertNoPayload(t, got, payload, uri)
 }
@@ -233,7 +224,7 @@ func TestDoSanitizeAuditAndLivePreview(t *testing.T) {
 	}
 	for name, text := range map[string]string{"audit in": ins.String(), "audit out": outs.String(), "live": string(live)} {
 		t.Run(name, func(t *testing.T) {
-			assertContainsAll(t, text, "[REDACTED]", "[omitted: ")
+			assertContains(t, name, text, "[REDACTED]", "[omitted: ")
 			assertNoSecrets(t, text, key)
 			assertNoPayload(t, text, in, out)
 		})
@@ -272,7 +263,7 @@ func TestDoSanitizeSpillKeepsRawValueAndSanitizesTrace(t *testing.T) {
 			if err != nil || string(data) != value {
 				t.Fatalf("spill mismatch: %d bytes, %v", len(data), err)
 			}
-			assertContainsAll(t, footer, "id:", "Bearer [REDACTED]", "[omitted: 200 chars]")
+			assertContains(t, "spill footer", footer, "id:", "Bearer [REDACTED]", "[omitted: 200 chars]")
 			assertNoSecrets(t, text, key)
 			assertNoPayload(t, text, summary)
 		})
@@ -327,5 +318,30 @@ func TestDoSanitizeStaticDiagnosticsKeepSessionKeyPhrasingAndScrubSecrets(t *tes
 	text := doResponseText(resp)
 	if !responseIsError(resp) || strings.Contains(text, innerKey) || !strings.Contains(text, "leaked id:") {
 		t.Fatalf("inner session key was not scrubbed: %q", text)
+	}
+}
+
+func TestDoSanitizeIgnoresBogusShortInnerSessionKeys(t *testing.T) {
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
+	// Calling inner tools with bogus one-letter session_key values must not
+	// accumulate them into sanitizeKeys (which would let sequential
+	// ScrubSessionKeys passes rewrite earlier id:<words> handles exponentially
+	// and garble ordinary words like "lead").
+	code := `
+const bad = ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"];
+for (const k of bad) {
+  try { ws.git.status({session_key: k}); } catch (e) {}
+}
+throw new Error("ordinary lead failure abcdefghijklmnopqrstuvwxyz");
+`
+	resp := runDoArgs(t, s, key, map[string]any{"code": code})
+	text := doResponseText(resp)
+	if !responseIsError(resp) {
+		t.Fatalf("expected error: %q", text)
+	}
+	assertContains(t, "bounded error", text, "ordinary lead failure abcdefghijklmnopqrstuvwxyz")
+	if len(text) > 16<<10 {
+		t.Fatalf("unexpected error expansion: %d bytes", len(text))
 	}
 }

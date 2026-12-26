@@ -292,6 +292,28 @@ func TestRunSplitBaseRefusalVerbatim(t *testing.T) {
 	}
 }
 
+func TestFormatErrorAndTraceSanitizeBeforeTruncation(t *testing.T) {
+	// Trace summary exceeds the 512-byte summary cut, and primary error exceeds
+	// MaxReturnBytes (49152 bytes). The full omitted length and trailing marker
+	// survive only when sanitization runs before truncation.
+	tracePayload := syntheticBase64("trace-over-512", 2000)
+	errPayload := syntheticBase64("err-over-return-cap", 52000)
+	got := FormatError(
+		errors.New("boom "+errPayload+" error-tail-marker"),
+		nil,
+		nil,
+		[]TraceEntry{{Line: 1, Tool: "t", OK: true, Summary: tracePayload + " trace-tail-marker"}},
+		1,
+		Limits{},
+	)
+	assertContains(t, got,
+		"boom [omitted: 52000 chars] error-tail-marker",
+		"[omitted: 2000 chars] trace-tail-marker",
+	)
+	assertNoPayload(t, got, tracePayload)
+	assertNoPayload(t, got, errPayload)
+}
+
 func BenchmarkFormatError4MiB(b *testing.B) {
 	const size = 4 << 20
 	const line = `{"id":"item-0001","status":"ok","message":"ordinary log entry with colon and text","count":42}` + "\n"
