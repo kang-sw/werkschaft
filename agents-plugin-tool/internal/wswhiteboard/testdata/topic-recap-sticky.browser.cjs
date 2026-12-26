@@ -2,7 +2,10 @@
 // bar lives inside .tophead (clamped to two lines) so the rail's
 // --wb-topic-head-h covers it, and a stuck unpaired summary or paired
 // head/tools row sits directly below the topic head with its designed stuck
-// actions visible. Dark and light, desktop and short viewports.
+// actions visible. The topic holds an open question, so its jump bar
+// (pill-pager.js) makes the topic overflow: clip: neither sticky head may be
+// trapped by it, and the bar sticks to the bottom clear of the stuck heads.
+// Dark and light, desktop and short viewports.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -104,7 +107,11 @@ function probe(p, which) {
       return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden';
     };
     const lh = recap ? parseFloat(getComputedStyle(recap).lineHeight) : 0;
+    const bar = topic.querySelector(':scope > .wb-pg-bar'), asks = topic.querySelector(':scope > .wb-asks');
     return {
+      overflow: getComputedStyle(topic).overflowY, headPos: getComputedStyle(head).position,
+      bar: bar && rect(bar), barNext: !!bar && bar.nextElementSibling === asks, barStuck: !!bar && bar.hasAttribute('data-wb-pg-stuck'),
+      vh: document.documentElement.clientHeight,
       head: rect(head), tsub: tsub && rect(tsub), recap: recap && rect(recap), recapLine: lh,
       recapClamped: !!recap && recap.scrollHeight > recap.clientHeight + 1,
       sum: rect(sum), tools: rect(tools), stuck: sum.classList.contains('wb-panel-stuck'),
@@ -162,7 +169,13 @@ async function stick(p, which) {
           assert.deepEqual(r.present, ['.pfmention', '.mref', '.pchev'], `${label} ${which}: header actions kept`);
           for (const s of ['.pfmention', '.mref', '.pchev']) assert.ok(r.visible.includes(s), `${label} ${which}: ${s} visible at rest ${JSON.stringify(r.visible)}`);
         }
-        assert.ok((await probe(p, 'unpaired')).recapClamped, `${label}: long recap is clamped`);
+        const rest = await probe(p, 'unpaired');
+        assert.ok(rest.recapClamped, `${label}: long recap is clamped`);
+        // The jump bar's topic clips instead of hiding its overflow, so it is
+        // no scroll container and the heads stick to the page.
+        assert.ok(rest.bar && rest.barNext, `${label}: jump bar right before the open question ${JSON.stringify(rest.bar)}`);
+        assert.equal(rest.overflow, 'clip', `${label}: a topic holding a jump bar clips its overflow`);
+        assert.equal(rest.headPos, 'sticky', `${label}: sticky topic head`);
         if (shots) {
           // The paired turn (head, about quote, reply band) just below the topic head, unstuck.
           await p.evaluate(() => {
@@ -194,6 +207,13 @@ async function stick(p, which) {
           // The stuck row must cover the scrolled body at once: an opaque
           // background with no fade-in from a transparent rest.
           for (const bg of r.stuckBg) assert.ok(opaque(bg), `${label} ${which}: stuck row background opaque, got ${bg}`);
+          // Under overflow: clip the jump bar sticks to the page bottom while
+          // the heads stick to its top, and the two never meet.
+          assert.equal(r.overflow, 'clip', `${label} ${which}: topic still clips`);
+          await waitUntil(`${label} ${which}: jump bar stuck`, async () => (await probe(p, which)).barStuck);
+          const jb = await probe(p, which);
+          assert.ok(Math.abs(jb.bar.bottom - jb.vh) <= 1.5, `${label} ${which}: jump bar on the bottom edge ${JSON.stringify(jb.bar)}`);
+          assert.ok(jb.bar.top >= Math.max(jb.head.bottom, jb.sum.bottom, jb.tools.bottom) - 0.5, `${label} ${which}: jump bar clear of the stuck heads ${JSON.stringify(jb)}`);
           await capture(p, `${tag}-stuck-${which}`);
         }
         await p.close();
