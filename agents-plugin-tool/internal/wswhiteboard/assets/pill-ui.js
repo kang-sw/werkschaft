@@ -295,7 +295,15 @@
     });
     // Read reply clearance before either capsule writes.
     var reply = host.querySelector(".reply"), replyHeight = reply ? reply.offsetHeight : 0;
-    var bottom = "calc(" + (replyHeight ? replyHeight + 18 : 10) + "px + var(--wb-rail-bot, 0px))";
+    // An open-question dock (pill-pager.js) stuck at the bottom edge lifts
+    // the pill above it.
+    var base = replyHeight ? replyHeight + 18 : 10, lift = base;
+    var docks = host.querySelectorAll('.wb-asks[data-wb-pg="on"]');
+    for (var di = 0; di < docks.length; di++) {
+      var dr = docks[di].getBoundingClientRect();
+      if (dr.height && dr.top < rb && dr.bottom > rb - base - 28) lift = Math.max(lift, Math.round(rb - dr.top) + 8);
+    }
+    var bottom = "calc(" + lift + "px + var(--wb-rail-bot, 0px))";
     var topWidth = pillWidth(pills.top), botWidth = pillWidth(pills.bot), home = atTop();
     // Keep subpixel precision here: the scale ratio magnifies rounding on shrink.
     var topGoal = pills.top.wbMeasure ? pills.top.wbMeasure.getBoundingClientRect().width : 0;
