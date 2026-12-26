@@ -464,7 +464,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T05:50:18Z"
+        "touched_at": "2026-12-26T05:50:33Z",
+        "impl": {
+          "branch": "impl/develop/tiny-unzip-trio"
+        }
       }
     },
     "261226-chore-tier-role-test-helper-and-write-trace-pin": {
