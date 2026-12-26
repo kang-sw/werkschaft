@@ -313,6 +313,28 @@ test('a successor background is reported and the app still quits', async () => {
   assert.deepEqual(titles, [STOPPING_TITLE], 'the setTitle hook replaces window.setTitle');
 });
 
+test('the fallback successor probe stays one short read even when a count rides along', async () => {
+  // A runtime that did not probe (successor undefined) carries no
+  // trustworthy external-client count: a launcher-recovered successor
+  // appearing after +3 s is not waited for, and successor() is read once.
+  let c = null;
+  let begun = 0;
+  let reads = 0;
+  const runtime = {
+    runningSessions: async () => 0,
+    fullStop: async () => ({ kind: 'stopped', exited: true, proxySessions: 2 }),
+    successor: async () => { reads++; return c.clock.time - begun >= 3000 ? { version: '0.50.9' } : null; },
+  };
+  c = controller({ runtime });
+  begun = c.clock.time;
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(reads, 1);
+  assert.ok(c.clock.time - begun >= SUCCESSOR_DELAY_MS);
+  assert.ok(c.clock.time - begun < 3000);
+  assert.equal(c.dialog.shown.length, 0);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
 test('a user quit becomes Close; the app\'s own exit proceeds', async () => {
   const c = controller({ windows: [dashboard(-1)], responses: [0] });
   const event = { prevented: 0, preventDefault() { this.prevented++; } };
