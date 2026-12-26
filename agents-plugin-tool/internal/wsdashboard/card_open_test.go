@@ -144,22 +144,24 @@ func TestCardOpenLeadClosedClearsRequests(t *testing.T) {
 // nothing in its queue.
 func TestCardOpenCloseDuringPublish(t *testing.T) {
 	f := startCardOpenFixture(t)
+	var d *Daemon
 	closed := false
-	f.host.mu.Lock()
-	f.host.onLookup = func(id string) {
-		if closed || id != "livesession" {
+	d = f.quiet(func(host *stubAgentMetaHost) {
+		if closed {
 			return
 		}
 		closed = true
-		f.setRecord(AgentRecordSnapshot{ReplyID: "livesession", Lead: true, ClosedAt: "2026-01-02T03:04:05Z"})
-		f.d.CardOpenLeadClosed("livesession")
-	}
-	f.host.mu.Unlock()
-	if res, err := f.open(CardOpenPreview, "notes.md"); !errors.Is(err, errCardOpenNotLead) {
+		host.mu.Lock()
+		host.records["livesession"] = AgentRecordSnapshot{ReplyID: "livesession", Lead: true, ClosedAt: "2026-01-02T03:04:05Z"}
+		host.mu.Unlock()
+		d.CardOpenLeadClosed("livesession")
+	})
+	res, err := d.OpenSessionCard(context.Background(), CardOpenRequest{ReplyID: "livesession", Kind: CardOpenPreview, Path: "notes.md"})
+	if !errors.Is(err, errCardOpenNotLead) {
 		t.Fatalf("open = %+v, %v, want %v", res, err, errCardOpenNotLead)
 	}
-	if n := f.queued("livesession"); n != 0 {
-		t.Fatalf("%d requests outlived the close", n)
+	if left := drainHub(&d.cardOpens, "livesession"); len(left) != 0 {
+		t.Fatalf("%q outlived the close", hubPaths(left))
 	}
 }
 
@@ -411,26 +413,29 @@ func TestCardOpenStreamEndsWithItsAssets(t *testing.T) {
 // Assets that change between the check and the write leave the request queued.
 func TestCardOpenAssetsChangeBeforeWrite(t *testing.T) {
 	f := startCardOpenFixture(t)
-	f.mustOpen(t, CardOpenPreview, "notes.md")
-	sink := &cardSink{}
-	s := &cardOpenStream{d: f.d, replyID: "livesession", pageID: "page-assets"}
-	t.Cleanup(s.close)
-	f.host.mu.Lock()
-	f.host.onLookup = func(string) {
-		s.d.cardOpens.mu.Lock()
-		defer s.d.cardOpens.mu.Unlock()
-		for _, sub := range s.d.cardOpens.sessions["livesession"].subs {
-			sub.snap = &wsdevassets.Snapshot{}
+	var d *Daemon
+	d = f.quiet(func(*stubAgentMetaHost) {
+		d.cardOpens.mu.Lock()
+		defer d.cardOpens.mu.Unlock()
+		if s := d.cardOpens.sessions["livesession"]; s != nil {
+			for _, sub := range s.subs {
+				sub.snap = &wsdevassets.Snapshot{}
+			}
 		}
+	})
+	if _, err := d.OpenSessionCard(context.Background(), CardOpenRequest{ReplyID: "livesession", Kind: CardOpenPreview, Path: "notes.md"}); err != nil {
+		t.Fatal(err)
 	}
-	f.host.mu.Unlock()
+	sink := &cardSink{}
+	s := &cardOpenStream{d: d, replyID: "livesession", pageID: "page-assets"}
+	t.Cleanup(s.close)
 	if !s.assets(sink, wsdevassets.Current(), "page-assets") {
 		t.Fatal("stream ended")
 	}
 	assertCardPaths(t, sink)
 	s.close()
-	if n := f.queued("livesession"); n != 1 {
-		t.Fatalf("%d queued, want 1", n)
+	if got := hubPaths(drainHub(&d.cardOpens, "livesession")); !slices.Equal(got, []string{"notes.md"}) {
+		t.Fatalf("queued again %q, want notes.md", got)
 	}
 }
 

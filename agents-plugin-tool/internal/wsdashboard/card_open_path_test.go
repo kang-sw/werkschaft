@@ -70,6 +70,15 @@ func cardFiles(t *testing.T, project string) *cardOpenFixture {
 	return f
 }
 
+// quiet is a second daemon over the same index. The fixture's background work
+// reads its records on other goroutines; nothing but the test reads these, so
+// onLookup runs only inside the test's own calls.
+func (f *cardOpenFixture) quiet(onLookup func(*stubAgentMetaHost)) *Daemon {
+	host := &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{"livesession": {ReplyID: "livesession", Lead: true}}}
+	host.onLookup = func(string) { onLookup(host) }
+	return &Daemon{index: f.d.index, agents: host}
+}
+
 func (f *cardOpenFixture) setRecord(rec AgentRecordSnapshot) {
 	f.host.mu.Lock()
 	defer f.host.mu.Unlock()
