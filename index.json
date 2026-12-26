@@ -102,7 +102,14 @@
       "registered_at": "2026-11-16T13:07:35Z"
     },
     "261117-feat-role-scoped-workflow-context": {
-      "registered_at": "2026-11-17T05:54:39Z"
+      "registered_at": "2026-11-17T05:54:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-26T04:36:31Z"
+      }
     },
     "261117-feat-ws-exec-mux-terminal": {
       "registered_at": "2026-11-17T10:17:08Z"
