@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
@@ -884,7 +885,11 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		// never receives the lead runner handle either; a launcher hello
 		// (no binding) keeps the legacy grant below.
 		forwardingBound := hello.WorkerMCP != nil && hello.WorkerMCP.Credentials != nil
-		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" && !forwardingBound {
+		// An unbound connection may come from a worker's exec job, where any
+		// worker identity withholds the handle. A tokenless worker's own
+		// daemon-resolved connection still needs it, e.g. for compact.
+		nestedWorker := hello.Conversation == "" && wsharnessenv.IsWorker(env)
+		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" && !forwardingBound && !nestedWorker {
 			opts.Agents = h.agents
 		}
 	}
