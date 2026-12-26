@@ -82,6 +82,17 @@ func TestExploreDelegateScopeMarkerConditions(t *testing.T) {
 	}
 }
 
+// legacyRunnerWSTools is the no-delegates strip of runners that predate the
+// scoped marker: the legacy line alone removes all three spawn tools.
+func legacyRunnerWSTools(tools []string, system string) []string {
+	if !slices.Contains(strings.Split(system, "\n"), wsagent.PlaybookNoDelegatesMarker) {
+		return tools
+	}
+	return slices.DeleteFunc(append([]string{"agent.spawn", wsagent.AgentSpawnPlaybookTool, wsagent.AgentSpawnBatchTool}, tools...), func(name string) bool {
+		return name == "agent.spawn" || name == wsagent.AgentSpawnPlaybookTool || name == "agent.spawn_batch"
+	})
+}
+
 func TestExploreDelegateScopeInlineRender(t *testing.T) {
 	useResourceFixture(t, shippedRsrcRootForTest())
 	for _, tc := range []struct {
@@ -118,6 +129,12 @@ func TestExploreDelegateScopeInlineRender(t *testing.T) {
 				if strings.Contains(body, text) != want {
 					t.Errorf("body contains %q = %v, want %v", text, !want, want)
 				}
+			}
+			// Downgrade: the pre-scope runner's predicate, applied verbatim to
+			// this saved prompt, strips every spawn tool.
+			if old := legacyRunnerWSTools(spec.Profile.WSTools, body); slices.Contains(old, "agent.spawn") ||
+				slices.Contains(old, wsagent.AgentSpawnPlaybookTool) || slices.Contains(old, wsagent.AgentSpawnBatchTool) {
+				t.Errorf("legacy-only matching kept a spawn tool: %v", old)
 			}
 			allowed := strings.Split(spec.WSMCP.Env[wsagent.EnvAllowedTools], ",")
 			for _, tools := range [][]string{spec.Profile.WSTools, allowed} {
