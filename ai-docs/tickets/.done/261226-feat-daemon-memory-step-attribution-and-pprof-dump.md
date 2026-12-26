@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f441ae8e9864d859
 sage-review-completeness-reviewed: f441ae8e9864d859
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Make Future Daemon Memory Steps Attributable via GC/Alloc History and Opt-In Heap Dumps
@@ -39,11 +40,11 @@ During the 2026-12-26 Home Mac canary #89/#90 diagnosis, a +651 MiB RSS step at 
   - Count dropped step triggers. The next capture's sidecar records the count as `dropped_triggers`, and the writer goroutine logs it. A missed step must not look like no step.
   - When several captures are due on one tick, offer them in the order step, follow-up, baseline.
   - `SelfSample` carries no GC data. Read GC cycles, goal, live and alloc totals through `SelfSampler.LatestWithRuntime()` on the same tick.
-- **(9502) Heap profile timing.** A Go heap profile is not live: it shows the state as of a completed GC and may be up to two GC cycles old (`runtime.MemProfile` documentation). `gc_cycles_total` advances at mark termination, before the sweep that publishes the new profile (`runtime/mgc.go`, `mProf_PostSweep`).
+- **(9502) Heap profile timing.** A Go heap profile is not live: it shows the state as of a completed GC and may be up to two GC cycles old (`runtime.MemProfile` documentation). A background GC publishes, at its mark termination, the snapshot of the previous mark termination. Only an explicit `runtime.GC()` publishes the current one early (`mProf_PostSweep`, called only from `runtime/mgc.go:534` in Go 1.23.12). Timing corrected by (8505).
   - The dump taken at the trigger can therefore predate the step. It is still useful as the closest "before" picture.
-  - Each accepted step capture arms one follow-up. The follow-up runs on the first sample tick after the tick that first saw `gc_cycles_total` advance, which leaves the background sweep one sample interval to finish. It is exempt from the cooldown and stays armed until the writer accepts it or the daemon stops. Only one follow-up is armed at a time: a newer accepted step replaces it, because a profile taken after the newer step also covers the earlier one.
+  - Each accepted step capture arms one follow-up. Per (8505), the follow-up runs on the first sample tick where `gc_cycles_total` is at least the trigger's count plus 2. An idle daemon runs a forced GC about every 2 minutes, so this can be about 4 minutes after the step; a pending follow-up has no time limit. It is exempt from the cooldown and stays armed until the writer accepts it or the daemon stops. Only one follow-up is armed at a time: a newer accepted step replaces it, because a profile taken after the newer step also covers the earlier one.
   - The sidecar records the GC cycle count at the trigger and at the capture, so a reader can judge how fresh the profile is.
-  - Never call `runtime.GC()`. Rejected: capturing on the same tick as the advance, because the sweep may not have finished and the profile would silently miss the step.
+  - Never call `runtime.GC()`. Rejected (8505): capturing one tick after the first GC advance, the original rule. A 100 MiB burst allocated between two GCs showed as 0, 0 and 100 MiB at 0, 1 and 2 GCs after the trigger, on go1.23.12 and go1.26.2, so that profile would silently miss the step.
 - **(9503) Baseline cadence.** The same writer saves a baseline 5 minutes after the manager starts and every 60 minutes after that, judged on sample timestamps with no extra timer. If the writer is busy, the baseline stays due and is offered again on the next tick; the 60-minute schedule does not shift. `go tool pprof -base <baseline> <step>` compares the two, but only when both come from the same daemon process. `profiles/` outlives a restart, so the sidecar identifies the process (9498). Rejected: a baseline at the first sample, which would capture startup hydration and add file writes to every short-lived profiling test.
 - **(9504) Storage.** The profiles are regenerable diagnostics, not a recovery store.
   - Write under `profiles/` in the daemon's own state directory (`d.dir`, from `DaemonOptions.Dir`). It equals `wsdashboard.Dir("")` in production, and tests get their isolated directory.
@@ -125,8 +126,29 @@ Verification:
 - **Metrics:** new fields in `current` and `series`; the exact key assertions in `TestSelfMetricsSchemaAndHead`; the size pin in `TestSelfRingRuntime` and `TestSelfRing` moves from 72 to 96; the sample-count and all-unknown checks in `TestSelfRuntime` still pass; a one-bucket RSS spike survives 1 h and 24 h downsampling in `rss_max_bytes`; `alloc_bytes_delta` sums across merged and same-bucket samples.
 - **Profiling off:** no goroutine, directory or file, with `TestSelfMetricsRunZeroFileIOAndNilAudit` untouched.
 - **Detector:** a rise above 200 MiB within 15 s triggers; a slower rise, a zero-RSS sample and a jump across a long sample gap do not; the cooldown holds; a baseline or follow-up does not start it; a dropped handoff does not start it and appears as `dropped_triggers` in the next sidecar; a step and a baseline due on the same tick save the step first.
-- **Follow-up:** it runs once, one tick after the first observed GC advance, and stays armed while the writer is busy; a newer accepted step replaces an armed one.
+- **Follow-up:** it does not run at 0 or 1 GC cycles after the trigger, runs once at 2 (8505), and stays armed while the writer is busy; a newer accepted step replaces an armed one.
 - **Writer:** baseline at 5 and 65 minutes on the fake clock; a refused baseline is retried on the next tick; the sidecar carries the process identity; count and byte pruning keep the newest baseline and the new capture; pairs are removed together; foreign files are untouched; `0700` and `0600` on Unix; shutdown during a write joins cleanly.
 - **Tracker:** the nil path allocates nothing (`testing.AllocsPerRun`); a panicking handler leaves no in-flight entry; an unregistered tool name is stored as `unknown`; a `ws/call` keeps its outer name; a sidecar built from calls with secret-looking names and arguments contains none of that text.
 - **Race:** targeted `-race` runs over the detector, writer and tracker tests.
 - **Live check** with `WS_MCP_DASHBOARD_PPROF=1`: the baseline appears with the expected permissions, `/api/self/metrics` shows the new fields, and `go tool pprof` reads the file.
+
+### Result (98fe649c89) - 2026-12-26
+
+Landed in `145ad1a1fa`, `7fc72899eb`, `315688d44a`, `c47e37b54d`, `6965bd340c`, `7166fa76eb`, `74c608dbc4` and `355ce96140`; `98fe649c89` integrates develop `9b330261a4`.
+
+- **Metrics:** `/api/self/metrics` keeps GC count, allocation delta and bucket RSS peak in history, next to the rationale cache counters from develop.
+- **Capture:** with `WS_MCP_DASHBOARD_PPROF=1` the daemon writes a baseline, a step and a follow-up heap profile, each with a JSON sidecar, through one writer goroutine. With profiling off it creates no goroutine, directory or file.
+- **Attribution:** the sidecar lists in-flight and recent MCP calls by registered tool name, times and sizes only.
+- **Documentation:** scenario row 118 and the Automatic Heap Profiles section in `ws-mcp.md`.
+
+Decision: the follow-up runs at the second GC after the trigger (8505). A 100 MiB burst showed 0, 0 and 100 MiB in the heap profile at trigger +0, +1 and +2 GCs on go1.23.12 and go1.26.2.
+
+Verification:
+- Targeted `-race` on `98fe649c89` over `wsostelemetry`, `wsdashboard`, `mcp` and `cmd/ws-mcp`: pass, no skips. Compat tests in `internal/mcp` and the test guards in `wstestutil`: pass. `go vet` for the host and for Windows: clean.
+- Live check on an isolated daemon before the merge: a 2 s `do` script raised RSS by 230 MiB, the step was saved within one sample and its sidecar listed the `do` call. At `7166fa76eb` the step was at GC 22 and the follow-up at GC 24; the profile attributed 86% of allocated bytes to `goja.allocByteSlice`. Directory `0700`, files `0600`.
+- Review: four lenses on `7166fa76eb`, a second round on the repairs and a check of the merge, all clean.
+
+Known limits:
+- Only RSS growth triggers a step, so a burst that reuses resident memory is visible in `alloc_bytes_delta` but saves no profile.
+- After a large backward wall-clock change, the follow-up can be late, a new capture can be pruned early and baselines pause until the old due time.
+- The on/off wiring in `cmd/ws-mcp/dashboard.go` is covered by the live check only.

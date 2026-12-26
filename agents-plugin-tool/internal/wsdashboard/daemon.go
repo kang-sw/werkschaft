@@ -210,7 +210,13 @@ type DaemonOptions struct {
 	Holders HolderHost
 	// Pprof serves net/http/pprof under /debug/pprof/ to loopback viewers
 	// only (pprof_route.go; PprofEnv); false serves no such route.
+	// It also turns on automatic heap captures under Dir/profiles.
 	Pprof bool
+	// ProfileCalls snapshots the MCP calls a heap capture's sidecar lists;
+	// nil lists none. It is called on the sampling goroutine, so it must not
+	// block or do I/O, and the caller owns the returned slices. Pprof off
+	// never calls it.
+	ProfileCalls func() ProfileCalls
 	// WorkspacesFile is the stored workspace list's file (workspaces.go),
 	// which belongs in the config home; empty keeps no stored workspace and
 	// serves no workspace route (workspace_routes.go).

@@ -784,6 +784,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		audit = s.Counters
 	}
 	d.selfMetrics = newSelfMetricsManager(wsostelemetry.NewSelfCollector(), audit, realLockMetricsClock())
+	if opts.Pprof {
+		d.selfMetrics.capture = newSelfMetricsCapture(d.selfMetrics, opts.Dir, opts.Version, opts.BuildTime, opts.ProfileCalls, logw)
+	}
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
