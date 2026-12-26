@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -148,7 +149,15 @@ func startDashboardAuditFixture(t *testing.T, blocked bool) (*wsdashboard.Daemon
 		t.Fatal(err)
 	}
 	holders := newDashboardHoldersWithCore(dir, io.Discard, &hostedExecLink{}, wsholdergo.EnsureOptions{CacheDir: dir, Executable: coreExec})
-	runner := newAgentRunner(dir, io.Discard, nil, nil, nil, holders, nil, nil, nil)
+	// Production always wires a real store (dashboard.go); a nil store would
+	// panic in WhiteboardRevision for a whiteboard-only lead.
+	boards := mcp.NewWhiteboardStores(dir, io.Discard)
+	t.Cleanup(func() {
+		if err := boards.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	runner := newAgentRunner(dir, io.Discard, nil, nil, nil, holders, boards, nil, nil)
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: dir, Home: t.TempDir(), Agents: runner, Holders: holders,
 	})
