@@ -200,3 +200,11 @@ Deviations and accepted items:
 - `(8321)=b`: no live-source verification slot. The Phase 2 live check was done on headless real-Chromium captures instead. Main owns a headless live check on the real board after the next forward-only daemon reload.
 - PanelFullscreen: its removal step moved from 162 to 272 independently of the dock; the review traced this to an older dest-hold defect (follow-up).
 - Deferred Minors: edge-band under-reserve at -80% when reply clearance is at least 20% of the pane; pager `innerHeight` budget vs pane height; pager authored in JS rather than TS; per-frame reserve tuning.
+
+#### Edition (9e7bedf7b0) - 2026-12-26
+
+A delta correctness review of `ca8612bb6b..72ba6a62a4` came back clean with one Minor. It also flagged a defect outside its scope, introduced in `47d1c570cc`, which was then reproduced headless and fixed:
+- `5e10debf8f`: a maximized dashboard topic with a docked pager could not scroll. The dock-time `overflow: clip` rule (specificity 0,4,0) beat `section.topic[data-max] { overflow: auto }`. Headless before the fix: `overflowY` was `clip`, `scrollHeight` 4842 > `clientHeight` 836, and `scrollTop` stayed 0 after it was set to 600. The rule is now `.topic:not([data-max]):has(...)`. A new `board-json-anchor.browser.cjs` assertion fails without the fix; it checks that the sheet scrolls and that the dock sticks to the sheet's bottom.
+- `9e7bedf7b0`: the pager edge observer now uses `#bcol` as its root only where the column scrolls (`.dgrid:is(.live, .history, .worktree) > #bcol`). In dashboard `board` mode and on the standalone page it uses the viewport. The board-json golden was regenerated in the same commit.
+
+The fix-delta review of `72ba6a62a4..9e7bedf7b0` came back clean with one deferred cosmetic Minor: in a maximized sheet, the dock keeps the board reply-bar clearance (`--wb-pg-bot`) where that bar renders. After the fixes, `npm verify` exits 0, and TestBoardJSONAnchorBrowser (with the new assertion), BulkHold and AskPagerDock pass headless. TestBoardTopicMaximizeBrowser passed 0/3: two runs failed the precondition (the known flake accepted under `(8319)=A`), and one hit the `.d-max` click timeout at `board-topic-maximize.browser.cjs:130`, which fails the same way on the develop baseline.
