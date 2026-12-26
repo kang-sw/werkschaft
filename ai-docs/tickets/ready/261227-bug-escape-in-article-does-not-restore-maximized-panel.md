@@ -216,3 +216,23 @@ Verification:
 - Allow-list handoff (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`): if
   the browser lane's allow-list names a repaired test when closing, remove its entry
   (otherwise note in the Result that the allow-list has not landed yet).
+
+### Result (d25b95170e) - 2026-12-27
+
+- **Cause confirmed at runtime:** Running `TestArticleMathAndStickyHostsBrowser` before edits showed that right after pressing Escape inside the maximized panel's article (`testdata/article-math-hosts.browser.cjs:171`), `#p1` still carried `data-max` (`data-board-max="true"`) and `document.activeElement` remained `iframe.doc-frame[data-doc-key="entry:e1"]`, covering the chat disclosure click.
+- **What landed (`38320ec136`, `fe241cfdf3`, merged with `develop` `fcbe5ecaed28` at `d25b95170e`):**
+  - `agents-plugin-tool/internal/wsdashboard/assets/cards-sheet.js` + `cards-mount.js`: added and exposed `window.WsCards.restoreMaxedFrame(f)`, which checks `maxed && maxed.el && maxed.el.contains(f)` and calls `maximize(null)` without exposing `maxed` state.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-frames-nav.js` (29,700 B LF-only on merged head, below the 30,720 B ceiling): in `wbDoc === "escape"`, under `!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length`, restores the containing maximized sheet under `(!ea || ea.hasBeenActive)` via `window.WsCards?.restoreMaxedFrame?.(f)` and returns early; otherwise relays to `window.WsMiniFrameEmitter?.escape?.()` under `(!ea || ea.isActive)`.
+  - `agents-plugin-tool/frontend/src/ws-view/zoom.ts`: added `ev.preventDefault()` when closing `.wsv-zoom-overlay` on Escape so `doc-frame.js` (`e.defaultPrevented`) suppresses the relay and one Escape does one thing.
+  - Tests: updated `frontend/src/ws-view/terms.test.ts` and `internal/wsdashboard/testdata/companion-shortcut.test.cjs`, and added `TestArticleEscapeRestoreBrowser` (`chat_view_browser_test.go`, `testdata/article-escape-restore.browser.cjs`) covering immediate + expired `isActive: false` receipt, non-contained frame rejection, in-article handled Escape (`preventDefault()`, `.wsv-zoom-overlay`, paused animation, fullscreen), and mini-chat two-Escape sequence.
+- **Verification on `d25b95170e` (Mac local, `env -u GOTMPDIR`, headless Playwright):**
+  - `node agents-plugin-tool/frontend/build.mjs && npm run --prefix agents-plugin-tool/frontend verify`: PASS (`typecheck`, `test` 5578/0, `test:node` 2639+57+1/0, `contract` ok; 0 warnings).
+  - `WS_REQUIRE_FRONTEND_BUILD=1 go test -v -count=1 -run '^(TestBoardJSONGoldenParity|TestCSSClassesDoNotCollideAcrossModules|TestScriptLineStartMetadata)$' ./internal/wsdashboard`: PASS.
+  - `WS_PLAYWRIGHT_MODULE=... PLAYWRIGHT_BROWSERS_PATH=... WS_REQUIRE_FRONTEND_BUILD=1 go test -v -count=1 -tags browser -run '^(TestArticleMathAndStickyHostsBrowser|TestArticleEscapeRestoreBrowser|TestBoardClosedPageChipBrowser)$' ./internal/wsdashboard`: PASS (`TestBoardClosedPageChipBrowser` 2.38s, `TestArticleMathAndStickyHostsBrowser` 3.21s unchanged, `TestArticleEscapeRestoreBrowser` 8.63s all 5 subcases including `isActive: false` receipt).
+- **Review (`lite` over `fcbe5ecaed28..d25b95170e`):**
+  - `code-review-lite` (`65ac2f99-01-findings.md`): clean, receipt recorded. Confirmed Q1 (zoom overlay Escape calls `ev.preventDefault()`, `doc-frame.js` skips relay, maximized panel stays maximized) and Q2 (mini-chat relay retains `ea.isActive` check).
+  - `code-review-performance:medium` (`cc22a6b1-01-findings.md`): clean, receipt recorded. No escalation signal emitted.
+- **Not run / follow-ups:**
+  - `TestOverlayBrokerPairedBrowser` second-half runtime check not run (prerequisite `/api/locks` query repair from `261227-chore-browser-test-stale-expectations-and-fixtures` Phase 1 not yet landed; settled separately after chore 1 lands).
+  - Browser lane allow-list cleanup not run (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility` allow-list has not landed yet).
+
