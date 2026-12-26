@@ -217,7 +217,7 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
 	// Both launchers exercise real WebGL setup and rendering; software Chromium
 	// also runs the Center dark/light/reduced/unavailable matrix in this suite.
