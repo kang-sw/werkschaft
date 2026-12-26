@@ -435,7 +435,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T18:59:33Z",
         "impl": {
           "branch": "impl/develop/proxy-edge-crib"
@@ -537,19 +537,6 @@
     "261226-feat-scenery-world-view-planet-heights": {
       "registered_at": "2026-12-26T13:59:42Z"
     },
-    "261226-feat-session-controls-midsession-workflow-and-delegation": {
-      "registered_at": "2026-12-26T04:45:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:39:51Z",
-        "impl": {
-          "branch": "impl/develop/wand-stick-say"
-        }
-      }
-    },
     "261226-feat-session-token-carrier-codex-http-headers-and-claude-probe": {
       "registered_at": "2026-12-26T12:24:34Z"
     },
@@ -573,19 +560,6 @@
     },
     "261227-bug-audit-compaction-window-memory-unbounded": {
       "registered_at": "2026-12-26T17:52:56Z"
-    },
-    "261227-bug-board-closed-topic-chip-snaps-back": {
-      "registered_at": "2026-12-26T17:42:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T18:08:12Z",
-        "impl": {
-          "branch": "impl/develop/spray-cold-take"
-        }
-      }
     },
     "261227-bug-board-filter-arrow-key-focus-jumps-back": {
       "registered_at": "2026-12-26T19:33:18Z"
