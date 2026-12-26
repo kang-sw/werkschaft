@@ -94,3 +94,35 @@ Owner settled `(7757)=a` and `(7758)=a` (2026-12-26 21:50 KST).
 2. Register Tier 2 `ws/session.open_card` in `internal/mcp/toolsot/13_session.d.ts`, regenerate tool defs/goldens, declare the tool in `agents-plugin-wsflow/runtime.json` and regenerate the embedded package copy (`agents-plugin-tool/scripts/generate-package-assets.py`), enforce the `(9545)` predicate in listing, dispatch and code-mode visibility, with its listing-only `leadRender` branch (`mcp/server_inventory.go`, `mcp/server_dispatch.go`, `mcp/code_mode_catalog.go`, including its cache key), and wire dispatch to the daemon session card-open endpoint/hook.
 3. Add the dashboard SSE listener (`assets/dashboard-stream-connect.js` + card-open handler) invoking `WsPreview.open` / `WsFiles.open` with `request_id` deduplication and safe deferral until `WsCards` is mounted.
 4. Verification: Go unit + targeted `-race` tests covering a hosted lead without the dashboard-control opt-in both listing and calling the tool while `daemon.*` stays hidden and refused for it, a default lead's rendered prompt catalog naming the tool (also when no record exists yet) while a companion render and a lead-scoped worker's rendered catalog omit it and dispatch on a render server refuses it, refusal for workers, non-hosted and closed sessions, companion-body and companion-work, a supplied `session_key` never selecting another session, symlink-escape and credential-dir refusal (`~/.ssh`, `..`, outside root), queue cap (16) + TTL + drain-once on reconnect, no drain by a plain GET, a filtered stream or a stream whose opt-in asset ID is missing or outdated, a logged reason for each discarded request, no discard prompt on a preview with unsaved edits, a queued path dropped when its drain-time recheck fails, explorer reuse and `focus: false`, toolgen/golden checks, and a headless Playwright/browser test verifying live `preview` (with `line`) & `explorer` card opening plus offline-queued drain on tab mount.
+
+### Result (ecc70b135f) - 2026-12-27
+
+An open top-level hosted lead can open a file preview or an explorer card on its own session page with `ws/session.open_card`. If no page is connected, the request waits and opens on the next connect.
+
+**What landed**
+- Server (`1cfe8168af`): a per-session in-memory hub (16 requests, 30 minutes, newest focus wins), the path checks, and delivery on the session stream. The canonical path is confined to the project root and refused for credential locations, before publishing and again before each write.
+- Tool (`2bc743860c`): Tier 2, with one predicate for listing, dispatch and code mode. The `daemon.*` dashboard-control opt-in is unchanged.
+- Page (`240cb97c83`, `5feb0ca372`): opens after the board mounts, ignores repeated request IDs, reuses a matching explorer, and honours `focus: false`.
+- Review repair (`1584e5ef9b`): a lead handed off to a terminal is refused too. Test-only race fix: `ecc70b135f`.
+- Develop is merged at `c091fb0982` (`15a045a394`).
+
+**Decisions made during the work**
+- A path that starts with `~` is refused, also after links are resolved, because the page's file routes expand it to the home folder.
+- `session_key` is declared so that `ws/call` forwards it, but it never selects a session.
+- Streams of LAN viewers count as subscribers; the event carries only paths relative to the root.
+- Expiry is applied when the queue is touched, not by a timer.
+- Four tool briefs were shortened (`debug_events`, `agenda.clear`, `todo.read`, `agent.list`) so the full-lead catalog stays under its 32,000-byte cap (31,969).
+- Compatibility is T0; no release-compatibility row.
+
+**Verification** (macOS only)
+- At `15a045a394`: frontend build, typecheck and 5,551 tests; the headless `TestCardOpenBrowser`; board parity, CSS collision and asset guards. `TestScriptLineStartMetadata` fails, as it does without the page code.
+- On the repaired code: `internal/mcp` in three shards (3,625 passed, 12 skipped).
+- At `ecc70b135f`: all `TestCardOpen` tests three times under `-race`; the two reworked tests 30 times.
+- Removing a guard makes a test fail in 125 of 126 tried mutations. The one that survives is a second outside check that only a file-system race can reach.
+- Review: four large lenses on the whole range, then a second correctness round on the repair, which was clean. The test-only commit `ecc70b135f` came after that round.
+
+**Known limits**
+- A request written at the moment the page closes its connection is lost, and so are requests a page still holds when it reloads for new assets.
+- A session handed off and taken back within 30 minutes, with no page connecting in between, can still open its queued card.
+- With the board scrolled to the top, a new unfocused card joins at the head and pushes the others down. This is the existing board policy.
+- Not run: native Windows and Linux.
