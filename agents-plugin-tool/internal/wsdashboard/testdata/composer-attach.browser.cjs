@@ -138,6 +138,57 @@ async function previews(card, label) {
     if (state === 'empty') near(g.card.height, initial.card.height, label + ' after removal');
     if (state === 'both') await capture(card, label + '-previews');
   }
+  await deliveryRows(card, label, initial);
+}
+
+// Populated delivery containers must take explicit full-width tracks above .crow.
+async function deliveryRows(card, label, initial) {
+  const states = [['outbox'], ['recovery'], ['outbox', 'recovery'], ['outbox', 'recovery', 'images', 'chips']];
+  for (const state of states) {
+    await card.evaluate((el, state) => {
+      const row = el.querySelector('.crow');
+      const make = (cls, text) => {
+        const box = document.createElement('div');
+        box.className = cls;
+        box.innerHTML = '<div class="d-outbox-row"><span class="d-outbox-text">' + text + '</span><button type="button">Cancel</button></div>';
+        row.before(box);
+      };
+      // DOM order is outbox then recovery; the template must still put recovery first.
+      if (state.includes('outbox')) make('d-outbox', 'queued message');
+      if (state.includes('recovery')) make('d-outbox d-outbox-recovery', 'paused message');
+      if (state.includes('images')) el.querySelector('.cimgs').innerHTML = '<div class="ichip" style="width:56px;height:56px"></div>';
+      if (state.includes('chips')) el.querySelector('.cchips').innerHTML = '<span class="achip">notes.txt</span>';
+    }, state);
+    const g = await checkFooter(card, false, true, label + ' delivery ' + state);
+    const r = await card.evaluate(el => {
+      const rect = s => el.querySelector(s)?.getBoundingClientRect().toJSON();
+      return { outbox: rect('.d-outbox:not(.d-outbox-recovery)'), recovery: rect('.d-outbox-recovery'), row: rect('.crow'), foot: rect('.cfoot'), ctx: rect('[data-region="ctx"]'), card: el.getBoundingClientRect().toJSON(), images: rect('.cimgs'), chips: rect('.cchips') };
+    });
+    const tag = label + ' delivery ' + state;
+    let top = g.card.top + 13;
+    for (const key of ['images', 'chips', 'recovery', 'outbox']) {
+      if (!state.includes(key)) continue;
+      const box = r[key];
+      assert.ok(box.height > 0, tag + ' ' + key);
+      near(box.top, top, tag + ' ' + key + ' top');
+      near(box.left, r.row.left, tag + ' ' + key + ' left');
+      near(box.right, r.row.right, tag + ' ' + key + ' width');
+      top = box.bottom + 5;
+    }
+    near(r.row.top, top, tag + ' input');
+    assert.ok(r.foot.top >= r.row.bottom && r.ctx.top >= r.row.bottom, tag + ' footer below input');
+    assert.ok(r.foot.bottom <= r.card.bottom && r.ctx.bottom <= r.card.bottom, tag + ' footer inside card');
+    await capture(card, label + '-delivery-' + state.join('-'));
+    await card.evaluate(el => {
+      el.querySelectorAll('.d-outbox').forEach(box => { box.hidden = true; });
+      el.querySelector('.cimgs').innerHTML = '';
+      el.querySelector('.cchips').innerHTML = '';
+    });
+    const after = await checkFooter(card, false, true, tag + ' hidden');
+    near(after.row.top - after.card.top, 13, tag + ' hidden gap');
+    near(after.card.height, initial.card.height, tag + ' hidden height');
+    await card.evaluate(el => el.querySelectorAll('.d-outbox').forEach(box => box.remove()));
+  }
 }
 
 // Exercise the cascade in each hold state without sending the fixture draft.
