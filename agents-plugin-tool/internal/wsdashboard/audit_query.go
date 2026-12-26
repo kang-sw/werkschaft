@@ -117,12 +117,21 @@ type auditPage struct {
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null
-// when it is not retained) and its attached events, oldest first. Incomplete
-// means the archive scan stopped early, so a missing call may still be retained.
+// when it is not retained) and its attached events, oldest first. Two fields say
+// that something may be missing from it, and both are absent otherwise:
+//
+//   - incomplete alone: the archive scan stopped early. The same request reads
+//     further each time, so the call and older events may still turn up.
+//   - incomplete and truncated: the scan is done, but the oldest events were left
+//     out for size. The call, if retained, is there. Asking again never helps.
+//
+// An answer that is both stopped early and cut reports only the first until a
+// later request finishes the scan.
 type auditCallAnswer struct {
 	Call       *auditSummary  `json:"call"`
 	Events     []auditSummary `json:"events"`
 	Incomplete bool           `json:"incomplete,omitempty"`
+	Truncated  bool           `json:"truncated,omitempty"`
 }
 
 // indexOfID is the position of the retained event whose ID is id, or -1.

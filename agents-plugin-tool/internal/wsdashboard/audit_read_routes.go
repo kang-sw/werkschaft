@@ -141,7 +141,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 			return auditReadError(err)
 		}
 		summaries := pageSummaries(page)
-		ans := auditCallAnswer{Events: []auditSummary{}, Incomplete: page.Incomplete}
+		ans := auditCallAnswer{Events: []auditSummary{}, Incomplete: page.Incomplete || page.Truncated, Truncated: page.Truncated && !page.Incomplete}
 		for i, ev := range page.Events {
 			if ans.Call == nil && ev.CallID == call[0] && isAuditCall(&ev) {
 				s := summaries[i]

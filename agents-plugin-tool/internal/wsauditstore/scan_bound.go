@@ -23,6 +23,10 @@ const (
 	// lineCaptureBytes bounds the archived lines one page attempt keeps for
 	// decoding when the query sets no MaxBytes.
 	lineCaptureBytes = 8 << 20
+	// callSelectionBytes bounds the encoded records of one call lookup: 4
+	// concurrent reads of the largest call the scan budget reaches then grow the
+	// heap by about 190 MiB, against 310 MiB at 24 MiB.
+	callSelectionBytes = 16 << 20
 	// sinceSealMargin allows for clock differences between event times and seals.
 	sinceSealMargin = 5 * time.Minute
 )
@@ -56,6 +60,18 @@ func (s *Store) lineCaptureBudget(q EventReadQuery) int64 {
 		return s.opts.lineCaptureBytes
 	}
 	return lineCaptureBytes
+}
+
+// callSelectionLimit is 0 for every query but a budgeted call lookup without
+// limits of its own.
+func (s *Store) callSelectionLimit(q EventReadQuery) int64 {
+	if q.CallID == "" || q.After != "" || q.Scan != ScanBudgeted || q.MaxRecords > 0 || q.MaxBytes > 0 {
+		return 0
+	}
+	if s.opts.callSelectionBytes > 0 {
+		return s.opts.callSelectionBytes
+	}
+	return callSelectionBytes
 }
 
 func (b *scanBudget) allows() bool {

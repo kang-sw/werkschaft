@@ -46,6 +46,10 @@ type EventPage struct {
 	// direction: the EventAddress of the oldest scanned event, or the newest one
 	// for an After page. It is "" when no scanned segment held an event.
 	Resume string
+	// Truncated reports that a call lookup dropped its oldest matches, other
+	// than the call event, for size. Unlike Incomplete, reading again cannot
+	// bring them back. Both may be set.
+	Truncated bool
 }
 
 var pageSnapshotGap = func() {} // test seam between generation and inventory
@@ -212,7 +216,11 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	maxRecords := q.MaxRecords
 	// One metadata-only lookahead proves End, without decoding another body.
 	lim := WindowReadLimits{MaxRecords: maxRecords, MaxBytes: q.MaxBytes}
-	all := recordSelection{limits: lim}
+	callLimit := s.callSelectionLimit(q)
+	selection := func() recordSelection {
+		return recordSelection{limits: lim, callID: q.CallID, callBytes: callLimit}
+	}
+	all := selection()
 	defer all.clear()
 	cursor := q.Before
 	if ascending {
@@ -229,7 +237,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			// Retry from fresh selection state: an archive cursor keeps the
 			// historical oldest-first semantics.
 			all.clear()
-			all.truncated = false
+			all.truncated, all.cut = false, false
 			anyEvent, olderMatches = false, false
 			oldest, newest = eventIndex{}, eventIndex{}
 			visited, proofs, history = nil, nil, nil
@@ -267,7 +275,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			if err := ctx.Err(); err != nil {
 				return EventPage{}, err
 			}
-			local := recordSelection{limits: lim}
+			local := selection()
 			seenCursor := page.CursorFound
 			more := false
 			callSelected := false
@@ -420,16 +428,17 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 				page.End = page.End && !local.truncated
 			} else {
 				// Merge the older source before the already-selected newer suffix.
-				merged := recordSelection{limits: lim, truncated: all.truncated || local.truncated}
-				for _, ref := range local.refs {
+				merged := selection()
+				merged.truncated, merged.cut = all.truncated || local.truncated, all.cut || local.cut
+				for _, ref := range local.list() {
 					merged.add(ref)
 				}
-				for _, ref := range all.refs {
+				for _, ref := range all.list() {
 					merged.add(ref)
 				}
 				all.clear()
 				all = merged
-				page.End = !all.truncated
+				page.End = !all.truncated && !all.cut
 			}
 			local.clear()
 			if more {
@@ -473,6 +482,9 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	if !page.CursorFound {
 		return page, nil
 	}
+	page.Truncated = all.cut
+	// One owner per line, or decoding could not release the call's.
+	all.refs, all.call = all.list(), nil
 	evs, err := s.decodeRefs(ctx, all.refs, reuse.slot, stats)
 	if err != nil {
 		return EventPage{}, err

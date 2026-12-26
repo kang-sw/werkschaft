@@ -74,17 +74,52 @@ type recordSelection struct {
 	bytes     int64
 	truncated bool
 	limits    WindowReadLimits
-	kept      int64 // bytes of the refs' lines
+	kept      int64 // bytes of the refs' lines, call included
 	bare      int   // no ref before this index has a line
+
+	// callBytes, when set, bounds a lookup of callID by dropping its oldest
+	// matches. Unlike limits, it spares the first call event, which moves to
+	// call, and does not end the scan: that event may be in an older segment.
+	callID    string
+	callBytes int64
+	call      *recordRef // precedes refs
+	cut       bool       // callBytes dropped a match
 }
 
 func (q *recordSelection) clear() {
 	for _, r := range q.refs {
 		r.release()
 	}
-	q.refs = nil
+	if q.call != nil {
+		q.call.release()
+	}
+	q.refs, q.call = nil, nil
 	q.bytes, q.kept, q.bare = 0, 0, 0
 }
+
+// list returns the selected refs, oldest first.
+func (q *recordSelection) list() []recordRef {
+	if q.call == nil {
+		return q.refs
+	}
+	return append([]recordRef{*q.call}, q.refs...)
+}
+
+// shift removes the oldest of refs, which the caller then owns.
+func (q *recordSelection) shift() recordRef {
+	old := q.refs[0]
+	q.refs[0] = recordRef{}
+	q.refs = q.refs[1:]
+	q.bare = max(0, q.bare-1)
+	return old
+}
+
+func (q *recordSelection) drop(r recordRef) {
+	q.bytes -= int64(r.entry.size)
+	q.kept -= int64(len(r.line))
+	r.release()
+}
+
 func (q *recordSelection) add(r recordRef) {
 	r.retain()
 	r.scan = nil
@@ -92,14 +127,18 @@ func (q *recordSelection) add(r recordRef) {
 	q.bytes += int64(r.entry.size)
 	q.kept += int64(len(r.line))
 	for len(q.refs) > 0 && ((q.limits.MaxRecords > 0 && len(q.refs) > q.limits.MaxRecords) || (q.limits.MaxBytes > 0 && q.bytes > q.limits.MaxBytes)) {
-		old := q.refs[0]
-		q.refs[0] = recordRef{}
-		q.refs = q.refs[1:]
-		q.bytes -= int64(old.entry.size)
-		q.kept -= int64(len(old.line))
-		q.bare = max(0, q.bare-1)
-		old.release()
+		q.drop(q.shift())
 		q.truncated = true
+	}
+	for q.callBytes > 0 && q.bytes > q.callBytes && len(q.refs) > 0 {
+		old := q.shift()
+		if e := old.entry; q.call == nil && e.CallID == q.callID && IsCallEvent(e.CallID, e.Kind, e.Subkind) {
+			parked := old
+			q.call = &parked
+			continue
+		}
+		q.drop(old)
+		q.cut = true
 	}
 }
 
@@ -112,10 +151,13 @@ func (q *recordSelection) keepLine(scan []byte, room int64) {
 		return
 	}
 	for q.kept+n > room {
-		r := &q.refs[q.bare]
+		r := q.call
+		if q.bare < len(q.refs)-1 {
+			r = &q.refs[q.bare]
+			q.bare++
+		}
 		q.kept -= int64(len(r.line))
 		r.line = nil
-		q.bare++
 	}
 	q.refs[len(q.refs)-1].line = bytes.Clone(scan)
 	q.kept += n

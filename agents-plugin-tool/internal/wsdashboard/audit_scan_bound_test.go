@@ -98,6 +98,7 @@ type boundedOut struct {
 	Call       map[string]any `json:"call"`
 	Error      string         `json:"error"`
 	Incomplete bool           `json:"incomplete"`
+	Truncated  bool           `json:"truncated"`
 }
 
 func TestAuditCallScanArchivesOpenedIndependentOfDepth(t *testing.T) {
@@ -173,6 +174,62 @@ func TestAuditScanBudgetReportsIncomplete(t *testing.T) {
 	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "incomplete") {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
+}
+
+// stubPageAudit answers every read with one page.
+type stubPageAudit struct {
+	*fixtureAudit
+	page wsauditstore.EventPage
+}
+
+func (f *stubPageAudit) ReadPage(context.Context, string, wsauditstore.EventReadQuery) (wsauditstore.EventPage, error) {
+	return f.page, nil
+}
+
+// A client asks again after incomplete alone, and never after truncated.
+func TestAuditCallAnswerMarks(t *testing.T) {
+	for _, tc := range []struct {
+		incomplete, truncated bool
+		want                  string
+	}{
+		{false, false, `{"call":null,"events":[]}`},
+		{true, false, `{"call":null,"events":[],"incomplete":true}`},
+		{false, true, `{"call":null,"events":[],"incomplete":true,"truncated":true}`},
+		{true, true, `{"call":null,"events":[],"incomplete":true}`},
+	} {
+		fx := &stubPageAudit{&fixtureAudit{}, wsauditstore.EventPage{CursorFound: true, Incomplete: tc.incomplete, Truncated: tc.truncated}}
+		rec := auditGet(t, &Daemon{log: io.Discard, auditRead: fx}, http.MethodGet, "/s/sess/audit/events?call=c")
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != tc.want {
+			t.Errorf("incomplete=%t truncated=%t: %d %s", tc.incomplete, tc.truncated, rec.Code, got)
+		}
+	}
+}
+
+func TestAuditCallLargerThanItsLimit(t *testing.T) {
+	body := strings.Repeat("x", 1<<20) // the longest an append stores whole
+	event := func(i int, kind wsaudit.Kind) wsaudit.Envelope {
+		ev := auditEv(i, kind, auditBase.Add(time.Duration(i)*time.Second))
+		ev.CallID, ev.Out = "big", body
+		return ev
+	}
+	var results []wsaudit.Envelope
+	for i := 2; i <= 21; i++ {
+		results = append(results, event(i, wsaudit.KindToolResult))
+	}
+	// 16 MiB holds 15 such records, the call among them.
+	d := auditDaemon(auditSegmentStore(t, [][]wsaudit.Envelope{{event(1, wsaudit.KindToolCall)}, results}))
+	ans := auditJSON[boundedOut](t, d, "/s/sess/audit/events?call=big", 200)
+	if !ans.Incomplete || !ans.Truncated || ans.Call == nil || ans.Call["id"] != "e1" {
+		t.Fatal(ans.Incomplete, ans.Truncated, ans.Call)
+	}
+	sameIDs(t, "events", ans.ids(), auditIDRange(8, 21))
+
+	d = auditDaemon(auditSegmentStore(t, nil, append([]wsaudit.Envelope{event(1, wsaudit.KindToolCall)}, results...)...))
+	ans = auditJSON[boundedOut](t, d, "/s/sess/audit/events?call=big&include_archived=0", 200)
+	if !ans.Incomplete || !ans.Truncated || ans.Call == nil || ans.Call["id"] != "e1" {
+		t.Fatal(ans.Incomplete, ans.Truncated, ans.Call)
+	}
+	sameIDs(t, "RAW events", ans.ids(), auditIDRange(8, 21))
 }
 
 func TestAuditCallRepeatReachesPastBudget(t *testing.T) {

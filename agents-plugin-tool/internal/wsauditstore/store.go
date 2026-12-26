@@ -101,9 +101,10 @@ type Options struct {
 	callIndexBytes int
 	callIndexHash  func(string) uint64
 	// Scan budget seams; zero selects the production constants.
-	scanArchives      int
-	scanInflatedBytes int64
-	lineCaptureBytes  int64
+	scanArchives       int
+	scanInflatedBytes  int64
+	lineCaptureBytes   int64
+	callSelectionBytes int64
 	// Archive scan slot seams; zero selects the production constant.
 	archiveScanSlots   int
 	archiveSlotWaiting func()
