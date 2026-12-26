@@ -147,7 +147,14 @@
       "registered_at": "2026-11-21T09:35:55Z"
     },
     "261122-bug-ws-agent-startup-scan-double-start": {
-      "registered_at": "2026-11-22T12:55:56Z"
+      "registered_at": "2026-11-22T12:55:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:14:29Z"
+      }
     },
     "261122-feat-werkschaft-tray-notifications-full-quit": {
       "registered_at": "2026-11-21T15:44:25Z"
