@@ -658,7 +658,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:02:04Z"
+        "touched_at": "2026-12-26T17:02:39Z",
+        "impl": {
+          "branch": "impl/develop/bunny-that-prone"
+        }
       }
     },
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
