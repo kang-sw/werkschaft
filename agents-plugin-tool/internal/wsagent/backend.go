@@ -357,7 +357,9 @@ type turnStartDependent interface {
 
 // workerRecoverer reconciles a worker's saved messages after a replay gap.
 // This is separate from turnProber: knowing a harness is idle alone cannot
-// recover a child's final reply or which steered messages it took.
+// recover a child's final reply or which steered messages it took. A Codex
+// worker has none: its saved turn arrives on the mapped stream, which alone
+// settles it (codexTurnRead).
 type workerRecoverer interface {
 	turnProber
 	recoveryReply(startedAt int64) (message, turnErr string, taken []string, err error)
@@ -599,6 +601,9 @@ type Event struct {
 	// to. It is separate from TurnID, which filters events against a durable
 	// turn.
 	codexTurnID string
+	// codexRead is the answer to a worker's read of its open Codex turn. It
+	// comes alone first. A finished turn's TurnEnd then carries it again.
+	codexRead *codexTurnRead
 	// Approval is a tool permission prompt now waiting; ApprovalDone names
 	// one (by request id) that is settled: withdrawn by the harness, or its
 	// tool call returned.

@@ -682,6 +682,9 @@ type conv struct {
 	// codexTurnLoss is the holder and boundary of a worker turn that may have
 	// lost records: a later start cannot be told apart from that turn's own.
 	codexTurnLoss codexWorkerTurn
+	// codexRead is the recovery of the open worker turn from Codex's saved
+	// history, while wrapHold waits for it.
+	codexRead     codexReadState
 	wrapHold      bool
 	wrapTurnSeen  bool
 	wrapGraceC    <-chan time.Time

@@ -219,6 +219,10 @@ func (c *conv) handle(ev Event) {
 		c.clearLoginFailureOnActivity(quiet)
 	}
 	switch {
+	case ev.codexRead != nil && !ev.TurnEnd:
+		if !quiet {
+			c.handleCodexRead(ev.codexRead)
+		}
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
 	case ev.ReplayDone:
@@ -421,6 +425,9 @@ func (c *conv) handle(ev Event) {
 			c.cancelFoldedTurn()
 		}
 		if beforeTask {
+			return
+		}
+		if !quiet && !c.settlesCodexTurn(ev) {
 			return
 		}
 		if !quiet && c.degenerationConsumeTurnEnd(ev) {

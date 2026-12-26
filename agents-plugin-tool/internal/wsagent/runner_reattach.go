@@ -242,7 +242,7 @@ func (c *conv) checkReattach() {
 		// it ends the held process first (retireHolder).
 		reason := "rejoin: " + c.rejoinErr
 		c.rejoinErr = ""
-		c.recoveryFailed(reason)
+		c.failCodexWorkerRecovery(reason)
 		return
 	}
 	if !c.replaying || c.replayAsked || c.proc == nil || !c.r.scanDone() {
@@ -295,7 +295,7 @@ func (c *conv) checkReattach() {
 							rec.HandedOffAt = ""
 						}
 					})
-					c.recoveryFailedOn(hp, held, "held process association does not match the worker record")
+					c.failCodexWorkerRecoveryOn(hp, held, "held process association does not match the worker record")
 					c.crossHarnessRetired()
 					return
 				}
@@ -559,7 +559,11 @@ func (c *conv) replayDone(lost bool) {
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
 			c.refreshHolding()
-			c.probeWorkerRecovery()
+			if c.codexWorker() {
+				c.probeWrapHold()
+			} else {
+				c.probeWorkerRecovery()
+			}
 			return
 		}
 	}
@@ -826,8 +830,13 @@ func (c *conv) probeWorkerRecovery() {
 // probeWrapHold asks a harness that can tell (turnProber) whether a turn
 // runs, so a rejoin's hold does not wait for a turn end an idle harness
 // never sends. The ask runs off the loop, whose events it may wait behind;
-// its answer comes back to the loop (wrapProbed).
+// its answer comes back to the loop (wrapProbed). An open Codex worker turn
+// needs more than that answer and is read instead.
 func (c *conv) probeWrapHold() {
+	if c.codexRecovering() && !(c.proc == nil && c.spawning) {
+		c.readCodexTurn()
+		return
+	}
 	if c.proc == nil {
 		// A stale callback or an attach still being admitted must not settle
 		// an unrelated conversation. Only this held, non-spawning path has a

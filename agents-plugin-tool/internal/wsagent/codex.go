@@ -199,6 +199,11 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"
 	mapper.worker = spec.Lead == nil
 	mapper.rigStudio = spec.Lead != nil && spec.Lead.RigStudio
+	if attach && mapper.worker {
+		// Before the replay starts, so that it can map this turn's items
+		// although its start left the ring.
+		mapper.seedWorkerTurn(spec.Holder.codexWorkerTurnID)
+	}
 	if attach {
 		// The holder may have dropped a reply the earlier daemon already
 		// wrote. Read its durable identity once at reattach; steady-state
@@ -298,7 +303,14 @@ func (p *codexProcess) call(kind, method string, params map[string]any) (json.Ra
 }
 
 func (p *codexProcess) callContext(ctx context.Context, kind, method string, params map[string]any) (json.RawMessage, error) {
-	id := "wsc/" + kind + "/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	return p.requestIDContext(ctx, p.requestID(kind), method, params)
+}
+
+func (p *codexProcess) requestID(kind string) string {
+	return "wsc/" + kind + "/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+}
+
+func (p *codexProcess) requestIDContext(ctx context.Context, id, method string, params map[string]any) (json.RawMessage, error) {
 	return p.requestBodyIDContext(ctx, id, method, map[string]any{"method": method, "params": params}, codexRequestTimeout)
 }
 
@@ -777,7 +789,7 @@ func (p *codexProcess) Steer(text string) error {
 		})
 		return err
 	}
-	id := "wsc/control/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	id := p.requestID("control")
 	return p.writeLine(map[string]any{"id": id, "method": "turn/steer", "params": map[string]any{
 		"threadId": session, "expectedTurnId": turn, "input": codexInput(text),
 	}})
@@ -788,7 +800,7 @@ func (p *codexProcess) steerCompaction(text string) (string, error) {
 	if turn == "" {
 		return "", ErrUnsupported
 	}
-	id := "wsc/compactSteer/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	id := p.requestID("compactSteer")
 	return id, p.writeLine(codexProtocol{}.requestLine(id, map[string]any{"method": "turn/steer", "params": map[string]any{
 		"threadId": session, "expectedTurnId": turn, "input": codexInput(text),
 	}}))
@@ -859,10 +871,14 @@ func (p *codexProcess) RunCommand(command wsinbox.Command) error {
 
 // TurnRunning reconciles a ring gap in stream order. The mapper emits the
 // recovered final answer before TurnEnd, and the probe result is coordinated
-// with that mapped settlement by the runner.
+// with that mapped settlement by the runner. An open worker turn is read by
+// readTurn instead.
 func (p *codexProcess) TurnRunning() (bool, error) {
-	session := p.m.session()
-	raw, err := p.call("recover", "thread/read", map[string]any{"threadId": session, "includeTurns": true})
+	session, id := p.m.session(), p.requestID("recover")
+	if p.worker {
+		p.m.expectIdleRead(id)
+	}
+	raw, err := p.readThread(id)
 	if err != nil {
 		return true, err
 	}
@@ -873,6 +889,12 @@ func (p *codexProcess) TurnRunning() (bool, error) {
 		return true, fmt.Errorf("parse thread/read: %w", err)
 	}
 	return codexTurnRunning(response.Thread, session)
+}
+
+// readThread asks for the thread's whole history under a request id the mapper
+// knows.
+func (p *codexProcess) readThread(id string) (json.RawMessage, error) {
+	return p.requestIDContext(context.Background(), id, "thread/read", map[string]any{"threadId": p.m.session(), "includeTurns": true})
 }
 
 // recoveryStreamOwnsSettlement marks Codex's FIFO mapped thread/read stream

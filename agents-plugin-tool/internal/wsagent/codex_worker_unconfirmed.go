@@ -62,9 +62,15 @@ func (r *Runner) openConversation(id string) bool {
 // reaches the log and the parent, so it must not carry a raw RPC error. It runs
 // in the loop.
 func (c *conv) failCodexWorkerRecovery(reason string) {
+	c.failCodexWorkerRecoveryOn(c.proc, c.rec.HolderID, reason)
+}
+
+// failCodexWorkerRecoveryOn is failCodexWorkerRecovery for a caller that
+// already dropped proc or holder from the conversation.
+func (c *conv) failCodexWorkerRecoveryOn(proc any, holder, reason string) {
 	rec := c.record()
 	if len(c.steered) == 0 || rec.Backend != BackendCodex || rec.Lead || rec.Parent == nil || !rec.TurnOpen {
-		c.recoveryFailed(reason)
+		c.recoveryFailedOn(proc, holder, reason)
 		return
 	}
 	failed := c.steered
@@ -102,7 +108,7 @@ func (c *conv) failCodexWorkerRecovery(reason string) {
 		c.finishSteerClaims(claims, saved == nil)
 	}
 	c.tellUnconfirmed(failed, *rec.Parent, c.pendingSettlement == nil)
-	c.recoveryFailed(fmt.Sprintf("%s; delivery of steer sequence %s is unconfirmed, so check with the worker before sending that input again", reason, joinSeqs(seqs)))
+	c.recoveryFailedOn(proc, holder, fmt.Sprintf("%s; delivery of steer sequence %s to worker %s is unconfirmed, so check with the worker before sending that input again", reason, joinSeqs(seqs), AgentAddress(rec.ReplyID)))
 }
 
 // dropUnanswered removes the steers with these sequence numbers, accepted or

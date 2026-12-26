@@ -62,8 +62,24 @@ func settledFirstWorkerTurn(t *testing.T, h *leadHarness, backend string) (id, h
 	return id, holder
 }
 
+// stopReplayDaemon ends the daemon. The next one finds a Codex server that
+// refuses to read the thread, unless the test gave it a history: the fake drops
+// an empty answer, which would leave the request to its timeout.
 func stopReplayDaemon(h *leadHarness) {
 	h.runner.Close()
+	h.holders.set(func() {
+		base := h.holders.acp
+		if base == nil {
+			return
+		}
+		h.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+			result, refusal, ok := base(holder, method, params)
+			if method == "thread/read" && result == "" && refusal == "" {
+				refusal = "no saved history"
+			}
+			return result, refusal, ok
+		}
+	})
 	h.holders.restart()
 }
 
@@ -192,12 +208,12 @@ func recoveryFailureLog(t *testing.T, h *leadHarness) recoveryFailureLine {
 func assertSecondTurnRecoveryFailed(t *testing.T, h *leadHarness, got *reports, backend, id, holder, mode string, next, turnStart uint64) {
 	t.Helper()
 	assertSecondTurnSettledOnce(t, h, got, id, TurnFailed, replayUnreconcilable)
-	assertReplayRecoveryFailure(t, h, backend, id, holder, mode, next, turnStart)
+	assertReplayRecoveryFailure(t, h, backend, id, holder, mode, next, turnStart, replayUnreconcilable)
 }
 
 // assertReplayRecoveryFailure: the holder is stopped once, and one log line
 // names it, its first sequence and the turn's boundary.
-func assertReplayRecoveryFailure(t *testing.T, h *leadHarness, backend, id, holder, mode string, next, turnStart uint64) {
+func assertReplayRecoveryFailure(t *testing.T, h *leadHarness, backend, id, holder, mode string, next, turnStart uint64, reason string) {
 	t.Helper()
 	if h.holders.opCount("stop "+holder) != 1 {
 		t.Fatalf("the unrecoverable holder was not stopped once: %v", h.holders.opList())
@@ -209,7 +225,7 @@ func assertReplayRecoveryFailure(t *testing.T, h *leadHarness, backend, id, hold
 	}
 	applied := line.applied
 	line.applied = 0
-	if want := (recoveryFailureLine{id: id, backend: backend, holder: holder, first: first, turnStart: turnStart, reason: replayUnreconcilable}); line != want {
+	if want := (recoveryFailureLine{id: id, backend: backend, holder: holder, first: first, turnStart: turnStart, reason: reason}); line != want {
 		t.Fatalf("recovery failure line = %+v, want %+v", line, want)
 	}
 	if applied == 0 {
@@ -469,6 +485,16 @@ func TestWorkerReplayPreTurnSteer(t *testing.T) {
 						rec.HolderSeq--
 					}
 				})
+				var sends atomic.Int32
+				h.holders.set(func() {
+					base := h.holders.acp
+					h.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
+						if method == "turn/start" || method == "turn/steer" {
+							sends.Add(1)
+						}
+						return base(holder, method, params)
+					}
+				})
 				next := boundary + 1
 				loseReplayBefore(h, holder, mode, next)
 				rejoinReplayDaemon(t, h)
@@ -476,23 +502,22 @@ func TestWorkerReplayPreTurnSteer(t *testing.T) {
 					assertOpenTurnContinues(t, h, got, id, holder, 1)
 					return
 				}
-				// The failed turn returns the steer to the queue, which starts
-				// the next turn in a new process: the record is open again.
-				wstestutil.Wait(t, "requeued steer starts the next turn", func() (bool, string) {
-					rec := h.record(id)
-					starts := h.holders.acpInputs(rec.HolderID, "turn/start")
-					return rec.HolderID != holder && rec.TurnOpen && len(starts) == 1 && strings.Contains(string(starts[0]), "earlier steer"),
-						fmt.Sprintf("holder=%q open=%v starts=%s", rec.HolderID, rec.TurnOpen, starts)
-				})
-				h.quiesce(id)
-				if mails := got.lead(); len(mails) != 2 || len(got.list()) != 2 || !strings.HasPrefix(mails[1].env.Content, "turn "+TurnFailed) ||
-					!strings.Contains(mails[1].env.Content, replayUnreconcilable) {
-					t.Fatalf("child mail = %+v, want the first result and one failure", got.list())
+				// No usable history shows whether the turn took the steer, so it
+				// fails with the turn and is not sent again.
+				reason := replayUnreconcilable + "; delivery of steer sequence 1 to worker " + AgentAddress(id) +
+					" is unconfirmed, so check with the worker before sending that input again"
+				assertSecondTurnSettledOnce(t, h, got, id, TurnFailed, reason)
+				assertReplayRecoveryFailure(t, h, BackendCodex, id, holder, mode, next, boundary, reason)
+				rec := h.record(id)
+				if len(rec.Steered)+len(rec.Reports)+len(rec.Mail)+len(rec.Queued) != 0 {
+					t.Fatalf("the unconfirmed steer is still pending: %+v", rec)
 				}
-				if rec := h.record(id); len(rec.Steered) != 0 || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed {
-					t.Fatalf("after recovery failure: steered=%+v last=%+v", rec.Steered, rec.LastTurn)
+				if spawns, n := h.holders.opCount("spawn"), sends.Load(); spawns != 1 || n != 0 {
+					t.Fatalf("spawns=%d sends=%d after the rejoin, want no resend: %v", spawns, n, h.holders.opList())
 				}
-				assertReplayRecoveryFailure(t, h, BackendCodex, id, holder, mode, next, boundary)
+				if shown := fmt.Sprintf("%+v %s", got.list(), h.log.String()); strings.Contains(shown, "earlier steer") {
+					t.Fatalf("the failure shows the steer's text: %s", shown)
+				}
 			})
 		}
 	}

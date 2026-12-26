@@ -69,7 +69,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	c.holdForLever(false)
 	c.interruptAsked = false
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
-	if c.replaying && c.rec.Parent != nil {
+	if c.replaying && c.rec.Parent != nil && !c.failEndedCodexTurn() {
 		// Apply any completed replayed turn before handling an exited child.
 		if c.rec.TurnOpen && !c.turn && c.replayBoundary {
 			c.settleReplayedTurn()
@@ -131,6 +131,8 @@ func (c *conv) processGone() {
 	c.clearWorkerRejoin()
 	resumeCut := c.canRecoverFrozenCut()
 	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
+	// Before the record forgets the holder, which the failure names.
+	failed := !resumeCut && c.failGoneCodexTurn()
 	c.update(func(rec *Record) {
 		rec.resetHolder("", 0)
 		if !rec.Lead {
@@ -149,7 +151,7 @@ func (c *conv) processGone() {
 		c.stopCompactWatchdog()
 		c.compacting, c.compactCommand, c.compactResume = false, false, false
 		c.restorePendingCompaction(c.rec.PendingCompaction)
-	} else {
+	} else if !failed {
 		c.interrupted()
 	}
 	c.processEnded()
@@ -199,6 +201,9 @@ func (c *conv) processEnded() {
 // tryWorkerMCPPark, then successful Close, holder StopError and holder
 // release). It is still revalidated at cleanup; every negative voids.
 func (c *conv) processEndedEvidence(parked *mcpToken) {
+	if c.failEndedCodexTurn() {
+		return // the failure ran this cleanup
+	}
 	c.disarmWrapHoldCancelGrace()
 	c.disarmSupersededRecycle()
 	degenerationEnded := false
