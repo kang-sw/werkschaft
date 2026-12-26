@@ -415,6 +415,31 @@ func TestSelfMetricsStopWinsQueuedTick(t *testing.T) {
 	}
 }
 
+func TestSelfMetricsRationaleCorpusCounters(t *testing.T) {
+	d, _, _ := selfMetricsFixture(t, nil)
+	corpus := func() string {
+		t.Helper()
+		var body struct {
+			Current struct {
+				Subsystems map[string]json.RawMessage
+			}
+		}
+		w := selfMetricsRequest(d, "GET", "")
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("metrics: %d %s", w.Code, w.Body.String())
+		}
+		return string(body.Current.Subsystems["rationale_corpus"])
+	}
+	d.rationaleCorpusCache = selfMetricsRecordCacheSource{counts: map[string]int64{"entries": 1, "bytes": 2048}}
+	if got := corpus(); got != `{"bytes":2048,"entries":1}` {
+		t.Fatalf("rationale_corpus=%s", got)
+	}
+	d.rationaleCorpusCache = selfMetricsRecordCacheSource{}
+	if got := corpus(); got != "{}" {
+		t.Fatalf("nil counters rationale_corpus=%s", got)
+	}
+}
+
 type selfMetricsRecordCacheSource struct {
 	*fakeSource
 	counts map[string]int64
