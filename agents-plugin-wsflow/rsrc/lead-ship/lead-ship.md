@@ -110,7 +110,8 @@ starting a review.
      behavior delta, including integration conflict resolutions, before
      declaring the publish SHA. For every release, confirm version, tag,
      publish targets and SHA with the user, plus the cut and release branch
-     for a cut-point release, and show the handler's follow-up result. Wait for explicit approval, then send
+     for a cut-point release, and show the handler's follow-up result. Wait
+     for explicit approval, then send
      `Approved: <release-head SHA>; scope: <publish sequence>`, using the
      sequence the handler listed.
    - Other `ask-user` → ask the user and relay the answer.

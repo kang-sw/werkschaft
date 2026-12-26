@@ -96,34 +96,36 @@ order:
 4. **Cut** (cut point given) → run `Cut` at the cut point. If any release
    target is not an ancestor of the cut point, run `Merge release target` on
    the release branch (none declared → `blocked`).
-5. **Follow-ups** (unless `none`) →
-   `{{.McpNamespace}}/git.followups(category: "review", min_level: "minor",
-   range: <Follow-ups range>)`. Re-check each `important` or `critical` item
-   against the release head: still valid → it stays open; fixed or its target
-   gone → put its id in `resolves` on the first release commit, whoever makes
-   it (a child making it gets the ids in its task), or on a `chore(review)`
-   commit when the release makes no other commit. `minor` items are listed
-   only. Report the result under `result:`; it never stops the release.
-6. **Release commits** → the version bump the strategy calls for, on the
+5. **Release commits** → the version bump the strategy calls for, on the
    release branch, then any release prose the config asks for.
-7. **Build** → run each build or package command and each CI run the config
+6. **Build** → run each build or package command and each CI run the config
    names. A CI run counts only when its head SHA equals `<release-head>`. When
    Build needs the tag, first create it locally in `Tag`'s format on
    `<release-head>`; if the head later moves, recreate it on the new head.
-8. **Final Gate** → at the step the config labels Final Gate, or else right
+7. **Final Gate** → at the step the config labels Final Gate, or else right
    before the first of `Promote`, `Publish`, or a tag push: record
    `<release-head>` (`git rev-parse HEAD` in the release checkout) and stop
    `ask-user`.
-9. **Publish** (after `Approved:`) → if the approval's `scope` differs from the
+8. **Publish** (after `Approved:`) → if the approval's `scope` differs from the
    sequence you listed at the Final Gate, stop `ask-user`. Immediately before
    the first target promotion or publish push, confirm that the release head,
    and the release branch tip if pushed, equal the approved SHA; on mismatch
    stop `ask-user` with the new head and its delta. Then create the tag if it
    does not exist yet, and run `Promote`, `Publish`, the tag push when
    `Push: yes`, and any release monitoring the config names.
-10. **Post-ship** → run its steps and `Merge back`, release the checkout with
-    `{{.McpNamespace}}/worktree.release` if you acquired it, and report
-    `done`. On any earlier stop, keep the checkout.
+9. **Post-ship** → run its steps and `Merge back`, release the checkout with
+   `{{.McpNamespace}}/worktree.release` if you acquired it, and report `done`.
+   On any earlier stop, keep the checkout.
+
+Whatever order the config states, re-check follow-ups unless `Follow-ups:`
+is `none`, after **Cut** and before the first release commit:
+`{{.McpNamespace}}/git.followups(category: "review", min_level: "minor",
+range: <Follow-ups range>)`. Re-check each `important` or `critical` item
+against the release head: still valid → it stays open; fixed or its target
+gone → put its id in `resolves` on the first release commit, whoever makes it
+(a child making it gets the ids in its task), or on a `chore(review)` commit
+when the release makes no other commit. `minor` items are listed only. Report
+the result under `result:`; it never stops the release.
 
 ## Delegation
 

@@ -236,8 +236,8 @@ func TestServeStdioReviewMarkerGateFactsReportedWithOpenClaims(t *testing.T) {
 			t.Fatalf("open claims must not suppress %s: %v", k, reviewMarkerKeys(keys))
 		}
 	}
-	if v.Candidate != c || gateFactsCount(t, v) != e.revCount(b+".."+c) {
-		t.Fatalf("facts with open claims = %+v", v)
+	if v.Candidate != c || gateFactsCount(t, v) != e.revCount(b+".."+c) || v.EligibleCut != b {
+		t.Fatalf("facts with open claims = %+v, want eligible_cut at the pass frontier %s", v, b)
 	}
 }
 
@@ -278,6 +278,16 @@ func TestServeStdioReviewMarkerGateFactsUnresolvableCandidateFailsBeforeBootstra
 			if _, err := os.Stat(wsreview.LedgerPath(e.root)); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("candidate %q: ledger created or unreadable (%v); candidate must resolve before bootstrap", cand, err)
 			}
+		}
+	}
+	// A present non-string candidate is a visible error, never the legacy shape.
+	for _, cand := range []any{123, true} {
+		text, failed := e.call(map[string]any{"candidate": cand, "bootstrap": true, "format": "json"})
+		if !failed || !strings.Contains(text, "candidate") {
+			t.Fatalf("non-string candidate %v: isError=%v text=%q, want visible error", cand, failed, text)
+		}
+		if _, err := os.Stat(wsreview.LedgerPath(e.root)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("non-string candidate %v: ledger created (%v)", cand, err)
 		}
 	}
 }

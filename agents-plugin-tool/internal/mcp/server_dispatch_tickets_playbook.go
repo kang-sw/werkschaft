@@ -262,6 +262,11 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	// Resolve the candidate before any bootstrap write so an unresolvable
 	// candidate never creates a ledger.
 	candidateSHA := ""
+	if v, present := args["candidate"]; present && v != nil {
+		if _, ok := v.(string); !ok {
+			return toolTextResponse(id, "", fmt.Errorf("review.marker: candidate must be a revision string, got %T", v))
+		}
+	}
 	if raw, _ := args["candidate"].(string); strings.TrimSpace(raw) != "" {
 		if candidateSHA, err = resolveReviewMarkerCandidate(ctx, s.gitRunner(), root, strings.TrimSpace(raw)); err != nil {
 			return toolTextResponse(id, "", err)
