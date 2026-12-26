@@ -31,33 +31,41 @@ const [login, selectedSession, siblingSession] = process.argv.slice(2);
       data:{scope:'global', key:'dashboard.port', value:9000000}});
     assert.equal(invalid.status(), 400);
 
-    // Settings opens on the account section by default.
-    await frame.locator('[data-settings-section=workflow]').click();
-    const profile = row('workflow.profile');
-    await profile.locator('[data-settings-option=orchestrate]').click();
+    // workflow.profile is hidden from Settings (surface=deprecated), so the save,
+    // harness-bucket and reset flow runs on a visible harness-selector choice.
+    await frame.locator('[data-settings-section=hosted]').click();
+    const quota = row('agent.quota_continuation');
+    await quota.locator('[data-settings-option=auto]').click();
     let mutation = page.waitForResponse(r => r.url() === api + 'set');
-    await profile.locator('button[type=submit]').click();
+    await quota.locator('button[type=submit]').click();
     assert.equal((await mutation).status(), 200);
-    await profile.locator('.inline-warn').waitFor();
-    await profile.locator('[data-settings-bucket=codex]').click();
-    assert.equal(await profile.locator('[data-settings-option=orchestrate]').getAttribute('aria-pressed'), 'true');
-    await profile.locator('[data-settings-bucket="*"]').click();
+    await quota.locator('[data-settings-bucket=codex]').click();
+    assert.equal(await quota.locator('[data-settings-option=auto]').getAttribute('aria-pressed'), 'true');
+    await quota.locator('[data-settings-bucket="*"]').click();
     mutation = page.waitForResponse(r => r.url() === api + 'reset');
-    await profile.locator('.reset-btn').click();
+    await quota.locator('.reset-btn').click();
     assert.equal((await mutation).status(), 200);
-    await profile.locator('[data-settings-bucket=codex]').click();
-    assert.equal(await profile.locator('[data-settings-option=direct]').getAttribute('aria-pressed'), 'true');
+    await quota.locator('[data-settings-bucket=codex]').click();
+    assert.equal(await quota.locator('[data-settings-option=off]').getAttribute('aria-pressed'), 'true');
+
+    const profileWrite = {scope:'global', key:'workflow.profile', selectors:{harness:'*'}};
+    const orchestrated = await page.request.post(api + 'set', {headers:{Origin:origin},
+      data:{...profileWrite, value:'orchestrate'}});
+    assert.equal(orchestrated.status(), 200);
+    assert((await orchestrated.json()).warnings.some(warning => warning.code === 'unverified_harness'));
+    const restored = await page.request.post(api + 'reset', {headers:{Origin:origin}, data:profileWrite});
+    assert.equal(restored.status(), 200);
 
     await frame.locator('[data-settings-close]').click();
     const gear = id => page.locator('[data-scope-entry=session][data-settings-target=' + JSON.stringify(id) + ']');
-    if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
-      await page.locator('#railbtn').click();
-    }
+    // The rail is docked at this width and reveals a row's actions on hover.
+    await page.locator('.rail .rs').filter({has: gear(selectedSession)}).hover();
     await gear(selectedSession).click();
     await (await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame()).waitForURL(url => url.searchParams.get('target') === selectedSession);
     const worktree = new URL(page.frames().find(f => f.url().includes('modal=1')).url()).searchParams.get('worktree');
     assert(worktree);
     const contextFor = sid => ({worktree, target:sid, session:sid});
+    await frame.locator('[data-settings-section=workflow]').click();
     const language = row('workflow.lang');
     const input = language.locator('input[type=text]');
     await input.fill('Portuguese');
