@@ -355,16 +355,22 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   not prove the full Chromium build `preview-pdf.browser.cjs` needs). Pass
   `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
 - **Retries & inventory:** `WS_TEST_MAX_RETRIES=1` separates flakes from reds.
-  `selected-tests.log` in `WS_SHARD_LOG_DIR` flags tests without a result.
+  `selected-tests.log` in `WS_SHARD_LOG_DIR` only lists the selected names;
+  compare it with the test logs to find tests without a result.
 - **Skip summary (all test-running lanes):** stderr prints
   `[ci-test-shard] browser skips: total=N short=N playwright=N other=N`
   (optional ` partial=true`) or `unknown (<reason>)`. Top-level browser-tagged
   tests, first attempt only: `playwright` (`Playwright unavailable`, checked
   first); `short` (`-short` lane, site in `if` calling `testing.Short()`);
-  `other` (rest); `partial=true` (incomplete log: build/setup fail, deadline,
-  missing end/verdict, early stop, or sibling log lacking records); `unknown`
+  `other` (rest, including short guards inside `t.Helper()` helpers, so a large
+  `other` in `lite` is normal); `partial=true` (incomplete log: build/setup
+  fail, deadline, missing end/verdict, early stop, or sibling log lacking
+  records); `unknown`
   (no per-test records, e.g. whole-package `WS_TEST_MAX_RETRIES=0` without `-v`,
-  unresolved package, no tests ran, or counter failure — never read as zero).
+  unresolved package, no tests ran, a signal during tests, or counter failure or
+  timeout — never read as zero). The counter stops after
+  `WS_SHARD_SKIP_REPORT_TIMEOUT_SEC` (default 30) and never changes the exit
+  code. A signal during the count itself ends the shard without this line.
 
 ### CI test timeouts
 
