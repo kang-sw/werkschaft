@@ -435,7 +435,8 @@ const httpAuthModalOptions = {
   ...options,
   entryPoints: { "http-auth-modal-classic": path.join(srcDir, "http-auth-modal.ts") },
   format: "iife",
-  globalName: "window.WsHTTPAuthModal",
+  globalName: "WsHTTPAuthModal",
+  footer: { js: 'if (typeof window !== "undefined") window.WsHTTPAuthModal = WsHTTPAuthModal;' },
 };
 
 // HTTP auth store list and lead request queue rules (filters, ordering,
@@ -444,7 +445,8 @@ const httpAuthRequestsModelOptions = {
   ...options,
   entryPoints: { "http-auth-requests-model-classic": path.join(srcDir, "http-auth-requests-model.ts") },
   format: "iife",
-  globalName: "window.WsHTTPAuthModel",
+  globalName: "WsHTTPAuthModel",
+  footer: { js: 'if (typeof window !== "undefined") window.WsHTTPAuthModel = WsHTTPAuthModel;' },
 };
 
 // Composer cron capsule job text, ordering and fetch/delete state for
