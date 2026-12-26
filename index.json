@@ -654,6 +654,9 @@
     "261227-bug-footer-alert-covers-usage-button-narrow": {
       "registered_at": "2026-12-26T16:13:29Z"
     },
+    "261227-bug-rail-footer-label-clipped-italian-portuguese": {
+      "registered_at": "2026-12-26T17:20:34Z"
+    },
     "261227-bug-reload-after-session-swap-spurious-leave-prompt": {
       "registered_at": "2026-12-26T16:13:43Z",
       "lease": {
