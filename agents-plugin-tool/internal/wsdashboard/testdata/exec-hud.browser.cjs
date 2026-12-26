@@ -335,6 +335,7 @@ async function run(browser, { lang, scheme, full }) {
   await v.waitForSelector('.xgroup:not([hidden]) .xchip[data-xid="exec_mark"]');
   await setJobs(v, agents);
   await v.waitForSelector('.xchip[data-xid="exec_mark"]', { state: 'detached' });
+  await v.waitForFunction(() => { const g = document.querySelector('.xgroup'); return !g || g.hidden || !g.getClientRects().length; });
   assert.equal(await hudShown(v), false, 'only agent jobs leave the strip hidden');
   await setJobs(v, agents.concat([
     J('exec_user_run', 'sleep 60', { started_at: tf - 6000 }),
