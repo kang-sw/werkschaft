@@ -141,7 +141,7 @@ func (r *Runner) werkSummarySpan(ctx context.Context, rec Record, ringDir string
 	var records []wslive.RingRecord
 	if ringDir != "" {
 		if page, err := wslive.ReadRingPage(filepath.Join(ringDir, "ring"), "", wslive.RingHistoryCap); err == nil {
-			records = page.Records
+			records = wscompact.MaskRing(page.Records, r.LiveTokens)
 		}
 	}
 	return wscompact.FlattenSpan(wscompact.FlattenInput{
