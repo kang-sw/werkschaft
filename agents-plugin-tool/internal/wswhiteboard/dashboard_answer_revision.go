@@ -1,10 +1,12 @@
 package wswhiteboard
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,13 +55,61 @@ func (f FolderStore) RecordDashboardAnswer(inboxID string, now time.Time) error 
 	})
 }
 
-func (b *BoardDB) RecordDashboardAnswer(inboxID string, now time.Time) error {
+// RecordDashboardAnswer records an inbox answer once, like FolderStore's, and
+// stamps the topics it answered as active at now in the marker's transaction:
+// the topics of items (board item IDs as the dashboard sends them, "03") and
+// topics (topic names). Unknown IDs and names are ignored. An answer that
+// records no marker, because it was already recorded or predates the board's
+// load, stamps nothing.
+func (b *BoardDB) RecordDashboardAnswer(inboxID string, now time.Time, items, topics []string) error {
 	if strings.TrimSpace(inboxID) == "" {
 		return fmt.Errorf("whiteboard: empty dashboard answer ID")
 	}
 	encoded, _ := json.Marshal(inboxID)
 	marker := dashboardAnswerRevisionPrefix + string(encoded)
-	return b.updateCoW(func(work *State) error { recordDashboardAnswer(work, marker, now); return nil })
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return fmt.Errorf("whiteboard board DB is closed")
+	}
+	if err := b.ensureFullLocked(); err != nil {
+		return err
+	}
+	if b.state == nil {
+		return nil
+	}
+	work := b.state.cloneCoW()
+	if !recordDashboardAnswer(work, marker, now) {
+		return nil
+	}
+	answered := b.state.answeredTopics(items, topics)
+	return b.commitLocked(work, nil, false, func(tx *sql.Tx, dirs map[string]string) (func(), error) {
+		return b.stampTopicUserLocked(tx, dirs, answered, now)
+	})
+}
+
+// answeredTopics resolves a dashboard answer's item IDs and topic names to
+// known topic keys.
+func (s *State) answeredTopics(items, topics []string) []string {
+	var out []string
+	for _, raw := range items {
+		id, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		for i := range s.Items {
+			if s.Items[i].ID == id {
+				out = append(out, s.Items[i].Topic)
+				break
+			}
+		}
+	}
+	for _, name := range topics {
+		if key := s.resolveTopic(name); s.topicKnown(key) {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func recordDashboardAnswer(work *State, marker string, now time.Time) bool {

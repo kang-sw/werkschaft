@@ -104,7 +104,7 @@ func (c *conv) turnInput(text string) string {
 		}
 	}
 	text = c.compactInput(text)
-	return c.appendAmbient(text, whiteboardOnly)
+	return ambientWithDirective(c.appendAmbient(text, whiteboardOnly), c.leadWake.Text)
 }
 
 // appendAmbient appends the conversation's cached <ws-ambient> block to text,
