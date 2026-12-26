@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eea122ff4440a2d2
 sage-review-completeness-reviewed: eea122ff4440a2d2
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # The footer alert covers the usage button at 600 px and below
@@ -298,3 +299,12 @@ Verification:
   `go test -run '^TestIdeShellPhase2AssetsAndUnframedFallback$' ./internal/wsdashboard`,
   `go test -tags browser -run '^(TestIdeShellPhase2BottomBarJS|TestIdeShellPhase2Browser|TestSettingsAndEmptyRootBrowser)$' ./internal/wsdashboard`,
   and `node --test internal/wsdashboard/usage.test.js`.
+
+### Result (ba07a25a64) - 2026-12-27
+
+- Localized both existing usage buttons and the provider and level summary across all 11 locales. The template has no third usage button in `rfoot`. The summary follows redraws, including mini mode and restricted credits. The 9 px window tag uses the existing 80/20 token mix. Chromium measured light rest/hover at 5.49:1 and 4.88:1 and dark at 8.27:1 and 7.02:1.
+- At 600 px and below, a visible alert selects the mini button independently of the alert's measured width. The base grid reserves room for controls and truncates the alert with a CSS ellipsis while retaining the full text. The slot still has no production writer. The symmetric layout at 1100 px and above remains unchanged, including its known long-alert limit. With both optional triggers, the alert can still run out of space near the 540 px capsule step (about 553 px required).
+- The 560 and 600 px reproduction missed the button on `2f49422528` and hit it with zero clipping on the candidate. All 32 locale/width/text combinations and the 600 px optional-trigger case passed center clicks and hit tests one pixel inside all four edges. The 360 px capture showed the ellipsis. Fixed-width show and hide restored the normal stage without Insights.
+- Mac verification passed the frontend build, package generation and check, frontend verify (6 skips), all 41 wsi18n tests, the shell and rail localization contracts, `TestBoardJSONGoldenParity`, `TestCSSClassesDoNotCollideAcrossModules`, `TestWindowCameraBrowser/fit`, `TestIdeShellPhase2BottomBarJS`, and `TestIdeShellPhase2Browser`. `TestSettingsAndEmptyRootBrowser` passed on `ba07a25a64` after an earlier failure in the unchanged composer newline assertion tracked by `261227-bug-composer-enter-double-newline-modifier-send`. No warnings.
+- All three new usage tests passed. The full `usage.test.js` run passed 54 of 55. For node-test ticket 261213, all three existing failures reproduced on base `2f49422528` — the explicit-state selector guard on `usage-werk.css:162` (`:has`), and the `usage-render-perf.test.js` backdrop-filter check at line 142 and undefined `railVirtualRow` at line 190.
+- Full review of `2f49422528..ba07a25a64` cleared correctness, fit, tests and performance with four independent large reviewers. No Critical or Important findings.
