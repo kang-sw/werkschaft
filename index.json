@@ -629,6 +629,9 @@
         }
       }
     },
+    "261227-bug-escape-in-article-does-not-restore-maximized-panel": {
+      "registered_at": "2026-12-26T18:35:34Z"
+    },
     "261227-bug-exec-chips-missing-in-badge-strip": {
       "registered_at": "2026-12-26T17:42:32Z",
       "lease": {
