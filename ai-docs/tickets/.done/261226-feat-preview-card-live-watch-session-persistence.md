@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 6d00eaa53f6b25e4
 sage-review-completeness-reviewed: 6d00eaa53f6b25e4
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Persist Preview Card Live-Watch Mode Across Session and Page Navigation via sessionStorage
@@ -112,3 +113,36 @@ Owner answered `(7756)=a` (2026-12-26 21:47 KST) approving tab-scoped `sessionSt
    - A stream drop after a dispatched `beforeunload` keeps the intent, and the card re-arms when the window closes; the same drop outside the window clears it as `failed`. Holding Refresh on that dropped card starts tracking and keeps the intent.
    - A malformed stored map, or a `sessionStorage` that throws, leaves preview loading and manual live-watch working.
 5. Verify with the routine frontend gates (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py`), untagged `go test ./internal/wsdashboard` runs targeted at touched suites, and only the targeted browser run `go test -tags browser -count=1 -run '^TestPreviewTrackBrowser$' ./internal/wsdashboard`. The existing `addLivePeer` fixture (`warm_switch_reads_browser_test.go:126`) supplies the second session for the swap scenarios. New waits use `internal/wstestutil/js/testwait.cjs`.
+
+### Result (1b3853798e) - 2026-12-27
+
+A preview card's live watch now survives a session swap, a dropped session frame and a tab reload, per browser tab. Commits: 635a773289 (feature), 28c9975ed4 (browser tests), eccf918419 (hold fix from review), 4456da6289 (test repairs); 1b3853798e joins develop c091fb0982.
+
+**What landed**
+- `preview-track.js` keeps `card id -> { path, root }` in sessionStorage under `ws.dashboard.preview-track.<rid | wt:worktree | global>`. A watch starts again once the card has a fresh watchable answer; an open editor or pending Eye request keeps the card as it is.
+- User stop, edit, delete, retarget and failure clear the entry. Teardown and page exit keep it. A user close clears it through a new optional kind hook, `removed(card)`, also for a card that never opened.
+- A drop during page exit stops quietly and keeps the entry. If the exit was cancelled, the watch resumes at `pageshow` or at the end of the next gesture in that frame.
+- A frame hidden by the shell pauses its counter and reloads like a hidden tab.
+- Entries of cards that no longer exist are pruned after a session mount and after a server-confirmed global catalog.
+- `cards-mount.js` is unchanged.
+
+**Decisions made while implementing**
+- A 404 is passed as a fourth argument of `trackSeen`, because `gallery-view-state.test.cjs` stubs the track functions.
+- A hold on Refresh does what its tip said when it began. Before, a watch that resumed during a start hold was stopped by that same hold.
+- A session card moved to the global board gets a new card id, so its watch does not carry over.
+
+**Verification** (this Mac, headless, on 1b3853798e)
+- Frontend build and `verify`, `go vet -tags browser`, ratchet and static guards, package assets and `--check`: pass.
+- TestPreviewTrackBrowser 35/35 (15 existing, 20 new). Ten overlay mutations each turned their scenario red on 4456da6289.
+- TestCardSessionRebind, TestGalleryCursorBrowser, TestWidthGlobalSOTBrowser, TestBoardJSONGoldenParity, TestCSSClassesDoNotCollideAcrossModules: pass.
+- Red on develop c091fb0982 as well, compared by overlaying develop's assets:
+  - TestScriptLineStartMetadata: the source map limit is 500,000 bytes; develop alone gives 501,665, this branch 501,991.
+  - TestPreviewEditBrowser and TestPreviewRegionBrowser: 57 of 57 scenarios fail as checked in, on both sides. 56 fail because the fixture has no config backend. With that repaired through an overlay, 56 pass on both sides and only `frame_embed_clip` still times out on both.
+
+**Review**: full, four large lenses over 2cc4c7ab77..02b980ecb1, then correctness and test over the repairs and the join up to 1b3853798e. No Critical or Important finding.
+
+**Open, all Minor**
+- No test covers a stop hold whose watch drops midway, or the tip text in either hold race.
+- No test covers a successful but non-watchable answer on return, which must keep the entry.
+- No test opens a worktree page, so the `wt:` key and the worktree prune branch are untested.
+- The page identity expression exists in both `preview.js` and `preview-track.js`, linked by a comment.

@@ -658,7 +658,7 @@
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       if (memo && key) memo.delete(key);
       if (card._pvEdit && (isCardEditing(card) || card._pvEdit.loadingSource)) return;
-      trackSeen(card, null, false);
+      trackSeen(card, null, false, status === 404);
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
