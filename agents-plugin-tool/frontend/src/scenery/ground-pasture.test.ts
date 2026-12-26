@@ -310,7 +310,7 @@ test('aborting a staged build on a lost context makes no delete calls', async ()
     const gl = new Proxy(base.gl, { get(target, key) {
       return key === 'isContextLost' ? () => lost : Reflect.get(target, key);
     } });
-    // Mid-compile the program helper still issues deletes; the renderer's init proxy swallows them.
+    // Mid-compile the shared program helper still issues deletes, which a lost context ignores; the tracking proxy filters them here.
     const inFlight = / (compile|uniforms)$/.test(stage);
     const build = await stagedBuild(inFlight ? trackInitResources(gl).gl : gl, stage);
     lost = true;
