@@ -6,11 +6,13 @@ related:
   261128-feat-ws-dashboard-ide-shell-overhaul: prior art; 26px Global Bottom Status Bar and rail.js botWatch staging
   261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown: soft link; frozen waitForTimeout rows in ide-shell-phase2.browser.cjs burned down here when touched
   261226-feat-unified-updates-popover-shell-and-harness-helper: landing-order sibling; its labelled #upbtn in #slot-bot-left shrinks the same 1100px bottom-bar budget, so whichever lands second re-runs ide-shell-phase2 block 2b (9231)
+  261226-bug-footer-left-right-overlap-narrow-breakpoints: follow-up; folds the other left footer labels through the measured stage hook this ticket adds (7746)
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5df8105c071117df
 sage-review-completeness-reviewed: 5df8105c071117df
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Quota Footer Single-Bar Meter (rev2 Separate-Row Layout) and 1100px Bottom-Bar Fit Repair
@@ -63,6 +65,10 @@ not repair this check by itself. The 2b block must be rewritten (see `(9223)`).
   popover.
   - Rejected: inline numeric text in the footer (the current `.usage-number` /
     `.usage-pace` / `.usage-burn` columns, and any `NN%` label beside the bar).
+  - Partly superseded by `(7747)=a`: in the %-only stage the handle shows each
+    window's current % in place of its bar. Everything else holds: no number
+    beside a bar in any stage, and pace, burn and safe rate stay in the tooltip
+    and the popover.
 - `(7715)=a` One unified bar meter per window replaces the previous
   multi-element footer representation. It serves both window kinds: `seven_day`
   uses the existing `dailyBurnPct` (%/d), and `five_hour` uses a new backend
@@ -107,6 +113,61 @@ not repair this check by itself. The 2b block must be rewritten (see `(9223)`).
     a translucent burn band with encroachment colour modes A–D (rev3 HEAD
     `app.js:13-23`, :105 `layer: "embed"`).
   - Rejected: the rev2 `6px (18px stack)` thickness option (rev2 `index.html:44`).
+- `(7739)=a` (Owner, 2026-12-26; the answer to the `(9231)` escalation) When the
+  bar runs short, hide the non-quota text (OpenRouter balance, Werk tokens)
+  together with the switch to compact meters. If the compact meters still do not
+  fit, fold the `#upbtn` label. The label folds on a measured shortage, never at
+  a fixed width, so a bar where everything fits keeps it. Accessible names and
+  tooltips stay, and the provider mark carries the hidden value. This narrows
+  `(7701)` of `261226-feat-unified-updates-popover-shell-and-harness-helper`,
+  which showed the label at every width above 600px.
+- `(7746)=a` (Owner, 2026-12-26) Left footer labels fold by measurement and the
+  meters win over them: labels fold before the bars are dropped. Here this
+  covers `#upbtn` only; the other left labels belong to
+  `261226-bug-footer-left-right-overlap-narrow-breakpoints`.
+- `(7747)=a` (Owner, 2026-12-26) Add a %-only stage after the `#upbtn` fold and
+  before the mini icon. Final order:
+
+  | stage | the bar shows |
+  |---|---|
+  | 1 | 56px meters, non-quota text, all labels |
+  | 2 | 36px meters; non-quota text hidden |
+  | 3 | as 2, with the `#upbtn` label folded to its icon |
+  | 4 | as 3, with each bar replaced by its current %: mark + window tag + `NN%`; a non-quota provider is its mark alone |
+  | 5 | `.bu` mini icon |
+
+  In stage 4 the bar's warning colour moves to the % number. The level is never
+  colour-only: the window's `title` and `aria-label` keep it, as in the bar
+  stages. The colour must be readable as text in both themes.
+
+**Overflow stages and the measured hook** (implements `(7739)`, `(7746)` and
+`(7747)`; `rail.js` `BOT_STAGES`, `botLabelRoom`, `botRoom`, `botWatch`)
+
+- **Measured:** ResizeObserver sizes of the bar, the left and right cells, the
+  room track, every handle part, and the parts of each foldable left button.
+  Anything a stage hides stays out of the flow but keeps its own width, so it
+  can still be measured. There is no synchronous layout read and no trial
+  layout.
+- **Computed:** for each stage, the px it gives back in the handle and in the
+  left cell. The natural handle and left-cell widths are the measured widths
+  plus what the stages now applied give back.
+- **Returned:** the first stage whose handle fits the room, applied as
+  cumulative classes on `.shell-bottom`. The choice depends on natural widths
+  only, never on the stage in effect, so it cannot flap at a boundary.
+- **Extending it:** a stage is one `BOT_STAGES` entry plus its CSS. The entry's
+  `labels` selector names the left-cell buttons that fold in that stage.
+  `261226-bug-footer-left-right-overlap-narrow-breakpoints` reuses this hook by
+  widening that selector to the other left labels, so they all fold together at
+  stage 3. It adds no second measurement and no width breakpoint.
+- **Limits of the hook as landed:** `botLabelRoom` assumes that a folded button
+  is the 22px icon. That holds for Home, both settings buttons and `#upbtn`.
+  Memo keeps its count badge when folded (about 41.5px), so the follow-up must
+  give `botLabelRoom` its folded width as well as widening the selector. The
+  follow-up also adds its own return margin (its `(9281)`) and its visible-alert
+  exception (its `(9289)`). The hook here does neither: the margin makes the
+  choice depend on the stage in effect, and the exception needs `bu-percent`
+  without `bu-upicon`, while the stage classes are cumulative.
+
 - Compatibility tier: **T0**. `hourlyBurnPct` (plus its window-span companion,
   per `(9220)`) is an additive, `omitempty`, response-only field on the
   `GET /rail/usage` `entries[].windows[]` payload. It is set only on response
@@ -198,6 +259,9 @@ Owner decisions above:
     block 2b. If the real 4-provider handle cannot stay at stage 1 or better
     at 1100px with both changes in place, stop and escalate to the lead; do
     not retune widths or the breakpoint silently.
+  - Amended by `(7739)=a` and `(7747)=a`: the escalation in (a′) was raised and
+    answered. The real handle at 1100px may rest at any stage before `.bu`, and
+    the `.bu` case in (b) is a pill past the budget of every earlier stage.
   - (c) Keep the wide-`#talert` collapse/restore, 520px collapse, 0px
     overflow and no-collision assertions.
   - (d) Replace every `page.waitForTimeout` in the touched block with
@@ -235,6 +299,14 @@ Owner decisions above:
   (avoids the `.bub` chat-bubble class, see `## Prior Decisions`).
   - Rejected: dropping stage 1 entirely (the icon-only collapse at 1100px
     whenever locks are shown).
+  - Partly superseded by `(7739)=a` and `(7747)=a`: compact no longer leads
+    straight to `.bu`; the `#upbtn` fold and the %-only stage come between, and
+    compact also hides the non-quota text. Still in force: the 36px compact
+    width, the `bu-compact` class name, `.bu` as the last stage, and the
+    observed-size arithmetic with no trial layout. The `(9232)` rebuild now adds
+    back what every applied stage gives, not only the meter difference. Older
+    text numbers the stages 0 (natural), 1 (compact) and 2 (`.bu`); these are
+    stages 1, 2 and 5 of the `(7747)=a` table.
 - `(9225)` [technical, settled] Meter edge geometry, taken from the rev2
   mockup:
   - **Burn strip.** Draw it only when the burn rate is > 0, known, and
@@ -298,6 +370,9 @@ Owner decisions above:
     `.tcen .usage-*` rules are retired.
   - Rejected: forcing a bar onto non-percent entries (no quota scale exists).
     Rejected: dropping the header host (unframed renders would lose usage).
+  - Partly superseded by `(7739)=a`: the non-quota key + value text shows at
+    stage 1 only. From stage 2 the provider mark stands alone and carries the
+    value in its `title` and accessible name.
 - `(9229)` [technical, settled] Dual-window width. When one provider shows
   both `5h` and `7d`, both meters use the same 56px width (rev2 default
   `dual: "same"`, `app.js:78`, :356). The `(9224)` 36px compact stage
@@ -443,9 +518,9 @@ between landings.
   - Keep `.usage-pace` / `.usage-burn` state colours only while the popover
     still uses them (`up-nc-b`, `usage-popover-render.js:88-90`).
 - `dashboard-ide-shell.css` and `rail.js`:
-  - Replace `.bu-base` / `burns` / `.usage-burn-v` staging with the `(9224)`
-    compact stage (`dashboard-ide-shell.css:182-191`; `rail.js:457-488`,
-    :495-588).
+  - Replace `.bu-base` / `burns` / `.usage-burn-v` staging with the five
+    measured stages of "Overflow stages and the measured hook"
+    (`dashboard-ide-shell.css:182-191`; `rail.js:457-488`, :495-588).
   - Retune the `full` padding and gap constants.
   - Update the `botOver` / `botFit` comments.
 - `usage-popover-render.js` (:88-90): render the 5h burn cell, with the safe
@@ -500,9 +575,9 @@ between landings.
   observation.
 - `botFit`'s `.usage-burn` guard (`rail.js:485-486`). `(9235)` The
   synchronous no-ResizeObserver fallback (`botFit`, `rail.js:477-488`) keeps
-  its stage-1 step: add `bu-compact`, re-check `botOver`, and add `.bu` only
-  if it still overflows (the guard becomes "has a meter" instead of "has a
-  burn span"). The no-trial-layout rule binds `botWatch` only.
+  the stages: it adds each stage class in the `(7747)=a` order, re-checks
+  `botOver` after each, and stops at the first that fits. The
+  no-trial-layout rule binds `botWatch` only.
 - The CSS rules listed under `usage.css` above.
 - Any comment that still describes "weekly m.n%/d burn spans" in the
   bottom bar.
@@ -535,3 +610,60 @@ between landings.
   - the natural handle width against the pre-change handle on the same
     fixture;
   - the stage reached at 1100px with the locks capsule visible.
+
+### Result (5b1ed9f54f) - 2026-12-26
+
+**Landed**
+
+- Backend: `hourlyBurnPct` and `hourlyBurnWindowMs` on `GET /rail/usage`
+  windows (T0, response-only), from the in-memory history (`1613b92019`).
+- Footer: the rev2 single-bar meter for every quota window, and the popover burn
+  cell for both window kinds (`c62b0a01a8`, `c855f101ad`).
+- The five overflow stages of `(7747)=a` and the measured hook described under
+  Decisions (`b0bb7f9ae4`, `3eb9bcf208`).
+- Review repairs (`f32f6821fd`, `b0fbc23d09`, `5b1ed9f54f`): the stage 4 number
+  takes its colour from the 36px bar it replaces, and the OpenRouter key label
+  hides from stage 2.
+
+**Footer at 1100px** (four providers, locks capsule visible, headless Chromium)
+
+| locale, state | stage | handle |
+|---|---|---|
+| en | 2 | 359.00px |
+| ko | 2 | 343.67px |
+| de | 4 | 294.77px |
+| en, two updates waiting | 3 | 359.00px |
+| de, every window at 100% | 4 | 320.08px (3.65px to spare) |
+
+The full handle is 488.41px in en, against 568.97px before the change on the same
+fixture. Contrast of the stage 4 number, at rest and hovered, is at least 4.82 in
+light and 6.31 in dark.
+
+**Verification**
+
+- Browser, 6 of 6 with no skips: `TestIdeShellPhase2BottomBarJS`,
+  `TestIdeShellPhase2Browser` (closes #584), `TestIdeShellPhase3Browser`,
+  `TestShellTopbarBrowser`, `TestUpdatesPopoverBrowser`,
+  `TestUsageOpenRouterQuotaBrowser`. `TestComposerControlsAndMeterBrowser` passed
+  at `41ea424ced`, before the review repairs.
+- Burn tests with `-race` on Linux: 25 pass. Frontend `test:node`: no failures.
+  Generated assets: no diff.
+- Node usage tests: 4 failures, all of which also occur at base `ee724f1a47`.
+- Captures against the rev2 mockup: match at 1440px and at the 36px stage, in both
+  themes. They were taken at `41ea424ced`. The later repairs change only the zero-burn number
+  and OpenRouter key slots, and neither is in those fixtures.
+- Review: four lenses in round 1 (3 Important, all fixed). Round 2 re-checked
+  correctness, fit and test over the repairs, and all three were clean.
+
+**Limits**
+
+- The usage button's `aria-label` ("Plan usage", `dashboard.tmpl`) overrides its
+  children, so the button's own accessible name does not carry the levels. It
+  predates this ticket and gets its own.
+- When a bar shows both the red pace hatch and a green burn strip, the stage 4
+  number is green: the forecast outranks the pace. No decision above states this;
+  `usage.test.js` pins it.
+- Below about 700px the left buttons still overlap the usage button in some
+  locales. In the settings footer matrix this branch fails 96 checks and base
+  fails 122, and all 96 also fail at base.
+  `261226-bug-footer-left-right-overlap-narrow-breakpoints` owns this.

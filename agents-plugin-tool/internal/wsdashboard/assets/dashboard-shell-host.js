@@ -227,7 +227,6 @@
     }
     railSettingsMark();
     if (shOn) shSend(shOn, "settings-closed");
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
     });
@@ -601,7 +600,6 @@
     rid = id;
     root.setAttribute("data-rid", id);
     railMarks();
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("route");
     doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: id, path: location.pathname } }));
   }
   function shShow(ent, from) {

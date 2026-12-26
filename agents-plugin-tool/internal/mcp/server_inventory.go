@@ -37,7 +37,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == curlTool || name == computerUseTool || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == curlTool || name == computerUseTool || name == sessionCallUserTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -127,7 +127,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleWork:
-		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) {
+		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) {
 			return fmt.Sprintf("tool not available in companion-work %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -406,6 +406,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
 			continue
 		}
+		if name == httpAuthRequestSecretTool && markerEntry.scope != "" && (!markerEntry.isTopLevelLead() || markerEntry.companionRole != "") {
+			continue
+		}
 		if permanentlyHiddenTool(name) && !s.cutoverListedForRole(name, markerEntry) {
 			continue
 		}
@@ -603,6 +606,9 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 	}
 	if name == sessionCallUserTool && !entry.isTopLevelLead() {
 		return nil, "session.call_user requires a top-level lead session key"
+	}
+	if name == httpAuthRequestSecretTool && (!entry.isTopLevelLead() || entry.companionRole != "") {
+		return nil, httpAuthRequestLeadOnly
 	}
 	if refusal := s.companionMarkerAllowsTool(entry, name); refusal != "" {
 		return nil, refusal

@@ -454,7 +454,7 @@ test('five-hour windows on eligible OpenRouter slots never enter the 5H chart', 
   assert.equal(nodes(p7, '.usage-point-current').filter(n => n.attributes.fill === 'var(--k-or)').length, 2);
   assertFiveHourExcluded(pop);
   // The 5H window is 55% in the fixture; only Claude (34%) and Codex (18%) pins remain.
-  assert.deepEqual(nodes(panel(pop, 'five_hour'), '.up-pin').map(pinText), ['Cl', 'Cx']);
+  assert.deepEqual(nodes(panel(pop, 'five_hour'), '.up-pin').map(pinText), ['Cl', 'Co']);
   switchMode(pop, 'timeline');
   assert.equal(orLanes(pop).length, 2);
   assertFiveHourExcluded(pop);

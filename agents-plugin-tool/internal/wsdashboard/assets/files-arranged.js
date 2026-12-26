@@ -183,11 +183,7 @@
         row.classList.toggle("gm", !!e.st);
         row.removeAttribute("aria-description");
         paintMarksState(row, listing);
-        if (e.st) {
-          var m = mk("span", e.st === "*" ? "gmk dot" : "gmk", e.st === "*" ? "" : e.st);
-          m.title = stTitle(e.st); row.appendChild(m);
-          row.setAttribute("aria-description", stTitle(e.st));
-        }
+        appendMark(row, e.st);
       });
     });
   }
@@ -199,7 +195,12 @@
       var listing = lists[folder];
       if (!listing.marksPending || listing._marksFlight || marksActive >= 3) return;
       var token = { rid: rid, root: rootAbs, generation: gen };
-      if (overlayUnsupported) { listing.marksState = "unavailable"; return; }
+      if (overlayUnsupported) {
+        listing.marksPending = false;
+        listing.marksState = "unavailable";
+        patchMarks(folder, listing);
+        return;
+      }
       listing._marksFlight = token;
       marksActive++;
       listing.marksState = "pending";
@@ -251,7 +252,8 @@
   function paintMarksState(row, listing) {
     var state = listing && (listing.marksState || (listing.marksPending ? "pending" : "ready"));
     row.setAttribute("data-marks", state || "ready");
-    if (state === "pending" || state === "unavailable") row.appendChild(mk("span", "gmk", state === "pending" ? "…" : "—"));
+    // Unavailable marks draw nothing; only the wait for them shows.
+    if (state === "pending") row.appendChild(mk("span", "gmk", "…"));
   }
 
   // --- View toggles, per root ------------------------------------------------

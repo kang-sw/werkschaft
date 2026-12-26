@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo wsdashboard.DaemonCurlResponse
      * @wireDesc Hosted top-level leads only (opted-in or companion-work). Authenticated dashboard loopback. GET/HEAD run immediately. Other verbs require approval (120s). Credential, auth, settings, shutdown, bridge-reply and grant routes blocked. See ws/doc for limits.
      * @tier 2
-     * @brief Send an authenticated loopback HTTP request to the local dashboard.
+     * @brief Send an authenticated request to the local dashboard.
      */
     function curl(args: {
       /**
@@ -64,7 +64,7 @@ declare namespace ws {
      * Hosted top-level leads only (opted-in, companion-body or companion-work). Capture a bounded accessibility snapshot with active route, framed session, modal state and stable data-ws-* attributes. Omit tab_id for the most recently focused visible tab. Ephemeral ref handles are bound to the snapshot generation and expire on navigation or the next snapshot. Caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks credentials and password/secret inputs.
      * @returnsGo wsdashboard.DaemonDOMSnapshot
      * @tier 2
-     * @brief Inspect a local dashboard tab's semantic DOM and get temporary refs.
+     * @brief Inspect a tab's semantic DOM with temporary refs.
      */
     function dom(args: {
       /**
@@ -145,7 +145,7 @@ declare namespace ws {
        * For open_settings: optional settings section.
        * @wireOmit
        */
-      section?: "workflow" | "appearance" | "scenery" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters" | "about";
+      section?: "workflow" | "appearance" | "scenery" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "http_auth" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters" | "about";
       /**
        * For open_settings: optional session reply ID context.
        * @wireOmit
@@ -185,7 +185,7 @@ declare namespace ws {
      * Hosted top-level leads only (opted-in or companion-work). Capture local visual state immediately without confirmation. Omit tab_id for the most recently focused visible tab. Prefer a live native desktop WebView PNG (mode=native, live=true, per-session daemon cache, max 8 MiB, never inlined). Otherwise try a configured headless Playwright route render (mode=route_render, live=false), then a bounded daemon.dom snapshot (mode=dom_fallback, live=false, reason=screenshot_unavailable).
      * @returnsGo wsdashboard.DaemonScreenshotResponse
      * @tier 2
-     * @brief Capture a dashboard tab image or fall back to a DOM snapshot.
+     * @brief Capture a tab image or fallback DOM snapshot.
      */
     function screenshot(args: {
       /**
@@ -206,7 +206,7 @@ declare namespace ws {
      * Hosted top-level leads only (opted-in or companion-work). One scoped owner confirmation covers multi-step dashboard control workflows for 1-30 minutes. Skip confirmation if active session grants already cover every scope for the duration.
      * @returnsGo wsdashboard.DaemonPermissionResult
      * @tier 2
-     * @brief Request timed dashboard auto-approval for exact scopes.
+     * @brief Request timed auto-approval for exact scopes.
      */
     function request_permission(args: {
       /**
@@ -239,7 +239,7 @@ declare namespace ws {
      * @returnsGo wsdashboard.DaemonHighlightResponse
      * @wireDesc Hosted top-level leads only. Show a highlight via target or steps, or clear. See ws/doc.
      * @tier 2
-     * @brief Show or clear a non-mutating dashboard guide highlight.
+     * @brief Show or clear a non-mutating guide highlight.
      */
     function highlight(args: {
       /**
@@ -352,7 +352,7 @@ declare namespace ws {
      * Hosted top-level leads only (opted-in, companion-body or companion-work). Start, stop or inspect an opt-in, time-limited subscription to local structural UI events. Receive debounced system messages, max 12 deliveries per minute. No typed text. One monitor per session. Starting a new one replaces it.
      * @returnsGo wsdashboard.DaemonMonitorStatus
      * @tier 2
-     * @brief Monitor structural dashboard UI events without typed text.
+     * @brief Monitor structural UI events without typed text.
      */
     function monitor(args: {
       /**

@@ -1,15 +1,20 @@
 package wsagent
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func (f *boardRunnerFixture) checkForward(t *testing.T, report string, more ...wsinbox.Record) {
@@ -126,6 +131,163 @@ func TestRouterBoardPre(t *testing.T) {
 				t.Fatalf("repeated decision: %q", body)
 			}
 		})
+	}
+}
+
+func TestRouterBoardPreAutoDismiss(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, status string
+		clean, dismissed     bool
+		// fault damages the staged forward while the executor is running.
+		fault string
+	}{
+		{name: "clean", target: boardPre, status: TurnDone, clean: true, dismissed: true},
+		{name: "not clean", target: boardPre, status: TurnDone},
+		{name: "failed", target: boardPre, status: TurnFailed, clean: true},
+		{name: "interrupted", target: boardPre, status: TurnInterrupted, clean: true},
+		{name: "checkpoint failure", target: boardPre, status: TurnDone, clean: true, fault: "checkpoint"},
+		{name: "publish failure", target: boardPre, status: TurnDone, clean: true, fault: "publish"},
+		{name: "direct", target: boardDirect, status: TurnDone, clean: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBoardRunner(t)
+			f.spy.clean = tc.clean
+			var mu sync.Mutex
+			var seen []wsdashboard.RouterSnapshot
+			f.runner.SetUserRouter(f.pool, func(id string) {
+				h := f.runner.RouterHistory(id)
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, h)
+			})
+			entry := boardDecisionInput()
+			if tc.target == boardDirect {
+				entry = routerQuestion(boardQuestion)
+			}
+			b, route := f.admit(t, tc.target, entry)
+			w := f.launch(t, route)
+			if h := f.runner.RouterHistory(f.c.id); h.Revision != 1 || h.Cards[0].Status != "running" || h.Cards[0].Dismissed {
+				t.Fatalf("running card: %+v", h)
+			}
+			// A directory holding the public name makes the publishing rename fail.
+			blocked := filepath.Join(f.c.inbox, b.card.ID+".json")
+			switch tc.fault {
+			case "checkpoint":
+				// Without its report paragraph the forward refuses a checkpoint
+				// but still publishes.
+				path := filepath.Join(f.c.inbox, ".router-forward-"+b.card.ID)
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var saved wsinbox.Entry
+				if err := json.Unmarshal(raw, &saved); err != nil {
+					t.Fatal(err)
+				}
+				saved.Parts = saved.Parts[:len(saved.Parts)-1]
+				if err := os.WriteFile(path, mustJSON(t, saved), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "publish":
+				if err := os.MkdirAll(filepath.Join(blocked, "child"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc.status {
+			case TurnDone:
+				w.p.reply("answer")
+			case TurnFailed:
+				w.p.events <- Event{TurnEnd: true, ModelFailure: "executor refused"}
+			case TurnInterrupted:
+				f.deadline <- time.Unix(0, 0)
+			}
+			wstestutil.WaitSignal(t, "board release and Lead unpin", b.done)
+			revision := uint64(2)
+			if tc.dismissed {
+				revision = 3
+			}
+			check := func() {
+				t.Helper()
+				h := f.runner.RouterHistory(f.c.id)
+				if h.Revision != revision || len(h.Cards) != 1 || h.Cards[0].Status != tc.status || h.Cards[0].Dismissed != tc.dismissed {
+					t.Fatalf("settled card: %+v", h)
+				}
+			}
+			check()
+			mu.Lock()
+			terminal := slices.IndexFunc(seen, func(h wsdashboard.RouterSnapshot) bool {
+				return len(h.Cards) == 1 && h.Cards[0].Status != "running"
+			})
+			if terminal < 0 || seen[terminal].Revision != revision || seen[terminal].Cards[0].Dismissed != tc.dismissed {
+				t.Errorf("first terminal notification: %+v", seen)
+			}
+			mu.Unlock()
+			switch {
+			case tc.fault == "publish":
+				// Later recovery delivers the forward without hiding the card.
+				if err := os.RemoveAll(blocked); err != nil {
+					t.Fatal(err)
+				}
+				var recovered bool
+				if !f.c.do(func() { recovered = f.c.recoverBoardForwards() }) {
+					t.Fatal("Lead loop ended")
+				}
+				if _, err := os.Stat(filepath.Join(f.c.inbox, ".router-forward-"+b.card.ID)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("forward not recovered (%t): %v", recovered, err)
+				}
+				check()
+			case tc.dismissed:
+				// A late settlement must not hide a card the user restored.
+				h := f.runner.RouterHistory(f.c.id)
+				if !f.runner.SetRouterDismissed(f.c.id, h.Generation, b.card.ID, false) {
+					t.Fatal("restore refused")
+				}
+				b.settle(TurnResult{Status: TurnDone})
+				if h := f.runner.RouterHistory(f.c.id); h.Revision != revision+1 || h.Cards[0].Dismissed {
+					t.Fatalf("restored card: %+v", h)
+				}
+			}
+		})
+	}
+}
+
+func TestDismissRouter(t *testing.T) {
+	c, _ := newBoardSidecarLead(t)
+	gen := c.openGen()
+	cards := map[string]string{"running": "", TurnFailed: "", TurnInterrupted: "", TurnDone: ""}
+	n := 0
+	for status := range cards {
+		card := routerTestCard(n)
+		n++
+		cards[status] = card.ID
+		dispatchRouterCard(t, c, card)
+		if status != "running" && !c.finishRouter(gen, card.ID, status, "answer", nil) {
+			t.Fatalf("finish %s", status)
+		}
+	}
+	before := c.r.RouterHistory(c.rec.ReplyID)
+	for _, status := range []string{"running", TurnFailed, TurnInterrupted} {
+		if c.dismissRouter(gen, cards[status]) {
+			t.Fatalf("dismissed %s card", status)
+		}
+	}
+	if c.dismissRouter(gen+1, cards[TurnDone]) || c.dismissRouter(gen, routerTestCard(n).ID) {
+		t.Fatal("dismissed a stale generation or unknown card")
+	}
+	if !reflect.DeepEqual(before, c.r.RouterHistory(c.rec.ReplyID)) {
+		t.Fatal("refused dismissal changed history")
+	}
+	if !c.dismissRouter(gen, cards[TurnDone]) || c.dismissRouter(gen, cards[TurnDone]) {
+		t.Fatal("dismissal is not once-only")
+	}
+	h := c.r.RouterHistory(c.rec.ReplyID)
+	if h.Revision != before.Revision+1 {
+		t.Fatalf("revision %d after %d", h.Revision, before.Revision)
+	}
+	for _, card := range h.Cards {
+		if card.Dismissed != (card.ID == cards[TurnDone]) {
+			t.Fatalf("card %+v", card)
+		}
 	}
 }
 

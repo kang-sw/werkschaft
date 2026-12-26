@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: b6206fc461b1ba9d
 sage-review-design-reviewed: b6206fc461b1ba9d
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Move the release gate's mechanical checks out of lead-ship prose
@@ -195,3 +196,80 @@ total and `## Release gate` word counts are recorded before (1233 / 491) and
 after; the counts are evidence only, not a pass/fail ceiling (8784)
 technical: measured-not-gated over a new word budget - the budget came from
 the dropped epic and correctness of the gate outranks length.
+
+### Result (8f51b4c844) - 2026-12-26
+
+Landed on `impl/develop/baton-broom-sedan` over `bd8fd2dc3e..8f51b4c844`:
+
+- `d246ba1f18` spine: optional `candidate` argument on `review.marker` (toolsot
+  `11_tickets_review_path.d.ts`, regenerated `tools_generated.go`,
+  `tools_golden.json`, return-shape baseline). Flat additive omitempty JSON
+  fields `candidate`, `unreviewed_count`, `eligible_cut` (8780). The d.ts delta
+  is the argument plus one `@returnsGo` doc sentence; the brief is unchanged
+  and `@catalogReturn` stays auto.
+- `0c02b824f4` handler: candidate resolution before any bootstrap write,
+  gate-fact computation (`server_git.go`), `wsreview.CountCommitsLocal` +
+  `TestCountCommitsLocal`, and 11 `TestServeStdioReviewMarkerGateFacts*`
+  behavior tests. `eligible_cut` is absent when a pending fix witness exists
+  (`TestServeStdioReviewMarkerGateFactsPendingFixWitnessNoCut`; the AI Context
+  of `9f9dd3c290` misnames it `...HasNoCut`). It is also absent with no pass
+  frontier (8781) and with a non-ancestor frontier. Open claims do not
+  suppress facts. The "cut only when `pending_fix_heads` is empty" rule moved
+  from the three retired Python phrase pins to this Go test.
+- `9f9dd3c290` prose: `lead-ship` release gate branches on the returned facts;
+  `ship-handler` gains the `Follow-ups:` input and the cut-bounded follow-up
+  re-check (8782); manifest regen; release-compatibility row 107 (T0
+  additive), "Next new row" corrected to 108.
+- `8f51b4c844` review repair: the follow-up re-check is a standalone rule
+  (after Cut, before the first release commit, whatever order the ship config
+  states). A present non-string `candidate` is a visible error before any
+  bootstrap write.
+
+Decisions: (8326)=a, budget: brief unchanged, generated files in their own
+commit, landing waits on ws-curl Phase 2's brief compression plus regenerate
+so `TestToolCatalogTiersAndBudget` passes (no cap bump). (8327), refinement
+of (8782): the `Follow-ups:` form is `<start>..<end> | <end> | none`, because
+literal `all` cannot carry the cut end.
+
+Word counts (8784, evidence only): `lead-ship` total 1233 -> 1123;
+`## Release gate` 491 -> 316.
+
+Verification (at 8f51b4c844): `go vet ./internal/mcp` ok;
+`go test ./internal/mcp -run '^(TestServeStdioReviewMarker.*|TestPlaybook.*|TestToolsGoldenParity)$'`
+ok; `go test ./internal/wsrsrc` ok; `go test ./internal/wsreview` ok (at
+0c02b824f4, unchanged since); `generate-package-assets.py --check` 0;
+`python3 -m unittest discover agents-plugin-wsflow/tests` 271 tests, 1
+failure, `test_go_string_literals_downstream_neutral` on
+`agents-plugin-tool/scripts/grammarpack/runtime.go` (file unchanged vs
+`bd8fd2dc3e`). Open: `TestToolCatalogTiersAndBudget` full-lead 32072 B vs
+32000 cap, pending ws-curl Phase 2 per (8326).
+
+Review: FULL, four lenses at large over `bd8fd2dc3e..9f9dd3c290`
+(performance, fit, test clean with minors; correctness 1 Important, fixed in
+`8f51b4c844`). Round 2 correctness:large over `9f9dd3c290..8f51b4c844` clean.
+No escalation signal. Deferred minors: no lead-ship recovery route for a
+diverged or non-ancestor frontier (Go fails closed: no cut); no extra
+handler-level fail-path tests; `commitsAheadFromBase`/`CountCommitsLocal`
+consolidation.
+
+#### Edition (8802aaff18) - 2026-12-27
+
+Integrated develop `86d74e5a4d` (ws-curl Phase 2, code.symbols) as merge
+`9a641bd7d1`; generated files were regenerated, not hand-merged.
+
+- Release-compatibility: the `review.marker` row is 109, not 107 as stated
+  above (develop's 107, 108 and 110 are unchanged). Next new row number is 111.
+- Budget, open above, is closed: `TestToolCatalogTiersAndBudget` passes with no
+  brief changed (standard lead 23710/24000, full lead 31840/32000).
+- `8802aaff18`: the full `internal/mcp` run found the `review.marker` schema at
+  1467 B against the 1450 B per-tool cap, a miss in the earlier targeted runs.
+  The `candidate` sentence in the description is shorter; its meaning is
+  unchanged.
+- Verification: full `internal/mcp` and `internal/wsreview` on Linux at
+  `9a641bd7d1`; at `8802aaff18`, the schema-cap, catalog, golden, return-shape
+  and review.marker tests, `internal/wsrsrc` and the package-assets check pass.
+  One `internal/mcp` failure remains,
+  `TestCompactDescriptorHasNoAgendaPreSave`: the `compact` brief lacks
+  "compaction"; brief and test are both unchanged from develop `86d74e5a4d`.
+- Review: correctness:large and fit:large over the merge delta, and
+  correctness:large over `9a641bd7d1..8802aaff18`, all clean.

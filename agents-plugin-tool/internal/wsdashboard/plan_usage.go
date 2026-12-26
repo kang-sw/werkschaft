@@ -40,6 +40,13 @@ type planUsageWindow struct {
 	// 261224-feat-weekly-usage-probe-daily-burn-rate (7322)).
 	DailyBurnPct      *float64 `json:"dailyBurnPct,omitempty"`
 	DailyBurnWindowMs int64    `json:"dailyBurnWindowMs,omitempty"`
+	// HourlyBurnPct and HourlyBurnWindowMs are the five_hour counterpart of
+	// DailyBurn*: response-only (GET /rail/usage), the rolling burn rate in
+	// percentage points per hour (rounded to 0.1, never negative) and the
+	// denominator span in milliseconds (1h, the observed span, or the 10min
+	// floor). Stored windows never set them (T0).
+	HourlyBurnPct      *float64 `json:"hourlyBurnPct,omitempty"`
+	HourlyBurnWindowMs int64    `json:"hourlyBurnWindowMs,omitempty"`
 }
 
 // Retained name check: the "werk" JSON member on planUsageEntry is part of the
