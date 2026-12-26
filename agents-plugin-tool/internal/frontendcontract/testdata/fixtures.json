@@ -104,6 +104,86 @@
     "Rule": "read-phase-write"
   },
   {
+    "Name": "receiver set add",
+    "Source": "const seen = new Set(); wsReadPhase(() => {seen.add(el.clientHeight);});"
+  },
+  {
+    "Name": "receiver weakset add",
+    "Source": "var seen = new WeakSet(); wsReadPhase(() => {seen.add(el);});"
+  },
+  {
+    "Name": "receiver set add reassigned set",
+    "Source": "let seen = new Set(); function reset(){ seen = new Set(); } wsReadPhase(() => {seen.add(el.clientHeight);});"
+  },
+  {
+    "Name": "receiver inline set add",
+    "Source": "wsReadPhase(() => {new Set().add(el.clientHeight);});"
+  },
+  {
+    "Name": "receiver string replace",
+    "Source": "const label = \"a-\" + \"b\"; wsReadPhase(() => {height = label.replace(\"-\", \"\").replace(\"a\", `b`);});"
+  },
+  {
+    "Name": "receiver set param add",
+    "Source": "function f(list){ wsReadPhase(() => {list.add(\"x\");}); }",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set reassigned dom",
+    "Source": "let seen = new Set(); seen = el.classList; wsReadPhase(() => {seen.add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set closure reassigned dom",
+    "Source": "function f(){ var seen = new Set(); function g(){ seen = el.classList; } g(); wsReadPhase(() => {seen.add(\"x\");}); }",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set for-of shadow",
+    "Source": "const seen = new Set(); for (const seen of lists) { wsReadPhase(() => {seen.add(\"x\");}); }",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set window alias",
+    "Source": "var seen = new Set(); window.seen = el.classList; wsReadPhase(() => {seen.add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver shadowed Set constructor",
+    "Source": "function Set(){ return el.classList; } const seen = new Set(); wsReadPhase(() => {seen.add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set call redirect",
+    "Source": "const seen = new Set(); wsReadPhase(() => {seen.add.call(el.classList, \"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver set bound redirect",
+    "Source": "const seen = new Set(); const add = seen.add.bind(el.classList); wsReadPhase(() => {add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver classList alias",
+    "Source": "const cl = el.classList; wsReadPhase(() => {cl.add(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver classList replace",
+    "Source": "wsReadPhase(() => {el.classList.replace(\"a\", \"b\");});",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver unknown string replace",
+    "Source": "function f(text){ wsReadPhase(() => {height = text.replace(\"a\", \"b\");}); }",
+    "Rule": "read-phase-write"
+  },
+  {
+    "Name": "receiver classList toggle",
+    "Source": "wsReadPhase(() => {el.classList.toggle(\"x\");});",
+    "Rule": "read-phase-write"
+  },
+  {
     "Name": "ts",
     "File": "fixture.ts",
     "Source": "const measure: () => void = () => { el.style.top = \"1px\"; }; scheduler.readPhase(measure);",

@@ -29,14 +29,32 @@ type site struct {
 	scope  *scope
 	symbol string
 }
+// Caller is one named function frame on the synchronous scroll path that
+// reached a scroll-listener-read site, outermost (listener) first.
+type Caller struct{ File, Symbol string }
+
 type Violation struct {
 	Rule, File, Symbol string
 	Line, Col          int
+	// Callers is set only for scroll-listener-read; Validate lets a same-file,
+	// named, non-(top) caller row cover a site inside an extracted helper.
+	Callers []Caller
 }
 
 func (v Violation) Key() string { return v.Rule + "\t" + v.File + "\t" + v.Symbol }
 func (v Violation) String() string {
-	return fmt.Sprintf("%s:%d:%d: %s [%s]\n  %s\tdebt\t<reason>\t<retire>", v.File, v.Line, v.Col, v.Rule, v.Symbol, v.Key())
+	s := fmt.Sprintf("%s:%d:%d: %s [%s]\n  %s\tdebt\t<reason>\t<retire>", v.File, v.Line, v.Col, v.Rule, v.Symbol, v.Key())
+	if len(v.Callers) > 0 {
+		s += "\n  via " + v.via(" > ")
+	}
+	return s
+}
+func (v Violation) via(sep string) string {
+	parts := make([]string, len(v.Callers))
+	for i, c := range v.Callers {
+		parts[i] = c.File + ":" + c.Symbol
+	}
+	return strings.Join(parts, sep)
 }
 
 type model struct {
@@ -50,6 +68,10 @@ type model struct {
 	violations       map[string]Violation
 	emitted          map[ast.Node]map[string]bool
 	parents          map[ast.Node]ast.Node
+	declared         map[*scope]map[string]bool
+	writes           map[slot][]ast.Expression
+	tainted          map[slot]bool
+	kinds            map[slot]string
 }
 type context struct {
 	scope  *scope
@@ -385,22 +407,42 @@ func (m *model) prop(e ast.Expression, c *context) string {
 	}
 	return member(e)
 }
-func (m *model) emit(rule string, n ast.Node) {
+func (m *model) emit(rule string, n ast.Node) { m.emitVia(rule, n, nil) }
+
+// emitVia de-duplicates per node, rule and caller chain so a helper reached
+// from both an allowlisted and an unlisted caller reports both paths.
+func (m *model) emitVia(rule string, n ast.Node, via []Caller) {
+	v := Violation{Rule: rule, Callers: append([]Caller(nil), via...)}
+	dedup := rule + "\x00" + v.via("\x00")
 	if m.emitted[n] == nil {
 		m.emitted[n] = map[string]bool{}
 	}
-	if m.emitted[n][rule] {
+	if m.emitted[n][dedup] {
 		return
 	}
-	m.emitted[n][rule] = true
-	s := m.sites[n]
+	m.emitted[n][dedup] = true
 	path, line, col := m.sources[n].Location(n.Idx0())
 	if path == "" {
 		return
 	}
-	v := Violation{rule, path, s.symbol, line, col}
-	key := fmt.Sprintf("%s:%d:%d", v.Key(), line, col)
+	v.File, v.Symbol, v.Line, v.Col = path, m.sites[n].symbol, line, col
+	key := fmt.Sprintf("%s:%d:%d\x00%s", v.Key(), line, col, v.via("\x00"))
 	m.violations[key] = v
+}
+
+// frame appends f's named lexical frame; anonymous callbacks share their
+// owner's symbol, so consecutive duplicates collapse.
+func (m *model) frame(via []Caller, f *function) []Caller {
+	src := m.sources[f.node]
+	if src == nil {
+		return via
+	}
+	path, _, _ := src.Location(f.node.Idx0())
+	c := Caller{path, m.sites[f.node].symbol}
+	if path == "" || (len(via) > 0 && via[len(via)-1] == c) {
+		return via
+	}
+	return append(via[:len(via):len(via)], c)
 }
 func (m *model) call(c *ast.CallExpression, ctx *context) (ast.Expression, []ast.Expression) {
 	callee, bound := m.callTarget(c.Callee, ctx, map[ast.Expression]bool{})
@@ -447,6 +489,7 @@ func AnalyzeAll(parsed []*Parsed) []Violation {
 		}
 		m.index(p.Program, root, "(top)", "")
 	}
+	m.indexWrites()
 	// esbuild's CommonJS export table retains aliases and default exports as
 	// zero-argument getter arrows; link those getters to their returned bindings.
 	for n, site := range m.sites {
@@ -504,7 +547,7 @@ func AnalyzeAll(parsed []*Parsed) []Violation {
 			if m.prop(x.Left, ctx) == "onscroll" {
 				m.emit("scroll-listener", n)
 				if f := m.fn(x.Right, ctx); f != nil {
-					m.effect(f.body, m.invocation(f, nil, ctx), "scroll", map[ast.Expression]bool{})
+					m.effect(f.body, m.invocation(f, nil, ctx), "scroll", map[ast.Expression]bool{}, m.frame(nil, f))
 				}
 			}
 		}
@@ -520,7 +563,10 @@ func AnalyzeAll(parsed []*Parsed) []Violation {
 		if out[i].Line != out[j].Line {
 			return out[i].Line < out[j].Line
 		}
-		return out[i].Col < out[j].Col
+		if out[i].Col != out[j].Col {
+			return out[i].Col < out[j].Col
+		}
+		return out[i].via("\x00") < out[j].via("\x00")
 	})
 	return out
 }
@@ -543,12 +589,12 @@ func (m *model) inspectCall(call *ast.CallExpression, c *context, active map[ast
 	if fnArg, ok := m.scrollListenerHandler(prop, args, c); ok {
 		m.emit("scroll-listener", call)
 		if f := m.fn(fnArg, c); f != nil {
-			m.effect(f.body, m.invocation(f, nil, c), "scroll", map[ast.Expression]bool{})
+			m.effect(f.body, m.invocation(f, nil, c), "scroll", map[ast.Expression]bool{}, m.frame(nil, f))
 		}
 	}
 	if (prop == "wsReadPhase" || prop == "readPhase") && len(args) > 0 {
 		if f := m.fn(args[0], c); f != nil {
-			m.effect(f.body, m.invocation(f, nil, c), "read", map[ast.Expression]bool{})
+			m.effect(f.body, m.invocation(f, nil, c), "read", map[ast.Expression]bool{}, nil)
 		} else {
 			m.emit("read-phase-unresolved", call)
 		}
@@ -577,12 +623,20 @@ func (m *model) visitSync(n ast.Node, visit func(ast.Node)) {
 		m.visitSync(child, visit)
 	}
 }
-func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expression]bool) {
+// effect walks one synchronous body. via carries the named scroll-path frames
+// (scroll phase only) for caller-scoped scroll-listener-read allowances.
+func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expression]bool, via []Caller) {
+	descend := func(f *function) []Caller {
+		if phase != "scroll" {
+			return nil
+		}
+		return m.frame(via, f)
+	}
 	m.visitSync(n, func(n ast.Node) {
 		switch x := n.(type) {
 		case *ast.Identifier:
 			if phase == "scroll" && globalGeometry[x.Name.String()] && !m.declarationName(x) {
-				m.emit("scroll-listener-read", n)
+				m.emitVia("scroll-listener-read", n, via)
 			}
 		case *ast.Binding:
 			if phase == "scroll" {
@@ -596,7 +650,7 @@ func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expr
 							key = name(p.Key)
 						}
 						if geometryProperties[key] {
-							m.emit("scroll-listener-read", n)
+							m.emitVia("scroll-listener-read", n, via)
 						}
 					}
 				}
@@ -611,7 +665,7 @@ func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expr
 			}
 		case *ast.DotExpression, *ast.BracketExpression:
 			if phase == "scroll" && geometryProperties[m.prop(n.(ast.Expression), c)] && m.readProperty(n) {
-				m.emit("scroll-listener-read", n)
+				m.emitVia("scroll-listener-read", n, via)
 			}
 		case *ast.CallExpression:
 			callee, args := m.call(x, c)
@@ -628,16 +682,16 @@ func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expr
 			if deferred[prop] {
 				return
 			}
-			if phase == "read" && mutationMethods[prop] {
+			if phase == "read" && mutationMethods[prop] && !m.nonDOMReceiver(x, callee, prop) {
 				m.emit("read-phase-write", n)
 			}
 			if phase == "scroll" && geometryMethods[prop] {
-				m.emit("scroll-listener-read", n)
+				m.emitVia("scroll-listener-read", n, via)
 			}
 			if f := m.fn(callee, c); f != nil {
 				if !active[f.node] {
 					active[f.node] = true
-					m.effect(f.body, m.invocation(f, args, c), phase, active)
+					m.effect(f.body, m.invocation(f, args, c), phase, active, descend(f))
 					delete(active, f.node)
 				}
 			} else if phase == "read" {
@@ -649,7 +703,7 @@ func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expr
 				for _, arg := range args {
 					if f := m.fn(arg, c); f != nil && !active[f.node] {
 						active[f.node] = true
-						m.effect(f.body, m.invocation(f, nil, c), phase, active)
+						m.effect(f.body, m.invocation(f, nil, c), phase, active, descend(f))
 						delete(active, f.node)
 					}
 				}
