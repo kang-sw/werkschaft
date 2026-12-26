@@ -45,7 +45,8 @@ type BoardDBOptions struct {
 	// OnMockupPrune runs after idle maintenance removed mockup bundles, outside
 	// every board lock, so a cache of decoded bundles can drop the board.
 	OnMockupPrune func(dir string)
-	// Now is the retention clock; nil is time.Now.
+	// Now is the clock for mockup retention and for stamping a user hold as
+	// topic activity; nil is time.Now.
 	Now func() time.Time
 	// MockupBudgetBytes overrides the per-board budget (BoardDBBudgetBytes and
 	// its env override); zero keeps both.
@@ -100,6 +101,9 @@ type BoardDB struct {
 	agentIndexRevision int
 	holds              map[int]boardItemHold
 	holdRev            uint64
+	hygieneReceipts    map[string]hygieneReceipt  // by reply ID
+	topicHygiene       map[string]topicHygieneRow // by topic dir
+	hygieneRev         uint64
 	topicRevSeq        uint64
 	topicEntryRev      map[string]uint64
 	topicItemsRev      map[string]uint64

@@ -271,10 +271,10 @@ func TestBoardDBFreshPrimitives(t *testing.T) {
 	if b.Revision() != rev || b.State().Seq == snap.Seq {
 		t.Fatal("snapshot aliases state")
 	}
-	if err := b.RecordDashboardAnswer("id", time.Now()); err != nil {
+	if err := b.RecordDashboardAnswer("id", time.Now(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.RecordDashboardAnswer("id", time.Now()); err != nil {
+	if err := b.RecordDashboardAnswer("id", time.Now(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b.Revision() != rev+1 {

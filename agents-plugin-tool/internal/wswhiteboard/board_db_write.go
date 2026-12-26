@@ -103,16 +103,6 @@ func (b *BoardDB) updateLockedCoW(fn func(*State) error) error {
 	return b.commitWorkLocked(work, nil)
 }
 
-// updateCoW is Update under updateLockedCoW's controlled-caller contract.
-func (b *BoardDB) updateCoW(fn func(*State) error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return fmt.Errorf("whiteboard board DB is closed")
-	}
-	return b.updateLockedCoW(fn)
-}
-
 // ApplyInputContext is the committed board's input-stamping evidence for a
 // command batch's fresh entries: the batch's render sequence and, over the
 // prior entries, whether any carries inputs, each carried inputs payload
@@ -291,7 +281,11 @@ func (b *BoardDB) commitWorkLocked(work *State, bundles []MockupBundle) error {
 // after the unchanged check, for a work the callback may still reference:
 // the committed State then shares selected payloads with the immutable
 // projection and generation lookup.
-func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool) error {
+//
+// Each hygiene write runs inside the same transaction and publishes its
+// in-memory mirror only after the commit. An unchanged board commits nothing,
+// so a hygiene write must accompany a work that differs from the board.
+func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool, hygiene ...hygieneWrite) error {
 	work.MetadataRevision = max(work.MetadataRevision, b.state.MetadataRevision)
 	if work.StaleNudgeRevision == "" {
 		work.StaleNudgeRevision = b.state.StaleNudgeRevision
@@ -337,6 +331,14 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if err := writeBoardDisplay(tx, prepared.display, priorDisplay, afterRows.Dirs, b.generation+1); err != nil {
 		return err
 	}
+	publishHygiene := make([]func(), 0, len(hygiene))
+	for _, write := range hygiene {
+		publish, err := write(tx, afterRows.Dirs)
+		if err != nil {
+			return err
+		}
+		publishHygiene = append(publishHygiene, publish)
+	}
 	if err := b.hit("transaction-before-commit"); err != nil {
 		return err
 	}
@@ -363,6 +365,10 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	// would needlessly drop every other topic's cached timeline view.
 	if clearAllHolds || len(clearHoldIDs) > 0 {
 		b.holdRev++
+		b.hygieneRev++
+	}
+	for _, publish := range publishHygiene {
+		publish()
 	}
 	b.generation++
 	b.nextTopic = afterRows.NextTopic
