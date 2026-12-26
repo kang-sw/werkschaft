@@ -336,11 +336,17 @@ const pointerOnly = fixtureMode === 'pointer-only';
       });
       const counted = await footer.to(601, `${lang}+counts`);
       assert.ok(counted.memo === true && counted.count, `${lang}: both counts are on`);
+      const countsShown = async tag => {
+        const m = await footer.to(1700, tag);
+        assert.ok(m.seen.labels === true && m.memo === true && m.count && m.count.number, `${tag}: both counts show beside their labels`);
+      };
       const countedTrigger = await footer.band(`${lang}+counts`);
+      await countsShown(`${lang}+counts`);
       // (9285): both optional right-side triggers.
       await addOptionalTriggers(mp);
       assert.equal((await footer.to(601, `${lang}+triggers`)).kids.length, counted.kids.length + 2, `${lang}: both triggers are on`);
       const triggersTrigger = await footer.band(`${lang}+triggers`);
+      await countsShown(`${lang}+triggers`);
       await removeOptionalTriggers(mp);
       console.log(`footer trigger ${lang}: ${trigger}px, with counts ${countedTrigger}px, with counts and both optional triggers ${triggersTrigger}px`);
       await mp.setViewportSize({ width: 1700, height: 800 });

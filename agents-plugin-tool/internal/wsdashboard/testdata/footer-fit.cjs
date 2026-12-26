@@ -28,7 +28,7 @@ function measureFooter() {
   // Left cell: parts with 4px between them and 6px at each end. An icon is 22px, but Memo
   // keeps its count (5px at each end) and the trace button its dot (6px at each end).
   const row = (parts, pad, gap) => 2 * pad + sum(parts, width) + gap * (parts.length - 1);
-  const shown = [...left.children].filter(el => width(el) > 0);
+  const shown = [...left.children].filter(el => css(el).display !== 'none');
   const keys = width(kbd) ? width(kbd) + 5 : 0;
   const buttons = shown.map(el => {
     const label = el.querySelector('.bot-lbl'), parts = [...el.children].filter(part => width(part) > 0 && !part.matches('.wcam-dot'));
@@ -50,7 +50,7 @@ function measureFooter() {
   const texts = [...toggle.querySelectorAll('.usage-column, .usage-harness[data-or-key] > .usage-group-label')];
   const flowing = list => list.filter(inFlow), textRoom = el => width(el) + 4;
   const fixed = row(parts, 7, 4) - sum(flowing([...meters, ...pcts]), width) - sum(flowing(texts), textRoom);
-  const siblings = [...right.children].filter(el => el !== toggle && width(el) > 0), gap = parseFloat(css(right).columnGap);
+  const siblings = [...right.children].filter(el => el !== toggle && css(el).display !== 'none'), gap = parseFloat(css(right).columnGap);
   const alertShown = css(alert).display !== 'none', text = document.createRange();
   text.selectNodeContents(alert);
   const badge = left.querySelector('.memo-badge'), count = $('upcnt'), up = $('upbtn');
@@ -90,7 +90,8 @@ function expectedFooter(m, folded) {
   if (step < 2 && (m.floor || m.compact + spare > labels)) step = 2;
   // An alert's cap too narrow for the compact handle: folding the left cell cannot help it.
   const handle = [m.full, m.compact, m.compact, m.percent, 24, 24][step];
-  const kept = step > 1 && !m.floor && m.compact > cap - m.siblings + 0.5 + spare && (handle + spare <= labels || icons <= labels);
+  const kept = step > 1 && !m.floor && m.compact > cap - m.siblings + 0.5 + spare &&
+    m.inner - m.alert - m.natural > 0 && (handle + spare <= labels || icons <= labels);
   return { handle: ['full', 'compact', 'compact', 'percent', 'mini', 'mini'][step], labels: step < 2 || kept, keys: m.keys > 0 && (step < 5 || kept) };
 }
 
@@ -99,6 +100,7 @@ const footerTrigger = m => Math.ceil(m.natural + m.siblings + m.compact + 32 - 0
 
 function assertFooter(tag, m, want) {
   const J = `${tag}: ${JSON.stringify({ want, ...m })}`;
+  assert.equal(m.floor, m.vw <= 600, `CSS alone removes the labels at 600px and below only; ${J}`);
   assert.deepEqual(m.seen, want, `the state the measured widths ask for; ${J}`);
   assert.ok(Math.abs(m.leftW - (want.labels ? m.natural : m.icons - (m.keys && !want.keys ? m.keys : 0))) <= 0.5, `the left cell is as wide as its parts; ${J}`);
   for (const [what, px] of Object.entries(m.over)) assert.ok(px <= 0, `${what} does not scroll or clip; ${J}`);
@@ -120,7 +122,7 @@ function assertFooter(tag, m, want) {
   }
   let last = -Infinity;
   for (const b of m.buttons) {
-    assert.ok(b.left >= last - 0.5 && b.whole && b.hit && b.icons, `left button ${b.id} is whole, reachable and apart; ${J}`);
+    assert.ok(b.right > b.left && b.left >= last - 0.5 && b.whole && b.hit && b.icons, `left button ${b.id} is whole, reachable and apart; ${J}`);
     assert.ok(b.name && b.title, `left button ${b.id} keeps its name and tooltip; ${J}`);
     last = b.right;
   }

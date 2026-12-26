@@ -131,10 +131,10 @@
   visibility: hidden;
 }
 /* Symmetric centring needs room for the left cell, the alert and a right cell
-   as wide as the left one. With full labels (601-1099px) the auto middle track
-   would claim up to 44vw first and squeeze #slot-bot-right to nothing, so a
-   visible #talert keeps the default grid there (the alert sits in the 1fr
-   middle). At <= 600px the left cell is icon-only, and rail.js botWatch
+   as wide as the left one. While the labels show, the auto middle track would
+   claim up to 44vw first and squeeze #slot-bot-right to nothing, so at
+   601-1099px a visible #talert keeps the default grid (the alert sits in the
+   1fr middle). At <= 600px the left cell is icon-only, and rail.js botWatch
    steps the pill down when the symmetric right cell is tight. botWatch tells
    the two grids apart by the column .bot-usage-room starts in. */
 @media (max-width: 600px), (min-width: 1100px) {
@@ -189,10 +189,11 @@
    group labels stay); .bu-icons folds the left button labels; .bu-percent
    swaps each meter for its percentage (usage.css); .bu leaves the mini
    trigger; .bu-nokbd hides the armed camera's shortcut text. Beside an alert
-   that caps the right cell, .bu-icons and .bu-nokbd are left out. Whatever a stage hides leaves the flow but keeps its own width
-   for ResizeObserver, clipped and right-aligned so it neither paints nor
-   widens a scroll area. Under .bu the label parts likewise keep their last
-   widths while the mini trigger alone takes up space in the right track. */
+   that caps the right cell, .bu-icons and .bu-nokbd are left out. Whatever a
+   stage hides leaves the flow but keeps its own width for ResizeObserver,
+   clipped and right-aligned so it neither paints nor widens a scroll area.
+   Under .bu the label parts likewise keep their last widths while the mini
+   trigger alone takes up space in the right track. */
 .shell-bottom.bu-compact .usage-toggle {
   position: relative;
   overflow: clip;
@@ -605,6 +606,7 @@
   position: absolute;
   top: 3px;
   right: 3px;
+  opacity: 1; /* the <= 600px dot rule below dims .up-cnt itself; ::after is dimmed here */
   visibility: hidden;
 }
 .shell-bottom.bu-icons .up-cnt::after {

@@ -195,7 +195,7 @@ async function measureBar(page, width) {
     const natural = pill + (compact ? shrink : 0) + (swapped ? swapFree : 0), compactW = natural - shrink, percentW = compactW - swapFree;
     return {
       stage: keyless ? 5 : mini ? 4 : swapped ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, swapFree, natural, compactW, percentW, labels, toggleW: t.width,
-      leftW: l.width, leftNatural, leftIcons, buttons, labelFree, floor: buttons.some(el => el.gone),
+      leftW: l.width, leftNatural, leftIcons, buttons, labelFree, floor: buttons.some(el => el.gone), vw: window.innerWidth,
       textShown: texts.some(el => getComputedStyle(el).visibility === 'visible'),
       available, inner, roomW: bar.querySelector('.bot-usage-room').getBoundingClientRect().width,
       siblings: siblings.map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().width), siblingW,
@@ -229,6 +229,7 @@ function expectedBar(m, folded) {
 function assertBarFits(label, m) {
   const detail = `${label}: ${JSON.stringify(m)}`;
   assert.ok(m.overflow <= 0, `0px horizontal overflow; ${detail}`);
+  assert.equal(m.floor, m.vw <= 600, `CSS alone removes the labels at 600px and below only; ${detail}`);
   assert.equal(m.leftClipped, false, `bot-left is not clipped; ${detail}`);
   assert.ok(m.leftRight <= m.toggleLeft + 0.5, `bot-left does not collide with the usage handle; ${detail}`);
   assert.ok(m.toggleLeft >= m.rightLeft - 0.5 && m.toggleRight <= m.rightRight + 0.5, `usage handle stays inside the right cell; ${detail}`);

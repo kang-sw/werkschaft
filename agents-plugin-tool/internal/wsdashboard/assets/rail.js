@@ -459,9 +459,9 @@
     fit();
   }
   // BOT_STAGES lists how the bottom bar steps down when the relocated usage
-  // handle overflows #slot-bot-right: the first stage whose bar fits wins, and a
-  // stage keeps the classes of every stage before it. Each entry names its class
-  // on .shell-bottom and what the class gives back:
+  // handle overflows #slot-bot-right: normally the first stage whose bar fits wins and
+  // keeps the classes of every stage before it (botPick has the exceptions). Each
+  // entry names its class on .shell-bottom and what the class gives back:
   //   meter   the usage.css width tokens every .qm goes from and to;
   //   text    handle text the class takes out of the flow, with the 4px gap
   //           before it;
@@ -485,7 +485,7 @@
     { cls: "bu-nokbd", keys: ".camera-toggle .wcam-kbd" }
   ];
   // The one stage that folds labels, and the room to spare before they return.
-  var BOT_LABELS = 1, BOT_LABEL_MARGIN = 16;
+  var BOT_LABELS = BOT_STAGES.findIndex(function (s) { return s.labels; }), BOT_LABEL_MARGIN = 16;
   // botLabelRoom is the width a left-cell .bot-btn gives back when its label
   // folds, from the observed widths of its parts: 6px padding per side and a 4px
   // gap between parts. The parts keep these widths while folded, so the answer is
@@ -537,13 +537,14 @@
   //   - Beside an alert the right cell is capped at half of what the alert leaves.
   //     When that cap is too narrow for the compact handle, folding the left cell
   //     cannot help it: the left cell stays as it is and the handle steps down,
-  //     unless the labels are what the narrower handle lacks room for.
+  //     unless the labels are what the narrower handle lacks room for, or leave
+  //     the right cell no room at all.
   function botPick(needs, freed, available, folded, off) {
     var stage = 0, n = BOT_STAGES.length, spare = folded ? BOT_LABEL_MARGIN : 0;
     var room = available(0) + 0.5, cap = available(Infinity) + 0.5;
     while (stage < n && needs[stage] > available(freed[stage]) + 0.5) stage++;
     if (stage <= BOT_LABELS && (off || needs[BOT_LABELS] + spare > room)) stage = BOT_LABELS + 1;
-    var keep = !off && needs[BOT_LABELS] > cap + spare &&
+    var keep = !off && needs[BOT_LABELS] > cap + spare && available(0) > 0 &&
       (needs[stage] + spare <= room || available(freed[stage]) + 0.5 <= room);
     return BOT_STAGES.map(function (s, i) { return i < stage && !(keep && (s.labels || s.keys)); });
   }

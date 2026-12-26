@@ -89,10 +89,12 @@ function helpers() {
         // Labels show only beside a compact handle that fits, and return only with the margin.
         if (key.length < 2 && (floor || !tried('C', { spare }).fits)) key = 'CI';
         // The capped cell beside a centred alert: too narrow for the compact handle even with
-        // no left cell at all. The labels stay unless they are what the smaller handle needs.
+        // no left cell at all. The labels stay unless they are what the smaller handle needs,
+        // or they leave the right cell nothing.
         if (key.length > 1 && centred && !floor && !tried('C', { alone: true, spare: -spare }).fits) {
           const handle = key.replace(/[IK]/g, '');
-          if (tried(handle, { spare }).fits || tried(key).cell <= tried(handle).cell + 0.1) key = handle;
+          const { cell } = tried(handle);
+          if (cell > 0 && (tried(handle, { spare }).fits || tried(key).cell <= cell + 0.1)) key = handle;
         }
         return key;
       };
@@ -171,7 +173,7 @@ function helpers() {
       if (count && !count.hidden && box(count.parentNode).width) {
         const u = box(count.parentNode), n = box(count), mark = css(count, '::after');
         if (!on('I')) { if (!readable(count, count.parentNode)) out.push('update count'); }
-        else if (mark.content === 'none' || mark.visibility !== 'visible' || mark.width !== '5px' || mark.height !== '5px' || !near(u.right - n.right, 3) || !near(n.top - u.top, 3)) out.push('update dot');
+        else if (mark.content === 'none' || mark.visibility !== 'visible' || mark.width !== '5px' || mark.height !== '5px' || !near(u.right - n.right, 3) || !near(n.top - u.top, 3) || !near(css(count).opacity * mark.opacity * 100, 80)) out.push('update dot');
       }
       if (kbd && kbd.textContent) {
         const gone = css(kbd).display === 'none', camera = kbd.parentNode;
@@ -392,6 +394,14 @@ async function runLive(browser) {
   await page.evaluate(alert, WIDE_ALERT);
   assert.ok((await settle('live: alert squeezed by the labels')).includes('I'), 'live: the labels give way to the alert');
   await change('squeezed alert cleared', 'C', alert, '');
+  // An alert that leaves the right cell nothing even beside icons: the labels stay folded.
+  await size(1400, '');
+  await page.evaluate(alert, WIDE_ALERT.repeat(3));
+  const full = await bar.reach('live: alert as wide as the bar', 'CIPMK');
+  assert.ok(await page.evaluate(() => document.getElementById('slot-bot-right').getBoundingClientRect().width === 0), 'live: the alert leaves the right cell nothing');
+  assert.deepEqual(await page.evaluate(() => window.T.flips()), [], 'live: alert as wide as the bar: classes flip');
+  assert.equal(await page.evaluate(() => window.T.key()), full.key, 'live: alert as wide as the bar: state holds');
+  await change('widest alert cleared', '', alert, '');
   await page.close();
 }
 
