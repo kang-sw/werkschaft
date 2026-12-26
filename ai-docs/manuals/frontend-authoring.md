@@ -14,8 +14,8 @@ This is the authoritative frontend authoring and runtime contract for:
 - `agents-plugin-tool/internal/wsdashboard/generated_assets.go`
 
 Standalone `site/remote/` and Go-literal static viewers are outside this binding
-unless explicitly added. Standalone build commands below describe delivery,
-not an extension of this scope.
+unless explicitly added; the standalone build commands below describe delivery
+only.
 
 Read [dashboard-style.md](dashboard-style.md) for CSS tokens and visual design,
 [live-ui-workflow.md](live-ui-workflow.md) for live-source swap and EMS,
@@ -26,15 +26,14 @@ Read [dashboard-style.md](dashboard-style.md) for CSS tokens and visual design,
 
 ### TypeScript
 
-New independent frontend modules and new pure frontend logic are authored in
-TypeScript: ESM, `strict: true`, under `agents-plugin-tool/frontend/src/`. They
-compile into the git-ignored `agents-plugin-tool/internal/wsdashboard/assets/generated/`
-and the daemon embeds that directory.
+Author new independent frontend modules and new pure frontend logic in
+TypeScript (ESM, `strict: true`) under `agents-plugin-tool/frontend/src/`. They
+compile into the git-ignored `agents-plugin-tool/internal/wsdashboard/assets/generated/`,
+which the daemon embeds.
 
-The existing `.js` assets (the classic-script fragments the dashboard and
-whiteboard concatenate, and their `vm` tests) are not migrated by this rule. Do
-not convert one as a side effect of another change; a conversion is its own
-change.
+This rule does not migrate existing `.js` assets (the classic-script fragments
+the dashboard and whiteboard concatenate, and their `vm` tests). Do not convert
+one as a side effect; a conversion is its own change.
 
 ### Module layout
 
@@ -90,12 +89,12 @@ have run when a binary embeds modules:
 ### Consuming a module
 
 Read it with `generatedAsset("<name>.mjs")`. With dev assets on it reads only
-the dev root, so a module missing there is an error, not a fallback to the
-embedded copy. Each call returns a fresh copy of the bytes; cache them. Serve
-it like the other lazy-loaded ES modules (content-hashed name, behind the
-access guard; see `companion_vrm_asset.go`). Add a tracked Go test that reads the module through
-`generatedAssetFrom` with a temp dev root, as `generated_assets_test.go` does,
-so the test does not depend on a build having run.
+the dev root: a module missing there is an error, with no embedded fallback.
+Each call returns a fresh copy of the bytes; cache them. Serve it like other
+lazy-loaded ES modules (content-hashed name, behind the access guard; see
+`companion_vrm_asset.go`). Add a tracked Go test reading it through
+`generatedAssetFrom` with a temp dev root (as `generated_assets_test.go` does),
+so it does not depend on a build having run.
 
 ### Delivery prohibitions
 
@@ -111,9 +110,9 @@ Do not:
 The canonical order is **Read -> Compute -> Write**. This supersedes the old
 reversed statement in `performance.md`.
 
-Use one scheduler instance per document: `wsReadPhase` / `wsWritePhase`, with a
-typed TS `LayoutScheduler` bridge. Standalone whiteboard installs the same
-scheduler with no immediate-execution fallback.
+Use one scheduler instance per document (`wsReadPhase` / `wsWritePhase`, typed
+TS `LayoutScheduler` bridge); standalone whiteboard installs the same scheduler
+with no immediate-execution fallback.
 
 Read callbacks MUST be read-only: no DOM, style, or attribute writes, including
 inserting measurement probes. Split probes into creation in a write phase,
@@ -198,9 +197,8 @@ Count DOM operations and forced layouts on frequent message/frame paths.
 ## 7. Mandatory Regression Gates
 
 These are required acceptance gates, not claims that current runtime code or
-test coverage already satisfies them. Missing or unrun coverage is an explicit
-gap; it must be recorded honestly under `omitted:` and must not be reported as
-a passing gate.
+test coverage satisfies them. Record missing or unrun coverage honestly under
+`omitted:` as an explicit gap; never report it as a passing gate.
 
 **Routine `develop` fast-verification-first policy (owner `(3807)=a`, 2026-12-13):**
 For routine frontend changes targeting `develop` (where UI rollback/refresh is
@@ -427,18 +425,12 @@ browser tests, and do not modify `scripts/ci-test-shard.sh` or
 
 - Read this contract and the applicable linked manuals.
 - Run the fast quantitative gates for routine `develop` changes:
-  `node frontend/build.mjs --install`, `npm run --prefix frontend verify`,
-  `python3 scripts/generate-package-assets.py`, and the static source contract
-  gate (`go test ./internal/frontendcontract/...`).
-- Run fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
-  fast unit/VM interaction tests for the changed module; verify lifecycle
-  teardown.
-- For visual or interactive changes, pass the live-source visual peek/look gate
-  ([live-ui-workflow.md](live-ui-workflow.md)).
-- Run opt-in targeted browser gates (`go test -tags browser -run <specific>`),
-  including the composite browser budget, only when the ticket explicitly
-  verifies a quantitative runtime/protocol/budget contract or reproduces a
-  specific browser bug; never run unfiltered per-ticket `-tags browser` sweeps.
+  Section 7 steps 1–3.
+- Run Section 7 step 4, including interaction tests; verify lifecycle teardown.
+- Pass Section 7 step 5 for visual or interactive changes.
+- Run opt-in targeted browser gates, including the composite budget, only under
+  Section 7's opt-in conditions; never run unfiltered per-ticket `-tags browser`
+  sweeps.
 - Record commands, observed evidence, and any unrun broad/opt-in browser gates
   transparently under `omitted:` in the commit or handoff; never label an unrun
   gate as passed.
