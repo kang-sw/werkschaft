@@ -220,6 +220,7 @@ providers.
 - `(9285)` [technical, auto-confirmed] Add one case with `#ephemeral-trigger`
   and `#holders-trigger` visible. `(9286)` covers its narrow end.
   - Rejected: hiding a right-side control to make room.
+- `(8506)=a` (Owner, 2026-12-26) When a quota bar shows both the pace hatch and a green burn strip, the stage 4 `%` number is green (the forecast wins), as `261226-feat-quota-footer-single-bar-meter` already does; keep it and its test.
 
 ## Constraints
 
