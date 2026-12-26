@@ -609,3 +609,60 @@ between landings.
   - the natural handle width against the pre-change handle on the same
     fixture;
   - the stage reached at 1100px with the locks capsule visible.
+
+### Result (5b1ed9f54f) - 2026-12-26
+
+**Landed**
+
+- Backend: `hourlyBurnPct` and `hourlyBurnWindowMs` on `GET /rail/usage`
+  windows (T0, response-only), from the in-memory history (`1613b92019`).
+- Footer: the rev2 single-bar meter for every quota window, and the popover burn
+  cell for both window kinds (`c62b0a01a8`, `c855f101ad`).
+- The five overflow stages of `(7747)=a` and the measured hook described under
+  Decisions (`b0bb7f9ae4`, `3eb9bcf208`).
+- Review repairs (`f32f6821fd`, `b0fbc23d09`, `5b1ed9f54f`): the stage 4 number
+  takes its colour from the 36px bar it replaces, and the OpenRouter key label
+  hides from stage 2.
+
+**Footer at 1100px** (four providers, locks capsule visible, headless Chromium)
+
+| locale, state | stage | handle |
+|---|---|---|
+| en | 2 | 359.00px |
+| ko | 2 | 343.67px |
+| de | 4 | 294.77px |
+| en, two updates waiting | 3 | 359.00px |
+| de, every window at 100% | 4 | 320.08px (3.65px to spare) |
+
+The full handle is 488.41px in en, against 568.97px before the change on the same
+fixture. Contrast of the stage 4 number, at rest and hovered, is at least 4.82 in
+light and 6.31 in dark.
+
+**Verification**
+
+- Browser, 6 of 6 with no skips: `TestIdeShellPhase2BottomBarJS`,
+  `TestIdeShellPhase2Browser` (closes #584), `TestIdeShellPhase3Browser`,
+  `TestShellTopbarBrowser`, `TestUpdatesPopoverBrowser`,
+  `TestUsageOpenRouterQuotaBrowser`. `TestComposerControlsAndMeterBrowser` passed
+  at `41ea424ced`, before the review repairs.
+- Burn tests with `-race` on Linux: 25 pass. Frontend `test:node`: no failures.
+  Generated assets: no diff.
+- Node usage tests: 4 failures, all of which also occur at base `ee724f1a47`.
+- Captures against the rev2 mockup: match at 1440px and at the 36px stage, in both
+  themes. They were taken at `41ea424ced`. The later repairs change only the zero-burn number
+  and OpenRouter key slots, and neither is in those fixtures.
+- Review: four lenses in round 1 (3 Important, all fixed). Round 2 re-checked
+  correctness, fit and test over the repairs, and all three were clean.
+
+**Limits**
+
+- The usage button's `aria-label` ("Plan usage", `dashboard.tmpl`) overrides its
+  children, so the button's own accessible name does not carry the levels. It
+  predates this ticket and gets its own.
+- When a bar shows both the red pace hatch and a green burn strip, the stage 4
+  number is green: the forecast outranks the pace. No decision above states this;
+  `usage.test.js` pins it.
+- Below about 700px the left buttons still overlap the usage button in some
+  locales. In the settings footer matrix this branch fails 96 checks and base
+  fails 122, and all 96 also fail at base.
+  `261226-bug-footer-left-right-overlap-narrow-breakpoints` owns this.
