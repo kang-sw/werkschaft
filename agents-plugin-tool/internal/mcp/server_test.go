@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"os"
 	"os/exec"
@@ -70,26 +71,30 @@ func scrubWSEnv(env []string, unset func(string) error, exempt ...string) {
 }
 
 func runTestMain(m *testing.M) int {
-	cacheHome, err := os.MkdirTemp("", "ws-mcp-test-cache-")
+	// NewSuiteHome reclaims homes that killed or timed-out earlier runs left behind.
+	cacheHome, err := wstestutil.NewSuiteHome("ws-mcp-test-cache-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: create temp cache home: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(cacheHome)
 	_ = os.Setenv("WS_CACHE_HOME", cacheHome)
-	configHome, err := os.MkdirTemp("", "ws-mcp-test-config-")
+	configHome, err := wstestutil.NewSuiteHome("ws-mcp-test-config-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: create temp config home: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(configHome)
 	_ = os.Setenv("WS_CONFIG_HOME", configHome)
-	gitConfigDir, err := os.MkdirTemp("", "ws-mcp-test-gitconfig-")
+	gitConfigDir, err := wstestutil.NewSuiteHome("ws-mcp-test-gitconfig-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: create temp gitconfig dir: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(gitConfigDir)
+	// Repo-layer note locks go to <gitConfigDir>/ws-notes-locks, not the host
+	// $TMPDIR. No test enumerates this dir, unlike the cache and config homes.
+	defer wsnote.SetRepoLockRootForTest(gitConfigDir)()
 	gitConfigContent := ""
 	if out, err := exec.Command("git", "config", "--global", "--get", "init.defaultBranch").Output(); err == nil {
 		if branch := strings.TrimSpace(string(out)); branch != "" && !strings.Contains(branch, "~/") && !strings.ContainsAny(branch, "\r\n") {

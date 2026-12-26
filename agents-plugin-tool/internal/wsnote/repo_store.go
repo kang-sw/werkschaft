@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -69,7 +70,7 @@ func RepoLoad(dir string) (map[string]Record, error) {
 // scoped to one record per file rather than rmw's whole-layer map-transform —
 // each file is independently owned, which is the point of "one key = one
 // file" filesystem-level conflict resolution. Unlike rmw's sibling ".lock"
-// file, the per-key lock here lives under os.TempDir() (see
+// file, the per-key lock here lives under os.TempDir() (or the test root; see
 // repoLockPath), not beside the target file: dir is git-tracked, and a
 // sibling "<hex>.json.lock" would be picked up by the caller's ordinary
 // `git status`/`git add ai-docs/ws-notes/` and committed as orphaned litter,
@@ -99,13 +100,41 @@ func RepoWrite(dir string, records []Record, caches ...*Cache) ([]Record, error)
 // absolute form, so distinct key files (even across different repo roots)
 // get distinct, deterministic, collision-free lock paths without ever
 // placing a lock artifact inside the tracked ai-docs/ws-notes/ tree.
+// Tests may relocate the os.TempDir() parent via SetRepoLockRootForTest.
 func repoLockPath(targetPath string) (string, error) {
 	abs, err := filepath.Abs(targetPath)
 	if err != nil {
 		return "", fmt.Errorf("resolve repo note lock path for %s: %w", targetPath, err)
 	}
 	sum := sha256.Sum256([]byte(abs))
-	return filepath.Join(os.TempDir(), "ws-notes-locks", hex.EncodeToString(sum[:])+".lock"), nil
+	return filepath.Join(repoLockRoot(), "ws-notes-locks", hex.EncodeToString(sum[:])+".lock"), nil
+}
+
+// repoLockRootOverride replaces os.TempDir() as the parent of ws-notes-locks
+// when non-nil. Only SetRepoLockRootForTest sets it.
+var repoLockRootOverride atomic.Pointer[string]
+
+func repoLockRoot() string {
+	if root := repoLockRootOverride.Load(); root != nil {
+		return *root
+	}
+	return os.TempDir()
+}
+
+// SetRepoLockRootForTest points repo-layer lock files at <dir>/ws-notes-locks
+// instead of os.TempDir()/ws-notes-locks, so suites writing repo notes into
+// ephemeral t.TempDir() targets never leave per-path lock files in the host
+// $TMPDIR. An empty dir selects the production default. Per-key lock identity
+// (sha256 of the absolute target path) is unchanged. Install it from TestMain
+// before m.Run; restore reinstates the previous root. Production code must
+// not call it.
+func SetRepoLockRootForTest(dir string) (restore func()) {
+	var next *string
+	if dir != "" {
+		next = &dir
+	}
+	prev := repoLockRootOverride.Swap(next)
+	return func() { repoLockRootOverride.Store(prev) }
 }
 
 // lockRepoRecordFile acquires the per-key flock for the tracked file at

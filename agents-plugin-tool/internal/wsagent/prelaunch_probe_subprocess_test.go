@@ -348,14 +348,16 @@ func TestPreLaunchProbeStandinIsEnvironmentGated(t *testing.T) {
 				gate = call.Pos()
 			}
 		case *ast.SelectorExpr:
-			if preLaunchIsSelector(fn, "os", "MkdirTemp") && mkdir == token.NoPos {
+			// The per-run home (and its stale-home $TMPDIR sweep) comes from
+			// wstestutil.NewSuiteHome; a raw os.MkdirTemp counts as well.
+			if (preLaunchIsSelector(fn, "wstestutil", "NewSuiteHome") || preLaunchIsSelector(fn, "os", "MkdirTemp")) && mkdir == token.NoPos {
 				mkdir = call.Pos()
 			}
 		}
 		return true
 	})
 	if gate == token.NoPos || mkdir == token.NoPos || gate > mkdir {
-		t.Fatalf("TestMain stand-in gate at %v, os.MkdirTemp at %v: want the gate first", fset.Position(gate), fset.Position(mkdir))
+		t.Fatalf("TestMain stand-in gate at %v, home allocation at %v: want the gate first", fset.Position(gate), fset.Position(mkdir))
 	}
 	for _, name := range []string{"preLaunchProbeStandinMode", "preLaunchProbeStandin"} {
 		fd := funcNamed(files["prelaunch_probe_subprocess_test.go"], name)
