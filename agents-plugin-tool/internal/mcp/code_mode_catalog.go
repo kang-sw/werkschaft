@@ -34,7 +34,7 @@ type codeCatalogKey struct {
 	NativeAuto, ImmutableReadOnly                                      bool
 	ExecCutover                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
-	TranscriptListed                                                   bool
+	TranscriptListed, OpenCardListed                                   bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
 	TrackerSupportKey                                                  string
 }
@@ -163,6 +163,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		TranscriptListed:   s.transcriptListed(),
+		OpenCardListed:     s.openCardListed(key, entry),
 		NativeAuto:         s.isNativeAuto(),
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
@@ -249,6 +250,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if name == sessionCallUserTool && !ck.TopLevelLead {
+			continue
+		}
+		if name == sessionOpenCardTool && !ck.OpenCardListed {
 			continue
 		}
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {

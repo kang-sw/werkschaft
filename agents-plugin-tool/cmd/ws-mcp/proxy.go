@@ -855,6 +855,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		opts.Live = d
 		opts.Companion = d
 		opts.DaemonControl = d
+		opts.CardOpen = d
 		opts.CurlHost = d
 		opts.Conv = d
 		opts.ExtChat = d

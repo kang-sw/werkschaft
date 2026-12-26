@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "d4af47bbb7575e113cfe84677cef8b7f44e806d6fea64fea3b0433bf110954ee",
+  "brief_sha256": "e7f74a1f7597a0c1bea99cf7d222cd8c83449220ec2ff051f5cfdb273bfe25c1",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -129,6 +129,7 @@
     "session.call_user": "bad3d0b90dfbe7d5d4c4ad97749ecad68ddfebad2117ea25fdb388561adbc7b4",
     "session.children": "863f6d811354b9ef2ce904358b777ee0ad9a7869be5db15e6af14108070765e7",
     "session.list_user_commands": "c6fa0993d0e14eac4bbd3415716521bb789fb701281b026fe139c578f6732351",
+    "session.open_card": "a161f5b7b1c2cb4b3a34c5aca7b146d0908eaa28d99c0be373ee40367dc565ba",
     "session.register_user_command": "6cf1a49cca25f9cdc47db95f56a1582e31cecf3fb6d7504d3ac6ef99cc1ef6f2",
     "session.request_hire": "bf4ddc1dbf0d7ecbedae84b1cbfaab641ae0c8380a840f545482b7606c274c23",
     "session.roster": "b6b9fb36c4386852d845d761d4cbe7ea2dda3d0680d00a010737e09483a4c953",
@@ -314,6 +315,7 @@
     "session.call_user": "af0a659c2707aee40c8043a66fe21dcf386b19404c9850221ea2d081ce082184",
     "session.children": "d6d52a48fe8b64e01f35db4de96eb25d09ad3a04446bf20d74bae8518aa6db3e",
     "session.list_user_commands": "6f5cbbb79d2c16d6ce04ff53bfe49b4cd385321dd537751d8c43281e9e0ab4ed",
+    "session.open_card": "f398e718e3ce06020d212b950ffe0070c6b9a3e4f2a774505ac283d9769715b0",
     "session.register_user_command": "eeb5da2ea0b963e215f0cd1b3d20940323fe0dfb01418e3064eb184e8b3598f7",
     "session.request_hire": "0e76e24bd600c1fba21c1d51d803196b5546d6fdf29337f2c7c692d2f4d1b364",
     "session.roster": "b0b957bec3607d9c5c68e5acf936d7250266db18fa12018e722e9a6fa7bda7cc",
@@ -499,6 +501,7 @@
     "session.call_user": "{ alert_id: string; status: string; delivered_to: number; urgency: string; alarm_disarmed?: boolean }",
     "session.children": "Record\u003cstring, unknown\u003e",
     "session.list_user_commands": "Record\u003cstring, unknown\u003e[] | Record\u003cstring, unknown\u003e",
+    "session.open_card": "Record\u003cstring, unknown\u003e",
     "session.register_user_command": "{ id: string; revision: number; status: string }",
     "session.request_hire": "Record\u003cstring, unknown\u003e",
     "session.roster": "Record\u003cstring, unknown\u003e[]",

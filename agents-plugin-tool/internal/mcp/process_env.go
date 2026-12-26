@@ -153,6 +153,9 @@ type ServerOptions struct {
 	// confirmation bridge host. When nil and Live implements DaemonControlHost,
 	// NewServerWithOptions binds Live automatically.
 	DaemonControl DaemonControlHost
+	// CardOpen opens dashboard cards for session.open_card. When nil and Live
+	// implements CardOpenHost, NewServerWithOptions binds Live automatically.
+	CardOpen CardOpenHost
 	// DashboardControlAccess snapshots whether this hosted lead opted into
 	// ws/daemon.* at MCP token attach (ProxyHello.DashboardControlAccess).
 	// Honored only when Conversation is set.
@@ -407,6 +410,12 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	if s.daemonControl == nil && opts.Live != nil {
 		if host, ok := opts.Live.(DaemonControlHost); ok {
 			s.daemonControl = host
+		}
+	}
+	s.cardOpen = opts.CardOpen
+	if s.cardOpen == nil && opts.Live != nil {
+		if host, ok := opts.Live.(CardOpenHost); ok {
+			s.cardOpen = host
 		}
 	}
 	s.conv = opts.Conv

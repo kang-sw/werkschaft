@@ -107,6 +107,8 @@ func returnShapeBoundDaemonHandlers(t *testing.T, samples *returnShapeSamples) {
 		tc.args["format"] = "json"
 		samples.response(tc.name, server.handleDaemonTool(context.Background(), json.RawMessage("1"), tc.name, tc.args, false))
 	}
+	server.cardOpen = &fakeCardOpenHost{}
+	samples.response(sessionOpenCardTool, server.handleSessionOpenCard(context.Background(), json.RawMessage("1"), openCardExplorerArgs))
 }
 
 func returnShapeBoundConversationHandlers(t *testing.T, samples *returnShapeSamples) {
