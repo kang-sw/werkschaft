@@ -423,7 +423,12 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	resumedInstructions := spec.SessionID != "" || spec.SessionFile != ""
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
+	// The posture this launch composes, published once the start succeeds.
+	// Read before any render, and also for a launch that renders no manual:
+	// the workflow_manual tool the prompt then names renders the same posture.
+	posture := ""
 	if !attach {
+		posture = c.manualDelegationPosture(rec)
 		if life.ComposedLeadInstructions {
 			instructions := ""
 			instrBytes := 0
@@ -543,6 +548,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 
 	installed = true
+	if !attach {
+		c.stampLaunchPosture(posture, !resumedInstructions || life.ResumeReappliesInstructions)
+	}
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.events = proc.Events()
 	if durable {

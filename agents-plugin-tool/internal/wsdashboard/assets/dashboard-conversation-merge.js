@@ -59,10 +59,24 @@
     if (d) { delete s.map[k]; var i = s.order.indexOf(k); if (i >= 0) s.order.splice(i, 1); }
     return d;
   }
-  function flushCallDetailsUpdated(updated) { for (var i = 0; updated && i < updated.length; i++) emitAuditEvent("ws-call-details-updated", updated[i]); }
+  function flushCallDetailsUpdated(updated) { for (var i = 0; updated && i < updated.length; i++) emitAuditEvent(updated[i].synced ? "ws-call-summary-synced" : "ws-call-details-updated", updated[i]); }
   function collectCallDetails(root, byKey) {
     var list = root && root.querySelectorAll ? root.querySelectorAll("details.au-call-details[data-key]") : [];
     for (var i = 0; i < list.length; i++) { var k = list[i].getAttribute("data-key"); if (!byKey[k]) byKey[k] = list[i]; }
+  }
+  // A hydrated token cell keeps its node and tooltip. Only a server estimate not
+  // seen before (a call that completed) replaces the text, in the labeled form.
+  function syncHydratedTok(o, f) {
+    var next = f.textContent.trim();
+    if (!next) return false;
+    var seen = o.getAttribute("data-au-ssr-seen");
+    var known = o.getAttribute("data-au-ssr-tok") || (o.textContent.match(/[+-]?\d+(\.\d+)?[kM]?/) || [""])[0];
+    o.setAttribute("data-au-ssr-seen", next);
+    if (next === known || next === seen) return false;
+    var audit = typeof window !== "undefined" && window.WsAudit;
+    o.textContent = audit && typeof audit.formatEstLabel === "function" ? audit.formatEstLabel(next) : "~" + next + " est.";
+    o.setAttribute("data-au-ssr-tok", next);
+    return true;
   }
   // syncCallSummary patches the live summary to the fresh one field by
   // field: status class, icon, name, and the duration and token cells. The
@@ -80,11 +94,8 @@
       if (!o || !f || o.outerHTML === f.outerHTML) return;
       if (hydrated) {
         if (sel === ".row-icon" && keepFail) return;
-        if ((sel === ".au-dur" || sel === ".au-tok") && o.textContent.trim() && !f.textContent.trim()) return;
-        if (sel === ".au-tok" && o.getAttribute("title") && !f.getAttribute("title")) {
-          if (o.textContent !== f.textContent) { o.textContent = f.textContent; changed = true; }
-          return;
-        }
+        if (sel === ".au-tok") { if (syncHydratedTok(o, f)) changed = true; return; }
+        if (sel === ".au-dur" && o.textContent.trim() && !f.textContent.trim()) return;
       }
       o.parentNode.replaceChild(f, o); changed = true;
     });
@@ -93,7 +104,12 @@
   function syncCallDetails(cur, fresh, updated, completed) {
     var cs = callSummary(cur), fs = callSummary(fresh);
     if (!cs || !fs) return;
+    function settled() { return cs.classList.contains("au-done") || cs.classList.contains("au-fail"); }
+    function tokText() { var t = cs.querySelector(".au-tok"); return t ? t.textContent : ""; }
+    var wasSettled = settled(), wasTok = tokText();
     var changed = syncCallSummary(cs, fs);
+    var justDone = !wasSettled && settled(), tokChanged = tokText() !== wasTok;
+    if (cs.hasAttribute("data-au-hydrated") && (justDone || tokChanged) && updated) updated.push({ el: cur, completed: justDone, tokChanged: tokChanged, synced: true });
     // A preview already loaded in the live node may be longer than the
     // server's argument preview; only an input it never had is added.
     var fin = childByClass(fresh, "au-call-input");

@@ -3,6 +3,7 @@ package wsagent
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ const agyThoughtCaptureBytes = 1 << 20
 // newAudit is the agy dialect's audit adapter, which acpMapper.newAudit
 // returns as the mapper's auditSource.
 func (agyDialect) newAudit(sessionID string) (string, auditAdapter) {
-	return BackendAgy, &agyAudit{session: sessionID, openTools: make(map[string]string)}
+	return BackendAgy, &agyAudit{session: sessionID, openTools: make(map[string]string), reqPrefix: "agy-" + newAuditRequestNonce()}
 }
 
 // agyAudit maps ACP independently of the live mapper. The holder tees
@@ -29,6 +30,11 @@ type agyAudit struct {
 	thought    *agyAuditThought
 	prevTokens int64
 	prevWindow int64
+	// The stream carries no request ID, so each usage_update with positive
+	// usage advances chain under a synthetic one.
+	reqPrefix string
+	reqSeq    uint64
+	chain     wsaudit.RequestChain
 }
 
 type agyAuditThought struct {
@@ -139,6 +145,14 @@ func (a *agyAudit) update(params json.RawMessage, at time.Time) (bool, []auditEv
 	case "usage_update":
 		carried := a.finishThought(false)
 		evs := a.system(update.Type, p.Update, at)
+		var u struct {
+			Used int64 `json:"used"`
+		}
+		if json.Unmarshal(p.Update, &u) == nil && u.Used > 0 {
+			a.reqSeq++
+			a.chain.See(fmt.Sprintf("%s-%d", a.reqPrefix, a.reqSeq), u.Used, true)
+			withRequest(&evs[0].ev, a.chain.Meta())
+		}
 		if cmpEv, ok := a.checkUsageDrop(p.Update, at); ok {
 			evs = append(evs, auditEvent{slot: 1, inferred: true, ev: cmpEv})
 		}
@@ -170,6 +184,7 @@ func (a *agyAudit) tool(u agyAuditUpdate, at time.Time) []auditEvent {
 	if !started {
 		call := a.env(wsaudit.KindToolCall, at)
 		call.Subkind, call.CallID, call.In = name, id, acpAuditBody(u.Args, u.RawInput)
+		withRequest(&call, a.chain.Meta())
 		out = append(out, auditEvent{key: agyAuditToolKey("call", id), ev: call})
 		if native {
 			start := a.nativeLaunch("launch_started", id, at)
@@ -188,6 +203,13 @@ func (a *agyAudit) tool(u agyAuditUpdate, at time.Time) []auditEvent {
 		result := a.env(wsaudit.KindToolResult, at)
 		result.Subkind, result.CallID, result.Out = name, id, acpAuditBody(u.RawOutput, u.Content)
 		setMeta(&result, "status", u.Status)
+		// Either field may carry the images; counting only one of them
+		// avoids doubling a payload mirrored into both.
+		images := countAuditImages(u.RawOutput)
+		if images.Count == 0 {
+			images = countAuditImages(u.Content)
+		}
+		attachAuditImageMeta(&result, images)
 		// Reserve slot 0 for a call without an ID on this same record.
 		out = append(out, auditEvent{slot: 1, ev: result})
 		if native {

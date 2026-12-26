@@ -159,8 +159,9 @@ func startChild(spec StartSpec, cmd *exec.Cmd, mapper lineMapper, proto lineProt
 
 // markDedicatedWorker adds the worker marker to a process that will serve one
 // worker only. Backends call startChild after filtering inherited identity and
-// after choosing a shared launch (shardKey), so neither a lead, a shared host
-// nor a pool slot gets the marker. A rejoin starts no process.
+// after choosing a shared launch (shardKey), so this adds no marker to a lead,
+// a shared host or a pool slot; a shared launch marks its own worker shards
+// (shardRoleEnv). A rejoin starts no process.
 func markDedicatedWorker(spec StartSpec, cmd *exec.Cmd) {
 	if spec.Lead != nil || spec.Ephemeral {
 		return

@@ -945,6 +945,33 @@ for (const [name, teardown] of teardowns) {
   }
 }
 
+test("a rotation queued by Session Controls cannot be applied again by a ready banner hold", () => {
+  const f = drawn();
+  const apply = f.button("apply")!;
+  f.doc.pointerDown(apply);
+  f.doc.fireTimer(500);
+  assert.equal(apply.getAttribute("data-hold-state"), "ready");
+
+  // The panel posts workflow-settings. Its rotation reaches the banner via
+  // the head and lead projections, potentially before the next paint.
+  const rotating = staleState({ compacting: true });
+  f.ctl.drawHead(rotating);
+  f.doc.pointerUp(apply);
+  f.doc.click(apply);
+  f.doc.scheduler.drain();
+  assert.equal(f.button("apply")?.disabled, true);
+  f.ctl.draw(rotating);
+  f.doc.scheduler.drain();
+  assert.equal(f.button("apply")?.disabled, true);
+
+  f.ctl.draw(staleState({ workflow_mode_applied: "vanilla", workflow_mode_stale: false }));
+  f.doc.scheduler.drain();
+  assert.equal(f.card(), null);
+  assert.equal(f.liveControllers(), 0);
+  assert.deepEqual(f.posts, []);
+  f.ctl.dispose();
+});
+
 test("apply ignores a duplicate hold while pending or queued", () => {
   const f = drawn();
   f.holdAct("apply");

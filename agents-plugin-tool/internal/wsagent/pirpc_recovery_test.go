@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -37,6 +38,18 @@ func (f *piTestRig) replay(r Record) {
 	}
 }
 
+// Several workers can report to one parent, so select by sender.
+func (f *piTestRig) reportsFrom(id string) []capturedChildMail {
+	var out []capturedChildMail
+	sender := wsmailbox.ReplyIDPrefix + id
+	for _, mail := range f.got.list() {
+		if mail.env.ReplyTo == sender || mail.env.From == sender {
+			out = append(out, mail)
+		}
+	}
+	return out
+}
+
 // Only the original fake child owns the in-flight turn and the bearer
 // needed to finish it. A replacement child cannot complete this command.
 func (f *piTestRig) finish(r Record) {
@@ -47,12 +60,12 @@ func (f *piTestRig) finish(r Record) {
 	f.idle(r.ReplyID)
 	if !r.Lead {
 		wstestutil.Wait(f.t, "worker report", func() (bool, string) {
-			n := len(f.got.lead())
+			n := len(f.reportsFrom(r.ReplyID))
 			return n > 0, fmt.Sprintf("%d reports", n)
 		})
-		mail := f.got.lead()
+		mail := f.reportsFrom(r.ReplyID)
 		rec := f.record(r.ReplyID)
-		if len(mail) != 1 || mail[0].env.Content != "reply-"+r.ReplyID+"-1" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		if len(mail) != 1 || mail[0].recipient != leadParent.ReplyID || mail[0].env.Content != "reply-"+r.ReplyID+"-1" || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 			f.t.Fatal("worker failed to deliver its own result exactly once")
 		}
 		return
