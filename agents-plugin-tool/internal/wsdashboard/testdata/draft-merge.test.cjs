@@ -117,7 +117,8 @@ function renderer(db, legacy = new Map()) {
   vm.runInContext(block, ctx);
   // As the dashboard's readDraft: the legacy projection lists every pasted
   // image's number as lost (its bytes live only in the recovery row).
-  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: ctx.imgs.filter(p => !p.ref).map(p => p.n), refs: [], open: {}, tab: '' });
+  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: ctx.imgs.filter(p => !p.ref).map(p => p.n), refs: [],
+    selections: [], capsules: [], mentions: [], open: {}, tab: '' });
   ctx.draftDB = db;
   ctx.draftLoaded = true;
   ctx.save = () => ctx.saveDraft();
