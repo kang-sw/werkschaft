@@ -32,8 +32,10 @@ func tierRolesFromDeclarations(declared []wsrsrc.PlaybookTierRole) []wsconfig.Ti
 		// Modes is in-memory discovery metadata only: declared playbook modes
 		// ride the internal carrier into the graph (which defaults an empty
 		// set to [wsflow] and rejects unknown mode IDs) and are never
-		// serialized into the persisted agent.tier_routing schema.
-		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size), Modes: append([]string(nil), d.Modes...)})
+		// serialized into the persisted agent.tier_routing schema. Hidden
+		// rides the same carrier: the node stays in the graph, and only
+		// discovery listings omit it.
+		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size), Modes: append([]string(nil), d.Modes...), Hidden: d.Hidden})
 	}
 	// The shared lightweight decision role has no playbook; register it once
 	// synthetically (wsrsrc inventory stays playbook-only). Its size is the

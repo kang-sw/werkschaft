@@ -298,12 +298,16 @@ func isTierSize(s string) bool {
 // TierRole is one packaged playbook role node: its name, its default
 // pointer target, and the size its playbook declares. Modes is in-memory
 // workflow-mode metadata only (never persisted in TierRouting); empty
-// defaults to ["wsflow"] for the role-kind graph node.
+// defaults to ["wsflow"] for the role-kind graph node. Hidden is
+// in-memory discovery metadata too: the node keeps resolving, validating
+// and accepting stored overlays and pointers, while ListedNodes and
+// RouteTokens omit it.
 type TierRole struct {
 	Name   string
 	Parent string
 	Size   string
 	Modes  []string
+	Hidden bool
 }
 
 // TierNodeKind classifies a graph node.
@@ -318,13 +322,16 @@ const (
 // TierNodeInfo describes one node for listings: its kind, the size its
 // playbook declares (roles only), its effective pointers, and — for
 // packaged role-kind nodes only — its effective workflow modes. Groups
-// and user nodes carry no Modes (nil means unrestricted).
+// and user nodes carry no Modes (nil means unrestricted). Hidden marks a
+// packaged role that discovery listings omit (ListedNodes); it is never
+// serialized, since a hidden node never reaches a listing payload.
 type TierNodeInfo struct {
 	Name     string            `json:"name"`
 	Kind     TierNodeKind      `json:"kind"`
 	Size     string            `json:"size,omitempty"`
 	Modes    []string          `json:"modes,omitempty"`
 	Pointers map[string]string `json:"pointers,omitempty"`
+	Hidden   bool              `json:"-"`
 }
 
 // TierGraph is the effective pointer graph: packaged groups and roles with
@@ -347,6 +354,7 @@ type tierNode struct {
 	kind     TierNodeKind
 	size     string
 	modes    []string // effective modes for packaged role-kind nodes; nil for groups/user nodes
+	hidden   bool     // packaged role omitted from discovery listings (TierRole.Hidden)
 	pointers map[string]string
 	packaged bool // pointers["*"] is the packaged role parent (packagedAt)
 }
@@ -395,7 +403,7 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 			errs = append(errs, fmt.Sprintf("packaged role %q repeats a node name", role.Name))
 			continue
 		}
-		node := &tierNode{kind: TierNodeRole, size: NormalizedTier(role.Size), pointers: map[string]string{}}
+		node := &tierNode{kind: TierNodeRole, size: NormalizedTier(role.Size), pointers: map[string]string{}, hidden: role.Hidden}
 		modes, valid := effectiveTierRoleModes(role.Modes)
 		if !valid {
 			errs = append(errs, fmt.Sprintf("packaged role %q declares unknown mode in %q", role.Name, role.Modes))

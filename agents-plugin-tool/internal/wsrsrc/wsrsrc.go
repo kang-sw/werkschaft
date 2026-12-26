@@ -49,6 +49,11 @@ type PlaybookMeta struct {
 	// TierParent is the role node's packaged default pointer (frontmatter
 	// tier-parent), such as implement:*. Meaningful only with TierRole.
 	TierParent string
+	// TierHidden (frontmatter tier-hidden: true) keeps the TierRole node in
+	// the routing graph for resolution, validation and render routing while
+	// tier discovery listings omit it, as for a deprecated redirect playbook.
+	// Meaningful only with TierRole; omitted frontmatter defaults to false.
+	TierHidden bool
 	// Includes is the ordered list of bare text-dep names to auto-include.
 	Includes []string
 	// Modes is the declared workflow-mode visibility from a YAML block-list
