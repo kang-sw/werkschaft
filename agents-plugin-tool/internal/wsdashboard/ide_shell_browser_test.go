@@ -275,13 +275,18 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
       }
     };
     // The compact stage must not oscillate: count class flips across rendered frames
-    // (a causal frame barrier, not a sleep).
-    const steady = async label => {
-      const flips = await page.evaluate(() => new Promise(resolve => {
+    // (a causal frame barrier, not a sleep). redraw replaces a label node as
+    // drawFooter does, once the observer is watching.
+    const steady = async (label, redraw = false) => {
+      const flips = await page.evaluate(redraw => new Promise(resolve => {
         const bar = document.querySelector('.shell-bottom');
         const seen = [];
         const mo = new MutationObserver(recs => recs.forEach(rec => seen.push(rec.oldValue + ' -> ' + bar.className)));
         mo.observe(bar, {attributes: true, attributeFilter: ['class'], attributeOldValue: true});
+        if (redraw) {
+          const label = bar.querySelector('.usage-harness');
+          label.replaceWith(label.cloneNode(true));
+        }
         let frames = 0;
         const tick = () => {
           if (++frames < 12) { requestAnimationFrame(tick); return; }
@@ -289,7 +294,7 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
           resolve(seen);
         };
         requestAnimationFrame(tick);
-      }));
+      }), redraw);
       if (flips.length) throw new Error(label + ' oscillated: ' + JSON.stringify(flips));
     };
     await stage(false, false);
@@ -318,12 +323,8 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
     await stage(true, false);
     // drawFooter rebuilds the label nodes in stage 1: the rebind measures compact
     // meters and keeps stage 1 without a detour through stage 0.
-    await page.evaluate(() => {
-      const label = document.querySelector('.usage-harness');
-      label.replaceWith(label.cloneNode(true));
-    });
+    await steady('stage 1 across a redraw', true);
     await stage(true, false);
-    await steady('stage 1 after redraw');
     await roomTo(need.compact - 120); // past the percentages too
     await stage(true, true);
     await steady('mini trigger');

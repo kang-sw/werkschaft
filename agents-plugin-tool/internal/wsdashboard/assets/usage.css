@@ -58,7 +58,6 @@
 .usage-number { font: 700 11px/1.2 var(--wb-mono, monospace); letter-spacing: -.035em; }
 .usage-key { color: var(--wb-muted-fg); font: 500 9px/1.2 var(--wb-sans, sans-serif); }
 .usage-pace { font: 600 10px/1.2 var(--wb-mono, monospace); letter-spacing: -.025em; }
-.usage-pace.under { color: var(--wb-ok); }
 .usage-pace.over { color: var(--wb-fail); }
 /* Quota window meter: window tag + 20px box = 1px pad | 4px ▼ | 7px bar | 1px gap |
    3px burn | 4px ▲. usage-icons.js writes every horizontal position for both

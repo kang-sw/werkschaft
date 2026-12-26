@@ -334,8 +334,8 @@ const pointerOnly = fixtureMode === 'pointer-only';
         const m = await mp.evaluate(() => {
           const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
           const btns = [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
-            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), lv = getComputedStyle(l).display !== 'none';
-            return { visible: lv, clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
+            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), cs = getComputedStyle(l), lv = cs.display !== 'none' && cs.visibility === 'visible';
+            return { visible: lv, folded: b.id === 'upbtn' && bar.classList.contains('bu-upicon'), clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
           });
           const tog = document.querySelector('#shell-bottom .usage-toggle'), tr = tog && tog.getBoundingClientRect();
           const right = document.getElementById('slot-bot-right'), rr = right.getBoundingClientRect();
@@ -352,7 +352,10 @@ const pointerOnly = fixtureMode === 'pointer-only';
         for (const k of m.rightKids) assert.equal(k.ok, true, `${tag}: #slot-bot-right child ${k.cls} is not clipped`);
         for (const [i, b] of m.btns.entries()) {
           assert.equal(b.clipped, false, `${tag}: footer button ${i} is not clipped`);
-          assert.equal(b.visible, w > 600, `${tag}: footer button ${i} label ${w > 600 ? 'shows' : 'collapses to its icon'}`);
+          // The Updates label also folds where the bar measures short, never where everything fits.
+          const shows = w > 600 && !b.folded;
+          assert.equal(b.visible, shows, `${tag}: footer button ${i} label ${shows ? 'shows' : 'collapses to its icon'}`);
+          if (w === 1700 && !talert) assert.equal(b.folded, false, `${tag}: a bar with room folds no label`);
         }
       }
       await mp.setViewportSize({ width: 1700, height: 800 });

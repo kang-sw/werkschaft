@@ -89,14 +89,14 @@ func TestDailyBurnRateDropBreaksSegment(t *testing.T) {
 	}
 }
 
-func TestDailyBurnRateRoundingClampsNegative(t *testing.T) {
+func TestBurnRateRoundingClampsNegative(t *testing.T) {
 	for _, in := range []float64{-3, -0.01, math.Copysign(0, -1), math.NaN()} {
-		if got := roundDailyBurn(in); got != 0 || math.Signbit(got) {
-			t.Fatalf("roundDailyBurn(%v) = %v, want +0", in, got)
+		if got := roundBurnRate(in); got != 0 || math.Signbit(got) {
+			t.Fatalf("roundBurnRate(%v) = %v, want +0", in, got)
 		}
 	}
-	if got := roundDailyBurn(21.333); got != 21.3 {
-		t.Fatalf("roundDailyBurn(21.333) = %v", got)
+	if got := roundBurnRate(21.333); got != 21.3 {
+		t.Fatalf("roundBurnRate(21.333) = %v", got)
 	}
 }
 
@@ -324,12 +324,6 @@ func TestHourlyBurnRateResetsAtChangeBreaksSegment(t *testing.T) {
 	wantHourly(t, []planUsageSample{old, hourSample(20*time.Minute, 17)}, hourSample(0, 20), 9, burnHourMs/3)
 	if _, _, ok := hourlyBurnRate([]planUsageSample{old}, hourSample(0, 20)); ok {
 		t.Fatal("rate reported across a ResetsAt change")
-	}
-}
-
-func TestBurnRateRoundingMatchesDaily(t *testing.T) {
-	if roundBurnRate(-1) != 0 || math.Signbit(roundBurnRate(math.Copysign(0, -1))) || roundBurnRate(21.333) != 21.3 {
-		t.Fatal("roundBurnRate semantics changed")
 	}
 }
 

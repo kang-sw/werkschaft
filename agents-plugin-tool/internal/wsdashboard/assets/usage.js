@@ -22,7 +22,6 @@
     return entries.slice().sort(function (a, b) { return vendorOrder(a) - vendorOrder(b); });
   }
   function level(percent, warn, crit) { return percent >= crit ? "critical" : percent >= warn ? "warning" : "normal"; }
-  function age(at, now) { return at ? "value from " + Math.max(0, Math.floor((now - at) / 60000)) + " min ago" : "usage unavailable"; }
   function shortAge(at, now) {
     if (!at) return "";
     var mins = Math.max(0, Math.floor((now - at) / 60000));
@@ -362,7 +361,7 @@
     return hd;
   }
   var chartSerial = 0;
-  window.WsUsage = { burnValue: burnValue, burnText: burnText, burnUnitText: burnUnitText, burnState: burnState, burnRestUnits: burnRestUnits, safeRate: safeRate, meterModel: meterModel, meterSig: meterSig, BURN_UNIT_MS: BURN_UNIT_MS, sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
+  window.WsUsage = { burnValue: burnValue, burnText: burnText, burnUnitText: burnUnitText, burnState: burnState, burnRestUnits: burnRestUnits, safeRate: safeRate, meterModel: meterModel, meterSig: meterSig, BURN_UNIT_MS: BURN_UNIT_MS, sorted: sorted, level: level, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
     var switcherOn = !!(opts && opts.accountSwitcher);
     var openSettings = opts && typeof opts.openSettings === "function" ? opts.openSettings : null;
     var data = { entries: [], warnPercent: 80, critPercent: 95 }, pending = null, forceQueued = false, popover = null, shown = false, place = function () {}, followUps = [], resetTimer = null;

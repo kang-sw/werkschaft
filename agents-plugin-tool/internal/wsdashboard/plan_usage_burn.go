@@ -125,9 +125,6 @@ func roundBurnRate(rate float64) float64 {
 	return math.Round(rate*10) / 10
 }
 
-// roundDailyBurn is the historical name of roundBurnRate.
-func roundDailyBurn(rate float64) float64 { return roundBurnRate(rate) }
-
 // burnMemo names the history memo a series is read from. Series never share
 // rows across memos: Codex seven_day lives in s.hist while Codex five_hour
 // lives in s.codexHist, and AgY keeps both kinds in s.agyHist.
@@ -201,7 +198,6 @@ func (s *planUsageStore) withBurnRates(entries []planUsageEntry) []planUsageEntr
 	}
 	var wants []want
 	series := map[burnSeriesKey]*burnSeries{}
-	slotHarness := map[burnSeriesKey]string{}
 	for i, e := range entries {
 		for j, w := range e.Windows {
 			spec, ok := burnSpecFor(w.Kind)
@@ -223,7 +219,6 @@ func (s *planUsageStore) withBurnRates(entries []planUsageEntry) []planUsageEntr
 				b.lo, b.hi = min(b.lo, lo), max(b.hi, at)
 			} else {
 				series[key] = &burnSeries{lo: lo, hi: at}
-				slotHarness[key] = harness
 			}
 		}
 	}
@@ -232,7 +227,7 @@ func (s *planUsageStore) withBurnRates(entries []planUsageEntry) []planUsageEntr
 	}
 	s.mu.Lock()
 	for key, b := range series {
-		b.slot = s.activeSlotForHarnessLocked(slotHarness[key])
+		b.slot = s.activeSlotForHarnessLocked(key.harness)
 	}
 	for _, m := range []struct {
 		id   burnMemo

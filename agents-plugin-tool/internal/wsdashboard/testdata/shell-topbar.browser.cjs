@@ -562,7 +562,7 @@ async function fallbackTitlebars(page, route, theme, report) {
       // D9: the centered group (search pill + bell) is .top-center's content box.
       assert.ok(g.cc && Math.abs((g.cc.l + g.cc.r) / 2 - g.vw / 2) <= 2, `${theme}/1920: .top-center content box is centered at vw/2`);
       assert.ok(g.search && g.bell, `${theme}/1920: search pill and alarm-history bell show`);
-      assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, `${theme}/1920: plan usage shows in full in bottom bar`);
+      assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu-compact') || el.classList.contains('bu')), false, `${theme}/1920: plan usage shows in full in bottom bar`);
       // The badge mark and its stale clock stay clear of the meters inside the bottom bar.
       const marks = await page.evaluate(() => [...document.querySelectorAll('#shell-bottom .usage-harness')].map(h => {
         const mark = h.querySelector('.usage-mark').getBoundingClientRect(), meter = h.querySelector('.usage-meter').getBoundingClientRect();
@@ -696,7 +696,7 @@ async function fallbackTitlebars(page, route, theme, report) {
         // Widening back restores the full handle in #shell-bottom.
         await page.setViewportSize({ width: 1920, height: 900 });
         await page.waitForTimeout(300);
-        assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, 'dark/1920 again: plan usage shows in full');
+        assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu-compact') || el.classList.contains('bu')), false, 'dark/1920 again: plan usage shows in full');
       }
       assert.deepEqual(errors, [], theme + ': page errors ' + JSON.stringify(errors));
       await context.close();
