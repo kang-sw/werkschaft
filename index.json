@@ -414,7 +414,14 @@
       }
     },
     "261226-chore-self-metrics-full-runtime-memory-classes": {
-      "registered_at": "2026-12-26T07:54:21Z"
+      "registered_at": "2026-12-26T07:54:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T08:25:41Z"
+      }
     },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
