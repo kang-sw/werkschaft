@@ -180,7 +180,9 @@ func (c *conv) cutoverVersionFor(rec Record, since, binary string) (bool, string
 // fs.* read tools.
 func cutoverReplacement(life LifecyclePolicy) []string {
 	if life.ExecReadTools {
-		return append([]string{"exec.shell"}, CodexReadWSTools...)
+		// code.symbols is listed when admitted but replaces no native tool,
+		// so an allowlist without it keeps the cutover.
+		return append([]string{"exec.shell"}, slices.DeleteFunc(slices.Clone(CodexReadWSTools), func(name string) bool { return name == "code.symbols" })...)
 	}
 	return []string{"exec.shell"}
 }

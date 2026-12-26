@@ -407,14 +407,23 @@ func TestWorkerWSToolsIncludeAgendaClearAndChildSafeExcludesIt(t *testing.T) {
 func TestCodeSymbolsReadAllowlists(t *testing.T) {
 	t.Parallel()
 	for name, list := range map[string][]string{
-		"ChildSafeWSTools":                    ChildSafeWSTools,
-		"CodexReadWSTools":                    CodexReadWSTools,
-		"routerExploreTools":                  routerExploreTools,
-		"fsCutoverReplacement(read-only)":     fsCutoverReplacement(PermissionReadOnly),
-		"fsCutoverReplacement(workdir-write)": fsCutoverReplacement(PermissionWorkdirWrite),
+		"ChildSafeWSTools":   ChildSafeWSTools,
+		"CodexReadWSTools":   CodexReadWSTools,
+		"routerExploreTools": routerExploreTools,
 	} {
 		if !slices.Contains(list, "fs.grep") || !slices.Contains(list, "code.symbols") {
 			t.Errorf("%s = %v; want fs.grep and code.symbols", name, list)
+		}
+	}
+	// code.symbols replaces no native tool, so the cutover requirement sets
+	// must not demand it from a profile allowlist.
+	for name, list := range map[string][]string{
+		"fsCutoverReplacement(read-only)":     fsCutoverReplacement(PermissionReadOnly),
+		"fsCutoverReplacement(workdir-write)": fsCutoverReplacement(PermissionWorkdirWrite),
+		"cutoverReplacement(exec-read)":       cutoverReplacement(LifecyclePolicy{ExecReadTools: true}),
+	} {
+		if !slices.Contains(list, "fs.grep") || slices.Contains(list, "code.symbols") {
+			t.Errorf("%s = %v; want fs.grep and no code.symbols", name, list)
 		}
 	}
 	if slices.Contains(RigStudioToolset, "code.symbols") {
