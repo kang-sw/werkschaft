@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 42886c57717bebe4
 sage-review-completeness-reviewed: 42886c57717bebe4
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Port the capture overlay real-Electron harness geometry checks to Windows
