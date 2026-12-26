@@ -93,8 +93,10 @@ func (c *conv) failCodexWorkerRecoveryOn(proc any, holder, reason string) {
 		}
 	}
 	c.mu.Unlock()
-	// Retire the claims first: a claim that no record names is an orphan,
-	// which the next kick would send again.
+	// Retire claims before clearing the saved steers. If acknowledgement
+	// fails and the daemon crashes before retry, orphan recovery is at-least-once.
+	// Do not persist failed names: the same disk fault may block that write,
+	// and stale handled-name lists could silently lose input.
 	acked := wsinbox.AcknowledgeClaims(c.inbox, claims)
 	if acked == nil {
 		c.inboxMutated(len(claims))

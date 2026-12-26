@@ -243,6 +243,108 @@ func TestCodexWorkerUnconfirmedClaimRetry(t *testing.T) {
 	}
 }
 
+// A failed acknowledgement followed by a crash before retry permits one
+// redelivery from the surviving claim, then retires it for later restarts.
+func TestCodexWorkerUnconfirmedClaimCrashReopen(t *testing.T) {
+	c, p, _, log := newUnconfirmedWorker(t)
+	const text = "claim crash reopen input"
+	sendSteerEntry(t, c.r.opts.Dir, c.id, wsinbox.Entry{Parts: []string{text}}, c.r.opts.Now())
+	c.refreshHeld()
+	c.steerWorker()
+	stored := queuedMailSnapshot(t, c)
+	if len(p.attempts) != 1 || len(stored.Steered) != 1 || len(stored.Steered[0].InboxClaims) != 1 {
+		t.Fatalf("before failure: attempts=%+v steered=%+v", p.attempts, stored.Steered)
+	}
+	names := slices.Clone(stored.Steered[0].InboxClaims)
+	claim := filepath.Join(wsinbox.ClaimDir(c.inbox), names[0])
+	body, err := os.ReadFile(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained := wsinbox.DrainedDir(c.inbox)
+	if err := os.RemoveAll(drained); err != nil {
+		t.Fatal(err)
+	}
+	// A file at the destination makes the claim move fail on every OS.
+	if err := os.WriteFile(drained, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.failCodexWorkerRecovery(unconfirmedReason)
+	if !slices.Equal(c.pendingSteerClaims, names) || !strings.Contains(log.String(), "retire unconfirmed steer claims:") {
+		t.Fatalf("acknowledgement did not fail: pending=%v log=%s", c.pendingSteerClaims, log)
+	}
+	stored = queuedMailSnapshot(t, c)
+	if stored.TurnOpen || len(stored.Steered)+len(stored.Queued)+len(stored.Reports)+len(stored.Mail) != 0 || stored.UnansweredInputs != nil {
+		t.Fatalf("failed input still recorded: %+v", stored)
+	}
+	if left, err := wsinbox.ClaimNames(c.inbox); err != nil || !slices.Equal(left, names) {
+		t.Fatalf("failed move lost the claim: files=%v err=%v", left, err)
+	}
+
+	dir, id, inbox := c.r.opts.Dir, c.id, c.inbox
+	// This fixture owns the loop; Close has no registered conversation to
+	// flush or retry. Drop all conversation state before repairing the fault.
+	c.r.Close()
+	c, p = nil, nil
+	if err := os.Remove(drained); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() (*conv, *queuedMailProc) {
+		t.Helper()
+		r := NewRunner(Options{
+			Dir: dir, Backends: map[string]BackendRegistration{BackendCodex: {ProcessKind: ProcessExternal}},
+		})
+		t.Cleanup(r.Close)
+		// Do not Start a competing loop or rewrite a supplied snapshot.
+		// Read the real persisted record through a fresh runner instead.
+		rec, ok := r.readAgentRecordFromStore(id, BackendCodex)
+		if !ok {
+			t.Fatal("missing persisted worker after crash")
+		}
+		p := &queuedMailProc{quotaProc: newQuotaProc()}
+		t.Cleanup(func() { _ = p.Close() })
+		sessionDir := wsdashboard.SessionDir(dir, id)
+		return &conv{
+			r: r, rec: rec, id: id, dir: sessionDir, inbox: inbox, proc: p,
+			sends: rec.Sends, drained: rec.Drained, voided: rec.Voided, turnMark: rec.TurnMark,
+			inboxC: make(chan struct{}, 1), settleC: make(chan struct{}),
+			steered: slices.Clone(rec.Steered), steerSeq: rec.SteerSeq,
+			live: newLiveWriter(sessionDir, rec.WSKey, rec.Backend, r.opts.Now, r.opts.Log),
+		}, p
+	}
+	c, p = reopen()
+	if len(c.pendingSteerClaims) != 0 {
+		t.Fatal("reopen retained the daemon's retry state")
+	}
+	if pending, err := wsinbox.PendingClaims(c.inbox, c.committedClaims()); err != nil || len(pending) != 1 || pending[0].Name != names[0] || !strings.Contains(pending[0].Entry.Text(), text) {
+		t.Fatalf("surviving claim unavailable for redelivery: pending=%+v err=%v", pending, err)
+	}
+	c.kickInput()
+	if strings.Count(p.prompt, text) != 1 || len(p.attempts) != 0 {
+		t.Fatalf("want exactly one redelivery: prompt=%q steers=%+v", p.prompt, p.attempts)
+	}
+	if left, err := wsinbox.ClaimNames(c.inbox); err != nil || len(left) != 0 || len(c.pendingSteerClaims) != 0 {
+		t.Fatalf("claim stuck after redelivery: files=%v pending=%v err=%v", left, c.pendingSteerClaims, err)
+	}
+	if moved, err := os.ReadFile(filepath.Join(drained, names[0])); err != nil || string(moved) != string(body) {
+		t.Fatalf("drained input changed or disappeared: err=%v", err)
+	}
+	stored = queuedMailSnapshot(t, c)
+	if !stored.TurnOpen || len(stored.Steered)+len(stored.Queued)+len(stored.Reports)+len(stored.Mail) != 0 {
+		t.Fatalf("redelivery not checkpointed: %+v", stored)
+	}
+	c.r.Close()
+	c, p = nil, nil
+	c, p = reopen()
+	c.kickInput()
+	if p.prompt != "" || len(p.attempts) != 0 {
+		t.Fatalf("input repeated after another restart: prompt=%q steers=%+v", p.prompt, p.attempts)
+	}
+	if pending, err := wsinbox.PendingClaims(c.inbox, c.committedClaims()); err != nil || len(pending) != 0 {
+		t.Fatalf("orphan input after another restart: pending=%+v err=%v", pending, err)
+	}
+}
+
 // Attribution comes from the delivery alone, follows each entry, and leaves
 // with a steer the transport refused.
 func TestCodexWorkerUnconfirmedSenderCapture(t *testing.T) {
