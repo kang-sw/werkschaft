@@ -569,3 +569,92 @@
   }
 }
 
+
+/* --- Updates popover (#upbtn → #upop): Desktop Shell + harness CLIs.
+   Tonal cards on the shared .rpop surface; placed fixed above the footer by
+   updates-popover.ts, hidden until the first placement lands. */
+.shell-bottom .up-toggle { position: relative; }
+.shell-bottom .up-cnt {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  color: var(--wb-primary);
+}
+.shell-bottom .up-cnt[hidden] { display: none; }
+@media (max-width: 600px) {
+  .shell-bottom .up-cnt {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    padding: 0;
+    font-size: 0;
+    background: var(--wb-primary);
+    opacity: .8;
+  }
+}
+.rpop.up-pop {
+  width: 352px;
+  display: block;
+  padding: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rpop.up-pop:not([data-placed]) { visibility: hidden; }
+.rpop.up-pop[data-narrow] { width: auto; }
+.rpop.up-pop:focus { outline: none; }
+.up-pop .up-hd { display: flex; align-items: center; gap: 8px; padding: 2px 6px 8px; }
+.up-pop .up-hd h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.up-pop .up-chk { margin-left: auto; font-size: 11px; color: var(--wb-muted-fg); }
+.up-pop .up-ibtn { width: 24px; height: 24px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.up-pop .up-ibtn:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.up-pop .up-ibtn:disabled { cursor: default; }
+.up-pop .up-ibtn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.up-pop .up-notice { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, transparent); color: var(--wb-warn-ink, var(--wb-warn)); font-size: 11.5px; }
+.up-pop .up-notice .up-act { margin-left: auto; }
+.up-pop .up-card { margin: 0 0 6px; padding: 9px 10px 8px; border-radius: 10px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); }
+.up-pop .up-card:last-child { margin-bottom: 0; }
+.up-pop .up-card-t { margin: 0 0 4px; font-size: 10.5px; font-weight: 400; letter-spacing: .04em; color: var(--wb-muted-fg); }
+.up-pop .up-row { display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; }
+.up-pop .up-row.slim { min-height: 24px; }
+.up-pop .up-nm { min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pop .up-row.dim .up-nm { font-weight: 500; color: var(--wb-muted-fg); }
+.up-pop .up-vs { font: 11px/1.2 var(--wb-mono); color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.up-pop .up-vs b { color: var(--wb-fg); font-weight: 600; }
+.up-pop .up-sp { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.up-pop .up-mut { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--wb-muted-fg); }
+.up-pop .up-mut svg { width: 11px; height: 11px; fill: none; stroke: var(--wb-ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.up-pop .up-act { height: 24px; padding: 0 10px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--wb-primary) 18%, transparent); color: var(--wb-primary); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; cursor: pointer; transition: background .12s; }
+.up-pop .up-act:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 28%, transparent); }
+.up-pop .up-act:disabled { opacity: .5; cursor: default; }
+.up-pop .up-act.up-ghost { background: transparent; color: var(--wb-muted-fg); }
+.up-pop .up-act.up-ghost:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.up-pop .up-act:focus-visible, .up-pop .up-lnk:focus-visible, .up-pop .up-ibtn:focus-visible, .up-pop .up-out summary:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.up-pop .up-lnk { padding: 0; border: 0; background: transparent; font-size: 11px; color: var(--wb-muted-fg); text-decoration: underline; text-underline-offset: 2px; opacity: .78; cursor: pointer; transition: opacity .12s, color .12s; }
+.up-pop .up-lnk:hover { opacity: 1; color: var(--wb-fg); }
+.up-pop .up-under { display: flex; flex-wrap: wrap; gap: 12px; padding: 2px 0; }
+.up-pop .up-sub { padding: 2px 0; font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.up-pop .up-sub.up-warn { color: var(--wb-warn-ink, var(--wb-warn)); }
+.up-pop .up-plan { margin: 4px 0 2px; padding: 9px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); font-size: 11.5px; color: var(--wb-muted-fg); }
+.up-pop .up-q { margin-bottom: 6px; color: var(--wb-fg); }
+.up-pop .up-sess { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 2px 0; font-size: 12px; color: var(--wb-fg); }
+.up-pop .up-sess > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pop .up-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.up-pop .up-bar { height: 4px; margin: 2px 0 7px; overflow: hidden; border-radius: 999px; background: var(--wb-wash); }
+.up-pop .up-bar i { display: block; height: 100%; width: 4%; border-radius: inherit; background: var(--wb-primary); opacity: .85; animation: up-bar-fill 8s cubic-bezier(.3, .1, .3, 1) forwards; }
+@keyframes up-bar-fill { from { width: 4%; } to { width: 92%; } }
+.up-pop .up-cmd { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 4px; padding: 6px 9px; border-radius: 8px; background: var(--wb-wash); font: 11px/1.35 var(--wb-mono); color: var(--wb-fg); overflow-wrap: anywhere; user-select: text; }
+.up-pop .up-cmd::before { content: "$"; color: var(--wb-muted-fg); }
+.up-pop .up-out { margin: 2px 0 4px; font-size: 11px; color: var(--wb-muted-fg); }
+.up-pop .up-out summary { cursor: pointer; border-radius: 4px; }
+.up-pop .up-out pre { margin: 4px 0 0; max-height: 160px; overflow: auto; padding: 6px 9px; border-radius: 8px; background: var(--wb-wash); font: 10.5px/1.4 var(--wb-mono); color: var(--wb-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.up-pop .spin { width: 13px; height: 13px; }
+/* Settings keeps one quiet pointer to the Updates popover. */
+.gmenu .up-gnote { display: block; padding: 4px 4px 2px; font-size: 11.5px; line-height: 1.4; color: var(--wb-muted-fg); }
+@media (prefers-reduced-motion: reduce) {
+  .up-pop .up-bar i { animation: none; width: 50%; }
+}

@@ -797,6 +797,7 @@ type pageAssetsData struct {
 	GallerySceneryFile     string
 	RemoteChatFile         string
 	UserAlertFile          string
+	UpdatesPopoverFile     string
 	AlarmCommandFile       string
 	PreviewRegionFile      string
 	AlertHistoryFile       string
@@ -1034,6 +1035,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	ephemeralAuditName, _ := asset(ephemeralAuditAssetFor(snap))
 	remoteChatName, _ := asset(remoteChatAssetFor(snap))
 	userAlertName, _ := asset(userAlertAssetFor(snap))
+	updatesPopoverName, _ := asset(updatesPopoverAssetFor(snap))
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
 	previewRegionName, _ := asset(previewRegionAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
@@ -1240,6 +1242,7 @@ window.WsRecoveryDump = { run: function () {
 			EphemeralAuditFile:      ephemeralAuditName,
 			RemoteChatFile:          remoteChatName,
 			UserAlertFile:           userAlertName,
+			UpdatesPopoverFile:      updatesPopoverName,
 			AlarmCommandFile:        alarmCommandName,
 			PreviewRegionFile:       previewRegionName,
 			AlertHistoryFile:        alertHistoryName,
