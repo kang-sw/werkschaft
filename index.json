@@ -419,6 +419,9 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
+    "261226-chore-ws-curl-github-oauth-client-id-followup": {
+      "registered_at": "2026-12-26T07:10:42Z"
+    },
     "261226-feat-code-symbols-tool-split-and-fixes": {
       "registered_at": "2026-12-26T06:10:01Z",
       "lease": {
