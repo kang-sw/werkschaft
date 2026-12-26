@@ -46,16 +46,19 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string) {
 }
 
 export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureScene) {
-  const buffers = new Map<Float32Array | Uint16Array | Uint32Array, WebGLBuffer>();
+  // Weak keys: large scenes hold around 100 MB of geometry that is not needed after the upload.
+  let shared = new WeakMap<Float32Array | Uint16Array | Uint32Array, WebGLBuffer>();
+  const buffers: WebGLBuffer[] = [];
   const arrays: WebGLVertexArrayObject[] = [];
   const programs: WebGLProgram[] = [];
 
   function bind(target: number, data: Float32Array | Uint16Array | Uint32Array) {
-    const existing = buffers.get(data);
+    const existing = shared.get(data);
     if (existing) { gl.bindBuffer(target, existing); return; }
     const buffer = gl.createBuffer();
     if (!buffer) throw new Error('Pasture buffer allocation failed');
-    buffers.set(data, buffer);
+    shared.set(data, buffer);
+    buffers.push(buffer);
     gl.bindBuffer(target, buffer);
     gl.bufferData(target, data, gl.STATIC_DRAW);
   }
@@ -101,6 +104,8 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
       }
     }
     if (indices) bind(gl.ELEMENT_ARRAY_BUFFER, indices);
+    // The draw keeps the count and type only, not the index array.
+    const indexCount = indices?.length ?? 0, indexType = indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
     gl.bindVertexArray(null);
 
     // The base pass samples the gallery's baked sky itself, so the gallery
@@ -147,7 +152,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
       }
       bindExtra?.();
       gl.bindVertexArray(vao);
-      if (indices) gl.drawElementsInstanced(gl.TRIANGLES, indices.length, indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0, instances);
+      if (indexCount) gl.drawElementsInstanced(gl.TRIANGLES, indexCount, indexType, 0, instances);
       else if (instances) gl.drawArraysInstanced(gl.TRIANGLES, 0, count, instances);
       else gl.drawArrays(gl.TRIANGLES, 0, count);
     };
@@ -201,14 +206,15 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
   function forget() {
     arrays.length = 0;
     programs.length = 0;
-    buffers.clear();
+    buffers.length = 0;
+    shared = new WeakMap();
   }
   /** Delete every tracked GL object. */
   function dispose() {
     gl.useProgram(null);
     gl.bindVertexArray(null);
     for (const vao of arrays) gl.deleteVertexArray(vao);
-    for (const buffer of buffers.values()) gl.deleteBuffer(buffer);
+    for (const buffer of buffers) gl.deleteBuffer(buffer);
     for (const p of programs) gl.deleteProgram(p);
     forget();
   }
@@ -219,7 +225,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
     billboard,
     mesh,
     layered,
-    counts: () => ({ programs: programs.length, arrays: arrays.length, buffers: buffers.size }),
+    counts: () => ({ programs: programs.length, arrays: arrays.length, buffers: buffers.length }),
     dispose,
     forget,
   };

@@ -434,6 +434,7 @@
   };
   var SCENERY_GROUNDS = Object.keys(GROUND_LABELS), GROUND_KEY = "ws.gallery.sceneryGround.v1";
   // Reads (value == null) or stores the chosen ground id; unknown ids read as the default.
+  var warnedGround = null; // one warning per unknown id
   function groundPreference(value) {
     try {
       var store = typeof localStorage !== "undefined" && localStorage;
@@ -441,7 +442,8 @@
       var v = store && store.getItem(GROUND_KEY);
       if (SCENERY_GROUNDS.indexOf(v) >= 0) return v;
       // The stored value stays; only what is shown changes.
-      if (v && typeof console !== "undefined") console.warn("scenery: unknown stored ground id \"" + v + "\", showing \"" + SCENERY_GROUNDS[0] + "\"");
+      if (v && v !== warnedGround && typeof console !== "undefined") console.warn("scenery: unknown stored ground id \"" + v + "\", showing \"" + SCENERY_GROUNDS[0] + "\"");
+      warnedGround = v;
       return SCENERY_GROUNDS[0];
     } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
   }

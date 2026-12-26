@@ -6,12 +6,12 @@
   var mk = function (tag, cls, text, attrs) { return helpers.mk(doc, tag, cls, text, attrs); };
   var mkBtn = function (cls, text, attrs) { return helpers.mkBtn(doc, cls, text, attrs); };
   var localManager = null, localUsers = 0, slotSequence = 0, groundChoice = null, placeChoice = null;
-  // One choice shared by every launcher in this document; read from storage once.
+  // One choice shared by every launcher in this document; read again when scenery turns on or another document stores one.
   function currentGround() { return groundChoice || (groundChoice = helpers.groundPreference(null)); }
   function currentPlace(wx) { return placeChoice || (placeChoice = {city:wx.placePreference("city"), weather:wx.placePreference("weather"), season:wx.placePreference("season")}); }
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
   function attachSc(host, wrap, t, o, onEnd, runAction) {
-    var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
+    var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, resend = false, lastSnapshot = "", lastState = null;
     var manager, remote, C = "gl-scenery-", slotId = host.id || (o.idPrefix === "conv-launch" ? "conv-plus" : o.idPrefix || "board-gallery");
     // Callers may attach more than one anonymous launcher in a standalone document.
     if (!host.id && !o.idPrefix && localUsers) slotId += "-" + (++slotSequence);
@@ -87,9 +87,18 @@
         {name:"city", title:t("js.pins.launch.scenery.city.heading"), ids:weather.CITY_IDS, text:id => t(weather.LABELS.city[id])},
         {name:"weather", title:t("js.pins.launch.scenery.weather.heading"), ids:weather.PRESET_IDS, text:id => t(weather.LABELS.weather[id])},
         {name:"season", title:t("js.pins.launch.scenery.season.heading"), ids:weather.SEASON_IDS, text:id => t(weather.LABELS.season[id])}]});
-      box.insertBefore(p.el, box.firstChild); p.setValue(c.city, "city"); p.setValue(c.weather, "weather"); p.setValue(c.season, "season"); p.setLabel(placeLabel());
+      box.insertBefore(p.el, box.firstChild); showPlace(p, c);
       return p;
     }
+    function showPlace(p, c) { ["city","weather","season"].forEach(function (k) { p.setValue(c[k], k); }); p.setLabel(placeLabel()); }
+    // The shell shares one renderer between session frames, so a frame that kept an older ground
+    // would rebuild the scene on every session switch. Unreadable storage keeps the choice in memory.
+    function reread() {
+      try { if (typeof localStorage === "undefined" || !localStorage) return; } catch (_) { return; }
+      groundChoice = placeChoice = null; ground.setValue(currentGround());
+      if (place) { showPlace(place, currentPlace(weather)); weatherBridge.refresh(); }
+    }
+    function stored(e) { if (!dead && (e.key == null || /^ws\.gallery\.scenery(Ground|City|Weather|Season)\./.test(e.key))) { reread(); schedule(); } }
     function pickPlace(v, kind) {
       if (dead || !place || ["city","weather","season"].indexOf(kind) < 0 || weather.placeIds(kind).indexOf(v) < 0) return;
       currentPlace(weather)[kind] = weather.placePreference(kind, v); place.setValue(v, kind); place.setLabel(placeLabel()); place.setOpen(false);
@@ -109,7 +118,7 @@
           } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather" || m.menu === "season") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
           else runAction(m);
           schedule();
-        }, function () {lastSnapshot = ""; schedule();});
+        }, function () {lastSnapshot = ""; resend = true; schedule();});
       } else {
         var factory = win("WsSceneryManager");
         if (!factory && typeof module !== "undefined" && module.exports) factory = require("./dashboard-scenery-manager.js");
@@ -136,6 +145,8 @@
         }
       }
       if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
+      // The shell drops its slots, weather included, before it asks for a new presentation.
+      if (resend) { resend = false; if (weatherBridge) weatherBridge.refresh(); }
     }
     function measure() {
       if (dead || !awake()) return;
@@ -248,7 +259,8 @@
       // pointer/drag edges fire only on discrete events, never per frame or per
       // scroll. With the gate observer and the IntersectionObserver below they
       // re-evaluate the lease when the launcher can become visible again.
-      event(doc,"ws-page-visibility",sync); event(doc,"visibilitychange",sync); event(W,"pagehide",onEnd);
+      event(doc,"ws-page-visibility",sync); event(doc,"visibilitychange",sync); event(W,"pagehide",onEnd); event(W,"storage",stored);
+      if (value) reread();
       event(host,"pointerdown",activate); event(host,"focusin",activate);
       event(host,"pointerleave",leave); event(W,"blur",leave);
       event(host,"dragover",dragOver); event(host,"dragleave",dragLeave); event(host,"drop",dragLeave);

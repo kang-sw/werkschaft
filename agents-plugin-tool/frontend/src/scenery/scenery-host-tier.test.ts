@@ -81,7 +81,7 @@ for (const [width, height, limit, backing, tier] of [
   [2560, 1440, 8192, [2666, 1500], 2], // 4 MP ceiling
   [420, 820, 2048, [525, 1025], 1],    // low-capability tier 1
 ] as const) {
-  test(`meadow backing at DPR 2, ${width}×${height}, texture limit ${limit}`, () => {
+  test(`pasture backing at DPR 2, ${width}×${height}, texture limit ${limit}`, () => {
     const f = fixture(0, 0, false, limit);
     f.view.devicePixelRatio = 2;
     f.size(width, height);

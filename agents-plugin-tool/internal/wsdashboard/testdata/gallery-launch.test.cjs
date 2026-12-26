@@ -926,8 +926,8 @@ test('framed city badge follows shell actions, persists city and weather and sen
     e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
   }
   global.window.parent={}; global.localStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v;}};
-  let action;
-  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send:(...v)=>sends.push(v),drop(){}};}};
+  let action, resync;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a,s)=>{action=a; resync=s; return {send:(...v)=>sends.push(v),drop(){}};}};
   const ui=L.attach({host,t:T,icon:()=>''});
   const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
   const weather=()=>sends.filter(s=>s[0]==='weather').map(s=>s[1].weather);
@@ -958,6 +958,16 @@ test('framed city badge follows shell actions, persists city and weather and sen
   assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm> · <js.pins.launch.scenery.season.summer>');
   last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(last.season,'summer');
   action({action:'ground',menu:'season',ground:'monsoon'}); assert.equal(store['ws.gallery.scenerySeason.v1'],'summer','unknown seasons are ignored');
+  sends.length=0; resync(); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(sends.map(s=>s[0]),['presentation','weather'],'a shell resync, as after a window resize, restores the slot and then its weather');
+  assert.equal(weather().at(-1).weather,'thunderstorm'); assert.equal(weather().at(-1).season,'summer');
+  // Another session frame stores a choice: this frame follows without a click.
+  store['ws.gallery.sceneryGround.v1']='alps'; store['ws.gallery.scenerySeason.v1']='winter'; sends.length=0;
+  for (const key of ['ws.gallery.sceneryGround.v1','ws.gallery.scenerySeason.v1']) for (const fn of global.window.listeners.storage) fn({key});
+  global.window.wsLayoutScheduler.flush();
+  assert.equal(sends.filter(s=>s[0]==='presentation').at(-1)[1].groundId,'alps'); assert.equal(weather().at(-1).season,'winter');
+  assert.equal(item('ground','alps').getAttribute('aria-checked'),'true'); assert.equal(item('season','winter').getAttribute('aria-checked'),'true');
+  action({action:'ground',menu:'season',ground:'summer'}); global.window.wsLayoutScheduler.flush();
   action({action:'ground',menu:'city',ground:'here'}); action({action:'ground',menu:'weather',ground:'auto'}); global.window.wsLayoutScheduler.flush();
   assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here> · <js.pins.launch.scenery.season.summer>','the season stays on the badge alone');
   last=weather().at(-1); assert.equal(last.season,'summer','a season-only choice still sends the season'); assert.ok(!('weather' in last) || last.weather!=='clear','season-only never forces clear');
