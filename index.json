@@ -468,6 +468,9 @@
         }
       }
     },
+    "261226-bug-scenery-world-river-course-between-plan-points": {
+      "registered_at": "2026-12-26T13:40:08Z"
+    },
     "261226-bug-scenery-world-river-lake-join": {
       "registered_at": "2026-12-26T13:08:28Z",
       "lease": {
@@ -555,19 +558,6 @@
         "touched_at": "2026-12-26T13:21:29Z",
         "impl": {
           "branch": "impl/develop/scone-watch-ipad"
-        }
-      }
-    },
-    "261226-feat-gallery-scenery-finished-scenes-landing": {
-      "registered_at": "2026-12-26T10:47:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T11:04:11Z",
-        "impl": {
-          "branch": "impl/develop/epic-crane-knelt"
         }
       }
     },
