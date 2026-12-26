@@ -142,7 +142,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T05:14:47Z",
         "impl": {
           "branch": "impl/develop/peso-train-scion"
@@ -444,19 +444,6 @@
         "touched_at": "2026-12-26T05:06:45Z",
         "impl": {
           "branch": "impl/santa-shawl-said/barge-evade-print"
-        }
-      }
-    },
-    "261226-bug-claude-rejoin-live-auto-init-refusal": {
-      "registered_at": "2026-12-26T02:48:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T04:43:07Z",
-        "impl": {
-          "branch": "impl/develop/wing-antsy-brink"
         }
       }
     },
