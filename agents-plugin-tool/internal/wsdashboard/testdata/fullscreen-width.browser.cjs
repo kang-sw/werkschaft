@@ -31,7 +31,7 @@ const html = `<!doctype html><html data-rid="fixture" data-theme="light"><head><
 <details class="panel-versions"><summary>Versions</summary>Independent version state</details></details></article></section></div></div></main></div></div>
 <section class="fpane" id="toolbar-files" hidden><div class="fhd">Files / fixture</div><input class="fq" aria-label="Search files"><div class="ftree">docs/ · src/ · README.md</div></section>
 <script>const translations=${translations}; function wsT(k,a,b){return k==='js.board.toolbar.count'?'1 open topic':translations[k]||k;}</script>
-<script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script>
+<script src="/layout-phase.js"></script><script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script>
 var W=window.WsCards, board=document.getElementById('r-board');
 var files=document.getElementById('toolbar-files'), counters={shown:0,hidden:0,sized:0};
 W.register('terminal',{open:function(c){c.title({icon:'square-terminal',name:'Terminal / measured board column'});c.body.innerHTML='<pre>fixture@workspace % go test -run TestFullscreenPanelWidth\\nPASS\\n\\nWidth changes preserve the same content node.\\nNormal width comes from this terminal’s owning column.\\nUse the adjacent button to extend and restore.</pre>';},sized:function(){counters.sized++;}});
@@ -57,7 +57,7 @@ const server = http.createServer((req, res) => {
         : { kind, rel, text: 'const width = "semantic category";\n'.repeat(12), html: '<h1>Markdown preview</h1><p>Prose keeps its category width.</p>', diff: [], frame: '/frame' };
     res.end(JSON.stringify(answer)); return;
   }
-  const assets = { '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/preview.js': read('preview.js'), '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css') };
+  const assets = { '/layout-phase.js': readAssetSource('wswhiteboard', 'layout-phase.js'), '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/preview.js': read('preview.js'), '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css') };
   if (assets[u.pathname]) { res.setHeader('Content-Type', u.pathname.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(assets[u.pathname]); return; }
   if (u.pathname === '/frame') { res.end('<p>Sandboxed preview</p>'); return; }
   res.writeHead(404); res.end();

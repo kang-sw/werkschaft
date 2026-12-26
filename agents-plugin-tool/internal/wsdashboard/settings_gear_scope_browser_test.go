@@ -111,6 +111,7 @@ func startSettingsGearScopeDaemon(t *testing.T) (*Daemon, string, string, string
 	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, withWorkspaces(t), func(o *DaemonOptions) {
 		o.Config, o.Worktrees, o.noGitBadge = backend, gitWorktreeSource{}, true
+		seedPostCutoverFloor(t, o)
 	})
 	for _, path := range []string{root, second} {
 		if _, err := d.workspaces.add(path, false); err != nil {

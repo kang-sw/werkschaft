@@ -37,7 +37,7 @@ const html = `<!doctype html><html data-rid="fixture" data-theme="light"><head><
 <div class="tdoc"><p>Topic owns its category; this fixture only mounts a preview card.</p></div></section></div></div></main></div></div>
 <section class="fpane" id="toolbar-files" hidden><div class="fhd">Files / fixture</div></section>
 <script>const translations=${translations}; function wsT(k,a,b){return translations[k]||k;}</script>
-<script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script src="/panelcard.js"></script>
+<script src="/layout-phase.js"></script><script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script src="/panelcard.js"></script>
 <script>
 var W=window.WsCards, board=document.getElementById('r-board');
 var files=document.getElementById('toolbar-files'), counters={shown:0,hidden:0,sized:0};
@@ -58,6 +58,7 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
   if (u.pathname === '/') { res.setHeader('Content-Type', 'text/html'); res.end(html); return; }
   const assets = {
+    '/layout-phase.js': readAssetSource('wswhiteboard', 'layout-phase.js'),
     '/panelcard.js': read('panelcard.js'), '/gallery.js': read('gallery.js'), '/cards.js': read('cards.js'), '/preview.js': read('preview.js'),
     '/dashboard.css': read('dashboard.css'), '/page.css': readAssetSource('wswhiteboard', 'page.css')
   };

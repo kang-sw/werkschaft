@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,9 +53,12 @@ func TestChatBlockActionsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// data-wb-init marks rows the live page's script has not settled yet; this
+	// static page runs no script, so drop the mark.
+	entries := strings.ReplaceAll(string(set[regionEntries].HTML), ` data-wb-init="1"`, "")
 	doc := `<!doctype html><html data-theme="THEME"><head><meta charset="utf-8"><style>` + string(d.WhiteboardCSS) + string(d.CSS) + `</style></head><body class="dash live">` +
 		string(d.WhiteboardSprite) + string(d.Sprite) + string(d.LucideSprite) +
-		`<div id="frame" style="width:760px">` + string(set[regionEntries].HTML) + `</div></body></html>`
+		`<div id="frame" style="width:760px">` + entries + `</div></body></html>`
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "page.html"), []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
