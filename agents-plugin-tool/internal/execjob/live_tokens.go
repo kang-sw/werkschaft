@@ -3,6 +3,7 @@ package execjob
 import (
 	"bytes"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -14,7 +15,7 @@ import (
 // output a reader gets. A command is masked whole, before anything cuts it;
 // the stored row and the launch keep the raw one.
 //
-// For output, The rings and the stores keep the raw bytes, and a mask is as long as
+// For output, the rings and the stores keep the raw bytes, and a mask is as long as
 // the value it hides, so offsets, lengths and line numbers never move.
 //
 // A value can straddle the edge of a read, so a reader masks its range
@@ -50,73 +51,127 @@ func maskLive(live wsredact.LiveLookup, buf []byte, spans []streamSpan, missingL
 	if !live.Enabled() {
 		return
 	}
-	var streams [streamCount][]byte
+	// Every mask is found in the raw bytes, then written.
+	var split []int
 	if len(spans) > 1 {
-		for _, s := range []Stream{StreamStdout, StreamStderr} {
-			streams[s] = joinStream(buf, spans, s)
-			live.MaskOutput(streams[s], missingLeft, true)
-		}
+		split = findSplit(live, buf, spans, StreamStdout, missingLeft, split)
+		split = findSplit(live, buf, spans, StreamStderr, missingLeft, split)
 	}
 	live.MaskOutput(buf, missingLeft, true)
-	for s, joined := range streams {
-		if len(joined) > 0 {
-			overlayMask(buf, spans, Stream(s), joined)
-		}
+	for _, at := range split {
+		buf[at] = '*'
 	}
 }
 
-// joinStream copies what s wrote, and the unattributed bytes, out of buf.
-func joinStream(buf []byte, spans []streamSpan, s Stream) []byte {
-	out := make([]byte, 0, len(buf))
-	at := 0
-	for _, span := range spans {
-		if span.stream == s || span.stream == StreamCombined {
-			out = append(out, buf[at:span.end]...)
-		}
-		at = span.end
-	}
-	return out
-}
+// holds reports whether the span's bytes count as s's: unattributed ones count
+// as both streams'.
+func (v streamSpan) holds(s Stream) bool { return v.stream == s || v.stream == StreamCombined }
 
-// overlayMask copies the masks of joined, a masked joinStream result, to buf.
-func overlayMask(buf []byte, spans []streamSpan, s Stream, joined []byte) {
-	at := 0
-	for _, span := range spans {
-		if span.stream == s || span.stream == StreamCombined {
-			dst := buf[at:span.end]
-			src := joined[:len(dst)]
-			joined = joined[len(dst):]
-			if !bytes.Equal(dst, src) {
-				for i, c := range src {
-					if c == '*' {
-						dst[i] = '*'
-					}
-				}
+// findSplit appends to found the offsets in buf of the values, and of the edge
+// fragments, that only show once the other stream's bytes are left out of s's.
+// Such a value has a digit on both sides of each run of bytes left out, and a
+// fragment has one where s's bytes start or end inside buf, so two bytes per
+// span rule out ordinary output. buf stays raw.
+func findSplit(live wsredact.LiveLookup, buf []byte, spans []streamSpan, s Stream, missingLeft bool, found []int) []int {
+	start, prev := 0, 0 // prev is where s's bytes before this span end; 0 for none.
+	for i, span := range spans {
+		if span.holds(s) {
+			if start > prev && liveDigit(buf[start]) && (prev == 0 && missingLeft || prev > 0 && liveDigit(buf[prev-1])) {
+				found = findAround(live, buf, spans, i, s, missingLeft, found)
 			}
+			prev = span.end
 		}
-		at = span.end
+		start = span.end
 	}
+	if prev > 0 && prev < len(buf) && liveDigit(buf[prev-1]) {
+		found = findAround(live, buf, spans, len(spans), s, missingLeft, found)
+	}
+	return found
 }
+
+// findAround is findSplit for what touches the start of spans[i]. It looks at
+// the liveContext bytes s wrote on each side, which hold any such value whole.
+func findAround(live wsredact.LiveLookup, buf []byte, spans []streamSpan, i int, s Stream, missingLeft bool, found []int) []int {
+	var at [2 * liveContext]int // the offsets in buf of the window's bytes
+	lo, hi := liveContext, liveContext
+	for k := i - 1; k >= 0 && lo > 0; k-- {
+		if !spans[k].holds(s) {
+			continue
+		}
+		start := 0
+		if k > 0 {
+			start = spans[k-1].end
+		}
+		for from := spans[k].end - 1; from >= start && lo > 0; from-- {
+			lo--
+			at[lo] = from
+		}
+	}
+	for k := i; k < len(spans) && hi < len(at); k++ {
+		if !spans[k].holds(s) {
+			continue
+		}
+		start := 0
+		if k > 0 {
+			start = spans[k-1].end
+		}
+		for from := start; from < spans[k].end && hi < len(at); from++ {
+			at[hi] = from
+			hi++
+		}
+	}
+	var window [len(at)]byte
+	for k := lo; k < hi; k++ {
+		window[k] = buf[at[k]]
+	}
+	// A side that filled up has no edge of s's bytes in the window.
+	live.MaskOutput(window[lo:hi], missingLeft && lo > 0, hi < len(at))
+	for k := lo; k < hi; k++ {
+		if window[k] != buf[at[k]] {
+			found = append(found, at[k])
+		}
+	}
+	return found
+}
+
+// liveDigit reports whether c can be part of a live value.
+func liveDigit(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
 
 // maskParts masks buf, the private concatenation of parts, which are bytes of
 // stream s in order. A gap between parts is an edge with nothing beyond it.
 func maskParts(live wsredact.LiveLookup, buf []byte, s Stream, parts []readPart) {
+	maskClipped(live, buf, s, parts, 0, math.MaxInt64)
+}
+
+// maskClipped is maskParts for the bytes of parts inside [lo, hi).
+func maskClipped(live wsredact.LiveLookup, buf []byte, s Stream, parts []readPart, lo, hi int64) {
 	if !live.Enabled() {
 		return
 	}
-	for len(parts) > 0 {
-		var spans []streamSpan
-		size, n := 0, 0
-		for n < len(parts) && parts[n].start == parts[0].start+int64(size) {
-			size += len(parts[n].data)
-			if s == StreamCombined {
-				spans = appendSpan(spans, size, parts[n].stream)
-			}
-			n++
-		}
-		maskLive(live, buf[:size], spans, parts[0].start > 0)
-		buf, parts = buf[size:], parts[n:]
+	var spans []streamSpan
+	if s == StreamCombined {
+		spans = make([]streamSpan, 0, len(parts))
 	}
+	var from int64 // where the adjacent bytes buf[:size] start in the stream
+	size := 0
+	for _, part := range parts {
+		a, b := max(lo, part.start), min(hi, part.start+int64(len(part.data)))
+		if a >= b {
+			continue
+		}
+		if size > 0 && a != from+int64(size) {
+			maskLive(live, buf[:size], spans, from > 0)
+			buf, spans, size = buf[size:], spans[:0], 0
+		}
+		if size == 0 {
+			from = a
+		}
+		size += int(b - a)
+		if s == StreamCombined {
+			spans = appendSpan(spans, size, part.stream)
+		}
+	}
+	maskLive(live, buf[:size], spans, from > 0)
 }
 
 // liveMargin is the context a window read plans for.
@@ -145,21 +200,17 @@ func (j *JobOutput) copyMasked(p readPlan, s Stream, from, to int64) []byte {
 	}
 	lo, hi := from-liveContext, to+liveContext
 	buf := make([]byte, 0, hi-lo)
-	var parts []readPart
 	lead, trail := 0, 0
 	for _, part := range p.run.parts {
 		a, b := max(lo, part.start), min(hi, part.start+int64(len(part.data)))
 		if a >= b {
 			continue
 		}
-		part.data = part.data[a-part.start : b-part.start]
-		part.start = a
-		buf = append(buf, part.data...)
-		parts = append(parts, part)
+		buf = append(buf, part.data[a-part.start:b-part.start]...)
 		lead += int(max(0, min(b, from)-a))
 		trail += int(max(0, b-max(a, to)))
 	}
-	maskParts(live, buf, s, parts)
+	maskClipped(live, buf, s, p.run.parts, lo, hi)
 	end := len(buf) - trail
 	return buf[lead:end:end]
 }
