@@ -136,6 +136,11 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		return true
 	case lower == "/api/config" || strings.HasPrefix(lower, "/api/config/"):
 		return true
+	case lower == updatesRoute || strings.HasPrefix(lower, updatesRoute+"/"),
+		lower == strings.TrimSuffix(harnessRoutePrefix, "/") || strings.HasPrefix(lower, harnessRoutePrefix):
+		// Harness update checks, stops and updates act on the owner's explicit
+		// consent in the dashboard; an agent must not trigger or read them.
+		return true
 	case lower == "/api/catalog" || strings.HasPrefix(lower, "/api/catalog/"):
 		// Catalog status and consent mutations are human-only dashboard controls.
 		return true
