@@ -687,6 +687,7 @@
       return c;
     },
     list: function (kind) { return cards.filter(function (c) { return !kind || c.kind === kind; }); },
+    finish: finishCard, // opens a restored card that still waits
     // mark is the open count now; fresh(kind, since, sync) is the most
     // recently opened card of kind opened after mark() returned since (sync:
     // and in the synchronous run asking), or null. A caller whose kind's

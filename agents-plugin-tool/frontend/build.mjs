@@ -100,6 +100,7 @@ function pruneStale(entries) {
   keep.add("command-modal-classic.mjs");
   keep.add("harness-binary-picker-classic.mjs");
   keep.add("files-sort-group-classic.mjs");
+  keep.add("card-open-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
   keep.add("exec-hud-model-classic.mjs");
   keep.add("bundle-badge-classic.mjs");
@@ -241,7 +242,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "card-open-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -354,6 +355,15 @@ const filesSortGroupOptions = {
   entryPoints: { "files-sort-group-classic": path.join(srcDir, "files-sort-group.ts") },
   format: "iife",
   globalName: "window.WsFilesSortGroup",
+};
+
+// The session page hands agent card opens (ws/session.open_card) to this
+// handler; it loads with Files, ahead of the dashboard stream fragments.
+const cardOpenOptions = {
+  ...options,
+  entryPoints: { "card-open-classic": path.join(srcDir, "card-open.ts") },
+  format: "iife",
+  globalName: "window.WsCardOpen",
 };
 
 // Settings -> Account consumes the typed CLI binary picker model helpers ahead
@@ -598,6 +608,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(commandModalOptions)).watch();
     await harnessBinaryPicker.watch();
     await (await esbuild.context(filesSortGroupOptions)).watch();
+    await (await esbuild.context(cardOpenOptions)).watch();
     await (await esbuild.context(hudExecBadgesOptions)).watch();
     await (await esbuild.context(execHudModelOptions)).watch();
     await (await esbuild.context(hudCardOptions)).watch();
@@ -641,6 +652,7 @@ if (args.has("--watch")) {
     commandModalOptions,
     harnessBinaryPickerOptions,
     filesSortGroupOptions,
+    cardOpenOptions,
     hudExecBadgesOptions,
     execHudModelOptions,
     hudCardOptions,

@@ -442,6 +442,7 @@
       if (window.WsTerm) window.WsTerm.mount($("bcol"));
       if (window.WsWeb) window.WsWeb.mount($("bcol"));
       window.WsCards.refreshLaunch();
+      if (window.WsCardOpen) window.WsCardOpen.flush(rid, typeof assetsSkewed !== "undefined" && assetsSkewed);
     }
     mountBoardCards();
     // wbForm creates wbHistory near the end of page startup. Mount overview
