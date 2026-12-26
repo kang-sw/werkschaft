@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e7f241db30aba717
 sage-review-completeness-reviewed: e7f241db30aba717
+dropped: 2026-12-26
 ---
 
 # Orchestration profile foundation: profile-aware playbooks, sub-lead protocol, sub-lead board status
@@ -409,3 +410,8 @@ folds (77).
 | 2 | Nested-spawn probe has no explicit pass criterion or record location | minor |
 | 3 | Attribution prefix format unspecified | minor |
 | 4 | Phase 2 verification has no expected outcome for the direct manual | minor |
+
+
+## Resolution (2026-12-26)
+
+Owner decision (7672)=a (2026-12-26): dropped alongside superseded parent 261116-epic-lead-orchestration-profile (replaced by landed 261224-feat-lead-direct-mode-delegation-toggle-and-sidecar-default).

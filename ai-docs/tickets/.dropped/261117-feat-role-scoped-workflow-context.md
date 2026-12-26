@@ -5,6 +5,7 @@ related:
   261116-feat-orchestration-profile-foundation: decision (47) gives every parented key the base manual; this ticket reopens it
   261117-refactor-playbook-compression: prerequisite - compresses the manual first (77)
   261117-bug-pi-ticket-worker-profile-tools: lets a Pi worker call workflow_manual with its own key, the entry point role-scoped context would use
+dropped: 2026-12-26
 ---
 
 # 역할별 workflow manual 모듈과 subagent에게 보이는 note·agenda
@@ -54,3 +55,8 @@ Decisions are settled in discussion before this ticket gains phases.
 ## Phases
 
 To be written after discussion.
+
+
+## Resolution (2026-12-26)
+
+Owner decision (7672)=a (2026-12-26): dropped alongside superseded parent 261116-epic-lead-orchestration-profile.

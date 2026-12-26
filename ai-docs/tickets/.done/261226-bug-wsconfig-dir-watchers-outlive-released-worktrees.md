@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c7631bcfdf1a56d9
 sage-review-completeness-reviewed: c7631bcfdf1a56d9
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix wsconfig Directory Watchers Outliving Released and Removed Pooled Worktrees
@@ -104,3 +105,43 @@ Eliminate watcher/FD/goroutine accumulation from released and removed pooled wor
 - Done when: after `ForgetRoot`, `worktree.release` or `worktree.remove` (registered and orphan), no `wsconfig` file or directory entry remains under the released or removed root, absent concurrent reads that legitimately re-arm (best-effort per Constraints). On the remove path, `ForgetRoot` runs before `renameWorktreeAside`. Every watcher started for that root is stopped exactly once. Sibling roots and shared parents stay live. A later read on the same root re-arms and loads current config. The dir cap holds `len(snapshots.dirs)` at or below its bound.
 - `go test -race ./internal/wsconfig`
 - Targeted `internal/mcp` worktree release/remove/trash tests: `go test -race -run '^(TestWorktree(Release|Remove)|TestRemoveWorktree|TestRemoveOrphan|TestPoolTrash)' ./internal/mcp` plus the new lifecycle test names added in this phase (existing trash tests are `TestRemoveWorktreeRetiresIntoTrashAndDeletesInBackground`, `TestRemoveOrphanPoolDirectory`, `TestRemoveOrphanWaitsForPoolLock`, `TestPoolTrashSweep` in `worktree_trash_test.go`; no test matches `^TestWorktree(Trash|Forget)` today), and non-race worktree suite `go test -run '^(TestWorktree|TestRemoveWorktree|TestRemoveOrphan|TestPoolTrash)' ./internal/mcp`.
+
+### Result (a35b6d47d0) - 2026-12-26
+
+- **What landed:**
+  - `wsconfig.ForgetRoot(root)` (`internal/wsconfig/ram_snapshot.go`) is a best-effort, idempotent cache trim. It computes the raw spelling (`notifyRawPath`) and the canonical spelling (`resolveCanonicalNotifyKey`) outside the snapshots lock. Under the lock, it drops every file entry and directory watcher at or beneath either spelling. It matches through `configPathProbe.withinRoot`, an ancestor walk using `watchNameEqual`, so the match respects separators and folds case per OS. It then clears merged views. `stop()` runs under the snapshots lock, as in `CloseWatchers` and eviction (8500).
+  - Watched-directory LRU cap: `var watchedDirLimit = 64` (8501). A directory's recency is the newest `fileSnapshot.used` among its files. When a new directory is admitted, the least recently used directory is evicted along with its files, and a later read re-arms it.
+  - Commit 66eaac2ed5 added `ForgetRoot` and the cap.
+  - Commit a35b6d47d0 wired the hooks into `internal/mcp`:
+    - `moveIntoPoolTrash` calls `ForgetRoot(dir)` immediately before `renameWorktreeAside`. This covers both registered removal and orphan retirement, and runs under the pool/flock locks by design.
+    - `releaseWorktreeAs` calls `ForgetRoot(target)` on the success path only, after the final `unlock()`.
+- **Tests:**
+  - New `ram_snapshot_forget_test.go`:
+    - forget/re-arm/idempotency
+    - path boundary
+    - `withinRoot` case-fold table
+    - shared parent kept
+    - symlink spelling
+    - LRU cap
+    - real-watcher starts==stops and dirs back to baseline
+  - New `internal/mcp/worktree_config_forget_test.go`:
+    - `TestWorktreeReleaseForgetsConfigWatchers`
+    - `TestWorktreeRemoveForgetsConfigWatchersBeforeRename`
+    - `TestRemoveOrphanPoolDirectoryForgetsConfigWatchersBeforeRename`
+- **Verification:**
+  - `go build ./...`: ok
+  - `go vet ./internal/wsconfig ./internal/mcp`: clean, 0 warnings
+  - `go test -race -count=1 ./internal/wsconfig`: ok
+  - `go test -race -count=1 -run '^(TestWorktree(Release|Remove)|TestRemoveWorktree|TestRemoveOrphan|TestPoolTrash)' ./internal/mcp`: ok
+  - `go test -count=1 -run '^(TestWorktree|TestRemoveWorktree|TestRemoveOrphan|TestPoolTrash)' ./internal/mcp`: ok
+- **Review:** full, with four `:large` lenses (correctness, fit, test, performance) over 97f6249544..a35b6d47d0. All four are clean, with no Critical or Important findings.
+- **Deferred Minors (not fixed):**
+  - The forget is one-directional for alias spellings. Entries cached under a third alias spelling hold no native watch and stay bounded by the LRU.
+  - Windows 8.3 short-name keys stay uncovered.
+  - No counter records dir-cap evictions.
+  - `evictConfigSnapshotLocked` does not reuse `stopConfigDirectoryLocked`.
+  - The test helper `watchCounter.totals` is unused.
+  - The mcp test helper `beneath` duplicates `pathUnder`.
+  - The LRU test does not assert re-arm.
+  - The release test does not assert that wsconfig entries are gone.
+- **Decisions:** Compatibility tier T0 (8480). No native Windows run was made; the ordering before `renameWorktreeAside` is covered on Darwin through the `renameWorktreeAside` seam.
