@@ -1,8 +1,9 @@
   // cardOpenQuery opts a session page with a board in to agent card opens. The
-  // server serves only a page that runs its current assets and boot.
+  // server serves only a page that runs its current assets and boot. The outer
+  // shell and the index have no board, a worktree page has no session.
   function cardOpenQuery() {
     var assets = window.WsCardOpen && root.getAttribute("data-assets");
-    if (!assets || !rid || shell || worktree || mode === "index" || typeof cardBoard === "undefined" || !cardBoard) return "";
+    if (!assets || !rid || typeof cardBoard === "undefined" || !cardBoard) return "";
     return "&cardopen=" + encodeURIComponent(assets) + (lastBootId ? "&cardboot=" + encodeURIComponent(lastBootId) : "");
   }
   function connect(withoutBoard) {

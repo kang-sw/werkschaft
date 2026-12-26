@@ -89,6 +89,29 @@ func TestCardOpenBrowser(t *testing.T) {
 	}
 }
 
+// TestCardOpenQuery pins which pages take card opens: a local viewer's outer
+// shell loads the handler too, but has no board; a worktree page no session.
+func TestCardOpenQuery(t *testing.T) {
+	src, _, ok := strings.Cut(mustAsset(t, "dashboard-stream-connect.js"), "  function connect(")
+	if !ok {
+		t.Fatal("connect not found")
+	}
+	code, _ := json.Marshal(src)
+	runNode(t, "card-open query", "const src = "+string(code)+`;
+const query = page => new Function("window", "root", "rid", "cardBoard", "lastBootId", src + "; return cardOpenQuery();")(
+  { WsCardOpen: page.handler === false ? undefined : {} }, { getAttribute: () => "a&1" }, page.rid ?? "r1", page.board === false ? null : {}, page.boot ?? "");
+for (const [name, page, want] of [
+  ["session", {}, "&cardopen=a%261"],
+  ["known boot", { boot: "b&1" }, "&cardopen=a%261&cardboot=b%261"],
+  ["shell", { board: false }, ""],
+  ["worktree", { rid: "" }, ""],
+  ["no handler", { handler: false }, ""],
+]) {
+  const got = query(page);
+  if (got !== want) console.log(name + ": " + JSON.stringify(got));
+}`)
+}
+
 // cardOpenBoard is tall enough to scroll at every width the test uses.
 func cardOpenBoard(t *testing.T) wswhiteboard.Regions {
 	t.Helper()

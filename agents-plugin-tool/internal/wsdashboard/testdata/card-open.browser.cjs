@@ -10,7 +10,8 @@ const LINE_TEXT = n => `line ${n} of the file`;
 
 // Runs in every frame before its scripts. sockets keeps the session streams;
 // a test can end one, or hand the page a frame as the server would. early is
-// delivered as soon as the handler exists, before the cards mount.
+// delivered as soon as the handler exists, before the cards mount: the argument
+// on every load, sessionStorage.earlyCards on the next one only.
 function instrument(early) {
   const Native = window.WebSocket;
   const streams = window.__streams = [];
@@ -27,14 +28,23 @@ function instrument(early) {
     }
   };
   window.__inject = data => streams.at(-1).socket.onmessage({ data });
-  if (!early) return;
+  early = early ? [early] : [];
+  // A sandboxed frame has no storage.
+  if (window !== top && window.origin !== 'null' && sessionStorage.earlyCards) {
+    early = JSON.parse(sessionStorage.earlyCards);
+    delete sessionStorage.earlyCards;
+  }
+  if (!early.length) return;
   let handler;
   Object.defineProperty(window, 'WsCardOpen', {
     configurable: true, get: () => handler,
     set: value => {
-      handler = value;
+      handler = { receive: value.receive, flush(...args) {
+        window.__waiting ||= window.WsCards.list().filter(c => c._deferredOpen).map(c => c.kind);
+        return value.flush(...args);
+      } };
       window.__earlyBound = window.WsCards.bound();
-      value.receive('livesession', early, false);
+      for (const event of early) value.receive('livesession', event, false);
     },
   });
 }
@@ -128,6 +138,27 @@ function instrument(early) {
     await preview(frame, 'queued.txt').scrollIntoViewIfNeeded();
     await frame.waitForFunction(() => window.WsCards.list('preview')[0].el.querySelectorAll('.pv-mark').length === 1);
     await atLine(preview(frame, 'queued.txt'), 60);
+
+    // Requests that came before the cards mounted find restored cards that have
+    // not opened yet, as folded ones do: those are reused too, and the new line
+    // counts.
+    await frame.evaluate(() => {
+      window.WsCards.list().forEach(c => c.fold(true));
+      sessionStorage.earlyCards = JSON.stringify([
+        { request_id: 'waiting-explorer', kind: 'explorer', dir: 'sub', focus: false },
+        { request_id: 'waiting-preview', kind: 'preview', path: 'queued.txt', line: 150, focus: false },
+      ]);
+    });
+    frame = await session(page, () => page.reload());
+    assert.deepEqual(await frame.evaluate(() => [window.__earlyBound, window.__waiting.sort()]), [false, ['explorer', 'preview']], 'both restored cards still waited');
+    await frame.waitForFunction(() => window.WsCards.list().every(c => !c._deferredOpen));
+    await settled(frame);
+    assert.deepEqual(await cards(frame), ['explorer:sub', 'preview:queued.txt'], 'a waiting explorer is reused');
+    await frame.evaluate(() => window.WsCards.list().forEach(c => c.fold(false)));
+    await preview(frame, 'queued.txt').scrollIntoViewIfNeeded();
+    await frame.waitForFunction(() => window.WsCards.list('preview')[0].el.querySelectorAll('.pv-mark').length === 1);
+    await atLine(preview(frame, 'queued.txt'), 150);
+    assert.equal(await preview(frame, 'queued.txt').getAttribute('data-file-state'), 'open');
 
     // Live opens with focus.
     await agentOpen('preview', 'sub/live.txt', { line: 90, focus: true });

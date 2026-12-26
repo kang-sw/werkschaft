@@ -830,12 +830,9 @@
       var card = findSessionPreview(data);
       // quiet (an agent's open) leaves an edited preview's content alone and
       // never asks; show: false leaves the board as it stands.
-      if (o.quiet && card) {
-        cards.finish(card);
-        if (isCardEditing(card) || (card._pvEdit && card._pvEdit.loadingSource)) {
-          if (o.show !== false) { card.fold(false); card.show(); }
-          return card;
-        }
+      if (o.quiet && card && (isCardEditing(card) || (card._pvEdit && card._pvEdit.loadingSource))) {
+        if (o.show !== false) { card.fold(false); card.show(); }
+        return card;
       }
       function finishOpen(target) {
         if (!target) return null;
