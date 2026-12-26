@@ -1112,13 +1112,6 @@ const scenarios = {
     const runs = [...LOCALES.map(lang => [lang, 'Win32']), ['en', 'MacIntel']];
     const run = async ([lang, platform]) => {
       const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true, platform }, { width: 1700, height: 840 });
-      // Open bug 261227-bug-window-resize-cancels-armed-capture: on a resize the shell
-      // asks its frame to sync, the frame repeats "ready", and the shell takes that for a
-      // new document and cancels an armed capture. The footer must fit an armed camera at
-      // every width, so repeats are held back here.
-      await tab.addInitScript(() => {
-        if (window === window.top) addEventListener('message', e => { if (window.__booted && e.data?.wsShell === 'ready') e.stopImmediatePropagation(); }, true);
-      });
       await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       await ctx.route('**/*', route => {
         const u = new URL(route.request().url());
@@ -1132,7 +1125,6 @@ const scenarios = {
       await ready(tab);
       assert.equal(await tab.locator('html').getAttribute('data-lang'), lang, 'live dashboard language matches ' + lang);
       await footerReady(tab);
-      await tab.evaluate(() => { window.__booted = true; });
       const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
       const footer = followFooter(tab, 1700);
       assert.equal((await footer.check(lang)).seen.labels, true, lang + ': a bar with room folds no label');
