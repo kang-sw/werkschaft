@@ -906,7 +906,10 @@ type Daemon struct {
 	// httpAuthNonces holds the owner's single-use registration nonces
 	// (http_auth_nonce.go).
 	httpAuthNonces httpAuthNonceStore
-	pollDone       chan struct{}
+	// httpAuthOAuth holds the owner's in-memory interactive OAuth sign-ins
+	// (http_auth_oauth_flow.go).
+	httpAuthOAuth httpAuthOAuthFlows
+	pollDone      chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
 	endLog       func()

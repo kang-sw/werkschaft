@@ -444,6 +444,8 @@ func (d *Daemon) Close() {
 		// The companion director's coalesce and idle timers stop with it.
 		d.director.stop()
 		d.closeGuideMonitors()
+		// Interactive OAuth sign-ins end and their device pollers join.
+		d.httpAuthOAuth.close()
 		// The HTTP auth request loop writes the metadata store; join it first.
 		if d.httpAuthProposals.done != nil {
 			<-d.httpAuthProposals.done

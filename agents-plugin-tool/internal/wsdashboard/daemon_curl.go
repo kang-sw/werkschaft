@@ -61,6 +61,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	SelfMetricsPath:            true,
 	ProxyPath:                  false,
 	"/session-hire/roster":     true,
+	httpAuthOAuthCallbackPath:  false,
 	SessionPeersPath:           false,
 	ProxyHTTPPath:              false,
 	"/shutdown":                false,

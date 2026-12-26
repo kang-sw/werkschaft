@@ -227,7 +227,10 @@ func TestHTTPAuthRouteAccessAndStrictBodies(t *testing.T) {
 	if status, _ := f.call(t, http.MethodGet, "save", nil); status != http.StatusMethodNotAllowed {
 		t.Fatalf("GET save: %d", status)
 	}
-	if status, _ := f.call(t, http.MethodGet, "oauth/device/start", nil); status != http.StatusNotFound {
+	if status, _ := f.call(t, http.MethodGet, "oauth/device/start", nil); status != http.StatusMethodNotAllowed {
+		t.Fatalf("GET oauth/device/start: %d", status)
+	}
+	if status, _ := f.call(t, http.MethodGet, "oauth/unknown", nil); status != http.StatusNotFound {
 		t.Fatalf("unknown route: %d", status)
 	}
 	for _, body := range []string{``, `{`, `{"request_id":"x","extra":1}`, `{} {}`, `[]`} {

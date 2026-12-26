@@ -110,16 +110,27 @@ func (d *Daemon) handleHTTPAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 		return
 	}
+	if r.URL.Path == httpAuthOAuthCallbackPath {
+		d.httpAuthOAuthCallback(w, r)
+		return
+	}
 	sub := strings.TrimPrefix(r.URL.Path, httpAuthRoutePrefix+"/")
+	if d.httpAuthOAuthGet(w, r, sub) {
+		return
+	}
 	reads := map[string]func() (any, error){
-		"slots":    d.httpAuthSlotsView,
-		"requests": d.httpAuthRequestsView,
+		"slots":        d.httpAuthSlotsView,
+		"requests":     d.httpAuthRequestsView,
+		"oauth/config": d.httpAuthOAuthConfig,
 	}
 	writes := map[string]func(http.ResponseWriter, *http.Request) (any, error){
-		"registrations": d.httpAuthRegister,
-		"save":          d.httpAuthSave,
-		"reject":        d.httpAuthReject,
-		"delete":        d.httpAuthDelete,
+		"registrations":      d.httpAuthRegister,
+		"save":               d.httpAuthSave,
+		"reject":             d.httpAuthReject,
+		"delete":             d.httpAuthDelete,
+		"oauth/device/start": d.httpAuthOAuthStart(wshttpauth.ForgeGitHub),
+		"oauth/pkce/start":   d.httpAuthOAuthStart(wshttpauth.ForgeGitLab),
+		"oauth/cancel":       d.httpAuthOAuthCancel,
 	}
 	read, isRead := reads[sub]
 	write, isWrite := writes[sub]
@@ -343,6 +354,9 @@ type httpAuthSaveBody struct {
 	KeepSecret         bool                `json:"keep_secret,omitempty"`
 	ConfirmSecretReuse bool                `json:"confirm_secret_reuse,omitempty"`
 	GrantSession       bool                `json:"grant_session,omitempty"`
+	// OAuthFlowID saves an authorized interactive sign-in (Settings only);
+	// the token comes from the daemon-held flow, never from this body.
+	OAuthFlowID string `json:"oauth_flow_id,omitempty"`
 }
 
 type httpAuthSaveResult struct {
@@ -386,6 +400,19 @@ func (d *Daemon) httpAuthSave(w http.ResponseWriter, r *http.Request) (any, erro
 		return nil, httpAuthFail(http.StatusBadRequest, "invalid_profile")
 	case body.GrantSession && body.RequestID == "":
 		return nil, httpAuthFail(http.StatusBadRequest, "grant_requires_request")
+	}
+	if body.OAuthFlowID != "" {
+		if body.RequestID != "" {
+			return nil, httpAuthFail(http.StatusBadRequest, "interactive_oauth_unsupported")
+		}
+		if !m.IsZero() || body.KeepSecret || body.ConfirmSecretReuse || body.ConfirmMutation {
+			return nil, httpAuthFail(http.StatusBadRequest, "secret_conflict")
+		}
+		saved, err := d.httpAuthOAuthSave(r.Context(), writer, intent, body)
+		if err != nil {
+			return nil, err
+		}
+		return httpAuthSaveResult{Slot: saved}, nil
 	}
 	if body.RequestID == "" {
 		saved, err := d.httpAuthSettingsSave(writer, intent, body, m)
