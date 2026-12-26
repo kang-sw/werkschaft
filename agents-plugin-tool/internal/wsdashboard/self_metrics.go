@@ -26,6 +26,9 @@ type selfMetricsManager struct {
 	startedAt   time.Time
 	done        chan struct{}
 	closed      bool
+	// capture saves heap profiles; nil (profiling off) does nothing. It is set
+	// before run and never changed.
+	capture *selfMetricsCapture
 }
 
 func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditstore.Counters, clock lockMetricsClock) *selfMetricsManager {
@@ -44,6 +47,9 @@ func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditst
 func (m *selfMetricsManager) run(stop <-chan struct{}) {
 	defer close(m.done)
 	defer m.close()
+	if m.capture != nil {
+		defer m.capture.start()()
+	}
 	select {
 	case <-stop:
 		return
@@ -63,7 +69,9 @@ func (m *selfMetricsManager) run(stop <-chan struct{}) {
 				return
 			default:
 			}
-			m.sampler.Sample(m.clock.now())
+			if s, ok := m.sampler.Sample(m.clock.now()); ok && m.capture != nil {
+				m.capture.tick(m.sampler, s)
+			}
 			timer.Reset(wsostelemetry.RingBucket)
 		}
 	}
