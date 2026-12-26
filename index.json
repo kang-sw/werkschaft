@@ -304,7 +304,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T06:39:25Z"
+        "touched_at": "2026-12-26T06:39:43Z",
+        "impl": {
+          "branch": "impl/develop/perky-yield-awoke"
+        }
       }
     },
     "261221-epic-declarative-interactive-card-system": {
