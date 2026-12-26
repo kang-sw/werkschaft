@@ -136,3 +136,54 @@ Scope:
   - Run `go test -tags browser ./internal/wsdashboard -run '^TestSessionControlsBrowser$' -count=1 -v` via local `exec.locked` with the Playwright env from worker notes, headless only, and confirm `--- PASS` (a `SKIP` is not a pass).
   - Run a live-source UI check per `live-ui-workflow.md`.
 - Done when: every scope item above is landed and all listed verification commands and checks pass.
+
+### Result (8813dc349c) - 2026-12-27
+
+For local callers with control of a lead, POST `/agents/<id>/workflow-settings` accepts either setting or both. Empty strings clear this session's override. Mode uses New Session normalization. Posture accepts exact on/off. The conversation loop captures only overrides held directly by the session and rolls back on a write or apply failure. A failed rollback returns 500 and refreshes projections. Never-started leads pick up the mode on first launch without compaction. Started leads reuse the pinned apply path. State caches effective values, workspace values and own override flags.
+
+The live rail and composer show mode and delegation only with capability and state evidence. Mode and mode reset use a cancellable 500 ms hold. Delegation and its reset use one click. Badge visibility compares the effective and workspace values, while reset requires a session-owned override. The remembered-setting note is hidden alongside these session-only controls. New Session and the separate Apply route stay unchanged. All 11 tables include the hint and badge. Korean browser checks caught an unavailable settings label, fixed by using shared on/off keys. Row 121 records T0 compatibility. The allocator line stays as on develop by lead direction pending reconciliation.
+
+Shared-worker recycling excludes leads (`superseded_core.go:312` at `9d8bfef6bb`). Workers have no lead posture instruction (`ambient.go:50`). TestWorkflowSettingsRefusesAChildSession, TestAmbientPostureOnlyForWorkflowLeads and the TestSupersededCore shared-worker tests verify these boundaries. On a replacement lead, TestWorkflowSettingsRotationInstallsBothChanges checks the new vanilla mode and off posture and stamp. TestAmbientPostureFollowsTheLeadProcess checks the first rejoined turn, silent next turn and fresh launch for embedded and tool-loaded manuals. TestAmbientPostureStampLifecycle covers refusal and retry.
+
+- Updated exact first-turn expectations for 20 daemon rejoins in `65b45164e1` (all reattach to an existing process).
+  - `TestClaudeLeadCommandSplitsTheDrain`
+  - `TestClaudeLeadPromptCarriesTheWorkflowManual`
+  - `TestClaudeLeadRejoinBrokenMCPCurrentRouteWaitsForIdlePoint`
+  - `TestClaudeLeadRejoinIgnoresChangedPluginLaunchInputs`
+  - `TestCodexLeadSyntheticGapDoesNotRepeatPersistedReply`
+  - `TestCodexLeadSyntheticReattachMidTurn`
+  - `TestCodexLeadSyntheticReplayGapOrdersRecoveryBeforeFollowUps`
+  - `TestCodexProbeWrapHoldCausalRecoveryDedicatedAndMultiplexed`
+  - `TestCommonContractLifecycle`
+  - `TestHolderIdleEmptyRingDrainsQueuedInput`
+  - `TestLeadMailWaitsForTheRejoin`
+  - `TestLeadRejoinDoesNotStallBehindALongReplay`
+  - `TestLeadRejoinGapHoldsInputAndDropsAPartialLine`
+  - `TestLeadRejoinOfARingThatWrappedWhileAttachedHoldsInput`
+  - `TestLeadRejoinOfAWrappedRingHoldsInput`
+  - `TestLeadRejoinOfAWrappedRingTrustsATurnBoundary`
+  - `TestLeadRejoinsItsProcessAfterADaemonRestart`
+  - `TestLeadRejoinWaitsForTheFirstScan`
+  - `TestLeadRowOfAnEarlierDaemonIsNotATerminals`
+  - `TestLeadShutdownDuringTheFirstScanEndsNoHolder`
+- Within that set of 20 tests, no non-rejoin expectation changed. Retained exact inputs without the line before restart and on fresh or resumed launches (`three` in TestClaudeLeadPromptCarriesTheWorkflowManual, `four` in TestLeadRejoinsItsProcessAfterADaemonRestart, `resume` in TestCommonContractLifecycle). TestClaudeLeadCommandSplitsTheDrain keeps the bare compact command, steered mail, cost command and subsequent `four` unchanged.
+
+The lead rotation retires that conversation's virtual child. Shard IDs go through the Go holder path (`holderhub/hub.go:274`, `holderhub/operations.go:347`). TestCodexShardRunnerSlotSwitch exercises sibling isolation on the same retirement path. A mode change does not alter the shared host profile.
+
+#### Delivery correction and review
+
+- (8682), settled by the lead to satisfy Owner decision (8860), supersedes the match-silence and resume details of (8923). Silence after a flip back could leave the last accepted contrary instruction active. RAM now tracks that delivery separately from the composed stamp. A mismatch still repeats. A return to the stamp after an accepted opposite line sends a correction until one turn accepts it. A flip reverted before any turn carried it stays silent. Refused sends and steers acknowledge nothing. The same rule applies after a daemon rejoin.
+- A genuine setup restamps. On resume where instruction replacement is unproven, the stamp starts unknown and the first accepted turn states the current posture once. TestAmbientPostureOnResume counts the lines for Codex and AGY versus Claude, including a flip while stopped. TestAmbientPostureFlipBack covers a rejected correction and retry. These changes and the HTTP reset expectation in `12ceabecb1` follow (8682). Row 121 uses the baseline's 404 response.
+- Mode changes during a running turn persist one rotation intent for dispatch between turns. A hard crash between the override and intent writes can leave an unacknowledged override. A disconnected caller sees the request failure and the stale mode appears on refresh. The rollback handles in-process refusals, with a 500 if restoration fails. A later rotation failure leaves the override visible and retryable.
+- Mode double clicks and short presses send nothing. Holding Space or Enter for 500 ms confirms on release via the shared controller. The pending request blocks repeat submissions. Keyboard focus may be lost when the selected button becomes disabled. Restoring it requires choosing a new focus target in the panel and remains a Minor per lead scope.
+- Full review, four large lenses. Round 1 covered `9d8bfef6bb..228cc6170e` and identified two Important findings addressed above. Round 2 covered repairs `228cc6170e..fd1515ae39` and their integration through `8813dc349c` with develop `1aa523d31b`. All four large reviewers recorded clean receipts for `228cc6170e..8813dc349c`. No Critical or Important findings remain.
+- Remaining Minor observations include synchronous ambient refresh latency for config writers, duplicate override helper shape and posture literals, and indirect coverage of keyboard/double-click, sibling isolation and held/reloading mode writes.
+
+#### Verification
+
+At `8813dc349c`, local Mac job `exec_fresh-gorgeous-spotted` exited 0. No warnings. Go counts include subtests.
+
+- Frontend build produced 106 bundles. `npm run verify` passed typechecking, 8,276 JS tests and the source contract. The Node runner strips Playwright from three Chromium composer cases. All three passed separately with Playwright enabled. Package asset generation and byte parity passed.
+- Focused wsagent passed 339 including TestCommonCodeHasNoHarnessNameBranch, TestConvRecStaticGuard, `TestSupersededCore*`, TestCodexShardRunnerSlotSwitch, Codex and AGY lead coverage, and all 20 rejoins above. Targeted `-race -count=5` with GOMAXPROCS=2 passed 330 across TestWorkflowSettings, TestAmbient and TestWorkflowModeRefreshDuring.
+- MCP notification, own override and gate checks passed 79. The full wsi18n suite passed 61. Settings and manifest checks passed 74. TestTestwaitRatchet and TestWindowsTestStaticGuards passed.
+- With WS_REQUIRE_FRONTEND_BUILD=1, TestBoardJSONGoldenParity, TestCSSClassesDoNotCollideAcrossModules, TestScriptLineStartMetadata and both desktop and phone cases of TestSessionControlsBrowser passed without skips. Both fixtures recorded exactly four workflow requests and no extra apply. Phone holds armed at 502 ms. Korean dark desktop and phone captures showed both localized reset labels and badges. Live-source access and swaps were excluded by the lead. The real browser used an isolated headless fixture.
