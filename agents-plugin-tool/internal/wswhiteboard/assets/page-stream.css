@@ -231,7 +231,11 @@
 .pmeta a.mref { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; font: 600 11px var(--wb-mono); color: inherit; text-decoration: none; }
 .pmeta a.mref:hover { color: var(--wb-primary); }
 .entry-body.doc-body { font-size: 13.5px; }
-.entry-panel > .entry-body.doc-body { margin: 0 6px 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }
+/* The inset under the body is the block's padding: a body bottom margin would
+   collapse out of the block <details> and shift rows the history loader keeps
+   anchored. */
+.entry-panel[open]:not(.msg):not([data-max]) { padding-bottom: 6px; }
+.entry-panel > .entry-body.doc-body { margin: 0 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }
 .entry-panel[data-max]:not(.msg) > summary { border-left: 0; border-radius: 0; border-bottom: 1px solid var(--wb-line); }
 .entry-panel[data-max] > .entry-body.doc-body { margin: 6px 0 0 18px; padding: 0 0 1px 12px; border-left: 1px solid var(--wb-line); border-radius: 0; background: transparent; }
 .historical .entry-recap { font-weight: 400; }

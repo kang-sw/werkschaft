@@ -99,9 +99,14 @@ async function expand(p, index, what) {
       if (shots) await p.screenshot({ path: `${shots}/initial-${scheme}.png`, fullPage: true });
       // Expand the fold twice: same cut, anchor in place, the older run with
       // the folded closed Q/A comes back as one 1-line run.
+      // Room above too: a load that admits one 1-line run (26px strip) can
+      // be shorter than the gap it replaces, and a scroller already at its
+      // top could not move up to hold the anchor.
       const gaps = all.filter(r => r.gap).length;
+      await p.evaluate(() => { const pad = document.createElement('div'); pad.id = 'test-pad-top'; pad.style.height = '600px'; document.body.prepend(pad); window.scrollBy(0, 600); });
       const first = await expand(p, 0, scheme + ' expand the fold');
       const second = await expand(p, 0, scheme + ' expand the fold again');
+      await p.evaluate(() => { const pad = document.getElementById('test-pad-top'); if (pad) { window.scrollBy(0, -600); pad.remove(); } });
       assert(first.labels.includes('answer') || first.labels.includes('closed-ask'), `${scheme}: expanding shows folded Q/A rows: ${first.labels}`);
       if (shots) {
         await p.evaluate(() => { document.activeElement && document.activeElement.blur(); });

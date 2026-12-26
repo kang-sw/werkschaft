@@ -189,6 +189,8 @@ iframe.doc-frame { display: block; width: 100%; height: 0; border: 0; }
 }
 .wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
   background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  /* Paint the stuck tint at once: a fade could start from a transparent rest. */
+  transition: none;
 }
 .wb-rail details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck:hover {
   background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card));
