@@ -290,7 +290,7 @@ func TestCodexWorkerRecoveryFailures(t *testing.T) {
 		{"unknown turn status", codexThreadRead("session", "idle", savedTurn("t1", codexRecoverySecret, secret)), codexReadContradictory},
 		{"in progress before another turn", codexThreadRead("session", "active", savedTurn("t1", "inProgress"), savedTurn("t2", "completed", secret)), codexReadContradictory},
 		{"summary only", codexThreadRead("session", "idle", partial), codexReadIncomplete},
-		{"undecided steer", codexThreadRead("session", "idle", savedTurn("t1", "completed", secret)), "does not settle 1 pending steer(s)"},
+		{"undecided steer", codexThreadRead("session", "idle", savedTurn("t1", "completed", secret)), codexReadIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newCodexRecovery(t, pendingSteers(codexRecoverySecret+" steer")...)

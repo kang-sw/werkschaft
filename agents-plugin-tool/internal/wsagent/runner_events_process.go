@@ -63,13 +63,14 @@ func (c *conv) processExitedWithoutRecovery() {
 	}
 	c.compactUsageFresh = false
 	c.stopCompactWatchdog()
-	rejoining, proc := c.replaying, c.proc
+	rejoining, proc, holder := c.replaying, c.proc, c.rec.HolderID
 	c.events = nil
 	// No compaction follows from a process that is gone.
 	c.holdForLever(false)
 	c.interruptAsked = false
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
-	if c.replaying && c.rec.Parent != nil && !c.failEndedCodexTurn() {
+	failed := c.endedCodexTurnUnconfirmed()
+	if c.replaying && c.rec.Parent != nil && !failed {
 		// Apply any completed replayed turn before handling an exited child.
 		if c.rec.TurnOpen && !c.turn && c.replayBoundary {
 			c.settleReplayedTurn()
@@ -92,6 +93,13 @@ func (c *conv) processExitedWithoutRecovery() {
 			}
 		}
 	})
+	// The ended transport has already been closed and released. Failure owns
+	// end cleanup, using the evidence captured before releaseHolder cleared it.
+	if failed {
+		c.failCodexTurnOn(proc, holder, codexReadExited)
+		c.notifyProcessCrash()
+		return
+	}
 	c.processEnded()
 	c.notifyProcessCrash()
 	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
@@ -132,7 +140,7 @@ func (c *conv) processGone() {
 	resumeCut := c.canRecoverFrozenCut()
 	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
 	// Before the record forgets the holder, which the failure names.
-	failed := !resumeCut && c.failGoneCodexTurn()
+	failed := !resumeCut && c.failGoneCodexTurn(proc, c.rec.HolderID)
 	c.update(func(rec *Record) {
 		rec.resetHolder("", 0)
 		if !rec.Lead {
@@ -146,12 +154,15 @@ func (c *conv) processGone() {
 	})
 	c.writeRegistration()
 	c.replaying, c.replayAsked = false, false
+	if failed {
+		return // recovery failure already ran end cleanup and queued known input
+	}
 	if resumeCut {
 		c.setStatus(func() { c.turn = false })
 		c.stopCompactWatchdog()
 		c.compacting, c.compactCommand, c.compactResume = false, false, false
 		c.restorePendingCompaction(c.rec.PendingCompaction)
-	} else if !failed {
+	} else {
 		c.interrupted()
 	}
 	c.processEnded()
@@ -562,7 +573,7 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 		}
 		return nil
 	}
-	proc := c.proc
+	proc, holder := c.proc, c.rec.HolderID
 	c.events = nil
 	c.rememberDeadACP(proc)
 	closeErr := proc.Close()
@@ -592,6 +603,9 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 	} else if reason != "" {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s\n", c.rec.ReplyID, reason)
 	}
+	// Check before clearing replay state, but after dropping the transport so
+	// recovery failure cannot recursively close or release the same process.
+	failed := c.failEndedCodexTurnOn(proc, holder)
 	c.replaying, c.replayAsked = false, false
 	// Retention evidence is gathered before the process-end settlement:
 	// the parked entry is passed only when Close succeeded, the holder
@@ -606,11 +620,13 @@ func (c *conv) stopProcessLabelled(reason, label string) error {
 	if closeErr != nil || stopErr != nil || c.rec.HolderID != "" {
 		evidence = nil
 	}
-	c.processEndedEvidence(evidence)
-	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
-		c.watched()
+	if !failed {
+		c.processEndedEvidence(evidence)
+		if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
+			c.watched()
+		}
+		c.r.signalMigrationReplaySettled(c)
 	}
-	c.r.signalMigrationReplaySettled(c)
 	if exitAckPending(stopErr) {
 		if id, _, held := proc.(holderProcess).HolderInfo(); held && id == c.rec.HolderID {
 			// The child ended. Its holder stays fenced for retireHolder.

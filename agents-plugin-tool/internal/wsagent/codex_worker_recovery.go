@@ -169,9 +169,28 @@ func (m *codexMapper) checkWorkerRead(thread codexThread, read *codexTurnRead) (
 		return fail(codexReadEmpty)
 	}
 	turn, open := -1, -1
+	ids := make(map[string]bool, len(thread.Turns))
 	for i, t := range thread.Turns {
-		if !codexTurnOver(t.Status) {
+		if t.ID == "" {
+			return fail(codexReadMalformed)
+		}
+		if ids[t.ID] {
+			return fail(codexReadContradictory)
+		}
+		ids[t.ID] = true
+		switch t.Status {
+		case "inProgress":
+			if open >= 0 || i != len(thread.Turns)-1 || t.Error != nil {
+				return fail(codexReadContradictory)
+			}
 			open = i
+		case "completed":
+			if t.Error != nil {
+				return fail(codexReadContradictory)
+			}
+		case "failed", "interrupted":
+		default:
+			return fail(codexReadContradictory)
 		}
 		if t.ID != m.track.turn {
 			continue
@@ -186,6 +205,13 @@ func (m *codexMapper) checkWorkerRead(thread codexThread, read *codexTurnRead) (
 	}
 	if own := thread.Turns[turn].Status; !codexTurnOver(own) && (own != "inProgress" || turn != len(thread.Turns)-1) {
 		return fail(codexReadContradictory)
+	}
+	// Validate an ended task before waiting on another turn: an active thread
+	// does not make an unusable task history safe to settle later.
+	if own := thread.Turns[turn]; codexTurnOver(own.Status) {
+		if reason := codexWorkerHistoryReason(own); reason != "" {
+			return fail(reason)
+		}
 	}
 	if active {
 		read.running = true
@@ -207,10 +233,51 @@ func (m *codexMapper) checkWorkerRead(thread codexThread, read *codexTurnRead) (
 		read.running = true
 		return turn, ""
 	}
-	if view := thread.Turns[turn].ItemsView; view != "" && view != "full" {
-		return fail(codexReadIncomplete)
-	}
 	return turn, ""
+}
+
+// codexWorkerHistoryReason checks only what settlement and steer matching
+// consume. Unknown tool items remain forward-compatible; unreadable user
+// content cannot prove that a pending steer was absent.
+func codexWorkerHistoryReason(turn codexTurn) string {
+	if turn.ItemsView != "" && turn.ItemsView != "full" {
+		return codexReadIncomplete
+	}
+	ids := make(map[string]bool)
+	prompt, final := false, false
+	for _, item := range turn.Items {
+		if item.Type == "" {
+			return codexReadMalformed
+		}
+		if item.Type != "userMessage" && item.Type != "agentMessage" {
+			continue
+		}
+		if item.ID == "" {
+			return codexReadMalformed
+		}
+		if ids[item.ID] {
+			return codexReadContradictory
+		}
+		ids[item.ID] = true
+		if item.Type == "agentMessage" {
+			final = final || strings.TrimSpace(item.Text) != ""
+			continue
+		}
+		if len(item.Content) == 0 {
+			return codexReadMalformed
+		}
+		for _, part := range item.Content {
+			if part.Type != "text" || part.Text == "" {
+				return codexReadMalformed
+			}
+		}
+		prompt = true
+	}
+	// Failed/interrupted turns need no final message to report their outcome.
+	if turn.Status == "completed" && (!prompt || !final) {
+		return codexReadIncomplete
+	}
+	return ""
 }
 
 func (p *codexProcess) readTurn(turn string) (string, func() error) {
@@ -325,9 +392,14 @@ func (c *conv) settlesCodexTurn(ev Event) bool {
 // failCodexTurn ends a turn that its history cannot settle. The reply collected
 // so far may be partial or another turn's, so the report does not carry it.
 func (c *conv) failCodexTurn(reason string) {
+	c.failCodexTurnOn(c.proc, c.rec.HolderID, reason)
+}
+
+// failCodexTurnOn retains the original transport evidence across exit cleanup.
+func (c *conv) failCodexTurnOn(proc any, holder, reason string) {
 	c.codexRead = codexReadState{failing: true}
 	c.wrapHold, c.interruptAsked, c.reply = false, false, ""
-	c.failCodexWorkerRecovery(reason)
+	c.failCodexWorkerRecoveryOn(proc, holder, reason)
 	c.codexRead = codexReadState{}
 	if !c.closedMirror.Load() && !c.quitting && c.hasPendingKick() {
 		// Input known to be untaken, and what waited behind the turn.
@@ -339,6 +411,18 @@ func (c *conv) failCodexTurn(reason string) {
 // the process ends while records of that turn may be missing. A replay cut
 // short may still have held the message that a pending steer waits for.
 func (c *conv) failEndedCodexTurn() bool {
+	return c.failEndedCodexTurnOn(c.proc, c.rec.HolderID)
+}
+
+func (c *conv) failEndedCodexTurnOn(proc any, holder string) bool {
+	if !c.endedCodexTurnUnconfirmed() {
+		return false
+	}
+	c.failCodexTurnOn(proc, holder, codexReadExited)
+	return true
+}
+
+func (c *conv) endedCodexTurnUnconfirmed() bool {
 	if c.codexRead.failing || c.closedMirror.Load() || c.quitting || !c.codexWorker() || !c.rec.TurnOpen || c.frozenCut() {
 		return false
 	}
@@ -346,17 +430,16 @@ func (c *conv) failEndedCodexTurn() bool {
 	if !c.wrapHold && !cutShort && !(c.replaying && c.holdsCodexSteers()) {
 		return false
 	}
-	c.failCodexTurn(codexReadExited)
 	return true
 }
 
 // failGoneCodexTurn is failEndedCodexTurn for a holder that no longer exists:
 // nothing can show whether the turn took its pending steers.
-func (c *conv) failGoneCodexTurn() bool {
+func (c *conv) failGoneCodexTurn(proc any, holder string) bool {
 	if c.closedMirror.Load() || c.quitting || !c.codexWorker() || !c.rec.TurnOpen || c.frozenCut() || len(c.steered) == 0 {
 		return false
 	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	c.failCodexTurn(codexReadExited)
+	c.failCodexTurnOn(proc, holder, codexReadExited)
 	return true
 }
