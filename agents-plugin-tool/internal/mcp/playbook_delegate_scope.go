@@ -5,9 +5,11 @@ package mcp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -58,18 +60,9 @@ func (s *Server) delegateScopeMarker(meta wsrsrc.PlaybookMeta, name, size, calle
 	return marker
 }
 
+// delegateSizeRank orders sizes by wsconfig.TierSizes; 0 is not a size.
 func delegateSizeRank(size string) int {
-	switch strings.TrimSpace(size) {
-	case "small":
-		return 1
-	case "medium":
-		return 2
-	case "large":
-		return 3
-	case "xlarge":
-		return 4
-	}
-	return 0
+	return slices.Index(wsconfig.TierSizes, strings.TrimSpace(size)) + 1
 }
 
 // selectDelegateScopeBlocks keeps delegate-scope blocks and drops leaf-only

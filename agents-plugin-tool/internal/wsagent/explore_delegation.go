@@ -73,7 +73,7 @@ func exploreDelegationRefusal(tool, detail string) error {
 // explore: a deliberate exception to the rule that display identity never
 // takes part in admission. The resolved child size is checked separately by
 // checkExploreDelegateSize once tier routing has run.
-func (r *Runner) checkExploreDelegation(caller AgentCaller, tool string, playbook *agentPlaybookLaunch, member *collectionMember) error {
+func (r *Runner) checkExploreDelegation(caller AgentCaller, tool string, level PermissionLevel, playbook *agentPlaybookLaunch, member *collectionMember) error {
 	h := caller.holder
 	if h == nil || h.Playbook != ExplorePlaybookStem {
 		return nil
@@ -90,6 +90,9 @@ func (r *Runner) checkExploreDelegation(caller AgentCaller, tool string, playboo
 		return exploreDelegationRefusal(tool, "a raw agent.spawn child is not admitted")
 	case playbook.ref.Stem != ExplorePlaybookStem:
 		return exploreDelegationRefusal(tool, fmt.Sprintf("playbook %q is not admitted", playbook.ref.Stem))
+	case level != PermissionReadOnly:
+		// Helpers never widen past read-only, whatever the explorer's own level.
+		return exploreDelegationRefusal(tool, fmt.Sprintf("authority must be %s; got %s", PermissionReadOnly, level))
 	}
 	return nil
 }

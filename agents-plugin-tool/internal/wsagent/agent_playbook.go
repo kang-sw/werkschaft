@@ -163,7 +163,7 @@ func playbookProfile(p Profile, system string) Profile {
 		// runner's admission (checkExploreDelegation) bounds its targets.
 		scoped := exploreDelegateScopePrompt(system, lines)
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
-			return name == "agent.spawn" || name == "agent.spawn_batch" || name == AgentSpawnPlaybookTool && !scoped
+			return name == "agent.spawn" || name == AgentSpawnBatchTool || (name == AgentSpawnPlaybookTool && !scoped)
 		})
 	}
 	if slices.Contains(lines, PlaybookNoMailboxMarker) {

@@ -96,7 +96,10 @@ func TestExploreDelegationAdmission(t *testing.T) {
 	// Above the holder's own tier the existing cap refuses first.
 	agentRefused(t, playbook(medium, "explore:large"), http.StatusForbidden)
 	agentRefused(t, playbook(medium, "implement:small"), http.StatusForbidden, ExploreDelegateTarget, `playbook "implement"`)
-	_, err := h.runner.AgentSpawn(medium, AgentSpawnRequest{Prompt: "raw", Tier: "small", Authority: "read-only"})
+	// Helpers stay read-only; the refusal names it before the ceiling check.
+	_, err := h.runner.AgentSpawnPlaybook(medium, AgentPlaybookSpawnRequest{Playbook: ExploreDelegateTarget, Prompt: "look", Authority: "workdir-write"}, exploreRender)
+	agentRefused(t, err, http.StatusForbidden, ExploreDelegateTarget, "authority must be read-only")
+	_, err = h.runner.AgentSpawn(medium, AgentSpawnRequest{Prompt: "raw", Tier: "small", Authority: "read-only"})
 	agentRefused(t, err, http.StatusForbidden, "agent.spawn", ExploreDelegateTarget, "raw agent.spawn")
 	for _, collect := range []bool{false, true} {
 		out, err := h.runner.AgentSpawnBatch(medium, AgentBatchRequest{Collect: collect, Agents: []AgentBatchItem{
@@ -108,7 +111,7 @@ func TestExploreDelegationAdmission(t *testing.T) {
 		agentRefused(t, err, http.StatusForbidden, AgentSpawnBatchTool, ExploreDelegateTarget)
 	}
 	// The per-item member check backs the batch refusal up.
-	err = h.runner.checkExploreDelegation(medium, AgentSpawnPlaybookTool,
+	err = h.runner.checkExploreDelegation(medium, AgentSpawnPlaybookTool, PermissionReadOnly,
 		&agentPlaybookLaunch{ref: AgentPlaybookRef{Stem: ExplorePlaybookStem, Size: ExploreDelegateSize}}, &collectionMember{})
 	agentRefused(t, err, http.StatusForbidden, "members are not admitted")
 
@@ -122,7 +125,7 @@ func TestExploreDelegationAdmission(t *testing.T) {
 		rec := *medium.holder
 		rec.ReplyID, rec.Tier = "nested", "large"
 		rec.Parent = &ParentRef{Kind: ParentConversation, ReplyID: parent}
-		err := h.runner.checkExploreDelegation(AgentCaller{holder: &rec}, AgentSpawnPlaybookTool, launch, nil)
+		err := h.runner.checkExploreDelegation(AgentCaller{holder: &rec}, AgentSpawnPlaybookTool, PermissionReadOnly, launch, nil)
 		agentRefused(t, err, http.StatusForbidden, ExploreDelegateTarget, "spawned by an explorer")
 	}
 
@@ -161,8 +164,10 @@ func TestExploreDelegateScopeProfile(t *testing.T) {
 	}{
 		// A runner that knows the scoped marker keeps only spawn_playbook.
 		{"scoped", meta + PlaybookNoDelegatesMarker + "\n" + PlaybookExploreDelegateScopeMarker + "\nbody", true},
-		// Downgrade: matching only the legacy line strips every spawn tool,
-		// which is what an older runner does with a scoped render.
+		// Without the scoped line the legacy line strips every spawn tool.
+		// (An older runner applies exactly this predicate to a scoped render;
+		// TestExploreDelegateScopeInlineRender pins that the delegating render
+		// keeps the legacy line on its own line.)
 		{"legacy-only", meta + PlaybookNoDelegatesMarker + "\nbody", false},
 		{"non-explore-stem", PlaybookMetaMarker("implement", "") + "\n" + PlaybookNoDelegatesMarker + "\n" + PlaybookExploreDelegateScopeMarker, false},
 		{"marker-not-own-line", meta + PlaybookNoDelegatesMarker + "\nsee " + PlaybookExploreDelegateScopeMarker, false},
