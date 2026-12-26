@@ -99,6 +99,13 @@ func lockFetchStatus(raw string) *wslock.FetchStatus {
 	return &status
 }
 
+// lockFinish is row's finish as the lock history records and shows it.
+func (h *Hosted) lockFinish(row HostedJobRow) LockFinish {
+	f := lockFinish(row, row.LockSync, row.LockFetch)
+	f.Command = h.shownCommand(row)
+	return f
+}
+
 func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 	f := LockFinish{
 		ExecID: row.ID, Owner: row.Owner, Domain: row.LockDomain, Lane: row.LockLane,
@@ -141,7 +148,7 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 		if j.row.LockOutcome == wslock.OutcomeFenced {
 			var finish *LockFinish
 			if j.row.Terminal() {
-				f := lockFinish(j.row, j.row.LockSync, j.row.LockFetch)
+				f := h.lockFinish(j.row)
 				finish = &f
 			}
 			h.mu.Unlock()
@@ -154,7 +161,7 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 		h.runningChanged()
 		var finish *LockFinish
 		if row.Terminal() {
-			f := lockFinish(row, row.LockSync, row.LockFetch)
+			f := h.lockFinish(row)
 			finish = &f
 		}
 		return finish, err
@@ -203,7 +210,7 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 		if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.remoteCleanupPending {
 			var finish *LockFinish
 			if terminal {
-				f := lockFinish(j.row, j.row.LockSync, j.row.LockFetch)
+				f := h.lockFinish(j.row)
 				finish = &f
 			}
 			h.mu.Unlock()
@@ -246,7 +253,7 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 		if !terminal {
 			return nil, nil
 		}
-		f := lockFinish(row, row.LockSync, row.LockFetch)
+		f := h.lockFinish(row)
 		return &f, nil
 	}
 	h.mu.Unlock()

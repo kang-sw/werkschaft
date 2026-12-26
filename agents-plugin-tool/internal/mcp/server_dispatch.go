@@ -14,7 +14,14 @@ import (
 )
 
 func (s *Server) callTool(ctx context.Context, req request) response {
-	return s.callToolInternal(ctx, req, dispatchOptions{})
+	if s.callTracker == nil {
+		return s.callToolInternal(ctx, req, dispatchOptions{})
+	}
+	tracked := s.callTracker.begin(len(req.Params))
+	defer tracked.end()
+	resp := s.callToolInternal(ctx, req, dispatchOptions{tracked: tracked})
+	tracked.setResponse(resp)
+	return resp
 }
 
 type dispatchOptions struct {
@@ -39,6 +46,8 @@ type dispatchOptions struct {
 	// explicit per-call output signal: callers must not infer it by
 	// parsing refusal text, and policy refusals never set it.
 	strictArgSchema **wsdo.InputSchema
+	// tracked, when non-nil, is the outer call's tracker handle.
+	tracked *trackedCall
 }
 
 // splitGuardArguments returns the typed guard view when one was supplied
@@ -173,6 +182,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	opts.tracked.setToolName(params.Name)
 	if params.Name == curlTool && !opts.preflight {
 		var finish func(response)
 		ctx, finish = s.beginCurlAudit(ctx, req.ID, params.Meta, opts)
@@ -192,6 +202,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolErrorTextResponse(req.ID, refusal)
 	}
 	if refusal := s.routerExploreRefusal(params.Name, params.Arguments); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
+	// The canonical name covers direct calls, ws/do (static and runtime) and
+	// ws/call; refuse before any forwarding or handler side effect. A ws/call
+	// schema lookup never re-enters with the inner name, so it stays open.
+	if refusal := s.nestedWorkerRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
 	if s.routerExplore {
@@ -305,7 +321,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -636,6 +652,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleUserCommandTool(ctx, req.ID, params.Name, params.Arguments)
 	case "session.request_hire", "session.roster":
 		return s.handleSessionHire(req.ID, params.Name, params.Arguments)
+	case httpAuthRequestSecretTool:
+		return s.handleHTTPAuthRequestSecret(req.ID, params.Arguments)
 	case sessionCallUserTool:
 		return s.handleSessionCallUser(ctx, req.ID, params.Arguments)
 	case "agenda.set":

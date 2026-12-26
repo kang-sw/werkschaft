@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -79,7 +80,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsagent.EnvWorkflowMode:
+		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsharnessenv.WorkerMarker, wsagent.EnvWorkflowMode:
 			continue
 		case envAllowedTools, wsagent.EnvPermissionLevel, envNoDashboard:
 			if stripWorker {

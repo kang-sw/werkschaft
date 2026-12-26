@@ -29,7 +29,7 @@ test('a failed quarantine rebuild keeps the safe ground; a later rebuild leaves 
   f.r.options.failCompile = undefined; events.length = 0;
   h.clearQuarantine(); f.order.length = 0; f.frame(184);
   assert.deepEqual(events, ['committed']);
-  assert.equal(h.getStats().pack?.id, 'meadow');
+  assert.equal(h.getStats().pack?.id, 'pasture');
   assert.equal(f.order.includes('ground'), false, 'the committed rebuild replaces the safe ground');
   h.dispose();
 });

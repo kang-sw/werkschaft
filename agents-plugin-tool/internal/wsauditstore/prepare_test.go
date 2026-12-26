@@ -31,7 +31,7 @@ func TestPrepareRedactsKeepingRuleAndLength(t *testing.T) {
 	secret := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 	ev.In = "gh auth " + secret
 	ev.Out = "PASSWORD=hunter2"
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestPrepareSecretStraddlingCutIsMaskedBeforeCap(t *testing.T) {
 	body := head + secret + " " + strings.Repeat("b", 20*1024)
 	ev := testEnvelope(t, wsaudit.KindToolResult)
 	ev.Out = body
-	got, err := prepare(ev, lim)
+	got, err := prepare(ev, lim, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestPrepareCapKeepsHeadTailAndMarker(t *testing.T) {
 	ev := testEnvelope(t, wsaudit.KindToolResult)
 	ev.Out = "HEAD" + strings.Repeat("m", 20*1024) + "TAIL"
 	ev.In = strings.Repeat("s", 8*1024)
-	got, err := prepare(ev, lim)
+	got, err := prepare(ev, lim, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestPrepareNULHeavyBodyFitsEncodedShares(t *testing.T) {
 	lim := DefaultLimits()
 	ev := testEnvelope(t, wsaudit.KindToolResult)
 	ev.Out = strings.Repeat("\x00", 1<<20) + "<&>" + strings.Repeat(" ", 1000)
-	got, err := prepare(ev, lim)
+	got, err := prepare(ev, lim, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestPrepareSeenBoundaryThroughMaskAndCut(t *testing.T) {
 	ev := testEnvelope(t, wsaudit.KindToolResult)
 	ev.Out = "ab PASSWORD=hunter2 cd ef"
 	ev.Seen = &wsaudit.SeenBounds{Out: intp(15)} // inside "hunter2"
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,12 +148,12 @@ func TestPrepareSeenBoundaryThroughMaskAndCut(t *testing.T) {
 		t.Fatalf("out %q seen %+v", got.Out, got.Seen)
 	}
 	ev.Seen = &wsaudit.SeenBounds{Out: intp(21)} // " cd" → after the mask
-	got, _ = prepare(ev, DefaultLimits())
+	got, _ = prepare(ev, DefaultLimits(), nil)
 	if *got.Seen.Out != 17 {
 		t.Fatalf("seen after mask = %d", *got.Seen.Out)
 	}
 	ev.Seen = &wsaudit.SeenBounds{Out: intp(len(ev.Out))}
-	got, _ = prepare(ev, DefaultLimits())
+	got, _ = prepare(ev, DefaultLimits(), nil)
 	if got.Seen != nil {
 		t.Fatalf("a fully seen body kept a bound: %+v", got.Seen)
 	}
@@ -165,14 +165,14 @@ func TestPrepareSeenBoundaryThroughMaskAndCut(t *testing.T) {
 	body := strings.Repeat("h", 10*1024) + " token=SECRETVALUE " + strings.Repeat("t", 10*1024)
 	ev.Out = body
 	ev.Seen = &wsaudit.SeenBounds{Out: intp(len(body) - 100)}
-	got, _ = prepare(ev, lim)
+	got, _ = prepare(ev, lim, nil)
 	tr := got.StoredTrunc.Out
 	omitted := tr.OriginalBytes - tr.HeadBytes - tr.TailBytes
 	if want := len(body) - 100 - (len("SECRETVALUE") - 3) - omitted; *got.Seen.Out != want {
 		t.Fatalf("tail bound = %d, want %d", *got.Seen.Out, want)
 	}
 	ev.Seen = &wsaudit.SeenBounds{Out: intp(10*1024 + 10)} // inside the masked value, in the middle
-	got, _ = prepare(ev, lim)
+	got, _ = prepare(ev, lim, nil)
 	if *got.Seen.Out != tr.HeadBytes {
 		t.Fatalf("middle bound = %d, want the cut point %d", *got.Seen.Out, tr.HeadBytes)
 	}
@@ -193,7 +193,7 @@ func TestPrepareThousandsOfMatchesCollapseOverflow(t *testing.T) {
 	ev := testEnvelope(t, wsaudit.KindToolResult)
 	ev.Out = b.String()
 	whole, matches := redactForTest(ev.Out)
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,13 +249,13 @@ func TestPrepareThousandsOfMatchesCollapseOverflow(t *testing.T) {
 
 func redactForTest(s string) (string, int) {
 	ev := wsaudit.Envelope{Out: s}
-	out, _, _, reds := prepareBody("out", ev.Out, nil, 1<<40, nil)
+	out, _, _, reds := prepareBody("out", ev.Out, nil, 1<<40, nil, nil)
 	return out, len(reds)
 }
 
 func allRedactions(t *testing.T, ev wsaudit.Envelope) []wsaudit.Redaction {
 	t.Helper()
-	_, _, _, reds := prepareBody("out", ev.Out, nil, 1<<40, nil)
+	_, _, _, reds := prepareBody("out", ev.Out, nil, 1<<40, nil, nil)
 	return reds
 }
 
@@ -271,11 +271,11 @@ func TestPrepareCallIDNormalization(t *testing.T) {
 	for i := 0; i < 3000; i++ {
 		big.Meta[fmt.Sprintf("k%04d", i)] = strings.Repeat("v", 30)
 	}
-	a, err := prepare(small, DefaultLimits())
+	a, err := prepare(small, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := prepare(big, DefaultLimits())
+	b, err := prepare(big, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,13 +285,13 @@ func TestPrepareCallIDNormalization(t *testing.T) {
 	}
 	other := small
 	other.CallID = long[:299] + "d"
-	c, _ := prepare(other, DefaultLimits())
+	c, _ := prepare(other, DefaultLimits(), nil)
 	if c.CallID == key {
 		t.Fatal("long IDs sharing a prefix merged")
 	}
 	literal := small
 	literal.CallID = key
-	d, _ := prepare(literal, DefaultLimits())
+	d, _ := prepare(literal, DefaultLimits(), nil)
 	if d.CallID == key {
 		t.Fatal("a literal digest-shaped ID kept the other call's key")
 	}
@@ -308,7 +308,7 @@ func TestPrepareMetaOverflowKeepsRequiredAndMarks(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		ev.Meta[fmt.Sprintf("k%04d", i)] = strings.Repeat("v", 60)
 	}
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestPrepareMetaOverflowKeepsTheRequestObject(t *testing.T) {
 	if size, _ := metadataSize(ev); size <= int(MetadataBound) {
 		t.Fatalf("test record metadata %d bytes does not exceed the bound", size)
 	}
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestPrepareMetaOverflowKeepsRedactionsThatFit(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		ev.Meta[fmt.Sprintf("k%04d", i)] = strings.Repeat("v", 60)
 	}
-	got, err := prepare(ev, DefaultLimits())
+	got, err := prepare(ev, DefaultLimits(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestPrepareSmallestConfigMaxRecordFitsSegment(t *testing.T) {
 		ev.Meta[fmt.Sprintf("k%04d", i)] = strings.Repeat("\x01", 20)
 	}
 	ev.Kind = wsaudit.KindOther
-	got, err := prepare(ev, lim)
+	got, err := prepare(ev, lim, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestPrepareRedactionStageSizesTheExactMetaMarker(t *testing.T) {
 		ev := testEnvelope(t, wsaudit.KindToolResult)
 		ev.Out = b.String()
 		ev.Meta = meta
-		got, err := prepare(ev, DefaultLimits())
+		got, err := prepare(ev, DefaultLimits(), nil)
 		if err != nil {
 			t.Fatalf("%d tokens: %v", tokens, err)
 		}

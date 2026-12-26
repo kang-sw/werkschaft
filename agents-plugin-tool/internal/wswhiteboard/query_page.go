@@ -26,6 +26,9 @@ type QueryOptions struct {
 	// max_bytes selects the ceiling and an explicit one above it clamps to
 	// it (MinQueryMaxBytes still applies). Zero keeps the default caps.
 	MaxBytesCeiling int
+	// Snoozes holds the topic exceptions in force, by topic key
+	// (BoardDB.ActiveSnoozes), for the topics the query lists.
+	Snoozes map[string]string
 }
 
 // QueryOutput is a formatted query result. Text never exceeds the result's

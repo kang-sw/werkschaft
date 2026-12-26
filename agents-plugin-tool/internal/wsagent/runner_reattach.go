@@ -329,8 +329,7 @@ func (c *conv) checkReattach() {
 					} else if rec.HolderNativeAutoID != "" && rec.HolderNativeAutoID != rec.HolderID {
 						fmt.Fprintf(c.r.opts.Log, "agent %s: held native-auto binding %s does not match holder %s; binding ignored\n", rec.ReplyID, rec.HolderNativeAutoID, rec.HolderID)
 					}
-					c.r.restoreToken(c.record())
-					c.restoreWorkerMCP()
+					c.restoreWorkerMCP(c.r.restoreToken(c.record()))
 					c.events = c.proc.Events()
 					if gated, ok := c.proc.(interface{ allowHolderReplay() }); ok {
 						gated.allowHolderReplay()

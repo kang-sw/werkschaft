@@ -1,7 +1,7 @@
     /* ---- Unified 2-chart renderer (Mode A: Progress % / Mode B: Timeline · Gantt) + pre-built hover previews ---- */
     var DEFS = [
       { k: "claude", short: "Cl", name: "Claude", harness: "claude", group: "" },
-      { k: "codex", short: "Cx", name: "Codex", harness: "codex", group: "" },
+      { k: "codex", short: "Co", name: "Codex", harness: "codex", group: "" },
       { k: "agyg", short: "Ag·G", name: "Gemini", harness: "agy", group: "gemini" },
       { k: "agyc", short: "Ag·C", name: "Claude / GPT", harness: "agy", group: "claude_gpt" }
     ];

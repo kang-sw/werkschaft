@@ -19,9 +19,13 @@ func (src *DashboardSessionSource) LockBoardIncarnation(reg wsdashboard.Registra
 	return wswhiteboard.LockBoardIncarnation(dir, token)
 }
 
+// The daemon finds this source by type assertion, so a signature drift would
+// silently stop answer recording.
+var _ wsdashboard.DashboardAnswerSource = (*DashboardSessionSource)(nil)
+
 // RecordDashboardAnswer resolves the registered lead using the same identity
 // checks as dashboard board reads before writing its answer-arrival marker.
-func (src *DashboardSessionSource) RecordDashboardAnswer(reg wsdashboard.Registration, id string, at time.Time) error {
+func (src *DashboardSessionSource) RecordDashboardAnswer(reg wsdashboard.Registration, id string, at time.Time, items, topics []string) error {
 	key, _, record, ok, err := src.lookupRecordMode(reg, boardReadNone, true, false)
 	if err != nil {
 		return err
@@ -36,6 +40,6 @@ func (src *DashboardSessionSource) RecordDashboardAnswer(reg wsdashboard.Registr
 		if slot.board == nil {
 			return nil
 		}
-		return slot.board.RecordDashboardAnswer(id, at)
+		return slot.board.RecordDashboardAnswer(id, at, items, topics)
 	})
 }

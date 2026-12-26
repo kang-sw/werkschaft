@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,7 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from launcher_proxy_test_support import LauncherProxyBase, ProxyClient
+from launcher_test_support import LAUNCHER_PATH, patch_thread_clock
 
 
 class LauncherProxyMainTest(LauncherProxyBase):
@@ -411,6 +413,332 @@ class LauncherProxyMainTest(LauncherProxyBase):
                 self.binary.unlink()
                 self.launcher.runtime_metadata_path(self.binary).unlink()
                 successor.close()
+
+
+class LauncherFrontendBuildRepairTest(LauncherProxyBase):
+    """main() -> repair_runtime -> local source build, with nothing mocked in between."""
+
+    FAILURES = ("nonzero_exit", "timeout", "unstartable", "missing_node")
+
+    def setUp(self):
+        super().setUp()
+        source_root = self.root / "source"
+        self.tool_dir = source_root / "source-tool"
+        self.plugin_dir = source_root / "plugin"
+        self.go = source_root / "go"
+        contract = {"plugin_version": "0.48.16", "mcp_protocol": "2025-03-26"}
+        for path, content in (
+            (self.tool_dir / "cmd" / "ws-mcp" / "main.go",
+             'var version = "0.48.16"\nvar sourceCommit = "fixture"\n'),
+            (self.tool_dir / "internal" / "mcp" / "server.go", 'const ProtocolVersion = "2025-03-26"\n'),
+            (self.tool_dir / "frontend" / "build.mjs", "// fixture\n"),
+            (self.go, "#!/bin/sh\nexit 1\n"),
+            (self.plugin_dir / "runtime.json", json.dumps(contract) + "\n"),
+            # Present, so the MCP path does not wait for the tree to appear.
+            (self.plugin_dir / "rsrc" / "manifest.json", "{}\n"),
+            (self.plugin_dir / ".local-devenv-runtime", json.dumps({
+                "schema_version": 1, "source_root": str(source_root),
+                "tool_dir": str(self.tool_dir), "go": str(self.go),
+            })),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        self.go.chmod(0o755)
+        self.runtime_dir = self.root / "runtime"
+        self.runtime_dir.mkdir()
+        self.breadcrumb = self.runtime_dir / "last-launch-error"
+        os_name = self.launcher.host_os()
+        self.installed = self.runtime_dir / self.launcher.runtime_binary_name(
+            contract, self.plugin_dir / "runtime.json", os_name)
+        self.node = str(self.root / "node")
+        self.failure = None
+        self.commands = []
+
+    def seed_runtime(self, version):
+        self.installed.write_bytes(b"runtime " + version.encode())
+        self.launcher.write_runtime_metadata(self.installed, {"version": version})
+
+    def runtime_files(self):
+        return {path.name: path.read_bytes() for path in (
+            self.installed, self.launcher.runtime_metadata_path(self.installed))}
+
+    def fake_build_process(self, command, **kwargs):
+        self.commands.append(command[0])
+        if command[0] == sys.executable:
+            self.assertTrue(command[1].endswith("generate-package-assets.py"))
+        elif command[0] == self.node:
+            if self.failure == "nonzero_exit":
+                raise subprocess.CalledProcessError(2, command)
+            if self.failure == "timeout":
+                raise subprocess.TimeoutExpired(command, 120)
+            if self.failure == "unstartable":
+                raise OSError("permission denied")
+        elif command[0] == str(self.go):
+            self.assertIsNone(self.failure, "go build ran after a failed frontend step")
+            Path(command[command.index("-o") + 1]).write_bytes(b"rebuilt runtime")
+        elif command[1:2] == ["daemon-start"]:
+            return self.fake_starter(command, **kwargs)
+        else:
+            self.fail(f"unexpected process: {command}")
+        return subprocess.CompletedProcess(command, 0)
+
+    def launch(self, argv, stdout, stderr, input_text=""):
+        env = dict(self.env, WS_MCP_RUNTIME_DIR=str(self.runtime_dir), WS_MCP_LAUNCHER_DIRECT="1")
+        launcher = self.launcher
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(launcher, "__file__", str(self.plugin_dir / "bin" / LAUNCHER_PATH.name)), \
+             mock.patch.object(sys, "argv", [str(LAUNCHER_PATH), *argv]), \
+             mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(input_text.encode("utf-8")), encoding="utf-8")), \
+             mock.patch.object(sys, "stdout", stdout), mock.patch.object(sys, "stderr", stderr), \
+             mock.patch.object(launcher.shutil, "which",
+                               side_effect=lambda *a, **k: None if self.failure == "missing_node" else self.node), \
+             mock.patch.object(launcher.subprocess, "run", side_effect=self.fake_build_process):
+            self.assertNotIn("WS_MCP_LAUNCHER_DEBUG", os.environ)
+            return launcher.main()
+
+    def assert_real_cause(self, text):
+        # A temp directory may itself be non-ASCII; only the launcher's text counts.
+        text.replace(str(self.tool_dir), "<tool_dir>").encode("ascii")
+        self.assertNotIn("runtime repair failed: 1", text)
+        self.assertNotIn("no compatible local runtime", text)
+        if self.failure in ("nonzero_exit", "timeout"):
+            self.assertIn("node frontend/build.mjs --install", text)
+            self.assertIn(str(self.tool_dir), text)
+            self.assertIn("exit 2" if self.failure == "nonzero_exit" else "timed out", text)
+        else:
+            self.assertIn("not found on PATH" if self.failure == "missing_node" else "permission denied", text)
+
+    def assert_failure_reported(self, stderr):
+        stderr.flush()
+        # With the colon: the lines that carry a cause, not the daemon link's
+        # follow-up "no verified runtime" line.
+        causes = [line for line in stderr.buffer.getvalue().decode("utf-8").splitlines()
+                  if "runtime repair failed: " in line]
+        self.assertTrue(causes, stderr.buffer.getvalue())
+        for line in causes:
+            self.assert_real_cause(line)
+        self.assert_real_cause(self.breadcrumb.read_text(encoding="utf-8"))
+        self.assertNotIn(str(self.go), self.commands)
+
+    def prepare_failure(self, failure):
+        self.failure = failure
+        self.commands = []
+        self.breadcrumb.unlink(missing_ok=True)
+        self.seed_runtime("0.1.0")
+        return self.runtime_files()
+
+    def streams(self):
+        return (io.TextIOWrapper(io.BytesIO(), encoding="utf-8"),
+                io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+
+    def test_lifecycle_start_reports_the_frontend_build_failure(self):
+        for failure in self.FAILURES:
+            with self.subTest(failure=failure):
+                before = self.prepare_failure(failure)
+                stdout, stderr = self.streams()
+                with self.assertRaises(SystemExit) as exited:
+                    self.launch(["daemon-start"], stdout, stderr)
+                self.assertEqual(exited.exception.code, 1)
+                self.assert_failure_reported(stderr)
+                self.assertEqual(self.runtime_files(), before)
+
+    def test_mcp_serve_reports_the_frontend_build_failure(self):
+        payload = '{"jsonrpc":"2.0","id":"build","method":"initialize"}\n'
+        for failure in self.FAILURES:
+            with self.subTest(failure=failure):
+                before = self.prepare_failure(failure)
+                stdout, stderr = self.streams()
+                self.assertEqual(self.launch(["serve", "--stdio"], stdout, stderr, payload), 1)
+                stdout.flush()
+                reply = json.loads(stdout.buffer.getvalue())
+                self.assertEqual(reply["id"], "build")
+                self.assertIn("dashboard daemon not reachable", reply["error"]["message"])
+                self.assert_failure_reported(stderr)
+                self.assertEqual(self.runtime_files(), before)
+
+    def run_session(self, session):
+        """Run main() in MCP mode with session(link, stderr) standing in for the request loop."""
+        stdout, stderr = self.streams()
+        served = []
+
+        def serve(link, *args):
+            served.append(True)
+            session(link, stderr)
+            return 0
+
+        with mock.patch.object(self.launcher, "proxy_serve", side_effect=serve):
+            self.assertEqual(self.launch(["serve", "--stdio"], stdout, stderr), 0)
+        self.assertTrue(served)
+
+    def test_later_successful_rebuild_clears_the_frontend_failure_record(self):
+        self.prepare_failure("nonzero_exit")
+
+        def session(link, stderr):
+            self.assertFalse(link.repair_runtime())
+            self.assert_failure_reported(stderr)
+            self.failure = None
+            self.now += self.launcher.FRONTEND_RETRY_BACKOFF_INITIAL
+            self.assertTrue(link.repair_runtime())
+            self.assertIn(str(self.go), self.commands)
+            self.assertEqual(self.installed.read_bytes(), b"rebuilt runtime")
+            self.assertFalse(self.breadcrumb.exists())
+
+        with self.fake_clock():
+            self.run_session(session)
+
+    def fake_clock(self):
+        self.now = 1000.0
+        return patch_thread_clock(self.launcher.time, monotonic_fn=lambda: self.now)
+
+    def test_frontend_failure_backs_off_until_a_rebuild_succeeds(self):
+        self.prepare_failure("nonzero_exit")
+
+        def assert_suppressed(link, stderr):
+            self.commands = []
+            self.breadcrumb.unlink(missing_ok=True)
+            stderr.flush()
+            reported = len(stderr.buffer.getvalue())
+            self.assertFalse(link.repair_runtime())
+            stderr.flush()
+            self.assertEqual(self.commands, [])
+            self.assert_real_cause(stderr.buffer.getvalue()[reported:].decode("utf-8"))
+            self.assert_real_cause(self.breadcrumb.read_text(encoding="utf-8"))
+
+        def assert_attempted(link):
+            self.commands = []
+            self.assertFalse(link.repair_runtime())
+            self.assertIn(self.node, self.commands)
+
+        def session(link, stderr):
+            assert_attempted(link)
+            for delay in (30.0, 60.0, 120.0, 240.0, 300.0, 300.0):
+                with self.subTest(delay=delay):
+                    assert_suppressed(link, stderr)
+                    self.now += delay - 1.0
+                    assert_suppressed(link, stderr)
+                    self.now += 1.0
+                    assert_attempted(link)
+            self.now += self.launcher.FRONTEND_RETRY_BACKOFF_MAX
+            self.failure = None
+            self.assertTrue(link.repair_runtime())
+            self.assertFalse(self.breadcrumb.exists())
+            # Success resets the backoff: the next failure starts over.
+            self.failure = "nonzero_exit"
+            self.seed_runtime("0.1.0")
+            assert_attempted(link)
+            self.now += self.launcher.FRONTEND_RETRY_BACKOFF_INITIAL
+            assert_attempted(link)
+
+        with self.fake_clock():
+            self.run_session(session)
+
+    def test_compatible_binary_ends_the_cooldown_of_a_forced_repair(self):
+        # Incompatible at launch, so this session's repair is forced.
+        self.prepare_failure("nonzero_exit")
+
+        def session(link, stderr):
+            self.assertFalse(link.repair_runtime())
+            self.assert_failure_reported(stderr)
+            self.seed_runtime("0.48.16")
+            self.commands = []
+            self.assertTrue(link.repair_runtime())
+            self.assertEqual(self.commands, [])
+            self.assertFalse(self.breadcrumb.exists())
+
+        with self.fake_clock():
+            self.run_session(session)
+
+    def test_later_successful_lifecycle_start_clears_the_frontend_failure_record(self):
+        self.prepare_failure("nonzero_exit")
+        stdout, stderr = self.streams()
+        with self.assertRaises(SystemExit):
+            self.launch(["daemon-start"], stdout, stderr)
+        self.assert_failure_reported(stderr)
+        self.failure = None
+        self.point_start_at(self.daemon())
+        stdout, stderr = self.streams()
+        self.assertEqual(self.launch(["daemon-start"], stdout, stderr), 0)
+        self.assertEqual(len(self.daemon_start_entries()), 1)
+        self.assertFalse(self.breadcrumb.exists())
+
+    def test_concurrent_sessions_both_report_a_failed_frontend_build(self):
+        before = self.prepare_failure("nonzero_exit")
+        # The loser must outwait the winner rather than exhaust its budget.
+        self.launcher.DAEMON_RETRY_SECONDS = 30.0
+        contended = threading.Event()
+        real_acquire = self.launcher.LauncherStartLock.acquire
+        real_build_process = self.fake_build_process
+
+        def acquire(lock):
+            acquired = real_acquire(lock)
+            if not acquired:
+                contended.set()
+            return acquired
+
+        def build_process(command, **kwargs):
+            # Hold the starter lock until the other session is waiting on it.
+            if command[0] == self.node:
+                self.assertTrue(contended.wait(10), "the sessions never contended")
+            return real_build_process(command, **kwargs)
+
+        self.fake_build_process = build_process
+        links = []
+
+        def second_session(link, stderr):
+            links.append(link)
+            errors = []
+
+            def run(session_link):
+                try:
+                    session_link.ensure_healthy()
+                except BaseException as exc:
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=run, args=(each,), daemon=True) for each in links]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(20)
+            self.assertFalse(any(thread.is_alive() for thread in threads), "a session hung")
+            self.assertEqual([type(exc) for exc in errors], [self.launcher.DaemonUnavailable] * 2, errors)
+            stderr.flush()
+            self.assertEqual(stderr.buffer.getvalue().count(b"runtime repair failed: "), 2)
+            self.assert_failure_reported(stderr)
+
+        def first_session(link, stderr):
+            links.append(link)
+            self.run_session(second_session)
+
+        with mock.patch.object(self.launcher.LauncherStartLock, "acquire", acquire):
+            self.run_session(first_session)
+        self.assertTrue(contended.is_set())
+        starter = self.launcher.LauncherStartLock(self.daemon_dir)
+        try:
+            self.assertTrue(starter.acquire(), "the starter lock was left held")
+        finally:
+            starter.close()
+        self.assertEqual(self.runtime_files(), before)
+        self.assertEqual({path.name for path in self.runtime_dir.iterdir()},
+                         set(before) | {self.breadcrumb.name})
+        self.assertFalse((self.daemon_dir / "bin").exists())
+
+    def test_later_compatible_binary_clears_the_frontend_failure_record(self):
+        # Compatible at launch, so repair is not forced and may accept a binary
+        # that another process installs after this session's build failed.
+        self.failure = "nonzero_exit"
+        self.seed_runtime("0.48.16")
+
+        def session(link, stderr):
+            self.seed_runtime("0.1.0")
+            self.assertFalse(link.repair_runtime())
+            self.assert_failure_reported(stderr)
+            self.seed_runtime("0.48.16")
+            self.commands = []
+            self.assertTrue(link.repair_runtime())
+            self.assertEqual(self.commands, [])
+            self.assertFalse(self.breadcrumb.exists())
+
+        self.run_session(session)
 
 
 if __name__ == "__main__":

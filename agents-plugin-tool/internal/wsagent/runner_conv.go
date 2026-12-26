@@ -127,6 +127,10 @@ type conv struct {
 	hiddenMirror          atomic.Bool
 	closedOrParked        atomic.Bool
 	awakeMirror           atomic.Bool
+	// leadWoken backs Runner.LeadWoken; leadWake, loop-owned, is the notice
+	// of the turn being sent (lead_wake_notice.go).
+	leadWoken atomic.Bool
+	leadWake  LeadWakeNotice
 	// procMirror mirrors c.proc != nil && !c.closed under mu for
 	// lock-free tree projections (hasLiveTree) that must not take c.mu
 	// under r.mu. Kept by syncStateLocked.
@@ -1175,6 +1179,7 @@ func (c *conv) loop() {
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.
 	c.publishAwake(c.wantAwake() && !c.releasePending)
+	c.leadWakeRejoined()
 	c.restoreQuotaContinuation()
 	if c.refreshHolding() {
 		c.watched()
@@ -1391,6 +1396,9 @@ func (c *conv) loop() {
 			return
 		}
 		c.syncAwake()
+		if c.proc == nil {
+			c.leadWoken.Store(false)
+		}
 		if c.settle() {
 			return
 		}

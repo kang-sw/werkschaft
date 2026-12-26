@@ -1121,7 +1121,7 @@ const scenarios = {
       await sessionFrame(tab);
       await ready(tab);
       assert.equal(await tab.locator('html').getAttribute('data-lang'), lang, 'live dashboard language matches ' + lang);
-      await tab.locator('.usage-number').first().waitFor({ state: 'attached' });
+      await tab.locator('.usage-meter').first().waitFor({ state: 'attached' });
       const keys = platform === 'MacIntel' ? '⌘⇧A' : 'Ctrl+Shift+A';
       for (const width of [360, 601, 640, 760, 900, 901, 1280]) {
         await tab.setViewportSize({ width, height: 840 });

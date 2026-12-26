@@ -32,7 +32,7 @@ function fixture(t: TestContext, options: Partial<HostOptions> = {}) {
   const events: ShaderPackEngineEvent[] = [];
   const proxy = mountSceneryWorkerProxy({
     host: host as unknown as HTMLElement, externalPresentation: true, asyncInit: true, reduced: false,
-    groundId: 'meadow', onReady: () => timeline.push('ready'), onFallback: reason => timeline.push(reason),
+    groundId: 'pasture', onReady: () => timeline.push('ready'), onFallback: reason => timeline.push(reason),
     ...options,
   }, {
     source: '/* worker */', retainedWeather: () => null,

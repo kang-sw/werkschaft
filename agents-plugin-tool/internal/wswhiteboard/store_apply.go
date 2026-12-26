@@ -110,6 +110,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	blocked := map[*wsxmlcmd.Scope]bool{}
 	failedTopics := map[string]bool{}
 	var failed []command
+	boardChange := false // an accepted command other than wb:snooze
 	topicOf := func(cmd command) (string, bool) {
 		name, ok := cmd.Scoped()
 		if !ok {
@@ -137,7 +138,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			cp.Add("%s: topic metadata/scope failed; correct the group first", cmd.Label())
 		}
 		topics := commandTopics(work, cmd, topicOf)
-		id, withdrawn := 0, []int(nil)
+		id, withdrawn, snooze := 0, []int(nil), ""
 		key := ""
 		if len(cp.List) == 0 && env.StatusAuthor != "" {
 			statusProblems(cp, work, cmd, topicOf)
@@ -179,6 +180,8 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 				applyRelate(p, work, cmd, topicOf, env)
 			case "wb:eta":
 				applyTopicETA(p, work, cmd, topicOf, env.Now)
+			case "wb:snooze":
+				snooze = applySnooze(p, work, cmd, topicOf, env.Now)
 			case "wb:close":
 				withdrawn = applyClose(p, work, cmd, topicOf, mark, env.Now)
 			case "wb:floor":
@@ -221,19 +224,27 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 					triggered[key] = true
 					delete(triggered, label)
 				}
+				out.snoozes.rename(label, key)
 			}
 			if !cmd.Scope.HasExtra() {
 				continue
 			}
 		}
 		out.Accepted++
+		boardChange = boardChange || cmd.Tag != "wb:snooze"
 		switch cmd.Tag {
+		case "wb:snooze":
+			for _, topic := range topics {
+				out.snoozes.set(topic, snooze)
+			}
 		case "wb:panel", "wb:add":
 			for _, topic := range topics {
 				triggered[topic] = true
 			}
 		case "wb:close":
 			for _, topic := range topics {
+				// A reopen later in the batch must not bring it back.
+				out.snoozes.set(topic, "")
 				for _, item := range before.Items {
 					if item.Topic == topic {
 						touched[item.ID] = true
@@ -282,6 +293,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		previous = effectSnapshot(work)
 	}
 	out.Failed = failedCommands(failed, keys)
+	out.snoozeOnly = out.Accepted > 0 && !boardChange
 	if out.Accepted == 0 && len(p.List) > 0 {
 		return work, out, updates
 	}
@@ -320,7 +332,20 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 	}
 	out.MockupBundles = pendingBundles
 	out.StructuralWarnings, out.WaitingReady = work.structuralWarnings(env.Tickets)
-	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), work.staleNudge(env.Now), work.transitionNudge(statesBefore), strings.Join(out.StructuralWarnings, "\n"))
+	// The lead nudges are not computed at all for a write whose result cannot
+	// reach the lead: staleNudge stores a receipt, so computing one here would
+	// consume a notice nobody reads. A snooze-only batch commits no board
+	// state, so it can neither raise a transition nor store that receipt.
+	var stale, moved string
+	if !env.SkipLeadNudges && env.StatusAuthor == "" && !out.snoozeOnly {
+		stale, moved = work.staleNudge(env.Now), work.transitionNudge(statesBefore)
+		for _, nudge := range []string{stale, moved} {
+			if nudge != "" {
+				out.LeadNudges = append(out.LeadNudges, strings.Split(nudge, "\n")...)
+			}
+		}
+	}
+	out.Info = joinInfo(embedDirDeprecatedInfo(embedDir), withdrawnInfo(out.Withdrawn), stale, moved, strings.Join(out.StructuralWarnings, "\n"))
 	return work, out, updates
 }
 

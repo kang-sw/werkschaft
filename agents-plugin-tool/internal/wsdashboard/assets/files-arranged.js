@@ -183,11 +183,7 @@
         row.classList.toggle("gm", !!e.st);
         row.removeAttribute("aria-description");
         paintMarksState(row, listing);
-        if (e.st) {
-          var m = mk("span", e.st === "*" ? "gmk dot" : "gmk", e.st === "*" ? "" : e.st);
-          m.title = stTitle(e.st); row.appendChild(m);
-          row.setAttribute("aria-description", stTitle(e.st));
-        }
+        appendMark(row, e.st);
       });
     });
   }
@@ -199,7 +195,12 @@
       var listing = lists[folder];
       if (!listing.marksPending || listing._marksFlight || marksActive >= 3) return;
       var token = { rid: rid, root: rootAbs, generation: gen };
-      if (overlayUnsupported) { listing.marksState = "unavailable"; return; }
+      if (overlayUnsupported) {
+        listing.marksPending = false;
+        listing.marksState = "unavailable";
+        patchMarks(folder, listing);
+        return;
+      }
       listing._marksFlight = token;
       marksActive++;
       listing.marksState = "pending";
@@ -232,10 +233,15 @@
         listing.marksPending = false;
         listing.marksState = overlay.gitAllowed ? "ready" : "unavailable";
         var after = listing.entries.filter(function (e) { return showsEntry(e, view); }).map(function (e) { return e.name; }).join("\0");
+        // Patch now even when a repaint follows: a pane hidden before that
+        // frame skips it, and no row may be left waiting.
+        patchMarks(folder, listing);
         if ((overlay.deleted || []).length || before !== after || oldMore !== listing.more) reconcileMarks();
-        else patchMarks(folder, listing);
       }, function (err) {
-        if (err && (err.status === 404 || err.status === 405)) overlayUnsupported = true;
+        // Only a daemon without the route turns marks off for the explorer: it
+        // answers 405 or the router's own 404. The handler's 404 ("not found")
+        // refuses just this folder.
+        if (err && (err.status === 405 || (err.status === 404 && err.text === "404 page not found"))) overlayUnsupported = true;
         if (!current()) return;
         listing.marksPending = false;
         listing.marksState = "unavailable";
@@ -251,7 +257,8 @@
   function paintMarksState(row, listing) {
     var state = listing && (listing.marksState || (listing.marksPending ? "pending" : "ready"));
     row.setAttribute("data-marks", state || "ready");
-    if (state === "pending" || state === "unavailable") row.appendChild(mk("span", "gmk", state === "pending" ? "…" : "—"));
+    // Unavailable marks draw nothing; only the wait for them shows.
+    if (state === "pending") row.appendChild(mk("span", "gmk", "…"));
   }
 
   // --- View toggles, per root ------------------------------------------------

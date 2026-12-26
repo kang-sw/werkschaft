@@ -33,6 +33,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
@@ -56,6 +57,8 @@ type Server struct {
 	rationaleCacheClosed bool
 	rationaleCorpus      *wsrationale.CorpusCache
 	rationaleCorpusOwned bool
+	// callTracker is the daemon-injected call tracker; nil tracks nothing.
+	callTracker *CallTracker
 	// codeIndex* is the code index manager (code_index.go), with the same
 	// lifecycle as rationaleCache: daemon-injected, or created on first use
 	// and owned (closed by Close) by a standalone server.
@@ -94,6 +97,7 @@ type Server struct {
 	root                   string
 	version                string
 	sourceCommit           string
+	liveTokens             wsredact.LiveLookup // ServerOptions.LiveTokens
 	notes                  *wsnote.Cache
 	noteBindings           sync.Map // session keys already bound on this connection
 	rootMu                 sync.RWMutex

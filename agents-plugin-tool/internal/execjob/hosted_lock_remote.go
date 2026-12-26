@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -61,6 +62,17 @@ func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
 			return fmt.Errorf("exec.locked: invalid environment override %q", key)
 		}
+	}
+	if wsharnessenv.IsWorker(req.Environ) {
+		// These overrides go to the target, or in hold mode over the
+		// controller's scrubbed environment. A worker may neither send its
+		// credentials there nor blank the identity here. Hold mode and
+		// Windows targets match names in any case.
+		maps.DeleteFunc(spec.Env, func(name, _ string) bool {
+			return strings.EqualFold(name, wsharnessenv.WorkerToken) ||
+				strings.EqualFold(name, wsharnessenv.WorkerEndpoint) ||
+				strings.EqualFold(name, wsharnessenv.WorkerMarker)
+		})
 	}
 	spec.RemoteCwd = rel
 	spec.Worktree = req.Root

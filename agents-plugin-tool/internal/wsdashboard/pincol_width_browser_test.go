@@ -25,9 +25,10 @@ func TestGalleryLayoutModes(t *testing.T) {
 	cardsJS := mustAsset(t, "cards.js")
 	mode := regexp.MustCompile(`(?s)\n  function galMode\(\) \{.*?\n  \}\n`).FindString(js)
 	hook := regexp.MustCompile(`(?s)\n        layout: function \(s\) \{.*?\n        \},\n`).FindString(js)
+	place := regexp.MustCompile(`\n        placeNarrow: [^\n]*,\n`).FindString(js)
 	canFit := regexp.MustCompile(`(?s)\n  function canFitFourCol\(vw, tabs\) \{.*?\n  \}\n`).FindString(cardsJS)
-	if mode == "" || hook == "" || canFit == "" {
-		t.Fatal("dashboard.js/cards.js holds no galMode / layout / canFitFourCol")
+	if mode == "" || hook == "" || place == "" || canFit == "" {
+		t.Fatal("dashboard.js/cards.js holds no galMode / layout / placeNarrow / canFitFourCol")
 	}
 	for _, want := range []string{
 		`if (PIN_WIDE && PIN_WIDE.addEventListener) PIN_WIDE.addEventListener("change", function () { window.WsCards.relayout(); });`,
@@ -67,7 +68,7 @@ var cancels = 0;
 function cancelGallery() { cancels++; galFrame = null; }
 function readRailReserve() { return attrs["data-rail-collapsed"] === "true" ? 0 : (parseFloat(props["--rail-w"]) || 280) + 8; }
 `+canFit+mode+`
-var optLayout = { `+hook+` };
+var optLayout = { `+place+hook+` };
 function at(px, pages, dragging, tabs) {
   width = px; layoutKey = tabs ? "tabs" : "auto";
   var m = galMode(), s = G.layout({ width: m.width, tabs: m.tabs, fourCol: canFitFourCol(m.width, m.tabs), pages: pages, dragging: dragging });
@@ -102,6 +103,8 @@ rails = 0; at(1400, 0, false); at(2560, 0, false); at(1400, 0, false);
 check("each pincol transition closes the session rail overlay once", rails, 2);
 placed = 0; at(1400, 0, false);
 check("narrow places the gallery over the board column", [placed, galNarrow], [1, true]);
+galNarrow = false; optLayout.placeNarrow(); // a swap clears the flag; the same shape skips layout()
+check("placeNarrow resumes placing after a swap", [placed, galNarrow], [2, true]);
 at(2560, 0, false);
 check("wide stops placing the narrow overlay", galNarrow, false);
 at(1400, 0, false); cancels = 0; at(2560, 0, false);

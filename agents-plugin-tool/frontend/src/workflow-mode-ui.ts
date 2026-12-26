@@ -49,8 +49,6 @@ export type {
 };
 
 import {
-  NON_GIT_FALLBACK_REASON,
-  activeWorkspaceKey,
   chapterLabelKey,
   cleanStr,
   effectiveMode,
@@ -66,17 +64,13 @@ import {
   modeAccent,
   modeMetaById,
   modeSignature,
-  postWorkflowModeState,
   projectSnapshotUrl,
   renderWorkflowModeSummary,
   resolveActiveProjectInfo,
-  resolveShellWorkspaceContext,
   shouldShowPage0,
-  snapshotFromStateMessage,
   sortedModes,
   translate,
   visibleTutorialChapters,
-  workflowModeStatePayload,
 } from "./lib/workflow-mode-ui-core.ts";
 import type {
   ActiveProjectInfo,
@@ -90,14 +84,10 @@ import type {
   TranslateFn,
   WorkflowModeMeta,
   WorkflowModeSnapshot,
-  WorkflowModeStateMessage,
-  WorkspaceFallbackBadgeController,
-  WorkspaceFallbackBadgeControllerOptions,
   WorkspaceWorkflowMode,
 } from "./lib/workflow-mode-ui-core.ts";
 
 export {
-  activeWorkspaceKey,
   chapterLabelKey,
   effectiveMode,
   fallbackBadge,
@@ -112,16 +102,12 @@ export {
   modeAccent,
   modeMetaById,
   modeSignature,
-  postWorkflowModeState,
   projectSnapshotUrl,
   renderWorkflowModeSummary,
   resolveActiveProjectInfo,
-  resolveShellWorkspaceContext,
   shouldShowPage0,
-  snapshotFromStateMessage,
   sortedModes,
   visibleTutorialChapters,
-  workflowModeStatePayload,
 };
 export type {
   ActiveProjectInfo,
@@ -135,9 +121,6 @@ export type {
   TranslateFn,
   WorkflowModeMeta,
   WorkflowModeSnapshot,
-  WorkflowModeStateMessage,
-  WorkspaceFallbackBadgeController,
-  WorkspaceFallbackBadgeControllerOptions,
   WorkspaceWorkflowMode,
 };
 
@@ -169,262 +152,6 @@ const MODE_CARD_DETAILS: Record<string, ModeCardDetailKeys> = {
     note: "js.onboarding.page0.card.wsflow.note",
   },
 };
-
-export function syncWorkspaceFallbackBadge(
-  railRoot: ParentNode | null | undefined,
-  activeTarget: string,
-  snapshot: WorkflowModeSnapshot | null | undefined,
-  t: TranslateFn,
-  doc?: Document,
-): boolean {
-  if (!railRoot || typeof railRoot.querySelectorAll !== "function") return false;
-  const owner = doc || (typeof document !== "undefined" ? document : null);
-  const wantTarget = cleanStr(activeTarget);
-  const wantFallback = Boolean(wantTarget && isPlainFolderFallback(snapshot));
-  if (!wantFallback) {
-    const stale = railRoot.querySelectorAll("[data-workflow-mode-fallback]");
-    for (let j = 0; j < stale.length; j++) stale[j]?.remove();
-    return false;
-  }
-  const sections = railRoot.querySelectorAll(".rws");
-  let displayed = false;
-
-  for (let i = 0; i < sections.length; i++) {
-    const ws = sections[i];
-    if (!ws || typeof ws.querySelector !== "function") continue;
-    const bar = ws.querySelector(".wsbar");
-    if (!bar || typeof bar.querySelectorAll !== "function") continue;
-
-    const proj = bar.querySelector('[data-scope-entry="project"]') as HTMLElement | null;
-    const target = cleanStr(proj?.dataset?.settingsTarget);
-    const existing = bar.querySelectorAll("[data-workflow-mode-fallback]");
-    const match = wantFallback && target !== "" && target === wantTarget;
-
-    if (!match) {
-      for (let j = 0; j < existing.length; j++) existing[j]?.remove();
-      continue;
-    }
-
-    const expectedText = translate(t, "js.workflow.mode.fallback");
-    const expectedHint = translate(t, "js.workflow.mode.fallback_hint");
-    const first = existing[0];
-    if (
-      existing.length === 1 &&
-      first &&
-      first.getAttribute("data-workflow-mode-fallback") === NON_GIT_FALLBACK_REASON &&
-      first.textContent === expectedText &&
-      first.getAttribute("title") === expectedHint
-    ) {
-      displayed = true;
-      continue;
-    }
-
-    for (let j = 0; j < existing.length; j++) existing[j]?.remove();
-    const badge = fallbackBadge(snapshot, t, owner || undefined);
-    if (!badge) continue;
-    const anchor = bar.querySelector(".r-config-gear") || bar.querySelector(".ct");
-    if (anchor && anchor.parentNode === bar) {
-      bar.insertBefore(badge, anchor);
-    } else {
-      bar.appendChild(badge);
-    }
-    displayed = true;
-  }
-
-  return displayed;
-}
-
-const MAX_WORKSPACE_MODE_CACHE = 16;
-
-type WorkspaceFallbackBadgeState = "fallback" | "none" | "failed";
-
-// Reused constant snapshot so the controller caches only scalar badge states.
-const FALLBACK_BADGE_SNAPSHOT: WorkflowModeSnapshot = {
-  workspace_workflow_mode: {
-    configured_mode: "",
-    effective_mode: "",
-    source_scope: "",
-    fallback: true,
-    fallback_reason: NON_GIT_FALLBACK_REASON,
-  },
-};
-
-function badgeStateFromSnapshot(
-  snap: WorkflowModeSnapshot | null | undefined,
-): WorkspaceFallbackBadgeState {
-  if (!snap || !snap.workspace_workflow_mode) return "failed";
-  return isPlainFolderFallback(snap) ? "fallback" : "none";
-}
-
-function badgeStateFromMessage(
-  msg: Partial<WorkflowModeStateMessage> | null | undefined,
-): WorkspaceFallbackBadgeState | null {
-  if (!msg || !cleanStr(msg.target)) return null;
-  return msg.fallback === true && cleanStr(msg.fallbackReason) === NON_GIT_FALLBACK_REASON
-    ? "fallback"
-    : "none";
-}
-
-export function createWorkspaceFallbackBadgeController(
-  options: WorkspaceFallbackBadgeControllerOptions,
-): WorkspaceFallbackBadgeController {
-  const { doc, getRailRoot, getRoute, getBaseWorkspace, fetchSnapshot, t, isHomeManaged } = options;
-  const cache = new Map<string, WorkspaceFallbackBadgeState>();
-  let inflightKey = "";
-  let lastRouteKey = "";
-  let fetchGen = 0;
-  let disposed = false;
-
-  function cacheSet(key: string, state: WorkspaceFallbackBadgeState): void {
-    cache.delete(key);
-    cache.set(key, state);
-    while (cache.size > MAX_WORKSPACE_MODE_CACHE) {
-      const oldest = cache.keys().next().value;
-      if (oldest === undefined) break;
-      cache.delete(oldest);
-    }
-  }
-
-  function applyState(
-    railRoot: ParentNode,
-    target: string,
-    state: WorkspaceFallbackBadgeState,
-  ): void {
-    if (state === "fallback") {
-      syncWorkspaceFallbackBadge(railRoot, target, FALLBACK_BADGE_SNAPSHOT, t, doc);
-      return;
-    }
-    syncWorkspaceFallbackBadge(railRoot, "", null, t, doc);
-  }
-
-  function activeContext(): { info: ActiveProjectInfo; key: string; railRoot: ParentNode | null; pathname: string; rid: string } {
-    const railRoot = getRailRoot();
-    const route = getRoute();
-    const pathname = cleanStr(route?.pathname) || "/";
-    const rid = cleanStr(route?.rid);
-    const base = pathname === "/" && !rid && typeof getBaseWorkspace === "function"
-      ? getBaseWorkspace(doc)
-      : null;
-    const info = resolveShellWorkspaceContext(doc, railRoot, pathname, rid, base);
-    return { info, key: activeWorkspaceKey(info), railRoot, pathname, rid };
-  }
-
-  function shouldFetch(pathname: string, rid: string): boolean {
-    if (typeof isHomeManaged === "function") {
-      return !isHomeManaged(pathname, rid);
-    }
-    return !(pathname === "/" && !rid);
-  }
-
-  function sync(allowFetch: boolean): void {
-    if (disposed) return;
-    const { info, key, railRoot, pathname, rid } = activeContext();
-    if (!railRoot) return;
-    if (!key) {
-      syncWorkspaceFallbackBadge(railRoot, "", null, t, doc);
-      return;
-    }
-    if (allowFetch && !lastRouteKey) lastRouteKey = key;
-    const cached = cache.get(key);
-    if (cached !== undefined) {
-      applyState(railRoot, info.target, cached);
-      return;
-    }
-    // Always clear any stale badge from previous active workspace immediately.
-    syncWorkspaceFallbackBadge(railRoot, "", null, t, doc);
-    if (!allowFetch || !shouldFetch(pathname, rid)) return;
-    if (inflightKey === key) return;
-    const url = projectSnapshotUrl(info);
-    if (!url) return;
-    const gen = ++fetchGen;
-    inflightKey = key;
-    Promise.resolve(fetchSnapshot(url))
-      .then((snap) => {
-        if (disposed || gen !== fetchGen) return;
-        if (inflightKey === key) inflightKey = "";
-        const nextState = badgeStateFromSnapshot(snap);
-        cacheSet(key, nextState);
-        const now = activeContext();
-        if (now.key === key && now.railRoot) {
-          applyState(now.railRoot, now.info.target, nextState);
-        }
-      })
-      .catch(() => {
-        if (disposed || gen !== fetchGen) return;
-        if (inflightKey === key) inflightKey = "";
-        cacheSet(key, "failed");
-      });
-  }
-
-  return {
-    sync() {
-      if (disposed) return;
-      const { key } = activeContext();
-      if (key) lastRouteKey = key;
-      sync(true);
-    },
-    onMessage(msg, fromSettings) {
-      if (disposed) return;
-      const nextState = badgeStateFromMessage(msg);
-      if (nextState === null || !msg) return;
-      const msgKey = activeWorkspaceKey({ target: msg.target, worktree: msg.worktree, session: msg.session });
-      if (!msgKey) return;
-      const now = activeContext();
-      const prev = cache.get(msgKey);
-      if (
-        (fromSettings && msgKey === now.key) ||
-        (msgKey === now.key && prev !== undefined && prev !== "failed" && prev !== nextState)
-      ) {
-        cache.clear();
-        fetchGen++;
-        inflightKey = "";
-      } else if (inflightKey === msgKey) {
-        fetchGen++;
-        inflightKey = "";
-      }
-      cacheSet(msgKey, nextState);
-      if (msgKey === now.key) {
-        sync(false);
-      }
-    },
-    onRouteChange() {
-      if (disposed) return;
-      const { key } = activeContext();
-      if (key && key !== lastRouteKey && cache.get(key) === "failed") {
-        cache.delete(key);
-      }
-      if (key !== inflightKey) {
-        fetchGen++;
-        inflightKey = "";
-      }
-      lastRouteKey = key;
-      sync(true);
-    },
-    onSettingsClosed() {
-      cache.clear();
-      fetchGen++;
-      inflightKey = "";
-      lastRouteKey = "";
-      sync(true);
-    },
-    onRailMutated() {
-      sync(true);
-    },
-    invalidate() {
-      cache.clear();
-      fetchGen++;
-      inflightKey = "";
-      lastRouteKey = "";
-    },
-    dispose() {
-      disposed = true;
-      cache.clear();
-      fetchGen++;
-      inflightKey = "";
-      lastRouteKey = "";
-    },
-  };
-}
 
 export function renderModeBar(options: RenderModeBarOptions): boolean {
   const { container, snapshot, t, onSwitch } = options;

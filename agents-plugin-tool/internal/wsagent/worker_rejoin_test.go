@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -426,7 +427,7 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 
 func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
 	t.Parallel()
-	for _, mutation := range []string{"valid", "holder", "url", "environment", "token", "harness env"} {
+	for _, mutation := range []string{"valid", "holder", "url", "environment", "token", "harness env", "association", "association, no draw", "environment value alone"} {
 		t.Run(mutation, func(t *testing.T) {
 			r := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendCodex: {WorkerHTTPMCP: true}}})
 			r.SetEndpoint("http://127.0.0.1:1")
@@ -443,14 +444,36 @@ func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
 				rec.MCPToken = ""
 			case "harness env":
 				workerEnv = nil
+			case "association, no draw":
+				r.random = &failingDraw{fail: 1}
+				fallthrough
+			case "association":
+				rec.Capability = "synthetic-association"
+				rec.MCPEnv[EnvPiToken], rec.MCPEnv[EnvPiEndpoint] = rec.Capability, "http://previous-daemon"
+			case "environment value alone":
+				rec.MCPEnv[EnvPiToken], rec.MCPEnv[EnvPiEndpoint] = "synthetic-old-token", "http://previous-daemon"
 			}
+			saved := maps.Clone(rec.MCPEnv)
+			valid := mutation == "valid" || mutation == "association"
 			c := &conv{r: r, rec: rec, workerMCPEnv: workerEnv}
-			c.restoreWorkerMCP()
+			c.restoreWorkerMCP(r.restoreToken(rec))
 			hello, _, ok := r.ResolveMCPToken("existing-token")
-			if ok != (mutation == "valid") || c.mcpStale == (mutation == "valid") {
+			if ok != valid || c.mcpStale == valid {
 				t.Fatalf("tuple %s: restored=%v stale=%v", mutation, ok, c.mcpStale)
 			}
 			if ok {
+				token, endpoint := boundCapability(r, "child"), ""
+				if token != "" {
+					endpoint = "http://127.0.0.1:1"
+				}
+				if (token != "") != (rec.Capability != "") || (token != "" && token == rec.Capability) ||
+					hello.Env[EnvPiToken] != token || hello.Env[EnvPiEndpoint] != endpoint {
+					t.Fatalf("restored hello: bound token=%v association=%v in hello=%v endpoint=%q, want a fresh token and the current endpoint for an association only",
+						token != "", token == rec.Capability, hello.Env[EnvPiToken] == token, hello.Env[EnvPiEndpoint])
+				}
+				if !maps.Equal(c.rec.MCPEnv, saved) {
+					t.Fatal("restoring the hello changed the saved environment")
+				}
 				if hello.Env[EnvAgentSessionKey] != "child-key" {
 					t.Fatal("restored hello lost its worker binding")
 				}

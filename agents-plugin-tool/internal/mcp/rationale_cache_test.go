@@ -180,7 +180,14 @@ func TestRationaleCorpusCacheStandaloneOwnsLazilyAndClearsOnClose(t *testing.T) 
 	if got := s.rationaleCorpusCache(); got != held {
 		t.Fatal("accessor did not return the lazily owned corpus cache")
 	}
+	t.Cleanup(held.Clear)
+	wantRationaleCorpusCounters(t, held, "first query", 1, 1, 1, 0)
+	if text := rationaleCacheQuery(t, s, root, map[string]any{"query": "widget"}); text == "" {
+		t.Fatal("empty repeated rationale.query result")
+	}
+	wantRationaleCorpusCounters(t, held, "repeated query", 1, 1, 1, 1)
 	closeServer()
+	wantRationaleCorpusCounters(t, held, "owner Close", 0, 1, 1, 1)
 	if got := currentRationaleCorpusCache(s); got != nil {
 		t.Fatal("closed server retained its owned corpus cache (want cleared and dropped)")
 	}
@@ -196,11 +203,13 @@ func TestRationaleCorpusCacheStandaloneOwnsLazilyAndClearsOnClose(t *testing.T) 
 	if len(result.Threads) == 0 {
 		t.Fatal("cleared corpus cache returned no threads")
 	}
+	wantRationaleCorpusCounters(t, held, "reuse after Close", 1, 2, 2, 1)
 }
 
 func TestRationaleCorpusCacheInjectedSiblingCloseDoesNotClear(t *testing.T) {
 	root, _ := rationaleCacheRepo(t)
 	corpus := wsrationale.NewCorpusCache(wsrationale.CorpusCacheLimits{})
+	t.Cleanup(corpus.Clear)
 	first := NewServerWithOptions(ServerOptions{Root: root, Version: "test", RationaleCorpusCache: corpus})
 	closeFirst := sync.OnceFunc(first.Close)
 	t.Cleanup(closeFirst)
@@ -218,9 +227,11 @@ func TestRationaleCorpusCacheInjectedSiblingCloseDoesNotClear(t *testing.T) {
 	if rationaleCorpusOwned(first) {
 		t.Fatal("server claimed ownership of the injected corpus cache")
 	}
+	wantRationaleCorpusCounters(t, corpus, "first server query", 1, 1, 1, 0)
 	// A non-owning sibling's Close leaves the daemon-owned cache open and
 	// still resolved by the surviving sibling, with uncached parity.
 	closeFirst()
+	wantRationaleCorpusCounters(t, corpus, "sibling Close", 1, 1, 1, 0)
 	if got := second.rationaleCorpusCache(); got != corpus {
 		t.Fatal("sibling Close dropped the injected corpus cache")
 	}
@@ -228,11 +239,14 @@ func TestRationaleCorpusCacheInjectedSiblingCloseDoesNotClear(t *testing.T) {
 	if got := rationaleCacheQuery(t, second, root, map[string]any{"query": "widget"}); got != want {
 		t.Fatalf("after sibling Close: cached result differs\ncached:\n%s\nuncached:\n%s", got, want)
 	}
+	wantRationaleCorpusCounters(t, corpus, "surviving sibling query", 1, 1, 1, 1)
 	// The daemon owner can still Clear and reuse it.
 	corpus.Clear()
+	wantRationaleCorpusCounters(t, corpus, "owner Clear", 0, 1, 1, 1)
 	if got := rationaleCacheQuery(t, second, root, map[string]any{"query": "widget", "format": "json"}); got == "" {
 		t.Fatal("empty rationale.query result after owner Clear")
 	}
+	wantRationaleCorpusCounters(t, corpus, "query after owner Clear", 1, 2, 2, 1)
 }
 
 func TestRationaleCorpusCacheHostedWithoutInjectionUsesNone(t *testing.T) {
@@ -273,6 +287,16 @@ func TestRationaleCorpusCachePickaxeAndSiteStaySeparate(t *testing.T) {
 	}
 	if got := currentRationaleCorpusCache(s); got == nil || !rationaleCorpusOwned(s) {
 		t.Fatal("default query did not lazily create an owned corpus cache")
+	}
+}
+
+// wantRationaleCorpusCounters checks the residency and cumulative counters of
+// c; bytes must be accounted exactly while an entry is retained.
+func wantRationaleCorpusCounters(t *testing.T, c *wsrationale.CorpusCache, step string, entries, stores, misses, hits int64) {
+	t.Helper()
+	got := c.Counters()
+	if got["entries"] != entries || got["stores"] != stores || got["misses"] != misses || got["hits"] != hits || (got["bytes"] > 0) != (entries > 0) {
+		t.Fatalf("%s: counters=%v, want entries=%d stores=%d misses=%d hits=%d", step, got, entries, stores, misses, hits)
 	}
 }
 

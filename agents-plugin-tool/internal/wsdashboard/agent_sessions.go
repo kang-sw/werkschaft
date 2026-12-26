@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -125,6 +126,21 @@ type AgentLiveHost interface {
 // AgentAuditHost receives the daemon's audit sink before Start.
 type AgentAuditHost interface {
 	SetAuditSink(wsaudit.Sink)
+}
+
+// AgentLiveTokenHost is an optional AgentHost that publishes its live bearer
+// values for exact-value redaction. It grants no other access to the host.
+// LiveTokens takes no lock; its method value is a wsredact.LiveLookup.
+type AgentLiveTokenHost interface {
+	LiveTokens() *wsredact.LiveTokens
+}
+
+// liveTokens is the agent host's live credential lookup, nil without one.
+func (d *Daemon) liveTokens() wsredact.LiveLookup {
+	if host, ok := d.agents.(AgentLiveTokenHost); ok {
+		return host.LiveTokens
+	}
+	return nil
 }
 
 // AgentMetaHost is an optional AgentHost that binds the daemon's shared SQLite
@@ -589,12 +605,12 @@ func (s agentSessions) LockBoardIncarnation(reg Registration, token string) (fun
 }
 
 // RecordDashboardAnswer forwards board-answer arrivals for lead sessions.
-func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time) error {
+func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time, items, topics []string) error {
 	if reg.Agent {
 		return nil
 	}
 	if source, ok := s.inner.(DashboardAnswerSource); ok {
-		return source.RecordDashboardAnswer(reg, id, now)
+		return source.RecordDashboardAnswer(reg, id, now, items, topics)
 	}
 	return nil
 }
@@ -672,10 +688,12 @@ func (s agentSessions) ForgetSession(replyID string) {
 	}
 }
 
+var _ LiveSnapshotHolder = agentSessions{}
+
 // SetLiveSnapshot forwards to the configured source (LiveSnapshotHolder).
-func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, snap wslive.Snapshot) {
+func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, live LiveSnapshot) {
 	if h, ok := s.inner.(LiveSnapshotHolder); ok {
-		h.SetLiveSnapshot(stateDir, replyID, snap)
+		h.SetLiveSnapshot(stateDir, replyID, live)
 	}
 }
 

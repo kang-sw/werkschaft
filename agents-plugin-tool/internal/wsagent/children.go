@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -21,8 +23,11 @@ import (
 //     parent and tier, whose profile allows a delegation tool, gets a capability
 //     token in its attached ws-mcp's environment (EnvPiToken, beside the
 //     daemon's loopback base URL in EnvPiEndpoint). The token is drawn at
-//     every process start, persisted privately for held workers, and void
-//     once the process ends or the conversation closes. Its key stays a parentless delegate key:
+//     every process start, kept in memory only, and void once the process
+//     ends or the conversation closes. A held worker's record and holder
+//     carry a random association nonce instead (Record.Capability), which
+//     this daemon never accepts as a credential; a rejoin draws a new token
+//     (restoreToken). Its key stays a parentless delegate key:
 //     the token, not the key, authorizes the token route below, and only
 //     for the holder's own children.
 //   - Route. POST /agents/by-token/<op> (agent.spawn, agent.interrupt,
@@ -52,10 +57,10 @@ const (
 	// EnvPiToken is the conversation's capability token for the token
 	// route.
 	// The historical variable names are part of cross-version worker forwarding.
-	EnvPiToken = "WS_MCP_PI_TOKEN"
+	EnvPiToken = wsharnessenv.WorkerToken
 	// EnvPiEndpoint is the daemon's loopback base URL ("http://127.0.0.1:
 	// <port>"), where the token route is.
-	EnvPiEndpoint = "WS_MCP_PI_ENDPOINT"
+	EnvPiEndpoint = wsharnessenv.WorkerEndpoint
 )
 
 // MaxSpawnDepth caps the spawn tree: a lead is depth 0, a child it spawns
@@ -107,11 +112,9 @@ type workerToken struct {
 // the one its last process had, and returns it with the endpoint; both are
 // empty when the runner has no endpoint.
 func (r *Runner) issueToken(id, allowedTools string) (token, endpoint string) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	if token = r.drawSecret(); token == "" {
 		return "", ""
 	}
-	token = hex.EncodeToString(raw)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.endpoint == "" {
@@ -119,44 +122,78 @@ func (r *Runner) issueToken(id, allowedTools string) (token, endpoint string) {
 	}
 	if old, ok := r.tokenOf[id]; ok {
 		delete(r.tokens, old)
+		r.touchLiveTokenLocked(old)
 	}
 	if r.tokens == nil {
 		r.tokens, r.tokenOf = map[string]workerToken{}, map[string]string{}
 	}
 	r.tokens[token], r.tokenOf[id] = workerToken{id, allowedTools}, token
+	r.touchLiveTokenLocked(token)
+	r.publishLiveTokensLocked()
 	return token, r.endpoint
+}
+
+// drawSecret is 32 random bytes as lowercase hex, or "" when the random
+// source fails.
+func (r *Runner) drawSecret() string {
+	source := r.random
+	if source == nil {
+		source = rand.Reader
+	}
+	raw := make([]byte, 32)
+	if _, err := io.ReadFull(source, raw); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(raw)
+}
+
+// issueStartToken issues conversation id's token for a process start with
+// the association nonce its record and holder persist in the token's place.
+// The nonce is drawn before the token is registered, and all three results
+// are empty when either draw fails: a live token without an association
+// would lose forwarding on a rejoin unnoticed.
+func (r *Runner) issueStartToken(id, allowedTools string) (token, endpoint, association string) {
+	if association = r.drawSecret(); association == "" {
+		return "", "", ""
+	}
+	if token, endpoint = r.issueToken(id, allowedTools); token == "" {
+		return "", "", ""
+	}
+	return token, endpoint, association
+}
+
+// capabilityHash is the holder metadata of an association value
+// (Record.Capability).
+func capabilityHash(association string) string {
+	if association == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(association))
+	return hex.EncodeToString(sum[:])
+}
+
+// restoreToken issues a rejoined worker a new token bound to its recorded
+// allowlist, and returns it with the current endpoint. It is called only
+// after the holder's recorded association matches. The association itself (a
+// nonce, or the token an older daemon stored) is never registered. Both
+// results are empty for a worker that held no token and when none could be
+// issued; restoreWorkerMCP tells the two apart.
+func (r *Runner) restoreToken(rec Record) (token, endpoint string) {
+	if rec.Capability == "" {
+		return "", ""
+	}
+	return r.issueToken(rec.ReplyID, rec.MCPEnv[EnvAllowedTools])
 }
 
 // revokeToken voids conversation id's token: its process ended, or it
 // closed.
-func capabilityHash(token string) string {
-	if token == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
-}
-
-// restoreToken is called only after the holder's recorded association matches.
-func (r *Runner) restoreToken(rec Record) {
-	if rec.Capability == "" {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.tokens == nil {
-		r.tokens, r.tokenOf = map[string]workerToken{}, map[string]string{}
-	}
-	r.tokens[rec.Capability] = workerToken{rec.ReplyID, rec.MCPEnv[EnvAllowedTools]}
-	r.tokenOf[rec.ReplyID] = rec.Capability
-}
-
 func (r *Runner) revokeToken(id string) {
 	r.mu.Lock()
 	r.revokeCapabilityLocked(id)
 	// The hosted ws-mcp session token ends with the same process.
-	r.voidMCPLocked(id)
+	r.dropMCPLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
@@ -167,13 +204,17 @@ func (r *Runner) revokeCapabilityToken(id string) {
 	r.mu.Lock()
 	r.revokeCapabilityLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
+// revokeCapabilityLocked drops id's capability token. The caller publishes
+// (publishLiveTokensLocked) before it releases r.mu.
 func (r *Runner) revokeCapabilityLocked(id string) {
 	if old, ok := r.tokenOf[id]; ok {
 		delete(r.tokens, old)
 		delete(r.tokenOf, id)
+		r.touchLiveTokenLocked(old)
 	}
 }
 

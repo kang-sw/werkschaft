@@ -28,6 +28,8 @@ exists.
 
 - Native Windows host, target branch checked out from a clone.
 - Go toolchain on `PATH`.
+- `node` on `PATH`: a local cold-load source build runs
+  `frontend/build.mjs --install` before `go build`.
 - `python3` on `PATH` (launcher is Python; installer reuses it for JSON merges).
   A Windows Store alias without a real install fails — install Python 3.
 

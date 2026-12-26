@@ -123,17 +123,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wsbar .nm { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1e6 auto; }
 .rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
-.rail .wsbar:has(> .workflow-mode-fallback) { position: relative; padding-block-end: 27px; }
-.rail .wsbar .workflow-mode-fallback {
-  position: absolute; inset-inline-start: 12px; inset-block-end: 5px;
-  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: calc(100% - 24px);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; padding: 0 8px;
-  box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--wb-warn) 22%, transparent);
-  color: var(--wb-on-topic); font: 700 10.5px/1.2 var(--wb-sans, system-ui, sans-serif);
-}
-.rail .wsbar .workflow-mode-fallback::before {
-  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--wb-warn); flex: none;
-}
 .rail .rws.col .wsbody { display: none; }
 /* the + buttons (a worktree row's new session among them) and forget:
    quiet until their line is hovered or they are
