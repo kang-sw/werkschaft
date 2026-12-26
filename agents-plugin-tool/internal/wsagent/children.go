@@ -122,11 +122,14 @@ func (r *Runner) issueToken(id, allowedTools string) (token, endpoint string) {
 	}
 	if old, ok := r.tokenOf[id]; ok {
 		delete(r.tokens, old)
+		r.touchLiveTokenLocked(old)
 	}
 	if r.tokens == nil {
 		r.tokens, r.tokenOf = map[string]workerToken{}, map[string]string{}
 	}
 	r.tokens[token], r.tokenOf[id] = workerToken{id, allowedTools}, token
+	r.touchLiveTokenLocked(token)
+	r.publishLiveTokensLocked()
 	return token, r.endpoint
 }
 
@@ -188,8 +191,9 @@ func (r *Runner) revokeToken(id string) {
 	r.mu.Lock()
 	r.revokeCapabilityLocked(id)
 	// The hosted ws-mcp session token ends with the same process.
-	r.voidMCPLocked(id)
+	r.dropMCPLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
@@ -200,13 +204,17 @@ func (r *Runner) revokeCapabilityToken(id string) {
 	r.mu.Lock()
 	r.revokeCapabilityLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
+// revokeCapabilityLocked drops id's capability token. The caller publishes
+// (publishLiveTokensLocked) before it releases r.mu.
 func (r *Runner) revokeCapabilityLocked(id string) {
 	if old, ok := r.tokenOf[id]; ok {
 		delete(r.tokens, old)
 		delete(r.tokenOf, id)
+		r.touchLiveTokenLocked(old)
 	}
 }
 

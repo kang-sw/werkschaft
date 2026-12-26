@@ -185,6 +185,9 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// One publication for the whole swap: a restored token moves from pending,
+	// or from its own previous entry, without passing through retirement.
+	defer r.publishLiveTokensLocked()
 	if r.endpoint == "" && !restore {
 		return nil
 	}
@@ -218,6 +221,7 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			t.candidate = candidate
 			candidate.staged = t
 			r.mcpTokens[token] = t
+			r.touchLiveTokenLocked(token)
 			session.Connected = t.connected
 			session.Started = r.startedFunc(t, token, knownPID, harness)
 			session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
@@ -226,9 +230,10 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			return session
 		}
 	}
-	r.voidMCPLocked(id)
+	r.dropMCPLocked(id)
 	t := newToken()
 	r.mcpTokens[token], r.mcpTokenOf[id] = t, token
+	r.touchLiveTokenLocked(token)
 	r.clearPendingMCPRecoveryLocked(id, token)
 	session.Connected = t.connected
 	session.Started = r.startedFunc(t, token, knownPID, harness)
@@ -574,6 +579,13 @@ func (r *Runner) markMCPDashboardControl(id string, enabled bool) {
 // staged provisional entry is voided with its candidate so no start
 // failure leaks an unselected entry.
 func (r *Runner) voidMCPLocked(id string) {
+	r.dropMCPLocked(id)
+	r.publishLiveTokensLocked()
+}
+
+// dropMCPLocked is voidMCPLocked for a caller that changes more tokens under
+// the same r.mu hold and publishes them together (publishLiveTokensLocked).
+func (r *Runner) dropMCPLocked(id string) {
 	token, ok := r.mcpTokenOf[id]
 	if !ok {
 		return
@@ -583,11 +595,13 @@ func (r *Runner) voidMCPLocked(id string) {
 		if t.staged != nil {
 			close(t.staged.void)
 			delete(r.mcpTokens, t.staged.token)
+			r.touchLiveTokenLocked(t.staged.token)
 			t.staged = nil
 		}
 	}
 	delete(r.mcpTokens, token)
 	delete(r.mcpTokenOf, id)
+	r.touchLiveTokenLocked(token)
 }
 
 // mcpTokenEligibleForRecovery reports whether rec carries a persisted HTTP
@@ -636,6 +650,7 @@ func (r *Runner) registerPendingMCPRecovery(replyID, token string) {
 	attemptID := newRecoveryAttemptID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.publishLiveTokensLocked()
 	if r.mcpTokens[token] != nil {
 		return
 	}
@@ -650,6 +665,7 @@ func (r *Runner) registerPendingMCPRecovery(replyID, token string) {
 		done:      make(chan struct{}),
 	}
 	r.mcpPendingByID[replyID] = token
+	r.touchLiveTokenLocked(token)
 }
 
 // clearPendingMCPRecovery removes and signals any pending startup recovery
@@ -660,11 +676,15 @@ func (r *Runner) clearPendingMCPRecovery(replyID string) {
 	}
 	r.mu.Lock()
 	r.clearPendingMCPRecoveryByIDLocked(replyID)
+	r.publishLiveTokensLocked()
 	r.mu.Unlock()
 }
 
+// removePendingMCPRecoveryEntryLocked drops and signals one pending entry. The
+// caller publishes (publishLiveTokensLocked) before it releases r.mu.
 func (r *Runner) removePendingMCPRecoveryEntryLocked(token string, p *mcpPendingRecovery) {
 	delete(r.mcpPending, token)
+	r.touchLiveTokenLocked(token)
 	if r.mcpPendingByID[p.replyID] == token {
 		delete(r.mcpPendingByID, p.replyID)
 	}
@@ -714,6 +734,7 @@ func (r *Runner) clearAllPendingMCPRecoveryLocked() {
 	r.mcpPending = nil
 	r.mcpPendingByID = nil
 	r.mcpWaitMisses = nil
+	r.publishLiveTokensLocked()
 }
 
 // ResolveMCPToken resolves a live session token to its process's hello and
@@ -994,6 +1015,7 @@ func (r *Runner) finishMCPRejoinWithActive(keep map[string]bool) {
 		}
 		r.removePendingMCPRecoveryEntryLocked(token, p)
 	}
+	r.publishLiveTokensLocked()
 	if len(r.mcpPending) == 0 {
 		r.mcpPending = nil
 		r.mcpPendingByID = nil

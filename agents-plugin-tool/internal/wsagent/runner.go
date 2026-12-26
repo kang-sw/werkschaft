@@ -567,6 +567,9 @@ type Runner struct {
 	// Guarded by mu.
 	mcpPending     map[string]*mcpPendingRecovery
 	mcpPendingByID map[string]string
+	// liveTokens publishes the values of tokens, mcpTokens and mcpPending for
+	// exact-value redaction (live_tokens.go).
+	liveTokens liveTokenState
 	// mcpWaitMisses correlates early timeouts with later worker restoration.
 	// It holds only bounded, ephemeral digests under mu.
 	mcpWaitMisses map[[32]byte]struct{}
