@@ -611,19 +611,6 @@
     "261226-feat-scenery-world-view-planet-heights": {
       "registered_at": "2026-12-26T13:59:42Z"
     },
-    "261226-feat-session-controls-compaction-hold-toggle": {
-      "registered_at": "2026-12-26T13:28:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:35:28Z",
-        "impl": {
-          "branch": "impl/develop/smoky-affix-musty"
-        }
-      }
-    },
     "261226-feat-session-controls-midsession-workflow-and-delegation": {
       "registered_at": "2026-12-26T04:45:35Z"
     },
@@ -663,19 +650,6 @@
     },
     "261227-bug-footer-alert-covers-usage-button-narrow": {
       "registered_at": "2026-12-26T16:13:29Z"
-    },
-    "261227-bug-launcher-hides-failed-frontend-build": {
-      "registered_at": "2026-12-26T15:29:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T15:40:22Z",
-        "impl": {
-          "branch": "impl/develop/plow-cameo-dandy"
-        }
-      }
     },
     "261227-bug-reload-after-session-swap-spurious-leave-prompt": {
       "registered_at": "2026-12-26T16:13:43Z"
