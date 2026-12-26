@@ -49,7 +49,7 @@ func TestCoreShardDurableFailureBeforeAckAndFinalConsumptionCleanup(t *testing.T
 	if err != nil || st.State != "exited" || st.Acked || f.wire.count("ack") != 0 {
 		t.Fatalf("Ack preceded durability: status=%+v err=%v ack=%d", st, err, f.wire.count("ack"))
 	}
-	if err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errInventoryUnacked) {
+	if _, err := finalCoreShardInventory(ctx, f.c); !errors.Is(err, errInventoryUnacked) {
 		t.Fatalf("unconsumed final inventory=%v", err)
 	}
 	inv := coreShardInventory(t, f.c)
@@ -64,7 +64,7 @@ func TestCoreShardDurableFailureBeforeAckAndFinalConsumptionCleanup(t *testing.T
 	if f.s.State() != "accepting" || coreShardExitCount(sink, id) != 1 || f.wire.count("ack") != 1 {
 		t.Fatalf("state=%s exits=%d ack=%d", f.s.State(), coreShardExitCount(sink, id), f.wire.count("ack"))
 	}
-	if err := finalCoreShardInventory(ctx, f.c); err != nil {
+	if _, err := finalCoreShardInventory(ctx, f.c); err != nil {
 		t.Fatalf("consumed final inventory=%v", err)
 	}
 	f.h.mu.Lock()
@@ -201,7 +201,7 @@ func TestCoreShardExpiredResultCannotStandInForDurability(t *testing.T) {
 			f.g.retiring = true
 			revision := f.g.shard.revision
 			f.h.mu.Unlock()
-			if f.h.coreShardReadyForShutdown(f.g, f.g.clients[harnessRole], revision, nil) {
+			if ready, _ := f.h.coreShardReadyForShutdown(f.g, f.g.clients[harnessRole], revision, retirementPins{}, nil); ready {
 				t.Fatal("remote expiry discarded an undurable local exit")
 			}
 			f.h.mu.Lock()

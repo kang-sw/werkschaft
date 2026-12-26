@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,7 +34,7 @@ func TestCoreShardRetirementReservationsPinCapableCoreAndPreserveLegacy(t *testi
 			e := entryOf(f.h, id)
 			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
-			err := f.h.finalGenerationInventory(ctx, f.g, f.g.clients[harnessRole])
+			_, err := f.h.finalGenerationInventory(ctx, f.g, f.g.clients[harnessRole])
 			if mode == "legacy-native" {
 				if err != nil {
 					t.Fatalf("legacy reservation changed retirement contract: %v", err)
@@ -242,7 +243,7 @@ func TestCoreShardRetirementRejectsReplacedGenerationAndClient(t *testing.T) {
 			f.h.mu.Unlock()
 			// Even an empty successful inventory from the old owner cannot retire a
 			// replacement generation/connection that now owns the same discovery ID.
-			if f.h.coreShardReadyForShutdown(original, owner, revision, nil) {
+			if ready, _ := f.h.coreShardReadyForShutdown(original, owner, revision, retirementPins{}, nil); ready {
 				t.Fatal("stale owner accepted retirement")
 			}
 			f.h.retireGeneration(original.record.ID, original, owner)
@@ -266,13 +267,13 @@ func TestCoreShardKnownCapabilityCannotRegressToLegacyRetirement(t *testing.T) {
 	legacy := newCoreShardFixture(t, func(o *core.Options) { o.ShardAdapters = nil })
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	if err := capable.h.finalGenerationInventory(ctx, capable.g, legacy.c); !errors.Is(err, errCoreShardInventory) {
+	if _, err := capable.h.finalGenerationInventory(ctx, capable.g, legacy.c); !errors.Is(err, errCoreShardInventory) {
 		t.Fatalf("lost tenant capability accepted: %v", err)
 	}
-	if err := legacy.h.finalGenerationInventory(ctx, legacy.g, legacy.c); err != nil {
+	if _, err := legacy.h.finalGenerationInventory(ctx, legacy.g, legacy.c); err != nil {
 		t.Fatalf("legacy empty inventory=%v", err)
 	}
-	if err := finalCoreShardInventory(ctx, capable.c); err != nil {
+	if _, err := finalCoreShardInventory(ctx, capable.c); err != nil {
 		t.Fatal(fmt.Errorf("capable empty inventory: %w", err))
 	}
 }
@@ -339,5 +340,122 @@ func TestCoreShardCancelSerializesWithPendingSpawn(t *testing.T) {
 	// may be applied, followed by one delivered exit and one Ack.
 	if f.wire.count("spawn") != 1 || appliedStops.Load() != 1 || f.wire.count("ack") != 1 || coreShardExitCount(sink, id) != 1 {
 		t.Fatalf("spawn=%d applied-stop=%d Ack=%d exits=%d", f.wire.count("spawn"), appliedStops.Load(), f.wire.count("ack"), coreShardExitCount(sink, id))
+	}
+}
+
+// A parked superseded generation names its pins once per pin-set change, and
+// the last child's Ack still re-wakes retirement.
+func TestCoreShardRetirementParkingLogsPinSetChangesOnce(t *testing.T) {
+	f := newCoreShardFixture(t)
+	f.h.shardBoot = "aaaabbbbccccdddd"
+	key := wsholder.ShardKey{Harness: "codex"}
+	first := coreShardLaunch(t, f.h, key)
+	p1 := coreShardSpawn(t, f, f.h, first)
+	second := coreShardLaunch(t, f.h, key)
+	p2 := coreShardSpawn(t, f, f.h, second)
+	firstRaw, secondRaw := entryOf(f.h, first).raw, entryOf(f.h, second).raw
+	f.h.Close()
+
+	log := &supersedeLog{}
+	h := coreShardSupersedingHub(t, f, "eeeeffff00001111", strings.Repeat("4", 64), log)
+	h.CoreShardHost()
+	h.Scan()
+	parkedLines := func() []string {
+		var lines []string
+		for _, line := range strings.Split(log.String(), "\n") {
+			if strings.Contains(line, "retirement parked") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	reevaluate := func() {
+		t.Helper()
+		before := f.wire.count("shard_inventory")
+		h.mu.Lock()
+		h.dirtyShardLocked(h.entries[second].generation)
+		h.mu.Unlock()
+		h.retireOtherHashes() // Synchronous pass is the negative barrier.
+		wstestutil.Wait(t, "re-evaluation read the inventory", func() (bool, string) {
+			n := f.wire.count("shard_inventory")
+			return n > before, fmt.Sprintf("shard_inventory=%d before=%d", n, before)
+		})
+	}
+
+	h.retireOtherHashes()
+	lines := parkedLines()
+	if len(lines) != 1 {
+		t.Fatalf("parking lines=%q", log.String())
+	}
+	for _, want := range []string{"superseded Core " + f.g.record.ID, "live=2 unacked=0", "children(2)=", firstRaw, secondRaw, "entries(2)=", first, second} {
+		if !strings.Contains(lines[0], want) {
+			t.Fatalf("parking line %q lacks %q", lines[0], want)
+		}
+	}
+	reevaluate()
+	if got := parkedLines(); len(got) != 1 {
+		t.Fatalf("unchanged pin set logged again: %q", got)
+	}
+
+	p1.finish()
+	onlySecond := func() int {
+		n := 0
+		for _, line := range parkedLines() {
+			if strings.Contains(line, "live=1 unacked=0") && strings.Contains(line, secondRaw) && !strings.Contains(line, firstRaw) {
+				n++
+			}
+		}
+		return n
+	}
+	wstestutil.Wait(t, "changed pin set logged", func() (bool, string) {
+		return onlySecond() == 1, log.String()
+	})
+	reevaluate()
+	if onlySecond() != 1 {
+		t.Fatalf("unchanged pin set logged again: %q", parkedLines())
+	}
+	if f.wire.count("shutdown") != 0 {
+		t.Fatal("Core shut down while a child is live")
+	}
+
+	p2.finish()
+	wstestutil.WaitSignal(t, "last child Ack shut down superseded Core", f.s.Done())
+}
+
+func TestCoreShardRetirementParkingClassification(t *testing.T) {
+	f := newCoreShardFixture(t)
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	coreShardSpawn(t, f, f.h, id)
+	c := f.g.clients[harnessRole]
+	for _, tc := range []struct {
+		name string
+		err  error
+		park bool
+	}{
+		{"live", errInventoryLive, true},
+		{"unacked", errInventoryUnacked, true},
+		{"undurable entry", nil, true},
+		{"reserved", errInventoryReserved, false},
+		{"tenant drain", fmt.Errorf("%w: %w", errCoreShardTenantDrain, errors.New("injected")), false},
+		{"inventory", errCoreShardInventory, false},
+	} {
+		f.h.mu.Lock()
+		f.g.shard.cancelRetry()
+		f.g.shard.revision++
+		revision := f.g.shard.revision
+		f.g.retiring = true
+		f.h.mu.Unlock()
+		ready, pins := f.h.coreShardReadyForShutdown(f.g, c, revision, retirementPins{}, tc.err)
+		f.h.mu.Lock()
+		parked := f.g.shard.checked == revision && f.g.shard.retry == nil
+		retrying := f.g.shard.checked != revision && f.g.shard.retry != nil
+		f.g.shard.cancelRetry()
+		f.h.mu.Unlock()
+		if ready || parked != tc.park || retrying == tc.park {
+			t.Fatalf("%s: ready=%v parked=%v retrying=%v", tc.name, ready, parked, retrying)
+		}
+		if tc.err == nil && (pins.unacked != 1 || len(pins.entries) != 1 || pins.entries[0] != id) {
+			t.Fatalf("%s: pins=%+v", tc.name, pins)
+		}
 	}
 }

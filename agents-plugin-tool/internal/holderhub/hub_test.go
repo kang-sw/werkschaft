@@ -460,7 +460,7 @@ func TestFinalInventoryChecksEveryPage(t *testing.T) {
 	}
 	ctx, cancel := callContext(t)
 	defer cancel()
-	if err := finalInventory(ctx, client); err != nil {
+	if _, err := finalInventory(ctx, client); err != nil {
 		t.Fatalf("pagination caused false remaining: %v", err)
 	}
 }

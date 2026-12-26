@@ -3,6 +3,9 @@ package holderhub
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
@@ -12,7 +15,19 @@ import (
 // remote bounded result expired between inventory pages. Durable local exits
 // can survive a failed Ack; authenticated expiry releases local residency
 // separately from consumption. A missing result alone never sets Acked.
-func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision uint64, err error) bool {
+//
+// pins is the set the caller's final inventory already found. When the
+// generation parks, the returned set adds the hub entries still pinning it and
+// one diagnostic line is written per change of that set.
+func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision uint64, pins retirementPins, err error) (bool, retirementPins) {
+	var parked string
+	// Registered before the unlock below so it runs after it: logf must not
+	// run under Hub.mu.
+	defer func() {
+		if parked != "" {
+			h.logf("%s", parked)
+		}
+	}()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// current requires g.inflight == 0. A pendingSpawn reservation holds a
@@ -31,13 +46,16 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 				// g.retiring prevents a waiting Spawn from entering admission.
 				h.retireEntryLocked(e)
 			} else if !e.shardDurable {
-				err = errInventoryUnacked
-				break
+				pins.entries = append(pins.entries, e.id)
 			}
 		}
-		if err == nil {
-			return true
+		if len(pins.entries) == 0 {
+			return true, pins
 		}
+		// The inventory reported every child exited and acked, so these
+		// entries are what remains unacknowledged.
+		pins.unacked = max(pins.unacked, len(pins.entries))
+		err = errInventoryUnacked
 	}
 	g.retiring = false
 	if current {
@@ -45,11 +63,52 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 			errors.Is(err, errInventoryUnacked) {
 			g.shard.checked = revision
 			g.shard.cancelRetry()
+			if len(pins.entries) == 0 {
+				// The inventory parked the generation: name the hub entries
+				// that would pin it too, without retiring any.
+				for _, e := range h.entries {
+					if e.generation == g && e.coreShard && !e.status.Acked && e.status.State != "reserved" && !e.shardDurable {
+						pins.entries = append(pins.entries, e.id)
+					}
+				}
+			}
+			slices.Sort(pins.children)
+			slices.Sort(pins.entries)
+			if signature := pins.signature(); signature != g.parkedPins {
+				g.parkedPins = signature
+				parked = fmt.Sprintf("superseded Core %s retirement parked: %s", g.record.ID, pins)
+			}
 		} else {
 			h.retryShardLocked(g, c)
 		}
 	}
-	return false
+	return false, pins
+}
+
+// maxLoggedPins bounds the IDs of each kind written in one parking line.
+const maxLoggedPins = 16
+
+// retirementPins is what keeps a superseded Core generation from retiring:
+// inventory counts, the pinning remote child IDs and the pinning hub entry IDs.
+type retirementPins struct {
+	live, unacked     int
+	children, entries []string
+}
+
+// signature covers every ID, so a change beyond the logged prefix still counts.
+func (p retirementPins) signature() string {
+	return fmt.Sprintf("%d %d %q %q", p.live, p.unacked, p.children, p.entries)
+}
+
+func (p retirementPins) String() string {
+	bounded := func(ids []string) string {
+		if len(ids) <= maxLoggedPins {
+			return strings.Join(ids, ",")
+		}
+		return fmt.Sprintf("%s,+%d more", strings.Join(ids[:maxLoggedPins], ","), len(ids)-maxLoggedPins)
+	}
+	return fmt.Sprintf("live=%d unacked=%d pins=[children(%d)=%s entries(%d)=%s]",
+		p.live, p.unacked, len(p.children), bounded(p.children), len(p.entries), bounded(p.entries))
 }
 
 // The caller holds mu after an Ack RPC for this exact raw ID. Only an
@@ -146,35 +205,47 @@ func (h *Hub) cancelReservedReservation(e *entry) (cancelled bool, waited bool) 
 	return cancelled, true
 }
 
-func finalCoreShardInventory(ctx context.Context, c *core.Client) error {
+// finalCoreShardInventory classifies by the first child that is not exited (a
+// reservation or a live child) and otherwise by any unacked child, while the
+// pin set covers the whole inventory.
+func finalCoreShardInventory(ctx context.Context, c *core.Client) (retirementPins, error) {
+	var pins retirementPins
 	inv, _, err := correlatedCoreInventory(ctx, c)
 	if err != nil {
-		return coreShardInventoryError(err)
+		return pins, coreShardInventoryError(err)
 	}
-	var unacked bool
+	var pinned error
 	for _, st := range inv.Children {
-		if st.State == "reserved" {
-			return errInventoryReserved
-		}
 		if st.State != "exited" {
-			return errInventoryLive
+			pins.live++
+			if pinned == nil {
+				if st.State == "reserved" {
+					pinned = errInventoryReserved
+				} else {
+					pinned = errInventoryLive
+				}
+			}
+		} else if !st.Acked {
+			pins.unacked++
+		} else {
+			continue
 		}
-		unacked = unacked || !st.Acked
+		pins.children = append(pins.children, st.ChildID)
 	}
-	if unacked {
-		return errInventoryUnacked
+	if pinned == nil && pins.unacked > 0 {
+		pinned = errInventoryUnacked
 	}
-	return nil
+	return pins, pinned
 }
 
 // A known tenant-capable generation cannot fall back to legacy retirement if a
 // replacement connection loses the capability. Legacy generations keep v1 List.
-func (h *Hub) finalGenerationInventory(ctx context.Context, g *generation, c *core.Client) error {
+func (h *Hub) finalGenerationInventory(ctx context.Context, g *generation, c *core.Client) (retirementPins, error) {
 	h.mu.Lock()
 	required := g.coreShardCapable
 	h.mu.Unlock()
 	if required && !tenantCapable(c) {
-		return errCoreShardInventory
+		return retirementPins{}, errCoreShardInventory
 	}
 	return finalInventory(ctx, c)
 }

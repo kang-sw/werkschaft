@@ -277,3 +277,20 @@ func TestCoreShardHolderSuperseded(t *testing.T) {
 		t.Fatal("empty expected hash reported superseded")
 	}
 }
+
+func TestCoreShardHolderCoreState(t *testing.T) {
+	f := newCoreShardFixture(t)
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	check := func(holder string, known, superseded bool) {
+		t.Helper()
+		if k, s := f.h.HolderCoreState(holder); k != known || s != superseded {
+			t.Fatalf("HolderCoreState(%q)=(%v,%v), want (%v,%v)", holder, k, s, known, superseded)
+		}
+	}
+	check("gs-unknown", false, false)
+	check(id, true, false)
+	f.h.mu.Lock()
+	f.h.drainOnly[f.g.record.ID] = true
+	f.h.mu.Unlock()
+	check(id, true, true)
+}
