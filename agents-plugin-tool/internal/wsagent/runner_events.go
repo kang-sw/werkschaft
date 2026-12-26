@@ -55,6 +55,11 @@ func (c *conv) noteCodexTurn(ev Event, beforeTask bool) {
 		if c.replaying && !beforeTask && c.codexReplayTurn == nil && c.codexTurnLoss != lost {
 			if rec := c.record(); first || rec.codexStartPending() {
 				c.codexReplayTurn = rec.bindCodexTurn(ev.codexTurnID)
+				if ev.Replay && c.codexReplayTurn != nil {
+					// An earlier daemon passed this start without storing it,
+					// so it stored no message ids either.
+					c.codexReplayTurn = c.codexReplayTurn.withEchoes(codexEchoes{Settled: codexSettledUnknown})
+				}
 			}
 		}
 	case ev.ReplayDone:
@@ -68,6 +73,11 @@ func (c *conv) noteCodexTurn(ev Event, beforeTask bool) {
 			return
 		}
 		if rec := c.record(); rec.codexWorkerTurnID() == "" && rec.ownsCodexTurn(turn) {
+			if e := turn.echoes(); e.Settled != codexSettledUnknown && e.Settled != rec.settledSteers() {
+				// Only this daemon settled steers since it saw the start.
+				e.Settled = rec.settledSteers()
+				turn = turn.withEchoes(e)
+			}
 			c.update(func(rec *Record) { rec.CodexWorkerTurn = turn })
 		}
 	}
@@ -149,6 +159,7 @@ func (c *conv) handle(ev Event) {
 		c.wmu.Unlock()
 	}
 	c.eventSeq = ev.Seq
+	c.noteCodexSteerGap(ev)
 	if ev.Seq > 0 && !ev.Replay {
 		c.lineOpen = ev.Seq
 		if ev.LineEnd {
@@ -219,7 +230,8 @@ func (c *conv) handle(ev Event) {
 		if ev.ReplayLost && ev.lossBeforeTurn {
 			c.replayGap = true
 		}
-		c.replayDone(ev.ReplayLost && !ev.lossBeforeTurn)
+		// Steers held during the replay need the same recovery as a loss.
+		c.replayDone(ev.ReplayLost && !ev.lossBeforeTurn || c.codexSteersUnread())
 	case ev.piPolicyReply != nil:
 		if !quiet {
 			c.handlePiPolicyReply(ev.piPolicyReply)
@@ -581,7 +593,7 @@ func (c *conv) handle(ev Event) {
 			c.signalInbox()
 		}
 	case ev.SteerAnswer != nil:
-		if ev.Seq > 0 && ev.Seq <= c.rec.SteerAnswerSeq {
+		if ev.Seq > 0 && ev.Seq <= c.rec.SteerAnswerSeq || c.skipsCodexSteerAnswer(ev.SteerAnswer) {
 			return
 		}
 		c.steerAnswered(*ev.SteerAnswer)
@@ -593,7 +605,9 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTakenIdentity(ev.UserTaken, ev.userTakenID, quiet)
+		if c.takesCodexEcho(ev, quiet) {
+			c.steerTakenIdentity(ev.UserTaken, ev.userTakenID, quiet)
+		}
 	case ev.CommandError != "":
 		if quiet {
 			if c.settleQuietReplayedCompaction(false) {

@@ -803,7 +803,8 @@ func (p *codexProcess) Interrupt() error {
 	if turn == "" {
 		return nil
 	}
-	_, err := p.call("control", "turn/interrupt", map[string]any{"threadId": session, "turnId": turn})
+	// Not a "control" request: its answer is no steer's.
+	_, err := p.call("interrupt", "turn/interrupt", map[string]any{"threadId": session, "turnId": turn})
 	return err
 }
 

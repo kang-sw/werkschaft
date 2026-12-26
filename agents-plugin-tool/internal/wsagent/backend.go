@@ -595,8 +595,9 @@ type Event struct {
 	TurnStart bool
 	// TurnID correlates a durable boundary or reply to its admitted input.
 	TurnID string
-	// codexTurnID is the Codex turn a TurnStart began. It is separate from
-	// TurnID, which filters events against a durable turn.
+	// codexTurnID is the Codex turn a TurnStart began or a UserTaken belongs
+	// to. It is separate from TurnID, which filters events against a durable
+	// turn.
 	codexTurnID string
 	// Approval is a tool permission prompt now waiting; ApprovalDone names
 	// one (by request id) that is settled: withdrawn by the harness, or its
@@ -741,6 +742,7 @@ type Event struct {
 	SteerAnswer    *SteerAnswer
 	UserTaken      string
 	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	userItemID     string        // the UserTaken message's Codex item id
 	durableSteerID string
 	// answeredSteers identifies durable receipts included in this model request.
 	answeredSteers    []string
@@ -830,6 +832,8 @@ func hasReportedCost(c wsmeta.ReportedCost) bool {
 type SteerAnswer struct {
 	Refusal string
 	Text    string
+	// request is the id of the Codex request this answers.
+	request string
 }
 
 // compactSteerReply acknowledges guidance without accounting for a report.

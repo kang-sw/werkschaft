@@ -537,13 +537,13 @@ func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []
 			out = m.recover(msg.Result, now)
 		case "control":
 			if m.worker {
-				out = append(out, Event{SteerAnswer: &SteerAnswer{}})
+				out = append(out, Event{SteerAnswer: &SteerAnswer{request: rawString(msg.ID)}})
 			}
 		case "compactSteer":
 			out = append(out, Event{compactSteerReply: &compactSteerReply{id: rawString(msg.ID)}})
 		}
 	} else if kind == "control" && m.worker {
-		out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: answer.err}})
+		out = append(out, Event{SteerAnswer: &SteerAnswer{Refusal: answer.err, request: rawString(msg.ID)}})
 	} else if kind == "compactSteer" {
 		out = append(out, Event{compactSteerReply: &compactSteerReply{id: rawString(msg.ID), refusal: answer.err}})
 	}
@@ -618,7 +618,7 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 		if text == "" {
 			return nil
 		}
-		ev := Event{UserTaken: text}
+		ev := Event{UserTaken: text, userItemID: item.ID, codexTurnID: turn}
 		if item.preMaskID != "" {
 			ev.userTakenID = codexSteerID(item.preMaskID)
 		}

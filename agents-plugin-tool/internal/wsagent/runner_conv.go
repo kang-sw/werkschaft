@@ -686,6 +686,14 @@ type conv struct {
 	wrapTurnSeen  bool
 	wrapGraceC    <-chan time.Time
 	wrapGraceStop func()
+	// Codex worker steers (codex_worker_steers.go). codexReplaySeen: this
+	// replay delivered a record. codexSteerGap: the first one came after
+	// records that were never applied. codexSteersHeld: an answer or message
+	// was held while steers were pending.
+	codexReplaySeen bool
+	codexSteerGap   bool
+	codexSteersHeld bool
+	codexSteerFence codexSteerFence
 	// superseded is the superseded-Core turn-boundary recycle
 	// (superseded_core.go).
 	superseded supersededRecycle

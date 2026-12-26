@@ -45,6 +45,8 @@ type codexWorkerTurn struct {
 	ID       string `json:"id"`
 	HolderID string `json:"holder_id"`
 	StartSeq uint64 `json:"start_seq"`
+	// Echoes is nil until something is recorded. Replace it with the turn.
+	Echoes *codexEchoes `json:"echoes,omitempty"`
 }
 
 // bindCodexTurn binds id to the open worker turn, nil when the record has no
@@ -53,6 +55,9 @@ func (rec Record) bindCodexTurn(id string) *codexWorkerTurn {
 	turn := &codexWorkerTurn{ID: id, HolderID: rec.HolderID, StartSeq: rec.TurnStartSeq}
 	if !rec.ownsCodexTurn(turn) {
 		return nil
+	}
+	if settled := rec.settledSteers(); settled != 0 {
+		return turn.withEchoes(codexEchoes{Settled: settled})
 	}
 	return turn
 }

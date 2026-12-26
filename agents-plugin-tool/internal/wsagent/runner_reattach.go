@@ -501,6 +501,7 @@ func (c *conv) clearReplay() {
 	c.replayGap, c.replayTurnGap = false, false
 	c.replayBoundary = false
 	c.replayStartKept, c.replayStartLost = false, false
+	c.codexReplaySeen, c.codexSteerGap, c.codexSteersHeld = false, false, false
 }
 
 // replayDone ends a rejoin: the state the holder's records rebuilt is
