@@ -131,13 +131,18 @@
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--cc-rim);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: var(--cc-images,) var(--cc-chips,) "row row" "foot ctx";
+  grid-template-areas: var(--cc-images,) var(--cc-chips,) var(--cc-recovery,) var(--cc-outbox,) "row row" "foot ctx";
   contain: style;
 }
 /* Only allocate populated rows. Empty tracks would keep a gap and could
    capture auto-placed siblings that normally follow the footer. */
 :root[data-compact="1"] .composer:has(> .cimgs:not(:empty)) { --cc-images: "images images"; }
 :root[data-compact="1"] .composer:has(> .cchips:not(:empty)) { --cc-chips: "chips chips"; }
+/* Delivery rows: same conditional-track rule, keyed on the real [hidden] state. Recovery sits above the live outbox regardless of DOM order. */
+:root[data-compact="1"] .composer:has(> .d-outbox-recovery:not([hidden])) { --cc-recovery: "recovery recovery"; }
+:root[data-compact="1"] .composer:has(> .d-outbox:not(.d-outbox-recovery):not([hidden])) { --cc-outbox: "outbox outbox"; }
+:root[data-compact="1"] .composer > .d-outbox-recovery { grid-area: recovery; min-width: 0; }
+:root[data-compact="1"] .composer > .d-outbox:not(.d-outbox-recovery) { grid-area: outbox; min-width: 0; }
 :root[data-compact="1"] .composer > .cimgs { grid-area: images; }
 :root[data-compact="1"] .composer > .cchips { grid-area: chips; }
 :root[data-compact="1"] .composer > .crow { grid-area: row; }
