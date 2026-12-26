@@ -13,7 +13,8 @@
 // /<package>/latest endpoint, with a fixed 8s timeout and 64 KiB body cap
 // that an injected client cannot widen, no redirects, and no cookie jar.
 // Failures degrade silently into a sanitized per-harness reason; raw error
-// text (which can carry URLs) never reaches the snapshot.
+// text (which can carry URLs) never reaches the snapshot. A harness whose
+// check fails keeps its last known good version (see mergeUpdates).
 package wsdashboard
 
 import (
@@ -78,7 +79,9 @@ type updatesLatest struct {
 //     completed remote check, 0 when none (or when checks are disabled).
 //   - CheckError is a sanitized "<name>: <reason>; ..." summary of the
 //     harnesses that check failed, empty when all succeeded.
-//   - Latest has one entry per catalog harness, keyed by name.
+//   - Latest has one entry per catalog harness, keyed by name. A harness
+//     the last check failed for keeps the "ok" entry of an earlier check,
+//     if any; otherwise it reports "error".
 type updatesSnapshot struct {
 	CheckedAt  int64                    `json:"checked_at"`
 	CheckError string                   `json:"check_error,omitempty"`
@@ -248,22 +251,46 @@ func (c *updatesCache) startLocked(dir string) *updatesFlight {
 func (c *updatesCache) run(bg context.Context, fl *updatesFlight) {
 	defer c.wg.Done()
 	rec := fetchUpdates(bg, registryClient(c.client))
+	// Merge and publish in one critical section: singleflight leaves a
+	// bind's log load as the only other writer of c.last, and shutdown
+	// cancels under c.mu, so a check either lands whole or not at all.
+	c.mu.Lock()
+	persist := false
 	if bg.Err() == nil {
+		rec = mergeUpdates(c.last, rec)
 		rec.CheckedAt = c.clock().UnixMilli()
-		c.mu.Lock()
-		persist := fl.dir != "" && fl.dir == c.dir
-		c.mu.Unlock()
-		if persist {
-			c.appendLog(filepath.Join(fl.dir, updatesCacheFile), rec)
-		}
+		c.last = rec
+		persist = fl.dir != "" && fl.dir == c.dir
+	}
+	c.mu.Unlock()
+	if persist {
+		c.appendLog(filepath.Join(fl.dir, updatesCacheFile), rec)
 	}
 	c.mu.Lock()
-	if bg.Err() == nil {
-		c.last = rec
-	}
 	c.flight = nil
 	close(fl.done)
 	c.mu.Unlock()
+}
+
+// mergeUpdates folds a completed check into the previous record: a
+// harness the check failed for keeps prev's validated "ok" entry, if any,
+// so a transient registry failure does not hide a known release; every
+// successful answer replaces prev's. CheckError stays the check's own
+// sanitized failure summary. rec's map is fresh and is updated in place.
+func mergeUpdates(prev, rec updatesSnapshot) updatesSnapshot {
+	for name, e := range rec.Latest {
+		if e.Status == remoteCheckOK {
+			continue
+		}
+		old, ok := prev.Latest[name]
+		if !ok || old.Status != remoteCheckOK {
+			continue
+		}
+		if _, _, valid := parseVersion(old.Version); valid {
+			rec.Latest[name] = updatesLatest{Version: old.Version, Status: remoteCheckOK}
+		}
+	}
+	return rec
 }
 
 // viewLocked copies the state into a fresh snapshot.

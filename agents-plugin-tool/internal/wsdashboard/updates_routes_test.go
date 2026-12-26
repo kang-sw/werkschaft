@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsharnessupdate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -818,5 +820,190 @@ func TestUpdatesRoutesPerHarnessConcurrency(t *testing.T) {
 	urDecode(t, "update after stop", f.do(http.MethodPost, "/api/harness/claude/update", "{}"), http.StatusOK, "")
 	if f.runner.count("claude") != 2 {
 		t.Fatalf("runs = %v", f.runner.all())
+	}
+}
+
+// urDirAgents gives the fixture's runner a cache directory, so remote
+// check results persist across fixtures that share it (a daemon restart).
+type urDirAgents struct {
+	*hsAgents
+	dir string
+}
+
+func (a urDirAgents) HarnessUpdateDir() string { return a.dir }
+
+// newURFixtureAt is newURFixture whose runner directory is dir.
+func newURFixtureAt(t *testing.T, dir string) *urFixture {
+	t.Helper()
+	f := newURFixture(t)
+	f.w.d.agents = urDirAgents{hsAgents: f.w.agents, dir: dir}
+	return f
+}
+
+// urConfig is a dashboard config backend over its own global config
+// directory, holding value for the update-check key when set.
+func urConfig(t *testing.T, value string) *ConfigBackend {
+	t.Helper()
+	opts := wsconfig.Options{ConfigHome: wstestutil.CanonicalTempDir(t)}
+	if value != "" {
+		path, err := wsconfig.GlobalPath(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"overrides": map[string]string{ConfigKeyHarnessUpdateCheckEnabled: value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &ConfigBackend{Options: opts}
+}
+
+func (f *urFixture) payload(method, target string) updatesPayload {
+	f.t.Helper()
+	body := ""
+	if method == http.MethodPost {
+		body = "{}"
+	}
+	var p updatesPayload
+	urInto(f.t, urDecode(f.t, method+" "+target, f.do(method, target, body), http.StatusOK, "").Data, &p)
+	return p
+}
+
+func urHarness(t *testing.T, p updatesPayload, name string) harnessUpdate {
+	t.Helper()
+	for _, h := range p.Harnesses {
+		if h.Name == name {
+			return h
+		}
+	}
+	t.Fatalf("payload lists no %s: %+v", name, p.Harnesses)
+	return harnessUpdate{}
+}
+
+// A failed remote check after a good one keeps the update badge: latest,
+// remote_check and update_available survive while check_error and
+// checked_at report the failure, across a daemon restart, until a later
+// successful check replaces and clears them.
+func TestUpdatesRoutesFailedCheckKeepsKnownUpdate(t *testing.T) {
+	npm := len(npmTargetsOrSkip(t))
+	dir := wstestutil.CanonicalTempDir(t)
+	f := newURFixtureAt(t, dir)
+	f.noScan(true)
+	latest := updatesTestVersion(hsPackage(t, "claude"))
+	assertBadge := func(label string, p updatesPayload, version string) {
+		t.Helper()
+		claude := urHarness(t, p, "claude")
+		if claude.Latest != version || claude.RemoteCheck != remoteCheckOK || !claude.UpdateAvailable {
+			t.Fatalf("%s: claude = %+v, want latest %s with update_available", label, claude, version)
+		}
+	}
+
+	p := f.payload(http.MethodPost, "/api/updates/check")
+	assertBadge("first check", p, latest)
+	if p.CheckError != "" {
+		t.Fatalf("first check error = %q", p.CheckError)
+	}
+
+	updatesSetHandle(f.reg, func(r *http.Request) (*http.Response, error) {
+		return updatesResp(r, http.StatusBadGateway, "{}"), nil
+	})
+	f.clk.Advance(3 * time.Second)
+	failedAt := f.clk.Now().UnixMilli()
+	p = f.payload(http.MethodPost, "/api/updates/check")
+	if f.reg.count() != 2*npm {
+		t.Fatalf("registry requests = %d, want %d", f.reg.count(), 2*npm)
+	}
+	if p.CheckedAt != failedAt || !strings.Contains(p.CheckError, "claude: HTTP 502") {
+		t.Fatalf("failed check payload: checked_at=%d check_error=%q, want %d and claude's HTTP 502", p.CheckedAt, p.CheckError, failedAt)
+	}
+	assertBadge("after failure", p, latest)
+	if got := f.payload(http.MethodGet, "/api/updates"); got.CheckError != p.CheckError || got.CheckedAt != failedAt {
+		t.Fatalf("GET after failure = checked_at %d check_error %q", got.CheckedAt, got.CheckError)
+	} else {
+		assertBadge("GET after failure", got, latest)
+	}
+	if f.reg.count() != 2*npm {
+		t.Fatalf("GET inside the TTL re-requested: %d", f.reg.count())
+	}
+
+	// A restarted daemon serves the persisted merged state without requests.
+	r := newURFixtureAt(t, dir)
+	r.noScan(true)
+	r.clk.Advance(3 * time.Second)
+	updatesSetHandle(r.reg, func(req *http.Request) (*http.Response, error) {
+		t.Errorf("restarted daemon requested %s inside the TTL", req.URL)
+		return nil, errors.New("unexpected")
+	})
+	got := r.payload(http.MethodGet, "/api/updates")
+	if got.CheckedAt != failedAt || got.CheckError != p.CheckError {
+		t.Fatalf("restart payload: checked_at=%d check_error=%q", got.CheckedAt, got.CheckError)
+	}
+	assertBadge("after restart", got, latest)
+
+	// A later successful check replaces the release and clears the error.
+	newer := updatesNewerVersion(hsPackage(t, "claude"))
+	updatesSetHandle(r.reg, func(req *http.Request) (*http.Response, error) { return updatesNewer(req), nil })
+	r.clk.Advance(3 * time.Second)
+	got = r.payload(http.MethodPost, "/api/updates/check")
+	if got.CheckError != "" || got.CheckedAt != r.clk.Now().UnixMilli() {
+		t.Fatalf("recovered payload: checked_at=%d check_error=%q", got.CheckedAt, got.CheckError)
+	}
+	assertBadge("after recovery", got, newer)
+	if fx := f.sideEffects(); len(fx) != 0 {
+		t.Fatalf("checks had stop/update effects: %v", fx)
+	}
+}
+
+// The global opt-out, read from a real global config file, stops every
+// remote request (lazy GET past the TTL and forced POST alike, before and
+// after a restart) and hides earlier results instead of claiming them.
+func TestUpdatesRoutesGlobalOptOut(t *testing.T) {
+	npm := len(npmTargetsOrSkip(t))
+	dir := wstestutil.CanonicalTempDir(t)
+	f := newURFixtureAt(t, dir)
+	f.noScan(true)
+	f.w.d.config = urConfig(t, "")
+	p := f.payload(http.MethodPost, "/api/updates/check")
+	if !p.RemoteCheckEnabled || !urHarness(t, p, "claude").UpdateAvailable || f.reg.count() != npm {
+		t.Fatalf("enabled seed check: %+v requests=%d", p, f.reg.count())
+	}
+	requests := f.reg.count()
+
+	assertOff := func(label string, f *urFixture, p updatesPayload) {
+		t.Helper()
+		if p.RemoteCheckEnabled || p.CheckedAt != 0 || p.CheckError != "" {
+			t.Fatalf("%s: header = enabled %v checked_at %d check_error %q, want no claims", label, p.RemoteCheckEnabled, p.CheckedAt, p.CheckError)
+		}
+		for _, h := range p.Harnesses {
+			if (h.RemoteCheck != remoteCheckDisabled && h.RemoteCheck != remoteCheckUnsupported) || h.Latest != "" || h.UpdateAvailable {
+				t.Fatalf("%s: %s = %+v, want no remote claims", label, h.Name, h)
+			}
+		}
+	}
+	off := urConfig(t, "false")
+	f.w.d.config = off
+	f.clk.Advance(2 * updatesCacheTTL) // expired: an enabled GET would check
+	assertOff("GET", f, f.payload(http.MethodGet, "/api/updates"))
+	assertOff("forced check", f, f.payload(http.MethodPost, "/api/updates/check"))
+	if f.reg.count() != requests {
+		t.Fatalf("opted-out daemon made %d registry requests", f.reg.count()-requests)
+	}
+	if got := f.rescanCounts()["claude"]; got != 2 {
+		t.Fatalf("forced check rescans = %v, want the local rescan to stay available", f.rescanCounts())
+	}
+
+	// A restarted daemon with the opt-out ignores the persisted good state.
+	r := newURFixtureAt(t, dir)
+	r.noScan(true)
+	r.w.d.config = off
+	r.clk.Advance(2 * updatesCacheTTL)
+	assertOff("restart GET", r, r.payload(http.MethodGet, "/api/updates"))
+	r.clk.Advance(3 * time.Second)
+	assertOff("restart forced check", r, r.payload(http.MethodPost, "/api/updates/check"))
+	if r.reg.count() != 0 {
+		t.Fatalf("opted-out restart made %d registry requests", r.reg.count())
 	}
 }

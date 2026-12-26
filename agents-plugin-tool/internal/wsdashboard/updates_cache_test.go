@@ -778,3 +778,217 @@ func TestUpdatesCacheHTTPBounds(t *testing.T) {
 		})
 	}
 }
+
+// updatesSetHandle swaps the fake registry's answer for later requests.
+func updatesSetHandle(reg *updatesFakeRegistry, h func(*http.Request) (*http.Response, error)) {
+	reg.mu.Lock()
+	reg.handle = h
+	reg.mu.Unlock()
+}
+
+// updatesNewerVersion is a second release of pkg, distinct from
+// updatesTestVersion, so a refresh that advances is observable.
+func updatesNewerVersion(pkg string) string {
+	return "4" + strings.TrimPrefix(updatesTestVersion(pkg), "3")
+}
+
+func updatesNewer(r *http.Request) *http.Response {
+	return updatesResp(r, http.StatusOK, `{"version":"`+updatesNewerVersion(updatesPkgOf(r))+`"}`)
+}
+
+// assertUpdatesLatest checks every npm-backed entry against want (by
+// harness name); a name missing from want must report an error status.
+func assertUpdatesLatest(t *testing.T, label string, snap updatesSnapshot, want map[string]string) {
+	t.Helper()
+	for _, tg := range wsharnessupdate.Catalog() {
+		if tg.NPMPackage == "" {
+			continue
+		}
+		exp := updatesLatest{Status: remoteCheckError}
+		if v, ok := want[tg.Name]; ok {
+			exp = updatesLatest{Version: v, Status: remoteCheckOK}
+		}
+		if got := snap.Latest[tg.Name]; got != exp {
+			t.Errorf("%s: Latest[%s] = %+v, want %+v", label, tg.Name, got, exp)
+		}
+	}
+}
+
+func updatesWantAll(targets []wsharnessupdate.Target, version func(string) string) map[string]string {
+	out := map[string]string{}
+	for _, tg := range targets {
+		out[tg.Name] = version(tg.NPMPackage)
+	}
+	return out
+}
+
+// A failed check after a good one keeps every known release, records the
+// sanitized failure and its own completion time, persists the merged state
+// across a restart, and a later successful check replaces and clears it.
+func TestUpdatesCacheFailureKeepsLastKnownGood(t *testing.T) {
+	targets := npmTargetsOrSkip(t)
+	clk := newUpdatesFakeClock()
+	dir := wstestutil.CanonicalTempDir(t)
+	path := filepath.Join(dir, updatesCacheFile)
+	ctx := context.Background()
+	reg := &updatesFakeRegistry{}
+	c := newUpdatesTestCache(t, reg, clk)
+	good := updatesWantAll(targets, updatesTestVersion)
+
+	assertUpdatesFresh(t, c.check(ctx, dir, true, true, nil), clk)
+
+	// Total failure: every harness keeps its known release.
+	const secret = "hunter2"
+	updatesSetHandle(reg, func(r *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("dial tcp https://user:%s@%s: refused", secret, r.URL.Host)
+	})
+	clk.Advance(updatesForceInterval)
+	failedAt := clk.Now().UnixMilli()
+	snap := c.check(ctx, dir, true, true, nil)
+	if snap.CheckedAt != failedAt {
+		t.Fatalf("failed check CheckedAt = %d, want its completion %d", snap.CheckedAt, failedAt)
+	}
+	for _, tg := range targets {
+		if !strings.Contains(snap.CheckError, tg.Name+": network error") {
+			t.Errorf("CheckError = %q, want %s's network error", snap.CheckError, tg.Name)
+		}
+	}
+	if strings.Contains(snap.CheckError, secret) || strings.Contains(snap.CheckError, "://") {
+		t.Errorf("CheckError %q leaks the raw cause", snap.CheckError)
+	}
+	assertUpdatesLatest(t, "after total failure", snap, good)
+
+	// The completed failure holds the fixed TTL: GETs inside it do not retry.
+	requests := reg.count()
+	clk.Advance(updatesCacheTTL - time.Millisecond)
+	assertUpdatesLatest(t, "GET inside the TTL", c.check(ctx, dir, true, false, noRescan(t)), good)
+	c.mu.Lock()
+	idle := c.flight == nil
+	c.mu.Unlock()
+	if !idle || reg.count() != requests {
+		t.Fatalf("GET inside the TTL after a failure retried (idle=%v, requests=%d)", idle, reg.count()-requests)
+	}
+
+	// The merged record is what the log keeps; a restart serves it as is.
+	lines := updatesLogLines(t, path)
+	var stored updatesSnapshot
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.CheckedAt != failedAt || stored.CheckError != snap.CheckError {
+		t.Errorf("stored record %+v, want checked_at %d and the check error", stored, failedAt)
+	}
+	assertUpdatesLatest(t, "stored record", stored, good)
+	quiet := &updatesFakeRegistry{handle: func(r *http.Request) (*http.Response, error) {
+		t.Errorf("restart requested %s inside the TTL", r.URL)
+		return nil, errors.New("unexpected")
+	}}
+	restarted := newUpdatesTestCache(t, quiet, clk)
+	got := restarted.check(ctx, dir, true, false, noRescan(t))
+	if got.CheckedAt != failedAt || got.CheckError != snap.CheckError {
+		t.Errorf("restart loaded %+v, want the failed check's time and error", got)
+	}
+	assertUpdatesLatest(t, "after restart", got, good)
+
+	// A later successful check replaces every entry and clears the error.
+	updatesSetHandle(reg, func(r *http.Request) (*http.Response, error) { return updatesNewer(r), nil })
+	clk.Advance(time.Millisecond) // the TTL has now passed
+	c.check(ctx, dir, true, false, noRescan(t))
+	awaitUpdatesIdle(t, c)
+	fresh := c.check(ctx, dir, true, false, noRescan(t))
+	if fresh.CheckedAt != clk.Now().UnixMilli() || fresh.CheckError != "" {
+		t.Errorf("successful refresh = CheckedAt %d CheckError %q, want %d and none", fresh.CheckedAt, fresh.CheckError, clk.Now().UnixMilli())
+	}
+	assertUpdatesLatest(t, "after recovery", fresh, updatesWantAll(targets, updatesNewerVersion))
+}
+
+// Each harness merges on its own: a failure keeps only that harness's
+// known release (or reports error when it never had one), and every
+// successful answer advances, even within the same check.
+func TestUpdatesCachePartialFailureMergesPerHarness(t *testing.T) {
+	targets := npmTargetsOrSkip(t)
+	clk := newUpdatesFakeClock()
+	ctx := context.Background()
+	failing := targets[0].NPMPackage
+	reg := &updatesFakeRegistry{handle: func(r *http.Request) (*http.Response, error) {
+		if updatesPkgOf(r) == failing {
+			return updatesResp(r, http.StatusServiceUnavailable, "{}"), nil
+		}
+		return updatesOK(r), nil
+	}}
+	c := newUpdatesTestCache(t, reg, clk)
+
+	// Cold partial failure: the failed harness has nothing to keep.
+	snap := c.check(ctx, "", true, true, nil)
+	want := updatesWantAll(targets[1:], updatesTestVersion)
+	assertUpdatesLatest(t, "cold partial failure", snap, want)
+	if snap.CheckError != targets[0].Name+": HTTP 503" || snap.CheckedAt != clk.Now().UnixMilli() {
+		t.Errorf("cold partial failure = CheckedAt %d CheckError %q", snap.CheckedAt, snap.CheckError)
+	}
+
+	// The harness recovers while the others fail: all keep a release.
+	updatesSetHandle(reg, func(r *http.Request) (*http.Response, error) {
+		if updatesPkgOf(r) == failing {
+			return updatesNewer(r), nil
+		}
+		return nil, context.DeadlineExceeded
+	})
+	clk.Advance(updatesForceInterval)
+	snap = c.check(ctx, "", true, true, nil)
+	want[targets[0].Name] = updatesNewerVersion(failing)
+	assertUpdatesLatest(t, "swapped partial failure", snap, want)
+	for _, tg := range targets[1:] {
+		if !strings.Contains(snap.CheckError, tg.Name+": timeout") {
+			t.Errorf("CheckError = %q, want %s's timeout", snap.CheckError, tg.Name)
+		}
+	}
+	if strings.Contains(snap.CheckError, targets[0].Name+":") {
+		t.Errorf("CheckError = %q names the harness that succeeded", snap.CheckError)
+	}
+
+	// The first harness fails again while the rest advance.
+	updatesSetHandle(reg, func(r *http.Request) (*http.Response, error) {
+		if updatesPkgOf(r) == failing {
+			return updatesResp(r, http.StatusOK, `{"version":"latest"}`), nil
+		}
+		return updatesNewer(r), nil
+	})
+	clk.Advance(updatesForceInterval)
+	snap = c.check(ctx, "", true, true, nil)
+	assertUpdatesLatest(t, "advance around a failure", snap, updatesWantAll(targets, updatesNewerVersion))
+	if snap.CheckError != targets[0].Name+": invalid response" {
+		t.Errorf("CheckError = %q, want only %s's invalid response", snap.CheckError, targets[0].Name)
+	}
+}
+
+func TestUpdatesCacheMergeKeepsOnlyValidatedReleases(t *testing.T) {
+	prev := updatesSnapshot{CheckedAt: 1, Latest: map[string]updatesLatest{
+		"kept":    {Version: "1.2.3", Status: remoteCheckOK},
+		"bogus":   {Version: "latest", Status: remoteCheckOK},
+		"errored": {Status: remoteCheckError},
+		"newer":   {Version: "1.0.0", Status: remoteCheckOK},
+	}}
+	rec := updatesSnapshot{CheckError: "x", Latest: map[string]updatesLatest{
+		"kept":    {Status: remoteCheckError},
+		"bogus":   {Status: remoteCheckError},
+		"errored": {Status: remoteCheckError},
+		"newer":   {Version: "2.0.0", Status: remoteCheckOK},
+		"fresh":   {Status: remoteCheckError},
+	}}
+	got := mergeUpdates(prev, rec)
+	want := map[string]updatesLatest{
+		"kept":    {Version: "1.2.3", Status: remoteCheckOK},
+		"bogus":   {Status: remoteCheckError},
+		"errored": {Status: remoteCheckError},
+		"newer":   {Version: "2.0.0", Status: remoteCheckOK},
+		"fresh":   {Status: remoteCheckError},
+	}
+	if got.CheckError != "x" || len(got.Latest) != len(want) {
+		t.Fatalf("merged = %+v", got)
+	}
+	for k, w := range want {
+		if got.Latest[k] != w {
+			t.Errorf("merged[%s] = %+v, want %+v", k, got.Latest[k], w)
+		}
+	}
+}
