@@ -56,11 +56,11 @@ async function openUpdates(page) {
 
 async function deskCard(page) {
   const label = await T(page, 'js.updates.desktop');
-  return page.locator('#upop section.up-card').filter({ has: page.locator('h4', { hasText: label }) });
+  return page.locator('#upop section.upd-card').filter({ has: page.locator('h4', { hasText: label }) });
 }
 
 // The quiet links (canary, Back to stable) stay inside the Desktop card and
-// the popover, and no row of the card overflows.
+// the popover, no row of the card overflows, and no name or version is cut.
 async function assertInside(page, label) {
   const desk = await deskCard(page);
   const card = await desk.boundingBox();
@@ -74,8 +74,10 @@ async function assertInside(page, label) {
     assert.ok(b.y >= card.y - 0.5 && b.y + b.height <= card.y + card.height + 0.5, `${label}: ${sel} stays inside the card vertically`);
   }
   assert.ok(pop.x >= 0 && pop.x + pop.width <= vw, `${label}: the popover fits the viewport`);
-  const overflow = await desk.evaluate(card => Math.max(0, ...[...card.querySelectorAll('.up-row, .up-under')].map(e => e.scrollWidth - e.clientWidth)));
+  const overflow = await desk.evaluate(card => Math.max(0, ...[...card.querySelectorAll('.upd-row, .upd-under')].map(e => e.scrollWidth - e.clientWidth)));
   assert.ok(overflow <= 0, `${label}: no Desktop card row overflows (${overflow}px)`);
+  const clipped = await desk.evaluate(card => [...card.querySelectorAll('.upd-nm, .upd-vs')].filter(n => n.scrollWidth > n.clientWidth).map(n => n.textContent));
+  assert.deepEqual(clipped, [], `${label}: no Desktop name or version is clipped`);
 }
 
 (async () => {
@@ -94,7 +96,7 @@ async function assertInside(page, label) {
       await openUpdates(page);
       assert.equal(await (await deskCard(page)).count(), 0, 'a browser tab has no Desktop card');
       assert.equal(await page.locator('#upop [data-a^="d-"], #upop [data-a^="c-"]').count(), 0, 'a browser tab has no Desktop controls');
-      assert.equal(await page.locator('#upop .up-card').count(), 1, 'only the harness card shows');
+      assert.equal(await page.locator('#upop .upd-card').count(), 1, 'only the harness card shows');
       assert.equal(await page.locator('.wstoast').count(), 0, 'a browser tab has no update toast');
       assert.equal(api.mutations().length, 0);
       if (shots) await page.screenshot({ path: path.join(shots, 'updates-browser-tab-light.png') });
@@ -144,12 +146,12 @@ async function assertInside(page, label) {
       await shot(`updates-check-button-${scheme}.png`);
       await emit(page, { state: 'phase', phase: NONE });
       await desk.locator('[data-a="d-check"]').waitFor({ state: 'detached' });
-      assert.equal(await desk.locator('.up-mut svg').count(), 1, 'the none phase reads up to date');
+      assert.equal(await desk.locator('.upd-mut svg').count(), 1, 'the none phase reads up to date');
       assert.equal(await page.locator('#upcnt').isVisible(), false, 'nothing to update: no count');
       await shot(`updates-state-none-${scheme}.png`);
       await emit(page, { state: 'phase', phase: { phase: 'available', version: '0.51.0', skipped: false } });
       await desk.locator('[data-a="d-download"]').waitFor({ state: 'visible' });
-      assert.match(await desk.locator('.up-row').first().textContent(), /0\.51\.0/);
+      assert.match(await desk.locator('.upd-row').first().textContent(), /0\.51\.0/);
       assert.equal(await page.locator('#upcnt').textContent(), '1', 'a stable offer counts');
       assert.equal(await page.locator('#upbtn').getAttribute('aria-label'), await T(page, 'js.updates.count', 1));
       await shot(`updates-state-available-${scheme}.png`);
@@ -157,7 +159,7 @@ async function assertInside(page, label) {
       assert.equal((await calls(page)).at(-1), 'download');
       // Progress: the bar shows and the action waits.
       await emit(page, { state: 'downloading', version: '0.51.0', phase: { phase: 'available', version: '0.51.0', skipped: false } });
-      await desk.locator('.up-bar').waitFor({ state: 'visible' });
+      await desk.locator('.upd-bar').waitFor({ state: 'visible' });
       assert.equal(await desk.locator('[data-a="d-download"]').isDisabled(), true, 'no second download while one runs');
       await emit(page, { state: 'phase', phase: { phase: 'ready', version: '0.51.0', skipped: false } });
       await desk.locator('[data-a="d-restart"]').waitFor({ state: 'visible' });
@@ -287,10 +289,10 @@ async function assertInside(page, label) {
       const desk = await deskCard(page);
       const link = desk.locator('[data-a="c-open"]');
       await link.waitFor({ state: 'visible' });
-      assert.equal(await link.textContent(), await T(page, 'js.update.canary'));
+      assert.equal(await link.textContent(), await T(page, 'js.updates.canary.link'));
       assert.equal(await link.getAttribute('title'), await T(page, 'js.update.canary.hint'));
       assert.equal(await desk.locator('[data-a="d-stable"]').count(), 0, 'a stable app has no Back to stable');
-      assert.match(await desk.locator('.up-row').first().textContent(), /0\.51\.0/, 'the stable row names the running build');
+      assert.match(await desk.locator('.upd-row').first().textContent(), /0\.51\.0/, 'the stable row names the running build');
       await assertInside(page, `stable-${scheme}`);
       const look = await link.evaluate(e => ({ deco: getComputedStyle(e).textDecorationLine, bg: getComputedStyle(e).backgroundColor }));
       assert.match(look.deco, /underline/, 'the canary link is a quiet underlined link');
@@ -305,10 +307,10 @@ async function assertInside(page, label) {
       assert.ok(ring.style !== 'none' && ring.width > 0, 'the focused link shows a focus ring');
       await canaryShot(page, `after-stable-running-focus-${scheme}.png`);
       await page.keyboard.press('Enter');
-      const plan = desk.locator('.up-plan');
+      const plan = desk.locator('.upd-plan');
       await plan.waitFor({ state: 'visible' });
-      assert.equal(await plan.locator('.up-q').textContent(), await T(page, 'js.updates.canary.q'));
-      assert.equal(await plan.locator('.up-q + div').textContent(), await T(page, 'js.updates.canary.note'), 'the disclosure states the one-shot install and the staged stable replacement');
+      assert.equal(await plan.locator('.upd-q').textContent(), await T(page, 'js.updates.canary.q'));
+      assert.equal(await plan.locator('.upd-q + div').textContent(), await T(page, 'js.updates.canary.note'), 'the disclosure states the one-shot install and the staged stable replacement');
       assert.equal(await desk.locator('[data-a="c-open"]').count(), 0, 'the link folds into the open disclosure');
       assert.equal((await calls(page)).some(c => c.startsWith('checkCanary')), false, 'opening the disclosure calls nothing');
       await canaryShot(page, `after-canary-disclosure-${scheme}.png`);
@@ -340,9 +342,9 @@ async function assertInside(page, label) {
       assert.equal(await page.locator('.wstoast .wst-body').textContent(), await T(page, 'js.update.canary.available', CV));
       assert.deepEqual(await page.locator('.wstoast .wst-act').allTextContents(), [await T(page, 'js.update.install'), await T(page, 'js.update.skip')]);
       await openUpdates(page);
-      const offer = desk.locator('.up-plan');
+      const offer = desk.locator('.upd-plan');
       await offer.waitFor({ state: 'visible' });
-      assert.equal(await offer.locator('.up-q').textContent(), await T(page, 'js.update.canary.state', CV));
+      assert.equal(await offer.locator('.upd-q').textContent(), await T(page, 'js.update.canary.state', CV));
       assert.equal(await offer.locator('[data-a="d-download"]').textContent(), await T(page, 'js.updates.canary.get'));
       assert.equal(await desk.locator('[data-a="d-download"]').count(), 1, 'the stable row keeps tracking stable');
       assert.equal(await page.locator('#upcnt').isVisible(), false, 'a manual canary selection does not count');
@@ -350,7 +352,7 @@ async function assertInside(page, label) {
       await offer.locator('[data-a="d-download"]').click();
       assert.equal((await calls(page)).at(-1), 'download');
       await emit(page, { state: 'downloading', version: CV, action: 'canary', phase: { phase: 'available', version: CV, skipped: false, action: 'canary' } });
-      await offer.locator('.up-bar').waitFor({ state: 'visible' });
+      await offer.locator('.upd-bar').waitFor({ state: 'visible' });
       assert.equal(await offer.locator('[data-a="d-download"]').isDisabled(), true);
       await emit(page, { state: 'phase', phase: { phase: 'ready', version: CV, skipped: false, action: 'canary' } });
       await offer.locator('[data-a="d-restart"]').click();
@@ -366,7 +368,7 @@ async function assertInside(page, label) {
       const desk = await deskCard(page);
       const stable = desk.locator('[data-a="d-stable"]');
       await stable.waitFor({ state: 'visible' });
-      assert.equal(await stable.textContent(), await T(page, 'js.update.stable'));
+      assert.equal(await stable.textContent(), await T(page, 'js.updates.desktop.back_to_stable'));
       assert.equal(await stable.getAttribute('title'), await T(page, 'js.update.stable.hint', CANARY.version));
       assert.equal(await desk.locator('[data-a="c-open"]').isVisible(), true, 'a canary app can still check for a newer canary');
       await assertInside(page, `canary-${scheme}`);
@@ -381,9 +383,9 @@ async function assertInside(page, label) {
       assert.equal(await page.locator('.wstoast .wst-body').textContent(), await T(page, 'js.update.stable.available', '0.51.0', CANARY.version));
       assert.deepEqual(await page.locator('.wstoast .wst-act').allTextContents(), [await T(page, 'js.update.stable.install', '0.51.0')], 'no skip on an explicit return');
       assert.equal(await page.locator('.wstoast .wst-x').count(), 1, 'the return can be dismissed');
-      const sel = desk.locator('.up-plan');
+      const sel = desk.locator('.upd-plan');
       await sel.waitFor({ state: 'visible' });
-      assert.equal(await sel.locator('.up-q').textContent(), await T(page, 'js.update.stable.state', '0.51.0'));
+      assert.equal(await sel.locator('.upd-q').textContent(), await T(page, 'js.update.stable.state', '0.51.0'));
       assert.equal(await desk.locator('[data-a="d-stable"]').count(), 0, 'Back to stable folds into the open selection');
       // A previously skipped stable is still an explicit return: no skipped suffix.
       await emit(page, { state: 'phase', phase: { phase: 'available', version: '0.51.0', skipped: true, action: 'stable-return' } });
@@ -399,7 +401,7 @@ async function assertInside(page, label) {
       assert.equal(await page.locator('.wstoast .wst-body').textContent(), await T(page, 'js.update.stable.ready', '0.51.0'));
       // The toast click closed the popover; reopened, the restart is armed.
       await openUpdates(page);
-      await desk.locator('.up-plan [data-a="d-restart"]').waitFor({ state: 'visible' });
+      await desk.locator('.upd-plan [data-a="d-restart"]').waitFor({ state: 'visible' });
       await canaryShot(page, `after-stable-return-ready-${scheme}.png`);
       await page.locator('.wstoast .wst-act').click();
       assert.equal((await calls(page)).at(-1), 'restart');
@@ -427,7 +429,7 @@ async function assertInside(page, label) {
       const desk = await deskCard(page);
       await desk.locator('[data-a="d-stable"]').waitFor({ state: 'visible' });
       await assertInside(page, `narrow-${locale}`);
-      assert.equal(await desk.locator('[data-a="c-open"]').textContent(), await T(page, 'js.update.canary'));
+      assert.equal(await desk.locator('[data-a="c-open"]').textContent(), await T(page, 'js.updates.canary.link'));
       links.add(await desk.locator('[data-a="c-open"]').textContent());
       if (['ko-KR', 'en-US'].includes(locale)) await canaryShot(page, `after-narrow-${locale}-${scheme}-${width}.png`);
       await close();
@@ -506,7 +508,7 @@ async function assertInside(page, label) {
           }));
           assert.deepEqual(await page.locator('.wstoast .wst-act').allTextContents(), [await T(page, 'js.update.stable.install', '0.51.0')]);
           await shot('after-stable-return-confirm');
-          await desk.locator('.up-plan [data-a="d-download"]').click();
+          await desk.locator('.upd-plan [data-a="d-download"]').click();
           assert.equal((await calls(page)).at(-1), 'werkschaft:update:download');
           await page.evaluate(() => window.__werkschaftUpdateStatus({
             state: 'ready', version: '0.51.0', action: 'stable-return',
