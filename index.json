@@ -511,7 +511,17 @@
       }
     },
     "261226-feat-scenery-world-ground-surface-detail": {
-      "registered_at": "2026-12-26T10:07:04Z"
+      "registered_at": "2026-12-26T10:07:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T12:09:31Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/essay-dowry-tank"
+        }
+      }
     },
     "261226-feat-session-controls-midsession-workflow-and-delegation": {
       "registered_at": "2026-12-26T04:45:35Z"
