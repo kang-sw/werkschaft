@@ -1,5 +1,5 @@
 import { holdConfirm } from "./hold-confirm.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
 
 const visiblePermissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "curlAccess"] as const;
 const livePermissionKeys = [...visiblePermissionKeys, "hiring"] as const;
@@ -53,6 +53,74 @@ function column(parent: HTMLElement, label: string, note: string, count?: number
 
 function selection(ids: readonly string[]) {
   return new Set(ids.map(id => id.trim()).filter(Boolean));
+}
+
+interface CurlTarget { origin: string; host: string; path: string }
+
+function curlTarget(slot: CurlSlot): CurlTarget {
+  try {
+    const url = new URL(slot.target_url);
+    const path = url.pathname || "/";
+    return { origin: url.protocol + "//" + url.host, host: url.host, path: path.endsWith("/") ? path : path + "/" };
+  } catch {
+    return { origin: slot.target_url, host: slot.target_url, path: "/" };
+  }
+}
+
+const curlMethods: Record<string, string> = {
+  bearer: "js.controls.curl_method.bearer", header: "js.controls.curl_method.header",
+  basic: "js.controls.curl_method.basic", query: "js.controls.curl_method.query",
+  oauth2_client_credentials: "js.controls.curl_method.oauth2_client_credentials",
+  oauth2_device: "js.controls.curl_method.oauth2_device", oauth2_pkce: "js.controls.curl_method.oauth2_pkce",
+};
+
+// Slots several of which can match one request: ws/curl refuses an
+// unqualified call to them (fail-closed) until the caller names a slot.
+export function curlCollisions(slots: readonly CurlSlot[]): CurlSlot[][] {
+  const groups: CurlSlot[][] = [];
+  const seen = new Set<CurlSlot>();
+  const targets = new Map(slots.map(s => [s, curlTarget(s)]));
+  for (const a of slots) {
+    if (seen.has(a)) continue;
+    const ta = targets.get(a)!;
+    const group = [a];
+    for (const b of slots) {
+      if (b === a || seen.has(b)) continue;
+      const tb = targets.get(b)!;
+      if (ta.origin === tb.origin && (ta.path.startsWith(tb.path) || tb.path.startsWith(ta.path))) group.push(b);
+    }
+    if (group.length < 2) continue;
+    for (const s of group) seen.add(s);
+    groups.push(group);
+  }
+  return groups;
+}
+
+// Keep only display metadata: the slot view never carries secret material,
+// and nothing else of the answer is retained.
+export function curlSlotsFrom(data: unknown): CurlSlot[] | undefined {
+  const list = (data as { slots?: unknown } | null)?.slots;
+  if (!Array.isArray(list)) return undefined;
+  const out: CurlSlot[] = [];
+  for (const x of list as Record<string, unknown>[]) {
+    if (!x || typeof x.id !== "string" || !x.id || typeof x.slot !== "string" || typeof x.target_url !== "string") continue;
+    const text = (v: unknown) => typeof v === "string" && v ? v : undefined;
+    out.push({
+      id: x.id, slot: x.slot, target_url: x.target_url,
+      visibility: text(x.visibility) ?? "", auth_method: text(x.auth_method) ?? "",
+      alias: text(x.alias), git_host: text(x.git_host), provider_ref: text(x.provider_ref),
+      allow_http_plaintext: x.allow_http_plaintext === true,
+    });
+  }
+  return out;
+}
+
+// Slot grants are additive only for listed explicit-grant slots; a revoke of
+// any held ID (including a deleted slot) is always allowed.
+export function curlGrantAllowed(s: Pick<PanelState, "curlSlots" | "curlSlotGrants">, next: readonly string[]) {
+  const held = new Set(s.curlSlotGrants ?? []);
+  const explicit = new Set((s.curlSlots ?? []).filter(x => x.visibility === "explicit-grant").map(x => x.id));
+  return next.every(id => held.has(id) || explicit.has(id));
 }
 
 export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
@@ -121,6 +189,16 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const plugins = new Map<string, Row>();
   const computer = row(rights, tr("js.computer_use.title"), "computerUse");
   const curl = row(rights, tr("js.controls.curl"), "curlAccess");
+  // Grant surfaces stay outside agent DOM snapshots and synthetic clicks.
+  curl.el.dataset.wsDomExclude = "1";
+  const curlSub = add(rights, "div", "sub");
+  curlSub.classList.add("d-sc-curl");
+  curlSub.dataset.wsDomExclude = "1";
+  curlSub.setAttribute("role", "group");
+  curlSub.setAttribute("aria-label", tr("js.controls.curl_slots"));
+  curlSub.hidden = true;
+  const curlKeys = new Map<string, Row>();
+  let curlDrawn = "";
   const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring");
 
   const notice = add(root, "div", "notice");
@@ -148,8 +226,19 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
   bind(computer, "computerUse");
-  bind(curl, "curlAccess");
+  curl.el.addEventListener("click", event => { if (event.isTrusted === true) toggle(curl, "curlAccess"); }, { signal });
   if (hiring) bind(hiring, "hiring");
+
+  curlSub.addEventListener("click", event => {
+    if (event.isTrusted !== true || !state || curlSub.hidden) return;
+    const el = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-curl-slot]") : null;
+    const id = el?.dataset.curlSlot;
+    if (!el || el.disabled || !id || curlKeys.get(id)?.el !== el) return;
+    const next = selection(state.curlSlotGrants ?? []);
+    if (!next.delete(id)) next.add(id);
+    const ids = [...next].sort();
+    if (curlGrantAllowed(state, ids)) options.change("curlSlotGrants", ids);
+  }, { signal });
 
   chat.el.addEventListener("click", () => {
     if (!state || chat.el.disabled) return;
@@ -239,6 +328,114 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     }
   }
 
+  function curlSummary(s: PanelState) {
+    if (!s.curlSupported || !s.curlAccess || s.curlSlotsStatus !== "ready") return "";
+    const slots = s.curlSlots ?? [];
+    const held = selection(s.curlSlotGrants ?? []);
+    const shared = slots.filter(x => x.visibility === "default-shared").length;
+    const granted = slots.filter(x => x.visibility === "explicit-grant" && held.has(x.id)).length;
+    return tr("js.controls.curl_summary", shared, granted);
+  }
+
+  function heading(parent: HTMLElement, label: string, code: string, n: string) {
+    const el = add(parent, "div", "curl-label", label);
+    add(el, "code", "curl-code", code);
+    add(el, "span", "curl-n", n);
+    return el;
+  }
+
+  function drawCurl(s: PanelState) {
+    const visible = s.curlSupported && s.curlAccess;
+    show(curlSub, visible);
+    if (!visible) {
+      if (curlDrawn) {
+        curlSub.replaceChildren();
+        curlKeys.clear();
+        curlDrawn = "";
+      }
+      return;
+    }
+    const slots = s.curlSlots ?? [];
+    const held = selection(s.curlSlotGrants ?? []);
+    const status = s.curlSlotsStatus ?? "idle";
+    const disabled = s.busy;
+    // Rebuild only when the inputs change so focus survives polling redraws.
+    const key = JSON.stringify([status, slots, [...held], disabled]);
+    if (key === curlDrawn) return;
+    const focused = (curlSub.ownerDocument.activeElement as HTMLElement | null)?.dataset?.curlSlot;
+    curlDrawn = key;
+    curlKeys.clear();
+    curlSub.replaceChildren();
+    resized = true;
+    const shared = slots.filter(x => x.visibility === "default-shared");
+    const explicit = slots.filter(x => x.visibility === "explicit-grant");
+    const known = new Set(slots.map(x => x.id));
+
+    heading(curlSub, tr("js.controls.curl_shared"), "default-shared", String(shared.length));
+    const chips = add(curlSub, "div", "curl-shared");
+    if (shared.length) {
+      for (const x of shared) {
+        const t = curlTarget(x);
+        const chip = add(chips, "span", "curl-chip",
+          t.host + " · " + (x.provider_ref ? tr("js.controls.curl_linked") : x.slot));
+        chip.title = tr("js.controls.curl_shared_title");
+      }
+    } else if (status === "ready") add(chips, "span", "curl-empty", tr("js.controls.curl_shared_none"));
+
+    const granted = explicit.filter(x => held.has(x.id));
+    heading(curlSub, tr("js.controls.curl_explicit"), "explicit-grant", granted.length + " / " + explicit.length);
+    const rows: [string, CurlSlot | undefined][] = [
+      ...explicit.map(x => [x.id, x] as [string, CurlSlot]),
+      // A held grant the list no longer offers stays visible so it can be revoked.
+      ...(status === "ready" ? [...held].filter(id => !known.has(id)).map(id => [id, undefined] as [string, undefined]) : []),
+    ];
+    for (const [id, x] of rows) {
+      const t = x ? curlTarget(x) : undefined;
+      const label = t ? t.host + (t.path !== "/" ? t.path.replace(/\/$/, "") : "") : id;
+      const target = row(curlSub, label);
+      target.el.setAttribute("role", "checkbox");
+      target.el.dataset.curlSlot = id;
+      target.indicator.className = "d-sc-check";
+      target.name.replaceChildren();
+      add(target.name, "code", "curl-target", label);
+      add(target.name, "span", "curl-sep", " · ");
+      add(target.name, "span", "curl-slot", x?.slot ?? id);
+      const method = x ? curlMethods[x.auth_method] : undefined;
+      const hints = x ? [
+        method ? tr(method) : x.auth_method,
+        x.git_host ? tr("js.controls.curl_git_host", x.git_host) : "",
+        x.alias ? tr("js.controls.curl_alias", x.alias) : "",
+        x.allow_http_plaintext ? tr("js.controls.curl_http") : "",
+      ].filter(Boolean).join(" · ") : tr("js.controls.curl_slot_missing");
+      const on = held.has(id);
+      // A missing slot can only be revoked; it is never re-granted here.
+      draw(target, on, disabled || (!x && !on), hints, [id, hints].join(" · "));
+      target.el.setAttribute("aria-label", label + " · " + (x?.slot ?? id));
+      curlKeys.set(id, target);
+      if (focused === id && !target.el.disabled) target.el.focus({ preventScroll: true });
+    }
+    // An unread list (no permission yet) offers nothing, like a failed read.
+    const empty = status === "loading" ? "js.controls.curl_loading"
+      : status !== "ready" ? "js.controls.curl_unavailable"
+      : !rows.length ? "js.controls.curl_explicit_none" : "";
+    if (empty) {
+      const hint = add(curlSub, "div", "curl-empty", tr(empty));
+      if (status === "error") hint.setAttribute("role", "status");
+    }
+
+    for (const group of curlCollisions([...shared, ...granted])) {
+      const [first] = group;
+      const last = group.at(-1);
+      if (!first || !last) continue;
+      const box = add(curlSub, "div", "curl-collide");
+      box.setAttribute("role", "status");
+      add(box, "b", "curl-collide-title", tr("js.controls.curl_collision", curlTarget(first).host, group.length,
+        group.map(x => x.slot).join(", ")));
+      add(box, "span", "curl-collide-fix", tr("js.controls.curl_collision_fix", last.slot));
+    }
+    add(curlSub, "div", "curl-foot", tr("js.controls.curl_new_slots"));
+  }
+
   function restart(key: RestartKey, target: Row) {
     const band = add(rights, "div", "restart");
     target.el.after(band);
@@ -326,7 +523,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       computerHint || tr("js.controls.computer_hint"), computerHint || tr("js.computer_use.hint"));
     const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
     draw(curl, s.curlAccess, s.busy || !s.curlSupported,
-      curlHint || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
+      curlHint || curlSummary(s) || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
+    drawCurl(s);
     if (hiring) {
       const hiringHint = s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
       draw(hiring, s.hiring, s.busy || s.hiringDisabled,
