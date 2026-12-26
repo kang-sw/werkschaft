@@ -964,7 +964,7 @@ func (r *Runner) foldMigration(ctx context.Context, frozen *migrationSnapshot, f
 				foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 				result := runSummaryFold(foldCtx, summaryFold{
 					Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: summaryFoldMaxPasses,
-					Resolved: in.summary, Sleep: w.foldSleep(),
+					Resolved: in.summary, Sleep: w.foldSleep(), LiveTokens: r.LiveTokens,
 					Request: EphemeralRequest{
 						Acquire:              spec,
 						ResponseSchema:       slices.Clone(frozen.Route.Schema),

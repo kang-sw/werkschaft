@@ -89,7 +89,7 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 		defer cancel()
 		result := runSummaryFold(foldCtx, summaryFold{
 			Pool: w.Pool, Input: werkFoldInput(req, span, state, rec.WSKey),
-			AttemptTimeout: responseStart + inference, Sleep: w.foldSleep(),
+			AttemptTimeout: responseStart + inference, Sleep: w.foldSleep(), LiveTokens: c.r.LiveTokens,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
 				ResponseStartTimeout: responseStart, InferenceTimeout: inference,
