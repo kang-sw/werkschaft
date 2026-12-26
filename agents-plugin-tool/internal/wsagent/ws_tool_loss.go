@@ -571,7 +571,7 @@ func (c *conv) wsToolLossWaits() bool {
 		c.workflowModeStagedStamp != nil || c.summaryPending != nil || c.compacting || c.compactCommand ||
 		c.compactPending != nil || c.compactResume || c.mcpChecking ||
 		c.bgTasks > 0 || c.bgGraceTimer != nil ||
-		c.rec.Lead && c.rec.HolderID != "" && !c.r.scanDone() ||
+		c.rec.HolderID != "" && c.r.opts.Holders != nil && !c.r.scanDone() ||
 		c.treeBarrier.Load() > 0 && c.proc == nil
 }
 
