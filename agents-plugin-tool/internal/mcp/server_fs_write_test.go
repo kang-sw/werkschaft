@@ -795,7 +795,8 @@ func TestScratchNoReadOnlyLeadWrites(t *testing.T) {
 
 // modelFileCacheFixture is a bound Full-authority file-write connection whose
 // per-connection WS_CACHE_HOME differs from both the process WS_CACHE_HOME
-// (TestMain's temp cache) and the isolated HOME-derived cache.
+// (isolated per fixture from TestMain's shared cache) and the isolated
+// HOME-derived cache.
 type modelFileCacheFixture struct {
 	s       *Server
 	key     string
@@ -915,6 +916,16 @@ func TestModelFileCacheRootWriteMatrix(t *testing.T) {
 	t.Run("connection other cache subtree", func(t *testing.T) {
 		f.refuses(t, filepath.Join(f.conn, "index", "meta.json"))
 	})
+	// The connection HOME names a third cache, distinct from the connection's
+	// WS_CACHE_HOME and the process one.
+	t.Run("connection HOME-derived cache", func(t *testing.T) {
+		derived := filepath.Join(f.s.getenv("HOME"), ".cache", wsstate.DefaultCacheDirName)
+		if derived == f.conn || derived == process {
+			t.Fatalf("HOME-derived cache %q must differ from %q and %q", derived, f.conn, process)
+		}
+		f.refuses(t, filepath.Join(derived, "proj", "key", "x.md"))
+		f.refuses(t, filepath.Join(derived, "dashboard", "model-file-matrix.json"))
+	})
 	t.Run("process non-dashboard cache", func(t *testing.T) {
 		f.refuses(t, filepath.Join(process, "proj", "key", "x.md"))
 	})
@@ -947,9 +958,23 @@ func TestModelFileCacheRootWriteMatrix(t *testing.T) {
 				t.Skip(err)
 			}
 			path := filepath.Join(link, "linked.md")
-			text, failed := rawCorrelatedToolCall(t, f.s, "fs.write", name, map[string]any{"path": path, "content": "MODEL OVERWRITE\n", "session_key": f.key})
-			if got, _ := os.ReadFile(target); !failed || !strings.Contains(text, modelFileProtected) || strings.Contains(string(got), "MODEL OVERWRITE") {
-				t.Errorf("%s symlink write: refused=%v, on-disk bytes=%q, response=%s", name, failed, got, text)
+			// fs.write and fs.edit through the link must both be refused.
+			t.Run(name, func(t *testing.T) { f.refuses(t, path) })
+		}
+	})
+	// A Full write mutates in place, so an external hard link to cache content
+	// is the same protected file: both tools refuse and the content survives.
+	t.Run("external hard link to cache proj", func(t *testing.T) {
+		target := filepath.Join(f.conn, "proj", "key", "shared", "hardlinked.md")
+		prior := modelFileSeed(t, target)
+		alias := filepath.Join(wstestutil.CanonicalTempDir(t), "alias.md")
+		if err := os.Link(target, alias); err != nil {
+			t.Skip(err)
+		}
+		f.refuses(t, alias)
+		for _, p := range []string{target, alias} {
+			if got, err := os.ReadFile(p); err != nil || string(got) != prior {
+				t.Errorf("%s bytes = %q, %v; want %q", p, got, err, prior)
 			}
 		}
 	})
@@ -992,4 +1017,48 @@ func TestModelFileCacheRootWriteMatrix(t *testing.T) {
 		// The generated path is token-gated: fs.write into it stays refused.
 		f.refuses(t, generated)
 	})
+}
+
+// TestUnboundStudioWriteRefusesExplicitDaemonStateDirectory: a Rig Studio
+// connection without a durable write binding writes directly inside its pack,
+// yet an explicit dashboard state directory placed inside the pack is still
+// daemon state. The pack lies outside every cache root, so only the explicit
+// state directory can produce the refusal. Nothing is created and the Studio
+// host is not notified; an ordinary pack file stays writable.
+func TestUnboundStudioWriteRefusesExplicitDaemonStateDirectory(t *testing.T) {
+	s, _, host := newRigStudioCodeModeFixture(t, wsagent.BackendClaude)
+	if s.fileWrites != nil {
+		t.Fatal("the Studio fixture must have no durable write binding")
+	}
+	state := filepath.Join(s.root, "daemon-state")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.dashboard.dir = func() (string, error) { return state, nil }
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		path string
+	}{
+		{"fs.write", map[string]any{"path": "daemon-state/new.json", "content": "x"}, filepath.Join(state, "new.json")},
+		{"fs.write", map[string]any{"path": "daemon-state/sub/new.json", "content": "x"}, filepath.Join(state, "sub", "new.json")},
+	} {
+		text, failed := rigStudioCallTool(t, s, tc.tool, tc.args)
+		if !failed || !strings.Contains(text, modelFileProtected) {
+			t.Errorf("%s %v = failed %v, %s", tc.tool, tc.args["path"], failed, text)
+		}
+		if _, err := os.Stat(tc.path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s created %s: %v", tc.tool, tc.path, err)
+		}
+	}
+	if n := studioNotifiedCount(host); n != 0 {
+		t.Fatalf("refused writes notified the Studio host %d times", n)
+	}
+	text, failed := rigStudioCallTool(t, s, "fs.write", map[string]any{"path": "clips-v2/ok.clip2.json", "content": "ok"})
+	if failed {
+		t.Fatalf("ordinary pack write = %s", text)
+	}
+	if n := studioNotifiedCount(host); n != 1 {
+		t.Fatalf("ordinary pack write notify count = %d, want 1", n)
+	}
 }
