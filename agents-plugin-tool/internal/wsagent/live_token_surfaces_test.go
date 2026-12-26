@@ -220,22 +220,18 @@ func TestLiveTokenExternalRotationCheckpoint(t *testing.T) {
 			if mode == "explicit" {
 				draft = s.draft()
 			}
-			hint := s.text("hint")
-			if mode == "pooled" {
-				hint = "plain hint" // The summary request carries a hint as given.
-			}
 			resume := true
-			if out := h.runner.compactSession(h.record(id).WSKey, "", &resume, draft, true, hint); out.Status != "queued" {
+			if out := h.runner.compactSession(h.record(id).WSKey, "", &resume, draft, true, s.text("hint")); out.Status != "queued" {
 				t.Fatalf("compaction status %q", out.Status)
 			}
 			want := map[string][]string{
-				"mechanical": {"task", "answer"}, "pooled": {"pooled", "pooled next"}, "explicit": {"draft"},
+				"mechanical": {"task", "answer", "hint"}, "pooled": {"pooled", "pooled next", "hint"}, "explicit": {"draft", "hint"},
 			}[mode]
 			got := waitFirstInput(t, h, waitHolderSwap(t, h, id, first))
 			s.assert(t, "restored prompt", got, want...)
 			s.assert(t, "compaction record", s.cut(t, store, id), want...)
 			if mode == "pooled" {
-				s.assert(t, "summary request", awaitSummaryRequest(t, pool).Prompt, "task", "answer", "tool output")
+				s.assert(t, "summary request", awaitSummaryRequest(t, pool).Prompt, "task", "answer", "tool output", "hint")
 			}
 		})
 	}
@@ -249,7 +245,6 @@ func TestLiveTokenMigrationFoldCheckpoint(t *testing.T) {
 		pool.raw = s.summaryReply()
 		close(pool.release)
 		h.holders.out(holder, stateLine(HarnessRunning), replyLine("u2", s.text("answer")), resultLine(), stateLine(HarnessIdle))
-		h.idle(id)
 		c := h.runner.resident(id)
 		eventually(t, "the reply in the ring", func() bool {
 			found := false
@@ -260,6 +255,9 @@ func TestLiveTokenMigrationFoldCheckpoint(t *testing.T) {
 			})
 			return found
 		})
+		// The reply arrives before the result and idle events. Wait after
+		// observing it so the previous turn's idle cannot satisfy this wait.
+		h.idle(id)
 		frozen, _, err := c.freezeMigration(context.Background(), nil)
 		if err != nil {
 			t.Fatalf("freeze: %v", err)
