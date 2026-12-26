@@ -422,7 +422,14 @@
       }
     },
     "261226-bug-claude-worker-missing-approval-answerer": {
-      "registered_at": "2026-12-26T05:34:38Z"
+      "registered_at": "2026-12-26T05:34:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:42:38Z"
+      }
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
