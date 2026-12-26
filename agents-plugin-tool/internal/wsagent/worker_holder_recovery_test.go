@@ -21,6 +21,16 @@ import (
 // The fake child speaks each backend's protocol without launching a provider.
 func workerRecoveryHarness(t *testing.T, backend string, autoApprove ...bool) (*leadHarness, *reports) {
 	t.Helper()
+	h, got := newWorkerRecoveryHarness(t, backend, autoApprove...)
+	h.startAt("http://127.0.0.1:1")
+	return h, got
+}
+
+// newWorkerRecoveryHarness is workerRecoveryHarness before its runner
+// starts, for a test that installs a startup hook (gateScanned) first; the
+// test starts it with h.startAt("http://127.0.0.1:1").
+func newWorkerRecoveryHarness(t *testing.T, backend string, autoApprove ...bool) (*leadHarness, *reports) {
+	t.Helper()
 	var h *leadHarness
 	switch backend {
 	case BackendCodex:
@@ -50,7 +60,6 @@ func workerRecoveryHarness(t *testing.T, backend string, autoApprove ...bool) (*
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", model, backend, effort); err != nil {
 		t.Fatal(err)
 	}
-	h.startAt("http://127.0.0.1:1")
 	return h, got
 }
 

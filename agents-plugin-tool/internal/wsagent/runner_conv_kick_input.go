@@ -163,6 +163,10 @@ func (c *conv) kickInput() {
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
+			// After the settlement, so its own record changes are not
+			// mistaken for new input: the startup scan's kick must not
+			// start this failed attempt a second time.
+			c.markFailedStart()
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })

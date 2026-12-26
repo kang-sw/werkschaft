@@ -512,6 +512,11 @@ type Runner struct {
 	// initial !publicationReady() check and kickDeferred.Store(true) to exercise
 	// the store-then-recheck boundary deterministically.
 	onDeferKick func()
+	// onScanned, when non-nil in tests, runs in the holder startup
+	// goroutine between markScanned and the startup scan's reconcile pass
+	// (and its processless kicks), to open that window deterministically.
+	// Set before Start; never written afterwards.
+	onScanned func()
 	// playbookCmds is Options.PlaybookCommands' list, read once
 	// (playbookCommands) under playbookMu.
 	playbookMu     sync.Mutex
