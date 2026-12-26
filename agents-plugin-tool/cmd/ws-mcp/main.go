@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
@@ -78,6 +80,15 @@ func main() {
 		case "daemon-start":
 			daemonStart(os.Args[2:])
 			return
+		case wsproctree.DashboardRelayCommand:
+			// The private launchd relay exists only on macOS; elsewhere the
+			// name stays an ordinary hosted CLI argument.
+			if runtime.GOOS == "darwin" {
+				if wsdashboard.DashboardRelayMain(os.Args[2:]) != nil {
+					os.Exit(1)
+				}
+				os.Exit(0)
+			}
 		case "mailbox":
 			if len(os.Args) > 2 && os.Args[2] == "wait" {
 				mailboxWait(os.Args[3:])
