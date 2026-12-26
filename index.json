@@ -661,6 +661,9 @@
     "261226-research-windows-fs-call-fixed-overhead": {
       "registered_at": "2026-12-25T15:42:09Z"
     },
+    "261227-bug-footer-alert-covers-usage-button-narrow": {
+      "registered_at": "2026-12-26T16:13:29Z"
+    },
     "261227-bug-launcher-hides-failed-frontend-build": {
       "registered_at": "2026-12-26T15:29:31Z",
       "lease": {
