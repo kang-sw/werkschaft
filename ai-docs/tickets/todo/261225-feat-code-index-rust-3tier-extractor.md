@@ -17,6 +17,8 @@ promoted: 2026-12-26
 
 ## Background
 
+**Paused 2026-12-26:** parked from `ready/` back to `todo/` per Owner `(7706)=a` (with `(7708)=a` naming the new tool). It stays parked until `261226-feat-code-symbols-tool-split-and-fixes` lands and a re-benchmark confirms positive ROI for further extractor expansion.
+
 Split out of Slice 3 by `(55)=a`. Slice 1's generic extractor (`extract_generic.go` `visitGeneric`) handles Rust definitions through the shared generic path (`extract.go` `visit` default case). The Office PC (`C0000146`) Rust benchmark (`p31`) failures were attributed by the P0 root cause (`p34`) to the grammar loader (`261225-bug-wsruntime-loadlanguage-postdecode-repairs`, `(67)=a`, now `.done/`).
 
 ### Post-P0 Office Re-measurement (2026-12-26, `(7684)=a`)
