@@ -590,6 +590,89 @@ func reviewMarkerJSONValue(state wsreview.LedgerState) reviewMarkerJSON {
 	return v
 }
 
+// reviewGateFacts are review.marker's candidate-scoped release-gate facts,
+// computed read-only from the folded ledger state.
+type reviewGateFacts struct {
+	candidate   string
+	unreviewed  int
+	eligibleCut string
+}
+
+// resolveReviewMarkerCandidate resolves review.marker's candidate argument to
+// a full commit SHA from local objects only. An option-looking value is refused
+// before it reaches Git.
+func resolveReviewMarkerCandidate(ctx context.Context, runner wsgit.Runner, root, candidate string) (string, error) {
+	if strings.HasPrefix(candidate, "-") {
+		return "", fmt.Errorf("review.marker: candidate %q must be a revision, not an option", candidate)
+	}
+	sha, err := wsreview.ResolveCommitLocal(ctx, runner, root, candidate)
+	if err != nil {
+		return "", fmt.Errorf("review.marker: candidate %q does not resolve to a local commit: %w", candidate, err)
+	}
+	return sha, nil
+}
+
+// computeReviewGateFacts derives the gate facts for a resolved candidate from
+// state. The unreviewed range is <frontier head>..<candidate> when the
+// frontier is found and all of the candidate's history otherwise. The eligible
+// cut is the frontier head only for a clearing pass/concern frontier (never a
+// bootstrap seed) with no pending fix witnesses that is an ancestor of or equal
+// to the candidate. Every Git inspection failure fails closed.
+func computeReviewGateFacts(ctx context.Context, runner wsgit.Runner, root string, state wsreview.LedgerState, candidateSHA string) (reviewGateFacts, error) {
+	facts := reviewGateFacts{candidate: candidateSHA}
+	if !state.Found {
+		n, err := wsreview.CountCommitsLocal(ctx, runner, root, "", candidateSHA)
+		if err != nil {
+			return reviewGateFacts{}, fmt.Errorf("review.marker: count commits reachable from candidate %s: %w", candidateSHA, err)
+		}
+		facts.unreviewed = n
+		return facts, nil
+	}
+	rawHead := state.EffectiveFrontier.Head
+	headSHA, err := wsreview.ResolveCommitLocal(ctx, runner, root, rawHead)
+	if err != nil {
+		return reviewGateFacts{}, fmt.Errorf("review.marker: frontier head %q does not resolve to a local commit: %w", rawHead, err)
+	}
+	n, err := wsreview.CountCommitsLocal(ctx, runner, root, headSHA, candidateSHA)
+	if err != nil {
+		return reviewGateFacts{}, fmt.Errorf("review.marker: count commits %s..%s: %w", headSHA, candidateSHA, err)
+	}
+	facts.unreviewed = n
+	switch state.EffectiveFrontier.Verdict {
+	case wsreview.VerdictPass, wsreview.VerdictConcern:
+	default:
+		return facts, nil
+	}
+	if len(state.PendingFixHeads) > 0 {
+		return facts, nil
+	}
+	ok, err := wsreview.IsAncestorLocal(ctx, runner, root, headSHA, candidateSHA)
+	if err != nil {
+		return reviewGateFacts{}, fmt.Errorf("review.marker: check frontier head %s against candidate %s: %w", headSHA, candidateSHA, err)
+	}
+	if ok {
+		facts.eligibleCut = headSHA
+	}
+	return facts, nil
+}
+
+// applyJSON adds the gate facts to review.marker's JSON value.
+func (f reviewGateFacts) applyJSON(v *reviewMarkerJSON) {
+	n := f.unreviewed
+	v.Candidate = f.candidate
+	v.UnreviewedCount = &n
+	v.EligibleCut = f.eligibleCut
+}
+
+// text renders the single text-mode gate-facts line.
+func (f reviewGateFacts) text() string {
+	cut := f.eligibleCut
+	if cut == "" {
+		cut = "none"
+	}
+	return fmt.Sprintf("gate facts: candidate %s, unreviewed_count %d, eligible_cut %s\n", f.candidate, f.unreviewed, cut)
+}
+
 // reviewMarkerClaimText renders review.marker's text-mode 2-cursor summary:
 // one line for open claims and one for pending fix witnesses, each only when
 // non-empty, so a claim-free ledger renders exactly as before.
