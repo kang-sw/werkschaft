@@ -372,6 +372,29 @@ async function exercise(browser, legacy) {
         assert(Math.abs(landed.top - landed.max) <= 1);
       }
     }
+
+    // A session swap with a dock stuck at the bottom: the outgoing viewport
+    // drops the pager's last reports, and the next board has no asks to
+    // report again, yet no dock reserve may follow it there.
+    await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
+      col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
+    });
+    await settled();
+    await page.waitForFunction(() => wbAskPager.dockReserve() > 0);
+    await tab.evaluate(() => document.querySelector('iframe.sframe.on').contentWindow.postMessage({ wsShell: 'swap', rid: 'livesession', path: '/s/livesession', hash: '', anchor: '' }, location.origin));
+    await page.waitForFunction(() => location.pathname === '/s/livesession' && !!document.querySelector('#bcol section.topic[data-topic="calm"]') && !document.querySelector('.wb-asks'));
+    await settled();
+    const swapped = await page.evaluate(() => {
+      const col = document.querySelector('#bcol'), s = col.style, reply = col.querySelector('.reply');
+      return { reserve: wbAskPager.dockReserve(), h: parseFloat(s.getPropertyValue('--board-h')), ins: parseFloat(s.getPropertyValue('--board-toolbar')),
+        usable: parseFloat(s.getPropertyValue('--board-usable')), reply: reply ? reply.getBoundingClientRect().height : 0 };
+    });
+    // --board-usable = h - toolbar - (6 + reply clearance + dock): the dock term is what remains.
+    const dockTerm = swapped.h - swapped.ins - swapped.usable - 6 - (swapped.reply ? swapped.reply + 14 : 0);
+    console.log('swap reserve', JSON.stringify({ ...swapped, dockTerm }));
+    assert.equal(swapped.reserve, 0, 'the swapped-in board has no dock reserve');
+    assert(Math.abs(dockTerm) <= 1, 'no dock reserve survives the session swap: ' + JSON.stringify({ ...swapped, dockTerm }));
     assert.deepEqual(errors, []);
   } catch (error) {
     console.error('anchor diagnostics', { legacy, errors, sockets }, await page?.evaluate(() => ({

@@ -99,6 +99,20 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		o.Sessions = &boardJSONPageFake{pageFake: o.Sessions.(*pageFake)}
 	})
 	writeTestPNG(t, filepath.Join(f.project, "relay.png"), color.RGBA{R: 40, G: 140, B: 220, A: 255})
+	if anchor {
+		// The session the anchor script swaps to: a board without open
+		// questions, so no dock reserve may follow it from boardsession.
+		calm := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{Name: "calm", Body: "<p>Calm board without open questions.</p>"}}}
+		board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(calm, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := f.src.page("livesession")
+		page.HasBoard = true
+		page.Board = board
+		f.src.setPage("livesession", page)
+		f.d.Index().Refresh()
+	}
 	var mu sync.Mutex
 	st := &wswhiteboard.State{}
 	tick := 0

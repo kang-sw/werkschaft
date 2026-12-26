@@ -421,6 +421,10 @@
       });
     });
     measureViewport();
+    // A reserve a dead viewport dropped (a session swap) or one sent to an
+    // earlier viewport generation goes out again, even to a board with no
+    // docks left to report it.
+    report();
   }
   st.scan = scan;
   // A bind of a node scans that node, not the board: the scopes a frame
@@ -430,8 +434,16 @@
     st.scopes = new Set();
     if (scopes.size) scan(scopes.has(d) ? [d] : Array.from(scopes));
   }
+  // While frames are paused (a background tab) scopes pile up: past a small
+  // cap they fold into one document scope, and a detached node is dropped.
+  var SCOPE_CAP = 24;
   st.queue = function (node) {
-    st.scopes.add(node && node.querySelectorAll ? node : d);
+    var scope = node && node.querySelectorAll ? node : d;
+    if (scope !== d && !scope.isConnected) return;
+    if (!st.scopes.has(d)) {
+      if (scope === d || st.scopes.size >= SCOPE_CAP) st.scopes = new Set([d]);
+      else st.scopes.add(scope);
+    }
     window.wsWritePhase(drainScans, { owner: st, key: "ask-pager-scan" });
   };
 
