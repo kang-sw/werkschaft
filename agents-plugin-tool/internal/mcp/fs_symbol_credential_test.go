@@ -19,11 +19,17 @@ import (
 // files) and the text tier to hide it exactly as raw fs.grep does.
 
 // fsSymbolProtectedCounts asserts one kind page: the definition names, the
-// confirmed and text counts, and that no protected marker appears in either
-// the JSON or the bounded text reply.
-func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs []string, wantConfirmed, wantText int, leaks ...string) {
+// confirmed and text counts (narrowText under respect_gitignore=true, when
+// the healthy index narrows the text tier; fullText under false, which keeps
+// the full fallback), and that no protected marker appears in either the
+// JSON or the bounded text reply.
+func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs []string, wantConfirmed, narrowText, fullText int, leaks ...string) {
 	t.Helper()
 	for _, ignore := range []bool{true, false} {
+		wantText := fullText
+		if ignore {
+			wantText = narrowText
+		}
 		args := fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", ignore)
 		out := fsSymbolCall(t, fx, args)
 		if got := fsSymbolDefNames(out); !slices.Equal(got, wantDefs) || out.Counts.Confirmed != wantConfirmed ||
@@ -79,17 +85,18 @@ func TestFSSymbolCredentialAliasSpellingsStayInvisible(t *testing.T) {
 	} {
 		// Each case starts from a warm index that serves the base's rows, so
 		// the hidden verdict comes from this call's Include and openers. The
-		// healthy index's text tier reads only the .txt files ((9123)).
+		// healthy index's text tier reads only the .txt files ((9123));
+		// respect_gitignore=false keeps the full fallback over every file.
 		t.Setenv("GH_CONFIG_DIR", unprotected)
 		fsSymbolProtectedCounts(t, fx, tc.name+" unprotected",
-			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 2)
+			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 2, 5)
 
 		t.Setenv("GH_CONFIG_DIR", tc.base)
 		if text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello"}); failed ||
 			strings.Contains(text, "ghconf") || !strings.Contains(text, "pub.txt") {
 			t.Fatalf("%s: raw grep does not hide the fixture: %v %s", tc.name, failed, text)
 		}
-		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 1,
+		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 1, 2,
 			"ghconf", "Secret", "Fresh", "token")
 	}
 }

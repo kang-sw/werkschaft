@@ -18,12 +18,13 @@ import (
 // text hits from wscodeindex.SearchText in the same scope ((41)b).
 //
 // Tier 3 is gated per path ((9123)): while the index is healthy (status
-// "") it reads only in-scope files whose language the index does not
-// extract (SkipIndexed); a degraded index keeps the full text fallback; an
-// outline (empty pattern) never runs it. Whenever Tier 3 is narrowed or
-// skipped by that policy a note points to fs.grep for raw text. The static
-// text-mode tip also names fs.grep, but JSON replies carry no tip, so the
-// note is the pointer both formats share.
+// "", no lower-bound or parse-failure note) and respect_gitignore holds, it
+// reads only in-scope files the index does not extract (SkipIndexed: other
+// languages and files over 2 MiB); otherwise it keeps the full text
+// fallback; an outline (empty pattern) never runs it. Whenever Tier 3 is
+// narrowed or skipped by that policy a note points to fs.grep for raw
+// text. The static text-mode tip also names fs.grep, but JSON replies carry
+// no tip, so the note is the pointer both formats share.
 
 const (
 	fsSymbolNoteNoManager   = "code index is not available in this server process"
@@ -37,7 +38,7 @@ const (
 	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
 	// fs.grep pointers of a skipped or narrowed text tier.
 	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
-	fsSymbolNoteTextNarrowed = "text tier skips files the code index extracts; raw text in them: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips source files the code index parses (up to 2 MiB); raw text in them: fs.grep"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
@@ -120,9 +121,13 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	// (9123): a healthy index serves every indexed-language path, so the
 	// text tier reads only the rest; a degraded one keeps the full fallback.
 	// A stream cut short (a lower-bound note: the scoped row cap, or the
-	// usage candidate-file cap) did not serve every path either, so it keeps
-	// the full fallback rather than answer a silent zero.
-	narrowed := res.Status == "" && !slices.ContainsFunc(res.Notes, wscodeindex.LowerBoundNote)
+	// usage candidate-file cap) did not serve every path either, nor did a
+	// reported parse failure, so either keeps the full fallback rather than
+	// answer a silent zero. Ignored files are never indexed, so
+	// respect_gitignore=false keeps it too (git's listing cannot tell an
+	// ignored path from an indexed one). SearchText itself keeps files too
+	// large for the index to extract.
+	narrowed := a.respectIgnore && res.ServedAll()
 	switch {
 	case a.outline:
 		// The index pages an outline itself (NextOffset zero at its end);

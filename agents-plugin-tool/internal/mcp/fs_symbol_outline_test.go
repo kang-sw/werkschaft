@@ -191,6 +191,36 @@ func TestCodeSymbolsHealthyIndexSkipsIndexedText(t *testing.T) {
 	}
 }
 
+// A healthy index narrows the text tier only to files it serves: an
+// indexed-language file too large to extract, and an ignored one under
+// respect_gitignore=false, still answer their text.
+func TestCodeSymbolsHealthyIndexKeepsUnservedText(t *testing.T) {
+	t.Parallel()
+	fx := fsSymbolGoFixture(t)
+	fsSymbolGatingFixture(t, fx)
+	// Past the index's 2 MiB extraction bound, within the text tier's 8 MiB.
+	mustWrite(t, fx.root, "gen/big.go", "package gen\n\nfunc HelloBig() {}\n"+strings.Repeat("// padding line\n", (2<<20)/16+1))
+	mustWrite(t, fx.root, ".gitignore", "ign/\n")
+	fsSymbolCommit(t, fx.root)
+	mustWrite(t, fx.root, "ign/c.go", "package ign\n\nfunc HelloIgn() {}\n")
+
+	big := fsSymbolCall(t, fx, fsSymbolQ("HelloBig", "kind", "fn"))
+	if big.IndexStatus != "" || big.Counts.Confirmed != 0 || big.Counts.Text == nil || *big.Counts.Text != 1 ||
+		!slices.Equal(fsSymbolTextFiles(big), []string{"gen/big.go"}) || !fsSymbolHasNote(big, fsSymbolNoteTextNarrowed) {
+		t.Fatalf("oversized indexed-language file: text files %q %+v", fsSymbolTextFiles(big), big)
+	}
+	// The narrowed tier still skips the small indexed file.
+	if got := fsSymbolTextFiles(fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn"))); !slices.Equal(got, []string{"conf.yaml", "docs/notes.md", "gen/big.go"}) {
+		t.Fatalf("narrowed text files %q", got)
+	}
+
+	ign := fsSymbolCall(t, fx, fsSymbolQ("HelloIgn", "kind", "fn", "respect_gitignore", false))
+	if ign.IndexStatus != "" || ign.Counts.Confirmed != 0 || !slices.Equal(fsSymbolTextFiles(ign), []string{"ign/c.go"}) ||
+		fsSymbolHasNote(ign, fsSymbolNoteTextNarrowed) {
+		t.Fatalf("ignored file under respect_gitignore=false: text files %q %+v", fsSymbolTextFiles(ign), ign)
+	}
+}
+
 func TestCodeSymbolsDegradedIndexKeepsFullTextFallback(t *testing.T) {
 	t.Parallel()
 	all := []string{"a.go", "conf.yaml", "docs/notes.md"}

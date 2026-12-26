@@ -120,15 +120,23 @@ func TestSearchTextSkipIndexed(t *testing.T) {
 		"cfg.yaml":    "k: hello\n",
 		"vendor/v.go": "package v // hello\n",
 		"app.min.js":  "hello()\n",
+		// Indexable, but over maxExtractSourceBytes: the index never maps
+		// it, so the text tier keeps it.
+		"gen/big.go": "package gen // hello\n" + strings.Repeat("// padding line\n", maxExtractSourceBytes/16+1),
 	}
 	repo := newGitRepo(t, files)
-	var want []string
-	for p := range files {
-		if !Indexable(p) {
+	var want, listed []string
+	for p, body := range files {
+		listed = append(listed, p)
+		if !Indexable(p) || len(body) > maxExtractSourceBytes {
 			want = append(want, p)
 		}
 	}
 	sort.Strings(want)
+	sort.Strings(listed)
+	if !Indexable("gen/big.go") || !slices.Contains(want, "gen/big.go") {
+		t.Fatal("gen/big.go is not an oversized indexable file; fixture assumption broken")
+	}
 	for _, p := range []string{"doc.md", "cfg.yaml"} {
 		if !slices.Contains(want, p) {
 			t.Fatalf("%s is indexable; fixture assumption broken", p)
@@ -147,7 +155,8 @@ func TestSearchTextSkipIndexed(t *testing.T) {
 	}
 	sort.Strings(got)
 	assertStrings(t, "rows", got, want...)
-	assertStrings(t, "include calls", log.paths(), want...)
+	// The skip follows Include and the Lstat that reads the size.
+	assertStrings(t, "include calls", log.paths(), listed...)
 	if n != len(want) {
 		t.Fatalf("count %d, want %d", n, len(want))
 	}

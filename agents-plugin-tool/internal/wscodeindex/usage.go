@@ -605,7 +605,7 @@ func (u *usageRun) result() UsageResult {
 			u.textOnly, maxExtractSourceBytes>>20))
 	}
 	if u.failed > 0 {
-		partial = append(partial, fmt.Sprintf("%d candidate files failed to parse; their matches are left to text search", u.failed))
+		partial = append(partial, fmt.Sprintf("%d"+usageParseFailedNoteSuffix, u.failed))
 	}
 	var parts []string
 	if u.skipped > 0 {

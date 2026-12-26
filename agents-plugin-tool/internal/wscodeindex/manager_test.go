@@ -539,6 +539,34 @@ func TestManagerMergeNotes(t *testing.T) {
 	}
 }
 
+// ServedAll holds only for a healthy result whose notes report no unserved
+// file: each note comes from its real producer, so a reworded note that the
+// check no longer recognizes fails here.
+func TestResultServedAll(t *testing.T) {
+	_, parseNotes := (&refresher{parseFailures: 2}).summary(snapshotConfig{})
+	usageNotes := (&usageRun{failed: 1, loader: &grammarLoader{}}).result().Notes
+	capNotes := (&pager{plan: &queryPlan{}, capped: true, rowCap: 7}).result().Notes
+	if len(parseNotes) != 1 || len(usageNotes) != 1 || len(capNotes) != 1 {
+		t.Fatalf("producer notes: refresh %q usage %q cap %q", parseNotes, usageNotes, capNotes)
+	}
+	_, healthy := (&refresher{}).summary(snapshotConfig{})
+	for _, tc := range []struct {
+		name string
+		res  Result
+		want bool
+	}{
+		{"healthy", Result{Notes: append(healthy, "an incidental note")}, true},
+		{"degraded", Result{Status: grammarPartial}, false},
+		{"row cap", Result{Notes: capNotes}, false},
+		{"refresh parse failure", Result{Notes: parseNotes}, false},
+		{"usage parse failure", Result{Notes: append([]string{"an incidental note"}, usageNotes...)}, false},
+	} {
+		if got := tc.res.ServedAll(); got != tc.want {
+			t.Errorf("%s: ServedAll() = %v, want %v (notes %q)", tc.name, got, tc.want, tc.res.Notes)
+		}
+	}
+}
+
 // The row cap note leads the merged notes however many snapshot and grammar
 // notes precede it, so the bound never drops it.
 func TestManagerMergeNotesKeepsRowCapFirst(t *testing.T) {

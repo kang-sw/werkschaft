@@ -4,6 +4,7 @@ package wscodeindex
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +27,33 @@ func LowerBoundNote(note string) bool {
 		}
 	}
 	return false
+}
+
+// Parse-failure note suffixes: a refresh's count of files whose parse failed
+// (stored with no symbols), and SearchUsage's count of candidate files whose
+// classification parse failed.
+const (
+	parseFailedNoteSuffix      = " files failed to parse and have no symbols"
+	usageParseFailedNoteSuffix = " candidate files failed to parse; their matches are left to text search"
+)
+
+// parseFailureNote reports whether note is a notice that some indexable
+// files failed to parse, so the index served no rows for them although
+// Status stays "": a refresh's parse-failure note or SearchUsage's.
+func parseFailureNote(note string) bool {
+	return strings.HasSuffix(note, parseFailedNoteSuffix) || strings.HasSuffix(note, usageParseFailedNoteSuffix)
+}
+
+// ServedAll reports whether r answered for every in-scope file the index
+// maps: Status "", no LowerBoundNote, and no parse-failure note. Only then
+// may a caller narrow the text fallback with Query.SkipIndexed. SearchUsage
+// parses its candidates on every search, so its parse-failure note is
+// exact; a refresh notes only the files it parsed itself, since a failed
+// blob is stored and never parsed again.
+func (r Result) ServedAll() bool {
+	return r.Status == "" && !slices.ContainsFunc(r.Notes, func(n string) bool {
+		return LowerBoundNote(n) || parseFailureNote(n)
+	})
 }
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
@@ -91,9 +119,13 @@ type Query struct {
 	// searches the whole worktree.
 	Scope     string
 	ScopeFile bool
-	// SkipIndexed, honored by SearchText only, leaves out every path
-	// Indexable reports true, so the text tier answers only files the index
-	// does not extract definitions from. Other searches ignore it.
+	// SkipIndexed, honored by SearchText only, leaves out every regular
+	// file Indexable reports true that is small enough for the index to
+	// extract (maxExtractSourceBytes), so the text tier answers only files
+	// the index does not extract definitions from. It does not tell mapped
+	// from unmapped paths: a caller sets it only for a file set the index
+	// maps (never respectIgnore false) and only while Result.ServedAll
+	// holds. Other searches ignore it.
 	SkipIndexed bool
 }
 

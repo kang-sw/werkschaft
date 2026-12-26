@@ -312,7 +312,9 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 	mustWrite(t, fx.root, "ign/c.go", "package ign\n\nfunc Hello3() {}\n")
 	mustWrite(t, fx.root, "ign/n.txt", "Hello3 text\n")
 	// The healthy index's text tier reads only files it does not extract
-	// ((9123)): the untracked sub/u.txt and, widened, the ignored ign/n.txt.
+	// ((9123)): the untracked sub/u.txt. respect_gitignore=false keeps the
+	// full fallback, since the index never maps ignored files: every file
+	// above, ign/c.go and ign/n.txt included.
 	mustWrite(t, fx.root, "sub/u.txt", "Hello7 text\n")
 
 	for _, tc := range []struct {
@@ -322,7 +324,7 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 		text int
 	}{
 		{"worktree", fsSymbolQ("Hello", "kind", "fn"), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 1},
-		{"ignored widen text only", fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", false), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 2},
+		{"ignored widen text only", fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", false), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 7},
 		{"path", map[string]any{"path": "sub", "pattern": "Hello", "kind": "fn"}, []string{"Hello5", "Hello6"}, 1},
 		{"glob basename", fsSymbolQ("Hello", "kind", "fn", "glob", "fresh.go"), []string{"Hello6"}, 0},
 		{"ignored path", map[string]any{"path": "ign", "pattern": "Hello", "kind": "fn"}, []string{}, 0},
@@ -340,6 +342,9 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 		if noIgnore != (tc.args["respect_gitignore"] == false) {
 			t.Errorf("%s: notes %q", tc.name, out.Notes)
 		}
+		if noIgnore && (!slices.Contains(fsSymbolTextFiles(out), "ign/c.go") || fsSymbolHasNote(out, fsSymbolNoteTextNarrowed)) {
+			t.Errorf("%s: ignored .go file without its text hit, or a narrowed note: files %q notes %q", tc.name, fsSymbolTextFiles(out), out.Notes)
+		}
 	}
 }
 
@@ -352,7 +357,8 @@ func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 	mustWrite(t, fx.root, "a.go", "package a\n\nfunc HelloPublic() {}\n")
 	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc HelloSecret() {}\n")
 	// The healthy index's text tier reads only files it does not extract
-	// ((9123)): pub.txt is its one visible hit.
+	// ((9123)): pub.txt is its one visible hit. respect_gitignore=false keeps
+	// the full fallback, which adds a.go.
 	mustWrite(t, fx.root, "pub.txt", "Hello pub\n")
 	fsSymbolCommit(t, fx.root)
 	mustWrite(t, fx.root, "ghconf/hosts.txt", "HelloSecret token\n")
@@ -370,14 +376,18 @@ func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 
 	for _, ignore := range []bool{true, false} {
 		args := fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", ignore)
+		wantText := 2
+		if ignore {
+			wantText = 1
+		}
 		out := fsSymbolCall(t, fx, args)
 		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{"HelloPublic"}) || out.Counts.Confirmed != 1 ||
-			*out.Counts.Text != 1 || out.IndexStatus != "" {
+			*out.Counts.Text != wantText || out.IndexStatus != "" {
 			t.Fatalf("respect_gitignore=%v: %+v", ignore, out)
 		}
 		delete(args, "format")
 		text, failed := fx.call("code.symbols", args)
-		if failed || !strings.Contains(text, "counts: {confirmed: 1, exact: 0, candidates: 0, text: 1}") {
+		if failed || !strings.Contains(text, fmt.Sprintf("counts: {confirmed: 1, exact: 0, candidates: 0, text: %d}", wantText)) {
 			t.Fatalf("text reply: %v %s", failed, text)
 		}
 		for _, leak := range []string{"ghconf", "Secret", "Fresh", "token"} {

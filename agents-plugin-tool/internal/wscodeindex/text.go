@@ -72,8 +72,8 @@ var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
 // Start = End = the one-based line number. A non-positive q.Limit counts
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
 // q.Kinds are ignored. q.Scope narrows git's listing through a literal
-// pathspec, and q.SkipIndexed leaves out every Indexable path ahead of
-// Include, uncounted and unread.
+// pathspec, and q.SkipIndexed leaves out every Indexable regular file the
+// index would read (at most maxExtractSourceBytes), uncounted and unread.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds. Any other error returns
@@ -288,8 +288,10 @@ type textScan struct {
 	root    string
 	re      *regexp.Regexp
 	include func(string) bool
-	// skipIndexed leaves out every path Indexable reports true, before any
-	// byte of it is read, as if Include excluded it.
+	// skipIndexed leaves out every Indexable regular file of at most
+	// maxExtractSourceBytes, before any byte of it is read, as if Include
+	// excluded it. A larger one is never extracted, so the text tier keeps
+	// it.
 	skipIndexed bool
 	open        func(string) (*os.File, error)
 	offset      int
@@ -339,9 +341,6 @@ func (s *textScan) file(rel string) error {
 		s.skipped++
 		return nil
 	}
-	if s.skipIndexed && Indexable(rel) {
-		return nil
-	}
 	if s.include != nil && !s.include(rel) {
 		return nil
 	}
@@ -357,6 +356,11 @@ func (s *textScan) file(rel string) error {
 		return nil
 	}
 	if !li.Mode().IsRegular() {
+		return nil
+	}
+	// The size test mirrors the index's own (lsTree, readChanged), which
+	// never maps a larger file.
+	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) {
 		return nil
 	}
 	if li.Size() > s.lim.fileBytes {

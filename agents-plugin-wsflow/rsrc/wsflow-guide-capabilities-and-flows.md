@@ -126,7 +126,8 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
   `ERROR`-touching), syntactic rather than LSP-resolved; a dotted match such
   as `obj\.Method` classifies its final identifier.
 - **Group C — zones (pattern required; hybrid live-file):** `code`, `comment`,
-  or `string` (the zone of the match's start byte).
+  or `string` (the zone of the match's start byte, or of its final identifier
+  for a dotted match).
 - **`match_in` and mixed arrays:** `match_in` applies to Group A only. Without
   a definition kind, `signature` and `all` are argument errors and `name` is a
   no-op. Arrays may mix groups: rows are unioned, sorted by tier, path, start,
@@ -138,10 +139,11 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
   `offset+limit`. Tuned languages are Go, TypeScript, TSX, JavaScript, and
   Python; other code grammars classify generically; other files are searched
   as text only. With a pattern, tier 3 text matches fill a short page only for
-  in-scope files whose language the index does not extract, or for every
-  in-scope file while the index is degraded (`index_status`: `downloading`,
-  `offline`, `disabled`, or `partial`); when tier 3 is skipped or narrowed, a
-  note points to `fs.grep` for raw text. When classified rows fill the page,
+  in-scope files the index does not extract (other languages, files over
+  2 MiB), or for every in-scope file while the index is degraded
+  (`index_status`: `downloading`, `offline`, `disabled`, or `partial`), reports
+  a parse failure, or `respect_gitignore=false` holds; when tier 3 is skipped
+  or narrowed, a note points to `fs.grep` for raw text. When classified rows fill the page,
   the text tier is skipped (`text: not_counted`; JSON omits `counts.text` and
   sets `text_counted: false`). Counts become lower bounds, with a leading note,
   when scoped definitions or usage rows reach the 50000-row cap, usage/zone

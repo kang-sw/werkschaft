@@ -14,12 +14,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// Readers racing a writer's refreshes and GC batches on one clone never see
-// a mix of mapping states, never return a version older than one a finished
-// search already returned (including a deleted file's rows), and never
-// fail. Run it under -race. The clone queue serializes every search's
-// refresh and query with the writer and each GC batch; queue_timing_test.go
-// (-tags timing) records why queries are not moved outside it.
+// Readers racing a writer's refreshes and GC batches on one clone see each
+// file at one whole version, never return a version older than one a
+// finished search already returned (including a deleted file's rows), and
+// never fail. The writer hints a.go and then b.go, so a search that takes
+// the hints in between may see a.go one version ahead of b.go, never more.
+// Run it under -race. The clone queue serializes every search's refresh and
+// query with the writer and each GC batch; queue_timing_test.go (-tags
+// timing) records why queries are not moved outside it.
 func TestManagerReadersRaceRefreshAndGC(t *testing.T) {
 	useFakeClock(t)
 	h := newManagerHarness(t, managerConfig{}, "go")
@@ -30,14 +32,16 @@ func TestManagerReadersRaceRefreshAndGC(t *testing.T) {
 		}
 		return a, b
 	}
-	expected := func(v int) []string {
-		out := []string{fmt.Sprintf("a.go:Ver%dAlpha", v), fmt.Sprintf("a.go:Ver%dBeta", v)}
-		if v%2 == 0 {
-			out = append(out, fmt.Sprintf("b.go:Ver%dGamma", v))
+	// mixed lists the rows of a.go at version va and b.go at vb.
+	mixed := func(va, vb int) []string {
+		out := []string{fmt.Sprintf("a.go:Ver%dAlpha", va), fmt.Sprintf("a.go:Ver%dBeta", va)}
+		if vb%2 == 0 {
+			out = append(out, fmt.Sprintf("b.go:Ver%dGamma", vb))
 		}
 		sort.Strings(out)
 		return out
 	}
+	expected := func(v int) []string { return mixed(v, v) }
 	a0, b0 := version(0)
 	repo := newGitRepo(t, map[string]string{"a.go": a0, "b.go": b0})
 	opts := h.opts(repo)
@@ -77,6 +81,19 @@ func TestManagerReadersRaceRefreshAndGC(t *testing.T) {
 		wg       sync.WaitGroup
 		gcRuns   atomic.Int32
 	)
+	// stop ends the readers and GC and waits for them, on success and on any
+	// t.Fatal alike, so no goroutine outlives the test.
+	stop := sync.OnceFunc(func() {
+		done.Store(true)
+		finished := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(finished)
+		}()
+		wstestutil.WaitSignal(t, "readers and gc stopped", finished)
+		h.m.release(c)
+	})
+	defer stop()
 	reader := func(id int) {
 		defer wg.Done()
 		for first := true; first || !done.Load(); first = false {
@@ -90,8 +107,13 @@ func TestManagerReadersRaceRefreshAndGC(t *testing.T) {
 			if len(names) > 0 {
 				fmt.Sscanf(strings.TrimPrefix(names[0], "a.go:Ver"), "%d", &v)
 			}
-			if want := expected(v); v < before || strings.Join(names, ",") != strings.Join(want, ",") {
-				t.Errorf("reader %d: rows %q (version %d) after version %d was observed; want one consistent version >= %d",
+			got := strings.Join(names, ",")
+			// b.go may lag a.go by one version, unless that version is
+			// older than one already observed.
+			consistent := got == strings.Join(expected(v), ",") ||
+				(v-1 >= before && got == strings.Join(mixed(v, v-1), ","))
+			if v < before || !consistent {
+				t.Errorf("reader %d: rows %q (a.go version %d) after version %d was observed; want each file at one version >= %d",
 					id, names, v, before, before)
 				return
 			}
@@ -131,14 +153,7 @@ func TestManagerReadersRaceRefreshAndGC(t *testing.T) {
 		assertStrings(t, fmt.Sprintf("writer version %d", v), got, expected(v)...)
 		observed.Store(int64(v))
 	}
-	done.Store(true)
-	finished := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(finished)
-	}()
-	wstestutil.WaitSignal(t, "readers and gc stopped", finished)
-	h.m.release(c)
+	stop()
 	if gcRuns.Load() == 0 {
 		t.Fatal("no gc cycle ran during the race")
 	}
