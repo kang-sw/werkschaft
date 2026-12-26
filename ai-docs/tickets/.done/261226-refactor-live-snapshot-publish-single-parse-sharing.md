@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 572b727915bcb565
 sage-review-completeness-reviewed: 572b727915bcb565
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Share One Immutable Parsed Live Snapshot Across Daemon and Session Caches
@@ -81,3 +82,50 @@ Scope note: this refactor reduces steady-state allocation churn and `d.live.mu` 
    - Immutability & fold-isolation test verifying `d.snapshots` (`folded=true`) and `src.snapshots` (`folded=false`) do not race or alias mutable wrapper fields.
    - Targeted `go test -race -run '^...'` across touched snapshot publish/read/overlay tests.
    - Microbenchmark (`go test -bench ... -benchmem`) comparing before vs after `B/op` and `allocs/op` on the two-cache publish path, recorded in Result. The benchmark and tests close the phase. Live evidence does not gate closure: Result gives instructions for capturing `python3 scripts/dev.py pprof heap` (or `allocs`) and `/api/self/metrics` before and after the deployment, and includes the captures if they were taken.
+
+### Result (dc5b814ead) - 2026-12-26
+
+Each live snapshot publish now marshals and parses the document once, and both snapshot caches store the same parsed data. This lowers steady allocation and shortens the `d.live.mu` hold. It does not address or explain the daemon memory steps seen on 2026-12-26 (the 12:17Z RSS step included).
+
+**What landed** (`93cad9af41` production, `38bcb58557` tests and benchmark, `dc5b814ead` review repairs)
+
+- `LiveSnapshot` is the per-publish value: a pointer to the shared parsed document plus this publish's `UpdatedAt` and `InProcessLive`. `LiveSnapshotHolder.SetLiveSnapshot` takes it instead of a raw `wslive.Snapshot`; `NewLiveSnapshot` builds one for `internal/mcp` tests.
+- `publishLive` parses for the daemon cache and returns the `LiveSnapshot`; the source cache stores it with `SetLiveParsed`. `storeLive` makes a private wrapper in each cache, so `UpdatedAt`, `InProcessLive` and `folded` are never written to shared data. `folded` is not handed over: the source cache always stores false.
+- A failed marshal or parse hands nothing to the holder, and both caches keep their prior copies. With no daemon cache the holder still gets a parsed copy.
+- Compile-time assertions cover `agentSessions` and `*DashboardSessionSource`.
+- The two caches stay separate, and publish cadence, lock order and all wire and store formats are unchanged (T0).
+
+**Reader audit.** No production code writes into a cached snapshot. The correctness reviewer read the HUD, conversation and tier-badge bodies line by line, with their helpers and the template functions, and looked for in-place sorts and for appends to a shared slice. Go templates cannot assign to their data, and no template function mutates its argument. `page_reader.go` after line 400, `page_regions.go` after line 130 and `pageview_rail_build.go` were checked by pattern search, not line by line. The reviewer also checked replacement, eviction and close while a reader keeps the old value: each only drops or swaps a map entry, so the retained value stays unchanged.
+
+**Tests**
+
+- `go test -race` on wsl-build passes for `TestLiveShare*` (parse counts, fold isolation, failed publish, change reporting, concurrent readers), `TestSetLive*` and `TestSnapshotLastKnown*`. The two `internal/mcp` snapshot tests passed under `-race` at `38bcb58557`; the repair commit touches no `internal/mcp` file and no production code.
+- Parse count per publish through `daemonLiveSlot.Publish`: 1 for a content change, 0 for an identical heartbeat.
+- Red check: stamping the shared value in place gave 27 race reports and failed 4 of the 5 `TestLiveShare*` tests.
+- Targeted regression runs at `38bcb58557`: 341 `wsdashboard` tests, 197 `internal/mcp` `TestDashboard*` tests (1 skip, `TestDashboardFolderIdleCPUFixture`) and the `wsagent` `TestRecord*` tests pass. No unfiltered full-package run was made.
+
+**Fixture results: allocation per two-cache publish.** Medians of 6 runs per commit, run alternately on wsl-build (go1.23.12), base `dc04a4a52f` against `38bcb58557`. These come from synthetic snapshots, not the live daemon.
+
+| Publish | kB before | kB after | allocs before | allocs after | time before | time after |
+|---|---|---|---|---|---|---|
+| content, small | 226.0 | 114.4 | 4450 | 2233 | 319 us | 162 us |
+| content, large | 1133.6 | 568.4 | 15380 | 7697 | 1527 us | 769 us |
+| heartbeat, small | 15.8 | 8.8 | 38 | 25 | not recorded | not recorded |
+| heartbeat, large | 102.2 | 52.1 | 38 | 25 | not recorded | not recorded |
+
+**Fixture results: `d.live.mu` hold per publish.** Medians of 6 runs per commit in a separate instrumented run on the same host. Runs vary by up to about 3 times, so read these as roughly half, not as exact ratios.
+
+| Publish | before | after |
+|---|---|---|
+| content, small | 534 us | 231 us |
+| content, large | 2212 us | 1063 us |
+| heartbeat, small | 37 us | 19 us |
+| heartbeat, large | 194 us | 74 us |
+
+**Review.** Round 1 ran correctness, fit, test and performance at large over `dc04a4a52f..38bcb58557`: all clean, 5 minor notes. The repair commit closes all five. Round 2 at large over `38bcb58557..dc5b814ead` is clean with nothing remaining.
+
+**Live capture (not taken).** Before and after the deployment, at similar load and daemon uptime:
+
+1. `python3 scripts/dev.py pprof allocs --out <file>` and `python3 scripts/dev.py pprof heap --out <file>`.
+2. Save `/api/self/metrics` at the same moment.
+3. Compare the share of `parseSnapshot` and the snapshot marshal under `daemonLiveSlot.Publish` in the two allocs profiles. The source cache's `SetLiveSnapshot` branch should no longer contain either.

@@ -16,7 +16,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
-	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 )
@@ -987,9 +986,10 @@ type DashboardSessionSource struct {
 }
 
 var (
-	_ wsdashboard.CounterSource     = (*DashboardSessionSource)(nil)
-	_ wsdashboard.LiveSessionSource = (*DashboardSessionSource)(nil)
-	_ wsdashboard.SessionForgetter  = (*DashboardSessionSource)(nil)
+	_ wsdashboard.CounterSource      = (*DashboardSessionSource)(nil)
+	_ wsdashboard.LiveSessionSource  = (*DashboardSessionSource)(nil)
+	_ wsdashboard.LiveSnapshotHolder = (*DashboardSessionSource)(nil)
+	_ wsdashboard.SessionForgetter   = (*DashboardSessionSource)(nil)
 )
 
 // Counters returns the source's counters (wsdashboard.CounterSource): the
@@ -1041,9 +1041,9 @@ func (src *DashboardSessionSource) ForgetSession(replyID string) {
 
 // SetLiveSnapshot implements wsdashboard.LiveSnapshotHolder: the change
 // detector's snapshot reads (HashLiveStores) follow a hosted session's
-// in-memory copy.
-func (src *DashboardSessionSource) SetLiveSnapshot(stateDir, replyID string, snap wslive.Snapshot) {
-	src.snapshots.SetLive(stateDir, replyID, snap)
+// in-memory copy, storing the daemon's parse without parsing again.
+func (src *DashboardSessionSource) SetLiveSnapshot(stateDir, replyID string, live wsdashboard.LiveSnapshot) {
+	src.snapshots.SetLiveParsed(stateDir, replyID, live)
 }
 
 // ClearLiveSnapshot implements wsdashboard.LiveSnapshotHolder.
