@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -457,5 +458,110 @@ func TestCoreShardRetirementParkingClassification(t *testing.T) {
 		if tc.err == nil && (pins.unacked != 1 || len(pins.entries) != 1 || pins.entries[0] != id) {
 			t.Fatalf("%s: pins=%+v", tc.name, pins)
 		}
+	}
+}
+
+// The first child that is not exited decides between parking (live) and
+// retrying (reserved), whatever precedes or follows it, and the pins count the
+// whole inventory.
+func TestCoreShardFinalInventoryMixedOrder(t *testing.T) {
+	f := newCoreShardFixture(t)
+	running := core.Status{State: "running"}
+	reserved := core.Status{State: "reserved"}
+	unacked := core.Status{State: "exited"}
+	acked := core.Status{State: "exited", Acked: true}
+	for _, tc := range []struct {
+		name          string
+		children      []core.Status
+		want          error
+		live, unacked int
+	}{
+		{"live before reserved", []core.Status{running, reserved}, errInventoryLive, 2, 0},
+		{"reserved before live", []core.Status{reserved, running}, errInventoryReserved, 2, 0},
+		{"unacked before live", []core.Status{unacked, running}, errInventoryLive, 1, 1},
+		{"acked around unacked", []core.Status{acked, unacked, acked}, errInventoryUnacked, 0, 1},
+		{"acked only", []core.Status{acked, acked}, nil, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var children []core.Status
+			var pinning []string
+			for i, st := range tc.children {
+				st.ChildID = fmt.Sprintf("%s:%d", f.s.Endpoint().ID, i+1)
+				children = append(children, st)
+				if st.State != "exited" || !st.Acked {
+					pinning = append(pinning, st.ChildID)
+				}
+			}
+			f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+				if op != "list" {
+					return b, nil
+				}
+				var rep struct {
+					ID     uint64         `json:"request_id"`
+					OK     bool           `json:"ok"`
+					Result core.Inventory `json:"result"`
+				}
+				if err := json.Unmarshal(b, &rep); err != nil {
+					return nil, err
+				}
+				rep.Result.Children = children
+				out, err := json.Marshal(rep)
+				return append(out, '\n'), err
+			})
+			defer f.wire.setReply(nil)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			pins, err := finalCoreShardInventory(ctx, f.c)
+			if !errors.Is(err, tc.want) || errors.Is(err, errInventoryReserved) != (tc.want == errInventoryReserved) {
+				t.Fatalf("err=%v, want %v", err, tc.want)
+			}
+			if pins.live != tc.live || pins.unacked != tc.unacked || !slices.Equal(pins.children, pinning) || len(pins.entries) != 0 {
+				t.Fatalf("pins=%+v, want live=%d unacked=%d children=%v", pins, tc.live, tc.unacked, pinning)
+			}
+		})
+	}
+}
+
+// One undurable exited entry parks the generation, yet every reservation the
+// final inventory proved gone is still retired, and only the undurable entry
+// is reported as a pin.
+func TestCoreShardRetirementParkingRetiresReservedEntries(t *testing.T) {
+	f := newCoreShardFixture(t)
+	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	coreShardSpawn(t, f, f.h, id)
+	c := f.g.clients[harnessRole]
+	f.h.mu.Lock()
+	e := f.h.entries[id]
+	state := e.status.State
+	e.status.State = "exited"
+	var reserved []string
+	for i := range 2 {
+		st := core.Status{ChildID: fmt.Sprintf("gone-tenant:%d", i+1), State: "reserved"}
+		reserved = append(reserved, f.h.entryKindLocked(f.g, st, "shard").id)
+	}
+	f.g.shard.cancelRetry()
+	f.g.shard.revision++
+	revision := f.g.shard.revision
+	f.g.retiring = true
+	f.h.mu.Unlock()
+
+	ready, pins := f.h.coreShardReadyForShutdown(f.g, c, revision, retirementPins{}, nil)
+
+	f.h.mu.Lock()
+	parked := f.g.shard.checked == revision && f.g.shard.retry == nil && !f.g.retiring
+	kept := f.h.entries[id] == e
+	var left []string
+	for _, r := range reserved {
+		if f.h.entries[r] != nil {
+			left = append(left, r)
+		}
+	}
+	e.status.State = state
+	f.h.mu.Unlock()
+	if ready || !parked || !kept || len(left) != 0 {
+		t.Fatalf("ready=%v parked=%v undurable kept=%v reserved left=%v", ready, parked, kept, left)
+	}
+	if !slices.Equal(pins.entries, []string{id}) || pins.unacked != 1 {
+		t.Fatalf("pins=%+v, want only entry %s unacked", pins, id)
 	}
 }

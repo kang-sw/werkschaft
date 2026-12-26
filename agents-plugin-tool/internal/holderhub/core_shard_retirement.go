@@ -38,15 +38,12 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 		g.liveClientLocked() == c && g.shard.revision == revision && g.setupUsers == 0 && g.inflight == 0
 	if current && err == nil {
 		for _, e := range h.entries {
-			if e.generation != g || !e.coreShard || e.status.Acked {
-				continue
-			}
-			if e.status.State == "reserved" {
+			if e.pinsRetirementLocked(g) {
+				pins.entries = append(pins.entries, e.id)
+			} else if e.generation == g && e.coreShard && !e.status.Acked && e.status.State == "reserved" {
 				// The final correlated inventory contains no reservations and
 				// g.retiring prevents a waiting Spawn from entering admission.
 				h.retireEntryLocked(e)
-			} else if !e.shardDurable {
-				pins.entries = append(pins.entries, e.id)
 			}
 		}
 		if len(pins.entries) == 0 {
@@ -67,7 +64,7 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 				// The inventory parked the generation: name the hub entries
 				// that would pin it too, without retiring any.
 				for _, e := range h.entries {
-					if e.generation == g && e.coreShard && !e.status.Acked && e.status.State != "reserved" && !e.shardDurable {
+					if e.pinsRetirementLocked(g) {
 						pins.entries = append(pins.entries, e.id)
 					}
 				}
@@ -83,6 +80,13 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 		}
 	}
 	return false, pins
+}
+
+// pinsRetirementLocked reports whether e is a child of g whose result is
+// neither acknowledged nor durable, so g cannot retire yet. A reservation is
+// not one: retirement decides it separately. The caller holds Hub.mu.
+func (e *entry) pinsRetirementLocked(g *generation) bool {
+	return e.generation == g && e.coreShard && !e.status.Acked && e.status.State != "reserved" && !e.shardDurable
 }
 
 // maxLoggedPins bounds the IDs of each kind written in one parking line.

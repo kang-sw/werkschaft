@@ -227,6 +227,30 @@ func TestCoreShardSupersededNonTenantCoreTakesNoTenantRPC(t *testing.T) {
 	}
 }
 
+// syntheticHolder adds a holder on a synthetic generation to a Hub that never
+// contacts it; both are removed before Close.
+func syntheticHolder(t *testing.T, h *Hub, kind, hash string, drainOnly bool) string {
+	t.Helper()
+	g := &generation{record: core.Record{ID: strings.Repeat("9", 32), Kind: kind, BinaryHash: hash}}
+	holder := "gp-synthetic"
+	if kind == "core" {
+		holder = "gc-synthetic"
+	}
+	h.mu.Lock()
+	h.generations[g.record.ID] = g
+	h.drainOnly[g.record.ID] = drainOnly
+	h.entries[holder] = &entry{id: holder, generation: g}
+	h.mu.Unlock()
+	t.Cleanup(func() {
+		h.mu.Lock()
+		delete(h.entries, holder)
+		delete(h.generations, g.record.ID)
+		delete(h.drainOnly, g.record.ID)
+		h.mu.Unlock()
+	})
+	return holder
+}
+
 func TestCoreShardHolderSuperseded(t *testing.T) {
 	f := newCoreShardFixture(t)
 	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
@@ -246,34 +270,13 @@ func TestCoreShardHolderSuperseded(t *testing.T) {
 	delete(f.h.drainOnly, f.g.record.ID)
 	f.h.mu.Unlock()
 
-	// Synthetic generations on Hubs that never contact them; removed before Close.
-	synthetic := func(h *Hub, kind, hash string, drainOnly bool) string {
-		g := &generation{record: core.Record{ID: strings.Repeat("9", 32), Kind: kind, BinaryHash: hash}}
-		holder := "gp-synthetic"
-		if kind == "core" {
-			holder = "gc-synthetic"
-		}
-		h.mu.Lock()
-		h.generations[g.record.ID] = g
-		h.drainOnly[g.record.ID] = drainOnly
-		h.entries[holder] = &entry{id: holder, generation: g}
-		h.mu.Unlock()
-		t.Cleanup(func() {
-			h.mu.Lock()
-			delete(h.entries, holder)
-			delete(h.generations, g.record.ID)
-			delete(h.drainOnly, g.record.ID)
-			h.mu.Unlock()
-		})
-		return holder
-	}
 	pty := coreShardNewBoot(t, f, "eeeeffff00001111")
-	if pty.HolderSuperseded(synthetic(pty, "pty", strings.Repeat("8", 64), true)) {
+	if pty.HolderSuperseded(syntheticHolder(t, pty, "pty", strings.Repeat("8", 64), true)) {
 		t.Fatal("non-Core holder reported superseded")
 	}
 	noCore := New(Options{Legacy: wsholder.New(wsholder.Options{Dir: t.TempDir()})})
 	t.Cleanup(noCore.Close)
-	if noCore.HolderSuperseded(synthetic(noCore, "core", strings.Repeat("8", 64), false)) {
+	if noCore.HolderSuperseded(syntheticHolder(t, noCore, "core", strings.Repeat("8", 64), false)) {
 		t.Fatal("empty expected hash reported superseded")
 	}
 }
@@ -281,9 +284,10 @@ func TestCoreShardHolderSuperseded(t *testing.T) {
 func TestCoreShardHolderCoreState(t *testing.T) {
 	f := newCoreShardFixture(t)
 	id := coreShardLaunch(t, f.h, wsholder.ShardKey{Harness: "agy"})
+	hub := f.h
 	check := func(holder string, known, superseded bool) {
 		t.Helper()
-		if k, s := f.h.HolderCoreState(holder); k != known || s != superseded {
+		if k, s := hub.HolderCoreState(holder); k != known || s != superseded {
 			t.Fatalf("HolderCoreState(%q)=(%v,%v), want (%v,%v)", holder, k, s, known, superseded)
 		}
 	}
@@ -293,4 +297,17 @@ func TestCoreShardHolderCoreState(t *testing.T) {
 	f.h.drainOnly[f.g.record.ID] = true
 	f.h.mu.Unlock()
 	check(id, true, true)
+
+	// A non-Core entry, and a Core entry whose generation is no longer
+	// current, are not known: a caller that must fail closed blocks on them.
+	hub = coreShardNewBoot(t, f, "eeeeffff00001111")
+	check(syntheticHolder(t, hub, "pty", strings.Repeat("8", 64), true), false, false)
+	hub = coreShardNewBoot(t, f, "2222333344445555")
+	old := syntheticHolder(t, hub, "core", strings.Repeat("8", 64), false)
+	check(old, true, true)
+	hub.mu.Lock()
+	record := hub.entries[old].generation.record
+	hub.generations[record.ID] = &generation{record: record}
+	hub.mu.Unlock()
+	check(old, false, false)
 }
