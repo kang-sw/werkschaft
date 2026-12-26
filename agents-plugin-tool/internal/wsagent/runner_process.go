@@ -789,6 +789,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	c.setStatus(func() {
 		c.proc = proc
 		c.procGen++
+		c.failedStart = nil
 		c.startCredGen = startCredGen
 		c.workerApprovalProfile = &def
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto

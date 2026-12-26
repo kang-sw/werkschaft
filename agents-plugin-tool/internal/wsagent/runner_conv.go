@@ -807,6 +807,14 @@ type conv struct {
 	// permission admission (childAdmission): the input stays, and the
 	// child counts as asleep. Under mu.
 	wakeRefused bool
+	// failedStart is the input stamp taken when the last start failed on
+	// kickInput's generic startProcess failure branch (it settled
+	// TurnFailed), or nil. While the conversation's input still matches it,
+	// the startup scan's processless kick skips the conversation
+	// (scanSkipsFailedStart): the held input waits for new input instead of
+	// a second start of the attempt that already failed and was reported.
+	// An installed process clears it. In-memory only. Under mu.
+	failedStart *inputStamp
 	// releasedCheckout is the checkout whose completed release ended this
 	// spawned conversation's binding, once the runner knows it (from the
 	// runner's in-memory releases, a release's notice, or a refused start);
