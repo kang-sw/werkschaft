@@ -25,6 +25,7 @@ const scriptName = "ws-do.js"
 func Run(ctx context.Context, opts RunOptions) (result Result) {
 	l := normalizeLimits(opts.Limits)
 	start := l.Now()
+	result.sanitize = opts.Sanitize
 	defer func() {
 		result.TotalMS = max(0, l.Now().Sub(start).Milliseconds())
 		if result.Err != nil {
@@ -41,10 +42,10 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 				// diagnostic, no trace, and no whitespace normalization.
 				result.Formatted = result.SplitBaseRefusal
 			} else {
-				result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+				result.Formatted = formatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l, opts.Sanitize)
 			}
 		} else {
-			result.Formatted = formatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, opts.Trace))
+			result.Formatted = formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, opts.Trace), nil, opts.Sanitize)
 		}
 	}()
 	total := 0
