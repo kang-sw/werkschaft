@@ -667,10 +667,11 @@ type conv struct {
 	replayGap      bool
 	replayBoundary bool
 	// replayTurnGap narrows replayGap to losses that may include records of
-	// the open worker turn. replayStartKept is set when the records after
-	// the last loss reach back past the open turn's start.
+	// the open worker turn. replayStartKept and replayStartLost record what
+	// the first turn boundary after the last loss shows of that turn's start.
 	replayTurnGap   bool
 	replayStartKept bool
+	replayStartLost bool
 	wrapHold        bool
 	wrapTurnSeen    bool
 	wrapGraceC      <-chan time.Time

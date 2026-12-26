@@ -45,6 +45,7 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 	}
 	rec.setTurnStartSeq(max(c.seq, c.lineOpen))
 	if reportable {
+		rec.markCodexPrompt()
 		// The union segment starts with this turn (existing segments from
 		// an overlapping wait keep their earlier start).
 		openActivitySegment(rec, startedAt)

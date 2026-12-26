@@ -881,7 +881,7 @@ func (*codexProcess) recoveryStreamOwnsSettlement() bool { return true }
 
 // replayNeedsTurnStart: codexMapper drops items of any turn but turnID, which
 // only turn/started sets.
-func (*codexProcess) replayNeedsTurnStart() bool { return true }
+func (*codexProcess) replayNeedsTurnStart() {}
 
 func codexEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "codex", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}

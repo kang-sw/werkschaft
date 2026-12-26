@@ -425,9 +425,13 @@ type Record struct {
 	TurnStartSeq      uint64 `json:"turn_start_seq,omitempty"`
 	// TurnStartSeq also identifies the task across holder changes. Only
 	// its original holder can use that sequence as a replay boundary.
-	TurnStartHolderID string          `json:"turn_start_holder_id,omitempty"`
-	Voided            uint64          `json:"voided,omitempty"`
-	Steered           []steeredReport `json:"steered_reports,omitempty"`
+	TurnStartHolderID string `json:"turn_start_holder_id,omitempty"`
+	// CodexPromptSeq equals TurnStartSeq while an ordinary Codex prompt
+	// sent at that boundary has shown no turn start, so records lost
+	// through it cannot include one (codexStartPending).
+	CodexPromptSeq uint64          `json:"codex_prompt_seq,omitempty"`
+	Voided         uint64          `json:"voided,omitempty"`
+	Steered        []steeredReport `json:"steered_reports,omitempty"`
 	// UnansweredInputs and its referenced bodies are top-level members
 	// so older writers preserve both when rebuilding their steer queues.
 	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`

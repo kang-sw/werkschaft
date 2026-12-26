@@ -352,7 +352,7 @@ type recoveryStreamSettlementOwner interface {
 // it saw that turn start. A steer can promote a running internal turn after
 // its start, so losing records before the boundary can still lose the reply.
 type turnStartDependent interface {
-	replayNeedsTurnStart() bool
+	replayNeedsTurnStart()
 }
 
 // workerRecoverer reconciles a worker's saved messages after a replay gap.

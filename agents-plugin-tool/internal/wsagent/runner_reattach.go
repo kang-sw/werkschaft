@@ -499,7 +499,8 @@ func (c *conv) hasReplayContinuation() bool {
 func (c *conv) clearReplay() {
 	c.replaying, c.replayAsked = false, false
 	c.replayGap, c.replayTurnGap = false, false
-	c.replayBoundary, c.replayStartKept = false, false
+	c.replayBoundary = false
+	c.replayStartKept, c.replayStartLost = false, false
 }
 
 // replayDone ends a rejoin: the state the holder's records rebuilt is
@@ -514,7 +515,8 @@ func (c *conv) replayDone(lost bool) {
 	defer c.r.signalMigrationReplaySettled(c)
 	trimmed := lost || c.replayGap
 	lost = lost || c.replayTurnGap
-	if p, ok := c.proc.(turnStartDependent); ok && trimmed && !c.replayStartKept && p.replayNeedsTurnStart() {
+	rec := c.record()
+	if _, ok := c.proc.(turnStartDependent); ok && trimmed && !c.replayStartKept && !rec.codexStartPending() {
 		lost = true
 	}
 	boundary := c.replayBoundary

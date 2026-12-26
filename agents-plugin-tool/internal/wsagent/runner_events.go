@@ -58,10 +58,20 @@ func (c *conv) handle(ev Event) {
 			}
 		}()
 	}
-	// A turn's records are lost only as a prefix, so a start, or an end from
-	// before the task, proves that no later start is missing.
-	if c.replaying && (ev.TurnStart || ev.TurnEnd && beforeTask) {
-		c.replayStartKept = true
+	// The first turn boundary replayed after a loss tells whether the open
+	// turn's start survived: a start, or anything from before the task, means
+	// it did. An end of this task with no start before it means it is gone,
+	// and a later turn's start must not stand in for it.
+	if c.replaying && !c.replayStartKept && !c.replayStartLost && (ev.TurnStart || ev.TurnEnd) {
+		c.replayStartKept = ev.TurnStart || beforeTask
+		c.replayStartLost = !c.replayStartKept
+	}
+	// Persisted by the record's next write: a marker left behind is harmless,
+	// since a loss reaching past its boundary is never excused.
+	if (ev.TurnStart || ev.TurnEnd) && !beforeTask && c.rec.CodexPromptSeq != 0 {
+		c.mu.Lock()
+		c.rec.CodexPromptSeq = 0
+		c.mu.Unlock()
 	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
@@ -166,7 +176,8 @@ func (c *conv) handle(ev Event) {
 	case ev.ReplayGap:
 		c.summaryGap = true
 		if c.replaying {
-			c.replayGap, c.replayBoundary, c.replayStartKept = true, false, false
+			c.replayGap, c.replayBoundary = true, false
+			c.replayStartKept, c.replayStartLost = false, false
 			c.replayTurnGap = c.replayTurnGap || !ev.lossBeforeTurn
 		}
 	case ev.SessionID != "":
