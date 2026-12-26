@@ -9,12 +9,12 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, ctl, shots] = process.argv.slice(2);
 
 const TEXT = {
-  en: { ended: /already ended/, stopped: /Stopped/, notifying: /notifying/, notified: /agent notified/, notFailed: /NOT notified/, gap: /earlier output was dropped/, exit0: /exited with code 0/, copyfail: /Copy failed/, copied: /Copied/ },
-  ko: { ended: /이미 종료/, stopped: /중지됨/, notifying: /알리는 중/, notified: /알림 전송/, notFailed: /알림 실패/, gap: /이전 출력은 버려졌습니다/, exit0: /종료 코드 0로 끝남/, copyfail: /복사 실패/, copied: /복사됨/ },
+  en: { ended: /already ended/, stopped: /Stopped/, gap: /earlier output was dropped/, exit0: /exited with code 0/, copyfail: /Copy failed/, copied: /Copied/ },
+  ko: { ended: /이미 종료/, stopped: /중지됨/, gap: /이전 출력은 버려졌습니다/, exit0: /종료 코드 0로 끝남/, copyfail: /복사 실패/, copied: /복사됨/ },
 };
 const post = (p, b) => fetch(ctl + p, { method: 'POST', body: JSON.stringify(b || {}) }).then(r => r.json());
 const get = p => fetch(ctl + p).then(r => r.json());
-const J = (id, command, o = {}) => Object.assign({ id, tool: 'exec.shell', command, cwd: 'web/', state: 'running', origin: 'agent', started_at: Date.now() - 90000, ended_at: 0 }, o);
+const J = (id, command, o = {}) => Object.assign({ id, tool: 'exec.shell', command, cwd: 'web/', state: 'running', origin: 'user', started_at: Date.now() - 90000, ended_at: 0 }, o);
 const waitStat = async (pred, ms, what) => { for (let t = 0; t < ms; t += 25) { const st = await get('/stats'); if (pred(st)) return st; await sleep(25); } assert.fail('timeout waiting for ' + what + ': ' + JSON.stringify(await get('/stats'))); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const report = [];
@@ -192,6 +192,17 @@ async function run(browser, { lang, scheme }) {
   console.log('--- ' + tag);
   await fakeBadges(view, { ib: true, sub: '3' });
 
+  // ORIGIN: the owner strip and its peek hold the user's own jobs only; agent jobs belong to the subtree monitor.
+  await sect('ORIGIN', async () => {
+    await setJobs([J('exec_oa', 'agent work', { origin: 'agent', started_at: Date.now() - 20000 }), J('exec_ou', 'user work', { started_at: Date.now() - 10000 })]);
+    await view.waitForSelector('.xgroup .xchip[data-xid="exec_ou"]');
+    assert.equal(await view.locator('.xgroup .xchip[data-xid="exec_oa"]').count(), 0, 'ORIGIN: an agent job has no chip');
+    await openChip(view, 'exec_ou');
+    const tabs = await view.evaluate(() => [...document.querySelectorAll('.xpeek .xp-tab[data-xtab]')].map(n => n.getAttribute('data-xtab')));
+    assert.deepEqual(tabs, ['exec_ou'], 'ORIGIN: an agent job has no peek tab');
+    await closePeek(page, view);
+  });
+
   // I1: reselecting the open tab changes nothing: no second copy, no rewind.
   await sect('I1', async () => {
     await setJobs([J('exec_t1', 'tail -f a.log', { started_at: Date.now() - 20000 }), J('exec_t2', 'tail -f b.log', { started_at: Date.now() - 10000 })]);
@@ -246,7 +257,7 @@ async function run(browser, { lang, scheme }) {
     await post('/reset');
     await view.evaluate(() => {
       window.__hist = [];
-      new MutationObserver(() => { const c = document.querySelector('.xchip[data-xid="exec_d1"]'), v = c && c.getAttribute('data-st'); if (v && window.__hist[window.__hist.length - 1] !== v) window.__hist.push(v); }).observe(document.querySelector('.xgroup'), { subtree: true, childList: true, attributes: true });
+      new MutationObserver(() => { const d = document.querySelector('.xp-tab[data-xtab="exec_d1"] .xp-dot'), v = d && d.getAttribute('data-st'); if (v && window.__hist[window.__hist.length - 1] !== v) window.__hist.push(v); }).observe(document.body, { subtree: true, childList: true, attributes: true });
     });
     await openChip(view, 'exec_d1');
     await view.click('.xpeek [data-xact="stop"]');
@@ -254,15 +265,17 @@ async function run(browser, { lang, scheme }) {
     // confirm while the first read is actually out (the fake holds each answer 700 ms)
     await waitStat(s => (s.inflight.exec_d1 || 0) === 1, 8000, 'a read in flight for exec_d1');
     await view.click('.xconf [data-xact="confirm"]');
-    await view.waitForSelector('.xchip[data-xid="exec_d1"][data-st="stopped"]', { timeout: 5000 });
+    await view.waitForSelector('.xp-tab[data-xtab="exec_d1"] .xp-dot[data-st="stopped"]', { state: 'attached', timeout: 5000 });
+    await view.waitForSelector('.xgroup .xchip[data-xid="exec_d1"]', { state: 'detached', timeout: 5000 });
     await sleep(2600);
     const hist = await view.evaluate(() => window.__hist);
     const firstStopped = hist.indexOf('stopped');
+    assert.deepEqual(hist.slice(0, 2), ['running', 'stopping'], 'I2: the tab shows the stop under way: ' + JSON.stringify(hist));
     assert.ok(firstStopped >= 0 && !hist.slice(firstStopped).includes('running'), 'I2: a stale running snapshot never takes the stop back: ' + JSON.stringify(hist));
     st = await get('/stats');
     assert.equal(st.maxInflight.exec_d1, 1, 'I2: one output read in flight per tab across a stop: ' + JSON.stringify(st.maxInflight));
     assert.equal(await lineCount(view, 'D1-LINE'), 1, 'I2: no repeated output');
-    assert.equal(await view.locator('.xnotice[data-ns="sent"]').count(), 1, 'the notice settles');
+    assert.equal(await view.locator('.xnotice[data-ns="none"]').count(), 1, "I2: the user's own stop owes no agent notice");
     // an end plus a burst of events while a read is out: still one read at a time, wake-ups coalesced.
     await openChip(view, 'exec_d2').catch(async () => { await view.click('.xp-tab[data-xtab="exec_d2"]'); });
     await view.waitForFunction(() => document.querySelector('.xout').textContent.includes('D2-LINE'));
@@ -271,6 +284,7 @@ async function run(browser, { lang, scheme }) {
     await post('/patch', { id: 'exec_d2', state: 'exited', exit_code: 0 });
     for (let i = 0; i < 5; i++) { await post('/bump'); await sleep(40); }
     await view.waitForFunction(re => { const t = document.querySelector('.xout').textContent; return t.includes('D2-FINAL') && new RegExp(re).test(t); }, T.exit0.source, { timeout: 8000 });
+    await view.waitForSelector('.xgroup .xchip[data-xid="exec_d2"]', { state: 'detached', timeout: 5000 });
     await sleep(2500);
     st = await get('/stats');
     assert.ok((st.counts['output:exec_d2'] || 0) >= 1, 'I2: the end drained the output with a read: ' + JSON.stringify(st.counts));
@@ -450,6 +464,9 @@ async function run(browser, { lang, scheme }) {
     await page.setViewportSize({ width: 320, height: 900 });
     await sleep(300);
     await setJobs([J('exec_x1', 'go vet ./...', { state: 'exited', exit_code: 1, started_at: Date.now() - 9000, ended_at: Date.now() - 4000 }), J('exec_x2', 'make test', { state: 'exited', exit_code: 2, started_at: Date.now() - 8000, ended_at: Date.now() - 3000 })]);
+    // the earlier jobs' aggregate may still be drawn: wait for this list before using it.
+    await view.waitForSelector('.xchip[data-xid="exec_x2"]', { state: 'attached' });
+    await view.waitForSelector('.xchip[data-xid^="exec_g"]', { state: 'detached' });
     await view.waitForSelector('.xgroup .xagg', { state: 'visible' });
     assert.equal(await view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip[data-xid]')].filter(n => n.getClientRects().length).length), 0, 'only the aggregate is drawn at 320 px');
     await view.locator('.xgroup .xagg').focus();
@@ -543,7 +560,7 @@ async function run(browser, { lang, scheme }) {
     assert.equal(await view.locator('.xtoast button').count(), 1, 'the toast offers View only');
     await snap(page, view, tag + '-17-toast-ended');
     await view.evaluate(() => { document.querySelector('.xtoast').hidden = true; });
-    // pending notice, then it lands
+    // the user's own stop reads as stopped, with no agent notice to follow.
     await view.click('.xp-tab[data-xtab="exec_tc"]');
     await view.click('.xpeek [data-xact="stop"]');
     await view.waitForSelector('.xconf');
@@ -551,25 +568,9 @@ async function run(browser, { lang, scheme }) {
     await view.click('.xp-tab[data-xtab="exec_ta"]');
     await view.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
     toast = await view.locator('.xtoast').textContent();
-    assert.match(toast, T.notifying, 'I8: the toast opens on "notifying": ' + toast);
-    await post('/patch', { id: 'exec_tc', state: 'stopped', stopped_by_user: true, stop_notice: 'sent' });
-    await view.waitForFunction(re => new RegExp(re).test(document.querySelector('.xtoast').textContent), T.notified.source, { timeout: 4000 });
-    assert.equal(await view.locator('.xtoast').isVisible(), true);
-    // pending notice, then it fails
-    await view.evaluate(() => { document.querySelector('.xtoast').hidden = true; });
-    await setJobs([J('exec_td', 'watch D', { started_at: Date.now() - 40000 }), J('exec_te', 'watch E', { started_at: Date.now() - 30000 })]);
-    await post('/set', { notice: 'pending', stopMs: 700 });
-    await view.waitForSelector('.xchip[data-xid="exec_te"]', { state: 'attached' });
-    await openChip(view, 'exec_td');
-    await view.click('.xpeek [data-xact="stop"]');
-    await view.waitForSelector('.xconf');
-    await view.click('.xconf [data-xact="confirm"]');
-    await view.click('.xp-tab[data-xtab="exec_te"]');
-    await view.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
-    assert.match(await view.locator('.xtoast').textContent(), T.notifying, 'I8: the toast opens on "notifying" again');
-    await post('/patch', { id: 'exec_td', state: 'stopped', stopped_by_user: true, stop_notice: 'failed' });
-    await view.waitForFunction(re => new RegExp(re).test(document.querySelector('.xtoast').textContent), T.notFailed.source, { timeout: 4000 });
-    assert.equal(await view.locator('.xtoast button').count(), 1, 'I8: the failed toast still offers View only');
+    assert.match(toast, T.stopped, 'I8: the stop is reported as stopped: ' + toast);
+    assert.doesNotMatch(toast, T.ended, 'I8: a stopped job is not reported as already ended: ' + toast);
+    assert.equal(await view.locator('.xtoast button').count(), 1, 'I8: the stopped toast offers View only');
     await post('/set', { notice: 'sent', stopMs: 0 });
     await closePeek(page, view);
   });
@@ -640,110 +641,113 @@ async function run(browser, { lang, scheme }) {
     await closePeek(page, view).catch(async () => { await view.evaluate(() => document.querySelector('.xpeek [data-xact="close"]').click()); });
   });
 
-  // ORDER (round 2, I1): a stop or retry answer is one snapshot among others; the newest list wins, and
-  // a real retry (failed -> pending -> sent) reaches a second tab.
-  const stopped = (id, cmd, notice, o = {}) => J(id, cmd, Object.assign({ state: 'stopped', stopped_by_user: true, stop_notice: notice, started_at: Date.now() - 30000, ended_at: Date.now() - 5000 }, o));
+  // ORDER (round 2, I1): a stop answer is one snapshot among others; the newest state wins, and the user's
+  // stop reaches a second tab.
   const closeAny = () => view.evaluate(() => { const t = document.querySelector('.xtoast'); if (t) t.hidden = true; const p = document.querySelector('.xpeek'); if (p && !p.hidden) document.querySelector('.xpeek [data-xact="close"]').click(); });
+  const stopOpenJob = async () => {
+    await view.click('.xpeek [data-xact="stop"]');
+    await view.waitForSelector('.xconf');
+    await view.click('.xconf [data-xact="confirm"]');
+  };
+  const dot = (id, st) => '.xp-tab[data-xtab="' + id + '"] .xp-dot[data-st="' + st + '"]';
+  const chip = id => '.xgroup .xchip[data-xid="' + id + '"]';
+  const countToasts = () => view.evaluate(() => {
+    window.__tn = 0;
+    window.__tt = [];
+    if (window.__tobs) window.__tobs.disconnect();
+    window.__tobs = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.classList && n.classList.contains('xtt-text')) { window.__tn++; window.__tt.push(n.textContent); } })));
+    window.__tobs.observe(document.querySelector('.xtoast'), { childList: true });
+  });
   await sect('ORDER-RETRY', async () => {
     const B = await openPage(browser, { lang, scheme });
     const bv = B.view;
     await post('/set', { notice: 'sent' });
-    await setJobs([stopped('exec_o1', 'deploy --prod', 'failed')]);
-    await view.waitForSelector('.xchip[data-xid="exec_o1"]');
-    await bv.waitForSelector('.xchip[data-xid="exec_o1"]');
+    await setJobs([J('exec_o1', 'deploy --prod', { started_at: Date.now() - 30000 })]);
+    await view.waitForSelector(chip('exec_o1'));
+    await bv.waitForSelector(chip('exec_o1'));
     await openChip(view, 'exec_o1');
     await openChip(bv, 'exec_o1');
-    await view.waitForSelector('.xnotice[data-ns="failed"]');
-    await bv.waitForSelector('.xnotice[data-ns="failed"]');
-    // the retry lands as pending: the other tab, holding failed, takes it
-    await post('/set', { notice: 'pending' });
-    await view.click('.xnotice [data-xact="retry"]');
-    await bv.waitForSelector('.xnotice[data-ns="sending"]', { timeout: 4000 });
-    assert.equal(await bv.locator('.xnotice[data-ns="failed"]').count(), 0, 'ORDER: the second tab no longer shows the failed notice with Retry');
-    await post('/patch', { id: 'exec_o1', state: 'stopped', stopped_by_user: true, stop_notice: 'sent' });
-    await bv.waitForSelector('.xnotice[data-ns="sent"]', { timeout: 4000 });
-    await view.waitForSelector('.xnotice[data-ns="sent"]', { timeout: 4000 });
+    await stopOpenJob();
+    await bv.waitForSelector(chip('exec_o1'), { state: 'detached', timeout: 5000 });
+    await bv.waitForSelector(dot('exec_o1', 'stopped'), { state: 'attached', timeout: 5000 });
+    await bv.waitForSelector('.xnotice[data-ns="none"]', { timeout: 5000 });
     await B.ctx.close();
     await closeAny();
   });
 
   await sect('ORDER-LATE-LIST', async () => {
-    // a list answered late, taken before the retry, does not take it back in the initiating tab. Wakes are controlled:
+    // a list answered late, taken before the stop, does not take it back in the initiating tab. Wakes are controlled:
     // no revision is published but the ones this scenario publishes.
     await post('/set', { notice: 'sent' });
     await post('/manual', { on: true });
     const net = netLog(page, /\/exec\/(jobs$|exec_o1\/stop)/);
-    await wake(net, [stopped('exec_o1', 'deploy --prod', 'failed')]);
-    await view.waitForSelector('.xchip[data-xid="exec_o1"]');
+    const run1 = J('exec_o1', 'deploy --prod', { started_at: Date.now() - 30000 });
+    // an empty list first retires the stopped job an earlier scenario left under this ID.
+    await wake(net, []);
+    await wake(net, [run1]);
+    await view.waitForSelector(chip('exec_o1'));
     await openChip(view, 'exec_o1');
-    await view.waitForSelector('.xnotice[data-ns="failed"]');
-    // both are latched in the page before anything is released: the notice's states, and the sibling's chip appearing
+    // both are latched in the page before anything is released: the stopped job's tab states, and the sibling's chip
     await view.evaluate(() => {
-      window.__ns = [];
+      window.__st = [];
       window.__o9 = false;
-      new MutationObserver(() => { const c = document.querySelector('.xpeek .xnotice'), v = c ? c.getAttribute('data-ns') : '-'; if (window.__ns[window.__ns.length - 1] !== v) window.__ns.push(v); }).observe(document.querySelector('.xpeek'), { subtree: true, childList: true, attributes: true });
+      new MutationObserver(() => { const d = document.querySelector('.xp-tab[data-xtab="exec_o1"] .xp-dot'), v = d ? d.getAttribute('data-st') : '-'; if (window.__st[window.__st.length - 1] !== v) window.__st.push(v); }).observe(document.querySelector('.xpeek'), { subtree: true, childList: true, attributes: true });
       new MutationObserver(() => { if (document.querySelector('.xchip[data-xid="exec_o9"]')) window.__o9 = true; }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
     });
-    // the list taken before the retry (failed) is held at the daemon, with a sibling job only that list carries
+    // the list taken before the stop (running) is held at the daemon, with a sibling job only that list carries
     // (the sibling leaves the live fixture as soon as that list's snapshot is taken, so no later read can show it);
-    // the retry's own answer (closed: the agent's session is gone, not an optimistic state) is shown; then the old
-    // list is released, and the latched chip is the barrier that the old answer has been taken
-    await post('/set', { notice: 'closed', listHold: true });
-    await post('/jobs', [stopped('exec_o1', 'deploy --prod', 'failed'), J('exec_o9', 'late sibling', { started_at: Date.now() - 9000 })]);
+    // the stop's own answer is shown; then the old list is released, and the latched chip is the barrier that the
+    // old answer has been taken
+    await post('/set', { listHold: true });
+    await post('/jobs', [run1, J('exec_o9', 'late sibling', { started_at: Date.now() - 9000 })]);
     await post('/bump');
-    await waitStat(s => (s.held.list || 0) >= 1, 3000, 'the list taken before the retry, held');
-    await post('/jobs', [stopped('exec_o1', 'deploy --prod', 'failed')]);
+    await waitStat(s => (s.held.list || 0) >= 1, 3000, 'the list taken before the stop, held');
+    await post('/jobs', [run1]);
     assert.equal(await view.evaluate(() => window.__o9), false, 'ORDER: the held list is not on the page yet');
-    await view.click('.xnotice [data-xact="retry"]');
-    await view.waitForSelector('.xpeek .xnotice[data-ns="closed"]', { timeout: 4000 });
-    await post('/set', { notice: 'closed' });
+    await stopOpenJob();
+    await view.waitForSelector(dot('exec_o1', 'stopped'), { state: 'attached', timeout: 4000 });
+    await view.waitForSelector('.xpeek .xnotice[data-ns="none"]', { timeout: 4000 });
+    await post('/set', {});
     await view.waitForFunction(() => window.__o9 === true, null, { timeout: 6000 });
     await net.settled(4000);
     net.stop();
-    // browser-side evidence: the sibling came from one read, the one issued before the retry's request, and that
+    // browser-side evidence: the sibling came from one read, the one issued before the stop's request, and that
     // read finished (it did not time out and get replaced by a fresh one)
     const carriers = net.log.filter(e => e.method === 'GET' && net.bodyHas(e, b => jobsOf(b).some(j => j.id === 'exec_o9')));
-    const retryReq = net.log.find(e => e.method === 'POST');
-    assert.ok(retryReq, 'ORDER: the retry request was observed: ' + JSON.stringify(net.log.map(e => e.method + ' ' + e.url)));
+    const stopReq = net.log.find(e => e.method === 'POST');
+    assert.ok(stopReq, 'ORDER: the stop request was observed: ' + JSON.stringify(net.log.map(e => e.method + ' ' + e.url)));
     assert.equal(carriers.length, 1, 'ORDER: exactly one read carried the sibling: ' + JSON.stringify(net.log.map(e => [e.i, e.method, e.failed, e.status])));
     assert.ok(!carriers[0].failed && carriers[0].status === 200, 'ORDER: the held read finished successfully: ' + JSON.stringify([carriers[0].failed, carriers[0].status]));
-    assert.ok(carriers[0].i < retryReq.i, 'ORDER: the held read was issued before the retry request: ' + JSON.stringify([carriers[0].i, retryReq.i]));
-    const ns = await view.evaluate(() => window.__ns);
-    const firstClosed = ns.indexOf('closed');
-    assert.ok(firstClosed >= 0, 'ORDER: the retry shows its answer: ' + JSON.stringify(ns));
-    assert.ok(!ns.slice(firstClosed).includes('failed'), 'ORDER: an older list answered late does not bring the failed notice back: ' + JSON.stringify(ns));
+    assert.ok(carriers[0].i < stopReq.i, 'ORDER: the held read was issued before the stop request: ' + JSON.stringify([carriers[0].i, stopReq.i]));
+    const states = await view.evaluate(() => window.__st);
+    const firstStopped = states.indexOf('stopped');
+    assert.ok(firstStopped >= 0 && !states.slice(firstStopped).includes('running'), 'ORDER: an older list answered late does not bring the job back to running: ' + JSON.stringify(states));
+    assert.equal(await view.locator(chip('exec_o1')).count(), 0, 'ORDER: the stopped job has no chip again');
     await post('/manual', { on: false });
-    await post('/set', { notice: 'sent' });
     await closeAny();
   });
 
-  // a stop's answer (pending) arriving after a newer list (sent): no stale toast, no stale state
+  // a stop's answer arriving after a newer list: one toast, no stale state
   await sect('ORDER-STOP', async () => {
     await setJobs([J('exec_o3', 'worker three', { async: true, started_at: Date.now() - 60000 }), J('exec_o4', 'worker four', { started_at: Date.now() - 50000 })]);
-    await view.waitForSelector('.xchip[data-xid="exec_o4"]', { state: 'attached' });
-    await post('/set', { notice: 'pending', stopHold: true });
+    await view.waitForSelector(chip('exec_o4'), { state: 'attached' });
+    await post('/set', { stopHold: true });
     await openChip(view, 'exec_o3');
-    await view.evaluate(() => {
-      window.__tt = [];
-      const t = document.querySelector('.xtoast');
-      new MutationObserver(() => { if (!t.hidden && t.textContent) window.__tt.push(t.textContent); }).observe(t, { subtree: true, childList: true, characterData: true, attributes: true });
-    });
-    await view.click('.xpeek [data-xact="stop"]');
-    await view.waitForSelector('.xconf');
-    await view.click('.xconf [data-xact="confirm"]');
+    await countToasts();
+    await stopOpenJob();
     await view.click('.xp-tab[data-xtab="exec_o4"]');
-    await waitStat(s => (s.held.stop || 0) >= 1, 3000, 'the stop answer (pending), its snapshot taken, held');
-    // a newer list (sent) is shown (the chip turns stopped) before the stop's own answer is released
-    await post('/patch', { id: 'exec_o3', state: 'stopped', stopped_by_user: true, stop_notice: 'sent' });
-    await view.waitForSelector('.xchip[data-xid="exec_o3"] .xnode[data-st="stopped"]', { state: 'attached', timeout: 5000 });
-    await post('/set', { notice: 'pending' });
+    await waitStat(s => (s.held.stop || 0) >= 1, 3000, 'the stop answer, its snapshot taken, held');
+    // a newer list is shown (the tab turns stopped, the chip leaves) before the stop's own answer is released
+    await post('/patch', { id: 'exec_o3', state: 'stopped', stopped_by_user: true });
+    await view.waitForSelector(dot('exec_o3', 'stopped'), { state: 'attached', timeout: 5000 });
+    await view.waitForSelector(chip('exec_o3'), { state: 'detached', timeout: 5000 });
+    await post('/set', {});
     await view.waitForSelector('.xtoast:not([hidden])', { timeout: 6000 });
-    const tt = await view.evaluate(() => window.__tt);
-    assert.ok(tt.length > 0 && tt.every(x => !T.notifying.test(x)), 'ORDER: the late stop answer shows no stale "notifying" toast: ' + JSON.stringify(tt));
-    assert.match(await view.locator('.xtoast').textContent(), T.notified, 'ORDER: the toast follows the newer list');
+    assert.match(await view.locator('.xtoast').textContent(), T.stopped, 'ORDER: the toast says the job was stopped');
     await view.click('.xp-tab[data-xtab="exec_o3"]');
-    assert.equal(await view.locator('.xnotice[data-ns="sent"]').count(), 1, 'ORDER: the notice card follows the newer list too');
-    await post('/set', { notice: 'sent' });
+    assert.equal(await view.locator('.xnotice[data-ns="none"]').count(), 1, 'ORDER: the notice card follows');
+    const tt = await view.evaluate(() => window.__tt);
+    assert.ok(tt.length === 1 && T.stopped.test(tt[0]), 'ORDER: the late stop answer brings one toast, no stale or duplicate one: ' + JSON.stringify(tt));
     await view.evaluate(() => { document.querySelector('.xtoast').hidden = true; const p = document.querySelector('.xpeek'); if (p && !p.hidden) document.querySelector('.xpeek [data-xact="close"]').click(); });
   });
 
@@ -752,22 +756,17 @@ async function run(browser, { lang, scheme }) {
   // panel is on another job by then, and the outcome toast appears once.
   await sect('STOP-TERMINAL', async () => {
     // wakes are controlled: the only revisions are the ones published here
-    await post('/set', { notice: 'pending' });
+    await post('/set', {});
     await post('/manual', { on: true });
     const net = netLog(page, /\/exec\/(jobs$|exec_s1\/stop)/);
     const run3 = [J('exec_s1', 'worker one', { async: true, started_at: Date.now() - 60000 }), J('exec_s2', 'worker two', { started_at: Date.now() - 50000 })];
     await wake(net, run3);
-    await view.waitForSelector('.xchip[data-xid="exec_s2"]', { state: 'attached' });
+    await view.waitForSelector(chip('exec_s2'), { state: 'attached' });
     await openChip(view, 'exec_s1');
-    await view.evaluate(() => {
-      window.__tn = 0;
-      new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.classList && n.classList.contains('xtt-text')) window.__tn++; }))).observe(document.querySelector('.xtoast'), { childList: true });
-    });
+    await countToasts();
     // the stop waits at the daemon, before it takes effect, until the lists are held
-    await post('/set', { notice: 'pending', stopBlock: true });
-    await view.click('.xpeek [data-xact="stop"]');
-    await view.waitForSelector('.xconf');
-    await view.click('.xconf [data-xact="confirm"]');
+    await post('/set', { stopBlock: true });
+    await stopOpenJob();
     await view.click('.xp-tab[data-xtab="exec_s2"]');
     await waitStat(s => (s.held.stopblock || 0) >= 1, 3000, 'the stop request waiting at the daemon');
     let stopReq = null;
@@ -780,23 +779,23 @@ async function run(browser, { lang, scheme }) {
     assert.deepEqual(after.map(e => e.i), [hit.i], 'STOP-TERMINAL: the wake\'s read is the only one issued after the stop request: ' + JSON.stringify(net.log.map(e => [e.i, e.method, e.status])));
     assert.ok(net.bodyHas(hit, b => jobsOf(b).some(j => j.id === 'exec_s3') && jobsOf(b).some(j => j.id === 'exec_s1' && j.state === 'running')), 'STOP-TERMINAL: that read carries the marker and the running job');
     // applied: its marker (the third job's chip) is on the page, and the job still shows running
-    await view.waitForSelector('.xchip[data-xid="exec_s3"]', { state: 'attached', timeout: 3000 });
-    assert.equal(await view.locator('.xchip[data-xid="exec_s1"] .xnode[data-st="running"], .xchip[data-xid="exec_s1"] .xnode[data-st="stopping"]').count(), 1, 'STOP-TERMINAL: the page holds the running list');
+    await view.waitForSelector(chip('exec_s3'), { state: 'attached', timeout: 3000 });
+    assert.equal(await view.locator(dot('exec_s1', 'running') + ', ' + dot('exec_s1', 'stopping')).count(), 1, 'STOP-TERMINAL: the page holds the running list');
     // every list is held at the daemon (its snapshot taken, its answer not sent) before the stop is let through
-    await post('/set', { notice: 'pending', stopBlock: true, listHold: true });
-    await post('/set', { notice: 'pending', listHold: true });
-    // the stop's own answer alone: the chip turns stopped and the toast appears (the lists are held)
-    await view.waitForSelector('.xchip[data-xid="exec_s1"] .xnode[data-st="stopped"]', { state: 'attached', timeout: 8000 });
+    await post('/set', { stopBlock: true, listHold: true });
+    await post('/set', { listHold: true });
+    // the stop's own answer alone: the job turns stopped and the toast appears (the lists are held)
+    await view.waitForSelector(dot('exec_s1', 'stopped'), { state: 'attached', timeout: 8000 });
+    await view.waitForSelector(chip('exec_s1'), { state: 'detached', timeout: 3000 });
     await view.waitForSelector('.xtoast:not([hidden])', { timeout: 3000 });
-    assert.match(await view.locator('.xtoast').textContent(), T.notifying, 'STOP-TERMINAL: the toast comes from the stop answer');
+    assert.match(await view.locator('.xtoast').textContent(), T.stopped, 'STOP-TERMINAL: the toast comes from the stop answer');
+    assert.equal(await view.evaluate(() => window.__tn), 1, 'STOP-TERMINAL: one toast');
     await waitStat(s => (s.held.list || 0) >= 1, 5000, 'a list held at the daemon (the one after the stop)');
-    // the job moves on to sent and a wake announces it (the page, its read held, reads once more after it); then the
-    // held list is released
-    await post('/patch', { id: 'exec_s1', state: 'stopped', stopped_by_user: true, stop_notice: 'sent' });
-    await post('/bump');
-    assert.equal(await view.evaluate(() => window.__tn), 1, 'STOP-TERMINAL: one toast so far');
-    await post('/set', { notice: 'sent' });
-    await view.waitForFunction(re => new RegExp(re).test(document.querySelector('.xtoast .xtt-text').textContent), T.notified.source, { timeout: 6000 });
+    // the held list is released, and one more wake is read to the end
+    await post('/set', {});
+    await wake(net);
+    assert.equal(await view.locator(dot('exec_s1', 'stopped')).count(), 1, 'STOP-TERMINAL: the job stays stopped');
+    assert.equal(await view.locator(chip('exec_s1')).count(), 0, 'STOP-TERMINAL: the chip does not come back');
     assert.equal(await view.evaluate(() => window.__tn), 1, 'STOP-TERMINAL: the toast appears exactly once');
     net.stop();
     await post('/manual', { on: false });
@@ -934,16 +933,21 @@ async function run(browser, { lang, scheme }) {
     await closePeek(page, view);
   });
 
-  // Minor: the 10 s pin ends: an ok job that just ended is ahead of a running one, then behind it.
+  // Minor: running jobs lead, ended attention jobs follow, and a normally ended job leaves the strip at once
+  // (no pin, no fade, no quiet "ended N").
   await sect('PIN', async () => {
-    await setJobs([J('exec_run', 'watch it', { started_at: Date.now() - 300000 }), J('exec_ok', 'make', { state: 'exited', exit_code: 0, async: true, started_at: Date.now() - 20000, ended_at: Date.now() - 8600 })]);
-    await view.waitForSelector('.xchip[data-xid="exec_ok"]');
-    const order = () => view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip[data-xid]')].filter(n => n.getClientRects().length).map(n => n.getAttribute('data-xid')));
-    assert.deepEqual(await order(), ['exec_ok', 'exec_run'], 'before 10 s a just-ended ok job is pinned ahead of the running one');
-    await sleep(1900);
-    assert.deepEqual(await order(), ['exec_run', 'exec_ok'], 'after 10 s it ranks behind the running job (still shown until 12 s)');
-    await sleep(2300);
-    assert.deepEqual(await order(), ['exec_run'], 'after 12 s it fades');
+    await setJobs([
+      J('exec_run', 'watch it', { started_at: Date.now() - 300000 }),
+      J('exec_fail', 'go test', { state: 'exited', exit_code: 1, started_at: Date.now() - 30000, ended_at: Date.now() - 9000 }),
+      J('exec_ok', 'make', { state: 'exited', exit_code: 0, async: true, started_at: Date.now() - 20000, ended_at: Date.now() - 500 }),
+      J('exec_ag', 'agent work', { origin: 'agent', started_at: Date.now() - 400000 }),
+    ]);
+    // no badge neighbors: both chips must have room, or the strip folds one into +N.
+    await fakeBadges(view, {});
+    await view.waitForSelector('.xgroup .xchip[data-xid="exec_fail"]');
+    const order = await view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip[data-xid]')].filter(n => n.getClientRects().length).map(n => n.getAttribute('data-xid')));
+    assert.deepEqual(order, ['exec_run', 'exec_fail'], 'PIN: running leads attention; the ok and agent jobs are absent');
+    assert.equal(await view.locator('.xgroup .xagg.quiet').count(), 0, 'PIN: no quiet "ended" chip');
   });
 
   await ctx.close();

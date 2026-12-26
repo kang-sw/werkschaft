@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fa386a7238897600
 sage-review-completeness-reviewed: fa386a7238897600
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Exec chips do not appear in the badge strip
@@ -150,3 +151,101 @@ Verification:
   closes, remove the entries for `TestExecHUDReviewBrowser` and
   `TestExecHUDChangesBadgesBrowser` from it (if the allow-list has not landed yet, note
   that in the Result).
+
+### Result (a220e8b5b8) - 2026-12-27
+
+#### Base-run diagnostic dumps and classification (`828803721154`)
+
+All four failing browser tests were proved to be **stale tests/fixtures** under `(8630)`/`(8631)`;
+product code and dashboard assets are right and remain completely unchanged (temporary
+diagnostic instrumentation was discarded before any commit; compatibility tier: **T0**).
+
+Why the product is right: commit `c9b92e07ba` (2026-12-13, *exec HUD strip shows only user
+jobs, running first*) changed owner-scope `ExecHudModel` (`agents-plugin-tool/frontend/src/exec-hud-model.ts`)
+so the badge strip (`.xgroup`) keeps only `origin === 'user'` jobs (agent jobs belong in the
+`#bgpop` subtree popover), running jobs sort ahead of ended attention jobs, and normally
+ended jobs leave `.xgroup` immediately with no pin/fade or quiet `ended N` pill. `c9b92e07ba`
+updated unit tests but left the browser test fixtures seeding default `origin: 'agent'` rows.
+
+- **`TestExecHUDReviewBrowser`** — **stale fixture** (`J()` defaulted to `origin: 'agent'`):
+  - `.xgroup`: `class=null`, `hidden=null`, `visibility=null` (never mounted because `xoModelSize=0`)
+  - `.cbadges.clientWidth`: `497`; `.xchip` count: `0`
+  - `xhPageHidden()`: `false`; `xhDirtyHidden`: `false`
+  - `xhLayoutNow` calls vs completed write passes: `0` / `0`
+  - `/s/<session>/exec/jobs` answers: `200 {"jobs":[],"rev":1}`, then `200 {"jobs":[exec_t1(origin:agent), exec_t2(origin:agent)],"rev":2}`
+- **`TestExecHUDChangesBadgesBrowser`** — **stale fixture** (`J()` defaulted to `origin: 'agent'`, so `exec_root` and all 13 `exec_fold0..12` rows were filtered out by owner scope):
+  - `.xgroup`: `class="xgroup"`, `hidden=true`, `visibility="visible"` (`display:none` via `[hidden]`; `xhLastDecision="empty"`)
+  - `.cbadges.clientWidth`: `563`; `.xchip` count: `1` (visible: `0`); `xoModelSize=0`
+  - `xhPageHidden()`: `false`; `xhDirtyHidden`: `false`
+  - `xhLayoutNow` calls vs completed write passes: `3` / `2`
+  - `/s/<session>/exec/changes` answers: `200 reset:true` with `exec_root(origin:agent)`, empty deltas, then `200 reset:true` with `exec_fold0..12(origin:agent)`
+- **`TestExecHUDChangesOrderingBrowser`** — **same cause (stale fixture)**:
+  - `.xgroup`: `class="xgroup"`, `hidden=true`, `visibility="visible"` (`xhLastDecision="empty"`)
+  - `.cbadges.clientWidth`: `563`; `.xchip` count: `1` (visible: `0`); `xoModelSize=0`
+  - `xhPageHidden()`: `false`; `xhDirtyHidden`: `false`
+  - `xhLayoutNow` calls vs completed write passes: `2` / `1`
+  - `/s/<session>/exec/changes` answers: `200 reset:true` with `exec_a, exec_b, exec_c, exec_sync` all `origin:agent`
+- **`TestLocksTimelineBrowser`** — **same cause (stale fixture)** plus missing `Config` backend (HTTP 500s on `/api/session/workflow-mode`):
+  - Failure: `dark/desktop/live: Exec HUD chip hidden: {vw:1440, composer:{w:583}, cbadges:{w:563}, group:null, chips:[]}`
+  - Cause: `locks_timeline_browser_test.go` seeded `exec_lock-queued-job` with `Origin: execjob.OriginAgent`.
+
+#### What landed (6 test/fixture files, 0 product files)
+
+- `42d38e41e7` — `agents-plugin-tool/internal/wsdashboard/exec_hud_changes_browser_test.go`,
+  `agents-plugin-tool/internal/wsdashboard/testdata/exec-hud-changes.browser.cjs`:
+  split owner-strip (`origin: 'user'`) vs subtree (`origin: 'agent'`) fixtures across
+  `TestExecHUDChangesBadgesBrowser`, `TestExecHUDChangesOrderingBrowser`, and
+  `TestExecHUDChangesScaleBrowser`, asserting agent jobs stay absent from `.xgroup` and appear
+  in `#bgpop`.
+- `e3fe5edf93` — `agents-plugin-tool/internal/wsdashboard/testdata/exec-hud-review.browser.cjs`,
+  `agents-plugin-tool/internal/wsdashboard/testdata/exec-hud.browser.cjs`:
+  aligned `TestExecHUDReviewBrowser` and `TestExecHUDBrowser` with the user-only owner strip,
+  explicitly asserting agent-origin exclusion from `.xgroup` and agent-only strip hiding.
+  Dropped owner-strip agent stop-notice/retry/toast assertions that are unreachable under
+  `c9b92e07ba` (already covered on the subtree model by `exec-hud-adapters.test.js` and
+  `exec-hud-notice.test.ts`).
+- `da52f754b9` — `agents-plugin-tool/internal/wsdashboard/locks_timeline_browser_test.go`,
+  `agents-plugin-tool/internal/wsdashboard/testdata/locks-timeline.browser.cjs`:
+  bound `o.Config` via `workflowModeTestBackend` (eliminating HTTP 500s), switched
+  `exec_lock-queued-job` to `execjob.OriginUser`, added `exec_lock-queued-agent`
+  (`execjob.OriginAgent`), and asserted the agent chip stays absent from `.xgroup`.
+- `8375a6a5e3` — `agents-plugin-tool/internal/wsdashboard/testdata/exec-hud.browser.cjs`:
+  replaced a rAF-racy immediate `.xgroup` hidden assertion in section 4b with a condition-based
+  wait (`waitForFunction`) for the hide write pass after switching to an agent-only list.
+- `a220e8b5b8` — clean merge of `develop` (`fcbe5ecaed`).
+
+`TestHUDExecBadgesBrowser` was intentionally left untouched (owned by
+`261227-chore-browser-test-stale-expectations-and-fixtures` on `impl/develop/essay-steep-rhyme`).
+
+#### Verification (Home Mac, headless Playwright 1.65.2, `env -u GOTMPDIR`, `WS_REQUIRE_FRONTEND_BUILD=1`)
+
+- **5x repeat on `8375a6a5e3`**:
+  `go test -tags browser -count=5 -v -run '^(TestExecHUDReviewBrowser|TestExecHUDChangesBadgesBrowser)$' ./internal/wsdashboard`
+  — PASS 5/5 for `TestExecHUDReviewBrowser` (~161s each) and PASS 5/5 for
+  `TestExecHUDChangesBadgesBrowser` (~4.1s each), 828.2s total, 0 SKIP.
+- **Integrated `count=1` on merged head `a220e8b5b8`** (after `npm run build` rebuilding 106 frontend bundles):
+  `go test -tags browser -count=1 -v -run '^(TestExecHUDBrowser|TestExecHUDReviewBrowser|TestExecHUDChangesScaleBrowser|TestExecHUDChangesOrderingBrowser|TestExecHUDChangesBadgesBrowser|TestExecHUDModel.*Node|TestLocksTimelineBrowser|TestLocksTimelineShortcutBrowser|TestLocksTelemetryBrowser|TestLocksTraceDumpBrowser)$' ./internal/wsdashboard`
+  — all 14 tests PASS (378.0s total, 0 SKIP):
+  `TestExecHUDBrowser` (140.0s), `TestExecHUDReviewBrowser` (161.2s),
+  `TestExecHUDChangesScaleBrowser` (8.1s), `TestExecHUDChangesOrderingBrowser` (9.7s),
+  `TestExecHUDChangesBadgesBrowser` (4.0s),
+  `TestExecHUDModel{Filter,Reuse,Adapters,Strip,Idle}Node` (5/5),
+  `TestLocksTimelineBrowser` (44.0s, 0 HTTP 500s),
+  `TestLocksTimelineShortcutBrowser` (1.2s), `TestLocksTelemetryBrowser` (4.3s),
+  `TestLocksTraceDumpBrowser` (2.3s).
+- **Model asset smoke**:
+  `go test -count=1 -run '^(TestExecHUDModelAssetSmoke|TestExecHUDModelAssetDevRoot)$' ./internal/wsdashboard`
+  — PASS (5.0s, 0 SKIP).
+- **Review (`code-review-lite`, `fcbe5ecaed..a220e8b5b8`)**:
+  clean verdict with receipt recorded (2 Minor noted: `TestExecHUDChangesScaleBrowser` catches
+  agent leaks indirectly via peek tab count rather than a direct `.xgroup` absence assertion;
+  `locks-timeline.browser.cjs:71` logs HTTP >= 400 URLs).
+
+#### Allow-list cleanup (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`, `(9369)`)
+
+The browser sweep lane allow-list file is not present on base `828803721154` or merged
+`develop` `fcbe5ecaed`, so no file was created. Once that lane lands:
+- **Drop:** `TestExecHUDReviewBrowser`, `TestExecHUDChangesBadgesBrowser`,
+  `TestExecHUDChangesOrderingBrowser`, `TestLocksTimelineBrowser`.
+- **Keep:** `TestHUDExecBadgesBrowser` (owned by
+  `261227-chore-browser-test-stale-expectations-and-fixtures`).

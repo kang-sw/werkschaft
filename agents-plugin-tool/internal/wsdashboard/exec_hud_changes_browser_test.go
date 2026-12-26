@@ -549,12 +549,22 @@ func runExecHUDChangesBrowser(t *testing.T, scenario string) {
 	svc.mu.Lock()
 	rows, owner, tree := len(svc.jobs), svc.counts["owner"], svc.counts["tree"]
 	legacy := svc.counts["legacyOwner"] + svc.counts["legacyTree"]
+	ownerRows, treeRows := 0, 0
+	treeOwners := map[string]bool{"livesession": true, "childa1": true, "granda2": true}
+	for _, j := range svc.jobs {
+		if j.Owner == "livesession" && j.Origin == "user" {
+			ownerRows++
+		}
+		if treeOwners[j.Owner] && j.Origin == "agent" {
+			treeRows++
+		}
+	}
 	svc.mu.Unlock()
 	if owner == 0 || tree == 0 || legacy != 0 {
 		t.Errorf("route counts owner=%d tree=%d legacy=%d", owner, tree, legacy)
 	}
-	if scenario == "scale" && rows != 4104 {
-		t.Errorf("service cardinality=%d, want 4104", rows)
+	if scenario == "scale" && (rows != 8208 || ownerRows != 4104 || treeRows != 4104) {
+		t.Errorf("service cardinality=%d owner=%d tree=%d, want 8208/4104/4104", rows, ownerRows, treeRows)
 	}
 	for path, want := range map[string][32]byte{script: scriptSHA, model: modelSHA} {
 		raw, err := os.ReadFile(path)

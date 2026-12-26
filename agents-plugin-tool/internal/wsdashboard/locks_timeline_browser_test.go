@@ -104,6 +104,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
+		o.Config, _ = workflowModeTestBackend(t)
 		// The Holders neighbor is part of the trigger placement check.
 		o.Holders = &stateFilterTerminalHost{newFakeHolders()}
 	})
@@ -210,10 +211,12 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "constructor", Lane: "heavy", Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make constructor", StartedAt: ago(3 * time.Hour), FinishedAt: ago(170 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "__proto__", Lane: "heavy", Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "make proto", StartedAt: ago(4 * time.Hour), FinishedAt: ago(230 * time.Minute)})
 
-	f.d.SetExecJobs(&execJobsFake{jobs: map[string][]execjob.HostedSummary{"livesession": {{
-		ID: "exec_lock-queued-job", Tool: "exec.locked", Command: "npm run e2e", State: execjob.HostedRunning, Origin: execjob.OriginAgent,
-		StartedAt: ago(time.Minute), LockState: "queued", QueuePosition: 1, LockLane: "heavy", LockProfile: "builder", LockETA: "12m",
-	}}}})
+	f.d.SetExecJobs(&execJobsFake{jobs: map[string][]execjob.HostedSummary{"livesession": {
+		{ID: "exec_lock-queued-job", Tool: "exec.locked", Command: "npm run e2e", State: execjob.HostedRunning, Origin: execjob.OriginUser,
+			StartedAt: ago(time.Minute), LockState: "queued", QueuePosition: 1, LockLane: "heavy", LockProfile: "builder", LockETA: "12m"},
+		{ID: "exec_lock-queued-agent", Tool: "exec.locked", Command: "go test ./internal/agent", State: execjob.HostedRunning, Origin: execjob.OriginAgent,
+			StartedAt: ago(time.Minute), LockState: "queued", QueuePosition: 2, LockLane: "heavy", LockProfile: "builder", LockETA: "12m"},
+	}}})
 
 	var live, w2Slot0, w2Slot1, w2Queue, w2Excl string
 	step := func(name string) string {

@@ -68,6 +68,7 @@ async function openPage(browser, { theme, vp, idle, metrics, locksView, lang = '
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => { errors.push(e.message); console.error('PAGEERROR ' + (e.stack || e.message)); });
+  page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   page.on('console', m => { if (m.type() === 'error' && m.text()) console.error('BROWSER CONSOLE ' + m.text()); });
   page.__locksErrors = errors;
   page.on('request', r => {
@@ -825,6 +826,7 @@ async function liveRun(browser) {
       });
       assert.fail(`${tag}: Exec HUD chip hidden: ${JSON.stringify(d)}`);
     }
+    assert.equal(await view.locator('.xgroup .xchip[data-xid="exec_lock-queued-agent"]').count(), 0, `${tag}: agent-origin queued chip stays out of the owner strip`);
     const want = await view.evaluate(() => [window.wsT('js.xhud.queued', '1', 'heavy/builder'), window.wsT('js.xhud.queued.eta', '12m')]);
     const chip = await view.evaluate(() => {
       const q = document.querySelector('.xgroup .xchip .xq'), b = q.closest('.xchip');
