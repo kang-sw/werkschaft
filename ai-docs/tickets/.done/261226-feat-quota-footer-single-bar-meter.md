@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 5df8105c071117df
 sage-review-completeness-reviewed: 5df8105c071117df
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Quota Footer Single-Bar Meter (rev2 Separate-Row Layout) and 1100px Bottom-Bar Fit Repair
