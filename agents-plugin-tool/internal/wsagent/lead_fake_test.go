@@ -1232,6 +1232,9 @@ type leadHarness struct {
 	syncs    int
 	// notes counts the runner's page notifications.
 	notes atomic.Int64
+	// onScanned, when set, becomes the onScanned hook of every runner the
+	// harness starts (see gateScanned).
+	onScanned func()
 }
 
 // leadDaemonEnv is the daemon's own environment in a lead test: a harness
@@ -1352,6 +1355,7 @@ func leadLauncherPlugin(t *testing.T, argv []string) string {
 // daemon start does.
 func (h *leadHarness) start() *leadHarness {
 	h.runner = NewRunner(h.opts)
+	h.runner.onScanned = h.onScanned
 	if h.endpoint != "" {
 		h.runner.SetEndpoint(h.endpoint)
 	}
@@ -1377,6 +1381,19 @@ func (h *leadHarness) gateScan() (entered <-chan struct{}, release func()) {
 	h.holders.set(func() {
 		h.holders.scanHook = func() { first.Do(func() { close(in); <-gate }) }
 	})
+	return in, func() { released.Do(func() { close(gate) }) }
+}
+
+// gateScanned holds the next runner's startup goroutine right after
+// markScanned, before the startup scan's reconcile pass and its
+// processless kicks, until release is called; entered is closed once it
+// waits. Call it before the harness starts the runner. A test defers
+// release, so a failure before it does not leave the runner's Close
+// waiting on the startup goroutine.
+func (h *leadHarness) gateScanned() (entered <-chan struct{}, release func()) {
+	in, gate := make(chan struct{}), make(chan struct{})
+	var first, released sync.Once
+	h.onScanned = func() { first.Do(func() { close(in); <-gate }) }
 	return in, func() { released.Do(func() { close(gate) }) }
 }
 

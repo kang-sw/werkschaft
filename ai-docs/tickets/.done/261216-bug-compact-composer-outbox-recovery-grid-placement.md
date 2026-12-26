@@ -6,6 +6,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a2d7b8f7febb14b2
 sage-review-completeness-reviewed: a2d7b8f7febb14b2
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Repair compact composer outbox and recovery row grid placement
@@ -192,3 +193,7 @@ ones recorded in (8602); report the result as-is), and the targeted
 geometry regression `go test -tags browser -run '^TestComposerAttachBrowser$'
 ./internal/wsdashboard`. Run no unfiltered dashboard/whiteboard browser sweep
 and no `-race` (no concurrency change).
+
+### Result (ace028a35d) - 2026-12-26
+
+Added conditional `recovery` and `outbox` full-width grid tracks to the compact composer (`dashboard-compact-composer.css`), keyed on `:not([hidden])`, ordered images, chips, recovery, outbox, row. Extended `previews()` in `composer-attach.browser.cjs` with populated and hidden delivery states. `TestComposerAttachBrowser` passes. The frontend-idle `:has()` gate keeps its 8 pre-existing violations and adds none. Lite review over 6f52372caf..ace028a35d came back clean.

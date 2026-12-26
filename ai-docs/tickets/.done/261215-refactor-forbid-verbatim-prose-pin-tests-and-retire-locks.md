@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eedfbc434704d574
 sage-review-completeness-reviewed: eedfbc434704d574
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Codify Prohibition on Verbatim Prose-Pin Tests and Retire Existing Go and Python Prose Locks
@@ -89,6 +90,12 @@ Record the `'no verbatim prose-pin tests'` policy and its explicit allowlist of 
 2. **Skill-authoring pointer:** Add a concise cross-reference next to the delegate-prompt exemption in `ai-docs/manuals/skill-authoring.md:41-43` pointing authors and reviewers to the canonical test-authoring rule so prompt-change tests verify structural, mode, or tool contracts rather than prose wording.
 3. **Verification:** Confirm manual cross-references match `AGENTS.md` `### Implementation Conventions` (`AGENTS.md:113-126`) and run `go -C agents-plugin-tool test -count=1 ./internal/wstestutil/` (`testing_manual_test.go` reads `testing.md` and the `AGENTS.md` row, per `(8723)`). No Go/Python test behavior changes yet.
 
+### Result (37ce17cf1d) - 2026-12-26
+
+- `ai-docs/manuals/testing.md`: new `## No verbatim prose-pin tests` section (before `## Commands and lanes`) with the `(4786)=a` five-category allowlist, the mixed-pin/keep-only-the-token rule, delete-over-weaken, no heading re-pins, and reuse of existing parity tests; scope explicitly covers Python tests under `agents-plugin-wsflow/tests/`; frontmatter summary widened to Go/Python and "no prose pins".
+- `ai-docs/manuals/skill-authoring.md`: one-line pointer after the delegate-prompt exemption to the canonical `testing.md` rule (no duplicated rule text, per `(4794)=ok`).
+- Verification: `AGENTS.md` `### Implementation Conventions` rows for both manuals unchanged and consistent; `env -u WS_MCP_NAMESPACE go -C agents-plugin-tool test -count=1 ./internal/wstestutil/` ok.
+
 ### Phase 2: Audit and migrate existing (100+ candidate) Go and Python verbatim prose locks to structural and behavioral contracts
 
 Builds on Phase 1's codified manual rule to audit and retire or migrate existing verbatim prose locks across Go and Python test suites while leaving every preserved contract category intact (audit scope per `(8721)`). Audit rules:
@@ -117,3 +124,15 @@ Builds on Phase 1's codified manual rule to audit and retire or migrate existing
      - `go -C agents-plugin-tool test -count=1 ./internal/wsrsrc/... ./internal/wsi18n/... ./internal/wspackage/... ./internal/wstestutil/...`
      - `go -C agents-plugin-tool test -count=1 ./internal/mcp/...` (non-race; `-race` only as targeted `-run '^(...)'` if a change touches concurrency or shared mutable state)
      - `go -C agents-plugin-tool vet ./...`
+
+### Result (6830f9bad9) - 2026-12-26
+
+Commits `2897fa674e`, `03eda40529`, `b04d319a7a`, `024fd3ccbf`, review repairs `cbcee8d7f7`, `1864acbc53`, `6830f9bad9`. Test files and manuals only; no production, rsrc, or shipped text change (T0). Each commit's `## AI Context` records the per-function retire/keep/migrate call and allowlist category.
+
+- `playbook_render_surface_test.go`: the Lite test was renamed `TestRenderGoldenShippedReviewLiteStructure`, and its 19 checklist/Fit label pins are retired. It now asserts tier `medium`, no `{{.`, exactly one non-empty `## Checklist` / `## Out of scope` section (fence-aware `allMarkdownSections`), and `Omitted:` in every fenced report template. The `review:*` tier parent is not duplicated because it is already covered by `wsrsrc` `TestShippedPlaybooksDeclareTierRoles`. Partition tests gain a frontmatter `includes` check for `code-reviewer`. The credential-block wording pins became key-splice and token checks (`TestRenderKeyBlockWordingFollowsCallerAndRole` → `TestRenderKeyBlockFollowsCallerAndRole`). The escalation include scope is keyed on the relayed signal line, extracted from `rsrc/code-review-escalation.md`.
+- `playbook_audit_rules_test.go`: the Gate 1/2/3 heading pins became `assertGateMarkers` (numbered gate markers 1..N, N≥3, each exactly once). The `non-call reader`, `every repo-wide caller, alias`, `Before editing, read every manual`, `assigned partition` and `capability miss` pins are retired. The `ws.exec.shell` ban sentence is reduced to its token. These guards are kept: `fs.grep`/`fs.read`, `explore:small` hosted branching, the `agent.spawn_playbook` hosted-only boundary, `{{`, `\brg\b`, stray punctuation, header non-duplication, and the implementer redirect.
+- `implement_todos_test.go`: sentence and phrase pins became mode-branch, role, interpolated-value and protocol tokens (`merge_confirm:`, `unresolved:`, `omitted:`, `Round 2`, `Accepted dispositions`, `Reviewer tier:`, `escalated_lenses:`, `Escalated lenses:`). The two-round review tests now check the review instruction's `escalation:` line verbatim against the copy in `rsrc/code-review-escalation.md` (parity). The retired roles `implementer-relay`, `implementer-elevated` and `review-adjudicator` are asserted absent. The branch-stop instruction must not embed the continue step. `TestImplementReviewInstructionReviewerOwnsArtifact`, `TestDeriveImplementTodoInstructionsCriticalStop` and the `implementReviewRoundForbidden` helper were deleted. `TestImplementReviewCarriesRangeAndTierCeiling` was renamed `TestImplementReviewCarriesTierAndEscalationTokens`. In `route_resolve_implement_test.go` (glue), the no-op caller loop and 3 prose phrases were dropped.
+- `test_skill_dispatch_contracts.py`: 33 → 27 methods. 6 methods were deleted as pure prose or duplicates of existing bundle/watermark/tier tests. The rest moved to role→authority dispatch parsing, ship-config key parity, impl-playbook/delegate-implementer verification-bullet parity, review-handler table consistency, hosted spawn authority parsing, frontmatter fields, and protocol/git tokens.
+- Review: full, with 4 lenses at `:large` over `d5caa3e3b2..024fd3ccbf`. Test raised 1 Important (Go escalation-line parity lost), fixed in `1864acbc53`; correctness, fit and performance came back clean or Minor. The Round 2 test lens over `024fd3ccbf..1864acbc53` was clean with 1 Minor, fixed post-review in `6830f9bad9` (not re-reviewed).
+- Verification: `generate-package-assets.py --check` rc=0; `go test` wsrsrc/wsi18n/wspackage/wstestutil ok; `go vet ./...` rc=0; focused `go test -run` over every function in the touched mcp files passes; `test_skill_dispatch_contracts.py` 27 OK. `go test -count=1 ./internal/mcp/...` (non-race) fails only `TestWhiteboardExecuteWarningAfterParentTurn`, `TestWhiteboardExecuteWarningRestart` and `TestDocReturnShapePreservesExistingSurfaces`, and those also fail with the package's test files reverted to base `d5caa3e3b2`. Python `discover` has 1 failure that predates this branch: `test_go_string_literals_downstream_neutral` on `grammarpack/runtime.go`, which this branch does not touch.
+- Follow-ups: an `AGENTS.md` Implementation Conventions row `agents-plugin-wsflow/tests/` → `testing.md`, so the rule reaches Python-only editors. Prose pins outside the four files remain: `playbook_golden_test.go` `assertExploreWorkerContract`, `prose_dispatch_render_test.go:20`, `agent_playbook_test.go:330-332,491`, `hosted_worker_prompt_test.go:118`, `test_review_escalation_contracts.py`, `test_review_watermark_contracts.py`.

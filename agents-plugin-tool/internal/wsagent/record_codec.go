@@ -18,7 +18,15 @@ func (rec *Record) clearHolderIdle() {
 
 func (rec *Record) resetHolder(id string, pid int) {
 	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+	rec.HolderNativeAutoID = ""
 	rec.clearHolderIdle()
+}
+
+// heldNativeAuto reports that the record's current holder runs a worker this
+// daemon launched under native auto. An empty or stale HolderNativeAutoID
+// (bound to another holder) never qualifies.
+func (rec Record) heldNativeAuto() bool {
+	return !rec.Lead && rec.HolderNativeAutoID != "" && rec.HolderNativeAutoID == rec.HolderID
 }
 
 // UnmarshalJSON keeps fields this daemon does not know without treating known

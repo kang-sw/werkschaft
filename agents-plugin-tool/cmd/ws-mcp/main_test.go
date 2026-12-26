@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -95,12 +96,15 @@ func runTestMain(m *testing.M) int {
 	for key, value := range goCaches {
 		_ = os.Setenv(key, value)
 	}
-	home, err := os.MkdirTemp("", "ws-mcp-cmd-test-home-")
+	// NewSuiteHome reclaims homes that killed or timed-out earlier runs left behind.
+	home, err := wstestutil.NewSuiteHome("ws-mcp-cmd-test-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: create temp home: %v\n", err)
 		return 1
 	}
 	defer os.RemoveAll(home)
+	// In-process repo-layer note writes lock under <home>/ws-notes-locks.
+	defer wsnote.SetRepoLockRootForTest(home)()
 	defer cleanupSharedWsMCPTestBin()
 	for key, value := range testHomeOverrides(home) {
 		if value == "" {

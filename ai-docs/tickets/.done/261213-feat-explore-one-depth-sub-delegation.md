@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f66ff013244790be
 sage-review-completeness-reviewed: f66ff013244790be
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Allow one-depth sub-delegation for explore investigations
@@ -82,3 +83,53 @@ Acceptance (each backed by a focused test):
 - Downgrade: a test proves that a profile built from a saved delegating prompt by legacy-only marker matching (old-runner semantics) strips all spawn tools.
 
 Grounded sync and test targets: `agents-plugin-wsflow/rsrc/manifest.json:19` (explore hash) and the embedded copy `agents-plugin-tool/internal/wspackage/generated/wsflow/rsrc/explore/explore.md` regenerate via `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest` (`ai-docs/manuals/wsflow-mirroring.md:64-72`).
+
+### Result (8aa3950cec) - 2026-12-26
+
+Landed on `impl/develop/slimy-silt-scam` in commits 32d07ade7b, 44528d9be1 and 8aa3950cec (base d5caa3e3b2).
+
+- Frontmatter: `explore.md` keeps `delegates: false` and adds `delegate-min-tier: medium` and `delegate-target: explore:small`. `wsrsrc.PlaybookMeta.DelegateScope` is nil unless both keys are well-formed, and the token `true` is never accepted.
+- Render (`mcp/playbook_delegate_scope.go`): the delegating form needs all of the following:
+  - a declared scope this runner honors;
+  - resolved size >= `medium`;
+  - not `selfExecuted`;
+  - daemon agents, and neither no-agent nor vanilla mode;
+  - a caller that does not hold explore (an inline caller or `callerRecord`; a lookup error renders the leaf form).
+
+  The delegating form prepends `<!-- ws:playbook delegate-scope=explore:small -->` directly below the retained legacy line and selects the `ws:delegate-scope` / `ws:leaf-only` body blocks before substitution. It adds a `## Helper delegation` section that carries the `waiting:` turn contract. Leaf renders are byte-identical; the harness-wording goldens did not change.
+- Profile (`wsagent/agent_playbook.go`): with the scoped line, the legacy line, and explore metadata all present, only `agent.spawn_playbook` is kept. Otherwise all three spawn tools are stripped, as before.
+- Admission (`wsagent/explore_delegation.go`) is deny-only and applies to holders whose `Record.Playbook` is explore. It refuses with a 403 that names `explore:small`:
+  - a holder below medium;
+  - an explorer whose parent is an explorer, or whose parent cannot be traced (fails closed);
+  - a raw `agent.spawn`;
+  - any non-explore playbook;
+  - a resolved size other than small;
+  - every `agent.spawn_batch` (whole batch, via `checkExploreBatch`; a non-collecting batch passes `member == nil`, so the per-member check alone missed it);
+  - an authority above `read-only`.
+- Release-compatibility row 101 (T0 in both directions). The next-row counter is now 102.
+
+Verification (isolated HOME/TMPDIR, canonicalized with `pwd -P`):
+
+- `go build ./...` and `go vet` (wsrsrc, wsagent, mcp): clean.
+- `go test` for all of `./internal/wsrsrc` and `./internal/wspackage`: ok.
+- wsagent, targeted (`TestExploreDelegation.*`, `TestExploreDelegateScopeProfile`, `TestPlaybookNoDelegatesProfileAndPrompt`, `TestStrictSpawnTier.*`, `Test.*Batch.*`, guard/static/admission/depth filters), `-count=2`: ok.
+- mcp, targeted (`TestSelectDelegateScopeBlocks`, `TestExploreDelegateScope.*`, `TestExploreMailboxEnabledAcrossSpawnPaths`, `TestIsolatedPlaybooksMailboxOptOut`, `TestHarnessWording.*`, `TestPlaybook.*`, `Test.*Shipped.*`, `TestFileEditor.*`, `Test.*Explore.*`): ok.
+- No `-race` runs; no concurrency or lock code changed.
+
+Acceptance tests:
+
+- Frontmatter: `TestDelegateScopeFrontmatter`, `TestShippedExploreDelegateScope`.
+- Leaf and delegating renders, profile, and downgrade: `TestExploreDelegateScopeInlineRender` replays the legacy-runner predicate on the saved delegating prompt. `TestExploreDelegateScopeMarkerConditions`, `TestExploreDelegateScopeProfile`.
+- Admission and existing caps: `TestExploreDelegationAdmission`.
+- Waiting turn: `TestExploreDelegationWaitingTurnHeld`. The parent gets no interim mail while a helper is open and exactly one final mail.
+
+Review: full, four `:large` lenses over d5caa3e3b2..32d07ade7b, all clean with Minor items only. Round 2 was a `:large` correctness re-review of the repair range 32d07ade7b..44528d9be1, clean, with its receipt recorded over d5caa3e3b2..44528d9be1. 8aa3950cec is test-only.
+
+Deferred follow-ups (Minor):
+
+- The render picks the delegating form from the requested size, while admission uses the resolved bare size. Both directions fail safe.
+- `playbook.render` at medium or larger yields delegating wording for host-native subagents. This is contrived.
+- No end-to-end test of a real-rendered grandchild.
+- The non-inline `callerRecord` branch and the noAgentMode/vanillaManual guards are untested.
+- `selectMarkerBlocks` could be reused.
+- wsrsrc keeps its own size list.

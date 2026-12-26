@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 99b8c5cd0aa1f78a
 sage-review-completeness-reviewed: 99b8c5cd0aa1f78a
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Go Test Orphaned Holder/Dashboard Processes and $TMPDIR Leaks
@@ -100,3 +101,40 @@ The original trace identified four root causes. Two already landed elsewhere (re
 - `go test -count=1 ./internal/wsagent -run '^TestInheritedWSEnvIsScrubbed$'` (exercises the edited `TestMain`).
 - `go vet ./...` and `GOOS=windows go vet ./...`.
 - `go test ./internal/wstestutil -run '^TestTestwaitRatchet$'` (no new sleeps or deadline loops).
+
+### Result (69d4efee67) - 2026-12-26
+
+**What landed** (commits 2e211ccb0a, 182f997e04, 69d4efee67):
+- **Sweep helper.** `wstestutil.NewSuiteHome(prefix)` is new. It is stdlib-only and lives in `internal/wstestutil/suitehome.go`, with liveness checks in `process_alive_{unix,windows,other}.go`. It applies the (8680) sweep, then creates `<prefix><pid>-<rand>`.
+  - **What gets swept:** a home is removed when its exact `<pid>-` shape names a PID the OS positively reports dead, or when it is at least 24h old. Legacy names are swept by age only.
+  - **Liveness rules:** on Unix, only ESRCH means dead. On Windows, only `ERROR_INVALID_PARAMETER` or a signaled handle means dead. Other platforms always report alive.
+  - **Limits:** each sweep stops after 256 removals or 256 failures. ENOENT counts as removed. Unsafe prefixes (empty, path separator, glob) are rejected before any sweep.
+- **Startup cost (review repair).** The listing uses unsorted `Readdirnames` batches.
+  - Test-binary helper re-execs skip the sweep through the inherited PID marker `WSTESTUTIL_SUITE_HOME_SWEPT_BY`.
+  - Host `$TMPDIR` has 146,745 entries. One listing takes about 77 ms, versus about 112 ms for the earlier sorted `ReadDir`.
+- **Adoption.** These `TestMain`s now use the helper:
+  - `internal/mcp`: cache, config and gitconfig homes
+  - `internal/wsagent`: `wsagent-test-homes-`
+  - `cmd/ws-mcp`: `ws-mcp-cmd-test-home-`
+  - `internal/wsnote`: new `main_test.go`, `wsnote-test-home-`
+- **Lock root.** `wsnote.SetRepoLockRootForTest(dir) (restore func())` is an atomic override of the `repoLockPath` root. The production default `os.TempDir()` and the lock identity are unchanged (T0).
+  - `internal/wsnote` and `cmd/ws-mcp` point it at the suite home.
+  - `internal/mcp` points it at its gitconfig suite dir, because tests enumerate the cache and config homes.
+- **Guard update.** The wsagent stand-in-gate AST guard (`TestPreLaunchProbeStandinIsEnvironmentGated`) now recognizes `NewSuiteHome` as the home allocation.
+
+**Verification:**
+- `go vet` passes on darwin and with `GOOS=windows` for wstestutil, wsnote, wsagent, mcp and cmd/ws-mcp. `GOOS=linux` vet and a js/wasm build of wstestutil also pass.
+- `go test -count=1 ./internal/wstestutil/... ./internal/wsnote/...`: ok. This includes `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+- `./internal/mcp -run '^TestDashboardNotes'`: ok.
+- `./cmd/ws-mcp -run '^TestDaemonWorkerNotesWiringWarmCacheAndLiveUpdates$'`: PASS, 0 leaked children.
+- `./internal/wsagent -run '^TestInheritedWSEnvIsScrubbed$'`: ok.
+- Full non-race `go test -count=1 ./internal/wsagent`: ok (409s).
+- Host `ws-notes-locks` count was 23856 before and after both verification runs. No new suite homes were left behind.
+- The first live sweep reclaimed 1280 legacy homes (5 prefixes × 256 cap).
+
+**Review:** full (correctness, fit, test, performance at large) over 6f52372caf..2e211ccb0a.
+- Round 1: performance raised one Important (startup listing cost multiplied by re-execs), fixed in 182f997e04. Round 2 performance came back clean.
+- Minor fixes: `suiteHomeStaleAge` unexported, separate failure cap, PID-namespace doc caveat, deterministic classification test, EPERM/PID 1 liveness test, test for entries that vanish before stat, test that unsafe prefixes are rejected before sweeping.
+- Remaining Minor: `internal/mcp` lists `$TMPDIR` three times, once per prefix, as decision (8680) requires. That costs about 0.23 s once per package run.
+
+**Decisions:** `internal/mcp` puts its lock root in the gitconfig suite dir rather than the cache or config homes, because tests enumerate those. The sweep marker is not `WS_`-prefixed, so the `TestMain` `WS_*` scrubbers keep it.

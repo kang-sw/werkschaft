@@ -402,24 +402,64 @@ func ticketStemFromRelPath(relPath string) string {
 	return strings.TrimSuffix(relPath, ticketFileSuffix)
 }
 
-func ticketPhases(text string) ([]TicketPhase, bool) {
-	lines := strings.Split(text, "\n")
-	phases := []TicketPhase{}
+// scannedPhase is one "### Phase " section as seen by scanTicketPhases.
+type scannedPhase struct {
+	Heading  string // trimmed heading line, including the "### " prefix
+	Dropped  bool   // "[dropped]" appears in the heading line
+	Resolved bool   // a canonical "### Result" line sits in the phase scope
+	Nested   []int  // 1-based line numbers of "#### Result" lines in scope
+}
+
+// scanTicketPhases is the single Phase/Result line scanner shared by
+// ticketPhases, ticketUnresolvedPhaseWarning and the close/verify/query
+// paths. It skips ">" quoted lines and CommonMark fenced blocks (same rules as
+// ticketPhaseHeadingProblems). A phase scope runs from its heading to the next
+// "### Phase " heading or EOF. Only the canonical "### Result" prefix resolves
+// a phase; a nested "#### Result" is recorded but never resolves it. anyResult
+// reports a canonical Result line anywhere, including before the first phase.
+func scanTicketPhases(text string) (phases []scannedPhase, anyResult bool) {
 	current := -1
-	anyResult := false
-	for _, line := range lines {
+	var fenceChar byte
+	fenceLen := 0
+	for i, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "### Phase ") {
-			phases = append(phases, TicketPhase{Heading: strings.TrimPrefix(trimmed, "### ")})
-			current = len(phases) - 1
+		if strings.HasPrefix(trimmed, ">") {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "### Result") {
+		if char, n, info := markdownFence(line); n > 0 {
+			if fenceLen == 0 {
+				fenceChar, fenceLen = char, n
+			} else if char == fenceChar && n >= fenceLen && info == "" {
+				fenceLen = 0
+			}
+			continue
+		}
+		if fenceLen > 0 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "### Phase "):
+			phases = append(phases, scannedPhase{Heading: trimmed, Dropped: strings.Contains(trimmed, "[dropped]")})
+			current = len(phases) - 1
+		case strings.HasPrefix(trimmed, "### Result"):
 			anyResult = true
 			if current >= 0 {
-				phases[current].ResultPresent = true
+				phases[current].Resolved = true
+			}
+		case strings.HasPrefix(trimmed, "#### Result"):
+			if current >= 0 {
+				phases[current].Nested = append(phases[current].Nested, i+1)
 			}
 		}
+	}
+	return phases, anyResult
+}
+
+func ticketPhases(text string) ([]TicketPhase, bool) {
+	scanned, anyResult := scanTicketPhases(text)
+	phases := []TicketPhase{}
+	for _, sp := range scanned {
+		phases = append(phases, TicketPhase{Heading: strings.TrimPrefix(sp.Heading, "### "), ResultPresent: sp.Resolved})
 	}
 	return phases, anyResult
 }

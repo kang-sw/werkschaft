@@ -44,6 +44,18 @@
   set model wait to `120`, the three boolean keys to `true`, and mailbox drain
   to `"direct"`. Explicit user overrides continue to win.
 
+### Deprecated
+
+- **Standalone Claude Code and Codex CLI plugins are soft-deprecated.**
+  Werkschaft Desktop and its dashboard are the recommended way to run wsflow.
+  Existing standalone installs, the marketplace entries, and the local
+  installers keep working; no removal version is set yet. The local Claude
+  installers print a deprecation notice without changing their behavior or
+  exit code, and the plugin's MCP launcher writes one notice to stderr each
+  time a standalone Claude Code or Codex session starts its stdio server.
+  Hosted Werkschaft sessions, CLI calls, and hooks print nothing, and the
+  JSON-RPC stream on stdout is unchanged.
+
 ### Added
 - **Daemon-hosted Claude, Codex and Antigravity sessions get live audit
   capture.** The dashboard daemon keeps their tool calls, tool results and hidden harness

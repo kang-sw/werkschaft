@@ -110,13 +110,19 @@ type dashboardTierNode struct {
 // dashboardTierEdge is one outgoing pointer. Kind "caller" is the implicit
 // fallthrough a node without a "*" pointer takes: its requested size, as the
 // bare size, on the caller's harness (To).
+//
+// HiddenTarget marks a node edge into a hidden packaged role (such as a
+// stored pointer at implementer:*): the target is a known node, so the
+// edge is not Dangling, but the view lists no card for it, and the
+// settings graph shows the raw target label instead of a wire.
 type dashboardTierEdge struct {
-	Dangling bool   `json:"dangling,omitempty"`
-	Selector string `json:"selector"`
-	Target   string `json:"target,omitempty"`
-	Kind     string `json:"kind"`
-	To       string `json:"to"`
-	Size     string `json:"size,omitempty"`
+	Dangling     bool   `json:"dangling,omitempty"`
+	HiddenTarget bool   `json:"hidden_target,omitempty"`
+	Selector     string `json:"selector"`
+	Target       string `json:"target,omitempty"`
+	Kind         string `json:"kind"`
+	To           string `json:"to"`
+	Size         string `json:"size,omitempty"`
 }
 
 // dashboardTierRoute is one resolution: Size is the requested size ("" for
@@ -234,10 +240,12 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 	if err != nil {
 		return dashboardTierView{}, err
 	}
-	roles := tierRolesFromDeclarations(declared)
+	roles := wsagent.TierRolesFromPlaybooks(declared)
 	descriptions := make(map[string]string, len(declared))
 	for _, d := range declared {
-		descriptions[d.Role] = d.Description
+		if !d.Hidden {
+			descriptions[d.Role] = d.Description
+		}
 	}
 	// harnesses validates the graph, so stored retired-harness routes keep
 	// loading; shown is what the editor offers for new callers, targets, and
@@ -392,11 +400,17 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 		}
 	}
 	bundles := graph.Bundles()
-	nodes := graph.Nodes()
-	knownNodes := map[string]bool{}
-	for _, info := range nodes {
+	// Validation knows every node, hidden roles included, so a stored
+	// pointer at a hidden role is not dangling; the cards list only the
+	// nodes discovery shows.
+	knownNodes, hiddenNodes := map[string]bool{}, map[string]bool{}
+	for _, info := range graph.Nodes() {
 		knownNodes[info.Name] = true
+		if info.Hidden {
+			hiddenNodes[info.Name] = true
+		}
 	}
+	nodes := graph.ListedNodes()
 	// A legacy bundle may share a built-in group or role name (wsconfig
 	// tierGroupsAfterBundles and tierRolesAfterBundles), so node and bundle inbound references are kept
 	// apart: a packaged parent edge reaches the group, a stored pointer the
@@ -459,6 +473,7 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 			}
 			edge.Dangling = scope == wsconfig.ScopeProject && !view.Inherits && globalErr == nil &&
 				(edge.Kind == "node" || edge.Kind == "bundle") && (!knownNodes[edge.To] || wsconfig.MissingGuardedTierTarget(edge.To, routing)) && !bundle
+			edge.HiddenTarget = edge.Kind == "node" && hiddenNodes[edge.To]
 			if edge.Kind == "node" {
 				inbound[edge.To] = append(inbound[edge.To], info.Name+" "+selector)
 			} else if edge.Kind == "bundle" {

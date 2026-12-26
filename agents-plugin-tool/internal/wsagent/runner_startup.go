@@ -515,6 +515,51 @@ func (r *Runner) markScanned() {
 	r.scanOnce.Do(func() { close(r.scanned) })
 }
 
+// inputStamp counts input from these sources only: Runner.Send's count and
+// the record's mail, report and queued entries. Input it does not count
+// (page input, a drain and an append of equal size) wakes the loop itself
+// once the scan is done, so the scan's kick is never its only waker.
+type inputStamp struct {
+	sends                 uint64
+	mail, reports, queued int
+}
+
+// inputStampLocked is the conversation's input stamp. Caller holds mu.
+func (c *conv) inputStampLocked() inputStamp {
+	return inputStamp{sends: c.sends, mail: len(c.rec.Mail), reports: len(c.rec.Reports), queued: len(c.rec.Queued)}
+}
+
+// markFailedStart records that the start just tried failed and settled
+// TurnFailed (failedStart): kickInput's, prepareDrainedInput's, or the one
+// a slot rotation held (holdPendingProcessStart). Every start that reaches
+// it was admitted past canKick's holder scan gate, and a rotation's
+// callback runs after that start, so it is never set before scanDone. It
+// runs in the loop.
+func (c *conv) markFailedStart() {
+	c.mu.Lock()
+	stamp := c.inputStampLocked()
+	c.failedStart = &stamp
+	c.mu.Unlock()
+}
+
+// scanSkipsFailedStart reports whether the startup scan's processless kick
+// must skip this conversation: its last start failed and settled, and no
+// input arrived since (failedStart), so a kick would only start the same
+// failed attempt again and report it twice. The held input stays (Holding,
+// with the failure in lastErr) for the next input to retry. Not set by a
+// failed rejoin (checkReattach), a scan-gated lead start or a
+// publication-deferred kick, which the scan's kick still serves. It runs in
+// the loop.
+func (c *conv) scanSkipsFailedStart() bool {
+	c.mu.Lock()
+	skip := c.failedStart != nil && *c.failedStart == c.inputStampLocked()
+	c.mu.Unlock()
+	if skip {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: startup scan: not restarting a failed start; its held input waits for new input\n", c.rec.ReplyID)
+	}
+	return skip
+}
+
 // holdersScanned follows the first holder scan of this daemon: each
 // rejoined process learns where its replay ends (or that its holder is
 // gone), and a lead holder no conversation runs under is ended, so no
@@ -565,7 +610,7 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 				}
 			}
-			if c.proc == nil {
+			if c.proc == nil && !c.scanSkipsFailedStart() {
 				// A start kick put off until the scan (a rejoin that failed).
 				// During StartForPublication, never start a fresh harness CLI
 				// before endpoint publication (<-serving) and finishMCPRejoin;

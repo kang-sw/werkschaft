@@ -14,13 +14,24 @@ import (
 // addApproval records a waiting tool permission prompt; the session shows
 // as awaiting approval while any waits.
 func (c *conv) addApproval(a ApprovalRequest, quiet bool) {
-	if !c.rec.Lead && c.replaying && (c.launchedNativeAuto || c.activeMode == "auto" || a.DecisionReasonType == "classifier") {
-		c.setStatus(func() {
-			if c.reattachPendingDeny == nil {
-				c.reattachPendingDeny = map[string]ApprovalRequest{}
-			}
-			c.reattachPendingDeny[a.ID] = a
-		})
+	if !c.rec.Lead && (c.replaying || quiet) && (c.launchedNativeAuto || c.activeMode == "auto" || a.DecisionReasonType == "classifier") {
+		if c.replaying {
+			c.setStatus(func() {
+				if c.reattachPendingDeny == nil {
+					c.reattachPendingDeny = map[string]ApprovalRequest{}
+				}
+				c.reattachPendingDeny[a.ID] = a
+			})
+			return
+		}
+		// A replayed line can still arrive after ReplayDone: the holder
+		// advances its last-seen record before feeding that record
+		// (holderChild.event), so a concurrent replayUntil may end the replay
+		// first. Such a prompt skipped the live fold below; deny it as
+		// denyReattachedApprovals would rather than publish it on the worker.
+		if c.proc != nil {
+			c.denyChildApproval(a, "Approval denied automatically after daemon restart.")
+		}
 		return
 	}
 

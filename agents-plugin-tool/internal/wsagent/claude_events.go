@@ -43,12 +43,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return m.initialized(l)
 		}
 	case "control_request":
-		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker {
+		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker || m.spec.HeldNativeAuto {
 			return m.approval(l, now, replies)
 		}
 	case "control_cancel_request":
 		// The harness withdrew a prompt: it is settled with no answer.
-		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker) && l.RequestID != "" {
+		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker || m.spec.HeldNativeAuto) && l.RequestID != "" {
 			for toolUse, id := range m.approvals {
 				if id == l.RequestID {
 					delete(m.approvals, toolUse)
@@ -88,9 +88,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 				m.observedAutoWorker = true
 			}
 			checkedSpec := m.spec
-			if replayInit && m.observedAutoWorker {
-				// Validate the original process's mode; the runner observes
-				// it separately while denying pre-restart pending approvals.
+			// Validate the original process's mode; the runner observes it
+			// separately while denying pre-restart pending approvals. A held
+			// native-auto holder (record binding, or an earlier replayed auto
+			// init) keeps auto on its live inits too. replayObservedAuto is
+			// read before this init can set it.
+			if (replayInit && m.observedAutoWorker) || m.spec.HeldNativeAuto || m.replayObservedAuto {
 				checkedSpec.ApprovalStrategy = ApprovalStrategyNativeAuto
 			}
 			checked := init
@@ -104,6 +107,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 			if err := checkClaudeInit(checked, checkedSpec); err != nil {
 				return []Event{{Fatal: err}}
+			}
+			if replayInit && init.PermissionMode == "auto" {
+				m.replayObservedAuto = true
 			}
 			// A worker runs the same control channel as a lead: its window
 			// is known from its first turn on, so the meter and the

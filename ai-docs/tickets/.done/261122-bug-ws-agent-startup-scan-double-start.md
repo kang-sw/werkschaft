@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ab2c7aebb6246a95
 sage-review-completeness-reviewed: ab2c7aebb6246a95
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Agent start failure overlapping the daemon startup scan is reported twice
@@ -207,3 +208,58 @@ retry-by-input intact). Keep
 `TestHeldWorkerRejoinStartFailureAllowsRestart` and
 `startup_publication_test.go` green. Then run `go test ./internal/wsagent`
 and the race detector on the new and touched tests only (8662).
+
+### Result (3ed7515534) - 2026-12-26
+
+Landed on `impl/develop/peso-train-scion`, range `6f52372caf..3ed7515534`:
+
+- `42b2d2a0fa` (red-first, 8661): a nil-by-default `Runner.onScanned` test
+  hook between `markScanned` and the reconcile pass (8663), harness
+  `gateScanned` / `newWorkerRecoveryHarness`, and four tests:
+  `TestHeldWorkerStartFailureInScanWindowStartsOnce` and
+  `TestHeldWorkerInputAfterScanWindowFailureStartsOnce` (claude, codex,
+  agy), `TestHeldWorkerStartDeferredToScanLaunchesOnce` (claude, codex,
+  agy), and `TestCodexLeadRequiredMCPFailureInScanWindowStartsOnce`.
+- `71765f46a7`: the fix. `conv.failedStart` is an in-memory input stamp
+  (`sends`, plus the record's mail, report and queued counts), kept under
+  `c.mu`. `kickInput`'s generic `startProcess` failure branch sets it after
+  `settleOrRetry(TurnFailed)`. Both `reconcileHolders` passes skip the
+  processless kick while the stamp still matches, and log one line when
+  they do. Process install clears the stamp.
+- `3ed7515534`: review repair. The lead process install
+  (`runner_lead_start.go`) clears the stamp too. The stamp doc now states
+  which input sources it counts.
+
+The fix is T0 transparent (8660): no change to `Record`, mail, wire or
+store.
+
+Verification:
+
+- Red on the unfixed code: every worker backend produced ops
+  `[launch h1 spawn h1 stop h1 launch h2 spawn h2 stop h2]`, and the lead
+  issued 2 MCP tokens. The deferred-start case already passed.
+- After the fix, the 4 new tests passed with their neighbors
+  (`TestHeldWorkerRejoinStartFailureAllowsRestart`, the
+  `startup_publication_test.go` deferral tests,
+  `TestHeldWorkerLaunchFailureHasNoDirectFallback`,
+  `TestCodexLeadSyntheticRequiredMCPFailure`, and `TestConvRecStaticGuard`).
+  They passed both with and without `-race` (targeted `-run`, 8662), with
+  no `DATA RACE`. This set was re-run under `-race` at `3ed7515534`.
+- `go test -count=1 ./internal/wsagent` on `wsl-build` at `71765f46`:
+  `ok` in 283.9s.
+- `go vet ./internal/wsagent`: clean.
+
+The review ran at full scope with all four lenses at large over
+`6f52372caf..71765f46a7`. Correctness, fit, test and performance all came
+back clean, with only Minor findings and no escalation. Two correctness
+Minors were fixed in `3ed7515534`. The remaining Minors are follow-ups:
+
+- The sibling `TurnFailed` start-failure branches
+  (`runner_queued_inbox.go:253`, `runner_conv_input.go:595`) are outside
+  the scope set by (8665).
+- No test covers the stamp-mismatch fallback.
+- No test covers the shard-pass window.
+- The input-retry test does not observe the stamp directly.
+
+The ticket says the held input shows as `Holding`. It actually shows as
+`State.Held`; `State.Holding` is a different flag.

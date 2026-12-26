@@ -377,8 +377,14 @@ type Record struct {
 	// reads. Holder matching prevents a later older-daemon launch from
 	// inheriting this discovery fact. Older writers preserve it as unknown.
 	NativeReadsRemovedHolder string `json:"native_reads_removed_holder_id,omitempty"`
-	Drained                  uint64 `json:"drained,omitempty"`
-	TurnMark                 uint64 `json:"turn_mark,omitempty"`
+	// HolderNativeAutoID is the holder of a worker process this daemon
+	// launched under the native auto permission mode (--permission-mode
+	// auto). It counts only while it equals HolderID (heldNativeAuto), so a
+	// later older-daemon launch, which preserves it as an unknown member but
+	// rebinds HolderID, never inherits it; resetHolder clears it.
+	HolderNativeAutoID string `json:"holder_native_auto_id,omitempty"`
+	Drained            uint64 `json:"drained,omitempty"`
+	TurnMark           uint64 `json:"turn_mark,omitempty"`
 	// An agy worker can also have a prompt outstanding with TurnOpen false:
 	// an internal compaction prompt has no result to report to its parent.
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`

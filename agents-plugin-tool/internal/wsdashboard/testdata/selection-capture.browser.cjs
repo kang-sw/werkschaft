@@ -46,9 +46,9 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       const topic = document.createElement('section');
       topic.setAttribute('data-topic', 'test');
       // Run the production no-entry path against real DOM ranges and fragments.
-      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+      const mentions = new Function('doc', 'boardQ', 'inBoard', 'mentionOf', 'itemIdAt',
         source + '; return selectionMentions;')(document,
-        selector => Array.from(fixture.querySelectorAll(selector)),
+        selector => Array.from(fixture.querySelectorAll(selector)), node => fixture.contains(node),
         (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
       return mentions(getSelection().getRangeAt(0), topic, topic, 'ignored')[0].text;
     }, selectionMentionsSource);
@@ -63,9 +63,9 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
       range.setEnd(fixture.querySelector('.wsv-cam-viewport span').firstChild, 9);
       const topic = document.createElement('section');
       topic.setAttribute('data-topic', 'test');
-      const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+      const mentions = new Function('doc', 'boardQ', 'inBoard', 'mentionOf', 'itemIdAt',
         source + '; return selectionMentions;')(document,
-        selector => Array.from(fixture.querySelectorAll(selector)),
+        selector => Array.from(fixture.querySelectorAll(selector)), node => fixture.contains(node),
         (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
       const crossing = mentions(range, topic, topic, 'ignored')[0].text;
       const first = fixture.querySelector('.wsv-cam-viewport');
@@ -118,9 +118,9 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
         getSelection().addRange(range);
         const topic = document.createElement('section');
         topic.setAttribute('data-topic', 'test');
-        const mentions = new Function('doc', 'boardQ', 'mentionOf', 'itemIdAt',
+        const mentions = new Function('doc', 'boardQ', 'inBoard', 'mentionOf', 'itemIdAt',
           source + '; return selectionMentions;')(document,
-          selector => Array.from(fixture.querySelectorAll(selector)),
+          selector => Array.from(fixture.querySelectorAll(selector)), node => fixture.contains(node),
           (topic, start, end, text) => ({ topic, text: text.trim() }), () => '');
         return mentions(range, topic, topic, 'ignored')[0].text;
       }, { source: selectionMentionsSource, open });

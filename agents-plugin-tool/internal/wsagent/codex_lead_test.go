@@ -718,8 +718,8 @@ func TestCodexLeadSyntheticRequiredMCPFailure(t *testing.T) {
 	h, f := newCodexLeadHarness(t)
 	f.openError = "required MCP servers failed to initialize: ws: HTTP 401"
 	h.startAt(codexSyntheticEndpoint)
-	// The startup scan kicks every processless conversation once it ends and
-	// would retry the failed start's held input as a second start.
+	// Steady state, after the startup scan. A start failing inside the scan
+	// window is TestCodexLeadRequiredMCPFailureInScanWindowStartsOnce.
 	wait(t, "the initial holder scan", h.runner.rejoined)
 	id := h.lead(BackendCodex, LeadOptions{}).ID
 	f.replyID = id
@@ -742,6 +742,41 @@ func TestCodexLeadSyntheticRequiredMCPFailure(t *testing.T) {
 	}
 	if h.holders.opCount("stop") != 1 || h.holders.opCount("spawn") != 1 {
 		t.Fatalf("failed child must be stopped: %v", h.holders.opList())
+	}
+}
+
+// TestCodexLeadRequiredMCPFailureInScanWindowStartsOnce: a lead whose Send
+// start fails between markScanned and the startup scan's kick is not started
+// again by that kick (one MCP token issued, one holder spawned).
+func TestCodexLeadRequiredMCPFailureInScanWindowStartsOnce(t *testing.T) {
+	t.Parallel()
+	h, f := newCodexLeadHarness(t)
+	f.openError = "required MCP servers failed to initialize: ws: HTTP 401"
+	entered, release := h.gateScanned()
+	defer release()
+	h.startAt(codexSyntheticEndpoint)
+	wait(t, "the window after markScanned", entered)
+	id := h.lead(BackendCodex, LeadOptions{}).ID
+	f.replyID = id
+	if _, err := h.runner.Send(id, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "required server rejection", func() bool { return strings.Contains(h.state(id).Error, f.openError) })
+	h.quiesce(id)
+	release()
+	wait(t, "the startup scan", h.runner.rejoined)
+	h.quiesce(id)
+	f.mu.Lock()
+	tokens := slices.Clone(f.tokens)
+	f.mu.Unlock()
+	if len(tokens) != 1 {
+		t.Fatalf("the scan started the failed lead again: tokens %v, ops %v", tokens, h.holders.opList())
+	}
+	if h.holders.opCount("spawn") != 1 || h.holders.opCount("stop") != 1 {
+		t.Fatalf("one failed start, stopped: %v", h.holders.opList())
+	}
+	if st := h.state(id); st.Process || !strings.Contains(st.Error, f.openError) {
+		t.Fatalf("failed lead start must stay visible: %+v", st)
 	}
 }
 
