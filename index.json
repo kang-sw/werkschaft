@@ -91,19 +91,6 @@
     "261117-feat-ws-exec-mux-terminal": {
       "registered_at": "2026-11-17T10:17:08Z"
     },
-    "261118-feat-ship-gate-facts": {
-      "registered_at": "2026-11-18T13:13:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T08:30:24Z",
-        "impl": {
-          "branch": "impl/develop/baton-broom-sedan"
-        }
-      }
-    },
     "261118-feat-ws-daemon-version-arbitration": {
       "registered_at": "2026-11-18T03:26:36Z"
     },
@@ -333,19 +320,6 @@
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
-    "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
-      "registered_at": "2026-12-24T06:27:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T07:07:10Z",
-        "impl": {
-          "branch": "impl/develop/fall-manor-decay"
-        }
-      }
-    },
     "261225-epic-optimistic-layered-treesitter-symbol-grep": {
       "registered_at": "2026-12-24T15:56:31Z"
     },
@@ -409,19 +383,6 @@
     },
     "261226-bug-claude-reload-ws-tool-loss-recovery": {
       "registered_at": "2026-12-26T12:25:14Z"
-    },
-    "261226-bug-file-explorer-gmk-placeholder-and-grid-overflow": {
-      "registered_at": "2026-12-26T13:29:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:35:39Z",
-        "impl": {
-          "branch": "impl/develop/spoof-shaft-why"
-        }
-      }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z",
@@ -523,19 +484,6 @@
         "touched_at": "2026-12-26T14:43:47Z"
       }
     },
-    "261226-bug-ws-do-split-non-ascii-allocation": {
-      "registered_at": "2026-12-26T14:05:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T14:07:17Z",
-        "impl": {
-          "branch": "impl/develop/thong-bony-plus"
-        }
-      }
-    },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
       "registered_at": "2026-12-26T10:44:45Z",
       "lease": {
@@ -584,19 +532,6 @@
         }
       }
     },
-    "261226-feat-daemon-memory-step-attribution-and-pprof-dump": {
-      "registered_at": "2026-12-26T13:02:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:21:29Z",
-        "impl": {
-          "branch": "impl/develop/scone-watch-ipad"
-        }
-      }
-    },
     "261226-feat-preview-card-live-watch-session-persistence": {
       "registered_at": "2026-12-26T13:04:02Z",
       "lease": {
@@ -607,19 +542,6 @@
         "touched_at": "2026-12-26T13:21:36Z",
         "impl": {
           "branch": "impl/develop/coke-romp-wand"
-        }
-      }
-    },
-    "261226-feat-quota-footer-single-bar-meter": {
-      "registered_at": "2026-12-26T09:42:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T09:56:42Z",
-        "impl": {
-          "branch": "impl/develop/claw-clerk-rigor"
         }
       }
     },
@@ -739,19 +661,6 @@
     },
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
       "registered_at": "2026-12-26T12:59:28Z"
-    },
-    "261226-refactor-rationale-corpus-cache-idle-expiry-and-singleflight": {
-      "registered_at": "2026-12-26T13:02:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T13:11:57Z",
-        "impl": {
-          "branch": "impl/develop/clone-dime-runt"
-        }
-      }
     },
     "261226-research-scenery-living-world": {
       "registered_at": "2026-12-26T12:35:51Z"
