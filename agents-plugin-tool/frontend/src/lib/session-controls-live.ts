@@ -116,8 +116,23 @@ interface Listener {
 }
 
 // Keep the registry and its async continuations in the shell's realm. A frame
-// only contributes a listener for its current session. No dormant session cache.
+// only contributes a listener for its current session. The only thing kept
+// after the last unsubscribe is two small {on, rev} pairs (whiteboard and
+// pre-router, confirmed server state, positive revisions only) per recently
+// released session, capped at MEMORY_CAP: no agent snapshot, no listeners. A
+// rebuilt owner (session reset then boot) seeds from it, so it never restarts
+// at revision 0 and accepts a stale rev-0 page echo.
 const owners = new Map<string, LiveOwner>();
+const MEMORY_CAP = 32;
+type Memory = { board?: PreRouterInfo; pre?: PreRouterInfo };
+const memory = new Map<string, Memory>();
+
+function remember(id: string, mem: Memory) {
+  memory.delete(id);
+  if (!mem.board && !mem.pre) return;
+  memory.set(id, mem);
+  while (memory.size > MEMORY_CAP) memory.delete(memory.keys().next().value as string);
+}
 
 export function ownerFor(id: string): LiveOwner {
   try {
@@ -127,6 +142,11 @@ export function ownerFor(id: string): LiveOwner {
   let owner = owners.get(id);
   if (!owner) {
     owner = new LiveOwner(id);
+    const mem = memory.get(id);
+    if (mem) {
+      memory.delete(id);
+      owner.seed(mem);
+    }
     owners.set(id, owner);
   }
   return owner;
@@ -179,7 +199,32 @@ class LiveOwner {
         this.discovery?.abort();
         this.catalog?.abort();
         owners.delete(this.id);
+        remember(this.id, {
+          board: this.revision > 0 ? { on: this.confirmed, rev: this.revision } : undefined,
+          pre: this.preRouterRevision > 0 ? { on: this.preRouterConfirmed, rev: this.preRouterRevision } : undefined,
+        });
       }
+    };
+  }
+
+  // Restore the last confirmed versioned state of a released owner. The page
+  // markers follow it so an unversioned echo cannot override it.
+  seed(mem: Memory) {
+    if (mem.board) {
+      this.revision = mem.board.rev;
+      this.confirmed = this.on = this.lastPage = mem.board.on;
+    }
+    if (mem.pre) {
+      this.preRouterRevision = mem.pre.rev;
+      this.preRouterConfirmed = this.preRouterOn = this.preRouterLastPage = mem.pre.on;
+    }
+  }
+
+  // Confirmed versioned state (never the optimistic value).
+  info(): BoardInfo {
+    return {
+      on: this.confirmed, rev: this.revision,
+      preRouter: { on: this.preRouterConfirmed, rev: this.preRouterRevision },
     };
   }
 
@@ -695,6 +740,7 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
   return {
     sync: live.sync, beginRead: live.beginRead, support: live.support,
     on: () => live.owner.on,
+    info: () => live.owner.info(),
     page(info: BoardInfo) { live.owner.page(info); },
     visibility() {
       if (hooks.hidden()) close(false);

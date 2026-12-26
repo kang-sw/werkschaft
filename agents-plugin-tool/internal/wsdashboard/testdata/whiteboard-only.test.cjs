@@ -91,8 +91,9 @@ test("a session without a trigger is OFF despite stored posture", () => {
   assert.equal(h.trigger.listenerCount(), 0);
 });
 
-test("the send path sets whiteboard_first only while ON", () => {
-  assert.match(delivery, /if \(typeof wbOnlyOn === "function" && wbOnlyOn\(\)\) body\.whiteboard_first = true;/);
+test("the send path never sets whiteboard_first; only an explicit toggle changes the mode", () => {
+  assert.doesNotMatch(delivery, /whiteboard_first/);
+  assert.doesNotMatch(readAssetSource("wsdashboard", "dashboard-composer-send.js"), /whiteboard_first/);
 });
 
 test("init prefers server data-wbonly over localStorage and aligns storage", () => {
@@ -612,7 +613,7 @@ test("hidden, Escape, outside click, and pagehide close the panel without listen
   await h.flush();
   assert.equal(h.panel(), null);
   assert.equal(h.wbOnlyOn(), true, "closing the panel keeps whiteboard-first ON");
-  assert.match(delivery, /wbOnlyOn\(\)\) body\.whiteboard_first = true/);
+  assert.doesNotMatch(delivery, /whiteboard_first/);
   h.clive.setAttribute("data-wbonly", "0");
   h.clive.setAttribute("data-wbonly-rev", "3");
   h.wbSyncFromServer();
@@ -753,4 +754,113 @@ test("cross-origin parent never defers and keeps the frame owner", () => {
   assert.equal(frame.sandbox.window.WsSessionControls.ownerFor("r1"), owner);
   frame.reset();
   assert.notEqual(frame.sandbox.window.WsSessionControls.ownerFor("r1"), owner);
+});
+
+// A reset/boot (or frame swap) rebuilds the binding from page markup that only
+// carries a rev-0 fallback. The last confirmed versioned state must survive.
+function stripPageState(h) {
+  h.clive.removeAttribute("data-wbonly");
+  h.clive.removeAttribute("data-wbonly-rev");
+  h.clive.removeAttribute("data-pre-router");
+  h.clive.removeAttribute("data-pre-router-rev");
+  h.trigger.setAttribute("data-wbonly", "0");
+  h.trigger.removeAttribute("data-pre-router-rev");
+  h.localStorage.removeItem("ws.dashboard.whiteboardFirst." + h.sandbox.rid);
+  h.lead.st = { ...h.lead.st, whiteboard_only: false, whiteboard_only_rev: 0 };
+}
+
+async function seedPreRouter(h, on, rev) {
+  h.reset();
+  h.clive.setAttribute("data-pre-router", on ? "1" : "0");
+  h.clive.setAttribute("data-pre-router-rev", String(rev));
+  h.trigger.setAttribute("data-pre-router", on ? "1" : "0");
+  h.boot();
+  await h.flush();
+}
+
+test("reset then boot with only a rev-0 page fallback keeps the confirmed state and pre-router", async () => {
+  const h = createSessionHarness({ serverOn: true, serverRev: 5 });
+  await seedPreRouter(h, true, 3);
+  const before = h.wbControls.info();
+  assert.deepEqual([before.on, before.rev, before.preRouter.on, before.preRouter.rev], [true, 5, true, 3]);
+  assert.equal(h.dom.root.hasAttribute("data-wb-only"), true);
+
+  h.reset();
+  assert.equal(h.wbControls, null);
+  assert.equal(h.wbOnlyOn(), true, "the null window after reset keeps the snapshot");
+  assert.equal(h.dom.root.hasAttribute("data-wb-only"), true, "no stale-OFF flicker");
+
+  stripPageState(h);
+  h.boot();
+  await h.flush();
+  assert.notEqual(h.wbControls, null);
+  assert.equal(h.wbOnlyOn(), true);
+  assert.equal(h.dom.root.hasAttribute("data-wb-only"), true);
+  const after = h.wbControls.info();
+  assert.ok(after.rev >= 5);
+  assert.deepEqual([after.on, after.preRouter.on, after.preRouter.rev], [true, true, 3], "pre-router unchanged");
+
+  // A server snapshot newer than the restored revision still applies.
+  h.clive.setAttribute("data-wbonly", "0");
+  h.clive.setAttribute("data-wbonly-rev", "6");
+  h.wbSyncFromServer();
+  assert.equal(h.wbOnlyOn(), false);
+  assert.equal(h.wbControls.info().rev, 6);
+  assert.equal(h.dom.root.hasAttribute("data-wb-only"), false);
+  assert.equal(h.wbControls.info().preRouter.rev, 3);
+  h.reset();
+});
+
+test("a deferred rebind after reset keeps the confirmed state through the shell wait", async () => {
+  const id = "r1";
+  const parent = createSessionHarness({ id, controls: false, serverOn: true, serverRev: 5 });
+  parent.dom.root.setAttribute("data-mode", "shell");
+  parent.dom.document.readyState = "loading";
+  const frame = createSessionHarness({ id, parent: parent.dom.window, serverOn: true, serverRev: 5 });
+  assert.equal(frame.wbControls, null, "initial bind is deferred");
+  assert.equal(frame.wbOnlyOn(), true);
+
+  frame.reset();
+  assert.equal(frame.wbOnlyOn(), true, "null window keeps the snapshot");
+  stripPageState(frame);
+  frame.boot();
+  assert.equal(frame.wbControls, null, "still waiting for the shell");
+  assert.equal(parent.dom.document.listenerCount("DOMContentLoaded"), 1);
+  assert.equal(frame.wbOnlyOn(), true, "deferred fallback carries the snapshot");
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), true);
+
+  loadClassic(parent.sandbox, path.join(assets, "generated", "session-controls-classic.mjs"));
+  parent.dom.document.readyState = "interactive";
+  parent.dom.fireDocument("DOMContentLoaded");
+  await frame.flush();
+  await parent.flush();
+  assert.notEqual(frame.wbControls, null);
+  assert.equal(frame.wbOnlyOn(), true);
+  assert.ok(frame.wbControls.info().rev >= 5);
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), true);
+
+  frame.clive.setAttribute("data-wbonly", "0");
+  frame.clive.setAttribute("data-wbonly-rev", "6");
+  frame.wbSyncFromServer();
+  assert.equal(frame.wbOnlyOn(), false);
+  assert.equal(frame.dom.root.hasAttribute("data-wb-only"), false);
+  frame.reset();
+});
+
+test("a snapshot for one session never applies to another", async () => {
+  const h = createSessionHarness({ id: "r1", serverOn: true, serverRev: 5 });
+  assert.equal(h.wbOnlyOn(), true);
+  h.reset();
+  assert.equal(h.wbOnlyOn(), true);
+
+  // bindSession moves rid before the boot hooks run.
+  h.sandbox.rid = "r2";
+  assert.equal(h.wbOnlyOn(), false, "the null window of another session reads OFF");
+  stripPageState(h);
+  h.boot();
+  await h.flush();
+  assert.equal(h.wbOnlyOn(), false);
+  assert.equal(h.dom.root.hasAttribute("data-wb-only"), false, "ON never leaks into the new session");
+  assert.equal(h.wbControls.info().rev, 0);
+  h.reset();
 });
