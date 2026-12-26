@@ -244,6 +244,13 @@ scans all three frontend trees in Section 1 without Node or Playwright. Reject
 raw scroll-time geometry reads, read-phase DOM writes, and unsanctioned rAF
 loops outside a shrinking symbol-level allowlist of designated adapters. No
 file-wide exemptions; entries name their symbol, reason, and removal condition.
+A `scroll-listener-read` row also covers geometry reads in same-file helpers
+that the named function calls synchronously on the scroll path, so extracting a
+helper needs no new row. `(top)` rows match only their exact site and never
+cover helpers. Read-phase `.add(...)` on a provable `Set`/`WeakSet` and
+`.replace(...)` on a provable string are not DOM writes. A receiver is
+provable only when every write to its binding is a plain `=` or initializer
+of that kind. Parameters and other unknown receivers stay writes.
 Unclassifiable changed code fails closed. The gate lives in
 `internal/frontendcontract` and runs from `npm run verify`.
 
