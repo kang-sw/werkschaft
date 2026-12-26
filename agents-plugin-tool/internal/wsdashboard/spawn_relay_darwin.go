@@ -56,11 +56,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsproctree"
 )
 
+// relayConnectBudget bounds bootstrap-to-authenticated-hello; it is far
+// shorter than DefaultStartWait so a fallback keeps most of the start budget
+// and the publisher lock is not held for long. It is a variable only so
+// in-package tests can expire it deterministically.
+var relayConnectBudget = 5 * time.Second
+
 const (
-	// relayConnectBudget bounds bootstrap-to-authenticated-hello; it is far
-	// shorter than DefaultStartWait so a fallback keeps most of the start
-	// budget and the publisher lock is not held for long.
-	relayConnectBudget = 5 * time.Second
 	// relayReportTimeout bounds grant delivery plus the relay's pid report.
 	relayReportTimeout = 10 * time.Second
 	// relayProofTimeout bounds each targeted process Inspect.
