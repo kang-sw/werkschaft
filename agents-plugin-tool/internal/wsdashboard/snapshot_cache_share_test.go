@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"reflect"
 	"sync"
 	"testing"
@@ -12,23 +13,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// shareSource is a LiveSnapshotHolder with its own SnapshotCache that counts
-// the copies it is handed.
+// shareSource is a shareBenchHolder that counts the copies it is handed.
 type shareSource struct {
-	SessionSource
-	cache SnapshotCache
-	sets  int
+	shareBenchHolder
+	sets int
 }
 
 var _ LiveSnapshotHolder = (*shareSource)(nil)
 
 func (s *shareSource) SetLiveSnapshot(stateDir, replyID string, live LiveSnapshot) {
 	s.sets++
-	s.cache.SetLiveParsed(stateDir, replyID, live)
-}
-
-func (s *shareSource) ClearLiveSnapshot(stateDir, replyID string) {
-	s.cache.ClearLive(stateDir, replyID)
+	s.shareBenchHolder.SetLiveSnapshot(stateDir, replyID, live)
 }
 
 type shareFixture struct {
@@ -187,22 +182,35 @@ func TestLiveShareFailedPublish(t *testing.T) {
 	slot.Publish(beatSnapshot(t, 10_000))
 	daemon, source := f.held(f.d.snapshots, reply), f.held(&f.src.cache, reply)
 
+	changed := beatSnapshot(t, 40_000)
+	changed.Lead.TurnAddedTokens = 7
+	unmarshalable := changed
+	unmarshalable.Lead.OutputRate = &wslive.OutputRate{OutputTps: math.NaN(), At: 1}
+	sets, wakes := f.src.sets, f.d.stats.WakeLive.Load()
+	fail := func(name string, snap wslive.Snapshot) {
+		t.Helper()
+		slot.Publish(snap)
+		if f.src.sets != sets {
+			t.Fatalf("%s reached the holder", name)
+		}
+		if f.held(f.d.snapshots, reply) != daemon || f.held(&f.src.cache, reply) != source {
+			t.Fatalf("%s replaced a prior copy", name)
+		}
+		if got := f.d.stats.WakeLive.Load(); got != wakes {
+			t.Fatalf("%s reported a change", name)
+		}
+	}
+	fail("a failed marshal", unmarshalable)
 	f.d.snapshots.parse = func([]byte) (parsedSnapshot, error) {
 		return parsedSnapshot{}, errors.New("parse failed")
 	}
-	changed := beatSnapshot(t, 40_000)
-	changed.Lead.TurnAddedTokens = 7
-	sets := f.src.sets
-	slot.Publish(changed)
-	if f.src.sets != sets {
-		t.Fatal("a failed parse reached the holder")
-	}
-	if f.held(f.d.snapshots, reply) != daemon || f.held(&f.src.cache, reply) != source {
-		t.Fatal("a failed parse replaced a prior copy")
-	}
+	fail("a failed parse", changed)
 
 	f.d.snapshots = nil
 	slot.Publish(changed)
+	if got := f.d.stats.WakeLive.Load(); got != wakes+1 {
+		t.Fatalf("wakes with no daemon cache = %d, want 1", got-wakes)
+	}
 	if f.src.sets != sets+1 {
 		t.Fatalf("holder calls with no daemon cache = %d, want 1", f.src.sets-sets)
 	}
@@ -256,6 +264,21 @@ func TestLiveShareChangeReporting(t *testing.T) {
 	}
 	if parsed.lastKnown(dir, reply) != before || parsed.usageSeqFor(dir, reply) != seq {
 		t.Error("the zero LiveSnapshot changed the cache")
+	}
+
+	// The receiving cache remembers the output rate, and only that cache.
+	rated := changed
+	rated.Lead.OutputRate = &wslive.OutputRate{OutputTps: 12.5, At: 5}
+	live, err := NewLiveSnapshot(rated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.SetLiveParsed(dir, reply, live)
+	if got := parsed.outputRates.Cached(SessionDir(dir, reply)); got == nil || *got != *rated.Lead.OutputRate {
+		t.Errorf("remembered output rate = %+v, want %+v", got, *rated.Lead.OutputRate)
+	}
+	if got := direct.outputRates.Cached(SessionDir(dir, reply)); got != nil {
+		t.Errorf("another cache remembered output rate %+v", got)
 	}
 }
 

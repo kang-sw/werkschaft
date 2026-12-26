@@ -30,13 +30,13 @@ const (
 // each read the snapshot of every session they name. File validation is shared
 // across those readers at most once per fileCacheValidationInterval (5 s), even
 // for recent files, with explicit store-change signals invalidating immediately. A hosted
-// session's in-memory copy (SetLive) is served in place of its file, with no
-// stat, until ClearLive. The zero value is
+// session's in-memory copy (publishLive, or SetLiveParsed from another cache's
+// publish) is served in place of its file, with no stat, until ClearLive. The zero value is
 // ready; a nil cache reads every time.
 //
 // Retained model evidence (observed) overlays every snapshot Snapshot reads,
 // except a hosted copy whose writer folded the evidence store into its
-// own state (setLive with folded): that copy already holds the fold the
+// own state (publishLive with folded): that copy already holds the fold the
 // overlay would build, so its reads touch no evidence file. Another writer
 // adding evidence beside the copy's (shareObserved) returns the session to
 // the overlay until ClearLive.
@@ -66,7 +66,7 @@ type SnapshotCache struct {
 	// protected names snapshot paths retained across closed TTL/LRU sweeps
 	// (e.g., active index sessions and viewed broker streams); under liveMu.
 	protected map[string]bool
-	// usageSeq tracks SetLive/ClearLive/Invalidate transitions per snapshot path
+	// usageSeq tracks storeLive/ClearLive/Invalidate transitions per snapshot path
 	// (under liveMu, deleted by Forget) so closed-usage callers never reuse a
 	// stale skip across direct cache updates.
 	usageSeq map[string]uint64
@@ -89,7 +89,7 @@ type parsedSnapshot struct {
 	// evidence store before its slot opened (ObservedFoldSlot); never set
 	// on a file read.
 	folded bool
-	// beat is a hosted copy's document with updatedAt 0 (setLive): a publish
+	// beat is a hosted copy's document with updatedAt 0 (newLiveSnapshot): a publish
 	// with the same one is a heartbeat and reuses this parse. Nil on a file
 	// read.
 	beat []byte
@@ -260,7 +260,8 @@ func snapshotStaleAt(snap *wslive.Snapshot) time.Time {
 // SetLive serves snap as session replyID's snapshot under stateDir in place
 // of its file, until ClearLive, and reports whether it differs from the
 // copy it replaces beyond updatedAt (a first copy always does). The cache
-// keeps a copy of its own: the caller may reuse snap.
+// keeps a copy of its own: the caller may reuse snap. Tests seed a cache with
+// it; the daemon publishes through publishLive and SetLiveParsed.
 func (c *SnapshotCache) SetLive(stateDir, replyID string, snap wslive.Snapshot) bool {
 	return c.setLive(stateDir, replyID, snap, false)
 }
