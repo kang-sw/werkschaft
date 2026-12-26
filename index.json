@@ -475,7 +475,14 @@
       }
     },
     "261226-feat-whiteboard-inline-asks-sticky-jump-bar": {
-      "registered_at": "2026-12-26T08:45:07Z"
+      "registered_at": "2026-12-26T08:45:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T08:57:04Z"
+      }
     },
     "261226-research-windows-code-index-parent-dir-modified-events": {
       "registered_at": "2026-12-26T02:46:16Z"
