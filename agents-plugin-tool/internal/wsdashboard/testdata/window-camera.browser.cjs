@@ -1805,8 +1805,6 @@ const scenarios = {
     await ctx.close();
   },
 
-  // Receiver loss: a reload while armed, and while reviewing, cancels the
-  // capture, releases the host and clears the overlay.
   // A window resize makes the shell send `sync`, and the frame answers with a
   // repeated `ready`: that must keep an armed capture, an open picker and an
   // open review. A real document or session change still cancels.
@@ -1927,6 +1925,8 @@ const scenarios = {
     await ctx.close();
   },
 
+  // Receiver loss: a reload while armed, and while reviewing, cancels the
+  // capture, releases the host and clears the overlay.
   async reload(browser) {
     const { ctx, tab, errors } = await open(browser, { features: ['capture.window.v1'], camera: true });
     await tab.goto(base + '/s/livesession');
