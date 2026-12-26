@@ -547,19 +547,6 @@
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
     },
-    "261226-feat-v057-tour-captions-posters-and-media-prep": {
-      "registered_at": "2026-12-26T10:59:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T11:46:13Z",
-        "impl": {
-          "branch": "impl/develop/limit-wages-debit"
-        }
-      }
-    },
     "261226-feat-whiteboard-rotting-topic-hygiene-and-wakeup-ambient": {
       "registered_at": "2026-12-26T11:40:06Z",
       "lease": {
