@@ -414,7 +414,14 @@
       "registered_at": "2026-12-26T10:41:50Z"
     },
     "261226-bug-gallery-narrow-overlay-freeze-after-session-swap": {
-      "registered_at": "2026-12-26T12:48:34Z"
+      "registered_at": "2026-12-26T12:48:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T13:00:00Z"
+      }
     },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
       "registered_at": "2026-12-26T12:48:50Z"
