@@ -16,6 +16,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 47e02eea5544ad04
 sage-review-completeness-reviewed: 47e02eea5544ad04
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Mid-session Session Controls switching for workflow mode and delegation posture
