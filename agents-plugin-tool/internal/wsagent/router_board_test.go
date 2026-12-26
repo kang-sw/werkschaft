@@ -242,7 +242,14 @@ func (f *boardRunnerFixture) settled(t *testing.T, b *boardRoute, status string)
 	t.Helper()
 	wstestutil.WaitSignal(t, "board release and Lead unpin", b.done)
 	h := f.runner.RouterHistory(f.c.id)
-	if h.Revision != 2 || len(h.Cards) != 1 || h.Cards[0].ID != b.card.ID || h.Cards[0].Status != status || h.Cards[0].Route != b.card.Route || h.Cards[0].Query != b.card.Query ||
+	// A clean pre card adds one revision for its server-side dismissal. Cases
+	// that cannot checkpoint or publish assert their history directly.
+	dismissed := b.card.Route == boardPre && status == TurnDone && f.spy.clean
+	revision := uint64(2)
+	if dismissed {
+		revision = 3
+	}
+	if h.Revision != revision || len(h.Cards) != 1 || h.Cards[0].Dismissed != dismissed || h.Cards[0].ID != b.card.ID || h.Cards[0].Status != status || h.Cards[0].Route != b.card.Route || h.Cards[0].Query != b.card.Query ||
 		f.spy.attempts != 1 || f.spy.finishes != 1 || f.spy.releases != 1 || f.spy.result.Status != status || f.c.boardRoute.Load() != nil {
 		t.Fatalf("settlement %s: revision %d, result %s, calls %d/%d/%d", status, h.Revision, f.spy.result.Status, f.spy.attempts, f.spy.finishes, f.spy.releases)
 	}

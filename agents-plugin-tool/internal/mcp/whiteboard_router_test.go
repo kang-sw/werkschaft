@@ -277,6 +277,8 @@ func (f *boardRouteFixture) settledCard(t *testing.T, w *routedWorker) wsdashboa
 		defer f.boards.mu.Unlock()
 		return card.Status != "running" && f.boards.executions[f.key] == nil, card.Status
 	})
+	// Dismissal follows the terminal status but precedes release; read again.
+	card = f.host.RouterHistory(f.lead).Cards[0]
 	if names := sidecarListed(t, w.Server); len(names) != 0 {
 		t.Fatalf("retired catalog: %v", names)
 	}
@@ -292,7 +294,7 @@ func (f *boardRouteFixture) entries(t *testing.T) []wswhiteboard.Entry {
 }
 
 func TestWhiteboardRouterPre(t *testing.T) {
-	for _, status := range []string{"completed", "partial", "failed", "interrupted"} {
+	for _, status := range []string{"completed", "noop", "partial", "refused", "failed", "interrupted"} {
 		t.Run(status, func(t *testing.T) {
 			f := newBoardRouteFixture(t, "sidecar-pre")
 			const question = "Record the design decision."
@@ -349,7 +351,11 @@ func TestWhiteboardRouterPre(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if status != "failed" {
+			if status == "refused" {
+				mcpResearchText(t, w.apply(`<wb:patch id="99" status="invalid"/>`), true)
+			}
+			committed := status == "completed" || status == "partial" || status == "interrupted"
+			if committed {
 				mcpResearchText(t, w.apply(`<wb:topic name="design"><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`), false)
 				commands := `<wb:answer id="1" value="a">A</wb:answer>`
 				if status == "partial" {
@@ -386,6 +392,9 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			switch status {
 			case "failed":
 				w.proc.events <- wsagent.Event{TurnEnd: true, ModelFailure: "executor refused"}
+			case "refused":
+				wantStatus = "failed"
+				w.proc.reply("Could not record it.")
 			case "interrupted":
 				wantStatus = "partial"
 				w.interrupt()
@@ -398,9 +407,12 @@ func TestWhiteboardRouterPre(t *testing.T) {
 			if !strings.Contains(card.Answer, "status: "+wantStatus+"\nrequest_id: "+original.ID()) ||
 				!strings.Contains(card.Answer, "board: "+wantStatus) || strings.Contains(card.Answer, w.request) ||
 				strings.Contains(card.Answer, "report:") || strings.Contains(card.Answer, "## Changes") ||
-				status != "failed" && !strings.Contains(card.Answer, "(01)") ||
+				committed && !strings.Contains(card.Answer, "(01)") ||
 				status == "interrupted" && !strings.Contains(card.Answer, "executor turn interrupted") {
 				t.Fatalf("T2: %+v", card)
+			}
+			if card.Dismissed != (status == "completed" || status == "noop") {
+				t.Fatalf("dismissal of %s card: %+v", status, card)
 			}
 			lead := f.process(t)
 			body := lead.proc.sent()[0]
