@@ -421,19 +421,6 @@
     "261226-bug-claude-rejoin-live-auto-init-refusal": {
       "registered_at": "2026-12-26T02:48:36Z"
     },
-    "261226-bug-model-write-protection-cache-root-asymmetry": {
-      "registered_at": "2026-12-25T23:30:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T02:55:07Z",
-        "impl": {
-          "branch": "impl/develop/clip-sadly-imply"
-        }
-      }
-    },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
       "lease": {
