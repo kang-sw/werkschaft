@@ -1,0 +1,386 @@
+WEBVTT
+
+00:00:00.132 --> 00:00:03.262
+From everything so far,
+the model predicts
+
+00:00:03.262 --> 00:00:04.437
+one token.
+
+00:00:04.912 --> 00:00:05.667
+Token.
+
+00:00:06.012 --> 00:00:06.987
+Token.
+
+00:00:07.312 --> 00:00:08.407
+Again.
+
+00:00:08.842 --> 00:00:09.882
+Each time,
+
+00:00:09.882 --> 00:00:10.862
+useful replies,
+
+00:00:10.862 --> 00:00:13.522
+failed tool calls, idle chat,
+
+00:00:13.522 --> 00:00:15.757
+all feed the next token.
+
+00:00:16.172 --> 00:00:19.107
+Long inputs cost us twice.
+
+00:00:19.542 --> 00:00:21.052
+First, accuracy.
+
+00:00:21.052 --> 00:00:24.507
+Too much context can muddy clear choices.
+
+00:00:24.952 --> 00:00:27.772
+Then money.
+
+00:00:27.772 --> 00:00:30.412
+Ten times the uncached input,
+
+00:00:30.412 --> 00:00:32.382
+ten times the charge.
+
+00:00:32.382 --> 00:00:34.207
+Same tiny tool call.
+
+00:00:34.692 --> 00:00:36.427
+So we tidy up.
+
+00:00:36.842 --> 00:00:39.467
+Summarise what matters. Bin the rest.
+
+00:00:39.792 --> 00:00:42.187
+That’s context compaction.
+
+00:00:42.575 --> 00:00:44.475
+It’s lossy, of course.
+
+00:00:44.475 --> 00:00:46.225
+Hard-won lessons,
+
+00:00:46.225 --> 00:00:48.810
+even vital rules, can disappear.
+
+00:00:49.305 --> 00:00:51.175
+So write them down
+
+00:00:51.175 --> 00:00:54.510
+in the project’s AGENTS.md.
+
+00:00:55.165 --> 00:00:58.100
+The harness reloads it
+after every compaction.
+
+00:00:58.552 --> 00:01:02.517
+Every other week, it seems,
+a new frontier model
+
+00:01:03.102 --> 00:01:07.597
+solves in hours what seemed
+unthinkable a few years ago.
+
+00:01:08.152 --> 00:01:11.227
+It’s also remarkably
+good at listing files.
+
+00:01:11.712 --> 00:01:14.812
+And printing ‘OK’ in a terminal.
+
+00:01:14.812 --> 00:01:16.847
+At extraordinary expense.
+
+00:01:17.392 --> 00:01:19.787
+Other models are available.
+
+00:01:20.192 --> 00:01:22.587
+They vary in ability and price.
+
+00:01:23.122 --> 00:01:26.787
+Set the brands aside. Four tiers will do.
+
+00:01:27.362 --> 00:01:31.167
+Rename a file? The cheapest will do.
+
+00:01:31.592 --> 00:01:35.147
+Missing null check?
+One tier up is plenty.
+
+00:01:35.712 --> 00:01:39.867
+Tracing a race takes rather more thought.
+
+00:01:40.382 --> 00:01:43.132
+Proving a queue is lock-free?
+
+00:01:43.132 --> 00:01:45.482
+I’d pay for the best.
+
+00:01:45.482 --> 00:01:50.492
+Fifteen jobs,
+properly matched, cost $0.606.
+
+00:01:50.492 --> 00:01:55.717
+Under a quarter of
+the $2.48 for six chores.
+
+00:01:56.175 --> 00:01:58.445
+Compact the context.
+
+00:01:58.445 --> 00:02:00.685
+Save the rules to disk.
+
+00:02:00.685 --> 00:02:03.005
+Match the model to the job.
+
+00:02:03.005 --> 00:02:04.380
+Simple enough.
+
+00:02:04.855 --> 00:02:08.085
+With one thread, you can
+do all three by hand
+
+00:02:08.085 --> 00:02:10.170
+and still get some programming done.
+
+00:02:10.555 --> 00:02:13.645
+Open a second and you’re
+trying to remember
+
+00:02:13.645 --> 00:02:16.810
+which one you told about the timeout.
+
+00:02:17.255 --> 00:02:20.125
+Soon you’re spinning plates.
+
+00:02:20.125 --> 00:02:23.205
+Slip once and you lose a rule,
+
+00:02:23.205 --> 00:02:26.370
+or pay top rates to print ‘OK’.
+
+00:02:26.775 --> 00:02:31.180
+Good engineering really shouldn’t
+depend on how quick your reflexes are.
+
+00:02:31.545 --> 00:02:34.525
+So we built those three
+habits into the system.
+
+00:02:34.525 --> 00:02:35.830
+Meet Werkschaft.
+
+00:02:36.228 --> 00:02:41.038
+Give one lead agent
+on your machine a clear brief.
+
+00:02:41.038 --> 00:02:42.933
+Leave the terminals alone.
+
+00:02:43.328 --> 00:02:45.838
+The runtime handles compaction,
+saves decisions,
+
+00:02:45.838 --> 00:02:47.358
+switches models
+
+00:02:47.358 --> 00:02:50.883
+and keeps the Git branches in order.
+
+00:02:51.288 --> 00:02:53.198
+Tickets track progress,
+
+00:02:53.198 --> 00:02:55.358
+layered notes preserve instructions,
+
+00:02:55.358 --> 00:02:57.438
+and the Whiteboard records decisions.
+
+00:02:57.438 --> 00:03:00.093
+All three survive
+compaction and restarts.
+
+00:03:00.418 --> 00:03:02.318
+Playbooks ask for
+
+00:03:02.318 --> 00:03:06.958
+small, medium, large or xlarge.
+
+00:03:06.958 --> 00:03:08.718
+You can switch between
+
+00:03:08.718 --> 00:03:11.973
+Claude, Codex and Gemini
+as needs or quotas change.
+
+00:03:12.428 --> 00:03:15.838
+Each worker gets
+a Git worktree, its own branch
+
+00:03:15.838 --> 00:03:18.318
+and fresh context.
+
+00:03:18.318 --> 00:03:20.843
+Nobody needs a colleague’s
+entire debugging history.
+
+00:03:21.328 --> 00:03:23.998
+Independent, read-only reviewers
+
+00:03:23.998 --> 00:03:27.278
+check every branch before merge.
+
+00:03:27.278 --> 00:03:31.523
+Whether we still support
+version one, though, is up to you.
+
+00:03:31.888 --> 00:03:37.458
+You probably don’t need to be consulted
+on whether an apple is a fruit.
+
+00:03:37.458 --> 00:03:40.063
+The lead simply records it.
+
+00:03:40.558 --> 00:03:43.218
+A hundred trees to fell by Friday?
+
+00:03:43.218 --> 00:03:45.858
+The lead picks the chainsaw over the axe
+
+00:03:45.858 --> 00:03:47.573
+and records why.
+
+00:03:48.148 --> 00:03:51.698
+Strawberries or bananas on your parfait?
+
+00:03:51.698 --> 00:03:54.338
+The lead recommends strawberries.
+
+00:03:54.338 --> 00:03:58.033
+Matters of taste, like priorities,
+are yours to settle.
+
+00:03:58.478 --> 00:04:02.338
+In chat, answering
+three questions may take seconds.
+
+00:04:02.338 --> 00:04:05.858
+Finding them in eight hundred
+lines of diffs and test logs
+
+00:04:05.858 --> 00:04:08.873
+takes rather longer.
+
+00:04:09.228 --> 00:04:14.258
+So the live Whiteboard keeps
+open questions together by topic,
+
+00:04:14.258 --> 00:04:18.593
+alongside a running summary of
+what you’ve already agreed.
+
+00:04:18.968 --> 00:04:22.178
+You can settle all three at a glance.
+
+00:04:22.178 --> 00:04:24.578
+The lead gets on with it.
+
+00:04:24.578 --> 00:04:26.703
+No archaeology required.
+
+00:04:27.188 --> 00:04:31.558
+The best model for a job
+can change in weeks.
+
+00:04:31.558 --> 00:04:35.863
+That’s why the routing graph is live.
+
+00:04:36.258 --> 00:04:39.318
+Suppose one writes clearer prose
+
+00:04:39.318 --> 00:04:42.838
+and another spots subtler bugs in review.
+
+00:04:42.838 --> 00:04:44.838
+Change each route once
+
+00:04:44.838 --> 00:04:46.983
+and every playbook inherits the choice.
+
+00:04:47.438 --> 00:04:51.638
+‘Refactor token refresh
+and check for races.’
+
+00:04:51.638 --> 00:04:53.533
+The lead puts a team together.
+
+00:04:53.848 --> 00:04:55.958
+While one agent explores the code,
+
+00:04:55.958 --> 00:05:00.758
+others write patches,
+run tests or review independently.
+
+00:05:00.758 --> 00:05:02.953
+Each has its own context.
+
+00:05:03.288 --> 00:05:06.998
+Your local cockpit shows
+each provider’s token usage,
+
+00:05:06.998 --> 00:05:08.478
+cache hit rate
+
+00:05:08.478 --> 00:05:11.133
+and time until the next quota reset.
+
+00:05:11.618 --> 00:05:15.558
+We build Werkschaft with Werkschaft.
+
+00:05:15.558 --> 00:05:19.878
+In one 35-day window
+we logged 82.7 billion tokens
+
+00:05:19.878 --> 00:05:23.373
+at a 95.3% cache hit rate.
+
+00:05:23.808 --> 00:05:27.278
+There’s no YAML pipeline to nurse along.
+
+00:05:27.278 --> 00:05:28.958
+Ask in plain language.
+
+00:05:28.958 --> 00:05:32.053
+The first check is always read-only.
+
+00:05:32.508 --> 00:05:35.678
+Before changing settings,
+merging or shipping,
+
+00:05:35.678 --> 00:05:39.118
+the lead shows you the exact diff
+
+00:05:39.118 --> 00:05:42.613
+and waits for your explicit approval.
+
+00:05:42.988 --> 00:05:45.518
+Let the system look after the mechanics.
+
+00:05:45.518 --> 00:05:47.678
+Keep your best hours
+
+00:05:47.678 --> 00:05:51.313
+for deciding what’s worth building.
+
+00:05:51.758 --> 00:05:53.198
+Werkschaft.
+
+00:05:53.198 --> 00:05:55.598
+A local-first, multi-agent cockpit
+
+00:05:55.598 --> 00:05:58.803
+for working software engineers.
