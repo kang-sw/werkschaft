@@ -182,6 +182,13 @@ type RunOptions struct {
 	ToolPaths     []string
 	StaticCheck   StaticCheckFunc
 	Invoke        InvokeFunc
+	// Sanitize masks caller-known secrets in model-facing error, cleanup,
+	// diagnostic, and trace summary text before payload elision and truncation.
+	// When nil, wsdo falls back to wsredact.DoCredentials; payload elision
+	// always runs. Never applied to in-script values, catch messages,
+	// successful return values, spill files, schema appendices, or split-base
+	// refusals.
+	Sanitize      func(string) string
 	Limits        Limits
 	confirmHeapGC func()
 }
@@ -201,6 +208,10 @@ type Result struct {
 	// a typed split-base refusal (see CallResult.SplitBaseRefusal); empty
 	// otherwise. Formatted then holds the text verbatim.
 	SplitBaseRefusal string
+	// sanitize retains RunOptions.Sanitize so FormatResult applies the same
+	// secret-masking hook when re-formatting a finished Run (including spilled
+	// returns with trace summaries) without changing FormatResult's signature.
+	sanitize func(string) string
 }
 
 // State scopes and strict JSON graph bounds are shared with injected bridges.
