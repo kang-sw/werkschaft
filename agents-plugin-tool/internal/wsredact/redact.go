@@ -153,13 +153,26 @@ func Credentials(s string, active ...string) string {
 	if s == "" {
 		return ""
 	}
-	s = maskActive(s, active)
-	r := redaction{mask: CredentialMask, pieces: []piece{{text: s, origLen: len(s)}}}
-	for _, ru := range credentialRules {
-		r.apply(ru.name, ru.spans)
+	return maskCredentials(maskActive(s, active), credentialRules)
+}
+
+// maskCredentials applies ordered rules to s with CredentialMask. It starts a
+// redaction, which allocates, only at the first rule that matches.
+func maskCredentials(s string, ordered []rule) string {
+	for i, ru := range ordered {
+		spans := ru.spans(s)
+		if len(spans) == 0 {
+			continue
+		}
+		r := redaction{mask: CredentialMask, pieces: []piece{{text: s, origLen: len(s)}}}
+		r.apply(ru.name, func(string) [][2]int { return spans })
+		for _, ru := range ordered[i+1:] {
+			r.apply(ru.name, ru.spans)
+		}
+		out, _ := r.result()
+		return out
 	}
-	out, _ := r.result()
-	return out
+	return s
 }
 
 // maskActive replaces the union of every occurrence of each active value with
@@ -367,7 +380,7 @@ func (ru rule) spans(s string) [][2]int {
 			return nil
 		}
 	case "github_token":
-		if !strings.Contains(s, "gh") {
+		if !hasGitHubPrefix(s) {
 			return nil
 		}
 	case "github_fine_grained_token":
@@ -394,7 +407,28 @@ func (ru rule) spans(s string) [][2]int {
 		if !strings.Contains(s, "eyJ") {
 			return nil
 		}
-	case "authorization_header", RulePrivateTokenHeader, "secret_assignment":
+	case ruleJWTDotted:
+		// The first '.' of a match follows eyJ and at least 10 more bytes.
+		if i := strings.Index(s, "eyJ"); i < 0 || i+13 >= len(s) || strings.IndexByte(s[i+13:], '.') < 0 {
+			return nil
+		}
+	case "private_key_block":
+		if !strings.Contains(s, "PRIVATE KEY-----") {
+			return nil
+		}
+	case "authorization_header":
+		if !strings.ContainsAny(s, ":=") || !containsFold(s, "authorization") {
+			return nil
+		}
+	case RulePrivateTokenHeader:
+		if !strings.ContainsAny(s, ":=") || !containsFold(s, "private") {
+			return nil
+		}
+	case "bearer_token":
+		if !containsFold(s, "bearer") {
+			return nil
+		}
+	case "secret_assignment":
 		if !strings.ContainsAny(s, ":=") {
 			return nil
 		}
@@ -416,6 +450,39 @@ func (ru rule) spans(s string) [][2]int {
 		}
 	}
 	return groupSpans(ru.re, s)
+}
+
+// hasGitHubPrefix reports whether s holds ghp_, gho_, ghu_, ghs_, or ghr_.
+func hasGitHubPrefix(s string) bool {
+	for {
+		i := strings.Index(s, "gh")
+		if i < 0 || i+3 >= len(s) {
+			return false
+		}
+		if s[i+3] == '_' && strings.IndexByte("pousr", s[i+2]) >= 0 {
+			return true
+		}
+		s = s[i+2:]
+	}
+}
+
+// containsFold reports whether s holds word in any ASCII case. word is
+// lowercase letters without k or s, whose (?i) forms include non-ASCII runes
+// this byte scan would miss.
+func containsFold(s, word string) bool {
+	for i := 0; i+len(word) <= len(s); i++ {
+		if s[i]|0x20 != word[0] {
+			continue
+		}
+		n := 1
+		for n < len(word) && s[i+n]|0x20 == word[n] {
+			n++
+		}
+		if n == len(word) {
+			return true
+		}
+	}
+	return false
 }
 
 // groupSpans are the spans of each capture group that matched, or each whole
