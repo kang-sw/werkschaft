@@ -174,7 +174,12 @@
         rec.dirty = true;
         requestMeasure();
       }
-      setVar(bar, "--wb-pg-bot", clearOf(scrollRoot(asks), st.replyClear) + "px");
+      // A stack moved to another scroller (a gallery pane dock or undock
+      // rewraps the topic's children) may cross no line on its old observer
+      // root, so the move itself re-measures and re-observes it.
+      var root = scrollRoot(asks);
+      if (rec.root !== undefined && root !== rec.root) { rec.dirty = true; requestMeasure(); }
+      setVar(bar, "--wb-pg-bot", clearOf(root, st.replyClear) + "px");
       renderBar(items);
     }
 
