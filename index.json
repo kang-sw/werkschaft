@@ -426,6 +426,9 @@
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
     },
+    "261226-bug-git-commit-merge-admission-allocation": {
+      "registered_at": "2026-12-26T14:05:10Z"
+    },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
       "registered_at": "2026-12-26T12:48:50Z"
     },
