@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wshttpauth"
+	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -448,6 +450,57 @@ func TestHTTPAuthOAuthGitLabPKCECallbackAndSave(t *testing.T) {
 	if got := f.flow(t, v.FlowID); got.Status != httpAuthOAuthSaved {
 		t.Fatalf("flow after save = %+v", got)
 	}
+}
+
+// The callback page follows the dashboard language, holds only escaped fixed
+// texts, and never echoes the query, the cookie, or the language header.
+func TestHTTPAuthOAuthCallbackPageLanguage(t *testing.T) {
+	f := newHTTPAuthOAuthFixture(t, "")
+	callback := func(cookie, accept, query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "http://"+httpAuthRouteHostPort+query, nil)
+		req.RemoteAddr, req.Host = "127.0.0.1:50123", httpAuthRouteHostPort
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: wsi18n.CookieName, Value: cookie})
+		}
+		if accept != "" {
+			req.Header.Set("Accept-Language", accept)
+		}
+		w := httptest.NewRecorder()
+		f.d.handleHTTPAuth(w, req)
+		return w
+	}
+	check := func(w *httptest.ResponseRecorder, lang string, status int, key string) {
+		t.Helper()
+		// The whole body is pinned to the table's texts, so nothing else, a
+		// request value included, can be in it.
+		want := `<!doctype html><html lang="` + lang + `"><meta charset="utf-8"><title>` +
+			html.EscapeString(wsi18n.T(lang, "http_auth.callback.title")) + `</title><script>` +
+			httpAuthOAuthCallbackScript + `</script><p>` + html.EscapeString(wsi18n.T(lang, key)) + `</p><p>` +
+			html.EscapeString(wsi18n.T(lang, "http_auth.callback.close")) + `</p>`
+		if w.Code != status || w.Body.String() != want {
+			t.Errorf("%s callback = %d %q, want %d %q", lang, w.Code, w.Body, status, want)
+		}
+		sum := sha256.Sum256([]byte(httpAuthOAuthCallbackScript))
+		csp := w.Header().Get("Content-Security-Policy")
+		if !strings.Contains(csp, "default-src 'none'") ||
+			!strings.Contains(csp, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") ||
+			w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s callback headers = %v", lang, w.Header())
+		}
+	}
+	const received, inactive = "http_auth.callback.received", "http_auth.callback.inactive"
+	stale := httpAuthOAuthCallbackQuery(strings.Repeat("0", 64), "code")
+	for _, lang := range wsi18n.Languages() {
+		v := f.start(t, "pkce", map[string]any{"git_host": "gitlab.com", "client_id": "gl-app"})
+		state := f.authorize(t, v).Get("state")
+		f.secrets = append(f.secrets, state)
+		check(callback(lang.Code, "", httpAuthOAuthCallbackQuery(state, f.secret(t))), lang.Code, http.StatusOK, received)
+		check(callback("", lang.Code, stale), lang.Code, http.StatusNotFound, inactive)
+	}
+	// The cookie choice beats the header; an unknown one falls through to
+	// English and is not reflected.
+	check(callback("ko", "ja", stale), "ko", http.StatusNotFound, inactive)
+	check(callback("x-evil", `"><script>alert(1)</script>`, stale), wsi18n.Default, http.StatusNotFound, inactive)
 }
 
 func TestHTTPAuthOAuthSaveRefusals(t *testing.T) {

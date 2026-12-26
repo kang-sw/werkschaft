@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wshttpauth"
+	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 // githubOAuthAppClientID is the built-in Werkschaft GitHub OAuth App's public
@@ -1045,11 +1047,17 @@ func (d *Daemon) httpAuthOAuthGet(w http.ResponseWriter, r *http.Request, sub st
 // hash.
 const httpAuthOAuthCallbackScript = `history.replaceState(null,"",location.pathname)`
 
-// httpAuthOAuthCallbackPage is the callback's only response body: fixed text
-// with no request data, so the code and state are never reflected.
-const httpAuthOAuthCallbackPage = `<!doctype html><meta charset="utf-8"><title>Werkschaft sign-in</title>` +
-	`<script>` + httpAuthOAuthCallbackScript + `</script>` +
-	`<p>%s</p><p>You can close this tab and return to Werkschaft Settings.</p>`
+// httpAuthOAuthCallbackPage is the callback's only response body: fixed,
+// escaped translations with no request data, so the code and state are never
+// reflected. lang is a table code from requestLang, never a raw header or
+// cookie value; text is one of the callback's own translations.
+func httpAuthOAuthCallbackPage(lang, text string) string {
+	return `<!doctype html><html lang="` + html.EscapeString(lang) + `"><meta charset="utf-8"><title>` +
+		html.EscapeString(wsi18n.T(lang, "http_auth.callback.title")) + `</title>` +
+		`<script>` + httpAuthOAuthCallbackScript + `</script>` +
+		`<p>` + html.EscapeString(text) + `</p><p>` +
+		html.EscapeString(wsi18n.T(lang, "http_auth.callback.close")) + `</p>`
+}
 
 var httpAuthOAuthCallbackCSP = func() string {
 	sum := sha256.Sum256([]byte(httpAuthOAuthCallbackScript))
@@ -1071,14 +1079,15 @@ func (d *Daemon) httpAuthOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	matched := d.httpAuth != nil && d.httpAuthOAuth.callback(q.Get("state"), q.Get("code"), q.Get("error"))
-	status, text := http.StatusOK, "Sign-in received."
+	lang, _ := requestLang(r)
+	status, text := http.StatusOK, wsi18n.T(lang, "http_auth.callback.received")
 	if !matched {
-		status, text = http.StatusNotFound, "This sign-in link is not active."
+		status, text = http.StatusNotFound, wsi18n.T(lang, "http_auth.callback.inactive")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", httpAuthOAuthCallbackCSP)
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, strings.Replace(httpAuthOAuthCallbackPage, "%s", text, 1))
+	_, _ = io.WriteString(w, httpAuthOAuthCallbackPage(lang, text))
 }
