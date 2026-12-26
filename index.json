@@ -466,7 +466,17 @@
       }
     },
     "261226-bug-scenery-world-river-bank-drawn-step": {
-      "registered_at": "2026-12-26T14:09:49Z"
+      "registered_at": "2026-12-26T14:09:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T14:33:42Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/crumb-sake-front"
+        }
+      }
     },
     "261226-bug-scenery-world-river-course-between-plan-points": {
       "registered_at": "2026-12-26T13:40:08Z"
