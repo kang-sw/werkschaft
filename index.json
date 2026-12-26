@@ -92,7 +92,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T05:14:16Z"
+        "touched_at": "2026-12-26T05:14:36Z",
+        "impl": {
+          "branch": "impl/develop/case-said-sepia"
+        }
       }
     },
     "261116-feat-ws-dashboard-generalized-mentions": {
