@@ -1,5 +1,6 @@
 ---
 title: "dev.py 데몬 재기동 시 detached 데몬 stdout 파이프 상속으로 EOF 무한 대기"
+dropped: 2026-12-26
 ---
 
 # `scripts/dev.py rerun daemon --local` EOF hang from detached daemon stdout pipe inheritance
@@ -138,3 +139,8 @@ the lifecycle timeout expires instead of returning once `daemon-start` completes
   - `python3 -m unittest scripts/test_dev.py`.
   - Live verification of `scripts/dev.py rerun daemon --local` invoked with
     captured stdout/stderr pipes confirming prompt completion without EOF hang.
+
+
+## Resolution (2026-12-26)
+
+Owner decision (7681)=a (2026-12-26): refuted by code audit (detached daemon stdout/stderr already redirected in scripts/lib/launch.py:143,165,231).
