@@ -75,7 +75,7 @@ var wsSettingsChoiceLabels = {
     requestedSection = "voice";
     requestedProvider = "";
   }
-  var snapshot = null, projectWorkflowSnapshot = null, projectWorkflowInfo = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
+  var snapshot = null, projectWorkflowSnapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
   var compactionRole = "lead";
@@ -115,7 +115,6 @@ var wsSettingsChoiceLabels = {
     get selection() { return selection; }, set selection(value) { selection = value; },
     get snapshot() { return snapshot; }, set snapshot(value) { snapshot = value; },
     get projectWorkflowSnapshot() { return projectWorkflowSnapshot; }, set projectWorkflowSnapshot(value) { projectWorkflowSnapshot = value; },
-    get projectWorkflowInfo() { return projectWorkflowInfo; }, set projectWorkflowInfo(value) { projectWorkflowInfo = value; },
     get failure() { return failure; }, set failure(value) { failure = value; },
     get activeSection() { return activeSection; }, set activeSection(value) { activeSection = value; },
     get adapterTouched() { return adapterTouched; }, set adapterTouched(value) { adapterTouched = value; },
@@ -139,7 +138,7 @@ var wsSettingsChoiceLabels = {
     specs, families, extension, preferences, content, search, count, tr, el, button, append, send,
     navigate, workspaceName, globalContextWorktree, projectForWorktree, rememberedProject,
     transferProjectInfo, workflowContextInfo, effectiveWorkflowSnapshot, refreshWorkflowModeSnapshot,
-    loadProjectWorkflowSnapshot, publishWorkflowModeState, projectWorkflowRequestUrl,
+    loadProjectWorkflowSnapshot, projectWorkflowRequestUrl,
     isCompanionSection, isMachineSection, renderContent, openTransfer,
   };
   var sectionsUI = window.WsSettingsSections.create(shared);
@@ -522,11 +521,6 @@ var wsSettingsChoiceLabels = {
     }
     return snapshot;
   }
-  function publishWorkflowModeState() {
-    var W = window.WsWorkflowModeUI;
-    if (!W || typeof W.postWorkflowModeState !== "function") return;
-    W.postWorkflowModeState(window, projectWorkflowInfo || workflowContextInfo(), effectiveWorkflowSnapshot());
-  }
   function projectWorkflowRequestUrl(info) {
     if (hasPrimaryWorkspaceContext()) return "";
     var W = window.WsWorkflowModeUI;
@@ -552,7 +546,6 @@ var wsSettingsChoiceLabels = {
   }
   async function loadProjectWorkflowSnapshot(preflightInfo, preflightUrl, preloaded) {
     var info = preflightInfo || workflowContextInfo();
-    projectWorkflowInfo = info;
     var url = preflightUrl !== undefined ? preflightUrl : projectWorkflowRequestUrl(info);
     if (!url) {
       projectWorkflowSnapshot = null;
@@ -580,7 +573,6 @@ var wsSettingsChoiceLabels = {
       if ("workspace_workflow_mode" in loaded) snapshot.workspace_workflow_mode = loaded.workspace_workflow_mode;
       if ("modes" in loaded) snapshot.modes = loaded.modes;
     }
-    publishWorkflowModeState();
     return effectiveWorkflowSnapshot();
   }
 

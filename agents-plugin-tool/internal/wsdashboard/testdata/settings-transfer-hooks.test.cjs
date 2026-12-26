@@ -31,7 +31,7 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
   const calls = [];
   const graphScopes = [];
   const posted = [];
-  const siblingSpies = {loadProjectWorkflowSnapshot: 0, publishWorkflowModeState: 0};
+  const siblingSpies = {loadProjectWorkflowSnapshot: 0};
   let renders = 0, counts = 0;
   const sandbox = {
     URLSearchParams,
@@ -44,7 +44,6 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     scope: "global",
     snapshot: {scope: "global", entries: ["old"]},
     projectWorkflowSnapshot: null,
-    projectWorkflowInfo: null,
     query: new URLSearchParams(),
     content: {addEventListener(type, listener) { assert.equal(type, "input"); inputListener = listener; }, querySelectorAll(selector) {
       if (selector === "[data-tier-routing]") return [{querySelectorAll: () => [], async wsRefreshAfterTransfer() { graphScopes.push("global", "project"); return graphDraft; }}];
@@ -76,8 +75,6 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     workflowHelpers + capture + refresh +
     `;var __origLoadProjectWorkflowSnapshot = loadProjectWorkflowSnapshot;
       loadProjectWorkflowSnapshot = function () { __recordSibling("loadProjectWorkflowSnapshot"); return __origLoadProjectWorkflowSnapshot.apply(this, arguments); };
-      var __origPublishWorkflowModeState = publishWorkflowModeState;
-      publishWorkflowModeState = function () { __recordSibling("publishWorkflowModeState"); return __origPublishWorkflowModeState.apply(this, arguments); };
       this.runRefresh = refreshAfterTransfer;
       this.getEffectiveWorkflowSnapshot = effectiveWorkflowSnapshot;`,
     sandbox
@@ -97,7 +94,6 @@ test("successful transfer refreshes both general and graph scopes and renders fr
   assert.equal(f.counts(), 1);
   assert.equal(f.notice.hidden, true);
   assert.equal(f.siblingSpies.loadProjectWorkflowSnapshot, 1);
-  assert.equal(f.siblingSpies.publishWorkflowModeState, 1);
 });
 
 for (const kind of ["inputDraft", "graphDraft", "queuedDraft"]) {
@@ -118,7 +114,6 @@ test("failed snapshot refresh keeps existing editor state", async () => {
   assert.equal(f.renders(), 0);
   assert.equal(f.sandbox.snapshot.entries[0], "old");
   assert.equal(f.siblingSpies.loadProjectWorkflowSnapshot, 0);
-  assert.equal(f.siblingSpies.publishWorkflowModeState, 0);
 });
 
 for (const draftControl of [".tg", ".settings-choice"]) {
@@ -160,7 +155,7 @@ test("transfer refresh skips project snapshot without workspace context and pass
   assert.ok(urls.some(u => u.includes("scope=project") && u.includes("target=ws-2") && u.includes("worktree=wt-2")));
 });
 
-test("transfer refresh reuses matching project snapshot for mode metadata without caching full entries and publishes state", async () => {
+test("transfer refresh reuses matching project snapshot for mode metadata without caching full entries", async () => {
   const f = fixture();
   f.sandbox.selection = {scope: "global", context: {}};
   f.sandbox.transferProjectInfo = () => ({target: "ws-plain", worktree: ""});
@@ -198,24 +193,10 @@ test("transfer refresh reuses matching project snapshot for mode metadata withou
     "/api/config/snapshot?scope=project&target=ws-plain"
   ], "no duplicate project snapshot fetch when transfer already loaded the matching workspace");
   assert.equal(f.siblingSpies.loadProjectWorkflowSnapshot, 1);
-  assert.equal(f.siblingSpies.publishWorkflowModeState, 1);
   assert.ok(f.sandbox.projectWorkflowSnapshot, "mode metadata retained for merged view");
   assert.equal("entries" in f.sandbox.projectWorkflowSnapshot, false, "full project entries must not be cached in projectWorkflowSnapshot");
   assert.equal(f.sandbox.projectWorkflowSnapshot.workspace_workflow_mode.effective_mode, "vanilla");
   assert.equal(f.sandbox.getEffectiveWorkflowSnapshot().workspace_workflow_mode.fallback, true);
-  assert.equal(f.posted.length, 1);
-  assert.deepEqual({...f.posted[0].msg}, {
-    wsShell: "workflow-mode-state",
-    target: "ws-plain",
-    worktree: "",
-    session: "",
-    effectiveMode: "vanilla",
-    configuredMode: "wsflow",
-    sourceScope: "builtin",
-    fallback: true,
-    fallbackReason: "non_git_workspace"
-  });
-  assert.equal(f.posted[0].origin, "http://127.0.0.1:7777");
 });
 
 test("transfer refresh fetches session-qualified project snapshot when parent rail resolves an active session", async () => {
@@ -287,12 +268,8 @@ test("transfer refresh fetches session-qualified project snapshot when parent ra
     "/api/config/snapshot?scope=project&target=ws-1&worktree=wt-1&session=r1"
   ]);
   assert.equal("entries" in f.sandbox.projectWorkflowSnapshot, false, "fetched project snapshot must not cache full entries");
-  assert.equal(f.posted.length, 1);
-  assert.equal(f.posted[0].msg.target, "ws-1");
-  assert.equal(f.posted[0].msg.worktree, "wt-1");
-  assert.equal(f.posted[0].msg.session, "r1");
-  assert.equal(f.posted[0].msg.effectiveMode, "vanilla");
-  assert.equal(f.posted[0].msg.sourceScope, "session");
+  assert.equal(f.sandbox.projectWorkflowSnapshot.workspace_workflow_mode.effective_mode, "vanilla");
+  assert.equal(f.sandbox.projectWorkflowSnapshot.workspace_workflow_mode.source_scope, "session");
 });
 
 test("transfer refresh delegates to harness instructions editor and preserves its draft conflict", async () => {
