@@ -382,7 +382,14 @@
       }
     },
     "261226-bug-claude-reload-ws-tool-loss-recovery": {
-      "registered_at": "2026-12-26T12:25:14Z"
+      "registered_at": "2026-12-26T12:25:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T17:48:21Z"
+      }
     },
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z",
