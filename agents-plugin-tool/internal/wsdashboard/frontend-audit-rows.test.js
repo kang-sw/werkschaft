@@ -2261,3 +2261,83 @@ test('live refresh continues over an incomplete empty page', async () => {
   assert.equal(urls.length, 2);
   assert.equal(urlParams(urls[1]).get('after'), 'scanned');
 });
+
+const positionedPage = (before, cursor_position) => ({ ...incompletePage(before), cursor_position });
+const sentCursors = (urls, name) => urls.map(u => [urlParams(u).get(name), urlParams(u).get('cursor_position')]);
+
+test('interval fetch sends each cursor with the position it came with', async () => {
+  const { ctx, urls } = pagedRows([positionedPage('x', 'p1'), positionedPage('x', 'p2'), { events: [], before: 'y', end: false },
+    positionedPage('y', 'p3'), positionedPage('y', 'p3')]);
+  const res = await ctx.auFetchInterval(spanFrom, '', false);
+  assert.deepEqual(sentCursors(urls, 'before'), [[null, null], ['x', 'p1'], ['x', 'p2'], ['y', null], ['y', 'p3']]);
+  assert.equal(res.unknown, true);
+});
+
+test('interval fetch takes the live cursor from the first page holding one', async () => {
+  const { ctx } = pagedRows([incompletePage('cur1'),
+    { events: [{ id: 'a', kind: 'thinking', at: spanFrom }], after: 'live', end: true }]);
+  await ctx.auFetchInterval(spanFrom, '', true);
+  assert.equal(ctx.auLatestAfter, 'live');
+});
+
+test('a stale interval cursor restarts and drops what the first walk gathered', async () => {
+  const urls = [];
+  const { ctx } = raceRowsHarness(async url => {
+    urls.push(url);
+    if (urls.length === 1) return auditPage({ ...positionedPage('x', 'p1'), after: 'stale',
+      events: [{ id: 'old', kind: 'thinking', at: spanFrom }] });
+    if (urls.length === 2) return { ok: false, status: 410 };
+    if (urls.length === 3) return auditPage(incompletePage('z'));
+    return auditPage(incompletePage(''));
+  });
+  const res = await ctx.auFetchInterval(spanFrom, '', true);
+  assert.deepEqual(sentCursors(urls, 'before'), [[null, null], ['x', 'p1'], [null, null], ['z', null]]);
+  assert.equal(res.floor, '');
+  assert.equal(ctx.auLatestAfter, '');
+});
+
+test('interval fetch over endless new cursors stops at the page cap and ends unknown', async () => {
+  let n = 0;
+  const { ctx } = raceRowsHarness(async () => auditPage(incompletePage('cur' + ++n)));
+  const res = await ctx.auFetchInterval(spanFrom, '', false);
+  assert.equal(n, ctx.AU_MAX_INTERVAL_PAGES);
+  assert.equal(res.capped, true);
+  assert.equal(res.floor, '');
+  assert.equal(ctx.auCoveredFrom(res, spanFrom), '');
+});
+
+test('live refresh resumes by position and drops it after a complete page', async () => {
+  const { ctx, urls } = pagedRows([
+    { events: [], after: 'x', incomplete: true, cursor_position: 'p1', end: true },
+    { events: [], after: 'x', incomplete: true, cursor_position: 'p2', end: true },
+    { events: [{ id: 'a', kind: 'thinking' }], after: 'y', end: true },
+    { events: [], after: 'y', end: true }
+  ]);
+  ctx.auLatestAfter = 'start';
+  await ctx.auRefreshLatestAfter();
+  assert.deepEqual(sentCursors(urls, 'after'), [['start', null], ['x', 'p1'], ['x', 'p2'], ['y', null]]);
+});
+
+test('inline preview shows a cut answer with a notice, also from its cache', async () => {
+  const p = inlinePreview(() => auditPage({ ...heldCall, incomplete: true, truncated: true }));
+  await p.toggle(true);
+  assert.equal(p.f.call.querySelector('.au-call-input')?.textContent, 'input');
+  assert.equal(p.f.call.querySelector('.au-call-cut')?.textContent, 'js.audit.call.truncated');
+  p.f.call.removeChild(p.f.call.querySelector('.au-call-cut'));
+  p.f.call.removeAttribute('data-au-preview');
+  await p.toggle(false);
+  await p.toggle(true);
+  assert.deepEqual(p.lookups(), [rawLookup]);
+  assert.ok(p.f.call.querySelector('.au-call-cut'), 'cached preview keeps the notice');
+});
+
+test('inline preview takes a cut archive answer without the call as final', async () => {
+  const p = inlinePreview(url => auditPage(url === rawLookup ? { call: null, events: [] }
+    : { call: null, events: heldCall.events, incomplete: true, truncated: true }));
+  await p.toggle(true);
+  assert.ok(p.f.call.querySelector('.au-call-cut'));
+  assert.equal(p.f.call.hasAttribute('data-au-preview'), true);
+  await p.toggle(false);
+  await p.toggle(true);
+  assert.deepEqual(p.lookups(), [rawLookup, archiveLookup]);
+});

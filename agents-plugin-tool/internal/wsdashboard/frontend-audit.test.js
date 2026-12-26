@@ -1097,7 +1097,7 @@ test('an incomplete call answer with events shows them beside a retry', async ()
     : { call: null, events: [resultEvent], incomplete: archived }));
   const banner = () => s.win().el.querySelector('.au-partial');
   s.h.ctx.WsAudit.openCall('c1');
-  for (const name of ['au-panel', 'au-partial']) {
+  for (const name of ['au-panel', 'au-partial', 'au-cut']) {
     const el = s.h.makeEl('DIV');
     el.className = name;
     s.win().el.appendChild(el);
@@ -1192,3 +1192,87 @@ for (const [label, cursor] of [['a repeated cursor', 'a1'], ['a missing cursor',
     assert.equal(late.getAttribute('data-au-hydrated'), null);
   });
 }
+
+for (const [label, call, lookups] of [['holding the call', callEvent, 1], ['without the call', null, 2]]) {
+  test('a cut call answer ' + label + ' shows its events and offers no retry', async () => {
+    const s = inspector(() => okAnswer({ call, events: [resultEvent], incomplete: true, truncated: true }));
+    s.h.ctx.WsAudit.openCall('c1');
+    for (const name of ['au-panel', 'au-partial', 'au-cut']) {
+      const el = s.h.makeEl('DIV');
+      el.className = name;
+      s.win().el.appendChild(el);
+    }
+    await until(() => !s.win().loading && s.win().activeEnvelope, 'events shown');
+    assert.equal(s.lookups.length, lookups);
+    assert.equal(s.win().linkedEvents.length, 1);
+    assert.equal(s.win().el.querySelector('.au-cut').hidden, false);
+    assert.equal(s.win().el.querySelector('.au-partial').hidden, true);
+  });
+}
+
+test('a cut call answer with nothing left says so without a retry', async () => {
+  const s = inspector(() => okAnswer({ call: null, events: [], incomplete: true, truncated: true }));
+  await s.open();
+  assert.equal(s.win().emptyState, false);
+  const html = s.h.ctx.auRenderWindowError(s.win().errorState);
+  assert.ok(html.includes('js.audit.call.truncated'), html);
+  assert.equal(html.includes('data-au-retry'), false);
+});
+
+test('a cut RAW answer beside a failed archive lookup keeps the retry', async () => {
+  const s = inspector((archived) => archived ? failAnswer(503)
+    : okAnswer({ call: null, events: [resultEvent], incomplete: true, truncated: true }));
+  await s.open();
+  assert.equal(s.win().partialCall, true);
+  assert.equal(s.win().cutCall, false);
+});
+
+const positioned = (name, cursor, position) => ({ [name]: cursor, incomplete: true, cursor_position: position });
+function cursorsOf(urls, name) {
+  return urls.map((u) => {
+    const q = new URL('http://localhost' + u).searchParams;
+    return [q.get(name), q.get('cursor_position')];
+  });
+}
+
+test('backward hydration sends each cursor with the position it came with', async () => {
+  let n = 0;
+  const pages = [
+    { ...positioned('before', 'x', 'p1'), end: false },
+    { ...positioned('before', 'x', 'p2'), end: false },
+    { before: 'y', end: false },
+    { ...positioned('before', 'y', 'p3'), end: false },
+    { ...positioned('before', 'y', 'p3'), end: false }
+  ];
+  const s = hydration(() => hydrationPage([], pages[n++]), ['c_missing']);
+  await s.h.ctx.WsAudit.hydrate();
+  assert.deepEqual(cursorsOf(s.urls, 'before'),
+    [[null, null], ['x', 'p1'], ['x', 'p2'], ['y', null], ['y', 'p3']]);
+});
+
+test('forward hydration continues while the position moves and stops when both repeat', async () => {
+  let n = 0;
+  const pages = [
+    { before: 'e1', after: 'a' },
+    positioned('after', 'x', 'p1'),
+    positioned('after', 'x', 'p2'),
+    positioned('after', 'x', 'p2')
+  ];
+  const s = hydration(() => hydrationPage(n === 0 ? [called('e1', 'c1')] : [], pages[n++]), ['c1']);
+  await s.h.ctx.WsAudit.hydrate();
+  s.add('c2');
+  await s.h.ctx.WsAudit.hydrate();
+  assert.deepEqual(cursorsOf(s.urls, 'after'), [[null, null], ['a', null], ['x', 'p1'], ['x', 'p2']]);
+});
+
+test('a stale hydration cursor restarts without its position', async () => {
+  const urls = [];
+  const h = loadAuditControllerHarness(async (url) => {
+    urls.push(url);
+    if (urls.length === 2) return failAnswer(410);
+    return hydrationPage([], urls.length === 1 ? { ...positioned('before', 'x', 'p1'), end: false } : {});
+  });
+  h.convo.appendChild(makeCallRow(h.makeEl, 'c_missing'));
+  await h.ctx.WsAudit.hydrate();
+  assert.deepEqual(cursorsOf(urls, 'before'), [[null, null], ['x', 'p1'], [null, null]]);
+});

@@ -988,8 +988,8 @@ const SERVER_ENTRY = { route: '/s/{session}/fragment', method: 'GET', status: 20
   queue_wait_ms: 1.239, attempts: 2, segments_visited: 3, archives_opened: 1, bytes_inflated: 4096,
   phases: { handler: 4.567, 'db-read': 2 } };
 
-const OLDER_SERVER_ENTRY = { route: '/api/insights/jobs/{id}', method: 'POST', status: 503, duration_ms: 1400,
-  completed_at: '2026-12-14T07:00:00.123Z', completed_at_ms: 1765695600123, session_label: 'lead-a' };
+const OLDER_SERVER_ENTRY = { route: '/api/insights/jobs/{id}', method: 'post', status: 503, duration_ms: 1400,
+  completed_at_ms: 1765695500000 };
 
 function snapshot(entries) {
   return { threshold_ms: 400, capacity: 10, entries };
@@ -1045,13 +1045,15 @@ test('opening fetches the snapshot once; ok state reaches JSON, Markdown and the
     attempts: 2, segmentsVisited: 3, archivesOpened: 1, bytesInflated: 4096,
     phases: { handler: 4.57, 'db-read': 2 } });
   assert.equal(json.serverLatency.entries[1].method, 'POST');
-  assert.deepEqual(Object.keys(json.serverLatency.entries[1]), ['route', 'method', 'status', 'durationMs', 'completedAt', 'completedAtMs', 'sessionLabel']);
+  assert.equal(json.serverLatency.entries[1].sessionLabel, undefined);
+  assert.deepEqual(Object.keys(json.serverLatency.entries[1]), ['route', 'method', 'status', 'durationMs', 'completedAt', 'completedAtMs']);
   assert.ok(!JSON.stringify(json).includes('secret=1'), 'unknown server fields are dropped');
 
   const md = env.WsJank.formatMarkdown();
   assert.match(md, /## Server HTTP Latency/);
   assert.match(md, /1\. \*\*512ms\*\* `GET \/s\/\{session\}\/fragment` -> 200 @ 2026-12-14T07:00:00\.123Z · session `lead-a`/);
   assert.match(md, /1\. \*\*512ms\*\* `GET \/s\/\{session\}\/fragment` -> 200 @ 2026-12-14T07:00:00\.123Z · session `lead-a` · queueWaitMs=1\.24ms · attempts=2 · segmentsVisited=3 · archivesOpened=1 · bytesInflated=4096 · handler=4\.57ms · db-read=2ms/);
+  assert.match(md, /^2\. \*\*1400ms\*\* `POST \/api\/insights\/jobs\/\{id\}` -> 503 @ \d\d:\d\d:\d\d\.\d{3}$/m);
 
   const m = modalParts(env);
   assert.equal(m.uiPanel.hidden, false);

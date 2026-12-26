@@ -442,6 +442,7 @@
   "js.ap.readonly": "Only a browser on the dashboard PC can answer this.",
   "js.ap.title": "Approval request",
   "js.audit.back": "← Back to call",
+  "js.audit.call.truncated": "The oldest events were left out: this call is too large.",
   "js.audit.close": "Close",
   "js.audit.compaction.estimated": "Estimated",
   "js.audit.compaction.estimated.note": "Inferred by daemon; this harness does not emit an explicit compaction event.",

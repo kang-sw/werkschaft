@@ -442,6 +442,7 @@
   "js.ap.readonly": "Ответить может только браузер на компьютере с панелью.",
   "js.ap.title": "Запрос подтверждения",
   "js.audit.back": "← Назад к вызову",
+  "js.audit.call.truncated": "Самые старые события опущены: вызов слишком большой.",
   "js.audit.close": "Закрыть",
   "js.audit.compaction.estimated": "Оценочно",
   "js.audit.compaction.estimated.note": "Определено демоном; эта среда не отправляет явное событие сжатия.",

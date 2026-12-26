@@ -442,6 +442,7 @@
   "js.ap.readonly": "대시보드 PC의 브라우저에서만 답할 수 있습니다.",
   "js.ap.title": "승인 요청",
   "js.audit.back": "← 호출로 돌아가기",
+  "js.audit.call.truncated": "호출이 너무 커서 가장 오래된 이벤트는 생략했습니다.",
   "js.audit.close": "닫기",
   "js.audit.compaction.estimated": "추정",
   "js.audit.compaction.estimated.note": "데몬이 추론한 경계입니다. 이 하네스는 명시적 압축 이벤트를 출력하지 않습니다.",

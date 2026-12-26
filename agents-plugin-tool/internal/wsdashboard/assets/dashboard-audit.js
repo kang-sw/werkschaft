@@ -95,6 +95,9 @@
         initialized: false,
         before: "",
         after: "",
+        // The cursor_position an incomplete page returned with each cursor.
+        beforePosition: "",
+        afterPosition: "",
         end: false,
         events: [],
         seenIds: Object.create(null)
@@ -124,6 +127,15 @@
     return auFetchSession(url, { credentials: "same-origin", cache: "no-store" });
   }
 
+  function auCursorParams(name, cursor, position) {
+    return "&" + name + "=" + encodeURIComponent(cursor) +
+      (position ? "&cursor_position=" + encodeURIComponent(position) : "");
+  }
+
+  function auPagePosition(page) {
+    return (page && page.incomplete && page.cursor_position) || "";
+  }
+
   function auHydrateCalls() {
     auHydrateTimer = null;
     var sessionId = auSessionRid(), epoch = auControllerEpoch;
@@ -135,22 +147,26 @@
     st.pending = true;
 
     // An incomplete page is short or empty without being the last one. One
-    // with no new cursor leaves the rest unknown, which is never the end.
+    // with no new cursor or position leaves the rest unknown, which is never the end.
     var forwardUnknown = false;
     function walkForward() {
       if (!current() || !st.after || !auHasUnhydratedRows()) return Promise.resolve();
-      var prevAfter = st.after;
-      return auFetchEventsPage(sessionId, "&after=" + encodeURIComponent(st.after)).then(function (page) {
+      var prevAfter = st.after, prevPosition = st.afterPosition;
+      return auFetchEventsPage(sessionId, auCursorParams("after", prevAfter, prevPosition)).then(function (page) {
         if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
         auMergeHydrationEvents(st, evs);
-        if (page && page.after) st.after = page.after;
+        if (page && page.after) {
+          st.after = page.after;
+          st.afterPosition = auPagePosition(page);
+        }
         auApplyHydration(st.events, false);
-        if (page && page.incomplete && (!page.after || page.after === prevAfter)) {
+        var moved = !!(page && page.after) && (page.after !== prevAfter || st.afterPosition !== prevPosition);
+        if (page && page.incomplete && !moved) {
           forwardUnknown = true;
           return;
         }
-        if (page && (page.incomplete || evs.length === 500) && page.after && page.after !== prevAfter && auHasUnhydratedRows()) {
+        if (page && (page.incomplete || evs.length === 500) && moved && auHasUnhydratedRows()) {
           return walkForward();
         }
       });
@@ -158,18 +174,19 @@
 
     function walkBackward() {
       if (!current() || st.end || !st.before || !auHasUnhydratedRows()) return Promise.resolve();
-      var prevBefore = st.before;
-      return auFetchEventsPage(sessionId, "&before=" + encodeURIComponent(st.before)).then(function (page) {
+      var prevBefore = st.before, prevPosition = st.beforePosition;
+      return auFetchEventsPage(sessionId, auCursorParams("before", prevBefore, prevPosition)).then(function (page) {
         if (!current()) return;
         var evs = page && Array.isArray(page.events) ? page.events : [];
         var incomplete = !!(page && page.incomplete);
         auMergeHydrationEvents(st, evs);
         // Keep the cursor so a later pass asks again.
-        if (incomplete && (!page.before || page.before === prevBefore)) {
+        if (incomplete && (!page.before || (page.before === prevBefore && auPagePosition(page) === prevPosition))) {
           auApplyHydration(st.events, false);
           return;
         }
         st.before = page && page.before ? page.before : "";
+        st.beforePosition = auPagePosition(page);
         st.end = !incomplete && (!!(page && page.end) || !st.before);
         auApplyHydration(st.events, false);
         if (!st.end && st.before && auHasUnhydratedRows()) {
@@ -186,6 +203,9 @@
         st.initialized = true;
         st.before = page && page.before ? page.before : "";
         st.after = page && page.after ? page.after : "";
+        // A newest-first page is resumed by its before cursor alone.
+        st.beforePosition = auPagePosition(page);
+        st.afterPosition = "";
         var incomplete = !!(page && page.incomplete);
         st.end = !incomplete && (!!(page && page.end) || !st.before);
         if (incomplete && !st.before) st.initialized = false;
@@ -208,6 +228,8 @@
         st.initialized = false;
         st.before = "";
         st.after = "";
+        st.beforePosition = "";
+        st.afterPosition = "";
         st.end = false;
         st.events = [];
         st.seenIds = Object.create(null);

@@ -442,6 +442,7 @@
   "js.ap.readonly": "Seul un navigateur sur le PC du tableau de bord peut y répondre.",
   "js.ap.title": "Demande d'approbation",
   "js.audit.back": "← Retour à l’appel",
+  "js.audit.call.truncated": "Les événements les plus anciens ont été omis : cet appel est trop volumineux.",
   "js.audit.close": "Fermer",
   "js.audit.compaction.estimated": "Estimé",
   "js.audit.compaction.estimated.note": "Déduit par le démon ; cet environnement n’émet pas d’événement de compaction explicite.",

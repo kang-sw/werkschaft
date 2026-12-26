@@ -57,6 +57,7 @@
     win.errorState = null;
     win.emptyState = false;
     win.partialCall = false;
+    win.cutCall = false;
     win.loading = true;
     win.activeMatch = 0;
     win.search = ""; win.regex = false; win.caseSensitive = false;
@@ -81,12 +82,17 @@
       win.callSummary = ans && ans.call ? ans.call : null;
       win.linkedEvents = Array.isArray(ans && ans.events) ? ans.events : [];
       var targetId = win.callSummary ? win.callSummary.id : (win.linkedEvents[0] ? win.linkedEvents[0].id : "");
+      // Events left out for size are gone for good: say so, offer no retry. A
+      // RAW answer beside a failed archive request is not the last word.
+      var cut = !found.error && !!(ans && ans.truncated);
       // Without the call, a failed or unfinished archive scan proves nothing
       // about what is missing.
-      var partial = !win.callSummary && !!(found.error || (ans && ans.incomplete));
+      var partial = !cut && !win.callSummary && !!(found.error || (ans && ans.incomplete));
+      win.cutCall = cut;
       if (!targetId) {
         win.loading = false;
         if (found.error) win.errorState = auErrorState(found.error);
+        else if (cut) win.errorState = { truncated: true };
         else if (partial) win.errorState = { incomplete: true };
         else win.emptyState = true;
         auRenderWindowBody(win);
@@ -468,7 +474,7 @@
     win.callId = opts.callId || ""; win.eventId = opts.inspectEventId ? "" : eventId; win.inspectEventId = opts.inspectEventId || null;
     win.activeSummary = opts.summary || null; win.callSummary = opts.callSummary || null;
     win.primaryEventId = opts.primaryEventId || ""; win.resultEventId = opts.resultEventId || ""; win.resultEnvelope = null; win.resultError = null; win.resultLoading = false; win.linkedEvents = opts.linkedEvents || [];
-    win.errorState = null; win.emptyState = false; win.partialCall = false; win.activeMatch = 0;
+    win.errorState = null; win.emptyState = false; win.partialCall = win.cutCall = false; win.activeMatch = 0;
     win.search = opts.search || ""; win.regex = !!opts.regex; win.caseSensitive = !!opts.caseSensitive;
     var rowEl = opts.rowEl, kind = opts.kind || (rowEl && rowEl.getAttribute("data-kind")) || (opts.summary && opts.summary.kind) || "";
     var pv = rowEl && rowEl.querySelector(".au-pv, .au-sysrow-lbl");
@@ -532,7 +538,7 @@
     ++win.reqToken;
     win.inlineData = null; win.triggerEl = null;
     win.callId = ""; win.eventId = ""; win.inspectEventId = null;
-    win.loading = false; win.errorState = null; win.emptyState = false; win.partialCall = false;
+    win.loading = false; win.errorState = null; win.emptyState = false; win.partialCall = win.cutCall = false;
     win.activeEnvelope = null; win.activeSummary = null; win.callSummary = null;
     win.resultEnvelope = null; win.resultError = null; win.resultLoading = false;
     win.toolLabel = "ws/do"; win.tab = "events";
@@ -597,6 +603,7 @@
     win.errorState = null;
     win.emptyState = false;
     win.partialCall = false;
+    win.cutCall = false;
     win.activeMatch = 0;
     win.search = "";
     win.regex = false;

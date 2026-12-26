@@ -442,6 +442,7 @@
   "js.ap.readonly": "Solo un browser sul PC della dashboard può rispondere.",
   "js.ap.title": "Richiesta di approvazione",
   "js.audit.back": "← Torna alla chiamata",
+  "js.audit.call.truncated": "Gli eventi più vecchi sono stati omessi: questa chiamata è troppo grande.",
   "js.audit.close": "Chiudi",
   "js.audit.compaction.estimated": "Stimato",
   "js.audit.compaction.estimated.note": "Dedotto dal demone; questo ambiente non emette un evento di compattazione esplicito.",

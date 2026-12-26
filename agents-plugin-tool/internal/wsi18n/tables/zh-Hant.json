@@ -442,6 +442,7 @@
   "js.ap.readonly": "只有儀表板所在電腦上的瀏覽器可以回答。",
   "js.ap.title": "核准請求",
   "js.audit.back": "← 返回呼叫",
+  "js.audit.call.truncated": "此呼叫過大，最早的事件已省略。",
   "js.audit.close": "關閉",
   "js.audit.compaction.estimated": "估算",
   "js.audit.compaction.estimated.note": "由背景服務推斷；此執行環境不會輸出明確的壓縮事件。",

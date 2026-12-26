@@ -442,6 +442,7 @@
   "js.ap.readonly": "Solo un navegador en el PC del panel puede responder a esto.",
   "js.ap.title": "Solicitud de aprobación",
   "js.audit.back": "← Volver a la llamada",
+  "js.audit.call.truncated": "Se omitieron los eventos más antiguos: la llamada es demasiado grande.",
   "js.audit.close": "Cerrar",
   "js.audit.compaction.estimated": "Estimado",
   "js.audit.compaction.estimated.note": "Inferido por el demonio; este entorno no emite un evento de compactación explícito.",

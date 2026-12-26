@@ -498,6 +498,9 @@
 
   function auRenderWindowError(errState) {
     if (!errState) return "";
+    if (errState.truncated) {
+      return '<div class="au-state"><span>' + auEsc(wsT("js.audit.call.truncated")) + "</span></div>";
+    }
     if (errState.incomplete) {
       return '<div class="au-state"><strong>' + auEsc(wsT("js.audit.err.incomplete.title")) + "</strong><span>" + auEsc(wsT("js.audit.err.incomplete.sub")) + '</span><button type="button" class="au-retry-btn" data-au-retry>' + auEsc(wsT("js.audit.err.retry")) + "</button></div>";
     }
@@ -548,6 +551,7 @@
           '<button type="button" class="au-wbtn au-copy-btn">' + auEsc(wsT("js.audit.copy")) + "</button>" +
         "</div>" +
         '<div class="au-partial" hidden><span>' + auEsc(wsT("js.audit.err.incomplete.sub")) + '</span><button type="button" class="au-retry-btn" data-au-retry-call>' + auEsc(wsT("js.audit.err.retry")) + "</button></div>" +
+        '<div class="au-cut" hidden>' + auEsc(wsT("js.audit.call.truncated")) + "</div>" +
         '<div class="au-panel" role="tabpanel"></div>' +
       "</div>" +
       '<div class="au-resize" aria-hidden="true"></div>';

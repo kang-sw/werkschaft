@@ -442,6 +442,7 @@
   "js.ap.readonly": "只有仪表盘所在电脑上的浏览器可以回答。",
   "js.ap.title": "批准请求",
   "js.audit.back": "← 返回调用",
+  "js.audit.call.truncated": "此调用过大，最早的事件已省略。",
   "js.audit.close": "关闭",
   "js.audit.compaction.estimated": "估算",
   "js.audit.compaction.estimated.note": "由守护进程推断；该运行时不输出显式压缩事件。",

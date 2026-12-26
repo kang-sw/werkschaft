@@ -442,6 +442,7 @@
   "js.ap.readonly": "Nur ein Browser auf dem Dashboard-PC kann dies beantworten.",
   "js.ap.title": "Freigabeanfrage",
   "js.audit.back": "← Zurück zum Aufruf",
+  "js.audit.call.truncated": "Die ältesten Ereignisse fehlen: Dieser Aufruf ist zu groß.",
   "js.audit.close": "Schließen",
   "js.audit.compaction.estimated": "Geschätzt",
   "js.audit.compaction.estimated.note": "Vom Daemon abgeleitet; diese Laufzeit sendet kein explizites Komprimierungsereignis.",

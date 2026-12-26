@@ -464,6 +464,8 @@
     if (tbar) tbar.hidden = !codeTab || !!win.errorState || !!win.emptyState || !!outErr || !!outLoading;
     var partialEl = win.el.querySelector(".au-partial");
     if (partialEl) partialEl.hidden = !win.partialCall || !!win.loading || !!win.errorState;
+    var cutEl = win.el.querySelector(".au-cut");
+    if (cutEl) cutEl.hidden = !win.cutCall || !!win.loading || !!win.errorState;
     if (wrapBtn) wrapBtn.setAttribute("aria-pressed", win.wrap ? "true" : "false");
 
     if (win.loading) {

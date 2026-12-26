@@ -442,6 +442,7 @@
   "js.ap.readonly": "これに回答できるのはダッシュボード PC 上のブラウザだけです。",
   "js.ap.title": "承認リクエスト",
   "js.audit.back": "← 呼び出しに戻る",
+  "js.audit.call.truncated": "呼び出しが大きすぎるため、古いイベントは省略されました。",
   "js.audit.close": "閉じる",
   "js.audit.compaction.estimated": "推定",
   "js.audit.compaction.estimated.note": "デーモンによって推定されました。このハーネスは明示的なコンパクションイベントを出力しません。",
