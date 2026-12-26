@@ -103,12 +103,13 @@ With it off, it creates nothing.
 | Reason in the file name | Taken when |
 |---|---|
 | `step` | RSS rises more than 200 MiB above the lowest of the last three samples (15 s). A 5-minute cooldown follows. |
-| `followup` | One sample after the first GC that follows a `step`. |
+| `followup` | At the second GC after a `step`; on an idle daemon up to about 4 minutes later. |
 | `baseline` | 5 minutes after start, then every 60 minutes. |
 
-- **Read the follow-up for the cause.** A Go heap profile shows the state as of a
-  completed GC, so the `step` profile can predate the rise. Compare
-  `gc_cycles_total` with `trigger_gc_cycles_total` in the sidecar.
+- **Read the follow-up for the cause.** A background GC publishes the heap
+  profile as of the GC before it, so the `step` profile can predate the rise.
+  A profile includes the rise when `gc_cycles_total` in its sidecar is at least
+  2 above `trigger_gc_cycles_total`.
 - **Compare within one process only:**
   `go tool pprof -sample_index=alloc_space -base <baseline> <followup>`. The
   files outlive a restart; both sidecars must show the same `pid` and

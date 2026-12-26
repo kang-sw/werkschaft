@@ -222,16 +222,16 @@ func TestProfileCaptureSidecarKeysAndPrivacy(t *testing.T) {
 	r.tick(t, 5*time.Second, 2*profileTestBase, 1)
 	r.settle(t)
 	r.tick(t, 5*time.Second, 2*profileTestBase, 2)
-	r.tick(t, 5*time.Second, 2*profileTestBase, 2)
+	r.tick(t, 5*time.Second, 2*profileTestBase, 3)
 	r.settle(t)
 	r.calls = nil
-	r.tick(t, 5*time.Minute, profileTestBase, 2)
+	r.tick(t, 5*time.Minute, profileTestBase, 3)
 	r.settle(t)
 	raw, sidecars := readProfileSidecars(t, r.profiles())
 	if len(raw) != 3 || sidecars[0].Reason != profileStep || sidecars[1].Reason != profileFollowUp || sidecars[2].Reason != profileBaseline {
 		t.Fatalf("sidecars=%+v", sidecars)
 	}
-	if *sidecars[1].TriggerAtUnixMS != sidecars[0].CapturedAtUnixMS || *sidecars[1].TriggerGCCyclesTotal != 1 || sidecars[1].GCCyclesTotal != 2 {
+	if *sidecars[1].TriggerAtUnixMS != sidecars[0].CapturedAtUnixMS || *sidecars[1].TriggerGCCyclesTotal != 1 || sidecars[1].GCCyclesTotal != 3 {
 		t.Fatalf("follow-up link=%+v", sidecars[1])
 	}
 	for i, data := range raw {
@@ -285,7 +285,7 @@ func TestProfileCaptureBusyWriterCountsDrops(t *testing.T) {
 	r.tick(t, 5*time.Second, 2*profileTestBase, 1)
 	r.settle(t)
 	r.tick(t, 5*time.Second, 2*profileTestBase, 2)
-	r.tick(t, 5*time.Second, 2*profileTestBase, 2)
+	r.tick(t, 5*time.Second, 2*profileTestBase, 3)
 	r.settle(t)
 	_, sidecars := readProfileSidecars(t, r.profiles())
 	if len(sidecars) != 3 || sidecars[1].Reason != profileStep || sidecars[1].DroppedTriggers != 2 || sidecars[2].Reason != profileFollowUp || sidecars[2].DroppedTriggers != 0 {

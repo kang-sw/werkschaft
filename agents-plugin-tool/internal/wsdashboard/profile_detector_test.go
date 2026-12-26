@@ -120,7 +120,7 @@ func TestProfileDetectorInvalidRSS(t *testing.T) {
 	wantProfileReasons(t, "step", r.tick(15*time.Second, 2*profileTestBase, 1), profileStep)
 	// A follow-up needs no valid RSS.
 	r.sample(profileTick{TS: r.start + 20000, GCCyclesTotal: 2})
-	wantProfileReasons(t, "follow-up", r.sample(profileTick{TS: r.start + 25000, GCCyclesTotal: 2}), profileFollowUp)
+	wantProfileReasons(t, "follow-up", r.sample(profileTick{TS: r.start + 25000, GCCyclesTotal: 3}), profileFollowUp)
 	if got := r.last(); got.RSSDeltaBytes != 0 || len(got.RSSWindow) != 3 || got.RSSWindow[2].TS != r.start+15000 {
 		t.Fatalf("invalid current sample in request: %+v", got)
 	}
@@ -164,9 +164,8 @@ func TestProfileDetectorFollowUpAndBaselineStartNoCooldown(t *testing.T) {
 	r.tick(290*time.Second, profileTestBase, 1)
 	wantProfileReasons(t, "baseline", r.tick(300*time.Second, profileTestBase, 1), profileBaseline)
 	wantProfileReasons(t, "step after baseline", r.tick(305*time.Second, 2*profileTestBase, 1), profileStep)
-	r.tick(595*time.Second, profileTestBase, 2) // GC advance seen
-	wantProfileReasons(t, "follow-up", r.tick(600*time.Second, profileTestBase, 2), profileFollowUp)
-	wantProfileReasons(t, "step after follow-up", r.tick(605*time.Second, 2*profileTestBase, 2), profileStep)
+	wantProfileReasons(t, "follow-up", r.tick(600*time.Second, profileTestBase, 3), profileFollowUp)
+	wantProfileReasons(t, "step after follow-up", r.tick(605*time.Second, 2*profileTestBase, 3), profileStep)
 }
 
 func TestProfileDetectorRefusedStep(t *testing.T) {
@@ -187,7 +186,7 @@ func TestProfileDetectorRefusedStep(t *testing.T) {
 		t.Fatalf("accepted request=%+v", got)
 	}
 	r.tick(20*time.Second, 2*profileTestBase, 3)
-	wantProfileReasons(t, "follow-up", r.tick(25*time.Second, 2*profileTestBase, 3), profileFollowUp)
+	wantProfileReasons(t, "follow-up", r.tick(25*time.Second, 2*profileTestBase, 4), profileFollowUp)
 	if got := r.last(); got.DroppedTriggers != 0 {
 		t.Fatalf("count not reset: %+v", got)
 	}
@@ -210,16 +209,18 @@ func TestProfileDetectorFollowUpTiming(t *testing.T) {
 	r.tick(0, profileTestBase, 7)
 	wantProfileReasons(t, "step", r.tick(5*time.Second, 2*profileTestBase, 7), profileStep)
 	wantProfileReasons(t, "no GC yet", r.tick(10*time.Second, 2*profileTestBase, 7))
-	wantProfileReasons(t, "tick that sees the advance", r.tick(15*time.Second, 2*profileTestBase, 8))
+	// The profile published by the first GC does not hold the step yet.
+	wantProfileReasons(t, "first GC", r.tick(15*time.Second, 2*profileTestBase, 8))
+	wantProfileReasons(t, "tick after the first GC", r.tick(20*time.Second, 2*profileTestBase, 8))
 	r.busy = true
-	r.tick(20*time.Second, 2*profileTestBase, 8)
-	wantProfileReasons(t, "refused", r.offered, profileFollowUp)
+	r.tick(25*time.Second, 2*profileTestBase, 9)
+	wantProfileReasons(t, "refused on the second GC", r.offered, profileFollowUp)
 	r.busy = false
-	wantProfileReasons(t, "still armed", r.tick(25*time.Second, 2*profileTestBase, 9), profileFollowUp)
+	wantProfileReasons(t, "still armed", r.tick(30*time.Second, 2*profileTestBase, 9), profileFollowUp)
 	if got := r.last(); got.TriggerTS != r.start+5000 || got.TriggerGCCycles != 7 || got.DroppedTriggers != 0 {
 		t.Fatalf("follow-up=%+v", got)
 	}
-	for i := 6; i < 20; i++ {
+	for i := 7; i < 20; i++ {
 		wantProfileReasons(t, "only once", r.tick(time.Duration(i)*5*time.Second, 2*profileTestBase, uint64(i+10)))
 	}
 }
@@ -229,13 +230,12 @@ func TestProfileDetectorNewerStepReplacesFollowUp(t *testing.T) {
 	r.d.baselineDueTS = r.start + time.Hour.Milliseconds()
 	r.tick(0, profileTestBase, 1)
 	wantProfileReasons(t, "first step", r.tick(5*time.Second, 2*profileTestBase, 1), profileStep)
-	r.tick(300*time.Second, profileTestBase, 2) // marks the follow-up due
+	r.tick(300*time.Second, profileTestBase, 2)
 	// The follow-up and a newer step are due on the same tick.
-	wantProfileReasons(t, "newer step", r.tick(305*time.Second, 2*profileTestBase, 2), profileStep)
-	wantProfileReasons(t, "old follow-up gone", r.tick(310*time.Second, 2*profileTestBase, 2))
-	r.tick(315*time.Second, 2*profileTestBase, 3)
-	wantProfileReasons(t, "new follow-up", r.tick(320*time.Second, 2*profileTestBase, 3), profileFollowUp)
-	if got := r.last(); got.TriggerTS != r.start+305000 || got.TriggerGCCycles != 2 {
+	wantProfileReasons(t, "newer step", r.tick(305*time.Second, 2*profileTestBase, 3), profileStep)
+	wantProfileReasons(t, "old follow-up gone", r.tick(310*time.Second, 2*profileTestBase, 4))
+	wantProfileReasons(t, "new follow-up", r.tick(315*time.Second, 2*profileTestBase, 5), profileFollowUp)
+	if got := r.last(); got.TriggerTS != r.start+305000 || got.TriggerGCCycles != 3 {
 		t.Fatalf("follow-up=%+v", got)
 	}
 }
@@ -244,9 +244,9 @@ func TestProfileDetectorOfferOrder(t *testing.T) {
 	r := newProfileDetectorRig()
 	r.tick(0, profileTestBase, 1)
 	r.tick(5*time.Second, 2*profileTestBase, 1)
-	r.tick(300*time.Second-time.Millisecond, profileTestBase, 2) // marks the follow-up due
+	r.tick(300*time.Second-time.Millisecond, profileTestBase, 2)
 	r.busy = true
-	r.tick(305*time.Second, 2*profileTestBase, 2)
+	r.tick(305*time.Second, 2*profileTestBase, 3)
 	wantProfileReasons(t, "all due", r.offered, profileStep, profileFollowUp, profileBaseline)
 }
 

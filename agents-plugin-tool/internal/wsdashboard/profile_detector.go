@@ -9,6 +9,11 @@ const (
 	profileStepCooldown   = 5 * time.Minute
 	profileBaselineDelay  = 5 * time.Minute
 	profileBaselinePeriod = 60 * time.Minute
+	// A background GC publishes the heap profile as of the GC before it, so
+	// memory allocated by the trigger shows only from the second GC on. The
+	// count and the profile advance in one stop-the-world, and a profile read
+	// flushes a pending cycle itself, so no extra wait is needed.
+	profileFollowUpGCCycles = 2
 )
 
 // profileReason is why a heap capture was taken; it is part of its file name.
@@ -58,7 +63,7 @@ type profileDetector struct {
 	lastStepTS int64
 	dropped    uint64
 	followUp   struct {
-		armed, due      bool
+		armed           bool
 		triggerTS       int64
 		triggerGCCycles uint64
 	}
@@ -82,25 +87,17 @@ func (d *profileDetector) tick(t profileTick, offer func(profileRequest) bool) {
 		if offer(d.request(profileStep, t, t.TS, t.GCCyclesTotal)) {
 			d.dropped = 0
 			d.stepped, d.lastStepTS = true, t.TS
-			d.followUp.armed, d.followUp.due = true, false
+			d.followUp.armed = true
 			d.followUp.triggerTS, d.followUp.triggerGCCycles = t.TS, t.GCCyclesTotal
 		} else {
 			d.dropped++
 		}
 	}
 
-	if f := &d.followUp; f.armed {
-		switch {
-		case f.due:
-			if offer(d.request(profileFollowUp, t, f.triggerTS, f.triggerGCCycles)) {
-				d.dropped = 0
-				f.armed, f.due = false, false
-			}
-		case t.GCCyclesTotal > f.triggerGCCycles:
-			// The cycle count advances before the sweep that publishes the
-			// profile, so the capture waits one more tick.
-			f.due = true
-		}
+	if f := &d.followUp; f.armed && t.GCCyclesTotal >= f.triggerGCCycles+profileFollowUpGCCycles &&
+		offer(d.request(profileFollowUp, t, f.triggerTS, f.triggerGCCycles)) {
+		d.dropped = 0
+		f.armed = false
 	}
 
 	if t.TS >= d.baselineDueTS && offer(d.request(profileBaseline, t, 0, 0)) {
