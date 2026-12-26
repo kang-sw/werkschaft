@@ -104,6 +104,9 @@ type Options struct {
 	scanArchives      int
 	scanInflatedBytes int64
 	lineCaptureBytes  int64
+	// Archive scan slot seams; zero selects the production constant.
+	archiveScanSlots   int
+	archiveSlotWaiting func()
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).
@@ -242,6 +245,7 @@ func (info *sessionInfo) changing() func() {
 type Store struct {
 	reads          pageCaches
 	scans          pageFlights
+	archiveSlots   chan struct{} // see archiveSlot
 	viewCacheSlots atomic.Int32
 	opts           Options
 	limits         Limits
@@ -391,6 +395,11 @@ func Open(opts Options) (*Store, error) {
 		targets = append(targets, scanTarget{dir: info.dir, info: info, gen: info.gen.Load()})
 	}
 	s.scans.open()
+	slots := archiveScanSlots
+	if opts.archiveScanSlots > 0 {
+		slots = opts.archiveScanSlots
+	}
+	s.archiveSlots = make(chan struct{}, slots)
 	if s.reads.calls.hash = opts.callIndexHash; s.reads.calls.hash == nil {
 		s.reads.calls.hash = newCallHash()
 	}

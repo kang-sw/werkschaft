@@ -154,7 +154,8 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, fence *pageFence, q EventReadQuery, stats *ReadStats) (EventPage, error) {
 	stats.attempt()
 	reuseLimit, _ := s.segmentBudgets()
-	reuse := &pageSegmentReuse{limit: reuseLimit}
+	reuse := &pageSegmentReuse{limit: reuseLimit, slot: s.newArchiveSlot()}
+	defer reuse.slot.release() // last, once the selection is cleared
 	if s.opts.pageReuseObserved != nil {
 		defer func() { s.opts.pageReuseObserved(reuse.bytes) }()
 	}
@@ -472,7 +473,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	if !page.CursorFound {
 		return page, nil
 	}
-	evs, err := s.decodeRefs(ctx, all.refs, stats)
+	evs, err := s.decodeRefs(ctx, all.refs, reuse.slot, stats)
 	if err != nil {
 		return EventPage{}, err
 	}

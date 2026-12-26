@@ -2,6 +2,7 @@ package wsauditstore
 
 import (
 	"container/list"
+	"context"
 	"sync"
 )
 
@@ -168,6 +169,14 @@ type pageSegmentReuse struct {
 	segments     map[pageSegmentKey]*pageSegment
 	bytes, limit int
 	calls        map[pageSegmentKey]*indexedCalls // shared index entries, uncharged
+	slot         *archiveSlot                     // nil is unlimited
+}
+
+func (r *pageSegmentReuse) acquireSlot(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	return r.slot.acquire(ctx)
 }
 
 func (r *pageSegmentReuse) get(key pageSegmentKey) *pageSegment {

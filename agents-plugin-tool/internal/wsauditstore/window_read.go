@@ -163,7 +163,7 @@ func (s *Store) currentWindow(ctx context.Context, session string, lim WindowRea
 				refs = append(append([]recordRef(nil), refs...), *w.compaction)
 			}
 			var events []wsaudit.Envelope
-			events, err = s.decodeRefs(ctx, refs, nil)
+			events, err = s.decodeRefs(ctx, refs, nil, nil)
 			if err == nil {
 				for _, ref := range refs {
 					out.Archived = out.Archived || ref.origin.Archived

@@ -133,7 +133,7 @@ func (s *Store) inspectPageSegmentReuse(ctx context.Context, info *sessionInfo, 
 	var err error
 	if seg.raw {
 		err = s.inspectRaw(ctx, info.dir, seg, collect)
-	} else {
+	} else if err = reuse.acquireSlot(ctx); err == nil {
 		err = s.inspectArchive(ctx, seg, stats, collect)
 	}
 	if err == nil && !partial && !multipleHeaders {

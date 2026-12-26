@@ -236,7 +236,7 @@ func (s *Store) inspectArchive(ctx context.Context, seg retainedSegment, stats *
 // need no file; the rest cost one more open of their archive. That is the only
 // open when the metadata was cached, and the second one when the matches
 // outgrew the lines a page attempt may keep.
-func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, stats *ReadStats) ([]wsaudit.Envelope, error) {
+func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, slot *archiveSlot, stats *ReadStats) ([]wsaudit.Envelope, error) {
 	out := make([]wsaudit.Envelope, len(refs))
 	archives := map[segmentIdentity][]int{}
 	rawGroups := map[*segmentReader][]int{}
@@ -292,6 +292,9 @@ func (s *Store) decodeRefs(ctx context.Context, refs []recordRef, stats *ReadSta
 		wanted := make(map[int64]int, len(idx))
 		for _, i := range idx {
 			wanted[refs[i].entry.offset] = i
+		}
+		if err := slot.acquire(ctx); err != nil {
+			return nil, err
 		}
 		// Do not use inspectArchive here: decoding is measured separately from
 		// metadata inspection, and a selected line need not be parsed twice.
