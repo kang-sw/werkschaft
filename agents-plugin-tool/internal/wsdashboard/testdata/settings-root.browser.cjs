@@ -1,6 +1,7 @@
 // Relevant, offline behavior checks only; no visual matrix or runtime install.
 const assert = require('node:assert/strict');
 const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const { LOCALES, footerNames, locksMetrics, footerReady, setAlert, addOptionalTriggers, removeOptionalTriggers, followFooter } = require('./footer-fit.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, emptyBase, fixtureMode] = process.argv.slice(2);
 const pointerOnly = fixtureMode === 'pointer-only';
@@ -13,11 +14,12 @@ const pointerOnly = fixtureMode === 'pointer-only';
     // Playwright's built-in blocker throws in opaque sandboxed topic frames.
     // Match the existing dashboard fixtures: forbid registration without
     // reading Navigator.serviceWorker in an opaque origin.
-    await context.addInitScript(() => {
+    const forbidWorkers = () => {
       if (self.origin === 'null') return;
       const workers = navigator.serviceWorker;
       if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('Service workers forbidden in isolated Settings fixture'); };
-    });
+    };
+    await context.addInitScript(forbidWorkers);
     const errors = [];
     const at = Date.now();
     const entries = [{ harness: 'claude', asOf: at, windows: [
@@ -28,6 +30,7 @@ const pointerOnly = fixtureMode === 'pointer-only';
       const url = new URL(route.request().url());
       if (![base, emptyBase].includes(url.origin)) return route.abort();
       if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: url.origin === emptyBase ? [] : entries, warnPercent: 80, critPercent: 95 } });
+      if (url.pathname === '/api/locks/metrics') return route.fulfill({ json: locksMetrics() });
       return route.continue();
     };
     await context.route('**/*', offlineRoute);
@@ -70,32 +73,18 @@ const pointerOnly = fixtureMode === 'pointer-only';
         parts: [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
           const l = b.querySelector('.bot-lbl'), br = b.getBoundingClientRect(), lr = l.getBoundingClientRect(), pr = left.getBoundingClientRect();
           const lh = parseFloat(getComputedStyle(l).lineHeight) || lr.height;
-          return { clipped: b.scrollWidth > b.clientWidth, wrapped: lr.height > lh * 1.5, inside: br.left >= pr.left - .5 && br.right <= pr.right + .5, w: br.width };
+          return { shown: getComputedStyle(l).display !== 'none' && getComputedStyle(l).visibility === 'visible', clipped: b.scrollWidth > b.clientWidth, wrapped: lr.height > lh * 1.5, inside: br.left >= pr.left - .5 && br.right <= pr.right + .5, w: br.width };
         })
       }));
       assert.equal(m.overflow, false, 'bottom-left footer does not overflow horizontally');
       assert.equal(m.pageOverflow, false, 'page has no horizontal overflow');
       for (const [i, part] of m.parts.entries()) {
+        assert.equal(part.shown, true, `footer button ${i} paints its label`);
         assert.equal(part.clipped, false, `footer button ${i} label is not clipped`);
         assert.equal(part.wrapped, false, `footer button ${i} label does not wrap`);
         assert.equal(part.inside, true, `footer button ${i} sits inside #slot-bot-left`);
         assert.ok(part.w > 30, `footer button ${i} shows icon plus label`);
       }
-    }
-    async function waitForStableFooter(target) {
-      let previous = '';
-      await waitUntil('footer layout settles', async () => {
-        const current = await target.evaluate(() => {
-          const elements = ['shell-bottom', 'slot-bot-left', 'slot-bot-right'].map(id => document.getElementById(id));
-          return elements.map(e => {
-            const r = e.getBoundingClientRect();
-            return [r.x, r.y, r.width, r.height, e.scrollWidth, e.scrollHeight].join(',');
-          }).join('|');
-        });
-        const stable = current === previous;
-        previous = current;
-        return { ok: stable, detail: current };
-      });
     }
     await page.goto(base + '/');
     await rootIsEmpty();
@@ -306,60 +295,56 @@ const pointerOnly = fixtureMode === 'pointer-only';
     assert.equal(await page.locator('.lanbox').count(), 0);
     assert.equal(await page.locator('.usage-meter, .usage-column').count(), 0);
     await page.keyboard.press('Escape');
-    // Footer matrix: footer labels never clip at any width in any locale, and the
-    // in-page .rfoot (unframed pages) wraps instead of truncating at 220-360px.
-    const L = { en: ['Home', 'Memo', 'Werkschaft settings', 'UI settings', 'Updates'], ko: ['홈', '메모', 'Werkschaft 설정', 'UI 설정', '업데이트'], de: ['Startseite', 'Notizen', 'Werkschaft-Einstellungen', 'UI-Einstellungen', 'Updates'] };
-    L.fr = ['Accueil', 'Mémo', 'Paramètres de Werkschaft', "Paramètres de l'UI", 'Mises à jour'];
-    for (const lang of ['en', 'ko', 'de', 'fr']) {
-      await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
-      const mp = await context.newPage();
-      await mp.setViewportSize({ width: 1700, height: 800 });
+    // Footer matrix: in every locale the two sides of the bar never overlap, clip or
+    // scroll, and the left labels all show or all fold where the measured widths say.
+    // One page per locale is resized through every case. The in-page .rfoot (unframed
+    // pages) wraps instead of truncating at 220-360px, checked in four locales.
+    const footerLocale = async lang => {
+      const names = footerNames(lang);
+      const localized = await browser.newContext({ viewport: { width: 1700, height: 800 }, serviceWorkers: 'allow', reducedMotion: 'reduce' });
+      applyDefaultTimeouts(localized);
+      await localized.addInitScript(forbidWorkers);
+      await localized.route('**/*', offlineRoute);
+      await localized.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
+      const mp = await localized.newPage();
       await mp.goto(base + '/');
-      await mp.locator('#slot-bot-left .bot-lbl').first().waitFor({ state: 'attached' });
-      // The real (wide) usage pill, not the empty placeholder, must be loaded.
-      await mp.locator('.usage-meter').first().waitFor({ state: 'attached' });
+      await footerReady(mp);
       assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
-      await mp.locator('#upbtn').waitFor({ state: 'visible' });
-      const labels = await mp.locator('#slot-bot-left .bot-btn:not([hidden])').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
-      assert.equal(labels.length, 5);
-      assert.deepEqual(labels, L[lang]);
-      for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
-        await mp.setViewportSize({ width: w, height: 800 });
-        await mp.evaluate(show => {
-          const a = document.querySelector('#shell-bottom .talert');
-          a.textContent = show ? 'Quota nearly exhausted for the current plan window' : '';
-          a.hidden = !show;
-        }, talert);
-        await waitForStableFooter(mp);
-        const m = await mp.evaluate(() => {
-          const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
-          const btns = [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
-            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), cs = getComputedStyle(l), lv = cs.display !== 'none' && cs.visibility === 'visible';
-            return { visible: lv, folded: b.id === 'upbtn' && bar.classList.contains('bu-upicon'), clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
-          });
-          const tog = document.querySelector('#shell-bottom .usage-toggle'), tr = tog && tog.getBoundingClientRect();
-          const right = document.getElementById('slot-bot-right'), rr = right.getBoundingClientRect();
-          const inside = r => r.width > 0 && r.left >= rr.left - .5 && r.right <= rr.right + .5;
-          const rightKids = [...right.children].filter(e => getComputedStyle(e).display !== 'none').map(e => ({ cls: e.className, ok: inside(e.getBoundingClientRect()) }));
-          const al = document.querySelector('#shell-bottom .talert');
-          return { btns, rightKids, togInRight: !!(tog && right.contains(tog) && inside(tr)), alertShown: getComputedStyle(al).display !== 'none', rightWidth: rr.width, leftOverflow: left.scrollWidth > left.clientWidth + 1, barOverflow: bar.scrollWidth > bar.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, barInside: bb.left >= -.5 && bb.right <= innerWidth + .5, toggleOverlap: !!(tr && tr.width > 0 && tr.left < lb.right - .5) };
-        });
-        const tag = `${lang}@${w}${talert ? '+talert' : ''}`;
-        assert.equal(m.alertShown, talert, `${tag}: #talert visibility is as set`);
-        assert.equal(m.leftOverflow || m.barOverflow || m.pageOverflow, false, `${tag}: no horizontal overflow`);
-        assert.equal(m.toggleOverlap, false, `${tag}: usage pill does not overlap the footer buttons`);
-        assert.equal(m.togInRight, true, `${tag}: usage toggle has width and sits inside #slot-bot-right (${m.rightWidth}px)`);
-        for (const k of m.rightKids) assert.equal(k.ok, true, `${tag}: #slot-bot-right child ${k.cls} is not clipped`);
-        for (const [i, b] of m.btns.entries()) {
-          assert.equal(b.clipped, false, `${tag}: footer button ${i} is not clipped`);
-          // The Updates label also folds where the bar measures short, never where everything fits.
-          const shows = w > 600 && !b.folded;
-          assert.equal(b.visible, shows, `${tag}: footer button ${i} label ${shows ? 'shows' : 'collapses to its icon'}`);
-          if (w === 1700 && !talert) assert.equal(b.folded, false, `${tag}: a bar with room folds no label`);
-        }
+      const named = async () => {
+        const buttons = mp.locator('#slot-bot-left > .bot-btn:not([hidden])');
+        assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), names, `${lang}: accessible names`);
+        assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), names, `${lang}: label texts`);
+      };
+      const footer = followFooter(mp, 1700);
+      assert.equal((await footer.check(lang)).seen.labels, true, `${lang}: a bar with room folds no label`);
+      await named();
+      for (const w of [1100, 901, 700, 640, 601, 560, 360]) await footer.to(w, lang);
+      await named();
+      const trigger = await footer.band(lang);
+      await footer.to(1700, lang);
+      await setAlert(mp, 'Quota nearly exhausted for the current plan window');
+      for (const w of [1700, 1100, 901, 1100, 700, 640, 601, 560]) {
+        assert.ok((await footer.to(w, `${lang}+alert`)).alert > 0, `${lang}@${w}: the alert is on`);
       }
+      await setAlert(mp, '');
+      // Wide counts: Memo keeps its number and Updates shows a dot, inside their buttons.
+      await mp.evaluate(() => {
+        const count = document.getElementById('upcnt');
+        document.querySelector('#memo-trigger .memo-badge').textContent = '128';
+        count.textContent = '12';
+        count.hidden = false;
+      });
+      const counted = await footer.to(601, `${lang}+counts`);
+      assert.ok(counted.memo === true && counted.count, `${lang}: both counts are on`);
+      const countedTrigger = await footer.band(`${lang}+counts`);
+      // (9285): both optional right-side triggers.
+      await addOptionalTriggers(mp);
+      assert.equal((await footer.to(601, `${lang}+triggers`)).kids.length, counted.kids.length + 2, `${lang}: both triggers are on`);
+      const triggersTrigger = await footer.band(`${lang}+triggers`);
+      await removeOptionalTriggers(mp);
+      console.log(`footer trigger ${lang}: ${trigger}px, with counts ${countedTrigger}px, with counts and both optional triggers ${triggersTrigger}px`);
       await mp.setViewportSize({ width: 1700, height: 800 });
-      for (const w of [220, 280, 360]) {
+      for (const w of ['en', 'ko', 'de', 'fr'].includes(lang) ? [220, 280, 360] : []) {
         const r = await mp.evaluate(({ w, labels }) => {
           const aside = document.createElement('aside');
           aside.className = 'rail'; aside.setAttribute('data-test-rfoot', '');
@@ -380,12 +365,17 @@ const pointerOnly = fixtureMode === 'pointer-only';
           const res = { out, footOverflow: foot.scrollWidth > foot.clientWidth + 1, railWidth: aside.getBoundingClientRect().width };
           aside.remove(); probe.remove();
           return res;
-        }, { w, labels: L[lang] });
+        }, { w, labels: names });
         assert.equal(r.footOverflow, false, `${lang}: .rfoot at ${w}px does not overflow`);
         for (const b of r.out) assert.ok(b.shown && !b.clipped && b.width >= b.need - 1, `${lang}: .rfoot label fits at ${w}px (${JSON.stringify(b)})`);
       }
-      await mp.close();
-    }
+      await localized.unrouteAll({ behavior: 'ignoreErrors' });
+      await localized.close();
+    };
+    // Four at a time: one after the other, eleven locales take over a minute.
+    const locales = [...LOCALES];
+    const lane = async () => { while (locales.length) await footerLocale(locales.shift()); };
+    await Promise.all([lane(), lane(), lane(), lane()]);
     await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
     // /settings: the title is the unified label, never "... · Werkschaft".
     const settingsPage = await context.newPage();
@@ -453,7 +443,8 @@ const pointerOnly = fixtureMode === 'pointer-only';
       // via location.replace (keeping one persistent iframe); an unsafe frame is
       // torn down after the switch's own transition.
       if (retained) {
-        await tab.frameLocator('.sframe.on').locator('html[data-input="mod"]').waitFor();
+        // The shell's settings message carries both choices; only motion marks the page root.
+        await tab.frameLocator('.sframe.on').locator('html[data-extra-motion="off"]').waitFor();
         assert.equal(previous.isDetached(), false, 'a cache-safe previous session frame is reused in place');
         assert.equal(await tab.locator('iframe.sframe').count(), 1);
       } else {
