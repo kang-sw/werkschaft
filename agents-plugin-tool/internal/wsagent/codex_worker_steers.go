@@ -82,7 +82,7 @@ func (rec Record) settledSteers() int { return rec.SteerSeq - len(rec.Steered) }
 // count the journal had until now. If it does not match, another writer
 // settled steers, and the evidence stays marked incomplete.
 func (rec *Record) noteSettledSteers(before int) {
-	turn := rec.CodexWorkerTurn
+	turn := rec.WorkerTurn
 	if turn == nil {
 		return
 	}
@@ -91,7 +91,7 @@ func (rec *Record) noteSettledSteers(before int) {
 		return
 	}
 	e.Settled = now
-	rec.CodexWorkerTurn = turn.withEchoes(e)
+	rec.WorkerTurn = turn.withEchoes(e)
 }
 
 func (c *conv) codexWorker() bool {
@@ -105,7 +105,7 @@ func (c *conv) codexEchoesOf(turnID string) (codexEchoes, bool) {
 	switch replay := c.codexReplayTurn; {
 	case turnID == "":
 	case rec.codexWorkerTurnID() == turnID:
-		return rec.CodexWorkerTurn.echoes(), true
+		return rec.WorkerTurn.echoes(), true
 	case replay != nil && replay.ID == turnID:
 		return replay.echoes(), true
 	}
@@ -122,8 +122,8 @@ func (c *conv) editCodexEchoes(turnID string, edit func(codexEchoes) codexEchoes
 	switch replay := c.codexReplayTurn; {
 	case turnID == "":
 	case c.rec.codexWorkerTurnID() == turnID:
-		turn := c.rec.CodexWorkerTurn
-		c.rec.CodexWorkerTurn = turn.withEchoes(edit(turn.echoes()))
+		turn := c.rec.WorkerTurn
+		c.rec.WorkerTurn = turn.withEchoes(edit(turn.echoes()))
 		c.recordDirty = true
 	case replay != nil && replay.ID == turnID:
 		c.codexReplayTurn = replay.withEchoes(edit(replay.echoes()))
@@ -161,7 +161,7 @@ func (c *conv) codexSteersUnread() bool {
 		return false
 	}
 	rec := c.record()
-	return c.codexSteersHeld || rec.codexWorkerTurnID() != "" && rec.CodexWorkerTurn.echoes().Held
+	return c.codexSteersHeld || rec.codexWorkerTurnID() != "" && rec.WorkerTurn.echoes().Held
 }
 
 // noteCodexSteerGap finds records this conversation never applied. With no
@@ -282,16 +282,16 @@ func (c *conv) resyncCodexSteers() {
 	}
 	c.steerAnswers, c.codexSteersHeld = c.steerSeq, false
 	rec := c.record()
-	seq, held := max(rec.SteerAnswerSeq, c.eventSeq), rec.CodexWorkerTurn.echoes().Held
+	seq, held := max(rec.SteerAnswerSeq, c.eventSeq), rec.WorkerTurn.echoes().Held
 	if rec.SteerAnswers == c.steerAnswers && rec.SteerAnswerSeq == seq && !held {
 		return
 	}
 	c.update(func(rec *Record) {
 		rec.SteerAnswers, rec.SteerAnswerSeq = c.steerAnswers, seq
 		if held {
-			e := rec.CodexWorkerTurn.echoes()
+			e := rec.WorkerTurn.echoes()
 			e.Held = false
-			rec.CodexWorkerTurn = rec.CodexWorkerTurn.withEchoes(e)
+			rec.WorkerTurn = rec.WorkerTurn.withEchoes(e)
 		}
 	})
 }
@@ -314,7 +314,7 @@ func (c *conv) reconcileCodexWorkerSteers(items []codexItem) error {
 	if turnID == "" {
 		plan = undecidedCodexSteers(c.steered, "the turn has no recorded identity")
 	} else {
-		echoes := rec.CodexWorkerTurn.echoes()
+		echoes := rec.WorkerTurn.echoes()
 		plan = planCodexSteers(c.steered, echoes, echoes.Settled == rec.settledSteers(), items)
 	}
 	for _, t := range plan.taken {

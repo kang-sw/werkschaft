@@ -21,7 +21,7 @@ func TestWorkerReplayCodexMarkerClearIsDurable(t *testing.T) {
 				h.startAt(replayTestEndpoint)
 			}
 			id, holder, boundary := openSecondWorkerTurn(t, h, BackendCodex)
-			if marker := h.record(id).CodexPromptSeq; marker != boundary {
+			if marker := h.record(id).TurnPromptSeq; marker != boundary {
 				t.Fatalf("stored marker = %d, want %d", marker, boundary)
 			}
 			h.holders.out(holder, codexStarted("t2"))
@@ -30,12 +30,12 @@ func TestWorkerReplayCodexMarkerClearIsDurable(t *testing.T) {
 			c := h.runner.conv(id)
 			c.doT(t, func(failf func(string, ...any)) {
 				c.persistSeq()
-				if c.rec.CodexPromptSeq != 0 {
-					failf("turn/started left marker %d in memory", c.rec.CodexPromptSeq)
+				if c.rec.TurnPromptSeq != 0 {
+					failf("turn/started left marker %d in memory", c.rec.TurnPromptSeq)
 				}
 			})
-			if rec := h.record(id); rec.HolderSeq < start || rec.CodexPromptSeq != 0 {
-				t.Fatalf("stored cursor=%d marker=%d after turn start %d, want the marker cleared", rec.HolderSeq, rec.CodexPromptSeq, start)
+			if rec := h.record(id); rec.HolderSeq < start || rec.TurnPromptSeq != 0 {
+				t.Fatalf("stored cursor=%d marker=%d after turn start %d, want the marker cleared", rec.HolderSeq, rec.TurnPromptSeq, start)
 			}
 		})
 	}
