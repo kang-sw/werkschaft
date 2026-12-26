@@ -299,12 +299,15 @@ func (c *conv) supersededRecycleFired() {
 	_ = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
 }
 
-// recycleSupersededSharedWorker restarts an idle shared worker whose holder is
-// superseded before any waiting input reaches it, so the input runs on a fresh
-// shard. It reports whether it restarted: the restart's own kick delivers what
-// waits, so the caller must not dispatch then. Without waiting input it does
-// nothing, which leaves an idle turn end to the recycle timer and its grace. It
-// shares that recycle's loop guard. Runs in the loop.
+// recycleSupersededSharedWorker stops an idle shared worker whose holder is
+// superseded (stopProcessLabelled) before any waiting input reaches it, and
+// delegates the fresh start to c.kick(), so the input runs on a fresh shard.
+// The processless start takes kick's ordinary path: it waits for publication,
+// and a failed start holds the input and settles TurnFailed. It reports whether
+// it stopped the worker: that kick owns what waits, so the caller must not
+// dispatch then. Without waiting input it does nothing, which leaves an idle
+// turn end to the recycle timer and its grace. It shares that recycle's loop
+// guard. Runs in the loop.
 func (c *conv) recycleSupersededSharedWorker(released string) bool {
 	if released != "" || c.rec.Lead || c.r.durableProcess(c.rec.Backend) || c.r.stopping.Load() || !c.isShardHolder() {
 		return false
@@ -315,22 +318,22 @@ func (c *conv) recycleSupersededSharedWorker(released string) bool {
 	if !ok || c.supersededLoopGuarded(id) {
 		return false
 	}
-	if !c.hasSupersededDispatchInput() {
-		return false
-	}
+	// Blockers before the input check: a blocked worker must not read its
+	// inbox under c.mu on every kick.
 	c.syncLoopBusy()
 	if c.supersededStopBlockerMode(true) != "" {
 		return false
 	}
-	// restartProcess sets no loop guard and kicks synchronously, so set it
-	// first.
+	if !c.hasSupersededDispatchInput() {
+		return false
+	}
+	// kick below starts synchronously, so set the loop guard first.
 	c.superseded.stoppedFrom = id
 	c.superseded.clearResidency()
 	c.disarmSupersededRecycle()
 	fmt.Fprintf(c.r.opts.Log, "agent %s: %s: restarting shared worker before dispatch to leave superseded holder %s\n", c.rec.ReplyID, supersededStopLabel, id)
-	if err := c.restartProcess(); err != nil && rotationPending(err) == nil {
-		fmt.Fprintf(c.r.opts.Log, "agent %s: %s: restart: %v\n", c.rec.ReplyID, supersededStopLabel, err)
-	}
+	_ = c.stopProcessLabelled("idle_timeout", supersededStopLabel)
+	c.kick()
 	return true
 }
 
