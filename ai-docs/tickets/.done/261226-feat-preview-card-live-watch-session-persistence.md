@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 6d00eaa53f6b25e4
 sage-review-completeness-reviewed: 6d00eaa53f6b25e4
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Persist Preview Card Live-Watch Mode Across Session and Page Navigation via sessionStorage
