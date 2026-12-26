@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // owner_grant.go is the Owner-issued lead grant model: a write-only grant the
@@ -84,7 +85,7 @@ func (r *Runner) grantLive(holder string, g capabilityGrant) bool {
 // daemon state directory), and the canonical path an existing directory.
 // Filesystem reads: before the card, after Allow and at recovery only, never
 // on a live access path.
-func ownerGrantDirCheck(raw, canonical string) error {
+func (r *Runner) ownerGrantDirCheck(raw, canonical string) error {
 	const tool = "agent.grant"
 	if !utf8.ValidString(raw) || !utf8.ValidString(canonical) {
 		return badRequest(tool + ": owner-approved directory paths must be valid UTF-8")
@@ -96,7 +97,11 @@ func ownerGrantDirCheck(raw, canonical string) error {
 			}
 		}
 	}
-	protect := wsdashboard.NewModelFileWriteProtection()
+	protect := wsdashboard.NewModelFileWriteProtectionFor(wsdashboard.ModelFileWriteOptions{
+		State:    wsstate.Options{CacheHome: r.opts.Config.CacheHome},
+		Home:     envValue(r.opts.Config.Env, "HOME"),
+		StateDir: r.opts.Dir,
+	})
 	for _, p := range []string{raw, canonical} {
 		if err := protect.CheckPath(p); err != nil {
 			return grantForbidden(tool, err.Error())
@@ -116,7 +121,7 @@ func ownerGrantDirCheck(raw, canonical string) error {
 func (r *Runner) ownerGrantPathsIntact(g capabilityGrant) bool {
 	for _, p := range g.Paths {
 		real, err := r.canonicalGrantPath(p.Path)
-		if err != nil || real != p.Path || ownerGrantDirCheck(p.Path, real) != nil {
+		if err != nil || real != p.Path || r.ownerGrantDirCheck(p.Path, real) != nil {
 			return false
 		}
 	}
