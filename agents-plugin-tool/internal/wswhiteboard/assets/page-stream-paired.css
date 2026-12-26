@@ -226,6 +226,8 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
   top: calc(var(--wb-rail-top, 0px) + var(--wb-topic-head-h, 0px));
   z-index: 1;
   background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  /* The row rests transparent: fading in would let the body show through. */
+  transition: none;
 }
 .wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg):has(> .entry-panel-head.wb-panel-stuck:hover) > :is(.entry-panel-head, .entry-panel-tools) {
   background: color-mix(in srgb, var(--wb-primary) 17%, var(--wb-card));
