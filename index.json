@@ -665,7 +665,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:38:59Z"
+        "touched_at": "2026-12-26T17:39:31Z",
+        "impl": {
+          "branch": "impl/develop/yin-pox-shove"
+        }
       }
     },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
