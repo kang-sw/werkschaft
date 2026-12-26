@@ -322,13 +322,10 @@ func (c *conv) checkReattach() {
 					// A holder the record binds to a native-auto launch keeps its
 					// classifier without a replayed init (one the ring evicted).
 					// Set before replay so its lines see the flags.
-					if !rec.Lead && rec.heldNativeAuto() && c.r.supportsNativeClassification(rec.Backend) && c.proc != nil {
-						c.setStatus(func() { c.launchedNativeAuto = true; c.reattachedNativeAuto = true })
-						if c.r.escalations != nil {
-							c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)
-						}
+					if c.heldNativeAutoBinding(rec) && c.proc != nil {
+						c.markReattachedNativeAuto()
 					} else if rec.HolderNativeAutoID != "" && rec.HolderNativeAutoID != rec.HolderID {
-						fmt.Fprintf(c.r.opts.Log, "agent %s: held native-auto binding %s is stale for holder %s; live auto init stays refused\n", rec.ReplyID, rec.HolderNativeAutoID, rec.HolderID)
+						fmt.Fprintf(c.r.opts.Log, "agent %s: held native-auto binding %s does not match holder %s; binding ignored\n", rec.ReplyID, rec.HolderNativeAutoID, rec.HolderID)
 					}
 					c.r.restoreToken(c.record())
 					c.restoreWorkerMCP()
@@ -902,4 +899,19 @@ func (c *conv) persistSeq() {
 		return
 	}
 	c.update(func(rec *Record) { rec.HolderSeq = c.seq })
+}
+
+// heldNativeAutoBinding reports that rec binds this conversation's holder to a
+// native-auto launch on a backend whose classifier this daemon understands.
+func (c *conv) heldNativeAutoBinding(rec Record) bool {
+	return rec.heldNativeAuto() && c.r.supportsNativeClassification(rec.Backend)
+}
+
+// markReattachedNativeAuto records that the held process runs native auto and
+// pins the escalation generation to the current process.
+func (c *conv) markReattachedNativeAuto() {
+	c.setStatus(func() { c.launchedNativeAuto = true; c.reattachedNativeAuto = true })
+	if c.r.escalations != nil {
+		c.r.escalations.SetChildGeneration(c.rec.ReplyID, c.procGen)
+	}
 }

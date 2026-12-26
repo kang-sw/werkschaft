@@ -299,3 +299,26 @@ func TestClaudeChildNativeAutoFailedReplayInitGrantsNothing(t *testing.T) {
 		t.Fatalf("live auto init after refused replay: %v", err)
 	}
 }
+
+// A held native-auto worker reattached after its init left the ring has no
+// observed auto mode yet, but its classifier prompts still surface.
+func TestClaudeChildNativeAutoHeldBindingSurfacesControlRequest(t *testing.T) {
+	t.Parallel()
+	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"]}`)
+	spec.HeldNativeAuto = true
+	m := newClaudeMapper(spec)
+	replies := &recordedReplies{}
+	evs := m.mapClaudeLine([]byte(childAutoControlFixture), replies, false, false)
+	if len(evs) != 1 || evs[0].Approval == nil || evs[0].Approval.DecisionReasonType != "classifier" {
+		t.Fatalf("held binding request: %+v", evs)
+	}
+	evs = m.mapClaudeLine([]byte(`{"type":"control_cancel_request","request_id":"classifier-1"}`), replies, false, false)
+	if len(evs) != 1 || evs[0].ApprovalDone != "classifier-1" || len(m.approvals) != 0 {
+		t.Fatalf("held binding cancel: %+v", evs)
+	}
+
+	manual := newClaudeMapper(claudeSpec(t, `{"backend":"claude","tools":["Read"]}`))
+	if evs := manual.mapClaudeLine([]byte(childAutoControlFixture), &recordedReplies{}, false, false); len(evs) != 0 {
+		t.Fatalf("manual worker without binding surfaced a request: %+v", evs)
+	}
+}

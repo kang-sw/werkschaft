@@ -478,7 +478,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
 	}
-	if attach && rec.heldNativeAuto() && c.r.supportsNativeClassification(rec.Backend) {
+	if attach && c.heldNativeAutoBinding(rec) {
 		// The record binds native auto to this very holder, so its init may
 		// report auto even once replay no longer holds it. ApprovalStrategy
 		// stays Manual; the runner flags follow the ownership match.

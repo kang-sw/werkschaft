@@ -160,6 +160,15 @@ func TestClaudeChildNativeAutoLaunchBindsHolder(t *testing.T) {
 	if rec := h.record(id); rec.HolderID != next || rec.HolderNativeAutoID != "" || rec.heldNativeAuto() {
 		t.Fatalf("manual relaunch kept the binding: holder=%q native=%q", rec.HolderID, rec.HolderNativeAutoID)
 	}
+	// The relaunched Manual holder has no binding: its auto init is refused.
+	h.holders.out(next, initLine("claude-s1", "dontAsk"))
+	h.sync(id, next)
+	if n := h.holders.opCount("stop " + next); n != 0 {
+		t.Fatalf("manual holder stopped on its own init: %v", h.holders.opList())
+	}
+	if f := heldNativeAutoFlags(h.runner.conv(id)); f.launched || f.reattached {
+		t.Fatalf("manual relaunch became native auto: %+v", f)
+	}
 }
 
 // A worker launched under native auto before this fix carries no binding.
@@ -222,7 +231,7 @@ func TestClaudeChildNativeAutoRejoinStaleBindingRefusesLiveInit(t *testing.T) {
 	if f := heldNativeAutoFlags(c); f != (nativeAutoFlags{true, false, false}) {
 		t.Fatalf("stale binding trusted: %+v", f)
 	}
-	if want := "held native-auto binding stale-holder is stale for holder " + holder; !strings.Contains(h.log.String(), want) {
+	if want := "held native-auto binding stale-holder does not match holder " + holder + "; binding ignored"; !strings.Contains(h.log.String(), want) {
 		t.Fatalf("missing stale-binding diagnostic %q in log:\n%s", want, h.log.String())
 	}
 	h.holders.out(holder, initLine("claude-s1", "auto"))

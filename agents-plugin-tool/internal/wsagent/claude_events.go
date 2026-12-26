@@ -43,12 +43,12 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return m.initialized(l)
 		}
 	case "control_request":
-		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker {
+		if m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker || m.spec.HeldNativeAuto {
 			return m.approval(l, now, replies)
 		}
 	case "control_cancel_request":
 		// The harness withdrew a prompt: it is settled with no answer.
-		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker) && l.RequestID != "" {
+		if (m.lead() || m.spec.ApprovalStrategy == ApprovalStrategyNativeAuto || m.observedAutoWorker || m.spec.HeldNativeAuto) && l.RequestID != "" {
 			for toolUse, id := range m.approvals {
 				if id == l.RequestID {
 					delete(m.approvals, toolUse)
