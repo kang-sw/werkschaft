@@ -635,19 +635,6 @@
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
     },
-    "261227-bug-footer-alert-covers-usage-button-narrow": {
-      "registered_at": "2026-12-26T16:13:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:39:31Z",
-        "impl": {
-          "branch": "impl/develop/yin-pox-shove"
-        }
-      }
-    },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
     },
@@ -657,7 +644,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T17:59:02Z",
         "impl": {
           "branch": "impl/develop/power-grasp-movie"
