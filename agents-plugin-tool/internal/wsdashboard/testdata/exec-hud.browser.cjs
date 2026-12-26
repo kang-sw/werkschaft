@@ -312,7 +312,7 @@ async function run(browser, { lang, scheme, full }) {
   await page.reload();
   await view.waitForSelector('#composer[data-cexec="1"]', { state: 'attached' }).catch(() => {});
   const v = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
-  await v.waitForSelector('.xchip[data-xid="exec_lost"]', { timeout: 15000 });
+  await v.waitForSelector('.xchip[data-xid="exec_lost"]');
   ids = (await chips(v)).filter(x => x.id).map(x => x.id);
   assert.deepEqual(ids, ['exec_lost'], 'a dismissed failure stays dismissed across a reload: ' + ids);
   // only normally ended jobs remain: no HUD and no quiet "ended N" chip.
