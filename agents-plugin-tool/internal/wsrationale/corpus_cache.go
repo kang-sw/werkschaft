@@ -45,10 +45,13 @@ type CorpusCacheLimits struct {
 // Retained snapshots are immutable after store (the optional stats pointer
 // is guarded by mu), so hit validation and assembly run lock-free on them.
 //
-// Observable state for in-package tests: hits, misses, stores, bypasses and
-// evictions count cumulative events (Clear drops entries and accounted
-// bytes but preserves the counters); entries/accountedBytes report the
-// current working set; entry.size is the accounted byte cost of one entry.
+// Counters reports current entries and accounted bytes. Clear preserves
+// the cumulative counters. Evictions count capacity removals only and
+// idle_evictions count idle expiry only. Each caller reaching a build
+// counts one miss, including waiters even if they build again. Only a
+// waiter that validates and reuses a shared result counts toward
+// singleflight_shared. A successful entry recheck before joining counts
+// as a hit. Cancellation during warm validation counts neither.
 type CorpusCache struct {
 	mu sync.Mutex
 
@@ -64,6 +67,29 @@ type CorpusCache struct {
 	stores         uint64
 	bypasses       uint64 // entries never retained because they alone exceed MaxBytes
 	evictions      uint64
+	idleEvictions  uint64
+	shared         uint64
+}
+
+// Counters returns an independent snapshot for the daemon's self metrics.
+// A nil cache has no counters.
+func (c *CorpusCache) Counters() map[string]int64 {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]int64{
+		"entries":             int64(len(c.entries)),
+		"bytes":               c.accountedBytes,
+		"stores":              int64(c.stores),
+		"evictions":           int64(c.evictions),
+		"idle_evictions":      int64(c.idleEvictions),
+		"hits":                int64(c.hits),
+		"misses":              int64(c.misses),
+		"bypasses":            int64(c.bypasses),
+		"singleflight_shared": int64(c.shared),
+	}
 }
 
 // NewCorpusCache returns a cache honoring limits; zero limits select the
@@ -77,7 +103,7 @@ func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
 }
 
 // Clear drops every retained entry and resets accounted bytes. Cumulative
-// counters (hits, misses, stores, bypasses, evictions) are preserved.
+// counters are preserved.
 func (c *CorpusCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
