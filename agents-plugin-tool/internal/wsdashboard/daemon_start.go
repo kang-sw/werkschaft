@@ -315,6 +315,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		mailWake:                   opts.MailWake,
 		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
+		rationaleCorpusCache:       opts.RationaleCorpusCache,
 		broker:                     newBroker(stats),
 		stats:                      stats,
 		refreshInterval:            opts.refreshInterval,

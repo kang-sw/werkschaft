@@ -161,6 +161,9 @@ type DaemonOptions struct {
 	// lazy backfill only after that pass, and closes it in Close. On a start
 	// error the caller still owns it. nil runs no warm-up.
 	RationaleCache *wsrationalecache.Manager
+	// RationaleCorpusCache reports the counters of the in-RAM rationale corpus
+	// cache for /api/self/metrics. The caller keeps ownership; nil reports none.
+	RationaleCorpusCache CounterSource
 	// rationaleWarmer, rationaleRunner, and rationaleWarmAfter replace the
 	// warm-up's cache, git runner, and delay timer (tests).
 	rationaleWarmer    rationaleWarmer
@@ -855,6 +858,9 @@ type Daemon struct {
 	rationaleCache      rationaleWarmer
 	rationaleWarmCancel context.CancelFunc
 	rationaleWarmDone   chan struct{}
+	// rationaleCorpusCache is the caller-owned corpus cache's counters (nil
+	// without one).
+	rationaleCorpusCache CounterSource
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
