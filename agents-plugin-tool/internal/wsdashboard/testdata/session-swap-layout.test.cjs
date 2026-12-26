@@ -611,6 +611,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
   const topics = Array.from({ length: 24 }, (_, i) => {
     const t = w.node('t' + i), head = w.node('h' + i), body = w.node('b' + i);
     t.tagName = 'SECTION'; t.nodeType = head.nodeType = body.nodeType = 1; t.setAttribute('data-topic', 't' + i); t.classList = { contains: k => k === 'topic', add() {}, remove() {} };
+    body.classList = { contains: () => false, add() {}, remove() {} };
     t.childNodes = [head, body]; head.parentNode = body.parentNode = t;
     body.outerHTML = '<div class="tbody"></div>'; // collapse caches bodies as HTML
     t.querySelector = s => (s === ':scope > .tophead' && t.childNodes.includes(head) ? head : null); t.querySelectorAll = () => []; t.closest = () => null;
