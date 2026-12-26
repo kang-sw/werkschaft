@@ -159,29 +159,40 @@ func (r *Runner) ApplyWorkflowMode(id, expected string, hasExpected bool) (workf
 	return out, nil
 }
 
-// applyWorkflowMode runs on the conversation loop, so every busy check
-// below serializes against dispatch, turns and summaries.
-func (c *conv) applyWorkflowMode(expected string, hasExpected bool) (workflowModeApplyResult, error) {
-	rec := c.record()
+// workflowWriteAdmission is the lifecycle refusal every workflow write on a
+// lead shares, naming the refused action as what. rotates adds the check that
+// the session composes a workflow manual a rotation could reinstall. Runs on
+// the conversation loop.
+func (c *conv) workflowWriteAdmission(rec Record, what string, rotates bool) error {
 	if !rec.Lead {
-		return workflowModeApplyResult{}, badRequest("workflow mode apply applies to a lead session only")
+		return badRequest("%s applies to a lead session only", what)
 	}
 	if rec.ClosedAt != "" || rec.handedOff() || c.closedMirror.Load() || c.quitting {
-		return workflowModeApplyResult{}, endedError(rec)
+		return endedError(rec)
 	}
 	if rec.cloneStaged {
 		// An unpublished clone destination is a read-only snapshot, not
 		// a session whose live process an apply may rotate.
-		return workflowModeApplyResult{}, errWorkflowModeApplyBusy
+		return errWorkflowModeApplyBusy
 	}
-	if !harnessInstructionsEligible(rec) {
-		return workflowModeApplyResult{}, badRequest("workflow mode apply is unavailable for this session")
+	if rotates && !harnessInstructionsEligible(rec) {
+		return badRequest("%s is unavailable for this session", what)
 	}
 	if c.deferRecordPersist {
 		// A deferred record transition owns the write path; an intent
 		// admitted into it could not be flushed atomically before the
 		// acknowledgement, so the caller retries once it settles.
-		return workflowModeApplyResult{}, errWorkflowModeApplyBusy
+		return errWorkflowModeApplyBusy
+	}
+	return nil
+}
+
+// applyWorkflowMode runs on the conversation loop, so every busy check
+// below serializes against dispatch, turns and summaries.
+func (c *conv) applyWorkflowMode(expected string, hasExpected bool) (workflowModeApplyResult, error) {
+	rec := c.record()
+	if err := c.workflowWriteAdmission(rec, "workflow mode apply", true); err != nil {
+		return workflowModeApplyResult{}, err
 	}
 	effective := c.r.resolveWorkflowMode(rec).EffectiveID
 	if hasExpected && wsflowmode.ModeID(strings.TrimSpace(expected)) != effective {
