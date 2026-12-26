@@ -7024,7 +7024,7 @@
     "name": "code.symbols"
   },
   {
-    "description": "Top-level leads only. Propose a non-secret HTTP auth recipe; the owner enters the secret. Returns pending; the outcome arrives by mail. See ws/doc.",
+    "description": "Top-level leads only. Propose non-secret auth recipe; owner enters secret. Returns pending; outcome by mail. See ws/doc.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
