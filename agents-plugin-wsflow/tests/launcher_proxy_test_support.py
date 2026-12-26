@@ -415,7 +415,8 @@ class LauncherProxyBase(unittest.TestCase):
         entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         return [e for e in entries if e.get("args", [])[:1] == ["daemon-start"]]
 
-    def run_main(self, argv, *, input_text="", input_encoding="utf-8", stdin_tty=False, stdin_buffer=None, forbid_install=False, allow_build=False, local_devenv=False, allow_lifecycle=False, lifecycle_code=0):
+    def run_main(self, argv, *, input_text="", input_encoding="utf-8", stdin_tty=False, stdin_buffer=None, forbid_install=False, allow_build=False, local_devenv=False, allow_lifecycle=False, lifecycle_code=0, stderr_stream=None):
+        """stderr_stream replaces the captured sys.stderr (the returned stderr bytes are then empty)."""
         stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         stderr = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         env = dict(self.env, WS_MCP_RUNTIME_DIR=str(self.root), WS_MCP_LAUNCHER_DIRECT="1")
@@ -428,7 +429,7 @@ class LauncherProxyBase(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True), \
              mock.patch.object(sys, "argv", [str(LAUNCHER_PATH), *argv]), \
              mock.patch.object(sys, "stdin", stdin_class(stdin_buffer if stdin_buffer is not None else io.BytesIO(input_text.encode("utf-8")), encoding=input_encoding)), \
-             mock.patch.object(sys, "stdout", stdout), mock.patch.object(sys, "stderr", stderr), \
+             mock.patch.object(sys, "stdout", stdout), mock.patch.object(sys, "stderr", stderr if stderr_stream is None else stderr_stream), \
              mock.patch.object(self.launcher, "detect_project_root"), \
              mock.patch.object(self.launcher, "local_devenv_runtime_enabled", return_value=local_devenv), \
              mock.patch.object(self.launcher, "read_runtime_contract", return_value={"plugin_version": "0.48.16"}), \
