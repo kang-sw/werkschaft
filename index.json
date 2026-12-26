@@ -555,7 +555,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T23:01:36Z"
+        "touched_at": "2026-12-26T23:02:27Z",
+        "impl": {
+          "branch": "impl/develop/lilac-bush-bacon"
+        }
       }
     },
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
