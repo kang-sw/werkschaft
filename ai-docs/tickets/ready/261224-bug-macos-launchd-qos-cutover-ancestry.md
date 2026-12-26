@@ -214,6 +214,13 @@ Add a kernel-proven attested-ancestry input to the cutover exclusion set
    green. `go vet` + `go test ./internal/wsproctree` on darwin and a `!darwin`
    build check.
 
+### Result (59d871629b) - 2026-12-26
+
+- `74a76bbe38` installs a single process-lifetime ancestry decision before the dashboard identity line and lock. The Darwin child receives a fixed 80-byte PID and birth record on fd 3, acknowledges a verified commit and marks the exit writer on fd 4 close-on-exec. The private marker carries no identity. Each census revalidates the starter and walks its parents. Rejection logs the reason and blocks kills until possible older starters disappear.
+- The recovery functions still use only self ancestry. Darwin's shared process listing now checks full executable paths for truncated staged starter names. This lets existing canonical-image rules classify a verified staged sibling in recovery as well as in the dashboard census. Unknown proof stays blocked.
+- `59d871629b` adds separate fake-backend cases alongside the existing cutover tests and checks inherited descriptors in an isolated helper. The full Darwin `go test -count=1 ./internal/wsproctree`, focused intake tests, Darwin vet, Linux build, Windows vet, OS static guard and five targeted race repetitions with GOMAXPROCS=2 passed on Go 1.23.12. Zero warnings. The wait ratchet flagged only the two positive deadlines present at `bd8fd2dc3e` in `board_frame_residency_browser_test.go:62` and `board_panel_fold_browser_test.go:116`. The lead routed them separately.
+- Full independent correctness, fit, test and performance review at large covered `bd8fd2dc3e..59d871629b`. All four were clean. Minor notes concerned helper naming and placement, the broader Darwin lookup above, and testing acknowledgment order at process startup. Phase 2 supplies the relay and live checks. Compatibility remains T0.
+
 ### Phase 2: launchd Interactive Relay Launch, Fallback, and Cleanup
 
 Depends on Phase 1. Route darwin Cold and Replace launches through the relay
