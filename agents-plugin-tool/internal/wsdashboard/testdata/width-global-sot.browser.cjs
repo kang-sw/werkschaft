@@ -186,7 +186,9 @@ function assertClose(a, b, msg, tol = 1.5) {
       const m1 = await measure(f, SESS_1);
       assert.equal(m1.storedConvow, '460');
       assert.equal(m1.convowProp, '460px');
-      assert.equal(m1.storedCardCw, undefined);
+      // A mount only reads the card record (writes wait for a user edit), so
+      // the migrated legacy cw stays in it, unused.
+      assert.equal(m1.storedCardCw, 460);
       assertClose(m1.convoRect.width, 460, 'Scenario 1 S1 convo width');
       assert.equal(m1.galMode, 'col');
 
@@ -194,7 +196,7 @@ function assertClose(a, b, msg, tol = 1.5) {
       const m2 = await measure(f, SESS_2);
       assert.equal(m2.storedConvow, '460');
       assert.equal(m2.convowProp, '460px');
-      assert.equal(m2.storedCardCw, undefined);
+      assert.equal(m2.storedCardCw, 720);
       assertClose(m2.convoRect.width, m1.convoRect.width, 'Scenario 1 S2 convo matches S1');
       assertClose(m2.bgalRect.width, m1.bgalRect.width, 'Scenario 1 S2 bgal matches S1');
 
@@ -219,9 +221,10 @@ function assertClose(a, b, msg, tol = 1.5) {
       let f = await waitForRid(p, SESS_1);
 
       // Pin one topic in SESS_1 so SESS_1 has 1 pinned page while SESS_2 has 0.
-      const pinBtn = f.locator('section.topic .tpin').first();
-      await pinBtn.waitFor({ state: 'visible' });
-      await pinBtn.click();
+      // Header actions have no width until the header is hovered.
+      const head = f.locator('section.topic > .tophead').first();
+      await head.hover();
+      await head.locator('.tpin').click();
       await f.waitForFunction(() => document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not(.gal-sys-page):not(.gal-global-page)').length >= 1, null, { timeout: 5000 });
 
       const beforeDrag = await measure(f, SESS_1);
