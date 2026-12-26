@@ -299,7 +299,14 @@
       "registered_at": "2026-12-16T02:46:44Z"
     },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
-      "registered_at": "2026-12-16T11:09:04Z"
+      "registered_at": "2026-12-16T11:09:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-26T04:56:40Z"
+      }
     },
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
