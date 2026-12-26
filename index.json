@@ -445,7 +445,14 @@
       "registered_at": "2026-12-26T02:48:36Z"
     },
     "261226-bug-model-write-protection-cache-root-asymmetry": {
-      "registered_at": "2026-12-25T23:30:49Z"
+      "registered_at": "2026-12-25T23:30:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T02:54:34Z"
+      }
     },
     "261226-bug-whiteboard-only-toggle-only-and-init-race": {
       "registered_at": "2026-12-25T23:19:49Z",
