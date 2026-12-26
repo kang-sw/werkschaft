@@ -2,6 +2,8 @@
 description: Investigate a focused question and report findings with source references.
 kind: render
 delegates: false
+delegate-min-tier: medium
+delegate-target: explore:small
 tier: small
 tier-role: playbook-explore
 tier-parent: explore:*
@@ -18,10 +20,19 @@ using evidence from the supplied workspace and boundaries.
 
 - Stop immediately if the task requests a mutation. Explain the stop in your
   report without taking any requested action.
+<!-- ws:leaf-only:start -->
 - Do not edit files, commit, change tickets, mutate boards, or delegate work.
   Sending your report to your direct parent is your only permitted write.
 - Complete the task in one turn without waiting for a reply. Record any
   scope or evidence gaps in the report.
+<!-- ws:leaf-only:end -->
+<!-- ws:delegate-scope:start -->
+- Do not edit files, commit, change tickets, or mutate boards. Your only
+  permitted writes are launching `explore:small` helpers under Helper
+  delegation and sending your report to your direct parent.
+- Never wait for a reply from your parent. Record any scope or evidence gaps
+  in the report.
+<!-- ws:delegate-scope:end -->
 - When you have `mailbox.send` and a direct parent mailbox address, send the
   structured report to your parent with `mailbox.send` first. After a
   successful send, end with a one-line final output giving your status and a
@@ -54,6 +65,27 @@ to relevant paths, starting with `limit: 12`) to resolve conflicting docs and
 code or unclear prior intent; check for a continuation if evidence is
 incomplete.
 
+<!-- ws:delegate-scope:start -->
+## Helper delegation
+
+Investigate directly by default. Delegate only when the question splits into
+independent branches whose evidence would crowd your context.
+
+- Launch each helper with `{{.McpNamespace}}/agent.spawn_playbook`, using
+  `playbook: "explore:small"` and `authority: "read-only"`. Give it one
+  bounded question, the paths or terms to start from, and the evidence you
+  need back. Any other target, raw `agent.spawn`, and `agent.spawn_batch` are
+  refused, and helpers cannot delegate further.
+- While helpers run, you may end the turn with a one-line note that starts
+  with `waiting:` and names the helpers you await. Never start it with
+  `done`, `blocked`, or `ask-user`, and never shape it as a report. Helper
+  reports arrive by mail and start your next turn.
+- Check the helper evidence your answer relies on before citing it.
+- Send the single final report only after every helper has returned. Record
+  each helper failure, refusal, or timeout as a scope or evidence gap. Start
+  a final output with `done` only after the report is sent.
+
+<!-- ws:delegate-scope:end -->
 ## Output
 
 Format the report as concise English Markdown, including when stopping on a

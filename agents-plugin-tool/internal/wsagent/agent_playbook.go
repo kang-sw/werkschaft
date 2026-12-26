@@ -159,8 +159,11 @@ func noRepoContextPrompt(system string) bool {
 func playbookProfile(p Profile, system string) Profile {
 	lines := strings.Split(system, "\n")
 	if slices.Contains(lines, PlaybookNoDelegatesMarker) {
+		// A delegating explore render keeps only agent.spawn_playbook; the
+		// runner's admission (checkExploreDelegation) bounds its targets.
+		scoped := exploreDelegateScopePrompt(system, lines)
 		p.WSTools = slices.DeleteFunc(slices.Clone(p.WSTools), func(name string) bool {
-			return name == "agent.spawn" || name == AgentSpawnPlaybookTool || name == "agent.spawn_batch"
+			return name == "agent.spawn" || name == AgentSpawnBatchTool || (name == AgentSpawnPlaybookTool && !scoped)
 		})
 	}
 	if slices.Contains(lines, PlaybookNoMailboxMarker) {
