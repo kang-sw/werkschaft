@@ -458,7 +458,14 @@
       "registered_at": "2026-12-26T05:04:13Z"
     },
     "261226-bug-ws-agent-sibling-failedstart-double-start": {
-      "registered_at": "2026-12-26T05:41:54Z"
+      "registered_at": "2026-12-26T05:41:54Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:50:18Z"
+      }
     },
     "261226-chore-tier-role-test-helper-and-write-trace-pin": {
       "registered_at": "2026-12-26T05:41:51Z"
