@@ -125,7 +125,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 		return err
 	}
 	if call, ok := q["call"]; ok {
-		for _, key := range []string{"before", "after", "n", "kinds", "since", "until"} {
+		for _, key := range []string{"before", "after", "cursor_position", "n", "kinds", "since", "until"} {
 			if _, set := q[key]; set {
 				return auditBadRequest("call cannot be combined with " + key)
 			}
@@ -163,6 +163,13 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	if err := auditID("after", query.After); err != nil {
 		return err
 	}
+	query.CursorPosition = q.Get("cursor_position")
+	if query.CursorPosition != "" && query.Before == "" && query.After == "" {
+		return auditBadRequest("cursor_position needs before or after")
+	}
+	if err := auditID("cursor_position", query.CursorPosition); err != nil {
+		return err
+	}
 	query.MaxRecords, err = auditCount(q, "n", auditPageDefault, auditPageMax)
 	if err != nil {
 		return err
@@ -186,7 +193,9 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	if query.Since != nil && query.Until != nil && query.Since.After(*query.Until) {
 		return auditBadRequest("since is after until")
 	}
-	page, err := reader.ReadPage(r.Context(), session, query)
+	page, err := readCursorPage(query, func(q wsauditstore.EventReadQuery) (wsauditstore.EventPage, error) {
+		return reader.ReadPage(r.Context(), session, q)
+	})
 	if err != nil {
 		return auditReadError(err)
 	}
@@ -201,7 +210,7 @@ func serveAuditEventsRead(w http.ResponseWriter, r *http.Request, reader auditVi
 	if page.Incomplete {
 		// The walk continues from where the scan stopped, which may lie past
 		// every returned event.
-		ans.Incomplete = true
+		ans.Incomplete, ans.CursorPosition = true, page.ResumePosition
 		if query.After != "" {
 			ans.After = page.Resume
 		} else {

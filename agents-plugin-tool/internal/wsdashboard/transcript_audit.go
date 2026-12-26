@@ -45,9 +45,18 @@ func pageRefs(p wsauditstore.EventPage) []auditRef {
 	return out
 }
 
-// readAuditCursor pages from an exclusive event cursor. A position minted
-// under another inventory revision is retried by ID alone before the cursor
-// is declared stale.
+// readCursorPage reads q's page. A CursorPosition minted under another inventory
+// revision is retried by ID alone before the cursor is declared stale.
+func readCursorPage(q wsauditstore.EventReadQuery, read func(wsauditstore.EventReadQuery) (wsauditstore.EventPage, error)) (wsauditstore.EventPage, error) {
+	p, err := read(q)
+	if err == nil && !p.CursorFound && q.CursorPosition != "" {
+		q.CursorPosition = ""
+		p, err = read(q)
+	}
+	return p, err
+}
+
+// readAuditCursor pages from an exclusive event cursor.
 func readAuditCursor(ctx context.Context, v auditViewer, session string, q wsauditstore.EventReadQuery, id, pos string, ascending bool) (wsauditstore.EventPage, bool, error) {
 	// An empty cursor would select the cursorless newest suffix and restart
 	// the walk; report it as not found instead.
@@ -60,17 +69,10 @@ func readAuditCursor(ctx context.Context, v auditViewer, session string, q wsaud
 		q.Before = id
 	}
 	q.CursorPosition = pos
-	p, err := readWholeHistory(ctx, v, session, q)
-	if err != nil {
-		return p, false, err
-	}
-	if !p.CursorFound && pos != "" {
-		q.CursorPosition = ""
-		if p, err = readWholeHistory(ctx, v, session, q); err != nil {
-			return p, false, err
-		}
-	}
-	return p, p.CursorFound, nil
+	p, err := readCursorPage(q, func(q wsauditstore.EventReadQuery) (wsauditstore.EventPage, error) {
+		return readWholeHistory(ctx, v, session, q)
+	})
+	return p, err == nil && p.CursorFound, err
 }
 
 // auditOldest finds the oldest retained event matching base's filters

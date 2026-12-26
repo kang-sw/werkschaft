@@ -160,7 +160,8 @@ func TestAuditEventsPagesLikeHistory(t *testing.T) {
 	if p := auditJSON[pageOut](t, d, "/s/big/audit/events?before=e2", 200); !p.End || p.Cut {
 		t.Fatalf("an uncut ring's end: end %v cut %v", p.End, p.Cut)
 	}
-	for _, q := range []string{"n=0", "n=-1", "n=x", "before=e5&after=e9", "kinds=tool_call,nope", "n=1&n=2", "before=" + strings.Repeat("x", auditIDMax+1)} {
+	for _, q := range []string{"n=0", "n=-1", "n=x", "before=e5&after=e9", "kinds=tool_call,nope", "n=1&n=2", "before=" + strings.Repeat("x", auditIDMax+1),
+		"cursor_position=r:1:0", "before=e5&cursor_position=" + strings.Repeat("x", auditIDMax+1), "after=e5&cursor_position=a&cursor_position=b"} {
 		auditJSON[map[string]string](t, d, base+"?"+q, 400)
 	}
 	// IDs are opaque: a control character is no reason to refuse one.
@@ -412,7 +413,7 @@ func TestAuditSummariesLinkCallsAndRequests(t *testing.T) {
 	if c.Call != nil || len(c.Events) != 1 || c.Events[0]["id"] != "e4" {
 		t.Fatalf("call with its call event evicted = %+v", c)
 	}
-	for _, q := range []string{"call=", "call=c1&since=" + url.QueryEscape(auditBase.Format(time.RFC3339Nano)), "call=c1&before=e5", "call=c1&kinds=tool_call", "call=c1&n=5"} {
+	for _, q := range []string{"call=", "call=c1&since=" + url.QueryEscape(auditBase.Format(time.RFC3339Nano)), "call=c1&before=e5", "call=c1&kinds=tool_call", "call=c1&n=5", "call=c1&cursor_position=r:1:0"} {
 		auditJSON[map[string]string](t, d, "/s/sess/audit/events?"+q, 400)
 	}
 }

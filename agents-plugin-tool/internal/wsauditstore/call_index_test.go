@@ -223,6 +223,7 @@ func TestCallIndexResumeAdvancesAcrossSkips(t *testing.T) {
 	// Only segments 2 and 5 are left to scan, so either direction passes over
 	// indexed segments before and after an open one.
 	readCounted(t, s, callMiss())
+	ids := positionIDs(t, s)
 	for name, tc := range map[string]struct {
 		q       EventReadQuery
 		resumes []string
@@ -237,7 +238,7 @@ func TestCallIndexResumeAdvancesAcrossSkips(t *testing.T) {
 			tc.q.IncludeArchived, tc.q.CallID = true, "missing"
 			for _, resume := range tc.resumes {
 				p, _ := readCounted(t, s, tc.q)
-				if p.Resume != resume || p.Incomplete != (resume != "") {
+				if p.Resume != resume || p.Incomplete != (resume != "") || ids[p.ResumePosition] != resume {
 					t.Fatalf("page=%+v want resume %q", p, resume)
 				}
 			}
@@ -285,13 +286,10 @@ func TestCallIndexAttemptKeepsItsEntries(t *testing.T) {
 	}
 }
 
-// generationsStore holds two generations of one session that reuse a call ID.
-// Each ends in RAW, the first of which was lost with its directory.
-func generationsStore(t *testing.T, mutate func(*Options)) *Store {
+// nextGeneration restarts the session of s after its RAW directory was lost. The
+// new generation holds events, all in RAW; a compaction starts a new segment.
+func nextGeneration(t *testing.T, s *Store, mutate func(*Options), events ...scanEvent) *Store {
 	t.Helper()
-	s := scanStore(t, 3, mutate,
-		inRequest(callEvent(1, "old-call", "shared"), "r1", "r0"), resultEvent(2, "old-result", "shared"),
-		inRequest(callEvent(3, "old-next", "old-only"), "r2", "r1"))
 	root := s.opts.Root
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
@@ -305,23 +303,32 @@ func generationsStore(t *testing.T, mutate func(*Options)) *Store {
 			mutate(o)
 		}
 	})
-	var seq uint64
-	add := func(kind wsaudit.Kind, e scanEvent) {
-		seq++
-		ev := sourced("sess", seq, kind)
+	for i, e := range events {
+		ev := sourced("sess", uint64(i+1), e.kind)
 		ev.ID = e.id
 		if e.edit != nil {
 			e.edit(&ev.Envelope)
 		}
 		mustAppend(t, fresh, ev)
 	}
-	add(wsaudit.KindToolCall, inRequest(callEvent(0, "new-call", "shared"), "r1", "r0"))
-	add(wsaudit.KindToolCall, scanEvent{id: "child", edit: func(e *wsaudit.Envelope) { e.CallID, e.ParentID = "child-call", "shared" }})
-	add(wsaudit.KindCompaction, scanEvent{id: "cut-1"})
-	add(wsaudit.KindToolResult, resultEvent(0, "new-result", "shared"))
-	add(wsaudit.KindCompaction, scanEvent{id: "cut-2"})
-	add(wsaudit.KindToolCall, inRequest(callEvent(0, "new-next", "raw-only"), "r2", "r1"))
 	flush(t, fresh)
+	return fresh
+}
+
+// generationsStore holds two generations of one session that reuse a call ID.
+// Each ends in RAW, the first of which was lost with its directory.
+func generationsStore(t *testing.T, mutate func(*Options)) *Store {
+	t.Helper()
+	old := scanStore(t, 3, mutate,
+		inRequest(callEvent(1, "old-call", "shared"), "r1", "r0"), resultEvent(2, "old-result", "shared"),
+		inRequest(callEvent(3, "old-next", "old-only"), "r2", "r1"))
+	fresh := nextGeneration(t, old, mutate,
+		inRequest(callEvent(0, "new-call", "shared"), "r1", "r0"),
+		scanEvent{id: "child", kind: wsaudit.KindToolCall, edit: func(e *wsaudit.Envelope) { e.CallID, e.ParentID = "child-call", "shared" }},
+		scanEvent{id: "cut-1", kind: wsaudit.KindCompaction},
+		resultEvent(0, "new-result", "shared"),
+		scanEvent{id: "cut-2", kind: wsaudit.KindCompaction},
+		inRequest(callEvent(0, "new-next", "raw-only"), "r2", "r1"))
 	entries, _ := fresh.segments.snapshot("sess")
 	raw := rawSegments(entries)
 	if len(raw) != 3 {

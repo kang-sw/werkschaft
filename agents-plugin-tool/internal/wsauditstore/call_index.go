@@ -47,8 +47,8 @@ type callIndexID struct {
 type indexedCalls struct {
 	key pageSegmentKey
 	// bounds stands in for the metadata of a segment that is passed over: its
-	// header, and the addresses alone of its first and last events. It must
-	// never be cached as the segment's metadata.
+	// header, and only the addresses and offsets of its first and last events.
+	// It must never be cached as the segment's metadata.
 	bounds *pageSegment
 	hashes []uint64 // sorted, without duplicates
 	bytes  int
@@ -208,7 +208,7 @@ type callIndexBuild struct {
 	hash        func(string) uint64
 	limit       int
 	hashes      []uint64
-	first, last eventIndex // addresses only
+	first, last eventIndex // addresses and offsets only
 	events      bool
 	over        bool
 }
@@ -228,7 +228,7 @@ func (b *callIndexBuild) add(e eventIndex) {
 	if b == nil {
 		return
 	}
-	b.last = eventIndex{ID: e.ID, Seq: e.Seq}
+	b.last = eventIndex{ID: e.ID, Seq: e.Seq, offset: e.offset}
 	if !b.events {
 		b.first, b.events = b.last, true
 	}

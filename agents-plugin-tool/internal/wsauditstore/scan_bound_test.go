@@ -259,6 +259,86 @@ func TestScanBudgetResumeWalksReturnEveryMatchOnce(t *testing.T) {
 	}
 }
 
+// positionIDs maps the position of every retained event to its ID.
+func positionIDs(t *testing.T, s *Store) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	entries, _ := s.segments.snapshot("sess")
+	for _, seg := range entries {
+		if err := s.inspectPageSegment(context.Background(), s.sessions["sess"], seg, func(m readMetadata, ref recordRef) (bool, error) {
+			if m.T == lineEvent {
+				ids[recordPosition(seg, ref.entry.offset)] = ref.entry.ID
+			}
+			return true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ids
+}
+
+// Two generations number their segments, and so name the first events of them,
+// alike. A walk that resumed by those names alone would change generation.
+func TestScanBudgetResumeWalksKeepTheirGeneration(t *testing.T) {
+	user := func(seg int, id string) scanEvent { return scanEvent{seg: seg, id: id, kind: wsaudit.KindUser} }
+	cut := func(id string) scanEvent { return scanEvent{id: id, kind: wsaudit.KindCompaction} }
+	s := nextGeneration(t, scanStore(t, 4, nil, user(1, "old-1"), user(2, "old-2")), nil,
+		scanEvent{id: "s1-0", kind: wsaudit.KindHook}, user(0, "new-1"), cut("s2-0"), user(0, "new-2"), cut("s3-0"), cut("s4-0"), user(0, "new-3"))
+	entries, _ := s.segments.snapshot("sess")
+	for _, seg := range rawSegments(entries)[:3] {
+		archiveFreeze(t, s, seg.id)
+	}
+	if got := len(positionIDs(t, s)); got != 13 {
+		t.Fatalf("events=%d", got)
+	}
+	walk := func(ascending, positions bool) (got []string, done bool) {
+		q := EventReadQuery{IncludeArchived: true, Kinds: []wsaudit.Kind{wsaudit.KindUser}, MaxRecords: 10}
+		if ascending {
+			q.After = "old-1"
+		}
+		for range 10 {
+			scanCold(s)
+			p, _ := readCounted(t, s, q)
+			if !p.CursorFound || p.Incomplete != (p.Resume != "") || p.Incomplete != (p.ResumePosition != "") {
+				t.Fatalf("query=%+v page=%+v", q, p)
+			}
+			if ascending {
+				got = append(got, windowIDs(p.Events)...)
+				q.After = p.Resume
+			} else {
+				got = append(windowIDs(p.Events), got...)
+				q.Before = p.Resume
+			}
+			if !p.Incomplete {
+				return got, true
+			}
+			if positions {
+				q.CursorPosition = p.ResumePosition
+			}
+		}
+		return got, false
+	}
+	all := []string{"old-1", "old-2", "new-1", "new-2", "new-3"}
+	for _, ascending := range []bool{false, true} {
+		want := all
+		if ascending {
+			want = all[1:]
+		}
+		strayed := false
+		for limit := 1; limit <= 4; limit++ {
+			s.opts.scanArchives = limit
+			if got, done := walk(ascending, true); !done || !reflect.DeepEqual(got, want) {
+				t.Errorf("ascending=%t limit=%d: walk=%v done=%t want %v", ascending, limit, got, done, want)
+			}
+			got, done := walk(ascending, false)
+			strayed = strayed || !done || !reflect.DeepEqual(got, want)
+		}
+		if !strayed {
+			t.Errorf("ascending=%t: no resume event shares its name, so the walks prove nothing", ascending)
+		}
+	}
+}
+
 func TestScanBudgetRepeatProgressesOverWarmMetadata(t *testing.T) {
 	s := scanStore(t, 5, scanLimit(2), scanEvent{seg: 1, id: "deep", kind: wsaudit.KindToolCall, edit: scanCall("deep-call")})
 	q := EventReadQuery{IncludeArchived: true, CallID: "deep-call"}

@@ -46,10 +46,25 @@ type EventPage struct {
 	// direction: the EventAddress of the oldest scanned event, or the newest one
 	// for an After page. It is "" when no scanned segment held an event.
 	Resume string
+	// ResumePosition is the CursorPosition of that event. Its address alone may
+	// also name an event of another generation, where the walk would go on.
+	ResumePosition string
 	// Truncated reports that a call lookup dropped its oldest matches, other
 	// than the call event, for size. Unlike Incomplete, reading again cannot
 	// bring them back. Both may be set.
 	Truncated bool
+}
+
+type scannedEvent struct {
+	eventIndex
+	seg *retainedSegment // nil when no event was scanned
+}
+
+func (e scannedEvent) cursor() (id, position string) {
+	if e.seg == nil {
+		return "", ""
+	}
+	return EventAddress(e.ID, e.Seq), recordPosition(*e.seg, e.offset)
 }
 
 var pageSnapshotGap = func() {} // test seam between generation and inventory
@@ -230,7 +245,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	olderMatches := false
 	budget := s.newScanBudget(q)
 	lineBudget := s.lineCaptureBudget(q)
-	var oldest, newest eventIndex // of the scanned events, in source order
+	var oldest, newest scannedEvent // in source order
 	var visited []retainedSegment
 	for pass, passSources := range passes {
 		if pass > 0 {
@@ -239,7 +254,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			all.clear()
 			all.truncated, all.cut = false, false
 			anyEvent, olderMatches = false, false
-			oldest, newest = eventIndex{}, eventIndex{}
+			oldest, newest = scannedEvent{}, scannedEvent{}
 			visited, proofs, history = nil, nil, nil
 			skippedArchives = false
 		}
@@ -299,9 +314,9 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			firstEvent := true
 			scanned := func(e eventIndex) {
 				if firstEvent {
-					firstEvent, oldest = false, e
+					firstEvent, oldest = false, scannedEvent{e, &passSources[i]}
 				}
-				newest = e
+				newest = scannedEvent{e, &passSources[i]}
 			}
 			if skip && hasEvents {
 				scanned(cached.events[0])
@@ -474,7 +489,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		if ascending {
 			last = newest
 		}
-		page.Resume = EventAddress(last.ID, last.Seq)
+		page.Resume, page.ResumePosition = last.cursor()
 	}
 	if !page.CursorFound && !anyEvent && !skippedArchives {
 		page.CursorFound = true

@@ -114,6 +114,10 @@ type auditPage struct {
 	// Incomplete is an archive scan stopped by its budget: Before, or After on
 	// a forward page, then holds the cursor that continues it.
 	Incomplete bool `json:"incomplete,omitempty"`
+	// CursorPosition is set with Incomplete only. Sent back as cursor_position
+	// beside that cursor, it keeps the walk in place where another generation
+	// reuses the event ID.
+	CursorPosition string `json:"cursor_position,omitempty"`
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null

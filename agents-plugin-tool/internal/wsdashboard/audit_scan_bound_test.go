@@ -99,6 +99,7 @@ type boundedOut struct {
 	Error      string         `json:"error"`
 	Incomplete bool           `json:"incomplete"`
 	Truncated  bool           `json:"truncated"`
+	Position   string         `json:"cursor_position"`
 }
 
 func TestAuditCallScanArchivesOpenedIndependentOfDepth(t *testing.T) {
@@ -308,6 +309,68 @@ func TestAuditIncompletePagesWalkBothWays(t *testing.T) {
 	}
 	sameIDs(t, "before walk", walk("", false), want)
 	sameIDs(t, "after walk", walk("e1", true), want[1:])
+}
+
+// The live segment reuses the IDs at which the scan budget stops either walk.
+func TestAuditIncompleteWalkKeepsItsPlace(t *testing.T) {
+	archives := auditOnePerArchive(20)
+	archives[1][0].Kind, archives[18][0].Kind = wsaudit.KindCompaction, wsaudit.KindCompaction
+	var raw []wsaudit.Envelope
+	for _, id := range []string{"e9", "e13", "live"} {
+		ev := auditEv(30+len(raw), wsaudit.KindHook, auditBase.Add(time.Hour))
+		ev.ID = id
+		raw = append(raw, ev)
+	}
+	raw[2].Kind = wsaudit.KindCompaction
+	walk := func(param, cursor string, position func(string) string) []string {
+		d := auditDaemon(auditSegmentStore(t, archives, raw...))
+		var got []string
+		pos := ""
+		for range 8 {
+			q := url.Values{"kinds": {"compaction"}}
+			if cursor != "" {
+				q.Set(param, cursor)
+			}
+			if pos != "" {
+				q.Set("cursor_position", pos)
+			}
+			p := auditJSON[boundedOut](t, d, "/s/sess/audit/events?"+q.Encode(), 200)
+			if (p.Position != "") != p.Incomplete {
+				t.Fatal(p)
+			}
+			pos = position(p.Position)
+			if param == "after" {
+				got, cursor = append(got, p.ids()...), p.After
+			} else {
+				got, cursor = append(p.ids(), got...), p.Before
+			}
+			if !p.Incomplete {
+				break
+			}
+		}
+		return got
+	}
+	same := func(p string) string { return p }
+	want := []string{"e2", "e19", "live"}
+	sameIDs(t, "before walk", walk("before", "", same), want)
+	sameIDs(t, "after walk", walk("after", "e1", same), want)
+
+	// A position of another inventory counts as none, so the ID alone decides:
+	// forwards it finds the live occurrence and passes over the archives between.
+	stale := func(p string) string {
+		if p == "" {
+			return ""
+		}
+		return "a:1:1:1"
+	}
+	none := func(string) string { return "" }
+	for _, tc := range []struct{ param, start string }{{"before", ""}, {"after", "e1"}} {
+		bare := walk(tc.param, tc.start, none)
+		if slices.Equal(bare, want) {
+			t.Fatal(tc.param, "the walk meets no repeated ID")
+		}
+		sameIDs(t, tc.param+" with a stale position", walk(tc.param, tc.start, stale), bare)
+	}
 }
 
 func TestAuditWholeHistoryReadersPastBudget(t *testing.T) {
