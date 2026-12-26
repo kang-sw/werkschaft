@@ -427,6 +427,9 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
+    "261226-bug-ws-agent-sibling-failedstart-double-start": {
+      "registered_at": "2026-12-26T05:41:54Z"
+    },
     "261226-chore-tier-role-test-helper-and-write-trace-pin": {
       "registered_at": "2026-12-26T05:41:51Z"
     },
