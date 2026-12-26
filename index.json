@@ -610,7 +610,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T18:07:47Z"
+        "touched_at": "2026-12-26T18:08:12Z",
+        "impl": {
+          "branch": "impl/develop/spray-cold-take"
+        }
       }
     },
     "261227-bug-composer-enter-double-newline-modifier-send": {
