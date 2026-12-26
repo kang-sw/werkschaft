@@ -675,8 +675,9 @@ func (c *conv) refreshHolding() bool {
 	replaying := c.replaying
 	// During internal turns the parent checks the queue, jobs, reports and
 	// resume intent directly. Caching those here could outlive cancellation.
-	shellHold := c.bgGraceTimer != nil
-	otherHold := len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing
+	src := c.cheapHoldingSourcesLocked(wakeRefused, !c.turn, c.cmpWillResume)
+	shellHold := src.grace
+	otherHold := src.steer
 	// Genuine counterparts for holdingGenuine: the grace timer and the
 	// pre-bind exec sentinel are synthetic holding, never a real wait.
 	// The loop-owned steers/cutover sampled here publish only through
@@ -688,13 +689,9 @@ func (c *conv) refreshHolding() bool {
 	// below stays holding-only and never opens a union segment.
 	execReal := c.realOwnedExec()
 	if !c.turn {
-		queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
-		// A cap-abort fence retains reports solely for future recovery.
-		hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
-		shellGenuine = bgTasks > 0 || execReal
-		shellHold = shellHold || bgTasks > 0 || c.ownsLiveExec()
-		otherHold = otherHold || c.cmpWillResume || hasReports ||
-			(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
+		shellGenuine = src.bgTasks || execReal
+		shellHold = shellHold || src.bgTasks || c.ownsLiveExec()
+		otherHold = otherHold || src.idleOther
 		otherGenuine = otherHold
 	}
 	c.mu.Unlock()
@@ -713,17 +710,9 @@ func (c *conv) refreshHolding() bool {
 		otherGenuine = otherGenuine || childReal
 	}
 	// A child can enqueue mail and wake this loop while we scan. Check the
-	// signal last, outside both locks. Only a successful empty peek proves
-	// the watch signal is stale after Drain.
-	if !otherHold && !wakeRefused && len(c.mailC) != 0 {
-		otherHold = true
-		if c.r != nil {
-			if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
-				senders, err := c.peekMail(peeker, root, key)
-				otherHold = err != nil || len(senders) > 0
-			}
-		}
-		otherGenuine = otherGenuine || otherHold
+	// signal last, outside both locks.
+	if !otherHold && c.mailSignalHolds(wakeRefused, root, key) {
+		otherHold, otherGenuine = true, true
 	}
 
 	holding := shellHold || otherHold
@@ -757,6 +746,91 @@ func (c *conv) refreshHolding() bool {
 		c.r.releaseParent(replyID)
 	}
 	return changed || unionChanged
+}
+
+// holdingSources are refreshHolding's cheap own holding sources, sampled
+// under one c.mu snapshot: everything but live exec, the resident-child
+// scan and the trailing mail-signal peek. refreshHolding and the
+// superseded-Core holding view (supersededHolding) both read them, so the
+// two cannot drift.
+type holdingSources struct {
+	// grace is the background-grace timer: synthetic shell holding.
+	grace bool
+	// steer is the steers, durable steers and cutover nudge, read even
+	// during a turn.
+	steer bool
+	// bgTasks and idleOther are sampled only outside a turn (idle): running
+	// background tasks, and compaction resume intent, reports (except a
+	// cap-abort fence's), held or queued exec input, held mail and an armed
+	// mail debounce (the last three gated on !wakeRefused).
+	bgTasks   bool
+	idleOther bool
+}
+
+// cheapHoldingSourcesLocked samples holdingSources. Caller holds c.mu and
+// passes its wakeRefused snapshot, idle (!c.turn) and cmpWillResume
+// (compactionWillResume); idle is false during a turn, when the parent
+// checks the queue, jobs, reports and resume intent directly. It writes
+// nothing.
+func (c *conv) cheapHoldingSourcesLocked(wakeRefused, idle, cmpWillResume bool) holdingSources {
+	src := holdingSources{
+		grace: c.bgGraceTimer != nil,
+		steer: len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing,
+	}
+	if !idle {
+		return src
+	}
+	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
+	// A cap-abort fence retains reports solely for future recovery.
+	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
+	src.bgTasks = c.bgTasks > 0
+	src.idleOther = cmpWillResume || hasReports ||
+		(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
+	return src
+}
+
+// mailSignalHolds is holding's trailing mail-signal check: a pending mail
+// watch signal holds unless wakes are refused or a successful empty peek
+// proves it stale after Drain (a peek error holds). Call it with no lock
+// held, last, after every other source came up empty.
+func (c *conv) mailSignalHolds(wakeRefused bool, root, key string) bool {
+	if wakeRefused || len(c.mailC) == 0 {
+		return false
+	}
+	if c.r != nil {
+		if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
+			senders, err := c.peekMail(peeker, root, key)
+			return err != nil || len(senders) > 0
+		}
+	}
+	return true
+}
+
+// supersededHolding is the superseded-Core recycle's holder-scoped view of
+// holding (decision 9200): refreshHolding's cheap sources and trailing
+// mail-signal peek, with execPin (supersededExecPin) in place of
+// ownsLiveExec and no resident-child scan, so neither a running daemon
+// child nor exec on a current-hash Core keeps the process on a superseded
+// one. Like refreshHolding's clamp it is false for a lead, a closed
+// conversation or one in a turn. It caches nothing: ordinary holding,
+// holdingShell, holdingGenuine and the active-time union stay
+// refreshHolding's. Runs in the loop with no lock held.
+func (c *conv) supersededHolding(execPin bool) bool {
+	c.mu.Lock()
+	if c.rec.Lead || c.closed || c.turn {
+		c.mu.Unlock()
+		return false
+	}
+	wakeRefused := c.wakeRefused
+	root, key := c.rec.Root, c.rec.WSKey
+	// Fresh, not refreshHolding's cached c.cmpWillResume: this view
+	// stores nothing, and the loop owns the compaction flags it reads.
+	src := c.cheapHoldingSourcesLocked(wakeRefused, true, c.compactionWillResume())
+	c.mu.Unlock()
+	if src.grace || src.steer || src.bgTasks || execPin || src.idleOther {
+		return true
+	}
+	return c.mailSignalHolds(wakeRefused, root, key)
 }
 
 // residentWorkLocked checks work that can still wake the parent. TurnOpen

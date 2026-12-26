@@ -200,9 +200,16 @@ func (c *conv) supersededRecycleFired() {
 // (nonChildIdleGuard), the manual-stop safety (safeStopSelfLocked), no
 // queued input, mail, report or steer, no pending compaction, retirement,
 // wrap hold, unbound exec cutover or running native subagent, and a
-// resumable session. Running daemon children do not block: they keep their
-// own holders, and their report mail kicks the fresh start. It runs in the
-// loop with no lock held.
+// resumable session. Holding and live exec read holder-scoped views
+// (decision 9200): running daemon children do not block, for a lead or a
+// non-lead (they keep their own holders, and their report mail kicks the
+// fresh start), nor does exec on a current-hash Core or in-daemon web
+// research. Only an exec job of this conversation on a superseded,
+// unknown or not yet recorded holder, or one that ended but awaits notice
+// admission, blocks as live_exec (supersededExecPin), failing closed to
+// ownsLiveExec while the jobs are unbound. It runs in the loop with no
+// lock held: the exec pin and the holding view's mail peek run before
+// c.mu is taken.
 func (c *conv) supersededStopBlocker() string {
 	if c.quitting || c.closedMirror.Load() || c.hiddenMirror.Load() {
 		return "closing"
@@ -213,7 +220,9 @@ func (c *conv) supersededStopBlocker() string {
 	if c.releasePending || c.isForeign() {
 		return "release_pending"
 	}
-	if guard := c.nonChildIdleGuard(); guard != "" {
+	// Memory only (Hosted.mu, Hub.mu), computed once and lock-free.
+	execPin, _, _ := c.supersededExecPin()
+	if guard := c.nonChildIdleGuard(execPin); guard != "" {
 		return guard
 	}
 	switch {
@@ -258,12 +267,15 @@ func (c *conv) supersededStopBlocker() string {
 	if rec.TurnOpen {
 		return "turn_open"
 	}
+	// The holder-scoped holding view takes c.mu itself and peeks mail
+	// outside it, so it runs before the lock below.
+	holding := c.supersededHolding(execPin)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
 	case len(c.approvals) != 0:
 		return "pending_approval"
-	case c.holding:
+	case holding:
 		return "holding"
 	case c.cmpActive:
 		return "compaction_active"
@@ -275,7 +287,7 @@ func (c *conv) supersededStopBlocker() string {
 		return "held_input"
 	case c.spawnPending:
 		return "spawn_pending"
-	case !c.safeStopSelfLocked():
+	case !c.safeStopSelfHoldingLocked(holding):
 		// Not holder-backed, no process, closed, or a guard above raced.
 		return "not_safe_to_stop"
 	}
@@ -286,8 +298,9 @@ func (c *conv) supersededStopBlocker() string {
 // or "" when none does. It mirrors idleNow's first condition guard for
 // guard and leaves out only its direct-child keepsAwakeLocked loop; idleNow
 // itself is unchanged so the current-hash idle policy keeps its contract.
-// Keep the two in step.
-func (c *conv) nonChildIdleGuard() string {
+// Keep the two in step. Its live_exec reads execPin, the caller's
+// holder-scoped supersededExecPin, in idleNow's ownsLiveExec position.
+func (c *conv) nonChildIdleGuard(execPin bool) string {
 	switch {
 	case c.boardRoute.Load() != nil:
 		return "board_route"
@@ -307,7 +320,7 @@ func (c *conv) nonChildIdleGuard() string {
 		return "compacting"
 	case c.compactCommand:
 		return "compact_command"
-	case c.ownsLiveExec():
+	case execPin:
 		return "live_exec"
 	case c.degenerationFenced:
 		return "degeneration_fenced"

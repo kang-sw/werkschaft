@@ -2,25 +2,88 @@ package wsagent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // supersededFakeHolders is the fake holder host with the Hub's optional
-// HolderSuperseded: the test marks which holders sit on a superseded Core.
+// HolderSuperseded and HolderCoreState: the test marks which holders sit on
+// a superseded Core (ids, or every known one with all) and which are known
+// entries of a current Core generation (known; a superseded id is known).
 type supersededFakeHolders struct {
 	*fakeHolders
 	mu    sync.Mutex
 	all   bool
 	ids   map[string]bool
+	known map[string]bool
 	calls atomic.Int64
+}
+
+func (s *supersededFakeHolders) HolderCoreState(id string) (known, superseded bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ids[id] {
+		return true, true
+	}
+	if s.known[id] {
+		return true, s.all
+	}
+	return false, false
+}
+
+// know marks id a known holder of a current, expected-hash Core.
+func (s *supersededFakeHolders) know(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.known[id] = true
+}
+
+// supersededRowJobs is fakeExecJobs with execjob.Hosted's optional
+// RunningRows: rows and the RunningOwners counts are set independently, so
+// a count above the rows models a job that ended but awaits its notice
+// admission (decision 9210).
+type supersededRowJobs struct {
+	*fakeExecJobs
+	rowsMu sync.Mutex
+	rows   []execjob.HostedJobRow
+}
+
+func newSupersededRowJobs() *supersededRowJobs {
+	return &supersededRowJobs{fakeExecJobs: newFakeExecJobs()}
+}
+
+func (f *supersededRowJobs) RunningRows() []execjob.HostedJobRow {
+	f.rowsMu.Lock()
+	defer f.rowsMu.Unlock()
+	return slices.Clone(f.rows)
+}
+
+// setRows replaces every row and sets owner's raw running count.
+func (f *supersededRowJobs) setRows(owner string, count int, rows ...execjob.HostedJobRow) {
+	f.rowsMu.Lock()
+	f.rows = slices.Clone(rows)
+	f.rowsMu.Unlock()
+	f.set(owner, count)
+}
+
+// settleSpawnSignal waits for the loop to take a queued spawn signal (an
+// ExecJobsChanged reconsider) and finish its handler: the request after
+// it is the barrier, as in fireSuperseded.
+func settleSpawnSignal(t *testing.T, c *conv) {
+	t.Helper()
+	wstestutil.Wait(t, "spawn signal taken", func() (bool, string) {
+		return len(c.spawnC) == 0, "spawn signal still queued"
+	})
+	c.do(func() {})
 }
 
 func (s *supersededFakeHolders) HolderSuperseded(id string) bool {
@@ -48,7 +111,7 @@ func (s *supersededFakeHolders) supersedeAll() {
 func newSupersededHarness(t *testing.T, leadIdleZero bool) (*leadHarness, *supersededFakeHolders, *leverTimers) {
 	t.Helper()
 	h, _ := configureHeldWorkerHarness(t)
-	host := &supersededFakeHolders{fakeHolders: h.holders, ids: map[string]bool{}}
+	host := &supersededFakeHolders{fakeHolders: h.holders, ids: map[string]bool{}, known: map[string]bool{}}
 	h.opts.Holders = host
 	timers := &leverTimers{}
 	h.opts.Timer = timers.start
@@ -401,4 +464,242 @@ func TestSupersededCoreInertWithoutHostInterface(t *testing.T) {
 	if !h.state(lead).Process {
 		t.Fatal("inert recycle stopped the lead")
 	}
+}
+
+// TestSupersededCoreExecPinScopedToSupersededHolders: on a superseded
+// holder, live_exec blocks the stop only for this conversation's exec on a
+// superseded, unknown or not yet recorded holder, or a job that ended but
+// awaits notice admission ((7420)=a, decisions 9200/9208/9210); exec on a
+// current-hash Core and in-daemon web research do not. A fired evaluation
+// the old-Core job blocks backs off and keeps the process; once the job
+// ends, its change signal re-arms the grace, the next evaluation stops,
+// and a later wake starts fresh on a holder that is not superseded.
+func TestSupersededCoreExecPinScopedToSupersededHolders(t *testing.T) {
+	t.Parallel()
+	h, host, timers := newSupersededHarness(t, false)
+	lead, leadHolder := h.settledLead()
+	jobs := newSupersededRowJobs()
+	h.runner.BindExecJobs(jobs)
+	const oldCore, newCore = "core-old-holder", "core-new-holder"
+	host.supersede(oldCore)
+	host.know(newCore)
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	settleSpawnSignal(t, c)
+	blocker := func() (got string, jobIDs []string) {
+		c.do(func() {
+			got = c.supersededStopBlocker()
+			_, _, jobIDs = c.supersededExecPin()
+		})
+		return got, jobIDs
+	}
+	if got, _ := blocker(); got != "" {
+		t.Fatalf("idle lead with no exec blocked by %q", got)
+	}
+	row := func(id, holder string) execjob.HostedJobRow {
+		return execjob.HostedJobRow{ID: id, Owner: lead, HolderID: holder}
+	}
+	for _, tc := range []struct {
+		name  string
+		count int
+		rows  []execjob.HostedJobRow
+		want  string
+		jobs  []string
+	}{
+		{"old-Core exec", 1, []execjob.HostedJobRow{row("exec_old", oldCore)}, "live_exec", []string{"exec_old"}},
+		{"holder not yet recorded", 1, []execjob.HostedJobRow{row("exec_starting", "")}, "live_exec", []string{"exec_starting"}},
+		{"holder unknown to the host", 1, []execjob.HostedJobRow{row("exec_uncensused", "core-uncensused")}, "live_exec", []string{"exec_uncensused"}},
+		{"ended job awaiting notice admission", 2, []execjob.HostedJobRow{row("exec_new", newCore)}, "live_exec", nil},
+		{"new-Core exec", 1, []execjob.HostedJobRow{row("exec_new", newCore)}, "", nil},
+		{"another owner's old-Core exec", 0, []execjob.HostedJobRow{{ID: "exec_other", Owner: "someone-else", HolderID: oldCore}}, "", nil},
+	} {
+		jobs.setRows(lead, tc.count, tc.rows...)
+		got, ids := blocker()
+		if got != tc.want || !slices.Equal(ids, tc.jobs) {
+			t.Errorf("%s: blocker = %q jobs=%v, want %q jobs=%v", tc.name, got, ids, tc.want, tc.jobs)
+		}
+	}
+	jobs.setRows(lead, 0)
+
+	// In-daemon web research counts in execLive (ownsLiveExec, which the
+	// ordinary idle policy keeps), but has no Core holder and no row.
+	h.runner.webResearch.mu.Lock()
+	if h.runner.webResearch.jobs == nil {
+		h.runner.webResearch.jobs = map[string]*webResearchJob{}
+	}
+	h.runner.webResearch.jobs["research-1"] = &webResearchJob{id: "research-1", owner: lead}
+	h.runner.webResearch.mu.Unlock()
+	h.runner.ExecJobsChanged()
+	settleSpawnSignal(t, c)
+	var owns bool
+	var got string
+	c.do(func() { owns, got = c.ownsLiveExec(), c.supersededStopBlocker() })
+	if !owns || got != "" {
+		t.Fatalf("web research only: ownsLiveExec=%v blocker=%q, want true and \"\"", owns, got)
+	}
+	h.runner.webResearch.mu.Lock()
+	delete(h.runner.webResearch.jobs, "research-1")
+	h.runner.webResearch.mu.Unlock()
+	h.runner.ExecJobsChanged()
+	settleSpawnSignal(t, c)
+
+	// The old-Core job pins the fired evaluations, which back off.
+	jobs.setRows(lead, 1, row("exec_old", oldCore))
+	h.runner.ExecJobsChanged()
+	settleSpawnSignal(t, c)
+	if d := fireSuperseded(t, c, timers); d != supersededTurnGrace {
+		t.Fatalf("exec-change recycle delay = %v, want %v", d, supersededTurnGrace)
+	}
+	if d := fireSuperseded(t, c, timers); d != supersededBackoffMin {
+		t.Fatalf("first backoff = %v, want %v", d, supersededBackoffMin)
+	}
+	if _, d, ok := armedSuperseded(c, timers); !ok || d != 2*supersededBackoffMin {
+		t.Fatalf("second backoff = %v armed=%v, want %v", d, ok, 2*supersededBackoffMin)
+	}
+	if !h.state(lead).Process {
+		t.Fatal("an old-Core exec job's evaluation stopped the process")
+	}
+	if !strings.Contains(h.log.String(), "stop deferred by live_exec") {
+		t.Fatalf("no live_exec blocking line in log: %s", h.log.String())
+	}
+
+	// The job ends: its change signal re-arms the grace sooner than the
+	// backoff, and that evaluation stops.
+	jobs.setRows(lead, 0)
+	h.runner.ExecJobsChanged()
+	settleSpawnSignal(t, c)
+	if _, d, ok := armedSuperseded(c, timers); !ok || d != supersededTurnGrace {
+		t.Fatalf("re-armed after the job ended = %v armed=%v, want %v", d, ok, supersededTurnGrace)
+	}
+	fireSuperseded(t, c, timers)
+	waitProcessStopped(t, h, lead)
+	assertIdleTimeoutReason(t, h, lead)
+
+	// A later wake starts fresh, resuming the session, on a holder that is
+	// not superseded.
+	h.send(lead, "next")
+	var fresh string
+	wstestutil.Wait(t, "lead woken on a fresh holder", func() (bool, string) {
+		rec := h.record(lead)
+		fresh = rec.HolderID
+		return fresh != "" && fresh != leadHolder && rec.HostPID != 0, fmt.Sprintf("holder=%q pid=%d", rec.HolderID, rec.HostPID)
+	})
+	if host.HolderSuperseded(fresh) {
+		t.Fatalf("fresh holder %s is superseded", fresh)
+	}
+	if got, ok := flagValue(h.holders.spawned(fresh).Argv, "--resume"); !ok || got != "sess-1" {
+		t.Fatalf("fresh start does not resume the session: %v", h.holders.spawned(fresh).Argv)
+	}
+}
+
+// TestSupersededCoreStopsNonLeadWithRunningChildAndWakesFresh: a non-lead
+// worker on a superseded holder whose only activity is a running daemon
+// child keeps ordinary holding (its ancestors still see the subtree
+// active), but that child does not pin the superseded stop (decision
+// 9200): it stops after the grace like a lead. A pending settlement still
+// blocks, the worktree.release occupancy is the same before and after the
+// stop, and the child's report wakes the worker fresh on a holder that is
+// not superseded (decision 9212).
+func TestSupersededCoreStopsNonLeadWithRunningChildAndWakesFresh(t *testing.T) {
+	t.Parallel()
+	h, host, timers := newSupersededHarness(t, false)
+	lead, _ := h.settledLead()
+	worker, workerHolder := spawnRunningChild(t, h, lead)
+	grand, err := h.runner.Spawn(SpawnSpec{
+		Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite,
+		delegatedAuthority: true, Root: h.root, Prompt: "subtask", Tier: "small",
+		Parent: &ParentRef{Kind: ParentConversation, ReplyID: worker},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandHolder := h.holder(grand.ID)
+	h.holders.out(grandHolder, stateLine(HarnessRunning), initLine("grand-s1", "dontAsk"))
+	wstestutil.Wait(t, "grandchild running", func() (bool, string) {
+		st := h.state(grand.ID)
+		return st.Status == StatusRunning, fmt.Sprintf("status=%s", st.Status)
+	})
+
+	// The worker's turn ends on a superseded holder while its child runs.
+	host.supersede(workerHolder)
+	h.holders.out(workerHolder, recoveryWorkerReply("delegated")...)
+	h.idle(worker)
+	c := h.runner.conv(worker)
+	var holding, lead0 bool
+	c.do(func() {
+		c.mu.Lock()
+		holding, lead0 = c.holding, c.rec.Lead
+		c.mu.Unlock()
+	})
+	if lead0 || !holding {
+		t.Fatalf("worker lead=%v holding=%v, want a non-lead whose running child keeps ordinary holding", lead0, holding)
+	}
+	blocker := func(set, restore func()) string {
+		var got string
+		c.do(func() {
+			set()
+			got = c.supersededStopBlocker()
+			restore()
+		})
+		return got
+	}
+	if got := blocker(func() {}, func() {}); got != "" {
+		t.Fatalf("idle non-lead with a running daemon child blocked by %q", got)
+	}
+	if got := blocker(func() { c.pendingSettlement = &settlementRetry{} }, func() { c.pendingSettlement = nil }); got != "pending_settlement" {
+		t.Fatalf("pending settlement: blocker = %q, want pending_settlement", got)
+	}
+
+	occupancy := func() []string {
+		var out []string
+		for _, child := range h.runner.ActiveChildrenInWorktree(h.root) {
+			if !child.BoundBeforeRelease && child.State != AgentClosed {
+				out = append(out, child.Address)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := occupancy()
+	if !slices.Contains(before, AgentAddress(worker)) || !slices.Contains(before, AgentAddress(grand.ID)) {
+		t.Fatalf("occupancy before the stop = %v, want the worker and its child", before)
+	}
+	if d := fireSuperseded(t, c, timers); d != supersededTurnGrace {
+		t.Fatalf("turn-end recycle delay = %v, want %v", d, supersededTurnGrace)
+	}
+	waitProcessStopped(t, h, worker)
+	// Only a lead's row records host_exit_reason; a worker's labelled stop
+	// shows in the daemon log.
+	if line := "agent " + worker + ": process stopped: idle_timeout (" + supersededStopLabel + ")"; !strings.Contains(h.log.String(), line) {
+		t.Fatalf("no worker superseded_core stop line in log: %s", h.log.String())
+	}
+	if !h.runner.IsConversationOpen(worker) {
+		t.Fatal("superseded stop closed the worker conversation")
+	}
+	if st := h.state(grand.ID); !st.Process || st.Status != StatusRunning {
+		t.Fatalf("grandchild after the worker stop = %+v, want its process running", st)
+	}
+	if after := occupancy(); !slices.Equal(after, before) {
+		t.Fatalf("occupancy after the stop = %v, want %v", after, before)
+	}
+
+	// The child's report wakes the worker fresh, resuming its session.
+	h.holders.out(grandHolder, recoveryWorkerReply("subtask done")...)
+	h.idle(grand.ID)
+	var fresh string
+	wstestutil.Wait(t, "worker woken on a fresh holder", func() (bool, string) {
+		rec := h.record(worker)
+		fresh = rec.HolderID
+		return fresh != "" && fresh != workerHolder && rec.HostPID != 0, fmt.Sprintf("holder=%q pid=%d", rec.HolderID, rec.HostPID)
+	})
+	if host.HolderSuperseded(fresh) {
+		t.Fatalf("fresh holder %s is superseded", fresh)
+	}
+	if got, ok := flagValue(h.holders.spawned(fresh).Argv, "--resume"); !ok || got != "child-s1" {
+		t.Fatalf("fresh start does not resume the worker session: %v", h.holders.spawned(fresh).Argv)
+	}
+	wstestutil.Wait(t, "child report reaches the fresh holder", func() (bool, string) {
+		inputs := h.userInputs(fresh)
+		return len(inputs) > 0, fmt.Sprintf("inputs=%d", len(inputs))
+	})
 }
