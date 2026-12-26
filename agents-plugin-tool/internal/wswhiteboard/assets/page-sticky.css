@@ -128,8 +128,10 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
    Its bar and page marks are client-only (.wb-pg-ui). */
 .tbody.wb-asks[data-wb-pg] { --wb-pg-bar: 36px; }
 /* The topic clips rather than hides its overflow while it docks a pager, so
-   it is no scroll container and the dock sticks to the board's scroller. */
-.topic:has(.tbody.wb-asks[data-wb-pg="on"]) { overflow: hidden; overflow: clip; }
+   it is no scroll container and the dock sticks to the board's scroller. A
+   maximized topic (the dashboard's [data-max] sheet) stays its own scroller,
+   and the dock sticks to the sheet's bottom instead. */
+.topic:not([data-max]):has(.tbody.wb-asks[data-wb-pg="on"]) { overflow: hidden; overflow: clip; }
 .tbody.wb-asks[data-wb-pg] > :not(.wb-pg-ui) { margin: 0; }
 .tbody.wb-asks[data-wb-pg="on"] {
   display: block; position: sticky; bottom: var(--wb-pg-bot, 0px); z-index: 3; box-sizing: border-box;

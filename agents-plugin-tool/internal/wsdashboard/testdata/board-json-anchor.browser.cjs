@@ -329,6 +329,38 @@ async function exercise(browser, legacy) {
     assert(Math.abs((capsule.usable - docked.usable) - docked.dock.h) <= 1, 'the anchor band clears the stuck dock: ' + JSON.stringify([capsule.usable, docked.usable, docked.dock.h]));
     if (shots) await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-dock.png') });
 
+    // Maximized, beta is its own scroll sheet even while it docks a pager:
+    // the docking topic's clip must not override the sheet's overflow, so
+    // tall content scrolls and the dock sticks to the sheet's bottom edge.
+    const betaSel = 'section.topic[data-topic="beta"]';
+    await page.evaluate(sel => {
+      const t = document.querySelector(sel), pad = document.createElement('div');
+      pad.id = 'max-pad'; pad.style.height = '2400px';
+      t.insertBefore(pad, t.querySelector(':scope > .wb-asks'));
+    }, betaSel);
+    assert.equal(await page.locator(betaSel + ' > .tophead .tbar .d-max').count(), 1, 'beta carries its maximize button');
+    // The sheet's scroll is under test, not the button's hit target: fire the
+    // delegated maximize action the way board-panel-fullscreen-mermaid does.
+    await page.locator(betaSel + ' > .tophead .tbar .d-max').dispatchEvent('click');
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-max'), betaSel);
+    const sheet = await page.evaluate(sel => {
+      const t = document.querySelector(sel);
+      t.scrollTop = 600;
+      return { overflow: getComputedStyle(t).overflowY, sh: t.scrollHeight, ch: t.clientHeight, top: t.scrollTop };
+    }, betaSel);
+    console.log('maximized pager sheet', JSON.stringify(sheet));
+    assert(sheet.sh > sheet.ch, 'the maximized sheet overflows: ' + JSON.stringify(sheet));
+    assert.equal(sheet.overflow, 'auto', 'the maximized sheet stays a scroller while it docks a pager');
+    assert(sheet.top > 0, 'the maximized sheet scrolls its overflow: ' + JSON.stringify(sheet));
+    await page.waitForFunction(sel => {
+      const t = document.querySelector(sel), a = t.querySelector(':scope > .wb-asks[data-wb-pg="on"]');
+      return !!a && Math.abs(a.getBoundingClientRect().bottom - t.getBoundingClientRect().bottom) <= 1;
+    }, betaSel);
+    await page.locator(betaSel + ' > .tophead .tbar .d-min').dispatchEvent('click');
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), betaSel);
+    await page.evaluate(() => document.getElementById('max-pad').remove());
+    await settled();
+
     // Return to the top so the held question is below the fold again.
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
     await settled();
