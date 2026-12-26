@@ -268,19 +268,6 @@
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
     },
-    "261216-feat-composite-budget-load-aware-frame-ms": {
-      "registered_at": "2026-12-16T02:46:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T06:39:54Z",
-        "impl": {
-          "branch": "impl/develop/jimmy-able-video"
-        }
-      }
-    },
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
     },
@@ -473,7 +460,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-25T23:41:31Z",
         "impl": {
           "branch": "impl/develop/aqua-hefty-fox"
