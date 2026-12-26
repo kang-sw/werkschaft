@@ -72,7 +72,7 @@ type entryDependency struct {
 	Base                                       entryBase
 	Clock, Stamp                               string
 	Ms                                         int64
-	Open, Historical, Current, Folds           bool
+	Open, Historical, Current                  bool
 	Version, Of                                int
 	Newest, Prior                              VersionRef
 	BoundName, ReplyPanel, ReplyEntry, DiffOld string
@@ -84,7 +84,7 @@ type entryDependency struct {
 func entryKey(e EntryView) entryDependency {
 	e.Seq = 0
 	e.Inputs = nil
-	d := entryDependency{Base: entryBase(e.Entry), Clock: e.Clock, Stamp: e.Stamp, Ms: e.Ms, Open: e.Open, Historical: e.Historical, Current: e.Current, Folds: e.Folds, Version: e.Version, Of: e.Of, Newest: e.Newest, Prior: e.Prior, BoundName: e.BoundName, ReplyPanel: e.ReplyPanel, ReplyEntry: e.ReplyEntry, Diff: e.Diff, Item: e.Item}
+	d := entryDependency{Base: entryBase(e.Entry), Clock: e.Clock, Stamp: e.Stamp, Ms: e.Ms, Open: e.Open, Historical: e.Historical, Current: e.Current, Version: e.Version, Of: e.Of, Newest: e.Newest, Prior: e.Prior, BoundName: e.BoundName, ReplyPanel: e.ReplyPanel, ReplyEntry: e.ReplyEntry, Diff: e.Diff, Item: e.Item}
 	if e.Diff != nil {
 		d.DiffOld = e.Diff.old
 	}
@@ -99,6 +99,7 @@ type timelineDependency struct {
 	Row     timelineRow
 	Entries []entryDependency
 	Created []timelineDependency
+	Members []timelineDependency
 	Inputs  []inputDependency
 }
 
@@ -110,11 +111,15 @@ func timelineKey(r timelineRow) timelineDependency {
 	for _, c := range r.Created {
 		d.Created = append(d.Created, timelineKey(c))
 	}
+	for _, m := range r.Members {
+		d.Members = append(d.Members, timelineKey(m))
+	}
 	for _, h := range r.Inputs {
 		d.Inputs = append(d.Inputs, inputKey(h))
 	}
 	d.Row.Page = EntryPage{}
 	d.Row.Created = nil
+	d.Row.Members = nil
 	d.Row.Inputs = nil
 	return d
 }
@@ -129,6 +134,9 @@ func timelineSources(r timelineRow) []string {
 	}
 	for _, c := range r.Created {
 		sources = append(sources, timelineSources(c)...)
+	}
+	for _, m := range r.Members {
+		sources = append(sources, timelineSources(m)...)
 	}
 	return sources
 }

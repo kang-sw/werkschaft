@@ -18,7 +18,8 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // Format 6 adds each topic's whole-history latest logs for Fold Bar B.
 // Format 7 adds whole-history reply/panel pairing facts.
 // Format 8 makes a stored topic recap (<wb:topic recap>) win over the latest
-// log/panel summary as the topic's head text.
+// log/panel summary as the topic's head text. The same unreleased format also
+// drops format 6's latest logs: every log folds ((8405)), so none is selected.
 const summaryFormat = 8
 
 type boardDisplayRead struct {

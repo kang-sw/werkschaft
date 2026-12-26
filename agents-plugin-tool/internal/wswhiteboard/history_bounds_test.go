@@ -89,7 +89,10 @@ func TestHistoryTailSpansRandomDifferential(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					row := `class="timeline-row" data-row="` + lastID + `"`
+					// The row folds into the live tail's run ((8405)), which
+					// takes the current agent line's identity; its entry
+					// article still renders inside the run.
+					row := `data-entry="` + lastID + `"`
 					if len(fragments) != 1 || !strings.Contains(string(fragments[0].HTML), row) {
 						t.Fatalf("cap %d: newest renderable .timeline-row %s missing from lazy tail", cap, lastID)
 					}

@@ -3,6 +3,7 @@ package wswhiteboard
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,9 @@ const HistoryWindow = 50
 
 // EntryView is an immutable entry with display-only disclosure and clock data.
 // Ms is At in Unix milliseconds for the hover's relative time. Current marks
-// the topic's latest agent line, the current-state line. Every panel version
+// the topic's latest agent line, the current-state line; it folds like every
+// other log ((8405)). Open marks a latest panel version of an open topic: every
+// such version defaults open ((8291), no latest-three cap). Every panel version
 // renders at its own write position: Version counts from 1 in write order up
 // to Of, an earlier (Historical) version links to its panel's Newest version,
 // and each version to its Prior one. BoundName is the panel's topic-local
@@ -37,10 +40,6 @@ type EntryView struct {
 	// Item is the current settled item projected at its recorded transition.
 	// It is display-only; Entry and durable item/event records stay unchanged.
 	Item *ItemView
-	// Folds marks an actual log older than its topic's latest keptLogs logs,
-	// counted over the whole history (streamFacts.LatestLogs), never only the
-	// loaded page. Fold Bar B folds it with adjacent eligible rows.
-	Folds bool
 }
 
 // VersionRef names one panel version for a link: its entry ID, 1-based
@@ -86,8 +85,8 @@ func (e EntryView) OwnerAnswer() bool {
 	return e.Kind == EntrySystem && e.ItemID > 0 && (strings.HasPrefix(e.Text, prefix+"answered [") || strings.HasPrefix(e.Text, prefix+"user commented ["))
 }
 
-// EntryRun folds only adjacent eligible entries (Fold Bar B), never a panel,
-// reply, owner answer or one of the latest logs.
+// EntryRun folds only adjacent eligible entries (Fold Bar B), never a panel
+// or reply.
 type EntryRun struct {
 	Entry   EntryView
 	Systems []EntryView
@@ -100,10 +99,13 @@ type EntryPage struct {
 }
 
 // StreamRow is one row of a log run: a shown line (Entry), or a contiguous
-// Fold Bar B range (Systems) of older logs and non-owner system events.
+// Fold Bar B range (Systems) of logs and system events. Members, when set,
+// are the timeline rows behind Systems (timelineRow.Members), rendered with
+// their own ask, answer or entry templates inside the fold.
 type StreamRow struct {
 	Entry   EntryView
 	Systems []EntryView
+	Members []timelineRow
 }
 
 // Logs counts the fold's actual logs; Sys counts its other events.
@@ -119,18 +121,15 @@ func (r StreamRow) Logs() int {
 
 func (r StreamRow) Sys() int { return len(r.Systems) - r.Logs() }
 
-// foldEligible is Fold Bar B's (2956) rule for one timeline row's entry: an
-// older log, or a system event that is neither an owner answer, an ask nor a
-// settled card the owner decided (answered/commented). Assumed and withdrawn
-// settlements are the lead's, so they fold.
+// foldEligible is the 1-line event fold rule ((7595)=a): every log and every
+// system event folds by default. (8401) supersedes Fold Bar B's (2956)
+// owner-answer and owner-settled (answered/commented) exclusions, and (8405)
+// folds the Current latest log and ask-time lines as well, so the old
+// latest-three log rule is gone. Replies and panels never fold, nor does an
+// agent entry of an unknown future role. Open ask cards still stack at the
+// topic bottom; only their history lines fold.
 func foldEligible(e EntryView) bool {
-	if e.Folds {
-		return true
-	}
-	if e.Kind != EntrySystem || e.OwnerAnswer() {
-		return false
-	}
-	return e.Item == nil || e.Item.Status == StatusAssumed || e.Item.Status == StatusWithdrawn
+	return e.IsLog() || e.Kind == EntrySystem
 }
 
 func (r StreamRow) entries() []EntryView {
@@ -176,8 +175,8 @@ func clockRange(entries []EntryView) string {
 
 // Segments lays the page out as one chronological stream: each panel version
 // a card at its own write position, the log lines between two panels one
-// run, every line shown. An owner answer is the owner's own line, so it stays
-// a row of its own instead of folding into a system chip.
+// run, every line shown. A Systems run stays one fold, owner answers
+// included ((8401)).
 func (p EntryPage) Segments() []StreamSegment {
 	var out []StreamSegment
 	var rows []StreamRow
@@ -191,16 +190,10 @@ func (p EntryPage) Segments() []StreamSegment {
 	for _, run := range p.Runs {
 		switch {
 		case len(run.Systems) > 0:
-			for _, e := range run.Systems {
-				n := len(rows)
-				switch {
-				case e.OwnerAnswer():
-					rows = append(rows, StreamRow{Entry: e})
-				case n > 0 && len(rows[n-1].Systems) > 0:
-					rows[n-1].Systems = append(rows[n-1].Systems, e)
-				default:
-					rows = append(rows, StreamRow{Systems: []EntryView{e}})
-				}
+			if n := len(rows); n > 0 && len(rows[n-1].Systems) > 0 {
+				rows[n-1].Systems = append(rows[n-1].Systems, run.Systems...)
+			} else {
+				rows = append(rows, StreamRow{Systems: slices.Clone(run.Systems)})
 			}
 		case run.Entry.Item != nil:
 			flush()
@@ -345,20 +338,14 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 		}
 		all = append(all, v)
 	}
-	// Distinct latest panel versions, not the last three panel records.
-	expanded := map[string]bool{}
-	for i := max(0, len(latest)-3); i < len(latest); i++ {
-		expanded[latest[i].ID] = !closed
-	}
+	// Every latest panel version of an open topic defaults open ((8291), the
+	// 08:06 KST no-auto-collapse directive; (8406) supersedes f057d07aa2's
+	// latest-three rule). An earlier version never auto-opens, and a closed
+	// topic opens none.
 	current, hasCurrent := facts.LatestAgent, facts.LatestAgent != nil
-	kept := map[string]bool{}
-	for _, id := range facts.LatestLogs {
-		kept[id] = true
-	}
 	for i := range all {
-		all[i].Open = expanded[all[i].ID]
+		all[i].Open = !closed && all[i].Kind == EntryPanel && !all[i].Historical
 		all[i].Current = hasCurrent && all[i].Kind == EntryAgent && all[i].ID == current.ID
-		all[i].Folds = all[i].IsLog() && !kept[all[i].ID] && !all[i].Current
 	}
 	all = projectHistoryItemsFacts(all, items, facts.Transitions)
 	page := func(entries []EntryView) EntryPage {

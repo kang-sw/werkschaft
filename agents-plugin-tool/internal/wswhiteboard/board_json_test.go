@@ -352,7 +352,9 @@ func TestBoardJSONWarmMutationAndDelta(t *testing.T) {
 	}
 	mustApply(t, st, `<wb:topic name="active"><wb:log>One appended log</wb:log></wb:topic>`)
 	appended := build()
-	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 6 {
+	// The appended log joins the run row after the panel ((8405)), so that
+	// run's summary node re-renders along with the two log entries.
+	if counts["render/panel-body"] != 0 || counts["render/doc-body"] != 0 || counts["render/node"] > 7 {
 		t.Fatalf("append render %+v", counts)
 	}
 	d, changed := appended.DeltaFrom(base)
@@ -412,7 +414,7 @@ func TestBoardJSONSemanticIdentitiesAndInputs(t *testing.T) {
 		if v.Topics[i].Name == "inputs" {
 			// This fixture tests all four headers as live topology. Gap selection
 			// itself is covered by the lazy-history parity fixtures above.
-			v.Topics[i].Timeline = []timelinePart{{Rows: allTimelineRows(v.Topics[i])}}
+			v.Topics[i].Timeline = []timelinePart{{Rows: runTimelineRows(v.Topics[i])}}
 		}
 	}
 	b := assertBoardParity(t, v, BoardJSONReuse{})

@@ -9,12 +9,32 @@ import (
 	"time"
 )
 
+// unfoldRows replaces each fold run row with its member rows, the run's
+// owner-input headers on its first member, so tests see every ask, answer and
+// entry row whether or not it folded.
+func unfoldRows(rows []timelineRow) []timelineRow {
+	var out []timelineRow
+	for _, r := range rows {
+		if len(r.Members) == 0 {
+			out = append(out, r)
+			continue
+		}
+		for i, m := range r.Members {
+			if i == 0 {
+				m.Inputs = r.Inputs
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func timelineRows(tv TopicView) (live, held []timelineRow) {
 	for _, p := range tv.Timeline {
 		if p.Gap {
-			held = append(held, p.Rows...)
+			held = append(held, unfoldRows(p.Rows)...)
 		} else {
-			live = append(live, p.Rows...)
+			live = append(live, unfoldRows(p.Rows)...)
 		}
 	}
 	return
@@ -31,8 +51,15 @@ func rowEntries(rows []timelineRow) int {
 	return n
 }
 
-// allTimelineRows returns live and folded rows in timeline order.
+// allTimelineRows returns live and folded rows in timeline order, fold runs
+// unfolded into their members (runTimelineRows keeps the runs).
 func allTimelineRows(tv TopicView) []timelineRow {
+	return unfoldRows(runTimelineRows(tv))
+}
+
+// runTimelineRows returns the rendered rows in timeline order, each fold run
+// one row.
+func runTimelineRows(tv TopicView) []timelineRow {
 	var out []timelineRow
 	for _, p := range tv.Timeline {
 		out = append(out, p.Rows...)

@@ -58,7 +58,10 @@ payloads out of the live DOM until the user explicitly loads them. */}}
 
 {{define "timelinerow"}}{{.Page.Node "row" .}}{{end}}
 {{define "node-row"}}<div class="timeline-row" data-row="{{.Key}}" data-count="{{.Count}}" data-from="{{.From}}" data-to="{{.To}}">{{.Page.NodeChildren}}</div>{{end}}
-{{define "children-row"}}{{range .Inputs}}{{$.Page.InputNode .}}{{end}}{{if .Ask}}{{if .Created}}{{range .CreatedRows}}{{template "timelineask" .}}{{end}}{{else}}{{template "timelineask" .}}{{end}}{{else if .Answer}}{{if .Event.Item}}{{template "entrypage" .EntryPage}}{{else}}{{.Page.Node "answer" .}}{{end}}{{else}}{{template "entrypage" .EntryPage}}{{end}}{{end}}
+{{define "children-row"}}{{range .Inputs}}{{$.Page.InputNode .}}{{end}}{{if .Members}}{{.Page.Node "fold" .FoldRow}}{{else}}{{template "rowbody" .}}{{end}}{{end}}
+{{/* rowbody: one unfolded row's ask, answer or entry; a fold row renders
+each member's rowbody inside its details.system-run (page-fold.tmpl). */}}
+{{define "rowbody"}}{{if .Ask}}{{if .Created}}{{range .CreatedRows}}{{template "timelineask" .}}{{end}}{{else}}{{template "timelineask" .}}{{end}}{{else if .Answer}}{{if .Event.Item}}{{template "entrypage" .EntryPage}}{{else}}{{.Page.Node "answer" .}}{{end}}{{else}}{{template "entrypage" .EntryPage}}{{end}}{{end}}
 {{define "node-input"}}<div class="owner-input"><span class="evi owner">O</span>{{template "clock" (clockOf "" .SentAt .Stamp .Clock "")}}<span class="input-body">{{with .Excerpt}}<span class="input-excerpt">{{.}}</span>{{end}}{{range .Chips}}<a class="chip" href="#item-{{.ID}}">({{.ID}})</a>{{with .Answer}}<span class="in-ans">→ {{.}}</span>{{end}}{{end}}</span></div>{{end}}
 {{define "node-answer"}}<article class="wb-entry system owner" id="{{.Key}}" data-entry="{{.Key}}" data-kind="system" data-entry-item="{{.Event.ItemID}}"><details class="timeline-answer" data-key="answer:{{.Key}}"><summary><span class="evi owner">O</span>{{template "clock" (clockOf .At .Event.Ms .Event.Stamp .Clock "")}}<span><a href="#item-{{.Event.ItemID}}">({{.Event.ItemID}})</a> {{.Page.Inline .Event.ReferenceSource}}</span></summary><div class="sbody"><b>{{.Page.Inline .Item.Title}}</b>{{template "ctx" .ItemData}}{{template "opts" .ItemData.AsStatic}}</div></details></article>{{end}}
 
