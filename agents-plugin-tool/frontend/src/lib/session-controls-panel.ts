@@ -1,4 +1,4 @@
-import { holdConfirm } from "./hold-confirm.ts";
+import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./hold-confirm.ts";
 import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey, Selections } from "./session-controls.ts";
 
 const visiblePermissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "curlAccess"] as const;
@@ -142,8 +142,20 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   function bind(target: Row, key: Exclude<ControlKey, "extChat">) {
     target.el.addEventListener("click", () => toggle(target, key), { signal });
   }
+  // A live change compacts the session, so it needs a hold. A draft has
+  // nothing to compact and keeps the plain click.
+  const compacting = new Map<Row, HoldController>();
+  function bindCompacting(target: Row, key: Exclude<ControlKey, "extChat">) {
+    if (draft) return bind(target, key);
+    const controller = holds?.attach(target.el, {
+      duration: COMPACTION_HOLD_MS,
+      rejectText: tr("js.hold.hint"),
+      onConfirm: (_, held) => { if (held) toggle(target, key); },
+    });
+    if (controller) compacting.set(target, controller);
+  }
   if (draft) bind(board, "whiteboardOnly");
-  bind(sidecar, "whiteboardSidecar");
+  bindCompacting(sidecar, "whiteboardSidecar");
   bind(preRouter, "userMessagePreRouter");
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
@@ -179,6 +191,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
 
   function draw(target: Row, checked: boolean, disabled: boolean, hint: string, description = hint) {
     const { el } = target;
+    if (disabled || el.getAttribute("aria-checked") !== String(checked)) compacting.get(target)?.cancel();
     if (el.disabled !== disabled) el.disabled = disabled;
     if (target !== chat) attr(el, "aria-checked", String(checked));
     text(target.hint, hint);
@@ -292,6 +305,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const boardBusy = draft ? s.busy : (s.boardBusy ?? s.busy);
     const boardDisabled = boardBusy || !s.capable || (!draft && !boardHold);
     if (revised || boardDisabled || board.el.getAttribute("aria-checked") !== String(on)) boardHold?.cancel();
+    if (revised) for (const hold of compacting.values()) hold.cancel();
     show(root, true);
     show(none, !on && !preRouterOn);
     show(boardChip, on);
@@ -314,8 +328,12 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     draw(board, on, boardDisabled, draft ? tr("js.controls.whiteboard_hint") : holdHint,
       draft ? tr("js.lead.wb_only.hint") : holdHint);
     show(sub, on);
-    draw(sidecar, on && s.whiteboardSidecar, !on || s.busy || !s.sidecarSupported || s.sidecarBusy,
-      !s.sidecarSupported ? unsupported : tr(s.sidecarBusy ? "js.controls.sidecar_busy" : "js.controls.sidecar_hint"));
+    const sidecarHint = !s.sidecarSupported ? unsupported
+      : tr(s.sidecarBusy ? "js.controls.sidecar_busy" : "js.controls.sidecar_hint");
+    // Hiding the parent only hides the row by inheritance, so disable it too.
+    draw(sidecar, on && s.whiteboardSidecar,
+      !on || s.busy || !s.sidecarSupported || s.sidecarBusy || (!draft && !compacting.has(sidecar)),
+      sidecarHint, draft ? sidecarHint : sidecarHint + " · " + tr("js.hold.hint"));
     draw(dashboard, s.dashboardControl, s.busy || !s.dashboardSupported,
       s.dashboardSupported ? tr("js.controls.dashboard_hint") : unsupported,
       s.dashboardSupported ? tr("js.dc.desc") : unsupported);
@@ -348,6 +366,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     destroy() {
       listeners.abort();
       boardHold?.destroy();
+      for (const hold of compacting.values()) hold.destroy();
+      compacting.clear();
       for (const item of restarts) item.controller?.destroy();
       plugins.clear();
       state = undefined;

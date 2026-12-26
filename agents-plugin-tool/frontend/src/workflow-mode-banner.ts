@@ -12,6 +12,7 @@
 // `GET /agents/<id>` state updates, and resets it on session swaps. Drawing
 // runs through the layout scheduler with zero polling timers.
 
+import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./lib/hold-confirm.ts";
 import { layoutSchedulerFor, type LayoutScheduler } from "./lib/layout-scheduler.ts";
 
 /** Lead state fields read from GET /agents/:id or projected from #r-head. */
@@ -190,6 +191,7 @@ export function createWorkflowModeBanner(
   const doc = host.doc;
   let st: WorkflowModeBannerState | null = null;
   let el: HTMLElement | null = null;
+  let applyHold: HoldController | undefined;
   let drawnSig = "";
   let dismissedPair = "";
   let clearedPair = "";
@@ -204,7 +206,13 @@ export function createWorkflowModeBanner(
     return layoutSchedulerFor(doc.defaultView);
   }
 
+  function releaseHold(): void {
+    applyHold?.destroy();
+    applyHold = undefined;
+  }
+
   function remove(): void {
+    releaseHold();
     if (el) el.remove();
     el = null;
     drawnSig = "";
@@ -345,8 +353,21 @@ export function createWorkflowModeBanner(
     applyBtn.textContent = host.t(
       busy ? "js.workflow_mode.banner.applying" : "js.workflow_mode.banner.apply",
     );
-    applyBtn.disabled = busy;
+    // An armed hold must not outlive the card it was started on.
+    releaseHold();
+    const holdHint = host.t("js.hold.hint");
+    applyHold = doc.defaultView ? holdConfirm(doc.defaultView)?.attach(applyBtn, {
+      duration: COMPACTION_HOLD_MS,
+      rejectText: holdHint,
+      onConfirm: (_, held) => { if (held) confirmApply(view); },
+    }) : undefined;
+    // Without the hold control, applying stays off rather than firing on a click.
+    applyBtn.disabled = busy || !applyHold;
     if (busy) applyBtn.setAttribute("aria-busy", "true");
+    else {
+      applyBtn.setAttribute("title", holdHint);
+      applyBtn.setAttribute("aria-description", holdHint);
+    }
 
     const laterBtn = acts.appendChild(doc.createElement("button"));
     laterBtn.type = "button";
@@ -360,6 +381,15 @@ export function createWorkflowModeBanner(
     drawnSig = sig;
     if (prevFocus) restoreFocus(prevFocus);
     if (pin) host.queuePin();
+  }
+
+  // Submits the mode shown on the held card. A target that changed before the
+  // next draw is then refused by the server instead of being applied unseen.
+  function confirmApply(shown: WorkflowModeBannerView): void {
+    const now = workflowModeBannerView(st);
+    if (!now || now.compacting || now.sessionId !== shown.sessionId) return;
+    if (dismissedPair === shown.pairKey || clearedPair === shown.pairKey) return;
+    submitApply(shown);
   }
 
   function submitApply(view: WorkflowModeBannerView): void {
@@ -433,16 +463,7 @@ export function createWorkflowModeBanner(
     const t = e.target as Element | null;
     const b = t && t.closest ? t.closest<HTMLButtonElement>("button[data-wm-act]") : null;
     if (!b || b.disabled || !el || !el.contains(b)) return;
-    const view = workflowModeBannerView(st);
-    if (!view || dismissedPair === view.pairKey || clearedPair === view.pairKey) return;
-    const act = b.getAttribute("data-wm-act") || "";
-    if (act === "later") {
-      dismissCurrent();
-      return;
-    }
-    if (act === "apply") {
-      submitApply(view);
-    }
+    if (b.getAttribute("data-wm-act") === "later") dismissCurrent();
   }
 
   function onKeyDown(e: Event): void {
