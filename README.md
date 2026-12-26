@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://kang-sw.github.io/werkschaft/"><strong>Official Website &amp; Download</strong></a> ·
-  <a href="https://kang-sw.github.io/werkschaft/docs.html"><strong>Conceptual Guide</strong></a> ·
+  <a href="https://kang-sw.github.io/werkschaft/"><strong>Video Tour</strong></a> ·
   <a href="https://kang-sw.github.io/werkschaft/changelog.html"><strong>Changelog</strong></a> ·
   <a href="https://github.com/kang-sw/werkschaft/releases"><strong>Releases</strong></a> ·
   <a href="SECURITY.md"><strong>Security &amp; Signing</strong></a>
@@ -95,7 +95,7 @@ The standalone Claude Code and Codex CLI plugins are deprecated; see
 
 ## Install the Desktop App
 
-**[Choose a desktop download →](https://kang-sw.github.io/werkschaft/#download)**
+**[Choose a desktop download →](https://kang-sw.github.io/werkschaft/install.html)**
 
 Downloads come from the
 [GitHub Latest release](https://github.com/kang-sw/werkschaft/releases/latest)
@@ -142,6 +142,33 @@ sha256sum Werkschaft-linux-x64.AppImage      # Linux
 is not a desktop checksum list. See
 [Verifying downloads](SECURITY.md#verifying-downloads).
 
+## Build from source
+
+Prerequisites verified on `develop`:
+
+- **Go 1.23+** ([`agents-plugin-tool/go.mod`](agents-plugin-tool/go.mod) declares `go 1.23.0` and `toolchain go1.23.12`)
+- **Node 24+**
+- **Python 3**
+- **Electron 45.3.2** (pinned in [`agents-plugin-tool/desktop/package.json`](agents-plugin-tool/desktop/package.json), the source of truth)
+
+Build the native `ws-mcp` binary from `agents-plugin-tool/` (where `go.mod` lives). Set `version` first:
+
+```sh
+cd agents-plugin-tool
+version=0.57.0-dev
+go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
+```
+
+```powershell
+cd agents-plugin-tool
+$version = '0.57.0-dev'
+go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
+```
+
+This is the release-style build: do **not** pass `-tags wsdev`, and it is separate from the repo-internal `scripts/dev.py` workflow.
+
+For full macOS and Windows Desktop packaging steps, see [`agents-plugin-tool/desktop/README.md`](agents-plugin-tool/desktop/README.md).
+
 ## How It Works (`wsflow`)
 
 ```text
@@ -166,8 +193,8 @@ Release:        ship <project> -> release gate -> execute
   is agentless (`WS_MCP_NO_AGENT=1`): it keeps the ticket, document, and Git
   tools but has no agent spawning or exec.
 
-Full concepts and architecture diagrams:
-**[Conceptual Guide →](https://kang-sw.github.io/werkschaft/docs.html)**
+Watch the 4-language video tour:
+**[Video Tour →](https://kang-sw.github.io/werkschaft/)**
 
 ## Security, Privacy & Code Signing
 
@@ -261,8 +288,8 @@ Invoke skills as `$wsflow:<skill-name>`.
 
 Native `ws-mcp` binaries for additional architectures are listed in
 [GitHub Releases](https://github.com/kang-sw/werkschaft/releases/latest).
-For manual runtime setup, see the
-[conceptual guide](https://kang-sw.github.io/werkschaft/docs.html).
+For building `ws-mcp` yourself, see
+[Build from source](#build-from-source).
 
 ## Contributing
 
