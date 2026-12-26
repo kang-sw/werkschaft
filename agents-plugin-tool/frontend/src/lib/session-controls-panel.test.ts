@@ -616,6 +616,29 @@ test('live sidecar hold survives an unrelated update and confirms once', () => {
   }
 });
 
+test('live sidecar hold survives the curl slot list loading but not a grant being written', () => {
+  const curl = { curlSupported: true, curlAccess: true };
+  const slots = { ...curl, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' as const };
+
+  const loading = mountPanel(liveOn({ ...curl, curlSlotsStatus: 'loading' }));
+  const kept = row(loading, 'whiteboardSidecar');
+  pointer(loading.dom, kept, 'pointerdown');
+  loading.panel.update(liveOn(slots));
+  assert.equal(kept.getAttribute('data-hold-state'), 'holding');
+  fireTimer(loading.dom, 500);
+  release(loading.dom);
+  assert.deepEqual(loading.changes, [['whiteboardSidecar', false]]);
+
+  const writing = mountPanel(liveOn(slots));
+  const dropped = row(writing, 'whiteboardSidecar');
+  pointer(writing.dom, dropped, 'pointerdown');
+  writing.panel.update(liveOn({ ...slots, busy: true }));
+  assert.equal(dropped.getAttribute('data-hold-state'), null);
+  writing.panel.update(liveOn(slots));
+  release(writing.dom);
+  assert.deepEqual(writing.changes, []);
+});
+
 test('without WsHoldConfirm live sidecar fails closed', () => {
   const h = mountPanel(liveOn(), {}, { hold: false });
   const sidecar = row(h, 'whiteboardSidecar');

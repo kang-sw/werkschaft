@@ -10,6 +10,8 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const PHONE = { width: 390, height: 844 };
 // Short enough that the panels and the conversation have something to scroll.
 const SHORT = { width: 390, height: 480 };
+// Longer than the platform long-press delay (about 500ms) plus the hold itself.
+const LONG_PRESS_MS = 1200;
 
 async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
   const browser = await chromium.launch({
@@ -62,6 +64,9 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       const el = document.querySelector(selector);
       return !!el && el.getAttribute('data-hold-state') === value;
     }, { selector, value });
+    // Started, armed or not: a slow host may first look after the 500ms window.
+    const holdStarted = (scope, selector) => scope.waitForFunction(sel =>
+      ['holding', 'ready'].includes(document.querySelector(sel)?.getAttribute('data-hold-state')), selector);
     async function resetLog(scope) {
       for (const s of new Set([page, scope])) await s.evaluate(() => { window.__touchLog.length = 0; getSelection().removeAllRanges(); });
     }
@@ -127,17 +132,25 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
     }
 
     // Drags from the control's center and reports how the hold was lost.
-    async function cancelByDrag(scope, selector, dx, dy, label) {
+    async function cancelByDrag(scope, selector, dx, dy, label, { scrolls = false } = {}) {
       const point = await aim(scope, selector);
       await resetLog(scope);
       const before = await scrollOffsets(scope, selector);
       await touch('touchStart', point);
-      await holdState(scope, selector, 'holding');
+      await holdStarted(scope, selector);
       for (let step = 1; step <= 8; step++) {
         await touch('touchMove', { x: point.x + dx * step / 8, y: point.y + dy * step / 8 });
       }
       // Checked with the finger still down: the move itself cancelled.
       await holdState(scope, selector, null);
+      // The compositor's offset can reach the main thread after pointercancel.
+      if (scrolls) {
+        await scope.waitForFunction(({ selector, before }) => {
+          const offsets = [scrollY];
+          for (let node = document.querySelector(selector)?.parentElement; node; node = node.parentElement) offsets.push(node.scrollTop);
+          return JSON.stringify(offsets) !== before;
+        }, { selector, before: JSON.stringify(before) });
+      }
       await touch('touchEnd');
       const log = await readLog(scope);
       const scrolled = JSON.stringify(await scrollOffsets(scope, selector)) !== JSON.stringify(before);
@@ -159,14 +172,14 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
         seen.observe(el, { attributes: true, attributeFilter: ['data-hold-state'] });
       });
       await touch('touchStart', point);
-      await holdState(scope, selector, 'holding');
+      await holdStarted(scope, selector);
       assert.equal(await scope.locator(selector).evaluate(el => el.style.getPropertyValue('--d-hold-dur')), '500ms');
       // A resting finger wobbles; a few pixels must not drop the hold.
       await touch('touchMove', { x: point.x + 3, y: point.y + 2 });
       await holdState(scope, selector, 'ready');
       // Keep the finger down past the long-press delay, so a native menu or
       // selection has had its chance to appear before the checks below.
-      await scope.waitForFunction(() => performance.now() - window.__hold.start > 1200);
+      await scope.waitForFunction(ms => performance.now() - window.__hold.start > ms, LONG_PRESS_MS);
       assert.deepEqual(postsSoFar(), expected, 'no POST while the finger is down');
       assert.equal(await scope.locator(selector).getAttribute('data-hold-state'), 'ready');
       const during = await readLog(scope);
@@ -175,9 +188,9 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       assert.ok(armed >= 490, 'the hold arms no earlier than 500ms: ' + armed);
       await touch('touchEnd');
       return async () => {
-        const after = await readLog(page);
+        const after = await readLog(scope);
         assert.equal(after.selection, '', 'no text is selected after the hold');
-        return { armedMs: Math.round(armed), events: during.events };
+        return { armedMs: Math.round(armed), events: after.events };
       };
     }
     const report = (name, value) => console.log('phone-touch ' + name + ' ' + JSON.stringify(value));
@@ -224,7 +237,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       await midHoldShot(scope, selector, `phone-${name}-mid.png`);
       const move = await cancelByDrag(scope, selector, 90, 0, name + ' move');
       await page.setViewportSize(SHORT);
-      const scroll = await cancelByDrag(scope, selector, 0, -140, name + ' scroll');
+      const scroll = await cancelByDrag(scope, selector, 0, -140, name + ' scroll', { scrolls: true });
       assert.equal(scroll.scrolled, true, name + ' drag really scrolls');
       await page.setViewportSize(PHONE);
 
@@ -286,7 +299,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       pad.style.cssText = 'height:900px;flex:none';
       (box || document.body).appendChild(pad);
     });
-    const scroll = await cancelByDrag(modeFrame, applySel, 0, -140, 'banner scroll');
+    const scroll = await cancelByDrag(modeFrame, applySel, 0, -140, 'banner scroll', { scrolls: true });
     assert.equal(scroll.scrolled, true, 'banner drag really scrolls');
     await modeFrame.evaluate(() => document.getElementById('touch-scroll-pad')?.remove());
     await page.setViewportSize(PHONE);
@@ -306,6 +319,8 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
     assert.deepEqual(S.applyPosts, [{ expected_mode: 'vanilla' }], 'one touch hold applies exactly once');
     report('banner-apply', { styles, move, scroll, hold: held });
 
+    // A late duplicate from an earlier surface would show up here.
+    assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }, { whiteboard_sidecar: false }], 'one Sidecar POST per held surface');
     assert.deepEqual(errors, [], 'phone page errors');
   } finally {
     await browser.close();
