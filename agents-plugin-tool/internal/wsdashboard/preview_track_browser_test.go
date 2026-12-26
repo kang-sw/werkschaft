@@ -67,7 +67,7 @@ func TestPreviewTrackBrowser(t *testing.T) {
 		"swap_rearm", "reload_rearm", "stop_clears", "close_clears", "retarget_clears",
 		"delete_clears", "edit_clears", "failed_clears", "dirty_skips", "second_tab",
 		"deferred_keeps", "global_card", "hidden_defers", "no_convo_gallery",
-		"exit_window", "exit_outside", "exit_hold_refresh", "malformed_store", "throwing_store",
+		"exit_window", "exit_outside", "exit_hold_refresh", "hold_resume_race", "malformed_store", "throwing_store",
 	} {
 		t.Run("persist_"+scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -92,7 +92,10 @@ func addTrackSession(t *testing.T, f *pageFixture) string {
 	f.src.setPage(id, PageContent{HasBoard: true, Seq: 2, Board: boardRegions(t, "track board text")})
 	writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 3600000})
 	f.d.Index().Refresh()
-	waitFor(t, id+" in the index", func() bool { _, ok := f.d.Index().Session(id); return ok })
+	wstestutil.Wait(t, id+" in the index", func() (bool, string) {
+		_, ok := f.d.Index().Session(id)
+		return ok, id + " session in daemon index"
+	})
 	return wslive.SnapshotPath(SessionDir(f.dir, id))
 }
 

@@ -93,11 +93,62 @@ async function open(name = file, options = { keep: true }) {
   await trackable(id);
   return id;
 }
-async function press(id) {
+async function press(id, before) {
   await refresh(id).scrollIntoViewIfNeeded();
   const b = await refresh(id).boundingBox();
   await tab.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  if (before) await before();
   await tab.mouse.down();
+}
+// watchHold records, inside the page, the button as the next hold begins on it
+// and whether that hold has left the button again.
+const watchHold = id => refresh(id).evaluate(b => {
+  const log = window.__hold = { began: null, ended: false };
+  new MutationObserver((_, observer) => {
+    const on = b.classList.contains('is-holding');
+    if (on && !log.began) log.began = { tracking: b.getAttribute('data-tracking'), sockets: window.__watchSockets.length };
+    if (!on && log.began) { log.ended = true; observer.disconnect(); }
+  }).observe(b, { attributes: true, attributeFilter: ['class'] });
+});
+const holdEnded = () => waitUntil('the hold ran to its end', () => page.evaluate(() => window.__hold.ended));
+// holdThrough keeps the button down for the whole hold, whatever it changes.
+async function holdThrough(id) {
+  await press(id, () => watchHold(id));
+  await holdEnded();
+  await tab.mouse.up();
+}
+// holdPreview keeps back every preview answer for name until release.
+async function holdPreview(name) {
+  let release, asked = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  const match = url => url.pathname.endsWith('/fs/preview') && url.searchParams.get('path') === name;
+  await tab.route(match, async route => { asked++; await held; await route.continue(); });
+  return { asked: () => waitUntil('preview asked for ' + name, () => asked > 0), release };
+}
+// failPreview answers every preview request for name with status, until the
+// returned function takes the route away and accounts for the reports.
+async function failPreview(name, status) {
+  let failed = 0;
+  const match = url => url.pathname.endsWith('/fs/preview') && url.searchParams.get('path') === name;
+  await tab.route(match, route => { failed++; return route.fulfill({ status, body: 'refused by the scenario' }); });
+  return async () => {
+    await tab.unroute(match);
+    await waitUntil('failed answer reported', () => failed > 0 && errors.length === failed);
+    for (const error of errors) assert.match(error, new RegExp('\\b' + status + '\\b.*/fs/preview\\?'), 'only the injected answer is reported');
+    errors.length = 0;
+  };
+}
+const says = async (id, key) => {
+  const want = await page.evaluate(k => wsT(k), key);
+  await waitUntil('card says ' + key, async () => (await cardEl(id).textContent()).includes(want));
+};
+const remember = (value, scope = HOME) => page.evaluate(([k, v]) => sessionStorage.setItem(k, v), [STORE + scope, value]);
+async function dirty(id) {
+  await cardEl(id).locator('[data-pv-eye]').click();
+  await editor(id).waitFor({ state: 'visible' });
+  await cleared();
+  await editor(id).fill('unsaved draft\n');
+  await page.waitForFunction(id => WsPreview.isDirty(WsCards.list().find(c => c.id === id)), id);
 }
 async function hold(id, on) {
   await press(id);
@@ -181,6 +232,22 @@ const tests = {
     await kept(id);
     write(file, 'edited after return\n');
     await shows(id, 'edited after return');
+    // A failed answer on return keeps the intent; a later good one resumes it.
+    const m = watches.length;
+    await swap(PEER);
+    await waitUntil('the swap closed the watch', () => openSockets().length === 0);
+    const restore = await failPreview(file, 500);
+    await swap(HOME);
+    await says(id, 'js.preview.failed');
+    await frames();
+    assert.equal(await attr(id, 'data-tracking'), 'false');
+    assert.equal(watches.length, m, 'a failed answer arms nothing');
+    await kept(id);
+    await restore();
+    await refresh(id).click();
+    await rearmed(id, m);
+    await shows(id, 'edited after return');
+    await kept(id);
   },
   async reload_rearm() {
     const id = await open();
@@ -204,9 +271,24 @@ const tests = {
     const id = await open();
     await arm(id);
     await kept(id);
+    const saved = await stored();
     await hold(id, false);
     await cleared();
     await staysIdle(id);
+    // A stop while no watch runs yet: the start still waits on the discard
+    // prompt, and the intent is back as another frame of the tab would put it.
+    const n = watches.length;
+    await dirty(id);
+    await remember(saved);
+    await holdThrough(id);
+    const guard = cardEl(id).locator('[data-pv-banner="guard"]');
+    await guard.waitFor({ state: 'visible' });
+    await kept(id);
+    await holdThrough(id);
+    await cleared();
+    assert.equal(await attr(id, 'data-tracking'), 'false');
+    assert.equal(watches.length, n, 'nothing was watched');
+    await guard.locator('[data-pv-guard="cancel"]').click();
   },
   async close_clears() {
     let id = await open();
@@ -232,12 +314,39 @@ const tests = {
     await tracking(id, false);
     await shows(id, 'second file');
     await cleared();
+    // A retarget while no watch runs. The new file's answer is held, so only
+    // the stop itself can have cleared the intent.
+    await remember(JSON.stringify({ [id]: { path: other, root: '' } }));
+    await kept(id, HOME, other);
+    const answer = await holdPreview(file);
+    assert.equal(await page.evaluate(name => WsPreview.open(name).id, file), id, 'the transient card is reused');
+    await answer.asked();
+    await cleared();
+    answer.release();
+    await shows(id, 'first text');
     await staysIdle(id);
+    // A restored intent for another path than the card shows is dropped.
+    await trackable(id);
+    const n = watches.length;
+    await remember(JSON.stringify({ [id]: { path: other, root: '' } }));
+    await reload();
+    await idle(id, n);
+    assert.equal(await stored(), null, 'the mismatched intent is cleared');
   },
   async delete_clears() {
     const id = await open();
     await arm(id);
     await kept(id);
+    // A missing-file answer under a live watch does not end it by itself.
+    const restore = await failPreview(file, 404);
+    await refresh(id).click();
+    await says(id, 'js.preview.missing');
+    await frames();
+    assert.equal(await attr(id, 'data-tracking'), 'true');
+    await kept(id);
+    await restore();
+    await refresh(id).click();
+    await shows(id, 'first text');
     // Deleted under a live watch.
     fs.unlinkSync(path.join(root, file));
     await notice(id).waitFor({ state: 'visible' });
@@ -302,14 +411,10 @@ const tests = {
     const id = await open();
     await arm(id);
     const saved = await stored();
-    await cardEl(id).locator('[data-pv-eye]').click();
-    await editor(id).waitFor({ state: 'visible' });
-    await cleared();
-    await editor(id).fill('unsaved draft\n');
-    await page.waitForFunction(id => WsPreview.isDirty(WsCards.list().find(c => c.id === id)), id);
+    await dirty(id);
     // Entering edit ended the entry, so put it back as another frame of the
     // tab would, then close a page-exit window: that runs re-arm right now.
-    await page.evaluate(([k, v]) => sessionStorage.setItem(k, v), [STORE + HOME, saved]);
+    await remember(saved);
     const n = watches.length;
     await exitPage();
     await page.evaluate(() => { window.__ended = 0; window.addEventListener('keyup', () => { window.__ended++; }); });
@@ -377,6 +482,14 @@ const tests = {
       await shows(id, 'global edit one');
       await reload();
       await rearmed(id, n);
+      await swap(PEER);
+      write(file, 'global edit after a warm swap\n');
+      await shows(id, 'global edit after a warm swap');
+      assert.equal(await attr(id, 'data-tracking'), 'true');
+      // The reload dropped the old document's sockets without close events, so
+      // count the ones this document holds.
+      await waitUntil('one watch after the swap', () => page.evaluate(() => window.__watchSockets.filter(s => s.readyState < WebSocket.CLOSING).length === 1));
+      await kept(id, 'global');
       n = watches.length;
       await visit(PEER);
       await rearmed(id, n);
@@ -463,11 +576,18 @@ const tests = {
     const id = await open();
     await arm(id);
     const n = watches.length;
-    await page.evaluate(() => { window.__ups = 0; window.addEventListener('keyup', () => { window.__ups++; }); });
+    await page.evaluate(() => {
+      window.__ups = window.__repeats = 0;
+      window.addEventListener('keyup', () => { window.__ups++; });
+      window.addEventListener('keydown', e => { if (e.repeat) window.__repeats++; });
+    });
     // The reload shortcut's key goes down before the page starts to leave.
     await refresh(id).focus();
     await tab.keyboard.down('Shift');
     await exitPage();
+    // The key is still held, so it repeats inside the window.
+    await tab.keyboard.down('Shift');
+    await page.waitForFunction(() => window.__repeats === 1);
     await drop();
     await tracking(id, false);
     await kept(id);
@@ -483,6 +603,17 @@ const tests = {
     await kept(id);
     write(file, 'edited after a cancelled exit\n');
     await shows(id, 'edited after a cancelled exit');
+    // A page kept for back/forward restore: pagehide, then pageshow.
+    const m = watches.length;
+    const transition = type => page.evaluate(type => { window.dispatchEvent(new PageTransitionEvent(type, { persisted: true })); }, type);
+    await transition('pagehide');
+    await drop();
+    await tracking(id, false);
+    await kept(id);
+    assert.equal(await notice(id).count(), 0, 'a hidden page is not a failure');
+    await transition('pageshow');
+    await rearmed(id, m);
+    await kept(id);
   },
   async exit_outside() {
     const id = await open();
@@ -503,12 +634,57 @@ const tests = {
     await tracking(id, false);
     await kept(id);
     assert.equal(await notice(id).count(), 0, 'a page exit is not a failure');
-    await hold(id, true);
+    const sockets = await page.evaluate(() => window.__watchSockets.length);
+    await press(id, () => watchHold(id));
+    await holdEnded();
+    // Closing the window as the gesture starts would have resumed the watch
+    // before the hold began.
+    assert.deepEqual(await page.evaluate(() => window.__hold.began), { tracking: 'false', sockets }, 'the window stays open while the button is down');
     await rearmed(id, n);
+    await tab.mouse.up();
     await frames();
     assert.equal(await attr(id, 'data-tracking'), 'true', 'releasing the hold keeps the new watch');
     assert.equal(watches.length, n + 1, 'the hold and the window close start one watch');
     await kept(id);
+  },
+  async hold_resume_race() {
+    const id = await open();
+    await arm(id);
+    const saved = await stored();
+    await hold(id, false);
+    await cleared();
+    // A plain reload whose answer is held: the card stays answered and idle,
+    // with the intent back as another frame of the tab would put it.
+    const answer = await holdPreview(file);
+    await refresh(id).click();
+    await answer.asked();
+    await remember(saved);
+    const n = watches.length;
+    assert.equal(await attr(id, 'data-tracking'), 'false');
+    // Frame callbacks wait while paused, so the hold cannot finish before the
+    // answer has resumed the watch.
+    await page.evaluate(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      window.__held = [];
+      window.requestAnimationFrame = cb => window.__pause ? (window.__held.push(cb), 0) : raf(cb);
+    });
+    await press(id, async () => {
+      await watchHold(id);
+      await page.evaluate(() => { window.__pause = true; });
+    });
+    answer.release();
+    await rearmed(id, n);
+    assert.deepEqual(await page.evaluate(() => [window.__hold.began.tracking, window.__hold.ended]), ['false', false], 'the watch resumed under the hold');
+    await page.evaluate(() => { window.__pause = false; window.__held.splice(0).forEach(cb => requestAnimationFrame(cb)); });
+    await holdEnded();
+    await tab.mouse.up();
+    await frames();
+    assert.equal(await attr(id, 'data-tracking'), 'true', 'a hold that began as a start does not stop');
+    assert.equal(watches.length, n + 1);
+    assert.equal(openSockets().length, 1);
+    await kept(id);
+    write(file, 'edited after the hold\n');
+    await shows(id, 'edited after the hold');
   },
   async malformed_store() {
     const id = await open();
