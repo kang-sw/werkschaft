@@ -118,7 +118,7 @@ An open top-level hosted lead can open a file preview or an explorer card on its
 - At `15a045a394`: frontend build, typecheck and 5,551 tests; the headless `TestCardOpenBrowser`; board parity, CSS collision and asset guards. `TestScriptLineStartMetadata` fails, as it does without the page code.
 - On the repaired code: `internal/mcp` in three shards (3,625 passed, 12 skipped).
 - At `ecc70b135f`: all `TestCardOpen` tests three times under `-race`; the two reworked tests 30 times.
-- Removing a guard makes a test fail in 125 of 126 tried mutations. The one that survives is a second outside check that only a file-system race can reach.
+- Removing a guard makes a test fail in 126 of 127 tried mutations. The one that survives is a second outside check that only a file-system race can reach.
 - Review: four large lenses on the whole range, then a second correctness round on the repair, which was clean. The test-only commit `ecc70b135f` came after that round.
 
 **Known limits**
