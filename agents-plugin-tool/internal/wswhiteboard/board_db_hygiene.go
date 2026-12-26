@@ -28,6 +28,12 @@ const (
 	hygienePinned = "pinned"
 )
 
+// HygieneWindowOpen reports whether a notice sent at sent still holds back the
+// next one at now.
+func HygieneWindowOpen(sent, now time.Time) bool {
+	return !sent.After(now) && sent.Add(hygieneInterval).After(now)
+}
+
 const hygieneReceiptsDDL = `CREATE TABLE IF NOT EXISTS hygiene_receipts (
 		reply_id TEXT PRIMARY KEY,
 		sent_at TEXT NOT NULL,
