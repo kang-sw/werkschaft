@@ -177,7 +177,7 @@
 }
 
 .au-tok {
-  min-width: 34px;
+  min-width: 84px;
   text-align: right;
   color: var(--conv-trace-dim);
 }
