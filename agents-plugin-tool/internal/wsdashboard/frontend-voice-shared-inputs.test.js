@@ -175,6 +175,7 @@ function makeEnv() {
   const win = new Target();
   const doc = new Target();
   const html = new Node_("html");
+  html.setAttribute("data-sysopen", "1");
   const body = new Node_("body");
   html.appendChild(body);
   Object.assign(doc, { hidden: false, documentElement: html, body, defaultView: win });
@@ -226,6 +227,9 @@ function makeEnv() {
     window: win, document: doc, navigator: win.navigator, Event: win.Event, Promise, Error, Math, JSON, Object, String, Array,
     Blob, TextDecoder, TextEncoder, AbortController, ArrayBuffer, DataView, Float32Array, Uint8Array, console, setTimeout, clearTimeout
   });
+  const capWin = { document: doc, addEventListener() {} };
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-frontend-capture.js"), vm.createContext({ window: capWin, document: { documentElement: html, addEventListener() {} } }));
+  win.wsIsLocalViewer = capWin.wsIsLocalViewer;
   vm.runInContext(pttJS, ctx);
   vm.runInContext(voiceJS, ctx);
 

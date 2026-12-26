@@ -290,6 +290,7 @@
   function wsBootstrapDisabledHarnessBadges() {
     if (typeof wsDisabledHarnessNames !== "function" || wsDisabledHarnessNames().length) wsApplyDisabledHarnessBadges();
     if (wsBadgeBootstrapStarted) return;
+    if (typeof window.wsIsLocalViewer !== "function" || !window.wsIsLocalViewer(doc)) return;
     wsBadgeBootstrapStarted = true;
     if (typeof tkFetch !== "function") return;
     var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;

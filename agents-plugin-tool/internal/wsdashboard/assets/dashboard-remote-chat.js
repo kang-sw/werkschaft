@@ -40,6 +40,7 @@
   var rcObservers = new Set(), rcRefreshPromise = null;
   function rcNotify() { rcObservers.forEach(function (fn) { fn(); }); }
   function rcRefreshDirectory(force) {
+    if (typeof window.wsIsLocalViewer !== "function" || !window.wsIsLocalViewer()) return Promise.resolve();
     if (!force && rcRefreshPromise) return rcRefreshPromise;
     var startRev = remoteBindingRevision;
     var pending = fetch("/api/remote/sessions", { credentials: "same-origin", cache: "no-store" }).then(function (response) {

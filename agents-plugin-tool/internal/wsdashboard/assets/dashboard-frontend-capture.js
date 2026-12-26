@@ -1,11 +1,22 @@
 /* Frontend capture: tiny bounded in-memory ring of console warnings/errors, script/resource errors,
    unhandled rejections, CSP violations and page lifecycle events. Loaded first in every page head
-   (inline in the shell, an immutable external file in session frames). The manual dump reads snapshots.
-   Early recovery subscribes to deltas and owns all automatic reporting. */
+   (inline in the shell, an immutable external file in session frames). Also defines window.wsIsLocalViewer
+   above the WsFrontendLog early return so early recovery and later scripts share one local-viewer check.
+   The manual dump reads snapshots. Early recovery subscribes to deltas and owns all automatic reporting. */
 (function () {
   "use strict";
   var w = window;
-  if (!w || w.WsFrontendLog) return;
+  if (!w) return;
+  if (typeof w.wsIsLocalViewer !== "function") {
+    w.wsIsLocalViewer = function (doc) {
+      try {
+        var d = doc || w.document;
+        var r = d && d.documentElement;
+        return !!(r && typeof r.hasAttribute === "function" && r.hasAttribute("data-sysopen"));
+      } catch (e) { return false; }
+    };
+  }
+  if (w.WsFrontendLog) return;
   var CAP = 500, ARG_MAX = 400, ENTRY_MAX = 1500, STACK_MAX = 800;
   var ring = new Array(CAP), head = 0, count = 0, seq = 0, dropped = 0;
   var startedAt = Date.now(), listeners = new Set();

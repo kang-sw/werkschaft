@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 27ee14fecb802381
 sage-review-completeness-reviewed: 27ee14fecb802381
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # A read-only LAN page calls routes that only a local page may use
@@ -264,3 +265,32 @@ Verification:
   if the browser lane's allow-list names `TestGalleryGlobalPanelsBrowser` or
   `TestExecCompletionRowBrowser` under this stem when closing, remove those
   entries (otherwise note in the Result that the allow-list has not landed yet).
+
+### Result (43692c0f32) - 2026-12-27
+
+Landed client-side T0 LAN read-only guards (`98e9524f58`, `7634821364`, `43692c0f32`) with zero server route, status code, or access rule changes:
+
+- **Shared local-viewer helper:** Defined `window.wsIsLocalViewer(doc)` once at the top of `agents-plugin-tool/internal/wsdashboard/assets/dashboard-frontend-capture.js` (above the `WsFrontendLog` early return, loaded first in `<head>` on `session`, `shell`, and `index`) using `documentElement.hasAttribute("data-sysopen")` without emitting the literal `data-sysopen="1"` substring. Verified `/settings` and Rig Studio load none of the guarded scripts.
+- **Guarded ambient callers (6):**
+  1. `assets/dashboard-stream-patches.js` (`wsBootstrapDisabledHarnessBadges` -> `/api/config/snapshot?scope=global`)
+  2. `assets/dashboard-http-auth-requests.js` (auto-start, `start()`, `load()` -> `/api/http-auth/requests`)
+  3. `frontend/src/frontend-recovery/http.ts` + `capture.ts` (`localFetch` -> `/api/frontend-errors`)
+  4. `assets/dashboard-voice-controller.js` (`refreshCapabilities` -> `/api/voice/capabilities`, covering composer and `dashboard-voice-field.js`); removed `/api/voice/capabilities` from `BASELINE` in `testdata/gallery-global-panels.browser.cjs:12`
+  5. `assets/dashboard-weather-feed.js` (`connect()`, `fetchState()` -> `/api/weather/state`)
+  6. `assets/dashboard-remote-chat.js` (`rcRefreshDirectory()` -> `/api/remote/sessions`, caught by bounded ambient sweep because `page_routes.go:618` emits `data-remote-bridge="1"` on LAN while `remote_chat_routes.go:316` requires `localViewer`)
+- **Bounded ambient-fetch sweep summary:**
+  - Guarded unconditionally on LAN load: the 6 callers above.
+  - Already gated on `data-sysopen`, `localStream`, or template flags: `/api/account/status` (`dashboard-rail.js:95`), `/api/updates` (`updates-popover.ts`), `/api/alerts/history` (SSE gated by `localStream` at `sse_stream.go:179`), `/api/daemon/grants` (`daemonBridgeEnabled` at `dashboard-stream-reload.js:298`), `/api/locks` and ephemeral routes (template-gated), `dashboard-voice-meeting.js:157`.
+  - Intentionally allowed for LAN viewers by server routes: `/api/companion/focus` and messenger/presence (`companionSignalViewer`), `/api/companion/packs`, `/api/scenery/packs`, `GET /api/gallery/global-panels`.
+  - On-demand / conditional (not fired on LAN page load): `/api/self/latency-log`, `/api/companion/agents`, `/api/release-notes`, `/api/account/consent`, `/api/config/tier-routing`, and `dashboard-session-hire.js:77` (`/session-hire`, fires only if a hire request arrives while a LAN page is open; the 404 also tells the queue to display its LAN note).
+- **`ResizeObserver` report origin:** Chromium synthesizes stackless native `error` events (`"ResizeObserver loop completed with undelivered notifications."`) during initial shell/frame/gallery layout on the 1440×900 viewport. `frontend-recovery/capture.ts` records them as non-fatal diagnostics and previously POSTed them to `/api/frontend-errors` because `http.ts` checked only `location.hostname` (which matched `127.0.0.1` via the httptest LAN proxy) instead of `wsIsLocalViewer`. Because native browser ResizeObserver loop errors carry no JS stack, attributing a single observer among the ~30 active observers was not pinpointed (fixing it is out of scope).
+- **`TestExecCompletionRowBrowser` findings & handoff:**
+  - Baseline run confirmed the two LAN 403s at `testdata/exec-completion-row.browser.cjs:68` were `/api/config/snapshot?scope=global` (shell + session iframe), alongside 404s on `/api/voice/capabilities` (x2) and `/api/http-auth/requests`.
+  - With this change, Step 1 (LAN read-only view, lines 55–68) passes with 0 LAN errors (`assert.deepEqual(lanErrors, [], ...)` green).
+  - Step 2 (localhost live session, line 102) fails deterministically (`locator('details.exec-notice[data-exec-id="exec_done_ok"]').first().locator('.wake-body')` stayed hidden after `summary.click()`, Timeout 5000ms; reproduced alone after initial run under load avg 12.50): commit `0d778f3225` moved `details.exec-notice > summary` clicks to `#d-conv-pop` (`dashboard-audit-rows-sync.js:492`, `dashboard-audit-rows-pop.js:110-130`) instead of expanding `<details>` inline, while `testdata/exec-completion-row.browser.cjs:101-161` and `dashboard-bg-exec-monitor.js:621` / `dashboard-bg-exec-monitor-state.js:287` still expect `details.exec-notice[open]`. Confirmed out of scope by lead for a separate follow-up ticket.
+- **Allow-list handoff (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`):** No allow-list has landed on base `5924aec594`; once it lands, `TestGalleryGlobalPanelsBrowser` can be removed while `TestExecCompletionRowBrowser` remains allow-listed until the follow-up ticket lands.
+- **Tests & verification (on final code HEAD `43692c0f32`):**
+  - Updated local-viewer fixtures and added non-local zero-fetch coverage across all 6 callers (`reporter.test.ts`, `companion-remote-toggle.test.ts`, `frontend-harness-switch.test.js`, `testdata/harness-switch-env.cjs`, `frontend-voice*.test.js`, `frontend-companion-input-wiring.test.js`, `frontend-companion-stage-window.test.js`, `testdata/gallery-launch.test.cjs`, `testdata/http-auth-requests.test.cjs`, `testdata/http-auth-fake-dom.cjs`, `scripts/test-companion-remote-browser.mjs`, `testdata/frontend-recovery.browser.cjs`, `testdata/gallery-global-panels.browser.cjs`).
+  - `node agents-plugin-tool/frontend/build.mjs` + `npm run --prefix agents-plugin-tool/frontend verify`: typecheck PASS, 5,582 `frontend/src` tests PASS, 2,644 `wsdashboard` Node tests PASS, 58 `wswhiteboard` Node tests PASS, `TestFrontendSourceContract` PASS; `TestJSTestwaitRatchet` failed only on the two pre-existing `23f370f2d2` files (`exec-hud-review.browser.cjs`, `exec-hud.browser.cjs`, repaired on develop `4e414a977b`), 0 findings in touched files.
+  - `WS_REQUIRE_FRONTEND_BUILD=1` browser & contract tests on `43692c0f32`: `TestGalleryGlobalPanelsBrowser` PASS (35.90s, scenario 4b zero errors), `TestFrontendRecoveryBrowser` PASS (11.69s), `TestCompanionRemoteToggleBrowser` PASS (3.26s, dark + light), `TestSessionPageOffersSystemOpenToLocalViewersOnly` PASS (0.13s), `TestBoardJSONGoldenParity` PASS (0.17s), `TestCSSClassesDoNotCollideAcrossModules` PASS (0.03s), `TestScriptLineStartMetadata` PASS (0.19s, ran).
+  - Full 4-lens `:large` code review (`claude.large`) completed over `5924aec594..43692c0f32` (Round 1 `correctness`/`performance` clean; Round 1 Important `scripts/test-companion-remote-browser.mjs` fixed in `43692c0f32`; Round 2 `fit`/`test` clean).

@@ -28,8 +28,11 @@ function req(id, extra, recipe) {
 }
 
 function harness(routes, extra) {
-  const doc = makeDoc();
+  const doc = makeDoc({ local: !extra || extra.local !== false });
   const win = makeWin();
+  win.document = doc;
+  const captureSb = loadAsset('dashboard-frontend-capture.js', { document: doc, addEventListener() {} });
+  win.wsIsLocalViewer = captureSb.wsIsLocalViewer;
   win.WsHTTPAuthModal = Modal;
   const top = doc.createElement('div');
   doc.body.appendChild(top);
@@ -69,7 +72,7 @@ function harness(routes, extra) {
     clearInterval: (id) => timers.delete(id),
   };
   Object.assign(env, extra || {});
-  const sb = loadAsset('dashboard-http-auth-requests.js', { WsHTTPAuthModel: Model, document: doc });
+  const sb = loadAsset('dashboard-http-auth-requests.js', { WsHTTPAuthModel: Model, document: doc, wsIsLocalViewer: win.wsIsLocalViewer });
   assert.equal(sb.wsHTTPAuthRequests, undefined, 'no auto-start without wsT');
   const ctrl = sb.WsHTTPAuthRequests.create(env);
   const q = (sel) => doc.body.querySelector(sel);
@@ -306,4 +309,49 @@ test('a transient load failure shows in the queue without leaking placeholders',
   assert.deepEqual(cards(h), ['a'], 'last good list stays');
   const text = all(h.doc.body).map((n) => n.textContent).join('\n');
   assert.ok(!/undefined|\{0\}/.test(text), 'no placeholder leaks');
+});
+
+test('non-local viewer without data-sysopen skips auto-start, start, load, listeners and polling', async () => {
+  const h = harness({ 'GET /requests': { data: { requests: [req('a')] } } }, { local: false });
+  await h.ctrl.start();
+  await h.ctrl.load();
+  assert.equal(h.count('GET', '/requests'), 0, 'non-local create().start()/load() makes zero fetches');
+  assert.equal(h.intervals().length, 0, 'non-local viewer starts no poll interval');
+  assert.equal(h.win.count('ws:http-auth-changed'), 0, 'non-local viewer registers no change listener');
+
+  for (const local of [false, true]) {
+    const doc = makeDoc({ local });
+    const top = doc.createElement('div');
+    doc.body.appendChild(top);
+    const hire = doc.createElement('button');
+    hire.id = 'd-hire-badge';
+    top.appendChild(hire);
+    const fetched = [];
+    const timers = [];
+    const cap = loadAsset('dashboard-frontend-capture.js', { document: doc, addEventListener() {} });
+    const { tr } = makeTr(EN);
+    const sb = loadAsset('dashboard-http-auth-requests.js', {
+      WsHTTPAuthModel: Model,
+      document: doc,
+      wsT: tr,
+      wsTn: (key, n) => tr(key + (n === 1 ? '.one' : '.other'), n),
+      wsIsLocalViewer: cap.wsIsLocalViewer,
+      fetch: async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => ({ requests: [] }) }; },
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: (fn, ms) => { timers.push(ms); return 1; },
+      clearInterval() {},
+    });
+    if (local) {
+      assert.ok(sb.wsHTTPAuthRequests, 'local viewer auto-starts');
+      assert.deepEqual(fetched, ['/api/http-auth/requests']);
+      assert.deepEqual(timers, [20000]);
+    } else {
+      assert.equal(sb.wsHTTPAuthRequests, undefined, 'non-local viewer skips auto-start');
+      assert.deepEqual(fetched, []);
+      assert.deepEqual(timers, []);
+    }
+  }
 });
