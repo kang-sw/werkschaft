@@ -313,7 +313,7 @@ async function galleryPack(page, render) {
   const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#bgal .gal-dot.empty').click();
   await frame.locator('#bgal .gal-plus .gl-scenery-toggle').click();
-  await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack?.id === 'meadow',
+  await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack?.id === 'pasture',
     null, 'gallery-only pack mounted');
   const canvas = page.locator('#ws-scenery-portal canvas');
   if (render === 'main') {
@@ -344,7 +344,7 @@ async function galleryPack(page, render) {
   await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack === null,
     null, 'gallery returns to legacy ground');
   await page.locator('#ws-scenery-portal .gl-scenery-toggle').click();
-  console.log('ok gallery-only meadow fixture renders through renderFrame and removal restores legacy (' + render + ')');
+  console.log('ok gallery-only pasture fixture renders through renderFrame and removal restores legacy (' + render + ')');
 }
 
 (async () => {

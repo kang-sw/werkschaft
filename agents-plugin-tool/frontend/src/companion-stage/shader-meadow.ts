@@ -15,9 +15,12 @@ const float EYE = ${f(MEADOW_CAMERA.eye)};
 const float CLIMB = ${f(MEADOW_CAMERA.climb)};
 const float DROP = ${f(MEADOW_VALLEY.drop)};
 const float RISE = ${f(MEADOW_VALLEY.rise)};
+// Gallery pointer parallax, never set on the stage (0): xy shift the eye in metres,
+// zw pan and tilt the base pass in tangent units (the host pans the meshes' uProjection).
+uniform vec4 uParallax;
 float meadowEye(float elev){ return EYE + CLIMB * elev; }
 float meadowTilt(float elev){ return ${f(MEADOW_CAMERA.tilt)} + ${f(MEADOW_CAMERA.pitch)} * elev; }
-vec3 meadowCam(float elev){ return vec3(0.0, meadowEye(elev), 0.0); }
+vec3 meadowCam(float elev){ return vec3(uParallax.x, meadowEye(elev) + uParallax.y, 0.0); }
 vec2 knoll(float th){
   return vec2(0.128 + 0.040 * sin(2.7 * th + 0.5) + 0.012 * sin(6.1 * th + 2.0), 0.0115);
 }
@@ -104,7 +107,7 @@ layout(location = 0) in vec2 aPos;
 flat out vec4 pView; // eye height, tilt, one pixel in tangent units, elevation gain
 void main(){
   meadowPalette();
-  pView = vec4(meadowEye(uWin.w), meadowTilt(uWin.w), 1.0 / (F * uWin.y * uDpr), CLIMB * uWin.w);
+  pView = vec4(meadowEye(uWin.w) + uParallax.y, meadowTilt(uWin.w), 1.0 / (F * uWin.y * uDpr), CLIMB * uWin.w + uParallax.y);
   gl_Position = vec4(aPos, 0.99999, 1.0);
 }
 `;
@@ -259,10 +262,13 @@ vec3 valley(float th, float z, float dzdy, float px, float zc){
 
 void main(){
   vec2 q = viewQ();
-  vec3 rd = viewRay(q, pView.y);
+  vec3 rd = viewRay(q + F * uParallax.zw, pView.y);
   float th = rd.x / rd.z, y = rd.y / rd.z, px = pView.z;
   vec2 k = knoll(th);
   float eye = pView.x, bm = y + k.x, disc = bm * bm - 4.0 * k.y * eye;
+  // a sideways eye finds the knoll at tk: one step from its depth along th
+  float tk = th + uParallax.x / max(2.0 * eye / (sqrt(max(disc, 0.0)) - bm), ZNEAR);
+  k = knoll(tk); bm = y + k.x; disc = bm * bm - 4.0 * k.y * eye;
   float yKnoll = -k.x - 2.0 * sqrt(k.y * eye);
   float b = valleyB(th), drop = DROP + pView.w;
   float zc = 158.0 + 14.0 * sin(2.9 * th + 1.0);
@@ -307,16 +313,16 @@ void main(){
   if (y < yCrest + px && y > yKnoll - px) {
     float bv = b - y;
     float z = (sqrt(bv * bv + 4.0 * RISE * drop) - bv) / (2.0 * RISE);
-    col = mix(col, valley(th, min(z, zc), 1.0 / (RISE + drop / (z * z)), px, zc), edge(yCrest - y, px));
+    col = mix(col, valley(th + uParallax.x / z, min(z, zc), 1.0 / (RISE + drop / (z * z)), px, zc), edge(yCrest - y, px));
     gl_FragDepth = depthFromVz(z * 1.012 + 0.3, ZNEAR, ZFAR);
   }
   if (y < yKnoll + 9.0 * px) {
     float z = 2.0 * eye / (sqrt(max(disc, 0.0)) - bm);
-    vec2 cell = bladeCell(px), at = vec2(th * z, z);
-    float along = windAlong(at), gust = gustAt(along, at.x), sway = 0.75 * gust + 0.10 * sin(uTime * 3.8 + along * 1.8 + 9.0 * th);
-    float cov = edge(yKnoll + (9.0 * fringe(th, y - yKnoll, 0.35 + 0.80 * gust, cell) - 0.5) * px - y, px);
-    float g = grain(turfAt(th, z, 0.35), 2.0 * px);
-    vec2 blade = sward(vec2(th, -EYE / z), vec2(1.1, 1.4) * cell, 1.3 + 0.6 * g, sway, px);
+    vec2 cell = bladeCell(px), at = vec2(tk * z, z);
+    float along = windAlong(at), gust = gustAt(along, at.x), sway = 0.75 * gust + 0.10 * sin(uTime * 3.8 + along * 1.8 + 9.0 * tk);
+    float cov = edge(yKnoll + (9.0 * fringe(tk, y - yKnoll, 0.35 + 0.80 * gust, cell) - 0.5) * px - y, px);
+    float g = grain(turfAt(tk, z, 0.35), 2.0 * px);
+    vec2 blade = sward(vec2(tk, -EYE / z), vec2(1.1, 1.4) * cell, 1.3 + 0.6 * g, sway, px);
     float close = ss(0.10, 0.40, 1.0 - k.y * z * z / eye);
     vec3 turfCol = knollCol(at) * (0.76 + 0.48 * g) * mix(0.70, 1.0, close) * (1.0 + close * (1.0 - 0.6 * pSeason.y) * (1.10 * (blade.x - 0.42) + 0.35 * (blade.y - 0.5)));
     col = mix(col, air(turfCol, pMist, z), cov);

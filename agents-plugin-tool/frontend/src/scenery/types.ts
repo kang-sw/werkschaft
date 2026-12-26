@@ -189,7 +189,15 @@ export interface GroundCameraDefaults {
   pitch: number;
   fovYDeg: number;
 }
+export interface SeasonPhase {
+  from: SeasonId;
+  to: SeasonId;
+  t: number;
+}
+
 export interface GroundFrameInput {
+  /** Continuous calendar blend, pinned to an anchor by a seasonal preset. */
+  seasonPhase?: SeasonPhase;
   dt: number;
   elapsed: number;
   width: number;
@@ -238,6 +246,8 @@ export interface SceneryInitStats {
   maxTaskMs: number;
   totalInitMs: number;
   stages: SceneryInitStage[];
+  /** Set when the requested ground id is unknown and the default ground was mounted instead. */
+  groundFallback?: { requested: string; resolved: string };
 }
 export interface SceneryHostStats {
   tier?: SkyTier;

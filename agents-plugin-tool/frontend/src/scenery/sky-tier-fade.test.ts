@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSkyBase, createSkyBaseAsync} from './sky-base.ts';
 import {createSkyFade, createSkyFrameClock} from './sky-fade.ts';
-import {createUnitTargets, supportsHiResTier, selectInitialTier, evaluateTierCandidate,
+import {createUnitTargets, warmUpDimensions, warmUpUnit, supportsHiResTier, selectInitialTier, evaluateTierCandidate,
   TIER_PROMOTE_PIXELS, TIER_DEMOTE_PIXELS, TIER_HOLD_MS, TIER_MIN_GL_SIZE} from './sky-tier.ts';
 import {resolveSkyProfile, ABOVE_CLOUD_SEA_ENABLED_LAYERS} from './sky-profile.ts';
 import type {ConcreteSkyArchetypeId} from './types.ts';
 import {SKY_BASE_GLSL, SNIPPET_UNIFORMS} from './sky-shaders-contract.ts';
 import type {SkyLayerName} from './sky-profile.ts';
-import {MORPH_FADE, QUALITY, TRANSITION_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED} from './sky-presets.ts';
+import {MORPH_FADE, QUALITY, TRANSITION_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED, SHADOW_UNIT} from './sky-presets.ts';
 import type {SkyParams, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {createSkySnapshots} from './sky-bake-setup.ts';
 import {phaseDelta} from './sky-draw.ts';
@@ -154,7 +154,7 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
     assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.0124, 0.006, 0.006]);
     assert.ok(draws(calls).every(c => [2, 5, 8, 11, 12, 13, 14].map(fbForTarget).includes(c.framebuffer)));
     assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(3, 7).map(c => c.args),
-      [[0, 0, 256, 64], [0, 0, 512, 128], [0, 0, 512, 128], [0, 0, 128, 128]]);
+      [[0, 0, 257, 65], [0, 0, 513, 129], [0, 0, 513, 129], [0, 0, 129, 129]]);
     const blits = calls.filter(c => c.name === 'blitFramebuffer');
     assert.deepEqual(blits.map(c => c.args), [
       [0, 0, 256, 64, 0, 0, 1024, 256, gl.COLOR_BUFFER_BIT, gl.LINEAR],
@@ -852,5 +852,67 @@ test('preview resolves in four seconds; full rotation stays within ten and compa
       if (fps === 60) assert.ok(idleFrames > 0);
       sky.dispose();
     }
+  }
+});
+
+// Texel-level model of the warm-up: the scratch starts with garbage (NaN), draws shade
+// only the covered fragments, and LINEAR blits clamp at the framebuffer edge, not at
+// the source rectangle.
+function texelGL(w: number, h: number) {
+  interface Fb {texels: number[]}
+  const make = (): Fb => ({texels: new Array<number>(w * h).fill(NaN)});
+  const shade = (x: number, y: number) => x + y * 1000;
+  let read: Fb | null = null, draw: Fb | null = null, scissoring = false;
+  let viewport = [0, 0, 0, 0], scissor = [0, 0, 0, 0];
+  const gl = {
+    DRAW_FRAMEBUFFER: 'draw', READ_FRAMEBUFFER: 'read', SCISSOR_TEST: 'scissor', TRIANGLES: 'triangles',
+    COLOR_BUFFER_BIT: 'color', LINEAR: 'linear', NEAREST: 'nearest',
+    isContextLost: () => false,
+    bindFramebuffer: (target: string, fb: Fb | null) => { if (target === 'read') read = fb; else draw = fb; },
+    viewport: (...rect: number[]) => { viewport = rect; },
+    scissor: (...rect: number[]) => { scissor = rect; },
+    enable: () => { scissoring = true; },
+    disable: () => { scissoring = false; },
+    drawArrays() {
+      const rects = scissoring ? [viewport, scissor] : [viewport];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        if (rects.every(([rx, ry, rw, rh]) => x >= rx! && x < rx! + rw! && y >= ry! && y < ry! + rh!)) draw!.texels[y * w + x] = shade(x, y);
+      }
+    },
+    blitFramebuffer(sx0: number, sy0: number, sx1: number, sy1: number,
+      dx0: number, dy0: number, dx1: number, dy1: number, _mask: string, filter: string) {
+      assert.notEqual(read, draw);
+      const taps = (at: number, size: number): [number, number][] => {
+        if (filter === 'nearest') return [[Math.min(size - 1, Math.floor(at)), 1]];
+        const base = Math.floor(at - 0.5), frac = at - 0.5 - base;
+        const clamp = (i: number) => Math.max(0, Math.min(size - 1, i));
+        return [[clamp(base), 1 - frac], [clamp(base + 1), frac]];
+      };
+      for (let y = dy0; y < dy1; y++) for (let x = dx0; x < dx1; x++) {
+        const xs = taps(sx0 + (x + 0.5 - dx0) * (sx1 - sx0) / (dx1 - dx0), w);
+        const ys = taps(sy0 + (y + 0.5 - dy0) * (sy1 - sy0) / (dy1 - dy0), h);
+        let value = 0;
+        for (const [tx, wx] of xs) for (const [ty, wy] of ys) if (wx * wy) value += read!.texels[ty * w + tx]! * wx * wy;
+        draw!.texels[y * w + x] = value;
+      }
+    },
+  };
+  return {gl: gl as unknown as WebGL2RenderingContext, make, shade};
+}
+
+test('a warm-up upscale never filters an uninitialized scratch texel into the output', () => {
+  const units = [{index: 0, spec: {}, w: 16, h: 8}, {index: SHADOW_UNIT, spec: undefined, w: 256, h: 256}];
+  for (const size of units) {
+    const {gl, make, shade} = texelGL(size.w, size.h);
+    const target = () => ({fbo: make()});
+    const unit = {...size, texelRad: 0, B: target(), S: target()} as unknown as SkyUnit;
+    const {w, h, upscale} = warmUpDimensions(unit);
+    assert.ok(upscale);
+    warmUpUnit(gl, unit, {} as SkySnapshot, () => {});
+    const texels = (unit.B.fbo as unknown as {texels: number[]}).texels;
+    assert.deepEqual(texels.flatMap((v, i) => Number.isFinite(v) ? [] : [[i % size.w, Math.floor(i / size.w)]]).slice(0, 4), []);
+    // Interior texels are still filtered between source samples.
+    const x = 5, y = 3;
+    assert.equal(texels[y * size.w + x], shade((x + 0.5) * w / size.w - 0.5, (y + 0.5) * h / size.h - 0.5));
   }
 });

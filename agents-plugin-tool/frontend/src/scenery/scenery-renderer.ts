@@ -8,7 +8,7 @@ import type { InitTasks, ParallelCompile } from './init-tasks.ts';
 import { GALLERY_DISPLAY } from './gallery-atmosphere.ts';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
 import { buildCamera, clamp, DEG, dampAngle } from './math-utils.ts';
-import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
+import { defaultGroundRegistry, resolveGroundId } from './ground-registry.ts';
 import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import type { EvaluatedRuntimeBlend } from './runtime-blend.ts';
@@ -17,6 +17,9 @@ import { createSceneryPackHost } from './pack-host.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { GroundFrameInput, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStage, SceneryInitStats } from './types.ts';
 import type { OverlayYieldSignal } from '../lib/overlay-yield.ts';
+
+const NATIVE_MAX_DPR = 1.25;
+const NATIVE_ACTIVE_FPS = 30;
 
 /** Context attributes every scenery canvas (DOM or offscreen) requests. */
 export const SCENERY_GL_FLAGS: Readonly<WebGLContextAttributes> = Object.freeze({
@@ -159,8 +162,12 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     input.pointerX = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * .5 + .5;
     input.pointerY = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * .5 + .5;
     input.pointerActive = true;
-    // Mark recent pointer interaction for active/idle pacing without waking a suspended loop.
-    lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1;
+    markInput();
+  }
+  function markInput() {
+    // DOM pointer moves also call userActivity. Keep both paths in the
+    // current frame slot. A change from idle to active already wakes a draw.
+    lastActivityMs = clock; idle = false; precipOnly = false;
     pulseAmbientPause();
   }
   let started = false;
@@ -193,13 +200,19 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   function validSize(dpr: number) {
     return rawW > 0 && rawH > 0 && dpr > 0 && Number.isFinite(rawW * rawH * dpr * dpr);
   }
+  // Choose the tier before enforcing its pixel ceiling. Tier 1's ceiling
+  // is below the promotion threshold, so using it here would lock out tier 2.
+  function cappedDpr(dpr: number, packed: boolean, fallback = Infinity) {
+    const native = hiResSupported && !packed && (ground?.id ?? options.groundId) !== 'neutral';
+    return Math.min(dpr, native ? NATIVE_MAX_DPR : fallback);
+  }
   function initialTier(dpr = surface.devicePixelRatio()) {
     initialTierResolved = staged ? validSize(dpr) : rawW > 0 && rawH > 0;
-    return staged && !initialTierResolved ? 1 : selectInitialTier(rawW, rawH, dpr, hiResSupported);
+    return staged && !initialTierResolved ? 1 : selectInitialTier(rawW, rawH, cappedDpr(dpr, !!packs.pack()), hiResSupported);
   }
   function candidateTier(current: SkyTier, dpr = surface.devicePixelRatio()) {
     if (staged && !validSize(dpr)) return current;
-    return evaluateTierCandidate(current, rawW, rawH, dpr, hiResSupported);
+    return evaluateTierCandidate(current, rawW, rawH, cappedDpr(dpr, !!packs.pack()), hiResSupported);
   }
   async function stageTier(target: Sky, tier: SkyTier) {
     const epoch = initEpoch, controller = new AbortController();
@@ -360,7 +373,11 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       frames, fpsMode: visible() && (!reduced || packs.pending() || !!sky?.isTransitioning()) ? fpsMode() : 0, idle, seed: s.seed,
       archetype: sceneryAttributes(s).archetype, width, height, pack: packs.pack() };
   }
-  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : hiResSupported && !packs.pack() && !precipOnly ? 60 : 30, cadence?.active ? cadence.fps : 0); }
+  function fpsMode() {
+    const cadence = packs.cadence();
+    const active = hiResSupported && !packs.pack() && !precipOnly ? NATIVE_ACTIVE_FPS : 30;
+    return Math.max(reduced || idle ? 6 : active, cadence?.active ? cadence.fps : 0);
+  }
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
     return { ready: false, failed: false, contextLost: lost, parallelCompile: false, taskCount: 0, maxTaskMs: 0, totalInitMs: 0, stages: [] };
@@ -430,7 +447,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     const skyOptions = () => ({
       tier: initialTier(), display: GALLERY_DISPLAY,
     });
-    const registry = options.registry ?? defaultGroundRegistry, groundId = options.groundId ?? DEFAULT_GROUND_ID;
+    const registry = options.registry ?? defaultGroundRegistry, groundId = resolveGroundId(registry, options.groundId);
+    if (options.groundId !== undefined && options.groundId !== groundId) current.groundFallback = { requested: options.groundId, resolved: groundId };
     if (options.asyncInit) {
       // The first stage also yields: mount returns before any shader or mesh work.
       void (async () => {
@@ -530,11 +548,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     packDirty = false;
     scheduleTierCheck(true);
     const profile = sky.getProfile();
-    // Spend the existing pixel budget on native detail, including narrow docks.
-    // Preserve external pack budgets and the low-capability fallback.
     const pack = packs.pack();
-    const native = hiResSupported && !pack && ground.id === DEFAULT_GROUND_ID;
-    const dpr = Math.min(surface.devicePixelRatio(), native ? 2 : profile.maxDpr,
+    const dpr = Math.min(cappedDpr(surface.devicePixelRatio(), !!pack, profile.maxDpr),
       Math.sqrt(profile.maxBackingPixels / (width * height)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
     if (canvas.width !== w) canvas.width = w;
@@ -552,6 +567,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.05, .07, .11, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     input.dt = dt; input.elapsed = elapsed; input.width = canvas.width; input.height = canvas.height;
+    input.seasonPhase = s.seasonPhase;
     input.dragging = dragging(); input.reducedMotion = reduced;
     renderer.resize?.(canvas.width, canvas.height); renderer.update?.(elapsed, dt, sky.getEnvironmentState());
     if (renderer.renderFrame) {
@@ -649,7 +665,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       activity(); wake(true);
     },
     activity,
-    userActivity() { activity(); pulseAmbientPause(); },
+    userActivity() { markInput(); wake(); },
     isAmbientPaused: () => ambientPaused,
     wake,
     acceptsPointer: () => !reduced && visible() && !dragging(),

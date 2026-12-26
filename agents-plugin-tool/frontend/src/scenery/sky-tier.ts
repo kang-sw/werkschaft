@@ -159,11 +159,15 @@ export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkyS
   unit.B.snapshot = snap;
   setupUnit(unit, snap, PREVIEW_QUALITY, {w, h, texelRad});
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
-  gl.viewport(0, 0, w, h);
+  // The LINEAR upscale filters one texel past its source rectangle, into whatever
+  // S held before. Shade that guard column and row too.
+  const drawW = upscale ? w + 1 : w, drawH = upscale ? h + 1 : h;
+  gl.viewport(0, 0, drawW, drawH);
   gl.enable(gl.SCISSOR_TEST);
   try {
     for (let y = 0; y < h; y += TILE_H) {
-      gl.scissor(0, y, w, Math.min(TILE_H, h - y));
+      // The last strip takes the guard row with it, so the draw count stays.
+      gl.scissor(0, y, drawW, y + TILE_H < h ? TILE_H : drawH - y);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.disable(gl.SCISSOR_TEST);

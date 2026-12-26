@@ -92,7 +92,7 @@ test('every meadow pass stands on the same analytic terrain', () => {
 test('blades dissolve into the ground colour the knoll draws', () => {
   const body = main(meadow.MEADOW_GRASS_VERT);
   const terrain = main(meadow.MEADOW_BASE_FRAG);
-  assert.ok(terrain.includes('at = vec2(th * z, z);') && terrain.includes('knollCol(at)'));
+  assert.ok(terrain.includes('at = vec2(tk * z, z);') && terrain.includes('knollCol(at)'));
   assert.ok(body.includes('vec3 root = knollCol(xz);'));
   assert.match(body, /mix\(col, root, max\(melt,/);
   assert.match(body, /bladeH = aInstPos\.z .*\(1\.0 - melt\)/);

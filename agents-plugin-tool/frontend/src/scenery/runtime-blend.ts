@@ -1,6 +1,6 @@
 import { clamp, lerp, mod, smoothstep, TAU } from './math-utils.ts';
 import { blendTodState, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, SEASONS, WEATHER_MODES, wmoToWeatherState } from './sky-presets.ts';
-import type { WeatherStatePayload, RuntimeBlendFrame, TodId, SeasonId, SkyArchetypeId, RgbTuple } from './types.ts';
+import type { WeatherStatePayload, RuntimeBlendFrame, TodId, SeasonId, SeasonPhase, SkyArchetypeId, RgbTuple } from './types.ts';
 
 const TOD_ANCHORS: readonly [number, TodId][] = [
   [0, 'blue'], [5, 'blue'], [6.5, 'dawn'], [8.5, 'day'],
@@ -41,7 +41,7 @@ export function evaluateTodBlend(dateOrHour: Date | number,
 }
 
 /** UTC arithmetic on local civil dates avoids DST changing the seasonal phase. */
-export function evaluateSeasonBlend(date: Date) {
+export function evaluateSeasonPhase(date: Date) {
   const year = date.getFullYear();
   const origin = Date.UTC(year, 0, 1);
   const daysInYear = ((Date.UTC(year + 1, 0, 1) - origin) / 86400000) as 365 | 366;
@@ -57,14 +57,23 @@ export function evaluateSeasonBlend(date: Date) {
   while (i < anchors.length - 2 && dayOfYear >= anchors[i + 1]![0]) i++;
   const [start, from] = anchors[i]!, [end, to] = anchors[i + 1]!;
   const t = smoothstep(start, end, dayOfYear);
+  return { dayOfYear: dayOfYear + 1, daysInYear, from, to, t };
+}
+
+export function evaluateSeasonBlend(date: Date) {
+  return blendSeason(evaluateSeasonPhase(date));
+}
+
+function blendSeason({ dayOfYear, daysInYear, from, to, t }: ReturnType<typeof evaluateSeasonPhase>) {
   const a = SEASONS[from]!, b = SEASONS[to]!;
   const seasonLabel = t < 0.5 ? from : to;
   const seasonTintRgb = a.tint.map((c, j) => lerp(c, b.tint[j]!, t)) as RgbTuple;
-  return { dayOfYear: dayOfYear + 1, daysInYear, seasonTintRgb, seasonTint: seasonTintRgb,
+  return { dayOfYear, daysInYear, seasonTintRgb, seasonTint: seasonTintRgb,
     baseSnow: lerp(a.baseSnow, b.baseSnow, t), seasonNumId: SEASONS[seasonLabel]!.numId, seasonLabel };
 }
 
 export interface EvaluatedRuntimeBlend extends RuntimeBlendFrame {
+  seasonPhase: SeasonPhase;
   weatherState: WeatherStatePayload;
   seed: number;
   archetype: SkyArchetypeId;
@@ -95,10 +104,13 @@ export function evaluateRuntimeBlend(date: Date, elapsedSec: number,
     ? blendTodState(src.tod, src.tod, 0, env)
     : blendTodState(tod.from, tod.to, tod.t, env);
   if (src?.tod !== undefined) tod = { ...tod, todLabel: src.tod };
-  const season = evaluateSeasonBlend(date);
+  const phase = evaluateSeasonPhase(date);
+  const season = blendSeason(phase);
+  const anchor = src?.season ?? (weather === 'snow' ? 'winter' : undefined);
   const fixedSeason = src?.season !== undefined ? SEASONS[src.season] : undefined;
   const seed = src?.seed !== undefined ? normalizeSeed(src.seed) : userSeed ?? defaultDailySeed(date);
   return { ...paletteState,
+    seasonPhase: anchor ? { from: anchor, to: anchor, t: 0 } : phase,
     seasonTintRgb: fixedSeason ? [...fixedSeason.tint] : season.seasonTintRgb,
     seasonNumId: fixedSeason?.numId ?? season.seasonNumId,
     baseSnow: fixedSeason?.baseSnow ?? season.baseSnow,

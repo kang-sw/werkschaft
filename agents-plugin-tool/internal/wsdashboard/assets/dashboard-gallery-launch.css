@@ -37,16 +37,35 @@
 .gal-plus .gl-in { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 400 13px/1 var(--wb-sans); user-select: text; }
 .gal-plus .gl-go { flex: none; height: 32px; padding: 0 13px; border: 0; border-radius: 8px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 700 12.5px/1 var(--wb-sans); cursor: pointer; }
 .gal-plus .gl-go:disabled { opacity: .6; cursor: progress; }
-.gal-plus .gl-card:focus-visible, .gal-plus .gl-target-btn:focus-visible, .gal-plus .gl-in:focus-visible, .gal-plus .gl-go:focus-visible, .gal-plus .gl-scenery-pill:focus-visible, .gal-plus .gl-weather-hint:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-card:focus-visible, .gal-plus .gl-target-btn:focus-visible, .gal-plus .gl-in:focus-visible, .gal-plus .gl-go:focus-visible, .gal-plus .gl-scenery-pill:focus-visible, .gal-plus .gl-scenery-item:focus-visible, .gal-plus .gl-weather-hint:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.gal-plus .gl-scenery-pill:focus-visible, .gal-plus .gl-weather-hint:focus-visible { outline-offset: 2px; }
 .gal-plus .gl-err { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); font: 500 12px/1.35 var(--wb-sans); text-align: left; overflow-wrap: anywhere; }
 .gal-plus .gl-scenery-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit; overflow: clip; transition: opacity .18s; }
 .gal-plus .gl-scenery-canvas { display: block; width: 100%; height: 100%; }
-.gal-plus .gl-scenery-bar { position: absolute; right: 16px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 3px; padding: 3px; border-radius: 999px; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow); opacity: .72; pointer-events: auto; transition: opacity .2s; }
+.gal-plus .gl-scenery-bar { position: absolute; right: 16px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 3px; padding: 3px; border-radius: 999px; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow); opacity: .9; pointer-events: auto; transition: opacity .2s; }
 .gal-plus .gl-scenery-bar:hover, .gal-plus .gl-scenery-bar:focus-within { opacity: 1; }
-.gal-plus .gl-scenery-pill, .gal-plus .gl-weather-hint { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; text-decoration: none; text-shadow: var(--gl-ts); cursor: pointer; }
+.gal-plus .gl-scenery-pill, .gal-plus .gl-weather-hint { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-fg); font: 600 11.5px/1 var(--wb-sans); white-space: nowrap; text-decoration: none; text-shadow: var(--gl-ts); cursor: pointer; transition: background-color .15s; }
 .gal-plus .gl-scenery-bar > :not([hidden]) ~ :not([hidden])::before { content: ""; position: absolute; left: -2px; top: 50%; width: 1px; height: 14px; transform: translateY(-50%); background: var(--wb-line); pointer-events: none; }
-.gal-plus .gl-scenery-pill:hover, .gal-plus .gl-weather-hint:hover { background: var(--wb-wash); }
+.gal-plus .gl-scenery-pill:hover, .gal-plus .gl-weather-hint:hover, .gal-plus .gl-scenery-pill[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.gal-plus .gl-scenery-pill:active, .gal-plus .gl-weather-hint:active { background: color-mix(in srgb, var(--wb-fg) 14%, transparent); }
 .gal-plus .gl-weather-hint { width: 26px; padding: 0; }
+.gal-plus .gl-scenery-ground { position: relative; flex: none; display: inline-flex; }
+.gal-plus .gl-scenery-ground[hidden], .gal-plus .gl-scenery-menu[hidden], .gal-plus .gl-scenery-city[hidden], .gal-plus .gl-scenery-citymenu[hidden] { display: none; }
+.gal-plus .gl-scenery-city { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 3; display: inline-flex; padding: 3px; border-radius: 999px; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); color: var(--wb-fg); box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow); opacity: .9; transition: opacity .2s; }
+.gal-plus .gl-scenery-city:hover, .gal-plus .gl-scenery-city:focus-within { opacity: 1; }
+.gal-plus .gl-scenery-citymenu { position: absolute; left: 0; bottom: calc(100% + 9px); z-index: 3; display: flex; gap: 4px; max-height: 70cqh; overflow: auto; padding: 4px; border-radius: 10px; background: var(--wb-card); box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi); }
+.gal-plus .gl-scenery-group { display: flex; flex-direction: column; gap: 2px; min-width: 104px; }
+.gal-plus .gl-scenery-head { padding: 7px 10px 5px; color: var(--wb-muted-fg); font: 700 11px/1 var(--wb-sans); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+/* Trigger labels ellipsize; the chevron sits in reserved padding so it never clips. */
+.gal-plus .gl-scenery-pick, .gal-plus .gl-scenery-place { display: block; padding-right: 20px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; }
+.gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after { content: ""; position: absolute; right: 9px; top: 50%; width: 4px; height: 4px; margin-top: -4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; opacity: .7; transform: rotate(45deg); transition: transform .15s; }
+.gal-plus .gl-scenery-pick[aria-expanded="true"]::after, .gal-plus .gl-scenery-place[aria-expanded="true"]::after { margin-top: -1px; transform: rotate(-135deg); }
+.gal-plus .gl-scenery-menu { position: absolute; right: 0; bottom: calc(100% + 9px); z-index: 3; display: flex; flex-direction: column; gap: 2px; min-width: 128px; max-height: 70cqh; overflow: auto; padding: 4px; border-radius: 10px; background: var(--wb-card); box-shadow: inset 0 0 0 1px var(--wb-line), var(--wb-shadow-hi); }
+.gal-plus .gl-scenery-item { display: flex; flex: none; align-items: center; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--wb-fg); font: 500 12.5px/1 var(--wb-sans); text-align: left; white-space: nowrap; cursor: pointer; transition: background-color .15s; }
+.gal-plus .gl-scenery-item:hover { background: var(--wb-muted); }
+.gal-plus .gl-scenery-item:active { background: color-mix(in srgb, var(--wb-fg) 12%, var(--wb-card)); }
+.gal-plus .gl-scenery-item[aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); font-weight: 600; }
+.gal-plus .gl-scenery-item[aria-checked="true"]:hover { background: color-mix(in srgb, var(--wb-primary) 20%, transparent); }
 .gal-plus .gl-drop { position: absolute; inset: 12px; z-index: 4; display: grid; place-items: center; border-radius: 18px; pointer-events: none; color: var(--wb-fg); font: 700 14px/1.4 var(--wb-sans); }
 .gal-plus .gl-drop > span { padding: 16px 22px; border-radius: 14px; background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass); box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow); text-shadow: var(--gl-ts); }
 .gal-plus[data-launch] .gl-drop { display: none; }
@@ -68,9 +87,17 @@
   .gal-plus .gl-cards { grid-template-columns: repeat(var(--gl-cols-narrow, 2), minmax(0, 1fr)); }
   .gal-plus .gl-lip { gap: 6px; }
   .gal-plus .gl-scope-note { font-size: 10px; }
+  .gal-plus[data-scenery] .gl-scenery-city { bottom: calc(100% + 48px); box-sizing: border-box; max-width: 100%; }
+  /* The bar stays inside the panel (labels clip before it overflows) and its menus paint above the stacked badge. */
+  .gal-plus[data-scenery] .gl-scenery-bar { position: relative; right: auto; bottom: auto; z-index: 4; box-sizing: border-box; max-width: 100%; min-width: 0; }
+  .gal-plus .gl-scenery-ground, .gal-plus .gl-scenery-pill { flex-shrink: 1; min-width: 0; }
+  .gal-plus .gl-scenery-pill { display: block; min-width: 40px; padding: 0 7px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; }
+  .gal-plus .gl-scenery-pick, .gal-plus .gl-scenery-place { min-width: 58px; padding-right: 17px; }
+  .gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after { right: 7px; }
+  .gal-plus .gl-scenery-menu { right: auto; left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar { transition: none; }
+  .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar, .gal-plus .gl-scenery-city, .gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after, .gal-plus .gl-scenery-pill, .gal-plus .gl-weather-hint, .gal-plus .gl-scenery-item { transition: none; }
 }
 
 /* Same-document glass above the frame; lifts to --z-popovers under data-fpopover when unyielded (disjoint iframe popovers), while overlapping popovers and modals hide the portal. */

@@ -15,7 +15,7 @@ function managerOptions(windowOptions: FakeWindowOptions = {}, extra: Record<str
   const fixture = fakeHost(windowOptions);
   const options = {
     host: fixture.host as unknown as HTMLElement,
-    externalPresentation: true, asyncInit: true, groundId: 'meadow', reduced: false,
+    externalPresentation: true, asyncInit: true, groundId: 'pasture', reduced: false,
     t: (key: string) => key,
     onReady() {}, onContextLost() {}, onContextRestored() {}, onInitStage() {}, onFallback() {},
     ...extra,
@@ -107,7 +107,7 @@ test('selector: mount routes ineligible options to the main-thread renderer with
 });
 
 for (const [worker, parallel] of [[false, false], [true, true]] as const) {
-  test(`selector: ${worker ? 'failed worker with KHR' : 'direct fallback without KHR'} stages the real meadow mount`, async t => {
+  test(`selector: ${worker ? 'failed worker with KHR' : 'direct fallback without KHR'} stages the real pasture mount`, async t => {
     const { win, options, host } = managerOptions({ worker });
     const queue = controlledTasks(), base = fakeGL({ trackTextures: true });
     const stages: string[] = [], frames: FrameRequestCallback[] = [];
@@ -160,7 +160,7 @@ for (const [worker, parallel] of [[false, false], [true, true]] as const) {
       assert.equal(count('linkProgram'), Number(stage.endsWith(' compile') && stage !== 'parallel shader compile'), stage);
       assert.equal(count('getShaderParameter'), stage.endsWith(' uniforms') ? 2 : 0, stage);
       assert.equal(count('blitFramebuffer'), Number(stage.startsWith('sky preview unit')), stage);
-      if (!changed && stage === (worker ? 'sky preview unit 4' : 'meadow grass instances')) {
+      if (!changed && stage === (worker ? 'sky preview unit 4' : 'pasture-grass buffers')) {
         h.applyWeatherState({ seed: 8765, weather: 'rain' });
         changed = true;
       } else if (changed && stage === 'sky preview unit 1') {

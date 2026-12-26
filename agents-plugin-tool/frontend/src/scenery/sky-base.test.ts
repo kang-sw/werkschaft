@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSkyBase } from './sky-base.ts';
+import { WEATHER_MODES } from './sky-presets.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { buildCamera } from './math-utils.ts';
 import { resolveSkyProfile } from './sky-profile.ts';
@@ -654,4 +655,24 @@ test('reported memory matches actual texture formats with and without half float
     assert.deepEqual(flags.args.slice(1), Array(4).fill(halfFloat ? 0 : 1));
     sky.dispose();
   }
+});
+
+test('cloud drift rate is one third of the former rate and keeps per-weather ratios', () => {
+  const dt = 1 / 60;
+  const omegaFor = (mode: string, layerIndex: number) => {
+    const {gl} = fakeGL();
+    const sky = createSkyBase(gl, {enabledLayers: ['hero', 'bank', 'near'], windSpeed: WEATHER_MODES[mode]!.windSpeed, windAngleDeg: 90});
+    const layer = sky.getProfile().layers[layerIndex]!;
+    sky.stepBake(0, 0);
+    sky.stepBake(dt, dt);
+    // layerShift = mod(-theta, 2pi) / period with theta = omega * dt.
+    const omega = (2 * Math.PI - sky.getDebugInfo().layerShifts[layerIndex]! * layer.period) / dt;
+    sky.dispose();
+    return {omega, sweep: layer.sweep};
+  };
+  const hero = omegaFor('partly_cloudy', 1);
+  const expected = 7.5 * hero.sweep / 3000;
+  assert.ok(Math.abs(hero.omega - expected) < expected * 1e-3, `${hero.omega} vs ${expected}`);
+  const clear = omegaFor('clear', 1).omega, storm = omegaFor('thunderstorm', 1).omega;
+  assert.ok(Math.abs(storm / clear - 22.0 / 4.5) < 1e-3);
 });

@@ -79,8 +79,8 @@ function fixture(reduced = false) {
   let skyHandle!: { isTransitioning(): boolean; getEnvironmentFrame(): Readonly<EnvironmentState> };
   let environment: EnvironmentState | undefined;
   let camera: SkyCameraState;
-  const registry = createGroundRegistry({ meadow: () => ({
-    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+  const registry = createGroundRegistry({ pasture: () => ({
+    id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0,
     render(_camera, sky) { camera = _camera; skyHandle = sky as unknown as typeof skyHandle; environment = sky.getEnvironmentState(); draws++; return { drawCalls: 0, grassInstances: 0 }; }, dispose() { disposed++; },
   } as GroundAdapter) });
@@ -185,7 +185,7 @@ test('observers gate intersection, wake on mutation/resize and disconnect on dis
 
 test('init failures dispose partial resources, lose context, trigger fallback and leak no rAF', () => {
   const f = fixture();
-  const brokenRegistry = createGroundRegistry({ meadow: () => { throw new Error('ground boom'); } });
+  const brokenRegistry = createGroundRegistry({ pasture: () => { throw new Error('ground boom'); } });
   const h = mount({ ...f.options, registry: brokenRegistry });
   assert.deepEqual(f.reasons, ['webgl2-init-failed']);
   assert.equal(f.losses, 1);
@@ -486,27 +486,29 @@ test('cold async mount yields shader/noise work, pauses before readiness and ret
   h.dispose(); assert.equal(measured.live.size, 0);
 });
 
-test('async meadow splits all five programs, noise batches and heavy resource builders', async (t) => {
+test('async pasture splits all six programs, noise batches and resource builders', async (t) => {
   const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
   const h = mount({ ...f.options, registry: defaultGroundRegistry, glFactory: () => measured.gl,
     asyncInit: true, externalPresentation: true, yieldTask: queue.yieldTask, onInitStage: measured.onInitStage });
   await queue.drain(() => h.isReady());
-  for (const program of ['terrain', 'grass', 'ribbons', 'lake', 'birds']) assert.ok(measured.stages.includes('meadow-' + program + ' compile'));
-  for (const resource of ['heightfield', 'terrain mesh', 'lake birds templates', 'grass instances', 'ribbon instances']) assert.ok(measured.stages.includes('meadow ' + resource));
+  assert.ok(measured.stages.includes('pasture instances'));
+  for (const program of ['terrain', 'grass', 'trees', 'flowers', 'motes', 'shadows']) {
+    for (const step of ['compile', 'uniforms', 'buffers']) assert.ok(measured.stages.includes(`pasture-${program} ${step}`), `${program} ${step}`);
+  }
   assert.ok(measured.stages.filter(stage => stage === 'sky noise slices').length > 1);
   assert.ok(measured.stages.includes('sky noise mipmap'));
   assert.equal(h.getInitStats().parallelCompile, false); assert.equal(f.pending.size, 0);
   const stats = h.getInitStats();
   t.diagnostic(JSON.stringify({ taskCount: stats.taskCount, maxTaskMs: stats.maxTaskMs, totalInitMs: stats.totalInitMs,
-    cpuStages: Object.fromEntries([...new Set(stats.stages.filter(stage => stage.name.startsWith('meadow ')).map(stage => stage.name))].map(name => {
+    cpuStages: Object.fromEntries([...new Set(stats.stages.filter(stage => stage.name.startsWith('pasture')).map(stage => stage.name))].map(name => {
       const stages = stats.stages.filter(stage => stage.name === name);
       return [name, { tasks: stages.length, maxMs: Math.max(...stages.map(stage => stage.ms)) }];
     })) }));
   h.dispose(); assert.equal(measured.live.size, 0);
 });
 
-test('cancelling async initialization releases partial sky and meadow allocations without callbacks', async () => {
-  for (const stage of ['sky context prep', 'sky hero compile', 'sky noise slices', 'meadow-terrain compile', 'meadow terrain heights', 'meadow grass instances']) {
+test('cancelling async initialization releases partial sky and pasture allocations without callbacks', async () => {
+  for (const stage of ['sky context prep', 'sky hero compile', 'sky noise slices', 'pasture instances', 'pasture-terrain compile', 'pasture-grass buffers', 'pasture-shadows uniforms']) {
     const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
     let ready = 0;
     const h = mount({ ...f.options, registry: defaultGroundRegistry, glFactory: () => measured.gl,
@@ -632,7 +634,7 @@ test('late async ground adapter arriving after disposal or context loss is relea
     const started: ReturnType<typeof deferred<void>>[] = [];
     const results: ReturnType<typeof deferred<GroundAdapter>>[] = [];
     const makeAdapter = (onDispose: () => void): GroundAdapter => ({
-      id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+      id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
       setQuality() {}, getGrassCount: () => 0,
       render() { return { drawCalls: 0, grassInstances: 0 }; },
       dispose: onDispose,
@@ -703,7 +705,7 @@ test('synchronously released ground adapters are not double-disposed on callback
     const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
     let groundDisposed = 0, ready = 0, groundEntered = false;
     const ground: GroundAdapter = {
-      id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+      id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
       setQuality() {}, getGrassCount: () => 0,
       render() { return { drawCalls: 0, grassInstances: 0 }; },
       dispose() { groundDisposed++; },

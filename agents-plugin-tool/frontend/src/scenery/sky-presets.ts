@@ -386,7 +386,8 @@ export const MORPH_FADE = { slow: 3.0, normal: 2.4, off: 2.4 } as const;
 export const BURST_FADE = 0.3;
 /** Requested scene changes between two completely baked skies. */
 export const TRANSITION_FADE = 3.0;
-export const SWEEP_REF_M = 1000;
+/** Cloud-drift divisor only (wind m/s * layer sweep / this = rad/s); 3000 = one third of the former 1000 rate. */
+export const SWEEP_REF_M = 3000;
 export const RISE_SPEED = 0.85;
 export const SUN_REBAKE_RAD = 4 * DEG;
 /** Two mirrored half turns close the circle, so a drifting atlas never shows its edge. A narrower
