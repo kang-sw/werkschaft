@@ -33,7 +33,8 @@ import (
 //
 // heap is the memory in heap spans, uncollected garbage included, live what the
 // last collection found reachable, and os what the runtime holds from the OS.
-// Each is a peak above a baseline taken after a collection.
+// Each is a peak above a baseline taken after a collection. resident is the live
+// heap of that baseline: the collector's headroom, and so heap, grows with it.
 func BenchmarkArchiveReadPeakHeap(b *testing.B) {
 	// The daemon sets neither knob, so it runs with the runtime defaults.
 	defer debug.SetGCPercent(debug.SetGCPercent(100))
@@ -177,7 +178,8 @@ func (p *peakSampler) read() (v [peakValues]uint64) {
 // measurePeak takes b.N samples of readers concurrent reads, one session each.
 func measurePeak(b *testing.B, s *Store, readers int, read peakRead) {
 	var growth [peakValues][]float64
-	opens := 0
+	var opens int
+	var resident uint64
 	b.ResetTimer()
 	for range b.N {
 		b.StopTimer()
@@ -187,6 +189,7 @@ func measurePeak(b *testing.B, s *Store, readers int, read peakRead) {
 		runtime.GC()
 		sampler := newPeakSampler()
 		base := sampler.read()
+		resident = max(resident, base[peakLive])
 		peak := base
 		var stop atomic.Bool
 		sampled := make(chan struct{})
@@ -230,6 +233,7 @@ func measurePeak(b *testing.B, s *Store, readers int, read peakRead) {
 		b.ReportMetric(growth[i][len(growth[i])/2], name+"-med-MiB")
 		b.ReportMetric(growth[i][len(growth[i])-1], name+"-max-MiB")
 	}
+	b.ReportMetric(float64(resident)/float64(mib), "resident-MiB")
 	b.ReportMetric(float64(opens)/float64(b.N), "opens/op")
 }
 
@@ -358,19 +362,26 @@ func openPeakStore(b *testing.B, shape peakShape, mutate func(*Options)) *Store 
 	if mutate != nil {
 		mutate(&opts)
 	}
-	s, err := Open(opts)
-	if err != nil {
-		b.Fatal(err)
+	open := func() *Store {
+		s, err := Open(opts)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.WaitInventory(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+		return s
 	}
-	wstestutil.CloseBeforeTempDir(b, s.Close)
-	if err := s.WaitInventory(context.Background()); err != nil {
-		b.Fatal(err)
-	}
+	s := open()
+	// Through the variable: a reopened store must not keep the first one alive.
+	wstestutil.CloseBeforeTempDir(b, func() error { return s.Close() })
 	pool := peakText()
+	var writers []*peakWriter
 	var archives, records int
 	var inflated, stored int64
 	for i := range shape.sessions {
 		w := &peakWriter{b: b, s: s, session: peakSession(i), rng: rand.New(rand.NewSource(int64(i + 1))), pool: pool, shape: shape}
+		writers = append(writers, w)
 		w.fill()
 		entries, _ := s.segments.snapshot(w.session)
 		for _, seg := range rawSegments(entries) {
@@ -399,6 +410,17 @@ func openPeakStore(b *testing.B, shape peakShape, mutate func(*Options)) *Store 
 		b.Logf("%s: %d sessions, %d archives each, %.1f MiB inflated and %.1f MiB stored per archive, %d records per archive, %d B per record",
 			shape.name, shape.sessions, archives/shape.sessions, float64(inflated)/float64(archives)/float64(mib), float64(stored)/float64(archives)/float64(mib),
 			records/archives, inflated/int64(records))
+		// The fixture held every archive in RAW at once. Reopen, so that ring
+		// state sized for that does not count as resident, and load the rings.
+		if err := s.Close(); err != nil {
+			b.Fatal(err)
+		}
+		s = open()
+		for _, w := range writers {
+			w.s = s
+			w.append(wsaudit.KindAssistantText, 0, 100, nil)
+			w.flush()
+		}
 	}
 	return s
 }
