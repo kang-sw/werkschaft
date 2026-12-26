@@ -373,9 +373,10 @@ async function exercise(browser, legacy) {
       }
     }
 
-    // A session swap with a dock stuck at the bottom: the outgoing viewport
-    // drops the pager's last reports, and the next board has no asks to
-    // report again, yet no dock reserve may follow it there.
+    // Guard: with a dock stuck at the bottom, no dock reserve follows a swap
+    // to an ask-free board. The drop ordering (teardown reports reaching a
+    // dead viewport) is not reproduced in this fixture: here they land after
+    // the new board binds.
     await page.evaluate(() => {
       const col = document.querySelector('#bcol'), t = document.querySelector('section.topic[data-topic="beta"]');
       col.scrollTop += t.getBoundingClientRect().top - col.getBoundingClientRect().top;
