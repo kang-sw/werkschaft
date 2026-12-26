@@ -25,7 +25,7 @@ const MAX_NEXT_NODE = 400;
 // Functions of the mention path, by name (the bundle is one served file).
 const MENTION_FNS = new Set(['syncHostMention', 'hostMention', 'selectionMentions', 'endRect', 'placeMention', 'follow',
   'copySelected', 'readHostMention', 'writeHostMention', 'placeAt', 'adoptMention', 'requestHostMention', 'mentionPoint',
-  'textInfo', 'rangeNodes', 'boardClosest', 'visibleText']);
+  'textVerdict', 'within', 'ensureMentionChip']);
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule']);
 
 function spans(events) {
@@ -310,8 +310,13 @@ function layouts(events, from, to) {
       assert.ok(r.schedulerMaxPerFlush <= 1, name + ': at most one forced layout per scheduler flush, got ' + r.schedulerMaxPerFlush);
       assert.ok(r.intersectsNode <= MAX_INTERSECTS && r.nextNode <= MAX_NEXT_NODE, name + ': bounded traversal ' + JSON.stringify(r));
     }
+    assert.ok(report.scroll.intersectsNode > 0 && report.resize.intersectsNode > 0, 'scroll and resize re-ran the follow sync');
     assert.ok(single.intersectsNode > 0, 'the single sync traverses its selection');
-    assert.deepEqual([grown.intersectsNode, grown.nextNode], [single.intersectsNode, single.nextNode], 'traversal does not scale with the board');
+    // Small slack absorbs unrelated page walkers; a board sweep would grow
+    // about fourfold here.
+    const near = (a, b) => a <= b * 1.25 + 8;
+    assert.ok(near(grown.intersectsNode, single.intersectsNode) && near(grown.nextNode, single.nextNode),
+      'traversal does not scale with the board: 1x ' + JSON.stringify(single) + ' 4x ' + JSON.stringify(grown));
     console.log('PASS host mention sync');
   } finally {
     await browser.close();
