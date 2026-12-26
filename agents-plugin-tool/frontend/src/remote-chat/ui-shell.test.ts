@@ -210,9 +210,10 @@ test("reopening a kept-mounted Desktop drawer re-syncs accounts; hiding it does 
   const before = grants();
   assert.equal(before, 1, "mount sync reads grants");
   offset += DISCOVERY_REFRESH_MIN_MS;
-  desktop.view.setVisible(false); desktop.view.setVisible(true);
+  desktop.view.setVisible(false); assert.equal(sync.mock.callCount(), 1, "hiding the drawer does not sync");
+  desktop.view.setVisible(true); assert.equal(sync.mock.callCount(), 2, "reopening the drawer syncs once");
   await waitUntil("drawer-open sync reads grants", () => grants() > before);
-  assert.equal(grants(), before + 1, "hiding the drawer does not sync");
+  assert.equal(grants(), before + 1, "one reopen reads grants once");
 });
 
 test("enrollment errors: 409 unavailable, a host-scope downgrade, and a record without the account", async (t) => {
