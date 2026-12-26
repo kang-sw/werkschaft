@@ -438,7 +438,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T06:22:24Z"
+        "touched_at": "2026-12-26T06:22:43Z",
+        "impl": {
+          "branch": "impl/develop/frame-vista-goes"
+        }
       }
     },
     "261226-feat-scenery-auto-new-location-button": {
