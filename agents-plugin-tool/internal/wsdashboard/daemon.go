@@ -903,7 +903,10 @@ type Daemon struct {
 	// httpAuthProposals holds durable HTTP auth secret requests
 	// (http_auth_proposals.go).
 	httpAuthProposals httpAuthProposalQueue
-	pollDone          chan struct{}
+	// httpAuthNonces holds the owner's single-use registration nonces
+	// (http_auth_nonce.go).
+	httpAuthNonces httpAuthNonceStore
+	pollDone       chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
 	endLog       func()

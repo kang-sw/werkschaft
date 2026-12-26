@@ -105,6 +105,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/config/proposal", d.handleConfigProposal)
 	mux.HandleFunc("/api/config/tier-routing", d.handleTierRouting)
 	mux.HandleFunc("/api/config/tier-routing/preview", d.handleTierRouting)
+	mux.HandleFunc(httpAuthRoutePrefix+"/", d.handleHTTPAuth)
 	mux.HandleFunc(DaemonBridgeReplyPath, d.handleDaemonBridgeReply)
 	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
 	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)

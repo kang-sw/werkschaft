@@ -136,6 +136,10 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		return true
 	case lower == "/api/config" || strings.HasPrefix(lower, "/api/config/"):
 		return true
+	case lower == httpAuthRoutePrefix || strings.HasPrefix(lower, httpAuthRoutePrefix+"/"):
+		// HTTP auth slots, owner requests, registration nonces, and sign-in
+		// flows are owner-only for every method.
+		return true
 	case lower == "/api/catalog" || strings.HasPrefix(lower, "/api/catalog/"):
 		// Catalog status and consent mutations are human-only dashboard controls.
 		return true
