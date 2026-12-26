@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: e28ffa023ca26acf
 sage-review-design-reviewed: e28ffa023ca26acf
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Land the finished gallery scenery scenes on develop
