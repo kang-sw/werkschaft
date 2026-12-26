@@ -24,6 +24,14 @@ func main() {
 	// so neither a starter nor its detached successor can ever
 	// enumerate or signal host processes under test.
 	installCutoverBackendStubForTest()
+	// A relay-launched dashboard hands over its starter attestation
+	// before anything else: the relay waits for the ack, and the
+	// identity line below may let the starter release its publisher
+	// lock. This also strips the private relay descriptor marker before
+	// flag parsing (no-op outside macOS).
+	if len(os.Args) > 1 && os.Args[1] == "dashboard" {
+		os.Args = append(os.Args[:2:2], wsdashboard.AcceptDashboardRelay(os.Args[2:])...)
+	}
 	// daemon-recover owns stdout for exactly one JSON line: still
 	// verify the executable identity when the caller presents one,
 	// but never spend the identity handshake line on stdout.
