@@ -40,7 +40,7 @@ func TestDaemonGuideStepsBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs", false)
+	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs", true)
 }
 
 // TestDaemonGuideIntroBrowser drives the ws/daemon.monitor start title card
