@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 0ea91426cddc16c8
 sage-review-design-reviewed: 0ea91426cddc16c8
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Refine `frontendcontract` Receiver Classification and Helper-Extraction Allowlist Ergonomics
