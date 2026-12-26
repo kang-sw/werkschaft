@@ -384,9 +384,15 @@ func TestAgyAuditCapturesEveryKindFromRecordings(t *testing.T) {
 		if ev.Harness != BackendAgy {
 			t.Fatalf("harness = %q", ev.Harness)
 		}
-		// Decision 7: ACP does not carry a per-request ID, so no event carries meta.request.
-		if _, ok := ev.Meta[wsaudit.MetaRequest]; ok {
-			t.Fatalf("agy event carries meta.request without a request ID: %+v", ev)
+		// ACP names no request: only usage updates with positive usage open a
+		// synthetic one, and later tool calls join it.
+		if req, ok := ev.Meta[wsaudit.MetaRequest].(map[string]any); ok {
+			if ev.Kind != wsaudit.KindToolCall && ev.Subkind != "usage_update" {
+				t.Fatalf("unexpected request on %+v", ev)
+			}
+			if ctx, _ := req["ctx"].(int64); ctx <= 0 || req["id"] == "" {
+				t.Fatalf("request = %+v", ev)
+			}
 		}
 		if ev.Kind == wsaudit.KindToolCall {
 			if ev.CallID == "" || ev.Subkind == "" {

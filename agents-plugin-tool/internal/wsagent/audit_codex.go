@@ -2,7 +2,9 @@ package wsagent
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -24,10 +26,89 @@ type codexAudit struct {
 	// started are the tool items whose call was captured, so a completed
 	// item never repeats it.
 	started map[string]bool
+	// reqNonce keeps synthetic request IDs unique across resumes; threads
+	// holds one request chain per thread.
+	reqNonce string
+	threads  map[string]*codexThreadRequest
+}
+
+// codexThreadRequest is one thread's request chain. The stream names no
+// request: one opens at its first tool call (or at its usage report when it
+// made none) and closes at the thread/tokenUsage/updated that reports it.
+type codexThreadRequest struct {
+	chain        wsaudit.RequestChain
+	ordinal      uint64
+	curID        string
+	open         bool
+	lastTotal    codexAuditTokenTotal
+	hasLastTotal bool
+}
+
+type codexAuditTokenTotal struct {
+	TotalTokens           int64 `json:"totalTokens"`
+	InputTokens           int64 `json:"inputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+}
+
+type codexAuditTokenUsage struct {
+	Last *struct {
+		InputTokens int64 `json:"inputTokens"`
+	} `json:"last"`
+	Total *codexAuditTokenTotal `json:"total"`
+}
+
+func codexThreadKey(threadID string) string {
+	return cmp.Or(threadID, "default")
+}
+
+func (a *codexAudit) threadReq(threadID string) *codexThreadRequest {
+	key := codexThreadKey(threadID)
+	tr := a.threads[key]
+	if tr == nil {
+		tr = &codexThreadRequest{}
+		a.threads[key] = tr
+	}
+	return tr
+}
+
+// openRequest starts the thread's next request unless one is already open.
+func (a *codexAudit) openRequest(threadID string) *codexThreadRequest {
+	tr := a.threadReq(threadID)
+	if !tr.open {
+		tr.ordinal++
+		tr.curID = fmt.Sprintf("codex-%s-%s-%d", a.reqNonce, codexThreadKey(threadID), tr.ordinal)
+		tr.chain.See(tr.curID, 0, false)
+		tr.open = true
+	}
+	return tr
+}
+
+// closeRequest attaches the thread's request, with its context size, to the
+// usage event reporting it. A report with no input (a compaction or resume
+// replay) or with an unchanged total (a replayed report) describes no new
+// request and leaves the chain alone.
+func (a *codexAudit) closeRequest(ev *wsaudit.Envelope, threadID string, usage codexAuditTokenUsage) {
+	if usage.Last == nil || usage.Last.InputTokens <= 0 {
+		return
+	}
+	tr := a.threadReq(threadID)
+	if usage.Total != nil {
+		if tr.hasLastTotal && *usage.Total == tr.lastTotal {
+			return
+		}
+		tr.lastTotal, tr.hasLastTotal = *usage.Total, true
+	}
+	a.openRequest(threadID)
+	tr.chain.See(tr.curID, usage.Last.InputTokens, true)
+	withRequest(ev, tr.chain.Meta())
+	tr.open = false
 }
 
 func newCodexAudit(session string) *codexAudit {
-	return &codexAudit{session: session, started: map[string]bool{}}
+	return &codexAudit{session: session, started: map[string]bool{}, reqNonce: newAuditRequestNonce(), threads: map[string]*codexThreadRequest{}}
 }
 
 // codexAuditItem is the part of an app-server item the adapter reads.
@@ -57,6 +138,7 @@ type codexAuditItem struct {
 	AgentPath        string          `json:"agentPath"`
 	Summary          json.RawMessage `json:"summary"`
 	Content          json.RawMessage `json:"content"`
+	ContentItems     json.RawMessage `json:"contentItems"`
 }
 
 var codexToolItems = map[string]bool{
@@ -104,8 +186,10 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 		return false, nil
 	}
 	var p struct {
-		Item codexAuditItem `json:"item"`
-		Run  struct {
+		Item       codexAuditItem       `json:"item"`
+		ThreadID   string               `json:"threadId"`
+		TokenUsage codexAuditTokenUsage `json:"tokenUsage"`
+		Run        struct {
 			ID            string          `json:"id"`
 			EventName     string          `json:"eventName"`
 			Status        string          `json:"status"`
@@ -116,7 +200,7 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 	_ = json.Unmarshal(msg.Params, &p)
 	switch msg.Method {
 	case "item/started", "item/completed":
-		return true, a.item(p.Item, msg.Method == "item/completed", at)
+		return true, a.item(p.Item, p.ThreadID, msg.Method == "item/completed", at)
 	case "item/agentMessage/delta", "item/commandExecution/outputDelta", "item/reasoning/summaryTextDelta",
 		"item/reasoning/textDelta", "item/fileChange/outputDelta":
 		return true, nil
@@ -143,10 +227,13 @@ func (a *codexAudit) mapOwn(line []byte, at time.Time) (bool, []auditEvent) {
 	ev := a.env(wsaudit.KindSystem, at)
 	ev.Subkind = msg.Method
 	ev.Out = compactJSON(line)
+	if msg.Method == "thread/tokenUsage/updated" {
+		a.closeRequest(&ev, p.ThreadID, p.TokenUsage)
+	}
 	return true, slotted([]wsaudit.Envelope{ev})
 }
 
-func (a *codexAudit) item(it codexAuditItem, done bool, at time.Time) []auditEvent {
+func (a *codexAudit) item(it codexAuditItem, threadID string, done bool, at time.Time) []auditEvent {
 	switch {
 	case codexToolItems[it.Type]:
 		var out []auditEvent
@@ -154,6 +241,8 @@ func (a *codexAudit) item(it codexAuditItem, done bool, at time.Time) []auditEve
 			a.started[it.ID] = true
 			call := a.env(wsaudit.KindToolCall, at)
 			call.Subkind, call.CallID, call.In = codexToolName(it), it.ID, codexToolInput(it)
+			// Provisional: no context size until the usage report.
+			withRequest(&call, a.openRequest(threadID).chain.Meta())
 			out = append(out, auditEvent{key: codexCallKey(it.ID), ev: call})
 		}
 		if done {
@@ -169,6 +258,11 @@ func (a *codexAudit) item(it codexAuditItem, done bool, at time.Time) []auditEve
 			if codexPresent(it.Error) {
 				setMeta(&res, "error", compactJSON(it.Error))
 			}
+			images := countAuditImages(it.Result)
+			if images.Count == 0 && codexPresent(it.ContentItems) {
+				images = countAuditImages(it.ContentItems)
+			}
+			attachAuditImageMeta(&res, images)
 			// The record's only slotted event, whether or not it also
 			// yields the call; past slot 0, which an unkeyed call (an item
 			// without an id) takes in the same record.
