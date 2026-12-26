@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 572b727915bcb565
 sage-review-completeness-reviewed: 572b727915bcb565
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Share One Immutable Parsed Live Snapshot Across Daemon and Session Caches
