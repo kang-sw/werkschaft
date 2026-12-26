@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 4481d2de53d5ebe3
 sage-review-completeness-reviewed: 4481d2de53d5ebe3
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Guarantee Holder ReplayDone Never Overtakes Replayed Output, Gap, or Exit Across All Backends
@@ -82,3 +83,11 @@ If that goroutine enters `checkReplayed` between `seen(N)` and `feed(N)` acquiri
    - Run targeted race tests from `agents-plugin-tool/`: `go test -race -run '^(TestHolderIdle|TestClaudeInitHolderReplay|TestClaudeInitLiveAutoAfterReplayedAuto|TestClaudeChildNativeAuto|TestRootEscalationRunnerReplayDone|TestACPDead|TestCodexReplayLiveBoundariesAndProcLessWrapHold|TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery|TestHeldChildOpenTurn|TestHolderReplayOrder)' ./internal/wsagent`, plus a non-race `go test ./internal/wsagent` run (mega-package suite: offload to the `wsl-build` lane per `env.remote-build-wsl-profile`, else local `exec.locked`).
 
 **Done when:** all three `holderChild.event` branches advance `seen` only after their feed/deliver/finish work (per steps 1-2 and (9140)), the new ordering tests fail against the pre-fix order and pass after it, and both test commands above pass with the Claude approval guard (`runner_events_approvals.go:16-36`) unchanged.
+
+### Result (900cc759d3) - 2026-12-26
+
+- `holder.go` `holderChild.event`: `h.seen` now runs only after the record's work returns — after every `"output"` sub-branch (feed, including the early return on a finished stream; partial chunk; stderr; oversize kill+Fatal), after `deliver(ReplayGap)` for `"gap"` (and still when `idleSeq` covers the gap and no deliver happens), and after `finish` for `"exit"`. Exit still returns without `checkReplayed` (9140). Lock order (`feedMu` -> `h.mu`) is unchanged. The Claude approval guard in `runner_events_approvals.go` is untouched.
+- Audit (step 3): `buffered(seq)` reads only `targetSet`/`target`/`replaying` and never `last`, so it classifies `N` the same way while `feed(N)` runs. `replayUntil` now sees `last < N` until `seen(N)` runs after `feed` returns, so `ReplayDone` fires only from the reader's trailing `checkReplayed` or from a `replayUntil` that arrives later. `startAudit`'s read of `replaying` is unaffected.
+- New tests in `holder_replay_order_test.go` (`TestHolderReplayOrder*`). They replace `p.events` with an unbuffered channel as the barrier: when the test receives an event, the sender still holds `feedMu`. The gap test adds a `replayStateMapper` marker for the same purpose. Coverage: output/gap/exit-target races, target-before-exit ordering, and targets that feed nothing (partial, stderr, oversize, finished).
+- Verification: before the fix (red-first), Output, Gap and ExitTarget failed with "replayUntil(..) ended the replay before record N was applied". After the fix: the targeted `go test -race -run '^(TestHolderIdle|…|TestHolderReplayOrder)' ./internal/wsagent` passed (0 skips); `-count=5 -run '^TestHolderReplayOrder'` passed; `go vet` was clean; and non-race `go test ./internal/wsagent` passed on the wsl-build lane (283s). 0 warnings.
+- Review: full scope (correctness, fit, test and performance at `:large`) over f59115c2ef..900cc759d3. All four lenses were clean. The fit lens raised one optional Minor: the gap-mapper wrapper hides `*claudeMapper` from feed dispatch, which the gap test never reaches. It was left as is.

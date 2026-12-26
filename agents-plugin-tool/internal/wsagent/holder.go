@@ -560,6 +560,11 @@ func (h *holderChild) stop(exited <-chan struct{}) {
 func (h *holderChild) release() { h.table.remove(h.id, h) }
 
 // event takes one holder event, on the holder's reader goroutine.
+//
+// Each branch advances last (seen) only after the record's feed, deliver or
+// finish returned: a runner's replayUntil on another goroutine then cannot
+// see the target reached, end the replay and deliver ReplayDone ahead of
+// the record it covers. seen takes h.mu and never runs under feedMu.
 func (h *holderChild) event(ev wsholder.Event) {
 	if h.attachReady != nil {
 		select {
@@ -576,7 +581,6 @@ func (h *holderChild) event(ev wsholder.Event) {
 		}
 		return
 	case "output":
-		h.seen(ev.Seq)
 		switch ev.Stream {
 		case "stderr":
 			_, _ = h.proc.stderr.Write(ev.Data)
@@ -592,18 +596,18 @@ func (h *holderChild) event(ev wsholder.Event) {
 				h.proc.feed(line, ev.Seq, ev.Seq <= h.skipTo)
 			}
 		}
+		h.seen(ev.Seq)
 	case "gap":
 		// The records From..To-1 left the ring before they reached this
 		// daemon: a line in progress lost its middle and is no line.
 		h.partial = nil
-		if ev.To > 1 {
-			h.seen(ev.To - 1)
-		}
 		if h.idleSeq == 0 || ev.To > h.idleSeq+1 {
 			h.proc.deliver(Event{ReplayGap: true})
 		}
+		if ev.To > 1 {
+			h.seen(ev.To - 1)
+		}
 	case "exit":
-		h.seen(ev.Seq)
 		var err error
 		switch {
 		case ev.Signal != nil && *ev.Signal != 0:
@@ -614,6 +618,10 @@ func (h *holderChild) event(ev wsholder.Event) {
 			err = fmt.Errorf("holder exited (%s)", ev.Reason)
 		}
 		h.proc.finish(err)
+		// Exit stays terminal: last advances after finish, and no check
+		// follows, so an exit-target replay delivers no ReplayDone; a later
+		// replayUntil only ends the replay, as deliver skips a finished stream.
+		h.seen(ev.Seq)
 		return
 	}
 	h.checkReplayed()
