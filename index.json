@@ -89,7 +89,14 @@
       "registered_at": "2026-12-26T04:17:17Z"
     },
     "261116-epic-lead-orchestration-profile": {
-      "registered_at": "2026-11-16T12:45:37Z"
+      "registered_at": "2026-11-16T12:45:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-26T04:17:36Z"
+      }
     },
     "261116-feat-orchestration-profile-foundation": {
       "registered_at": "2026-11-16T13:10:04Z"
