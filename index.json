@@ -407,6 +407,9 @@
         }
       }
     },
+    "261226-bug-audit-call-archive-scan-and-latency-observability": {
+      "registered_at": "2026-12-26T10:30:12Z"
+    },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
