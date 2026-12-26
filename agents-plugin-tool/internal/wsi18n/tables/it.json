@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "Non disponibile per questa sessione.",
   "js.controls.whiteboard": "Solo lavagna",
   "js.controls.whiteboard_hint": "Chiedi all’agente di rispondere sulla lavagna.",
+  "js.controls.workflow_mode_hint": "Cambiare modalità compatta la sessione.",
+  "js.controls.workflow_override": "Modificato",
   "js.conv.act.no_host": "Questa azione è disponibile solo in una vista incorporata in un'applicazione host.",
   "js.conv.entry.not_found": "Voce non trovata",
   "js.conv.reveal.jump": "Vai",

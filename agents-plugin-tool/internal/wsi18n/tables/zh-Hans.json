@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "此会话不可用。",
   "js.controls.whiteboard": "仅白板",
   "js.controls.whiteboard_hint": "让代理在白板上回复。",
+  "js.controls.workflow_mode_hint": "更改模式会压缩会话。",
+  "js.controls.workflow_override": "已覆盖",
   "js.conv.act.no_host": "此操作仅在嵌入宿主的视图中可用。",
   "js.conv.entry.not_found": "未找到该条目",
   "js.conv.reveal.jump": "跳转",

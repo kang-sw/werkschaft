@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "Indisponible pour cette session.",
   "js.controls.whiteboard": "Tableau seul",
   "js.controls.whiteboard_hint": "Demander à l’agent de répondre sur le tableau blanc.",
+  "js.controls.workflow_mode_hint": "Changer de mode compacte la session.",
+  "js.controls.workflow_override": "Remplacé",
   "js.conv.act.no_host": "Cette action est disponible uniquement dans une vue intégrée à une application hôte.",
   "js.conv.entry.not_found": "Entrée introuvable",
   "js.conv.reveal.jump": "Aller",

@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "Für diese Sitzung nicht verfügbar.",
   "js.controls.whiteboard": "Nur Whiteboard",
   "js.controls.whiteboard_hint": "Den Agenten bitten, auf dem Whiteboard zu antworten.",
+  "js.controls.workflow_mode_hint": "Ein Moduswechsel komprimiert die Sitzung.",
+  "js.controls.workflow_override": "Überschrieben",
   "js.conv.act.no_host": "Diese Aktion ist nur in einer eingebetteten Hostansicht verfügbar.",
   "js.conv.entry.not_found": "Eintrag nicht gefunden",
   "js.conv.reveal.jump": "Öffnen",

@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "이 세션에서는 사용할 수 없습니다.",
   "js.controls.whiteboard": "화이트보드 전용",
   "js.controls.whiteboard_hint": "에이전트에게 화이트보드로 답장하도록 요청합니다.",
+  "js.controls.workflow_mode_hint": "모드를 바꾸면 세션이 압축됩니다.",
+  "js.controls.workflow_override": "재정의",
   "js.conv.act.no_host": "이 작업은 호스트에 임베드된 화면에서만 사용할 수 있습니다.",
   "js.conv.entry.not_found": "항목을 찾을 수 없음",
   "js.conv.reveal.jump": "이동",

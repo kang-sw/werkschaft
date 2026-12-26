@@ -1457,6 +1457,8 @@
   "js.controls.unsupported": "No disponible para esta sesión.",
   "js.controls.whiteboard": "Solo pizarra",
   "js.controls.whiteboard_hint": "Pedir al agente que responda en la pizarra.",
+  "js.controls.workflow_mode_hint": "Cambiar el modo compacta la sesión.",
+  "js.controls.workflow_override": "Anulado",
   "js.conv.act.no_host": "Esta acción solo está disponible en una vista integrada en un anfitrión.",
   "js.conv.entry.not_found": "Entrada no encontrada",
   "js.conv.reveal.jump": "Ir",
