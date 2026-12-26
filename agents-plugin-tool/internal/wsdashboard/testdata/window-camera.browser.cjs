@@ -196,10 +196,11 @@ async function assertBeside(tab, label) {
     const gear = document.getElementById('gear'), c = document.getElementById('camera');
     const a = gear.getBoundingClientRect(), b = c.getBoundingClientRect();
     const bar = c.parentElement;
-    return { next: gear.nextElementSibling && gear.nextElementSibling.id, gr: a.right, gy: a.top + a.height / 2, cl: b.left, cr: b.right, cy: b.top + b.height / 2,
+    const up = gear.nextElementSibling;
+    return { next: [up && up.id, up && up.nextElementSibling && up.nextElementSibling.id], gr: a.right, gy: a.top + a.height / 2, cl: b.left, cr: b.right, cy: b.top + b.height / 2,
       cw: b.width, ch: b.height, vw: innerWidth, barOver: bar.scrollWidth - bar.clientWidth, shown: getComputedStyle(c).display !== 'none' };
   });
-  assert.equal(g.next, 'camera', label + ': #camera follows #gear');
+  assert.deepEqual(g.next, ['upbtn', 'camera'], label + ': #gear, #upbtn, #camera');
   assert(g.shown, label + ': camera shown');
   assert(g.cl >= g.gr - 0.5, label + ': camera right of gear ' + JSON.stringify(g));
   assert(Math.abs(g.cy - g.gy) <= 2, label + ': same row ' + JSON.stringify(g));
@@ -616,7 +617,8 @@ const scenarios = {
     await tab.waitForFunction(() => window.WsCommandModalOwner.isOpen());
     await tab.evaluate(() => window.WsCommandModalOwner.close());
 
-    await tab.evaluate(() => window.wsOpenSettings('/settings'));
+    // Account, the default section, shows no search box: open one that does.
+    await tab.evaluate(() => window.wsOpenSettings('/settings?section=workflow'));
     const settings = tab.locator('#workflow-settings:modal');
     const input = settings.frameLocator('#workflow-settings-card > iframe').locator('[data-settings-search]');
     await input.waitFor();
