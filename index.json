@@ -510,7 +510,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T14:06:45Z"
+        "touched_at": "2026-12-26T14:07:17Z",
+        "impl": {
+          "branch": "impl/develop/thong-bony-plus"
+        }
       }
     },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
