@@ -53,6 +53,20 @@ Added from shard 2. The first two may be product faults a user can meet; settle 
 | TestAgyOutputRateHoverAndRowBrowser | The hover card shows no speed; leans fixture order | Write the rate file before the registration |
 | TestPhase1ProgressiveLookBrowser | Red once in two runs, in the step "shell rail burst" | 20 runs alone; on timeout print `#r-rail` data-h, whether `#look-rail` exists, and the open rail sockets |
 
+Added from the first repair batch (`261227-chore-browser-test-stale-expectations-and-fixtures`, `dfc3d3edc3`). The first one may lose text a user wrote; settle it first of all items in this ticket.
+
+| Test | What is seen | Run that settles it |
+|---|---|---|
+| TestSelectionNoteBrowser | One full pass in three runs alone. The others stop at different steps: `:235` four restored note chips are missing 30 s after memo, board session, live session; `:133` `#quote-updated` does not show after `fetch(updates)`; `:199` ordinary edits did not survive a reload (seen once) | 10 runs alone; on failure print the stored draft, the draft key, the last save time and the reload time, to see whether the text was never saved, saved under another key, or saved and not shown |
+| TestBoardSnapDeckFeelBrowser, wheel reversal | 8552 where 8549 is wanted (8409 + 140) while frames still load, although the canvas height was settled first | Log each scroll write with its caller between the wheel event and the reading. The scroll code itself stays unchanged while (8684) is open |
+| TestBoardSnapDeckFeelBrowser, Part 3 | Four idle animation frames with the deck open, none wanted: one direct `queueFrameHeight` call and three from `layout-phase.js` `schedule()`. The same before and after `9a7131ae84` | Count for 10 s: do the frames stop or repeat? Repeating costs power for a user, a single settling pass does not |
+| testdata/fullscreen-width.browser.cjs (no Go test and no CI job calls it) | `capture-normal` at 1280 px gives 677.34 where 717.34 is wanted, exactly 40 px less | Find the commit that changed the side padding; then repair it and call it from a Go test, or delete it |
+
+Changed by the same batch:
+
+- TestOverlayBrokerPairedBrowser: the second half passes alone (2.71 s) and timed out once in a batch of seven tests. The Escape fix `f3890a6b45` landed afterwards, so repeat the batch once before any other work.
+- TestPreviewRegionBrowser: 31 of 32 cases pass after the Config repair; `frame_embed_clip` still fails, so the item above stays.
+
 Shard 3 of the lane may add items.
 
 ## Outcome Ledger
