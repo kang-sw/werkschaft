@@ -775,7 +775,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T15:35:59Z"
+        "touched_at": "2026-12-26T15:36:39Z",
+        "impl": {
+          "branch": "impl/develop/cacti-tweet-pogo"
+        }
       }
     },
     "261227-feat-sidecar-pre-auto-dismiss-router-card": {
