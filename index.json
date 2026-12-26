@@ -451,17 +451,7 @@
       "registered_at": "2026-12-25T23:30:44Z"
     },
     "261226-chore-capture-overlay-windows-harness-geometry": {
-      "registered_at": "2026-12-25T15:42:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-25T22:23:43Z",
-        "impl": {
-          "branch": "impl/develop/wavy-tibia-blurb"
-        }
-      }
+      "registered_at": "2026-12-25T15:42:04Z"
     },
     "261226-feat-code-index-scoped-staging-event-suppression": {
       "registered_at": "2026-12-25T15:41:58Z",
