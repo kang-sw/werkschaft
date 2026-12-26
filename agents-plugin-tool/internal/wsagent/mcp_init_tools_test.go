@@ -137,7 +137,14 @@ const initToolsEndpoint = "http://127.0.0.1:1"
 
 func startMCPToolsTurn(t *testing.T, role string) (*leadHarness, string, string) {
 	t.Helper()
-	var h *leadHarness
+	h, _, id, holder := startReportedMCPToolsTurn(t, role)
+	return h, id, holder
+}
+
+// startReportedMCPToolsTurn also returns the parent mail; a lead sends none.
+func startReportedMCPToolsTurn(t *testing.T, role string) (*leadHarness, *reports, string, string) {
+	t.Helper()
+	h, got := &leadHarness{}, &reports{}
 	var id, holder string
 	if role == "lead" {
 		h = newLeadHarness(t)
@@ -146,12 +153,12 @@ func startMCPToolsTurn(t *testing.T, role string) (*leadHarness, string, string)
 		h.holders.out(holder, stateLine(HarnessRunning), initLine("claude-s1", "auto"))
 		h.sync(id, holder)
 	} else {
-		h, _ = workerRecoveryHarness(t, BackendClaude)
+		h, got = workerRecoveryHarness(t, BackendClaude)
 		id, holder = spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	}
 	h.holders.setControl("mcp_reconnect", "", "")
 	h.holders.setControl("mcp_status", "", `{"mcpServers":[{"name":"ws","status":"connected"}]}`)
-	return h, id, holder
+	return h, got, id, holder
 }
 
 func wsToolsInit(role string, tools []string) string {
@@ -223,6 +230,8 @@ func waitForWSBroken(t *testing.T, c *conv) {
 	})
 }
 
+// finishForWSRestart ends a turn that lost its ws tools and returns the
+// replacement holder, on which the one automatic continuation now runs.
 func finishForWSRestart(t *testing.T, h *leadHarness, id, holder string) string {
 	t.Helper()
 	if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 {
@@ -230,17 +239,32 @@ func finishForWSRestart(t *testing.T, h *leadHarness, id, holder string) string 
 	}
 	completeRecoveryWorker(t, h, BackendClaude, holder)
 	c := h.runner.conv(id)
-	eventually(t, "replacement running at idle", func() bool {
-		next := c.record().HolderID
-		st := h.state(id)
-		return next != "" && next != holder && st.Process && st.Status == StatusIdle
-	})
+	next := waitForWSContinuation(t, h, id, holder)
 	var bounded bool
 	c.do(func() { bounded = c.mcpToolRestarted["ws"] })
 	if !bounded || h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 2 {
 		t.Fatalf("expected one bounded restart, bounded=%v ops=%v", bounded, h.holders.opList())
 	}
-	return c.record().HolderID
+	return next
+}
+
+// waitForWSContinuation waits until the automatic continuation runs on the
+// process that replaced holder, and returns that process's holder. No other
+// input may have reached it.
+func waitForWSContinuation(t *testing.T, h *leadHarness, id, holder string) string {
+	t.Helper()
+	var next string
+	wstestutil.Wait(t, "automatic continuation running on the replacement", func() (bool, string) {
+		rec := h.record(id)
+		next = rec.HolderID
+		ready := next != "" && next != holder && h.state(id).Status == StatusRunning &&
+			rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing
+		return ready, fmt.Sprintf("holder=%q entry=%+v state=%+v ops=%v", next, rec.WSToolLoss, h.state(id), h.holders.opList())
+	})
+	if in := h.userInputs(next); len(in) != 1 || in[0] != wsToolLossContinuePrompt(!h.record(id).Lead) {
+		t.Fatalf("inputs on the replacement = %q, want one automatic continuation", in)
+	}
+	return next
 }
 
 func TestClaudeMCPInitToolsRecovery(t *testing.T) {
@@ -248,7 +272,7 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 	for _, role := range []string{"worker", "lead"} {
 		for _, outcome := range []string{"zero calls", "successful call"} {
 			t.Run(role+"/"+outcome, func(t *testing.T) {
-				h, id, holder := startMCPToolsTurn(t, role)
+				h, got, id, holder := startReportedMCPToolsTurn(t, role)
 				c := h.runner.conv(id)
 				h.holders.out(holder, wsToolsInit(role, []string{}))
 				waitForWSRefresh(t, c, h, holder)
@@ -279,7 +303,9 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 				}
 
 				second := finishForWSRestart(t, h, id, holder)
-				h.send(id, "continue")
+				if mails := got.list(); len(mails) != 0 {
+					t.Fatalf("parent mail before the continued turn settled: %+v", mails)
+				}
 				h.holders.out(second, stateLine(HarnessRunning), wsToolsInit(role, []string{"mcp__ws__do"}))
 				h.sync(id, second)
 				var bounded bool
@@ -289,6 +315,20 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 				if !bounded {
 					t.Fatal("healthy init failed to preserve the tool restart limit")
 				}
+				h.holders.out(second, replyLine("u2", "complete report"), resultLine(), stateLine(HarnessIdle))
+				h.idle(id)
+				h.quiesce(id)
+				mails := got.list()
+				if role == "lead" && len(mails) != 0 || role == "worker" && (len(mails) != 1 || mails[0].env.Content != "complete report") {
+					t.Fatalf("parent mail after the continued turn = %+v", mails)
+				}
+				if in := h.userInputs(second); len(in) != 1 || h.record(id).WSToolLoss != nil {
+					t.Fatalf("continued more than once: inputs=%q entry=%+v", in, h.record(id).WSToolLoss)
+				}
+
+				// A later turn that loses its tools again meets the restart limit.
+				h.send(id, "two")
+				h.holders.out(second, stateLine(HarnessRunning))
 				wsToolCall(h, second, "first", true)
 				waitForWSRefresh(t, c, h, second)
 				c.do(func() { broken = len(c.mcpBroken) != 0 })
@@ -303,6 +343,13 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 				h.quiesce(id)
 				if h.holders.opCount("launch") != 2 || h.holders.opCount("stop") != 1 {
 					t.Fatalf("restart loop: %v", h.holders.opList())
+				}
+				if in := h.userInputs(second); len(in) != 2 {
+					t.Fatalf("continued although the restart was barred: %q", in)
+				}
+				mails = got.list()
+				if role == "lead" && len(mails) != 0 || role == "worker" && (len(mails) != 2 || !strings.Contains(mails[1].env.Content, wsToolLossWarningHeader)) {
+					t.Fatalf("parent mail after the barred restart = %+v", mails)
 				}
 			})
 		}
