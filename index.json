@@ -416,19 +416,6 @@
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
-    "261226-feat-code-symbols-tool-split-and-fixes": {
-      "registered_at": "2026-12-26T06:10:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T06:22:43Z",
-        "impl": {
-          "branch": "impl/develop/frame-vista-goes"
-        }
-      }
-    },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
       "lease": {
