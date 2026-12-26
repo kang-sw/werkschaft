@@ -1,4 +1,4 @@
-/* Werkschaft landing v2 (Piece 4) — Quiet Architectural Download, Honest Signing Posture & Prerequisites. */
+/* Werkschaft install page — OS-aware desktop downloads, honest signing posture & prerequisites. */
 .dl-head {
   max-width:1180px; margin:0 auto 24px;
   display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;
@@ -339,4 +339,17 @@
 .dl-foot-note {
   font-size:12px; line-height:1.5; color:var(--wb-muted-fg);
   word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
+
+/* Install page — the download section is the page's first block. */
+.sec-first { padding-top:48px; }
+.sec-first::before { display:none; }
+.inst-h1 { font-size:clamp(24px, 2.8vw, 32px); letter-spacing:-.035em; }
+.inst-lead {
+  max-width:1180px; margin:-8px auto 22px;
+  font-size:14px; line-height:1.6; color:var(--wb-muted-fg);
+  word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
+@media (max-width:600px) {
+  .sec-first { padding-top:32px; }
 }
