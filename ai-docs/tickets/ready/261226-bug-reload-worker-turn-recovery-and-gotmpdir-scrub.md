@@ -137,6 +137,23 @@ Dogfood #589. Held workers are expected to continue across a daemon reload, but 
 - E: add a sentinel case beside the retiring-generation setup at `holderhub/core_shard_durability_test.go:201`, which asserts no stop error today. Add runner cases where a deferred acknowledgement is followed by a successful start, both after it completes and while the shard is still retiring. Cover the audited stop callers for the sentinel, including `stopUnattachedDeadHolder` forgetting the holder of an exited child.
 - C: a daemon start that drops a matching `GOTMPDIR` logs its line; one that keeps a user value logs nothing.
 
+### Result (4e1fbe98c3) - 2026-12-26
+
+An open worker turn now uses a holder-bound replay boundary. A gap or ring wrap before the turn no longer prevents settlement. Unbound records, possible loss of a pending steer answer and genuine mid-turn loss remain conservative. The original idle-filtered mapper events and turn identity are unchanged. Recovery failures log the worker, backend, holder, buffered and applied sequences, turn boundary and reason.
+
+- The lead approved an optional Codex prompt marker to distinguish an ordinary prompt awaiting its start from a promoted turn whose start may have been evicted. Only a nonzero marker matching both the boundary and its holder counts. SQLite writes a cleared marker with the next cursor update. Both additive fields are T0 against `v0.56.2` (row 112). Its codec preserves unknown fields on rewrite, so the checks also cover stale values.
+- Go, Desktop and Python launchers strip inherited job-owned `GOTMPDIR` values and keep user values and explicit job environments. The daemon logs each drop. A Go 1.23.12 failure at `exec_gotmp_guard_wsdev_test.go:96` reproduced on the integrated base. Its testing library ignores `GOTMPDIR`, so the test helper now uses the received value for the platform temp variables after requiring it to be nonempty.
+- A deferred exit acknowledgement means the child exited. The holder ID remains until retirement on the next start. As agreed with the lead, `wsagent/mini_backend.go:47` still refuses an immediate switch, `wsagent/runner_finish_close.go:161` defers native discard while fenced, and `wsdashboard/holders.go:191` still returns HTTP 409. The mini refusal explains how to restore the prior settings, start once and retry. The dashboard message explains the automatic retry.
+- Integrated the lead's exact `1c6c1ebaf3`. The by-token restore and launch allowlist remain intact. Only compatibility documentation conflicted. Rows 110 and 112 were retained.
+
+Verification on the integrated branch, with `GOTMPDIR` unset and isolated temp paths, passed for the following checks.
+
+- Linux `GOMAXPROCS=2 go test -race -count=5` with anchored replay, idle, admission and exit acknowledgement selectors in `wsagent` and `holderhub` (935 passes including subtests). The related Pi, Codex, compaction, token, lifecycle and retirement selectors passed (225).
+- `go test -tags wsdev` for `TestDevGo*` and `TestExecGoTmpDirGuardedFS` passed on Go 1.23.12 (80). The guarded filesystem test also passed on Darwin Go 1.26.2. An overlay removing the job variable failed at the missing-value assertion on both toolchains. Affected-package vet and `GOOS=windows go vet ./...` passed.
+- Darwin launcher and full-stop checks in six packages passed (67) along with `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`. Four Node test files passed (74). `python3 -B scripts/test_dev.py` ran 105 tests with two Windows-only skips. No native Windows run. Changed Go files passed gofmt and the diff passed whitespace checks. No compiler or test warnings. Five SSH connections to WSL each emitted one key-exchange warning (five total).
+
+Full review of `1c6c1ebaf3..4e1fbe98c3` by four independent large reviewers found no Critical or Important issues. `interrupted` clears only transient replay state after its existing settlement guards. Minor notes concerned duplicate stop checks and test cases, keeping the job layout in sync across languages, exact restart counts, secondary stamp and rollback paths, multiple gaps, Pi and agy pre-turn coverage, and Windows or CLI wiring.
+
 ### Phase 2: Codex worker recovery after genuine mid-turn loss
 
 Builds on Phase 1's boundary: only loss past `TurnStartSeq` reaches this path.
