@@ -250,19 +250,6 @@
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
     },
-    "261214-chore-frontendcontract-receiver-disambiguation-and-helper-allowlist": {
-      "registered_at": "2026-12-14T14:14:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T06:29:29Z",
-        "impl": {
-          "branch": "impl/develop/jet-wind-swipe"
-        }
-      }
-    },
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
     },
