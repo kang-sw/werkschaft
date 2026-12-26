@@ -15,7 +15,7 @@ for (const theme of ['dark','light']) {
  const writes=[]; let id='brain-a', lateOff=null;
  await page.route('http://fixture/**', async route => {
   const url=new URL(route.request().url());
-  if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
+  if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell data-sysopen><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
   let body={};
   if(url.pathname==='/api/companion/brain') body={replyId:id};
   if(url.pathname.endsWith('/binding')) { const mode=route.request().postDataJSON().binding_mode; const rid=url.pathname.split('/')[4]; writes.push({rid,mode}); let returnedRid=rid; if(lateOff && mode==='unbound') { lateOff.enter(); returnedRid=await lateOff.response; } body={entry:{session_reply_id:returnedRid,binding_mode:mode}}; }
@@ -28,6 +28,7 @@ for (const theme of ['dark','light']) {
  await page.addStyleTag({content:`:root {--wb-card:${theme==='dark'?'#1e2024':'#eee'};--wb-fg:${theme==='dark'?'#eee':'#222'};--wb-primary:#68a;} #rail {width:300px;} #rail-companion-slot {height:180px;position:relative;}`});
  await page.evaluate(strings=>{ window.wsT=k=>strings[k]||k; window.WsCompanion={}; window.shell=false;window.$=()=>null;window.q=()=>[];window.railEl=null;window.rp=null;window.toast=()=>{}; },JSON.parse(read('internal/wsi18n/tables/en.json')));
  await page.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
+ await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-frontend-capture.js')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
  await page.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-launcher-classic.mjs')});
@@ -78,7 +79,7 @@ for (const theme of ['dark','light']) {
   const reloadWrites=[]; let brainFetches=0; const activeId='brain-'+mode;
   await reload.route('http://fixture/**', async route => {
    const url=new URL(route.request().url());
-   if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
+   if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<html data-shell data-sysopen><body><div id="rail"><div id="rail-companion-slot"></div></div></body></html>'});
    let body={};
    if(url.pathname==='/api/companion/brain') { brainFetches++; body={replyId:activeId}; }
    if(url.pathname==='/api/remote/sessions') body={entries:[{session_reply_id:activeId,binding_mode:'remote_bound'}]};
@@ -93,6 +94,7 @@ for (const theme of ['dark','light']) {
   },[theme,mode,activeId]);
   await reload.evaluate(strings=>{ window.wsT=k=>strings[k]||k; },JSON.parse(read('internal/wsi18n/tables/en.json')));
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/confirm.js')});
+  await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-frontend-capture.js')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/dashboard-remote-chat.js')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-remote-toggle.mjs')});
   await reload.addScriptTag({content:read('internal/wsdashboard/assets/generated/companion-launcher-classic.mjs')});

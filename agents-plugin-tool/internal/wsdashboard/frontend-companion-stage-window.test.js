@@ -526,10 +526,12 @@ test("WsWeatherFeed makes zero /api/weather/state fetches for a non-local viewer
   const f = fixture({ weatherFeed: W.WsWeatherFeed });
   f.select("ocean");
   await flush();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1, "stage subscribed to weather feed");
   await W.WsWeatherFeed.refresh();
   assert.equal(requests, 0, "non-local page must not fetch /api/weather/state");
   assert.equal(events.has("storage"), false, "non-local page registers no weather storage listener");
   f.stage.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
 });
 
 function packEntry(id, rev = "r1", layer = "official") {
@@ -897,30 +899,4 @@ test("overlay close applies null then a synchronously replayed cached weather sn
   assert.equal(handle.weather[resumedAt + 1].season, "summer");
   f.stage.dispose();
   assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
-});
-
-test("WsWeatherFeed makes zero /api/weather/state fetches for a non-local viewer without data-sysopen", async () => {
-  let requests = 0;
-  const events = new Map();
-  const doc = { documentElement: { hasAttribute: () => false }, addEventListener() {} };
-  const W = {
-    document: doc,
-    addEventListener: (k, fn) => events.set(k, fn),
-    removeEventListener: k => events.delete(k),
-    fetch: async () => {
-      requests++;
-      return { ok: true, json: async () => ({ enabled: true, weather: "rain" }) };
-    }
-  };
-  W.top = W;
-  const context = vm.createContext({ window: W, document: doc, Intl });
-  vm.runInContext(fs.readFileSync(__dirname + "/assets/dashboard-frontend-capture.js", "utf8"), context);
-  vm.runInContext(fs.readFileSync(__dirname + "/assets/dashboard-weather-feed.js", "utf8"), context);
-  const f = fixture({ weatherFeed: W.WsWeatherFeed });
-  f.select("ocean");
-  await flush();
-  await W.WsWeatherFeed.refresh();
-  assert.equal(requests, 0, "non-local page must not fetch /api/weather/state");
-  assert.equal(events.has("storage"), false, "non-local page registers no weather storage listener");
-  f.stage.dispose();
 });
