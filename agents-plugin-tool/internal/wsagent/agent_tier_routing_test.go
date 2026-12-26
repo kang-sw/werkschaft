@@ -370,7 +370,7 @@ func shippedRoutingHarness(t *testing.T) (*harness, []wsrsrc.PlaybookTierRole) {
 	}
 	roles := make([]wsconfig.TierRole, 0, len(declared))
 	for _, d := range declared {
-		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size)})
+		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size), Hidden: d.Hidden})
 	}
 	return routingHarnessWithRoles(t, roles), declared
 }

@@ -31,6 +31,7 @@ func shippedWorkflowModeRoles(t *testing.T) ([]wsconfig.TierRole, map[string]wsc
 			Parent: d.Parent,
 			Size:   wsconfig.NormalizedTier(d.Size),
 			Modes:  append([]string(nil), d.Modes...),
+			Hidden: d.Hidden,
 		}
 		roles = append(roles, role)
 		byName[role.Name] = role
