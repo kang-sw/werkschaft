@@ -30,6 +30,10 @@ type LiveTokens struct {
 	// digits, so a scan needs one lookup per position however many there are.
 	heads map[uint64][]string
 	tails map[uint64][]string
+	// tailBits marks the low 14 bits of each tails key, to skip most map
+	// lookups in long hex runs. Values can share those bits with unrelated
+	// digits, so a set bit still needs the exact check.
+	tailBits [256]uint64
 }
 
 // NewLiveTokens copies the active values and the retired ones with their
@@ -76,6 +80,7 @@ func (t *LiveTokens) add(value string, expires time.Time) {
 	head, tail := hexKey(value, 0), hexKey(value, LiveTokenSize-liveKeySize)
 	t.heads[head] = append(t.heads[head], value)
 	t.tails[tail] = append(t.tails[tail], value)
+	t.tailBits[uint8(tail>>6)] |= 1 << (tail & 63)
 }
 
 func (t *LiveTokens) enabled() bool {
@@ -182,7 +187,7 @@ windows:
 		}
 		key := hexKey(text, end-liveKeySize)
 		for {
-			if liveEndsAt(t, text, end, key, now) {
+			if t.tailBits[uint8(key>>6)]&(1<<(key&63)) != 0 && liveEndsAt(t, text, end, key, now) {
 				if n := len(spans); n > 0 && end-LiveTokenSize < spans[n-1][1] {
 					spans[n-1][1] = end
 				} else {
