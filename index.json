@@ -458,7 +458,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T12:53:25Z"
+        "touched_at": "2026-12-26T12:53:53Z",
+        "impl": {
+          "branch": "impl/develop/width-thus-bats"
+        }
       }
     },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
