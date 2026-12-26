@@ -328,11 +328,20 @@ that profile. Otherwise omit `profile` and run locally:
 
 ```sh
 WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
-  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+  go test -tags browser -count=1 -v -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 ```
 
 A full run outlasts Go's 10-minute default test timeout, so always pass
 `-timeout 25m` (see [testing.md](testing.md)).
+
+Busy-host frame time ((4435)=a, (4436)=a): when the 1-minute load average
+sampled around the opted-in idle window exceeds `cores *
+measurement.busyLoadPerCore` (`0.5`, frozen), an `optedInFrameMsPerWindow`
+breach that is the run's only failure becomes a `report.warnings` entry and a
+`COMPOSITE-BUDGET WARN` line, re-logged as `busy-host caveat:`; `-v` keeps it
+visible on a passing run. Quiet hosts (including Windows and unavailable load
+averages) stay strict, and every other check fails regardless of load. The
+report records `host.loadavg`, `optedIn.idle.load`, and `idle.rafMsPerFrame`.
 
 `WS_REQUIRE_BROWSER_GATE=1` makes a missing Playwright module, missing
 `node`, or `-short` a failure instead of a skip. On failure, the gate prints the
