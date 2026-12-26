@@ -605,7 +605,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T23:56:57Z"
+        "touched_at": "2026-12-26T23:58:20Z",
+        "impl": {
+          "branch": "impl/develop/five-hunk-royal"
+        }
       }
     },
     "261227-chore-board-state-filter-test-rest-after-files-action": {
