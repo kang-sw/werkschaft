@@ -9,11 +9,12 @@ relevant sections into the prompt; delegates do not read this file directly.
   use its native read-only exploration worker with a scoped English question and
   search boundaries; collect the answer, cited evidence, gaps, and follow-ups.
 - Over large Git-tracked repositories, prefer `git.search` when listed, or
-  narrow `fs.grep` by `path`/`glob`.
-- Use `fs.grep` `kind` to filter definitions (`def`/narrow kinds, optional
-  `match_in`), usages (`ref`/`possible_call`/`import`/`type_ref`, syntactic
-  not LSP-resolved), or lexical zones (`code`/`comment`/`string`); drop `kind`
-  for raw text search.
+  narrow `fs.grep` / `code.symbols` by `path`/`glob`.
+- Use `code.symbols` for file/directory symbol outlines (omit `pattern`,
+  definition kinds only), definitions (`def`/narrow kinds, optional `match_in`),
+  usages (`ref`/`possible_call`/`import`/`type_ref`, pattern required,
+  syntactic not LSP-resolved), or lexical zones (`code`/`comment`/`string`,
+  pattern required); use `fs.grep` for raw text search.
 - For hosted exploration, use
   `agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only")`
   when advertised (`explore` defaults to `explore:small`; use `explore:medium`
