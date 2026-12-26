@@ -48,7 +48,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	// a pooled summary reads and flattens the full window off the actor.
 	audit, drainTimedOut := c.captureRotationEvidence(rec.ReplyID)
 	tools := audit.tools
-	records := c.readRingRecords()
+	records := wscompact.MaskRing(c.readRingRecords(), c.r.LiveTokens)
 	hasDelta := c.dir == "" || wscompact.HasPostCutDelta(records) || len(tools.Records) > 0
 	priorSummary := c.r.loadPriorCompactionSummary(context.Background(), rec.ReplyID)
 	dialogRes := wscompact.BuildRingDialog(records, "ring", rec.WSKey)
@@ -157,7 +157,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 	}()
 	rec, rp := in.rec, in.rp
 	initialPrompt, latestInstruction := in.initialPrompt, in.latestInstruction
-	checkpoint, prose, effectivePaths := buildRotationCheckpoint(in, req.lead == nil, c.compactTurnRotations+1, c.r.opts.RestoreBundle != nil)
+	checkpoint, prose, effectivePaths := buildRotationCheckpoint(in, c.r.LiveTokens, req.lead == nil, c.compactTurnRotations+1, c.r.opts.RestoreBundle != nil)
 
 	preTokens := int64(math.Round(c.compactTokens))
 	at := time.Now()

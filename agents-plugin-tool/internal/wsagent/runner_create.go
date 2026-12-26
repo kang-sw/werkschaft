@@ -478,6 +478,7 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 			return c.r.loadPriorCompactionSummary(ctx, replyID)
 		}
 		spec.sessionSecret = c.rec.WSKey
+		spec.liveTokens = c.r.LiveTokens
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
 	if !attach && spec.Holder != nil {
