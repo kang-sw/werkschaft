@@ -66,12 +66,15 @@ func (c *conv) handle(ev Event) {
 		c.replayStartKept = ev.TurnStart || beforeTask
 		c.replayStartLost = !c.replayStartKept
 	}
-	// Persisted by the record's next write: a marker left behind is harmless,
-	// since a loss reaching past its boundary is never excused.
+	// Mark the record dirty so the next cursor write stores the whole record;
+	// a cursor-only write would leave the marker stored.
 	if (ev.TurnStart || ev.TurnEnd) && !beforeTask && c.rec.CodexPromptSeq != 0 {
+		c.wmu.Lock()
 		c.mu.Lock()
 		c.rec.CodexPromptSeq = 0
 		c.mu.Unlock()
+		c.recordDirty = true
+		c.wmu.Unlock()
 	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
