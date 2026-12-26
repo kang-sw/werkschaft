@@ -1263,14 +1263,14 @@ func TestServiceEnvironmentLaunchDropsInheritedGoTmp(t *testing.T) {
 				wstestutil.WaitSignal(t, "stalled bootstrap killed and joined", done)
 			}()
 			if tcp, ok := listener.(*net.TCPListener); ok {
-				_ = tcp.SetDeadline(wstestutil.Deadline(t, DefaultStartupTimeout))
+				_ = tcp.SetDeadline(wstestutil.WaitDeadline(t))
 			}
 			conn, err := listener.Accept()
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			_ = conn.SetReadDeadline(wstestutil.Deadline(t, DefaultStartupTimeout))
+			_ = conn.SetReadDeadline(wstestutil.WaitDeadline(t))
 			reader := bufio.NewReader(conn)
 			if _, err = reader.ReadString('\n'); err != nil {
 				t.Fatal(err)
