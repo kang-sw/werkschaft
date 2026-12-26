@@ -24,6 +24,11 @@ func TestSceneryPickerBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	// Stop node before the test binary's own deadline, so its output is still logged.
+	if end, ok := t.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(ctx, end.Add(-10*time.Second))
+		defer cancel()
+	}
 	out, err := exec.CommandContext(ctx, "node", "testdata/scenery-picker.browser.cjs", f.base).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {

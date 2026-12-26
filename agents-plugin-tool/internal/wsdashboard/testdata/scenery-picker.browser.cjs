@@ -51,17 +51,21 @@ async function shown(tab) {
 }
 // The renderer has taken the canvas size and is past every weather, sky or tier transition. The
 // refinement draws about 150 frames at 6 fps, longer than one wait budget in software rendering,
-// so each wait asks for the next frame only and the Go test bounds the whole run.
+// so each wait asks for the next frame only and the number of frames is limited instead of the time.
+const FRAME_LIMIT = 600;
 async function still(tab) {
-  let at = {frames:0, still:false};
+  let at = {frames:0, still:false}, first = 0;
   while (!at.still) {
     const seen = at.frames;
+    first ||= seen;
+    assert.ok(seen - first < FRAME_LIMIT, 'the scene still changes after '+(seen - first)+' frames: '+JSON.stringify(at));
     await waitUntil('the scene settles or draws its next frame', async () => {
       at = await tab.evaluate(() => {
         const el = document.querySelector('#ws-scenery-portal .gl-scenery-canvas'), s = el?.__wsSceneryStats;
         if (!WsSceneryManager.getDiagnostics().active || !s) return {frames:0, still:false};
         const r = el.getBoundingClientRect(), sized = Math.abs(s.width - r.width) < 1 && Math.abs(s.height - r.height) < 1;
-        return {frames:s.frames, still:sized && s.frames > 0 && !s.transitioning && s.fpsMode === 0, sized, archetype:s.archetype};
+        return {frames:s.frames, still:sized && s.frames > 0 && !s.transitioning && s.fpsMode === 0,
+          sized, transitioning:s.transitioning, fpsMode:s.fpsMode, archetype:s.archetype};
       });
       return {ok:at.still || at.frames !== seen, detail:JSON.stringify(at)};
     });
@@ -107,10 +111,13 @@ async function keptAfterResize(tab, before, label) {
   const size = tab.viewportSize();
   for (const [lower, same] of [[20, false], [0, true]]) {
     await tab.setViewportSize({width:size.width, height:size.height - lower});
-    await tab.waitForFunction(([sel, first, same]) => {
-      const el = document.querySelector(sel), h = el?.getBoundingClientRect().height, s = el?.__wsSceneryStats;
-      return h > 0 && (h === first) === same && s && Math.abs(s.height - h) < 1;
-    }, [canvas, height, same]);
+    await waitUntil(label+': the scene takes the '+(same ? 'first' : 'lower')+' size', async () => {
+      const [shown, drawn] = await tab.evaluate(sel => {
+        const el = document.querySelector(sel);
+        return [el?.getBoundingClientRect().height, el?.__wsSceneryStats?.height];
+      }, canvas);
+      return {ok:shown > 0 && (shown === height) === same && Math.abs(drawn - shown) < 1, detail:'first '+height+', canvas '+shown+', renderer '+drawn};
+    });
   }
   let now, delta = 0;
   await waitUntil(label+' stays after a window resize', async () => {
