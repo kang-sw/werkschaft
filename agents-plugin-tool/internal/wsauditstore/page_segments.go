@@ -20,7 +20,6 @@ type pageSegment struct {
 	header readMetadata
 	events []eventIndex
 	bytes  int
-	order  uint64
 }
 
 func segmentPageKey(info *sessionInfo, seg retainedSegment, generation ...uint64) pageSegmentKey {
@@ -40,7 +39,7 @@ func segmentPageKey(info *sessionInfo, seg retainedSegment, generation ...uint64
 func (s *Store) cachedSegment(key pageSegmentKey) *pageSegment {
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	return s.reads.segments[key]
+	return s.reads.touchSegment(key)
 }
 
 func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
@@ -58,30 +57,12 @@ func (s *Store) cacheSegment(key pageSegmentKey, c *pageSegment, gen uint64) {
 	if s.isClosed() || (key.raw && (key.info.gen.Load() != gen || key.info.busy.Load() != 0 || key.info.view.Load() != nil)) {
 		return
 	}
-	if s.reads.segments == nil {
-		s.reads.segments = make(map[pageSegmentKey]*pageSegment)
-	}
-	for k, v := range s.reads.segments {
-		if k == key || (k.info == key.info && k.raw == key.raw && k.id == key.id && k.name == key.name) {
-			delete(s.reads.segments, k)
-			s.reads.segmentBytes -= v.bytes
+	for k := range s.reads.segments {
+		if k.info == key.info && k.raw == key.raw && k.id == key.id && k.name == key.name {
+			s.reads.dropSegment(k)
 		}
 	}
-	for len(s.reads.segments) >= segmentCacheEntries || s.reads.segmentBytes+c.bytes > total {
-		var oldest pageSegmentKey
-		order := ^uint64(0)
-		for k, v := range s.reads.segments {
-			if v.order < order {
-				oldest, order = k, v.order
-			}
-		}
-		s.reads.segmentBytes -= s.reads.segments[oldest].bytes
-		delete(s.reads.segments, oldest)
-	}
-	s.reads.order++
-	c.order = s.reads.order
-	s.reads.segments[key] = c
-	s.reads.segmentBytes += c.bytes
+	s.reads.putSegment(key, c, total)
 }
 
 // inspectPageSegment scans immutable metadata once, then executes later cursor,
