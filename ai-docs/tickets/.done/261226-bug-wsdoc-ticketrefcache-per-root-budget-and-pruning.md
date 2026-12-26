@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 2d0ba83086b9a904
 sage-review-completeness-reviewed: 2d0ba83086b9a904
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Bound wsdoc ticketRefCache by Entries, Bytes, and Idle TTL with Stale-Path Pruning
@@ -80,3 +81,30 @@ Verification:
 - Existing suites remain green: `go test -race -run '^TestTicketMap|^TestTicketCache' ./internal/wsdoc/...`, including `TestTicketMapTouchBudget` read/lstat budgets per (9175).
 - A unit test shows an evicted or stale-deleted entry reloads from disk on the next build with the same `TicketMapResult` (fail-open per (9175)).
 - Record before/after measurement on a representative large closed-ticket history (resident entries, estimated bytes, evictions, and lookup latency) in `### Result` per `performance.md`.
+
+### Result (5c349727bc) - 2026-12-26
+
+Landed on `impl/develop/axis-goes-uncut`: 6b652eec50 (bounded cache + stale pruning), 460b37e417 (review repair: cyclic-scan admission control), 5c349727bc ((8324) byte cap).
+
+- `ticketRefCache` (`internal/wsdoc/tickets_map_refcache.go`) is one process-global LRU: entry cap 512, estimated retained-byte cap 48 MiB, idle TTL 15 min. It uses O(1) counters and amortized back-of-list eviction, and keeps a single generation-fenced idle sweep (`ticketRefCacheAfterFunc`), so an idle daemon releases the cache without another build. `ticketRefCacheNow` is the fake-clock seam. Root eviction (`dropPrefix`) walks at most 512 entries, and only on root eviction.
+- Build-epoch admission (`beginBuild` per `loadTicketMap` ref pass): a store never evicts an item the current build already used. It declines the new entry instead, so the same-order ref scan of an oversized board keeps a stable cached subset (hit rate about cap/working-set) instead of 0%.
+- (9172): `loadTicketMapRef` drops the cached entry on lstat `ErrNotExist`, a directory, a symlink, a read `ErrNotExist`, and a reread that is not recached (racy window). The symlink/racy no-cache semantics and the `!symlink` gate are unchanged (parity with `tickets_cache.go`). Ticket files are never touched.
+- `estimateTicketRefBytes` covers TicketInfo strings and collections, plus ticketDoc Headings/Mentions/Preview, Terms map slots (256-slot prealloc floor) and slab chunks. Parsed strings were already detached by `strings.Clone` upstream (`detachTicketInfo`, `buildTicketDoc`).
+- Internal stats: entries, estimated bytes, evictions by cause (entries/bytes/idle/stale/root), and declined admissions. T0 per (9173): no payload, MCP or on-disk change.
+- (8324) byte cap 16 -> 48 MiB, recalibrating the auto-confirmed (9174); entry cap and TTL unchanged; compacting closed-ref Terms is deferred to a Home Discuss follow-up chore.
+
+Verification:
+
+- `go vet ./internal/wsdoc`: ok (0 warnings).
+- `go test -race -count=1 -run '^(TestTicketRefCache|TestTicketMap|TestTicketCache)' ./internal/wsdoc` at 5c349727bc: ok, 69 tests, 0 races. This includes `TestTicketMapTouchBudget` and new tests for entry cap, byte cap, estimate, idle TTL and sweep, early-sweep re-arm, concurrency, cyclic-scan subset, vanished/moved refs, path turned directory, racy rewrite and symlink, fail-open reload (byte-identical JSON), root-eviction accounting, and the two-root working set.
+- Review: full four-lens `:large` round 1 over 63bd61e68c..6b652eec50. Performance raised 1 Important (cyclic-scan 0% hit cliff), fixed in 460b37e417. Round 2 (correctness and performance `:large`) over 6b652eec50..5c349727bc: clean.
+
+Measurement (temporary harness; heap retained by the ref cache after GC, and warm build = rebuild with the memo dropped; Home Mac):
+
+| shape | before 63bd61e68c | after 6b652eec50 (16 MiB, plain LRU) | after 5c349727bc (48 MiB + admission) |
+|---|---|---|---|
+| synthetic 2000 closed refs, 1 root | 2000 entries, 116.0 MiB, warm 85 ms | 305 entries, 17.7 MiB (est 16.0), warm 316-371 ms | 512 entries, 29.7 MiB (est 26.8), 0 evictions / 8928 declined, warm 270 ms |
+| synthetic 300 refs x 4 roots | 1200 entries, 69.6 MiB, warm 11 ms | 305 entries, 17.7 MiB, warm 47 ms | 512 entries, 29.7 MiB, warm 48 ms (cross-root eviction, accepted) |
+| real devenv board (144 refs) | 13.5 MiB, warm 11.4 ms | 13.6 MiB (est 13.6), warm 11.1-11.8 ms | 13.6 MiB (est 13.6), warm 11.7 ms, 0 evictions |
+
+A real closed ref estimates about 95 KiB (Terms dominates). Two devenv worktree roots (2 x 13.6 MiB) now stay resident; `TestTicketMapRefCacheTwoRootWorkingSetStaysResident` pins zero rereads for 2 x 144 term-rich refs (over 16 MiB estimated).
