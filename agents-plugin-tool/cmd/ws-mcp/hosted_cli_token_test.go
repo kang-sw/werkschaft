@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -64,7 +67,12 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 		},
 		WSMCP: func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "unused"}, nil },
 	})
-	daemon := httptest.NewServer(runner.Handler())
+	var requests atomic.Int64
+	handler := runner.Handler()
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		handler.ServeHTTP(w, r)
+	}))
 	defer daemon.Close()
 	runner.SetEndpoint(daemon.URL)
 	runner.Start(nil)
@@ -134,6 +142,30 @@ func TestHostedCLIWorkerTokenRouting(t *testing.T) {
 	out, stderr, code = call("pi.wait", fmt.Sprintf(`{"session_key":%q,"id":%q}`, key, child.Address))
 	if code == 0 || !strings.Contains(stderr, "unknown tool: pi.wait") {
 		t.Fatalf("legacy wait: %q %q %d", out, stderr, code)
+	}
+
+	// The same worker's exec job holds no usable token. Keep a live endpoint
+	// so that a forwarded sentinel would reach the daemon.
+	hello.Env = envMap(wsharnessenv.WorkerExec(envList(hello.Env)))
+	hello.Env[wsagent.EnvPiEndpoint] = daemon.URL
+	sent, conversations := requests.Load(), len(runner.List())
+	if sent == 0 {
+		t.Fatal("the issued tokens never reached the daemon")
+	}
+	for tool, args := range map[string]string{
+		"agent.list":  args,
+		"agent.spawn": fmt.Sprintf(`{"session_key":%q,"prompt":"child","tier":"small","authority":"read-only"}`, key),
+	} {
+		out, stderr, code = call(tool, args)
+		if code == 0 || !strings.Contains(stderr, tool+": not available") || !strings.Contains(stderr, "own MCP tools") {
+			t.Fatalf("scrubbed %s: %q %q %d", tool, out, stderr, code)
+		}
+	}
+	if got := requests.Load(); got != sent {
+		t.Fatalf("scrubbed calls sent %d daemon requests", got-sent)
+	}
+	if got := len(runner.List()); got != conversations {
+		t.Fatalf("scrubbed calls changed the conversation count from %d to %d", conversations, got)
 	}
 }
 

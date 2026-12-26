@@ -3,6 +3,7 @@ package wsagent
 import (
 	"container/list"
 	"context"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -549,6 +550,9 @@ type Runner struct {
 	endpoint string
 	tokens   map[string]workerToken
 	tokenOf  map[string]string
+	// random is the source of capability tokens and association nonces
+	// (drawSecret); nil is crypto/rand. Set it before Start.
+	random io.Reader
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.
 	mcpTokens  map[string]*mcpToken
@@ -563,6 +567,9 @@ type Runner struct {
 	// Guarded by mu.
 	mcpPending     map[string]*mcpPendingRecovery
 	mcpPendingByID map[string]string
+	// liveTokens publishes the values of tokens, mcpTokens and mcpPending for
+	// exact-value redaction (live_tokens.go).
+	liveTokens liveTokenState
 	// mcpWaitMisses correlates early timeouts with later worker restoration.
 	// It holds only bounded, ephemeral digests under mu.
 	mcpWaitMisses map[[32]byte]struct{}

@@ -32,6 +32,14 @@ func TestLaunchdPlistEscapesAndRunsRelayDirectly(t *testing.T) {
 			t.Errorf("plist contains %q:\n%s", reject, p)
 		}
 	}
+
+	// The relay job passes this environment on to the daemon.
+	for value, kept := range map[string]bool{"/tmp/ws-gotmp-0123456789ab/exec_a": false, "/tmp/user-gotmp": true} {
+		p := string(relayPlist("l", "/x", nil, "/w", []string{"GOTMPDIR=" + value}))
+		if strings.Contains(p, "<key>GOTMPDIR</key><string>"+value+"</string>") != kept || strings.Contains(p, "GOTMPDIR") != kept {
+			t.Errorf("plist GOTMPDIR for %q: want kept=%t", value, kept)
+		}
+	}
 }
 
 func TestLaunchdPlistParseJobRejectsAmbiguity(t *testing.T) {
@@ -163,5 +171,23 @@ func TestLaunchdPlistSelfBootoutRequiresOwnRunningPID(t *testing.T) {
 				t.Fatalf("bootouts %v", boots)
 			}
 		})
+	}
+}
+
+func TestSpawnEnvironmentLaunchctlDropsInheritedGoTmp(t *testing.T) {
+	const user = "/tmp/user-gotmp"
+	bin := filepath.Join(t.TempDir(), "launchctl")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s' \"${GOTMPDIR-}\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for inherited, want := range map[string]string{"/tmp/ws-gotmp-0123456789ab/exec_a": "", user: user} {
+		t.Setenv("GOTMPDIR", inherited)
+		got, err := launchctlRun(context.Background(), bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("launchctl GOTMPDIR = %q, want %q", got, want)
+		}
 	}
 }

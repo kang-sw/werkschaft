@@ -63,10 +63,11 @@ func recycleAssertInboundServer(t *testing.T, events []recycleWireEvent, sid, wa
 	}
 }
 
-// recycleColdTurn is one delivered turn's settled record and the
-// counter deltas and wire offsets it started from.
+// recycleColdTurn is one delivered turn's settled record, its live
+// capability, and the counter deltas and wire offsets it started from.
 type recycleColdTurn struct {
 	rec                 wsagent.Record
+	capability          string
 	initD, listD        int
 	serversD            int
 	outBefore, inBefore int
@@ -88,8 +89,9 @@ func recycleDeliverTurn(t *testing.T, fx *recycleFixture, replyID, sid, wsKey, f
 	recycleWaitProbe(t, fx, inBefore, sid, val, label+" physical inbound text")
 	rec := recycleRecord(t, fx, replyID)
 	if !recycleCutoverOn(rec) || rec.MCPToken == "" || rec.Capability == "" {
-		t.Fatalf("%s settled cutover=%t token_present=%t capability_present=%t, want all true", label, recycleCutoverOn(rec), rec.MCPToken != "", rec.Capability != "")
+		t.Fatalf("%s settled cutover=%t token_present=%t association_present=%t, want all true", label, recycleCutoverOn(rec), rec.MCPToken != "", rec.Capability != "")
 	}
+	capability := recycleLiveCapability(t, fx, replyID, rec.MCPToken, label)
 	initN, listN, callN, statuses, _ := fx.counter.snapshot()
 	for _, st := range statuses[callB:] {
 		if st != http.StatusOK {
@@ -100,7 +102,7 @@ func recycleDeliverTurn(t *testing.T, fx *recycleFixture, replyID, sid, wsKey, f
 		t.Fatalf("%s model tools/call delta = %d, want >=1", label, callN-callB)
 	}
 	return recycleColdTurn{
-		rec: rec, initD: initN - initB, listD: listN - listB,
+		rec: rec, capability: capability, initD: initN - initB, listD: listN - listB,
 		serversD:  fx.proxyGen.creations() - serversB,
 		outBefore: outBefore, inBefore: inBefore,
 	}
@@ -126,7 +128,7 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 	fx.replyID = replyID
 	alias := expectedRecycleAlias(replyID)
 	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
-	tok1, cap1, pid1, wsKey := rec1.MCPToken, rec1.Capability, rec1.HostPID, rec1.WSKey
+	tok1, pid1, wsKey := rec1.MCPToken, rec1.HostPID, rec1.WSKey
 	if wsKey == "" {
 		t.Fatal("worker record has no session key")
 	}
@@ -134,6 +136,7 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 		t.Fatalf("fake agy --version calls before turn 1 launch = %d, want >=1 (the failed pre-launch probe)", n)
 	}
 	done1 := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
+	cap1 := recycleLiveCapability(t, fx, replyID, tok1, "turn 1")
 	if recycleCutoverOn(rec1) || done1.ExecCutoverHolder != "" {
 		t.Fatal("cold turn 1 started under the exec cutover; want native tools after a failed pre-launch probe and before any reported harness version")
 	}
@@ -170,8 +173,8 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 	if tok2 == tok1 {
 		t.Fatal("turn 2 MCP token retained; want a fresh bearer after the cutover policy change")
 	}
-	if turn2.rec.HostPID != pid1 || turn2.rec.SessionID != sid || turn2.rec.Capability == cap1 || turn2.rec.HolderID == rec1.HolderID {
-		t.Fatalf("turn 2 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn2.rec.HostPID == pid1, turn2.rec.SessionID == sid, turn2.rec.Capability != cap1, turn2.rec.HolderID != rec1.HolderID)
+	if turn2.rec.HostPID != pid1 || turn2.rec.SessionID != sid || turn2.capability == cap1 || turn2.rec.HolderID == rec1.HolderID {
+		t.Fatalf("turn 2 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn2.rec.HostPID == pid1, turn2.rec.SessionID == sid, turn2.capability != cap1, turn2.rec.HolderID != rec1.HolderID)
 	}
 	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
 		t.Fatalf("physical starts after turn 2 = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
@@ -208,8 +211,8 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 	if turn3.rec.MCPToken != tok2 {
 		t.Fatal("turn 3 MCP token rotated; want the retained cutover bearer")
 	}
-	if turn3.rec.HostPID != pid1 || turn3.rec.SessionID != sid || turn3.rec.Capability == turn2.rec.Capability || turn3.rec.HolderID == turn2.rec.HolderID {
-		t.Fatalf("turn 3 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn3.rec.HostPID == pid1, turn3.rec.SessionID == sid, turn3.rec.Capability != turn2.rec.Capability, turn3.rec.HolderID != turn2.rec.HolderID)
+	if turn3.rec.HostPID != pid1 || turn3.rec.SessionID != sid || turn3.capability == turn2.capability || turn3.rec.HolderID == turn2.rec.HolderID {
+		t.Fatalf("turn 3 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn3.rec.HostPID == pid1, turn3.rec.SessionID == sid, turn3.capability != turn2.capability, turn3.rec.HolderID != turn2.rec.HolderID)
 	}
 	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
 		t.Fatalf("physical starts after turn 3 = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
@@ -229,7 +232,7 @@ func TestAgyWorkerRecycleColdDiscoveryRotation(t *testing.T) {
 
 	// No credential material in wire evidence or shard diagnostics.
 	secretText := fmt.Sprintf("%+v %+v", physOut, physIn) + fx.diag.String()
-	for i, secret := range []string{tok1, tok2, cap1, turn2.rec.Capability, turn3.rec.Capability, wsKey} {
+	for i, secret := range []string{tok1, tok2, cap1, turn2.capability, turn3.capability, wsKey, rec1.Capability, turn2.rec.Capability, turn3.rec.Capability} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}
@@ -248,7 +251,7 @@ func TestAgyWorkerRecycleVerifiedColdRetention(t *testing.T) {
 	fx.replyID = replyID
 	alias := expectedRecycleAlias(replyID)
 	rec1 := recycleWaitLaunched(t, fx, replyID, "turn 1 launch record")
-	tok1, cap1, pid1, wsKey := rec1.MCPToken, rec1.Capability, rec1.HostPID, rec1.WSKey
+	tok1, pid1, wsKey := rec1.MCPToken, rec1.HostPID, rec1.WSKey
 	if wsKey == "" {
 		t.Fatal("worker record has no session key")
 	}
@@ -256,6 +259,7 @@ func TestAgyWorkerRecycleVerifiedColdRetention(t *testing.T) {
 		t.Fatalf("fake agy --version calls before turn 1 launch = %d, want >=1 (the verified pre-launch probe)", n)
 	}
 	done1 := recycleWaitTurn(t, fx, replyID, "turn 1 completion", nil)
+	cap1 := recycleLiveCapability(t, fx, replyID, tok1, "turn 1")
 	if !recycleCutoverOn(rec1) || !recycleCutoverOn(done1) {
 		t.Fatalf("cold turn 1 exec cutover launch=%t settled=%t, want on from the verified pre-launch probe", recycleCutoverOn(rec1), recycleCutoverOn(done1))
 	}
@@ -296,8 +300,8 @@ func TestAgyWorkerRecycleVerifiedColdRetention(t *testing.T) {
 	if turn2.rec.MCPToken != tok1 {
 		t.Fatal("turn 2 MCP token rotated; want the retained verified-cold bearer")
 	}
-	if turn2.rec.HostPID != pid1 || turn2.rec.SessionID != sid || turn2.rec.Capability == cap1 || turn2.rec.HolderID == rec1.HolderID {
-		t.Fatalf("turn 2 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn2.rec.HostPID == pid1, turn2.rec.SessionID == sid, turn2.rec.Capability != cap1, turn2.rec.HolderID != rec1.HolderID)
+	if turn2.rec.HostPID != pid1 || turn2.rec.SessionID != sid || turn2.capability == cap1 || turn2.rec.HolderID == rec1.HolderID {
+		t.Fatalf("turn 2 same_pid=%t same_session=%t fresh_capability=%t new_holder=%t, want all true", turn2.rec.HostPID == pid1, turn2.rec.SessionID == sid, turn2.capability != cap1, turn2.rec.HolderID != rec1.HolderID)
 	}
 	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
 		t.Fatalf("physical starts after turn 2 = %s, want exactly [%d]", recycleFormatInts(starts), pid1)
@@ -320,7 +324,7 @@ func TestAgyWorkerRecycleVerifiedColdRetention(t *testing.T) {
 
 	// No credential material in wire evidence or shard diagnostics.
 	secretText := fmt.Sprintf("%+v %+v", physOut, physIn) + fx.diag.String()
-	for i, secret := range []string{tok1, cap1, turn2.rec.Capability, wsKey} {
+	for i, secret := range []string{tok1, cap1, turn2.capability, wsKey, rec1.Capability, turn2.rec.Capability} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}

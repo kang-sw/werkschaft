@@ -113,6 +113,25 @@ test('an outcome after cutover progress finishes normally (competitor and starte
   }
 });
 
+test('the launched starter env drops a job-owned GOTMPDIR and keeps a user value', async () => {
+  const candidate = { root: '/stage/daemon', binary: '/stage/daemon/ws-mcp', configManifests: [] };
+  for (const [value, expected] of [['/tmp/ws-gotmp-0123456789ab/exec_a', undefined], ['/tmp/custom-gotmp', '/tmp/custom-gotmp']]) {
+    const clock = manualClock();
+    const child = fakeStarterChild();
+    const environments = [];
+    const env = { GOTMPDIR: value, KEEP: '1' };
+    const pending = launch.launchCandidate({ candidate, cache: '/cache', platform: 'darwin', env, timers: clock.timers, now: clock.now,
+      spawn: (binary, args, options) => { environments.push(options.env); return child; } });
+    await turns();
+    child.stdout.write(JSON.stringify({ outcome: 'started', pid: 4242, port: 4600, version: '0.56.0' }) + '\n');
+    assert.equal((await pending).started, true);
+    assert.equal(environments.length, 1);
+    assert.equal(environments[0].GOTMPDIR, expected);
+    assert.equal(environments[0].KEEP, '1');
+    assert.equal(env.GOTMPDIR, value, 'the caller env is not mutated');
+  }
+});
+
 test('phased constants are coherent with the Go budgets', () => {
   assert.equal(starter.CUTOVER_PHASE_MS, 180000, 'Go CutoverPhaseWait = SuccessorLockWait');
   assert.equal(launch.CUTOVER_PHASE_WAIT_MS, starter.CUTOVER_PHASE_MS);

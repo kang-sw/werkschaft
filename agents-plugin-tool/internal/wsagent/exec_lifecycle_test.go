@@ -1460,3 +1460,28 @@ func TestExecLiveAgentAndUserCountsSeparation(t *testing.T) {
 	}
 	assertResearchCleaned(t, start)
 }
+
+// An exec holder whose child exited with the acknowledgement pending does not
+// hold a close; the same answer joined with another failure still does.
+func TestExecCloseExitAckPendingHolder(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t)
+	h.start()
+	h.runner.ExpectExecJobs()
+	h.runner.BindExecJobs(nil)
+	st := h.lead(BackendClaude, LeadOptions{PermissionMode: "default"})
+	mine := h.holders.add(map[string]string{"kind": "exec", "exec_id": "exec_left-running", "owner": st.ID})
+	h.holders.Scan()
+
+	setHolderStopErr(h.holders, ackPendingJoined())
+	if _, err := h.runner.CloseConversation(st.ID); !errors.Is(err, errAckPendingOther) || h.state(st.ID).Status == StatusClosed {
+		t.Fatalf("a close over a joined stop failure: %v", err)
+	}
+	setHolderStopErr(h.holders, wsholder.ErrExitAckPending)
+	if _, err := h.runner.CloseConversation(st.ID); err != nil {
+		t.Fatalf("a close over an exited exec child: %v", err)
+	}
+	if n := h.holders.opCount("stop " + mine); n != 2 {
+		t.Fatalf("exec holder stops = %d, want one per close: %v", n, h.holders.opList())
+	}
+}

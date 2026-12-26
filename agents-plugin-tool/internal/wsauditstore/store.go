@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 const (
@@ -65,6 +66,10 @@ type Options struct {
 	// Limits are the byte caps and retention; the zero value uses
 	// DefaultLimits. Invalid limits are clamped with a logged warning.
 	Limits Limits
+	// LiveTokens supplies the live credentials masked by exact value in every
+	// stored body. It is called on the writer and must not block; nil masks by
+	// pattern only.
+	LiveTokens wsredact.LiveLookup
 	// Now is the clock; nil uses time.Now.
 	Now func() time.Time
 	// Log receives one line per dropped event, refused write, and eviction;

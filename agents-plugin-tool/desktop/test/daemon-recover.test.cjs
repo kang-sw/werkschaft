@@ -91,6 +91,18 @@ test('inspect preserves below_floor evidence and runs with exact argv and cache 
   assert.equal(calls[0].opts.env.WS_HOSTED_SESSION, undefined);
 });
 
+test('the recover helper env drops a job-owned GOTMPDIR and keeps a user value', async () => {
+  for (const [value, expected] of [['/tmp/ws-gotmp-0123456789ab/exec_a', undefined], ['/tmp/custom-gotmp', '/tmp/custom-gotmp']]) {
+    const { calls, spawn } = fakeHelper({ line: JSON.stringify({ ok: false, crossing: false, sub_reason: 'floor_unknown' }), exitCode: 1 });
+    const env = { GOTMPDIR: value, KEEP: '1' };
+    await recover.runDaemonRecoverAction({ action: 'inspect', candidate: CANDIDATE, platform: 'darwin', spawnImpl: spawn, env });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].opts.env.GOTMPDIR, expected);
+    assert.equal(calls[0].opts.env.KEEP, '1');
+    assert.equal(env.GOTMPDIR, value, 'the caller env is not mutated');
+  }
+});
+
 test('inspect floor_unknown stays a failure with no floor', async () => {
   const { spawn } = fakeHelper({
     line: JSON.stringify({ ok: false, crossing: false, sub_reason: 'floor_unknown' }),

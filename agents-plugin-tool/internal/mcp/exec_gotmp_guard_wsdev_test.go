@@ -89,6 +89,11 @@ func TestExecGoTmpDirGuardedFSHelper(t *testing.T) {
 	if gotmp == "" {
 		t.Fatal("the Hosted launch set no GOTMPDIR")
 	}
+	// Go 1.23's testing package ignores GOTMPDIR for t.TempDir; point its
+	// platform temp variables at the received directory for compatibility.
+	t.Setenv("TMPDIR", gotmp)
+	t.Setenv("TMP", gotmp)
+	t.Setenv("TEMP", gotmp)
 	// The parent parses stdout, which a passing helper prints too.
 	fmt.Println(goTmpGuardSeenPrefix + gotmp)
 	fx := newFSFixtureWithEnv(t, "codex", parallelTestEnv(t, "WS_CACHE_HOME="+cache))

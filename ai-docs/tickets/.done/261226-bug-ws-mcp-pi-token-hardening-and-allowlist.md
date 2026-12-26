@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 0043ab6a033976ee
 sage-review-completeness-reviewed: 0043ab6a033976ee
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Harden the worker capability token (WS_MCP_PI_TOKEN): exec scrubbing, persistence, exact-value redaction
@@ -156,6 +157,15 @@ Two paths behave differently:
 - **(9311) [technical, auto-confirmed]** Exec search matches raw bytes and masks
   only the lines it returns. Rejected: matching masked text, which would change
   the streaming matcher to hide a probe that is outside the threat boundary.
+
+- **(8508) [technical, lead-approved, 2026-12-26]** Mask the final summary
+  prompt in `summaryFold.attempt` after checking its byte budget. The prompt
+  goes to an external model. All three constructors supply the lookup, so
+  the same check covers every window, retry and repair. When a preview
+  cuts a value, mask the retained digits at the cut with same-length stars.
+  The source records and window budgets stay unchanged.
+  - Rejected: masking each prompt field separately. This duplicates work and
+    can miss a new input or a repair suffix.
 
 ## Constraints
 
@@ -308,6 +318,26 @@ shell and inherit its environment.
 - Regression: worker forwarding, and `worktree.release` through the worker's own
   MCP connection, still use the live token.
 
+### Result (aaa4c976fe) - 2026-12-26
+
+Workers now pass a fixed non-secret sentinel, blank endpoint and worker
+marker to tool subprocesses. Both exec launchers restore that identity after
+overlays, including read-only execution. The nested CLI and proxy withhold
+the lead runner while preserving ordinary commands, worktree occupancy and
+authenticated forwarding. Dedicated harness launches set the marker after
+filtering. Shared hosts, leads and one-shot probes keep their existing roles.
+These changes land together under (7743), T0.
+
+The pinned develop merge included the worker launch test in `scripts/test_dev.py`.
+Python discovery ran 113 tests with two Windows-only skips. On Linux the integrated
+run passed 68 focused tests including static guards, four harness environment
+tests, two wsdev GOTMPDIR tests and 24 targeted race tests, all without skips.
+The execjob and wslockremote short suites passed 756 top-level tests with
+eight platform, tool or shell skips. The Darwin confinement rerun passed both
+top-level tests with five tool or shell skips. Go emitted zero warnings.
+SSH emitted one key-exchange warning on the integrated run. The lead requested
+one combined review after Phase 3.
+
 ### Phase 2: Stop persisting the live capability token (D)
 
 **Current state.** The token is stored in `capability_secret`
@@ -370,6 +400,26 @@ the row is allocated.
   `internal/wsagent/agy_worker_recycle_test.go`, `pirpc_shard_test.go`, and
   `cmd/ws-mcp/agy_worker_recycle_live_test.go` with its discovery test.
 - Targeted `-race` runs on the touched rejoin tests.
+
+### Result (586af47a38) - 2026-12-26
+
+A start now draws an independent association nonce before publishing the
+capability. The record holds that nonce in both legacy fields and the holder
+keeps its hash. After ownership checks, rejoin creates a fresh token and clones
+the saved MCP environment for the current endpoint and token. A failed mint
+marks the route stale. The saved allowlist still applies. A missing allowlist
+retains its unrestricted legacy behavior.
+
+Tests covered serialized records, start and rejoin draw failures, park and
+failed starts, repeated rejoin for all four backends and skew in both
+directions. The new daemon refuses the old token and the nonce. Downgrading
+to v0.56.2 makes the saved association a working credential on that daemon,
+so it still needs the record's 0600 protection. This is T0 under (7742).
+
+The integrated Linux run passed 72 targeted race tests, three timing-tagged
+offline recycle tests and nine forwarding and static checks. No tests skipped
+and Go emitted zero warnings. SSH emitted one key-exchange warning. Live AGY
+was excluded. The offline fake exercised the same recycle scenario.
 
 ### Phase 3: Redact live token values exactly (C)
 
@@ -456,3 +506,52 @@ masked once at entry, so the stored text is masked too.
 - Benchmark `Redact` on a large ordinary body and on a hex-heavy body, with an
   empty snapshot and with many live tokens, and an `exec.tail` read. Report before
   and after per `performance.md`.
+
+### Result (267deffe44) - 2026-12-27
+
+The runner publishes immutable snapshots of live values, including MCP
+bearers waiting for startup recovery. It masks up to 1,024 recently revoked
+values for ten minutes. Audit preserves SeenBounds. Exec reads mask across
+a 63-byte margin and preserve offsets. At missing edges they mask fragments
+of at least 16 digits. Production wiring tests cover the listed surfaces.
+All three summary constructors supply the lookup. Every attempt checks
+the raw byte budget before masking, including retries and split folds (8508).
+Preview cuts conceal retained digits.
+
+The shared ws/do sanitizer masks errors, previews, traces and spill diagnostics.
+Explicit JavaScript return values and their spill files stay exact (9557).
+Exec output stays masked, including a ws/curl answer passed through exec.
+The existing ws/curl path also masks echoed injected credentials in headers
+and body and refuses a saved stream on a match (http_auth.go:472-488,
+curl_host.go:172-174 and 226-228, curl_response.go:45-60, 103-140 and 321-323).
+Lock reason, cwd, sync and fetch paths, previous lock history and the
+exec.tail pattern echo remain outside this change. T0 scenario 113 records
+the v0.56.2 downgrade exposure.
+
+Five alternating Linux runs compared e7ff68fdfb with 77b0632364. The table
+shows median ns/op and the ratio to the base.
+
+| Case | Base | Empty snapshot | 1,024 values |
+|---|---:|---:|---:|
+| Redact ordinary | 420230 | 489298 (1.16x) | 497510 (1.18x) |
+| Redact hex | 435078 | 486591 (1.12x) | 954231 (2.19x) |
+| Tail 32 MiB | 39554 | 38832 (0.98x) | 44031 (1.11x) |
+
+Before integration, build and vet passed. Seven short suites passed 1,435
+tests. Other targeted checks passed 309, with 178 more under the race
+detector. Ten skips covered platform, tool, live and opt-in checks. The
+harness-name guard flagged the existing literal in plan_usage_burn.go:154.
+Upstream fix 4a07bbe6a5 arrived with d4169fc8cf. The benchmark and Linux
+verification each emitted one SSH key-exchange warning and no Go warnings.
+
+The final Mac run at 267deffe44 passed vet on 12 packages and all 489
+tests, including wsredact, wsdo, MCP TestDo, token tests and the harness
+and static guards. No skips or warnings. A relative fixture path keeps the
+omission marker inside the 200-character live preview on long temp paths.
+The interleaved search test now requires a match at all 63 split positions.
+
+Four independent large reviewers cleared e7ff68fdfb..60bfab46d3.
+Correctness, fit and test reviewers cleared the integration through
+267deffe44. Two optional follow-ups remain. Reuse mcp.EnvFromMap in place
+of the test helper envList and combine a raw over-budget prompt with a live
+lookup in the fold test.

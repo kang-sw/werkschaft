@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Select by original event/call identity before display bounding. Replayed
 // duplicates keep their newest occurrence, just as transcript selection does.
-func writeFailedTools(out *strings.Builder, input []ToolEvidence, secrets []string) {
+func writeFailedTools(out *strings.Builder, input []ToolEvidence, live wsredact.LiveLookup, secrets []string) {
 	calls := make(map[[sha256.Size]byte]string)
 	seen := make(map[[sha256.Size]byte]bool)
 	failures := make([]int, 0)
@@ -43,7 +45,7 @@ func writeFailedTools(out *strings.Builder, input []ToolEvidence, secrets []stri
 			break
 		}
 		ev := input[index]
-		body := ev.Body
+		body := live.Mask(ev.Body)
 		if ev.Binary || transcriptBinary(body) {
 			body = "[binary/media omitted]"
 		}
@@ -55,7 +57,7 @@ func writeFailedTools(out *strings.Builder, input []ToolEvidence, secrets []stri
 			tool = calls[ev.callKey()]
 		}
 		attr := func(value string) string {
-			return EscapeXMLAttr(BoundedText(Scrub(value, secrets...), 128))
+			return EscapeXMLAttr(BoundedText(Scrub(live.Mask(value), secrets...), 128))
 		}
 		wrapper := fmt.Sprintf("<failed-tool tool=\"%s\" call-id=\"%s\" status=\"failed\">\n%s\n</failed-tool>\n", attr(tool), attr(ev.CallID), "")
 		available := min(FailedToolOutputBytes, left-len(wrapper))

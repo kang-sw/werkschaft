@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // A preview is its own JSONL record, including when its source is XML.
@@ -19,6 +21,51 @@ type foldPreview struct {
 func (p foldPreview) write(out *strings.Builder) {
 	data, _ := json.Marshal(p)
 	out.Write(data)
+}
+
+// maskLive masks the retained part of each live value that a cut through text
+// split, byte for byte, so the measured sizes hold. Whole values stay for the
+// final prompt's mask, except those in the same hex run as a cut: a split value
+// can overlap them, and masking it alone would leave a part of them that no
+// longer matches. That run bounds the copy on the retained side. On the omitted
+// side, LiveTokenSize-1 bytes complete any split value.
+func (p foldPreview) maskLive(text string, live wsredact.LiveLookup) foldPreview {
+	if p.OmittedBytes <= 0 || !live.Enabled() {
+		return p
+	}
+	const beyond = wsredact.LiveTokenSize - 1
+	head, tail := len(p.Head), len(text)-len(p.Tail)
+
+	from := head
+	for from > 0 && isLowerHex(text[from-1]) {
+		from--
+	}
+	if from < head {
+		window := []byte(text[from:min(len(text), head+beyond)])
+		live.MaskOutput(window, false, false)
+		if kept := string(window[:head-from]); kept != text[from:head] {
+			p.Head = text[:from] + kept
+		}
+	}
+
+	to := tail
+	for to < len(text) && isLowerHex(text[to]) {
+		to++
+	}
+	if to > tail {
+		start := max(0, tail-beyond)
+		window := []byte(text[start:to])
+		live.MaskOutput(window, false, false)
+		if kept := string(window[tail-start:]); kept != text[tail:to] {
+			p.Tail = kept + text[to:]
+		}
+	}
+	return p
+}
+
+// isLowerHex reports whether b can be part of a live value.
+func isLowerHex(b byte) bool {
+	return '0' <= b && b <= '9' || 'a' <= b && b <= 'f'
 }
 
 // project measures one record before its newline and group wrappers, in

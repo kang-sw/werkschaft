@@ -76,6 +76,10 @@ type CheckpointInput struct {
 	// (scrubbed and framing-escaped) in a <hint> section; "" renders none.
 	Hint    string
 	Secrets []string
+	// LiveTokens masks live credentials by exact value, ahead of Secrets, the
+	// pattern rules and every cut made here. Dialog arrives already cut, so its
+	// builder must read masked sources (MaskRing). Nil masks nothing.
+	LiveTokens wsredact.LiveLookup
 }
 
 // WorkerConvergenceDirective guides a worker within its logical-turn budget.
@@ -186,6 +190,8 @@ func lineCountLabel(count LineCount) string {
 // XML-framed provenance blocks so machine-generated state, agent-authored
 // summary prose, inlined files, and historical dialog cannot spoof boundaries.
 func BuildCheckpoint(in CheckpointInput) string {
+	live := in.LiveTokens
+	scrub := func(s string) string { return Scrub(live.Mask(s), in.Secrets...) }
 	var out strings.Builder
 	role := "worker"
 	proseTag := "worker-summary"
@@ -206,12 +212,12 @@ func BuildCheckpoint(in CheckpointInput) string {
 			out.WriteByte(10)
 		}
 	}
-	ticket, playbook := in.Ticket, in.Playbook
+	ticket, playbook := live.Mask(in.Ticket), live.Mask(in.Playbook)
 	if ticket == "" {
 		ticket = "(none recorded)"
 	}
 	if in.Phase != "" {
-		ticket += ", phase " + BoundedText(Scrub(in.Phase, in.Secrets...), 128)
+		ticket += ", phase " + BoundedText(scrub(in.Phase), 128)
 	}
 	if playbook == "" {
 		playbook = "(none recorded)"
@@ -225,10 +231,10 @@ func BuildCheckpoint(in CheckpointInput) string {
 		latest := strings.TrimSpace(in.LatestInstruction)
 		if initial != "" || latest != "" {
 			if initial != "" {
-				initial = EscapeFramingCloseTags(Scrub(initial, in.Secrets...))
+				initial = EscapeFramingCloseTags(scrub(initial))
 			}
 			if latest != "" {
-				latest = EscapeFramingCloseTags(Scrub(latest, in.Secrets...))
+				latest = EscapeFramingCloseTags(scrub(latest))
 			}
 			out.WriteString("\n<task>\n## Task\n")
 			if initial != "" {
@@ -258,49 +264,49 @@ func BuildCheckpoint(in CheckpointInput) string {
 			if body == "" {
 				continue
 			}
-			body = escapeProseHeadingLines(EscapeFramingCloseTags(Scrub(body, in.Secrets...)))
+			body = escapeProseHeadingLines(EscapeFramingCloseTags(scrub(body)))
 			fmt.Fprintf(&out, "\n### %s\n%s\n", field.Heading, body)
 		}
 		fmt.Fprintf(&out, "</%s>\n", proseTag)
 	}
 	// The hint follows the summary block so it can never anchor or cut it.
-	if hint := hintBody(in.Hint, in.Secrets...); hint != "" {
+	if hint := hintBody(live.Mask(in.Hint), in.Secrets...); hint != "" {
 		fmt.Fprintf(&out, "\n<hint>\n## Compaction hint\n%s\n</hint>\n", hint)
 	}
 	if notice := strings.TrimSpace(in.OmittedNotice); notice != "" {
-		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(Scrub(notice, in.Secrets...)))
+		fmt.Fprintf(&out, "\n<omitted-range>\n%s\n</omitted-range>\n", EscapeFramingCloseTags(scrub(notice)))
 	}
 
 	if in.LiveStateOnly {
 		// Compaction rotations carry live state only; empty blocks are omitted.
 		if !in.OmitChildren && len(in.State.ChildrenInFlight) > 0 {
 			out.WriteString("\n<children>")
-			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, in.Secrets)
+			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, scrub)
 			out.WriteString("</children>\n")
 		}
 		if len(in.State.ExecJobs) > 0 {
 			out.WriteString("\n<exec-jobs>")
-			writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, in.Secrets)
+			writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, scrub)
 			out.WriteString("</exec-jobs>\n")
 		}
 	} else {
 		if !in.OmitChildren {
 			out.WriteString("\n<children>")
-			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, in.Secrets)
-			writeCompactSection(&out, "Child agents finished since the previous compaction", in.State.ChildrenFinished, in.Secrets)
+			writeCompactSection(&out, "Child agents in flight", in.State.ChildrenInFlight, scrub)
+			writeCompactSection(&out, "Child agents finished since the previous compaction", in.State.ChildrenFinished, scrub)
 			out.WriteString("</children>\n")
 		}
 		out.WriteString("\n<exec-jobs>")
-		writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, in.Secrets)
+		writeCompactSection(&out, "Exec jobs", in.State.ExecJobs, scrub)
 		out.WriteString("</exec-jobs>\n")
 	}
-	if rereads := strings.TrimSpace(in.Rereads); rereads != "" {
+	if rereads := strings.TrimSpace(live.Mask(in.Rereads)); rereads != "" {
 		out.WriteString("\n")
 		out.WriteString(rereads)
 		out.WriteString("\n")
 	}
-	writeFailedTools(&out, in.FailedTools, in.Secrets)
-	if dialog := strings.TrimSpace(in.Dialog); dialog != "" {
+	writeFailedTools(&out, in.FailedTools, live, in.Secrets)
+	if dialog := strings.TrimSpace(live.Mask(in.Dialog)); dialog != "" {
 		out.WriteString("\n")
 		out.WriteString(dialog)
 		out.WriteString("\n")
@@ -309,12 +315,12 @@ func BuildCheckpoint(in CheckpointInput) string {
 	return out.String()
 }
 
-func writeCompactSection(out *strings.Builder, heading string, entries, secrets []string) {
+func writeCompactSection(out *strings.Builder, heading string, entries []string, scrub func(string) string) {
 	fmt.Fprintf(out, "\n## %s\n", heading)
 	if len(entries) == 0 {
 		out.WriteString("(none)\n")
 	}
 	for _, entry := range entries[:min(len(entries), 32)] {
-		fmt.Fprintf(out, "- %s\n", EscapeFramingCloseTags(BoundedText(Scrub(entry, secrets...), 256)))
+		fmt.Fprintf(out, "- %s\n", EscapeFramingCloseTags(BoundedText(scrub(entry), 256)))
 	}
 }

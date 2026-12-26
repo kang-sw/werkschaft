@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -130,6 +131,7 @@ func newStreamProcess(mapper lineMapper, proto lineProtocol) *streamProcess {
 // spec asks for one (a lead conversation), else as the daemon's own child.
 // Ephemeral launches skip holder and audit capture unconditionally.
 func startChild(spec StartSpec, cmd *exec.Cmd, mapper lineMapper, proto lineProtocol) (*streamProcess, error) {
+	markDedicatedWorker(spec, cmd)
 	p := newStreamProcess(mapper, proto)
 	if spec.Ephemeral || spec.silentReport {
 		if err := p.startEphemeralExec(cmd); err != nil {
@@ -153,6 +155,20 @@ func startChild(spec StartSpec, cmd *exec.Cmd, mapper lineMapper, proto lineProt
 		return nil, err
 	}
 	return p, nil
+}
+
+// markDedicatedWorker adds the worker marker to a process that will serve one
+// worker only. Backends call startChild after filtering inherited identity and
+// after choosing a shared launch (shardKey), so neither a lead, a shared host
+// nor a pool slot gets the marker. A rejoin starts no process.
+func markDedicatedWorker(spec StartSpec, cmd *exec.Cmd) {
+	if spec.Lead != nil || spec.Ephemeral {
+		return
+	}
+	if h := spec.Holder; h != nil && (h.id != "" || h.shardKey != nil) {
+		return
+	}
+	cmd.Env = append(cmd.Environ(), wsharnessenv.WorkerMarker+"=1")
 }
 
 // auditSource is implemented by a line mapper whose backend has an audit

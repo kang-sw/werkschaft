@@ -993,7 +993,7 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 		if e.generation.retiring {
 			h.retryCoreShardExitLocked(e)
 			h.mu.Unlock()
-			return wsholder.ErrStopping
+			return wsholder.ErrExitAckPending
 		}
 		e.generation.inflight++
 		defer h.endAdmission(e.generation)

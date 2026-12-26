@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 92f75638efc4f62c
 sage-review-completeness-reviewed: 92f75638efc4f62c
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Daemon Reload: False Worker-Recovery Failures on Open Turns, Inherited Per-Job GOTMPDIR, and Missing Recovery Logs
@@ -137,6 +138,23 @@ Dogfood #589. Held workers are expected to continue across a daemon reload, but 
 - E: add a sentinel case beside the retiring-generation setup at `holderhub/core_shard_durability_test.go:201`, which asserts no stop error today. Add runner cases where a deferred acknowledgement is followed by a successful start, both after it completes and while the shard is still retiring. Cover the audited stop callers for the sentinel, including `stopUnattachedDeadHolder` forgetting the holder of an exited child.
 - C: a daemon start that drops a matching `GOTMPDIR` logs its line; one that keeps a user value logs nothing.
 
+### Result (4e1fbe98c3) - 2026-12-26
+
+An open worker turn now uses a holder-bound replay boundary. A gap or ring wrap before the turn no longer prevents settlement. Unbound records, possible loss of a pending steer answer and genuine mid-turn loss remain conservative. The original idle-filtered mapper events and turn identity are unchanged. Recovery failures log the worker, backend, holder, buffered and applied sequences, turn boundary and reason.
+
+- The lead approved an optional Codex prompt marker to distinguish an ordinary prompt awaiting its start from a promoted turn whose start may have been evicted. Only a nonzero marker matching both the boundary and its holder counts. SQLite writes a cleared marker with the next cursor update. Both additive fields are T0 against `v0.56.2` (row 112). Its codec preserves unknown fields on rewrite, so the checks also cover stale values.
+- Go, Desktop and Python launchers strip inherited job-owned `GOTMPDIR` values and keep user values and explicit job environments. The daemon logs each drop. A Go 1.23.12 failure at `exec_gotmp_guard_wsdev_test.go:96` reproduced on the integrated base. Its testing library ignores `GOTMPDIR`, so the test helper now uses the received value for the platform temp variables after requiring it to be nonempty.
+- A deferred exit acknowledgement means the child exited. The holder ID remains until retirement on the next start. As agreed with the lead, `wsagent/mini_backend.go:47` still refuses an immediate switch, `wsagent/runner_finish_close.go:161` defers native discard while fenced, and `wsdashboard/holders.go:191` still returns HTTP 409. The mini refusal explains how to restore the prior settings, start once and retry. The dashboard message explains the automatic retry.
+- Integrated the lead's exact `1c6c1ebaf3`. The by-token restore and launch allowlist remain intact. Only compatibility documentation conflicted. Rows 110 and 112 were retained.
+
+Verification on the integrated branch, with `GOTMPDIR` unset and isolated temp paths, passed for the following checks.
+
+- Linux `GOMAXPROCS=2 go test -race -count=5` with anchored replay, idle, admission and exit acknowledgement selectors in `wsagent` and `holderhub` (935 passes including subtests). The related Pi, Codex, compaction, token, lifecycle and retirement selectors passed (225).
+- `go test -tags wsdev` for `TestDevGo*` and `TestExecGoTmpDirGuardedFS` passed on Go 1.23.12 (80). The guarded filesystem test also passed on Darwin Go 1.26.2. An overlay removing the job variable failed at the missing-value assertion on both toolchains. Affected-package vet and `GOOS=windows go vet ./...` passed.
+- Darwin launcher and full-stop checks in six packages passed (67) along with `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`. Four Node test files passed (74). `python3 -B scripts/test_dev.py` ran 105 tests with two Windows-only skips. No native Windows run. Changed Go files passed gofmt and the diff passed whitespace checks. No compiler or test warnings. Five SSH connections to WSL each emitted one key-exchange warning (five total).
+
+Full review of `1c6c1ebaf3..4e1fbe98c3` by four independent large reviewers found no Critical or Important issues. `interrupted` clears only transient replay state after its existing settlement guards. Minor notes concerned duplicate stop checks and test cases, keeping the job layout in sync across languages, exact restart counts, secondary stamp and rollback paths, multiple gaps, Pi and agy pre-turn coverage, and Windows or CLI wiring.
+
 ### Phase 2: Codex worker recovery after genuine mid-turn loss
 
 Builds on Phase 1's boundary: only loss past `TurnStartSeq` reaches this path.
@@ -177,3 +195,28 @@ Builds on Phase 1's boundary: only loss past `TurnStartSeq` reaches this path.
 - Probe error, RPC error, malformed or contradictory response, empty history, and a history without the open turn's id: each ends in `recoveryFailed` with Phase 1's log line.
 - A promoted turn whose `turn/started` was evicted, a compaction turn after the matched turn, a turn id left stale by an older writer, and a reply part persisted before the reload: the right turn settles with its complete reply, or recovery fails honestly.
 - Claude and agy workers on genuine loss still fail honestly. The lead path and `codex_turn_probe_test.go` are unchanged.
+
+### Result (4005d5f4e4) - 2026-12-27
+
+A throwaway Codex 0.180.0 app-server thread showed the original prompt and steer as separate `userMessage` entries in the same completed turn, both with a null client id. The full saved history included the reply. The live end contained only a summary. The sanitized fixture and parser check landed first in `6290929220`.
+
+- On genuine loss, a held Codex worker reads the recorded turn through the ordered mapper. The turn id must still match its holder and start sequence. A running turn stays held through its live end and the next full read. Recovery rebuilds the complete reply without duplicating ring entries. Unusable history fails with the original holder evidence and no partial reply. Pi still reconciles, while Claude and agy report recovery failure.
+- Under (9272), steers proven taken retire, proven untaken or refused input returns to the queue once, and uncertain input fails with the turn. This includes missing history unless the input provably never went out. Open senders get the worker id and their own sequence numbers with a request to check before resending. The parent failure report covers missing sender evidence. Neither the notice nor the log contains the input.
+- Row 112 records the T0 additions against `v0.56.2`. A stale top-level `codex_worker_turn` is ignored on a binding mismatch. Bounded echo evidence prevents matching the same item twice. Older writers can drop nested `steered_reports[].senders` on rewrite, leaving the parent report.
+- Integrated the exact approved `baac5711fa` in `4005d5f4e4`, keeping all incoming compatibility rows and the allocator line. The holder match precedes token restoration and replay. Recovery failure revokes the token. The exec overlay keeps the job's temp directory while daemon startup removes worker identity and the inherited job-owned path.
+
+Verification used isolated temporary directories and `env -u GOTMPDIR`. Counts include subtests.
+
+- Before integration, Linux targeted `-race -count=3` passed 1,308 and adjacent tests passed 616. Affected Linux vet and Windows cross-vet passed. The transport emitted one SSH key-exchange warning.
+- On the integrated Mac tree, the anchored worker, token, queue and replay `-race` selection passed 543. Adjacent `wsagent` and `holderhub` checks passed 719. The wsdev Go and guarded filesystem selection passed 80, worker environment checks 67, daemon and launcher checks 75, and static guards 2. Affected-package vet and `GOOS=windows go vet ./...` passed. Node passed 74. Python ran 113 with two Windows-only skips. No compiler, vet or test warnings.
+- Both dedicated and multiplexed reload tests cover wrap and gap loss, summary and unloaded ends, promotion after eviction, steers, queued mail, malformed history and a second reload. Three overlay mutations failed as expected when skipping the second read, skipping steer reconciliation or delivering a daemon-cut turn.
+
+Full review of both phases over `baac5711fa..4005d5f4e4` produced clean receipts from four independent large reviewers. Correctness, fit, test and performance found no Critical or Important issue. All four checked (8509). No escalation was requested. Changed Go files passed gofmt and the diff passed whitespace checks.
+
+Limits and minor review notes
+
+- (8509) A failed inbox claim move followed by a daemon crash before retry can repeat one input. Failed names remain in memory to avoid silent loss from stale records. `TestCodexWorkerUnconfirmedClaimCrashReopen` verified one redelivery, intact drained input and no orphan or further delivery after another reopen.
+- No native Windows execution. Linux tests ran before integration only. The integrated run used the Mac under the owner's remote-build hold.
+- Two additional risks came from code inspection and were not reproduced. A crash between holder release during recovery and recording failure may requeue a steer once without notice. Replaying a skipped answer after restart may delay handling a refusal until turn end.
+- The test review noted a misleading case name, a hand-simulated replay sequence and gaps in direct assertions for command/internal compaction, ordinary live exit, token revocation on Codex failure, a second reload during the read, and native Windows and CLI startup. A crash after clearing claims and the journal but before notifying senders can also interrupt the notice.
+- The fit review noted repeated replay resets, a repeated worker guard and a duplicate exit-acknowledgement test table.
