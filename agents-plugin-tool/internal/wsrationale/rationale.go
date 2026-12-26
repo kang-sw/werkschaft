@@ -239,7 +239,8 @@ func Query(ctx context.Context, runner wsgit.Runner, root string, opts Options) 
 
 // classifyScanError distinguishes caller cancellation, caller deadline expiry,
 // and the internal scan timeout so cancellations are never misreported as
-// timeouts and timeouts advise narrowing the query.
+// timeouts. Timeouts advise narrowing the query, except that one spent waiting
+// for other corpus builds advises a retry.
 func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration, err error) error {
 	if errors.Is(parentCtx.Err(), context.Canceled) {
 		if !errors.Is(err, context.Canceled) {
@@ -247,7 +248,10 @@ func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration
 		}
 		return err
 	}
-	const advice = `narrow paths. The since filter reduces commit scanning only without a tokenized text query. For paths, also exclude ticket from kinds (use kinds: ["commit"])`
+	advice := `narrow paths. The since filter reduces commit scanning only without a tokenized text query. For paths, also exclude ticket from kinds (use kinds: ["commit"])`
+	if errors.Is(err, errBuildSlotDeadline) {
+		advice = "Other history indexes are being built. Retry shortly"
+	}
 	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("rationale scan exceeded deadline. %s: %w", advice, context.DeadlineExceeded)
 	}
@@ -439,92 +443,99 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 // queryScanCached is queryScan with a corpus cache. Commits were already
 // acquired by the caller (the cache never skips acquisition); tickets are
 // live-read here so a hit can be validated against exact current bytes
-// while skipping ticket parsing and record/BM25 construction. A miss
-// preflights admission from lengths alone, then parses and builds records
-// once over an owned commit snapshot (detached from caller/git backing)
-// and the owned live ticket files, so the built records are retained
-// as-is with their shared slices intact. No lock is held across reads,
-// validation, sizing, snapshot, or assembly, and assemblePage never
-// mutates its input records, so hits assemble lock-free on the retained
-// records and only the returned page's slices are detached afterwards.
+// while skipping ticket parsing and record/BM25 construction. A miss goes
+// through CorpusCache.acquire, which shares one build between concurrent
+// misses, and every build takes the cache's build slot. No lock is held
+// across reads, validation, sizing, snapshot, or assembly.
 func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, key corpusCacheKey, finish func(Result) Result) (Result, error) {
 	cache := opts.CorpusCache
-	candidate := cache.lookup(key)
+	entry := cache.lookup(key)
 	liveTickets, err := readTicketFiles(ctx, root)
 	if err != nil {
 		return Result{}, err
 	}
-	if candidate != nil {
-		if validateCorpus(ctx, candidate, commits, truncatedAt, liveTickets) {
-			cache.recordHit()
-			var preset *bm25
-			if stats, ok := cache.statsSnapshot(candidate); ok {
-				preset = stats
-			}
-			var built *bm25
-			res, err := assemblePage(ctx, candidate.records, opts, since, until, nil, preset, func(stats bm25) {
-				cp := stats
-				built = &cp
-			})
-			if err != nil {
+	if entry != nil && validateCorpus(ctx, entry, commits, truncatedAt, liveTickets) {
+		cache.recordHit()
+	} else {
+		if entry != nil {
+			// A validation miss caused by cancellation is an error, never a
+			// fallthrough into the miss parse/build path.
+			if err := ctx.Err(); err != nil {
 				return Result{}, err
 			}
-			detachPageRecords(&res)
-			if built != nil {
-				cache.putStats(candidate, *built)
-			}
-			return finish(res), nil
 		}
-		// A validation miss caused by cancellation is an error, never a
-		// fallthrough into the miss parse/build path.
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-	}
-	cache.recordMiss()
-	admit, err := cache.preflight(ctx, key, commits, liveTickets)
-	if err != nil {
-		return Result{}, err
-	}
-	tickets, err := parseLiveTicketsCtx(ctx, liveTickets)
-	if err != nil {
-		return Result{}, err
-	}
-	srcCommits := commits
-	if admit {
-		srcCommits, err = snapshotRawCommits(ctx, commits)
+		in := corpusInputs{key: key, commits: commits, truncatedAt: truncatedAt, tickets: liveTickets}
+		needStats := len(tokenize(opts.Query)) > 0
+		entry, err = cache.acquire(ctx, in, entry, func(ctx context.Context, retain bool) (*corpusCacheEntry, error) {
+			return cache.withBuildSlot(ctx, func() (*corpusCacheEntry, error) {
+				return buildCorpus(ctx, in, needStats, retain)
+			})
+		})
 		if err != nil {
 			return Result{}, err
 		}
-	} else {
-		cache.recordBypass()
 	}
-	records, err := buildRecords(ctx, srcCommits, tickets)
+	res, err := assembleCorpus(ctx, cache, entry, opts, since, until)
 	if err != nil {
 		return Result{}, err
 	}
-	var captured *bm25
-	res, err := assemblePage(ctx, records, opts, since, until, nil, nil, func(stats bm25) {
-		cp := stats
-		captured = &cp
+	return finish(res), nil
+}
+
+// buildCorpus parses the tickets and builds the records, plus the BM25
+// statistics when the query needs them. With retain set the records are built
+// over an owned commit snapshot (detached from caller/git backing) and the
+// owned live ticket files, so the entry can be retained as-is with its shared
+// slices intact. Otherwise they alias in and the entry carries no snapshot.
+func buildCorpus(ctx context.Context, in corpusInputs, needStats, retain bool) (*corpusCacheEntry, error) {
+	tickets, err := parseLiveTicketsCtx(ctx, in.tickets)
+	if err != nil {
+		return nil, err
+	}
+	commits := in.commits
+	if retain {
+		commits, err = snapshotRawCommits(ctx, commits)
+		if err != nil {
+			return nil, err
+		}
+	}
+	records, err := buildRecords(ctx, commits, tickets)
+	if err != nil {
+		return nil, err
+	}
+	entry := &corpusCacheEntry{key: in.key, records: records}
+	if needStats {
+		stats, err := newBM25(ctx, records)
+		if err != nil {
+			return nil, err
+		}
+		entry.stats = &stats
+	}
+	if retain {
+		entry.commits, entry.truncatedAt, entry.tickets = commits, in.truncatedAt, in.tickets
+		entry.size = corpusEntrySize(in.key, commits, in.tickets, records, entry.stats)
+	}
+	return entry, nil
+}
+
+// assembleCorpus scores and pages one query over entry, attaching BM25
+// statistics to a retained entry that lacked them. assemblePage never mutates
+// its input records, so this runs lock-free on shared records and only the
+// returned page's slices are detached afterwards.
+func assembleCorpus(ctx context.Context, cache *CorpusCache, entry *corpusCacheEntry, opts Options, since, until string) (Result, error) {
+	preset, _ := cache.statsSnapshot(entry)
+	var built *bm25
+	res, err := assemblePage(ctx, entry.records, opts, since, until, nil, preset, func(stats bm25) {
+		built = &stats
 	})
 	if err != nil {
 		return Result{}, err
 	}
 	detachPageRecords(&res)
-	if admit {
-		entry := &corpusCacheEntry{
-			key:         key,
-			commits:     srcCommits,
-			truncatedAt: truncatedAt,
-			tickets:     liveTickets,
-			records:     records,
-			stats:       captured,
-		}
-		entry.size = corpusEntrySize(key, srcCommits, liveTickets, records, captured)
-		cache.put(entry)
+	if built != nil {
+		cache.putStats(entry, *built)
 	}
-	return finish(res), nil
+	return res, nil
 }
 
 // queryPickaxe handles pickaxe mode: a `git log -S` scan, commit records only.

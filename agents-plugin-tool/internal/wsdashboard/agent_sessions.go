@@ -672,10 +672,12 @@ func (s agentSessions) ForgetSession(replyID string) {
 	}
 }
 
+var _ LiveSnapshotHolder = agentSessions{}
+
 // SetLiveSnapshot forwards to the configured source (LiveSnapshotHolder).
-func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, snap wslive.Snapshot) {
+func (s agentSessions) SetLiveSnapshot(stateDir, replyID string, live LiveSnapshot) {
 	if h, ok := s.inner.(LiveSnapshotHolder); ok {
-		h.SetLiveSnapshot(stateDir, replyID, snap)
+		h.SetLiveSnapshot(stateDir, replyID, live)
 	}
 }
 

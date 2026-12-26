@@ -102,6 +102,25 @@
     return svg;
   }
 
+  // WebKit renders an MP4's in-band mov_text track itself and ignores ::cue, so
+  // every text track not backed by a <track> child is switched off.
+  function disableInBandTracks(node) {
+    var list = node.textTracks;
+    if (!list) return;
+    var own = [];
+    Array.prototype.forEach.call(node.querySelectorAll('track'), function (trackEl) { own.push(trackEl.track); });
+    for (var i = 0; i < list.length; i++) {
+      if (own.indexOf(list[i]) < 0) list[i].mode = 'disabled';
+    }
+  }
+
+  // Bind once per <video>; in-band tracks can appear after any source swap.
+  function watchTextTracks(node) {
+    function sweep() { disableInBandTracks(node); }
+    if (node.addEventListener) node.addEventListener('loadedmetadata', sweep);
+    if (node.textTracks && node.textTracks.addEventListener) node.textTracks.addEventListener('addtrack', sweep);
+  }
+
   window.WsTour = function (getT, getSiteLang) {
     var stage = document.getElementById('tour-stage');
     var switcher = document.getElementById('tour-langs');
@@ -164,6 +183,7 @@
       });
       mounted = entry;
       video.load();
+      disableInBandTracks(video);
     }
 
     function mountVideo(entry, t) {
@@ -173,6 +193,7 @@
         video.controls = true;
         video.setAttribute('playsinline', '');
         video.setAttribute('preload', 'metadata');
+        watchTextTracks(video);
         stage.replaceChildren(video);
         stage.classList.remove('is-ph');
         stage.classList.add('is-video');

@@ -81,7 +81,7 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
 | `WS_MCP_PROJECT_ROOT` | Default root for root-aware tools and CLI commands. |
 | `WS_RSRC_DEV_CHECKOUT` | Daemon-only checkout for package inputs (live playbook edits). |
 | `WS_MCP_DASHBOARD_DEV_SOURCE` | Source root for dashboard page assets at daemon start (live source). |
-| `WS_MCP_DASHBOARD_PPROF` / `WS_MCP_DAEMON_NO_SPLASH` | Loopback `/debug/pprof/` / no Windows splash. |
+| `WS_MCP_DASHBOARD_PPROF` / `WS_MCP_DAEMON_NO_SPLASH` | Loopback `/debug/pprof/` plus [automatic heap profiles](#automatic-heap-profiles) / no Windows splash. |
 | `WS_MCP_NO_AGENT` / `WS_MCP_NO_DASHBOARD` | Agentless product mode / dashboard off for this ws-mcp. |
 | `WS_MCP_ALLOWED_TOOLS` | Comma list restricting `tools/list` and `tools/call`. |
 | `WS_MCP_NAMESPACE` | Caller-visible MCP namespace; does not select capability policy. |
@@ -93,6 +93,39 @@ Internal handshake variables (`WS_MCP_HOSTED_PACKAGE`, `WS_HOSTED_SESSION*`,
 `WS_HOLDER_GO_*`, `WS_DASHBOARD_EXPECTED_HASH`) are set by launcher/daemon;
 never set them by hand. `WS_MCP_LAUNCHER_DIRECT` is obsolete. Launcher
 diagnostics go to stderr; stdout belongs to JSON-RPC.
+
+### Automatic Heap Profiles
+
+With `WS_MCP_DASHBOARD_PPROF` on, the daemon saves heap profiles by itself in
+`profiles/` under its state directory (`<cache-root>/dashboard/profiles/`).
+With it off, it creates nothing.
+
+| Reason in the file name | Taken when |
+|---|---|
+| `step` | RSS rises more than 200 MiB above the lowest of the last three samples (15 s). A 5-minute cooldown follows. |
+| `followup` | At the second GC after a `step`; on an idle daemon up to about 4 minutes later. |
+| `baseline` | 5 minutes after start, then every 60 minutes. |
+
+- **Read the follow-up for the cause.** A background GC publishes the heap
+  profile as of the GC before it, so the `step` profile can predate the rise.
+  A profile includes the rise when `gc_cycles_total` in its sidecar is at least
+  2 above `trigger_gc_cycles_total`.
+- **Compare within one process only:**
+  `go tool pprof -sample_index=alloc_space -base <baseline> <followup>`. The
+  files outlive a restart; both sidecars must show the same `pid` and
+  `daemon_started_at`.
+- **Sidecar:** each `.pb.gz` has a `.meta.json` with the RSS window, GC and
+  allocation totals, and the MCP calls in flight or recently completed. It holds
+  tool names, times and sizes, never arguments or keys.
+- **Call list limits:** a call that started and ended between two samples, took
+  under 1 s and returned under 1 MiB is missing. Code Mode work shows only as
+  `do`; match the times with the audit log. An empty list does not prove that no
+  call ran. HTTP routes are not listed.
+- **Trigger limit:** only RSS triggers. A heap burst that reuses memory the
+  process already holds may not raise RSS; look at `alloc_bytes_delta` in the
+  `series` of `GET /api/self/metrics`.
+- **Caps:** 12 `step` and `followup` captures, 4 baselines and 64 MiB in total,
+  oldest removed first. Copy files you want to keep.
 
 ## Runtime Repair And Drift
 
@@ -139,6 +172,8 @@ Authoritative range: `runtime.json.required_mcp`.
   build + macOS signing). On macOS never run it inside `exec.locked`
   (lock-supervisor kills the new daemon); build in `exec.locked`, then swap via
   `exec.shell` with `--health-window 0` or `timeout_sec >= 420`.
+- Measure: `GET /api/self/metrics` needs no login over loopback; get profiles
+  with `python3 scripts/dev.py pprof heap|allocs|goroutine|profile`.
 - Disable: remove the marker from source and installed snapshots, rerun the
   installer, restart the session.
 - macOS stable signing: create a self-signed Code Signing cert in `login`,

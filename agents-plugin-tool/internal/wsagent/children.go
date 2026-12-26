@@ -27,7 +27,8 @@ import (
 //     for the holder's own children.
 //   - Route. POST /agents/by-token/<op> (agent.spawn, agent.interrupt,
 //     agent.list, agent.tiers, and legacy history reads) with the token as a bearer credential, from this
-//     machine only. A spawn records the holder as the child's parent
+//     machine only, and only for an op one of the holder's allowed tools
+//     sends (tokenOpTools). A spawn records the holder as the child's parent
 //     (ParentConversation); its depth (the lead is 0) may not pass
 //     MaxSpawnDepth, and its tier may not pass the holder's own.
 //   - Reports. A child's settled turns are mailed to its parent
@@ -276,7 +277,56 @@ func tokenRootLead(c *conv) bool {
 	return rec.Lead && rec.Parent == nil
 }
 
+// tokenOpTools is every op the token route serves, with the ws tools whose
+// ws-mcp calls send it: a holder may call the op when its launch allowlist
+// names any one of them. An op without a row is an unknown route, so an op
+// added to the handlers alone stays closed.
+// Retained name check: legacy Pi history and wire tool names (TestRetiredPiListUsesCallerOwnership).
+var tokenOpTools = map[string][]string{
+	"agent.spawn":              {"agent.spawn"},
+	AgentSpawnBatchTool:        {AgentSpawnBatchTool},
+	AgentSpawnPlaybookTool:     {AgentSpawnPlaybookTool},
+	AgentCollectionReleaseTool: {AgentCollectionReleaseTool},
+	"agent.interrupt":          {"agent.interrupt"},
+	"agent.list":               {"agent.list"},
+	"agent.grant":              {"agent.grant"},
+	"agent.revoke":             {"agent.revoke"},
+	// Both raw spawn tools read the tiers to route a dynamic one.
+	"agent.tiers": {"agent.tiers", "agent.spawn", AgentSpawnBatchTool},
+	"compact":     {"compact"},
+	// All three read a checkout's occupancy. Closing its idle children
+	// (close_owned_idle) additionally needs worktree.release (serveToken).
+	"worktree.children": {"worktree.release", "worktree.acquire", "worktree.remove"},
+	"worktree.released": {"worktree.release"},
+	"list":              {"pi.list"},
+	"transcript":        {"pi.transcript"},
+}
+
+// checkTokenTools refuses op unless allowedTools, a holder's comma-separated
+// launch allowlist, names one of tools. A list with no names is unrestricted,
+// as ws-mcp reads it: a holder restored from an old record without MCPEnv has
+// no recorded allowlist (restoreToken), and it must keep working. The refusal
+// is a 403, never the unknown-route 404 a forwarder takes for an older daemon.
+func checkTokenTools(op, allowedTools string, tools []string) error {
+	named := false
+	for _, name := range strings.Split(allowedTools, ",") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		if slices.Contains(tools, name) {
+			return nil
+		}
+		named = true
+	}
+	if !named {
+		return nil
+	}
+	return &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: not in this worker's tool allowlist (requires %s)", op, strings.Join(tools, " or "))}
+}
+
 // serveToken serves worker calls and legacy history reads scoped to the token holder.
+// The holder's launch allowlist bounds the ops before any body is read: its own
+// ws-mcp filters by the same list, but a direct POST does not pass through it.
 // Retained name check: legacy Pi history and wire tool names (TestRetiredPiListUsesCallerOwnership).
 func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string) {
 	if local, _ := r.opts.Trusted(req); !local {
@@ -298,6 +348,15 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 	token, _ := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	caller, allowedTools, err := r.tokenHolder(strings.TrimSpace(token))
 	if err != nil {
+		writeAnswer(w, 0, nil, err)
+		return
+	}
+	tools, known := tokenOpTools[op]
+	if !known {
+		http.Error(w, "unknown agent route", http.StatusNotFound)
+		return
+	}
+	if err := checkTokenTools(op, allowedTools, tools); err != nil {
 		writeAnswer(w, 0, nil, err)
 		return
 	}
@@ -328,6 +387,10 @@ func (r *Runner) serveToken(w http.ResponseWriter, req *http.Request, op string)
 			return
 		}
 		if body.CloseOwnedIdle {
+			if err := checkTokenTools("worktree.children close_owned_idle", allowedTools, []string{"worktree.release"}); err != nil {
+				writeAnswer(w, 0, nil, err)
+				return
+			}
 			err := r.CloseIdleWorktreeChildren(req.Context(), body.Worktree, caller.record().WSKey)
 			writeAnswer(w, http.StatusOK, map[string]any{"closed_idle": err == nil}, err)
 			return

@@ -20,10 +20,10 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsaudit"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 var doExecutionSeq atomic.Uint64
@@ -156,7 +156,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 			case "kind", "match_in":
 				hint = "retired argument; symbol search moved to code.symbols"
 			}
-			problems = append(problems, key+": "+hint)
+			problems = append(problems, formatStrictDoProblem(key, hint))
 			continue
 		}
 		property, declared := properties[key]
@@ -166,7 +166,11 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"
 			if schemaClosed(schema) && !allowed {
-				problems = append(problems, "unknown argument: "+key)
+				shown := key
+				if name == httpAuthRequestSecretTool {
+					shown = httpAuthRequestArgumentName(key)
+				}
+				problems = append(problems, "unknown argument: "+shown)
 			}
 			continue
 		}
@@ -178,7 +182,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 			validate = curlSchemaValueError
 		}
 		if reason := validate(args[key], catalogSchemaMap(property)); reason != "" {
-			problems = append(problems, key+": "+reason)
+			problems = append(problems, formatStrictDoProblem(key, reason))
 		}
 	}
 	requiredKeys := schemaStringList(schema["required"])
@@ -201,6 +205,17 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 		return ""
 	}
 	return name + ": invalid arguments; the tool did not run.\n" + strings.Join(problems, "\n")
+}
+
+// formatStrictDoProblem formats one argument refusal line. Names ending in
+// session_key use parentheses instead of ": " because wslive.ScrubSessionKeys
+// rewrites "session_key: <token>" into an id:<reply-id> handle, which would
+// otherwise garble diagnostic words like "adapter-only" or "expected".
+func formatStrictDoProblem(key, detail string) string {
+	if strings.HasSuffix(strings.ToLower(key), "session_key") {
+		return key + " (" + detail + ")"
+	}
+	return key + ": " + detail
 }
 
 func doSchemaValueError(value any, schema map[string]any) string {
@@ -408,9 +423,19 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	// the response marker (never substring matching); a static refusal
 	// surfaces it verbatim at the response boundary below.
 	var splitStaticRefusal string
+	// sanitizeKeys holds the session keys this execution has seen, for the
+	// error and trace hook. Invoke calls are serialized, so no lock is needed.
+	const maxSanitizeKeys = 64
+	var sanitizeKeys []string
+	if callerKey != "" {
+		sanitizeKeys = append(sanitizeKeys, callerKey)
+	}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Trace: trace,
-		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
+		Sanitize: func(text string) string {
+			return s.maskDoSecrets(text, sanitizeKeys...)
+		},
+		Code: code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []wsdo.Diagnostic {
 			canonical := doPathCanonical(descriptor.aliases, underscore, site.Path)
 			static := map[string]any{}
@@ -460,6 +485,17 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			canonical := doPathCanonical(descriptor.aliases, underscore, req.Path)
 			inner := doArguments(canonical, req.Args, callerKey)
+			if innerKey, _ := inner["session_key"].(string); innerKey != "" && len(sanitizeKeys) < maxSanitizeKeys && !slices.Contains(sanitizeKeys, innerKey) {
+				// Track only registered hyphenated session keys: reply-id
+				// handles contain no '-', so requiring '-' and a known session
+				// stops bogus short keys from rewriting earlier handles
+				// (exponential blowup) or garbling ordinary error text.
+				if strings.Contains(innerKey, "-") {
+					if _, ok := s.lookupSession(innerKey); ok {
+						sanitizeKeys = append(sanitizeKeys, innerKey)
+					}
+				}
+			}
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
@@ -655,8 +691,17 @@ func doPathCanonical(aliases *toolAliasTable, underscore map[string]string, path
 	return canonicalCodeModeToolName(aliases.canonical(path))
 }
 
-func doPreview(text string, keys ...string) string {
-	text = wsdashboard.RedactCredentials(wslive.ScrubSessionKeys(text, keys...))
+// maskDoSecrets applies server-scoped secret masking (session keys,
+// credentials, PEM private keys, and dotted JWTs) for model-facing ws/do text
+// before payload elision and truncation. Both s.doPreview and wsdo's
+// error/trace/spill hook call this single pipeline so server-scoped secret
+// masks (such as live session tokens) automatically cover every surface.
+func (s *Server) maskDoSecrets(text string, keys ...string) string {
+	return wsredact.DoCredentials(wslive.ScrubSessionKeys(text, keys...))
+}
+
+func (s *Server) doPreview(text string, keys ...string) string {
+	text = wsredact.ElideEncodedPayloads(s.maskDoSecrets(text, keys...))
 	if len(text) > 512 {
 		text = strings.ToValidUTF8(text[:509], "") + "..."
 	}
@@ -674,9 +719,11 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	innerKey, _ := args["session_key"].(string)
 	preview := "curl: HTTP request"
-	if canonical != curlTool {
+	if s.targetsHTTPAuthRequest(canonical, args) {
+		preview = httpAuthRequestPreview
+	} else if canonical != curlTool {
 		input, _ := json.Marshal(args)
-		preview = doPreview(string(input), callerKey, innerKey)
+		preview = s.doPreview(string(input), callerKey, innerKey)
 	}
 	audit := func(kind wsaudit.Kind, out string, ok bool) {
 		// Curl emits metadata-only envelopes at the shared dispatch boundary.
@@ -706,7 +753,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		if kind == wsaudit.KindToolCall {
 			ev.In = preview
 		} else {
-			ev.Out = doPreview(out, callerKey, innerKey)
+			ev.Out = s.doPreview(out, callerKey, innerKey)
 			ev.Meta["ok"], ev.Meta["duration_ms"] = ok, time.Since(started).Milliseconds()
 		}
 		// Sink's contract is a prompt, memory-only append; store backpressure
@@ -758,7 +805,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 			}
 		}
 	}
-	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	result := wsdo.CallResult{Value: text, Summary: s.doPreview(text, callerKey, innerKey)}
 	if canonical == curlTool {
 		result.Summary = "curl: HTTP request completed"
 		if failed {
@@ -787,7 +834,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 		if warning != "" {
 			result.HasWarning = true
-			result.Summary = doPreview(warning, callerKey, innerKey)
+			result.Summary = s.doPreview(warning, callerKey, innerKey)
 		}
 	}
 	if failed {
@@ -801,7 +848,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); canonical == curlTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); canonical == curlTool || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

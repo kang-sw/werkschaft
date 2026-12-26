@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -44,8 +44,14 @@ function assertTourConsumerRoundTrip(tour) {
     assert.equal(actual.key, raw.key, `${raw.key} key`);
     assert.equal(actual.label, raw.label, `${raw.key} label`);
     assert.equal(actual.src, raw.src ?? '', `${raw.key} src`);
+    assert.equal(actual.htmlLang, raw.htmlLang, `${raw.key} htmlLang`);
+    assert.equal(actual.type, raw.type, `${raw.key} type`);
+    assert.equal(actual.durationSec, raw.durationSec, `${raw.key} durationSec`);
     assert.equal(actual.poster, raw.poster ?? '', `${raw.key} poster`);
-    assert.equal(actual.tracks.length, raw.tracks.length, `${raw.key} tracks`);
+    // The manifest may come from a vm realm; compare plain copies.
+    assert.deepEqual(actual.tracks, JSON.parse(JSON.stringify(raw.tracks)).map((tr) => ({
+      src: tr.src, srclang: tr.srclang, label: tr.label, kind: tr.kind, isDefault: tr.default,
+    })), `${raw.key} tracks`);
   }
   return normalized;
 }
@@ -394,14 +400,223 @@ test('tour media manifest keeps four languages with pending or https sources', (
     .replaceAll('src: null', "src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.0/werkschaft-tour.mp4'");
   const publishedContext = { window: {} };
   vm.runInNewContext(publishedSource, publishedContext);
-  publishedContext.window.WS_MEDIA.tour.languages[0].tracks = [
-    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', default: true },
-  ];
   const published = assertTourConsumerRoundTrip(publishedContext.window.WS_MEDIA.tour);
   assert.equal(published.languages.every((l) => l.src.startsWith('https://')), true);
-  assert.deepEqual(published.languages[0].tracks, [
-    { src: './captions/en.vtt', srclang: 'en', label: 'English', kind: 'captions', isDefault: true },
-  ]);
+  const assets = (languages) => JSON.parse(JSON.stringify(languages.map((l) => [l.poster, l.tracks])));
+  assert.deepEqual(assets(publishedContext.window.WS_MEDIA.tour.languages), assets(tour.languages));
+});
+
+function shippedTour() {
+  const context = { window: {} };
+  vm.runInNewContext(readFileSync('site/media-data.js', 'utf8'), context);
+  return JSON.parse(JSON.stringify(context.window.WS_MEDIA)).tour;
+}
+
+test('tour manifest assets exist, are all referenced, and sources are pending or https', () => {
+  const { languages } = shippedTour();
+  const posters = new Set();
+  const captions = new Set();
+  for (const l of languages) {
+    assert.ok(l.src === null || /^https:\/\//.test(l.src), `${l.key} src`);
+    for (const [ref, set] of [[l.poster, posters], ...l.tracks.map((tr) => [tr.src, captions])]) {
+      assert.match(ref, /^\.\/(posters|captions)\//, `${l.key} asset path`);
+      assert.ok(existsSync(join('site', ref)), `${l.key} references missing ${ref}`);
+      set.add(ref);
+    }
+    assert.ok(statSync(join('site', l.poster)).size > 0, `${l.key} poster is empty`);
+  }
+  assert.equal([...captions].filter((ref) => ref.endsWith('.vtt')).length, 8);
+  assert.equal([...posters].filter((ref) => ref.endsWith('.jpg')).length, 4);
+  for (const [dir, set] of [['captions', captions], ['posters', posters]]) {
+    assert.deepEqual(readdirSync(join('site', dir)).map((name) => `./${dir}/${name}`).sort(), [...set].sort());
+  }
+});
+
+// Strict subset of WebVTT the site ships: cues only, no settings, STYLE or NOTE.
+function validateVtt(source, { maxLine, durationSec }) {
+  const [header, ...blocks] = source.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n{2,}/);
+  assert.equal(header.replace(/^\uFEFF/, ''), 'WEBVTT', 'header');
+  assert.ok(blocks.length, 'no cues');
+  const stamp = '(\\d{2}):([0-5]\\d):([0-5]\\d)\\.(\\d{3})';
+  const timing = new RegExp(`^${stamp} --> ${stamp}$`);
+  const ms = ([h, m, s, f]) => ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(f);
+  let previousEnd = 0;
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    if (!lines[0].includes('-->')) lines.shift(); // optional cue identifier
+    const match = timing.exec(lines.shift() ?? '');
+    assert.ok(match, `bad timing line in cue: ${block}`);
+    const start = ms(match.slice(1, 5));
+    const end = ms(match.slice(5, 9));
+    assert.ok(start < end, `empty interval: ${block}`);
+    assert.ok(start >= previousEnd, `overlapping cue: ${block}`);
+    previousEnd = end;
+    assert.ok(lines.length >= 1 && lines.every((line) => line.trim()), `empty cue text: ${block}`);
+    assert.ok(lines.length <= 2, `more than 2 lines: ${block}`);
+    for (const line of lines) assert.ok([...line].length <= maxLine, `line over ${maxLine}: ${line}`);
+  }
+  assert.ok(previousEnd <= durationSec * 1000, 'cues run past the video');
+}
+
+test('tour captions are well-formed WebVTT within line and duration bounds', () => {
+  const bounds = { en: 45, ko: 34, ja: 34, 'zh-Hans': 34 };
+  let files = 0;
+  for (const l of shippedTour().languages) {
+    for (const tr of l.tracks) {
+      assert.ok(tr.srclang in bounds, `no line bound for ${tr.srclang}`);
+      const source = readFileSync(join('site', tr.src), 'utf8');
+      assert.doesNotThrow(() => validateVtt(source, { maxLine: bounds[tr.srclang], durationSec: l.durationSec }), tr.src);
+      files += 1;
+    }
+  }
+  assert.equal(files, 8);
+});
+
+test('tour caption validator rejects malformed input', () => {
+  const limits = { maxLine: 4, durationSec: 10 };
+  const vtt = (...blocks) => ['WEBVTT', ...blocks].join('\n\n') + '\n';
+  const cue = (start, end, body = 'ok') => `00:00:${start}.000 --> 00:00:${end}.000\n${body}`;
+  // Four astral code points are eight UTF-16 units and still within the bound.
+  assert.doesNotThrow(() => validateVtt(vtt(cue('01', '02', '𠀋𠀋𠀋𠀋'), cue('02', '10', 'a\nb')), limits));
+  for (const [source, reason] of [
+    [cue('01', '02'), /header/],
+    [vtt('00:01.000 --> 00:02.000\nok'), /bad timing/],
+    [vtt(`00:00:01.000 --> 00:00:02.000 line:0\nok`), /bad timing/],
+    [vtt('STYLE\n::cue { color: red; }', cue('01', '02')), /bad timing/],
+    [vtt(cue('02', '02')), /empty interval/],
+    [vtt(cue('01', '03'), cue('02', '04')), /overlapping/],
+    [vtt(cue('01', '02', '')), /empty cue text/],
+    [vtt(cue('01', '02', 'a\nb\nc')), /more than 2 lines/],
+    [vtt(cue('01', '02', 'abcde')), /line over 4/],
+    [vtt(cue('01', '11')), /past the video/],
+  ]) {
+    assert.throws(() => validateVtt(source, limits), reason, source);
+  }
+});
+
+test('tour caption cue style is high contrast', () => {
+  const css = readFileSync('site/landing.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === 'video.tour-video::cue');
+  assert.equal(rules.length, 1, 'one standalone video.tour-video::cue rule');
+  const declarations = Object.fromEntries(rules[0][2].split(';').filter((d) => d.includes(':'))
+    .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
+  assert.equal(declarations['background-color'], 'rgba(15, 23, 42, 0.88)');
+  assert.equal(declarations.color, '#ffffff');
+});
+
+// Only the DOM boundary is stubbed. A <track> child owns one TextTrack that is
+// listed in its parent's textTracks; in-band tracks are listed with no element.
+function fakeTourDom({ textTracks = true, trackEvents = true, inBand = [] } = {}) {
+  const videos = [];
+  function listenable(target) {
+    target.listeners = {};
+    target.addEventListener = (type, fn) => { (target.listeners[type] ??= []).push(fn); };
+    target.dispatch = (type) => { for (const fn of target.listeners[type] ?? []) fn(); };
+    return target;
+  }
+  function element(tag) {
+    const attributes = {};
+    const node = listenable({
+      tagName: tag, children: [], parentNode: null, classList: { add() {}, remove() {} },
+      get firstChild() { return this.children[0] ?? null; },
+      get childElementCount() { return this.children.length; },
+      setAttribute(name, value) { attributes[name] = String(value); },
+      getAttribute(name) { return attributes[name] ?? null; },
+      removeAttribute(name) { delete attributes[name]; },
+      appendChild(child) {
+        child.parentNode = this;
+        this.children.push(child);
+        if (child.track && this.textTracks) this.textTracks.push(child.track);
+        return child;
+      },
+      removeChild(child) {
+        this.children.splice(this.children.indexOf(child), 1);
+        child.parentNode = null;
+        if (child.track && this.textTracks) this.textTracks.splice(this.textTracks.indexOf(child.track), 1);
+      },
+      replaceChildren(...next) { this.children = []; for (const child of next) this.appendChild(child); },
+      querySelectorAll(selector) { return this.children.filter((child) => child.tagName === selector); },
+      pause() {}, load() {},
+    });
+    if (tag === 'track') node.track = { mode: 'disabled' };
+    if (tag === 'video') {
+      if (textTracks) {
+        node.textTracks = inBand.slice();
+        if (trackEvents) listenable(node.textTracks);
+      }
+      videos.push(node);
+    }
+    return node;
+  }
+  const roots = { 'tour-stage': element('div'), 'tour-langs': element('div'), 'tour-meta': element('p') };
+  const document = { getElementById: (id) => roots[id], createElement: element,
+    createElementNS: (ns, tag) => element(tag) };
+  return { document, videos, roots };
+}
+function mountTour(options, pending = []) {
+  const dom = fakeTourDom(options);
+  const tour = shippedTour();
+  for (const l of tour.languages) l.src = pending.includes(l.key) ? null : `https://example.test/${l.key}.mp4`;
+  const context = { window: { WS_MEDIA: { tour } }, document: dom.document, URL };
+  vm.runInNewContext(readFileSync('site/tour.js', 'utf8'), context);
+  context.window.WsTour(() => (key) => key, () => 'en').render();
+  const click = (key) => dom.roots['tour-langs'].children
+    .find((b) => b.getAttribute('data-tour-lang') === key).dispatch('click');
+  return { ...dom, click, stage: dom.roots['tour-stage'] };
+}
+const listenerCounts = (video) => [video.listeners.loadedmetadata?.length, video.textTracks.listeners.addtrack?.length];
+
+test('tour player disables in-band text tracks only, with one listener each', () => {
+  const early = { mode: 'showing' };
+  const view = mountTour({ inBand: [early] });
+  const [video] = view.videos;
+  assert.equal(early.mode, 'disabled', 'present when fill() runs');
+
+  const domTracks = video.querySelectorAll('track').map((node) => node.track);
+  domTracks[0].mode = 'showing';
+  domTracks[1].mode = 'hidden';
+  for (const [target, type] of [[video, 'loadedmetadata'], [video.textTracks, 'addtrack']]) {
+    const late = { mode: 'showing' };
+    video.textTracks.push(late);
+    target.dispatch(type);
+    assert.equal(late.mode, 'disabled', type);
+    assert.deepEqual(domTracks.map((tr) => tr.mode), ['showing', 'hidden'], type);
+  }
+
+  for (const key of ['ko', 'ja', 'zh-Hans', 'en']) {
+    const stale = { mode: 'showing' };
+    video.textTracks.push(stale);
+    view.click(key);
+    assert.equal(stale.mode, 'disabled', `switch to ${key}`);
+    assert.equal(view.stage.firstChild, video, 'the same <video> is reused');
+    assert.deepEqual(listenerCounts(video), [1, 1], `listeners after ${key}`);
+  }
+  assert.equal(view.videos.length, 1);
+});
+
+test('tour player ignores late track events after teardown', () => {
+  const view = mountTour({}, ['ko']);
+  const [video] = view.videos;
+  view.click('ko');
+  assert.notEqual(view.stage.firstChild, video);
+  assert.doesNotThrow(() => {
+    video.dispatch('loadedmetadata');
+    video.textTracks.dispatch('addtrack');
+  });
+  view.click('en');
+  assert.equal(view.videos.length, 2);
+  assert.deepEqual(listenerCounts(view.videos[1]), [1, 1]);
+});
+
+test('tour player tolerates missing textTracks support', () => {
+  for (const options of [{ textTracks: false }, { trackEvents: false, inBand: [{ mode: 'showing' }] }]) {
+    const view = mountTour(options);
+    const [video] = view.videos;
+    view.click('ko');
+    assert.doesNotThrow(() => video.dispatch('loadedmetadata'));
+    assert.equal(view.stage.firstChild, video);
+    assert.equal(video.querySelectorAll('track').length, 2);
+  }
 });
 
 test('tour controller validation turns missing or invalid media into placeholders', () => {

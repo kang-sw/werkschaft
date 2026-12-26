@@ -26,6 +26,9 @@ type selfMetricsManager struct {
 	startedAt   time.Time
 	done        chan struct{}
 	closed      bool
+	// capture saves heap profiles; nil (profiling off) does nothing. It is set
+	// before run and never changed.
+	capture *selfMetricsCapture
 }
 
 func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditstore.Counters, clock lockMetricsClock) *selfMetricsManager {
@@ -44,6 +47,9 @@ func newSelfMetricsManager(c wsostelemetry.SelfCollector, audit func() wsauditst
 func (m *selfMetricsManager) run(stop <-chan struct{}) {
 	defer close(m.done)
 	defer m.close()
+	if m.capture != nil {
+		defer m.capture.start()()
+	}
 	select {
 	case <-stop:
 		return
@@ -63,7 +69,9 @@ func (m *selfMetricsManager) run(stop <-chan struct{}) {
 				return
 			default:
 			}
-			m.sampler.Sample(m.clock.now())
+			if s, ok := m.sampler.Sample(m.clock.now()); ok && m.capture != nil {
+				m.capture.tick(m.sampler, s)
+			}
 			timer.Reset(wsostelemetry.RingBucket)
 		}
 	}
@@ -102,6 +110,8 @@ type selfMetricsSubsystems struct {
 	Streams  map[string]int64 `json:"streams"`
 	Sessions map[string]int64 `json:"sessions"`
 	Tracker  map[string]int64 `json:"tracker"`
+
+	RationaleCorpus map[string]int64 `json:"rationale_corpus"`
 }
 type selfMetricsCurrent struct {
 	TS                   int64                 `json:"ts_ms"`
@@ -120,6 +130,8 @@ type selfMetricsCurrent struct {
 	HeapStacksBytes      uint64                `json:"heap_stacks_bytes"`
 	GCHeapGoalBytes      uint64                `json:"gc_heap_goal_bytes"`
 	GCCyclesTotal        uint64                `json:"gc_cycles_total"`
+	GCHeapLiveBytes      uint64                `json:"gc_heap_live_bytes"`
+	AllocBytesTotal      uint64                `json:"alloc_bytes_total"`
 	Goroutines           uint64                `json:"goroutines"`
 	RuntimeTotalBytes    uint64                `json:"runtime_total_bytes"`
 	HeapSysBytes         uint64                `json:"heap_sys_bytes"`
@@ -230,6 +242,7 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		RuntimeTotalBytes: rt.RuntimeTotalBytes, HeapSysBytes: rt.HeapSysBytes, MSpanInuseBytes: rt.MSpanInuseBytes, MSpanFreeBytes: rt.MSpanFreeBytes,
 		MCacheInuseBytes: rt.MCacheInuseBytes, MCacheFreeBytes: rt.MCacheFreeBytes, MetadataOtherBytes: rt.MetadataOtherBytes,
 		OSStacksBytes: rt.OSStacksBytes, ProfilingBucketBytes: rt.ProfilingBucketBytes, OtherSysBytes: rt.OtherSysBytes,
+		GCHeapLiveBytes: rt.GCHeapLiveBytes, AllocBytesTotal: rt.AllocBytesTotal,
 		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),
@@ -270,7 +283,7 @@ func selfMetricsTopSites(counters map[string]int64) []selfMetricsSite {
 }
 
 func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
-	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}}
+	out := selfMetricsSubsystems{Streams: map[string]int64{}, Sessions: map[string]int64{}, Tracker: map[string]int64{}, RationaleCorpus: map[string]int64{}}
 	if d.stats != nil {
 		out.Streams = d.stats.snapshot()
 		out.Streams["snapshot_cache_hits"], out.Streams["snapshot_cache_misses"] = d.snapshots.Counts()
@@ -283,6 +296,11 @@ func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
 	if c, ok := d.tracker.(CounterSource); ok {
 		if v := c.Counters(); v != nil {
 			out.Tracker = v
+		}
+	}
+	if c := d.rationaleCorpusCache; c != nil {
+		if v := c.Counters(); v != nil {
+			out.RationaleCorpus = v
 		}
 	}
 	return out

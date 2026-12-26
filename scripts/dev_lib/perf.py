@@ -107,12 +107,9 @@ class PerfWatch:
         self.expected, self.start, self.failed = expected, None, False
         self.ready = dev.time.monotonic() + min(warmup, seconds / 2)
         self.rows = dev.perf_history()
-        cookie, _ = dev.perf_request(self.endpoint, "POST", "/auth/cookie",
-                                     {"Authorization": f"Bearer {self.endpoint['token']}"})
-        cookie = dev.json.loads(cookie)
-        if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
-            raise ValueError("cookie exchange failed")
-        self.headers = {"Cookie": f"ws_dashboard_localhost={cookie['value']}"}
+        cookie = dev.localhost_cookie(
+            self.endpoint["token"], lambda *call: dev.perf_request(self.endpoint, *call)[0])
+        self.headers = {"Cookie": cookie}
 
     def snapshot(self):
         dev = self._dev
