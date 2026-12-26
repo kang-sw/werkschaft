@@ -114,9 +114,22 @@ async function run(name, type, { required = false } = {}) {
       await page.waitForTimeout(400);
       const ov = await pixel(page, px, py);
       const lum = c => c[0] + c[1] + c[2];
-      // dashboard-overview.css: the translucent scrim preserves the rail beneath it.
-      const scrim = theme === 'light' ? [18, 22, 30, 0.36] : [8, 10, 14, 0.62];
-      const expected = calm.rail.map((v, i) => Math.round(v * (1 - scrim[3]) + scrim[i] * scrim[3]));
+      // dashboard-overview.css: the translucent scrim preserves the rail beneath
+      // it. Its colour is color-mix(in srgb, --wb-bg share, tint): premultiplied,
+      // the tint contributes (1 - share) * tint alpha.
+      const bg = await frame.evaluate(() => {
+        const probe = document.createElement('div');
+        probe.style.color = 'var(--wb-bg)';
+        document.querySelector('.d-ov-layer').appendChild(probe);
+        const g = document.createElement('canvas').getContext('2d');
+        g.fillStyle = getComputedStyle(probe).color;
+        probe.remove();
+        g.fillRect(0, 0, 1, 1);
+        return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      });
+      const [share, tint] = theme === 'light' ? [0.38, [18, 22, 30, 0.52]] : [0.32, [8, 10, 14, 0.66]];
+      const tintShare = (1 - share) * tint[3];
+      const expected = calm.rail.map((v, i) => Math.round(v * (1 - share - tintShare) + bg[i] * share + tint[i] * tintShare));
       check(same(ov, expected), `${tag}: overview preserves the scrim-composited rail (${ov} vs expected ${expected})`);
       check(lum(ov) < lum(calm.rail), `${tag}: rail is darker in the overview (${ov} vs ${calm.rail} at rest)`);
       check(!same(ov, await pixel(page, wx, py)) || lum(calm.rail) < 60, `${tag}: rail stays distinct from the stage well in the overview`);

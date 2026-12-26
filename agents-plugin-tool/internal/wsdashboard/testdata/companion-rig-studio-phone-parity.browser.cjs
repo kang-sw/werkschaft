@@ -99,8 +99,9 @@ async function stage(page, id, clipDocument = clip) {
         assert.equal(st.propsVisible['ws-colead-phone'], expectPhone, propMode + ' ticks phone visibility');
         return st;
       };
-      // Verify phone-owning clip respects exact selector visibility table (laptop keeps phone hidden).
-      await tickClipProp('laptop', true, false);
+      // A clip-owned prop keeps the clip's visibility in every selector mode, so
+      // the phone-owning clip still shows its phone under the laptop selector.
+      await tickClipProp('laptop', true, true);
       await viewPick(studio,'#segProp button[data-prop="laptop"]');
       await studio.locator('[data-deck-key="idle_parity_qa"]').click();
       await studio.waitForFunction(() => !!window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset);

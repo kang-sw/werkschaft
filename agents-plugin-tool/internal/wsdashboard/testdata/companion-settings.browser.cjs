@@ -121,23 +121,24 @@ async function shot(page, name) {
     await page.waitForTimeout(180);
     const placement = await page.evaluate(() => {
       const dock = document.querySelector('.ws-companion-dock').getBoundingClientRect();
-      const grip = document.querySelector('.ws-companion-resize').getBoundingClientRect();
+      // Throttle knobs of the current window mode; an unused one has no box.
+      const knobs = [...document.querySelectorAll('.ws-companion-resize, .ws-companion-crown-resize')]
+        .filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect());
       const gearEl = document.querySelector('.ws-companion-gear:not(.ws-companion-remote)').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const botBar = document.querySelector('.shell-bottom')?.getBoundingClientRect();
       return {
         opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')).opacity),
-        sameRow: Math.abs(grip.bottom - gearEl.bottom) < 1,
+        knobAboveGear: knobs.length > 0 && knobs.every(knob => knob.bottom <= gearEl.top + 0.5),
         // Flush: the dock's 4px inset, no gap left by the retired chat button.
         gearAtCorner: gearEl.left - slot.left <= 5 && slot.bottom - gearEl.bottom <= 5,
-        gripClearOfDock: grip.left > dock.right,
         dockBottomLeft: Math.abs(dock.left - slot.left) < 2 && Math.abs(dock.bottom - slot.bottom) < 2,
         clearOfBotBar: !!botBar && gearEl.bottom <= botBar.top + 0.5
       };
     });
     assert.ok(placement.opacity >= 0.45, 'gear revealed on dock hover: ' + placement.opacity);
-    assert.ok(placement.sameRow && placement.gearAtCorner && placement.gripClearOfDock && placement.dockBottomLeft && placement.clearOfBotBar,
-      'dock at bottom-left with the gear at the corner and resize grip clear at bottom-right: ' + JSON.stringify(placement));
+    assert.ok(placement.knobAboveGear && placement.gearAtCorner && placement.dockBottomLeft && placement.clearOfBotBar,
+      'dock at bottom-left with the gear at the corner and the throttle knob above it: ' + JSON.stringify(placement));
     await shot(page, 'companion-gear-hover');
 
     // Clicking the gear opens Dashboard Settings on ?section=companion (no legacy floating modal).
