@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9567331226b7d615
 sage-review-completeness-reviewed: 9567331226b7d615
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Settings gear loses the workspace for an archived session in a folded rail group
@@ -129,3 +130,39 @@ Paths are under `agents-plugin-tool/internal/wsdashboard/`.
   - If the browser lane's allow-list
     (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`) has landed before close,
     remove `TestSettingsGearScopeBrowser`'s entry (otherwise note that in the Result).
+
+### Result (9d6b47fb9c) - 2026-12-27
+
+`window.WsRail.foldedSessions` (`assets/rail-sources.js`, 16,128 B) reads the stored `.rended`
+keys under a rail workspace, and `shSettingsView` adds them as `live: false` sessions with the
+enclosing `.rwt` worktree (`""` for a plain folder). No folded row is rendered or parsed, and
+case 8 is unchanged.
+
+Verification on `9d6b47fb9c`:
+- `TestSettingsGearScopeBrowser` (browser tag): PASS, not skipped.
+- The seven rail fold and parity tests named in Phase 1, with `WS_REQUIRE_FRONTEND_BUILD=1`: PASS.
+- `node --test` on `frontend-rail-row-signals.test.js` (with a new `foldedSessions` case) and
+  `frontend-rail-layout.test.js`: 35/35.
+- `go test -count=1 ./internal/frontendcontract`: ok.
+
+Review: full (correctness, fit, test, performance; medium tier) over `d4cb6bd25f..9d6b47fb9c`,
+all clean. Minor, not changed: `folderOf` in `dashboard-shell-host.js` would read better as
+`worktreeOf`; `foldedSessions` repeats the fold traversal of `hoverRows`; the unit fixture has one
+rows box and no integration assertion covers the plain-folder empty worktree.
+
+Other live-DOM `.rs` lookups, checked by reading only (not reproduced, none changed):
+- `assets/shell.js` `railActiveWorkspace`: looks like the same kind of fault. A session viewed from
+  a folded group has no `.cur` or `data-active` row, so the lookup falls back to a selected
+  worktree header or the first workspace. Its callers are settings and onboarding pages. It needs
+  the viewed session id, so it is not the same small change.
+- `assets/dashboard-shell-host.js` companion label: with no header name and a folded row, the label
+  falls back to the raw session id.
+- `dashboard-actions.js` (label head), `dashboard-http-auth-requests.js`,
+  `dashboard-session-hire.js`, `dashboard-lead-permissions.js`, `dashboard-companion-alert.js`,
+  `dashboard-companion-stage-signals-state.js`, `dashboard-rail-popover-actions.js`,
+  `dashboard-settings-rows.js`: they act on live or materialized rows, or already handle a missing
+  row.
+
+The browser lane allow-list (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`) had
+not landed, so there was no `TestSettingsGearScopeBrowser` entry to remove. That ticket should not
+list it.
