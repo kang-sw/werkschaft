@@ -51,8 +51,12 @@ func BenchmarkArchiveReadPeakHeap(b *testing.B) {
 	page := func(q EventReadQuery) peakRead {
 		return func(ctx context.Context, s *Store, session string) error {
 			p, err := s.ReadPage(ctx, session, q)
-			if err == nil && len(p.Events) == 0 {
+			switch {
+			case err != nil:
+			case len(p.Events) == 0:
 				err = fmt.Errorf("session %s: empty page", session)
+			case q.CallID != "" && (p.Events[0].CallID != q.CallID || p.Events[0].Kind != wsaudit.KindToolCall):
+				err = fmt.Errorf("session %s: page does not start at call %s", session, q.CallID)
 			}
 			runtime.KeepAlive(p)
 			return err
@@ -73,6 +77,7 @@ func BenchmarkArchiveReadPeakHeap(b *testing.B) {
 			{"events-rare-kind", 8, page(rare)},
 			{"call-few", 4, page(call(peakFewCall))},
 			{"call-large", 4, page(call(peakLargeCall))},
+			{"call-largest", 4, page(call(peakLargestCall))},
 			{"search", 4, peakSearch},
 			{"search", 8, peakSearch},
 			{"transcript-rare-kind", 4, page(transcript)},
@@ -288,11 +293,14 @@ func (g *peakGate) wait() {
 // Synthetic data.
 
 const (
-	peakFewCall   = "toolu_few_matches"
-	peakLargeCall = "toolu_many_large_matches"
-	// Segments of the mixed shape, counted from the newest archive.
-	peakFewDepth   = 6
-	peakLargeDepth = 3
+	peakFewCall     = "toolu_few_matches"
+	peakLargeCall   = "toolu_many_large_matches"
+	peakLargestCall = "toolu_most_matches_in_budget"
+	// Segments of the mixed shape, counted from the newest archive. The deepest
+	// is the last one that the scan budget of a call lookup reaches.
+	peakFewDepth     = 6
+	peakLargeDepth   = 3
+	peakLargestDepth = 8
 )
 
 // peakShape describes the sessions of one store. Every session has archives
@@ -303,7 +311,7 @@ type peakShape struct {
 	sessions int
 	archives int
 	window   int64
-	calls    bool // plants peakFewCall and peakLargeCall
+	calls    bool // plants the three calls
 	result   func(*rand.Rand) int
 	text     func(*rand.Rand) int
 	input    func(*rand.Rand) int
@@ -353,7 +361,7 @@ func peakSession(i int) string { return fmt.Sprintf("peak-%d", i) }
 func openPeakStore(b *testing.B, shape peakShape, mutate func(*Options)) *Store {
 	b.Helper()
 	if testing.Short() {
-		shape.archives = min(shape.archives, peakFewDepth+1)
+		shape.archives = min(shape.archives, peakLargestDepth+1)
 		shape.window = min(shape.window, 20*mib)
 	}
 	limits := DefaultLimits()
@@ -538,7 +546,7 @@ func (w *peakWriter) fill() {
 	archives := uint64(w.shape.archives)
 	limit := w.s.Limits().SegmentBytes()
 	last := uint64(0)
-	parent := ""
+	large, largest := "", ""
 	for archives > 0 {
 		seq, size := w.tail()
 		if seq > archives || (seq == archives && size > limit*9/10) {
@@ -552,12 +560,16 @@ func (w *peakWriter) fill() {
 			}
 			if w.shape.calls && archives-seq == peakLargeDepth-1 {
 				w.call(peakLargeCall)
-				parent = peakLargeCall
+				large = peakLargeCall
+			}
+			if w.shape.calls && archives-seq == peakLargestDepth-1 {
+				w.call(peakLargestCall)
+				largest = peakLargestCall
 			}
 		}
-		// Every other turn from here on belongs to the large call.
-		w.turn(parent)
-		w.turn("")
+		// Each call owns every other turn from its own segment on.
+		w.turn(large)
+		w.turn(largest)
 	}
 	w.flush()
 	w.archived = w.records
