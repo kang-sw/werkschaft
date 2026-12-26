@@ -74,6 +74,9 @@ test_logs=()
 skip_package=""
 skip_short=""
 skip_partial=""
+# Set while supervise has a child; an exit seen then was not an ordinary one.
+supervising=0
+counter_pid=""
 
 # Print a fixed diagnostic on stderr and keep it with retained shard logs.
 shard_note() {
@@ -93,25 +96,60 @@ track_test_log() {
 report_browser_skips() {
   local counts="unknown (no tests ran)"
   local shape='^(total=[0-9]+ short=[0-9]+ playwright=[0-9]+ other=[0-9]+( partial=true)?|unknown \([^()]+\))$'
-  if (( ${#test_logs[@]} > 0 )); then
-    counts="$("$PYTHON_BIN" scripts/ci_browser_skips.py ${skip_short:+--short} ${skip_partial:+--partial} \
-      ${skip_package:+"--package=$skip_package"} "${test_logs[@]}" 2>/dev/null </dev/null)"
+  if (( supervising )); then
+    counts="unknown (interrupted)"
+  elif (( ${#test_logs[@]} > 0 )); then
+    # Background and wait: Bash defers traps behind a foreground command.
+    "$PYTHON_BIN" scripts/ci_browser_skips.py ${skip_short:+--short} ${skip_partial:+--partial} \
+      ${skip_package:+"--package=$skip_package"} "${test_logs[@]}" \
+      >"$phase_tmp/skip-count" 2>/dev/null </dev/null &
+    counter_pid=$!
+    wait "$counter_pid"
+    counter_pid=""
+    counts="$(cat "$phase_tmp/skip-count" 2>/dev/null)"
     counts="${counts//$'\r'/}"
     [[ "$counts" =~ $shape ]] || counts="unknown (skip counter failed)"
   fi
   shard_note "browser skips: $counts"
 }
 
+# A signal during on_exit stops the counter, cleans up and ends by that signal.
+# Bash 3.2 acts on the self-kill only once the trap returns: an exit here would
+# replace the signal status with an exit code.
+on_exit_signal() {
+  trap '' TERM INT HUP
+  if [[ -n "$counter_pid" ]]; then
+    kill -KILL "$counter_pid" 2>/dev/null
+    wait "$counter_pid" 2>/dev/null
+  fi
+  rm -rf "$phase_tmp"
+  trap - "$1"
+  kill "-$1" $$
+}
+
 # Bash keeps the shard's own exit status when an EXIT trap does not call exit.
 on_exit() {
   local rc=$?
   set +e
+  if (( supervising )); then
+    # A signal is already ending the shard and no counter will run: a later one
+    # must neither replace its status nor cut the cleanup short.
+    trap '' TERM INT HUP
+  else
+    trap 'on_exit_signal HUP' HUP
+    trap 'on_exit_signal INT' INT
+    trap 'on_exit_signal TERM' TERM
+  fi
   trap '' PIPE
+  # Free the large entries first. The logs counted below may be in phase_tmp.
+  rm -rf "$phase_tmp/bin" "$phase_tmp/cache"
   # Exit 2 while selecting is a usage error, not a test run.
   if (( report_skips == 2 || (report_skips == 1 && rc != 2) )); then
     report_browser_skips
   fi
   rm -rf "$phase_tmp"
+  # A command must follow the rm: a signal trapped during it ends the shard here.
+  (( supervising )) || trap - TERM INT HUP
 }
 trap on_exit EXIT
 mkdir -p "$log_dir"
@@ -392,11 +430,7 @@ test_bool_flags=" benchmem failfast fullpath short v "
 
 # Diagnostics go to stderr so discovery's captured stdout remains test names.
 shard_log() {
-  local marker="[ci-test-shard] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
-  echo "$marker" >&2
-  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
-    echo "$marker" >>"$log_dir/shard.log"
-  fi
+  shard_note "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
 }
 
 log_shard_dir() {
@@ -775,6 +809,7 @@ supervise() {
   fi
   (( budget > remaining )) && budget=$remaining
   shard_log "$label start watchdog=${budget}s"
+  supervising=1
   "$@" >"$output" 2>&1 &
   pid=$!
   local poll_delay=0.1
@@ -796,6 +831,7 @@ supervise() {
       tail -n 120 "$output" >&2
       grep '^=== RUN' "$output" | tail -n 20 >&2 || true
       shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
+      supervising=0
       return 124
     fi
     sleep "$poll_delay"
@@ -803,6 +839,7 @@ supervise() {
   done
   wait "$pid" || rc=$?
   shard_log "$label end rc=$rc elapsed=$((SECONDS - started))s"
+  supervising=0
   return "$rc"
 }
 
@@ -907,7 +944,8 @@ browser_preflight() {
     shard_note "browser preflight failed: no Playwright module path"
     return 1
   fi
-  export WS_PLAYWRIGHT_MODULE="${WS_PLAYWRIGHT_MODULE:-$module}"
+  # An explicit value resolves to itself, so this only makes it absolute.
+  export WS_PLAYWRIGHT_MODULE="$module"
 }
 
 run_go_phase() {
@@ -1249,21 +1287,20 @@ for arg in "$@"; do
       echo "build tags are set by the full or lite selector" >&2
       exit 2
       ;;
-    -short|--short|-short=true|--short=true) skip_short=1 ;;
-    -short=false|--short=false) skip_short="" ;;
+  esac
+  [[ "$arg" == -* ]] || continue
+  name="${arg#-}"
+  name="${name#-}"
+  name="${name#test.}"
+  case "$name" in
+    short|short=1|short=t|short=T|short=TRUE|short=true|short=True) skip_short=1 ;;
+    short=0|short=f|short=F|short=FALSE|short=false|short=False) skip_short="" ;;
   esac
   if (( browser_lane )); then
-    name="${arg#-}"
-    name="${name#-}"
-    name="${name#test.}"
-    case "$arg" in
-      -*)
-        case "${name%%=*}" in
-          short|run|skip)
-            echo "the browser lane selects its own tests; remove $arg" >&2
-            exit 2
-            ;;
-        esac
+    case "${name%%=*}" in
+      short|run|skip)
+        echo "the browser lane selects its own tests; remove $arg" >&2
+        exit 2
         ;;
     esac
   fi

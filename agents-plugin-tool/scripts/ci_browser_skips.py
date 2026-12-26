@@ -15,9 +15,11 @@ import argparse
 import bisect
 import itertools
 import json
+import os
 from pathlib import Path
 import re
 import sys
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +32,8 @@ BUILD_FAILED = re.compile(r'\[(?:build|setup) failed\]')
 MARKERS = re.compile('[\x0e\x0f\x16]')
 DEADLINE = 'RETRY DEADLINE EXCEEDED'
 UNAVAILABLE = 'Playwright unavailable'
+TIMEOUT_ENV = 'WS_SHARD_SKIP_REPORT_TIMEOUT_SEC'
+DEFAULT_TIMEOUT = 30.0
 
 
 class Test:
@@ -292,6 +296,7 @@ class Sources:
         module = re.search(r'^module\s+"?([^\s"]+)', read(root / 'go.mod'), re.M)
         self.module = module.group(1) if module else None
         self.texts, self.browsers, self.sources = {}, {}, {}
+        self.declarations = {}  # directory -> name -> browser files declaring it
 
     def directory(self, package):
         if package == self.module:
@@ -317,10 +322,15 @@ class Sources:
         return self.sources[path]
 
     def declared_in_browser_file(self, directory, name):
-        pattern = re.compile(r'^func\s+%s\s*\(' % re.escape(name), re.M)
-        return any(pattern.search(self.text(path)) and self.browser(path)
-                   and self.source(path).declares(name)
-                   for path in sorted(directory.glob('*_test.go')))
+        if directory not in self.declarations:
+            names = self.declarations[directory] = {}
+            for path in sorted(directory.glob('*_test.go')):
+                if self.browser(path):
+                    for match in re.finditer(r'^func\s+(\w+)\s*\(', self.text(path), re.M):
+                        names.setdefault(match.group(1), []).append(path)
+        # The pattern also matches inside raw strings and comments; confirm on tokens.
+        return any(self.source(path).declares(name)
+                   for path in self.declarations[directory].get(name, ()))
 
     def category(self, package, name, test, short):
         """playwright, short or other; None when it is not a browser test."""
@@ -369,6 +379,15 @@ def summarize(paths, package='', short=False, partial=False, root=ROOT):
         ' partial=true' if partial else '')
 
 
+def time_limit(value):
+    """Seconds the count may take; an unusable override means the default."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+    return seconds if 0 < seconds <= threading.TIMEOUT_MAX else DEFAULT_TIMEOUT
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package', default='', help='the only package in these logs')
@@ -376,7 +395,22 @@ def main():
     parser.add_argument('--partial', action='store_true', help='the run stopped early')
     parser.add_argument('logs', nargs='+', type=Path)
     args = parser.parse_args()
-    print(summarize(args.logs, args.package, args.short, args.partial))
+    # A thread, not signal.alarm, which Windows lacks. Whoever takes the lock
+    # first prints the only line.
+    printing = threading.Lock()
+
+    def expire():
+        printing.acquire()
+        print('unknown (skip counter timed out)', flush=True)
+        os._exit(0)
+
+    timer = threading.Timer(time_limit(os.environ.get(TIMEOUT_ENV)), expire)
+    timer.daemon = True
+    timer.start()
+    line = summarize(args.logs, args.package, args.short, args.partial)
+    printing.acquire()
+    timer.cancel()
+    print(line, flush=True)
 
 
 if __name__ == '__main__':

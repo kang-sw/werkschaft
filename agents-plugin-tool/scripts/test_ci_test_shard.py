@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Exercise the real shard runner with a tiny fake Go tool under system Bash."""
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 SCRIPT = Path(__file__).with_name("ci-test-shard.sh").resolve()
@@ -1056,6 +1059,8 @@ func TestPlaywright(t *testing.T) {
 
 func TestHelper(t *testing.T) { helperSkip(t) }
 
+func TestShortHelper(t *testing.T) { shortHelper(t) } // site:shorthelper
+
 func TestSubtest(t *testing.T) {
 	t.Run("child", func(t *testing.T) { t.Skip("only the child") })
 }
@@ -1076,6 +1081,14 @@ import "testing"
 
 func helperSkip(t *testing.T) {
 	t.Skip("helper without t.Helper") // site:helper
+}
+
+// With t.Helper the log names the caller's line, on a call without "skip".
+func shortHelper(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("short helper")
+	}
 }
 
 func TestPlain(t *testing.T) {
@@ -1235,6 +1248,33 @@ class BrowserSkipCounterTest(BrowserSkipFixture):
         self.assertEqual(self.count(text, package="./internal/wsagent", short=True),
                          "total=1 short=1 playwright=0 other=0")
 
+    def test_skips_outside_a_short_guard_are_other(self):
+        for test, mark in (("TestElse", "else"), ("TestShortHelper", "shorthelper")):
+            with self.subTest(test):
+                text = skip_text(test, "page_browser_test.go", site(BROWSER_SOURCE, mark)) + "PASS\n"
+                self.assertEqual(self.count(text, package="./internal/wsagent", short=True),
+                                 "total=1 short=0 playwright=0 other=1")
+
+    def test_playwright_text_matches_the_go_helper(self):
+        helper = SCRIPT.parent.parent / "internal/wstestutil/playwright.go"
+        message = re.search(r't\.Skip\("([^"]*)"', helper.read_text()).group(1)
+        self.assertIn(self.counter.UNAVAILABLE, message)
+
+    def test_time_limit_override(self):
+        for value, seconds in (("1.5", 1.5), ("7", 7), (None, 30), ("", 30), ("soon", 30),
+                               ("0", 30), ("-1", 30), ("nan", 30), ("inf", 30), ("1e300", 30)):
+            with self.subTest(value=value):
+                self.assertEqual(self.counter.time_limit(value), seconds)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
+    def test_blocked_count_times_out(self):
+        log = self.logs / "packages.log"
+        os.mkfifo(log)
+        out = subprocess.run([sys.executable, str(self.root / "scripts/ci_browser_skips.py"), str(log)],
+                             env=dict(self.env, WS_SHARD_SKIP_REPORT_TIMEOUT_SEC="0.2"),
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout, "unknown (skip counter timed out)\n", out.stderr)
+
     def test_unfinished_and_recordless_logs_are_partial(self):
         line = site(BROWSER_SOURCE, "after")
         done = skip_text("TestAfter", "page_browser_test.go", line)
@@ -1321,12 +1361,54 @@ esac
         self.assertEqual(self.skips(out), "total=1 short=0 playwright=0 other=1 partial=true")
 
     def test_watchdog_reads_events_of_a_killed_driver(self):
+        # The watchdog fires causally: once the events are on disk, the next
+        # poll of the runner advances its clock past any budget.
+        clock = self.root / "clock.sh"
+        clock.write_text('''sleep() {
+  if grep -q '"skip"' "$FIXTURE_ROOT/logs/packages.events.log" 2>/dev/null; then
+    SECONDS=$((SECONDS + 100000))
+  fi
+  command sleep "$@"
+}
+''')
         self.go('''echo '{"Action":"run","Package":"example/internal/wsagent","Test":"TestHelper"}'
 echo '{"Action":"skip","Package":"example/internal/wsagent","Test":"TestHelper"}'
 exec sleep 120''')
-        out = self.shard("lite", "all", WS_TEST_MAX_RETRIES="1", WS_SHARD_DEADLINE_SEC="3")
+        out = self.shard("lite", "all", WS_TEST_MAX_RETRIES="1", WS_SHARD_DEADLINE_SEC="120",
+                         BASH_ENV=str(clock))
         self.assertCode(out, 124)
         self.assertEqual(self.skips(out), "total=1 short=0 playwright=0 other=1 partial=true")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a FIFO")
+    def test_counter_over_its_limit_keeps_the_status(self):
+        fifo = self.logs / "packages.events.log"
+        self.go('mkfifo "$FIXTURE_ROOT/logs/packages.events.log"; exit 7')
+
+        def release():  # Only reached if the limit fails: unblock the reader.
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+
+        rescue = threading.Timer(60, release)
+        rescue.start()
+        self.addCleanup(rescue.cancel)
+        out = self.shard("lite", "all", WS_SHARD_SKIP_REPORT_TIMEOUT_SEC="0.2")
+        self.assertCode(out, 7)
+        self.assertEqual(self.skips(out), "unknown (skip counter timed out)")
+
+    def test_every_go_spelling_of_short(self):
+        self.go('cat "$FIXTURE_ROOT/TestShort.out"; printf \'ok  \\texample/internal/wsagent\\t0.1s\\n\'')
+        short = "total=1 short=1 playwright=0 other=0"
+        full = "total=1 short=0 playwright=0 other=1"
+        cases = [([flag], short) for flag in ("-short", "--short", "-test.short", "--test.short",
+                                              "--test.short=1")]
+        cases += [(["-short=" + value], short) for value in ("1", "t", "T", "TRUE", "true", "True")]
+        cases += [(["-short", "-short=" + value], full)
+                  for value in ("0", "f", "F", "FALSE", "false", "False")]
+        cases += [(["-test.short", "--test.short=false"], full)]
+        for flags, counts in cases:
+            with self.subTest(flags=flags):
+                out = self.shard("all", *flags)
+                self.assertCode(out, 0)
+                self.assertEqual(self.skips(out), counts)
 
     def test_failure_before_any_test_is_unknown(self):
         for code in (1, 2):
@@ -1367,11 +1449,122 @@ esac
         self.assertNotIn("browser skips:", out.stderr)
 
 
+@unittest.skipIf(os.name == "nt", "needs POSIX signals and process groups")
+class BrowserSkipSignalTest(BrowserSkipFixture):
+    """Signals end the shard at once, by that signal, leaving nothing behind."""
+
+    # A counter that hangs, and an rm that stops at the path named by HOLD.
+    PYTHON = '''case "$*" in
+  *ci_browser_skips*) echo $$ >"$FIXTURE_ROOT/counter.new"
+    mv "$FIXTURE_ROOT/counter.new" "$FIXTURE_ROOT/counter"; exec sleep 600 ;;
+esac
+'''
+    RM = '''if [[ -n "${HOLD:-}" && "$*" == *"$HOLD" && ! -e "$FIXTURE_ROOT/held" ]]; then
+  : >"$FIXTURE_ROOT/held"
+  while [[ ! -e "$FIXTURE_ROOT/release" ]]; do /bin/sleep 0.05; done
+fi
+exec /bin/rm "$@"
+'''
+
+    def setUp(self):
+        super().setUp()
+        self.phase = self.root / "phase"
+        self.fake("mktemp", 'mkdir "$FIXTURE_ROOT/phase"; echo "$FIXTURE_ROOT/phase"\n')
+        self.fake("rm", self.RM)
+        self.fake("python", self.PYTHON + 'exec "%s" "$@"\n' % sys.executable)
+        self.fake("go", '''case "$*" in
+  list*) echo example/internal/wsagent; exit 0 ;;
+esac
+if [[ -n "${HANG_TESTS:-}" ]]; then : >"$FIXTURE_ROOT/testing"; exec sleep 600; fi
+''')
+        self.env["PYTHON_BIN"] = str(self.root / "bin/python")
+
+    def start(self, **extra):
+        for name in ("counter", "held", "release", "testing"):
+            (self.root / name).unlink(missing_ok=True)
+        shutil.rmtree(self.phase, ignore_errors=True)
+        shutil.rmtree(self.logs, ignore_errors=True)
+        with (self.root / "stderr").open("w") as errors:
+            process = subprocess.Popen(
+                ["/bin/bash", str(self.root / "scripts/ci-test-shard.sh"), "lite", "all"],
+                cwd=self.root, env=dict(self.env, **extra), stdout=subprocess.DEVNULL,
+                stderr=errors, start_new_session=True)
+        self.addCleanup(self.reap, process)
+        return process
+
+    def reap(self, process):
+        """Kill what the shard's group still holds, such as an orphaned test."""
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        process.wait()
+
+    def reached(self, process, marker):
+        path = self.root / marker
+        end = time.monotonic() + 60
+        while not path.exists():
+            self.assertIsNone(process.poll(), (self.root / "stderr").read_text())
+            self.assertLess(time.monotonic(), end, "no " + marker)
+            time.sleep(0.02)
+        return path
+
+    def send(self, process, signum):
+        # Ctrl-C reaches the whole foreground group.
+        (os.killpg if signum == signal.SIGINT else os.kill)(process.pid, signum)
+
+    def assertEnded(self, process, signum):
+        self.assertEqual(process.wait(60), -signum, (self.root / "stderr").read_text())
+        self.assertFalse(self.phase.exists(), "phase_tmp was left behind")
+
+    def summaries(self):
+        return [line.split("browser skips: ")[1]
+                for line in (self.root / "stderr").read_text().splitlines()
+                if "browser skips:" in line]
+
+    def test_signal_stops_a_hanging_counter(self):
+        for signals in ((signal.SIGTERM,), (signal.SIGINT,), (signal.SIGHUP,),
+                        (signal.SIGTERM, signal.SIGTERM)):
+            with self.subTest(signals=signals):
+                process = self.start()
+                counter = int(self.reached(process, "counter").read_text())
+                for signum in signals:
+                    self.send(process, signum)
+                self.assertEnded(process, signals[0])
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(counter, 0)
+
+    def test_signal_during_tests_skips_the_counter(self):
+        process = self.start(HANG_TESTS="1")
+        self.reached(process, "testing")
+        self.send(process, signal.SIGTERM)
+        self.assertEnded(process, signal.SIGTERM)
+        self.assertEqual(self.summaries(), ["unknown (interrupted)"])
+        self.assertFalse((self.root / "counter").exists())
+
+    def test_second_signal_still_removes_phase_tmp(self):
+        # Both removals of on_exit, after a signal and after a normal exit.
+        real = dict(PYTHON_BIN=sys.executable)
+        for first, hold in ((signal.SIGTERM, "/phase/cache"), (signal.SIGTERM, "/phase"),
+                            (None, "/phase/cache"), (None, "/phase")):
+            for second in (signal.SIGTERM, signal.SIGINT):
+                with self.subTest(first=first, hold=hold, second=second):
+                    hang = {"HANG_TESTS": "1"} if first else {}
+                    process = self.start(HOLD=hold, **real, **hang)
+                    if first:
+                        self.reached(process, "testing")
+                        self.send(process, first)
+                    self.reached(process, "held")
+                    self.send(process, second)
+                    (self.root / "release").touch()
+                    self.assertEnded(process, first or second)
+
+
 @unittest.skipUnless(shutil.which("go"), "Go toolchain required")
 class RealGoBrowserSkipTest(BrowserSkipFixture):
     """Count skips in genuine go test output."""
 
-    LITE = "total=5 short=2 playwright=1 other=2"
+    LITE = "total=6 short=2 playwright=1 other=3"
     FULL = "total=5 short=0 playwright=1 other=4"
 
     def test_passing_and_failing_lite_runs(self):
@@ -1473,6 +1666,11 @@ exports.chromium = { launch: %s };
         self.assertCode(out, 0)
         self.assertIn("module=%s" % wrapper, out.stdout)
 
+    def test_relative_module_reaches_go_as_absolute(self):
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE="modules/playwright")
+        self.assertCode(out, 0)
+        self.assertIn("skip=0 build=1 module=%s" % self.module, out.stdout.splitlines())
+
     def test_unusable_playwright_stops_before_go(self):
         out = self.shard("browser", "wsagent")
         self.assertNotEqual(out.returncode, 0)
@@ -1505,6 +1703,8 @@ exports.chromium = { launch: %s };
         self.assertNotIn("browser skips:", out.stderr)
 
     def test_failed_discovery_fails_the_lane(self):
+        self.logs.mkdir()
+        (self.logs / "selected-tests.log").write_text("TestOfAnEarlierShard\n")
         out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(self.module), FAIL_HEAVY="1")
         self.assertCode(out, 5)
         self.assertTrue(all("-list" in call for call in self.calls()), self.calls())
