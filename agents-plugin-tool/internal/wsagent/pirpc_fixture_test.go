@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
@@ -66,7 +67,8 @@ func piFixtureEnv() []string {
 	for _, pair := range os.Environ() {
 		name, _, _ := strings.Cut(pair, "=")
 		key := strings.ToUpper(name)
-		if strings.HasPrefix(key, "WS_MCP_") || strings.HasPrefix(key, "WS_HOSTED_SESSION") ||
+		// The dedicated-worker marker is the one ws launcher name a child may hold.
+		if strings.HasPrefix(key, "WS_MCP_") && pair != wsharnessenv.WorkerMarker+"=1" || strings.HasPrefix(key, "WS_HOSTED_SESSION") ||
 			key == "PI_OFFLINE" || key == "NODE_OPTIONS" || key == "ELECTRON_RUN_AS_NODE" ||
 			key == "PI_SECRET_FLAG" || strings.Contains(pair, "must-not-leak") {
 			os.Exit(2)

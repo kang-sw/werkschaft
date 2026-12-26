@@ -22,7 +22,7 @@ import (
 // edit, note retention, refused Apply and real protected Apply/persistence), no
 // camera writes before Apply or through cancel/re-arm with ordinary prose,
 // footer fit against the
-// real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
+// real right telemetry in every shipped language, Esc and close-button
 // release, reload cancellation, the live-receiver gate (board-only and
 // history routes, swap and receiver loss), direct-owner opaque preview
 // snapshots through scaled session frames with stale bounds/navigation

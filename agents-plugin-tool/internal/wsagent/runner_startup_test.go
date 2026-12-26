@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -176,4 +177,41 @@ func TestInterruptedPreservesRetainedDurableTurn(t *testing.T) {
 		c.interrupted()
 		settled(t, c)
 	})
+}
+
+// The startup sweep reads an orphan worker holder whose exit acknowledgement
+// is pending as ended, so the closed record forgets it.
+func TestStartupOrphanExitAckPending(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		err   error
+		ended bool
+	}{
+		{"pending", wsholder.ErrExitAckPending, true},
+		{"joined failure", ackPendingJoined(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _, rec, path := lifecycleFixture(t)
+			hosts := newFakeHolders(t)
+			r.opts.Holders = hosts
+			holder := hosts.add(holderSession{Kind: holderKindAgentWorker, Backend: BackendClaude, ReplyID: rec.ReplyID})
+			rec.HolderID = holder
+			setHolderStopErr(hosts, tc.err)
+			if !r.closeAtStart(rec) {
+				t.Fatal("close failed")
+			}
+			hosts.Scan()
+			r.holdersScanned(nil)
+			saved := lifecyclePersisted(t, r, rec.ReplyID, tc.ended)
+			if (saved.HolderID == "") != tc.ended || hosts.opCount("stop "+holder) != 1 {
+				t.Fatalf("saved holder=%q ops=%v, want ended=%v", saved.HolderID, hosts.opList(), tc.ended)
+			}
+			if tc.ended {
+				assertDiscardMissing(t, path)
+			} else {
+				assertDiscardPresent(t, path)
+			}
+		})
+	}
 }

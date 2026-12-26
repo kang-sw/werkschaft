@@ -1212,7 +1212,8 @@ func (c *conv) interrupted() {
 	// Settlement alone wakes waiters but leaves list/send's running flags stale.
 	c.setStatus(func() { c.turn, c.proc, c.lastErr = false, nil, reason })
 	c.events = nil
-	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary, c.wrapHold = false, false, false, false, false
+	c.clearReplay()
+	c.wrapHold = false
 	c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	c.settleOrRetry(status, reason, c.turnMark)
 }

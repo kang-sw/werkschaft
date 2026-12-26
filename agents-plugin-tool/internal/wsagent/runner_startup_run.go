@@ -273,11 +273,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	}
 	// Populate per-token pending-recovery state synchronously before starting
 	// any conversation loops or letting HTTP proxy requests hit the runner.
+	// Eligibility takes r.mu itself, so collect first and register as a batch.
+	var pending []pendingMCPToken
 	for _, target := range toStart {
 		if r.mcpTokenEligibleForRecovery(target.rec) {
-			r.registerPendingMCPRecovery(target.rec.ReplyID, target.rec.MCPToken)
+			pending = append(pending, newPendingMCPToken(target.rec.ReplyID, target.rec.MCPToken))
 		}
 	}
+	r.registerPendingMCPRecoveries(pending)
 	for _, target := range toStart {
 		// A lead whose process may still run under its holder rejoins
 		// it there, before the scan below replays the holder's records.

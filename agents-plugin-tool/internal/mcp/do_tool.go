@@ -697,7 +697,7 @@ func doPathCanonical(aliases *toolAliasTable, underscore map[string]string, path
 // error/trace/spill hook call this single pipeline so server-scoped secret
 // masks (such as live session tokens) automatically cover every surface.
 func (s *Server) maskDoSecrets(text string, keys ...string) string {
-	return wsredact.DoCredentials(wslive.ScrubSessionKeys(text, keys...))
+	return wsredact.DoCredentials(wslive.ScrubSessionKeys(s.liveTokens.Mask(text), keys...))
 }
 
 func (s *Server) doPreview(text string, keys ...string) string {

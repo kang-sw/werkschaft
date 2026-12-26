@@ -370,6 +370,7 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 	// recovery tuple only on success, so use the live token for both roles.
 	c := f.runner.conv(id)
 	var failed Record
+	var capability string
 	var revoked <-chan struct{}
 	f.hub.mu.Lock()
 	f.hub.afterStop = func(holder string, err error) {
@@ -388,8 +389,12 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 		}
 		revoked = void
 		if !original.Lead {
-			if owner, _, err := f.runner.tokenHolder(failed.Capability); err != nil || owner != c {
+			capability = boundCapability(f.runner, id)
+			if owner, _, err := f.runner.tokenHolder(capability); err != nil || owner != c {
 				t.Error("resuming worker lacked its own capability")
+			}
+			if failed.Capability == "" || failed.Capability == capability || failed.MCPEnv[EnvPiToken] != failed.Capability {
+				t.Error("resuming worker's record does not hold one association nonce in both fields")
 			}
 		}
 	}
@@ -410,7 +415,7 @@ func testPiRPCShardFailedResume(t *testing.T, role string) {
 	wstestutil.WaitSignal(t, "failed resume MCP bearer revoked", revoked)
 	f.checkRoute(failed, http.StatusUnauthorized)
 	if !original.Lead {
-		if _, _, err := f.runner.tokenHolder(failed.Capability); !errors.Is(err, errBadToken) {
+		if _, _, err := f.runner.tokenHolder(capability); capability == "" || !errors.Is(err, errBadToken) {
 			t.Fatal("failed worker capability still accepted")
 		}
 	}

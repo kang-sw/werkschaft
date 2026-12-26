@@ -75,6 +75,7 @@ func main() {
 		case wssplash.SubcommandName:
 			os.Exit(wssplash.Main(os.Stdin))
 		case "dashboard":
+			dropInheritedGoTmp(os.Stderr)
 			dashboardCommand(os.Args[2:])
 			return
 		case "daemon-start":

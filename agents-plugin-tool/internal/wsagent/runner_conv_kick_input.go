@@ -723,7 +723,10 @@ func (c *conv) kickInput() {
 			if startedAt > 0 {
 				rec.LastTurnStartedAt = startedAt
 			}
-			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.setTurnStartSeq(max(c.seq, c.lineOpen))
+			if ordinary {
+				rec.markCodexPrompt()
+			}
 			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {
 				rec.Mail = nil

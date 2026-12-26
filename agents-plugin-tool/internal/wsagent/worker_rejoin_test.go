@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,8 +111,39 @@ func TestShardDowngradeRetirementIncompleteStop(t *testing.T) {
 	testDowngradeRetirement(t, "shard incomplete")
 }
 
+// The held child exited while its shard still owes the acknowledgement: the
+// first attempt retires it, with no error and no heartbeat retry.
+func TestDowngradeRetirementExitAckPending(t *testing.T) {
+	testDowngradeRetirement(t, "exit ack pending")
+}
+
+func TestCrossHarnessRetirementExitAckPending(t *testing.T) {
+	t.Parallel()
+	h, got := workerRecoveryHarness(t, BackendAgy)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	crossHarnessAgyNextDaemon(t, h, id)
+	h.holders.set(func() { h.holders.stopErr = wsholder.ErrExitAckPending })
+	h.startAt("http://127.0.0.1:1")
+	wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+	wstestutil.Wait(t, "the record to forget the holder", func() (bool, string) {
+		rec := h.record(id)
+		return rec.HolderID == "" && !rec.TurnOpen && rec.ClosedAt != "" && len(got.lead()) == 1,
+			fmt.Sprintf("holder=%q turnOpen=%v closedAt=%q mails=%+v", rec.HolderID, rec.TurnOpen, rec.ClosedAt, got.lead())
+	})
+	if st := h.state(id); st.Process || st.Error != wantAgyCrossHarnessRefusal {
+		t.Fatalf("state = %+v, want only the cross-harness refusal", st)
+	}
+	if h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 1 {
+		t.Fatalf("an ended child was stopped again or relaunched: %v", h.holders.opList())
+	}
+}
+
 func testDowngradeRetirement(t *testing.T, stopError string) {
 	t.Helper()
+	exitAckPending := stopError == "exit ack pending"
+	if exitAckPending {
+		stopError = ""
+	}
 	h, reports := newHeldWorkerHarness(t)
 	worker, holder := spawnRecoveryWorker(t, h)
 	h.runner.Close()
@@ -151,6 +183,9 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	}()
 	// Completion accumulated during downgrade must never publish a second report.
 	h.holders.out(holder, recoveryWorkerReply("late result")...)
+	if exitAckPending {
+		h.holders.set(func() { h.holders.stopErr = wsholder.ErrExitAckPending })
+	}
 	if stopError != "" {
 		h.opts.heartbeat = time.Hour
 		h.holders.set(func() { h.holders.stopErr = errors.New("fixture stop failure") })
@@ -372,7 +407,12 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 	default:
 		wantStops = 2
 	}
-	if h.holders.opCount("stop "+holder) != wantStops {
+	if stops := h.holders.opCount("stop " + holder); exitAckPending {
+		// The still-listed holder may also be asked by the orphan sweep.
+		if stops == 0 || h.state(worker.ID).Error != "" {
+			t.Fatalf("pending retirement: stops=%d error=%q", stops, h.state(worker.ID).Error)
+		}
+	} else if stops != wantStops {
 		t.Fatalf("retirement stop attempts: %v", h.holders.opList())
 	}
 	h.restart()
@@ -387,7 +427,7 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 
 func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
 	t.Parallel()
-	for _, mutation := range []string{"valid", "holder", "url", "environment", "token", "harness env"} {
+	for _, mutation := range []string{"valid", "holder", "url", "environment", "token", "harness env", "association", "association, no draw", "environment value alone"} {
 		t.Run(mutation, func(t *testing.T) {
 			r := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendCodex: {WorkerHTTPMCP: true}}})
 			r.SetEndpoint("http://127.0.0.1:1")
@@ -404,14 +444,36 @@ func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
 				rec.MCPToken = ""
 			case "harness env":
 				workerEnv = nil
+			case "association, no draw":
+				r.random = &failingDraw{fail: 1}
+				fallthrough
+			case "association":
+				rec.Capability = "synthetic-association"
+				rec.MCPEnv[EnvPiToken], rec.MCPEnv[EnvPiEndpoint] = rec.Capability, "http://previous-daemon"
+			case "environment value alone":
+				rec.MCPEnv[EnvPiToken], rec.MCPEnv[EnvPiEndpoint] = "synthetic-old-token", "http://previous-daemon"
 			}
+			saved := maps.Clone(rec.MCPEnv)
+			valid := mutation == "valid" || mutation == "association"
 			c := &conv{r: r, rec: rec, workerMCPEnv: workerEnv}
-			c.restoreWorkerMCP()
+			c.restoreWorkerMCP(r.restoreToken(rec))
 			hello, _, ok := r.ResolveMCPToken("existing-token")
-			if ok != (mutation == "valid") || c.mcpStale == (mutation == "valid") {
+			if ok != valid || c.mcpStale == valid {
 				t.Fatalf("tuple %s: restored=%v stale=%v", mutation, ok, c.mcpStale)
 			}
 			if ok {
+				token, endpoint := boundCapability(r, "child"), ""
+				if token != "" {
+					endpoint = "http://127.0.0.1:1"
+				}
+				if (token != "") != (rec.Capability != "") || (token != "" && token == rec.Capability) ||
+					hello.Env[EnvPiToken] != token || hello.Env[EnvPiEndpoint] != endpoint {
+					t.Fatalf("restored hello: bound token=%v association=%v in hello=%v endpoint=%q, want a fresh token and the current endpoint for an association only",
+						token != "", token == rec.Capability, hello.Env[EnvPiToken] == token, hello.Env[EnvPiEndpoint])
+				}
+				if !maps.Equal(c.rec.MCPEnv, saved) {
+					t.Fatal("restoring the hello changed the saved environment")
+				}
 				if hello.Env[EnvAgentSessionKey] != "child-key" {
 					t.Fatal("restored hello lost its worker binding")
 				}

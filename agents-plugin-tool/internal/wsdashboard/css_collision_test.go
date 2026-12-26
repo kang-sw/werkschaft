@@ -327,6 +327,7 @@ func TestCSSClassesDoNotCollideAcrossModules(t *testing.T) {
 			for _, exception := range []struct{ rule, fragment string }{
 				{`.rail .rfoot > .btn.gear.memo-count .memo-badge { order: 2; }`, `.rfoot > .btn.gear`},
 				{`.shell-bottom .bot-btn.memo-count { width: auto; padding: 0 5px; }`, `.shell-bottom .bot-btn`},
+				{`.shell-bottom.bu-icons .bot-btn.memo-count { width: auto; padding: 0 5px; }`, `.shell-bottom.bu-icons .bot-btn`},
 			} {
 				if strings.Count(css, exception.rule) != 1 {
 					t.Errorf("memo intentional host rule missing or repeated: %s", exception.rule)

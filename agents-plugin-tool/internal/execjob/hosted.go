@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsracegroup"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
@@ -138,6 +139,10 @@ type HostedOptions struct {
 	Now    func() time.Time
 	// Ring replaces RAM geometry; JobBytes bounds the stderr parse tail.
 	Ring RingOptions
+	// LiveTokens supplies the daemon's live credentials, masked by exact value
+	// in the output every reader and notice gets; the stores keep raw bytes.
+	// Nil leaves Ring.LiveTokens in effect.
+	LiveTokens wsredact.LiveLookup
 	// TotalBytes is a legacy RAM budget test seam.
 	JobBytes, TotalBytes int64
 	// RetireRetryMin and RetireRetryMax replace the bounds of the delay
@@ -373,6 +378,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}
 	if opts.Ring.RAMBytes == 0 && opts.TotalBytes > 0 {
 		opts.Ring.RAMBytes = opts.TotalBytes
+	}
+	if opts.LiveTokens != nil {
+		opts.Ring.LiveTokens = opts.LiveTokens
 	}
 	opts.Ring.Cold = opts.ColdStore
 	opts.Ring.Logf = func(format string, args ...any) { fmt.Fprintf(opts.Log, "exec: "+format+"\n", args...) }
@@ -1348,7 +1356,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 			var tails [3][]byte
 			covered := true
 			for s := range tails {
-				sl := j.out.TailResident(Stream(s), HostedPreviewBytes)
+				sl := j.out.rawTail(Stream(s), HostedPreviewBytes, true)
 				if !previewCovered(sl) {
 					covered = false
 					break
@@ -1363,7 +1371,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 				err = lazy.PutMeta(row)
 			} else {
 				for s := range row.Tails {
-					row.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+					row.Tails[s] = j.out.rawTail(Stream(s), HostedPreviewBytes, false).Data
 				}
 				wroteTails = true
 				err = h.opts.Store.Put(row)
@@ -1407,7 +1415,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if row.LockDomain != "" {
-			f := lockFinish(row, row.LockSync, row.LockFetch)
+			f := h.lockFinish(row)
 			finish = &f
 		}
 		if j.exitCopyOwed {

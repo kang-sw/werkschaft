@@ -49,6 +49,14 @@ async function openPage(browser, { width = 1100, height = 800, locale = 'ko-KR',
   return { page, api, pageErrors, close: async () => { errors.push(...pageErrors); await context.close(); } };
 }
 
+// The update count paints as its number, or as the ::after dot once the bar
+// folds its labels (.bu-icons) and the number itself is hidden.
+const countPainted = page => page.waitForFunction(() => {
+  const el = document.getElementById('upcnt'), dot = getComputedStyle(el, '::after');
+  if (!el.getClientRects().length) return false;
+  return getComputedStyle(el).visibility === 'visible' || (dot.content !== 'none' && dot.visibility === 'visible' && parseFloat(dot.width) > 0);
+});
+
 async function openUpdates(page) {
   if (await page.locator('#upop').evaluate(e => e.hidden)) await page.locator('#upbtn').click();
   await page.locator('#upop[data-placed]').waitFor({ state: 'visible' });
@@ -122,8 +130,8 @@ function withHarness(payload, name, patch) {
         const { page, api, pageErrors, close } = await openPage(browser, { width, scheme, bridge: true, payload: () => sample });
         await page.evaluate(() => window.__emit({ state: 'phase', phase: { phase: 'available', version: '0.57.0', skipped: false } }));
         await waitUntil('the header count of three', async () => (await page.locator('#upcnt').textContent()) === '3');
-        assert.equal(await page.locator('#upbtn').getAttribute('aria-label'), await T(page, 'js.updates.count', 3));
-        await page.locator('#upcnt').waitFor({ state: 'visible' });
+        for (const name of ['aria-label', 'title']) assert.equal(await page.locator('#upbtn').getAttribute(name), await T(page, 'js.updates.count', 3), name);
+        await countPainted(page);
         assert.equal(await page.locator('#upop').isVisible(), false, 'the popover stays closed until clicked');
         await openUpdates(page);
         assert.equal(await page.locator('#upop').getAttribute('data-narrow'), width <= 600 ? '' : null);
@@ -406,7 +414,8 @@ function withHarness(payload, name, patch) {
       await notice.waitFor({ state: 'visible' });
       assert.equal(await notice.evaluate(e => e.firstChild.textContent), await T(page, 'js.updates.unavailable'));
       assert.equal(await (await harnessCard(page)).locator('.upd-sub').textContent(), await T(page, 'js.updates.unavailable'));
-      assert.equal(await page.locator('#upcnt').isVisible(), false, 'no count without a payload');
+      assert.equal(await page.locator('#upcnt').evaluate(e => e.hidden), true, 'no count without a payload');
+      for (const name of ['aria-label', 'title']) assert.equal(await page.locator('#upbtn').getAttribute(name), await T(page, 'js.updates.title'), name);
       mode = 'up';
       await notice.locator('[data-a="check"]').click();
       await notice.waitFor({ state: 'detached' });
@@ -416,7 +425,7 @@ function withHarness(payload, name, patch) {
       await page.locator('#upop .upd-hd [data-a="check"]').click();
       await row(page, 'claude').locator('.upd-mut', { hasText: await T(page, 'js.updates.remote.disabled') }).waitFor();
       assert.equal(await page.locator('#upop .upd-notice').count(), 0, 'a disabled remote check raises no partial notice');
-      assert.equal(await page.locator('#upcnt').isVisible(), false);
+      assert.equal(await page.locator('#upcnt').evaluate(e => e.hidden), true);
       assert.equal(api.mutations().length, 0);
       await close();
     }
