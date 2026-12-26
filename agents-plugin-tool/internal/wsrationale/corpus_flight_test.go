@@ -37,6 +37,16 @@ func flightEntry(t *testing.T, in corpusInputs) *corpusCacheEntry {
 	return entry
 }
 
+// flightCache returns a cache cleared when t ends, which stops the idle timers
+// of its entries before another cache retains the same ones. Register callers
+// after it, so that they are joined first.
+func flightCache(t *testing.T, limits CorpusCacheLimits) *CorpusCache {
+	t.Helper()
+	c := NewCorpusCache(limits)
+	t.Cleanup(c.Clear)
+	return c
+}
+
 // flightGo runs fn on its own goroutine. Cleanup calls stop and joins it, so a
 // failed assertion never strands a caller.
 func flightGo(t *testing.T, name string, stop, fn func()) <-chan struct{} {
@@ -193,7 +203,7 @@ func flightRequireInflight(t *testing.T, c *CorpusCache, want int) {
 }
 
 func TestCorpusCacheFlightSharesIdenticalBuild(t *testing.T) {
-	c := NewCorpusCache(CorpusCacheLimits{})
+	c := flightCache(t, CorpusCacheLimits{})
 	leader := flightLead(t, c, "leader", &flightCall{})
 	waiters := make([]*flightCall, 3)
 	for i := range waiters {
@@ -235,7 +245,7 @@ func flightQueryFixture(t *testing.T) (root string, c *CorpusCache, leader *flig
 	}
 	in := flightInputs()
 	in.key, in.tickets = corpusCacheKey{root: root, scanCap: scanCap}, tickets
-	c = NewCorpusCache(CorpusCacheLimits{})
+	c = flightCache(t, CorpusCacheLimits{})
 	return root, c, flightLead(t, c, "leader", &flightCall{in: in})
 }
 
@@ -401,7 +411,7 @@ func TestCorpusCacheFlightWithoutSharedCorpus(t *testing.T) {
 		{name: "leader cancel then clear", wantErr: context.Canceled, act: func(c *CorpusCache, l *flightCall) { l.cancel(); c.Clear() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := NewCorpusCache(tc.limits)
+			c := flightCache(t, tc.limits)
 			leader := flightLead(t, c, "leader", &flightCall{build: tc.build})
 			waiters := []*flightCall{flightStart(t, c, "waiter 0", &flightCall{}), flightStart(t, c, "waiter 1", &flightCall{})}
 			flightWaitMisses(t, c, 3)
@@ -447,7 +457,7 @@ func (g *flightErrGate) Err() error {
 }
 
 func TestCorpusCacheFlightPreflightRefusalFreesWaiters(t *testing.T) {
-	c := NewCorpusCache(CorpusCacheLimits{MaxBytes: 1})
+	c := flightCache(t, CorpusCacheLimits{MaxBytes: 1})
 	gate := &flightErrGate{reached: make(chan struct{}), leave: make(chan struct{})}
 	leave := sync.OnceFunc(func() { close(gate.leave) })
 	leader := flightStart(t, c, "leader", &flightCall{hold: true, wrap: func(ctx context.Context) context.Context {
@@ -489,7 +499,7 @@ func (d flightDoneCounter) Done() <-chan struct{} {
 }
 
 func TestCorpusCacheFlightLeaderCancelHandsOff(t *testing.T) {
-	c := NewCorpusCache(CorpusCacheLimits{})
+	c := flightCache(t, CorpusCacheLimits{})
 	leader := flightLead(t, c, "leader", &flightCall{})
 	var waits atomic.Int64
 	waiters := make([]*flightCall, 3)
@@ -533,7 +543,7 @@ func TestCorpusCacheFlightLeaderCancelHandsOff(t *testing.T) {
 }
 
 func TestCorpusCacheFlightWaiterCancel(t *testing.T) {
-	c := NewCorpusCache(CorpusCacheLimits{})
+	c := flightCache(t, CorpusCacheLimits{})
 	leader := flightLead(t, c, "leader", &flightCall{})
 	quitter := flightStart(t, c, "canceled waiter", &flightCall{})
 	// This context ends at its first Err call, which is the validation of the
@@ -564,7 +574,7 @@ func TestCorpusCacheFlightLastCallerCancel(t *testing.T) {
 	}
 	for _, leaderFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("leader first %v", leaderFirst), func(t *testing.T) {
-			c := NewCorpusCache(CorpusCacheLimits{})
+			c := flightCache(t, CorpusCacheLimits{})
 			leader := flightStart(t, c, "leader", &flightCall{build: untilCanceled})
 			wstestutil.WaitSignal(t, "leader to build", leader.entered)
 			waiter := flightStart(t, c, "waiter", &flightCall{build: untilCanceled})
@@ -594,7 +604,7 @@ func TestCorpusCacheFlightLastCallerCancel(t *testing.T) {
 func TestCorpusCacheFlightClearKeepsReplacement(t *testing.T) {
 	for _, canceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("old leader canceled %v", canceled), func(t *testing.T) {
-			c := NewCorpusCache(CorpusCacheLimits{})
+			c := flightCache(t, CorpusCacheLimits{})
 			old := flightLead(t, c, "old leader", &flightCall{})
 			oldWaiter := flightStart(t, c, "old waiter", &flightCall{})
 			flightWaitMisses(t, c, 2)
@@ -653,7 +663,7 @@ func TestCorpusCacheFlightRecheck(t *testing.T) {
 		{"stale entry is not revalidated", valid, valid, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := NewCorpusCache(CorpusCacheLimits{})
+			c := flightCache(t, CorpusCacheLimits{})
 			c.put(tc.stored)
 			call := flightStart(t, c, "caller", &flightCall{stale: tc.stale})
 			if tc.reuse {
@@ -674,7 +684,7 @@ func TestCorpusCacheFlightRecheck(t *testing.T) {
 	}
 
 	t.Run("outdated entry does not block joining", func(t *testing.T) {
-		c := NewCorpusCache(CorpusCacheLimits{})
+		c := flightCache(t, CorpusCacheLimits{})
 		c.put(outdated)
 		leader := flightLead(t, c, "leader", &flightCall{stale: outdated})
 		waiters := []*flightCall{
@@ -692,7 +702,7 @@ func TestCorpusCacheFlightRecheck(t *testing.T) {
 	})
 
 	t.Run("canceled validation counts nothing", func(t *testing.T) {
-		c := NewCorpusCache(CorpusCacheLimits{})
+		c := flightCache(t, CorpusCacheLimits{})
 		c.put(valid)
 		call := flightStart(t, c, "caller", &flightCall{wrap: func(ctx context.Context) context.Context {
 			return &countdownContext{Context: ctx, err: context.Canceled, cancel: func() {}}
@@ -703,7 +713,7 @@ func TestCorpusCacheFlightRecheck(t *testing.T) {
 	})
 
 	t.Run("restarted waiter keeps its miss", func(t *testing.T) {
-		c := NewCorpusCache(CorpusCacheLimits{})
+		c := flightCache(t, CorpusCacheLimits{})
 		// The test owns the flight, so an entry can appear before it ends the
 		// way a canceled leader does.
 		_, flight, leads := c.joinFlight(in.key, nil, false)
