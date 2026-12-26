@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 0ff9cc3f7aea129e
 sage-review-completeness-reviewed: 0ff9cc3f7aea129e
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Add Idle Expiry, Single-Flight Build Sharing, and Metrics Counters to Rationale Corpus Cache
