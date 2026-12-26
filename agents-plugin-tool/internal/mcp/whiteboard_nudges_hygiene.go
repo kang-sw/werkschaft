@@ -42,10 +42,14 @@ func rearmHygiene(boards map[nudgeTarget]time.Time, poked map[string]bool) {
 // hygieneAllowed reports whether reg's lead takes hygiene mail now. While it
 // does not, hygiene adds neither a notice nor a deadline to the schedule. It is
 // asked before the board is evaluated and again under the board lock right
-// before the send, so it must stay lock-free. Hosted leads get no hygiene mail
-// yet: their awake check belongs here.
+// before the send, so it must stay lock-free. A hosted lead takes it only while
+// woken: until then its next ordinary turn carries the notice (LeadWakeNotice).
 func (n *WhiteboardNudges) hygieneAllowed(reg wsdashboard.Registration) bool {
-	return !reg.Hosted
+	if !reg.Hosted {
+		return true
+	}
+	agents, ok := n.agents.(interface{ LeadWoken(string) bool })
+	return ok && agents.LeadWoken(reg.ReplyID)
 }
 
 // processBoard runs the board's ordinary notices, then its hygiene check, and
@@ -97,49 +101,8 @@ func (n *WhiteboardNudges) processHygiene(t nudgeTarget, now time.Time, inner ws
 		return now.Add(whiteboardNudgeRecoveryInterval), false, nil
 	}
 
-	var stems []string
-	var instance, revision, hygiene uint64
-	present := false
-	err = n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
-		if slot.board == nil {
-			return nil
-		}
-		present = true
-		instance = slot.board.Instance()
-		revision, hygiene = slot.revisions()
-		var err error
-		stems, err = slot.board.HygieneTicketStems(replyID, now)
-		return err
-	})
-	if err != nil || !present {
-		return time.Time{}, false, err
-	}
-	if inner != nil {
-		// Outside every board lock: a lookup may read the ticket tree.
-		for _, stem := range stems {
-			if _, seen := tickets.seen[stem]; !seen {
-				status, ok := inner.TicketStatus(stem)
-				tickets.seen[stem] = memoTicketStatus{status, ok}
-			}
-		}
-	}
-	var plan wswhiteboard.HygienePlan
-	unchanged := func(fn func(*wswhiteboard.BoardDB) error) error {
-		return n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
-			if slot.board == nil || slot.board.Instance() != instance {
-				return errNudgeBoardChanged
-			}
-			if r, h := slot.revisions(); r != revision || h != hygiene {
-				return errNudgeBoardChanged
-			}
-			return fn(slot.board)
-		})
-	}
-	if err := unchanged(func(board *wswhiteboard.BoardDB) error {
-		var err error
-		plan, err = board.PeekHygiene(replyID, now, tickets)
-		return err
-	}); err != nil || !plan.Due() {
+	plan, unchanged, err := n.peekHygiene(t, now, inner, tickets)
+	if err != nil || !plan.Due() {
 		return plan.Next, plan.Tickets, err
 	}
 
@@ -171,6 +134,57 @@ func (n *WhiteboardNudges) processHygiene(t nudgeTarget, now time.Time, inner ws
 	return plan.Next, plan.Tickets, nil
 }
 
+// peekHygiene evaluates t's hygiene check for its lead without sending or
+// recording anything. Linked tickets are resolved into tickets outside every
+// board lock. unchanged runs a step on the board only while it still is the
+// evaluated one; it is nil when there is no board. Any goroutine may call it.
+func (n *WhiteboardNudges) peekHygiene(t nudgeTarget, now time.Time, inner wswhiteboard.TicketResolver, tickets *memoTicketResolver) (plan wswhiteboard.HygienePlan, unchanged func(func(*wswhiteboard.BoardDB) error) error, err error) {
+	replyID := wsmailbox.ReplyID(t.key)
+	var stems []string
+	var instance, revision, hygiene uint64
+	present := false
+	err = n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
+		if slot.board == nil {
+			return nil
+		}
+		present = true
+		instance = slot.board.Instance()
+		revision, hygiene = slot.revisions()
+		var err error
+		stems, err = slot.board.HygieneTicketStems(replyID, now)
+		return err
+	})
+	if err != nil || !present {
+		return plan, nil, err
+	}
+	if inner != nil {
+		// Outside every board lock: a lookup may read the ticket tree.
+		for _, stem := range stems {
+			if _, seen := tickets.seen[stem]; !seen {
+				status, ok := inner.TicketStatus(stem)
+				tickets.seen[stem] = memoTicketStatus{status, ok}
+			}
+		}
+	}
+	unchanged = func(fn func(*wswhiteboard.BoardDB) error) error {
+		return n.stores.use(t.root, t.key, nil, false, func(slot *whiteboardSlot) error {
+			if slot.board == nil || slot.board.Instance() != instance {
+				return errNudgeBoardChanged
+			}
+			if r, h := slot.revisions(); r != revision || h != hygiene {
+				return errNudgeBoardChanged
+			}
+			return fn(slot.board)
+		})
+	}
+	err = unchanged(func(board *wswhiteboard.BoardDB) error {
+		var err error
+		plan, err = board.PeekHygiene(replyID, now, tickets)
+		return err
+	})
+	return plan, unchanged, err
+}
+
 // rememberHygieneMail records a notice that was mailed at the given time but
 // has no stored receipt, so later passes do not mail it again.
 func (n *WhiteboardNudges) rememberHygieneMail(t nudgeTarget, at time.Time) {
@@ -186,8 +200,8 @@ func (n *WhiteboardNudges) rememberHygieneMail(t nudgeTarget, at time.Time) {
 }
 
 // settleHygieneReceipt writes the receipt a remembered mail still owes, stamped
-// with its send time. Once that window has passed the receipt means nothing and
-// is dropped.
+// with its send time. Once that window has passed, or a wakeup notice opened a
+// later one, the receipt means nothing and is dropped.
 func (n *WhiteboardNudges) settleHygieneReceipt(t nudgeTarget, replyID string, now time.Time) error {
 	sent, owed := n.hygieneUnrecorded[t]
 	if !owed {
@@ -198,7 +212,7 @@ func (n *WhiteboardNudges) settleHygieneReceipt(t nudgeTarget, replyID string, n
 			if slot.board == nil {
 				return nil
 			}
-			return slot.board.RecordHygieneReceipt(replyID, sent)
+			return slot.board.SettleHygieneReceipt(replyID, sent, now)
 		}); err != nil {
 			return err
 		}

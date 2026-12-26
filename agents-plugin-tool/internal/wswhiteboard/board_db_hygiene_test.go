@@ -316,6 +316,37 @@ func TestHygieneWindowPerReply(t *testing.T) {
 	}
 }
 
+// A late receipt never shortens the window a later delivery opened.
+func TestHygieneSettleReceiptKeepsNewerWindow(t *testing.T) {
+	t.Parallel()
+	sent := hygieneBase.Add(hygieneInterval)
+	for _, tc := range []struct {
+		name  string
+		newer time.Duration // of another delivery after sent, zero for none
+		end   time.Time
+	}{
+		{"no other delivery", 0, sent.Add(hygieneInterval)},
+		{"newer delivery", time.Hour, sent.Add(time.Hour + hygieneInterval)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := hygieneBoard(t, hygieneState(t, hygieneTopic("T", "", StateWaiting, "")), BoardDBOptions{})
+			if tc.newer > 0 {
+				if err := b.RecordHygieneReceipt("lead", sent.Add(tc.newer)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := sent.Add(2 * time.Hour)
+			if err := b.SettleHygieneReceipt("lead", sent, now); err != nil {
+				t.Fatal(err)
+			}
+			if plan := hygienePeek(t, b, "lead", now, hygieneClosed); plan.Due() || !plan.Next.Equal(tc.end) {
+				t.Fatalf("due=%v next=%v, want %v", plan.Due(), plan.Next, tc.end)
+			}
+		})
+	}
+}
+
 func TestHygieneReceiptPrunesElapsedReplies(t *testing.T) {
 	b := hygieneBoard(t, hygieneState(t, hygieneTopic("T", "", StateWaiting, "")), BoardDBOptions{})
 	for _, step := range []struct {

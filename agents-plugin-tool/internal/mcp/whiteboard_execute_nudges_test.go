@@ -6,9 +6,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -114,6 +116,43 @@ func TestWhiteboardExecuteCompletionCarriesTransitionNudge(t *testing.T) {
 	wstestutil.WaitSignal(t, "runner interrupts cancelled turn", w.proc.interrupted)
 	w.interrupt()
 	f.checkDelivery(t, w, 0)
+}
+
+// lateFailHost reports a spawn as failed after its executor was admitted and
+// started, once the test allows it.
+type lateFailHost struct {
+	*executeHost
+	fail <-chan struct{}
+}
+
+func (h lateFailHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.AgentPlaybookSpawnRequest, render wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
+	if res, err := h.executeHost.AgentSpawnPlaybook(c, req, render); err != nil {
+		return res, err
+	}
+	<-h.fail
+	return wsagent.AgentSpawnResult{}, errors.New("fixture creation failed after admission")
+}
+
+// An executor whose dispatch fails can already have committed, and no
+// completion follows: the failure report is the lead's only copy of the notice.
+func TestWhiteboardExecuteFailedAdmissionCarriesStaleNudge(t *testing.T) {
+	f := newExecuteFixture(t)
+	seedStaleTopics(t, f.server, f.root, f.key)
+	fail := make(chan struct{})
+	release := sync.OnceFunc(func() { close(fail) })
+	t.Cleanup(release)
+	f.server.agents = lateFailHost{f.owner, fail}
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	mcpResearchText(t, w.update("plan", `<wb:topic name="s1"><wb:log>early</wb:log></wb:topic>`), false)
+	release()
+	got := executeResult(t, call.await(t), true)
+	if got.Status != "failed" || !strings.Contains(got.Error, "after admission") {
+		t.Fatalf("dispatch did not fail after admission: %+v", got)
+	}
+	if len(got.Info) != 1 || !strings.Contains(got.Info[0], "s2, s3, s4, s5") {
+		t.Fatalf("failure info = %q, want the stale line once", got.Info)
+	}
 }
 
 func TestWhiteboardSubleadWriteKeepsStaleNudgeForLead(t *testing.T) {

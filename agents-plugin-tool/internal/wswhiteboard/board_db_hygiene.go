@@ -169,6 +169,21 @@ func (b *BoardDB) RecordHygieneReceipt(reply string, now time.Time) error {
 	return b.recordHygieneReceiptLocked(reply, now)
 }
 
+// SettleHygieneReceipt stores the receipt a notice sent at sent still owes. It
+// writes nothing while a window is open at now: that receipt is a later
+// delivery's, whose window must not shrink to the older send.
+func (b *BoardDB) SettleHygieneReceipt(reply string, sent, now time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.state == nil {
+		return fmt.Errorf("whiteboard board DB unavailable")
+	}
+	if !b.hygieneWindowEndLocked(reply, now).IsZero() {
+		return nil
+	}
+	return b.recordHygieneReceiptLocked(reply, sent)
+}
+
 func (b *BoardDB) recordHygieneReceiptLocked(reply string, now time.Time) error {
 	if strings.TrimSpace(reply) == "" {
 		return fmt.Errorf("whiteboard: empty hygiene reply ID")

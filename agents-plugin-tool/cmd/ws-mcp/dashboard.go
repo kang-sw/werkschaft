@@ -408,7 +408,6 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
 	})
-	boards.SetHygieneChanged(nudges.PokeHygiene)
 	// A store's support conversation runs in the store's clone, so an
 	// unregister ends it: right after the dashboard's own, and on the store
 	// watch's change for one another process ran (tk:unregister).
