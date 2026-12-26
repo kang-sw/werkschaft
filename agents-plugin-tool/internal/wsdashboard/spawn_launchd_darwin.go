@@ -2,67 +2,64 @@ package wsdashboard
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
+	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wspathenv"
 )
 
-// launchdSpawn starts exe as a launchd job with ProcessType Interactive.
-// A process started from inside a utility-clamped tree (a Claude Code Bash
-// tool inside a holder-hosted session) inherits that clamp, and so does
-// every holder and agent session it later starts; a launchd job does not
-// inherit it, and ProcessType Interactive starts it at the DEFAULT class.
-// The job's wrapper boots the job out when exe exits, so no label outlives
-// its process. An error means nothing was started and the caller falls back
-// to a plain spawn.
-func launchdSpawn(exe string, args []string, dir string) error {
-	launchctl, err := exec.LookPath("launchctl")
-	if err != nil {
-		return err
-	}
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return err
-	}
-	label := fmt.Sprintf("dev.ws.dashboard.%d.%s", os.Getpid(), hex.EncodeToString(b[:]))
-	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	// Prepare the same retained stderr generation used by direct starts.
-	f, err := OpenDiagnosticLog(dir, "dashboard.stderr.log")
-	if err != nil {
-		// Let the direct starter degrade to null stderr rather than submitting
-		// a launchd job whose diagnostic path cannot be opened.
-		return err
-	}
-	_ = f.Close()
-	plist := launchdPlist(label, target, exe, args, dir, os.Environ())
+// Relay job labels. Production relays use relayLabelPrefix plus 32 random hex
+// digits; the retired direct-job shape dev.ws.dashboard.<pid>.<12 hex> is
+// still swept once idle. Test-scoped labels never share the production
+// prefix, so the production sweep can never see them.
+const (
+	relayLabelPrefix     = "dev.ws.dashboard.relay."
+	relayTestLabelPrefix = "dev.ws.dashboard-test."
+	// launchctlTimeout bounds every launchctl invocation.
+	launchctlTimeout = 5 * time.Second
+	// relayStaleSweepMax bounds the labels one sweep may inspect.
+	relayStaleSweepMax = 16
+	// relayStaleSweepBudget bounds one whole sweep.
+	relayStaleSweepBudget = 20 * time.Second
+)
 
-	tmp, err := os.MkdirTemp("", "ws-launchd-")
+var (
+	relayLabelPattern     = regexp.MustCompile(`^dev\.ws\.dashboard\.relay\.[0-9a-f]{32}$`)
+	relayTestLabelPattern = regexp.MustCompile(`^dev\.ws\.dashboard-test\.[a-z0-9]{1,16}\.[0-9a-f]{32}$`)
+	legacyLabelPattern    = regexp.MustCompile(`^dev\.ws\.dashboard\.[0-9]{1,10}\.[0-9a-f]{12}$`)
+)
+
+func launchdDomain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }
+
+// launchctlRun runs one bounded launchctl command and returns its combined
+// output.
+func launchctlRun(ctx context.Context, launchctl string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, launchctlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, launchctl, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return err
+		return string(out), fmt.Errorf("launchctl %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
-	defer os.RemoveAll(tmp)
-	path := filepath.Join(tmp, label+".plist")
-	if err := os.WriteFile(path, plist, 0o600); err != nil {
-		return err
-	}
-	out, err := exec.Command(launchctl, "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("launchctl bootstrap: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return string(out), nil
 }
 
-// launchdPlist renders the job. The wrapper shell runs exe as a child, then
-// boots the job out so the label is removed once exe exits. launchd retains
-// ownership of the process group so bootout also stops any surviving children.
-func launchdPlist(label, target, exe string, args []string, dir string, env []string) []byte {
+// relayPlist renders the relay job: the canonical image runs argv directly
+// (no shell), at ProcessType Interactive, once (RunAtLoad, no KeepAlive).
+// launchd keeps ownership of the job's process group, whose only member is
+// the relay: the daemon it starts is in its own session.
+func relayPlist(label, program string, argv []string, dir string, env []string) []byte {
 	var w bytes.Buffer
 	str := func(s string) {
 		w.WriteString("<string>")
@@ -73,13 +70,13 @@ func launchdPlist(label, target, exe string, args []string, dir string, env []st
 	w.WriteString("<key>Label</key>")
 	str(label)
 	w.WriteString("<key>ProgramArguments</key><array>")
-	for _, a := range append([]string{"/bin/sh", "-c", `t=$1; shift; "$@"; /bin/launchctl bootout "$t"`, "sh", target, exe}, args...) {
+	for _, a := range append([]string{program}, argv...) {
 		str(a)
 	}
 	w.WriteString("</array><key>EnvironmentVariables</key><dict>")
 	for _, kv := range wspathenv.DarwinFallback(env) {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" {
+		if !ok || k == "" || k == wsexecidentity.ExpectedEnvironment {
 			continue
 		}
 		w.WriteString("<key>")
@@ -95,4 +92,107 @@ func launchdPlist(label, target, exe string, args []string, dir string, env []st
 	str(filepath.Join(dir, "dashboard.stderr.log"))
 	w.WriteString("</dict></plist>")
 	return w.Bytes()
+}
+
+// launchdJobState is the top-level state of one `launchctl print` job.
+type launchdJobState struct {
+	state string
+	pid   int // 0 when no pid line is present
+	runs  int // -1 when no runs line is present
+}
+
+// parseLaunchdJob reads the job's own top-level properties (one leading
+// tab). A duplicate or unparsable property makes the state ambiguous.
+func parseLaunchdJob(out string) (launchdJobState, bool) {
+	st := launchdJobState{runs: -1}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+			continue
+		}
+		key, value, ok := strings.Cut(strings.TrimSpace(line), " = ")
+		if !ok || (key != "state" && key != "pid" && key != "runs") {
+			continue
+		}
+		if seen[key] {
+			return st, false
+		}
+		seen[key] = true
+		switch key {
+		case "state":
+			st.state = value
+		case "pid":
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 1 {
+				return st, false
+			}
+			st.pid = n
+		case "runs":
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 0 {
+				return st, false
+			}
+			st.runs = n
+		}
+	}
+	return st, st.state != ""
+}
+
+// relaySelfBootout boots out label only when it is a relay label and
+// launchd reports this process as the job's running pid.
+func relaySelfBootout(ctx context.Context, launchctl, domain, label string, pid int) error {
+	if !relayLabelPattern.MatchString(label) && !relayTestLabelPattern.MatchString(label) {
+		return errors.New("refusing to boot out a non-relay label")
+	}
+	out, err := launchctlRun(ctx, launchctl, "print", domain+"/"+label)
+	if err != nil {
+		return err
+	}
+	st, ok := parseLaunchdJob(out)
+	if !ok || st.state != "running" || st.pid != pid {
+		return fmt.Errorf("launchd does not report this process (pid %d) as the running job", pid)
+	}
+	_, err = launchctlRun(ctx, launchctl, "bootout", domain+"/"+label)
+	return err
+}
+
+// sweepStaleRelayLabels boots out at most relayStaleSweepMax relay (and
+// retired direct-job) labels whose job has already run and has no process.
+// Running, never-run (just bootstrapped), unrelated, and ambiguous labels
+// are left alone. It returns the labels it booted out.
+func sweepStaleRelayLabels(ctx context.Context, launchctl, domain string) []string {
+	out, err := launchctlRun(ctx, launchctl, "list")
+	if err != nil {
+		return nil
+	}
+	var candidates []string
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if len(f) != 3 || f[0] != "-" {
+			continue
+		}
+		if relayLabelPattern.MatchString(f[2]) || legacyLabelPattern.MatchString(f[2]) {
+			candidates = append(candidates, f[2])
+		}
+		if len(candidates) == relayStaleSweepMax {
+			break
+		}
+	}
+	var swept []string
+	for _, label := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		out, err := launchctlRun(ctx, launchctl, "print", domain+"/"+label)
+		if err != nil {
+			continue
+		}
+		if st, ok := parseLaunchdJob(out); !ok || st.state == "running" || st.pid != 0 || st.runs < 1 {
+			continue
+		}
+		if _, err := launchctlRun(ctx, launchctl, "bootout", domain+"/"+label); err == nil {
+			swept = append(swept, label)
+		}
+	}
+	return swept
 }

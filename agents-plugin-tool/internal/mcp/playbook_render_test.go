@@ -298,7 +298,10 @@ func TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance(t *testing.T) {
 			}
 			return out
 		}(), "\n")
-		if regexp.MustCompile(`\bws[/:]`).MatchString(strings.ReplaceAll(bodyLinesWithoutComments, "<ws:alarm-check>", "")) {
+		if regexp.MustCompile(`\bws[/:]`).MatchString(strings.NewReplacer(
+			"<ws:alarm-check>", "",
+			"<ws:ucmd-add>", "",
+		).Replace(bodyLinesWithoutComments)) {
 			t.Fatalf("%s: wsflow playbook output contains bare ws namespace notation:\n%s", label, body)
 		}
 		if strings.Contains(body, "{{.") {
