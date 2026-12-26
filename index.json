@@ -241,19 +241,6 @@
     "261211-feat-daemon-shutdown-headerless-rejection": {
       "registered_at": "2026-12-11T11:28:44Z"
     },
-    "261213-bug-full-quit-successor-probe-timing": {
-      "registered_at": "2026-12-12T15:12:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T07:54:34Z",
-        "impl": {
-          "branch": "impl/develop/waltz-yoyo-quirk"
-        }
-      }
-    },
     "261213-chore-wire-pure-node-dashboard-tests-into-verify": {
       "registered_at": "2026-12-13T13:14:13Z"
     },
@@ -403,23 +390,13 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
-    "261226-bug-wsdoc-ticketrefcache-per-root-budget-and-pruning": {
-      "registered_at": "2026-12-26T07:54:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T08:04:24Z"
-      }
-    },
     "261226-chore-self-metrics-full-runtime-memory-classes": {
       "registered_at": "2026-12-26T07:54:21Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T08:25:41Z"
       }
     },
