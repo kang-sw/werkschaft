@@ -101,12 +101,16 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	}
 	// protection builds a fresh guard per inspection and apply, over the
 	// connection's own cache and home, the dashboard directory and the one
-	// scratch folder the admitted call may write (none for Studio).
-	protection := func(scratchBase, scratchWriteRoot string) func() wsfs.FileProtection {
+	// scratch folder the admitted call may write (none for Studio). The
+	// authority pinned for the boundary selects how a multiply linked
+	// destination is judged: only a full write mutates it in place.
+	protection := func(level wsfs.Authority, scratchBase, scratchWriteRoot string) func() wsfs.FileProtection {
+		scoped := level == wsfs.AuthorityWorkdirWrite || level == wsfs.AuthorityReadOnly
 		return func() wsfs.FileProtection {
 			opts := wsdashboard.ModelFileWriteOptions{
 				State: s.stateOptions(), Home: s.getenv("HOME"),
 				ScratchBase: scratchBase, ScratchWriteRoot: scratchWriteRoot,
+				ScopedReplacement: scoped,
 			}
 			dir, err := s.dashboard.stateDir()
 			if err != nil {
@@ -116,7 +120,8 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 			return wsdashboard.NewModelFileWriteProtectionFor(opts)
 		}
 	}
-	files := wsfs.Files{Protection: protection("", "")}
+	// Each branch below pins files' authority and its protection together.
+	var files wsfs.Files
 	// hinted is the committed mutation's canonical target for the code
 	// index write hint; Rig Studio writes never hint.
 	hinted := ""
@@ -124,6 +129,7 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		// A Studio session without a durable write binding writes directly,
 		// confined to its pack Root.
 		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
+		files.Protection = protection(files.Authority, "", "")
 	} else {
 		binding := s.fileWrites
 		boundary := func(level wsfs.Authority) wsfs.Files {
@@ -134,7 +140,7 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 				b.ScratchWriteRoot = binding.Scratch.WriteRoot(level)
 				b.ScratchBase = binding.Scratch.CacheRoot
 			}
-			b.Protection = protection(b.ScratchBase, b.ScratchWriteRoot)
+			b.Protection = protection(level, b.ScratchBase, b.ScratchWriteRoot)
 			return b
 		}
 

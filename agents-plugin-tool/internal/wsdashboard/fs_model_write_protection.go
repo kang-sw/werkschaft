@@ -21,12 +21,17 @@ var errModelDaemonState = errors.New("daemon state is read-only to model file to
 // and explicit daemon directory to the process protections. Only a bound
 // file call supplies the scratch pair, taken from the same wsfs.Files and
 // admitted authority that will perform the mutation. Grants leave it empty.
+// ScopedReplacement is set for a workdir-write or read-only mutation, which
+// publishes a new file and leaves every hard link to the old one untouched:
+// a multiply linked destination is then compared only with the named daemon
+// state files, never walked against the whole cache. Zero is a full write.
 type ModelFileWriteOptions struct {
-	State            wsstate.Options
-	Home             string
-	StateDir         string
-	ScratchBase      string
-	ScratchWriteRoot string
+	State             wsstate.Options
+	Home              string
+	StateDir          string
+	ScratchBase       string
+	ScratchWriteRoot  string
+	ScopedReplacement bool
 }
 
 // NewModelFileWriteProtection protects the daemon's state directory on
@@ -53,7 +58,9 @@ type modelFileWriteProtection struct {
 	*ProviderCredentialProtection
 	// cache, set by NewModelFileWriteProtectionFor, protects every cache
 	// root and state directory; nil keeps the dashboard-only protection.
-	cache       *modelCacheGuard
+	cache *modelCacheGuard
+	// scoped mutations replace the destination; see ScopedReplacement.
+	scoped      bool
 	stateDir    string
 	stateRoot   *denySet
 	rootLoaded  bool
@@ -73,14 +80,19 @@ func (p *modelFileWriteProtection) CheckPath(path string) error {
 		return errModelDaemonState
 	}
 	exempt := false
+	var areaErr error
 	if p.cache != nil {
-		var err error
-		if exempt, err = p.cache.checkName(path); err != nil {
-			return err
+		// A state directory refuses at once. A cache area refusal waits for
+		// the credential check, so a credential path is reported as one.
+		if exempt, areaErr = p.cache.checkName(path); areaErr == errModelDaemonState {
+			return areaErr
 		}
 	}
 	if err := p.ProviderCredentialProtection.CheckPath(path); err != nil {
 		return err
+	}
+	if areaErr != nil {
+		return areaErr
 	}
 	if p.cache != nil {
 		// The guard's roots include this state directory's identity.
@@ -130,12 +142,12 @@ func (p *modelFileWriteProtection) CheckOpened(file *os.File, info os.FileInfo) 
 	if !linked {
 		return nil
 	}
-	if p.cache != nil {
+	if p.cache != nil && !p.scoped {
 		return p.cache.checkLinked(info)
 	}
 	if !p.filesLoaded {
 		p.filesLoaded = true
-		if err := p.loadFileIdentities(); err != nil {
+		if err := p.loadStateFiles(); err != nil {
 			p.stateErr = fmt.Errorf("cannot verify daemon state file identity: %w", err)
 			return p.stateErr
 		}
@@ -170,8 +182,31 @@ func (p *modelFileWriteProtection) loadRootIdentity() error {
 	return nil
 }
 
+// loadStateFiles collects the named daemon state files of the dashboard
+// directory, or of every existing state directory the cache guard names,
+// each directory once however it is spelled.
+func (p *modelFileWriteProtection) loadStateFiles() error {
+	if p.cache == nil {
+		return p.loadFileIdentities(p.stateDir)
+	}
+	if err := p.cache.load(); err != nil {
+		return err
+	}
+	var loaded []os.FileInfo
+	for _, root := range p.cache.roots {
+		if !root.state || root.info == nil || sameDeniedFile(root.info, loaded) {
+			continue
+		}
+		loaded = append(loaded, root.info)
+		if err := p.loadFileIdentities(root.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Retained name check for the persisted journal directory under each session.
-func (p *modelFileWriteProtection) loadFileIdentities() error {
+func (p *modelFileWriteProtection) loadFileIdentities(stateDir string) error {
 	add := func(path string) error {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -182,13 +217,13 @@ func (p *modelFileWriteProtection) loadFileIdentities() error {
 		}
 		return err
 	}
-	db := filepath.Join(p.stateDir, wsmeta.DBName)
+	db := filepath.Join(stateDir, wsmeta.DBName)
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if err := add(db + suffix); err != nil {
 			return err
 		}
 	}
-	sessions, err := os.ReadDir(SessionDir(p.stateDir, ""))
+	sessions, err := os.ReadDir(SessionDir(stateDir, ""))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -199,7 +234,7 @@ func (p *modelFileWriteProtection) loadFileIdentities() error {
 		if !session.IsDir() {
 			continue
 		}
-		dir := SessionDir(p.stateDir, session.Name())
+		dir := SessionDir(stateDir, session.Name())
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

@@ -22,6 +22,9 @@ type modelCacheRoot struct {
 	// but is not a directory fails the protection closed.
 	primary bool
 	info    os.FileInfo // existing directory identity, after load
+	// landing spells a missing root where a write would create it, through
+	// its deepest existing ancestor's real path, when that differs from path.
+	landing credentialPathMatch
 }
 
 // modelCacheGuard is one write operation's view of every ws cache root the
@@ -39,7 +42,10 @@ type modelCacheGuard struct {
 	scratchUsed bool
 	loaded      bool
 	loadErr     error
-	stats       map[string]os.FileInfo
+	// landed records that some missing root has a landing spelling.
+	landed bool
+	real   map[string]string // landing resolutions made by load
+	stats  map[string]os.FileInfo
 	// walkBudget overrides modelLinkWalkBudget for this guard when positive.
 	walkBudget int
 	links      []modelLinkVerdict
@@ -52,7 +58,7 @@ type modelCacheGuard struct {
 // its cache's scratch area, stays writable. A primary root that cannot be
 // resolved fails every check; another that cannot is skipped.
 func NewModelFileWriteProtectionFor(opts ModelFileWriteOptions) *modelFileWriteProtection {
-	p := &modelFileWriteProtection{}
+	p := &modelFileWriteProtection{scoped: opts.ScopedReplacement}
 	primary, err := wsstate.CacheRoot(opts.State)
 	if err != nil {
 		p.stateErr = fmt.Errorf("resolve daemon state directory: %w", err)
@@ -64,19 +70,22 @@ func NewModelFileWriteProtectionFor(opts ModelFileWriteOptions) *modelFileWriteP
 		g.scratch, g.scratchBase = scratch, filepath.Clean(opts.ScratchBase)
 	}
 	// CacheRoot memoizes a resolved cache home, so the configured spelling
-	// is protected beside the canonical one.
+	// is protected beside the canonical one. CacheRoot makes a relative
+	// setting absolute against the process directory, so such a setting, like
+	// a network one, fails closed rather than protect a guessed place.
 	literal := opts.State.CacheHome
 	if literal == "" {
 		literal = os.Getenv(wsstate.EnvCacheHome)
 	}
 	for _, root := range []string{primary, literal} {
-		if root == primary || filepath.IsAbs(root) {
-			if !localModelRoot(root) {
-				p.stateErr = notLocal
-				return p
-			}
-			g.addCache(root, true)
+		if root == "" {
+			continue
 		}
+		if !localModelRoot(root) {
+			p.stateErr = notLocal
+			return p
+		}
+		g.addCache(root, true)
 	}
 	if opts.StateDir != "" {
 		if !localModelRoot(opts.StateDir) {
@@ -172,29 +181,40 @@ func modelComparisonPath(path string) string {
 // cache root refuses unless path lies in the exempt scratch folder, which
 // the returned exempt reports.
 func (g *modelCacheGuard) checkName(path string) (exempt bool, err error) {
-	name := modelComparisonPath(path)
 	exempt = g.inScratch(path)
-	var cache *modelCacheRoot
+	if err := g.matchName(modelComparisonPath(path), exempt, false); err != nil {
+		return false, err
+	}
+	return exempt, nil
+}
+
+// matchName refuses a comparison name at or below a root's name, or with
+// landing below the landing spelling of a missing root.
+func (g *modelCacheGuard) matchName(name string, exempt, landing bool) error {
+	var cache *credentialPathMatch
 	for i := range g.roots {
-		root := &g.roots[i]
-		if name != root.match.path && !strings.HasPrefix(name, root.match.prefix) {
+		match := &g.roots[i].match
+		if landing {
+			match = &g.roots[i].landing
+		}
+		if match.path == "" || name != match.path && !strings.HasPrefix(name, match.prefix) {
 			continue
 		}
-		if root.state {
-			return false, errModelDaemonState
+		if g.roots[i].state {
+			return errModelDaemonState
 		}
 		if cache == nil {
-			cache = root
+			cache = match
 		}
 	}
 	if cache == nil || exempt {
-		return exempt, nil
+		return nil
 	}
-	first, _, _ := strings.Cut(strings.TrimPrefix(name, cache.match.prefix), "/")
-	if name == cache.match.path {
+	first, _, _ := strings.Cut(strings.TrimPrefix(name, cache.prefix), "/")
+	if name == cache.path {
 		first = ""
 	}
-	return false, modelCacheAreaError(first)
+	return modelCacheAreaError(first)
 }
 
 // inScratch compares path with the scratch folder as stored. The folder's
@@ -211,9 +231,9 @@ func (g *modelCacheGuard) scratchIntact() bool {
 	return g.scratchErr == nil
 }
 
-// load stats every root once for the operation. Missing roots are only
-// named; a primary root that exists but is dangling or not a directory
-// fails the protection closed.
+// load stats every root once for the operation. A missing root is named,
+// and also spelled where a write would create it; a primary root that
+// exists but is dangling or not a directory fails the protection closed.
 func (g *modelCacheGuard) load() error {
 	if g.loaded {
 		return g.loadErr
@@ -226,13 +246,18 @@ func (g *modelCacheGuard) load() error {
 			root.info = info
 			continue
 		}
+		if errors.Is(err, os.ErrNotExist) {
+			link, linkErr := os.Lstat(root.path)
+			switch {
+			case errors.Is(linkErr, os.ErrNotExist):
+				g.setLanding(root, filepath.Join(g.landing(filepath.Dir(root.path), 0), filepath.Base(root.path)))
+				continue
+			case !root.primary && linkErr == nil && link.Mode()&os.ModeSymlink != 0:
+				g.setLanding(root, g.landing(root.path, 0))
+			}
+		}
 		if !root.primary {
 			continue
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			if _, linkErr := os.Lstat(root.path); errors.Is(linkErr, os.ErrNotExist) {
-				continue
-			}
 		}
 		if err == nil {
 			err = errors.New("path is not a directory")
@@ -243,12 +268,55 @@ func (g *modelCacheGuard) load() error {
 	return nil
 }
 
+func (g *modelCacheGuard) setLanding(root *modelCacheRoot, landing string) {
+	g.real[root.path] = landing
+	if match := newCredentialPathMatch(modelComparisonPath(landing)); match.path != root.match.path {
+		root.landing = match
+		g.landed = true
+	}
+}
+
+// landing spells path where a write creating it would land: an existing
+// path at its real path, a dangling link at its target, and a missing path
+// below its parent's landing. wsfs judges a write at the same real place.
+// Each spelling is resolved once for the operation, so roots that share a
+// missing ancestor resolve it once.
+func (g *modelCacheGuard) landing(path string, hops int) string {
+	if g.real == nil {
+		g.real = map[string]string{}
+	}
+	if real, ok := g.real[path]; ok {
+		return real
+	}
+	real := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		real = filepath.Clean(resolved)
+	} else if info, linkErr := os.Lstat(path); linkErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Readlink(path); err == nil && hops < 40 {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+			real = g.landing(filepath.Clean(target), hops+1)
+		}
+	} else if parent := filepath.Dir(path); errors.Is(linkErr, os.ErrNotExist) && parent != path {
+		real = filepath.Join(g.landing(parent, hops), filepath.Base(path))
+	}
+	g.real[path] = real
+	return real
+}
+
 // checkIdentity compares path and each existing ancestor with the roots'
-// identities, which no spelling of a link, firmlink or case variant evades.
-// An exempt scratch path is still refused inside a state directory.
+// identities, which no spelling of a link, firmlink or case variant evades,
+// and path's name with the landing of each missing root. An exempt scratch
+// path is still refused inside a state directory.
 func (g *modelCacheGuard) checkIdentity(path string, exempt bool) error {
 	if err := g.load(); err != nil {
 		return err
+	}
+	if g.landed {
+		if err := g.matchName(modelComparisonPath(path), exempt, true); err != nil {
+			return err
+		}
 	}
 	if g.stats == nil {
 		g.stats = map[string]os.FileInfo{}
@@ -306,7 +374,7 @@ func (g *modelCacheGuard) checkOpenedDir(info os.FileInfo) error {
 func modelCacheAreaError(first string) error {
 	switch strings.ToLower(first) {
 	case "proj":
-		return fmt.Errorf("%w: the ws cache proj area is protected; write generated artifacts with path.write", errModelDaemonState)
+		return fmt.Errorf("%w: the ws cache proj area is protected. Write generated artifacts with path.write instead", errModelDaemonState)
 	case "scratch":
 		return fmt.Errorf("%w: the ws cache scratch area is protected outside the caller's own scratch folder", errModelDaemonState)
 	}

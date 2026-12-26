@@ -26,8 +26,9 @@ type modelLinkVerdict struct {
 }
 
 // checkLinked proves that a regular destination with another directory entry
-// is not also a file under a protected root. Only that rare case pays for the
-// walk; a single-link destination never reaches it.
+// is not also a file under a protected root. Only that rare case of a full
+// write, which truncates the shared file in place, pays for the walk; a
+// single-link destination or a scoped replacement never reaches it.
 func (g *modelCacheGuard) checkLinked(target os.FileInfo) error {
 	for _, verdict := range g.links {
 		if os.SameFile(verdict.info, target) {
@@ -47,16 +48,17 @@ func (g *modelCacheGuard) walkLinks(target os.FileInfo) error {
 	if w.budget <= 0 {
 		w.budget = modelLinkWalkBudget
 	}
-	// The caller may write its own scratch folder anyway; counting it walked
-	// skips it under whichever root spelling reaches it.
-	if g.scratch != "" && g.scratchIntact() {
-		if info, err := os.Lstat(g.scratch); err == nil && info.IsDir() {
-			w.walked = append(w.walked, info)
-		}
-	}
 	// State directories first: one that is a link out of its cache is walked
 	// at its target, and the cache walks then skip it.
 	for _, state := range []bool{true, false} {
+		// The caller may write its own scratch folder anyway. Counting it
+		// walked only after the state directories skips it under whichever
+		// cache spelling reaches it, but never skips a state directory.
+		if !state && g.scratch != "" && g.scratchIntact() {
+			if info, err := os.Lstat(g.scratch); err == nil && info.IsDir() {
+				w.walked = append(w.walked, info)
+			}
+		}
 		for _, root := range g.roots {
 			if root.state != state || root.info == nil || sameDeniedFile(root.info, w.walked) {
 				continue
@@ -136,5 +138,5 @@ func (w *modelLinkWalk) dir(dir string, state bool, area string, depth int) erro
 }
 
 func modelLinkUnproven(reason string) error {
-	return fmt.Errorf("%w: multi-link destination could not be proven outside protected cache roots within budget (%s); break the hard link or write via a copy, then retry", errModelDaemonState, reason)
+	return fmt.Errorf("%w: the destination has another hard link, and it could not be proven to lie outside the protected ws cache (%s). Copy the file to break the hard link, then write it again", errModelDaemonState, reason)
 }

@@ -81,19 +81,39 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 
 // newCredentialProtectionFor protects the store of the primary cache home
 // ("" is the process default) and of each extra cache root. Only the primary
-// lookup is required: an extra root that does not resolve adds nothing.
+// lookup is required: an extra root that does not resolve adds nothing. A
+// cache spelled like one already looked up is looked up once.
 func newCredentialProtectionFor(includeNative bool, primary string, extra ...string) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
 	bases, files, err := providerCredentialPaths(primary)
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
+	cacheKey := func(cache string) string {
+		if cache == "" {
+			return ""
+		}
+		return filepath.Clean(cache)
+	}
+	homeCache := ""
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		homeCache = filepath.Join(home, ".cache", wsstate.DefaultCacheDirName)
+	}
+	// The home cache is looked up last, where its failure is reported.
+	looked := map[string]bool{cacheKey(primary): true}
+	if homeCache != "" {
+		looked[homeCache] = true
+	}
 	for _, cache := range extra {
+		if looked[cacheKey(cache)] {
+			continue
+		}
+		looked[cacheKey(cache)] = true
 		if dirs, names, err := providerCredentialPaths(cache); err == nil {
 			bases = append(bases, dirs...)
 			files = append(files, names...)
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		homeDirs, homeFiles, homeErr := providerCredentialPaths(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
+	if homeCache != "" && homeCache != cacheKey(primary) {
+		homeDirs, homeFiles, homeErr := providerCredentialPaths(homeCache)
 		if homeErr != nil && p.identityErr == nil {
 			p.identityErr = homeErr
 		}
