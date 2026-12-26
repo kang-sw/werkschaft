@@ -38,9 +38,7 @@ func clearTicketMapCaches() {
 	ticketCache.Lock()
 	ticketCache.dirs = map[string]map[string]ticketCacheEntry{}
 	ticketCache.Unlock()
-	ticketRefCache.Lock()
-	ticketRefCache.files = map[string]ticketCacheEntry{}
-	ticketRefCache.Unlock()
+	ticketRefCache.reset()
 }
 
 // writeMapBoard writes stem -> text tickets under the status directories the

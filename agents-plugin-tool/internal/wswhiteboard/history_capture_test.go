@@ -104,7 +104,7 @@ func TestHistoryCaptureFixtures(t *testing.T) {
 		if id != "" {
 			attr = ` id="` + id + `"`
 		}
-		return `<wb:topic name="DENSITY"><wb:panel` + attr + ` recap="` + html.EscapeString(recap) + `">` + html.EscapeString(body) + `</wb:panel></wb:topic>`
+		return `<wb:topic name="DENSITY"><wb:panel` + attr + ` title="` + html.EscapeString(recap) + `">` + html.EscapeString(body) + `</wb:panel></wb:topic>`
 	}
 	log := func(topic, text string) string {
 		return `<wb:topic name="` + topic + `"><wb:log>` + html.EscapeString(text) + `</wb:log></wb:topic>`

@@ -67,6 +67,7 @@ func applyWork(state *State, commands string, env Env) (*State, Outcome, []strin
 	}
 	out.Warnings = append(out.Warnings, changedViewWarnings(state, work)...)
 	out.Warnings = append(out.Warnings, changedReplyWarnings(state, work)...)
+	out.Warnings = append(out.Warnings, out.recap.warnings(work)...)
 	return work, out, p.List
 }
 
@@ -149,7 +150,7 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 			}
 		}
 		if len(cp.List) == 0 && cmd.IsGroup() {
-			key = applyGroup(cp, work, origins, cmd)
+			key = applyGroup(cp, work, origins, cmd, mark)
 			keys[cmd.Scope] = key
 			updates.group(previous, work, cmd, key)
 			updates.created(previous, work, key, index, defaults[index], env.Now, cp)
@@ -270,6 +271,12 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		}
 		out.Withdrawn = append(out.Withdrawn, withdrawn...)
 		effects := semanticEffects(previous, work)
+		if env.StatusAuthor == "" { // a sub-lead cannot set a topic recap, so the advice would be unactionable
+			out.recap.note(cmd, key, effects, topics, work.EntrySeq != before.EntrySeq)
+		}
+		if w := panelRecapAliasWarning(cmd); w != "" && len(out.Warnings) < panelAliasWarningCap {
+			out.Warnings = append(out.Warnings, w)
+		}
 		updates.recordKinds(cmd, effects)
 		out.Effects = append(out.Effects, effects...)
 		previous = effectSnapshot(work)

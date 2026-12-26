@@ -120,7 +120,7 @@ func TestMermaidWarningsCaps(t *testing.T) {
 func TestMermaidWarningsNewRuleNeverRejectApply(t *testing.T) {
 	st := &State{}
 	source := "<ws:view><v:mermaid>flowchart TD\nA[f(x)]</v:mermaid></ws:view>"
-	out, problems := Apply(st, panelXML("diagram", "test", "<wb:raw>"+source+"</wb:raw>"), Env{Now: time.Now()})
+	out, problems := Apply(st, panelXML("diagram", "test", "<wb:raw>"+source+"</wb:raw>")+recapGroupXML("diagram", "r"), Env{Now: time.Now()})
 	if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) != 1 {
 		t.Fatalf("out=%+v problems=%v", out, problems)
 	}
@@ -136,7 +136,7 @@ func TestMermaidWarningsNewRuleNeverRejectApply(t *testing.T) {
 func TestMermaidWarningsNeverRejectApply(t *testing.T) {
 	st := &State{}
 	source := "<ws:view><v:mermaid>sequenceDiagram\nA->>B: bad; text\n</v:mermaid></ws:view>"
-	out, problems := Apply(st, panelXML("diagram", "test", "<wb:raw>"+source+"</wb:raw>"), Env{Now: time.Now()})
+	out, problems := Apply(st, panelXML("diagram", "test", "<wb:raw>"+source+"</wb:raw>")+recapGroupXML("diagram", "r"), Env{Now: time.Now()})
 	if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) != 1 {
 		t.Fatalf("out=%+v problems=%v", out, problems)
 	}

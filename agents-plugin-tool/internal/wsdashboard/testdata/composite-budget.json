@@ -167,7 +167,8 @@
     "quiescenceWindowMs": 1500,
     "traceSteps": 10,
     "traceDeltaPx": 300,
-    "minTraceSteps": 4
+    "minTraceSteps": 4,
+    "busyLoadPerCore": 0.5
   },
   "ceilings": {
     "connectedPeak": 22000,

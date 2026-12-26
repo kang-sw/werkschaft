@@ -4,6 +4,7 @@ blocked-by: [261224-feat-ws-curl-domain-auth-store-and-secret-modal]
 related:
   261224-feat-at-rest-secret-envelope-encryption: Track 2 0.57 AES-256-GCM envelope crypto foundation
   261224-feat-session-curl-access-toggle-and-ws-curl: sibling consumer of the managed HTTP auth registry
+  261226-chore-ws-curl-github-oauth-client-id-followup: post-Phase-2 GitHub OAuth App client_id follow-up (timing amended by (7711)=a)
 ---
 
 # Built-in GitHub & GitLab Pinned Panel Extension (`#bgal` Repo-Scoped `SYS` Slot, `0.57`)
@@ -34,7 +35,7 @@ Architecture and codebase grounding completed on 2026-12-24 confirmed:
   - *Rejected:* `(7305)` b shipping Tier-1 + Tier-2 isolated triage together in v1; `(7305)` c manual `@pr:#N` only without arrival alarms in v1.
 - **Compatibility tier (T0 on `0.57.0`):** Additive built-in dashboard panel, additive Forge alert/WebPush kinds (old clients/SW ignore unknown kinds or stay on `0.57.0`), and shared consumer of `261224-feat-ws-curl-domain-auth-store-and-secret-modal` (Track 2 owns the `0.57.0` T3 crypto boundary).
 - **(7317)=ok:** Placement confirmed — standalone `0.57` `todo/` ticket `261224-feat-forge-github-gitlab-builtin-extension` (`blocked-by: [261224-feat-ws-curl-domain-auth-store-and-secret-modal]`, T0 on `0.57.0`), committed alongside the `(7302)=a` 4-seam update in `261224-feat-ws-curl-domain-auth-store-and-secret-modal` (held in `todo/` until `0.57.0-dev` opens).
-- **Upstream `(8132)=a` (`(7600)=a`) GitHub OAuth App narrowing (from `261224-feat-ws-curl-domain-auth-store-and-secret-modal`):** Confirmed by Owner. `github.com` Device Flow uses a Werkschaft-registered GitHub OAuth App with a public `client_id` and non-expiring token (`refresh_token` / `expires_at` optional in the encrypted token union, narrowing `(7302)=a`'s GitHub refresh-rotation wording without altering `(7302)=a` verbatim); self-hosted GHE uses user-supplied `client_id` or PAT. Owner registers the GitHub OAuth App (Device Flow enabled) and supplies its public `client_id` before upstream Phase 2 lands.
+- **Upstream `(8132)=a` (`(7600)=a`) GitHub OAuth App narrowing (from `261224-feat-ws-curl-domain-auth-store-and-secret-modal`):** Confirmed by Owner. `github.com` Device Flow uses a Werkschaft-registered GitHub OAuth App with a public `client_id` and non-expiring token (`refresh_token` / `expires_at` optional in the encrypted token union, narrowing `(7302)=a`'s GitHub refresh-rotation wording without altering `(7302)=a` verbatim); self-hosted GHE uses user-supplied `client_id` or PAT. Owner registers the GitHub OAuth App (Device Flow enabled) and supplies its public `client_id` as a post-Phase-2 follow-up (timing amended by `(7711)=a`, tracked in `261226-chore-ws-curl-github-oauth-client-id-followup`; whether Forge blocks on that chore or accepts PAT-only `github.com` sign-in until then remains open to settle at Forge promotion).
 
 ## Constraints
 

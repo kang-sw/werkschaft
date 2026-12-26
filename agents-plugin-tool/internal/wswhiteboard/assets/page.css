@@ -33,6 +33,10 @@
   --wb-on-now: var(--wb-primary-fg);
   --wb-line: color-mix(in srgb, var(--wb-fg) 16%, transparent);
   --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  /* Option A tonal steps (both themes derive from the palette): a panel
+     block one step off the card, and its body one half-step back. */
+  --wb-pnl-tone: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card));
+  --wb-pnl-inner: color-mix(in srgb, var(--wb-card) 55%, var(--wb-pnl-tone));
   --wb-warn: #c27a00; --wb-warn-ink: #a35f00;
   --wb-policy: #b25000;      --wb-on-policy: #ffffff;
   --wb-technical: #2457c5;   --wb-on-technical: #ffffff;

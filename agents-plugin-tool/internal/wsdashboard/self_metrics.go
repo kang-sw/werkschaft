@@ -121,6 +121,16 @@ type selfMetricsCurrent struct {
 	GCHeapGoalBytes      uint64                `json:"gc_heap_goal_bytes"`
 	GCCyclesTotal        uint64                `json:"gc_cycles_total"`
 	Goroutines           uint64                `json:"goroutines"`
+	RuntimeTotalBytes    uint64                `json:"runtime_total_bytes"`
+	HeapSysBytes         uint64                `json:"heap_sys_bytes"`
+	MSpanInuseBytes      uint64                `json:"mspan_inuse_bytes"`
+	MSpanFreeBytes       uint64                `json:"mspan_free_bytes"`
+	MCacheInuseBytes     uint64                `json:"mcache_inuse_bytes"`
+	MCacheFreeBytes      uint64                `json:"mcache_free_bytes"`
+	MetadataOtherBytes   uint64                `json:"metadata_other_bytes"`
+	OSStacksBytes        uint64                `json:"os_stacks_bytes"`
+	ProfilingBucketBytes uint64                `json:"profiling_buckets_bytes"`
+	OtherSysBytes        uint64                `json:"other_sys_bytes"`
 	WSFileIOOpsS         float64               `json:"ws_file_io_ops_s"`
 	AuditRetentionPasses uint64                `json:"audit_retention_passes"`
 	AuditRingReloads     uint64                `json:"audit_ring_reloads"`
@@ -217,6 +227,9 @@ func (d *Daemon) handleSelfMetrics(w http.ResponseWriter, r *http.Request) {
 		RSSBytes: s.RSSBytes, HeapAllocBytes: s.HeapAllocBytes, Goroutines: s.Goroutines, WSFileIOOpsS: tenth(s.WSFileIOOpsS),
 		HeapInuseBytes: rt.HeapInuseBytes, HeapIdleBytes: rt.HeapIdleBytes, HeapReleasedBytes: rt.HeapReleasedBytes,
 		HeapStacksBytes: rt.HeapStacksBytes, GCHeapGoalBytes: rt.GCHeapGoalBytes, GCCyclesTotal: rt.GCCyclesTotal,
+		RuntimeTotalBytes: rt.RuntimeTotalBytes, HeapSysBytes: rt.HeapSysBytes, MSpanInuseBytes: rt.MSpanInuseBytes, MSpanFreeBytes: rt.MSpanFreeBytes,
+		MCacheInuseBytes: rt.MCacheInuseBytes, MCacheFreeBytes: rt.MCacheFreeBytes, MetadataOtherBytes: rt.MetadataOtherBytes,
+		OSStacksBytes: rt.OSStacksBytes, ProfilingBucketBytes: rt.ProfilingBucketBytes, OtherSysBytes: rt.OtherSysBytes,
 		AuditRetentionPasses: s.AuditRetentionPasses, AuditRingReloads: s.AuditRingReloads,
 		Totals:         selfMetricsTotals{files["file_io_total"], a.RetentionPasses, a.RingReloads, a.ScanErrors, a.Dropped},
 		TopFileIOSites: selfMetricsTopSites(files), Subsystems: d.selfMetricsSubsystems(),

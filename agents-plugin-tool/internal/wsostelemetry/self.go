@@ -74,6 +74,20 @@ type SelfRuntime struct {
 	GCHeapGoalBytes   uint64 // /gc/heap/goal:bytes
 	GCCyclesTotal     uint64 // /gc/cycles/total:gc-cycles
 	Goroutines        uint64 // /sched/goroutines:goroutines
+
+	// Remaining /memory/classes/* leaves. RuntimeTotalBytes equals the sum of
+	// all 13 leaves (heap objects, unused, free, released, stacks, mspan,
+	// mcache, metadata-other, os-stacks, profiling-buckets, other).
+	RuntimeTotalBytes    uint64 // /memory/classes/total:bytes
+	HeapSysBytes         uint64 // HeapInuseBytes + HeapIdleBytes
+	MSpanInuseBytes      uint64 // /memory/classes/metadata/mspan/inuse:bytes
+	MSpanFreeBytes       uint64 // /memory/classes/metadata/mspan/free:bytes
+	MCacheInuseBytes     uint64 // /memory/classes/metadata/mcache/inuse:bytes
+	MCacheFreeBytes      uint64 // /memory/classes/metadata/mcache/free:bytes
+	MetadataOtherBytes   uint64 // /memory/classes/metadata/other:bytes
+	OSStacksBytes        uint64 // /memory/classes/os-stacks:bytes
+	ProfilingBucketBytes uint64 // /memory/classes/profiling/buckets:bytes
+	OtherSysBytes        uint64 // /memory/classes/other:bytes
 }
 
 // SelfSample is one stored sample. Rates are per second over the interval

@@ -12,18 +12,36 @@ const (
 	rtGCHeapGoal
 	rtGCCycles
 	rtGoroutines
+	rtTotal
+	rtMSpanInuse
+	rtMSpanFree
+	rtMCacheInuse
+	rtMCacheFree
+	rtMetadataOther
+	rtOSStacks
+	rtProfBuckets
+	rtOtherSys
 	rtSampleCount
 )
 
 var runtimeSampleNames = [rtSampleCount]string{
-	rtHeapObjects:  "/memory/classes/heap/objects:bytes",
-	rtHeapUnused:   "/memory/classes/heap/unused:bytes",
-	rtHeapFree:     "/memory/classes/heap/free:bytes",
-	rtHeapReleased: "/memory/classes/heap/released:bytes",
-	rtHeapStacks:   "/memory/classes/heap/stacks:bytes",
-	rtGCHeapGoal:   "/gc/heap/goal:bytes",
-	rtGCCycles:     "/gc/cycles/total:gc-cycles",
-	rtGoroutines:   "/sched/goroutines:goroutines",
+	rtHeapObjects:   "/memory/classes/heap/objects:bytes",
+	rtHeapUnused:    "/memory/classes/heap/unused:bytes",
+	rtHeapFree:      "/memory/classes/heap/free:bytes",
+	rtHeapReleased:  "/memory/classes/heap/released:bytes",
+	rtHeapStacks:    "/memory/classes/heap/stacks:bytes",
+	rtGCHeapGoal:    "/gc/heap/goal:bytes",
+	rtGCCycles:      "/gc/cycles/total:gc-cycles",
+	rtGoroutines:    "/sched/goroutines:goroutines",
+	rtTotal:         "/memory/classes/total:bytes",
+	rtMSpanInuse:    "/memory/classes/metadata/mspan/inuse:bytes",
+	rtMSpanFree:     "/memory/classes/metadata/mspan/free:bytes",
+	rtMCacheInuse:   "/memory/classes/metadata/mcache/inuse:bytes",
+	rtMCacheFree:    "/memory/classes/metadata/mcache/free:bytes",
+	rtMetadataOther: "/memory/classes/metadata/other:bytes",
+	rtOSStacks:      "/memory/classes/os-stacks:bytes",
+	rtProfBuckets:   "/memory/classes/profiling/buckets:bytes",
+	rtOtherSys:      "/memory/classes/other:bytes",
 }
 
 // RuntimeStats reads Go gauges through preallocated samples in one
@@ -52,14 +70,26 @@ func (r *RuntimeStats) Read() SelfRuntime {
 	metrics.Read(r.samples)
 	released := r.u64(rtHeapReleased)
 	objects := r.u64(rtHeapObjects)
+	inuse := objects + r.u64(rtHeapUnused)
+	idle := r.u64(rtHeapFree) + released
 	return SelfRuntime{
-		HeapAllocBytes:    objects,
-		HeapInuseBytes:    objects + r.u64(rtHeapUnused),
-		HeapIdleBytes:     r.u64(rtHeapFree) + released,
-		HeapReleasedBytes: released,
-		HeapStacksBytes:   r.u64(rtHeapStacks),
-		GCHeapGoalBytes:   r.u64(rtGCHeapGoal),
-		GCCyclesTotal:     r.u64(rtGCCycles),
-		Goroutines:        r.u64(rtGoroutines),
+		HeapAllocBytes:       objects,
+		HeapInuseBytes:       inuse,
+		HeapIdleBytes:        idle,
+		HeapSysBytes:         inuse + idle,
+		RuntimeTotalBytes:    r.u64(rtTotal),
+		MSpanInuseBytes:      r.u64(rtMSpanInuse),
+		MSpanFreeBytes:       r.u64(rtMSpanFree),
+		MCacheInuseBytes:     r.u64(rtMCacheInuse),
+		MCacheFreeBytes:      r.u64(rtMCacheFree),
+		MetadataOtherBytes:   r.u64(rtMetadataOther),
+		OSStacksBytes:        r.u64(rtOSStacks),
+		ProfilingBucketBytes: r.u64(rtProfBuckets),
+		OtherSysBytes:        r.u64(rtOtherSys),
+		HeapReleasedBytes:    released,
+		HeapStacksBytes:      r.u64(rtHeapStacks),
+		GCHeapGoalBytes:      r.u64(rtGCHeapGoal),
+		GCCyclesTotal:        r.u64(rtGCCycles),
+		Goroutines:           r.u64(rtGoroutines),
 	}
 }

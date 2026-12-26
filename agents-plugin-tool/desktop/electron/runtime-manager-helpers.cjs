@@ -19,6 +19,14 @@ function createHelpers(deps = {}) {
   const QUARANTINE_CAP = 2;
   const WAIT_STOPPED_MS = 20 * 1000;
   const SUCCESSOR_GRACE_MS = 1500;
+  // Ordinary Full Quit with external launcher clients still connected at the
+  // stop (proxy_sessions > 0): poll for a successor every second for up to
+  // this window, counted from the confirmed exit, so a launcher recovering
+  // after its 3 s retry poll or across its 20 s swap grace is still seen.
+  const SUCCESSOR_POLL_WINDOW_MS = 25 * 1000;
+  const SUCCESSOR_POLL_MS = 1000;
+  // Closed-set successor-probe modes for the full-stop log line.
+  const SUCCESSOR_PROBE_MODES = new Set(['polled', 'short', 'unknown']);
   const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background service did not exit. Werkschaft stays open.';
   const CUTOVER_MINOR = 56;
   const POST_FLOOR_RETAIN_MESSAGE = translate('en', 'cutover.abort.postFloor');
@@ -227,7 +235,8 @@ function createHelpers(deps = {}) {
 
   return {
     WATCH_MS, RECOVERY_WINDOW_MS, RECOVERY_BURST, QUARANTINE_CAP,
-    WAIT_STOPPED_MS, SUCCESSOR_GRACE_MS, STOPPED_BUT_RUNNING,
+    WAIT_STOPPED_MS, SUCCESSOR_GRACE_MS, SUCCESSOR_POLL_WINDOW_MS, SUCCESSOR_POLL_MS,
+    SUCCESSOR_PROBE_MODES, STOPPED_BUT_RUNNING,
     CUTOVER_MINOR, POST_FLOOR_RETAIN_MESSAGE,
     CUTOVER_REFUSAL_CODES, isCutoverCode, CUTOVER_ABORT_REASONS,
     FULL_STOP_KINDS, safeFullStopKind, safeFailureCategory, ownValue,

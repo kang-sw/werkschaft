@@ -432,6 +432,9 @@ type Outcome struct {
 	HeldPatches []HeldPatch
 	// patched holds accepted wb:patch target IDs in command order.
 	patched []int
+	// recap tracks, for its warnings, the topics this batch moved
+	// (panel version, state, close) and the topics whose group carried recap.
+	recap recapWatch
 	// Withdrawn holds the ID of every item a wb:close withdrew, in command
 	// order.
 	Withdrawn []int

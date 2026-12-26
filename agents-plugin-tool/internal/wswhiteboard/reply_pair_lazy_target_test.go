@@ -32,18 +32,18 @@ func replyPairBrowserState(t *testing.T) (*State, replyPairBrowserIDs) {
 	day := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
 	steps := []string{
 		`<wb:topic name="pair" label="응답 짝 패널"><wb:log>작업 시작</wb:log>` +
-			`<wb:panel name="notes" recap="작업 노트">` + "### 작업 노트\n\n- notes-body-marker\n" + `</wb:panel></wb:topic>`,
-		`<wb:topic name="pair"><wb:panel name="analysis" recap="분석 v1">` + "### 분석\n\n- 단계 1: 대기\n- analysis-v1-marker\n" + `</wb:panel>` +
+			`<wb:panel name="notes" title="작업 노트">` + "### 작업 노트\n\n- notes-body-marker\n" + `</wb:panel></wb:topic>`,
+		`<wb:topic name="pair"><wb:panel name="analysis" title="분석 v1">` + "### 분석\n\n- 단계 1: 대기\n- analysis-v1-marker\n" + `</wb:panel>` +
 			`<wb:reply panel="analysis" about="왜 패널과 응답을 한 카드로 묶어야 하나요? 질문이 길어도 줄바꿈되어 끝까지 보여야 합니다.">첫 분석 결과를 **패널**로 정리했습니다.</wb:reply></wb:topic>`,
 	}
 	for i := 1; i <= 40; i++ {
 		steps = append(steps, logXML("pair", fmt.Sprintf("진행 로그 %02d", i)))
 	}
-	steps = append(steps, `<wb:topic name="pair"><wb:panel name="analysis" recap="분석 v2">`+"### 분석\n\n- 단계 1: 완료\n- 단계 2: 진행\n- analysis-v2-marker\n"+`</wb:panel>`+
+	steps = append(steps, `<wb:topic name="pair"><wb:panel name="analysis" title="분석 v2">`+"### 분석\n\n- 단계 1: 완료\n- 단계 2: 진행\n- analysis-v2-marker\n"+`</wb:panel>`+
 		`<wb:reply panel="analysis" about="이번 버전에서 무엇이 바뀌었나요?">단계 1을 마쳤고 단계 2를 진행합니다.</wb:reply>`+
 		`<wb:reply panel="analysis">같은 패널에 대한 두 번째 응답입니다.</wb:reply>`+
 		`<wb:reply panel="notes">이전 노트를 다시 참고하세요.</wb:reply>`+
-		`<wb:panel name="msgonly" recap="메시지 전용 짝 패널 제목입니다"></wb:panel>`+
+		`<wb:panel name="msgonly" title="메시지 전용 짝 패널 제목입니다"></wb:panel>`+
 		`<wb:reply panel="msgonly">본문 없는 짝 패널 응답입니다.</wb:reply>`+
 		`<wb:log>마지막 로그</wb:log></wb:topic>`)
 	var at time.Time

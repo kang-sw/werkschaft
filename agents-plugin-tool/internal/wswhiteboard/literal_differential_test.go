@@ -188,7 +188,7 @@ func literalDifferentialCorpus() []string {
 	out = append(out, literalR5Crossings()...)
 	out = append(out, literalWrapperInlineCounterexample)
 	for _, body := range literalWrapperPositiveBodies() {
-		out = append(out, "<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">\n"+body+"\n</wb:panel></wb:topic>")
+		out = append(out, "<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">\n"+body+"\n</wb:panel></wb:topic>")
 	}
 	// New wrapper syntax is outside I1's release grammar, but belongs to I3.
 	// Raw operands may contain their parent wrapper's close as plain text.
@@ -210,27 +210,27 @@ func literalDifferentialCorpus() []string {
 	out = append(out,
 		"<wb:topic name=\"ok\"><wb:log>keep</wb:log></wb:topic><wb:topic name=\"bad\">junk<wb:panel name=\"work\"><wb:change><wb:old>a `</wb:old><wb:new>b `</wb:new></wb:change></wb:panel></wb:topic>",
 		"<wb:topic name=\"t\"><wb:panel name=\"work\"><wb:change><wb:old>old</wb:old><wb:new>new</wb:new></wb:change></wb:panel><wb:log>later `</wb:log></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">Writing ` <wb:panel id=\"p2\"> is how</wb:panel><wb:log>done ` ok</wb:log><wb:panel recap=\"s\">two</wb:panel></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">a `</wb:panel><wb:add class=\"technical\"><wb:title>literal </wb:add> `</wb:title></wb:add><wb:panel recap=\"s\">two</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">Writing ` <wb:panel id=\"p2\"> is how</wb:panel><wb:log>done ` ok</wb:log><wb:panel title=\"s\">two</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">a `</wb:panel><wb:add class=\"technical\"><wb:title>literal </wb:add> `</wb:title></wb:add><wb:panel title=\"s\">two</wb:panel></wb:topic>",
 		"<wb:topic name=\"t\"><wb:log>close with `<![CDATA[</wb:log>]]>` tag</wb:log></wb:topic>",
 	)
 	// Raw elements hide a close from code the way CDATA does (outside I1).
 	out = append(out,
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">`<wb:raw></wb:panel></wb:raw>` <wb:raw>`</wb:raw> tail `x`</wb:panel><wb:log>a `<wb:raw></wb:log>`</wb:raw> b</wb:log></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">`<wb:raw></wb:panel></wb:raw>` <wb:raw>`</wb:raw> tail `x`</wb:panel><wb:log>a `<wb:raw></wb:log>`</wb:raw> b</wb:log></wb:topic>",
 		"<wb:topic name=\"t\"><wb:add class=\"technical\"><wb:title><wb:raw>`</wb:title>`</wb:raw></wb:title><wb:why>\n<wb:raw>\n``\n</wb:raw>\n</wb:why></wb:add></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">```\n<wb:raw></wb:panel>\n```\n</wb:raw>\n```\nplain</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">```\n<wb:raw></wb:panel>\n```\n</wb:raw>\n```\nplain</wb:panel></wb:topic>",
 	)
 	// Prior-round variants use the same enclosing-close trap in other leaves.
 	out = append(out,
-		"<wb:topic name=\"t\"><wb:body>Writing ` <wb:body> is how</wb:body><wb:log>done ` ok</wb:log><wb:panel recap=\"s\">two</wb:panel></wb:topic>",
-		"<wb:answer id=\"1\" value=\"ok\">Writing ` <wb:answer> is how</wb:answer><wb:topic name=\"t\"><wb:log>done ` ok</wb:log><wb:panel recap=\"s\">two</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:body>Writing ` <wb:body> is how</wb:body><wb:log>done ` ok</wb:log><wb:panel title=\"s\">two</wb:panel></wb:topic>",
+		"<wb:answer id=\"1\" value=\"ok\">Writing ` <wb:answer> is how</wb:answer><wb:topic name=\"t\"><wb:log>done ` ok</wb:log><wb:panel title=\"s\">two</wb:panel></wb:topic>",
 		"<wb:topic name=\"t\"><wb:add class=\"technical\"><wb:title>`<![CDATA[</wb:title>]]>`</wb:title></wb:add></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">`</wb:panel>"+strings.Repeat("<a?", 33300)+"`</wb:panel></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">"+strings.Repeat("~a", 1000)+"</wb:panel></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel recap=\"r\">```\n"+strings.Repeat("```x\n", 400)+"</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">`</wb:panel>"+strings.Repeat("<a?", 33300)+"`</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">"+strings.Repeat("~a", 1000)+"</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel title=\"r\">```\n"+strings.Repeat("```x\n", 400)+"</wb:panel></wb:topic>",
 	)
 	for _, field := range []string{"why", "recommend", "link"} {
-		for _, next := range []string{"<wb:log>c `d</wb:log>", "<wb:panel recap=\"c `\">end</wb:panel>"} {
+		for _, next := range []string{"<wb:log>c `d</wb:log>", "<wb:panel title=\"c `\">end</wb:panel>"} {
 			out = append(out, `<wb:topic name="t"><wb:add class="technical"><wb:title>x</wb:title><wb:`+field+">a `b</wb:"+field+`></wb:add>`+next+`</wb:topic>`)
 		}
 	}
@@ -240,13 +240,13 @@ func literalDifferentialCorpus() []string {
 		if strings.HasSuffix(mark, "\n") {
 			close = "\n" + strings.TrimSuffix(mark, "xml\n") + "\n"
 		}
-		for _, nested := range []string{`</wb:panel><wb:panel recap="s">two</wb:panel>`, `</wb:panel><wb:add class="technical"><wb:title>x</wb:title><wb:why>why</wb:why></wb:add>`, `<![CDATA[</wb:panel> ` + "`" + `]]>`} {
-			out = append(out, `<wb:topic name="t"><wb:panel recap="r">`+mark+nested+close+`</wb:panel></wb:topic>`)
+		for _, nested := range []string{`</wb:panel><wb:panel title="s">two</wb:panel>`, `</wb:panel><wb:add class="technical"><wb:title>x</wb:title><wb:why>why</wb:why></wb:add>`, `<![CDATA[</wb:panel> ` + "`" + `]]>`} {
+			out = append(out, `<wb:topic name="t"><wb:panel title="r">`+mark+nested+close+`</wb:panel></wb:topic>`)
 		}
 	}
 	// Seeded token corpus: raw mixtures, structured multi-body commands, fields,
 	// scopes and root commands. Some are invalid; I1 applies only to old successes.
-	tokens := []string{"`", "``", "```", "```x", "~~~", "\n", "  ", "</wb:panel>", `<wb:panel recap="s">`, `<wb:panel name="named" recap="r">`, "<wb:log>", "</wb:log>", "<wb:body>", "<wb:title>", "<wb:why>", "<wb:link>", "</wb:topic><wb:topic name=\"next\">", "<wb:answer id=\"1\" value=\"ok\">", "'", "\"", "<b title='", "<div class=\"", "<![CDATA[plain]]>", "<![CDATA[`</wb:panel>]]>", "<![CDATA[``]]>", ">", "\\", "plain words"}
+	tokens := []string{"`", "``", "```", "```x", "~~~", "\n", "  ", "</wb:panel>", `<wb:panel title="s">`, `<wb:panel name="named" title="r">`, "<wb:log>", "</wb:log>", "<wb:body>", "<wb:title>", "<wb:why>", "<wb:link>", "</wb:topic><wb:topic name=\"next\">", "<wb:answer id=\"1\" value=\"ok\">", "'", "\"", "<b title='", "<div class=\"", "<![CDATA[plain]]>", "<![CDATA[`</wb:panel>]]>", "<![CDATA[``]]>", ">", "\\", "plain words"}
 	rng := rand.New(rand.NewSource(261116))
 	body := func() string {
 		var b strings.Builder
@@ -271,7 +271,7 @@ func literalDifferentialCorpus() []string {
 				case 2:
 					b.WriteString(`<wb:log>` + body() + `</wb:log>`)
 				default:
-					b.WriteString(`<wb:panel recap="r">` + body() + `</wb:panel>`)
+					b.WriteString(`<wb:panel title="r">` + body() + `</wb:panel>`)
 				}
 			}
 			b.WriteString(`</wb:topic>`)
@@ -287,7 +287,7 @@ func literalDifferentialCorpus() []string {
 		var b strings.Builder
 		b.WriteString(`<wb:topic name="t">`)
 		for j := 0; j < 3; j++ {
-			b.WriteString(`<wb:panel recap="r">`)
+			b.WriteString(`<wb:panel title="r">`)
 			for k := 0; k < 5; k++ {
 				b.WriteString(safe[rng.Intn(len(safe))])
 			}
@@ -494,7 +494,7 @@ func literalRawSpans(c command) []literalRawSpan {
 	return spans
 }
 
-const literalRawSpanOracleFixture = "<wb:topic name=\"t\"><wb:panel recap=\"> `\">clean body</wb:panel><wb:add class=\"technical\"><wb:title>&#96;\n</wb:title><wb:why><![CDATA[`</wb:why>]]></wb:why><wb:link>plain\n</wb:link></wb:add><wb:log>later `</wb:log></wb:topic>"
+const literalRawSpanOracleFixture = "<wb:topic name=\"t\"><wb:panel title=\"> `\">clean body</wb:panel><wb:add class=\"technical\"><wb:title>&#96;\n</wb:title><wb:why><![CDATA[`</wb:why>]]></wb:why><wb:link>plain\n</wb:link></wb:add><wb:log>later `</wb:log></wb:topic>"
 
 func TestLiteralCodeInsertionUsesRawSourceNotDecodedBody(t *testing.T) {
 	// The recap tick is not body text, the decoded title tick is not a raw

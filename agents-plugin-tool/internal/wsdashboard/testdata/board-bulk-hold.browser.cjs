@@ -75,7 +75,9 @@ const [base, workBase, root] = process.argv.slice(2);
    // Virtualized E counts by head chip only, so the bound carries no max_id.
    assert.deepEqual(Object.keys(posts[0].body).sort(), ['all_open','expect_count','held','topics']);
    assert.equal(posts[0].body.all_open, true); assert.equal(posts[0].body.held, true); assert.equal(posts[0].body.expect_count, 7);
-   assert.deepEqual(posts[0].body.topics.slice().sort(), ['A','B','C','E','F']);
+   // The bound names every visible (filter-matching) topic, so the ask-free
+   // runway topic G is in scope too; filtered D stays out.
+   assert.deepEqual(posts[0].body.topics.slice().sort(), ['A','B','C','E','F','G']);
    assert.deepEqual((await draftRelease).postDataJSON(), {id:'3', held:false});
    assert.equal(posts.length,2);
    await page.waitForFunction(() => document.querySelector('.board-hold-all').disabled);
@@ -150,8 +152,21 @@ const [base, workBase, root] = process.argv.slice(2);
     await page.waitForFunction(h => ['item-1','item-2'].every(id => document.getElementById(id).classList.contains('wb-held') === h), held);
    }
    console.log(theme + ': per-topic resume/hold and sibling isolation passed');
-   // Put A's asks below the viewport to exercise the real floating capsule.
-   await page.evaluate(() => { document.getElementById('bcol').scrollTop = 0; window.wbPill.update(); });
+   // The open-question dock keeps a topic's asks on screen while the topic is in
+   // view, so scroll A wholly above the viewport to exercise the real floating capsule.
+   await page.evaluate(() => {
+    const a = document.querySelector('#bcol section.topic[data-topic="A"]');
+    let s = document.getElementById('bcol');
+    while (s && s !== document.scrollingElement && !(s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
+    s = s || document.scrollingElement;
+    window.__bulkScroller = s;
+    s.scrollTop += a.getBoundingClientRect().bottom - (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top) + 1;
+    window.wbPill.update();
+   });
+   await page.waitForFunction(() => {
+    const s = window.__bulkScroller, top = s === document.scrollingElement ? 0 : s.getBoundingClientRect().top;
+    return document.querySelector('#bcol section.topic[data-topic="A"]').getBoundingClientRect().bottom <= top;
+   });
    await page.waitForFunction(() => {
     const count = cls => Array.from(document.querySelectorAll('.oq-seg.'+cls+' .n')).some(e => Number(e.textContent) >= (cls === 'ans' ? 1 : 2));
     return count('ans') && count('wb-oq-held');

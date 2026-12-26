@@ -53,7 +53,7 @@ func TestPanelClassificationMatrixAndMockupCapture(t *testing.T) {
 
 	// 1. Full HTML document via src -> captured as mockup snapshot + Markdown fallback.
 	out, probs := Apply(state, `<wb:topic name="Design">
-		<wb:panel name="demo" recap="Interactive demo mockup" src="ai-docs/assets/mockups/261126/demo/index.html" />
+		<wb:panel name="demo" title="Interactive demo mockup" src="ai-docs/assets/mockups/261126/demo/index.html" />
 	</wb:topic>`, env)
 	if len(probs) != 0 || out.Accepted != 1 {
 		t.Fatalf("mockup panel failed: accepted=%d probs=%v", out.Accepted, probs)
@@ -95,7 +95,7 @@ func TestPanelClassificationMatrixAndMockupCapture(t *testing.T) {
 
 	// 2. HTML fragment via src stays an ordinary fragment panel.
 	out, probs = Apply(state, `<wb:topic name="Design">
-		<wb:panel name="frag" recap="Plain fragment" src="panels/frag.html" />
+		<wb:panel name="frag" title="Plain fragment" src="panels/frag.html" />
 	</wb:topic>`, env)
 	if len(probs) != 0 || len(out.MockupBundles) != 0 {
 		t.Fatalf("fragment panel should not capture bundle: probs=%v bundles=%d", probs, len(out.MockupBundles))
@@ -111,9 +111,9 @@ func TestPanelClassificationMatrixAndMockupCapture(t *testing.T) {
 		name string
 		cmd  string
 	}{
-		{"svg full doc", `<wb:topic name="Design"><wb:panel name="badsvg" recap="r" src="panels/bad-full.svg" /></wb:topic>`},
-		{"md full doc", `<wb:topic name="Design"><wb:panel name="badmd" recap="r" src="panels/bad-full.md" /></wb:topic>`},
-		{"inline full doc", `<wb:topic name="Design"><wb:panel name="badin" recap="r"><!DOCTYPE html><html><body>hi</body></html></wb:panel></wb:topic>`},
+		{"svg full doc", `<wb:topic name="Design"><wb:panel name="badsvg" title="r" src="panels/bad-full.svg" /></wb:topic>`},
+		{"md full doc", `<wb:topic name="Design"><wb:panel name="badmd" title="r" src="panels/bad-full.md" /></wb:topic>`},
+		{"inline full doc", `<wb:topic name="Design"><wb:panel name="badin" title="r"><!DOCTYPE html><html><body>hi</body></html></wb:panel></wb:topic>`},
 	} {
 		out, probs := Apply(state, tc.cmd, env)
 		if len(probs) == 0 || out.Accepted != 0 || len(out.MockupBundles) != 0 {
@@ -123,7 +123,7 @@ func TestPanelClassificationMatrixAndMockupCapture(t *testing.T) {
 
 	// 4. wb:change patch on a mockup panel is refused.
 	out, probs = Apply(state, `<wb:topic name="Design">
-		<wb:panel name="demo" recap="Patch attempt"><wb:change><wb:old>index.html</wb:old><wb:new>other.html</wb:new></wb:change></wb:panel>
+		<wb:panel name="demo" title="Patch attempt"><wb:change><wb:old>index.html</wb:old><wb:new>other.html</wb:new></wb:change></wb:panel>
 	</wb:topic>`, env)
 	if len(probs) == 0 || out.Accepted != 0 {
 		t.Fatalf("expected wb:change on mockup panel to fail, got accepted=%d probs=%v", out.Accepted, probs)
@@ -137,7 +137,7 @@ func TestPanelClassificationMatrixAndMockupCapture(t *testing.T) {
 		"index.html": []byte("<!DOCTYPE html><html><body><h1>Demo v2</h1></body></html>"),
 	})
 	out, probs = Apply(state, `<wb:topic name="Design">
-		<wb:panel name="demo" recap="Updated demo v2" src="ai-docs/assets/mockups/261126/demo/index.html" />
+		<wb:panel name="demo" title="Updated demo v2" src="ai-docs/assets/mockups/261126/demo/index.html" />
 	</wb:topic>`, Env{Now: now.Add(time.Minute), SourceRoot: root})
 	if len(probs) != 0 || len(out.MockupBundles) != 1 {
 		t.Fatalf("re-post mockup failed: probs=%v bundles=%d", probs, len(out.MockupBundles))
@@ -279,7 +279,7 @@ func TestBoardDBMockupPersistenceArchiveAndFallback(t *testing.T) {
 	boardDir := filepath.Join(t.TempDir(), "board")
 	state := &State{}
 	env := Env{Now: time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC), SourceRoot: root}
-	out, probs := Apply(state, `<wb:topic name="UI"><wb:panel name="card" recap="Card mockup" src="ai-docs/assets/mockups/261126/card/index.html" /></wb:topic>`, env)
+	out, probs := Apply(state, `<wb:topic name="UI"><wb:panel name="card" title="Card mockup" src="ai-docs/assets/mockups/261126/card/index.html" /></wb:topic>`, env)
 	if len(probs) != 0 || len(out.MockupBundles) != 1 {
 		t.Fatalf("Apply failed: probs=%v bundles=%d", probs, len(out.MockupBundles))
 	}
@@ -545,7 +545,7 @@ func TestMockupMaxCapIncompressibleArchiveRoundTrip(t *testing.T) {
 	writeMockupFixture(t, root, "mock/maxcap", files)
 
 	state := &State{}
-	outcome, problems := Apply(state, `<wb:topic name="MaxCap"><wb:panel name="m" recap="MaxCap" src="mock/maxcap/index.html" /></wb:topic>`, Env{
+	outcome, problems := Apply(state, `<wb:topic name="MaxCap"><wb:panel name="m" title="MaxCap" src="mock/maxcap/index.html" /></wb:topic>`, Env{
 		Now:        time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
 		SourceRoot: root,
 	})

@@ -599,14 +599,15 @@ func (p *pageData) renderTopicHTML(t TopicView) (template.HTML, error) {
 	return template.HTML(html[:at] + ` data-th="` + hex.EncodeToString(sum[:8]) + `"` + html[at:]), nil
 }
 
-// RecapHTML renders the topic's recap through itemField, as an item's block
-// fields render, salted with the topic's key.
+// RecapHTML renders the topic's summary line: a stored recap through
+// itemField, as an item's block fields render, salted with the topic's key;
+// otherwise the head entry's summary inline.
 func (p *pageData) RecapHTML(t TopicView) template.HTML {
 	if f, ok := p.bodySlots["recap:"+t.Name]; ok {
 		return fragmentSlot(f)
 	}
 	p.observeRender("render/inline-body")
-	if t.Head != nil {
+	if t.SummaryHead() != nil {
 		return p.Inline(t.Head.Summary())
 	}
 	return p.itemField(t.Recap, "topic/"+t.Name+"/recap")

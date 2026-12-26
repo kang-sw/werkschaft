@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { assertScrollCeilings, scrollSchedulerFlushCheck, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { assertScrollCeilings, scrollSchedulerFlushCheck, FLUSH_PHASE_LINES, GESTURE_LOOP, FRAME_MS_CHECK, FRAME_GUARD_CHECKS, frameMsDowngrade, hostLoad, loadSample, rafMsPerFrame, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 test('the frozen scroll ceilings keep the visible idle callback separate', () => {
   const { ceilings } = require('./composite-budget.json');
@@ -409,4 +409,155 @@ test('missing or invalid retention measurements fail closed per row', () => {
     first['history-gap'].listeners = bad;
     assert.deepEqual(failedRows(retentionChecks(first, retained())), [retentionRow('history-gap', 'listeners')], String(bad));
   }
+});
+
+// Busy-host optedInFrameMsPerWindow handling ((4435)=a, (4436)=a,
+// (8840)-(8845)). gateRun mirrors the browser script's check(): every row is
+// recorded per profile and every failing row adds one failure.
+const LOAD_C = require('./composite-budget.json').ceilings;
+const LOAD_M = require('./composite-budget.json').measurement;
+function gateRun({ frameMs = 360, raf = 136, maxRafMs = 21, deterministic = null, error = null, extraFailure = null } = {}) {
+  const profiles = { optedOut: { checks: [] }, optedIn: { checks: [] } };
+  const failures = [];
+  const check = (profile, name, ok, observed, limit) => {
+    profiles[profile].checks.push({ name, ok: !!ok, observed, limit });
+    if (!ok) failures.push(profile + ': ' + name);
+  };
+  check('optedOut', 'visible idle: script-forced layouts', true, 0, 0);
+  check('optedOut', 'opted-out visible idle: bottom-bar refit rAF callbacks', true, 1, LOAD_C.idleRaf);
+  check('optedIn', 'visible idle: script-forced layouts', true, 0, 0);
+  check('optedIn', FRAME_GUARD_CHECKS[0], raf >= LOAD_C.optedInMinRaf, raf, LOAD_C.optedInMinRaf);
+  check('optedIn', FRAME_GUARD_CHECKS[1], maxRafMs <= LOAD_C.optedInMaxFrameMs, maxRafMs, LOAD_C.optedInMaxFrameMs);
+  check('optedIn', FRAME_MS_CHECK.name, frameMs <= LOAD_C.optedInFrameMsPerWindow, frameMs, LOAD_C.optedInFrameMsPerWindow);
+  if (deterministic) check(deterministic, 'switch: forced layouts', false, 3, 0);
+  if (error) {
+    profiles[error].error = 'Error: boom';
+    check(error, 'profile completed', false, 'Error: boom', 'no exception');
+  }
+  if (extraFailure) failures.push(extraFailure);
+  return { profiles, failures };
+}
+const unixLoad = (...v) => loadSample('linux', () => v);
+const BUSY = hostLoad(unixLoad(12, 10, 9), unixLoad(11.5, 10, 9), 16, 0.5);
+const QUIET = hostLoad(unixLoad(4, 4, 4), unixLoad(5, 4, 4), 16, 0.5);
+function verdict(run, load, mode = 'enforced') {
+  return frameMsDowngrade({ run: mode, profiles: run.profiles, failureCount: run.failures.length, load });
+}
+
+test('the busy-host ratio is frozen in measurement, not ceilings', () => {
+  const B = require('./composite-budget.json');
+  assert.equal(LOAD_M.busyLoadPerCore, 0.5);
+  assert.equal('busyLoadPerCore' in B.ceilings, false);
+  assert.equal(LOAD_C.optedInFrameMsPerWindow, 300);
+});
+
+test('loadSample tags the load source and fails closed', () => {
+  assert.deepEqual(loadSample('darwin', () => [9.5, 8, 7]), { source: 'os.loadavg', loadavg: [9.5, 8, 7] });
+  assert.deepEqual(loadSample('linux', () => [1, 2, 3, 4]), { source: 'os.loadavg', loadavg: [1, 2, 3] });
+  // Windows is detected by platform, never by a [0, 0, 0] reading alone.
+  assert.deepEqual(loadSample('win32', () => [20, 20, 20]), { source: 'unavailable-win32', loadavg: null });
+  assert.deepEqual(loadSample('linux', () => [0, 0, 0]), { source: 'os.loadavg', loadavg: [0, 0, 0] });
+  for (const read of [() => { throw new Error('no loadavg'); }, () => [NaN, 1, 1], () => [Infinity, 1, 1], () => [], () => 'x', () => null]) {
+    assert.deepEqual(loadSample('linux', read), { source: 'unavailable', loadavg: null });
+  }
+});
+
+test('hostLoad records the sampled window and uses the larger 1-minute value', () => {
+  assert.deepEqual(BUSY, { source: 'os.loadavg', before: [12, 10, 9], after: [11.5, 10, 9], sampled1m: 12, cores: 16, busyLoadPerCore: 0.5, threshold: 8, busy: true });
+  assert.equal(QUIET.busy, false);
+  // Load that rises during the window counts (the after sample).
+  assert.equal(hostLoad(unixLoad(3, 3, 3), unixLoad(9, 4, 4), 16, 0.5).busy, true);
+  // The threshold itself is not busy.
+  assert.equal(hostLoad(unixLoad(8, 8, 8), unixLoad(8, 8, 8), 16, 0.5).busy, false);
+});
+
+test('an unavailable load source or ratio keeps the host quiet', () => {
+  const high = unixLoad(30, 30, 30);
+  const win = loadSample('win32', () => [30, 30, 30]);
+  const gone = loadSample('linux', () => { throw new Error('x'); });
+  for (const [before, after, source] of [[win, high, 'unavailable-win32'], [high, win, 'unavailable-win32'], [gone, high, 'unavailable'], [high, gone, 'unavailable'], [null, high, 'unavailable'], [high, undefined, 'unavailable']]) {
+    const load = hostLoad(before, after, 16, 0.5);
+    assert.equal(load.source, source);
+    assert.equal(load.sampled1m, null);
+    assert.equal(load.busy, false);
+  }
+  for (const ratio of [undefined, null, '0.5', NaN, Infinity, 0, -0.5]) {
+    const load = hostLoad(high, high, 16, ratio);
+    assert.equal(load.threshold, null, String(ratio));
+    assert.equal(load.busy, false, String(ratio));
+  }
+  for (const cores of [undefined, 0, -4, 2.5, '16']) assert.equal(hostLoad(high, high, cores, 0.5).busy, false, String(cores));
+});
+
+test('rafMsPerFrame normalizes the idle window and is null without frames', () => {
+  assert.equal(rafMsPerFrame(360, 132), 2.73);
+  assert.equal(rafMsPerFrame(145.9, 136), 1.07);
+  assert.equal(rafMsPerFrame(0, 0), null);
+  assert.equal(rafMsPerFrame(10, undefined), null);
+  assert.equal(rafMsPerFrame(NaN, 10), null);
+});
+
+test('(a) a quiet-host frame-ms breach fails strictly', () => {
+  const run = gateRun();
+  assert.equal(verdict(run, QUIET).downgrade, false);
+  const high = unixLoad(30, 30, 30);
+  for (const load of [hostLoad(loadSample('win32', () => [30, 30, 30]), high, 16, 0.5), hostLoad(loadSample('linux', () => NaN), high, 16, 0.5),
+    hostLoad(high, high, 16, undefined), hostLoad(high, high, 16, 'x'), undefined, null]) {
+    assert.equal(verdict(run, load).downgrade, false, JSON.stringify(load));
+  }
+  // A hand-built load object claiming busy without a sampled breach of the
+  // threshold stays quiet.
+  for (const forged of [{ ...BUSY, sampled1m: 7 }, { ...BUSY, source: 'unavailable-win32' }, { ...BUSY, threshold: null }, { ...BUSY, busy: false }, { busy: true }]) {
+    assert.equal(verdict(run, forged).downgrade, false, JSON.stringify(forged));
+  }
+});
+
+test('(b) a busy-host frame-ms breach that is the only failure becomes a warning', () => {
+  const run = gateRun({ frameMs: 412.6 });
+  const v = verdict(run, BUSY);
+  assert.equal(v.downgrade, true);
+  assert.equal(v.row, run.profiles.optedIn.checks.find(r => r.name === FRAME_MS_CHECK.name));
+  assert.deepEqual({ ...v.warning, reason: typeof v.warning.reason }, { profile: 'optedIn', check: FRAME_MS_CHECK.name, observed: 412.6, limit: 300, reason: 'string' });
+  assert.ok(v.warning.reason.includes(String(BUSY.sampled1m)) && v.warning.reason.includes(String(BUSY.threshold)));
+  // No breach, nothing to downgrade.
+  assert.equal(verdict(gateRun({ frameMs: 200 }), BUSY).downgrade, false);
+});
+
+test('(c) every other failure still fails on a busy host, alone or with a frame-ms breach', () => {
+  const cases = {
+    'deterministic optedOut': { deterministic: 'optedOut' },
+    'deterministic optedIn': { deterministic: 'optedIn' },
+    'raf below the minimum': { raf: LOAD_C.optedInMinRaf - 1 },
+    'maxRafMs above the cap': { maxRafMs: LOAD_C.optedInMaxFrameMs + 1 },
+    'aborted optedOut': { error: 'optedOut' },
+    'aborted optedIn': { error: 'optedIn' },
+    'a failure without a row': { extraFailure: 'stopped by SIGTERM (test deadline) before completion' },
+  };
+  for (const [label, opts] of Object.entries(cases)) {
+    for (const frameMs of [360, 200]) {
+      const run = gateRun({ ...opts, frameMs });
+      assert.ok(run.failures.length >= 1, label);
+      assert.equal(verdict(run, BUSY).downgrade, false, label + ' frameMs=' + frameMs);
+    }
+  }
+  // An error recorded without its failing row still blocks the downgrade.
+  const errored = gateRun();
+  errored.profiles.optedOut.error = 'Error: boom';
+  assert.equal(verdict(errored, BUSY).downgrade, false);
+  // Missing raf or maxRafMs rows block it too.
+  for (const name of FRAME_GUARD_CHECKS) {
+    const run = gateRun();
+    run.profiles.optedIn.checks = run.profiles.optedIn.checks.filter(r => r.name !== name);
+    assert.equal(verdict(run, BUSY).downgrade, false, name);
+  }
+});
+
+test('calibration, narrowed, stopped and partial runs never downgrade', () => {
+  for (const mode of ['calibrate', 'narrowed', 'stopped', '', null]) {
+    assert.equal(verdict(gateRun(), BUSY, mode).downgrade, false, String(mode));
+  }
+  const partial = gateRun();
+  delete partial.profiles.optedOut;
+  assert.equal(verdict(partial, BUSY).downgrade, false);
+  assert.equal(frameMsDowngrade(undefined).downgrade, false);
 });
