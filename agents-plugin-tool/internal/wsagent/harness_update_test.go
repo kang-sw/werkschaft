@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -48,6 +49,15 @@ func harnessUpdateIDs(list []wsdashboard.HarnessUpdateSession) []string {
 	return ids
 }
 
+// sameMembers compares IDs independent of order: creation-time ties make the
+// listing order between two sessions unspecified.
+func sameMembers(got, want []string) bool {
+	g, w := slices.Clone(got), slices.Clone(want)
+	slices.Sort(g)
+	slices.Sort(w)
+	return slices.Equal(g, w)
+}
+
 func TestHarnessUpdateRunnerListsLiveSessionsByBackend(t *testing.T) {
 	t.Parallel()
 	h, other := harnessUpdateFixture(t)
@@ -70,6 +80,11 @@ func TestHarnessUpdateRunnerListsLiveSessionsByBackend(t *testing.T) {
 		{ID: a.ID, Title: a.ID, Kind: HarnessUpdateKindSession},
 		{ID: w.ID, Title: "worker one", Kind: HarnessUpdateKindWorker},
 	}
+	sortSessions := func(s []wsdashboard.HarnessUpdateSession) {
+		slices.SortFunc(s, func(x, y wsdashboard.HarnessUpdateSession) int { return strings.Compare(x.ID, y.ID) })
+	}
+	sortSessions(got)
+	sortSessions(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("suite sessions = %+v, want %+v", got, want)
 	}
@@ -136,7 +151,7 @@ func TestHarnessUpdateRunnerPauseIsResumableAndIsolated(t *testing.T) {
 	if got := h.runner.HarnessUpdateSessions(suiteBackend); len(got) != 0 {
 		t.Fatalf("a paused session is no longer affected: %+v", got)
 	}
-	if got := harnessUpdateIDs(h.runner.HarnessUpdateSessions(otherBackend())); !slices.Equal(got, []string{b.ID, child.ID}) {
+	if got := harnessUpdateIDs(h.runner.HarnessUpdateSessions(otherBackend())); !sameMembers(got, []string{b.ID, child.ID}) {
 		t.Fatalf("other sessions after the pause = %v, want %v", got, []string{b.ID, child.ID})
 	}
 	// Pausing again is a no-op.
