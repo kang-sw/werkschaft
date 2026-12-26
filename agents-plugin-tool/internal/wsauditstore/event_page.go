@@ -236,7 +236,13 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 		for i, seg := range passSources {
 			var cached *pageSegment
 			if !seg.raw || info.view.Load() == nil {
-				cached = s.pageSegment(segmentPageKey(info, seg, fence.gen), reuse)
+				key := segmentPageKey(info, seg, fence.gen)
+				cached = s.pageSegment(key, reuse)
+				// The bounds the call index gives hold no match, so the scan
+				// takes only the header and event addresses from them.
+				if cached == nil && page.CursorFound && q.CallID != "" {
+					cached = s.callRuledOut(key, q.CallID, reuse)
+				}
 			}
 			// Only work past the cursor is bounded: the seek, including the
 			// segment that holds the cursor, always runs whole.

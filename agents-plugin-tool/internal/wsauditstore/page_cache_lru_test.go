@@ -13,8 +13,8 @@ func assertReadCachesEmpty(t *testing.T, s *Store) {
 	pages, pageBytes, segs, segBytes := assertPageCacheAccounting(t, s)
 	s.reads.mu.Lock()
 	defer s.reads.mu.Unlock()
-	if pages+pageBytes+segs+segBytes+s.reads.pageUse.Len()+s.reads.segmentUse.Len() != 0 {
-		t.Fatalf("cleared caches hold pages=%d/%d segments=%d/%d uses=%d/%d", pages, pageBytes, segs, segBytes, s.reads.pageUse.Len(), s.reads.segmentUse.Len())
+	if pages+pageBytes+segs+segBytes+s.reads.pageUse.Len()+s.reads.segmentUse.Len()+s.reads.calls.bytes+len(s.reads.calls.sessions) != 0 {
+		t.Fatalf("cleared caches hold pages=%d/%d segments=%d/%d uses=%d/%d call index=%d", pages, pageBytes, segs, segBytes, s.reads.pageUse.Len(), s.reads.segmentUse.Len(), s.reads.calls.bytes)
 	}
 }
 

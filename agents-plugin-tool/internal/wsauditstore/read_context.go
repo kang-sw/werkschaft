@@ -109,7 +109,12 @@ func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []re
 		if seg.raw && r != nil {
 			continue
 		}
-		if !contextSourceMatches(seg, s.pageSegment(segmentPageKey(info, seg, attemptGen...), reuse), calls, requests) {
+		key := segmentPageKey(info, seg, attemptGen...)
+		if c := s.pageSegment(key, reuse); c != nil {
+			if !contextSourceMatches(seg, c, calls, requests) {
+				continue
+			}
+		} else if s.contextRuledOut(key, seg, calls, requests, reuse) {
 			continue
 		}
 		generation := ""

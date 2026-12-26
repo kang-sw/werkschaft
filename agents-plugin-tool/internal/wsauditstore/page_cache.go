@@ -27,6 +27,7 @@ type pageCaches struct {
 	segments                map[pageSegmentKey]cachedSegment
 	pageUse, segmentUse     list.List // keys, most recently used first
 	pageBytes, segmentBytes int
+	calls                   callIndex
 }
 
 func (s *Store) pageFence(info *sessionInfo, inventory uint64) pageFence {
@@ -154,6 +155,11 @@ func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 			s.reads.dropSegment(k)
 		}
 	}
+	if info == nil {
+		s.reads.calls.dropAll()
+		return
+	}
+	s.reads.calls.dropSegments(info.dir, func(k pageSegmentKey) bool { return k.info == info && k.raw })
 }
 
 // pageSegmentReuse belongs to one page attempt, never to the Store. Its charge
@@ -161,6 +167,7 @@ func (s *Store) clearPageReads(info *sessionInfo, raw bool) {
 type pageSegmentReuse struct {
 	segments     map[pageSegmentKey]*pageSegment
 	bytes, limit int
+	calls        map[pageSegmentKey]*indexedCalls // shared index entries, uncharged
 }
 
 func (r *pageSegmentReuse) get(key pageSegmentKey) *pageSegment {

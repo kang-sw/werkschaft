@@ -16,6 +16,7 @@ func (s *Store) clearSessionReads(dir string) {
 			s.reads.dropSegment(key)
 		}
 	}
+	s.reads.calls.dropSession(dir)
 }
 
 func (s *Store) dropSegmentReads(id segmentIdentity, rawOnly bool) {
@@ -31,4 +32,7 @@ func (s *Store) dropSegmentReads(id segmentIdentity, rawOnly bool) {
 			s.reads.dropSegment(key)
 		}
 	}
+	s.reads.calls.dropSegments(id.dir, func(key pageSegmentKey) bool {
+		return key.id == id && (!rawOnly || key.raw)
+	})
 }

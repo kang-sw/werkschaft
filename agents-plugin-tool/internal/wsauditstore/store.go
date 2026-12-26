@@ -97,6 +97,9 @@ type Options struct {
 	// Per-store metadata budget seams; zero selects the production constants.
 	pageSegmentBytes, pageSegmentAdmission int
 	pageReuseObserved                      func(bytes int)
+	// Call index seams; zero selects the production budget and a seeded hash.
+	callIndexBytes int
+	callIndexHash  func(string) uint64
 	// Scan budget seams; zero selects the production constants.
 	scanArchives      int
 	scanInflatedBytes int64
@@ -211,6 +214,7 @@ type sessionInfo struct {
 	// failure. Pressure writes preserve it; only a sweep permits another try.
 	evictFailed       bool
 	retentionMetadata *retentionMetadata // writer-owned validated recovery metadata
+	callIndexOff      bool               // under Store.reads.mu: alone outgrew the call index
 
 	// gen and busy publish the writer's changes to the ring's files while a
 	// cold reader could be reading them — loading, eviction, trimming and
@@ -386,6 +390,9 @@ func Open(opts Options) (*Store, error) {
 		targets = append(targets, scanTarget{dir: info.dir, info: info, gen: info.gen.Load()})
 	}
 	s.scans.open()
+	if s.reads.calls.hash = opts.callIndexHash; s.reads.calls.hash == nil {
+		s.reads.calls.hash = newCallHash()
+	}
 	s.sweepDeferred = !opts.DeferFirstSweep
 	scanCtx, cancel := context.WithCancel(context.Background())
 	s.scanCancel, s.scanDone = cancel, make(chan struct{})
