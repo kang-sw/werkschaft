@@ -51,6 +51,9 @@ func newRelayIntakeFake(t *testing.T, status wsproctree.RelayParentStatus) *rela
 		_ = daemon.Close()
 		_ = relay.Close()
 	})
+	if err := relay.SetReadDeadline(wstestutil.WaitDeadline(t)); err != nil {
+		t.Fatal(err)
+	}
 	return &relayIntakeFake{status: status, daemonConn: daemon, relayConn: relay, committed: make(chan struct{})}
 }
 
@@ -119,9 +122,6 @@ func (f *relayIntakeFake) run(t *testing.T, args []string) func() []string {
 // relayExpectNoAck asserts the daemon closed the socket without an ack.
 func relayExpectNoAck(t *testing.T, relay net.Conn) {
 	t.Helper()
-	if err := relay.SetReadDeadline(wstestutil.WaitDeadline(t)); err != nil {
-		t.Fatal(err)
-	}
 	var b [1]byte
 	if n, err := relay.Read(b[:]); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatalf("relay read = %d %x %v; want EOF without ack", n, b[:n], err)
