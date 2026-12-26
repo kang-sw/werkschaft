@@ -553,8 +553,7 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.equal(control.on(), true);
   const sidecar = rowIn(pop, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
-  sidecar.click();
-  await flush();
+  await holdRow(dom, sidecar, 500);
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { whiteboard_sidecar: true });
   assert.equal(rowIn(pop, 'whiteboardSidecar').getAttribute('aria-checked'), 'true');

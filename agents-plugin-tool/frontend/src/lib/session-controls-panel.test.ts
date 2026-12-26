@@ -252,7 +252,7 @@ test('sidecar gating, busy state, and unsupported hint', () => {
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
   assert.equal(sidecar.getAttribute('aria-checked'), 'true');
-  sidecar.click();
+  holdPointer(h.dom, sidecar);
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarBusy: true, revision: 3 }));
@@ -501,4 +501,140 @@ test('close, Escape, focus, resize, and destroy remove listeners and DOM', () =>
   // Updates after destroy are inert.
   h.panel.update(baseState({ notice: 'late', revision: 5 }));
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
+});
+
+function release(dom: any) {
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+function holdPointer(dom: any, el: any) {
+  pointer(dom, el, 'pointerdown');
+  fireTimer(dom, 500);
+  release(dom);
+}
+
+function keyUp(dom: any, keyName: string) {
+  dom.window.dispatchEvent(fixture.makeEvent('keyup', { key: keyName }));
+}
+
+const liveOn = (over: Partial<PanelState> = {}) =>
+  baseState({ whiteboardOnly: true, whiteboardSidecar: true, ...over });
+
+test('live sidecar ignores a click and an early release shows the hold hint', () => {
+  const h = mountPanel(liveOn());
+  const sidecar = row(h, 'whiteboardSidecar');
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+
+  pointer(h.dom, sidecar, 'pointerdown');
+  assert.equal(sidecar.getAttribute('data-hold-state'), 'holding');
+  release(h.dom);
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+  assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.hold.hint');
+});
+
+for (const on of [true, false]) {
+  test('live sidecar confirms once after a 500ms pointer hold from ' + (on ? 'on' : 'off'), () => {
+    const h = mountPanel(liveOn({ whiteboardSidecar: on }));
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    fireTimer(h.dom, 500);
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.deepEqual(h.changes, [], 'readiness alone does not confirm');
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, [['whiteboardSidecar', !on]]);
+    assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  });
+}
+
+for (const keyName of ['Enter', ' ']) {
+  test('live sidecar confirms once after a 500ms ' + (keyName === ' ' ? 'Space' : keyName) + ' hold', () => {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    key(sidecar, keyName);
+    fireTimer(h.dom, 500);
+    key(sidecar, keyName, { repeat: true });
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false, 'a repeat does not rearm');
+    assert.deepEqual(h.changes, []);
+    keyUp(h.dom, keyName);
+    keyUp(h.dom, keyName);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+  });
+}
+
+const interruptions: Array<[string, (h: Harness, sidecar: any) => void]> = [
+  ['pointercancel', h => { h.dom.window.dispatchEvent(fixture.makeEvent('pointercancel', { pointerId: 1 })); }],
+  // The controller listens for element blur in the document's capture phase.
+  ['blur', (h, sidecar) => { h.dom.document.dispatchEvent(fixture.makeEvent('blur', { target: sidecar })); }],
+  ['window blur', h => { h.dom.window.dispatchEvent(fixture.makeEvent('blur')); }],
+  ['a disabling update', h => { h.panel.update(liveOn({ sidecarBusy: true })); }],
+  ['Whiteboard-only turning off', h => { h.panel.update(liveOn({ whiteboardOnly: false })); }],
+  ['a flipped sidecar value', h => { h.panel.update(liveOn({ whiteboardSidecar: false })); }],
+  ['a changed revision', h => { h.panel.update(liveOn({ revision: 2 })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of interruptions) {
+  for (const phase of ['holding', 'ready']) {
+    test('live sidecar ' + phase + ' hold is dropped by ' + name, () => {
+      const h = mountPanel(liveOn());
+      const sidecar = row(h, 'whiteboardSidecar');
+      pointer(h.dom, sidecar, 'pointerdown');
+      if (phase === 'ready') fireTimer(h.dom, 500);
+      assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+      interrupt(h, sidecar);
+      assert.equal(sidecar.getAttribute('data-hold-state'), null);
+      assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false);
+      release(h.dom);
+      assert.deepEqual(h.changes, []);
+    });
+  }
+}
+
+test('live sidecar hold survives an unrelated update and confirms once', () => {
+  for (const phase of ['holding', 'ready']) {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    if (phase === 'ready') fireTimer(h.dom, 500);
+    h.panel.update(liveOn({ notice: 'unrelated', dashboardControl: true }));
+    assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+    if (phase === 'holding') fireTimer(h.dom, 500);
+    release(h.dom);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]], phase);
+  }
+});
+
+test('without WsHoldConfirm live sidecar fails closed', () => {
+  const h = mountPanel(liveOn(), {}, { hold: false });
+  const sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true);
+  sidecar.click();
+  key(sidecar, ' ');
+  key(sidecar, 'Enter');
+  keyUp(h.dom, ' ');
+  keyUp(h.dom, 'Enter');
+  assert.deepEqual(h.changes, []);
+});
+
+test('only the live sidecar description carries the hold hint', () => {
+  const live = mountPanel(liveOn());
+  for (const name of ['title', 'aria-description']) {
+    assert.equal(row(live, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint · js.hold.hint');
+  }
+  const draft = mountPanel(liveOn(), { surface: 'new' });
+  for (const name of ['title', 'aria-description']) {
+    assert.equal(row(draft, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint');
+  }
+});
+
+test('draft sidecar emits on a single click even with WsHoldConfirm installed', () => {
+  const h = mountPanel(liveOn(), { surface: 'new' });
+  assert.ok((h.dom.window as any).WsHoldConfirm);
+  row(h, 'whiteboardSidecar').click();
+  assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 });
