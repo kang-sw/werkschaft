@@ -523,7 +523,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:34:02Z"
+        "touched_at": "2026-12-26T13:35:29Z",
+        "impl": {
+          "branch": "impl/develop/lusty-coil-amino"
+        }
       }
     },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
