@@ -108,9 +108,11 @@ func ElideEncodedPayloads(s string) string {
 			out.WriteString(" chars]")
 			last = end
 		}
-		i, dataURI = end, false
-		if body := dataURIBody(s, end); body > 0 {
+		body := dataURIBody(s, i, end)
+		if body > 0 {
 			i, dataURI = body, true
+		} else {
+			i, dataURI = end, false
 		}
 	}
 	if last == 0 {
@@ -287,7 +289,7 @@ func scanBlock(s string, i int) (b encBlock, end int) {
 		}
 		next, nextEnd := scanRun(s, start)
 		if next.alpha == 0 || cur.size() < wrapRunMin && next.size() < wrapRunMin ||
-			cur.isHexLine() || next.isHexLine() || dataURIBody(s, nextEnd) > 0 {
+			cur.isHexLine() || next.isHexLine() || dataURIBody(s, start, nextEnd) > 0 {
 			break
 		}
 		b.join(&next)
@@ -337,11 +339,10 @@ func skipEscape(s string, i int, letter byte, otherwise int) int {
 }
 
 // dataURIBody returns the index after the ";base64," of a data URI header
-// whose "data" ends at colon, or 0 when there is no such header.
-func dataURIBody(s string, colon int) int {
+// whose scheme run is s[start:colon], or 0 when there is no such header.
+func dataURIBody(s string, start, colon int) int {
 	const scheme, marker = "data", ";base64"
-	start := colon - len(scheme)
-	if start < 0 || colon >= len(s) || s[colon] != ':' || !strings.EqualFold(s[start:colon], scheme) {
+	if colon-start != len(scheme) || colon >= len(s) || s[colon] != ':' || !strings.EqualFold(s[start:colon], scheme) {
 		return 0
 	}
 	for i := colon + 1; i < min(len(s), start+dataURIHeaderMax); i++ {

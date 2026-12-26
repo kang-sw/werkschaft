@@ -182,6 +182,7 @@ func TestElideDataURI(t *testing.T) {
 		{"space in header", "data:image/png; x;base64," + low, "data:image/png; x;base64," + low},
 		{"comma in header", "data:a,b;base64," + low, "data:a,b;base64," + low},
 		{"not Base64", "data:text/plain," + low, "data:text/plain," + low},
+		{"scheme suffix word is not data URI", "metadata:a/b;base64," + low, "metadata:a/b;base64," + low},
 		{"payload line before it", p[:76] + "\n" + p[76:152] + "\ndata:a/b;base64," + low, omitted(152) + "\ndata:a/b;base64," + omitted(32)},
 		{"two in a row", "data:a/b;base64," + low + " data:a/b;base64," + low, "data:a/b;base64," + omitted(32) + " data:a/b;base64," + omitted(32)},
 	} {
