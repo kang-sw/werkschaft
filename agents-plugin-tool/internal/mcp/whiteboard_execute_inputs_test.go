@@ -67,7 +67,7 @@ func (f *executeInputLead) send(t *testing.T, e wsinbox.Entry) (id, input string
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.User, e.WhiteboardFirst = true, true
+	e.User = true
 	name, _, err := wsinbox.Send(dir, e, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -94,10 +94,21 @@ func (f *executeInputLead) finish(t *testing.T, text string) {
 	}
 }
 
+// enableWhiteboardOnly turns the explicit whiteboard-only mode on after a
+// finished warm-up turn. The turn-start board revision snapshot is only
+// taken while the mode is on, so the toggle must precede the dispatching turn.
+func (f *executeInputLead) enableWhiteboardOnly(t *testing.T) {
+	t.Helper()
+	f.send(t, wsinbox.Entry{Parts: []string{"Warm up."}})
+	f.host.SetWhiteboardOnly(wsmailbox.ReplyID(f.key), true)
+	f.finish(t, "Ready.")
+}
+
 func TestWhiteboardExecuteWarningAfterParentTurn(t *testing.T) {
 	for _, mode := range []string{"success", "failure", "noop", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newExecuteInputLead(t)
+			f.enableWhiteboardOnly(t)
 			f.send(t, wsinbox.Entry{Parts: []string{"Please post the plan."}})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -153,6 +164,7 @@ func TestWhiteboardExecuteWarningAfterParentTurn(t *testing.T) {
 
 func TestWhiteboardExecuteWarningRestart(t *testing.T) {
 	f := newExecuteInputLead(t)
+	f.enableWhiteboardOnly(t)
 	f.send(t, wsinbox.Entry{Parts: []string{"Dispatch and continue."}})
 	_, old, _ := f.host.BoardSidecarInputs(f.key)
 	args := executeArgs()
