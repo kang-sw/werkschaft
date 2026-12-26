@@ -23,6 +23,9 @@ It then seeds the same build into each local-devenv package dir of this checkout
 compatibility stamp, so the next session start does not rebuild the same source
 locally. --no-seed skips that.
 
+`pprof heap|allocs|goroutine|profile [--out PATH]` saves one read-only daemon
+profile (profile takes --seconds 1..30) without showing the login credential.
+
 The daemon is started with WS_RSRC_ROOT/WS_SKILLS_ROOT pointing at this
 checkout's agents-plugin-wsflow package, as its launcher would set them.
 
@@ -57,6 +60,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from dev_lib import build as _dev_build, launch as _dev_launch, perf as _dev_perf, rollback as _dev_rollback
+from dev_lib import pprof as _dev_pprof
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL_DIR = REPO / "agents-plugin-tool"
@@ -339,34 +343,47 @@ def rerun_daemon(local: bool = False, seed: bool = True, health_window: float = 
         return result
 
 
+def localhost_cookie(token: str, send) -> str:
+    return _dev_pprof.localhost_cookie(_DEV, token, send)
+
+
+# Refusal texts of the live-source routes. A failure shows one only when the
+# whole response body equals it, so the output never contains server text.
+LIVE_SOURCE_REFUSALS = (
+    "release build: set dashboard.dev_source_swap_enabled to enable",
+    "cross-origin request refused",
+    "invalid source path body",
+    "source path must be absolute",
+    "source path must contain the asset directories",
+    "source path has ambiguous matching asset directories",
+    "source path outside registered workspaces and worktrees",
+    "dashboard is stopping",
+)
+
+
+def _live_source_refusal(status: int, data: bytes, secrets: list) -> str:
+    """Return the safe part of a refused swap or revert, or an empty string."""
+    text = data.decode("utf-8", errors="replace").strip()
+    if status != 409:
+        return next((known for known in LIVE_SOURCE_REFUSALS if known == text), "")
+    try:
+        reason = json.loads(text)["hold_reason"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    # The reason names files, so it cannot be matched against a fixed list.
+    if not isinstance(reason, str) or not reason.isprintable() or len(reason) > 512:
+        return ""
+    if any(secret and secret in reason for secret in secrets):
+        return ""
+    return f"live source held: {reason}"
+
+
 def live_source_request(action: str, path: Path | None = None) -> dict:
+    """No exception raised by the exchange with the daemon carries a credential."""
     launcher = load_launcher()
     endpoint = launcher.read_daemon_endpoint(launcher.proxy_daemon_dir(dict(os.environ)))
     if endpoint is None:
         raise RuntimeError("no running daemon endpoint")
-    port = int(endpoint["port"])
-    origin = f"http://127.0.0.1:{port}"
-
-    def request(method, route, headers, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
-        try:
-            conn.request(method, route, body=body, headers=headers)
-            response = conn.getresponse()
-            data = response.read().decode("utf-8", errors="replace")
-            cookies = response.getheaders()
-            if response.status != (303 if route == "/dev/ems/revert" else 200):
-                raise RuntimeError(f"HTTP {response.status}: {data.strip()}")
-            return response.status, data, cookies
-        finally:
-            conn.close()
-
-    _, data, _ = request("POST", "/auth/cookie", {"Authorization": f"Bearer {endpoint['token']}"})
-    cookie = json.loads(data)
-    if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
-        raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
-    if action == "status":
-        _, data, _ = request("GET", "/api/dev/live-source", {"Cookie": f"ws_dashboard_localhost={cookie['value']}"})
-        return json.loads(data)
     body = None
     if action == "swap":
         path = path.resolve()
@@ -375,15 +392,53 @@ def live_source_request(action: str, path: Path | None = None) -> dict:
         if not any(generated.glob("*.mjs")):
             print(f"warning: no .mjs bundles in {generated}; build frontend bundles before loading pages", file=sys.stderr)
         body = json.dumps({"path": str(path)}).encode("utf-8")
-    headers = {"Origin": origin, "Cookie": f"ws_dashboard_localhost={cookie['value']}",
-               "Content-Type": "application/json"}
-    route = "/api/dev/live-source/swap" if action == "swap" else "/dev/ems/revert"
-    status, data, _ = request("POST", route, headers, body)
-    if action == "revert":
-        if status != 303:
-            raise RuntimeError(f"unexpected revert response: HTTP {status}")
-        return {}
-    return json.loads(data)
+
+    # HTTP status of the latest answer, and the values that must not be shown.
+    answered = None
+    secrets = []
+    refusal = ""
+
+    def request(method, route, headers, body=None):
+        nonlocal answered, refusal
+        answered = None
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            conn.request(method, route, body=body, headers=headers)
+            response = conn.getresponse()
+            answered = response.status
+            if response.status != (303 if route == "/dev/ems/revert" else 200):
+                # Only these two routes have refusals worth reading.
+                if route in ("/api/dev/live-source/swap", "/dev/ems/revert"):
+                    refusal = _live_source_refusal(response.status, response.read(4096), secrets)
+                raise RuntimeError("unexpected HTTP status")
+            return response.read().decode("utf-8", errors="replace")
+        finally:
+            conn.close()
+
+    try:
+        port = int(endpoint["port"])
+        token = endpoint["token"]
+        secrets.append(token)
+        cookie = localhost_cookie(token, request)
+        secrets.append(cookie.partition("=")[2])
+        if action == "status":
+            return json.loads(request("GET", "/api/dev/live-source", {"Cookie": cookie}))
+        headers = {"Origin": f"http://127.0.0.1:{port}", "Cookie": cookie,
+                   "Content-Type": "application/json"}
+        route = "/api/dev/live-source/swap" if action == "swap" else "/dev/ems/revert"
+        data = request("POST", route, headers, body)
+        return {} if action == "revert" else json.loads(data)
+    except Exception as exc:
+        # Library messages can quote header values and bodies can echo them,
+        # so keep only the status, the type and an allowed refusal.
+        failure = f"live-source {action} failed"
+        if answered is not None:
+            failure += f": HTTP {answered}"
+        failure += f" ({type(exc).__name__})"
+        if refusal:
+            failure += f": {refusal}"
+    # Raised outside the handler so the original is not chained to it.
+    raise RuntimeError(failure)
 
 
 def live_source(action: str, path: Path | None = None) -> int:
@@ -438,8 +493,11 @@ def main(argv: list[str]) -> int:
     swap = live_sub.add_parser("swap", help="serve assets from a worktree")
     swap.add_argument("path", type=Path)
     live_sub.add_parser("revert", help="restore embedded assets")
+    _dev_pprof.add_parser(sub)
     args = parser.parse_args(argv)
     try:
+        if args.command == "pprof":
+            return _dev_pprof.run(_DEV, args)
         if args.command == "perf-log":
             if args.last <= 0:
                 parser.error("--last must be positive")
