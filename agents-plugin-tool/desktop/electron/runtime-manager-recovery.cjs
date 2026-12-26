@@ -403,16 +403,19 @@ function createRecovery(deps = {}) {
 
   // The bounded successor poll: one read every SUCCESSOR_POLL_MS through
   // the injected timers, stopping at the first successor or once
-  // SUCCESSOR_POLL_WINDOW_MS has passed since the confirmed exit.
+  // SUCCESSOR_POLL_WINDOW_MS has passed since the confirmed exit. The read
+  // count also caps the window, so a backward wall-clock step cannot stretch it.
   async function _pollSuccessor(daemon) {
     const deadline = this.now() + SUCCESSOR_POLL_WINDOW_MS;
-    for (;;) {
+    const reads = Math.ceil(SUCCESSOR_POLL_WINDOW_MS / SUCCESSOR_POLL_MS);
+    for (let read = 0; read < reads; read++) {
       await delay(this.timers, SUCCESSOR_POLL_MS);
       let successor = null;
       try { successor = (await daemon.successor()) || null; } catch { successor = null; }
       if (successor) return successor;
       if (this.now() >= deadline) return null;
     }
+    return null;
   }
 
   // One-step direct stop of the verified prior-minor owner for cutover
