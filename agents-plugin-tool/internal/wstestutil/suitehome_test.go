@@ -29,6 +29,9 @@ func reapedPID(t *testing.T) int {
 	return pid
 }
 
+// selfOnlyAlive is a deterministic liveness seam: only this process is alive.
+func selfOnlyAlive(pid int) bool { return pid == os.Getpid() }
+
 func mkdirs(t *testing.T, root string, names ...string) {
 	t.Helper()
 	for _, name := range names {
@@ -73,37 +76,59 @@ func TestProcessAliveReportsSelfAliveAndReapedChildDead(t *testing.T) {
 	}
 }
 
+func TestSuiteHomeSweepRemovesReapedOwnerHomeWithRealLiveness(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dead := sweepTestPrefix + strconv.Itoa(reapedPID(t)) + "-1"
+	live := sweepTestPrefix + strconv.Itoa(os.Getpid()) + "-2"
+	mkdirs(t, root, dead, live)
+	var warn bytes.Buffer
+	if got := defaultSuiteHomeSweeper().sweep(root, sweepTestPrefix, &warn); got != 1 {
+		t.Errorf("sweep removed %d entries, want 1", got)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("sweep warnings: %s", warn.String())
+	}
+	if got := remainingNames(t, root); !slices.Equal(got, []string{live}) {
+		t.Errorf("remaining entries = %q, want only the live-owner home", got)
+	}
+}
+
 func TestSuiteHomeSweepClassifiesByPIDAndAge(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dead := strconv.Itoa(reapedPID(t))
+	const dead = "2147483646"
 	self := strconv.Itoa(os.Getpid())
 	removedNames := []string{
-		sweepTestPrefix + dead + "-111", // dead owner PID, fresh
-		sweepTestPrefix + "123456789",   // legacy, backdated
-		sweepTestPrefix + self + "-222", // live owner, backdated
-		sweepTestPrefix + "notapid-333", // non-PID shape, backdated
+		sweepTestPrefix + dead + "-111",   // dead owner PID, fresh
+		sweepTestPrefix + "123456789",     // legacy, backdated
+		sweepTestPrefix + self + "-222",   // live owner, backdated
+		sweepTestPrefix + "notapid-333",   // non-PID shape, backdated
+		sweepTestPrefix + "99999999999-4", // PID overflow: age only, backdated
 	}
 	keptNames := []string{
 		sweepTestPrefix + self + "-444",     // live owner, fresh
 		sweepTestPrefix + dead,              // fresh legacy digits: never PID-classified
 		sweepTestPrefix + "-555",            // empty PID field, fresh
+		sweepTestPrefix + "99999999999-6",   // PID overflow: age only, fresh
 		"ws-gotmp-" + dead + "-666",         // foreign prefix, dead PID shape
 		"ws-notes-locks",                    // foreign name
 		"ws-mcp-test-config-" + dead + "-7", // sibling suite prefix
 	}
 	mkdirs(t, root, removedNames...)
 	mkdirs(t, root, keptNames...)
-	backdate(t, root, SuiteHomeStaleAge+time.Hour, removedNames[1:]...)
-	backdate(t, root, 2*SuiteHomeStaleAge, keptNames[3:]...)
+	backdate(t, root, suiteHomeStaleAge+time.Hour, removedNames[1:]...)
+	backdate(t, root, 2*suiteHomeStaleAge, keptNames[4:]...)
 	file := sweepTestPrefix + dead + "-file"
 	if err := os.WriteFile(filepath.Join(root, file), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	keptNames = append(keptNames, file)
 
+	sweeper := defaultSuiteHomeSweeper()
+	sweeper.alive = selfOnlyAlive
 	var warn bytes.Buffer
-	if got := defaultSuiteHomeSweeper().sweep(root, sweepTestPrefix, &warn); got != len(removedNames) {
+	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != len(removedNames) {
 		t.Errorf("sweep removed %d entries, want %d", got, len(removedNames))
 	}
 	if warn.Len() != 0 {
@@ -121,12 +146,9 @@ func TestSuiteHomeSweepTreatsConcurrentRemovalAsSuccess(t *testing.T) {
 	name := sweepTestPrefix + "42-abc"
 	mkdirs(t, root, name)
 	sweeper := defaultSuiteHomeSweeper()
-	sweeper.alive = func(int) bool { return false }
+	sweeper.alive = selfOnlyAlive
 	sweeper.removeAll = func(path string) error {
-		// A concurrent sweeper wins the race before this removal runs.
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
+		// A concurrent sweeper wins the race; the platform reports ENOENT.
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
@@ -141,17 +163,42 @@ func TestSuiteHomeSweepTreatsConcurrentRemovalAsSuccess(t *testing.T) {
 	}
 }
 
+func TestSuiteHomeSweepSkipsEntryVanishedBeforeStat(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	name := sweepTestPrefix + "123456789"
+	mkdirs(t, root, name)
+	backdate(t, root, 2*suiteHomeStaleAge, name)
+	sweeper := defaultSuiteHomeSweeper()
+	sweeper.lstat = func(path string) (fs.FileInfo, error) {
+		// A concurrent sweeper removes the legacy home after the listing.
+		if err := os.RemoveAll(path); err != nil {
+			return nil, err
+		}
+		return os.Lstat(path)
+	}
+	sweeper.removeAll = func(path string) error {
+		t.Errorf("removeAll(%s) called for an entry that vanished before stat", path)
+		return nil
+	}
+	var warn bytes.Buffer
+	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != 0 {
+		t.Errorf("sweep removed %d entries, want 0", got)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("vanished entry reported a warning: %s", warn.String())
+	}
+}
+
 func TestSuiteHomeSweepHonorsPerPrefixCap(t *testing.T) {
 	t.Parallel()
 	if got := defaultSuiteHomeSweeper().limit; got != 256 {
 		t.Fatalf("default sweep cap = %d, want 256", got)
 	}
 	root := t.TempDir()
-	var names []string
 	for i := 1; i <= 5; i++ {
-		names = append(names, sweepTestPrefix+strconv.Itoa(i)+"-x")
+		mkdirs(t, root, sweepTestPrefix+strconv.Itoa(i)+"-x")
 	}
-	mkdirs(t, root, names...)
 	sweeper := defaultSuiteHomeSweeper()
 	sweeper.alive = func(int) bool { return false }
 	sweeper.limit = 3
@@ -159,12 +206,53 @@ func TestSuiteHomeSweepHonorsPerPrefixCap(t *testing.T) {
 	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != 3 {
 		t.Errorf("sweep removed %d entries, want 3", got)
 	}
-	if got := remainingNames(t, root); !slices.Equal(got, names[3:]) {
-		t.Errorf("remaining entries = %q, want %q", got, names[3:])
+	if got := remainingNames(t, root); len(got) != 2 {
+		t.Errorf("remaining entries = %q, want 2", got)
 	}
 	// The remainder drains on the next sweep.
 	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != 2 {
 		t.Errorf("second sweep removed %d entries, want 2", got)
+	}
+}
+
+func TestSuiteHomeSweepCapsFailuresSeparately(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for i := 1; i <= 6; i++ {
+		mkdirs(t, root, sweepTestPrefix+strconv.Itoa(i)+"-x")
+	}
+	undeletable := map[string]bool{
+		sweepTestPrefix + "1-x": true,
+		sweepTestPrefix + "2-x": true,
+	}
+	sweeper := defaultSuiteHomeSweeper()
+	sweeper.alive = func(int) bool { return false }
+	sweeper.limit = 3
+	sweeper.removeAll = func(path string) error {
+		if undeletable[filepath.Base(path)] {
+			return &fs.PathError{Op: "unlinkat", Path: path, Err: fs.ErrPermission}
+		}
+		return os.RemoveAll(path)
+	}
+	var warn bytes.Buffer
+	// Two failures stay under the failure cap, so removals still reach the
+	// removal cap regardless of listing order.
+	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != 3 {
+		t.Errorf("sweep removed %d entries, want 3", got)
+	}
+	if got := strings.Count(warn.String(), "remove stale suite home"); got > 2 {
+		t.Errorf("removal warnings = %d, want at most 2\n%s", got, warn.String())
+	}
+
+	sweeper.removeAll = func(path string) error {
+		return &fs.PathError{Op: "unlinkat", Path: path, Err: fs.ErrPermission}
+	}
+	warn.Reset()
+	if got := sweeper.sweep(root, sweepTestPrefix, &warn); got != 0 {
+		t.Errorf("all-failing sweep removed %d entries, want 0", got)
+	}
+	if got := strings.Count(warn.String(), "remove stale suite home"); got != 3 {
+		t.Errorf("all-failing sweep attempted %d removals, want failure cap 3\n%s", got, warn.String())
 	}
 }
 
@@ -173,9 +261,9 @@ func TestNewSuiteHomeCreatesPIDTaggedHomeAfterSweep(t *testing.T) {
 	root := t.TempDir()
 	stale := sweepTestPrefix + "999"
 	mkdirs(t, root, stale)
-	backdate(t, root, SuiteHomeStaleAge, stale)
+	backdate(t, root, suiteHomeStaleAge, stale)
 	var warn bytes.Buffer
-	home, err := newSuiteHomeIn(root, sweepTestPrefix, defaultSuiteHomeSweeper(), &warn)
+	home, err := newSuiteHomeIn(root, sweepTestPrefix, true, defaultSuiteHomeSweeper(), &warn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,12 +282,53 @@ func TestNewSuiteHomeCreatesPIDTaggedHomeAfterSweep(t *testing.T) {
 	}
 }
 
-func TestNewSuiteHomeRejectsUnsafePrefixes(t *testing.T) {
+func TestNewSuiteHomeSkipsSweepWhenDisallowed(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	stale := sweepTestPrefix + "999"
+	mkdirs(t, root, stale)
+	backdate(t, root, 2*suiteHomeStaleAge, stale)
+	home, err := newSuiteHomeIn(root, sweepTestPrefix, false, defaultSuiteHomeSweeper(), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Base(home), stale}
+	slices.Sort(want)
+	if got := remainingNames(t, root); !slices.Equal(got, want) {
+		t.Errorf("remaining entries = %q, want %q (no sweep)", got, want)
+	}
+}
+
+func TestSweepAllowedOnlyForTopLevelOrSameProcess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		sweptBy, self string
+		want          bool
+	}{
+		{"", "100", true},     // top-level test binary
+		{"100", "100", true},  // later prefix in the same TestMain
+		{"100", "200", false}, // re-exec'd helper child of process 100
+	} {
+		if got := sweepAllowed(tc.sweptBy, tc.self); got != tc.want {
+			t.Errorf("sweepAllowed(%q, %q) = %v, want %v", tc.sweptBy, tc.self, got, tc.want)
+		}
+	}
+}
+
+func TestNewSuiteHomeRejectsUnsafePrefixesBeforeSweeping(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	victim := "anything-123"
+	mkdirs(t, root, victim)
+	backdate(t, root, 2*suiteHomeStaleAge, victim)
+	sweeper := defaultSuiteHomeSweeper()
+	sweeper.alive = func(int) bool { return false }
 	for _, prefix := range []string{"", "a/b-", `a\b-`, "ws-*-"} {
-		if _, err := newSuiteHomeIn(root, prefix, defaultSuiteHomeSweeper(), &bytes.Buffer{}); err == nil {
+		if _, err := newSuiteHomeIn(root, prefix, true, sweeper, &bytes.Buffer{}); err == nil {
 			t.Errorf("newSuiteHomeIn(prefix %q) succeeded, want error", prefix)
 		}
+	}
+	if got := remainingNames(t, root); !slices.Equal(got, []string{victim}) {
+		t.Errorf("remaining entries = %q, want the unrelated dir untouched", got)
 	}
 }
