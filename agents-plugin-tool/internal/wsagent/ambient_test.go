@@ -326,3 +326,192 @@ func TestParallelAmbientDurableSteerReceipt(t *testing.T) {
 		t.Fatalf("accepted steer repeated delta: %q", got)
 	}
 }
+
+// requireAmbientPosture checks the delegation posture a turn states: "on",
+// "off", or "" for none. It reads the setting token, not the wording.
+func requireAmbientPosture(t *testing.T, input, want string) {
+	t.Helper()
+	for _, posture := range []string{delegationPostureOn, delegationPostureOff} {
+		if got := strings.Count(input, wsconfig.ItemWorkflowPreferSubagent+"="+posture); got > 1 || (got == 1) != (posture == want) {
+			t.Fatalf("posture %q stated %d times, want %q alone, in %q", posture, got, want, input)
+		}
+	}
+	if n := strings.Count(input, "<"+ambientBlockName+">"); n > 1 {
+		t.Fatalf("%d ambient blocks in %q", n, input)
+	}
+}
+
+// TestAmbientPostureFollowsTheLeadProcess: a lead is told of a posture its
+// running instructions do not carry, on every turn; a rejoined process, whose
+// instructions are unknown, is told once; a new process composes the current
+// posture and is told nothing. It holds for an embedded manual and for one
+// the prompt leaves to the workflow_manual tool.
+func TestAmbientPostureFollowsTheLeadProcess(t *testing.T) {
+	t.Parallel()
+	for _, embedded := range []bool{true, false} {
+		name := "tool-loaded manual"
+		if embedded {
+			name = "embedded manual"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newLeadHarness(t)
+			var renders atomic.Int32
+			if embedded {
+				h.opts.LeadManual = func(string, string, string) (string, error) {
+					renders.Add(1)
+					return "MANUAL-MARKER", nil
+				}
+			}
+			h.start()
+			id := h.lead(BackendClaude, LeadOptions{}).ID
+			seen := map[string]int{}
+			turn := func(text, want string) string {
+				t.Helper()
+				h.send(id, text)
+				holder := h.holder(id)
+				eventually(t, "turn "+text, func() bool { return len(h.userInputs(holder)) == seen[holder]+1 })
+				input := h.userInputs(holder)[seen[holder]]
+				seen[holder]++
+				if !strings.Contains(input, text) {
+					t.Fatalf("turn %s delivered %q", text, input)
+				}
+				requireAmbientPosture(t, input, want)
+				h.holders.out(holder, turnLines("sess-1", "u-"+text, "ok")...)
+				h.idle(id)
+				return holder
+			}
+			flip := func(value string) {
+				t.Helper()
+				setPreferSubagentGlobal(t, h, value)
+				h.runner.RefreshAmbient()
+			}
+
+			first := turn("match", "")
+			flip("off")
+			turn("flip", "off")
+			turn("flip-repeats", "off")
+			flip("on")
+			turn("flip-back", "")
+			flip("off")
+
+			h.restart()
+			turn("rejoin", "off")
+			turn("rejoin-silent", "")
+			flip("on")
+			turn("rejoin-flip", "on")
+			if holder := turn("rejoin-flip-repeats", "on"); holder != first {
+				t.Fatalf("the rejoin changed the process: %s, then %s", first, holder)
+			}
+
+			if _, err := h.runner.Stop(id); err != nil {
+				t.Fatal(err)
+			}
+			if holder := turn("relaunch", ""); holder == first {
+				t.Fatal("the stop kept the process")
+			}
+			if embedded != (renders.Load() > 0) {
+				t.Fatalf("manual renders = %d, embedded = %v", renders.Load(), embedded)
+			}
+		})
+	}
+}
+
+// TestAmbientPostureFailedSendRetry: the retry of a rejected send runs on a
+// fresh process, whose launch composed the posture the lost turn stated.
+func TestAmbientPostureFailedSendRetry(t *testing.T) {
+	t.Parallel()
+	h := newLeadHarness(t)
+	h.start()
+	id, holder := h.runLead("one")
+	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)
+	h.idle(id)
+	setPreferSubagentGlobal(t, h, "off")
+	h.runner.RefreshAmbient()
+	h.holders.failInputs("user", 1)
+	h.send(id, "retry")
+	var retry string
+	eventually(t, "the retried turn", func() bool {
+		retry = h.record(id).HolderID
+		return retry != "" && retry != holder && len(h.userInputs(retry)) == 1
+	})
+	requireAmbientPosture(t, h.userInputs(retry)[0], "")
+}
+
+// TestAmbientPostureStampLifecycle drives one conversation's stamp through
+// the delivery outcomes a harness cannot order exactly.
+func TestAmbientPostureStampLifecycle(t *testing.T) {
+	t.Parallel()
+	c := &conv{rec: Record{Lead: true}, delegationPosture: delegationPostureOff}
+	turn := func(when, want string, accepted bool) {
+		t.Helper()
+		input := c.turnInput(when)
+		requireAmbientPosture(t, input, want)
+		c.compactionAmbientSettled(accepted)
+	}
+	turn("unknown, refused", "off", false)
+	turn("unknown, refused again", "off", false)
+	// An accepted steer is not a receipt for the turn left unsent before it.
+	c.turnInput("composed, never settled")
+	requireAmbientPosture(t, c.steerWithDirective("steer"), "")
+	c.compactionAmbientSettled(true)
+	turn("unknown, accepted", "off", true)
+	turn("known", "", true)
+	c.cmpCount++
+	turn("known across a compaction", "", true)
+
+	c.delegationPosture = delegationPostureOn
+	turn("mismatch", "on", true)
+	c.cmpCount++
+	turn("mismatch across a compaction", "on", true)
+	c.stampLaunchPosture(delegationPostureOn)
+	turn("launched with it", "", true)
+	// A launch whose posture could not be read is unknown again.
+	c.stampLaunchPosture("")
+	turn("launched unknown", "on", true)
+	turn("known again", "", true)
+}
+
+// TestAmbientPostureComposesWithOtherDirectives: the posture joins the one
+// ambient block of the turn and displaces nothing in it.
+func TestAmbientPostureComposesWithOtherDirectives(t *testing.T) {
+	t.Parallel()
+	c := &conv{rec: Record{Lead: true, WhiteboardOnly: true}, parallelWorktree: true,
+		ambient:           ambientBlock(WorkflowLanguageInstruction("Korean")),
+		delegationPosture: delegationPostureOff, delegationPostureStamp: delegationPostureOn}
+	input := c.turnInput("hello")
+	requireAmbientPosture(t, input, "off")
+	for _, part := range []string{"hello", "Korean", ParallelWorktreeDirective, whiteboardFirstDirective} {
+		if strings.Count(input, part) != 1 {
+			t.Fatalf("%q is not in the turn once: %q", part, input)
+		}
+	}
+}
+
+// TestAmbientPostureOnlyForWorkflowLeads: a session without a workflow manual
+// has no posture to correct.
+func TestAmbientPostureOnlyForWorkflowLeads(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		rec  Record
+		want string
+	}{
+		"lead":           {Record{Lead: true}, "on"},
+		"companion work": {Record{Lead: true, CompanionRole: companionRoleWork}, "on"},
+		"companion body": {Record{Lead: true, CompanionRole: "companion-body"}, ""},
+		"web research":   {Record{Lead: true, WebResearchOnly: true}, ""},
+		"worker":         {Record{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rec := tc.rec
+			rec.Root, rec.Backend = t.TempDir(), BackendClaude
+			c := &conv{r: &Runner{opts: Options{Config: testConfig(t)}, convs: map[string]*conv{}}, rec: rec}
+			c.refreshAmbient()
+			if c.delegationPosture != tc.want {
+				t.Fatalf("cached posture = %q, want %q", c.delegationPosture, tc.want)
+			}
+			requireAmbientPosture(t, c.delegationPostureAmbient(), tc.want)
+		})
+	}
+}
