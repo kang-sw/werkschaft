@@ -293,7 +293,6 @@ async function flushMicrotasks() {
 }
 
 function mountSettings(opts) {
-  const posted = [];
   const requests = [];
   const pdoc = buildParentRail(opts.workspaces || []);
   const doc = {
@@ -376,7 +375,7 @@ function mountSettings(opts) {
   ctx.parent = {
     document: pdoc,
     location: { hash: '' },
-    postMessage(data) { posted.push(data); }
+    postMessage() {}
   };
   vm.createContext(ctx);
   vm.runInContext(wfUiSource, ctx);
@@ -389,7 +388,7 @@ function mountSettings(opts) {
     vm.runInContext(readAssetSource('wsdashboard', file), ctx, {filename: file});
   }
   vm.runInContext(jsSource, ctx);
-  return { ctx, doc, content, posted, requests };
+  return { ctx, doc, content, requests };
 }
 
 test('Settings opened from Home in global scope sees plain-folder fallback without worktree id and refreshes on mode write/reset while preserving unrelated drafts and focus', async () => {

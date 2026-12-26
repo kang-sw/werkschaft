@@ -30,15 +30,13 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
   const notice = {hidden: true, textContent: ""};
   const calls = [];
   const graphScopes = [];
-  const posted = [];
   const siblingSpies = {loadProjectWorkflowSnapshot: 0};
   let renders = 0, counts = 0;
   const sandbox = {
     URLSearchParams,
     location: {origin: "http://127.0.0.1:7777"},
     parent: {
-      document: parentDocument,
-      postMessage(msg, origin) { posted.push({msg, origin}); }
+      document: parentDocument
     },
     selection: {scope: "global", context: {worktree: "wt", session: "session"}},
     scope: "global",
@@ -81,7 +79,7 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
   );
   if (inputDraft) sandbox.transferDraftInputs.add(input);
   if (draftControl) inputListener({target: input});
-  return {sandbox, calls, graphScopes, notice, posted, siblingSpies, run: () => sandbox.runRefresh(), renders: () => renders, counts: () => counts};
+  return {sandbox, calls, graphScopes, notice, siblingSpies, run: () => sandbox.runRefresh(), renders: () => renders, counts: () => counts};
 }
 
 test("successful transfer refreshes both general and graph scopes and renders fresh state", async () => {
