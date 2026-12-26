@@ -70,10 +70,10 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     const tok3 = await frame.locator('.au-row[data-call="c3"] .au-tok').textContent();
     const tok1Title = await frame.locator('.au-row[data-call="c1"] .au-tok').getAttribute('title');
     const att1 = await frame.locator('.au-row[data-call="c1"] .au-att').textContent();
-    assert.equal(tok1, '+2.2M', 'c1 shows estimated +(in+out)/4 token size');
-    assert.equal(tok2, '+2.2M', 'parallel sibling c2 shows its own estimated +(in+out)/4 instead of middot');
-    assert.equal(tok3, '+20', 'c3 shows estimated +(in+out)/4 token size');
-    assert.ok(tok1Title && tok1Title.includes('48000 \u2192 50400'), 'tooltip retains ctx_before -> ctx_after');
+    assert.equal(tok1, '~+2.2M est.', 'c1 shows explicitly labeled estimated +(in+out)/4 token size');
+    assert.equal(tok2, '~+2.2M est.', 'parallel sibling c2 shows its own explicitly labeled +(in+out)/4 instead of middot');
+    assert.equal(tok3, '~+20 est.', 'c3 shows explicitly labeled estimated +(in+out)/4 token size');
+    assert.ok(tok1Title && tok1Title.includes('48000 \u2192 50400') && tok1Title.includes('+2.4k'), 'tooltip surfaces request-level ctx delta and range');
     assert.equal(att1, '+2', 'c1 shows attached event count (+2)');
 
     // No group frame: no header line, no fold or "+N more" button. Every call

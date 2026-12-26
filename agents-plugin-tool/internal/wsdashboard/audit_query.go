@@ -58,21 +58,26 @@ var errStaleCursor = errors.New("stale_cursor")
 
 // auditSummary is one event of an events page or a call lookup.
 type auditSummary struct {
-	Archived      bool              `json:"archived,omitempty"`
-	Generation    string            `json:"generation,omitempty"`
-	ID            string            `json:"id"`
-	Seq           uint64            `json:"seq"`
-	At            string            `json:"at"`
-	Kind          wsaudit.Kind      `json:"kind"`
-	Subkind       string            `json:"subkind"`
-	CallID        string            `json:"call_id"`
-	ParentID      string            `json:"parent_id"`
-	AgentID       string            `json:"agent_id"`
-	ModelSeen     bool              `json:"model_seen"`
-	Estimated     bool              `json:"estimated,omitempty"`
-	Title         string            `json:"title"`
-	InBytes       int               `json:"in_bytes"`
-	OutBytes      int               `json:"out_bytes"`
+	Archived   bool         `json:"archived,omitempty"`
+	Generation string       `json:"generation,omitempty"`
+	ID         string       `json:"id"`
+	Seq        uint64       `json:"seq"`
+	At         string       `json:"at"`
+	Kind       wsaudit.Kind `json:"kind"`
+	Subkind    string       `json:"subkind"`
+	CallID     string       `json:"call_id"`
+	ParentID   string       `json:"parent_id"`
+	AgentID    string       `json:"agent_id"`
+	ModelSeen  bool         `json:"model_seen"`
+	Estimated  bool         `json:"estimated,omitempty"`
+	Title      string       `json:"title"`
+	InBytes    int          `json:"in_bytes"`
+	OutBytes   int          `json:"out_bytes"`
+	// What capture measured before rewriting the bodies; absent when unknown.
+	OrigInBytes   *int64            `json:"orig_in_bytes,omitempty"`
+	OrigOutBytes  *int64            `json:"orig_out_bytes,omitempty"`
+	ImageCount    *int64            `json:"image_count,omitempty"`
+	ImageBytes    *int64            `json:"image_bytes,omitempty"`
 	Attached      []string          `json:"attached"`
 	SignatureOnly bool              `json:"signature_only,omitempty"`
 	Incomplete    bool              `json:"incomplete,omitempty"`
@@ -193,6 +198,32 @@ func metaInt(v any) (int64, bool) {
 	return 0, false
 }
 
+// auditStoredTrunc is the store's truncation record of each body, nil for a
+// body the store kept whole.
+func auditStoredTrunc(ev *wsaudit.Envelope) (in, out, raw *wsaudit.BodyTrunc) {
+	if t := ev.StoredTrunc; t != nil {
+		return t.In, t.Out, t.Raw
+	}
+	return nil, nil, nil
+}
+
+// auditBodyBytes is a body's length before the store truncated it.
+func auditBodyBytes(body string, trunc *wsaudit.BodyTrunc) int {
+	if trunc != nil && trunc.OriginalBytes > len(body) {
+		return trunc.OriginalBytes
+	}
+	return len(body)
+}
+
+// auditMetaCount is the meta integer at key when it is at least least, else nil:
+// an absent value stays unknown rather than zero.
+func auditMetaCount(ev *wsaudit.Envelope, key string, least int64) *int64 {
+	if n, ok := metaInt(ev.Meta[key]); ok && n >= least {
+		return &n
+	}
+	return nil
+}
+
 // summarize builds the summaries of evs[idx...], in idx order. One pass over
 // the whole snapshot finds what a page's calls need from outside the page:
 // their attached events, their results' times, and the request that follows
@@ -206,9 +237,15 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 		out[k] = auditSummary{
 			ID: ev.ID, Seq: ev.Seq, At: ev.At.UTC().Format(wsaudit.TimestampLayout),
 			Kind: ev.Kind, Subkind: ev.Subkind, CallID: ev.CallID, ParentID: ev.ParentID, AgentID: ev.AgentID,
-			ModelSeen: ev.ModelSeen, InBytes: len(ev.In), OutBytes: len(ev.Out),
-			Attached: []string{},
+			ModelSeen: ev.ModelSeen,
+			Attached:  []string{},
 		}
+		in, outTrunc, _ := auditStoredTrunc(ev)
+		out[k].InBytes, out[k].OutBytes = auditBodyBytes(ev.In, in), auditBodyBytes(ev.Out, outTrunc)
+		out[k].OrigInBytes = auditMetaCount(ev, wsaudit.MetaOrigInBytes, 0)
+		out[k].OrigOutBytes = auditMetaCount(ev, wsaudit.MetaOrigOutBytes, 0)
+		out[k].ImageCount = auditMetaCount(ev, wsaudit.MetaImageCount, 1)
+		out[k].ImageBytes = auditMetaCount(ev, wsaudit.MetaImageBytes, 0)
 		out[k].setDisplay(ev)
 		if ev.Kind == wsaudit.KindCompaction {
 			est, _ := ev.Meta[wsaudit.MetaEstimated].(bool)
@@ -225,9 +262,13 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 	}
 	attached := map[string][]int{}
 	resultAt := map[string]time.Time{}
-	// ctxAfter maps a request to the ctx of the first event naming it as
-	// prev_id, nil when that event carries no ctx.
-	ctxAfter := map[string]*int64{}
+	// next maps a request to the first request naming it as prev_id. ctxByID
+	// holds the first ctx seen for each of those and of the page's requests:
+	// the event carrying it need not be the request's first (Codex reports
+	// usage after the request's tool calls).
+	next := map[string]string{}
+	successors := map[string]bool{}
+	ctxByID := map[string]*int64{}
 	// The scan is skipped when the page has no call or request to resolve;
 	// its tool_calls still carry their (null) call fields below.
 	scan := len(calls) > 0 || len(requests) > 0
@@ -246,14 +287,13 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 			attached[ev.ParentID] = append(attached[ev.ParentID], i)
 		}
 		if len(requests) > 0 {
-			if _, prev, ctx, ok := auditRequest(ev); prev != "" && requests[prev] {
-				if _, seen := ctxAfter[prev]; !seen {
-					if ok {
-						ctxAfter[prev] = &ctx
-					} else {
-						ctxAfter[prev] = nil
-					}
-				}
+			id, prev, ctx, ok := auditRequest(ev)
+			if id != "" && requests[prev] && next[prev] == "" {
+				next[prev] = id
+				successors[id] = true
+			}
+			if ok && (requests[id] || successors[id]) && ctxByID[id] == nil {
+				ctxByID[id] = &ctx
 			}
 		}
 	}
@@ -278,8 +318,10 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 			cf.RequestID = &id
 			if hasCtx {
 				cf.CtxBefore = &ctx
+			} else {
+				cf.CtxBefore = ctxByID[id]
 			}
-			cf.CtxAfter = ctxAfter[id]
+			cf.CtxAfter = ctxByID[next[id]]
 		} else if hasCtx {
 			cf.CtxBefore = &ctx
 		}
@@ -367,8 +409,9 @@ func headUTF8(body string, n int) string {
 }
 
 // auditEnvelopeExtra is what the full-envelope route adds to the stored
-// envelope: the stored body lengths, and for each body longer than one
-// response its range follow-up start.
+// envelope: the pre-truncation body lengths (range.total stays the stored
+// length), and for each body longer than one response its range follow-up
+// start.
 type auditEnvelopeExtra struct {
 	InBytes   int                         `json:"in_bytes"`
 	OutBytes  int                         `json:"out_bytes"`
@@ -389,7 +432,8 @@ type auditRangeFollow struct {
 // envelopeAnswer encodes the full envelope, each body capped at
 // auditBodyMax with its range follow-up, store-level stored_trunc unchanged.
 func envelopeAnswer(ev wsaudit.Envelope, matches map[string]auditBodyMatches) ([]byte, error) {
-	extra := auditEnvelopeExtra{InBytes: len(ev.In), OutBytes: len(ev.Out), RawBytes: len(ev.Raw), Matches: matches}
+	in, outTrunc, raw := auditStoredTrunc(&ev)
+	extra := auditEnvelopeExtra{InBytes: auditBodyBytes(ev.In, in), OutBytes: auditBodyBytes(ev.Out, outTrunc), RawBytes: auditBodyBytes(ev.Raw, raw), Matches: matches}
 	for _, p := range []struct {
 		name string
 		body *string

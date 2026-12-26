@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ceddf8f3335741c9
 sage-review-completeness-reviewed: ceddf8f3335741c9
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Separate Audit Metrics and Collapse Encoded Payloads
@@ -159,6 +160,26 @@ Verification:
 - Codex: usage arriving after the calls, parallel calls in one request, a zero `inputTokens` replay (`testdata/codex-0.160.0-hosted-lead.jsonl#L79,#L105`), an unchanged-total non-zero replay (`testdata/codex-0.160.0-resume.jsonl#L15` vs `lead-session.jsonl#L384`, `(9572)`), reload/resume ID collision resistance `(9570)`, historical events without `meta.request`, and the call and its usage event landing in different pages or cached/pruned segments (exercising both `contextSourceMatches` and `pageContext`).
 - Claude and pirpc `ctx`: existing non-null `ctx_before`/`ctx_after` values stay unchanged; skipping `ctx`-less successor events uniformly in `summarize` may turn a previously `null` `ctx_after` into a populated value, which is acceptable.
 
+### Result (edf5ed2667) - 2026-12-27
+
+Landed (`16b00e7240`, `6f54079722`, `c546e54000`, `dff67843d5`, `818e04536e`):
+- Shared optional `Envelope.Meta` key constants (`orig_in_bytes`, `orig_out_bytes`, `image_count`, `image_bytes`) in `internal/wsaudit/envelope.go` without changing persisted `wsauditstore` index or wire formats (T0).
+- Capture hooks: inner `ws/do` pre-preview `orig_in_bytes`/`orig_out_bytes` and uncapped `doContentBlocks` image counts/bytes in `internal/mcp/do_tool.go` (curl unchanged); harness-neutral image-block counter (`internal/wsagent/audit_images.go`, with `"image"` pre-check and first-byte decode dispatch) wired into Codex (`audit_codex.go`), Claude (all three result sites in `audit_claude.go`), AGY (`audit_agy.go`), and pi-rpc (`audit_pirpc.go`).
+- Request chains: AGY (`audit_agy.go`) and per-thread Codex (`audit_codex.go`) emit resume-unique synthetic request IDs, skip zero-input and unchanged-total Codex usage replays, and drop unreported open Codex requests on `turn/completed` (restoring `closedChain` without reusing the ordinal).
+- Read-side resolution & summaries: `wsauditstore` (`read_context.go`, `page_prune.go`, `call_index.go`) matches `RequestID` alongside `RequestPrev` across pages/segments/RAM call index; `wsdashboard/audit_query.go` reports pre-truncation `in_bytes`/`out_bytes`/`raw_bytes` (keeping `range.total` in stored bytes), adds the four optional `omitempty` summary fields, and resolves `ctx_before`/`ctx_after` across provisional Codex calls.
+- Compatibility row 119 (T0 vs `v0.56.2`) added in `ai-docs/manuals/release-compatibility.md` while keeping develop's allocator line untouched.
+
+Verification on integrated head `edf5ed266714`:
+- `go vet` across `wsaudit`, `wsauditstore`, `mcp`, `wsagent`, `wsdashboard`, `wsi18n`, `frontendcontract`: pass.
+- `go test -count=1 ./internal/wsaudit ./internal/wsauditstore ./internal/wsi18n ./internal/frontendcontract`: pass.
+- `go test -count=1 -v ./internal/wsagent -run '^(TestCommonCodeHasNoHarnessNameBranch)$'`: PASS (0.96s, 0 entries).
+- Focused `go test -count=1` on `./internal/mcp` (do audit/image/observability), `./internal/wsagent` (audit/image/sleep), and `./internal/wsdashboard` (TestAudit*, TestAsset*, TestDashboardAsset*, TestI18n*, TestFrontend*): pass.
+
+Decisions & known notes:
+- `ctx_after` resolves via the first successor request ID's first `ctx` event; an aborted Codex turn's abandoned call carries `prev_id` of the prior closed request so that prior request keeps `ctx_after: null` (unknown, never false).
+- `pageContext` scans only segments visited by the page walk (existing ascending `after=` archive limit unchanged).
+- `dynamicToolCall` `contentItems` recognizes `image`/`input_image`/`image_url` defensively without inventing an unverified wire shape.
+
 ### Phase 2: Persisted and ephemeral Audit UI
 
 Depends on the Phase 1 Result for the summary fields.
@@ -174,3 +195,24 @@ Verification:
 - Search-hit auto-expand, Copy output unchanged (standard viewer, `WsDoInspect`, and ephemeral Audit), redaction chips and `Seen` cut positions unchanged with a collapsed run, and a run crossing a `stored_trunc` or `load more` seam.
 - Headline, tooltip, meta grid & live updates: hydrated call rows (including parallel siblings) show their own explicitly labeled byte estimate (`~` / `est.` / `추정`, updating `internal/wsdashboard/frontend-audit.test.js#L736-L743` for the explicit label while keeping the non-dot parallel-sibling assertion); tooltip and meta grid surface request-level real `ctx_after - ctx_before` labeled as shared across parallel calls (including when byte estimate is absent); live test covering (a) a running call transitioning to completed without freezing on its input-only estimate, (b) a call row rendered before its usage event arrives updating its tooltip and detail meta grid via targeted re-read once usage arrives (without widening `auHasUnhydratedRows` / triggering archive `walkBackward`, and stopping for rows without `request_id`), and (c) surviving a subsequent `syncCallSummary` SSR merge `(9569)`.
 - Run `frontend-audit.test.js` and `frontend-audit-spans.test.js` explicitly with `node --test` (not wired into `test:node`), plus frontend typecheck, tests, build (`generated_assets.go` sync), and browser checks (`audit-view.browser.cjs`, `ephemeral-audit.browser.cjs`) per `testing.md` and `live-ui-workflow.md`.
+
+### Result (edf5ed2667) - 2026-12-27
+
+Landed (`97aaf883cc`, `f7dc1437af`, `63a0b032e1`, `1c9aa3d7a5`, `dff67843d5`, `edf5ed2667`):
+- Linear O(n) encoded-payload collapse (`data:<mime>[;params];base64,` >= 128 chars with visible prefix; mixed-case+digit bare Base64 >= 1024 chars) backed by shared vector fixture `testdata/audit-encoded-payload-vectors.json` (28 cases plus generated ~2 MiB and malformed-header lossless checks) across persisted Audit (`dashboard-audit-window*.js`: standard lines, pretty-JSON, `WsDoInspect` code/blobs/return), ephemeral Audit (`frontend/src/lib/ephemeral-audit-popup.ts`), and `.au-red`-styled toggle chips (`dashboard-audit.css`, focus ring `--wb-primary`). Underlying `body`, `plainText`, and `wsdo.*` stay unmutated for Copy, redaction offsets, server search spans (auto-expanding runs with hits via linear cursor), `Seen` cut, and `stored_trunc`/`load more` seams.
+- Audit UI metrics separation (`dashboard-audit.js`, `dashboard-audit-window.js`, `dashboard-audit-fetch.js`, `dashboard-conversation-merge.js`, `dashboard-audit.css`): keeps `9aa8ed2503` uniform per-row `+(in+out)/4` estimate on all hydrated rows (including parallel siblings) labeled explicitly as an estimate (`~` / `est.` / `추정`, `.au-tok` `min-width: 84px`), surfaces request-level real `ctx_after - ctx_before` (labeled shared across parallel calls) in tooltips and meta grid (even when estimate is 0/absent), separates outer payload bytes / inner `ws/do` bytes (explicit `ParentID` or inner/do-group window only, never summed) / image count & bytes / real ctx vs labeled estimate in `auRenderMetaGrid`, and omits unknown values (never falling back to `tool_call` `out_bytes: 0`).
+- Event-driven live `ctx` re-hydration without polling (`dashboard-audit.js`, `dashboard-audit-fetch.js`, `dashboard-conversation-merge.js`): `auMergeHydrationEvents` updates summaries in place; `auRefreshPendingCtx` uses `include_archived=0`, caps passive sweeps at newest 8, retires permanently unresolvable reload-split/pre-resume rows once a later distinct request has resolved and a post-resolution sweep makes no progress (`st.ctxSettled`), limits `auOnCallSync` to the named completing call, batches `auApplyHydration` once per wave, refreshes open Meta/Events windows (and fetches newly completed `resultEnvelope`), and guards hydrated `.au-tok` cells in `syncCallSummary`.
+- Added all new `js.audit.*` and `js.ep.au.*` keys across all 11 `internal/wsi18n/tables/*.json` locales. All `dashboard-audit*.js` fragments stay strictly `< 40,960` B (largest: `dashboard-audit-window.js` at 37,919 B).
+
+Verification on integrated head `edf5ed266714`:
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -v ./internal/wsdashboard -run '^(TestScriptLineStartMetadata|TestBoardJSONGoldenParity|TestCSSClassesDoNotCollideAcrossModules)$'`: all 3 PASS (`TestScriptLineStartMetadata` compact source map: `353156` bytes).
+- Frontend `node build.mjs --install`, `npm run typecheck`, `npm test`, `npm run test:node`, and explicit `node --test` (`frontend-audit.test.js`, `frontend-audit-spans.test.js`, `frontend-wsdo-preview.test.js`, `testdata/conv-live-call-graft.test.cjs`, `testdata/wbupdate-virtualstore-perf.test.cjs`): 157/157 pass.
+- Headless browser (`-tags browser`, Playwright): `TestAuditViewBrowser`, `TestAuditViewPhase2Browser`, `TestAuditViewPhase3Browser`, `TestConversationRowGrammarBrowser` (1200/760 dark/light), `TestConversationRowOverflowBrowser` (440/1440): all PASS.
+- Known/filed browser reds on develop (unrelated to this diff):
+  - `TestEphemeralAuditBrowser`: fails on plain develop at `testdata/ephemeral-audit.browser.cjs:282` (trigger position at right end of bottom bar); this branch makes zero bottom-bar changes (only `ephemeral-audit-popup.ts` Base64 collapse inside popup bodies) and does not move the trigger.
+  - `TestCompactMessengerSubagentToolRowBrowser`: fails at `compact_messenger_subagent_toolrow_browser_test.go:35` (`testdata/compact-messenger-subagent-toolrow.browser.cjs:131:18`, `AssertionError: idle island is hidden: 'block' !== 'none'`).
+  - `TestConvSumiVisualBrowser`: fails at `conv_sumi_visual_browser_test.go:233` (`holder cutover preflight: records: holder association sumivisual has no authoritative agent record`).
+
+Review (`full`, four `:large` lenses over `828803721154c01df5c866c887cd7f4c6dc4f578..edf5ed2667140c823c96f28b6fa2d09cea4a0125`):
+- Round 1 (`..dff67843d57c`): Fit clean (7 Minor), Test clean (6 Minor), Correctness non-clean (2 Important, 1 Minor), Performance non-clean (1 Important, 3 Minor).
+- Round 2 (`dff67843d57c..edf5ed266714`, after repairs `818e04536e8c` and `edf5ed266714`): Correctness clean (2 Minor), Performance clean (1 Minor); clean receipts recorded on `edf5ed266714`. Zero escalation signals across all reviewer artifacts.

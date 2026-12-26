@@ -327,6 +327,31 @@ func doContentBlocks(value any) []contentBlock {
 	return blocks
 }
 
+// setDoImageMeta records every image block of an inner result, independent of
+// the doImages forwarding caps. The byte total is omitted when any image has
+// no inline payload, since a partial sum would read as the whole.
+func setDoImageMeta(meta map[string]any, blocks []contentBlock) {
+	count, size, allInline := 0, 0, true
+	for _, block := range blocks {
+		if block.Type != "image" {
+			continue
+		}
+		count++
+		if block.Data == "" {
+			allInline = false
+			continue
+		}
+		size += len(block.Data)
+	}
+	if count == 0 {
+		return
+	}
+	meta[wsaudit.MetaImageCount] = count
+	if allInline {
+		meta[wsaudit.MetaImageBytes] = size
+	}
+}
+
 const doMaxImages = 4
 const doMaxImageBytes = 12 << 20
 
@@ -719,13 +744,17 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	innerKey, _ := args["session_key"].(string)
 	preview := "curl: HTTP request"
+	// The pre-preview input length, known only when the preview is built
+	// from the arguments themselves.
+	origInBytes, hasOrigIn := 0, false
 	if s.targetsHTTPAuthRequest(canonical, args) {
 		preview = httpAuthRequestPreview
 	} else if canonical != curlTool {
 		input, _ := json.Marshal(args)
+		origInBytes, hasOrigIn = len(input), true
 		preview = s.doPreview(string(input), callerKey, innerKey)
 	}
-	audit := func(kind wsaudit.Kind, out string, ok bool) {
+	audit := func(kind wsaudit.Kind, out string, ok bool, blocks []contentBlock) {
 		// Curl emits metadata-only envelopes at the shared dispatch boundary.
 		if s.auditSink == nil || canonical == curlTool {
 			return
@@ -752,7 +781,12 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 		if kind == wsaudit.KindToolCall {
 			ev.In = preview
+			if hasOrigIn {
+				ev.Meta[wsaudit.MetaOrigInBytes] = origInBytes
+			}
 		} else {
+			ev.Meta[wsaudit.MetaOrigOutBytes] = len(out)
+			setDoImageMeta(ev.Meta, blocks)
 			ev.Out = s.doPreview(out, callerKey, innerKey)
 			ev.Meta["ok"], ev.Meta["duration_ms"] = ok, time.Since(started).Milliseconds()
 		}
@@ -760,7 +794,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		// drops an event rather than stalling this producer. Errors are advisory.
 		_ = s.auditSink.Append(ctx, ev)
 	}
-	audit(wsaudit.KindToolCall, "", true)
+	audit(wsaudit.KindToolCall, "", true, nil)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
 	// Data-read handlers lift their direct-MCP caps to this ceiling and fail
 	// closed beyond it; the value stays in the script heap unless returned.
@@ -778,7 +812,12 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	if failed && resp.splitBaseRefusal == "" {
 		text = doOuterSessionKeyGuidance(text, callerKey)
 	}
-	audit(wsaudit.KindToolResult, text, !failed)
+	var blocks []contentBlock
+	if resp.Error == nil {
+		result, _ := resp.Result.(map[string]any)
+		blocks = doContentBlocks(result["content"])
+	}
+	audit(wsaudit.KindToolResult, text, !failed, blocks)
 	if ls := s.live.existing(callerKey); ls != nil {
 		now := time.Now().UnixMilli()
 		release, ownerErr := s.lockLiveRingOwner(callerKey, ls.dir, ls.slot)
