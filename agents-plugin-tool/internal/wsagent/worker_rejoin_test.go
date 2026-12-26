@@ -406,7 +406,7 @@ func TestWorkerMCPRestoreRequiresExactTuple(t *testing.T) {
 				workerEnv = nil
 			}
 			c := &conv{r: r, rec: rec, workerMCPEnv: workerEnv}
-			c.restoreWorkerMCP()
+			c.restoreWorkerMCP(r.restoreToken(rec))
 			hello, _, ok := r.ResolveMCPToken("existing-token")
 			if ok != (mutation == "valid") || c.mcpStale == (mutation == "valid") {
 				t.Fatalf("tuple %s: restored=%v stale=%v", mutation, ok, c.mcpStale)

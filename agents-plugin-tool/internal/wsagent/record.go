@@ -357,9 +357,14 @@ type Record struct {
 	LastTurn *lastTurn `json:"last_turn,omitempty"`
 	// CloseAfterReport retains an owned spawn's ephemeral lifecycle across
 	// restart, when the in-process waiter no longer exists. Additive (T0).
-	CloseAfterReport bool   `json:"close_after_report,omitempty"`
-	Capability       string `json:"capability_secret,omitempty"`
-	Sends            uint64 `json:"sends,omitempty"`
+	CloseAfterReport bool `json:"close_after_report,omitempty"`
+	// Capability associates a held worker with its holder, whose metadata
+	// carries this value's hash (workerHolderMatches). It is a random nonce,
+	// never the live capability token, which stays in memory; a record an
+	// older daemon wrote holds that daemon's token, read the same way. Keep
+	// it private: a daemon up to v0.56.2 accepts it as a live token.
+	Capability string `json:"capability_secret,omitempty"`
+	Sends      uint64 `json:"sends,omitempty"`
 	// OpenGen counts the explicit closes of this conversation (closeIf): a
 	// revival keeps the count, so an exec job admitted before a close can
 	// tell its owner was closed since and drop its completion notice.
@@ -398,7 +403,8 @@ type Record struct {
 	// accepts the token it still sends. MCPURL is the route the process
 	// sends it to, which that daemon may no longer serve; MCPEnv the ws-mcp
 	// entry's environment its hello was built from (the bundle the process
-	// loaded, whatever is selected now); MCPHolder the holder the token was
+	// loaded, whatever is selected now), with Capability in place of the
+	// capability token; MCPHolder the holder the token was
 	// drawn for, so a token a later start (by a daemon that keeps the
 	// members without knowing them) left behind is told from a live one.
 	MCPToken  string            `json:"mcp_token_secret,omitempty"`
