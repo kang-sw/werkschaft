@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1127,6 +1128,114 @@ func TestWSToolLossInterruptWhileHeld(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWSToolLossInternalTurnPreservesRecovery(t *testing.T) {
+	t.Parallel()
+	for _, interrupted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restarts", true: "interrupts"}[interrupted], func(t *testing.T) {
+			f := newLossFixture(t, "lead", true)
+			c := f.holdOpen()
+			c.do(func() {
+				c.workflowModeStagedStamp = nil
+				c.compactInternalTurn = true
+				if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send("advisory") }); err != nil {
+					t.Errorf("internal prompt: %v", err)
+				}
+				c.beginTurn(false)
+			})
+			if f.h.record(f.id).WSToolLoss == nil {
+				t.Fatal("internal turn cleared the pending recovery")
+			}
+			internalHolder := f.h.record(f.id).HolderID
+			if interrupted {
+				if _, _, err := f.h.runner.Interrupt(f.id); err != nil {
+					t.Fatal(err)
+				}
+				f.settled()
+				f.requireNoContinuation()
+				f.requireDone()
+				if msg := f.h.state(f.id).Error; msg != "" {
+					t.Fatalf("internal interrupt left an error: %q", msg)
+				}
+				return
+			}
+			f.h.holders.out(internalHolder, endLines("", "")...)
+			f.settled()
+			var second string
+			wstestutil.Wait(t, "automatic continuation running on the replacement", func() (bool, string) {
+				rec := f.h.record(f.id)
+				second = rec.HolderID
+				return second != "" && second != f.holder && f.h.state(f.id).Status == StatusRunning &&
+						rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing,
+					fmt.Sprintf("holder=%q entry=%+v", second, rec.WSToolLoss)
+			})
+			f.requireInputs(second, "advisory", wsToolLossContinuePrompt(false))
+			f.h.holders.out(second, startLines("lead")...)
+			f.end(second, endLines("u2", "done")...)
+			f.requireDone()
+			count := 0
+			for _, op := range f.h.holders.opList() {
+				if holder, ok := strings.CutPrefix(op, "launch "); ok {
+					for _, input := range f.h.userInputs(holder) {
+						if input == wsToolLossContinuePrompt(false) {
+							count++
+						}
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("automatic continuation count = %d, want 1", count)
+			}
+		})
+	}
+}
+
+func TestWSToolLossInterruptRetiredSummaryCancelsRecovery(t *testing.T) {
+	t.Parallel()
+	forBothRoles(t, func(t *testing.T, role string) {
+		f := newLossFixture(t, role, false)
+		c := f.holdOpen()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		p := &pendingRotation{retired: true, cancel: cancel, done: make(chan struct{})}
+		c.do(func() {
+			c.summaryPending = p
+			c.wrapHold = false
+		})
+		if _, _, err := f.h.runner.Interrupt(f.id); err != nil {
+			t.Fatal(err)
+		}
+		if context.Cause(ctx) != errSummaryInterrupted {
+			t.Fatalf("summary cause = %v, want %v", context.Cause(ctx), errSummaryInterrupted)
+		}
+		if rec := f.h.record(f.id); rec.WSToolLoss != nil {
+			t.Fatalf("interrupt retained recovery: %+v", rec.WSToolLoss)
+		}
+		if role == "lead" && f.h.state(f.id).Error != "" {
+			t.Fatalf("lead interrupt left an error: %q", f.h.state(f.id).Error)
+		}
+		if role == "worker" {
+			f.requireMails(warned{"held result"})
+		}
+		c.do(func() {
+			p.finish(errSummaryInterrupted, false)
+			c.summaryPending = nil
+			c.kick()
+		})
+		f.reboot(nil)
+		f.settled()
+		f.requireNoContinuation()
+		f.requireDone()
+		for _, rec := range readConvRing(t, f.h.dir, f.id) {
+			if rec.Kind == wslive.RingWake {
+				t.Fatalf("interrupted recovery emitted continuation wake: %+v", rec.RingEntry)
+			}
+		}
+		if role == "worker" {
+			f.requireMails(warned{"held result"})
+		}
+	})
 }
 
 func TestWSToolLossStopWhileHeld(t *testing.T) {

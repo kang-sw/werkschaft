@@ -863,6 +863,7 @@ func (c *conv) checkInterrupt() {
 	if err != nil || len(recs) == 0 {
 		return
 	}
+	c.cancelPendingWSToolLoss()
 	if p := c.summaryPending; p != nil && p.retired {
 		c.interruptRetiredSummary()
 		if !c.wrapHold {

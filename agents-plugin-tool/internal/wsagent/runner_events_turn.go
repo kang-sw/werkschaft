@@ -133,7 +133,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	// A lead turn some other input started supersedes a pending continuation.
-	if wl := c.rec.WSToolLoss; !quiet && c.rec.Lead && wl != nil && (wl.Stage == wsToolLossStageHeld || wl.Stage == wsToolLossStageAttempted) {
+	if wl := c.rec.WSToolLoss; !quiet && c.rec.Lead && !c.isInternalTurn() && wl != nil && (wl.Stage == wsToolLossStageHeld || wl.Stage == wsToolLossStageAttempted) {
 		c.update(func(rec *Record) { noteWSToolLossTurnStart(rec) })
 	}
 	c.prepareTurnGen()
