@@ -134,3 +134,42 @@ func TestHiddenImplementerOmittedFromDashboardAndConfigListings(t *testing.T) {
 		t.Fatalf("config.list current JSON exposes the hidden node: %s", encoded)
 	}
 }
+
+// Decision (8645): the post-write trace omits the hidden implementer:medium
+// route while no implementer overlay is stored (a group write under
+// implement:* no longer advertises it), and still echoes it once the user's
+// own stored value names implementer. Asserts on the trace line prefix, not
+// on the resolved route text.
+func TestConfigTuneWriteTraceHiddenImplementer(t *testing.T) {
+	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
+		"impl-pb/impl-pb.md": "---\nkind: render\nrole: worker\ntier: medium\ntier-role: implementer\ntier-parent: implement:*\ntier-hidden: true\n---\nbody\n",
+		"sw-pb/sw-pb.md":     "---\nkind: render\nrole: worker\ntier: medium\ntier-role: sw-role\ntier-parent: implement:*\n---\nbody\n",
+	}))
+	f := daemonRenderFixture(t)
+	initializePi(t, f.s)
+
+	text, isErr := tuneRouting(t, f, 1, map[string]any{"nodes": map[string]any{"implement": map[string]any{"*": "claude.*"}}}, nil)
+	if isErr {
+		t.Fatalf("group write refused: %s", text)
+	}
+	if !strings.Contains(text, "trace: sw-role:") {
+		t.Fatalf("group write trace lacks the visible sibling role:\n%s", text)
+	}
+	if strings.Contains(text, "trace: implementer:") {
+		t.Fatalf("group write trace advertises the hidden implementer without a stored overlay:\n%s", text)
+	}
+
+	text, isErr = tuneRouting(t, f, 2, map[string]any{"nodes": map[string]any{
+		"implement":   map[string]any{"*": "claude.*"},
+		"implementer": map[string]any{"*": "codex.*"},
+	}}, nil)
+	if isErr {
+		t.Fatalf("overlay write refused: %s", text)
+	}
+	if got := storedRouting(t, f); !strings.Contains(got, `"implementer":{"*":"codex.*"}`) {
+		t.Fatalf("stored routing dropped the implementer overlay: %s", got)
+	}
+	if !strings.Contains(text, "trace: implementer:medium") {
+		t.Fatalf("write trace does not echo the stored implementer overlay:\n%s", text)
+	}
+}

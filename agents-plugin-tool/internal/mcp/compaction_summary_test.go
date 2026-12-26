@@ -83,7 +83,7 @@ func TestCompactionSummaryStageLoadsSchemaAndRouting(t *testing.T) {
 		var role wsconfig.TierRole
 		for _, r := range roles {
 			if r.Role == wsagent.CompactionSummaryRole {
-				role = wsconfig.TierRole{Name: r.Role, Size: r.Size, Parent: r.Parent}
+				role = wsagent.TierRoleFromPlaybook(r)
 			}
 		}
 		graph := wsconfig.NewTierGraph([]wsconfig.TierRole{role}, wsconfig.TierRouting{}, nil, []string{"codex"})
