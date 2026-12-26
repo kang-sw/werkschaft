@@ -523,7 +523,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T17:41:32Z"
+        "touched_at": "2026-12-26T17:42:01Z",
+        "impl": {
+          "branch": "impl/develop/proxy-cross-deity"
+        }
       }
     },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
