@@ -635,6 +635,9 @@
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
     },
+    "261227-bug-lan-viewer-requests-local-only-routes": {
+      "registered_at": "2026-12-26T18:22:55Z"
+    },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
     },
