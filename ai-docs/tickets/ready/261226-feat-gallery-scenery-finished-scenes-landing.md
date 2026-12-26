@@ -117,3 +117,68 @@ Verification:
 - `scenery-host.test.ts` and `scenery-worker-selector.test.ts` mount the real pasture ground through its staged factory and keep their current staging and cancellation assertions, including one `linkProgram` per compile stage. Only the lake-specific stage names in them (`meadow-terrain compile`, `meadow grass instances` and the like) change to pasture's.
 - Measure pasture's longest init task on the main-thread fallback before (one-task build) and after staging, and record both numbers in the Result. The target is no init task over 50 ms; if a single indivisible driver call exceeds it, report that call separately, as 261216 did.
 - Report both bundle sizes before and after. Committed at both `e2266964df` and `b66784ef7a`: `gallery-scenery.mjs` 1,134,879 bytes, `companion-stage-window.mjs` 578,737 bytes. The merge did not rebuild them: the committed gallery bundle registers only `meadow` and `neutral`.
+
+### Result (7d26871c08) - 2026-12-26
+
+What landed (review base `5cd583c3bf`; merge-base with `develop` after the last merge: `27e7fd4cb2`):
+
+- The gallery offers pasture, gyeonghoeru, alps, thaw, granada, namsan, alhambra and gwangalli, with weather, city and season pickers that work while live weather is off. The old lake is gone from the registry, picker, manager and bundle. The companion stage's own `meadow` scene is unchanged.
+- An unknown or removed ground id opens pasture. The stored value stays as it was, and a console warning and `initStats.groundFallback` name the requested and the resolved id. A registry that lacks the default still fails.
+- Pasture builds through a staged async factory. The other grounds keep their factories.
+- The 36 picker strings are in all 11 `wsi18n` tables.
+- Decision (130) is met by the merge of `5cd583c3bf`. `080b6281c0` then merges `develop` `27e7fd4cb2` without conflicts, and the bundles needed no rebuild. Later `develop` commits share no changed file with this branch, so they are not merged here.
+
+Review:
+
+- Clearing review: four lenses at large tier over `27e7fd4cb2..7d26871c08`, dispatched by the lead. Clear: no Critical or Important, 17 Minor (listed below).
+- First round: four lenses at large tier over `5cd583c3bf..c472fabfbf`. Test and fit were clean. Correctness and performance each found problems that `2bae602da3` repairs: a window resize dropped the weather choice, and other open sessions kept an old ground choice and rebuilt the scene on every switch.
+- Second round: correctness and performance over `c472fabfbf..2bae602da3`, both clean.
+- A lite review of the picker test change `080b6281c0..57cdf0a6a6` found that a scene which never settles would end the run without a useful message, and asked for a large review. `7d26871c08` repairs it.
+- Product code is unchanged after `2bae602da3`, apart from what the `develop` merge brings. The two later code commits, `57cdf0a6a6` and `7d26871c08`, change only the picker browser test.
+
+Measurements:
+
+- Pasture's longest init task on the main-thread fallback, target 50 ms. Before is the one-task build of this branch's source before staging, because the merge base has no pasture. After is the committed bundle at `7d26871c08`. Six fresh headless Chromium runs each, alternating, same machine and settings:
+
+  | Rendering | Before | After |
+  |---|---|---|
+  | M3 Max GPU (Metal) | 39.2-49.6 ms (`initialization finalize`) | 2.2-2.7 ms (`pasture instances`) |
+  | Software (SwiftShader) | 22.7-25.8 ms (`initialization finalize`) | 8.5-9.5 ms (`pasture-terrain uniforms`) |
+
+  Pasture's own tasks are under the target in both. On the GPU so is every init task (longest 3.4 ms). In software one step still exceeds it: the shared sky's `sky render targets`, 60-66 ms before and 61-71 ms after. It is a single step in unchanged sky code.
+- Bundles: `gallery-scenery.mjs` 1,134,879 to 2,019,793 bytes; `companion-stage-window.mjs` 578,737 to 579,634 bytes. A normal build leaves no diff in either.
+- Closed or hidden gallery: no recurring frames or timers. One storage listener runs only when another window stores a scenery choice. The worker, WebGL context and graphics memory stay allocated.
+- After a scene opens, the sky keeps refining for 148 frames at 6 fps under reduced motion: 28 s on the GPU, 76-81 s in software. Thaw is ready about 4 s after it is picked, so it is slow to finish, not stuck. `sky-base.ts` and `sky-fade.ts` are unchanged since `5cd583c3bf`, so `develop` should refine equally long; that is read from the code, not measured.
+- Correction to Decision (128): Alps uses about 164 MiB of shadow maps, not 64 MiB, and about 260 MiB of graphics memory in total. Thaw uses about 116 MiB. These figures are computed from texture and buffer sizes, not measured.
+
+Verification:
+
+- Before the merge of `27e7fd4cb2`: frontend typecheck and all 2,588 TypeScript tests pass. The full node suite passed 5,472 and failed 2: `session-swap-layout.test.cjs:603`, a known `develop` failure, and "swap boot" in `board-scroll-controller.test.cjs`, which failed once in the full suite and passed 4 of 4 alone. The second is not proven to predate this branch.
+- Full dashboard package on Linux, on the tree before the `2bae602da3` repairs: 4,435 pass, 11 skipped, 2 failed (`TestBoardJSONGoldenParity`, `TestCSSClassesDoNotCollideAcrossModules`). The `develop` merge brings the repairs for both.
+- On the merged tree `080b6281c0`: typecheck, 712 scenery and companion TypeScript tests, and 530 dashboard Go tests pass, including `TestGallerySceneryAsset` and the two repaired tests. `wsi18n`, `frontendcontract`, `wswhiteboard` and `go vet` pass. In the scenery and companion node tests 548 pass and 4 fail, all in `companion-thinking-slerp.test.cjs`; the same four fail on plain `develop` `5ad9352a01`. The full dashboard package was not repeated on this tree.
+- `TestSceneryPickerBrowser` passes on `7d26871c08` in worker and main-thread rendering (425 s, under Go's 10 minute limit). With live weather off, the weather, season and city choices change the picture by 4.71 to 79.10 on a 0-255 scale. Fog is still there after a window resize, with a difference of 0.03 against a limit of 2. A stored `meadow` opens pasture, stays in storage and leaves one warning that names both ids.
+- Negative control: with the resize repair taken out, the same test fails at 76.00 on the test file before `57cdf0a6a6`. The repeat on the final test file is pending; its figure goes into the merge request.
+- `TestGalleryLaunchBrowser` still fails at the config snapshot (HTTP 500), as on `develop`. With the fixture repair `3106e0130b` laid over this branch it passes completely. `TestSceneryPortalBrowser` stops at `scenery-portal.browser.cjs:232`, as on `develop`.
+- `TestInsightsWatermarkRestartEmptyModifiedAndNoop`, which failed twice on the trial merge, passed 4 of 4 here. The cause of the earlier failures is unknown.
+
+Follow-ups, not done here. M numbers are the Minor findings of the clearing review.
+
+- M6, first among these: `gal-launch.js:32`. If a scene cannot start on a device, scenery turns off and the picker hides while the failing id stays stored, so another scene is hard to choose. No such device or scene is known.
+- M11: Thaw's winter water is the heaviest shader and has no timing on an integrated GPU.
+- M3: browser tests mount only pasture and thaw, so a shader compile error in the other six scenes would pass.
+- M9: scene time never wraps, so the water in gyeonghoeru and gwangalli can turn streaky after a calculated 3-10 h of drawing.
+- Release the memory of heavy scenes while the gallery is closed.
+- After every window resize the sky refines again although the weather has not changed: 146 extra frames, about 28 s at 6 fps under reduced motion. The picture ends up the same. A tried change that hands the weather back to the same launcher at once cut this to 1-4 frames; it was left out because it only saves background work.
+- M1, M2: the picker test can miss the last scene state when a scene draws very slowly, and a very slow machine could fail a healthy scene.
+- M4: the menu focus, outside press and reload checks sit after the stop at `scenery-portal.browser.cjs:232` and do not run.
+- M5: untested are two quick scene clicks during a pending mount, the neutral scene's DPR exception, and passing `seasonPhase` to the ground.
+- M7: after a resize while the launcher is hidden, reopening can briefly show default weather.
+- M8: the menus' height limit follows the window, so a short panel in a tall window can cut one off.
+- M10: `pow()` can get a slightly negative base in gyeonghoeru and the gwangalli fireworks; at most a rare dark pixel.
+- M12: Alps redraws its cached valley at each new size while a window edge is dragged.
+- M13: Alps refreshes its shadows often while idle, and several scenes probably keep some source geometry after upload.
+- M14: the gallery bundle is 78% larger and carries all eight scenes. It loads only when scenery is on.
+- M15: the Brazilian Portuguese picker label says "paisagem" beside labels that say "cenário".
+- M16, M17: unused exports, draft views and one stale comment; helpers that are duplicated or named after one scene, so a link failure can name the wrong scene.
+- Staged factories for the other grounds, and compiling the rain and snow programs before the first wet frame.
+- The place picker of a second open launcher does not follow a change made in the first.
