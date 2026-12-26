@@ -84,10 +84,11 @@ type LiveSlotOwner interface {
 
 // LiveSnapshotHolder is an optional interface of a SessionSource that reads
 // snapshots through a cache of its own (its change detector): the daemon
-// hands it every hosted copy as well, so its fingerprint and
-// SnapshotUpdatedAt follow the copy, not the file.
+// hands it every hosted copy as well, already parsed, so its fingerprint and
+// SnapshotUpdatedAt follow the copy, not the file. The parse is shared with
+// the daemon's own cache: a holder only reads it.
 type LiveSnapshotHolder interface {
-	SetLiveSnapshot(stateDir, replyID string, snap wslive.Snapshot)
+	SetLiveSnapshot(stateDir, replyID string, live LiveSnapshot)
 	ClearLiveSnapshot(stateDir, replyID string)
 }
 
@@ -246,9 +247,9 @@ func (s *daemonLiveSlot) Publish(snap wslive.Snapshot) {
 		return
 	}
 	previous := d.snapshots.lastKnown(d.dir, s.replyID)
-	changed := d.snapshots.setLive(d.dir, s.replyID, snap, s.folded.Load())
-	if h, ok := d.source.(LiveSnapshotHolder); ok {
-		h.SetLiveSnapshot(d.dir, s.replyID, snap)
+	live, changed := d.snapshots.publishLive(d.dir, s.replyID, snap, s.folded.Load())
+	if h, ok := d.source.(LiveSnapshotHolder); ok && live.valid() {
+		h.SetLiveSnapshot(d.dir, s.replyID, live)
 	}
 	d.live.mu.Unlock()
 	d.planUsage.pushClaude(&snap)

@@ -387,6 +387,13 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
 	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
+	// Set before anything can serve: hosted servers copy the pointer.
+	pprofEnabled := wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv))
+	var profileCalls func() wsdashboard.ProfileCalls
+	if pprofEnabled {
+		host.callTracker = mcp.NewCallTracker()
+		profileCalls = host.callTracker.Snapshot
+	}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -484,7 +491,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: progress.report,
 		Proxy:             host,
-		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Pprof:             pprofEnabled,
+		ProfileCalls:      profileCalls,
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -493,8 +501,10 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Config:               settings,
 		// Warmed after a post-boot delay, then closed by the daemon.
 		RationaleCache: rationaleCache,
-		Worktrees:      sessions,
-		MailWake:       wswake.Mailbox,
+		// Cleared by this function, not by the daemon.
+		RationaleCorpusCache: rationaleCorpusCache,
+		Worktrees:            sessions,
+		MailWake:             wswake.Mailbox,
 		// Best-effort badge data: reads an existing do-state.db only and
 		// never creates one.
 		CommitProvenance: func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance {

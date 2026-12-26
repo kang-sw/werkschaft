@@ -427,3 +427,70 @@ func TestCommitMergePreservesUnresolvedAndVerifierVeto(t *testing.T) {
 		}
 	})
 }
+
+// commitFileDirectoryRelationship guards what a merge commit may include, so
+// each case pins the exact boundary of "one path is a directory of the other",
+// with the tracked entry placed in each of the four trees the caller passes.
+func TestCommitFileDirectoryRelationship(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, tracked string
+		want                bool
+	}{
+		{"path is parent of tracked file", "a/b", "a/b/c", true},
+		{"path is ancestor several levels up", "a", "a/b/c", true},
+		{"path is child of tracked file", "a/b/c", "a/b", true},
+		{"file named like a tracked directory", "shape", "shape/child.txt", true},
+		{"file inside a tracked file name", "shape/child.txt", "shape", true},
+		{"same path", "a/b", "a/b", false},
+		{"sibling sharing a prefix", "a/b", "a/bc", false},
+		{"sibling sharing a prefix reversed", "a/bc", "a/b", false},
+		{"child of sibling sharing a prefix", "a/b", "a/bc/d", false},
+		{"tracked sibling of the parent sharing a prefix", "a/bc/d", "a/b", false},
+		{"suffix match only", "b", "a/b", false},
+		{"unrelated path without slash", "x", "a/b", false},
+		{"path with trailing slash against file", "a/", "a", true},
+		{"tracked trailing slash against file", "a", "a/", true},
+		{"path with trailing slash against child", "a/", "a/b", false},
+		{"identical trailing slash", "a/", "a/", false},
+		{"empty path", "", "a/b", false},
+		{"empty tracked path", "a/b", "", false},
+		{"both empty", "", "", false},
+		{"empty path against leading slash", "", "/a", true},
+		{"leading slash against empty tracked path", "/a", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for position, tree := range []string{"base", "head", "incoming", "index"} {
+				trees := make([]map[string]commitTreeEntry, 4)
+				trees[position] = map[string]commitTreeEntry{tc.tracked: {}}
+				if got := commitFileDirectoryRelationship(tc.path, trees...); got != tc.want {
+					t.Errorf("%s tree: relationship(%q, %q) = %v, want %v", tree, tc.path, tc.tracked, got, tc.want)
+				}
+			}
+		})
+	}
+	t.Run("empty trees", func(t *testing.T) {
+		empty := map[string]commitTreeEntry{}
+		if commitFileDirectoryRelationship("a/b", empty, empty, empty, empty) {
+			t.Fatal("empty trees reported a relationship")
+		}
+	})
+}
+
+// The check runs once per staged path over every tree entry, so it must not
+// allocate per entry. Paths exceed the 32-byte stack buffer that would hide a
+// short concatenation.
+func TestCommitFileDirectoryRelationshipDoesNotAllocate(t *testing.T) {
+	dir := "some/deeply/nested/directory/with/a/long/name/"
+	tree := map[string]commitTreeEntry{}
+	for i := range 1000 {
+		tree[fmt.Sprintf("%sfile-%04d.go", dir, i)] = commitTreeEntry{}
+	}
+	path := dir + "not-tracked-but-just-as-long.go"
+	if allocs := testing.AllocsPerRun(10, func() {
+		if commitFileDirectoryRelationship(path, tree, tree, tree, tree) {
+			t.Error("unrelated path reported a relationship")
+		}
+	}); allocs != 0 {
+		t.Fatalf("allocations = %v, want 0", allocs)
+	}
+}
