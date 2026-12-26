@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -878,6 +879,16 @@ type companionPoolAdapter struct {
 
 func (a companionPoolAdapter) SupportsHarness(harness string) bool {
 	return a.pool != nil && a.pool.SupportsHarness(harness)
+}
+
+// InvalidateHarness evicts only harness's warm pool slots for the harness
+// update stop. An empty harness evicts nothing here: the pool reads it as
+// every harness, which the update helper must never request.
+func (a companionPoolAdapter) InvalidateHarness(harness string) int {
+	if a.pool == nil || strings.TrimSpace(harness) == "" {
+		return 0
+	}
+	return a.pool.InvalidateHarness(harness)
 }
 
 func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.CompanionEphemeralRequest) (string, error) {

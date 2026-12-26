@@ -86,7 +86,7 @@ const (
 // registered key as ws-mcp's own, so it skips these.
 var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.ConfigKeyWeatherEnabled: {}, wsdashboard.ConfigKeyWeatherLocationMode: {}, wsdashboard.ConfigKeyWeatherCity: {}, wsdashboard.ConfigKeyWeatherCoords: {}, wsdashboard.ConfigKeyWeatherProvider: {},
-	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {}, wsdashboard.ConfigKeyDevSourceSwapEnabled: {},
+	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {}, wsdashboard.ConfigKeyDevSourceSwapEnabled: {}, wsdashboard.ConfigKeyHarnessUpdateCheckEnabled: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
 	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionMessengerThemeKey: {}, wsdashboard.CompanionWindowModeKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},

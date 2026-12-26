@@ -469,6 +469,24 @@ func TestDaemonCurlExtChatPrivacy(t *testing.T) {
 	}
 }
 
+func TestDaemonCurlRefusesHarnessUpdateRoutesForEveryMethod(t *testing.T) {
+	d := &Daemon{}
+	for _, path := range []string{
+		"/api/updates", "/api/updates/", "/api/updates/check", "/API/Updates/Check", "/api/%75pdates",
+		"/api//updates/./check", "/api/harness", "/api/harness/", "/api/harness/claude/stop",
+		"/api/harness/claude/update", "/API/HARNESS/claude/UPDATE", "/api/%68arness/claude/update",
+		"/api/harness/claude%2Fupdate", "/api/harness/x/y/z",
+	} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "DELETE"} {
+			_, err := d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: method, Path: path})
+			control, ok := IsDaemonControlError(err)
+			if !ok || control.Code != "forbidden_path" {
+				t.Errorf("%s %s: %v", method, path, err)
+			}
+		}
+	}
+}
+
 func TestDaemonCurlRefusesInsightsForEveryMethod(t *testing.T) {
 	d := &Daemon{}
 	for _, path := range []string{"/insights", "/insights/child", "/api/insights", "/api/insights/reports", "/api/insights/jobs/abc", "/API/INSIGHTS/REPORTS", "/%69nsights"} {

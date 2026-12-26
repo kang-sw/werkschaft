@@ -475,3 +475,39 @@ func TestDeprecatedTinyHiddenFromDiscoveryButWritable(t *testing.T) {
 		t.Fatalf("config.get classifier after reset = %+v, want cleared", got)
 	}
 }
+
+func TestSettingsHarnessUpdateCheckGlobalOnlyDefaultTrue(t *testing.T) {
+	dashboardServer(t, dashboardPackages[0].own+";"+dashboardPackages[0].dashboard)
+	r := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	const key = "dashboard.harness_update_check_enabled"
+	if err := r.Set(key, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err == nil {
+		t.Fatal("project scope accepted")
+	}
+	if err := r.Set(key, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(dashboardPackages[0].dashboard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Keys []struct {
+			Key          string `json:"key"`
+			Default      any    `json:"default"`
+			DefaultScope string `json:"default_scope"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range manifest.Keys {
+		if k.Key != key {
+			continue
+		}
+		if d, ok := k.Default.(bool); !ok || !d || k.DefaultScope != "global" {
+			t.Fatalf("declaration = %+v, want default true at global scope", k)
+		}
+		return
+	}
+	t.Fatal("manifest key missing")
+}

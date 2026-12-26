@@ -24,6 +24,13 @@
       "description": "Allows the dashboard daemon's runtime live dev-source swap API in release builds. Dev builds always allow swaps. Only the global value applies, read on each swap request without a restart. Revert and EMS recovery are never gated by this setting."
     },
     {
+      "key": "dashboard.harness_update_check_enabled",
+      "type": "boolean",
+      "default": true,
+      "default_scope": "global",
+      "description": "When true, the dashboard daemon may ask the public release sources whether newer Claude and Codex builds exist, automatically at most once a day; Antigravity is never checked remotely. When false, every remote update check is blocked, including a manually forced one, while rescanning the versions installed on this machine still works. Only the global value applies: a project, repo, or session value is refused on write and ignored, and the value is read on each check without a restart."
+    },
+    {
       "key": "dashboard.lan_enabled",
       "type": "boolean",
       "default": false,

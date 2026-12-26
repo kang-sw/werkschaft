@@ -76,8 +76,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+56 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 56 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+57 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 57 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
