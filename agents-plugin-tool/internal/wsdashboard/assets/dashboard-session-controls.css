@@ -250,7 +250,7 @@
 .d-session-controls .d-sc-footer { margin: 9px 2px 0; font-size: 10.5px; color: var(--wb-muted-fg); }
 
 /* WsHoldConfirm supplies the duration and cancels on leave or lost focus. */
-.d-session-controls .d-hold-btn { position: relative; overflow: hidden; isolation: isolate; user-select: none; }
+.d-session-controls .d-hold-btn { position: relative; overflow: hidden; isolation: isolate; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .d-session-controls .d-hold-btn.d-hold-active::before {
   content: "";
   position: absolute;

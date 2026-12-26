@@ -364,7 +364,7 @@ export function createWorkflowModeBanner(
     // Without the hold control, applying stays off rather than firing on a click.
     applyBtn.disabled = busy || !applyHold;
     if (busy) applyBtn.setAttribute("aria-busy", "true");
-    else {
+    else if (applyHold) {
       applyBtn.setAttribute("title", holdHint);
       applyBtn.setAttribute("aria-description", holdHint);
     }

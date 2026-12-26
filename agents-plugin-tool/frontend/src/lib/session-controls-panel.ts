@@ -144,18 +144,18 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   // A live change compacts the session, so it needs a hold. A draft has
   // nothing to compact and keeps the plain click.
-  const compacting = new Map<Row, HoldController>();
-  function bindCompacting(target: Row, key: Exclude<ControlKey, "extChat">) {
-    if (draft) return bind(target, key);
-    const controller = holds?.attach(target.el, {
+  const compacting = new Map<HTMLButtonElement, HoldController>();
+  function bindCompacting(el: HTMLButtonElement, confirm: () => void) {
+    if (draft) return el.addEventListener("click", confirm, { signal });
+    const controller = holds?.attach(el, {
       duration: COMPACTION_HOLD_MS,
       rejectText: tr("js.hold.hint"),
-      onConfirm: (_, held) => { if (held) toggle(target, key); },
+      onConfirm: (_, held) => { if (held) confirm(); },
     });
-    if (controller) compacting.set(target, controller);
+    if (controller) compacting.set(el, controller);
   }
   if (draft) bind(board, "whiteboardOnly");
-  bindCompacting(sidecar, "whiteboardSidecar");
+  bindCompacting(sidecar.el, () => toggle(sidecar, "whiteboardSidecar"));
   bind(preRouter, "userMessagePreRouter");
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
@@ -191,7 +191,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
 
   function draw(target: Row, checked: boolean, disabled: boolean, hint: string, description = hint) {
     const { el } = target;
-    if (disabled || el.getAttribute("aria-checked") !== String(checked)) compacting.get(target)?.cancel();
+    if (disabled || el.getAttribute("aria-checked") !== String(checked)) compacting.get(el)?.cancel();
     if (el.disabled !== disabled) el.disabled = disabled;
     if (target !== chat) attr(el, "aria-checked", String(checked));
     text(target.hint, hint);
@@ -331,9 +331,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const sidecarHint = !s.sidecarSupported ? unsupported
       : tr(s.sidecarBusy ? "js.controls.sidecar_busy" : "js.controls.sidecar_hint");
     // Hiding the parent only hides the row by inheritance, so disable it too.
-    draw(sidecar, on && s.whiteboardSidecar,
-      !on || s.busy || !s.sidecarSupported || s.sidecarBusy || (!draft && !compacting.has(sidecar)),
-      sidecarHint, draft ? sidecarHint : sidecarHint + " · " + tr("js.hold.hint"));
+    const sidecarDisabled = !on || s.busy || !s.sidecarSupported || s.sidecarBusy || (!draft && !compacting.has(sidecar.el));
+    draw(sidecar, on && s.whiteboardSidecar, sidecarDisabled, sidecarHint,
+      draft || sidecarDisabled ? sidecarHint : sidecarHint + " · " + tr("js.hold.hint"));
     draw(dashboard, s.dashboardControl, s.busy || !s.dashboardSupported,
       s.dashboardSupported ? tr("js.controls.dashboard_hint") : unsupported,
       s.dashboardSupported ? tr("js.dc.desc") : unsupported);
