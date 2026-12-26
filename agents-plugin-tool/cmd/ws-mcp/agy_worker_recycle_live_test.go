@@ -1602,13 +1602,13 @@ func recycleTurnDone(rec wsagent.Record) (bool, string) {
 	return true, ""
 }
 
-// recycleCapProbe POSTs /agents/by-token/list directly to the daemon
+// recycleCapProbe POSTs /agents/by-token/agent.list directly to the daemon
 // base (never through the counting proxy) with the given capability.
 func recycleCapProbe(t *testing.T, fx *recycleFixture, capability string) int {
 	t.Helper()
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.daemonBase+"/agents/by-token/list", strings.NewReader(`{}`))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.daemonBase+"/agents/by-token/agent.list", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatalf("capability probe request build failed (%s)", recycleErrClass(err))
 	}

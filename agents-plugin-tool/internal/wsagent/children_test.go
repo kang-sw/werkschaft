@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -85,6 +86,12 @@ func (h *harness) tokenCallFrom(remote, token, op string, body any) (int, string
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return h.tokenPost(remote, token, op, raw)
+}
+
+// tokenPost posts raw, which need not be valid JSON, to the token route's op.
+func (h *harness) tokenPost(remote, token, op string, raw []byte) (int, string) {
+	h.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, RoutePrefix+"/"+tokenRoute+"/"+op, bytes.NewReader(raw))
 	req.RemoteAddr = remote
 	req.Host = "127.0.0.1:7777"
@@ -95,6 +102,16 @@ func (h *harness) tokenCallFrom(remote, token, op string, body any) (int, string
 	rec := httptest.NewRecorder()
 	h.runner.Handler().ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
+}
+
+// tokenWith rebinds conversation id's token under allowlist, voiding its last.
+func (h *harness) tokenWith(id, allowlist string) string {
+	h.t.Helper()
+	token, _ := h.runner.issueToken(id, allowlist)
+	if token == "" {
+		h.t.Fatal("no token issued")
+	}
+	return token
 }
 
 // parentWait exercises report delivery through the shared wait implementation.
@@ -258,13 +275,13 @@ func TestCapabilityTokenGoesToSpawnedWorkersOnly(t *testing.T) {
 	}
 
 	// A token is drawn at every process start; the last one is void.
-	if code, _ := h.tokenCall(first, "list", nil); code != http.StatusOK {
+	if code, _ := h.tokenCall(first, "agent.list", nil); code != http.StatusOK {
 		t.Fatalf("the live token lists: %d", code)
 	}
 	if _, err := h.runner.Stop(w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := h.tokenCall(first, "list", nil); code != http.StatusUnauthorized {
+	if code, _ := h.tokenCall(first, "agent.list", nil); code != http.StatusUnauthorized {
 		t.Fatalf("an ended process's token is void: %d", code)
 	}
 	if _, err := h.runner.Send(w.ID, "again"); err != nil {
@@ -274,7 +291,7 @@ func TestCapabilityTokenGoesToSpawnedWorkersOnly(t *testing.T) {
 	if second == "" || second == first {
 		t.Fatalf("a new start draws a new token: %q", second)
 	}
-	if code, _ := h.tokenCall(second, "list", nil); code != http.StatusOK {
+	if code, _ := h.tokenCall(second, "agent.list", nil); code != http.StatusOK {
 		t.Fatalf("the new token lists: %d", code)
 	}
 }
@@ -1137,7 +1154,9 @@ func TestCancelledMessageLeavesNoChildOpen(t *testing.T) {
 
 func TestRemovedLegacyTokenOpsReturnNotFound(t *testing.T) {
 	h, _ := childHarness(t)
-	_, _, token, gc, _ := workerWithChild(t, h)
+	w, _, _, gc, _ := workerWithChild(t, h)
+	// The history handlers need their pi.* tools named.
+	token := h.tokenWith(w.ID, "agent.spawn,pi.list,pi.transcript")
 	for _, op := range []string{"spawn", "send", "stop", "wait"} {
 		code, body := h.tokenCall(token, op, map[string]any{"id": gc.ID})
 		if code != http.StatusNotFound || !strings.Contains(body, "unknown agent route") {
@@ -1249,5 +1268,490 @@ func TestNonCollectionWorkerSupersedesInterimOnSingleChildReport(t *testing.T) {
 	h.settledLoop(w)
 	if rec := h.record(w); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
 		t.Fatalf("worker record = %+v", rec)
+	}
+}
+
+const allowlistRefusal = "not in this worker's tool allowlist"
+
+// tokenOpCases is every token route op with the tools that admit it, written
+// out by hand so that a wrong production row cannot agree with itself.
+// noDecode marks an op that reads no body.
+var tokenOpCases = []struct {
+	op       string
+	accepted []string
+	noDecode bool
+}{
+	{op: "agent.spawn", accepted: []string{"agent.spawn"}},
+	{op: "agent.spawn_batch", accepted: []string{"agent.spawn_batch"}},
+	{op: "agent.spawn_playbook", accepted: []string{"agent.spawn_playbook"}},
+	{op: "agent.collection_release", accepted: []string{"agent.collection_release"}},
+	{op: "agent.interrupt", accepted: []string{"agent.interrupt"}},
+	{op: "agent.list", accepted: []string{"agent.list"}},
+	{op: "agent.grant", accepted: []string{"agent.grant"}},
+	{op: "agent.revoke", accepted: []string{"agent.revoke"}},
+	{op: "agent.tiers", accepted: []string{"agent.tiers", "agent.spawn", "agent.spawn_batch"}},
+	{op: "compact", accepted: []string{"compact"}},
+	{op: "worktree.children", accepted: []string{"worktree.release", "worktree.acquire", "worktree.remove"}},
+	{op: "worktree.released", accepted: []string{"worktree.release"}},
+	{op: "list", accepted: []string{"pi.list"}, noDecode: true},
+	{op: "transcript", accepted: []string{"pi.transcript"}},
+}
+
+// requireAdmitted posts a malformed body: an admitted call reaches the op's
+// body decode (400), or its answer when it reads none, with no side effect.
+func requireAdmitted(t *testing.T, h *harness, token, op string, noDecode bool) {
+	t.Helper()
+	want := http.StatusBadRequest
+	if noDecode {
+		want = http.StatusOK
+	}
+	if code, body := h.tokenPost("127.0.0.1:5555", token, op, []byte("{")); code != want {
+		t.Fatalf("%s admitted = %d %s, want %d", op, code, body, want)
+	}
+}
+
+func requireRefused(t *testing.T, code int, body, op string, accepted ...string) {
+	t.Helper()
+	if code != http.StatusForbidden || !strings.Contains(body, allowlistRefusal) || !strings.Contains(body, op) || strings.Contains(body, "unknown agent route") {
+		t.Fatalf("%s = %d %s, want the 403 allowlist refusal", op, code, body)
+	}
+	for _, tool := range accepted {
+		if !strings.Contains(body, tool) {
+			t.Fatalf("%s refusal does not name %s: %s", op, tool, body)
+		}
+	}
+}
+
+// allowlistHolder is a running lead's child to rebind tokens for.
+func allowlistHolder(t *testing.T) (*harness, string) {
+	t.Helper()
+	h, _ := agentHarness(t, nil)
+	w, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+	return h, w
+}
+
+func stubPlaybookRender(_ AgentCaller, _ AgentPlaybookRef, resolve func(string) (string, error)) (AgentPlaybook, error) {
+	_, err := resolve("claude.small")
+	return AgentPlaybook{Role: "leaf", Bind: func(string) string { return "Work." }}, err
+}
+
+func TestTokenAllowlistRefusesNoDelegateSpawns(t *testing.T) {
+	h, _ := agentHarness(t, func(o *Options) {
+		o.RenderAgentPlaybook = stubPlaybookRender
+		o.Keys = webResearchKeys{o.Keys.(*fakeKeys)} // playbook spawns mint child keys
+	})
+	w, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{
+		Prompt: "work", Tier: "medium", Authority: "workdir-write", SystemPrompt: PlaybookNoDelegatesMarker + "\nleaf",
+	})
+	spec := h.backend.waitProcStart(t, 0)
+	allowed := strings.Split(spec.WSMCP.Env[EnvAllowedTools], ",")
+	if slices.Contains(allowed, "agent.spawn") || slices.Contains(allowed, AgentSpawnBatchTool) || slices.Contains(allowed, AgentSpawnPlaybookTool) ||
+		!slices.Contains(allowed, "agent.list") || !slices.Contains(allowed, "agent.interrupt") {
+		t.Fatalf("no-delegate allowlist = %v", allowed)
+	}
+	token := h.token(0)
+	plain := AgentSpawnRequest{Prompt: "child", Tier: "claude.small", Authority: "read-only"}
+	spawns := []struct {
+		op   string
+		body any
+	}{
+		{"agent.spawn", plain},
+		{AgentSpawnBatchTool, AgentBatchRequest{Agents: []AgentBatchItem{{Spawn: &plain}}}},
+		{AgentSpawnPlaybookTool, AgentPlaybookSpawnRequest{Playbook: "probe", Prompt: "child", Authority: "read-only"}},
+	}
+	for _, tc := range spawns {
+		code, body := h.tokenCall(token, tc.op, tc.body)
+		requireRefused(t, code, body, tc.op, tc.op)
+	}
+	if n, kids := h.backend.startCount(), h.runner.AgentList(h.holderOf(w)); n != 1 || len(kids) != 0 {
+		t.Fatalf("refused spawns made %d starts and %d children", n, len(kids))
+	}
+	if code, body := h.tokenCall(token, "agent.list", nil); code != http.StatusOK || !strings.Contains(body, `"agents"`) {
+		t.Fatalf("agent.list = %d %s", code, body)
+	}
+	if code, body := h.tokenCall(token, "agent.interrupt", map[string]any{"address": "id:nosuchagent"}); code != http.StatusNotFound || !strings.Contains(body, "is not an agent this session spawned") {
+		t.Fatalf("agent.interrupt = %d %s", code, body)
+	}
+
+	// The same bodies start children once the tools are named.
+	token = h.tokenWith(w, "agent.spawn,agent.spawn_batch,agent.spawn_playbook")
+	for i, tc := range spawns {
+		if code, body := h.tokenCall(token, tc.op, tc.body); code != http.StatusCreated {
+			t.Fatalf("%s with its tool = %d %s", tc.op, code, body)
+		}
+		h.backend.waitProc(t, i+1).nextSent(t)
+	}
+	if kids := h.runner.AgentList(h.holderOf(w)); len(kids) != len(spawns) {
+		t.Fatalf("allowed spawns made %d children", len(kids))
+	}
+}
+
+func TestTokenAllowlistPerOp(t *testing.T) {
+	var ops []string
+	universe := slices.Clone(AgentWSTools)
+	for _, tc := range tokenOpCases {
+		ops = append(ops, tc.op)
+		universe = append(universe, tc.accepted...)
+	}
+	slices.Sort(ops)
+	if want := slices.Sorted(maps.Keys(tokenOpTools)); !slices.Equal(ops, want) {
+		t.Fatalf("test rows %v, route rows %v: every op needs a row", ops, want)
+	}
+	slices.Sort(universe)
+	universe = slices.Compact(universe)
+
+	h, w := allowlistHolder(t)
+	for _, tc := range tokenOpCases {
+		t.Run(tc.op, func(t *testing.T) {
+			h.t = t
+			for _, tool := range tc.accepted {
+				requireAdmitted(t, h, h.tokenWith(w, tool), tc.op, tc.noDecode)
+			}
+			others := slices.DeleteFunc(slices.Clone(universe), func(name string) bool { return slices.Contains(tc.accepted, name) })
+			token := h.tokenWith(w, strings.Join(others, ","))
+			for _, raw := range []string{"{}", "{"} {
+				code, body := h.tokenPost("127.0.0.1:5555", token, tc.op, []byte(raw))
+				requireRefused(t, code, body, tc.op, tc.accepted...)
+			}
+		})
+	}
+}
+
+// No forwarder reads the tiers for agent.spawn_playbook.
+func TestTokenAllowlistTiersRefusesPlaybookOnly(t *testing.T) {
+	h, w := allowlistHolder(t)
+	code, body := h.tokenCall(h.tokenWith(w, "agent.spawn_playbook"), "agent.tiers", nil)
+	requireRefused(t, code, body, "agent.tiers")
+}
+
+func TestTokenAllowlistEmptyIsUnrestricted(t *testing.T) {
+	h, w := allowlistHolder(t)
+	for _, allowlist := range []string{"", ",", " , "} {
+		token := h.tokenWith(w, allowlist)
+		for _, tc := range tokenOpCases {
+			requireAdmitted(t, h, token, tc.op, tc.noDecode)
+		}
+	}
+}
+
+func TestTokenAllowlistUnknownOpAndExactNames(t *testing.T) {
+	h, w := allowlistHolder(t)
+	for _, allowlist := range []string{"", "agent.list,agent.nosuch"} {
+		if code, body := h.tokenCall(h.tokenWith(w, allowlist), "agent.nosuch", nil); code != http.StatusNotFound || !strings.Contains(body, "unknown agent route") {
+			t.Fatalf("unknown op under %q = %d %s", allowlist, code, body)
+		}
+	}
+	if code, body := h.tokenCall(h.tokenWith(w, " agent.list "), "agent.list", nil); code != http.StatusOK {
+		t.Fatalf("a padded name = %d %s", code, body)
+	}
+	for _, allowlist := range []string{"agent.lis", "agent.list2", "Agent.List"} {
+		code, body := h.tokenCall(h.tokenWith(w, allowlist), "agent.list", nil)
+		requireRefused(t, code, body, "agent.list")
+	}
+}
+
+func TestTokenAllowlistRefusalHasNoSideEffect(t *testing.T) {
+	// none admits none of the ops below.
+	const none = "agent.list"
+	refused := func(t *testing.T, h *harness, holder, op string, body any) {
+		t.Helper()
+		code, out := h.tokenCall(h.tokenWith(holder, none), op, body)
+		requireRefused(t, code, out, op)
+	}
+	allowed := func(t *testing.T, h *harness, holder, op string, body any) string {
+		t.Helper()
+		code, out := h.tokenCall(h.tokenWith(holder, op), op, body)
+		if code != http.StatusOK {
+			t.Fatalf("%s with its tool = %d %s", op, code, out)
+		}
+		return out
+	}
+
+	t.Run("agent.interrupt", func(t *testing.T) {
+		h, w := allowlistHolder(t)
+		child, p := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "read-only"})
+		body := map[string]any{"address": AgentAddress(child)}
+		refused(t, h, w, "agent.interrupt", body)
+		h.runner.conv(child).do(func() {})
+		if n := procInterrupts(p); n != 0 {
+			t.Fatalf("a refused interrupt interrupted %d turns", n)
+		}
+		allowed(t, h, w, "agent.interrupt", body)
+		eventually(t, "the turn interrupted", func() bool { return procInterrupts(p) == 1 })
+	})
+
+	t.Run("agent.grant and agent.revoke", func(t *testing.T) {
+		h, w := allowlistHolder(t)
+		child, _ := h.agentRunning(h.holderOf(w), AgentSpawnRequest{Prompt: "child", Tier: "small", Authority: "read-only"})
+		grants := func() capabilityGrants {
+			return h.runner.grantsOf(child, wsdashboard.SessionDir(h.dir, child))
+		}
+		grant := AgentGrantRequest{Address: AgentAddress(child), ExtraCommands: []string{"make"}}
+		refused(t, h, w, "agent.grant", grant)
+		if g := grants(); len(g.Active) != 0 || g.NextID != 0 {
+			t.Fatalf("a refused grant wrote %+v", g)
+		}
+		allowed(t, h, w, "agent.grant", grant)
+		g := grants()
+		if len(g.Active) != 1 {
+			t.Fatalf("the grant wrote %+v", g)
+		}
+		revoke := AgentRevokeRequest{Address: AgentAddress(child), GrantID: g.Active[0].ID}
+		refused(t, h, w, "agent.revoke", revoke)
+		if g := grants(); len(g.Active) != 1 {
+			t.Fatalf("a refused revoke left %+v", g)
+		}
+		allowed(t, h, w, "agent.revoke", revoke)
+		if g := grants(); len(g.Active) != 0 {
+			t.Fatalf("the revoke left %+v", g)
+		}
+	})
+
+	t.Run("agent.collection_release", func(t *testing.T) {
+		h, w := allowlistHolder(t)
+		n := h.backend.startCount()
+		out, err := h.runner.AgentSpawnBatch(h.holderOf(w), AgentBatchRequest{Collect: true, Agents: []AgentBatchItem{collectionItem("alpha")}}, nil)
+		if err != nil || out.Collection == nil {
+			t.Fatalf("batch = %+v, %v", out, err)
+		}
+		h.backend.waitProc(t, n).nextSent(t)
+		id := out.Collection.ID
+		held := func() bool { return strings.Contains(h.runner.CollectionRestoreState(w), id) }
+		if !held() {
+			t.Fatal("the collection is not held before the release")
+		}
+		body := map[string]any{"id": id}
+		refused(t, h, w, "agent.collection_release", body)
+		if !held() {
+			t.Fatal("a refused release dropped the collection")
+		}
+		allowed(t, h, w, "agent.collection_release", body)
+		if held() {
+			t.Fatal("the release kept the collection")
+		}
+	})
+
+	t.Run("compact", func(t *testing.T) {
+		h, _ := agentHarness(t, nil)
+		// The fake claude backend compacts only through ws-managed rotation.
+		resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)
+		if err := resolver.Set(wsconfig.ItemCompactionWorkerMode+"."+BackendClaude, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		w, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+		c := h.runner.conv(w)
+		pending := func() (queued bool) {
+			c.do(func() { queued = c.compactPending != nil || c.compacting || c.compactCommand })
+			return queued
+		}
+		body := map[string]any{}
+		refused(t, h, w, "compact", body)
+		if pending() {
+			t.Fatal("a refused compact queued a compaction")
+		}
+		var res CompactResult
+		if out := allowed(t, h, w, "compact", body); json.Unmarshal([]byte(out), &res) != nil || res.Status != "queued" || !pending() {
+			t.Fatalf("compact = %s", out)
+		}
+	})
+
+	t.Run("worktree.released", func(t *testing.T) {
+		h, clk, wt, _ := releaseHarness(t)
+		lead := h.leadCaller()
+		victim, vp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "running", Tier: "medium", Authority: "workdir-write", Worktree: wt})
+		w, wp := h.agentRunning(lead, AgentSpawnRequest{Prompt: "worker", Tier: "medium", Authority: "workdir-write"})
+		at := releaseAfterBindings(t, clk, wt)
+		body := map[string]any{"worktree": wt, "released_at": at.Format(time.RFC3339Nano)}
+		refused(t, h, w, "worktree.released", body)
+		c := h.runner.conv(victim)
+		c.do(func() {})
+		if c.released() != "" || h.state(victim).Status == StatusClosed || h.runner.knownCheckoutRelease(canonicalWorktreePath(wt)).ok {
+			t.Fatal("a refused notice ended the binding")
+		}
+		code, out := h.tokenCall(h.tokenWith(w, "worktree.release"), "worktree.released", body)
+		if code != http.StatusOK || h.state(victim).Status != StatusClosed {
+			t.Fatalf("the notice with its tool = %d %s", code, out)
+		}
+		vp.reply("done")
+		wp.reply("done")
+	})
+}
+
+func TestTokenAllowlistWorktreeChildrenClose(t *testing.T) {
+	for _, tc := range []struct {
+		name, allowlist string
+		closes          bool
+	}{
+		{name: "acquire only", allowlist: "worktree.acquire"},
+		{name: "remove only", allowlist: "worktree.remove"},
+		{name: "release", allowlist: "worktree.release", closes: true},
+		{name: "empty", allowlist: "", closes: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, parent, child, p := releaseIdleFixture(t, nil)
+			token := h.tokenWith(parent, tc.allowlist)
+			code, body := h.tokenCall(token, "worktree.children", map[string]any{"worktree": h.root})
+			if code != http.StatusOK || !strings.Contains(body, AgentAddress(child)) {
+				t.Fatalf("read = %d %s", code, body)
+			}
+			code, body = h.tokenCall(token, "worktree.children", map[string]any{"worktree": h.root, "close_owned_idle": true})
+			if tc.closes {
+				if code != http.StatusOK || h.record(child).ClosedAt == "" || !p.isClosed() {
+					t.Fatalf("close = %d %s", code, body)
+				}
+				return
+			}
+			requireRefused(t, code, body, "worktree.children close_owned_idle", "worktree.release")
+			if h.record(child).ClosedAt != "" || p.isClosed() {
+				t.Fatal("a refused close closed the idle child")
+			}
+		})
+	}
+}
+
+// tokenVerdicts posts a malformed body to every token op, so no op acts, and
+// reports which ones the allowlist check admits.
+func tokenVerdicts(t *testing.T, r *Runner, token string) map[string]bool {
+	t.Helper()
+	h := &harness{t: t, runner: r}
+	admitted := map[string]bool{}
+	for _, tc := range tokenOpCases {
+		code, body := h.tokenPost("127.0.0.1:5555", token, tc.op, []byte("{"))
+		if code == http.StatusForbidden {
+			requireRefused(t, code, body, tc.op, tc.accepted...)
+			continue
+		}
+		requireAdmitted(t, h, token, tc.op, tc.noDecode)
+		admitted[tc.op] = true
+	}
+	return admitted
+}
+
+// A worker keeps its token and its allowlist over a daemon restart: the next
+// daemon answers every op as the last one did. Only a record that never saved
+// an allowlist leaves its holder unrestricted.
+func TestTokenAllowlistSurvivesDaemonRestart(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, _ := workerRecoveryHarness(t, backend)
+			id, holder := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
+			saved := h.record(id)
+			token, allowlist := saved.Capability, saved.MCPEnv[EnvAllowedTools]
+			if token == "" || allowlist == "" {
+				t.Fatalf("record saved token=%v allowlist=%q", token != "", allowlist)
+			}
+			restart := func() string {
+				t.Helper()
+				h.runner.Close()
+				h.holders.restart()
+				h.startAt("http://127.0.0.1:1")
+				wait(t, "holder scan after restart", h.runner.rejoined)
+				waitRejoinedReplayFinished(t, h, id, "the rejoined worker's replay")
+				if rec := h.record(id); rec.HolderID != holder || rec.Capability != token {
+					t.Fatalf("rejoin kept holder=%v token=%v", rec.HolderID == holder, rec.Capability == token)
+				}
+				_, bound, err := h.runner.tokenHolder(token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return bound
+			}
+
+			before := tokenVerdicts(t, h.runner, token)
+			if !before["agent.list"] || before["list"] {
+				t.Fatalf("launch allowlist admits %v, want agent.list and not list", before)
+			}
+			if bound := restart(); bound != allowlist {
+				t.Fatalf("restored allowlist = %q, want %q", bound, allowlist)
+			}
+			if after := tokenVerdicts(t, h.runner, token); !maps.Equal(after, before) {
+				t.Fatalf("restored token admits %v, want %v", after, before)
+			}
+
+			c := h.runner.conv(id)
+			c.do(func() { c.update(func(rec *Record) { rec.MCPEnv = nil }) })
+			if bound := restart(); bound != "" {
+				t.Fatalf("allowlist of a record without one = %q", bound)
+			}
+			if after := tokenVerdicts(t, h.runner, token); len(after) != len(tokenOpCases) {
+				t.Fatalf("record without an allowlist admits %v, want every op", after)
+			}
+		})
+	}
+}
+
+// A holder restored from a record keeps the allowlist its mcp_env persisted.
+func TestTokenAllowlistRestoredHolder(t *testing.T) {
+	h, w := allowlistHolder(t)
+	restore := func(t *testing.T, token string, mcpEnv map[string]string) {
+		t.Helper()
+		stored := map[string]any{"reply_id": w, "capability_secret": token}
+		if mcpEnv != nil {
+			stored["mcp_env"] = mcpEnv
+		}
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec Record
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.ReplyID != w || rec.Capability != token || len(rec.MCPEnv) != len(mcpEnv) {
+			t.Fatal("the persisted field names no longer decode")
+		}
+		h.runner.restoreToken(rec)
+	}
+
+	t.Run("recorded allowlist", func(t *testing.T) {
+		h.t = t
+		const token = "dummy-restored-recorded"
+		restore(t, token, map[string]string{EnvAllowedTools: strings.Join(AgentWSTools, ",")})
+		for _, op := range []string{"agent.list", "agent.tiers"} {
+			if code, body := h.tokenCall(token, op, nil); code != http.StatusOK {
+				t.Fatalf("%s = %d %s", op, code, body)
+			}
+		}
+		if code, body := h.tokenCall(token, "worktree.children", map[string]any{"worktree": h.root}); code != http.StatusOK {
+			t.Fatalf("worktree.children = %d %s", code, body)
+		}
+		code, body := h.tokenCall(token, "list", nil)
+		requireRefused(t, code, body, "list", "pi.list")
+	})
+
+	for name, mcpEnv := range map[string]map[string]string{
+		"no mcp_env":         nil,
+		"no allowlist entry": {"WS_MCP_OTHER": "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h.t = t
+			token := "dummy-restored-" + strings.ReplaceAll(name, " ", "-")
+			restore(t, token, mcpEnv)
+			for _, tc := range tokenOpCases {
+				requireAdmitted(t, h, token, tc.op, tc.noDecode)
+			}
+		})
+	}
+}
+
+func TestTokenAllowlistKeepsAuthorityCaps(t *testing.T) {
+	h, _ := agentHarness(t, nil)
+	w, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
+	token := h.tokenWith(w, "agent.spawn")
+	for _, tc := range []struct {
+		req  AgentSpawnRequest
+		want string
+	}{
+		{AgentSpawnRequest{Prompt: "child", Tier: "claude.small", Authority: "workdir-write"}, "is above this session's own level"},
+		{AgentSpawnRequest{Prompt: "child", Tier: "claude.large", Authority: "read-only"}, "is above this conversation's own tier"},
+	} {
+		code, body := h.tokenCall(token, "agent.spawn", tc.req)
+		if code != http.StatusForbidden || !strings.Contains(body, tc.want) || strings.Contains(body, allowlistRefusal) {
+			t.Fatalf("capped spawn = %d %s, want %q", code, body, tc.want)
+		}
+	}
+	if n, kids := h.backend.startCount(), h.runner.AgentList(h.holderOf(w)); n != 1 || len(kids) != 0 {
+		t.Fatalf("capped spawns made %d starts and %d children", n, len(kids))
 	}
 }
