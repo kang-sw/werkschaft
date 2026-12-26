@@ -592,11 +592,13 @@ names one, else omit `profile`. Never a hardcoded machine name.
 
 ```sh
 WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
-  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+  go test -tags browser -count=1 -v -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 ```
 
 - `-timeout 25m`: a full run outlasts 10m; the browser subprocess clamps to the
   test deadline so partial reports still print.
+- `-v`: keeps a busy-host `optedInFrameMsPerWindow` caveat visible on a passing
+  run (frontend-authoring.md section 7).
 - The `wsdashboard` `TestMain` scrubs `WS_*` vars not on its allowlist
   (`fixture_env_test.go`); add new gate controls there or they are ignored.
 - `WS_REQUIRE_BROWSER_GATE=1` turns prerequisite skips (no

@@ -33,7 +33,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { measureRetained, injectRetention } = require('./composite-retention.cjs');
-const { assertScrollCeilings, scrollSchedulerFlushCheck, rangeVerdict, retentionChecks, AMBIENT_REFIT, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { assertScrollCeilings, scrollSchedulerFlushCheck, rangeVerdict, retentionChecks, loadSample, hostLoad, rafMsPerFrame, frameMsDowngrade, AMBIENT_REFIT, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -47,7 +47,9 @@ const IDENTITY = JSON.parse(process.env.WS_COMPOSITE_IDENTITY || '{}');
 const DIAG = process.env.WS_COMPOSITE_INVALIDATIONS === '1';
 // DevTools' JS invocation events: a Layout nested in one was asked for by script.
 const JS = new Set(['FunctionCall', 'EvaluateScript', 'EventDispatch', 'TimerFire', 'FireAnimationFrame', 'FireIdleCallback', 'RunMicrotasks', 'v8.run', 'v8.callFunction', 'V8.Execute', 'v8.evaluateModule', 'XHRReadyStateChange', 'XHRLoad']);
-const report = { identity: IDENTITY, calibrationHost: B.calibration.host, fixture: B.fixture, measurement: M, profiles: {}, gateEdges: [] };
+// report.warnings holds a busy-host downgraded optedInFrameMsPerWindow breach
+// ((4435)=a); it never holds any other check.
+const report = { identity: IDENTITY, calibrationHost: B.calibration.host, fixture: B.fixture, measurement: M, profiles: {}, gateEdges: [], warnings: [] };
 const failures = [];
 // The one quiescence observation window (3987), from the frozen constants.
 const QUIESCENCE_WINDOW_MS = M.quiescenceWindowMs;
@@ -95,11 +97,17 @@ const SCROLL_SITES = {
   ] },
 };
 
+// sampleLoad reads the host load average now ((4436)=a, loadSample).
+function sampleLoad() { return loadSample(process.platform, () => os.loadavg()); }
+
 // hostDescriptor names the machine a run measured on (3989): the frozen
-// layout-duration ceilings were calibrated on calibration.host.
+// layout-duration ceilings were calibrated on calibration.host. Its loadavg is
+// a launch-time snapshot for context only; the busy verdict samples around
+// the opted-in idle window ((8841)).
 function hostDescriptor(browser) {
   const cpus = os.cpus();
-  return { os: os.platform() + ' ' + os.release() + ' ' + os.arch(), cpu: (cpus[0] && cpus[0].model) || '', cores: cpus.length, chromium: browser.version() };
+  const load = sampleLoad();
+  return { os: os.platform() + ' ' + os.release() + ' ' + os.arch(), cpu: (cpus[0] && cpus[0].model) || '', cores: cpus.length, chromium: browser.version(), loadavg: load.loadavg, loadSource: load.source };
 }
 
 // The served classic bundles are ordered source fragments joined without
@@ -2052,12 +2060,16 @@ async function runProfile(browser, name) {
     const draftRevealed = await frame.evaluate(() => document.querySelector('#composer .wsc-editor').textContent);
     check(name, 'draft survives hide/reveal', draftRevealed === draft, draftRevealed, draft);
 
-    // Idle quiescence while visible.
+    // Idle quiescence while visible. The opted-in window is bracketed by host
+    // load samples for the busy-host verdict ((8841)).
+    const loadBefore = optedIn ? sampleLoad() : null;
     const idleEvents = await trace(cdp, async () => { await idleWindow(); });
+    const loadAfter = optedIn ? sampleLoad() : null;
     const idle = analyze(idleEvents);
     const idleK = await classify(tab, idle);
     const idleLease = cosmetic((await measure(tab, cdp)).leaseDocs, optedIn ? COMPANION_OWNERS : '');
-    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, forced: summary(idleK), callbacks: await callbackSources(tab, idle), rafRequesters: idle.rafRequesters, lease: idleLease };
+    R.idle = { raf: idle.raf, timers: idle.timers, maxRafMs: idle.maxRafMs, rafMs: idle.rafMs, rafMsPerFrame: rafMsPerFrame(idle.rafMs, idle.raf), forced: summary(idleK), callbacks: await callbackSources(tab, idle), rafRequesters: idle.rafRequesters, lease: idleLease };
+    if (optedIn) R.idle.load = hostLoad(loadBefore, loadAfter, report.host.cores, M.busyLoadPerCore);
     check(name, 'visible idle: script-forced layouts', idle.forced.length === 0, summary(idleK), 0);
     if (optedIn) {
       check(name, 'opted-in visible: animation stays alive', idle.raf >= C.optedInMinRaf, idle.raf, C.optedInMinRaf);
@@ -2171,12 +2183,23 @@ process.on('SIGTERM', () => {
   // and measure() sums every renderer target's counters (3761).
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   report.host = hostDescriptor(browser);
+  // WS_COMPOSITE_PROFILES narrows a diagnostic run (refused by the Go
+  // wrapper under WS_REQUIRE_BROWSER_GATE=1, like WS_COMPOSITE_CALIBRATE).
+  const only = (process.env.WS_COMPOSITE_PROFILES || '').split(',').filter(Boolean);
   try {
-    // WS_COMPOSITE_PROFILES narrows a diagnostic run (refused by the Go
-    // wrapper under WS_REQUIRE_BROWSER_GATE=1, like WS_COMPOSITE_CALIBRATE).
-    const only = (process.env.WS_COMPOSITE_PROFILES || '').split(',').filter(Boolean);
     for (const name of ['optedOut', 'optedIn']) if (!only.length || only.includes(name)) await runProfile(browser, name);
   } finally { await browser.close(); }
+  // Busy-host downgrade ((4435)=a, (8843)): decided once over the complete
+  // failure set, before the report is written so the artifact carries it.
+  // Calibration and narrowed runs never downgrade.
+  const optedInIdle = report.profiles.optedIn && report.profiles.optedIn.idle;
+  const verdict = frameMsDowngrade({ run: CALIBRATE ? 'calibrate' : only.length ? 'narrowed' : 'enforced',
+    profiles: report.profiles, failureCount: failures.length, load: optedInIdle && optedInIdle.load });
+  if (verdict.downgrade) {
+    verdict.row.downgraded = verdict.warning.reason;
+    report.warnings.push(verdict.warning);
+    failures.length = 0;
+  }
   writeReport();
   // Calibration reads ceilings off complete profiles only: an aborted
   // profile measured a partial run, so it fails calibration too.
@@ -2191,5 +2214,6 @@ process.on('SIGTERM', () => {
     console.error('identity ' + JSON.stringify({ head: IDENTITY.head, dirty: IDENTITY.dirty, liveSource: IDENTITY.liveSource }));
     process.exit(1);
   }
-  console.log('PASS composite accumulation budget (' + Object.values(report.profiles).reduce((s, p) => s + (p.checks || []).length, 0) + ' checks)');
+  for (const w of report.warnings) console.log('COMPOSITE-BUDGET WARN ' + w.profile + ': ' + w.check + ' observed=' + JSON.stringify(w.observed) + ' limit=' + JSON.stringify(w.limit) + ' (' + w.reason + ')');
+  console.log('PASS composite accumulation budget (' + Object.values(report.profiles).reduce((s, p) => s + (p.checks || []).length, 0) + ' checks' + (report.warnings.length ? ', ' + report.warnings.length + ' busy-host warning' : '') + ')');
 })().catch(e => { console.error(e); writeReport(); process.exit(1); });
