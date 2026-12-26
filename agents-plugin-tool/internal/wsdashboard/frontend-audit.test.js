@@ -1279,3 +1279,96 @@ test('a stale hydration cursor restarts without its position', async () => {
   await h.ctx.WsAudit.hydrate();
   assert.deepEqual(cursorsOf(urls, 'before'), [[null, null], ['x', 'p1'], [null, null]]);
 });
+
+// --- encoded-payload collapse (shared vectors with the ephemeral popup) ---
+const vectors = JSON.parse(fs.readFileSync(__dirname + '/testdata/audit-encoded-payload-vectors.json', 'utf8')).cases;
+const vector = (name) => vectors.find(c => c.name === name).input;
+const blob = vector('bare run of 1024 chars');
+const dataPayload = vector('data url with 128 payload chars').split(',')[1];
+const chips = (html) => (html.match(/data-au-b64-toggle/g) || []).length;
+
+function loadInspectorWithWindow() {
+  const h = loadAuditWindowHelpers();
+  h.RegExp = RegExp;
+  h.window = {};
+  const start = winSrc.indexOf('  var WsDoInspect = (function () {');
+  const end = winSrc.indexOf('\n  })();', start) + '\n  })();'.length;
+  vm.runInContext(winSrc.slice(start, end) + '\nthis.WsDoInspect = WsDoInspect;', h);
+  return h;
+}
+
+test('encoded ranges match the shared vectors', () => {
+  const h = loadAuditWindowHelpers();
+  assert.ok(vectors.length >= 25);
+  for (const c of vectors) {
+    assert.deepEqual(JSON.parse(JSON.stringify(h.auEncodedRanges(c.input))), c.ranges, c.name);
+  }
+});
+
+test('body view collapses runs behind a chip and keeps plainText exact', () => {
+  const h = loadAuditWindowHelpers();
+  const body = 'see data:image/png;base64,' + dataPayload + ' and\n' + blob;
+  const res = h.auRenderBodyContent({ id: 'b', in: body, model_seen: true }, 'in', {});
+  assert.equal(res.plainText, body);
+  assert.equal(chips(res.html), 2);
+  assert.ok(res.html.includes('data:image/png;base64,<span class="au-b64" data-au-b64="collapsed">'));
+  assert.ok(res.html.includes('class="au-red au-b64-chip" data-au-b64-toggle aria-expanded="false"'));
+  assert.ok(res.html.includes('>base64 · 128 B · show</button><span class="au-b64-raw" hidden>' + dataPayload + '</span>'));
+  assert.ok(res.html.includes('>base64 · 1.0 KB · show</button>'));
+  assert.ok(res.html.includes('<span class="au-b64-raw" hidden>' + blob + '</span>'));
+});
+
+test('pretty JSON collapses only its highlighted strings', () => {
+  const h = loadAuditWindowHelpers();
+  const source = JSON.stringify({ img: 'data:image/png;base64,' + dataPayload, raw: blob });
+  const highlight = {};
+  const pretty = h.auPrettyJSON(source, highlight);
+  assert.equal(pretty, h.auPrettyJSON(source));
+  assert.ok(pretty.includes(blob) && pretty.includes(dataPayload));
+  const html = highlight.lines.join('\n');
+  assert.equal(chips(html), 2);
+  assert.ok(html.includes('&quot;data:image/png;base64,<span class="au-b64"'));
+  const res = h.auRenderBodyContent({ id: 'j', in: source, model_seen: true }, 'in', {});
+  assert.equal(res.plainText, pretty);
+  assert.equal(chips(res.html), 2);
+});
+
+test('ws/do inspector collapses code, blobs and return value without mutating Copy data', () => {
+  const h = loadInspectorWithWindow();
+  const code = 'const a = "data:image/png;base64,' + dataPayload + '";\nconst b = `' + blob + '`;\nws.blob("k"); ws.blob("j");';
+  const blobs = { k: blob, j: JSON.stringify({ d: blob }) };
+  const win = { toolLabel: 'ws/do', wrap: true };
+  const res = h.WsDoInspect.render({ subkind: 'ws/do', in: JSON.stringify({ code, blobs }) }, 'in', win);
+  assert.equal(chips(res.html), 4);
+  assert.equal(res.plainText, code);
+  assert.equal(res.wsdo.code, code);
+  assert.equal(res.wsdo.blobs.k, blob);
+  assert.equal(res.wsdo.blobs.j, blobs.j);
+
+  for (const value of [JSON.stringify({ d: blob }), 'text ' + blob]) {
+    const out = h.WsDoInspect.render({ subkind: 'ws/do', out: value }, 'out', win);
+    assert.equal(chips(out.html), 1);
+    assert.equal(out.wsdo.ret, value);
+    assert.equal(out.plainText, value);
+  }
+});
+
+test('delegated window click toggles a chip', () => {
+  const start = ctrlSrc.indexOf('  function auToggleB64(');
+  const end = ctrlSrc.indexOf('  function auEnsureWindow(');
+  assert.ok(start >= 0 && end > start);
+  const ctx = vm.createContext({ auFocusWindow() {}, auBindWindowDragResize() {} });
+  vm.runInContext(ctrlSrc.slice(start, end), ctx);
+  const listeners = {};
+  ctx.auAttachWindowEvents({ el: { addEventListener(type, fn) { listeners[type] = fn; }, querySelector: () => null } });
+  const attrs = { 'aria-expanded': 'false', 'data-au-b64-alt': 'hide it' };
+  const box = { setAttribute(k, v) { this[k] = v; } };
+  const raw = { hidden: true };
+  const btn = { textContent: 'show it', parentNode: box, nextSibling: raw,
+    getAttribute: (k) => attrs[k], setAttribute(k, v) { attrs[k] = v; } };
+  const click = () => listeners.click({ target: { closest: (sel) => sel === '[data-au-b64-toggle]' ? btn : null } });
+  click();
+  assert.deepEqual([raw.hidden, btn.textContent, attrs['aria-expanded'], box['data-au-b64']], [false, 'hide it', 'true', 'expanded']);
+  click();
+  assert.deepEqual([raw.hidden, btn.textContent, attrs['aria-expanded'], box['data-au-b64']], [true, 'show it', 'false', 'collapsed']);
+});
