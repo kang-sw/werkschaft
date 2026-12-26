@@ -197,6 +197,13 @@ type holderChild struct {
 	// idleSeq is immutable during replay. Only loss through this boundary
 	// is harmless, even when the previous daemon applied later records.
 	idleSeq uint64
+	// turnSeq is the open worker turn's boundary in this holder's sequence
+	// at attach, trusted only while turnBound. steersPending records whether
+	// that attach still awaited an answer to a journaled steer. All three are
+	// immutable during replay, unlike the record they were copied from.
+	turnSeq       uint64
+	turnBound     bool
+	steersPending bool
 	// ringSkip is the launch's wsholder.LaunchSpec.RingSkip: output lines
 	// the backend's mapper drops, kept out of the ring.
 	ringSkip string
@@ -250,7 +257,11 @@ type holderChild struct {
 	// records, whether while no daemon was attached or before the earlier
 	// daemon let go.
 	wrapped bool
-	stopErr error
+	// first is the first buffered sequence replayUntil was told, 0 until
+	// then. wrapBeforeTurn qualifies wrapped (Event.lossBeforeTurn).
+	first          uint64
+	wrapBeforeTurn bool
+	stopErr        error
 	// killed records this daemon's kill request under mu, before Stop runs.
 	killed bool
 }
@@ -260,6 +271,17 @@ func (h *holderChild) resumeFrom(rec Record) {
 	if rec.HolderIdleSeq > 0 && rec.HolderIdleSends == rec.Sends {
 		h.idleSeq = rec.HolderIdleSeq
 	}
+	h.turnSeq = rec.TurnStartSeq
+	h.turnBound = !rec.Lead && rec.Parent != nil && rec.TurnOpen &&
+		rec.HolderID != "" && rec.TurnStartHolderID == rec.HolderID
+	h.steersPending = len(rec.Steered) != 0
+}
+
+// lossBeforeTurn reports whether a loss that ends just before record next
+// leaves the open turn whole. A pending steer has no turn identity, so its
+// answer may be any lost record the earlier daemon had not applied.
+func (h *holderChild) lossBeforeTurn(next uint64) bool {
+	return h.turnBound && next <= h.turnSeq+1 && (!h.steersPending || next <= h.skipTo+1)
 }
 
 // start makes h the child of p: it attaches to the holder h.id names, or
@@ -602,7 +624,7 @@ func (h *holderChild) event(ev wsholder.Event) {
 		// daemon: a line in progress lost its middle and is no line.
 		h.partial = nil
 		if h.idleSeq == 0 || ev.To > h.idleSeq+1 {
-			h.proc.deliver(Event{ReplayGap: true})
+			h.proc.deliver(Event{ReplayGap: true, lossBeforeTurn: h.lossBeforeTurn(ev.To)})
 		}
 		if ev.To > 1 {
 			h.seen(ev.To - 1)
@@ -659,7 +681,7 @@ func (h *holderChild) replayUntil(first, target uint64) {
 	if first > 1 && first-1 > h.last {
 		h.last = first - 1
 	}
-	h.wrapped = first > h.idleSeq+1
+	h.first, h.wrapped, h.wrapBeforeTurn = first, first > h.idleSeq+1, h.lossBeforeTurn(first)
 	h.mu.Unlock()
 	h.checkReplayed()
 }
@@ -670,10 +692,10 @@ func (h *holderChild) checkReplayed() {
 	if done {
 		h.replaying = false
 	}
-	wrapped := h.wrapped
+	wrapped, beforeTurn := h.wrapped, h.wrapped && h.wrapBeforeTurn
 	h.mu.Unlock()
 	if done {
-		h.proc.deliver(Event{ReplayDone: true, ReplayLost: wrapped})
+		h.proc.deliver(Event{ReplayDone: true, ReplayLost: wrapped, lossBeforeTurn: beforeTurn})
 	}
 }
 
@@ -702,6 +724,17 @@ func (p *streamProcess) ReplayUntil(first, target uint64) {
 	if p.holder != nil {
 		p.holder.replayUntil(first, target)
 	}
+}
+
+// replayFirst is the first sequence the holder still buffered at the rejoin,
+// 0 while unknown.
+func (p *streamProcess) replayFirst() uint64 {
+	if p.holder == nil {
+		return 0
+	}
+	p.holder.mu.Lock()
+	defer p.holder.mu.Unlock()
+	return p.holder.first
 }
 
 // StopError is why the holder could not be ended by Close, nil when it

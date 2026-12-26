@@ -348,6 +348,13 @@ type recoveryStreamSettlementOwner interface {
 	recoveryStreamOwnsSettlement() bool
 }
 
+// turnStartDependent marks a harness whose mapper drops a turn's items unless
+// it saw that turn start. A steer can promote a running internal turn after
+// its start, so losing records before the boundary can still lose the reply.
+type turnStartDependent interface {
+	replayNeedsTurnStart() bool
+}
+
 // workerRecoverer reconciles a worker's saved messages after a replay gap.
 // This is separate from turnProber: knowing a harness is idle alone cannot
 // recover a child's final reply or which steered messages it took.
@@ -577,6 +584,10 @@ type Event struct {
 	// ReplayGap (no other part): records left the holder's ring before
 	// they reached this daemon, at this point of the stream.
 	ReplayGap bool
+	// lossBeforeTurn accompanies ReplayLost or ReplayGap when every lost
+	// record precedes the open worker turn. False makes no such claim. The
+	// loss itself is still reported: mappers and summaries depend on it.
+	lossBeforeTurn bool
 	// TurnStart: the harness began a turn. A lead's backend sends it for
 	// every turn, since a turn may start with no send (a background task's
 	// completion, a compaction, a pushed batch); the runner starts one

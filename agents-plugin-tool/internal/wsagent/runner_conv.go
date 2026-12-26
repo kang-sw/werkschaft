@@ -666,10 +666,15 @@ type conv struct {
 	// wrapTurnSeen marks a turn start seen since the ask.
 	replayGap      bool
 	replayBoundary bool
-	wrapHold       bool
-	wrapTurnSeen   bool
-	wrapGraceC     <-chan time.Time
-	wrapGraceStop  func()
+	// replayTurnGap narrows replayGap to losses that may include records of
+	// the open worker turn. replayStartKept is set when the records after
+	// the last loss reach back past the open turn's start.
+	replayTurnGap   bool
+	replayStartKept bool
+	wrapHold        bool
+	wrapTurnSeen    bool
+	wrapGraceC      <-chan time.Time
+	wrapGraceStop   func()
 	// superseded is the superseded-Core turn-boundary recycle
 	// (superseded_core.go).
 	superseded supersededRecycle

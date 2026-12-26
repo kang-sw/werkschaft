@@ -58,6 +58,11 @@ func (c *conv) handle(ev Event) {
 			}
 		}()
 	}
+	// A turn's records are lost only as a prefix, so a start, or an end from
+	// before the task, proves that no later start is missing.
+	if c.replaying && (ev.TurnStart || ev.TurnEnd && beforeTask) {
+		c.replayStartKept = true
+	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
 		c.lineOpen = ev.Seq
@@ -126,7 +131,10 @@ func (c *conv) handle(ev Event) {
 		if pi, ok := c.proc.(*pirpcProcess); ok {
 			pi.probeCompactionPolicy("reattachState")
 		}
-		c.replayDone(ev.ReplayLost)
+		if ev.ReplayLost && ev.lossBeforeTurn {
+			c.replayGap = true
+		}
+		c.replayDone(ev.ReplayLost && !ev.lossBeforeTurn)
 	case ev.piPolicyReply != nil:
 		if !quiet {
 			c.handlePiPolicyReply(ev.piPolicyReply)
@@ -158,7 +166,8 @@ func (c *conv) handle(ev Event) {
 	case ev.ReplayGap:
 		c.summaryGap = true
 		if c.replaying {
-			c.replayGap, c.replayBoundary = true, false
+			c.replayGap, c.replayBoundary, c.replayStartKept = true, false, false
+			c.replayTurnGap = c.replayTurnGap || !ev.lossBeforeTurn
 		}
 	case ev.SessionID != "":
 		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {

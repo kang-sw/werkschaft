@@ -879,6 +879,10 @@ func (p *codexProcess) TurnRunning() (bool, error) {
 // independently race the mapped recovered reply and TurnEnd.
 func (*codexProcess) recoveryStreamOwnsSettlement() bool { return true }
 
+// replayNeedsTurnStart: codexMapper drops items of any turn but turnID, which
+// only turn/started sets.
+func (*codexProcess) replayNeedsTurnStart() bool { return true }
+
 func codexEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "codex", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}
 }

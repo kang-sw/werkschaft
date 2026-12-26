@@ -550,6 +550,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	c.idleAfter = c.resolveLeadIdleTimeout(rec, def)
 	if attach {
+		c.clearReplay()
 		c.replaying, c.seq = true, rec.HolderSeq
 		return nil
 	}
@@ -565,7 +566,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 	c.steerSeq, c.steerAnswers = 0, 0
-	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
+	c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
 	c.update(func(rec *Record) {
 		rec.resetHolder(id, pid)
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)

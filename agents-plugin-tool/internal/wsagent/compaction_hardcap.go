@@ -232,9 +232,9 @@ func (c *conv) noteGenuineSteer() {
 				}
 				if rec.TurnStartedAt == 0 {
 					rec.TurnStartedAt = startedAt
-					rec.TurnStartSeq = max(c.seq, c.lineOpen)
+					rec.setTurnStartSeq(max(c.seq, c.lineOpen))
 				} else if rec.TurnStartSeq == 0 {
-					rec.TurnStartSeq = max(c.seq, c.lineOpen)
+					rec.setTurnStartSeq(max(c.seq, c.lineOpen))
 				}
 				if rec.TurnStartedAt > 0 {
 					rec.LastTurnStartedAt = rec.TurnStartedAt

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -278,6 +279,7 @@ func (c *conv) checkReattach() {
 				if json.Unmarshal(info.Session, &meta) != nil || !workerHolderMatches(c.record(), meta, info.Child) ||
 					c.crossHarnessRejoin && c.r.holders.isRejected(id) {
 					// Never stop a holder that failed the ownership check.
+					held := c.rec.HolderID
 					c.r.holders.reject(id)
 					c.r.clearPendingMCPRecovery(c.rec.ReplyID)
 					hp.Detach()
@@ -293,7 +295,7 @@ func (c *conv) checkReattach() {
 							rec.HandedOffAt = ""
 						}
 					})
-					c.recoveryFailed("held process association does not match the worker record")
+					c.recoveryFailedOn(hp, held, "held process association does not match the worker record")
 					c.crossHarnessRetired()
 					return
 				}
@@ -492,16 +494,29 @@ func (c *conv) hasReplayContinuation() bool {
 	return false
 }
 
+// clearReplay ends a rejoin's replay state, so none of it can qualify a
+// later attach.
+func (c *conv) clearReplay() {
+	c.replaying, c.replayAsked = false, false
+	c.replayGap, c.replayTurnGap = false, false
+	c.replayBoundary, c.replayStartKept = false, false
+}
+
 // replayDone ends a rejoin: the state the holder's records rebuilt is
 // written, and the conversation takes input again. A replay that lost
 // records beyond the last proven idle boundary (even ones an earlier
 // daemon applied) and showed no turn boundary after them
 // cannot tell whether a turn runs: the turn is taken as running, and
 // nothing is submitted until the harness ends one (wrapHold), since a
-// message sent into a running turn may be refused.
+// message sent into a running turn may be refused. Records lost only from
+// before an open worker turn leave that turn as a complete replay does.
 func (c *conv) replayDone(lost bool) {
 	defer c.r.signalMigrationReplaySettled(c)
-	lost = lost || c.replayGap
+	trimmed := lost || c.replayGap
+	lost = lost || c.replayTurnGap
+	if p, ok := c.proc.(turnStartDependent); ok && trimmed && !c.replayStartKept && p.replayNeedsTurnStart() {
+		lost = true
+	}
 	boundary := c.replayBoundary
 	// A saved boundary alone cannot prove the process is still on that
 	// prompt. Replay can also include its end and a newer harness turn.
@@ -513,7 +528,7 @@ func (c *conv) replayDone(lost bool) {
 		}
 	}
 	c.wbHolderMatched = false
-	c.replaying, c.replayAsked, c.replayGap, c.replayBoundary = false, false, false, false
+	c.clearReplay()
 	c.denyReattachedApprovals()
 	if c.heldNativeAutoNeedsRelaunch() {
 		c.dirtyPermission = true
@@ -601,6 +616,8 @@ func (c *conv) replayDone(lost bool) {
 			c.beginTurn(false)
 			c.probeWrapHold()
 		}
+	} else if trimmed {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: records of holder %s left its ring before this daemon replayed them; all of them precede the open turn\n", c.rec.ReplyID, c.rec.HolderID)
 	}
 	if c.recoverACPAfterReplay() {
 		return
@@ -666,6 +683,20 @@ func (c *conv) replayDone(lost bool) {
 // recoveryFailed settles once, ends the unrecoverable transport, and never
 // launches another process on the strength of a failed probe.
 func (c *conv) recoveryFailed(reason string) {
+	c.recoveryFailedOn(c.proc, c.rec.HolderID, reason)
+}
+
+// recoveryFailedOn is recoveryFailed for a caller that already dropped proc
+// or holder from the conversation; both only describe the failure.
+func (c *conv) recoveryFailedOn(proc any, holder, reason string) {
+	first := "unavailable"
+	if p, ok := proc.(interface{ replayFirst() uint64 }); ok {
+		if seq := p.replayFirst(); seq != 0 {
+			first = strconv.FormatUint(seq, 10)
+		}
+	}
+	fmt.Fprintf(c.r.opts.Log, "agent %s: worker recovery failed: backend=%s holder=%q first_seq=%s turn_start_seq=%d applied_seq=%d reason=%q\n",
+		c.rec.ReplyID, c.rec.Backend, holder, first, c.rec.TurnStartSeq, c.seq, reason)
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
 	// Only inside the consented cutover window does a protected
@@ -688,7 +719,8 @@ func (c *conv) recoveryFailed(reason string) {
 	if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
-	c.replaying, c.wrapHold = false, false
+	c.clearReplay()
+	c.wrapHold = false
 	c.r.signalMigrationReplaySettled(c)
 }
 
