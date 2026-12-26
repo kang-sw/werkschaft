@@ -46,13 +46,28 @@ func (e eventIndex) projection() wsaudit.Envelope {
 	return ev
 }
 
+// IsCallEvent reports whether an event with these fields is a tool call that
+// others attach to by callID: a tool_call, or a native subagent's own tool use.
+func IsCallEvent(callID string, kind wsaudit.Kind, subkind string) bool {
+	if callID == "" {
+		return false
+	}
+	switch kind {
+	case wsaudit.KindToolCall:
+		return true
+	case wsaudit.KindSubagent:
+		return subkind == "tool_use" || subkind == "server_tool_use" || subkind == "mcp_tool_use"
+	}
+	return false
+}
+
 // Page context contains only the call/request projections needed by selected
 // summaries. It does not retain arbitrary Meta trees or unselected bodies.
 func (s *Store) pageContext(ctx context.Context, info *sessionInfo, sources []retainedSegment, selected []wsaudit.Envelope, refs []recordRef, reuse *pageSegmentReuse, stats *ReadStats, attemptGen ...uint64) ([]wsaudit.Envelope, []EventOrigin, error) {
 	calls, requests := map[string]bool{}, map[string]bool{}
 	for i, ev := range selected {
 		scope := originScope(refs[i].origin)
-		if ev.CallID != "" && (ev.Kind == wsaudit.KindToolCall || (ev.Kind == wsaudit.KindSubagent && (ev.Subkind == "tool_use" || ev.Subkind == "server_tool_use" || ev.Subkind == "mcp_tool_use"))) {
+		if IsCallEvent(ev.CallID, ev.Kind, ev.Subkind) {
 			calls[scope+"/"+ev.CallID] = true
 		}
 		if id, _, _ := requestContext(ev); id != "" {

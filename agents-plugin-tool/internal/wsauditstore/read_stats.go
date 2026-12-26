@@ -18,6 +18,7 @@ type ReadStats struct {
 	Attempts int
 	// SegmentsVisited counts segments the selection scan considered, metadata
 	// cache hits included, once for each attempt and pass that considers them.
+	// An archive left out by its seal time or the scan budget is not counted.
 	SegmentsVisited int
 	// ArchivesOpened counts archive opens of the metadata, context and decode
 	// passes.

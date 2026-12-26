@@ -97,6 +97,9 @@ type Options struct {
 	// Per-store metadata budget seams; zero selects the production constants.
 	pageSegmentBytes, pageSegmentAdmission int
 	pageReuseObserved                      func(bytes int)
+	// Scan budget seams; zero selects the production constants.
+	scanArchives      int
+	scanInflatedBytes int64
 	// IdleTTL is how long an unpinned loaded ring stays resident without
 	// activity before its handle and in-memory index are released (default
 	// DefaultIdleTTL; negative disables time-based idle unload).

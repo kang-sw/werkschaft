@@ -28,6 +28,8 @@ type EventReadQuery struct {
 	Since, Until                  *time.Time
 	MaxRecords                    int
 	MaxBytes                      int64
+	// Scan bounds the archives read, where MaxRecords only bounds the matches.
+	Scan ScanBound
 }
 
 type EventPage struct {
@@ -36,6 +38,13 @@ type EventPage struct {
 	ContextOrigins []EventOrigin
 	End            bool
 	CursorFound    bool
+	// Incomplete reports that the scan budget ran out: a match missing from
+	// this page may still be retained.
+	Incomplete bool
+	// Resume is the cursor that continues an incomplete page in the same
+	// direction: the EventAddress of the oldest scanned event, or the newest one
+	// for an After page. It is "" when no scanned segment held an event.
+	Resume string
 }
 
 var pageSnapshotGap = func() {} // test seam between generation and inventory
@@ -108,7 +117,9 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 		exact, consistent := s.pageConsistency(fence)
 		if exact || (consistent && err == nil) {
 			page.InventoryRevision = globalRev
-			if exact && err == nil && !hit && keyErr == nil {
+			// A repeated incomplete read must scan again, further over the
+			// metadata this one warmed.
+			if exact && err == nil && !hit && keyErr == nil && !page.Incomplete {
 				s.cachePage(key, page)
 			}
 			return page, unavailable(err)
@@ -122,8 +133,8 @@ func (s *Store) ReadPage(ctx context.Context, session string, q EventReadQuery) 
 
 func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionInfo, entries []retainedSegment, gen, revision uint64, q EventReadQuery, stats *ReadStats) (EventPage, error) {
 	stats.attempt()
-	budget, _ := s.segmentBudgets()
-	reuse := &pageSegmentReuse{limit: budget}
+	reuseLimit, _ := s.segmentBudgets()
+	reuse := &pageSegmentReuse{limit: reuseLimit}
 	if s.opts.pageReuseObserved != nil {
 		defer func() { s.opts.pageReuseObserved(reuse.bytes) }()
 	}
@@ -188,6 +199,8 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	anyEvent := false
 	olderMatches := false
+	budget := s.newScanBudget(q)
+	var oldest, newest eventIndex // of the scanned events, in source order
 	var visited []retainedSegment
 	for pass, passSources := range passes {
 		if pass > 0 {
@@ -196,10 +209,31 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			all.clear()
 			all.truncated = false
 			anyEvent, olderMatches = false, false
+			oldest, newest = eventIndex{}, eventIndex{}
 			visited, proofs, history = nil, nil, nil
 			skippedArchives = false
 		}
-		for _, seg := range passSources {
+		for i, seg := range passSources {
+			var cached *pageSegment
+			if !seg.raw || info.view.Load() == nil {
+				cached = s.pageSegment(segmentPageKey(info, seg, gen), reuse)
+			}
+			// Only work past the cursor is bounded: the seek, including the
+			// segment that holds the cursor, always runs whole.
+			charged := false
+			if page.CursorFound && !seg.raw {
+				if sealedBeforeSince(seg, q) {
+					continue
+				}
+				charged = cached == nil
+				if charged && !budget.allows() {
+					// A page that is already full is an ordinary one: its own
+					// first or last match continues it.
+					page.Incomplete = maxRecords <= 0 || len(all.refs) < maxRecords
+					page.End = false
+					break
+				}
+			}
 			visited = append(visited, seg)
 			stats.segmentVisited()
 			if err := ctx.Err(); err != nil {
@@ -208,21 +242,38 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 			local := recordSelection{limits: lim}
 			seenCursor := page.CursorFound
 			more := false
-			skip, hasEvents := false, false
-			var cached *pageSegment
-			if !seg.raw || info.view.Load() == nil {
-				cached = s.pageSegment(segmentPageKey(info, seg, gen), reuse)
-				skip, hasEvents = pageSourceEmpty(seg, cached, q, cursor)
-			}
+			callSelected := false
+			skip, hasEvents := pageSourceEmpty(seg, cached, q, cursor)
 			inspect := func(visit func(readMetadata, recordRef) (bool, error)) error {
 				if cached != nil {
 					return visitPageSegment(ctx, seg, cached, visit)
 				}
-				return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, gen)
+				if !charged {
+					return s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, stats, gen)
+				}
+				var opened ReadStats
+				err := s.inspectPageSegmentReuse(ctx, info, seg, visit, reuse, &opened, gen)
+				budget.spend(opened)
+				if stats != nil {
+					stats.add(opened)
+				}
+				return err
 			}
 			anyEvent = anyEvent || hasEvents
+			firstEvent := true
+			scanned := func(e eventIndex) {
+				if firstEvent {
+					firstEvent, oldest = false, e
+				}
+				newest = e
+			}
+			if skip && hasEvents {
+				scanned(cached.events[0])
+				scanned(cached.events[len(cached.events)-1])
+			}
 			visit := func(e eventIndex, ref recordRef) (bool, error) {
 				anyEvent = true
+				scanned(e)
 				ref.origin.Position = recordPosition(seg, e.offset)
 				if e.addressedBy(cursor) && (q.CursorPosition == "" || q.CursorPosition == ref.origin.Position) {
 					page.CursorFound = true
@@ -252,6 +303,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 						return false, nil
 					}
 				}
+				callSelected = callSelected || (q.CallID != "" && e.CallID == q.CallID && IsCallEvent(e.CallID, e.Kind, e.Subkind))
 				local.add(ref)
 				return true, nil
 			}
@@ -360,6 +412,12 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 
 				break
 			}
+			// Results follow their call, so nothing older belongs to it. A result
+			// alone never stops the scan: its call may be in an older segment.
+			if !ascending && callSelected {
+				page.End = page.End && i == len(passSources)-1
+				break
+			}
 		}
 		if page.CursorFound {
 			break
@@ -371,6 +429,13 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	if ascending {
 		page.End = !olderMatches && !skippedArchives
+	}
+	if page.Incomplete {
+		last := oldest
+		if ascending {
+			last = newest
+		}
+		page.Resume = EventAddress(last.ID, last.Seq)
 	}
 	if !page.CursorFound && !anyEvent && !skippedArchives {
 		page.CursorFound = true
