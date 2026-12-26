@@ -60,6 +60,10 @@
   // Only a bar stuck to the board's own scroller reserves the board's
   // bottom edge; one stuck in a pane, sheet or preview does not.
   function boardRoot(root) { return !root || root.id === "bcol"; }
+  // Only the board scroller carries the sticky reply bar (.r-board .reply);
+  // a bar in a maximized sheet, gallery pane or preview stage sticks to its
+  // own scroller's bottom edge.
+  function clearOf(root, clear) { return boardRoot(root) ? clear || 0 : 0; }
 
   // A jump uses the form's shared ask selection (form.js wbAskJump); a page
   // without it lands on the wanted card, or on the stack itself.
@@ -165,7 +169,7 @@
         rec.dirty = true;
         requestMeasure();
       }
-      setVar(bar, "--wb-pg-bot", (st.replyClear || 0) + "px");
+      setVar(bar, "--wb-pg-bot", clearOf(scrollRoot(asks), st.replyClear) + "px");
       renderBar(items);
     }
 
@@ -226,10 +230,10 @@
     st.bars.forEach(function (r) {
       if (r.stopped || !(all || r.dirty || r.stuck)) return;
       r.dirty = false;
-      var root = scrollRoot(r.asks), stuck = false, h = 0;
+      var root = scrollRoot(r.asks), line = clearOf(root, clear), stuck = false, h = 0;
       if (window.IntersectionObserver && (r.root !== root || !r.io || all)) {
         if (r.io) { r.io.unobserve(r.bar); r.io.unobserve(r.asks); }
-        r.io = ioFor(root, clear);
+        r.io = ioFor(root, line);
         r.io.observe(r.bar);
         r.io.observe(r.asks);
       }
@@ -242,7 +246,7 @@
             bottom = rr.top + root.clientTop + root.clientHeight;
           } else bottom = d.documentElement.clientHeight;
           h = b.height;
-          stuck = b.bottom < a.top - 0.5 && Math.abs(b.bottom - (bottom - clear)) <= 1.5;
+          stuck = b.bottom < a.top - 0.5 && Math.abs(b.bottom - (bottom - line)) <= 1.5;
         }
       }
       st.pending.push({ rec: r, root: root, stuck: stuck, height: h });
@@ -260,7 +264,7 @@
       st.replyClear = clear;
       st.bars.forEach(function (r) {
         if (r.stopped) return;
-        setVar(r.bar, "--wb-pg-bot", clear + "px");
+        setVar(r.bar, "--wb-pg-bot", clearOf(scrollRoot(r.asks), clear) + "px");
         r.dirty = true;
       });
       requestMeasure();
@@ -270,6 +274,14 @@
       if (r.stopped) return;
       r.root = x.root;
       r.height = x.height;
+      // A bar that changed scroller (maximize, restore) takes that
+      // scroller's sticky line, then measures again against it.
+      var bot = clearOf(x.root, clear) + "px";
+      if (r.bar.style.getPropertyValue("--wb-pg-bot") !== bot) {
+        r.bar.style.setProperty("--wb-pg-bot", bot);
+        r.dirty = true;
+        requestMeasure();
+      }
       if (r.stuck === x.stuck) return;
       r.stuck = x.stuck;
       r.bar.toggleAttribute("data-wb-pg-stuck", x.stuck);

@@ -293,11 +293,14 @@ const lum = bg => { const m = bg.match(/[\d.]+/g); return m ? (Number(m[0]) + Nu
       let mx;
       await waitUntil(`${tag}: bar stuck to the maximized sheet`, async () => {
         mx = await model(p);
-        return { ok: mx.sheet && mx.reg.root === 'topic' && mx.stuckAttr && geomStuck(mx), detail: JSON.stringify({ bar: mx.bar, port: [mx.portTop, mx.portBottom], reg: mx.reg, attr: mx.stuckAttr }) };
+        return { ok: mx.sheet && mx.reg.root === 'topic' && mx.pgBot === 0 && mx.stuckAttr && geomStuck(mx), detail: JSON.stringify({ bar: mx.bar, port: [mx.portTop, mx.portBottom], reg: mx.reg, attr: mx.stuckAttr, pgBot: mx.pgBot }) };
       });
       assert(mx.sheetMax > 0, `${tag}: the sheet scrolls its overflow`);
       assert.equal(mx.reserve, 0, `${tag}: a bar stuck in a sheet reserves nothing on the board`);
       assert(mx.bar.bottom <= mx.portBottom + 0.5 && mx.bar.top >= mx.portTop, `${tag}: the bar stays inside the sheet`);
+      // The sheet covers the board's reply bar, so no reply clearance applies:
+      // the bar sits on the sheet's own bottom edge.
+      assert(Math.abs(mx.bar.bottom - mx.portBottom) <= 1.5, `${tag}: the bar sits on the sheet's bottom edge, not above a reply clearance`);
       await shot(p, `${theme}-max-${device}`);
       await p.evaluate(TOPIC => { const t = document.querySelector(TOPIC); t.scrollTop = t.scrollHeight; }, TOPIC);
       await scrollSettled(p, `${tag} sheet end`);
