@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 40772a50213477a9
 sage-review-completeness-reviewed: 40772a50213477a9
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix missing failedStart marking on sibling TurnFailed start-failure branches and close 261122 test gaps
@@ -99,3 +100,45 @@ Additionally, `261122`'s Result deferred three non-blocking Minor test gaps in `
    - `go vet ./internal/wsagent`
    - Targeted `go test -race -run '^(<touched-tests>)$' ./internal/wsagent`, including existing `TestHeldWorkerStartFailureInScanWindowStartsOnce` (`worker_holder_lifecycle_test.go:86`), `TestHeldWorkerInputAfterScanWindowFailureStartsOnce` (line 106), `TestHeldWorkerStartDeferredToScanLaunchesOnce` (line 126), `TestCodexLeadRequiredMCPFailureInScanWindowStartsOnce` (`codex_lead_test.go:751`), `TestQueuedInboxPrepareFailureCompletesTurn` (`queued_inbox_test.go:195`), and all newly added tests.
    - Verify Windows static test guards (`TestWindowsTestStaticGuards`) if applicable to modified test files.
+
+### Result (b5d80fb5b7) - 2026-12-26
+
+Commits `d2f4017b16` (fix and tests) and `b5d80fb5b7` (test polish from review Minors), range `7f8cae440b..b5d80fb5b7`.
+
+**What landed.** `prepareDrainedInput` (`runner_queued_inbox.go`) and `holdPendingProcessStart`'s non-admission `afterRotation` failure branch (`runner_conv_input.go`) now call `c.markFailedStart()` after `settleOrRetry(TurnFailed, ...)`. This matches the existing `kickInput` site (`runner_conv_kick_input.go:165-169`). The doc comments on `conv.failedStart` (`runner_conv.go`), `markFailedStart` (`runner_startup.go`) and `holdPendingProcessStart` now name all three callers and the loop-confinement and scan-gate ordering arguments. The `inputStamp` struct, misaligned since 261122, was gofmt-aligned. No Record, wire, store or MCP change (T0, 9080).
+
+**Red-first (9082, 9086).** New tests `TestQueuedInboxPrepareFailureMarksFailedStart` and `TestPendingProcessStartFailureMarksFailedStart` (`failed_start_sibling_test.go`) drive each sibling branch directly on the loop. Before the fix both failed with `the failed start is unmarked...` because `scanSkipsFailedStart()` was false. Both pass after the fix.
+
+**(9087) scan-gate ordering: confirmed, no early-set path.** `holdPendingProcessStart` and `prepareDrainedInput` are reached only through `kickInput`. Its production callers are `kick` (`runner_conv_input.go:495`), `runner_events.go:234` and `quota_continuation.go:503`, and all three pass `canKick`, which requires `scanDone()` whenever `Holders != nil` (`runner_conv_input.go:408`). `scanDone` is a once-closed channel. The rotation callback is registered after the gated start and runs only at `pendingRotation.finish`, always on the owning conversation's loop (`pending_restart_admission.go:121`, `pooled_compaction.go:690`, `runner_events_process.go:844`). So `failedStart` cannot be set before `scanDone`.
+
+**Audit (9083/9085).** A repo-wide search finds exactly three `settleOrRetry(TurnFailed, ..., c.sendCount())` start-failure sites, and all three now mark `failedStart`. None of the other `startProcess`/`restartProcess` failure sites settles TurnFailed with the input stamp, so all are exempt:
+- `durable_turn.go:261`: `durableTurnError`
+- `runner_acp_recovery.go:109`: mid-turn, settles through `processEnded`
+- `runner_recovery.go:390,423`: log or `lastErr`, then notify
+- `compaction_idle.go:69,155`: `durableTurnError` or `lastErr`
+- `compaction_idle.go:90,99`: `req.err`
+- `compaction_idle.go:348`: `abandonStandaloneCut`, which settles with `turnMark`
+- `compaction_idle_nudge.go:517`: log only
+- `pending_restart_admission.go:120`: runs the `holdPendingProcessStart` callback, now marked
+- `auth_refresh.go:101,215`: log only
+- `runner_operations.go:560`: `Restart` returns the error to its caller
+- `workflow_mode_apply.go:381`: `failWorkflowModeApply`
+
+**261122 test gaps closed** (`worker_holder_lifecycle_test.go`, via the new helpers `failStartInScanWindowWith` and `failedStartStamp`):
+- **Input-retry stamp observation:** `TestHeldWorkerInputAfterScanWindowFailureStartsOnce` checks, for claude, codex and agy, that `failedStart` equals `inputStampLocked()` after the failure and is nil after the retry installs. It expects exactly 2 launch/spawn pairs.
+- **Stamp-mismatch fallback:** `TestHeldWorkerInputDivergedInScanWindowRetriesOnce` (claude, codex, agy) checks that `scanSkipsFailedStart()` is false on the diverged stamp. It expects exactly 2 launch/spawn pairs and 1 failure report.
+- **Shard pass:** `TestHeldWorkerStartFailureBeforeShardPassStartsOnce` uses `runnerScanHolders` with a complete shard listing. Real failed spawns clear `HolderID`, so the test rebinds the failed worker's record to `gs-shard1-1` in the window. That leaves the shard pass, not the non-shard pass, to reach it. The test expects one spawn, one report and `failedStart` still equal to the input stamp. Since `b5d80fb5b7` it also requires exactly one new `startup scan: not restarting a failed start` log line from the shard pass. A temporary mutation that disabled `scanSkipsFailedStart` made it fail with a second launch/spawn pair.
+
+**Verification.**
+- `gofmt` clean on the touched files.
+- `go vet ./internal/wsagent` ok.
+- Targeted `go test -race -count=1 -run '^(...)$' ./internal/wsagent` over the new tests and every existing test Phase 1 step 4 names: ok, 26 PASS lines, 0 DATA RACE.
+- After the polish commit: `go test -race -count=3` on the three touched tests ok.
+- `TestWindowsTestStaticGuards` (`internal/wstestutil`) ok.
+
+**Review.** Full review: four `:large` lenses (correctness, fit, test, performance) over `7f8cae440b..d2f4017b16`, all clean with no escalation. Minors applied in `b5d80fb5b7`: shard-pass reach assertion, and `c.do` results checked. Minors left: a shared `failStart` helper for the three start-failure tails (the copies predate this ticket), test file naming and placement, and a `runnerScanHolders.release()` helper.
+
+
+## Resolution (2026-12-26)
+
+Sibling TurnFailed start-failure branches now mark failedStart; 261122 scan-window test gaps closed. Full 4-lens review clean.
