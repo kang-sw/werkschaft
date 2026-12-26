@@ -517,7 +517,14 @@
       }
     },
     "261226-feat-audit-metrics-separation-and-base64-collapse": {
-      "registered_at": "2026-12-26T14:29:22Z"
+      "registered_at": "2026-12-26T14:29:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T17:41:32Z"
+      }
     },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
       "registered_at": "2026-12-26T11:47:04Z",
